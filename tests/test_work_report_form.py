@@ -13,6 +13,16 @@ def row(**metadata):
     return DailyReportItemInput(source_type='manual',task_type='项目工作',task_name='测试项目',progress_content='整理资料',duration_minutes=66,display_metadata={'report_types':['笔译项目','非项目工作'],'order_no':'TP-001','quantity':'1.5','quantity_unit':'页',**metadata})
 
 
+def test_development_is_root_category_without_project_identity(environment):
+    from work_report_categories import category_catalog,validate_categories
+    db,(owner,_,_)=environment
+    catalog=category_catalog(db,owner)['work_categories']
+    assert '开发工作' in catalog and '开发工作' not in catalog['管理工作']
+    item=DailyReportItemInput(source_type='manual',task_type='开发工作',task_name='',progress_content='开发系统',duration_minutes=30,
+        display_metadata={'report_types':['开发工作'],'order_no':'','quantity':1,'quantity_unit':'次'})
+    validate_categories(db,owner,[item])
+
+
 def test_vocabulary_clients_search_and_report_roundtrip(environment, monkeypatch):
     from models import Client
     from routers.tasks import report_client_options
@@ -28,6 +38,12 @@ def test_vocabulary_clients_search_and_report_roundtrip(environment, monkeypatch
     full_options=report_client_options('全称0',50,db,owner,full_name=True)
     assert full_options==[{'id':clients[0].id,'name':'全称0'}]
     assert report_client_options('全称0 AA',50,db,owner,full_name=True)==full_options
+    from models import SubClient
+    child=SubClient(id=uuid4(),parent_client_id=clients[0].id,sub_client_code='SUB-TEST',client_name='子客户全称',client_short_name='子简称')
+    db.add(child);db.commit()
+    child_options=report_client_options('子客户 子简称',50,db,owner,full_name=True,include_sub_clients=True)
+    assert len(child_options)==1 and child_options[0]['id']==child.id
+    assert child_options[0]['client_id']==clients[0].id and child_options[0]['kind']=='sub_client'
     assert '词汇整理' in DEFAULT_CATEGORIES['非项目工作']
     selected = [{'id': str(client.id), 'name': client.client_short_name} for client in clients[:2]]
     item = row(report_types=['非项目工作::词汇整理'], order_no='', vocabulary_clients=selected,client_id=str(clients[0].id),client_name='全称0')
@@ -44,7 +60,7 @@ def test_vocabulary_clients_search_and_report_roundtrip(environment, monkeypatch
     assert preview['items'][0]['display_metadata']['client_name']=='全称0'
     assert preview['items'][0]['display_metadata']['client_id']==str(clients[0].id)
 
-@pytest.mark.parametrize('metadata',[{'quantity':-1},{'quantity':'abc'},{'quantity':'nan'},{'quantity_unit':''},{'quantity_unit':'其他'},{'report_types':[]},{'report_types':['无效']},{'report_types':['其他项目']}])
+@pytest.mark.parametrize('metadata',[{'quantity':-1},{'quantity':'abc'},{'quantity':'nan'},{'quantity_unit':''},{'quantity_unit':'其他'},{'report_types':[]},{'report_types':['__无效']},{'report_types':['其他项目']}])
 def test_invalid_form_metadata_rejected(metadata):
     with pytest.raises(ValidationError):row(**metadata)
 
@@ -80,9 +96,9 @@ def test_own_report_metadata_roundtrip_and_history_isolation(environment,monkeyp
     with pytest.raises(ValueError):service.save_daily_report(db,owner,day,DailyReportSaveRequest(items=[row()]))
 
 
-@pytest.mark.parametrize('parent', ['项目工作', '管理工作'])
+@pytest.mark.parametrize('parent', ['笔译项目','口译项目','招聘项目','标注项目'])
 def test_identity_required_except_nonproject(parent):
-    types = {'项目工作': '笔译项目', '外勤工作': '外勤工作::拜访客户', '管理工作': '管理工作::分析数据'}
+    types = {parent:parent}
     with pytest.raises(ValidationError):
         row(report_types=[types[parent]], order_no='')
     with pytest.raises(ValidationError):
@@ -96,7 +112,8 @@ def test_nonproject_can_omit_identity_but_other_fields_required():
         with pytest.raises(ValidationError): DailyReportItemInput(**{**data,field:value})
     for field in ['quantity','quantity_unit']:
         with pytest.raises(ValidationError): DailyReportItemInput(**{**data,'display_metadata':{**data['display_metadata'],field:''}})
-    with pytest.raises(ValidationError): DailyReportItemInput(**{**data,'display_metadata':{**data['display_metadata'],'report_types':['非项目工作::接待客户','管理工作::分析数据']}})
+    assert DailyReportItemInput(**{**data,'display_metadata':{**data['display_metadata'],'report_types':['非项目工作::接待客户','管理工作::分析数据']}}).task_name==''
+    with pytest.raises(ValidationError): DailyReportItemInput(**{**data,'display_metadata':{**data['display_metadata'],'report_types':['非项目工作::接待客户','笔译项目']}})
 
 
 def test_report_fields_reject_screenshots():
@@ -161,7 +178,11 @@ def test_custom_root_category_requires_saved_content_and_is_shared(environment,m
     categories.validate_categories(db,owner,[item])
     categories.validate_categories(db,other,[item])
     with pytest.raises(ValueError):categories.add_category_group(db,owner,'项目工作','绕过限制')
-    with pytest.raises(ValueError):categories.add_category_group(db,owner,'自定义',' ')
+    data=categories.add_category_group(db,owner,'自定义',' ')
+    assert data['work_categories']['自定义']==[]
+    root=row(report_types=['自定义'],order_no='')
+    categories.validate_categories(db,owner,[root])
+    with pytest.raises(ValueError):categories.validate_categories(db,owner,[row(report_types=['未保存的一级分类'],order_no='')])
 
 
 def test_layout_task_presets_persist_without_polluting_work_categories(environment,monkeypatch):
@@ -177,3 +198,8 @@ def test_layout_task_presets_persist_without_polluting_work_categories(environme
     with pytest.raises(PermissionError):categories.add_layout_task_preset(db,other,'文件终检')
     with pytest.raises(ValueError): categories.validate_categories(db,other,[row(report_types=['项目工作::伪造分类'])])
     with pytest.raises(PermissionError):categories.validate_categories(db,other,[row(report_types=['其他项目'],custom_project_type='绕过权限')])
+
+@pytest.mark.parametrize('kind',['管理工作::分析数据','培训工作::AI知识培训','开发工作','配音项目','字幕项目','公证项目','认证项目','新咨询对接','开发任务','其他项目'])
+def test_other_types_can_omit_order_and_project(kind):
+    value=DailyReportItemInput(source_type='manual',task_type=kind,task_name='',progress_content='工作内容',duration_minutes=5,display_metadata={'report_types':[kind],'custom_project_type':'其他业务' if kind=='其他项目' else None,'quantity':1,'quantity_unit':'次'})
+    assert value.task_name==''

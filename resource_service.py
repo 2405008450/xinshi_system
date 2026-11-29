@@ -215,6 +215,9 @@ def delete_talent(db: Session, person_id: UUID) -> bool:
 
 
 def _education_summary_condition(keyword: str):
+    from search_matching import search_terms
+    terms=search_terms(keyword)
+    if len(terms)>1:return and_(*(_education_summary_condition(term) for term in terms))
     pattern = f"%{keyword}%"
     normalized = keyword.casefold()
     matching_levels = [

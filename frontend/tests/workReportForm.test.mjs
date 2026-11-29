@@ -90,9 +90,10 @@ test('日期和星期固定UTC+8，跨月跨年正确',()=>{
 test('工作量支持小数和空值，拒绝负数非数字',()=>{for(const n of ['',null,0,'1.25'])assert.equal(validQuantity(n),true);for(const n of ['x',-1,Infinity])assert.equal(validQuantity(n),false)})
 
 test('工作分类保留层级，非项目、外勤及财务工作免填订单和项目名称',()=>{
- const options=buildWorkTypeOptions();assert.deepEqual(options.map(option=>option.label),['项目工作','非项目工作','财务工作','外勤工作','管理工作','会议','培训工作'])
+ const options=buildWorkTypeOptions();assert.deepEqual(options.map(option=>option.label),['项目工作','非项目工作','财务工作','外勤工作','管理工作','开发工作','会议','培训工作'])
  for(const types of [['非项目工作'],['非项目工作::接待客户'],['外勤工作::拜访客户'],['财务工作::客户对账']])assert.equal(requiresProjectIdentity({display_metadata:{report_types:types}}),false)
- for(const types of [['笔译项目'],['管理工作::分析数据'],['培训工作::AI知识培训'],['非项目工作::接待客户','管理工作::分析数据']])assert.equal(requiresProjectIdentity({display_metadata:{report_types:types}}),true)
+ for(const types of [['笔译项目'],['口译项目'],['招聘项目'],['标注项目'],['非项目工作::接待客户','标注项目']])assert.equal(requiresProjectIdentity({display_metadata:{report_types:types}}),true)
+ for(const type of ['管理工作::分析数据','培训工作::AI知识培训','开发工作','配音项目','字幕项目','公证项目','认证项目','其他项目','新咨询对接','开发任务','自定义工作::测试'])assert.equal(requiresProjectIdentity({display_metadata:{report_types:[type]}}),false)
  const row={display_metadata:{}};updateRowTypes(row,['外勤工作::拜访客户','管理工作::分析数据']);assert.equal(row.task_type,'外勤工作、管理工作')
 })
 
@@ -115,4 +116,12 @@ test('阻止图片与截图引用，保留Excel文字粘贴',()=>{
   let prevented=false;const event={clipboardData:{files,getData:type=>type==='text/plain'?text:html},preventDefault(){prevented=true},stopPropagation(){}}
   assert.equal(blockReportImages(event),blocked);assert.equal(prevented,blocked)
  }
+})
+
+test('开发工作为一级且无需订单，历史二级别名回显为一级',()=>{
+ const options=buildWorkTypeOptions({管理工作:['开发工作','分析数据']})
+ assert.deepEqual(options.find(row=>row.value==='开发工作'),{value:'开发工作',label:'开发工作'})
+ assert.ok(!options.find(row=>row.value==='管理工作').children.some(row=>row.label==='开发工作'))
+ assert.deepEqual(rowTypes({display_metadata:{report_types:['管理工作::开发工作']}}),['开发工作'])
+ assert.equal(requiresProjectIdentity({display_metadata:{report_types:['开发工作']}}),false)
 })

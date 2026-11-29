@@ -62,6 +62,8 @@ def test_discussion_mentions_all_and_explicit_invite_idempotency_read_recall(cha
     assert row['mention_all_unread'] == 1 and row['last_message']['mention_all']
     inbox=list_mentions(db,receiver,project_type='discussion',include_senders=True);assert inbox['total']==1
     assert inbox['senders']==[dict(name=sender.full_name,count=1,unread=1)]
+    assert list_mentions(db,receiver,project_type='discussion',keyword='提及 请查看')['total']==1
+    assert list_mentions(db,receiver,project_type='discussion',keyword='提及 缺少此词')['total']==0
     assert list_mentions(db,receiver,sender_name=sender.full_name)['total']==1
     assert list_mentions(db,receiver,sender_names=['不存在',sender.full_name])['total']==1
     assert list_mentions(db,receiver,sender_names=['不存在'])['total']==0

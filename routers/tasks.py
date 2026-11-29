@@ -403,12 +403,21 @@ def read_received_report(report_id: UUID, db: Session = Depends(get_db), user: A
 
 
 @reports_router.get('/client-options', dependencies=[Depends(require_permission('reports:read'))])
-def report_client_options(keyword: str = '', limit: int = Query(50, ge=1, le=50), db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user), full_name: bool = False):
+def report_client_options(keyword: str = '', limit: int = Query(50, ge=1, le=50), db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user), full_name: bool = False, include_sub_clients: bool = False):
     from models import Client
     from search_matching import keyword_any
     # 工作报告仅开放客户编号和显示名称，不开放联系方式等客户管理资料。
     from sqlalchemy import func
     label = func.coalesce(func.nullif(Client.client_name if full_name else Client.client_short_name, ''), Client.client_short_name if full_name else Client.client_name)
+    if include_sub_clients:
+        from models import SubClient
+        from sqlalchemy import select,union_all,literal
+        child_label=func.coalesce(func.nullif(SubClient.client_name if full_name else SubClient.client_short_name,''),SubClient.client_short_name if full_name else SubClient.client_name)
+        source=union_all(
+            select(Client.id.label('id'),label.label('name'),literal('client').label('kind'),Client.id.label('client_id')).where(keyword_any([Client.client_name,Client.client_short_name],keyword)),
+            select(SubClient.id.label('id'),child_label.label('name'),literal('sub_client').label('kind'),SubClient.parent_client_id.label('client_id')).where(keyword_any([SubClient.client_name,SubClient.client_short_name],keyword)),
+        ).subquery()
+        return [{**dict(row),'name':row['name'] or '未命名客户'} for row in db.execute(select(source).order_by(source.c.name,source.c.id).limit(limit)).mappings()]
     rows = db.query(Client.id, label.label('name')).filter(keyword_any([Client.client_name,Client.client_short_name], keyword)).order_by(label, Client.id).limit(limit).all()
     return [{'id': row.id, 'name': row.name or '未命名客户'} for row in rows]
 
@@ -434,7 +443,7 @@ class ReportCategoryCreate(BaseModel):
 
 class ReportCategoryGroupCreate(BaseModel):
     name: str = Field(min_length=1,max_length=20)
-    content: str = Field(min_length=1,max_length=80)
+    content: str = Field(default='',max_length=80)
 
 
 @reports_router.post('/category-groups', dependencies=[Depends(require_permission('reports:read'))])

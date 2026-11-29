@@ -1,6 +1,6 @@
 <template>
   <section class="received-reports">
-    <div class="filters"><el-input v-model="keyword" clearable placeholder="搜索姓名或账号，可输入多个关键词" aria-label="搜索报告姓名" @keyup.enter="query" /><el-select v-model="departmentId" filterable clearable placeholder="部门" aria-label="筛选报告部门" @change="query"><el-option v-for="department in directory.departments" :key="department.id" :value="department.id" :label="department.name" /></el-select><el-select v-model="senderId" filterable clearable placeholder="指定人员" aria-label="筛选发送报告人" @change="query"><el-option v-for="person in directory.people" :key="person.id" :value="person.id" :label="`${person.name}（${person.username}）`" /></el-select><el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
+    <div class="filters"><el-button @click="helpVisible=true">帮助</el-button><el-input v-model="keyword" clearable placeholder="搜索姓名或账号，可输入多个关键词" aria-label="搜索报告姓名" @keyup.enter="query" /><el-select v-model="departmentId" filterable clearable placeholder="部门" aria-label="筛选报告部门" @change="query"><el-option v-for="department in directory.departments" :key="department.id" :value="department.id" :label="department.name" /></el-select><el-select v-model="senderId" filterable clearable placeholder="指定人员" aria-label="筛选发送报告人" @change="query"><el-option v-for="person in directory.people" :key="person.id" :value="person.id" :label="`${person.name}（${person.username}）`" /></el-select><el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
     <el-tabs v-model="active"><el-tab-pane label="工作报告列表" name="reports">
       <div class="report-date-shortcuts" aria-label="工作报告快捷日期"><el-button v-for="preset in receivedReportDatePresets" :key="preset.key" :type="activeDatePreset===preset.key?'primary':'default'" :plain="activeDatePreset!==preset.key" @click="chooseDatePreset(preset.key)">{{preset.label}}</el-button><span>上周为周一至周日，上个月为完整自然月。</span></div>
       <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="query" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(open)">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
@@ -20,11 +20,12 @@
       </div>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
     </el-tab-pane><el-tab-pane label="空闲时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane><el-tab-pane v-if="directory.can_statistics" label="工作日缺报统计" name="statistics" lazy><ReportStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane></el-tabs>
+    <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <ReportReviewWindow v-for="(identity,index) in windows" :key="identity.id" :identity="identity" :index="index" :parallel="parallel" @close="windows=windows.filter(row=>row.id!==identity.id)" />
   </section>
 </template>
 <script setup>
-import {computed,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {getReceivedReports,getReportReviewDirectory} from '@/api/tasks'
 import {durationLabel} from '@/utils/workReportForm'
@@ -36,6 +37,8 @@ import ReportReviewWindow from './ReportReviewWindow.vue'
 import ReportCommunicationInbox from './ReportCommunicationInbox.vue'
 import ReportStatistics from './ReportStatistics.vue'
 import ReportIdleStatistics from './ReportIdleStatistics.vue'
+const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
+const helpVisible=ref(false)
 const directory=reactive({people:[],departments:[],can_statistics:false,can_supervise:false})
 const route=useRoute()
 const rows=ref([]),senderId=ref(''),departmentId=ref(''),keyword=ref(''),appliedKeyword=ref(''),dates=ref(defaultReceivedReportDateRange()),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),active=ref('reports'),selectedRows=ref([]),windows=ref([]),parallel=ref(false)

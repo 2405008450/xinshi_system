@@ -15,7 +15,8 @@
       <div v-show="pane !== 'summary'" class="chat-header-command-row" title="横向滚动查看更多操作" @mousedown.stop>
 
       <div class="chat-workspace__actions">
-        <ChatSessionQuickActions :project-id="projectId" :project-type="projectType" />
+        <ChatSessionQuickActions v-if="active&&projectId" :project-id="projectId" :project-type="projectType" />
+        <ChatWorkReportEntry v-if="active&&projectId" :project-id="projectId" :project-type="projectType" :title="title" :order-no="subtitle" />
         <ChatConversationMore :title="title" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :can-duplicate="['annotation','translation'].includes(projectType) && !!activeKey" @duplicate="emit('duplicate-window')" @multiple="emit('open-multiple')">
           <div id="chat-workspace-session-tools" class="chat-header-session-tools" />
         <ChatConversationParticipants menu-layout v-if="['translation', 'discussion'].includes(projectType) && projectId" :key="`${projectType}:${projectId}`" :project-id="projectId" :project-type="projectType" />
@@ -200,6 +201,7 @@ import ChatSessionHistory from './ChatSessionHistory.vue'
 import ChatListPagination from './ChatListPagination.vue'
 import ProjectMentionPopover from './ProjectMentionPopover.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
+import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'
 import ChatPinIcon from './ChatPinIcon.vue'
 import ChatSessionFolderTree from './ChatSessionFolderTree.vue'

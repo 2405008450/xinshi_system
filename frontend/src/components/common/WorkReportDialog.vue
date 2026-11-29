@@ -1,9 +1,11 @@
 <template>
-  <DraggableFormDialog v-if="modelValue" :model-value="modelValue" class="work-report-dialog" width="min(1600px, calc(100vw - 32px))" top="5vh" :z-index="100020" append-to-body :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
+  <el-config-provider :z-index="zIndex+2">
+  <DraggableFormDialog v-if="modelValue" :model-value="modelValue" class="work-report-dialog" width="min(1600px, calc(100vw - 32px))" top="5vh" :z-index="zIndex" append-to-body :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="我的工作报告" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="body"><DailyReportPanel ref="panel" :report-date="date" :footer-target="footer" :annotation-project="project" @update:report-date="date=$event" /></div>
     <template #footer><div ref="footer" class="work-report-dialog__actions" /><el-button @click="close">关闭</el-button></template>
   </DraggableFormDialog>
+  </el-config-provider>
 </template>
 <script setup>
 import {defineAsyncComponent,ref,watch} from 'vue'
@@ -12,7 +14,7 @@ import {reportBusinessDate} from '@/utils/workReportForm'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
-const props=defineProps({modelValue:Boolean,project:{type:Object,default:null}})
+const props=defineProps({modelValue:Boolean,zIndex:{type:Number,default:100020},project:{type:Object,default:null}})
 const emit=defineEmits(['update:modelValue'])
 const DailyReportPanel=defineAsyncComponent(()=>import('@/views/schedule/components/DailyReportPanel.vue'))
 const date=ref(reportBusinessDate()),body=ref(),footer=ref(),panel=ref()

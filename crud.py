@@ -2206,19 +2206,21 @@ def _apply_translation_project_filters(
             keyword = str(descriptor.get("value") or "").strip()
             if keyword:
                 from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
-                pattern = f"%{keyword}%"
-                confirmed_arrangement = db_exists().where(and_(
-                    ManuscriptArrangement.translation_project_id == TranslationProject.id,
-                    ManuscriptArrangement.status != "cancelled",
-                    keyword_ilike(ManuscriptArrangement.translator_name_snapshot, pattern),
-                    ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
-                    ManuscriptDispatch.status != "cancelled",
-                    ManuscriptDispatch.confirmed_at.is_not(None),
-                ))
-                query = query.filter(or_(
-                    TranslationProject.translator.has(keyword_ilike(Translator.translator_name, pattern)),
-                    confirmed_arrangement,
-                ))
+                from search_matching import search_terms
+                for _search_term in search_terms(keyword):
+                    pattern = f"%{_search_term}%"
+                    confirmed_arrangement = db_exists().where(and_(
+                        ManuscriptArrangement.translation_project_id == TranslationProject.id,
+                        ManuscriptArrangement.status != "cancelled",
+                        keyword_ilike(ManuscriptArrangement.translator_name_snapshot, pattern),
+                        ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
+                        ManuscriptDispatch.status != "cancelled",
+                        ManuscriptDispatch.confirmed_at.is_not(None),
+                    ))
+                    query = query.filter(or_(
+                        TranslationProject.translator.has(keyword_ilike(Translator.translator_name, pattern)),
+                        confirmed_arrangement,
+                    ))
         elif field == "translator_id":
             translator_ids = descriptor.get("value") or []
             if not isinstance(translator_ids, (list, tuple, set)):

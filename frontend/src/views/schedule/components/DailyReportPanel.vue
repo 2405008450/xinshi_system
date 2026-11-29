@@ -18,10 +18,12 @@
         </span>
       </div>
       <div class="toolbar-actions">
+        <el-button size="small" @click="helpVisible=true">帮助</el-button>
+        <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制指定日期报告至今日</el-button>
+        <el-button v-if="reportDate!==copyToday()" size="small" :disabled="loading||saving" :loading="copying" @click="copyToToday(reportDate)">复制本日报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
         <el-button v-if="editable" size="small" @click="sheetRef?.add()">新增一行</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
-          <el-button v-if="editable&&!amending" size="small" type="primary" plain :loading="saving || validating" @click="save(false)">保存草稿</el-button>
           <el-button v-if="editable" size="small" type="success" :loading="saving || validating" @click="save(true)">{{amending?'保存一次修订':'确认报告'}}</el-button>
         </Teleport>
         <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="loadReport(false)">取消修订</el-button>
@@ -69,23 +71,31 @@
       </el-collapse-transition>
     </section>
 
+    <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
+    <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
+      <p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p>
+      <el-date-picker v-model="copySourceDate" type="date" value-format="YYYY-MM-DD" :clearable="false" aria-label="复制来源日期" />
+      <template #footer><el-button :disabled="copying" @click="copyPickerVisible=false">取消</el-button><el-button type="primary" :loading="copying" :disabled="!copySourceDate||copySourceDate===copyToday()" @click="copyToToday(copySourceDate)">复制至今日</el-button></template>
+    </DraggableFormDialog>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import {appendCopiedReportRows} from '@/utils/copyWorkReport'
 import DailyReportEditor from './DailyReportEditor.vue'
 import ReportIdleTime from './ReportIdleTime.vue'
 import ReportDailyNotices from './ReportDailyNotices.vue'
 import ReportFeedbackPanel from './ReportFeedbackPanel.vue'
 import ReportRevisionHistory from './ReportRevisionHistory.vue'
 import {subscribe} from '@/utils/realtimeSocket'
-import {readCloudDraft,queueCloudDraft,saveCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
+import {readCloudDraft,queueCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
 import {chooseDraft} from '@/utils/draftRecovery'
 import {createAutoDraftStore} from '@/utils/autoDraftStore'
 import {mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
-import { formatBusinessDateTimeMinute } from '@/utils/dateTime'
+import { formatBusinessDateTimeMinute,businessDateTimeInputValue } from '@/utils/dateTime'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { projectTypeNames } from '@/utils/projectIdentity'
 import {
@@ -97,6 +107,8 @@ import {
 } from '@/api/tasks'
 
 
+const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
+const helpVisible=ref(false)
 const props = defineProps({ reportDate: { type: String, required: true }, initialFieldWork: Object, footerTarget: Object, annotationProject: Object })
 const emit = defineEmits(['status-change','update:report-date','annotation-project-applied'])
 const loading = ref(false)
@@ -112,7 +124,7 @@ const sheetRef = ref(null)
 const hasLunchWork = ref(false)
 const localDraftError=ref('')
 const reportCloud=computed(()=>cloudDraftStatus('work-report',props.reportDate))
-const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：本机即时备份，云端约3秒')
+const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：停止编辑400毫秒后保存本机草稿，约3秒同步云端')
 const idleTimeRef=ref()
 const report = reactive({idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [] })
 watch(() => report.items, items => { hasLunchWork.value = items.some(item => item.display_metadata?.lunch_overtime === true) }, { flush: 'sync' })
@@ -179,6 +191,41 @@ async function loadReport(refresh = false) {
   }catch(error){if(sequence===loadSequence&&error?.code!=='ERR_CANCELED'){loadedDate.value='';ElMessage.error(error?.detail||'加载工作报告失败')}}
   finally{if(sequence===loadSequence)loading.value=false}
 }
+function copyToday(){return businessDateTimeInputValue().slice(0,10)}
+const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false)
+function openCopyPicker(){copySourceDate.value=shiftReportDate(copyToday(),-1);copyPickerVisible.value=true}
+async function copyToToday(sourceDate){
+ if(copying.value||loading.value||saving.value)return
+ const today=copyToday()
+ if(!sourceDate||sourceDate===today){ElMessage.warning('请选择今日以外的报告日期');return}
+ copying.value=true
+ try{
+  cacheDraft()
+  const source=sourceDate===props.reportDate?{items:sheetRef.value?.getRows()||report.items}:await previewDailyReport(sourceDate,false)
+  let sourceLocal
+  try{sourceLocal=JSON.parse(localStorage.getItem(draftKey(sourceDate))||'null')}catch{}
+  const sourceCloud=sourceDate===props.reportDate?null:await readCloudDraft('work-report',sourceDate).catch(()=>null)
+  const sourceDraft=sourceDate===props.reportDate?null:chooseDraft(sourceLocal,sourceCloud)
+  const sourceItems=source.status==='finalized'?source.items:sourceDraft?.items||source.items||[]
+  const currentToday=props.reportDate===today&&loadedDate.value===today
+  const target=currentToday?{...report,items:sheetRef.value?.getRows()||report.items}:await previewDailyReport(today,false)
+  if(target.status==='finalized'&&!(currentToday&&amending.value)){ElMessage.warning('今日报告已确认，请先在今日报告中开启允许的修订，再复制任务');return}
+  let local
+  try{local=JSON.parse(localStorage.getItem(draftKey(today))||'null')}catch{}
+  const cloud=currentToday?null:await readCloudDraft('work-report',today).catch(()=>null)
+  const previous=currentToday?autoDraftPayload(today):chooseDraft(local,cloud)||target
+  const result=appendCopiedReportRows(previous.items||[],sourceItems)
+  if(!result.count){ElMessage.info('所选日期没有可复制的工作任务');return}
+  if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
+  else{
+   const snapshot={report_date:today,items:result.rows,supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
+   emit('update:report-date',today)
+  }
+  copyPickerVisible.value=false
+  ElMessage.success(`已追加 ${result.count} 项工作任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再确认报告`)
+ }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'复制未完成，请重试'))}finally{copying.value=false}
+}
 const editorContext=reactive({user_name:'',departments:[]})
 const owner=localStorage.getItem('user_id')||'anonymous'
 const historyKey=`daily-report-task-history:${owner}`
@@ -242,6 +289,10 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   }
   handledAnnotationProject = project
   const rows = sheetRef.value.getRows()
+  if(project.conversationName){
+    const row=newReportRow();updateRowTypes(row,['非项目工作']);row.progress_content=project.conversationName
+    report.items=[...rows,row];await nextTick();onEditorChange(Math.max(1,dirtyCount.value));emit('annotation-project-applied','conversation');return
+  }
   const type = project.type || 'annotation'
   const category = projectTypeNames[type]
   let index = rows.findIndex(row => row.source_type === 'manual' &&
@@ -255,7 +306,7 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   }
   const row = rows[index]
   if (!row.task_name?.trim()) row.task_name = Array.from(project.name).slice(0, 255).join('')
-  Object.assign(row.display_metadata, { selected_project_type: category, selected_project_name: project.name, order_no: project.orderNo || row.display_metadata.order_no || '' })
+  Object.assign(row.display_metadata, { selected_project_type: category, selected_project_name: project.name, order_no: project.orderNo || row.display_metadata.order_no || '',client_name:project.clientName||'',client_source:'project' })
   if (project.id) row.display_metadata.project_id = project.id
   if (type === 'annotation' && project.id) row.display_metadata.chat_annotation_project_id = project.id
   report.items = rows
@@ -265,7 +316,10 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   await sheetRef.value?.focusReportRow(index, 'textarea[aria-label$="具体任务"]')
 }, { flush: 'post' })
 
+let localDraftTimer
+function scheduleLocalDraft(){clearTimeout(localDraftTimer);const date=props.reportDate;localDraftTimer=setTimeout(()=>{if(date===props.reportDate)cacheDraft(date)},400)}
 function cacheDraft(date=props.reportDate,force=false){
+ clearTimeout(localDraftTimer)
  if((report.status==='finalized'&&!amending.value)||loadedDate.value!==date||(!force&&!hasUnsavedChanges.value))return
  const value=autoDraftPayload(date)
  let snapshot={...value,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
@@ -278,14 +332,14 @@ function cacheDraft(date=props.reportDate,force=false){
  queueCloudDraft('work-report',date,snapshot)
  return snapshot
 }
-function onIdleChange(){submitNotice.value='';supplementDirty.value=true;cacheDraft()}
+function onIdleChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
 function onEditorChange(count){
   submitNotice.value=''
   dirtyCount.value=count
   // el-input 的 input 事件早于 update:modelValue，等待该轮赋值后再备份。
   nextTick(()=>{
     hasLunchWork.value=(sheetRef.value?.getRows()||report.items).some(item=>item.display_metadata?.lunch_overtime===true)
-    cacheDraft()
+    scheduleLocalDraft()
   })
 }
 function changeDate(date){if(!date||date===props.reportDate)return;cacheDraft();emit('update:report-date',date)}
@@ -306,7 +360,6 @@ function reportPayload() {
 }
 
 async function save(finalize) {
-  if (!finalize) return saveEditDraft()
   if (saving.value || validating.value) return
   if (loading.value || !editable.value) {
     submissionNotice('当前报告尚未加载完成或已确认，请等待加载完成后再操作')
@@ -372,28 +425,6 @@ async function save(finalize) {
       submissionNotice('保存或提交未完成：' + getLocalizedErrorMessage(error, '请求失败，请稍后重试'), 'error')
     }
   } finally { saving.value = false; validating.value = false }
-}
-
-async function saveEditDraft() {
-  if(saving.value||validating.value||loading.value||!editable.value)return
-  const date=props.reportDate
-  saving.value=true
-  submitNotice.value=''
-  try{
-    const snapshot=cacheDraft(date,true)
-    if(!snapshot)throw new Error('当前日期的报告尚未准备好，请稍后重试')
-    await saveCloudDraft('work-report',date,snapshot)
-    submissionNotice(`草稿已保存，报告日期：${date}，未填写完整的内容也已保留，刷新后可继续填写`,'success')
-  }catch(error){
-    submissionNotice('云端草稿保存未完成：'+getLocalizedErrorMessage(error,'请稍后重试')+
-      (localDraftError.value?'；'+localDraftError.value:'；本机已备份当前内容'),'error')
-  }finally{saving.value=false}
-}
-
-function submissionNotice(message, type = 'warning') {
-  submitNotice.value = message
-  submitNoticeType.value = type
-  ElMessage({ message, type })
 }
 
 async function downloadReport() {
