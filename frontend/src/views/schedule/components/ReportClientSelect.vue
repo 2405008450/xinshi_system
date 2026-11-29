@@ -1,6 +1,6 @@
 <template>
   <div class="report-client-select">
-    <el-autocomplete v-model="query" :fetch-suggestions="search" value-key="name" :debounce="400" :aria-label="label" placeholder="搜索并选定客户全称或简称" clearable @focus="editing=true" @input="typed" @select="selected" @blur="checkIntent" @clear="clear" @keyup.enter="checkIntent"><template #default="{item}"><span>{{item.name}}</span><small v-if="item.kind==='sub_client'">子客户</small></template></el-autocomplete>
+    <el-autocomplete v-model="query" :fetch-suggestions="search" value-key="name" :debounce="400" :aria-label="label" placeholder="选填：搜索并选定已有客户" clearable @focus="editing=true" @input="typed" @select="selected" @blur="checkIntent" @clear="clear" @keyup.enter="checkIntent"><template #default="{item}"><span>{{item.name}}</span><small v-if="item.kind==='sub_client'">子客户</small></template></el-autocomplete>
     <small v-if="error" role="alert">{{error}}</small>
   </div>
 </template>

@@ -13,4 +13,4 @@ const props=defineProps({modelValue:Boolean})
 const emit=defineEmits(['update:modelValue'])
 const visible=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 </script>
-<style>.work-report-help.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.work-report-help .el-dialog__body{flex:1;min-height:0;overflow:auto}.work-report-help .el-dialog__header,.work-report-help .el-dialog__footer{flex:none}</style>
+<style>.work-report-help.el-dialog{display:flex;flex-direction:column;height:90vh;max-height:90vh;overflow:hidden}.work-report-help .el-dialog__body{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}.work-report-help .project-operation-help{flex:1;min-height:0}.work-report-help .el-dialog__header,.work-report-help .el-dialog__footer{flex:none}</style>

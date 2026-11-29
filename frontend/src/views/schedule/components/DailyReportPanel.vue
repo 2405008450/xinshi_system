@@ -1,7 +1,7 @@
 <template>
   <div class="daily-report-panel" data-auto-draft="off">
     <div class="report-identity">
-      <div class="report-date"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">前一天</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">后一天</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button></div>
+      <div class="report-date"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">上一日</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">下一日</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button></div>
       <div>姓名：<strong>{{editorContext.user_name||report.user_name||'-'}}</strong></div><div class="report-departments">部门：<el-tag v-for="name in editorContext.departments" :key="name" effect="plain">{{name}}</el-tag><span v-if="!editorContext.departments.length">未设置部门</span></div>
     </div>
     <div class="report-toolbar">
@@ -19,22 +19,22 @@
       </div>
       <div class="toolbar-actions">
         <el-button size="small" @click="helpVisible=true">帮助</el-button>
-        <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制指定日期报告至今日</el-button>
-        <el-button v-if="reportDate!==copyToday()" size="small" :disabled="loading||saving" :loading="copying" @click="copyToToday(reportDate)">复制本日报告至今日</el-button>
+        <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制工作报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
-        <el-button v-if="editable" size="small" @click="sheetRef?.add()">新增一行</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
-          <el-button v-if="editable" size="small" type="success" :loading="saving || validating" @click="save(true)">{{amending?'保存一次修订':'确认报告'}}</el-button>
+          <el-button v-if="editable" size="small" type="success" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(true)">{{amending?'保存修改':'确认报告'}}</el-button>
         </Teleport>
-        <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="loadReport(false)">取消修订</el-button>
+        <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="cancelAmendment">取消本次修改</el-button>
         <el-button size="small" :disabled="report.status !== 'finalized'" :loading="exporting" @click="downloadReport">导出 Excel</el-button>
       </div>
     </div>
 
+    <el-alert v-if="amending" title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" />
     <div class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
+    <el-alert v-if="validationIssues.length" title="以下内容尚未填写完整，请补充后再次提交" type="error" :closable="false"><ul><li v-for="issue in validationIssues" :key="issue">{{issue}}</li></ul></el-alert>
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
-    <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" @change="onIdleChange" />
+    <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
     <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" @remember="rememberTask" />
 
     <ReportRevisionHistory v-if="report.id" :report-id="report.id" :version="report.amendment_used" />
@@ -74,8 +74,10 @@
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
       <p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p>
-      <el-date-picker v-model="copySourceDate" type="date" value-format="YYYY-MM-DD" :clearable="false" aria-label="复制来源日期" />
-      <template #footer><el-button :disabled="copying" @click="copyPickerVisible=false">取消</el-button><el-button type="primary" :loading="copying" :disabled="!copySourceDate||copySourceDate===copyToday()" @click="copyToToday(copySourceDate)">复制至今日</el-button></template>
+      <el-radio-group v-model="copySourceMode" aria-label="复制来源"><el-radio value="date">指定日期的工作报告</el-radio><el-radio value="current">当前界面的工作报告</el-radio></el-radio-group>
+      <p v-if="copySourceMode==='current'">当前报告日期：{{reportDate}}。复制当前界面中的任务内容；今日报告不能重复复制到今日。</p>
+      <el-date-picker v-else v-model="copySourceDate" type="date" value-format="YYYY-MM-DD" :clearable="false" aria-label="复制来源日期" />
+      <template #footer><el-button :disabled="copying" @click="copyPickerVisible=false">取消</el-button><el-button type="primary" :loading="copying" :disabled="!effectiveCopyDate||effectiveCopyDate===copyToday()" @click="copyToToday(effectiveCopyDate)">复制至今日</el-button></template>
     </DraggableFormDialog>
   </div>
 </template>
@@ -91,7 +93,7 @@ import ReportDailyNotices from './ReportDailyNotices.vue'
 import ReportFeedbackPanel from './ReportFeedbackPanel.vue'
 import ReportRevisionHistory from './ReportRevisionHistory.vue'
 import {subscribe} from '@/utils/realtimeSocket'
-import {readCloudDraft,queueCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
+import {readCloudDraft,clearCloudDraft,queueCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
 import {chooseDraft} from '@/utils/draftRecovery'
 import {createAutoDraftStore} from '@/utils/autoDraftStore'
 import {mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
@@ -114,8 +116,14 @@ const emit = defineEmits(['status-change','update:report-date','annotation-proje
 const loading = ref(false)
 const saving = ref(false)
 const validating = ref(false)
+const validationIssues=ref([])
 const submitNotice = ref('')
 const submitNoticeType = ref('warning')
+function submissionNotice(message,type='warning'){
+  submitNotice.value=message
+  submitNoticeType.value=type
+  ElMessage({message,type,duration:type==='success'?4000:6000})
+}
 const exporting = ref(false)
 const dirtyCount = ref(0)
 const supplementDirty = ref(false)
@@ -192,8 +200,9 @@ async function loadReport(refresh = false) {
   finally{if(sequence===loadSequence)loading.value=false}
 }
 function copyToday(){return businessDateTimeInputValue().slice(0,10)}
-const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false)
-function openCopyPicker(){copySourceDate.value=shiftReportDate(copyToday(),-1);copyPickerVisible.value=true}
+const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false),copySourceMode=ref('date')
+const effectiveCopyDate=computed(()=>copySourceMode.value==='current'?props.reportDate:copySourceDate.value)
+function openCopyPicker(){copySourceDate.value=shiftReportDate(copyToday(),-1);copySourceMode.value='date';copyPickerVisible.value=true}
 async function copyToToday(sourceDate){
  if(copying.value||loading.value||saving.value)return
  const today=copyToday()
@@ -359,6 +368,39 @@ function reportPayload() {
   }
 }
 
+async function cancelAmendment(){
+ if(saving.value||loading.value||validating.value)return
+ try{await ElMessageBox.confirm('取消后将恢复上次已提交的报告，本次尚未提交的修改将被舍弃。是否继续？','取消本次修改',{type:'warning'})}catch{return}
+ const date=props.reportDate;loading.value=true
+ try{const data=await previewDailyReport(date,false);if(date!==props.reportDate)return
+ clearTimeout(localDraftTimer);amending.value=false
+ try{localStorage.removeItem(draftKey(date))}catch{}
+ clearCloudDraft('work-report',date);applyReport(data);validationIssues.value=[];submitNotice.value=''
+ }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'取消修改失败，当前内容已保留'))}finally{loading.value=false}
+}
+
+async function validateTaskSheet(){
+ validationIssues.value=[]
+  try {
+      if (!sheetRef.value || !await sheetRef.value.validate()) {
+        throw new Error('请检查工作报告必填内容')
+      }
+    } catch (error) {
+      validationIssues.value=error&&!(error instanceof Error)?[...new Set(Object.entries(error).flatMap(([field,issues])=>(Array.isArray(issues)?issues:[]).map(issue=>{const index=field.match(/^rows\.(\d+)\./)?.[1];return `${index===undefined?'':`第${Number(index)+1}行：`}${issue.message}`})))]:[]
+      const firstField = error && !(error instanceof Error)
+        ? Object.entries(error).find(([, issues]) => Array.isArray(issues) && issues.length)
+        : null
+      const index = firstField?.[0].match(/^rows\.(\d+)\./)?.[1]
+      const detail = firstField?.[1]?.[0]?.message
+      const message = detail
+        ? `${index === undefined ? '' : '第' + (Number(index) + 1) + '行：'}${detail}`
+        : getLocalizedErrorMessage(error, '请补全任务类型、具体任务、工作量、单位和耗时')
+      submissionNotice('尚未提交：' + message)
+      return false
+    }
+ return true
+}
+
 async function save(finalize) {
   if (saving.value || validating.value) return
   if (loading.value || !editable.value) {
@@ -369,32 +411,10 @@ async function save(finalize) {
   const amendment = amending.value
   validating.value = true
   submitNotice.value = ''
+  validationIssues.value = []
   cacheDraft(date,true)
   try {
-    try {
-      if (!idleTimeRef.value || !await idleTimeRef.value.validate()) {
-        throw new Error('请填写空闲时间并确认声明')
-      }
-    } catch {
-      submissionNotice('尚未提交：请填写空闲时间并确认声明')
-      return
-    }
-    try {
-      if (!sheetRef.value || !await sheetRef.value.validate()) {
-        throw new Error('请检查工作报告必填内容')
-      }
-    } catch (error) {
-      const firstField = error && !(error instanceof Error)
-        ? Object.entries(error).find(([, issues]) => Array.isArray(issues) && issues.length)
-        : null
-      const index = firstField?.[0].match(/^rows\.(\d+)\./)?.[1]
-      const detail = firstField?.[1]?.[0]?.message
-      const message = detail
-        ? `${index === undefined ? '' : '第' + (Number(index) + 1) + '行：'}${detail}`
-        : getLocalizedErrorMessage(error, '请补全任务类型、具体任务、工作量、单位和耗时')
-      submissionNotice('尚未提交：' + message)
-      return
-    }
+    if(!await validateTaskSheet())return
     if (date !== props.reportDate) {
       submissionNotice('报告日期已变化，请核对当前日期后重新提交')
       return
@@ -402,6 +422,14 @@ async function save(finalize) {
     const payload = reportPayload()
     if (payload.items.some(item => !item.task_type?.trim() || (requiresProjectIdentity(item)&&!item.task_name?.trim()) || !item.progress_content?.trim())) {
       submissionNotice('尚未提交：请补全任务类型、具体任务及必填的项目名称')
+      return
+    }
+    try {
+      if (!idleTimeRef.value || !await idleTimeRef.value.validate()) {
+        throw new Error('请填写空闲时间并确认声明')
+      }
+    } catch {
+      submissionNotice('尚未提交：请填写空闲时间并确认声明')
       return
     }
     if (finalize) await ElMessageBox.confirm(`报告日期：${date}。`+(amending.value?'保存后将更新已提交的工作报告，并用完本日报告的一次修改机会，修改记录对查看人可见。是否保存？':'确认后将保存并发送该日期的工作报告，接收人可在系统「查看工作报告」中查看。确认后仅有一次修订机会，是否继续？'), '确认报告', { type: 'warning' })
