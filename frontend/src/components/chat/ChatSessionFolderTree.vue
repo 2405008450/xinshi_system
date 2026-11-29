@@ -11,6 +11,10 @@
         <span>{{ child.name }}</span><small>{{ count(child.id) }}</small><b v-if="mentionCount(child.id)" :aria-label="`${mentionCount(child.id)} 条未读提及`">{{ mentionCount(child.id) > 99 ? '99+' : mentionCount(child.id) }}</b>
       </button>
     </div>
+    <div v-if="expanded.has('personal:root')" class="chat-folder-chips__personal" v-show="selected === 'personal:root'">
+      <button type="button" class="chat-folder-tree__act-btn" @click="startPersonal">新建个人文件夹</button>
+      <ChatPersonalFolders ref="personalFolders" :selected="selected === 'personal:root'" @open="emit('open-conversation',$event)" @count="personalCount=$event" @select="emit('personal-select',$event)" />
+    </div>
   </section>
   <section v-else ref="panel" class="chat-folder-tree" aria-label="会话分组" :style="{ height: `${panelHeight}px` }">
     <div class="chat-folder-tree__heading">
@@ -25,30 +29,32 @@
     </div>
     <p v-if="categories.canManage && !categories.hierarchyReady" class="chat-folder-tree__hint">分类管理暂未就绪，请联系系统管理员</p>
     <div class="chat-folder-tree__scroll">
-      <button type="button" class="chat-folder-tree__all" :aria-pressed="!selected" @click="$emit('select', '')">全部分组</button>
+      <div class="chat-folder-tree__all-tools"><button type="button" class="chat-folder-tree__all chat-folder-tree__all-toggle" :disabled="!!editing||saving" :aria-expanded="!!expanded.size" @click.stop="toggleAll">全部分组<small>（{{ expanded.size ? '折叠' : '展开' }}）</small></button></div>
       <div v-for="root in roots" :key="root.id" class="chat-folder-tree__branch" :style="{'--folder-tint': folderTint(root)}">
-        <div class="chat-folder-tree__row" :data-folder-row="root.id" :class="{ 'is-active': selected === root.id, 'is-locate-flash': flashedFolderId === root.id, 'drop-before': dropTarget === root.id && dropSide === 'before', 'drop-after': dropTarget === root.id && dropSide === 'after' }" @dragstart.stop="beginDrag($event, root.id)" @dragover.prevent="dragOver($event, root.id)" @drop.stop.prevent="drop(root.id)" @dragend="endDrag" @contextmenu="openProjects($event, root)" @keydown.shift.f10="openProjects($event, root)">
+        <div class="chat-folder-tree__row" :data-folder-row="root.id" @click.stop="clickRow($event,root)" :class="{ 'is-active': selected === root.id, 'is-locate-flash': flashedFolderId === root.id, 'drop-before': dropTarget === root.id && dropSide === 'before', 'drop-after': dropTarget === root.id && dropSide === 'after' }" @dragstart.stop="beginDrag($event, root.id)" @dragover.prevent="dragOver($event, root.id)" @drop.stop.prevent="drop(root.id)" @dragend="endDrag" @contextmenu="openProjects($event, root)" @keydown.shift.f10="openProjects($event, root)">
           <button v-if="!root.isConversation" type="button" class="chat-folder-tree__toggle" :aria-label="`${expanded.has(root.id) ? '收起' : '展开'}${root.name}`" :aria-expanded="expanded.has(root.id)" @click="toggle(root.id)"><el-icon><ArrowDown v-if="expanded.has(root.id)" /><ArrowRight v-else /></el-icon></button>
           <span v-else class="chat-folder-tree__toggle" aria-hidden="true"><el-icon v-if="root.isConversation"><ChatDotRound /></el-icon><template v-else>#</template></span>
           <span class="chat-folder-tree__grip" :draggable="!editing" @pointerdown="beginPointerDrag($event,root.id)" role="button" tabindex="0" :aria-label="`拖动调整${root.name}顺序`" title="拖动调整顺序，Alt+↑/↓ 微调" @keydown.alt.up.prevent="moveBy(root.id,-1)" @keydown.alt.down.prevent="moveBy(root.id,1)">⠿</span>
-          <button type="button" class="chat-folder-tree__name" :aria-pressed="selected === root.id" :data-folder-id="root.id" :aria-haspopup="root.id === annotationFolderId ? 'dialog' : undefined" :title="root.id === annotationFolderId ? '右键搜索标注项目，加入会话' : undefined" @click="openChild(root)"><span class="chat-folder-tree__label">{{ root.name }}</span><span class="chat-folder-tree__badges"><b v-if="mentionCount(root.id)" class="chat-folder-tree__mention" :aria-label="`${mentionCount(root.id)} 条未读提及`" role="button" tabindex="0" @click.stop.prevent="emit('unread',root.id)" @keydown.enter.stop.prevent="emit('unread',root.id)" @keydown.space.stop.prevent="emit('unread',root.id)">{{ mentionCount(root.id) > 99 ? '99+' : mentionCount(root.id) }}</b><small v-if="!root.isConversation" class="chat-folder-tree__count" :aria-label="`${count(root.id)} 个对话`">{{ count(root.id) }}</small></span></button>
-          <span v-if="categories.canManage && (!root.isConversation || !root.builtin)" class="chat-folder-tree__row-actions" @click.stop>
+          <button type="button" class="chat-folder-tree__name" :aria-pressed="selected === root.id" :data-folder-id="root.id" :aria-haspopup="root.id === annotationFolderId ? 'dialog' : undefined" :title="root.id === annotationFolderId ? '右键搜索标注项目，加入会话' : undefined" @click.stop="openChild(root)"><span class="chat-folder-tree__label">{{ root.name }}</span><span class="chat-folder-tree__badges"><b v-if="mentionCount(root.id)" class="chat-folder-tree__mention" :aria-label="`${mentionCount(root.id)} 条未读提及`" role="button" tabindex="0" @click.stop.prevent="emit('unread',root.id)" @keydown.enter.stop.prevent="emit('unread',root.id)" @keydown.space.stop.prevent="emit('unread',root.id)">{{ mentionCount(root.id) > 99 ? '99+' : mentionCount(root.id) }}</b><small v-if="!root.isConversation" class="chat-folder-tree__count" :aria-label="`${count(root.id)} 个对话`">{{ count(root.id) }}</small></span></button>
+          <span v-if="categories.canManage && !root.isPersonal && (!root.isConversation || !root.builtin)" class="chat-folder-tree__row-actions" @click.stop>
             <button v-if="!root.isConversation" type="button" class="chat-folder-tree__act-btn" :disabled="!!editing || !categories.hierarchyReady" :aria-label="`在${root.name}下新建${root.id === resourceFolderId ? '讨论' : '会话'}`" :title="root.id === resourceFolderId ? '新建讨论' : '创建会话'" @click="start(root.id, null, true)"><el-icon><Plus /></el-icon></button>
             <button v-if="!root.isConversation" type="button" class="chat-folder-tree__act-btn" :disabled="!!editing || !categories.hierarchyReady" :aria-label="`在${root.name}下创建二级菜单`" title="创建二级菜单" @click="start(root.id, null, false, true)"><el-icon><FolderAdd /></el-icon></button>
             <button v-if="!root.builtin" type="button" class="chat-folder-tree__act-btn" :disabled="!!editing" :aria-label="`重命名${root.name}`" title="重命名" @click="start(root.parentKey, root)"><el-icon><Edit /></el-icon></button>
             <button v-if="!root.builtin && !root.deletionProtected" type="button" class="chat-folder-tree__act-btn is-danger" :disabled="!!editing || saving" :aria-label="`${root.isConversation ? '删除会话' : '移除'}${root.name}`" title="删除" @click="remove(root)"><el-icon><Close /></el-icon></button>
           </span>
+          <button v-if="root.isPersonal" type="button" class="chat-folder-tree__act-btn" @click.stop="startPersonal" title="新建个人文件夹" aria-label="新建个人文件夹"><el-icon><FolderAdd /></el-icon></button>
         </div>
         <div v-if="expanded.has(root.id) || editing?.parentKey === root.id" class="chat-folder-tree__children">
+          <ChatPersonalFolders v-if="root.isPersonal" ref="personalFolders" :selected="selected === 'personal:root'" :expand-all="personalExpandAll" :expand-revision="personalExpandRevision" @open="emit('open-conversation',$event)" @count="personalCount=$event" @select="emit('personal-select',$event)"/>
           <template v-for="(child, childIndex) in displayedChildren(root.id)" :key="child.id">
           <el-button v-if="child.isTechnicalEntry" link class="chat-technical-entry" @click="technicalPicker.open()">技术需求</el-button>
           <button v-else-if="child.isArchiveToggle" type="button" class="chat-folder-tree__archive-toggle" :aria-expanded="archivedExpanded.has(root.id)" title="超过 30 天且无活跃会话的日期已自动折叠；历史群聊可在「全部」或搜索中查看" @click="toggleArchived(root.id)">
             <el-icon><ArrowDown v-if="archivedExpanded.has(root.id)" /><ArrowRight v-else /></el-icon>
             <span>历史日期（{{ child.count }} 个已归档）</span>
           </button>
-          <div v-else class="chat-folder-tree__row" :data-folder-row="child.id" :class="{ 'is-active': selected === child.id, 'is-locate-flash': flashedFolderId === child.id, 'is-subgroup': child.id === annotationStatusGroupId, 'is-nested': child.parentKey !== root.id, 'is-archived': child.isArchivedDate, 'is-stripe': childIndex % 2 === 1, 'drop-before': dropTarget === child.id && dropSide === 'before', 'drop-after': dropTarget === child.id && dropSide === 'after' }" @contextmenu="openCategoryMenu($event, child)" @keydown.shift.f10="openCategoryMenu($event, child)" @dragstart.stop="beginDrag($event, child.id)" @dragover.prevent="dragOver($event, child.id)" @drop.stop.prevent="drop(child.id)" @dragend="endDrag">
+          <div v-else class="chat-folder-tree__row" :data-folder-row="child.id" @click.stop="clickRow($event,child)" :class="{ 'is-active': selected === child.id, 'is-locate-flash': flashedFolderId === child.id, 'is-subgroup': child.id === annotationStatusGroupId, 'is-nested': child.parentKey !== root.id, 'is-archived': child.isArchivedDate, 'is-stripe': childIndex % 2 === 1, 'drop-before': dropTarget === child.id && dropSide === 'before', 'drop-after': dropTarget === child.id && dropSide === 'after' }" @contextmenu="openCategoryMenu($event, child)" @keydown.shift.f10="openCategoryMenu($event, child)" @dragstart.stop="beginDrag($event, child.id)" @dragover.prevent="dragOver($event, child.id)" @drop.stop.prevent="drop(child.id)" @dragend="endDrag">
             <button v-if="children(child.id).length" type="button" class="chat-folder-tree__toggle" :aria-expanded="expanded.has(child.id)" :aria-label="`${expanded.has(child.id) ? '收起' : '展开'}${child.name}`" @click="toggle(child.id)"><el-icon><ArrowDown v-if="expanded.has(child.id)" /><ArrowRight v-else /></el-icon></button><span v-if="!child.builtin && !child.fixedTop" class="chat-folder-tree__grip" :draggable="!editing && !child.builtin" @pointerdown="beginPointerDrag($event,child.id)" role="button" tabindex="0" :aria-label="`拖动调整${child.name}顺序`" title="拖动调整顺序，Alt+↑/↓ 微调" @keydown.alt.up.prevent="moveBy(child.id,-1)" @keydown.alt.down.prevent="moveBy(child.id,1)">⠿</span>
-            <button type="button" class="chat-folder-tree__name" :data-folder-id="child.id" :title="child.name" :aria-pressed="selected === child.id" @click="openChild(child)"><el-icon v-if="child.statusIcon" aria-hidden="true"><component :is="statusIcons[child.statusIcon]" /></el-icon><el-icon v-else-if="child.ruleKey === 'project-status'" aria-hidden="true"><Folder /></el-icon><el-icon v-else-if="child.conversationIcon" aria-hidden="true"><component :is="statusIcons[child.conversationIcon]" /></el-icon><el-icon v-else-if="child.isConversation"><ChatDotRound /></el-icon><span class="chat-folder-tree__label">{{ child.name }}</span><span class="chat-folder-tree__badges"><b v-if="mentionCount(child.id)" class="chat-folder-tree__mention" :aria-label="`${mentionCount(child.id)} 条未读提及`" role="button" tabindex="0" @click.stop.prevent="emit('unread',child.id)" @keydown.enter.stop.prevent="emit('unread',child.id)" @keydown.space.stop.prevent="emit('unread',child.id)">{{ mentionCount(child.id) > 99 ? '99+' : mentionCount(child.id) }}</b><small v-if="!child.isConversation" class="chat-folder-tree__count" :aria-label="`${count(child.id)} 个对话`">{{ count(child.id) }}</small></span></button>
+            <button type="button" class="chat-folder-tree__name" :data-folder-id="child.id" :title="child.name" :aria-pressed="selected === child.id" @click.stop="openChild(child)"><el-icon v-if="child.statusIcon" aria-hidden="true"><component :is="statusIcons[child.statusIcon]" /></el-icon><el-icon v-else-if="child.ruleKey === 'project-status'" aria-hidden="true"><Folder /></el-icon><el-icon v-else-if="child.conversationIcon" aria-hidden="true"><component :is="statusIcons[child.conversationIcon]" /></el-icon><el-icon v-else-if="child.isConversation"><ChatDotRound /></el-icon><span class="chat-folder-tree__label">{{ child.name }}</span><span class="chat-folder-tree__badges"><b v-if="mentionCount(child.id)" class="chat-folder-tree__mention" :aria-label="`${mentionCount(child.id)} 条未读提及`" role="button" tabindex="0" @click.stop.prevent="emit('unread',child.id)" @keydown.enter.stop.prevent="emit('unread',child.id)" @keydown.space.stop.prevent="emit('unread',child.id)">{{ mentionCount(child.id) > 99 ? '99+' : mentionCount(child.id) }}</b><small v-if="!child.isConversation" class="chat-folder-tree__count" :aria-label="`${count(child.id)} 个对话`">{{ count(child.id) }}</small></span></button>
             <span v-if="categories.canManage && !child.builtin" class="chat-folder-tree__row-actions" @click.stop>
               <button v-if="!child.isConversation && child.parentKey === root.id" type="button" class="chat-folder-tree__act-btn" :disabled="!!editing || !categories.hierarchyReady" :aria-label="`在${child.name}下新建会话`" title="新建会话" @click="start(child.id, null, true)"><el-icon><Plus /></el-icon></button>
               <button type="button" class="chat-folder-tree__act-btn" :disabled="!!editing" :aria-label="`重命名${child.name}`" title="重命名" @click="start(child.parentKey, child)"><el-icon><Edit /></el-icon></button>
@@ -58,7 +64,7 @@
           <ChatInlineNameEditor v-if="editing?.parentKey === child.id" :key="editKey" :initial-name="editing.name" label="会话名称" :saving="saving" :error="error" @save="save" @cancel="cancel" />
           </template>
           <ChatInlineNameEditor v-if="editing?.parentKey === root.id" :key="editKey" :initial-name="editing.name" :label="editing?.directory || editing?.id && !editing?.isConversation ? '二级菜单名称' : '会话名称'" :saving="saving" :error="error" @save="save" @cancel="cancel" />
-          <small v-if="!children(root.id).length && editing?.parentKey !== root.id" class="chat-folder-tree__hint">暂无会话或分类</small>
+          <small v-if="!root.isPersonal && !children(root.id).length && editing?.parentKey !== root.id" class="chat-folder-tree__hint">暂无会话或分类</small>
         </div>
         <ChatInlineNameEditor v-if="editing?.id === root.id && !editing.parentKey" :key="editKey" :initial-name="editing.name" :label="editing.isConversation || editing.conversation ? '一级会话名称' : '一级目录名称'" :saving="saving" :error="error" @save="save" @cancel="cancel" />
       </div>
@@ -85,13 +91,16 @@ import { canStartChatNameEditing } from '@/composables/useChatNameEditing'
 import ChatInlineNameEditor from './ChatInlineNameEditor.vue'
 import {chatGroupPalette} from '@/utils/chatGroupColors'
 import TechnicalRequirementsPicker from './TechnicalRequirementsPicker.vue'
+import ChatPersonalFolders from './ChatPersonalFolders.vue'
+const personalFolders=ref(),personalCount=ref(0),personalExpandAll=ref(false),personalExpandRevision=ref(0)
 const technicalPicker=ref()
+async function startPersonal(){expanded.value=new Set([...expanded.value,'personal:root']);await nextTick();const list=Array.isArray(personalFolders.value)?personalFolders.value[0]:personalFolders.value;list?.edit()}
 function folderAccent(row){
   return chatGroupPalette(row).accent
 }
 const statusIcons = { Loading, Clock, CircleClose, CircleCheck, Document, Grid, UserFilled, Promotion, School, MoreFilled, ChatDotRound }
 const props = defineProps({ active: { type: Boolean, default: true }, selected: { type: String, default: '' }, sessions: { type: Array, default: () => [] }, compact: { type: Boolean, default: false }, canLocate: { type: Boolean, default: false }, locateTitle: { type: String, default: '定位当前会话所在分组' } })
-const emit = defineEmits(['select', 'changed', 'browse-annotation', 'open-conversation', 'unread', 'locate-active'])
+const emit = defineEmits(['select', 'changed', 'browse-annotation', 'open-conversation', 'unread', 'locate-active', 'personal-select'])
 function openProjects(event, row) {
   if (row.isConversation) return openCategoryMenu(event, row)
   if (row.id !== annotationFolderId || !hasPermission('projects:read')) return
@@ -125,7 +134,7 @@ const annotationMenuZ = ref(2101)
 const createRequest = ref(0)
 const AnnotationProjectCreator = defineAsyncComponent(() => import('@/views/project/AnnotationProjects.vue'))
 const { categories, create, update, refresh } = useChatSessionCategories()
-const nodes = computed(() => sessionFolderNodes(categories.items, { technicalAccess: categories.technicalAccess }))
+const nodes = computed(() => [...sessionFolderNodes(categories.items, { technicalAccess: categories.technicalAccess }),{id:'personal:root',name:'自定义',parentKey:null,builtin:true,isPersonal:true}])
 const preferenceKey = `xinshi.chatFolderLayout.${localStorage.getItem('user_id') || 'anonymous'}`
 let saved = {}
 try { saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}') || {} } catch { /* 使用默认布局。 */ }
@@ -229,6 +238,8 @@ function toggleArchived(rootId) {
   const next = new Set(archivedExpanded.value)
   next.has(rootId) ? next.delete(rootId) : next.add(rootId)
   archivedExpanded.value = next
+function collapseAll(){expanded.value=new Set()}
+function toggleAll(){if(editing.value||saving.value)return;emit('select','');personalExpandRevision.value++;personalExpandAll.value=!expanded.value.size;expanded.value=expanded.value.size?new Set():new Set(nodes.value.filter(row=>!row.isConversation&&!row.isTechnicalEntry).map(row=>row.id))}
 }
 function partitionChildren(rootId) {
   return partitionArchivedDateFolders(visibleChildren(rootId), {
@@ -258,7 +269,7 @@ const activeRootId = computed(() => {
 })
 const subFolders = computed(() => (activeRootId.value ? partitionChildren(activeRootId.value).activeRows : []))
 const folderStats = computed(() => createSessionFolderIndex(props.sessions, nodes.value))
-const count = id => folderStats.value.counts.get(id) || 0
+const count = id => id === 'personal:root' ? personalCount.value : folderStats.value.counts.get(id) || 0
 const expanded = ref(new Set(Array.isArray(saved.expanded) ? saved.expanded : []))
 const editing = ref(null), saving = ref(false), error = ref(''), editKey = ref(0)
 function toggle(id) { const value = new Set(expanded.value); value.has(id) ? value.delete(id) : value.add(id); expanded.value = value; persist() }
@@ -345,6 +356,7 @@ function clickRow(event,row) {
   openChild(row)
 }
 function openChild(row) {
+  if(row.isPersonal){expanded.value=new Set([...expanded.value,row.id]);nextTick(()=>{const list=Array.isArray(personalFolders.value)?personalFolders.value[0]:personalFolders.value;list?.selectFolder()});return}
   if (!row.isConversation) {
     if (row.id === annotationStatusGroupId && expanded.value.has(row.id) && props.selected === row.id) {
       toggle(row.id)
@@ -459,3 +471,4 @@ async function save(name) {
 .chat-folder-tree__scroll{scrollbar-width:thin;scrollbar-color:#cbd5e1 transparent}
 @media (hover: none){.chat-folder-tree__row-actions{position:static;padding:0 4px 0 0;background:none!important;opacity:1;pointer-events:auto}}
 </style>
+<style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>

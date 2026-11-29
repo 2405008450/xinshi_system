@@ -67,6 +67,7 @@ async function insert(){const input=field.value?.textarea;const visible=input?.v
 function keydown(event){if((uploading.value || imageUploading.value) && event.key==='Enter' && !event.shiftKey){event.preventDefault();return;}if(event.isComposing||composing.value||event.keyCode===229)return;if(open.value){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();open.value=false;return}if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();selected.value=(selected.value+(event.key==='ArrowDown'?1:-1)+candidates.value.length)%Math.max(1,candidates.value.length);return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(candidates.value[selected.value])choose(candidates.value[selected.value]);return}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();emit('send')}}
 defineExpose({focus:()=>field.value?.focus()})
 </script>
+<style scoped>.discussion-compose-tools{flex-wrap:wrap}</style>
 <style scoped>
 .discussion-mention-input{position:relative}
 .discussion-compose-tools{display:flex;align-items:center;gap:4px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #f1f5f9}

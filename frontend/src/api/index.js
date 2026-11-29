@@ -10,6 +10,7 @@ import {rememberSavedRead,savedReadPromise} from '@/utils/savedDataRegistry'
 import {numberLeaseHeaders} from '@/utils/businessNumberLeases'
 import { retryDelayMs, withRetryMark } from '@/utils/requestRetry'
 import { createLocalRequestQueue } from '@/utils/localRequestQueue'
+import { captureUnsavedSave, completeUnsavedSave } from '@/utils/windowUnsavedState'
 
 const api = axios.create({
   baseURL: '/api',
@@ -30,6 +31,7 @@ api.defaults.adapter = config => localRequestQueue(config, sendRequest)
 // 请求拦截器
 api.interceptors.request.use(
   async config => {
+    config.windowUnsavedSubmission=captureUnsavedSave(config)
     numberLeaseHeaders(config)
     if(!config.skipDraftSubmit&&['post','put','patch','delete'].includes(String(config.method).toLowerCase()))config.autoDraftSubmission=draftSubmitSnapshot(config.url)
     const token = localStorage.getItem('token')
@@ -49,6 +51,7 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   response => {
     if (['post', 'put', 'patch', 'delete'].includes(response.config?.method) && !response.config?.url?.endsWith('/language-reserves/lookup')) { clearListResults(); invalidateOptionCache() }
+    completeUnsavedSave(response.config?.windowUnsavedSubmission,response.data)
     completeDraftSubmit(response.config?.autoDraftSubmission)
     rememberScreenshotGrant(response)
     const scope = chatConversationScope(response.config?.url)

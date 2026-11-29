@@ -1,29 +1,7 @@
 <template>
   <div class="chat-mention-inbox">
-    <div class="chat-mention-inbox__heading" title="右键可调整排序；未读始终优先">
-      <span>{{ keyword ? '搜索结果' : sortLabel }} · 未读优先</span>
-      <small>{{ total }} 条</small>
-    </div>
-    <div v-if="senders.length" class="chat-mention-inbox__senders" role="group" aria-label="按提及人筛选">
-      <button type="button" class="chat-mention-sender-chip" :class="{ 'is-active': !activeSenderId }" :aria-pressed="!activeSenderId" @click="pickSender('')">全部</button>
-      <button
-        v-for="sender in visibleSenders"
-        :key="sender.userId"
-        type="button"
-        class="chat-mention-sender-chip"
-        :class="{ 'is-active': activeSenderId === sender.userId }"
-        :aria-pressed="activeSenderId === sender.userId"
-        :title="`${sender.name} · 共 ${sender.count} 条${sender.unreadCount ? `（未读 ${sender.unreadCount} 条）` : ''}`"
-        @click="pickSender(sender.userId)"
-      >
-        <span class="chat-mention-sender-chip__name">{{ sender.name }}</span>
-        <b v-if="sender.unreadCount" class="chat-mention-sender-chip__unread">{{ sender.unreadCount > 99 ? '99+' : sender.unreadCount }}</b>
-        <small v-else class="chat-mention-sender-chip__count">{{ sender.count }}</small>
-      </button>
-      <button v-if="senders.length > defaultLimit" type="button" class="chat-mention-sender-chip chat-mention-sender-chip--more" @click="sendersExpanded = !sendersExpanded">
-        {{ sendersExpanded ? '收起' : `展开 (${senders.length}人)` }}
-      </button>
-    </div>
+    <div class="chat-mention-inbox__heading" title="右键可调整排序；未读始终优先"><span>{{ keyword ? '搜索结果' : sortLabel }} · 未读优先</span><small>{{ total }} 条</small></div>
+    <button class="mention-senders-toggle" type="button" :aria-expanded="!sendersCollapsed" @click="sendersCollapsed=!sendersCollapsed">发送人<span v-if="senderNames.length">（已选 {{ senderNames.length }} 人）</span> · {{ sendersCollapsed ? '展开' : '收起' }}</button><div v-show="!sendersCollapsed" class="mention-senders" aria-label="按提及发送人筛选（可多选）"><button type="button" :class="{'is-active':!senderNames.length}" :aria-pressed="!senderNames.length" @click="chooseSender('')">全部</button><button v-for="sender in senders" :key="sender.name" type="button" :class="{'is-active':senderNames.includes(sender.name)}" :aria-pressed="senderNames.includes(sender.name)" @click="chooseSender(sender.name)">{{ sender.name }} <b v-if="sender.unread">{{ sender.unread }}</b><small v-else>{{ sender.count }}</small></button></div>
     <p v-if="error" class="chat-mention-inbox__error" role="alert">{{ error }} <el-button link @click="reload">重试</el-button></p>
     <div v-if="loading && !items.length" class="chat-mention-inbox__status" role="status">正在加载提及消息…</div>
     <el-empty v-else-if="!items.length && !error" :description="keyword ? '没有匹配的提及消息' : activeSenderId ? '该用户暂无符合条件的提及消息' : filters.mentionKind === 'all' ? '暂无 @所有人 的消息' : '暂无提及我的消息'" :image-size="48" />
@@ -51,22 +29,12 @@ import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 
 const props = defineProps({ keyword: { type: String, default: '' }, active: { type: Boolean, default: true }, filters: { type: Object, default: () => ({}) } })
-const emit = defineEmits(['locate', 'total', 'select-sender'])
-const selectedMessageId = ref('')
-const sendersExpanded = ref(false)
-const defaultLimit = 5
-const activeSenderId = computed(() => String(props.filters.senderId || ''))
+const emit = defineEmits(['locate', 'total'])
+const selectedMessageId = ref(''),senderNames=ref([]),sendersCollapsed=ref(true)
 const sortLabel = computed(() => mentionSortOptions.find(option => option.value === (props.filters.sort || 'time_desc'))?.label)
-const { items, senders, total, loading, error, hasMore, reload, loadMore } = useChatMentions(toRef(props, 'keyword'), toRef(props, 'active'), toRef(props, 'filters'))
-const visibleSenders = computed(() => {
-  if (sendersExpanded.value || senders.value.length <= defaultLimit) return senders.value
-  const base = senders.value.slice(0, defaultLimit)
-  if (activeSenderId.value && !base.some(row => row.userId === activeSenderId.value)) {
-    const selected = senders.value.find(row => row.userId === activeSenderId.value)
-    if (selected) return [...base, selected]
-  }
-  return base
-})
+const senderFilters=computed(()=>({...props.filters,senderNames:senderNames.value,includeSenders:!sendersCollapsed.value}))
+const { items, total, senders, loading, error, hasMore, reload, loadMore } = useChatMentions(toRef(props, 'keyword'), toRef(props, 'active'), senderFilters)
+function chooseSender(name){selectedMessageId.value='';senderNames.value=!name?[]:senderNames.value.includes(name)?senderNames.value.filter(value=>value!==name):[...senderNames.value,name]}
 watch(total, value => emit('total', value), { immediate: true })
 watch([() => props.keyword, () => props.filters], () => { selectedMessageId.value = '' })
 function select(item) { selectedMessageId.value = item.messageId; emit('locate', item) }
@@ -75,6 +43,7 @@ function pickSender(id) { emit('select-sender', id && id === activeSenderId.valu
 
 <style scoped>
 .chat-mention-inbox{padding:0 6px 8px;min-width:0}
+.mention-senders-toggle{border:0;background:transparent;color:#334155;cursor:pointer;padding:6px;font:inherit;font-size:12px}.mention-senders{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 8px;position:relative;z-index:1}.mention-senders button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:4px 10px;border:1px solid #dce5f1;border-radius:18px;background:white;color:#526781;font:inherit;cursor:pointer;touch-action:manipulation}.mention-senders button.is-active{background:#334155;color:white;border-color:#334155}.mention-senders button:focus-visible{outline:2px solid #5479be;outline-offset:2px}.mention-senders b{background:#dc2626;color:white;border-radius:10px;padding:0 5px;font-size:12px}.mention-senders small{font-size:12px;opacity:.7}
 .chat-mention-inbox__heading{display:flex;justify-content:space-between;padding:8px 6px 6px;color:#94a3b8;font-size:12px}
 .chat-mention-inbox__senders{display:flex;flex-wrap:wrap;gap:5px;padding:0 6px 8px;margin-bottom:4px;border-bottom:1px solid #e9eef5}
 .chat-mention-sender-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;height:24px;padding:0 8px;border:1px solid #dce4ee;border-radius:12px;background:#fff;color:#475569;font:inherit;font-size:11.5px;line-height:1;cursor:pointer;transition:background-color .12s ease,border-color .12s ease,color .12s ease}

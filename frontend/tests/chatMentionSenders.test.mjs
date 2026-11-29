@@ -22,8 +22,8 @@ test('@我 收件箱、分组内 @我 与分组筛选支持按具体提及人下
   const tree = read('components/chat/ChatSessionFolderTree.vue')
   const workspace = read('components/chat/ChatWorkspace.vue')
 
-  assert.match(inbox, /按提及人筛选/)
-  assert.match(inbox, /emit\('select-sender'/)
+  assert.match(inbox, /按提及发送人筛选/)
+  assert.match(inbox, /senderNames/)
   assert.doesNotMatch(tree, /__mention_senders__/)
   assert.doesNotMatch(tree, /@我 · 按提及人/)
   assert.match(workspace, /useChatMentionSenders/)

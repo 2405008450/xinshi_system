@@ -15,7 +15,7 @@ import annotation_chat_service as annotation
 import discussion_chat_service as discussion
 
 
-def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False):
+def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_only=False):
     if not user.is_active:
         return dict(items=[], total=0)
     ready = phase_one_ready(db)
@@ -52,7 +52,7 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False):
                 from chat_project_views import mine_condition
                 query = query.where(mine_condition(db, kind, model, user))
             queries.append(query)
-    if ready and not mine:
+    if ready and not (mine or groups_only):
         peer = aliased(AppUser)
         direct = ChatDirectConversation
         peer_id = case((direct.user_low_id == user.id, direct.user_high_id), else_=direct.user_low_id)
@@ -101,12 +101,12 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False):
 
 
 @catalog_read
-def history_page(db, user, keyword='', offset=0, limit=30, mine=False):
+def history_page(db, user, keyword='', offset=0, limit=30, mine=False, groups_only=False):
     from chat_project_views import decorate_sessions
     from chat_session_category_service import decorate_sessions as decorate_categories
     from routers.chat_sessions import decorate_member_counts
 
-    result = list_sessions(db, user, keyword, offset, limit, mine)
+    result = list_sessions(db, user, keyword, offset, limit, mine, groups_only)
     items = result['items']
     for item in items:
         item['project_id'] = UUID(item['project_id'])

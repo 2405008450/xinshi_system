@@ -5,6 +5,7 @@
         <span>{{ props.orderScope === 'child' ? (effectiveOrderScope === 'grandchild' ? '标注三级订单管理' : '标注子订单管理') : '标注项目管理' }}</span>
         <div class="header-actions">
           <template v-if="!props.conversationPicker">
+          <el-button @click="projectHelpVisible=true">帮助</el-button>
           <el-button v-if="!deleteMode" @click="statisticsVisible=true">数据统计</el-button>
           <ProjectExportMenu v-if="!deleteMode" module="annotation" :build-filters="buildFilters" />
           <el-button v-if="props.orderScope === 'child'" @click="props.embedded ? emit('close-child-management') : router.push({ name: 'AnnotationProjectDetails' })">返回订单列表</el-button>
@@ -251,11 +252,10 @@
         <div class="progress-entry-panel__header">
           <div class="progress-entry-panel__title">
             项目进度
-            <span v-if="statusEntryMode === 'progress' && statusForm.projectStatus" class="progress-entry-panel__selection">· {{ statusLabel(statusForm.projectStatus) }}</span>
+            <span v-if="statusForm.projectStatus" class="progress-entry-panel__selection">· {{ statusLabel(statusForm.projectStatus) }}</span>
           </div>
-          <span v-if="statusEntryMode === 'status'" class="progress-current-status">当前状态：{{ statusLabel(activeProgressProject?.projectStatus) }}</span>
         </div>
-        <AppForm :key="statusEntryMode" ref="statusFormRef" :model="statusForm" :rules="statusRules" :disabled="progressWriting || progressTrackSwitching" label-width="76px" size="small" class="progress-entry-form">
+        <AppForm ref="statusFormRef" :model="statusForm" :rules="statusRules" :disabled="progressWriting || progressTrackSwitching" label-width="76px" size="small" class="progress-entry-form">
           <el-row :gutter="14" class="progress-entry-metadata">
             <el-col :xs="24" :sm="12">
               <el-form-item label="项目状态" prop="projectStatus">
@@ -620,11 +620,14 @@
   </el-card>
   <AnnotationPairedWorkspace v-if="pairedWorkspaceProject" v-model="pairedWorkspaceVisible" :project="pairedWorkspaceProject" />
   <ProjectStatisticsDialog v-model="statisticsVisible" module="annotation" />
+<DraggableFormDialog v-model="projectHelpVisible" title="标注项目帮助" class="basic-project-help-dialog" width="min(1100px,calc(100vw - 32px))" top="5vh" append-to-body><ProjectBasicsHelp module="annotation"/><template #footer><el-button @click="projectHelpVisible=false">关闭</el-button></template></DraggableFormDialog>
 </template>
 
 <script setup>
 import { listResultTicket } from '@/utils/listResultCache'
 import { getCachedOptions } from '@/utils/optionCache'
+import ProjectBasicsHelp from '@/components/common/ProjectBasicsHelp.vue'
+const projectHelpVisible=ref(false)
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
 import ConsultationWorkReportDialog from '@/views/client/components/ConsultationWorkReportDialog.vue'
 import { useProjectCreationReport } from '@/composables/useProjectCreationReport'
@@ -1325,7 +1328,7 @@ const confirmStatusChange=async()=>{
     })
     const row=tableData.value.find((item)=>item.id===project.id);if(row)Object.assign(row,updated)
     activeProgressProject.value=updated;detailCache[project.id]=updated;targetProgressRecordId.value='';entryTrack.value='project'
-    projectEntryDrafts.clear(statusEntryMode.value,progressOnly?selectedStatus:'')
+    projectEntryDrafts.clear('progress',progressOnly?selectedStatus:updated.projectStatus)
     if(progressOnly&&targetStage)selectedProgressStageKey.value=targetStage
     if(!progressOnly&&!projectEntryDrafts.hasDraft('progress'))projectEntryDrafts.setInitialProjectStatus(updated.projectStatus)
     await nextTick();statusFormRef.value?.clearValidate();ElMessage.success(progressOnly?'具体进度已添加':'项目状态已更新')
@@ -1484,3 +1487,5 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 </style>
 
 <style scoped>.unified-progress-note-label{display:flex;flex-direction:column;gap:6px}</style>
+
+<style>.basic-project-help-dialog.el-dialog{display:flex;flex-direction:column;height:min(820px,90vh);max-height:90vh;overflow:hidden}.basic-project-help-dialog>.el-dialog__body{display:flex;flex:1;min-height:0;overflow:hidden}.basic-project-help-dialog>.el-dialog__body>.project-operation-help{flex:1;min-width:0}.basic-project-help-dialog>.el-dialog__header,.basic-project-help-dialog>.el-dialog__footer{flex:none}</style>

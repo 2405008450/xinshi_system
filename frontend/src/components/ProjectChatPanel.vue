@@ -569,7 +569,7 @@
     />
     <small v-if="draft.error.value" role="alert">{{draft.error.value}}</small>
     <ChatMessageReferences ref="references" :project-id="projectId" :project-type="projectType" @locate="locateMessage" />
-    <ChatMessageContextMenu ref="messageMenuRef" :messages="messages" :current-user-id="currentUserId" :handlers="messageMenuHandlers" :can-progress="canAddToProgress" :selecting="progressSelectionMode" :active="active" />
+    <ChatMessageContextMenu ref="messageMenuRef" :project-type="projectType" :project-id="projectId" :messages="messages" :current-user-id="currentUserId" :handlers="messageMenuHandlers" :can-progress="canAddToProgress" :selecting="progressSelectionMode" :active="active" />
     </template>
   </div>
 </template>

@@ -7,7 +7,7 @@
     <div
       v-for="session in displayItems"
       :key="session.key"
-      class="chat-history-session"
+      class="chat-history-session" draggable="true" @dragstart="dragChatSession($event,session)"
       :class="{
         'is-active': session.key === activeKey,
         'is-pinned': session.pinned,
@@ -60,6 +60,7 @@
   </section>
 </template>
 <script setup>
+import {dragChatSession} from '@/utils/chatPersonalFolders'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { Aim, StarFilled, Top } from '@element-plus/icons-vue'
 import ChatListPagination from './ChatListPagination.vue'
@@ -112,13 +113,13 @@ async function load() {
   const current = new AbortController(); controller = current
   loading.value = true; error.value = ''; items.value = []
   try {
-    const data = await chatRequest('sessions/history', { params: { keyword: props.keyword || '', mine: props.mine, offset: (page.value - 1) * pageSize.value, limit: pageSize.value }, signal: current.signal })
+    const data = await chatRequest('sessions/history', { params: { keyword: props.keyword || '', mine: props.mine, groups_only: true, offset: (page.value - 1) * pageSize.value, limit: pageSize.value }, signal: current.signal })
     if (version !== generation || identity !== localStorage.getItem('user_id')) return
     total.value = data.total || 0
     const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
     if (page.value > lastPage) { page.value = lastPage; return load() }
     items.value = data.items || []
-  } catch (e) { if (version === generation && !current.signal.aborted) error.value = e.detail || e.message || '全部会话暂时无法加载' }
+  } catch (e) { if (version === generation && !current.signal.aborted) error.value = e.detail || e.message || '全部群聊暂时无法加载' }
   finally { if (version === generation) loading.value = false }
 }
 watch(() => [props.keyword, props.revision, props.preferencesRevision, props.active, props.mine], () => { page.value = 1; total.value = 0; items.value = []; load() }, { immediate: true })

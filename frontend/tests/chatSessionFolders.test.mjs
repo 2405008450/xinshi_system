@@ -13,7 +13,7 @@ const { annotationStatusLabels, normalizeAnnotationStatus } = runInNewContext(st
 const api = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export ', '') + '\n;({annotationFolderEntries, sessionFolderMentionUnread, sessionFolderNodes, sessionMatchesFolder, sessionFolderCount, assignableSessionFolders, annotationFolderId, annotationStatusGroupId, resourceFolderId, placeCompanyConversations})', { defaults, companyChatRooms, annotationStatusLabels, normalizeAnnotationStatus, sessionListKey, PROJECT_STATUS_OPTIONS, normalizeProjectStatus, getProjectStatusType })
 
 test('默认顺序是全体大群、内部管理群、资源开拓、各业务项目', () => {
-  const roots=[{id:'other'},{id:'interpretation',ruleKey:'interpretation'}, {id:'resource',name:'资源开拓讨论'}, {id:'all',name:'（全体大群）',isConversation:true}, {id:'internal',name:'内部管理群'}, {id:api.resourceFolderId}, {id:'annotation',ruleKey:'annotation'}, {id:'translation',ruleKey:'translation'}]
+  const roots=[{id:'other'},{id:'interpretation',ruleKey:'interpretation'}, {id:'resource',name:'资源开拓与讨论'}, {id:'all',name:'（全体大群）',isConversation:true}, {id:'internal',name:'内部管理群'}, {id:api.resourceFolderId}, {id:'annotation',ruleKey:'annotation'}, {id:'translation',ruleKey:'translation'}]
   assert.deepEqual(Array.from(api.placeCompanyConversations(roots),row=>row.id), ['all','internal',api.resourceFolderId,'annotation','translation','interpretation','other','resource'])
 })
 
@@ -50,10 +50,10 @@ test('标注分组数量按主订单系列统计，与会话列表保持一致',
 
 test('默认一级分组保留各模块目录并移除个人关注', () => {
   const nodes = api.sessionFolderNodes()
-  assert.deepEqual(Array.from(nodes.filter(row => !row.parentKey), row => row.name), ['资源开拓讨论', '标注项目', '笔译项目', '口译项目', '招聘项目'])
+  assert.deepEqual(Array.from(nodes.filter(row => !row.parentKey), row => row.name), ['资源开拓与讨论', '标注项目', '笔译项目', '口译项目', '招聘项目'])
   assert.equal(nodes.filter(row => row.parentKey === api.annotationStatusGroupId).length, Object.keys(annotationStatusLabels).length + 1)
   assert.equal(nodes.some(row => row.name === '平台讨论'), true)
-  assert.equal(api.sessionMatchesFolder({ projectType: 'discussion', subtitle:'资源开拓讨论' }, api.resourceFolderId, nodes), true)
+  assert.equal(api.sessionMatchesFolder({ projectType: 'discussion', subtitle:'资源开拓与讨论' }, api.resourceFolderId, nodes), true)
 })
 
 test('旧关注目录不再显示，原个人收藏标记不受影响',()=>{
@@ -178,9 +178,9 @@ test('四个模块的项目状态与日期平级，并且管理讨论固定第�
 })
 
 
-test('资源开拓讨论为正常目录，按会话归属匹配，Facebook 使用推广图标', () => {
+test('资源开拓与讨论为正常目录，按会话归属匹配，Facebook 使用推广图标', () => {
   const nodes=api.sessionFolderNodes([{id:'facebook',name:'Facebook小红书',parentKey:api.resourceFolderId,active:true,isConversation:true}])
-  assert.equal(nodes.find(row=>row.id===api.resourceFolderId).name,'资源开拓讨论')
+  assert.equal(nodes.find(row=>row.id===api.resourceFolderId).name,'资源开拓与讨论')
   assert.equal(nodes.find(row=>row.id==='facebook').conversationIcon,'Promotion')
   assert.equal(api.sessionMatchesFolder({kind:'discussion',categoryIds:['facebook']},api.resourceFolderId,nodes),true)
   assert.equal(api.sessionMatchesFolder({kind:'discussion',categoryIds:['other-room']},api.resourceFolderId,nodes),false)

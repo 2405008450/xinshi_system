@@ -25,7 +25,7 @@
           <strong>{{ readOnly ? '当前统计仅供查看' : '填写当前订单的统计数量' }}</strong>
           <p>各级订单独立填报。字数类、份数、页数与时长可同时填写，分钟和小时可切换。0 表示已登记为零，预统计不用于计算费用。</p>
         </div>
-        <el-tag size="small" :type="hasChanges ? 'warning' : 'info'">{{ hasChanges ? '未保存修改' : (readOnly ? '只读' : (localMode ? '随项目保存' : '本单独立统计')) }}</el-tag>
+        <el-tag size="small" :type="hasChanges ? 'warning' : 'info'">{{ readOnly ? '只读查看' : hasChanges ? '未保存修改' : (aggregated ? '下级自动汇总' : (localMode ? '随项目保存' : '已保存统计')) }}</el-tag>
       </div>
       <OrderWordCountSource :order="draft" />
 
@@ -99,7 +99,7 @@
       </div>
 
       <div class="word-count-matrix__footer">
-        <span>{{ !hasEditableRows ? '只读视图，无需保存。' : (hybridMode ? '项目统计立即保存；新译员统计随稿件安排保存' : (localMode ? '统计随项目保存；关闭后保留本账号未保存的修改' : '仅保存当前订单；未保存的修改仅当前账号可见')) }}</span>
+        <span>{{ !hasEditableRows ? '当前为工作量统计只读视图' : hybridMode ? '项目统计立即保存；新译员统计随稿件安排保存' : (localMode ? '统计随项目保存；关闭后保留本账号未保存的修改' : '保存后同步项目；未保存的修改仅当前账号可见') }}</span>
         <div>
           <el-button @click="visible = false">关闭</el-button>
           <el-button v-if="hasEditableRows" type="primary" :loading="saving" :disabled="loading || !draft" @click="saveMatrix">
