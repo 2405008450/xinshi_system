@@ -7,20 +7,21 @@ from work_report_categories import add_tertiary_category,category_catalog,valid_
 from test_chat_participant_access import environment
 
 
-def test_tertiary_catalog_shared_idempotent_existing_second_required(environment):
+def test_tertiary_catalog_private_idempotent_and_fourth_level_supported(environment):
+    from work_report_custom_categories import ReportCustomCategory
     db,(owner,person,_)=environment
-    data=add_tertiary_category(db,person,'非项目工作','行政工作','资料归档')
-    assert data['work_categories']['非项目工作::行政工作']==['资料归档']
-    assert category_catalog(db,owner)['work_categories']['非项目工作::行政工作']==['资料归档']
-    add_tertiary_category(db,owner,'非项目工作','行政工作','资料归档')
-    assert db.query(WorkReportTertiaryCategory).count()==1
-    for parent,secondary,name in [('不存在','行政工作','记录'),('非项目工作','不存在','记录'),('非项目工作','行政工作','非法::四级')]:
+    data=add_tertiary_category(db,person,'财务工作','付款办理','资料归档')
+    assert '资料归档' in data['work_categories']['财务工作::付款办理']
+    assert '资料归档' not in category_catalog(db,owner)['work_categories']['财务工作::付款办理']
+    add_tertiary_category(db,person,'财务工作','付款办理','资料归档')
+    assert db.query(ReportCustomCategory).count()==1
+    for parent,secondary,name in [('不存在','付款办理','记录'),('财务工作','','记录'),('财务工作','付款办理','非法::四级')]:
         with pytest.raises(ValueError):add_tertiary_category(db,person,parent,secondary,name)
-    assert valid_category_value('非项目工作::行政工作::资料归档')
-    assert not valid_category_value('非项目工作::行政工作::资料归档::第四级')
-    item=DailyReportItemInput(source_type='manual',task_type='非项目工作',task_name='',progress_content='整理资料',duration_minutes=5,display_metadata={'report_types':['非项目工作::行政工作::资料归档'],'quantity':1,'quantity_unit':'次'})
+    assert valid_category_value('财务工作::付款办理::资料归档::第四级')
+    assert not valid_category_value('财务工作::付款办理::资料归档::第四级::第五级')
+    item=DailyReportItemInput(source_type='manual',task_type='财务工作',task_name='',progress_content='整理资料',duration_minutes=5,display_metadata={'report_types':['财务工作::付款办理::资料归档'],'quantity':1,'quantity_unit':'次'})
     validate_categories(db,person,[item])
-    item.display_metadata['report_types']=['非项目工作::行政工作::未创建']
+    item.display_metadata['report_types']=['财务工作::付款办理::未创建']
     with pytest.raises(ValueError):validate_categories(db,person,[item])
 
 

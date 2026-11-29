@@ -25,8 +25,8 @@
         <el-table :data="data.snapshot.items" border><el-table-column label="语种"><template #default="{row}">{{ row.languageLabels?.join(' → ') || '-' }}</template></el-table-column><el-table-column prop="requiredCount" label="需求人数" width="100" /><el-table-column prop="requirementDetail" label="具体要求" /></el-table>
         <ResourceRequestVersions :model-value="data.snapshot.requestContent?.versions || []" />
         <ResourceRequestDispatchNotes :notes="data.snapshot.requestContent?.dispatchNotes || {}" :kind="data.kind" />
-        <PublicRequestExecution v-if="data.publicExecution && data.canRespond && !data.cancellation" ref="executionForm" :batch-id="batchId" :disabled="!mine?.receivedAt" @replied="data=$event" />
-        <RequestExecutionChannels v-else-if="postingDispatchKinds.includes(data.kind) && data.canRespond && !data.cancellation" ref="executionForm" :batch-id="batchId" :disabled="!mine?.receivedAt" @replied="data=$event" />
+        <PublicRequestExecution v-if="data.publicExecution && data.canRespond && !data.cancellation" ref="executionForm" :batch-id="batchId" :disabled="!mine?.receivedAt" @replied="data=$event" @add-report="openExecutionReport" />
+        <RequestExecutionChannels v-else-if="postingDispatchKinds.includes(data.kind) && data.canRespond && !data.cancellation" ref="executionForm" :batch-id="batchId" :disabled="!mine?.receivedAt" @replied="data=$event" @add-report="openExecutionReport" />
         <template v-if="data.snapshot.publicExecutionContent"><h4>公众号执行说明</h4><p>执行人：{{ data.snapshot.publicExecutedBy }}</p><ScreenshotText :text="data.snapshot.publicExecutionContent" /></template>
         <template v-if="postingDispatchKinds.includes(data.kind)"><h4>{{ data.publicExecution ? '公众号执行说明与回执' : '平台执行回执' }}</h4><RequestExecutionReplies :rows="data.executionReplies || []" /><p v-if="!data.executionReplies?.length">暂无执行回执</p></template>
         <h4>接收与处理情况</h4>
@@ -37,10 +37,12 @@
         <template v-if="data.broadcast"><h4>全体收到与已执行回执</h4><el-table :data="data.broadcast.recipients" border><el-table-column prop="name" label="人员" /><el-table-column label="已收到"><template #default="{row}">{{ row.receivedAt ? formatTime(row.receivedAt) : '待确认' }}</template></el-table-column><el-table-column label="已执行"><template #default="{row}">{{ row.processedAt ? formatTime(row.processedAt) : '待执行' }}</template></el-table-column></el-table></template>
         <template v-if="data.cancellation"><h4>取消通知确认记录</h4><p>{{ data.cancellation.cancelledBy }} · {{ formatTime(data.cancellation.cancelledAt) }}</p><el-table :data="data.cancellation.recipients" border><el-table-column prop="name" label="人员" /><el-table-column label="确认收到取消通知"><template #default="{row}">{{ row.confirmedAt ? formatTime(row.confirmedAt) : '待确认' }}</template></el-table-column></el-table></template>
       </template>
+      <ResourceDispatchReportDialog v-if="reportContext" :context="reportContext" @close="reportContext=null" />
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="$emit('close')">关闭</el-button>
       <el-button v-if="cancelMine" type="primary" :loading="busy" :disabled="!!cancelMine.confirmedAt || loading" @click="respond('cancel_received')">{{ cancelMine.confirmedAt ? '已确认收到取消通知' : '确认收到取消通知' }}</el-button>
+      <el-button v-if="data?.canRespond&&!data.cancellation&&postingDispatchKinds.includes(data.kind)&&mine?.processedAt" type="success" @click="openExecutionReport()">填写工作报告</el-button>
       <template v-if="data?.canRespond && !data.cancellation">
         <el-button :loading="busy" :disabled="Boolean(mine?.receivedAt) || loading" @click="respond('received')">{{ mine?.receivedAt ? '已确认收到' : '已收到' }}</el-button>
         <el-button v-if="postingDispatchKinds.includes(data.kind)" type="primary" :disabled="!mine?.receivedAt || loading" @click="executionForm?.reply()">{{ mine?.processedAt ? '补充处理回执' : '提交处理回执' }}</el-button>
@@ -50,6 +52,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import ResourceDispatchReportDialog from './ResourceDispatchReportDialog.vue'
 import {postingDispatchKinds} from '@/utils/resourceRequestDispatchKinds'
 
 import { computed, ref, watch, reactive, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
@@ -90,7 +93,11 @@ function loadProject(){requestOpen.value=false;if(projectTarget.value)projectLoa
 async function loadRequest(){projectOpen.value=false;cancelRequest();const current=requestSequence;requestController=new AbortController();requestLoading.value=true;requestError.value='';requestDetail.value=null;try{const value=await getResourceRequest(requestId.value,{signal:requestController.signal});if(current===requestSequence)requestDetail.value=value}catch(e){if(current===requestSequence&&e.code!=='ERR_CANCELED')requestError.value=e.detail||e.message||'读取需求详情失败'}finally{if(current===requestSequence)requestLoading.value=false}}
 function enterProject(){if(!projectTarget.value)return;const target=projectTarget.value;closeDetails();emit('close');router.push(arrangementProjectRoute({source_type:target.sourceType,project_id:target.projectId}))}
 async function enterChat(){if(!canEnterChat.value)return;const target=projectTarget.value;const session={projectId:target.projectId,projectType:target.sourceType,title:data.value.snapshot.currentProjectName||data.value.snapshot.sourceProjectNameSnapshot,subtitle:orderNo.value,projectStatus:data.value.snapshot.currentProjectStatus||data.value.snapshot.sourceStatusSnapshot||'',syncSidebar:true};closeDetails();emit('close');await nextTick();dock.openChat(session)}
-const executionForm=ref()
+const executionForm=ref(),reportContext=ref(null)
+function openExecutionReport(execution){
+ const latest=recipientReplies(localStorage.getItem('user_id')).at(-1)
+ reportContext.value={batchId:props.batchId,kind:data.value.kind,snapshot:data.value.snapshot,content:execution?.content||latest?.content||data.value.snapshot.publicExecutionContent||'',executionId:latest?.id||mine.value?.processedAt||'public'}
+}
 const repliesByUser=computed(()=>{const result=new Map();for(const reply of data.value?.executionReplies || []){if(!result.has(reply.userId))result.set(reply.userId,[]);result.get(reply.userId).push(reply)}return result})
 const recipientReplies=id=>repliesByUser.value.get(id)||[]
 const mine=computed(()=>data.value?.recipients.find(p=>p.userId===localStorage.getItem('user_id')))

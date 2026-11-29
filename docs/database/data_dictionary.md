@@ -3195,3 +3195,18 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | name | VARCHAR(80)，非空 | 自定义三级名称 |
 
 `(parent,secondary,name)` 唯一约束避免重复创建；分类共享供有报告填写权限的人员使用。目录 `work_categories` 继续保留原一级→二级数组，同时增加 `一级::二级`→三级数组；明细 metadata.report_types 以 `一级::二级::三级` 保存完整路径。旧一／二级数据不回填或改写。三级继承原四类项目的关联及必填规则，不扩大新增项目二级类型权限。统计分别按三级聚合，同一任务的上级计时不重复；导出显示完整路径。
+
+## 工作报告个人分类与常用类型（2026-11-30）
+
+预设目录统一来自 `frontend/src/data/workReportPresets.json`，依据分类对照表 E、F 列及 G 列意见配置；不重写历史报告。旧共享三级表保留原数据，新分类改写入以下个人表，旧共享类型不再向其他账号扩散。
+
+| 表／字段 | 类型与约束 | 说明 |
+| --- | --- | --- |
+| work_report_custom_category.id | UUID 主键 | 应用生成 |
+| user_id | UUID 非空，外键 app_user.id，索引 | 分类创建者，仅本人可选用 |
+| path_key | VARCHAR(300) 非空，与 user_id 联合唯一 | 一级::二级::三级::四级；一级只能预设，二级必填，三级／四级可选 |
+| created_at | TIMESTAMPTZ 非空，索引 | 新增实际时刻，接口明确输出 +08:00 |
+| work_report_type_preference.user_id | UUID 主键／外键 app_user.id | 每账号独立常用类型 |
+| paths | JSONB 非空 | 完整类型路径数组；只允许该用户可选目录中的路径 |
+
+迁移 `tools/apply_work_report_private_categories_migration.py` 只创建以上两表及必要索引、约束，可重复执行。旧个人分类按原 scope 识别所有者；没有创建日期的记录不伪造时间，日期筛选时排除。原共享三级表未保存创建者，不回填归属。赵震锋专用 `GET /daily-reports/category-audit` 可按创建人、UTC+8日期范围及多关键词查询并分页。新分类接口 `POST /daily-reports/custom-categories`；常用类型 `PUT /daily-reports/common-types`。分类完整路径保留至工作报告、未完成任务、草稿、复制、导出及四级统计，不修改历史报告。

@@ -309,7 +309,8 @@ def review_directory(db,user):
     people=[person for person in data['people'] if person['active'] and UUID(person['id']) in ids]
     dept_ids={dept['id'] for person in people for dept in person['departments']}
     from hr_access import can_manage_hr
-    return {'people':people,'departments':[dept for dept in data['items'] if dept['id'] in dept_ids],'can_manage_dinner':can_manage_hr(db,user),**access_context(db,user)}
+    from work_report_custom_categories import audit_allowed
+    return {'people':people,'departments':[dept for dept in data['items'] if dept['id'] in dept_ids],'can_manage_dinner':can_manage_hr(db,user),'can_audit_categories':audit_allowed(user),**access_context(db,user)}
 
 
 def report_statistics(db,user,anchor,period,department_id=None,keyword=None,sender_id=None):

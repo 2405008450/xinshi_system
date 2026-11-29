@@ -1,4 +1,4 @@
-"""工作报告分类：分类及二级内容共享可选，排版固定任务仍按用户隔离。"""
+"""工作报告预设分类、个人二至四级分类与历史路径兼容。"""
 from uuid import uuid4
 
 from sqlalchemy import String, UniqueConstraint, Uuid, inspect
@@ -9,16 +9,12 @@ from models import Base
 from permission_registry import ALL_PERMISSION
 from permission_service import get_user_permission_codes
 
-DEFAULT_CATEGORIES = {
-    '项目工作': ['笔译项目', '口译项目', '招聘项目', '标注项目', '配音项目', '字幕项目', '公证项目', '认证项目', '新咨询对接', '开发任务', '其他项目'],
-    '非项目工作': ['接待客户', '研究工作', '技术支持', '行政工作', '人事工作', '词汇整理'],
-    '财务工作': ['客户对账', '资源对账', '供应商对账', '其他对账'],
-    '外勤工作': ['拜访客户', '口译现场', '投标', '陪标', '行政类', '银行类', '供应商走访', '项目现场服务', '招聘外勤', '展会与会议', '文件与物资交接'],
-    '管理工作': ['查看工作报告', '填写工作报告', '分析数据'],
-    '开发工作': [],
-    '会议': ['项目会议', '管理会议', '部门会议', '客户会议', '开发会议', '其他会议'],
-    '培训工作': ['培训会议', 'AI知识培训', '客户部培训', '标注项目培训', '笔译项目培训', '口译项目培训', '招聘项目培训', '资源开拓培训', 'HR工作培训', '排版培训', '专检培训'],
-}
+import json
+from pathlib import Path
+from work_report_custom_categories import ReportCustomCategory,ReportTypePreference
+PRESET_CATEGORIES=json.loads((Path(__file__).parent/'frontend/src/data/workReportPresets.json').read_text(encoding='utf-8'))
+DEFAULT_CATEGORIES={key:value for key,value in PRESET_CATEGORIES.items() if '::' not in key}
+
 
 
 LAYOUT_TASK_PRESETS = ['专检', '排版', '稽查']
@@ -34,7 +30,7 @@ def valid_category_value(value):
     if not isinstance(value,str):return False
     if value in DEFAULT_CATEGORIES or value in DEFAULT_CATEGORIES['项目工作']:return True
     parts=value.split('::')
-    return 1<=len(parts)<=3 and valid_category_name(parts[0],20) and all(valid_category_name(part) for part in parts[1:])
+    return 1<=len(parts)<=4 and valid_category_name(parts[0],20) and all(valid_category_name(part,100) for part in parts[1:])
 
 
 def project_category(value):
@@ -61,18 +57,8 @@ class WorkReportTertiaryCategory(Base):
 
 
 def add_tertiary_category(db,user,parent,secondary,name):
-    parent,secondary,name=parent.strip(),secondary.strip(),name.strip()
-    catalog=category_catalog(db,user)
-    if not valid_category_name(parent,20) or not valid_category_name(secondary) or not valid_category_name(name):raise ValueError('请填写有效的一级、二级及三级分类名称')
-    if parent not in catalog['work_categories'] or secondary not in catalog['work_categories'][parent]:raise ValueError('请先选择已有的一级及二级分类')
-    if not catalog['tertiary_category_storage_ready']:raise ValueError('三级分类存储尚未初始化')
-    if name in catalog['work_categories'].get(f'{parent}::{secondary}',[]):return catalog
-    db.add(WorkReportTertiaryCategory(parent=parent,secondary=secondary,name=name))
-    try:db.commit()
-    except IntegrityError:
-        db.rollback()
-        if name not in category_catalog(db,user)['work_categories'].get(f'{parent}::{secondary}',[]):raise
-    return category_catalog(db,user)
+    from work_report_custom_categories import save_path
+    return save_path(db,user,parent,secondary,name)
 
 
 def can_add_project_category(db, user):
@@ -80,63 +66,39 @@ def can_add_project_category(db, user):
 
 
 def category_catalog(db, user):
-    groups = {parent: list(names) for parent, names in DEFAULT_CATEGORIES.items()}
+    groups={parent:list(names) for parent,names in PRESET_CATEGORIES.items()}
+    inspector=inspect(db.connection())
     presets=list(LAYOUT_TASK_PRESETS)
-    ready = inspect(db.connection()).has_table(WorkReportCategory.__tablename__)
-    if ready:
-        rows = db.query(WorkReportCategory).order_by(WorkReportCategory.name, WorkReportCategory.id).all()
-        for row in rows:
-            if row.parent==ROOT_CATEGORY_PARENT:groups.setdefault(row.name,[])
-        for row in rows:
-            if row.parent in ('管理工作','非项目工作') and row.name=='开发工作':continue
-            if row.parent in groups and row.name not in groups[row.parent]:
-                groups[row.parent].append(row.name)
-            if row.parent==LAYOUT_PRESET_PARENT and row.scope in ('*',str(user.id)) and row.name not in presets:presets.append(row.name)
-    tertiary_ready=inspect(db.connection()).has_table(WorkReportTertiaryCategory.__tablename__)
-    if tertiary_ready:
-        for row in db.query(WorkReportTertiaryCategory).order_by(WorkReportTertiaryCategory.name).all():
-            if row.parent in groups and row.secondary in groups[row.parent]:groups.setdefault(f'{row.parent}::{row.secondary}',[]).append(row.name)
-    return {'tertiary_category_storage_ready':tertiary_ready,'work_categories': groups, 'layout_task_presets':presets, 'can_add_project_category': can_add_project_category(db, user), 'category_storage_ready': ready}
+    legacy_ready=inspector.has_table(WorkReportCategory.__tablename__)
+    if legacy_ready:
+        for row in db.query(WorkReportCategory).filter(WorkReportCategory.scope==str(user.id)).order_by(WorkReportCategory.name).all():
+            if row.parent==LAYOUT_PRESET_PARENT and row.name not in presets:presets.append(row.name)
+            if row.parent in DEFAULT_CATEGORIES and row.parent!='开发工作' and not (row.parent=='管理工作' and row.name=='开发工作') and row.name not in groups[row.parent]:groups[row.parent].append(row.name)
+    custom_ready=inspector.has_table(ReportCustomCategory.__tablename__)
+    if custom_ready:
+        for row in db.query(ReportCustomCategory).filter_by(user_id=user.id).order_by(ReportCustomCategory.path_key).all():
+            parts=row.path_key.split('::')
+            if parts[0] not in DEFAULT_CATEGORIES or parts[0]=='开发工作':continue
+            for length in range(2,len(parts)+1):
+                parent,name='::'.join(parts[:length-1]),parts[length-1]
+                if name not in groups.setdefault(parent,[]):groups[parent].append(name)
+    # 资源开拓平台名称来自系统目录，新增平台自动进入预设三级，不复制账号或联系方式。
+    from resource_development_models import DevelopmentOption
+    if inspector.has_table(DevelopmentOption.__tablename__):
+        for row in db.query(DevelopmentOption).filter_by(kind='platform').order_by(DevelopmentOption.name).all():
+            label=row.name.strip()
+            if label and len(label)<=100 and label not in groups['资源与渠道::人才资源开拓']:groups['资源与渠道::人才资源开拓'].append(label)
+    from work_report_custom_categories import preferred,audit_allowed
+    return {'work_categories':groups,'preset_category_roots':list(DEFAULT_CATEGORIES),'common_types':preferred(db,user),'can_audit_categories':audit_allowed(user),'layout_task_presets':presets,'can_add_project_category':can_add_project_category(db,user),'category_storage_ready':custom_ready,'tertiary_category_storage_ready':custom_ready}
 
 
-def add_category(db, user, parent, name):
-    name = name.strip()
-    catalog = category_catalog(db, user)
-    if parent in ('管理工作','非项目工作') and name=='开发工作':raise ValueError('开发工作已调整为一级分类，请直接选择开发工作')
-    if '::' in parent or parent not in catalog['work_categories'] or not valid_category_name(name):
-        raise ValueError('请填写有效的二级分类名称（最多80字）')
-    if parent == '项目工作' and not can_add_project_category(db, user):
-        raise PermissionError('只有超级管理员可以新增项目工作分类')
-    if name in catalog['work_categories'][parent]:
-        return catalog
-    if not catalog['category_storage_ready']:
-        raise ValueError('工作分类存储尚未初始化，请联系管理员执行分类迁移')
-    db.add(WorkReportCategory(scope='*' if parent == '项目工作' else str(user.id), parent=parent, name=name))
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        if name not in category_catalog(db, user)['work_categories'][parent]:
-            raise
-    return category_catalog(db, user)
+def add_category(db,user,parent,name):
+    from work_report_custom_categories import save_path
+    return save_path(db,user,parent,name)
 
 
 def add_category_group(db,user,name,content):
-    name,content=name.strip(),content.strip()
-    if not valid_category_name(name,20) or content and not valid_category_name(content):raise ValueError('请填写一级分类名称（最多20字），二级分类名称可留空（最多80字）')
-    catalog=category_catalog(db,user)
-    if name in DEFAULT_CATEGORIES:raise ValueError('该分类已存在，请在原分类下添加内容')
-    if not catalog['category_storage_ready']:raise ValueError('工作分类存储尚未初始化')
-    existing=db.query(WorkReportCategory).filter_by(scope=str(user.id)).all()
-    keys={(row.parent,row.name) for row in existing}
-    for parent,value in [(ROOT_CATEGORY_PARENT,name)]+([(name,content)] if content else []):
-        if (parent,value) not in keys:db.add(WorkReportCategory(scope=str(user.id),parent=parent,name=value))
-    try:db.commit()
-    except IntegrityError:
-        db.rollback()
-        current=category_catalog(db,user)['work_categories']
-        if name not in current or content and content not in current[name]:raise
-    return category_catalog(db,user)
+    raise ValueError('一级不能自定义，请从预设一级下拉选择，再新增二至四级分类')
 
 
 def add_layout_task_preset(db,user,name):
@@ -156,18 +118,39 @@ def add_layout_task_preset(db,user,name):
     return category_catalog(db,user)
 
 
+def validate_type_selection(values):
+    paths=[value.split('::') for value in values]
+    channels=['邮件查看/回复','钉钉/企微/微信沟通','系统群聊沟通','电话沟通','口头沟通']
+    comm=[path for path in paths if path[0]=='沟通与协作']
+    if len({p[1] if len(p)>1 else '' for p in comm})>1 and any(len(p)<2 or p[1] not in channels for p in comm):raise ValueError('沟通与协作仅五种通用沟通二级可多选，其他沟通任务请另行填写')
+    client=[p for p in paths if len(p)>2 and p[:2]==['客户与销售','客户拓展与联系人维护']]
+    if any(p[2]=='店铺运营与咨询转接' for p in client) and any(p[2]!='店铺运营与咨询转接' for p in client):raise ValueError('店铺运营与咨询转接须单独选择')
+
+
 def validate_categories(db, user, items):
     catalog = category_catalog(db, user)['work_categories']
+    historical=None
+    def was_used(value):
+        nonlocal historical
+        if historical is None:
+            from task_models import DailyReport,DailyReportItem
+            historical={t for metadata, in db.query(DailyReportItem.display_metadata).join(DailyReport).filter(DailyReport.user_id==user.id) for t in (metadata or {}).get('report_types',[])}
+            from work_report_unfinished import DailyReportUnfinished,ready
+            if ready(db):
+                for tasks, in db.query(DailyReportUnfinished.tasks).join(DailyReport,DailyReport.id==DailyReportUnfinished.report_id).filter(DailyReport.user_id==user.id):
+                    historical.update(t for task in tasks for t in (task.get('display_metadata') or {}).get('report_types',[]))
+        return value in historical
     for item in items or []:
         if item.source_type == 'system_event':
             continue
+        validate_type_selection((item.display_metadata or {}).get('report_types',[]))
         for value in (item.display_metadata or {}).get('report_types', []):
             if value in ('管理工作::开发工作','非项目工作::开发工作'):continue
-            if '::' not in value and value not in catalog and value not in catalog['项目工作']:raise ValueError('工作分类不存在，请重新选择')
+            if '::' not in value and value not in catalog and value not in catalog['项目工作'] and not was_used(value):raise ValueError('工作分类不存在，请重新选择')
             if '::' in value:
                 parts=value.split('::')
                 parent, name = '::'.join(parts[:-1]),parts[-1]
-                if name not in catalog.get(parent, []):
+                if name not in catalog.get(parent, []) and not was_used(value):
                     raise ValueError('工作分类不存在或无权使用，请重新选择')
         custom = (item.display_metadata or {}).get('custom_project_type')
         if custom and not can_add_project_category(db, user):

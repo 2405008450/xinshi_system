@@ -13,7 +13,7 @@
       <table class="report-grid"><thead><tr><th class="index">序号</th><th class="types">任务/项目类型（可多选）</th><th class="order">订单号</th><th class="project">项目名称</th><th class="client">客户名</th><th class="task">具体任务</th><th v-if="!unfinished" class="quantity">工作量</th><th v-if="!unfinished" class="unit">单位</th><th class="duration">{{unfinished?'预计耗时':planning?'预计需要时间':'耗时'}}</th><th class="action"></th></tr></thead>
       <tbody><tr v-for="(row,index) in model.rows" :key="reportRowKey(row)" v-show="matchesRow(row)" :data-report-row="index" :class="{'is-system':row.source_type==='system_event','is-child':parentRowKey(row),'is-lunch-overtime':row.display_metadata.lunch_overtime}">
         <td class="index"><strong>{{outline[index]}}</strong><el-tag v-if="row.display_metadata.lunch_overtime" type="warning" size="small">中午加班</el-tag><small v-if="parentRowKey(row)" class="child-label">└ 二级</small><small v-if="row.source_type==='system_event'" title="系统记录自动汇总">系统</small></td>
-        <td><span v-if="parentRowKey(row)" class="inherited">↳ 类型随上级</span><template v-else><el-form-item data-dialog-field-search-label="任务类型" :prop="`rows.${index}.display_metadata.report_types`" :rules="[{type:'array',required:!locked(row),min:1,message:'请选择类型',trigger:'change'}]"><div :data-report-type-row="typeControlKey(row)"><el-cascader placeholder="必填：选择任务类型" :show-all-levels="false" :model-value="row.display_metadata.report_types" :options="typeOptions" :props="{multiple:true,emitPath:false}" filterable collapse-tags collapse-tags-tooltip :disabled="locked(row)||(singleTask&&!planning)" :aria-label="`第${index+1}行任务类型`" :data-report-type-row="typeControlKey(row)" :popper-class="`report-type-options ${typeControlKey(row)}`" @update:model-value="updateTypes(row,$event)"></el-cascader></div></el-form-item><el-form-item v-if="row.display_metadata.report_types.includes('其他项目')" :prop="`rows.${index}.display_metadata.custom_project_type`" :rules="[{required:true,whitespace:true,message:'填写具体项目类型',trigger:'blur'}]"><el-input v-model="row.display_metadata.custom_project_type" placeholder="具体项目类型" :disabled="locked(row)||!canAddProjectCategory" maxlength="80" @input="changed" /></el-form-item><el-form-item v-for="parent in customParents(row)" :key="parent" :prop="`rows.${index}.display_metadata.custom_work_types.${parent}`" :rules="[{required:true,whitespace:true,message:'请输入具体'+parent,trigger:'blur'}]"><el-input v-model="row.display_metadata.custom_work_types[parent]" :placeholder="'请输入具体'+parent" :aria-label="'具体'+parent" :disabled="locked(row)" maxlength="80" @input="changed" /></el-form-item><el-form-item v-if="row.display_metadata.report_types.includes('开发工作')&&!row.display_metadata.technical_task_id&&!locked(row)" :prop="`rows.${index}.display_metadata.technical_task_id`" :rules="[{required:true,message:'请选择或新增开发任务，保存后自动生成任务编号',trigger:'change'}]"><el-button link type="primary" @click="openDevelopmentPicker(row)">选择或新增开发任务</el-button></el-form-item></template></td>
+        <td><span v-if="parentRowKey(row)" class="inherited">↳ 类型随上级</span><template v-else><el-form-item data-dialog-field-search-label="任务类型" :prop="`rows.${index}.display_metadata.report_types`" :rules="[{type:'array',required:!locked(row),min:1,message:'请选择类型',trigger:'change'}]"><div ><ReportTypeSelector :model-value="row.display_metadata.report_types" :categories="localCategories" :rows="model.rows" :common-types="localCommonTypes" :disabled="locked(row)||(singleTask&&!planning)" :label="`第${index+1}行任务类型`" @commit="value=>updateTypes(row,value)" @create="openCustom(row)" @common-change="setCommonTypes" /></div></el-form-item><el-form-item v-if="row.display_metadata.report_types.includes('其他项目')" :prop="`rows.${index}.display_metadata.custom_project_type`" :rules="[{required:true,whitespace:true,message:'填写具体项目类型',trigger:'blur'}]"><el-input v-model="row.display_metadata.custom_project_type" placeholder="具体项目类型" :disabled="locked(row)||!canAddProjectCategory" maxlength="80" @input="changed" /></el-form-item><el-form-item v-for="parent in customParents(row)" :key="parent" :prop="`rows.${index}.display_metadata.custom_work_types.${parent}`" :rules="[{required:true,whitespace:true,message:'请输入具体'+parent,trigger:'blur'}]"><el-input v-model="row.display_metadata.custom_work_types[parent]" :placeholder="'请输入具体'+parent" :aria-label="'具体'+parent" :disabled="locked(row)" maxlength="80" @input="changed" /></el-form-item><el-form-item v-if="row.display_metadata.report_types.includes('开发工作')&&!row.display_metadata.technical_task_id&&!locked(row)" :prop="`rows.${index}.display_metadata.technical_task_id`" :rules="[{required:true,message:'请选择或新增开发任务，保存后自动生成任务编号',trigger:'change'}]"><el-button link type="primary" @click="openDevelopmentPicker(row)">选择或新增开发任务</el-button></el-form-item></template></td>
         <td><el-form-item data-dialog-field-search-label="订单号" :prop="`rows.${index}.display_metadata.order_no`" :rules="[{required:!locked(row)&&requiresProjectIdentity(row),whitespace:true,message:'请填写订单号',trigger:'blur'}]"><ReportItemLink v-if="row.display_metadata.order_no&&(locked(row)||parentRowKey(row)||(singleTask&&!planning)||row.display_metadata.project_id||row.display_metadata.technical_task_id)" :row="row" kind="project" :text="row.display_metadata.order_no" /><ReadonlyField v-else-if="parentRowKey(row)||(singleTask&&!planning)||row.display_metadata.project_id" :model-value="row.display_metadata.order_no || '随上级'" source="auto" /><el-input v-else v-model="row.display_metadata.order_no" :aria-label="`第${index+1}行订单号`" :placeholder="requiresProjectIdentity(row)?'必填：选择项目后带入':'选填：无关联项目可留空'" :disabled="locked(row)" maxlength="100" @input="orderInput(row)" @blur="checkOrder(row)" @change="checkOrder(row)" @paste="paste($event,index,0)" /></el-form-item></td>
         <td><el-form-item data-dialog-field-search-label="项目名称" :prop="`rows.${index}.task_name`" :rules="[{required:!locked(row)&&requiresProjectIdentity(row),whitespace:true,message:'请填写项目名称',trigger:'blur'}]"><span v-if="parentRowKey(row)" class="inherited">↳ 项目随上级</span><ReportVocabularyClients v-else-if="isVocabulary(row)" :model-value="row.display_metadata.vocabulary_clients||[]" :fallback-text="row.task_name" :disabled="locked(row)" :label="`第${index+1}行词汇整理客户简称`" @change="setVocabularyClients(row,$event)" /><ReadonlyField v-else-if="row.display_metadata.project_id||row.display_metadata.technical_task_id" :model-value="row.task_name" source="auto" /><el-input v-else v-model="row.task_name" data-screenshot-editor="own" type="textarea" :autosize="{minRows:2,maxRows:5}" :aria-label="`第${index+1}行项目名称`" :placeholder="requiresProjectIdentity(row)?'必填：选择项目后带入':'选填：无关联项目可留空'" :disabled="locked(row)" maxlength="255" @input="changed" @paste="paste($event,index,1)" /></el-form-item></td>
         <td data-dialog-field-search-label="客户名" data-dialog-field-search-aliases="客户名称 客户全称 客户简称"><ReportClientSelect v-if="!locked(row)&&!parentRowKey(row)&&!autoProjectClient(row)" :model-value="reportClientName(row)?{id:row.display_metadata.sub_client_id||row.display_metadata.client_id||'',name:reportClientName(row)}:null" :label="`第${index+1}行客户名`" @change="setClient(row,$event)" /><ReadonlyField v-else :model-value="reportClientName(row)" :placeholder="row.display_metadata.project_id?'未关联客户':'选择项目后自动带出'" :aria-label="`第${index+1}行客户名`" source="auto" /></td>
@@ -28,28 +28,12 @@
   </AppForm>
   <ReportDevelopmentPicker v-model="developmentPickerVisible" :dialog-z-index="developmentPickerZ" @selected="applyDevelopment" />
   <ReportProjectPicker v-model="projectPickerVisible" :project-type="pickerType" @selected="applyProject" />
-  <DraggableFormDialog v-model="tertiaryVisible" title="新增三级分类" width="min(560px, calc(100vw - 32px))" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!tertiarySaving" :before-close="done=>{if(!tertiarySaving)done()}">
-    <AppForm ref="tertiaryForm" :model="tertiaryData" label-position="top" @submit.prevent="tertiaryAction" @keydown.enter="tertiaryEnter">
-      <el-form-item label="一级分类名称" prop="parent" :rules="[{required:true,message:'请选择已有一级分类',trigger:'change'}]"><el-select v-model="tertiaryData.parent" filterable aria-label="三级分类的一级分类" @change="tertiaryData.secondary=''" :disabled="tertiarySaving"><el-option v-for="parent in Object.keys(localCategories).filter(value=>!value.includes('::'))" :key="parent" :label="parent" :value="parent" /></el-select></el-form-item>
-      <el-form-item label="二级分类名称" prop="secondary" :rules="[{required:true,message:'请选择已有二级分类',trigger:'change'}]"><el-select v-model="tertiaryData.secondary" filterable aria-label="三级分类的二级分类" :disabled="!tertiaryData.parent||tertiarySaving" placeholder="请选择已有二级分类"><el-option v-for="name in localCategories[tertiaryData.parent]||[]" :key="name" :label="name" :value="name" /></el-select></el-form-item>
-      <el-form-item label="三级分类名称" prop="name" :rules="[{required:true,whitespace:true,message:'请填写三级分类名称',trigger:'blur'}]"><el-input v-model="tertiaryData.name" maxlength="80" aria-label="三级分类名称" placeholder="请输入新的三级分类" :disabled="tertiarySaving" /></el-form-item>
-    </AppForm>
-    <el-alert v-if="tertiarySaved" title="三级分类已保存，再按一次Enter或点击填入工作报告选用。" type="success" :closable="false" />
-    <template #footer><el-button :disabled="tertiarySaving" @click="tertiaryVisible=false">取消</el-button><el-button type="primary" :loading="tertiarySaving" @click="tertiaryAction">{{tertiarySaved?'填入工作报告':'保存分类'}}</el-button></template>
-  </DraggableFormDialog>
-  <DraggableFormDialog v-model="categoryVisible" title="新增自定义分类" width="min(560px, calc(100vw - 32px))" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!categorySaving" :before-close="done=>{if(!categorySaving)done()}">
-    <AppForm ref="categoryForm" :model="categoryData" label-position="top" @keydown.enter.capture="categoryEnter" @paste.capture="blockReportImages" @drop.capture="blockReportImages" @submit.prevent>
-      <el-form-item label="一级分类名称" prop="name" :rules="[{required:true,whitespace:true,message:'请输入一级分类名称',trigger:'blur'}]"><el-input v-model="categoryData.name" maxlength="20" placeholder="请输入新的一级分类" /></el-form-item>
-      <el-form-item label="二级分类名称" prop="content"><el-input v-model="categoryData.content" maxlength="80" placeholder="可留空，仅保存一级分类" /></el-form-item>
-    </AppForm>
-    <el-alert v-if="categorySaved" title="分类已保存。再次按 Enter 或点击“填入工作报告”选用此分类。" type="success" :closable="false" />
-    <template #footer><el-button :disabled="categorySaving" @click="categoryVisible=false">取消</el-button><el-button type="primary" :loading="categorySaving" @click="categoryAction">{{categorySaved?'填入工作报告':'保存分类'}}</el-button></template>
-  </DraggableFormDialog>
+  <ReportCustomCategoryDialog ref="customDialog" :categories="localCategories" :can-add-project-category="canAddProjectCategory" @saved="data=>{localCategories=data.work_categories;emit('categories-change',data)}" @select="applyCustom" />
 </template>
 <script setup>
 import { screenshotIds } from '@/utils/screenshotReferences'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
-import {computed,getCurrentInstance,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import { scrollFormTarget } from '@/utils/formNavigation'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
@@ -63,49 +47,13 @@ import {unfinishedDurationOptions} from '@/utils/unfinishedReportTasks'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import ReportProjectPicker from '@/components/common/ReportProjectPicker.vue'
 import {reportRowKey,parentRowKey,reportOutline,syncReportChildren,nestDuplicateOrder,appendChildRows,ensureReportKeys} from '@/utils/workReportHierarchy'
-import {createDailyReportCategory,createDailyReportCategoryGroup} from '@/api/tasks'
+import {createDailyReportCategory} from '@/api/tasks'
 import {matchesSearch} from '@/utils/searchMatching'
-import {createReportTertiaryCategory} from '@/api/tasks'
-import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
-import {durationLabel,durationOptions,newReportRow,reportClientName,applyReportProject,normalizeReportRow,updateRowTypes,validQuantity,buildWorkTypeOptions,defaultWorkCategories,appendReportRows,blockReportImages,requiresProjectIdentity,categoryValue,isEmptyReportRow,projectCategory} from '@/utils/workReportForm'
-const props=defineProps({rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,history:{type:Array,default:()=>[]}})
-const emit=defineEmits(['dirty-change','remember','categories-change','copy-unfinished'])
-const typePrefix = 'report-type-' + getCurrentInstance().uid + '-'
-const typeInteractions = new Map()
-function typeControlKey(row) { return typePrefix + reportRowKey(row) }
-function trackTypeInteraction(event) {
-  if (!event.isTrusted || !(event.target instanceof Element)) return
-  const target = event.target.closest('[data-report-type-row], .report-type-options')
-  if (!target) return
-  const key = target.getAttribute('data-report-type-row')
-    || [...target.classList].find(value => value.startsWith(typePrefix))
-  if (!key?.startsWith(typePrefix)) return
-  const option=event.target.closest('.el-cascader-node,.el-cascader__suggestion-item')
-  const removal=event.target.closest('.el-tag__close,.el-input__clear,.el-cascader__clear')
-  const checkbox=event.target.closest('.el-checkbox,.el-radio')
-  const optionAction=option&&(option.matches('.el-cascader__suggestion-item')||option.getAttribute('aria-haspopup')!=='true'||checkbox)
-  const keyboardRemoval=event.type==='keydown'&&['Backspace','Delete'].includes(event.key)&&event.target.matches('input')&&!event.target.value
-  const selecting=event.type==='click'&&(optionAction||removal)||event.type==='keydown'&&(['Enter',' '].includes(event.key)&&(optionAction||removal)||keyboardRemoval)
-  if(!selecting){clearTimeout(typeInteractions.get(key));typeInteractions.delete(key);return}
-  clearTimeout(typeInteractions.get(key))
-  typeInteractions.set(key, setTimeout(() => typeInteractions.delete(key), 500))
-}
-function consumeTypeInteraction(row){
-  const key=typeControlKey(row),timer=typeInteractions.get(key)
-  if(timer===undefined)return false
-  clearTimeout(timer);typeInteractions.delete(key);return true
-}
-function clearTypeInteractions(){for(const timer of typeInteractions.values())clearTimeout(timer);typeInteractions.clear()}
-
-onMounted(() => {
-  document.addEventListener('click', trackTypeInteraction, true)
-  document.addEventListener('keydown', trackTypeInteraction, true)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('click', trackTypeInteraction, true)
-  document.removeEventListener('keydown', trackTypeInteraction, true)
-  clearTypeInteractions()
-})
+import ReportTypeSelector from './ReportTypeSelector.vue'
+import ReportCustomCategoryDialog from './ReportCustomCategoryDialog.vue'
+import {durationLabel,durationOptions,newReportRow,reportClientName,applyReportProject,normalizeReportRow,updateRowTypes,validQuantity,defaultWorkCategories,appendReportRows,blockReportImages,requiresProjectIdentity,categoryValue,isEmptyReportRow,projectCategory} from '@/utils/workReportForm'
+const props=defineProps({rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
+const emit=defineEmits(['dirty-change','remember','categories-change','copy-unfinished','common-change'])
 const model=reactive({rows:[]}),form=ref(),dirty=ref(0)
 const addCount=ref(5),childCount=ref(1),lunchChoice=ref(false),lunchConfirmed=ref(false),projectFilter=ref(''),appliedProjectFilter=ref(''),onlyLunch=ref(false)
 let filterTimer
@@ -115,7 +63,7 @@ const projectPickerVisible=ref(false),pickerType=ref('')
 let pickerRow=null
 const searchableProjectTypes=['笔译项目','口译项目','招聘项目','标注项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接']
 function projectType(row){return row.display_metadata.report_types.map(projectCategory).find(type=>searchableProjectTypes.includes(type))}
-const isVocabulary=row=>row.display_metadata.report_types.some(type=>type==='非项目工作::词汇整理'||type.startsWith('非项目工作::词汇整理::'))
+const isVocabulary=row=>row.display_metadata.report_types.some(type=>['非项目工作::词汇整理','研究工作::词汇与知识库整理'].some(prefix=>type===prefix||type.startsWith(prefix+'::')))
 const autoProjectClient=row=>!!row.display_metadata.project_id&&requiresProjectIdentity(row)
 function setClient(row,client){Object.assign(row.display_metadata,{client_id:client?.client_id||client?.id||'',sub_client_id:client?.kind==='sub_client'?client.id:'',client_name:client?.name||'',client_short_name:'',client_source:'manual'});changed()}
 function setVocabularyClients(row,clients){if(locked(row))return;row.display_metadata.vocabulary_clients=clients;row.task_name=clients.map(client=>client.name).join('、');changed()}
@@ -139,39 +87,12 @@ watch(developmentPickerVisible,value=>{if(!value)developmentRow=null})
 const outline=computed(()=>reportOutline(model.rows))
 const localCategories=ref(props.categories)
 watch(()=>props.categories,value=>{localCategories.value=value})
-let typeOptionsSignature='',cachedTypeOptions
-const typeOptions=computed(()=>{
- const types=[...new Set(model.rows.flatMap(row=>row.display_metadata.report_types||[]))].sort()
- const signature=JSON.stringify([localCategories.value,types,props.canAddProjectCategory,props.editable,model.rows.some(row=>row.display_metadata.custom_project_type)])
- if(signature===typeOptionsSignature)return cachedTypeOptions
- typeOptionsSignature=signature
- cachedTypeOptions=[...buildWorkTypeOptions(localCategories.value,model.rows).map(group=>({...group,children:group.children?.map(option=>({...option,disabled:option.value==='其他项目'&&!props.canAddProjectCategory&&!model.rows.some(row=>row.display_metadata.custom_project_type)}))})),...(props.editable?[{value:'__add_category__',label:'＋ 新增自定义分类'},{value:'__add_tertiary__',label:'＋ 新增三级分类'}]:[])]
- return cachedTypeOptions
-})
-const tertiaryVisible=ref(false),tertiarySaving=ref(false),tertiarySaved=ref(null),tertiaryForm=ref(),tertiaryData=reactive({parent:'',secondary:'',name:''});let tertiaryTarget
-watch(tertiaryData,()=>{tertiarySaved.value=null},{deep:true})
-function tertiaryEnter(event){if(event.isComposing||event.repeat||event.target?.getAttribute('role')==='combobox')return;event.preventDefault();event.stopPropagation();tertiaryAction()}
-async function tertiaryAction(){
- if(tertiarySaving.value)return
- if(tertiarySaved.value){if(model.rows.includes(tertiaryTarget)){const value=tertiarySaved.value,parts=value.split('::');const direct=categoryValue(parts[0],parts[1]);await updateTypes(tertiaryTarget,[...tertiaryTarget.display_metadata.report_types.filter(type=>type!==direct),value],true)}tertiaryVisible.value=false;return}
- try{await tertiaryForm.value.validate()}catch{return}
- tertiarySaving.value=true
- try{const data=await createReportTertiaryCategory({parent:tertiaryData.parent,secondary:tertiaryData.secondary,name:tertiaryData.name.trim()});localCategories.value=data.work_categories;emit('categories-change',data);tertiarySaved.value=`${tertiaryData.parent}::${tertiaryData.secondary}::${tertiaryData.name.trim()}`;acknowledgeUnsavedModel(tertiaryData)}
- catch(error){ElMessage.error(error.detail||'保存三级分类失败')}finally{tertiarySaving.value=false}
-}
-const categorySaved=ref(null)
-const categoryVisible=ref(false),categorySaving=ref(false),categoryForm=ref(),categoryData=reactive({name:'',content:''});let categoryTarget
-watch(categoryData,()=>{categorySaved.value=null},{deep:true})
-watch(categoryVisible,value=>{if(value)categorySaved.value=null})
-function categoryEnter(event){if(event.isComposing||event.repeat)return;event.preventDefault();event.stopPropagation();categoryAction()}
-function categoryAction(){if(categorySaving.value)return;if(categorySaved.value){if(model.rows.includes(categoryTarget)){updateRowTypes(categoryTarget,[...new Set([...categoryTarget.display_metadata.report_types,categorySaved.value])]);changed()}categoryVisible.value=false;return}saveCategoryGroup()}
-async function saveCategoryGroup(){
- if(categorySaving.value)return
- try{await categoryForm.value.validate()}catch{return}
- categorySaving.value=true
- try{const name=categoryData.name.trim(),content=categoryData.content.trim();const data=await createDailyReportCategoryGroup({name,content});localCategories.value=data.work_categories;emit('categories-change',data);categorySaved.value=categoryValue(name,content)}
- catch(error){ElMessage.error(error.detail||'保存自定义分类失败')}finally{categorySaving.value=false}
-}
+const customDialog=ref(),localCommonTypes=ref(props.commonTypes)
+let customTarget=null
+watch(()=>props.commonTypes,value=>localCommonTypes.value=value)
+function setCommonTypes(values){localCommonTypes.value=values;emit('common-change',values)}
+function openCustom(row){if(locked(row))return;customTarget=row;const value=row.display_metadata.report_types[0]||'';const path=value.includes('::')?value.split('::'):searchableProjectTypes.includes(value)?['项目工作',value]:[value];customDialog.value.open(path)}
+async function applyCustom(value){if(!model.rows.includes(customTarget))return;const parts=value.split('::'),direct=categoryValue(parts[0],parts[1]);await updateTypes(customTarget,[...customTarget.display_metadata.report_types.filter(type=>type!==direct&&!value.startsWith(type+'::')),value])}
 
 const units=['个','份','页','字','次','人','其他']
 watch(()=>props.rows,rows=>{model.rows=rows.map(row=>{const value=normalizeReportRow(row,{editable:props.editable});value.display_metadata.custom_work_types={...(value.display_metadata.custom_work_types||{})};return value});ensureReportKeys(model.rows);syncReportChildren(model.rows);lunchChoice.value=model.rows.some(row=>row.display_metadata.lunch_overtime);lunchConfirmed.value=lunchChoice.value&&model.rows.filter(row=>row.display_metadata.lunch_overtime).every(row=>row.display_metadata.lunch_overtime_confirmed===true);dirty.value=0},{immediate:true})
@@ -185,10 +106,8 @@ const minute=value=>{const [h,m]=String(value||'').split(':').map(Number);return
 const validLunch=row=>minute(row.display_metadata.lunch_start)>=720&&minute(row.display_metadata.lunch_end)<=810&&minute(row.display_metadata.lunch_end)>minute(row.display_metadata.lunch_start)
 function lunchTimeChanged(row){row.duration_minutes=validLunch(row)?minute(row.display_metadata.lunch_end)-minute(row.display_metadata.lunch_start):0;changed()}
 function customParents(row){return row.display_metadata.report_types.filter(value=>value.endsWith('::__custom__')).map(value=>value.split('::')[0])}
-async function updateTypes(row,types,confirmedDialog=false){
-  if(!model.rows.includes(row)||(!confirmedDialog&&!consumeTypeInteraction(row))||!Array.isArray(types)||locked(row))return
-  if(types.includes('__add_tertiary__')){tertiaryTarget=row;const current=row.display_metadata.report_types.find(type=>type.includes('::'))?.split('::')||[];if(!current.length){const project=row.display_metadata.report_types.find(type=>searchableProjectTypes.includes(type));if(project)current.push('项目工作',project)}tertiaryData.parent=current[0]||'';tertiaryData.secondary=current[1]||'';tertiaryData.name='';tertiarySaved.value=null;tertiaryVisible.value=true;return}
-  if(types.includes('__add_category__')){row.display_metadata.report_types=[...row.display_metadata.report_types];if(!locked(row)){categoryTarget=row;categoryData.name='';categoryData.content='';categoryVisible.value=true}return}
+async function updateTypes(row,types){
+  if(!model.rows.includes(row)||!Array.isArray(types)||locked(row))return
   if(locked(row)||types.length===row.display_metadata.report_types.length&&types.every(value=>row.display_metadata.report_types.includes(value)))return
   if(!types.length&&row.display_metadata.report_types.length){
     const previousTypes=[...row.display_metadata.report_types]
@@ -202,7 +121,7 @@ async function updateTypes(row,types,confirmedDialog=false){
   }
   const selected=[...new Set(types.map(projectCategory).filter(type=>searchableProjectTypes.includes(type)))]
   if(selected.length>1){ElMessage.warning('一行只能关联一种项目类型，请新增一行填写其他项目');return}
-  if(selected.length&&types.some(type=>type==='非项目工作::词汇整理'||type.startsWith('非项目工作::词汇整理::'))){ElMessage.warning('词汇整理按客户填写，请另增一行关联项目');return}
+  if(selected.length&&types.some(type=>['非项目工作::词汇整理','研究工作::词汇与知识库整理'].some(prefix=>type===prefix||type.startsWith(prefix+'::')))){ElMessage.warning('词汇整理按客户填写，请另增一行关联项目');return}
   const previous=projectType(row),hadAutoClient=autoProjectClient(row),wasDevelopment=row.display_metadata.report_types.includes('开发工作')
   if(selected.length&&types.includes('开发工作')){ElMessage.warning('开发任务与项目任务请分行填写');return}
   row.display_metadata.custom_work_types||={};updateRowTypes(row,types)
@@ -216,7 +135,7 @@ async function updateTypes(row,types,confirmedDialog=false){
 function remember(value){if(value?.trim() && !value.includes('screenshot://'))emit('remember',value.trim())}
 function suggest(query,callback){callback(props.history.filter(value=>matchesSearch(value,query)).slice(0,30).map(value=>({value})))}
 function quantityRule(_rule,value,done){done(props.planning&&(value===''||value==null)||value!==''&&value!=null&&validQuantity(value)?undefined:new Error('请填写非负数字工作量'))}
-function add(count=1){if(!props.editable)return;clearTypeInteractions();try{appendReportRows(model.rows,count);changed()}catch(error){ElMessage.warning(error.message)}}
+function add(count=1){if(!props.editable)return;try{appendReportRows(model.rows,count);changed()}catch(error){ElMessage.warning(error.message)}}
 async function remove(index){const row=model.rows[index];if(!row||locked(row))return;if(model.rows.some(item=>parentRowKey(item)===reportRowKey(row))){ElMessage.warning('请先删除该项目的下级工作行');return}try{await ElMessageBox.confirm(`确定删除第${outline.value[index]}项工作记录吗？`,'确认删除',{type:'warning',confirmButtonText:'确认删除',cancelButtonText:'取消'})}catch{return}const current=model.rows.indexOf(row);if(current<0||locked(row))return;if(model.rows.some(item=>parentRowKey(item)===reportRowKey(row))){ElMessage.warning('请先删除该项目的下级工作行');return}model.rows.splice(current,1);changed()}
 const orderTimers=new Map()
 function orderInput(row){changed();clearTimeout(orderTimers.get(reportRowKey(row)));orderTimers.set(reportRowKey(row),setTimeout(()=>checkOrder(row),400))}

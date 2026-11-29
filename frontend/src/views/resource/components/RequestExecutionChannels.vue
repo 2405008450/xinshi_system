@@ -14,7 +14,7 @@
     </el-table></el-form-item>
     <el-form-item v-if="!deleteMode" label="具体处理／发布情况" prop="content"><el-input v-model="content" type="textarea" :rows="3" maxlength="5000" show-word-limit placeholder="填写具体处理／发布情况，例如：已在所选平台发布，附帖子链接、处理结果或截图" :disabled="sending" /></el-form-item></AppForm>
     <template v-if="!deleteMode">
-    <el-button type="primary" :loading="sending" :disabled="disabled || loading" @click="reply">提交处理回执</el-button><small v-if="disabled">请先确认“已收到”再回复。</small></template>
+    <el-button type="primary" :loading="sending" :disabled="disabled || loading" @click="reply">提交处理回执</el-button><el-button type="success" :loading="sending" :disabled="disabled||loading" @click="reply(true)">执行＋添加到工作报告</el-button><small v-if="disabled">请先确认“已收到”再回复。</small></template>
     <ChannelEditor ref="editor" :options="options" :default-user-id="options.user_id" @saved="load" /><ChannelAuditDialog ref="audit" />
   </section>
 </template>
@@ -29,7 +29,7 @@ import ChannelEditor from './ChannelEditor.vue'
 import ChannelAuditDialog from './ChannelAuditDialog.vue'
 import AppForm from '@/components/common/AppForm.vue'
 const props=defineProps({batchId:{type:String,required:true},disabled:Boolean})
-const emit=defineEmits(['replied'])
+const emit=defineEmits(['replied','add-report'])
 const rows=ref([]),loading=ref(false),sending=ref(false),error=ref(''),ids=ref([]),content=ref(''),table=ref(null),editor=ref(null),audit=ref(null)
 const executionRef=ref()
 const executionModel=reactive({get platforms(){return ids.value},get content(){return content.value}})
@@ -39,7 +39,7 @@ let sequence=0,retryKey='',signature=''
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows,tableRef:table,deleteRow:api.removeChannel,getLabel:r=>r.name,reload:load,entityName:'渠道'})
 function selectionChanged(values){ids.value=values.map(r=>r.id);handleDeleteSelectionChange(values)}
 async function load(){const seq=++sequence;loading.value=true;error.value='';try{const result=await getDispatchChannels(props.batchId);if(seq!==sequence)return;rows.value=result.items;options.user_id=result.user_id;options.hierarchy_available=result.hierarchy_available;options.can_write=result.can_manage;ids.value=[];if(result.can_manage){const people=await api.channelPeople();if(seq===sequence)options.users=people}}catch(e){if(seq===sequence)error.value=e.detail||e.message}finally{if(seq===sequence)loading.value=false}}
-async function reply(){if(sending.value||props.disabled||loading.value)return;if(deleteMode.value){ElMessage.warning('请先退出渠道删除管理');return}if(!await executionRef.value?.validate().catch(()=>false))return;sending.value=true;error.value='';try{const next=JSON.stringify([props.batchId,[...ids.value].sort(),content.value]);if(next!==signature){signature=next;retryKey=crypto.randomUUID()}const result=await sendDispatchExecution(props.batchId,{platform_ids:ids.value,content:content.value,idempotency_key:retryKey});retryKey='';signature='';content.value='';table.value?.clearSelection();emit('replied',result);ElMessage.success('执行回执已发送并标记已处理')}catch(e){error.value=e.detail||e.message}finally{sending.value=false}}
+async function reply(addToReport=false){if(sending.value||props.disabled||loading.value)return;if(deleteMode.value){ElMessage.warning('请先退出渠道删除管理');return}if(!await executionRef.value?.validate().catch(()=>false))return;sending.value=true;error.value='';try{const next=JSON.stringify([props.batchId,[...ids.value].sort(),content.value]);if(next!==signature){signature=next;retryKey=crypto.randomUUID()}const executionContent=content.value;const result=await sendDispatchExecution(props.batchId,{platform_ids:ids.value,content:content.value,idempotency_key:retryKey});retryKey='';signature='';content.value='';table.value?.clearSelection();emit('replied',result);if(addToReport===true)emit('add-report',{content:executionContent,result});ElMessage.success('执行回执已发送并标记已处理')}catch(e){error.value=e.detail||e.message}finally{sending.value=false}}
 defineExpose({reply})
 watch(()=>props.batchId,()=>{content.value='';retryKey='';signature='';load()},{immediate:true})
 onBeforeUnmount(()=>{sequence++})

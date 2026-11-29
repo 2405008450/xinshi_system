@@ -35,7 +35,7 @@
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
     <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
     <ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" />
-    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask" />
+    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask" />
 
     <ReportRevisionHistory v-if="report.id" :report-id="report.id" :version="report.amendment_used" />
     <section v-if="report.id" class="report-feedback-section"><ReportFeedbackPanel :key="report.id" :report-id="report.id" /></section>
@@ -43,7 +43,7 @@
       <button type="button" class="supplement-trigger" :aria-expanded="unfinishedExpanded" @click="unfinishedExpanded=!unfinishedExpanded"><span class="supplement-trigger__title">未完成任务</span><span class="supplement-trigger__status">{{unfinishedCount}} 项</span><span class="supplement-trigger__hint">{{unfinishedExpanded?'收起':'点击展开'}}</span></button>
       <el-collapse-transition><div v-show="unfinishedExpanded" class="unfinished-content">
         <p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。</p>
-        <DailyReportEditor ref="unfinishedRef" unfinished :rows="report.unfinished_tasks" :editable="editable&&!saving" :categories="editorContext.work_categories" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onUnfinishedChange" />
+        <DailyReportEditor ref="unfinishedRef" unfinished :rows="report.unfinished_tasks" :editable="editable&&!saving" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onUnfinishedChange" />
       </div></el-collapse-transition>
     </section>
     <section class="supplement-section">
@@ -78,6 +78,7 @@
       </el-collapse-transition>
     </section>
 
+    <ReportCopyConflictDialog ref="copyConflictRef" />
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
       <p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p>
@@ -94,6 +95,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import {copyToUnfinishedTask,normalizeUnfinishedTask} from '@/utils/unfinishedReportTasks'
+import ReportCopyConflictDialog from './ReportCopyConflictDialog.vue'
 import {appendCopiedReportRows} from '@/utils/copyWorkReport'
 import DailyReportEditor from './DailyReportEditor.vue'
 import ReportIdleTime from './ReportIdleTime.vue'
@@ -121,7 +123,7 @@ import {
 
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
 const helpVisible=ref(false)
-const props = defineProps({ reportDate: { type: String, required: true }, initialFieldWork: Object, footerTarget: Object, annotationProject: Object })
+const props = defineProps({ reportDate: { type: String, required: true }, initialFieldWork: Object, footerTarget: Object, annotationProject: Object, prefillRows:{type:Array,default:()=>[]} })
 const emit = defineEmits(['status-change','update:report-date','annotation-project-applied'])
 const loading = ref(false)
 const saving = ref(false)
@@ -211,11 +213,12 @@ async function loadReport(refresh = false) {
       await nextTick();dirtyCount.value=1
       if(draft===local&&cloud)cacheDraft(date,true)
     }
-    if (sequence === loadSequence) await applyFieldWork(date)
+    if (sequence === loadSequence){await applyFieldWork(date);await applyPrefillRows(date)}
   }catch(error){if(sequence===loadSequence&&error?.code!=='ERR_CANCELED'){loadedDate.value='';ElMessage.error(error?.detail||'加载工作报告失败')}}
   finally{if(sequence===loadSequence)loading.value=false}
 }
 function copyToday(){return businessDateTimeInputValue().slice(0,10)}
+const copyConflictRef=ref()
 const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false),copySourceMode=ref('date')
 const effectiveCopyDate=computed(()=>copySourceMode.value==='current'?props.reportDate:copySourceDate.value)
 function openCopyPicker(){copySourceDate.value=shiftReportDate(copyToday(),-1);copySourceMode.value='date';copyPickerVisible.value=true}
@@ -239,8 +242,9 @@ async function copyToToday(sourceDate){
   try{local=JSON.parse(localStorage.getItem(draftKey(today))||'null')}catch{}
   const cloud=currentToday?null:await readCloudDraft('work-report',today).catch(()=>null)
   const previous=currentToday?autoDraftPayload(today):chooseDraft(local,cloud)||target
-  const result=appendCopiedReportRows(previous.items||[],sourceItems)
+  const result=appendCopiedReportRows(previous.items||[],sourceItems,{autoNest:false})
   if(!result.count){ElMessage.info('所选日期没有可复制的工作任务');return}
+  const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved
   if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
    const snapshot={report_date:today,dinner:previous.dinner??target.dinner??null,items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
@@ -259,6 +263,19 @@ const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=saved.filter(value=>typeof value==='string').slice(0,200)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim())return;taskHistory.value=[value,...taskHistory.value.filter(item=>item!==value)].slice(0,200);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
 function autoDraftPayload(date){return {dinner:report.dinner,report_date:date,amending:amending.value,items:sheetRef.value?.getRows()||report.items,unfinished_tasks:unfinishedRef.value?.getRows()||report.unfinished_tasks,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
+const prefillDate=props.reportDate
+let prefillApplied=false
+async function applyPrefillRows(date){
+ if(prefillApplied||!props.prefillRows.length||date!==prefillDate)return
+ if(report.status==='finalized'&&!amending.value){ElMessage.warning('该日工作报告已确认，请先点击修改一次，再添加执行任务');return}
+ const current=sheetRef.value?.getRows()||report.items
+ const keys=new Set(current.map(row=>row.display_metadata?.dispatch_capture_key).filter(Boolean))
+ const rows=props.prefillRows.filter(row=>!keys.has(row.display_metadata?.dispatch_capture_key))
+ prefillApplied=true
+ if(!rows.length){ElMessage.info('该执行记录已在本日报告中，无需重复添加');return}
+ report.items=[...current,...rows];await nextTick();dirtyCount.value++;cacheDraft(date,true)
+}
+watch(amending,value=>{if(value)void applyPrefillRows(props.reportDate)})
 let fieldWorkApplied = false
 async function applyFieldWork(date) {
   const record = props.initialFieldWork

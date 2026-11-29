@@ -67,3 +67,7 @@ export const getMyProjectTasks = (params,config={}) => api.get('/work-items/my-p
 export const getReportDinnerStatistics = (params,config={}) => api.get('/daily-reports/dinner-statistics',{...config,params})
 
 export const createReportTertiaryCategory = data => api.post('/daily-reports/tertiary-categories',data)
+
+export const createPrivateReportCategory=data=>api.post('/daily-reports/custom-categories',data)
+export const saveReportCommonTypes=paths=>api.put('/daily-reports/common-types',{paths})
+export const getReportCategoryAudit=(params,config={})=>api.get('/daily-reports/category-audit',{...config,params})

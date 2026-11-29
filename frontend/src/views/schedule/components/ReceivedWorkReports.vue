@@ -26,7 +26,7 @@
       </section>
       </div>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
-    </el-tab-pane><el-tab-pane v-if="directory.can_manage_dinner" label="晚餐时间统计" name="dinner-statistics" lazy><ReportDinnerStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane label="空闲时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane><el-tab-pane v-if="directory.can_statistics" label="工作日缺报统计" name="statistics" lazy><ReportStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane></el-tabs>
+    </el-tab-pane><el-tab-pane v-if="directory.can_audit_categories" label="自定义分类新增记录" name="category-audit" lazy><ReportCategoryAudit /></el-tab-pane><el-tab-pane v-if="directory.can_manage_dinner" label="晚餐时间统计" name="dinner-statistics" lazy><ReportDinnerStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane label="空闲时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane><el-tab-pane v-if="directory.can_statistics" label="工作日缺报统计" name="statistics" lazy><ReportStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane></el-tabs>
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <ReportReviewWindow v-for="(identity,index) in windows" :key="identity.id" :identity="identity" :index="index" :parallel="parallel" @close="windows=windows.filter(row=>row.id!==identity.id)" />
   </section>
@@ -45,6 +45,7 @@ import ReportCommunicationInbox from './ReportCommunicationInbox.vue'
 import ReportStatistics from './ReportStatistics.vue'
 import ReportIdleStatistics from './ReportIdleStatistics.vue'
 import ReportDinnerStatistics from './ReportDinnerStatistics.vue'
+import ReportCategoryAudit from './ReportCategoryAudit.vue'
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
 const helpVisible=ref(false)
 const contentKeyword=ref(''),appliedContentKeyword=ref(''),searchAllDates=ref(true)

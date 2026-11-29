@@ -452,6 +452,37 @@ class ReportCategoryGroupCreate(BaseModel):
     content: str = Field(default='',max_length=80)
 
 
+class ReportPrivateCategoryCreate(BaseModel):
+    parent:str=Field(min_length=1,max_length=20)
+    secondary:str=Field(min_length=1,max_length=80)
+    tertiary:str=Field(default='',max_length=80)
+    quaternary:str=Field(default='',max_length=80)
+
+
+class ReportCommonTypesWrite(BaseModel):
+    paths:list[str]=Field(max_length=500)
+
+
+@reports_router.post('/custom-categories',dependencies=[Depends(require_permission('reports:read'))])
+def create_private_report_category(payload:ReportPrivateCategoryCreate,db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_custom_categories import save_path
+    try:return save_path(db,user,**payload.model_dump())
+    except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
+
+
+@reports_router.put('/common-types',dependencies=[Depends(require_permission('reports:read'))])
+def update_report_common_types(payload:ReportCommonTypesWrite,db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_custom_categories import save_preferred
+    try:return save_preferred(db,user,payload.paths)
+    except ValueError as exc:raise _http_error(exc) from exc
+
+
+@reports_router.get('/category-audit')
+def report_category_audit(sender_id:Optional[UUID]=None,date_from:Optional[date]=None,date_to:Optional[date]=None,keyword:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=50),db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_custom_categories import audit
+    return audit(db,user,sender_id,date_from,date_to,keyword,page,page_size)
+
+
 class ReportTertiaryCategoryCreate(BaseModel):
     parent: str = Field(min_length=1,max_length=20)
     secondary: str = Field(min_length=1,max_length=80)

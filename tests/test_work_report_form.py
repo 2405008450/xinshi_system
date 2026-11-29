@@ -10,7 +10,7 @@ from task_schemas import DailyReportItemInput, DailyReportSaveRequest
 
 
 def row(**metadata):
-    return DailyReportItemInput(source_type='manual',task_type='项目工作',task_name='测试项目',progress_content='整理资料',duration_minutes=66,display_metadata={'report_types':['笔译项目','非项目工作'],'order_no':'TP-001','quantity':'1.5','quantity_unit':'页',**metadata})
+    return DailyReportItemInput(source_type='manual',task_type='项目工作',task_name='测试项目',progress_content='整理资料',duration_minutes=66,display_metadata={'report_types':['笔译项目','行政与后勤::文档整理与处理'],'order_no':'TP-001','quantity':'1.5','quantity_unit':'页',**metadata})
 
 
 def test_development_is_root_category_without_project_identity(environment):
@@ -44,9 +44,9 @@ def test_vocabulary_clients_search_and_report_roundtrip(environment, monkeypatch
     child_options=report_client_options('子客户 子简称',50,db,owner,full_name=True,include_sub_clients=True)
     assert len(child_options)==1 and child_options[0]['id']==child.id
     assert child_options[0]['client_id']==clients[0].id and child_options[0]['kind']=='sub_client'
-    assert '词汇整理' in DEFAULT_CATEGORIES['非项目工作']
+    assert '词汇与知识库整理' in DEFAULT_CATEGORIES['研究工作']
     selected = [{'id': str(client.id), 'name': client.client_short_name} for client in clients[:2]]
-    item = row(report_types=['非项目工作::词汇整理'], order_no='', vocabulary_clients=selected,client_id=str(clients[0].id),client_name='全称0')
+    item = row(report_types=['研究工作::词汇与知识库整理'], order_no='', vocabulary_clients=selected,client_id=str(clients[0].id),client_name='全称0')
     item.task_name = 'AA-BB、BB-AA'
     db.add(DailyReport(id=uuid4(), user_id=owner.id, report_date=date(2026, 10, 29), status='draft'))
     db.commit()
@@ -149,40 +149,22 @@ def test_category_migration_repeatable_in_isolated_database():
     engine.dispose()
 
 
-def test_category_permissions_persistence_and_shared_choices(environment,monkeypatch):
-    db,(owner,other,_)=environment
+def test_category_permissions_persistence_and_personal_choices(environment,monkeypatch):
+    from work_report_categories import add_category,category_catalog
     import work_report_categories as categories
-    monkeypatch.setattr(categories,'can_add_project_category',lambda db,user:user.id==owner.id)
-    with pytest.raises(PermissionError):categories.add_category(db,other,'项目工作','测试新项目')
-    categories.add_category(db,owner,'项目工作','测试新项目')
-    categories.add_category(db,other,'外勤工作','展会')
-    categories.add_category(db,other,'外勤工作',' 展会 ')
-    assert '测试新项目' in categories.category_catalog(db,other)['work_categories']['项目工作']
-    assert categories.category_catalog(db,other)['work_categories']['外勤工作'].count('展会')==1
-    assert '展会' in categories.category_catalog(db,owner)['work_categories']['外勤工作']
-    categories.validate_categories(db,other,[row(report_types=['项目工作::测试新项目'])])
-    categories.validate_categories(db,owner,[row(report_types=['外勤工作::展会'])])
+    db,(owner,person,_)=environment
+    monkeypatch.setattr(categories,'get_user_permission_codes',lambda *_:set())
+    with pytest.raises(PermissionError):add_category(db,person,'项目工作','新项目类型')
+    result=add_category(db,person,'财务工作','自用付款核对')
+    assert '自用付款核对' in result['work_categories']['财务工作']
+    assert '自用付款核对' not in category_catalog(db,owner)['work_categories']['财务工作']
+    add_category(db,person,'财务工作','自用付款核对')
 
 
-def test_custom_root_category_requires_saved_content_and_is_shared(environment,monkeypatch):
-    import work_report_categories as categories
-    db,(owner,other,_)=environment
-    monkeypatch.setattr(categories,'can_add_project_category',lambda *_:False)
-    data=categories.add_category_group(db,owner,'质量工作','核对术语')
-    assert data['work_categories']['质量工作']==['核对术语']
-    categories.add_category(db,owner,'质量工作','检查格式')
-    categories.add_category_group(db,owner,'质量工作','核对术语')
-    assert set(categories.category_catalog(db,owner)['work_categories']['质量工作'])=={'核对术语','检查格式'}
-    assert '质量工作' in categories.category_catalog(db,other)['work_categories']
-    item=row(report_types=['质量工作::核对术语'])
-    categories.validate_categories(db,owner,[item])
-    categories.validate_categories(db,other,[item])
-    with pytest.raises(ValueError):categories.add_category_group(db,owner,'项目工作','绕过限制')
-    data=categories.add_category_group(db,owner,'自定义',' ')
-    assert data['work_categories']['自定义']==[]
-    root=row(report_types=['自定义'],order_no='')
-    categories.validate_categories(db,owner,[root])
-    with pytest.raises(ValueError):categories.validate_categories(db,owner,[row(report_types=['未保存的一级分类'],order_no='')])
+def test_custom_root_category_is_rejected(environment):
+    from work_report_categories import add_category_group
+    db,(owner,_,_)=environment
+    with pytest.raises(ValueError,match='一级不能自定义'):add_category_group(db,owner,'自建一级','二级内容')
 
 
 def test_layout_task_presets_persist_without_polluting_work_categories(environment,monkeypatch):

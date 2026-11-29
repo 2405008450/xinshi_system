@@ -1,15 +1,7 @@
+import presetCategories from '../data/workReportPresets.json' with {type:'json'}
 export const projectTypes = ['笔译项目','口译项目','招聘项目','标注项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接','开发任务','其他项目']
 export function reportBusinessDate(value=new Date()) {const date=value instanceof Date?value:new Date(value);if(Number.isNaN(date.getTime()))return '';return new Date(date.getTime()+60*60*1000).toISOString().slice(0,10)}
-export const defaultWorkCategories = {
-  项目工作: projectTypes,
-  非项目工作: ['接待客户','研究工作','技术支持','行政工作','人事工作','词汇整理'],
-  财务工作: ['客户对账','资源对账','供应商对账','其他对账'],
-  外勤工作: ['拜访客户','口译现场','投标','陪标','行政类','银行类','供应商走访','项目现场服务','招聘外勤','展会与会议','文件与物资交接'],
-  管理工作: ['查看工作报告','填写工作报告','分析数据'],
-  开发工作: [],
-  会议: ['项目会议','管理会议','部门会议','客户会议','开发会议','其他会议'],
-  培训工作: ['培训会议','AI知识培训','客户部培训','标注项目培训','笔译项目培训','口译项目培训','招聘项目培训','资源开拓培训','HR工作培训','排版培训','专检培训']
-}
+export const defaultWorkCategories = presetCategories
 export function categoryValue(parent,name) {if(!name?.trim())return parent;return parent==='项目工作'&&projectTypes.includes(name)?name:`${parent}::${name}`}
 export const projectCategory=value=>String(value||'').replace(/^项目工作::/,'').split('::')[0]
 export function buildWorkTypeOptions(categories=defaultWorkCategories,rows=[]) {
