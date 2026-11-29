@@ -42,9 +42,8 @@ with sync_playwright() as pw:
  picker.get_by_role('button',name='选定',exact=True).click()
  assert page.evaluate('window.rows()')[0]['display_metadata']['technical_task_id']==task['id']
  expect(page.get_by_role('textbox',name='第1行具体任务',exact=True)).to_have_value('修复搜索功能')
- page.get_by_role('button',name='选择或新增开发任务',exact=True).click()
- expect(picker).to_be_visible()
- picker.get_by_role('button',name='关闭',exact=True).click()
+ expect(page.get_by_role('button',name='选择或新增开发任务',exact=True)).to_have_count(0)
+ expect(page.get_by_role('button',name='搜索开发任务',exact=True)).to_have_count(0)
  page.reload();choose('开发工作')
  picker.get_by_role('button',name='新增开发任务（自行填写）',exact=True).click()
  editor=page.get_by_role('dialog',name='新增技术开发任务',exact=True)

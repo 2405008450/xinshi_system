@@ -264,7 +264,36 @@ class DailyReportItemInput(BaseModel):
         return self
 
 
+class UnfinishedDailyReportTask(BaseModel):
+    source_type: Literal['manual'] = 'manual'
+    task_type: str = Field(default='非项目工作',max_length=80)
+    task_name: str = Field(default='',max_length=255)
+    progress_content: str = Field(default='',max_length=10000)
+    display_metadata: dict[str,Any] = Field(default_factory=dict)
+
+    @model_validator(mode='after')
+    def validate_unfinished(self):
+        from work_report_unfinished import ESTIMATES
+        from work_report_categories import valid_category_value
+        from editor_screenshot_service import validate_ordered_screenshots
+        metadata=self.display_metadata
+        types=metadata.get('report_types')
+        if not isinstance(types,list) or not types or any(not valid_category_value(t) for t in types):raise ValueError('未完成任务请选择任务／项目类型')
+        if not self.progress_content.strip():raise ValueError('未完成任务请填写具体任务')
+        if metadata.get('estimated_duration') not in ESTIMATES:raise ValueError('未完成任务请选择有效的预计耗时')
+        if any(t.removeprefix('项目工作::') in {'笔译项目','口译项目','招聘项目','标注项目'} for t in types) and (not self.task_name.strip() or not str(metadata.get('order_no') or '').strip()):raise ValueError('未完成项目任务请填写订单号及项目名称')
+        if '开发工作' in types and not metadata.get('technical_task_id'):raise ValueError('未完成开发工作请选择或新增开发任务')
+        # 工作量、单位、实际耗时、午间标记及父子级信息不进入未完成任务存储。
+        allowed={'report_types','order_no','project_id','selected_project_type','selected_project_name','project_type','client_id','sub_client_id','client_name','client_short_name','client_source','technical_task_id','technical_task_no','arranger_id','arranger_name','custom_project_type','vocabulary_clients','estimated_duration'}
+        self.display_metadata={k:v for k,v in metadata.items() if k in allowed}
+        validate_ordered_screenshots(self.progress_content)
+        import json
+        if any(token in json.dumps({'task_type':self.task_type,'task_name':self.task_name,'metadata':self.display_metadata},ensure_ascii=False).lower() for token in ('screenshot://','data:image/','<img')):raise ValueError('未完成任务的项目信息仅支持文字')
+        return self
+
+
 class DailyReportSaveRequest(BaseModel):
+    unfinished_tasks: Optional[list[UnfinishedDailyReportTask]] = Field(default=None,max_length=500)
     idle_minutes: Optional[int] = Field(default=None,ge=0,le=1440,strict=True)
     idle_declaration_confirmed: bool = Field(default=False,strict=True)
     supplemental_note: Optional[str] = Field(default=None, max_length=10000)
@@ -309,6 +338,7 @@ class DailyReportItemResponse(DailyReportItemInput):
 
 
 class DailyReportResponse(BaseModel):
+    unfinished_tasks: list[UnfinishedDailyReportTask] = Field(default_factory=list)
     edit_draft_revision: int = 0
     idle_minutes: Optional[int] = None
     idle_declaration_confirmed: bool = False

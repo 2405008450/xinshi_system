@@ -32,13 +32,19 @@
     <el-alert v-if="amending" title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" />
     <div class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
-    <el-alert v-if="validationIssues.length" title="以下内容尚未填写完整，请补充后再次提交" type="error" :closable="false"><ul><li v-for="issue in validationIssues" :key="issue">{{issue}}</li></ul></el-alert>
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
     <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
-    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" @remember="rememberTask" />
+    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask" />
 
     <ReportRevisionHistory v-if="report.id" :report-id="report.id" :version="report.amendment_used" />
     <section v-if="report.id" class="report-feedback-section"><ReportFeedbackPanel :key="report.id" :report-id="report.id" /></section>
+    <section class="supplement-section unfinished-section">
+      <button type="button" class="supplement-trigger" :aria-expanded="unfinishedExpanded" @click="unfinishedExpanded=!unfinishedExpanded"><span class="supplement-trigger__title">未完成任务</span><span class="supplement-trigger__status">{{unfinishedCount}} 项</span><span class="supplement-trigger__hint">{{unfinishedExpanded?'收起':'点击展开'}}</span></button>
+      <el-collapse-transition><div v-show="unfinishedExpanded" class="unfinished-content">
+        <p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。</p>
+        <DailyReportEditor ref="unfinishedRef" unfinished :rows="report.unfinished_tasks" :editable="editable&&!saving" :categories="editorContext.work_categories" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onUnfinishedChange" />
+      </div></el-collapse-transition>
+    </section>
     <section class="supplement-section">
       <button
         type="button"
@@ -86,6 +92,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import {copyToUnfinishedTask,normalizeUnfinishedTask} from '@/utils/unfinishedReportTasks'
 import {appendCopiedReportRows} from '@/utils/copyWorkReport'
 import DailyReportEditor from './DailyReportEditor.vue'
 import ReportIdleTime from './ReportIdleTime.vue'
@@ -116,7 +123,6 @@ const emit = defineEmits(['status-change','update:report-date','annotation-proje
 const loading = ref(false)
 const saving = ref(false)
 const validating = ref(false)
-const validationIssues=ref([])
 const submitNotice = ref('')
 const submitNoticeType = ref('warning')
 function submissionNotice(message,type='warning'){
@@ -128,13 +134,15 @@ const exporting = ref(false)
 const dirtyCount = ref(0)
 const supplementDirty = ref(false)
 const supplementExpanded = ref(false)
+const unfinishedExpanded=ref(false),unfinishedRef=ref()
+const unfinishedCount=computed(()=>unfinishedRef.value?.getRows().length??report.unfinished_tasks?.length??0)
 const sheetRef = ref(null)
 const hasLunchWork = ref(false)
 const localDraftError=ref('')
 const reportCloud=computed(()=>cloudDraftStatus('work-report',props.reportDate))
 const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：停止编辑400毫秒后保存本机草稿，约3秒同步云端')
 const idleTimeRef=ref()
-const report = reactive({idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [] })
+const report = reactive({idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
 watch(() => report.items, items => { hasLunchWork.value = items.some(item => item.display_metadata?.lunch_overtime === true) }, { flush: 'sync' })
 
 
@@ -151,6 +159,7 @@ function applyReport(data) {
   report.user_name = data?.user_name || ''
   report.id = data?.id || null
   report.status = data?.status || 'draft'
+  report.unfinished_tasks=(data?.unfinished_tasks||[]).map(normalizeUnfinishedTask)
   report.supplemental_note = data?.supplemental_note || ''
   report.idle_minutes=data?.idle_minutes??null
   report.idle_declaration_confirmed=data?.idle_declaration_confirmed===true
@@ -164,6 +173,7 @@ function applyReport(data) {
 
 function syncSheetRows() {
   if (sheetRef.value) report.items = sheetRef.value.getRows()
+  if(unfinishedRef.value)report.unfinished_tasks=unfinishedRef.value.getRows()
 }
 
 let loadSequence=0,loadController
@@ -189,6 +199,7 @@ async function loadReport(refresh = false) {
     if(draft&&restoreAllowed){
       if(draft.amending)amending.value=true
       report.items=Array.isArray(draft.items)?mergeAnnotationOperationRows(draft.items,report.items):report.items
+      report.unfinished_tasks=(draft.unfinished_tasks||data.unfinished_tasks||[]).map(normalizeUnfinishedTask)
       report.supplemental_note=draft.supplemental_note||''
       report.idle_minutes=draft.idle_minutes??null
       report.idle_declaration_confirmed=draft.idle_declaration_confirmed===true
@@ -227,7 +238,7 @@ async function copyToToday(sourceDate){
   if(!result.count){ElMessage.info('所选日期没有可复制的工作任务');return}
   if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
-   const snapshot={report_date:today,items:result.rows,supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   const snapshot={report_date:today,items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
    localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
    emit('update:report-date',today)
   }
@@ -242,7 +253,7 @@ const draftKey=date=>`daily-report-form-draft:${owner}:${date}`
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=saved.filter(value=>typeof value==='string').slice(0,200)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim())return;taskHistory.value=[value,...taskHistory.value.filter(item=>item!==value)].slice(0,200);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return {report_date:date,amending:amending.value,items:sheetRef.value?.getRows()||report.items,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
+function autoDraftPayload(date){return {report_date:date,amending:amending.value,items:sheetRef.value?.getRows()||report.items,unfinished_tasks:unfinishedRef.value?.getRows()||report.unfinished_tasks,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
 let fieldWorkApplied = false
 async function applyFieldWork(date) {
   const record = props.initialFieldWork
@@ -341,6 +352,12 @@ function cacheDraft(date=props.reportDate,force=false){
  queueCloudDraft('work-report',date,snapshot)
  return snapshot
 }
+function onUnfinishedChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
+async function copyUnfinished(row){
+ const current=unfinishedRef.value?.getRows()||report.unfinished_tasks
+ report.unfinished_tasks=[...current,copyToUnfinishedTask(row)];unfinishedExpanded.value=true
+ await nextTick();onUnfinishedChange();ElMessage.success('已复制至未完成任务，请修改具体内容并选择预计耗时')
+}
 function onIdleChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
 function onEditorChange(count){
   submitNotice.value=''
@@ -360,6 +377,7 @@ function reportPayload() {
     supplemental_note: report.supplemental_note || null,
     idle_minutes:report.idle_minutes,
     idle_declaration_confirmed:report.idle_declaration_confirmed,
+    unfinished_tasks:report.unfinished_tasks.map(normalizeUnfinishedTask),
     items: report.items.map(({ id, sort_order, ...item }) => ({
       ...item,
       result_content: item.result_content || null,
@@ -375,27 +393,17 @@ async function cancelAmendment(){
  try{const data=await previewDailyReport(date,false);if(date!==props.reportDate)return
  clearTimeout(localDraftTimer);amending.value=false
  try{localStorage.removeItem(draftKey(date))}catch{}
- clearCloudDraft('work-report',date);applyReport(data);validationIssues.value=[];submitNotice.value=''
+ clearCloudDraft('work-report',date);applyReport(data);submitNotice.value=''
  }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'取消修改失败，当前内容已保留'))}finally{loading.value=false}
 }
 
 async function validateTaskSheet(){
- validationIssues.value=[]
   try {
-      if (!sheetRef.value || !await sheetRef.value.validate()) {
-        throw new Error('请检查工作报告必填内容')
-      }
+      if (!sheetRef.value || !await sheetRef.value.validate())return false
+      try{if(unfinishedRef.value&&!await unfinishedRef.value.validate())return false}
+      catch(error){unfinishedExpanded.value=true;await nextTick();await unfinishedRef.value?.focusFirstError?.();throw error}
     } catch (error) {
-      validationIssues.value=error&&!(error instanceof Error)?[...new Set(Object.entries(error).flatMap(([field,issues])=>(Array.isArray(issues)?issues:[]).map(issue=>{const index=field.match(/^rows\.(\d+)\./)?.[1];return `${index===undefined?'':`第${Number(index)+1}行：`}${issue.message}`})))]:[]
-      const firstField = error && !(error instanceof Error)
-        ? Object.entries(error).find(([, issues]) => Array.isArray(issues) && issues.length)
-        : null
-      const index = firstField?.[0].match(/^rows\.(\d+)\./)?.[1]
-      const detail = firstField?.[1]?.[0]?.message
-      const message = detail
-        ? `${index === undefined ? '' : '第' + (Number(index) + 1) + '行：'}${detail}`
-        : getLocalizedErrorMessage(error, '请补全任务类型、具体任务、工作量、单位和耗时')
-      submissionNotice('尚未提交：' + message)
+      // AppForm 已标红并定位字段；不再叠加顶部错误清单或缺填消息。
       return false
     }
  return true
@@ -411,7 +419,6 @@ async function save(finalize) {
   const amendment = amending.value
   validating.value = true
   submitNotice.value = ''
-  validationIssues.value = []
   cacheDraft(date,true)
   try {
     if(!await validateTaskSheet())return
@@ -478,6 +485,7 @@ watch(() => props.reportDate, async (_date,previousDate) => {
   submitNotice.value = ''
   cacheDraft(previousDate)
   supplementExpanded.value = false
+  unfinishedExpanded.value=false
   await loadReport(false)
 })
 const stopUpdates=subscribe('daily_report_updated',event=>{if(event.user_id!==owner||event.report_date!==props.reportDate)return;if(hasUnsavedChanges.value)ElMessage.info('新咨询工作项已追加，保存当前修改时会自动保留');else loadReport(false)})
@@ -494,3 +502,5 @@ defineExpose({prepareClose(){if(saving.value||validating.value)return false;cach
 <style scoped>.report-feedback-section{margin-top:20px;padding:16px;border:1px solid #dbe3ec;border-radius:8px}</style>
 
 <style scoped>.report-autosave-state{font-size:12px;color:#64748b;margin:8px 0}</style>
+
+<style scoped>.unfinished-content{padding:12px}.unfinished-content>.sheet-tip{margin-bottom:10px}</style>

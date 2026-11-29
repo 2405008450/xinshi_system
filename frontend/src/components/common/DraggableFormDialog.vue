@@ -21,7 +21,7 @@
   >
     <template #header="slotProps">
       <div class="app-window-header-main"><slot name="header" v-bind="slotProps"><span :id="slotProps.titleId" class="el-dialog__title">{{ $attrs.title }}</span></slot></div>
-      <div class="app-window-header-meta"><WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" /><span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span></div>
+      <div class="app-window-header-meta"><ModuleHelpEntry v-if="modelValue&&!String($attrs.title||'').includes('帮助')" compact :context-title="String($attrs.title||'当前窗口')" :context-root="contentElement" /><WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" /><span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span></div>
       <WindowControls :maximized="geometry.state.maximized" @minimize="minimize" @maximize="geometry.maximize" @restore="geometry.restore" @close="handleClose" />
     </template>
     <template v-for="slotName in Object.keys($slots).filter(name=>!['header','header-meta','default'].includes(name))" #[slotName]="slotProps">
@@ -33,6 +33,7 @@
 </template>
 
 <script setup>
+import ModuleHelpEntry from './ModuleHelpEntry.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
 import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'

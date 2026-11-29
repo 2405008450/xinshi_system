@@ -103,6 +103,7 @@
           <AutoDraftCenter :show-entry="false" />
           <ScreenshotControl />
           <AnnotationChatInbox />
+          <ModuleHelpEntry />
           <ChatHelpEntry />
           <NotificationBell />
           <el-dropdown @command="handleCommand">
@@ -169,6 +170,7 @@ import NotificationBell from '../components/NotificationBell.vue'
 import AnnotationWorkStatusHost from '@/components/annotation/AnnotationWorkStatusHost.vue'
 import AnnotationChatInbox from '@/components/chat/AnnotationChatInbox.vue'
 import ChatHelpEntry from '@/components/chat/ChatHelpEntry.vue'
+import ModuleHelpEntry from '@/components/common/ModuleHelpEntry.vue'
 import ProjectChatDock from '@/components/chat/ProjectChatDock.vue'
 import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
 import { useProjectChatDock } from '@/composables/useProjectChatDock'
