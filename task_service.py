@@ -734,9 +734,11 @@ def _serialize_report(report: DailyReport) -> dict:
     from work_report_collaboration import revision_status
     session=object_session(report)
     from work_report_unfinished import read_tasks
+    from work_report_dinner import read_dinner
     available,used=revision_status(session,report.id) if session else (False,False)
     return {
         'unfinished_tasks':read_tasks(session,report.id),
+        'dinner':read_dinner(session,report.id),
         'edit_draft_revision':report_draft_revision(session,report),
         **declaration_data(report),
         'amendment_used':used,
@@ -898,7 +900,8 @@ def save_daily_report(
             return [{key:item.get(key) for key in ['source_type','source_id','task_type','task_name','progress_content','result_content','duration_minutes']} | {'display_metadata':{k:v for k,v in (item.get('display_metadata') or {}).items() if k!='_feedback_key'}} for item in items]
         idle_unchanged=payload.idle_minutes is None or (payload.idle_minutes==before_data.get('idle_minutes') and payload.idle_declaration_confirmed==before_data.get('idle_declaration_confirmed'))
         unfinished_unchanged=payload.unfinished_tasks is None or [item.model_dump(mode='json') for item in payload.unfinished_tasks]==before_data.get('unfinished_tasks',[])
-        if unfinished_unchanged and idle_unchanged and jsonable_encoder(comparable(raw_items))==comparable(before_data['items']) and (payload.supplemental_note or '')==(report.supplemental_note or ''):
+        dinner_unchanged=payload.dinner is None or {**payload.dinner.model_dump(),'minutes':payload.dinner.minutes}==before_data.get('dinner')
+        if dinner_unchanged and unfinished_unchanged and idle_unchanged and jsonable_encoder(comparable(raw_items))==comparable(before_data['items']) and (payload.supplemental_note or '')==(report.supplemental_note or ''):
             raise ValueError('报告内容没有变化，未使用修改机会')
     from annotation_work_status import availability_note
     report.supplemental_note = availability_note(db, user.id, report_date, payload.supplemental_note)
@@ -912,6 +915,8 @@ def save_daily_report(
         )
     from work_report_unfinished import save_tasks
     save_tasks(db,report.id,payload.unfinished_tasks)
+    from work_report_dinner import save_dinner
+    save_dinner(db,report.id,payload.dinner)
     report.status = "finalized" if finalize else "draft"
     report.finalized_at = now if finalize else None
     report.updated_at = now
@@ -1012,6 +1017,12 @@ def report_to_xlsx(report: DailyReport) -> bytes:
     sheet.cell(summary_row, 1, "合计")
     total = sum(item.duration_minutes or 0 for item in report.items)
     sheet.cell(summary_row, 8, f"{total / 60:.1f}小时（{total}分钟）")
+    from work_report_dinner import read_dinner
+    from sqlalchemy.orm import object_session
+    dinner=read_dinner(object_session(report),report.id)
+    dinner_sheet=workbook.create_sheet('晚餐记录')
+    dinner_sheet.append(['是否用晚餐','开始时间','结束时间','实际时长（分钟）','用晚餐次数','说明'])
+    dinner_sheet.append(['未记录' if dinner is None else '有' if dinner['eaten'] else '无',dinner['start'] if dinner else None,dinner['end'] if dinner else None,dinner['minutes'] if dinner else None,1 if dinner and dinner['eaten'] else 0,'实际用餐单独统计，加班仍沿用固定扣20分钟规则，不重复扣除'])
     if report.idle_declaration:
         sheet.cell(summary_row+2,1,'空闲时间')
         sheet.cell(summary_row+2,2,f'{report.idle_declaration.idle_minutes}分钟（不计入工作耗时合计）')
@@ -1019,7 +1030,6 @@ def report_to_xlsx(report: DailyReport) -> bytes:
         sheet.merge_cells(start_row=summary_row+3,start_column=2,end_row=summary_row+3,end_column=8)
         sheet.cell(summary_row+3,2,report.idle_declaration.declaration_text)
     from work_report_unfinished import read_tasks
-    from sqlalchemy.orm import object_session
     pending=read_tasks(object_session(report),report.id)
     if pending:
         target=workbook.create_sheet('未完成任务')

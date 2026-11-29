@@ -4,6 +4,7 @@ from typing import Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from work_report_dinner import DinnerWrite
 
 from schemas import ProjectAssignedTranslatorResponse, ProjectRoleAssignmentResponse
 
@@ -293,6 +294,7 @@ class UnfinishedDailyReportTask(BaseModel):
 
 
 class DailyReportSaveRequest(BaseModel):
+    dinner: Optional[DinnerWrite] = None
     unfinished_tasks: Optional[list[UnfinishedDailyReportTask]] = Field(default=None,max_length=500)
     idle_minutes: Optional[int] = Field(default=None,ge=0,le=1440,strict=True)
     idle_declaration_confirmed: bool = Field(default=False,strict=True)
@@ -338,6 +340,7 @@ class DailyReportItemResponse(DailyReportItemInput):
 
 
 class DailyReportResponse(BaseModel):
+    dinner: Optional[dict] = None
     unfinished_tasks: list[UnfinishedDailyReportTask] = Field(default_factory=list)
     edit_draft_revision: int = 0
     idle_minutes: Optional[int] = None

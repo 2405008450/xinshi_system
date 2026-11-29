@@ -63,3 +63,5 @@ export const getReportRevisionHistory = id => api.get(`/daily-reports/history/${
 export const amendDailyReport = (date,data) => api.post(`/daily-reports/${date}/amend`,data)
 
 export const getMyProjectTasks = (params,config={}) => api.get('/work-items/my-projects',{...config,params})
+
+export const getReportDinnerStatistics = (params,config={}) => api.get('/daily-reports/dinner-statistics',{...config,params})

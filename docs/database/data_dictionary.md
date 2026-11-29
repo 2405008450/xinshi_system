@@ -3167,3 +3167,17 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | tasks | JSONB 非空 | 有序未完成任务数组，含任务类型、订单／项目身份、客户、具体任务及 estimated_duration 档位；不保存工作量、单位、实际耗时或午间／父子级标记 |
 
 `estimated_duration` 仅允许 10分钟内、10-30分钟、30-60分钟、1-1.5小时、1.5-2小时、2-3小时、3-5小时、5-7小时、7-10小时、10-20小时、20小时以上。接口 `unfinished_tasks` 与实际明细 `items` 分开；省略保留既有数据，显式空数组清空。保存、确认、一次修订及修订快照保持同事务，草稿本机／云端同时保留。未完成任务不进入实际工作量、用时或任务类型累计，报告详情折叠显示，Excel 单独工作表导出。
+
+
+## 工作报告晚餐记录（2026-11-29）
+
+新增表 `daily_report_dinner`；通过 `tools/apply_work_report_dinner_migration.py` 显式创建，不修改既有表或回填历史。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| report_id | UUID 主键／外键 daily_report.id，级联删除 | 每份报告最多1条晚餐记录；随报告确认及一次修订同事务保存 |
+| eaten | BOOLEAN 非空 | 是否用晚餐；无记录代表历史未填写，不等于 false |
+| start / end | VARCHAR(5) | 所选报告日期内的 HH:mm 起止时间；eaten=true 时结束晚于开始，false 时清空 |
+| minutes | INTEGER 非空，0≤值<1440 | 后端由起止时间计算，未用晚餐为0；不接收客户端自报分钟数 |
+
+接口 `dinner` 为 `{eaten,start,end,minutes}`；保存请求仅使用前三字段，省略保持既有记录。草稿可恢复，正式统计仅包含已确认报告。行政部接口 `GET /daily-reports/dinner-statistics` 按每周（周一至周日）、自然月汇总人员的实际晚餐分钟数、用晚餐次数及每日明细；支持人员／部门／多关键词筛选和10/20/50分页。统计无记录报告数，不回填历史。实际晚餐时间不重复抵扣加班；既有打卡固定20分钟抵扣及补班、调休等余额规则保持不变。

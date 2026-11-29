@@ -340,6 +340,12 @@ def report_review_directory(db: Session = Depends(get_db), user: AppUser = Depen
     return report_access.review_directory(db,user)
 
 
+@reports_router.get('/dinner-statistics')
+def work_report_dinner_statistics(anchor:date,period:str='week',department_id:Optional[UUID]=None,keyword:Optional[str]=None,sender_id:Optional[UUID]=None,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=50),db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_dinner import statistics
+    return statistics(db,user,anchor,period,department_id,keyword,sender_id,page,page_size)
+
+
 @reports_router.get('/statistics')
 def work_report_statistics(anchor: date, period: str='day', department_id: Optional[UUID]=None, keyword: Optional[str]=None,sender_id:Optional[UUID]=None, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     return report_access.report_statistics(db,user,anchor,period,department_id,keyword,sender_id)

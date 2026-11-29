@@ -25,11 +25,13 @@ def filter_report_content(db, query, keyword):
     from models import AppUser
     from task_models import DailyReport, DailyReportItem, DailyReportIdleDeclaration
     from work_report_unfinished import DailyReportUnfinished, ready
+    from work_report_dinner import DailyReportDinner, ready as dinner_ready
 
     terms = search_terms(keyword)
     if not terms:
         return query
     unfinished_ready = ready(db)
+    has_dinner = dinner_ready(db)
     for term in terms:
         conditions = [
             keyword_any([DailyReport.supplemental_note,
@@ -51,6 +53,10 @@ def filter_report_content(db, query, keyword):
             conditions.append(select(1).where(
                 DailyReportUnfinished.report_id == DailyReport.id,
                 json_value_contains(db, DailyReportUnfinished.tasks, term)
+            ).correlate(DailyReport).exists())
+        if has_dinner:
+            conditions.append(select(1).where(DailyReportDinner.report_id==DailyReport.id,
+                keyword_any([DailyReportDinner.start,DailyReportDinner.end,cast(DailyReportDinner.minutes,String)],term)
             ).correlate(DailyReport).exists())
         query = query.filter(or_(*conditions))
     return query
