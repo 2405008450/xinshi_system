@@ -3181,3 +3181,17 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | minutes | INTEGER 非空，0≤值<1440 | 后端由起止时间计算，未用晚餐为0；不接收客户端自报分钟数 |
 
 接口 `dinner` 为 `{eaten,start,end,minutes}`；保存请求仅使用前三字段，省略保持既有记录。草稿可恢复，正式统计仅包含已确认报告。行政部接口 `GET /daily-reports/dinner-statistics` 按每周（周一至周日）、自然月汇总人员的实际晚餐分钟数、用晚餐次数及每日明细；支持人员／部门／多关键词筛选和10/20/50分页。统计无记录报告数，不回填历史。实际晚餐时间不重复抵扣加班；既有打卡固定20分钟抵扣及补班、调休等余额规则保持不变。
+
+
+## 工作报告三级分类（2026-11-29）
+
+新增 `work_report_tertiary_category`，通过 `tools/apply_work_report_tertiary_migration.py` 显式创建，不改变原 `work_report_category` 表。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | UUID 主键 | 应用生成 |
+| parent | VARCHAR(20)，非空 | 已有一级分类 |
+| secondary | VARCHAR(80)，非空 | 该一级下已有二级分类 |
+| name | VARCHAR(80)，非空 | 自定义三级名称 |
+
+`(parent,secondary,name)` 唯一约束避免重复创建；分类共享供有报告填写权限的人员使用。目录 `work_categories` 继续保留原一级→二级数组，同时增加 `一级::二级`→三级数组；明细 metadata.report_types 以 `一级::二级::三级` 保存完整路径。旧一／二级数据不回填或改写。三级继承原四类项目的关联及必填规则，不扩大新增项目二级类型权限。统计分别按三级聚合，同一任务的上级计时不重复；导出显示完整路径。

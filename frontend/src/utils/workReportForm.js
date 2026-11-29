@@ -11,10 +11,18 @@ export const defaultWorkCategories = {
   培训工作: ['培训会议','AI知识培训','客户部培训','标注项目培训','笔译项目培训','口译项目培训','招聘项目培训','资源开拓培训','HR工作培训','排版培训','专检培训']
 }
 export function categoryValue(parent,name) {if(!name?.trim())return parent;return parent==='项目工作'&&projectTypes.includes(name)?name:`${parent}::${name}`}
+export const projectCategory=value=>String(value||'').replace(/^项目工作::/,'').split('::')[0]
 export function buildWorkTypeOptions(categories=defaultWorkCategories,rows=[]) {
   const groups=Object.fromEntries(Object.entries({...defaultWorkCategories,...categories}).map(([parent,names])=>[parent,names.filter(name=>!(['管理工作','非项目工作'].includes(parent)&&name==='开发工作'))]))
-  for(const row of rows)for(const value of rowTypes(row))if(value.includes('::')){const [parent,name]=value.split('::');if(groups[parent]&&name!=='__custom__'&&!groups[parent].includes(name))groups[parent].push(name)}
-  return Object.entries(groups).map(([parent,names])=>!names.length?{value:parent,label:parent}:({value:parent,label:parent,children:[...names.map(name=>({value:categoryValue(parent,name),label:name})),...(parent!=='项目工作'?[{value:`${parent}::__custom__`,label:'其他（自定义）'}]:[]),...(rows.some(row=>rowTypes(row).includes(parent))?[{value:parent,label:parent}]:[])]}))
+  for(const row of rows)for(const value of rowTypes(row))if(value.includes('::')){
+    const [parent,name,third]=value.split('::')
+    if(groups[parent]&&name!=='__custom__'&&!groups[parent].includes(name))groups[parent].push(name)
+    if(third){const key=`${parent}::${name}`;groups[key]||=[];if(!groups[key].includes(third))groups[key].push(third)}
+  }
+  return Object.entries(groups).filter(([parent])=>!parent.includes('::')).map(([parent,names])=>!names.length?{value:parent,label:parent}:({value:parent,label:parent,children:[...names.map(name=>{
+    const direct={value:categoryValue(parent,name),label:name},third=groups[`${parent}::${name}`]||[]
+    return third.length?{value:`__branch__::${parent}::${name}`,label:name,children:[{...direct,label:`直接使用二级：${name}`},...third.map(label=>({value:`${parent}::${name}::${label}`,label}))]}:direct
+  }),...(parent!=='项目工作'?[{value:`${parent}::__custom__`,label:'其他（自定义）'}]:[]),...(rows.some(row=>rowTypes(row).includes(parent))?[{value:parent,label:parent}]:[])]}))
 }
 export const workTypeOptions = buildWorkTypeOptions()
 export const durationOptions = Array.from({length:288},(_,i)=>(i+1)*5)
@@ -56,7 +64,7 @@ export function mergeAnnotationOperationRows(draft,server) {
   for(const row of server){const metadata=row.display_metadata||{};if(metadata.operation_source==='annotation_daily_operation'&&metadata.personal_task_id&&!keys.has(metadata.personal_task_id)){rows.push(row);keys.add(metadata.personal_task_id)}}
   return rows
 }
-export function requiresProjectIdentity(row) {return rowTypes(row).some(type=>['笔译项目','口译项目','招聘项目','标注项目'].includes(type.replace(/^项目工作::/,'')))}
+export function requiresProjectIdentity(row) {return rowTypes(row).some(type=>['笔译项目','口译项目','招聘项目','标注项目'].includes(projectCategory(type)))}
 export function updateRowTypes(row,types) {types=[...new Set(types)];row.display_metadata.report_types=types;row.task_type=[...new Set(types.map(type=>projectTypes.includes(type)?'项目工作':type.split('::')[0]))].join('、')||'非项目工作'}
 export function appendReportRows(rows,count=1) {const n=Number(count);if(!Number.isInteger(n)||n<1||n>100)throw new Error('新增行数须为1至100的整数');rows.push(...Array.from({length:n},newReportRow))}
 export function blockReportImages(event) {

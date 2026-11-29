@@ -33,9 +33,13 @@ def valid_category_name(value, limit=80):
 def valid_category_value(value):
     if not isinstance(value,str):return False
     if value in DEFAULT_CATEGORIES or value in DEFAULT_CATEGORIES['项目工作']:return True
-    if '::' not in value:return valid_category_name(value,20)
-    parent,separator,name=value.partition('::')
-    return bool(separator and valid_category_name(parent,20) and valid_category_name(name))
+    parts=value.split('::')
+    return 1<=len(parts)<=3 and valid_category_name(parts[0],20) and all(valid_category_name(part) for part in parts[1:])
+
+
+def project_category(value):
+    return str(value).removeprefix('项目工作::').split('::')[0]
+
 
 
 class WorkReportCategory(Base):
@@ -45,6 +49,30 @@ class WorkReportCategory(Base):
     scope: Mapped[str] = mapped_column(String(36), nullable=False)
     parent: Mapped[str] = mapped_column(String(20), nullable=False)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
+
+
+class WorkReportTertiaryCategory(Base):
+    __tablename__='work_report_tertiary_category'
+    __table_args__=(UniqueConstraint('parent','secondary','name',name='uq_work_report_tertiary_path'),)
+    id=mapped_column(Uuid,primary_key=True,default=uuid4)
+    parent=mapped_column(String(20),nullable=False)
+    secondary=mapped_column(String(80),nullable=False)
+    name=mapped_column(String(80),nullable=False)
+
+
+def add_tertiary_category(db,user,parent,secondary,name):
+    parent,secondary,name=parent.strip(),secondary.strip(),name.strip()
+    catalog=category_catalog(db,user)
+    if not valid_category_name(parent,20) or not valid_category_name(secondary) or not valid_category_name(name):raise ValueError('请填写有效的一级、二级及三级分类名称')
+    if parent not in catalog['work_categories'] or secondary not in catalog['work_categories'][parent]:raise ValueError('请先选择已有的一级及二级分类')
+    if not catalog['tertiary_category_storage_ready']:raise ValueError('三级分类存储尚未初始化')
+    if name in catalog['work_categories'].get(f'{parent}::{secondary}',[]):return catalog
+    db.add(WorkReportTertiaryCategory(parent=parent,secondary=secondary,name=name))
+    try:db.commit()
+    except IntegrityError:
+        db.rollback()
+        if name not in category_catalog(db,user)['work_categories'].get(f'{parent}::{secondary}',[]):raise
+    return category_catalog(db,user)
 
 
 def can_add_project_category(db, user):
@@ -64,14 +92,18 @@ def category_catalog(db, user):
             if row.parent in groups and row.name not in groups[row.parent]:
                 groups[row.parent].append(row.name)
             if row.parent==LAYOUT_PRESET_PARENT and row.scope in ('*',str(user.id)) and row.name not in presets:presets.append(row.name)
-    return {'work_categories': groups, 'layout_task_presets':presets, 'can_add_project_category': can_add_project_category(db, user), 'category_storage_ready': ready}
+    tertiary_ready=inspect(db.connection()).has_table(WorkReportTertiaryCategory.__tablename__)
+    if tertiary_ready:
+        for row in db.query(WorkReportTertiaryCategory).order_by(WorkReportTertiaryCategory.name).all():
+            if row.parent in groups and row.secondary in groups[row.parent]:groups.setdefault(f'{row.parent}::{row.secondary}',[]).append(row.name)
+    return {'tertiary_category_storage_ready':tertiary_ready,'work_categories': groups, 'layout_task_presets':presets, 'can_add_project_category': can_add_project_category(db, user), 'category_storage_ready': ready}
 
 
 def add_category(db, user, parent, name):
     name = name.strip()
     catalog = category_catalog(db, user)
     if parent in ('管理工作','非项目工作') and name=='开发工作':raise ValueError('开发工作已调整为一级分类，请直接选择开发工作')
-    if parent not in catalog['work_categories'] or not valid_category_name(name):
+    if '::' in parent or parent not in catalog['work_categories'] or not valid_category_name(name):
         raise ValueError('请填写有效的二级分类名称（最多80字）')
     if parent == '项目工作' and not can_add_project_category(db, user):
         raise PermissionError('只有超级管理员可以新增项目工作分类')
@@ -133,7 +165,8 @@ def validate_categories(db, user, items):
             if value in ('管理工作::开发工作','非项目工作::开发工作'):continue
             if '::' not in value and value not in catalog and value not in catalog['项目工作']:raise ValueError('工作分类不存在，请重新选择')
             if '::' in value:
-                parent, name = value.split('::', 1)
+                parts=value.split('::')
+                parent, name = '::'.join(parts[:-1]),parts[-1]
                 if name not in catalog.get(parent, []):
                     raise ValueError('工作分类不存在或无权使用，请重新选择')
         custom = (item.display_metadata or {}).get('custom_project_type')

@@ -238,7 +238,7 @@ class DailyReportItemInput(BaseModel):
             if metadata.get("quantity_unit") == "其他" and not str(metadata.get("quantity_unit_other") or "").strip():
                 raise ValueError("请填写具体单位")
         if "report_types" in metadata:
-            from work_report_categories import DEFAULT_CATEGORIES, valid_category_value
+            from work_report_categories import DEFAULT_CATEGORIES, valid_category_value, project_category
             allowed = set(DEFAULT_CATEGORIES['项目工作']) | set(DEFAULT_CATEGORIES)
             types = metadata["report_types"]
             def valid_type(value):
@@ -253,7 +253,7 @@ class DailyReportItemInput(BaseModel):
             if "其他项目" in types and not str(metadata.get("custom_project_type") or "").strip():
                 raise ValueError("其他项目须填写具体项目类型")
             if self.source_type != 'system_event':
-                needs_identity = any(value.removeprefix('项目工作::') in {'笔译项目', '口译项目', '招聘项目', '标注项目'} for value in types)
+                needs_identity = any(project_category(value) in {'笔译项目', '口译项目', '招聘项目', '标注项目'} for value in types)
                 if needs_identity and (not self.task_name.strip() or not str(metadata.get('order_no') or '').strip()):
                     raise ValueError('请填写订单号和项目名称')
                 if not self.progress_content.strip():
@@ -275,14 +275,14 @@ class UnfinishedDailyReportTask(BaseModel):
     @model_validator(mode='after')
     def validate_unfinished(self):
         from work_report_unfinished import ESTIMATES
-        from work_report_categories import valid_category_value
+        from work_report_categories import valid_category_value, project_category
         from editor_screenshot_service import validate_ordered_screenshots
         metadata=self.display_metadata
         types=metadata.get('report_types')
         if not isinstance(types,list) or not types or any(not valid_category_value(t) for t in types):raise ValueError('未完成任务请选择任务／项目类型')
         if not self.progress_content.strip():raise ValueError('未完成任务请填写具体任务')
         if metadata.get('estimated_duration') not in ESTIMATES:raise ValueError('未完成任务请选择有效的预计耗时')
-        if any(t.removeprefix('项目工作::') in {'笔译项目','口译项目','招聘项目','标注项目'} for t in types) and (not self.task_name.strip() or not str(metadata.get('order_no') or '').strip()):raise ValueError('未完成项目任务请填写订单号及项目名称')
+        if any(project_category(t) in {'笔译项目','口译项目','招聘项目','标注项目'} for t in types) and (not self.task_name.strip() or not str(metadata.get('order_no') or '').strip()):raise ValueError('未完成项目任务请填写订单号及项目名称')
         if '开发工作' in types and not metadata.get('technical_task_id'):raise ValueError('未完成开发工作请选择或新增开发任务')
         # 工作量、单位、实际耗时、午间标记及父子级信息不进入未完成任务存储。
         allowed={'report_types','order_no','project_id','selected_project_type','selected_project_name','project_type','client_id','sub_client_id','client_name','client_short_name','client_source','technical_task_id','technical_task_no','arranger_id','arranger_name','custom_project_type','vocabulary_clients','estimated_duration'}

@@ -452,6 +452,19 @@ class ReportCategoryGroupCreate(BaseModel):
     content: str = Field(default='',max_length=80)
 
 
+class ReportTertiaryCategoryCreate(BaseModel):
+    parent: str = Field(min_length=1,max_length=20)
+    secondary: str = Field(min_length=1,max_length=80)
+    name: str = Field(min_length=1,max_length=80)
+
+
+@reports_router.post('/tertiary-categories', dependencies=[Depends(require_permission('reports:read'))])
+def create_report_tertiary_category(payload:ReportTertiaryCategoryCreate,db:Session=Depends(get_db),current_user:AppUser=Depends(get_current_user)):
+    from work_report_categories import add_tertiary_category
+    try:return add_tertiary_category(db,current_user,payload.parent,payload.secondary,payload.name)
+    except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
+
+
 @reports_router.post('/category-groups', dependencies=[Depends(require_permission('reports:read'))])
 def create_report_category_group(payload: ReportCategoryGroupCreate, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
     from work_report_categories import add_category_group

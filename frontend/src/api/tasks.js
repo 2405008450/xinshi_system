@@ -65,3 +65,5 @@ export const amendDailyReport = (date,data) => api.post(`/daily-reports/${date}/
 export const getMyProjectTasks = (params,config={}) => api.get('/work-items/my-projects',{...config,params})
 
 export const getReportDinnerStatistics = (params,config={}) => api.get('/daily-reports/dinner-statistics',{...config,params})
+
+export const createReportTertiaryCategory = data => api.post('/daily-reports/tertiary-categories',data)
