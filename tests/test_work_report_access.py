@@ -72,6 +72,37 @@ def report(db, user, day, status='finalized'):
     db.add(row);db.commit();return row
 
 
+def test_content_search_cross_fields_tasks_json_and_literal_characters(environment):
+    from task_models import DailyReportItem, DailyReportIdleDeclaration
+    from work_report_unfinished import DailyReportUnfinished
+    db,(owner,viewer,sender)=environment
+    configure_user(db,owner)
+    access.save_rule(db,owner,access.AccessRuleWrite(name='内容搜索',viewer_ids=[viewer.id],sender_ids=[sender.id]))
+    target=report(db,sender,date(2026,10,24))
+    target.items[0].display_metadata={'client_name':'测试客户', 'nested':{'category':['音频质检']}, 'order_no':r'AP_50%\A'}
+    target.items.append(DailyReportItem(id=uuid4(),source_type='manual',task_type='开发工作',task_name='Alpha工具',progress_content='检查录音',duration_minutes=20,sort_order=1))
+    target.supplemental_note='等待确认'
+    db.add(DailyReportUnfinished(report_id=target.id,tasks=[{'progress_content':'后续复核','estimate':'30-60分钟'}]))
+    hidden=report(db,owner,date(2026,10,24));hidden.supplemental_note='等待确认 测试客户'
+    draft=report(db,sender,date(2026,10,23),'draft');draft.supplemental_note='等待确认 测试客户'
+    other=report(db,sender,date(2026,10,25))
+    for row in (target,other):
+        db.add(DailyReportIdleDeclaration(report_id=row.id,idle_minutes=65,confirmed=True,declaration_text='已确认',declaration_version=1,confirmed_at=access.now()))
+    db.commit()
+    def find(text,**kwargs):
+        return access.received_reports(db,viewer,kwargs.get('start'),kwargs.get('end'),kwargs.get('sender'),kwargs.get('page',1),1,content_keyword=text)
+    for text in ['测试客户 ALPHA 等待确认','音频质检 后续复核',r'AP_50%\A','检查录音 测试客户']:
+        result=find(text)
+        assert result['total']==1 and result['items'][0]['id']==target.id
+        assert result['idle_over_limit_count']==1
+        assert find(text,page=2)['items']==[]
+    assert find('测试客户 不存在')['total']==0
+    assert find('AP_50X')['total']==0
+    assert find('测试客户',start=date(2026,11,1))['total']==0
+    assert find('测试客户',sender=owner.id)['total']==0
+    assert find('等待确认')['total']==1  # 不泄漏无权报告或草稿。
+
+
 def test_only_verified_zhao_account_can_read_and_write_settings(environment):
     db,(owner,other,third)=environment
     configure_user(db,owner)
