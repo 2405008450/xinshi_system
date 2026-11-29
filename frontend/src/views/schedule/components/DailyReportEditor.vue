@@ -80,9 +80,23 @@ function trackTypeInteraction(event) {
   const key = target.getAttribute('data-report-type-row')
     || [...target.classList].find(value => value.startsWith(typePrefix))
   if (!key?.startsWith(typePrefix)) return
+  const option=event.target.closest('.el-cascader-node,.el-cascader__suggestion-item')
+  const removal=event.target.closest('.el-tag__close,.el-input__clear,.el-cascader__clear')
+  const checkbox=event.target.closest('.el-checkbox,.el-radio')
+  const optionAction=option&&(option.matches('.el-cascader__suggestion-item')||option.getAttribute('aria-haspopup')!=='true'||checkbox)
+  const keyboardRemoval=event.type==='keydown'&&['Backspace','Delete'].includes(event.key)&&event.target.matches('input')&&!event.target.value
+  const selecting=event.type==='click'&&(optionAction||removal)||event.type==='keydown'&&(['Enter',' '].includes(event.key)&&(optionAction||removal)||keyboardRemoval)
+  if(!selecting){clearTimeout(typeInteractions.get(key));typeInteractions.delete(key);return}
   clearTimeout(typeInteractions.get(key))
   typeInteractions.set(key, setTimeout(() => typeInteractions.delete(key), 500))
 }
+function consumeTypeInteraction(row){
+  const key=typeControlKey(row),timer=typeInteractions.get(key)
+  if(timer===undefined)return false
+  clearTimeout(timer);typeInteractions.delete(key);return true
+}
+function clearTypeInteractions(){for(const timer of typeInteractions.values())clearTimeout(timer);typeInteractions.clear()}
+
 onMounted(() => {
   document.addEventListener('click', trackTypeInteraction, true)
   document.addEventListener('keydown', trackTypeInteraction, true)
@@ -90,7 +104,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', trackTypeInteraction, true)
   document.removeEventListener('keydown', trackTypeInteraction, true)
-  for (const timer of typeInteractions.values()) clearTimeout(timer)
+  clearTypeInteractions()
 })
 const model=reactive({rows:[]}),form=ref(),dirty=ref(0)
 const addCount=ref(5),childCount=ref(1),lunchChoice=ref(false),lunchConfirmed=ref(false),projectFilter=ref(''),appliedProjectFilter=ref(''),onlyLunch=ref(false)
@@ -125,7 +139,15 @@ watch(developmentPickerVisible,value=>{if(!value)developmentRow=null})
 const outline=computed(()=>reportOutline(model.rows))
 const localCategories=ref(props.categories)
 watch(()=>props.categories,value=>{localCategories.value=value})
-const typeOptions=computed(()=>[...buildWorkTypeOptions(localCategories.value,model.rows).map(group=>({...group,children:group.children?.map(option=>({...option,disabled:option.value==='其他项目'&&!props.canAddProjectCategory&&!model.rows.some(row=>row.display_metadata.custom_project_type)}))})),...(props.editable?[{value:'__add_category__',label:'＋ 新增自定义分类'},{value:'__add_tertiary__',label:'＋ 新增三级分类'}]:[])])
+let typeOptionsSignature='',cachedTypeOptions
+const typeOptions=computed(()=>{
+ const types=[...new Set(model.rows.flatMap(row=>row.display_metadata.report_types||[]))].sort()
+ const signature=JSON.stringify([localCategories.value,types,props.canAddProjectCategory,props.editable,model.rows.some(row=>row.display_metadata.custom_project_type)])
+ if(signature===typeOptionsSignature)return cachedTypeOptions
+ typeOptionsSignature=signature
+ cachedTypeOptions=[...buildWorkTypeOptions(localCategories.value,model.rows).map(group=>({...group,children:group.children?.map(option=>({...option,disabled:option.value==='其他项目'&&!props.canAddProjectCategory&&!model.rows.some(row=>row.display_metadata.custom_project_type)}))})),...(props.editable?[{value:'__add_category__',label:'＋ 新增自定义分类'},{value:'__add_tertiary__',label:'＋ 新增三级分类'}]:[])]
+ return cachedTypeOptions
+})
 const tertiaryVisible=ref(false),tertiarySaving=ref(false),tertiarySaved=ref(null),tertiaryForm=ref(),tertiaryData=reactive({parent:'',secondary:'',name:''});let tertiaryTarget
 watch(tertiaryData,()=>{tertiarySaved.value=null},{deep:true})
 function tertiaryEnter(event){if(event.isComposing||event.repeat||event.target?.getAttribute('role')==='combobox')return;event.preventDefault();event.stopPropagation();tertiaryAction()}
@@ -164,7 +186,7 @@ const validLunch=row=>minute(row.display_metadata.lunch_start)>=720&&minute(row.
 function lunchTimeChanged(row){row.duration_minutes=validLunch(row)?minute(row.display_metadata.lunch_end)-minute(row.display_metadata.lunch_start):0;changed()}
 function customParents(row){return row.display_metadata.report_types.filter(value=>value.endsWith('::__custom__')).map(value=>value.split('::')[0])}
 async function updateTypes(row,types,confirmedDialog=false){
-  if(!model.rows.includes(row)||(!confirmedDialog&&!typeInteractions.has(typeControlKey(row)))||!Array.isArray(types)||locked(row))return
+  if(!model.rows.includes(row)||(!confirmedDialog&&!consumeTypeInteraction(row))||!Array.isArray(types)||locked(row))return
   if(types.includes('__add_tertiary__')){tertiaryTarget=row;const current=row.display_metadata.report_types.find(type=>type.includes('::'))?.split('::')||[];if(!current.length){const project=row.display_metadata.report_types.find(type=>searchableProjectTypes.includes(type));if(project)current.push('项目工作',project)}tertiaryData.parent=current[0]||'';tertiaryData.secondary=current[1]||'';tertiaryData.name='';tertiarySaved.value=null;tertiaryVisible.value=true;return}
   if(types.includes('__add_category__')){row.display_metadata.report_types=[...row.display_metadata.report_types];if(!locked(row)){categoryTarget=row;categoryData.name='';categoryData.content='';categoryVisible.value=true}return}
   if(locked(row)||types.length===row.display_metadata.report_types.length&&types.every(value=>row.display_metadata.report_types.includes(value)))return
@@ -194,7 +216,7 @@ async function updateTypes(row,types,confirmedDialog=false){
 function remember(value){if(value?.trim() && !value.includes('screenshot://'))emit('remember',value.trim())}
 function suggest(query,callback){callback(props.history.filter(value=>matchesSearch(value,query)).slice(0,30).map(value=>({value})))}
 function quantityRule(_rule,value,done){done(props.planning&&(value===''||value==null)||value!==''&&value!=null&&validQuantity(value)?undefined:new Error('请填写非负数字工作量'))}
-function add(count=1){if(!props.editable)return;try{appendReportRows(model.rows,count);changed()}catch(error){ElMessage.warning(error.message)}}
+function add(count=1){if(!props.editable)return;clearTypeInteractions();try{appendReportRows(model.rows,count);changed()}catch(error){ElMessage.warning(error.message)}}
 async function remove(index){const row=model.rows[index];if(!row||locked(row))return;if(model.rows.some(item=>parentRowKey(item)===reportRowKey(row))){ElMessage.warning('请先删除该项目的下级工作行');return}try{await ElMessageBox.confirm(`确定删除第${outline.value[index]}项工作记录吗？`,'确认删除',{type:'warning',confirmButtonText:'确认删除',cancelButtonText:'取消'})}catch{return}const current=model.rows.indexOf(row);if(current<0||locked(row))return;if(model.rows.some(item=>parentRowKey(item)===reportRowKey(row))){ElMessage.warning('请先删除该项目的下级工作行');return}model.rows.splice(current,1);changed()}
 const orderTimers=new Map()
 function orderInput(row){changed();clearTimeout(orderTimers.get(reportRowKey(row)));orderTimers.set(reportRowKey(row),setTimeout(()=>checkOrder(row),400))}
