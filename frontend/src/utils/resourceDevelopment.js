@@ -1,3 +1,4 @@
+import platformCategories from '../data/resourcePlatformCategories.json' with {type:'json'}
 export const developmentColumns = [
   ['platform_name', '开拓平台', 140], ['full_name', '姓名', 110], ['language_names', '语种/方言', 140],
   ['wechat', '资源微信号', 150], ['xiaohongshu', '资源小红书号', 150], ['owner_name', '开拓人', 120],
@@ -131,7 +132,7 @@ export const friendFollowUpOptions = [
   ...['一次请求', '一次请求未通过', '二次请求', '二次请求未通过', '三次请求', '三次请求未通过', '（对方）已删'].flatMap(status => ['wechat', 'enterprise'].map(channel => ({ label: `${progressChannels[channel]}：${status}`, channels: [channel], status }))),
 ]
 export const sameDayRange = (today = new Date()) => [dateText(today), dateText(today)]
-export const categoryOptions = [{ value: 'national', label: '全国性平台' }, { value: 'local', label: '地方性平台' }, { value: 'international', label: '国外平台' }]
+export const categoryOptions = platformCategories
 
 export const defaultProgressStatus = channel => ['wechat', 'enterprise'].includes(channel) ? '已添加' : isGroupChannel(channel) ? '未处理' : progressStatuses(channel).at(-1)
 // 与后端保持相同的渠道、成功状态和变更判断；历史原标记不参与自动入库。

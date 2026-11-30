@@ -14,9 +14,10 @@ function categoryFor(type,item){
   const parent=parts.shift().trim()||'未分类'
   let child=(parts.shift()||'').trim()
   const third=(parts.shift()||'').trim()
-  const fourth=parts.join(' / ').trim()
+  const fourth=(parts.shift()||'').trim()
+  const fifth=parts.join(' / ').trim()
   if(child==='__custom__')child=item.display_metadata?.custom_work_types?.[parent]||'其他'
-  return {parent,child:child||'未细分',third,fourth}
+  return {parent,child:child||'未细分',third,fourth,fifth}
 }
 
 function addTask(tasks,item,minutes){
@@ -32,7 +33,7 @@ export function summarizeReportTypes(items=[]){
  for(const item of items){
   const touched=new Set()
   for(const type of typesFor(item)){
-   const {parent,child,third,fourth}=categoryFor(type,item),path=[parent,child,...(third?[third]:[]),...(fourth?[fourth]:[])]
+   const {parent,child,third,fourth,fifth}=categoryFor(type,item),path=[parent,child,...(third?[third]:[]),...(fourth?[fourth]:[]),...(fifth?[fifth]:[])]
    let map=roots
    for(let depth=0;depth<path.length;depth++){
     const node=ensure(map,path[depth]),key=JSON.stringify(path.slice(0,depth+1))
@@ -41,7 +42,7 @@ export function summarizeReportTypes(items=[]){
    }
   }
  }
- const serialize=(map,depth=0)=>[...map.values()].sort((a,b)=>compareTypes(a.type,b.type)).map(({nodes,...node})=>({...node,tasks:[...node.tasks.values()],[['children','grandchildren','fourth_children'][depth]||'children']:serialize(nodes,depth+1)}))
+ const serialize=(map,depth=0)=>[...map.values()].sort((a,b)=>compareTypes(a.type,b.type)).map(({nodes,...node})=>({...node,tasks:[...node.tasks.values()],[['children','grandchildren','fourth_children','fifth_children'][depth]||'children']:serialize(nodes,depth+1)}))
  return serialize(roots)
 }
 
@@ -49,6 +50,6 @@ export function reportItemsSortedByType(items=[]){
   const category=item=>categoryFor(typesFor(item)[0]||'未分类',item)
   return items.map((item,index)=>({item,index})).sort((a,b)=>{
     const left=category(a.item),right=category(b.item)
-    return compareTypes(left.parent,right.parent)||compareTypes(left.child,right.child)||compareTypes(left.third||'',right.third||'')||compareTypes(left.fourth||'',right.fourth||'')||a.index-b.index
+    return compareTypes(left.parent,right.parent)||compareTypes(left.child,right.child)||compareTypes(left.third||'',right.third||'')||compareTypes(left.fourth||'',right.fourth||'')||compareTypes(left.fifth||'',right.fifth||'')||a.index-b.index
   })
 }

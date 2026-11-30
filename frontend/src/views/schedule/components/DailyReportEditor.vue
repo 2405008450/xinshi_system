@@ -1,6 +1,7 @@
 <template>
-  <AppForm ref="form" :model="model" class="report-editor" :aria-label="unfinished?'未完成任务表单':'工作报告表单'" @submit.prevent>
-    <div v-if="!unfinished&&!planning&&!singleTask" class="lunch-report-tools"><span>是否有中午加班？</span><el-radio-group v-if="editable" :model-value="lunchChoice" @update:model-value="setLunchChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group><el-tag v-else :type="lunchChoice?'warning':'info'">{{lunchChoice?'有中午加班':'无中午加班'}}</el-tag>
+  <div class="report-editor-shell">
+    <div v-if="!unfinished&&!planning&&!singleTask" :class="$slots['meal-record']?'report-meal-regions':'report-lunch-region'">
+    <div class="lunch-report-tools" :class="{'report-meal-region':!!$slots['meal-record']}"><span>是否有中午加班？</span><el-radio-group v-if="editable" :model-value="lunchChoice" @update:model-value="setLunchChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group><el-tag v-else :type="lunchChoice?'warning':'info'">{{lunchChoice?'有中午加班':'无中午加班'}}</el-tag>
       <template v-if="lunchChoice">
         <el-alert title="声明：本人确认午休期间实际开展了工作，且未因此顺延下午上班时间。" type="warning" :closable="false" />
         <p class="lunch-report-instructions"><strong>填写说明：</strong>请如实填写12:00–13:30内的实际项目和工作时段，各项目时段不得重叠。</p>
@@ -8,6 +9,9 @@
         <el-button v-if="editable" :disabled="!lunchConfirmed" @click="addLunch">新增中午加班行</el-button>
       </template>
     </div>
+    <section v-if="$slots['meal-record']" class="report-meal-region report-dinner-region"><slot name="meal-record" /></section>
+    </div>
+  <AppForm ref="form" :model="model" class="report-editor" :aria-label="unfinished?'未完成任务表单':'工作报告表单'" @submit.prevent>
     <div class="report-project-filter"><el-input v-model="projectFilter" placeholder="筛选项目名称或订单号" clearable aria-label="工作报告项目筛选" /><el-checkbox v-if="!unfinished" v-model="onlyLunch">仅看中午加班</el-checkbox><span>筛选只影响查看，保存仍包含全部工作记录。</span></div>
     <div class="report-editor__scroll" v-loading="loading">
       <table class="report-grid"><thead><tr><th class="index">序号</th><th class="types">任务/项目类型（可多选）</th><th class="order">订单号</th><th class="project">项目名称</th><th class="client">客户名</th><th class="task">具体任务</th><th v-if="!unfinished" class="quantity">工作量</th><th v-if="!unfinished" class="unit">单位</th><th class="duration">{{unfinished?'预计耗时':planning?'预计需要时间':'耗时'}}</th><th class="action"></th></tr></thead>
@@ -29,6 +33,7 @@
   <ReportDevelopmentPicker v-model="developmentPickerVisible" :dialog-z-index="developmentPickerZ" @selected="applyDevelopment" />
   <ReportProjectPicker v-model="projectPickerVisible" :project-type="pickerType" @selected="applyProject" />
   <ReportCustomCategoryDialog ref="customDialog" :categories="localCategories" :can-add-project-category="canAddProjectCategory" @saved="data=>{localCategories=data.work_categories;emit('categories-change',data)}" @select="applyCustom" />
+  </div>
 </template>
 <script setup>
 import { screenshotIds } from '@/utils/screenshotReferences'
@@ -184,3 +189,5 @@ defineExpose({focusFirstError:()=>form.value?.locateFirstError(),getRows,validat
 <style scoped>.lunch-report-tools,.report-project-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.lunch-report-tools .el-alert{width:100%}.lunch-report-instructions{width:100%;margin:0;color:#64748b;font-size:14px;line-height:1.6}.report-project-filter .el-input{width:260px}.report-project-filter span{font-size:12px;color:#64748b}.report-grid .is-lunch-overtime td:first-child{border-left:5px solid #e6a23c}.report-grid .is-lunch-overtime .el-tag{white-space:normal;margin-top:6px}.report-grid :deep(.el-date-editor){width:100%}</style>
 
 <style scoped>.report-pending-duration :deep(.el-select__selected-item){color:var(--el-text-color-placeholder,#94a3b8)}</style>
+
+<style scoped>.report-meal-regions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin:12px 0}.report-meal-region{min-width:0;border:1px solid #e2e8f0;border-radius:6px;padding:12px;background:#fff}.report-meal-regions .lunch-report-tools{margin:0;align-content:start}.report-dinner-region :deep(.report-dinner){margin:0;padding:0;justify-content:flex-start}@media(max-width:760px){.report-meal-regions{grid-template-columns:1fr}}</style>

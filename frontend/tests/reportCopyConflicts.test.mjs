@@ -1,9 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {copyConflictIdentity,findCopyConflicts,resolveCopyConflicts,mergeRestriction} from '../src/utils/reportCopyConflicts.js'
-import {flattenReportTypes,filterReportTypes,reportTypeSelectionError} from '../src/utils/reportTypeCatalog.js'
+import {flattenReportTypes,filterReportTypes,reportTypeSelectionError,buildReportTypeTree} from '../src/utils/reportTypeCatalog.js'
 import {resourceDispatchReportRow} from '../src/utils/resourceDispatchReport.js'
 const row=(key,content,types=['笔译项目'],number='TP-001')=>({source_type:'manual',task_type:'项目工作',task_name:'项目一',progress_content:content,duration_minutes:15,display_metadata:{_feedback_key:key,report_types:types,order_no:number,quantity:2,quantity_unit:'页'}})
+test('逐级目录保留二至四级可选值，初始只显示一级，不混淆相同子类名称',()=>{
+ const tree=buildReportTypeTree(flattenReportTypes({'财务工作':['付款办理'],'财务工作::付款办理':['转账'],'财务工作::付款办理::转账':['核对'],'行政与后勤':['核对'],'开发工作':[]}))
+ assert.deepEqual(tree.map(node=>node.label),['财务工作','行政与后勤','开发工作'])
+ assert.equal(tree[0].value,null)
+ assert.equal(tree[0].children[0].value,'财务工作::付款办理')
+ assert.equal(tree[0].children[0].children[0].children[0].value,'财务工作::付款办理::转账::核对')
+ assert.notEqual(tree[1].children[0].key,tree[0].children[0].children[0].children[0].key)
+ assert.equal(tree[2].value,'开发工作')
+})
 test('重复判定按编号及五种类型区分，其他类型需完整路径相同',()=>{
  assert.equal(copyConflictIdentity(row('a','')),copyConflictIdentity(row('b','')))
  assert.notEqual(copyConflictIdentity(row('a','')),copyConflictIdentity(row('b','',['标注项目'])))

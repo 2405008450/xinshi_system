@@ -3210,3 +3210,6 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | paths | JSONB 非空 | 完整类型路径数组；只允许该用户可选目录中的路径 |
 
 迁移 `tools/apply_work_report_private_categories_migration.py` 只创建以上两表及必要索引、约束，可重复执行。旧个人分类按原 scope 识别所有者；没有创建日期的记录不伪造时间，日期筛选时排除。原共享三级表未保存创建者，不回填归属。赵震锋专用 `GET /daily-reports/category-audit` 可按创建人、UTC+8日期范围及多关键词查询并分页。新分类接口 `POST /daily-reports/custom-categories`；常用类型 `PUT /daily-reports/common-types`。分类完整路径保留至工作报告、未完成任务、草稿、复制、导出及四级统计，不修改历史报告。
+
+
+工作报告平台目录补充（2026-11-30）：资源与渠道／人才资源开拓／招聘平台／平台分类／具体平台为五级预设路径。第四级标签与资源开拓共用 `frontend/src/data/resourcePlatformCategories.json`，第五级实时读取 `resource_development_option(kind=platform)` 的名称和 category，不写回平台表。未分类历史平台显示为“未分类平台”。五级路径保存在既有 JSONB 明细与常见类型中，不新增或修改表结构；普通自定义表单仍仅支持二至四级。旧三级平台路径按本人历史报告保留，未执行数据迁移。

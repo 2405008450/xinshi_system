@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {summarizeReportTypes,reportItemsSortedByType} from '../src/utils/workReportTypeSummary.js'
 import {buildWorkTypeOptions,requiresProjectIdentity,projectCategory} from '../src/utils/workReportForm.js'
+test('招聘平台第五级分别汇总，第四级与各上级不重复计时',()=>{
+ const prefix='资源与渠道::人才资源开拓::招聘平台::国外平台::'
+ const summary=summarizeReportTypes([{duration_minutes:10,display_metadata:{report_types:[prefix+'Proz',prefix+'领英']}}])[0]
+ assert.equal(summary.minutes,10)
+ const fourth=summary.children[0].grandchildren[0].fourth_children[0]
+ assert.equal(fourth.label,'国外平台');assert.equal(fourth.minutes,10)
+ assert.equal(fourth.fifth_children.length,2)
+ assert.ok(fourth.fifth_children.every(item=>item.minutes===10))
+})
 
 test('三级分类按二级汇总，同一行多选同二级的三级不会重复累计上级',()=>{
  const group=summarizeReportTypes([

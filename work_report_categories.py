@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 from work_report_custom_categories import ReportCustomCategory,ReportTypePreference
 PRESET_CATEGORIES=json.loads((Path(__file__).parent/'frontend/src/data/workReportPresets.json').read_text(encoding='utf-8'))
+PLATFORM_CATEGORIES=json.loads((Path(__file__).parent/'frontend/src/data/resourcePlatformCategories.json').read_text(encoding='utf-8'))
 DEFAULT_CATEGORIES={key:value for key,value in PRESET_CATEGORIES.items() if '::' not in key}
 
 
@@ -30,7 +31,8 @@ def valid_category_value(value):
     if not isinstance(value,str):return False
     if value in DEFAULT_CATEGORIES or value in DEFAULT_CATEGORIES['项目工作']:return True
     parts=value.split('::')
-    return 1<=len(parts)<=4 and valid_category_name(parts[0],20) and all(valid_category_name(part,100) for part in parts[1:])
+    allowed_depth=1<=len(parts)<=4 or len(parts)==5 and parts[:3]==['资源与渠道','人才资源开拓','招聘平台']
+    return allowed_depth and valid_category_name(parts[0],20) and all(valid_category_name(part,100) for part in parts[1:])
 
 
 def project_category(value):
@@ -82,12 +84,18 @@ def category_catalog(db, user):
             for length in range(2,len(parts)+1):
                 parent,name='::'.join(parts[:length-1]),parts[length-1]
                 if name not in groups.setdefault(parent,[]):groups[parent].append(name)
-    # 资源开拓平台名称来自系统目录，新增平台自动进入预设三级，不复制账号或联系方式。
+    # 平台按资源开拓的分类进入第五级；只读取平台目录，不改写历史类型路径。
     from resource_development_models import DevelopmentOption
     if inspector.has_table(DevelopmentOption.__tablename__):
+        labels={item['value']:item['label'] for item in PLATFORM_CATEGORIES}
+        platform_root='资源与渠道::人才资源开拓::招聘平台'
         for row in db.query(DevelopmentOption).filter_by(kind='platform').order_by(DevelopmentOption.name).all():
             label=row.name.strip()
-            if label and len(label)<=100 and label not in groups['资源与渠道::人才资源开拓']:groups['资源与渠道::人才资源开拓'].append(label)
+            if not valid_category_name(label,100):continue
+            category=labels.get(row.category,'未分类平台')
+            if category not in groups[platform_root]:groups[platform_root].append(category)
+            bucket=groups.setdefault(platform_root+'::'+category,[])
+            if label not in bucket:bucket.append(label)
     from work_report_custom_categories import preferred,audit_allowed
     return {'work_categories':groups,'preset_category_roots':list(DEFAULT_CATEGORIES),'common_types':preferred(db,user),'can_audit_categories':audit_allowed(user),'layout_task_presets':presets,'can_add_project_category':can_add_project_category(db,user),'category_storage_ready':custom_ready,'tertiary_category_storage_ready':custom_ready}
 

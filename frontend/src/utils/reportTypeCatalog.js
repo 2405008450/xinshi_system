@@ -14,6 +14,20 @@ export function flattenReportTypes(categories,rows=[]){
  return [...result.values()]
 }
 export const filterReportTypes=(options,keyword)=>options.filter(option=>matchesSearchFields(option.path,keyword))
+export function buildReportTypeTree(options){
+ const roots=[]
+ for(const option of options){
+  let siblings=roots
+  option.path.forEach((label,index)=>{
+   const path=option.path.slice(0,index+1),key=JSON.stringify(path)
+   let node=siblings.find(item=>item.key===key)
+   if(!node){node={key,label,path,value:null,children:[]};siblings.push(node)}
+   if(index===option.path.length-1)node.value=option.value
+   siblings=node.children
+  })
+ }
+ return roots
+}
 export function reportTypeSelectionError(values){
  const paths=values.map(value=>value.split('::'))
  const client=paths.filter(path=>path[0]==='客户与销售'&&path[1]==='客户拓展与联系人维护')

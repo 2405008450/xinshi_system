@@ -8,6 +8,10 @@ BASE='http://localhost:3000'
 shots=Path('frontend/public/help/20261130');shots.mkdir(parents=True,exist_ok=True)
 vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',urlopen(BASE+'/src/components/common/AppForm.vue').read().decode()).group(1)
 catalog=json.loads(Path('frontend/src/data/workReportPresets.json').read_text(encoding='utf-8'))
+platform_root='资源与渠道::人才资源开拓::招聘平台'
+catalog[platform_root+'::国外平台']=['HiredChina','Proz','领英']
+catalog[platform_root+'::全国性平台']=['BOSS直聘']
+catalog[platform_root+'::地方性平台']=['温州招聘网']
 def task(key,content):return {'source_type':'manual','task_type':'财务工作','task_name':'','progress_content':content,'duration_minutes':15,'display_metadata':{'report_types':['财务工作::付款办理::转账'],'quantity':2,'quantity_unit':'次','_feedback_key':key}}
 row=task('today','核对付款资料');writes=[];common=[]
 html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/theme.css"><link rel="stylesheet" href="/src/styles/common.css"><div id="app" style="padding:16px"></div><script type="module">
@@ -46,7 +50,7 @@ with sync_playwright() as p:
  page.route(re.compile(BASE+r'/category-batch/(editor|conflict|audit|execution|execution-public)$'),lambda route:route.fulfill(content_type='text/html',body=html))
  page.goto(BASE+'/category-batch/editor');expect(page.locator('[data-report-row]')).to_have_count(1)
  page.set_viewport_size({'width':800,'height':600});page.locator('.report-type-trigger').first.click()
- small=page.locator('.report-type-selector-popover:visible');expect(small.get_by_role('button',name='确认选择',exact=True)).to_be_visible();box=small.bounding_box();assert box['x']>=0 and box['x']+box['width']<=801
+ small=page.locator('.report-type-selector-popover:visible');expect(small.get_by_role('button',name='确认选择',exact=True)).to_be_visible();box=small.bounding_box();assert box['x']>=0 and box['x']+box['width']<=801 and box['width']<=562
  small.get_by_role('button',name='取消',exact=True).click();page.set_viewport_size({'width':1500,'height':1050})
  page.locator('.report-type-trigger').first.click();popover=page.locator('.report-type-selector-popover:visible')
  expect(popover.get_by_text('我的常见任务/项目类型',exact=True)).to_be_visible()
@@ -54,11 +58,25 @@ with sync_playwright() as p:
  assert 'is-active' not in popover.locator('.el-collapse-item').nth(1).get_attribute('class')
  popover.get_by_text('全部常见任务/项目类型',exact=True).click()
  page.wait_for_timeout(350)
- page.screenshot(path='tmp/report-type-expanded.png')
- popover.locator('.type-option').filter(has_text=re.compile('^沟通与协作 / 电话沟通$')).locator('label').click()
+ all_types=popover.locator('.el-collapse-item').nth(1)
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(1)
+ all_types.get_by_role('button',name='展开沟通与协作下级',exact=True).click()
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(2)
+ all_types.get_by_role('checkbox',name='沟通与协作 / 电话沟通',exact=True).locator('..').click()
  popover.get_by_role('button',name='将所选加入我的常见').click()
- expect(popover.get_by_role('button',name='移出常见').first).to_be_visible()
+ mine=popover.locator('.el-collapse-item').first
+ mine.get_by_role('button',name='展开沟通与协作下级',exact=True).click()
+ expect(mine.get_by_role('button',name='移出常见：沟通与协作 / 电话沟通',exact=True)).to_be_visible()
+ popover.get_by_text('全部常见任务/项目类型',exact=True).click()
+ all_types.get_by_role('button',name='展开人事工作下级',exact=True).click()
+ all_types.get_by_role('button',name='展开人事工作 / 全职人员招聘下级',exact=True).click()
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(3)
  page.wait_for_timeout(350);popover.locator('.el-collapse').evaluate('el=>el.scrollTop=0');popover.screenshot(path=str(shots/'work-report-type-picker.png'),animations='disabled')
+ for path in ['资源与渠道','资源与渠道 / 人才资源开拓','资源与渠道 / 人才资源开拓 / 招聘平台','资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台']:
+  all_types.get_by_role('button',name='展开'+path+'下级',exact=True).click()
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(5)
+ platform=all_types.get_by_role('checkbox',name='资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台 / Proz',exact=True).locator('..');expect(platform).to_be_visible()
+ page.wait_for_timeout(350);popover.screenshot(path=str(shots/'work-report-platform-levels.png'),animations='disabled')
  search=popover.get_by_role('textbox',name='跨级搜索任务类型');search.fill('入职 人事 合同')
  expect(popover.get_by_role('checkbox',name='人事工作 / 全职人员招聘 / 入职手续 / 合同签署',exact=True).locator('..')).to_be_visible()
  expect(page.get_by_role('dialog',name='开发工作 · 搜索技术开发任务',exact=True)).to_have_count(0)
@@ -99,6 +117,10 @@ with sync_playwright() as p:
  report=page.get_by_role('dialog',name='发布执行工作报告',exact=True);expect(report.locator('[data-report-row]')).to_have_count(1)
  expect(report).to_contain_text('社交媒体协助');expect(report.get_by_role('textbox',name='第1行具体任务',exact=True)).to_have_value('发朋友圈\n已按需求发布朋友圈，并核对发布结果')
  expect(report.locator('.el-loading-mask:visible')).to_have_count(0);report.locator('.el-dialog').screenshot(path=str(shots/'work-report-publication-report.png'),animations='disabled')
+ regions=report.locator('.report-meal-regions');left=regions.locator('.lunch-report-tools').bounding_box();right=regions.locator('.report-dinner-region').bounding_box()
+ assert right['x']>left['x'] and abs(right['y']-left['y'])<3
+ assert report.locator('form form').count()==0,'Dinner and report forms must remain separate'
+ regions.screenshot(path=str(shots/'work-report-meal-regions.png'),animations='disabled')
  page.goto(BASE+'/category-batch/execution-public');page.locator('textarea').fill('已发布公众号并核对结果');page.get_by_role('button',name='执行＋添加到工作报告',exact=True).click()
  public_report=page.get_by_role('dialog',name='发布执行工作报告',exact=True);expect(public_report.locator('[data-report-row]')).to_have_count(1);expect(public_report).to_contain_text('发圈（+公众号）')
  assert not errors,errors
