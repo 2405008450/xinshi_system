@@ -32,7 +32,7 @@ import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import AppForm from '@/components/common/AppForm.vue'
 import {durationOptions,durationLabel} from '@/utils/workReportForm'
 import {idleDeclarationText,validIdleMinutes} from '@/utils/workReportIdle'
-const props=defineProps({minutes:{type:Number,default:null},confirmed:Boolean,declarationText:{type:String,default:''},editable:Boolean,reportDate:String})
+const props=defineProps({minutes:{type:Number,default:null},confirmed:Boolean,declarationText:{type:String,default:''},editable:Boolean,reportDate:String,beforeOpen:Function})
 const emit=defineEmits(['update:minutes','update:confirmed','change'])
 const form=ref(),visible=ref(false),model=reactive({minutes:null,confirmed:false})
 watch(()=>props.reportDate,()=>{visible.value=false})
@@ -40,9 +40,10 @@ const rules={
   minutes:[{required:true,validator:(_rule,value,done)=>done(validIdleMinutes(value)?undefined:new Error('请选择空闲时间')),trigger:'change'}],
   confirmed:[{required:true,validator:(_rule,value,done)=>done(value===true?undefined:new Error('请勾选确认声明')),trigger:'change'}],
 }
-function openDialog(){model.minutes=props.minutes;model.confirmed=props.confirmed;visible.value=true;nextTick(()=>form.value?.clearValidate())}
+async function openDialog(){if(props.beforeOpen&&!await props.beforeOpen())return;showDialog()}
+function showDialog(){model.minutes=props.minutes;model.confirmed=props.confirmed;visible.value=true;nextTick(()=>form.value?.clearValidate())}
 async function confirm(){try{await form.value.validate()}catch{return}emit('update:minutes',model.minutes);emit('update:confirmed',true);emit('change');visible.value=false}
-async function validate(){if(!props.editable||validIdleMinutes(props.minutes)&&props.confirmed)return true;openDialog();await nextTick();await form.value.validate();throw new Error('请确认空闲时间和声明')}
+async function validate(){if(!props.editable||validIdleMinutes(props.minutes)&&props.confirmed)return true;showDialog();await nextTick();await form.value.validate();throw new Error('请确认空闲时间和声明')}
 defineExpose({validate})
 </script>
 <style scoped>.report-idle-time{padding:10px 14px;border:1px solid var(--el-border-color);border-radius:6px;margin:8px 0;background:#fff}.idle-summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.idle-declaration{width:100%;margin:0 0 8px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}.report-idle-time :deep(.el-form-item:last-child){margin-bottom:0}</style>

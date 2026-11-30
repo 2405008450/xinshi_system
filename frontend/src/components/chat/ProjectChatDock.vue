@@ -92,7 +92,7 @@
       >
         <WindowFrameHandles v-if="state.layout!=='workspace'" :ref="el=>el?windowFrames.set(chatWindow.key,el):windowFrames.delete(chatWindow.key)" @change="rect=>resizeChatRect(chatWindow,rect)" />
         <header
-          v-show="state.layout !== 'workspace'"
+          v-if="state.layout !== 'workspace'"
           class="project-chat-window__header"
           :class="{ 'project-chat-window__header--dragging': draggingKey === chatWindow.key }"
           @mousedown="startDrag($event, chatWindow)"
@@ -122,6 +122,7 @@
 
           <div class="project-chat-window__actions">
             <ChatSessionQuickActions :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
+            <ChatWorkReportEntry :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :title="chatWindow.title" :order-no="chatWindow.subtitle" />
             <ChatTopicNavigation v-if="chatWindow.projectType !== 'discussion'" compact icon-only :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
             <ChatConversationMore :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :can-duplicate="['annotation','translation'].includes(chatWindow.projectType)" @duplicate="duplicateChat(chatWindow.key)" @multiple="multiPicker.open(state.tileMode || 'small')">
             <div :id="`chat-tools-${chatWindow.key.replaceAll(':', '-')}`" class="chat-header-session-tools" />
@@ -225,6 +226,7 @@ import { ElMessage } from 'element-plus'
 import DirectChat from './DirectChat.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
+import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'
 import {chatGroupStyle} from '@/utils/chatGroupColors'
 import {useChatSessionCategories} from '@/composables/useChatSessionCategories'

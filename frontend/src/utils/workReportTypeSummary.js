@@ -12,9 +12,11 @@ function categoryFor(type,item){
   if(projectTypes.includes(type))return {parent:'项目工作',child:type==='其他项目'?item.display_metadata?.custom_project_type||type:type}
   const parts=type.includes('::')?type.split('::'):type.split(/\s*[／/]\s*/)
   const parent=parts.shift().trim()||'未分类'
-  let child=parts.join(' / ').trim()
+  let child=(parts.shift()||'').trim()
+  const third=(parts.shift()||'').trim()
+  const fourth=parts.join(' / ').trim()
   if(child==='__custom__')child=item.display_metadata?.custom_work_types?.[parent]||'其他'
-  return {parent,child:child||'未细分'}
+  return {parent,child:child||'未细分',third,fourth}
 }
 
 function addTask(tasks,item,minutes){
@@ -25,34 +27,28 @@ function addTask(tasks,item,minutes){
 }
 
 export function summarizeReportTypes(items=[]){
-  const groups=new Map()
-  for(const item of items){
-    const parents=new Map()
-    for(const type of typesFor(item)){
-      const {parent,child}=categoryFor(type,item)
-      if(!parents.has(parent))parents.set(parent,new Set())
-      parents.get(parent).add(child)
-    }
-    for(const [parent,children] of parents){
-      if(!groups.has(parent))groups.set(parent,{type:parent,label:parent,minutes:0,tasks:new Map(),children:new Map()})
-      const group=groups.get(parent),minutes=minutesFor(item)
-      group.minutes+=minutes
-      addTask(group.tasks,item,minutes)
-      for(const child of children){
-        if(!group.children.has(child))group.children.set(child,{type:child,label:child,minutes:0,tasks:new Map()})
-        const subgroup=group.children.get(child)
-        subgroup.minutes+=minutes
-        addTask(subgroup.tasks,item,minutes)
-      }
-    }
+ const roots=new Map()
+ const ensure=(map,type)=>{if(!map.has(type))map.set(type,{type,label:type,minutes:0,tasks:new Map(),nodes:new Map()});return map.get(type)}
+ for(const item of items){
+  const touched=new Set()
+  for(const type of typesFor(item)){
+   const {parent,child,third,fourth}=categoryFor(type,item),path=[parent,child,...(third?[third]:[]),...(fourth?[fourth]:[])]
+   let map=roots
+   for(let depth=0;depth<path.length;depth++){
+    const node=ensure(map,path[depth]),key=JSON.stringify(path.slice(0,depth+1))
+    if(!touched.has(key)){node.minutes+=minutesFor(item);addTask(node.tasks,item,minutesFor(item));touched.add(key)}
+    map=node.nodes
+   }
   }
-  return [...groups.values()].sort((a,b)=>compareTypes(a.type,b.type)).map(group=>({...group,tasks:[...group.tasks.values()],children:[...group.children.values()].sort((a,b)=>compareTypes(a.type,b.type)).map(child=>({...child,tasks:[...child.tasks.values()]}))}))
+ }
+ const serialize=(map,depth=0)=>[...map.values()].sort((a,b)=>compareTypes(a.type,b.type)).map(({nodes,...node})=>({...node,tasks:[...node.tasks.values()],[['children','grandchildren','fourth_children'][depth]||'children']:serialize(nodes,depth+1)}))
+ return serialize(roots)
 }
 
 export function reportItemsSortedByType(items=[]){
   const category=item=>categoryFor(typesFor(item)[0]||'未分类',item)
   return items.map((item,index)=>({item,index})).sort((a,b)=>{
     const left=category(a.item),right=category(b.item)
-    return compareTypes(left.parent,right.parent)||compareTypes(left.child,right.child)||a.index-b.index
+    return compareTypes(left.parent,right.parent)||compareTypes(left.child,right.child)||compareTypes(left.third||'',right.third||'')||compareTypes(left.fourth||'',right.fourth||'')||a.index-b.index
   })
 }

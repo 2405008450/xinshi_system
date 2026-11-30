@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { h, Fragment } from 'vue'
 import { ElOption, ElOptionGroup } from 'element-plus'
-import { filterSearchOptions, SearchSelect, SearchCascader, SearchTransfer, countDataOptions } from '../src/components/common/searchableControls.js'
+import { filterSearchOptions, filterSearchData, SearchSelect, SearchCascader, SearchTransfer, countDataOptions } from '../src/components/common/searchableControls.js'
 
 function renderControl(component, attrs = {}, slots = {}) {
   return component.setup({}, { attrs, slots, expose() {} })
@@ -48,6 +48,13 @@ test('远程和自定义过滤仍由调用方负责，其他控件不注入多�
   for (const component of [SearchCascader, SearchTransfer]) {
     assert.equal(Object.hasOwn(renderControl(component, { filterable: true })().props, 'reserveKeyword'), false)
   }
+})
+
+test('虚拟下拉也支持分组、多关键词、顺序不限和普通通配符',()=>{
+ const source=[{label:'分组',options:[{value:1,label:'BB-AA'},{value:2,label:'AA only'},{value:3,label:'100%_X'}]}]
+ assert.deepEqual(filterSearchData(source,'aa bb')[0].options.map(row=>row.value),[1])
+ assert.deepEqual(filterSearchData(source,'% _')[0].options.map(row=>row.value),[3])
+ assert.equal(source[0].options.length,3)
 })
 
 test('下拉分组和 v-for Fragment 过滤选项，保留顺序、键和值', () => {

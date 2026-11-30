@@ -1,5 +1,5 @@
 <template>
-  <el-card v-if="!editorClientId" class="common-page-card viewport-list-card compact-list-card">
+  <el-card v-if="!editorClientId" class="common-page-card viewport-list-card compact-list-card clients-page">
     <template #header>
       <div class="card-header">
         <div>
@@ -27,7 +27,7 @@
       <el-tab-pane name="field-work" label="外勤管理" />
     </el-tabs>
     <FieldWorkPanel v-if="listTab === 'field-work'" customer-view />
-    <div v-show="listTab === 'clients'">
+    <div v-show="listTab === 'clients'" class="clients-list-layout">
     <div class="search-bar">
       <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form-inline">
         <el-form-item label="客户名称">
@@ -82,8 +82,10 @@
       </AppForm>
     </div>
 
-    <div class="viewport-list-table">
-    <el-table height="100%"
+    <div class="clients-list-table-area viewport-list-table">
+    <el-table
+      height="100%"
+      scrollbar-always-on
       ref="clientTableRef"
       :data="tableData"
       v-loading="loading"
@@ -274,7 +276,7 @@
       layout="total, sizes, prev, pager, next, jumper"
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
-      style="margin-top: 20px"
+      style="margin-top: 10px"
     />
 
     </div>
@@ -1486,4 +1488,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sub-client-section + .sub-client-section{border-top:1px solid var(--el-border-color-lighter);padding-top:16px;margin-top:4px}.sub-client-section h4{margin:0 0 16px;color:var(--el-text-color-primary)}
+</style>
+
+<style scoped>
+.clients-page{height:100%;min-height:360px;display:flex;flex-direction:column;box-sizing:border-box}
+.clients-page :deep(> .el-card__header){flex:none}
+.clients-page :deep(> .el-card__body){display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto}
+.clients-page :deep(> .el-card__body > .el-tabs){flex:none}
+.clients-list-layout{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
+.clients-list-layout > .search-bar,.clients-list-layout > .el-pagination{flex:none}
+.clients-list-layout > .el-pagination{flex-wrap:wrap;row-gap:6px}
+.clients-list-table-area{flex:1;min-height:120px;min-width:0;overflow:hidden}
 </style>

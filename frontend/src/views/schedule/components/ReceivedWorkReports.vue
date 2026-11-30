@@ -1,9 +1,16 @@
 <template>
   <section class="received-reports">
-    <div class="filters"><el-input v-model="keyword" clearable placeholder="搜索姓名或账号，可输入多个关键词" aria-label="搜索报告姓名" @keyup.enter="query" /><el-select v-model="departmentId" filterable clearable placeholder="部门" aria-label="筛选报告部门" @change="query"><el-option v-for="department in directory.departments" :key="department.id" :value="department.id" :label="department.name" /></el-select><el-select v-model="senderId" filterable clearable placeholder="指定人员" aria-label="筛选发送报告人" @change="query"><el-option v-for="person in directory.people" :key="person.id" :value="person.id" :label="`${person.name}（${person.username}）`" /></el-select><el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
+    <div class="filters"><el-button @click="helpVisible=true">帮助</el-button><el-input v-model="keyword" clearable placeholder="搜索姓名或账号，可输入多个关键词" aria-label="搜索报告姓名" @keyup.enter="query" /><el-select v-model="departmentId" filterable clearable placeholder="部门" aria-label="筛选报告部门" @change="query"><el-option v-for="department in directory.departments" :key="department.id" :value="department.id" :label="department.name" /></el-select><el-select v-model="senderId" filterable clearable placeholder="指定人员" aria-label="筛选发送报告人" @change="query"><el-option v-for="person in directory.people" :key="person.id" :value="person.id" :label="`${person.name}（${person.username}）`" /></el-select><el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
     <el-tabs v-model="active"><el-tab-pane label="工作报告列表" name="reports">
+      <div class="report-content-search">
+        <el-input v-model="contentKeyword" clearable maxlength="1000" placeholder="搜索全部报告内容：客户、项目、具体任务等；空格分隔多个关键词" aria-label="搜索全部工作报告内容" @keyup.enter="query" />
+        <el-checkbox v-model="searchAllDates" @change="query">搜索全部日期</el-checkbox>
+        <el-button @click="query">查询内容</el-button>
+        <span>在有权查看的已确认报告中跨字段匹配全部关键词。</span>
+      </div>
       <div class="report-date-shortcuts" aria-label="工作报告快捷日期"><el-button v-for="preset in receivedReportDatePresets" :key="preset.key" :type="activeDatePreset===preset.key?'primary':'default'" :plain="activeDatePreset!==preset.key" @click="chooseDatePreset(preset.key)">{{preset.label}}</el-button><span>上周为周一至周日，上个月为完整自然月。</span></div>
-      <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="query" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(open)">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
+      <p v-if="appliedContentKeyword&&searchAllDates" class="department-group-note">当前正在搜索全部日期；点击快捷日期或选择日期范围，可改为限定日期搜索。</p>
+      <div class="report-actions"><el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="changeReportDates" /><el-button :disabled="!selectedRows.length" @click="selectedRows.forEach(open)">打开所选报告（{{selectedRows.length}}）</el-button><el-switch v-model="parallel" active-text="并排查看" aria-label="并排查看报告" /><el-button v-if="windows.length" @click="windows=[]">关闭全部窗口（{{windows.length}}）</el-button></div>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-alert v-if="idleOverLimitCount" :title="`当前范围内有 ${idleOverLimitCount} 份报告的每日空闲时间超过 60 分钟`" type="error" show-icon :closable="false" class="report-idle-warning" />
       <div v-loading="loading" class="report-department-groups">
@@ -19,12 +26,13 @@
       </section>
       </div>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
-    </el-tab-pane><el-tab-pane label="空闲时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane><el-tab-pane v-if="directory.can_statistics" label="工作日缺报统计" name="statistics" lazy><ReportStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane></el-tabs>
+    </el-tab-pane><el-tab-pane v-if="directory.can_audit_categories" label="自定义分类新增记录" name="category-audit" lazy><ReportCategoryAudit /></el-tab-pane><el-tab-pane v-if="directory.can_manage_dinner" label="晚餐时间统计" name="dinner-statistics" lazy><ReportDinnerStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane label="空闲时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane><el-tab-pane v-if="directory.can_statistics" label="工作日缺报统计" name="statistics" lazy><ReportStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane></el-tabs>
+    <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <ReportReviewWindow v-for="(identity,index) in windows" :key="identity.id" :identity="identity" :index="index" :parallel="parallel" @close="windows=windows.filter(row=>row.id!==identity.id)" />
   </section>
 </template>
 <script setup>
-import {computed,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {getReceivedReports,getReportReviewDirectory} from '@/api/tasks'
 import {durationLabel} from '@/utils/workReportForm'
@@ -36,6 +44,11 @@ import ReportReviewWindow from './ReportReviewWindow.vue'
 import ReportCommunicationInbox from './ReportCommunicationInbox.vue'
 import ReportStatistics from './ReportStatistics.vue'
 import ReportIdleStatistics from './ReportIdleStatistics.vue'
+import ReportDinnerStatistics from './ReportDinnerStatistics.vue'
+import ReportCategoryAudit from './ReportCategoryAudit.vue'
+const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
+const helpVisible=ref(false)
+const contentKeyword=ref(''),appliedContentKeyword=ref(''),searchAllDates=ref(true)
 const directory=reactive({people:[],departments:[],can_statistics:false,can_supervise:false})
 const route=useRoute()
 const rows=ref([]),senderId=ref(''),departmentId=ref(''),keyword=ref(''),appliedKeyword=ref(''),dates=ref(defaultReceivedReportDateRange()),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),active=ref('reports'),selectedRows=ref([]),windows=ref([]),parallel=ref(false)
@@ -44,8 +57,8 @@ let controller,sequence=0,timer
 const pageSize=ref(20)
 const idleOverLimitCount=ref(0)
 watch(()=>route?.query.reportFeedbackId,id=>{if(id)active.value='communications'},{immediate:true})
-const activeDatePreset=computed(()=>receivedReportDatePresets.find(preset=>JSON.stringify(receivedReportDateRange(preset.key))===JSON.stringify(dates.value||[]))?.key)
-function chooseDatePreset(key){dates.value=receivedReportDateRange(key);query()}
+const activeDatePreset=computed(()=>appliedContentKeyword.value&&searchAllDates.value?'all':receivedReportDatePresets.find(preset=>JSON.stringify(receivedReportDateRange(preset.key))===JSON.stringify(dates.value||[]))?.key)
+function chooseDatePreset(key){searchAllDates.value=false;dates.value=receivedReportDateRange(key);query()}
 const departmentSelections=new Map()
 const departmentGroups=computed(()=>{
   const groups=new Map()
@@ -61,11 +74,12 @@ function selectDepartmentRows(name,selection){
   departmentSelections.set(name,selection)
   selectedRows.value=[...departmentSelections.values()].flat()
 }
-function params(){return {sender_id:senderId.value||undefined,department_id:departmentId.value||undefined,keyword:appliedKeyword.value||undefined,date_from:dates.value?.[0],date_to:dates.value?.[1],page:page.value,page_size:pageSize.value}}
+function changeReportDates(){searchAllDates.value=false;query()}
+function params(){const allDates=appliedContentKeyword.value&&searchAllDates.value;return {content_keyword:appliedContentKeyword.value||undefined,sender_id:senderId.value||undefined,department_id:departmentId.value||undefined,keyword:appliedKeyword.value||undefined,date_from:allDates?undefined:dates.value?.[0],date_to:allDates?undefined:dates.value?.[1],page:page.value,page_size:pageSize.value}}
 async function load(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';selectedRows.value=[];departmentSelections.clear();try{const result=await getReceivedReports(params(),{signal:controller.signal});if(current===sequence){rows.value=result.items;total.value=result.total;idleOverLimitCount.value=result.idle_over_limit_count||0}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){rows.value=[];total.value=0;idleOverLimitCount.value=0;error.value=e.detail||'读取报告失败'}}finally{if(current===sequence)loading.value=false}}
-function query(){clearTimeout(timer);appliedKeyword.value=keyword.value.trim();page.value=1;load()}
-watch(keyword,value=>{clearTimeout(timer);if(!value)query();else timer=setTimeout(query,400)})
-function reset(){senderId.value='';departmentId.value='';keyword.value='';dates.value=defaultReceivedReportDateRange();query()}
+function query(){clearTimeout(timer);appliedKeyword.value=keyword.value.trim();appliedContentKeyword.value=contentKeyword.value.trim();page.value=1;load()}
+watch([keyword,contentKeyword],(values,previous)=>{clearTimeout(timer);if(values.some((value,index)=>!value.trim()&&previous[index]?.trim()))query();else timer=setTimeout(query,400)})
+function reset(){contentKeyword.value='';searchAllDates.value=true;senderId.value='';departmentId.value='';keyword.value='';dates.value=defaultReceivedReportDateRange();query()}
 function open(row){if(!windows.value.some(item=>item.id===row.id))windows.value.push({...row})}
 onMounted(async()=>{window.addEventListener('work-report-lunch-changed',load);window.addEventListener('focus',load);load();try{Object.assign(directory,await getReportReviewDirectory())}catch{directory.people=[]}})
 const stopUpdates=subscribe('daily_report_updated',load)
@@ -74,6 +88,7 @@ onBeforeUnmount(()=>{window.removeEventListener('work-report-lunch-changed',load
 <style scoped>.received-reports{display:flex;flex-direction:column;gap:14px}.filters,.report-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.filters>.el-input{width:280px}.filters>.el-select{width:180px}.report-actions{margin-bottom:14px}.report-actions :deep(.el-date-editor){max-width:100%}.report-detail{max-height:560px;min-height:80px;overflow-y:auto}.received-reports :deep(.el-pagination){margin-top:14px}</style>
 
 <style scoped>
+.report-content-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.report-content-search>.el-input{width:min(620px,100%)}.report-content-search>span{font-size:13px;color:#64748b}
 .report-date-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.report-date-shortcuts .el-button+.el-button{margin-left:0}.report-date-shortcuts span{color:#64748b;font-size:13px}
 .report-department-group{margin-bottom:20px}.department-group-heading{display:flex;align-items:center;gap:14px;padding:12px 14px;background:#f1f5f9;border:1px solid #dbe3ed;border-bottom:0;border-radius:6px 6px 0 0}.department-group-heading strong{font-size:16px;color:#1e293b}.department-group-heading span,.department-group-note{font-size:13px;color:#64748b}.department-group-note{margin:0 0 12px}
 .idle-danger{color:#b91c1c;font-weight:700}.report-daily-flags{display:flex;gap:6px;flex-wrap:wrap}.report-idle-warning{margin-bottom:12px}.lunch-work-tag{--el-tag-text-color:#1d4ed8;--el-tag-bg-color:#eff6ff;--el-tag-border-color:#bfdbfe}

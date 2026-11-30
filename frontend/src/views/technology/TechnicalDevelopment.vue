@@ -1,10 +1,12 @@
 <template>
-  <el-config-provider :z-index="props.dialogOnly ? 100004 : undefined">
+  <el-config-provider :z-index="props.dialogOnly ? props.dialogZIndex : undefined">
+  <WorkReportHelp v-if="reportHelpVisible" v-model="reportHelpVisible" />
   <el-card v-show="!props.dialogOnly" class="common-page-card technical-development" shadow="never">
     <template #header>
       <div class="page-header">
         <span class="page-title">技术开发</span>
         <div class="actions">
+          <el-button @click="reportHelpVisible=true">工作报告帮助</el-button>
           <TableColumnSettings v-if="!deleteMode" v-model="columnKeys" :columns="columns" settings-key="technical-development" @reset="resetColumns" />
           <BatchDeleteToolbar :active="deleteMode" :selected-count="selectedRows.length" :loading="deleting" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteSelected" />
           <el-button :loading="loading" :disabled="deleting" @click="load">刷新</el-button>
@@ -141,7 +143,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -168,7 +170,9 @@ import { useProjectChatDock } from '@/composables/useProjectChatDock'
 import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
 import { useChatSessionCategories } from '@/composables/useChatSessionCategories'
 
-const props = defineProps({ dialogOnly: Boolean, initialContent: { type: String, default: '' } })
+const WorkReportHelp=defineAsyncComponent(()=>import('@/views/schedule/components/WorkReportHelp.vue'))
+const reportHelpVisible=ref(false)
+const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, initialContent: { type: String, default: '' } })
 const emit = defineEmits(['close', 'saved'])
 
 function taskActions(row) {
@@ -328,14 +332,15 @@ async function saveTask() {
   const payload = { ...fields, arranger_id: fields.arranger_id || null, name: sourceBaseName.value ? sourceBaseName.value + (sourceSuffix.value.trim() ? ' · ' + sourceSuffix.value.trim() : '') : fields.name, due_at: fields.due_at ? fields.due_at.replace(' ', 'T') + '+08:00' : null }
   if (selectedExecutorIds.value.length > 1 || editing.value?.has_allocations) payload.allocations = allocationDrafts.value.map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? item.due_at.replace(' ', 'T') + '+08:00' : null }))
   try {
+    let savedTask
     if (requirementContext.value) {
       const { name, ...sourceFields } = payload
-      await saveRequirementTask(requirementContext.value.room_id, { ...sourceFields, source_revision: requirementContext.value.source_revision, task_revision: editing.value?.revision || null, suffix: sourceSuffix.value })
+      savedTask = await saveRequirementTask(requirementContext.value.room_id, { ...sourceFields, source_revision: requirementContext.value.source_revision, task_revision: editing.value?.revision || null, suffix: sourceSuffix.value })
       await router.replace({ path: route.path, query: { ...route.query, technicalRoomId: undefined }, hash: route.hash })
     }
-    else if (editing.value) await api.updateDevelopmentTask(editing.value.id, { ...payload, revision: editing.value.revision })
-    else await api.createDevelopmentTask({ ...payload, parent_id: parent_id || null })
-    editorVisible.value = false; detail.value = null; ElMessage.success('任务已保存'); emit('saved'); if (!props.dialogOnly) await load()
+    else if (editing.value) savedTask = await api.updateDevelopmentTask(editing.value.id, { ...payload, revision: editing.value.revision })
+    else savedTask = await api.createDevelopmentTask({ ...payload, parent_id: parent_id || null })
+    editorVisible.value = false; detail.value = null; ElMessage.success('任务已保存'); emit('saved',savedTask); if (!props.dialogOnly) await load()
   } catch (e) { saveError.value = message(e, '保存任务失败') } finally { saving.value = false }
 }
 async function openRequirement(roomId) {

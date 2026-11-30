@@ -340,6 +340,12 @@ def report_review_directory(db: Session = Depends(get_db), user: AppUser = Depen
     return report_access.review_directory(db,user)
 
 
+@reports_router.get('/dinner-statistics')
+def work_report_dinner_statistics(anchor:date,period:str='week',department_id:Optional[UUID]=None,keyword:Optional[str]=None,sender_id:Optional[UUID]=None,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=50),db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_dinner import statistics
+    return statistics(db,user,anchor,period,department_id,keyword,sender_id,page,page_size)
+
+
 @reports_router.get('/statistics')
 def work_report_statistics(anchor: date, period: str='day', department_id: Optional[UUID]=None, keyword: Optional[str]=None,sender_id:Optional[UUID]=None, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     return report_access.report_statistics(db,user,anchor,period,department_id,keyword,sender_id)
@@ -393,8 +399,8 @@ def received_report_senders(db: Session = Depends(get_db), user: AppUser = Depen
 
 
 @reports_router.get('/received')
-def list_received_reports(date_from: Optional[date] = None, date_to: Optional[date] = None, sender_id: Optional[UUID] = None, department_id:Optional[UUID]=None,keyword:Optional[str]=None,page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    return report_access.received_reports(db, user, date_from, date_to, sender_id, page, page_size,department_id,keyword)
+def list_received_reports(date_from: Optional[date] = None, date_to: Optional[date] = None, sender_id: Optional[UUID] = None, department_id:Optional[UUID]=None,keyword:Optional[str]=None,page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), content_keyword: Optional[str] = Query(None, max_length=1000)):
+    return report_access.received_reports(db, user, date_from, date_to, sender_id, page, page_size,department_id,keyword,content_keyword)
 
 
 @reports_router.get('/received/{report_id}')
@@ -403,12 +409,21 @@ def read_received_report(report_id: UUID, db: Session = Depends(get_db), user: A
 
 
 @reports_router.get('/client-options', dependencies=[Depends(require_permission('reports:read'))])
-def report_client_options(keyword: str = '', limit: int = Query(50, ge=1, le=50), db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user), full_name: bool = False):
+def report_client_options(keyword: str = '', limit: int = Query(50, ge=1, le=50), db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user), full_name: bool = False, include_sub_clients: bool = False):
     from models import Client
     from search_matching import keyword_any
     # 工作报告仅开放客户编号和显示名称，不开放联系方式等客户管理资料。
     from sqlalchemy import func
     label = func.coalesce(func.nullif(Client.client_name if full_name else Client.client_short_name, ''), Client.client_short_name if full_name else Client.client_name)
+    if include_sub_clients:
+        from models import SubClient
+        from sqlalchemy import select,union_all,literal
+        child_label=func.coalesce(func.nullif(SubClient.client_name if full_name else SubClient.client_short_name,''),SubClient.client_short_name if full_name else SubClient.client_name)
+        source=union_all(
+            select(Client.id.label('id'),label.label('name'),literal('client').label('kind'),Client.id.label('client_id')).where(keyword_any([Client.client_name,Client.client_short_name],keyword)),
+            select(SubClient.id.label('id'),child_label.label('name'),literal('sub_client').label('kind'),SubClient.parent_client_id.label('client_id')).where(keyword_any([SubClient.client_name,SubClient.client_short_name],keyword)),
+        ).subquery()
+        return [{**dict(row),'name':row['name'] or '未命名客户'} for row in db.execute(select(source).order_by(source.c.name,source.c.id).limit(limit)).mappings()]
     rows = db.query(Client.id, label.label('name')).filter(keyword_any([Client.client_name,Client.client_short_name], keyword)).order_by(label, Client.id).limit(limit).all()
     return [{'id': row.id, 'name': row.name or '未命名客户'} for row in rows]
 
@@ -446,7 +461,51 @@ class ReportCategoryCreate(BaseModel):
 
 class ReportCategoryGroupCreate(BaseModel):
     name: str = Field(min_length=1,max_length=20)
-    content: str = Field(min_length=1,max_length=80)
+    content: str = Field(default='',max_length=80)
+
+
+class ReportPrivateCategoryCreate(BaseModel):
+    parent:str=Field(min_length=1,max_length=20)
+    secondary:str=Field(min_length=1,max_length=80)
+    tertiary:str=Field(default='',max_length=80)
+    quaternary:str=Field(default='',max_length=80)
+
+
+class ReportCommonTypesWrite(BaseModel):
+    paths:list[str]=Field(max_length=500)
+
+
+@reports_router.post('/custom-categories',dependencies=[Depends(require_permission('reports:read'))])
+def create_private_report_category(payload:ReportPrivateCategoryCreate,db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_custom_categories import save_path
+    try:return save_path(db,user,**payload.model_dump())
+    except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
+
+
+@reports_router.put('/common-types',dependencies=[Depends(require_permission('reports:read'))])
+def update_report_common_types(payload:ReportCommonTypesWrite,db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_custom_categories import save_preferred
+    try:return save_preferred(db,user,payload.paths)
+    except ValueError as exc:raise _http_error(exc) from exc
+
+
+@reports_router.get('/category-audit')
+def report_category_audit(sender_id:Optional[UUID]=None,date_from:Optional[date]=None,date_to:Optional[date]=None,keyword:str='',page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=50),db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from work_report_custom_categories import audit
+    return audit(db,user,sender_id,date_from,date_to,keyword,page,page_size)
+
+
+class ReportTertiaryCategoryCreate(BaseModel):
+    parent: str = Field(min_length=1,max_length=20)
+    secondary: str = Field(min_length=1,max_length=80)
+    name: str = Field(min_length=1,max_length=80)
+
+
+@reports_router.post('/tertiary-categories', dependencies=[Depends(require_permission('reports:read'))])
+def create_report_tertiary_category(payload:ReportTertiaryCategoryCreate,db:Session=Depends(get_db),current_user:AppUser=Depends(get_current_user)):
+    from work_report_categories import add_tertiary_category
+    try:return add_tertiary_category(db,current_user,payload.parent,payload.secondary,payload.name)
+    except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
 
 
 class PreferredReportTypesWrite(BaseModel):

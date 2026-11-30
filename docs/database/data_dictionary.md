@@ -3161,3 +3161,58 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | nodes | JSON | 文件夹及会话引用；文件夹最多5级，引用须校验本人参与权限 |
 
 删除个人目录只移除归档引用，不删除会话或消息。
+
+
+## 工作报告未完成任务扩展（2026-11-29）
+
+新增表 `daily_report_unfinished`，仅通过显式、可重复迁移创建，不修改已有表或回填历史。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| report_id | UUID 主键，外键 daily_report.id，级联删除 | 所属工作报告；读写沿用报告本人及既有查看权限 |
+| tasks | JSONB 非空 | 有序未完成任务数组，含任务类型、订单／项目身份、客户、具体任务及 estimated_duration 档位；不保存工作量、单位、实际耗时或午间／父子级标记 |
+
+`estimated_duration` 仅允许 10分钟内、10-30分钟、30-60分钟、1-1.5小时、1.5-2小时、2-3小时、3-5小时、5-7小时、7-10小时、10-20小时、20小时以上。接口 `unfinished_tasks` 与实际明细 `items` 分开；省略保留既有数据，显式空数组清空。保存、确认、一次修订及修订快照保持同事务，草稿本机／云端同时保留。未完成任务不进入实际工作量、用时或任务类型累计，报告详情折叠显示，Excel 单独工作表导出。
+
+
+## 工作报告晚餐记录（2026-11-29）
+
+新增表 `daily_report_dinner`；通过 `tools/apply_work_report_dinner_migration.py` 显式创建，不修改既有表或回填历史。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| report_id | UUID 主键／外键 daily_report.id，级联删除 | 每份报告最多1条晚餐记录；随报告确认及一次修订同事务保存 |
+| eaten | BOOLEAN 非空 | 是否用晚餐；无记录代表历史未填写，不等于 false |
+| start / end | VARCHAR(5) | 所选报告日期内的 HH:mm 起止时间；eaten=true 时结束晚于开始，false 时清空 |
+| minutes | INTEGER 非空，0≤值<1440 | 后端由起止时间计算，未用晚餐为0；不接收客户端自报分钟数 |
+
+接口 `dinner` 为 `{eaten,start,end,minutes}`；保存请求仅使用前三字段，省略保持既有记录。草稿可恢复，正式统计仅包含已确认报告。行政部接口 `GET /daily-reports/dinner-statistics` 按每周（周一至周日）、自然月汇总人员的实际晚餐分钟数、用晚餐次数及每日明细；支持人员／部门／多关键词筛选和10/20/50分页。统计无记录报告数，不回填历史。实际晚餐时间不重复抵扣加班；既有打卡固定20分钟抵扣及补班、调休等余额规则保持不变。
+
+
+## 工作报告三级分类（2026-11-29）
+
+新增 `work_report_tertiary_category`，通过 `tools/apply_work_report_tertiary_migration.py` 显式创建，不改变原 `work_report_category` 表。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | UUID 主键 | 应用生成 |
+| parent | VARCHAR(20)，非空 | 已有一级分类 |
+| secondary | VARCHAR(80)，非空 | 该一级下已有二级分类 |
+| name | VARCHAR(80)，非空 | 自定义三级名称 |
+
+`(parent,secondary,name)` 唯一约束避免重复创建；分类共享供有报告填写权限的人员使用。目录 `work_categories` 继续保留原一级→二级数组，同时增加 `一级::二级`→三级数组；明细 metadata.report_types 以 `一级::二级::三级` 保存完整路径。旧一／二级数据不回填或改写。三级继承原四类项目的关联及必填规则，不扩大新增项目二级类型权限。统计分别按三级聚合，同一任务的上级计时不重复；导出显示完整路径。
+
+## 工作报告个人分类与常用类型（2026-11-30）
+
+预设目录统一来自 `frontend/src/data/workReportPresets.json`，依据分类对照表 E、F 列及 G 列意见配置；不重写历史报告。旧共享三级表保留原数据，新分类改写入以下个人表，旧共享类型不再向其他账号扩散。
+
+| 表／字段 | 类型与约束 | 说明 |
+| --- | --- | --- |
+| work_report_custom_category.id | UUID 主键 | 应用生成 |
+| user_id | UUID 非空，外键 app_user.id，索引 | 分类创建者，仅本人可选用 |
+| path_key | VARCHAR(300) 非空，与 user_id 联合唯一 | 一级::二级::三级::四级；一级只能预设，二级必填，三级／四级可选 |
+| created_at | TIMESTAMPTZ 非空，索引 | 新增实际时刻，接口明确输出 +08:00 |
+| work_report_type_preference.user_id | UUID 主键／外键 app_user.id | 每账号独立常用类型 |
+| paths | JSONB 非空 | 完整类型路径数组；只允许该用户可选目录中的路径 |
+
+迁移 `tools/apply_work_report_private_categories_migration.py` 只创建以上两表及必要索引、约束，可重复执行。旧个人分类按原 scope 识别所有者；没有创建日期的记录不伪造时间，日期筛选时排除。原共享三级表未保存创建者，不回填归属。赵震锋专用 `GET /daily-reports/category-audit` 可按创建人、UTC+8日期范围及多关键词查询并分页。新分类接口 `POST /daily-reports/custom-categories`；常用类型 `PUT /daily-reports/common-types`。分类完整路径保留至工作报告、未完成任务、草稿、复制、导出及四级统计，不修改历史报告。

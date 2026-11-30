@@ -191,7 +191,7 @@ def access_context(db, user):
     return {'can_configure': can_configure(user,db), 'can_receive': bool(receiving_rules(db, user)) or supervisor(user) or statistics or has_received(db,user), 'can_statistics':statistics,'can_supervise':supervisor(user)}
 
 
-def received_reports(db, user, date_from, date_to, sender_id, page, page_size, department_id=None, keyword=None):
+def received_reports(db, user, date_from, date_to, sender_id, page, page_size, department_id=None, keyword=None, content_keyword=None):
     from task_models import DailyReport
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, '开始日期不能晚于结束日期')
@@ -204,6 +204,8 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
         query = query.filter(DailyReport.report_date <= date_to)
     if sender_id:
         query = query.filter(DailyReport.user_id == sender_id)
+    from work_report_search import filter_report_content
+    query = filter_report_content(db, query, content_keyword)
     total = query.count()
     from task_models import DailyReportIdleDeclaration
     from work_report_idle_statistics import IDLE_WARNING_MINUTES, declared_minutes, totals_for_reports
@@ -306,7 +308,9 @@ def review_directory(db,user):
     ids={uid for uid, in active_people(db).with_entities(AppUser.id)} if can_statistics(db,user) else sender_ids_for_rules(db,receiving_rules(db,user))
     people=[person for person in data['people'] if person['active'] and UUID(person['id']) in ids]
     dept_ids={dept['id'] for person in people for dept in person['departments']}
-    return {'people':people,'departments':[dept for dept in data['items'] if dept['id'] in dept_ids],**access_context(db,user)}
+    from hr_access import can_manage_hr
+    from work_report_custom_categories import audit_allowed
+    return {'people':people,'departments':[dept for dept in data['items'] if dept['id'] in dept_ids],'can_manage_dinner':can_manage_hr(db,user),'can_audit_categories':audit_allowed(user),**access_context(db,user)}
 
 
 def report_statistics(db,user,anchor,period,department_id=None,keyword=None,sender_id=None):

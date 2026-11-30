@@ -41,7 +41,7 @@ export const helpScreenshotCatalog={
  payment:shot('payment-match.jpg','已付全款：核对付款币种、金额和对应项目总价'),
  meeting:shot('meeting-entry.jpg','会话导航→会议：新增会议、日期范围、状态、回执及详情入口'),
  meetingCreate:shot('meeting-create.jpg','新增会议：编号自动生成，参与部门与人员在同一框多选，底部确认按钮固定'),
- report:shot('work-report-form.jpg','会话…→工作报告：直接打开填写窗口，底部保存和确认按钮始终可见'),
+ report:shot('work-report-form.jpg','会话顶部→工作报告：选择自动带入或空白填写，底部确认按钮始终可见'),
  reportRow:shot('work-report-new-row.jpg','工作报告新增一行：任务/项目类型、订单、客户名、具体任务和耗时分别填写'),
  status:shot('workbench-status.png','工作台→状态汇报：待进行、进行中、已进行任务与工作报告衔接'),
  reminder:shot('status-reminder.png','网页内状态汇报提醒：进入填写或稍后填写，区别于铃铛和Windows通知'),

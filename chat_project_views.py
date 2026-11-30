@@ -60,8 +60,9 @@ def work_report_context(db, user, kind, conversation_id):
         return dict(project=None)
     module, project_id = source
     project = db.get(MODELS[module], project_id)
+    client=(getattr(project,'sub_client',None) or getattr(project,'client',None)) if project else None
     return dict(project=dict(id=str(project.id), type=module, name=project.project_name or project.order_no,
-                             order_no=project.order_no) if project else None)
+                             order_no=project.order_no,client_name=getattr(client,'client_name','') or getattr(client,'client_short_name','') or '') if project else None)
 
 
 def owned_discussion_ids(db, user, room_ids):

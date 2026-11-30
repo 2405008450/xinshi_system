@@ -44,7 +44,7 @@ def test_confirm_persists_and_becomes_visible_only_after_success(environment, mo
     item = {
         'source_type': 'manual', 'task_type': '非项目工作', 'task_name': '',
         'progress_content': '核对记录', 'duration_minutes': 30,
-        'display_metadata': {'report_types': ['非项目工作'], 'quantity': 1, 'quantity_unit': '次'},
+        'display_metadata': {'report_types': ['行政与后勤::文档整理与处理'], 'quantity': 1, 'quantity_unit': '次'},
     }
     payload = {'idle_minutes': 30, 'idle_declaration_confirmed': True, 'items': [item]}
     endpoint = f'/daily-reports/{day}/finalize'

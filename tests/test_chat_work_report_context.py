@@ -13,7 +13,7 @@ def test_native_project_and_foreign_member(environment):
     row=project(db,owner)
     db.add(AnnotationChatMember(project_id=row.id,user_id=member.id));db.commit()
     result=work_report_context(db,member,'annotation',row.id)['project']
-    assert result == dict(id=str(row.id),type='annotation',name=row.project_name,order_no=row.order_no)
+    assert result == dict(id=str(row.id),type='annotation',name=row.project_name,order_no=row.order_no,client_name='')
     with pytest.raises(HTTPException): work_report_context(db,outsider,'annotation',row.id)
 
 

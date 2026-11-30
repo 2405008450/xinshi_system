@@ -24,6 +24,13 @@ function cloneVNodeWithChildren(node, children) {
   cloned.patchFlag = 0
   return cloned
 }
+export function filterSearchData(options,keyword,props={}){
+  const label=props.label||'label',value=props.value||'value',children=props.options||'options'
+  return (options||[]).flatMap(option=>{
+    if(Array.isArray(option[children])){const rows=filterSearchData(option[children],keyword,props);return rows.length?[{...option,[children]:rows}]:[]}
+    return matchesSearch(option[label]??option[value],keyword)?[option]:[]
+  })
+}
 function optionKey(value, valueKey = 'value') {
   return value && typeof value === 'object' ? value[valueKey] : value
 }
@@ -104,6 +111,6 @@ function searchableControl(name, component, defaults) {
   })
 }
 export const SearchSelect = searchableControl('SearchSelect', ElSelect, (_, keyword) => ({ filterMethod: value => { keyword.value = value } }))
-export const SearchSelectV2 = searchableControl('SearchSelectV2', ElSelectV2, () => ({}))
+export const SearchSelectV2 = searchableControl('SearchSelectV2', ElSelectV2, (attrs,keyword) => ({filterMethod:value=>{keyword.value=value},options:filterSearchData(attrs.options,keyword.value,attrs.props)}))
 export const SearchCascader = searchableControl('SearchCascader', ElCascader, () => ({ filterMethod: (node, keyword) => matchesSearch(node.text || node.label, keyword) }))
 export const SearchTransfer = searchableControl('SearchTransfer', ElTransfer, attrs => ({ filterMethod: (keyword, item) => matchesSearch(item[attrs.props?.label || 'label'], keyword) }))

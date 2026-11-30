@@ -2241,22 +2241,24 @@ def _apply_translation_project_filters(
             keyword = str(descriptor.get("value") or "").strip()
             if keyword or empty:
                 from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
-                def name_match(column):
-                    return ~blank_condition(column) if empty else keyword_ilike(column, f"%{keyword}%")
+                from search_matching import search_terms
+                for term in ([None] if empty else search_terms(keyword)):
+                    def name_match(column):
+                        return ~blank_condition(column) if empty else keyword_ilike(column, f"%{term}%")
 
-                confirmed_arrangement = db_exists().where(and_(
-                    ManuscriptArrangement.translation_project_id == TranslationProject.id,
-                    ManuscriptArrangement.status != "cancelled",
-                    name_match(ManuscriptArrangement.translator_name_snapshot),
-                    ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
-                    ManuscriptDispatch.status != "cancelled",
-                    ManuscriptDispatch.confirmed_at.is_not(None),
-                ))
-                match = or_(
-                    TranslationProject.translator.has(name_match(Translator.translator_name)),
-                    confirmed_arrangement,
-                )
-                query = query.filter(~match if empty else match)
+                    confirmed_arrangement = db_exists().where(and_(
+                        ManuscriptArrangement.translation_project_id == TranslationProject.id,
+                        ManuscriptArrangement.status != "cancelled",
+                        name_match(ManuscriptArrangement.translator_name_snapshot),
+                        ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
+                        ManuscriptDispatch.status != "cancelled",
+                        ManuscriptDispatch.confirmed_at.is_not(None),
+                    ))
+                    match = or_(
+                        TranslationProject.translator.has(name_match(Translator.translator_name)),
+                        confirmed_arrangement,
+                    )
+                    query = query.filter(~match if empty else match)
         elif field == "translator_id":
             translator_ids = descriptor.get("value") or []
             if not isinstance(translator_ids, (list, tuple, set)):

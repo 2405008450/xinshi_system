@@ -15,12 +15,15 @@
       <div v-show="pane !== 'summary' && !listView" class="chat-header-command-row" title="横向滚动查看更多操作" @mousedown.stop>
 
       <div class="chat-workspace__actions">
-        <ChatSessionQuickActions :project-id="projectId" :project-type="projectType" />
-        <el-button v-if="activeSession && !narrow" link class="chat-workspace__quick-action" :class="{ 'is-active': activeSession.pinned }" :aria-label="activeSession.pinned ? '取消置顶会话' : '置顶会话'" :title="activeSession.pinned ? '取消置顶' : '置顶当前会话'" @click="emit('preference', { session: activeSession, data: { pinned: !activeSession.pinned } })"><el-icon><Top /></el-icon></el-button>
-        <el-button v-if="activeSession && !narrow" link class="chat-workspace__quick-action" :class="{ 'is-starred': activeSession.starred }" :aria-label="activeSession.starred ? '取消收藏会话' : '收藏会话'" :title="activeSession.starred ? '取消收藏' : '收藏当前会话，方便在收藏夹快速找到'" @click="emit('preference', { session: activeSession, data: { starred: !activeSession.starred } })"><el-icon><StarFilled v-if="activeSession.starred" /><Star v-else /></el-icon></el-button>
-        <el-button v-if="activeSession && !narrow" link class="chat-workspace__quick-action" :class="{ 'is-unread': hasSessionUnread(activeSession) }" :aria-label="hasSessionUnread(activeSession) ? '标为已读' : '标为未读'" :title="hasSessionUnread(activeSession) ? '标为已读' : '标为未读，方便后续快速定位'" @click="emit('preference', { session: activeSession, data: hasSessionUnread(activeSession) ? { markRead: true } : { markUnread: true } })"><el-icon><Message /></el-icon></el-button>
+        <ChatSessionQuickActions v-if="active && projectId && (!activeSession || narrow)" :project-id="projectId" :project-type="projectType" />
+        <ChatWorkReportEntry v-if="active&&projectId" :project-id="projectId" :project-type="projectType" :title="title" :order-no="subtitle" />
+        <div v-if="activeSession && !narrow" class="chat-session-quick-actions">
+          <el-button link class="chat-workspace__quick-action" :class="{ 'is-active': activeSession.pinned }" :aria-label="activeSession.pinned ? '取消置顶会话' : '置顶会话'" :title="activeSession.pinned ? '取消置顶' : '置顶当前会话'" @click="emit('preference', { session: activeSession, data: { pinned: !activeSession.pinned } })"><el-icon><Top /></el-icon></el-button>
+          <el-button link class="chat-workspace__quick-action" :class="{ 'is-starred': activeSession.starred }" :aria-label="activeSession.starred ? '取消收藏会话' : '收藏会话'" :title="activeSession.starred ? '取消收藏' : '收藏当前会话，方便在收藏夹快速找到'" @click="emit('preference', { session: activeSession, data: { starred: !activeSession.starred } })"><el-icon><StarFilled v-if="activeSession.starred" /><Star v-else /></el-icon></el-button>
+          <el-button link class="chat-workspace__quick-action" :class="{ 'is-unread': hasSessionUnread(activeSession) }" :aria-label="hasSessionUnread(activeSession) ? '标为已读' : '标为未读'" :title="hasSessionUnread(activeSession) ? '标为已读' : '标为未读，方便后续快速定位'" @click="emit('preference', { session: activeSession, data: hasSessionUnread(activeSession) ? { markRead: true } : { markUnread: true } })"><el-icon><Message /></el-icon></el-button>
+        </div>
         <el-button v-if="activeSession && canLocateActive && !narrow" link class="chat-workspace__quick-action" aria-label="在分组中定位当前会话" :title="locateActiveTitle" @click="locateActiveConversation"><el-icon><Aim /></el-icon></el-button>
-        <ChatConversationMore :project-id="projectId" :project-type="projectType" :can-duplicate="['annotation','translation'].includes(projectType) && !!activeKey" @duplicate="emit('duplicate-window')" @multiple="emit('open-multiple')">
+        <ChatConversationMore :title="title" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :can-duplicate="['annotation','translation'].includes(projectType) && !!activeKey" @duplicate="emit('duplicate-window')" @multiple="emit('open-multiple')">
           <div id="chat-workspace-session-tools" class="chat-header-session-tools" />
         <ChatConversationParticipants menu-layout v-if="['translation', 'discussion'].includes(projectType) && projectId" :key="`${projectType}:${projectId}`" :project-id="projectId" :project-type="projectType" />
 
@@ -277,6 +280,7 @@ import ChatSessionHistory from './ChatSessionHistory.vue'
 import ChatListPagination from './ChatListPagination.vue'
 import ProjectMentionPopover from './ProjectMentionPopover.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
+import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'
 import ChatPinIcon from './ChatPinIcon.vue'
 import ChatSessionFolderTree from './ChatSessionFolderTree.vue'
@@ -1058,6 +1062,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace--narrow .chat-workspace__heading strong{font-size:13px}
 .chat-workspace--narrow .chat-header-divider{margin:0 2px}
 .chat-workspace--narrow .chat-workspace__subtitle{display:none}
+.chat-workspace__actions > .chat-session-quick-actions{display:flex;align-items:center;gap:2px;flex:none}
 .chat-workspace--narrow .chat-workspace__actions{gap:2px}
 @media (hover: none){.chat-workspace__session-controls{position:static;opacity:1;pointer-events:auto}.chat-workspace__session:hover .chat-workspace__session-title time,.chat-workspace__session:focus-within .chat-workspace__session-title time{opacity:1}}
 </style>

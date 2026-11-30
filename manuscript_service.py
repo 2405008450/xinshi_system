@@ -1483,8 +1483,9 @@ def _dispatch_list_query(
     )
     if status:
         query = query.filter(ManuscriptDispatch.status == status)
-    if keyword:
-        pattern = f"%{keyword.strip()}%"
+    from search_matching import search_terms
+    for _search_term in search_terms(keyword):
+        pattern = f"%{_search_term}%"
         matching_dispatch_ids = (
             db.query(ManuscriptArrangement.dispatch_id)
             .filter(

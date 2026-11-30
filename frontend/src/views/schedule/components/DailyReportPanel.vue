@@ -1,7 +1,7 @@
 <template>
   <div class="daily-report-panel" data-auto-draft="off">
     <div class="report-identity">
-      <div class="report-date"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">前一天</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">后一天</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button></div>
+      <div class="report-date"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">上一日</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">下一日</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button></div>
       <div>姓名：<strong>{{editorContext.user_name||report.user_name||'-'}}</strong></div><div class="report-departments">部门：<el-tag v-for="name in editorContext.departments" :key="name" effect="plain">{{name}}</el-tag><span v-if="!editorContext.departments.length">未设置部门</span></div>
     </div>
     <div class="report-toolbar">
@@ -19,25 +19,34 @@
         <span class="report-autosave-state" role="status">{{autosaveLabel}}</span>
       </div>
       <div class="toolbar-actions">
+        <el-button size="small" @click="helpVisible=true">帮助</el-button>
+        <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制工作报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
-        <el-button v-if="editable" size="small" @click="sheetRef?.add()">新增一行</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
-          <el-button v-if="editable&&!amending" size="small" type="primary" plain :loading="saving || validating" @click="save(false)">保存草稿</el-button>
-          <el-button v-if="editable" size="small" type="success" :loading="saving || validating" @click="save(true)">{{amending?'保存一次修订':'确认报告'}}</el-button>
+          <el-button v-if="editable" size="small" type="success" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(true)">{{amending?'保存修改':'确认报告'}}</el-button>
         </Teleport>
-        <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="loadReport(false)">取消修订</el-button>
+        <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="cancelAmendment">取消本次修改</el-button>
         <el-button size="small" :disabled="report.status !== 'finalized'" :loading="exporting" @click="downloadReport">导出 Excel</el-button>
       </div>
     </div>
 
+    <el-alert v-if="amending" title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" />
     <el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
-    <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" @change="onIdleChange" />
-    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :preferred-types="editorContext.preferred_report_types" :frequent-types="editorContext.frequent_report_types" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" @remember="rememberTask" />
+    <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
+    <ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" />
+    <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask" />
 
     <ReportRevisionHistory v-if="report.id" :report-id="report.id" :version="report.amendment_used" />
     <section v-if="report.id" class="report-feedback-section"><ReportFeedbackPanel :key="report.id" :report-id="report.id" /></section>
+    <section class="supplement-section unfinished-section">
+      <button type="button" class="supplement-trigger" :aria-expanded="unfinishedExpanded" @click="unfinishedExpanded=!unfinishedExpanded"><span class="supplement-trigger__title">未完成任务</span><span class="supplement-trigger__status">{{unfinishedCount}} 项</span><span class="supplement-trigger__hint">{{unfinishedExpanded?'收起':'点击展开'}}</span></button>
+      <el-collapse-transition><div v-show="unfinishedExpanded" class="unfinished-content">
+        <p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。</p>
+        <DailyReportEditor ref="unfinishedRef" unfinished :rows="report.unfinished_tasks" :editable="editable&&!saving" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onUnfinishedChange" />
+      </div></el-collapse-transition>
+    </section>
     <section class="supplement-section">
       <button
         type="button"
@@ -71,23 +80,38 @@
       </el-collapse-transition>
     </section>
 
+    <ReportCopyConflictDialog ref="copyConflictRef" />
+    <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
+    <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
+      <p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p>
+      <el-radio-group v-model="copySourceMode" aria-label="复制来源"><el-radio value="date">指定日期的工作报告</el-radio><el-radio value="current">当前界面的工作报告</el-radio></el-radio-group>
+      <p v-if="copySourceMode==='current'">当前报告日期：{{reportDate}}。复制当前界面中的任务内容；今日报告不能重复复制到今日。</p>
+      <el-date-picker v-else v-model="copySourceDate" type="date" value-format="YYYY-MM-DD" :clearable="false" aria-label="复制来源日期" />
+      <template #footer><el-button :disabled="copying" @click="copyPickerVisible=false">取消</el-button><el-button type="primary" :loading="copying" :disabled="!effectiveCopyDate||effectiveCopyDate===copyToday()" @click="copyToToday(effectiveCopyDate)">复制至今日</el-button></template>
+    </DraggableFormDialog>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import {copyToUnfinishedTask,normalizeUnfinishedTask} from '@/utils/unfinishedReportTasks'
+import ReportCopyConflictDialog from './ReportCopyConflictDialog.vue'
+import {appendCopiedReportRows} from '@/utils/copyWorkReport'
 import DailyReportEditor from './DailyReportEditor.vue'
 import ReportIdleTime from './ReportIdleTime.vue'
+import ReportDinner from './ReportDinner.vue'
+const dinnerRef=ref(null)
 import ReportDailyNotices from './ReportDailyNotices.vue'
 import ReportFeedbackPanel from './ReportFeedbackPanel.vue'
 import ReportRevisionHistory from './ReportRevisionHistory.vue'
 import {subscribe} from '@/utils/realtimeSocket'
-import {readCloudDraft,queueCloudDraft,saveCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
+import {readCloudDraft,clearCloudDraft,queueCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
 import {chooseDraft} from '@/utils/draftRecovery'
 import {createAutoDraftStore} from '@/utils/autoDraftStore'
 import {mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
-import { formatBusinessDateTimeMinute } from '@/utils/dateTime'
+import { formatBusinessDateTimeMinute,businessDateTimeInputValue } from '@/utils/dateTime'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { projectTypeNames } from '@/utils/projectIdentity'
 import {
@@ -99,24 +123,33 @@ import {
 } from '@/api/tasks'
 
 
-const props = defineProps({ reportDate: { type: String, required: true }, initialFieldWork: Object, footerTarget: Object, annotationProject: Object })
+const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
+const helpVisible=ref(false)
+const props = defineProps({ reportDate: { type: String, required: true }, initialFieldWork: Object, footerTarget: Object, annotationProject: Object, prefillRows:{type:Array,default:()=>[]} })
 const emit = defineEmits(['status-change','update:report-date','annotation-project-applied'])
 const loading = ref(false)
 const saving = ref(false)
 const validating = ref(false)
 const submitNotice = ref('')
 const submitNoticeType = ref('warning')
+function submissionNotice(message,type='warning'){
+  submitNotice.value=message
+  submitNoticeType.value=type
+  ElMessage({message,type,duration:type==='success'?4000:6000})
+}
 const exporting = ref(false)
 const dirtyCount = ref(0)
 const supplementDirty = ref(false)
 const supplementExpanded = ref(false)
+const unfinishedExpanded=ref(false),unfinishedRef=ref()
+const unfinishedCount=computed(()=>unfinishedRef.value?.getRows().length??report.unfinished_tasks?.length??0)
 const sheetRef = ref(null)
 const hasLunchWork = ref(false)
 const localDraftError=ref('')
 const reportCloud=computed(()=>cloudDraftStatus('work-report',props.reportDate))
-const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：本机即时备份，云端约3秒')
+const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：停止编辑400毫秒后保存本机草稿，约3秒同步云端')
 const idleTimeRef=ref()
-const report = reactive({idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [] })
+const report = reactive({dinner:null,idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
 watch(() => report.items, items => { hasLunchWork.value = items.some(item => item.display_metadata?.lunch_overtime === true) }, { flush: 'sync' })
 
 
@@ -133,6 +166,8 @@ function applyReport(data) {
   report.user_name = data?.user_name || ''
   report.id = data?.id || null
   report.status = data?.status || 'draft'
+  report.dinner=data?.dinner?{...data.dinner}:null
+  report.unfinished_tasks=(data?.unfinished_tasks||[]).map(normalizeUnfinishedTask)
   report.supplemental_note = data?.supplemental_note || ''
   report.idle_minutes=data?.idle_minutes??null
   report.idle_declaration_confirmed=data?.idle_declaration_confirmed===true
@@ -146,6 +181,7 @@ function applyReport(data) {
 
 function syncSheetRows() {
   if (sheetRef.value) report.items = sheetRef.value.getRows()
+  if(unfinishedRef.value)report.unfinished_tasks=unfinishedRef.value.getRows()
 }
 
 let loadSequence=0,loadController
@@ -171,15 +207,55 @@ async function loadReport(refresh = false) {
     if(draft&&restoreAllowed){
       if(draft.amending)amending.value=true
       report.items=Array.isArray(draft.items)?mergeAnnotationOperationRows(draft.items,report.items):report.items
+      report.unfinished_tasks=(draft.unfinished_tasks||data.unfinished_tasks||[]).map(normalizeUnfinishedTask)
+      report.dinner=draft.dinner??data.dinner??null
       report.supplemental_note=draft.supplemental_note||''
       report.idle_minutes=draft.idle_minutes??null
       report.idle_declaration_confirmed=draft.idle_declaration_confirmed===true
       await nextTick();dirtyCount.value=1
       if(draft===local&&cloud)cacheDraft(date,true)
     }
-    if (sequence === loadSequence) await applyFieldWork(date)
+    if (sequence === loadSequence){await applyFieldWork(date);await applyPrefillRows(date)}
   }catch(error){if(sequence===loadSequence&&error?.code!=='ERR_CANCELED'){loadedDate.value='';ElMessage.error(error?.detail||'加载工作报告失败')}}
   finally{if(sequence===loadSequence)loading.value=false}
+}
+function copyToday(){return businessDateTimeInputValue().slice(0,10)}
+const copyConflictRef=ref()
+const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false),copySourceMode=ref('date')
+const effectiveCopyDate=computed(()=>copySourceMode.value==='current'?props.reportDate:copySourceDate.value)
+function openCopyPicker(){copySourceDate.value=shiftReportDate(copyToday(),-1);copySourceMode.value='date';copyPickerVisible.value=true}
+async function copyToToday(sourceDate){
+ if(copying.value||loading.value||saving.value)return
+ const today=copyToday()
+ if(!sourceDate||sourceDate===today){ElMessage.warning('请选择今日以外的报告日期');return}
+ copying.value=true
+ try{
+  cacheDraft()
+  const source=sourceDate===props.reportDate?{items:sheetRef.value?.getRows()||report.items}:await previewDailyReport(sourceDate,false)
+  let sourceLocal
+  try{sourceLocal=JSON.parse(localStorage.getItem(draftKey(sourceDate))||'null')}catch{}
+  const sourceCloud=sourceDate===props.reportDate?null:await readCloudDraft('work-report',sourceDate).catch(()=>null)
+  const sourceDraft=sourceDate===props.reportDate?null:chooseDraft(sourceLocal,sourceCloud)
+  const sourceItems=source.status==='finalized'?source.items:sourceDraft?.items||source.items||[]
+  const currentToday=props.reportDate===today&&loadedDate.value===today
+  const target=currentToday?{...report,items:sheetRef.value?.getRows()||report.items}:await previewDailyReport(today,false)
+  if(target.status==='finalized'&&!(currentToday&&amending.value)){ElMessage.warning('今日报告已确认，请先在今日报告中开启允许的修订，再复制任务');return}
+  let local
+  try{local=JSON.parse(localStorage.getItem(draftKey(today))||'null')}catch{}
+  const cloud=currentToday?null:await readCloudDraft('work-report',today).catch(()=>null)
+  const previous=currentToday?autoDraftPayload(today):chooseDraft(local,cloud)||target
+  const result=appendCopiedReportRows(previous.items||[],sourceItems,{autoNest:false})
+  if(!result.count){ElMessage.info('所选日期没有可复制的工作任务');return}
+  const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved
+  if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
+  else{
+   const snapshot={report_date:today,dinner:previous.dinner??target.dinner??null,items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
+   emit('update:report-date',today)
+  }
+  copyPickerVisible.value=false
+  ElMessage.success(`已追加 ${result.count} 项工作任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再确认报告`)
+ }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'复制未完成，请重试'))}finally{copying.value=false}
 }
 const editorContext=reactive({user_name:'',departments:[]})
 const owner=localStorage.getItem('user_id')||'anonymous'
@@ -190,7 +266,20 @@ const cleanTaskHistory=list=>[...new Set((list||[]).filter(value=>typeof value==
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=cleanTaskHistory(saved)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim()||value.includes('screenshot://')||autoTaskHistoryPattern.test(value.trim()))return;taskHistory.value=cleanTaskHistory([value,...taskHistory.value]);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return {report_date:date,amending:amending.value,items:sheetRef.value?.getRows()||report.items,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
+function autoDraftPayload(date){return {dinner:report.dinner,report_date:date,amending:amending.value,items:sheetRef.value?.getRows()||report.items,unfinished_tasks:unfinishedRef.value?.getRows()||report.unfinished_tasks,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
+const prefillDate=props.reportDate
+let prefillApplied=false
+async function applyPrefillRows(date){
+ if(prefillApplied||!props.prefillRows.length||date!==prefillDate)return
+ if(report.status==='finalized'&&!amending.value){ElMessage.warning('该日工作报告已确认，请先点击修改一次，再添加执行任务');return}
+ const current=sheetRef.value?.getRows()||report.items
+ const keys=new Set(current.map(row=>row.display_metadata?.dispatch_capture_key).filter(Boolean))
+ const rows=props.prefillRows.filter(row=>!keys.has(row.display_metadata?.dispatch_capture_key))
+ prefillApplied=true
+ if(!rows.length){ElMessage.info('该执行记录已在本日报告中，无需重复添加');return}
+ report.items=[...current,...rows];await nextTick();dirtyCount.value++;cacheDraft(date,true)
+}
+watch(amending,value=>{if(value)void applyPrefillRows(props.reportDate)})
 let fieldWorkApplied = false
 async function applyFieldWork(date) {
   const record = props.initialFieldWork
@@ -246,6 +335,10 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   }
   handledAnnotationProject = project
   const rows = sheetRef.value.getRows()
+  if(project.conversationName){
+    const row=newReportRow();updateRowTypes(row,['非项目工作']);row.progress_content=project.conversationName
+    report.items=[...rows,row];await nextTick();onEditorChange(Math.max(1,dirtyCount.value));emit('annotation-project-applied','conversation');return
+  }
   const type = project.type || 'annotation'
   const category = projectTypeNames[type]
   let index = rows.findIndex(row => row.source_type === 'manual' &&
@@ -259,7 +352,7 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   }
   const row = rows[index]
   if (!row.task_name?.trim()) row.task_name = Array.from(project.name).slice(0, 255).join('')
-  Object.assign(row.display_metadata, { selected_project_type: category, selected_project_name: project.name, order_no: project.orderNo || row.display_metadata.order_no || '' })
+  Object.assign(row.display_metadata, { selected_project_type: category, selected_project_name: project.name, order_no: project.orderNo || row.display_metadata.order_no || '',client_name:project.clientName||'',client_source:'project' })
   if (project.id) row.display_metadata.project_id = project.id
   if (type === 'annotation' && project.id) row.display_metadata.chat_annotation_project_id = project.id
   report.items = rows
@@ -269,7 +362,10 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   await sheetRef.value?.focusReportRow(index, 'textarea[aria-label$="具体任务"]')
 }, { flush: 'post' })
 
+let localDraftTimer
+function scheduleLocalDraft(){clearTimeout(localDraftTimer);const date=props.reportDate;localDraftTimer=setTimeout(()=>{if(date===props.reportDate)cacheDraft(date)},400)}
 function cacheDraft(date=props.reportDate,force=false){
+ clearTimeout(localDraftTimer)
  if((report.status==='finalized'&&!amending.value)||loadedDate.value!==date||(!force&&!hasUnsavedChanges.value))return
  const value=autoDraftPayload(date)
  let snapshot={...value,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
@@ -282,14 +378,20 @@ function cacheDraft(date=props.reportDate,force=false){
  queueCloudDraft('work-report',date,snapshot)
  return snapshot
 }
-function onIdleChange(){submitNotice.value='';supplementDirty.value=true;cacheDraft()}
+function onUnfinishedChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
+async function copyUnfinished(row){
+ const current=unfinishedRef.value?.getRows()||report.unfinished_tasks
+ report.unfinished_tasks=[...current,copyToUnfinishedTask(row)];unfinishedExpanded.value=true
+ await nextTick();onUnfinishedChange();ElMessage.success('已复制至未完成任务，请修改具体内容并选择预计耗时')
+}
+function onIdleChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
 function onEditorChange(count){
   submitNotice.value=''
   dirtyCount.value=count
   // el-input 的 input 事件早于 update:modelValue，等待该轮赋值后再备份。
   nextTick(()=>{
     hasLunchWork.value=(sheetRef.value?.getRows()||report.items).some(item=>item.display_metadata?.lunch_overtime===true)
-    cacheDraft()
+    scheduleLocalDraft()
   })
 }
 function changeDate(date){if(!date||date===props.reportDate)return;cacheDraft();emit('update:report-date',date)}
@@ -298,9 +400,11 @@ async function loadEditorContext(){try{const data=await getDailyReportEditorCont
 function reportPayload() {
   syncSheetRows()
   return {
+    dinner:report.dinner,
     supplemental_note: report.supplemental_note || null,
     idle_minutes:report.idle_minutes,
     idle_declaration_confirmed:report.idle_declaration_confirmed,
+    unfinished_tasks:report.unfinished_tasks.map(normalizeUnfinishedTask),
     items: report.items.map(({ id, sort_order, ...item }) => ({
       ...item,
       result_content: item.result_content || null,
@@ -309,8 +413,31 @@ function reportPayload() {
   }
 }
 
+async function cancelAmendment(){
+ if(saving.value||loading.value||validating.value)return
+ try{await ElMessageBox.confirm('取消后将恢复上次已提交的报告，本次尚未提交的修改将被舍弃。是否继续？','取消本次修改',{type:'warning'})}catch{return}
+ const date=props.reportDate;loading.value=true
+ try{const data=await previewDailyReport(date,false);if(date!==props.reportDate)return
+ clearTimeout(localDraftTimer);amending.value=false
+ try{localStorage.removeItem(draftKey(date))}catch{}
+ clearCloudDraft('work-report',date);applyReport(data);submitNotice.value=''
+ }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'取消修改失败，当前内容已保留'))}finally{loading.value=false}
+}
+
+async function validateTaskSheet(){
+  try {
+      if(dinnerRef.value&&!await dinnerRef.value.validate())return false
+      if (!sheetRef.value || !await sheetRef.value.validate())return false
+      try{if(unfinishedRef.value&&!await unfinishedRef.value.validate())return false}
+      catch(error){unfinishedExpanded.value=true;await nextTick();await unfinishedRef.value?.focusFirstError?.();throw error}
+    } catch (error) {
+      // AppForm 已标红并定位字段；不再叠加顶部错误清单或缺填消息。
+      return false
+    }
+ return true
+}
+
 async function save(finalize) {
-  if (!finalize) return saveEditDraft()
   if (saving.value || validating.value) return
   if (loading.value || !editable.value) {
     submissionNotice('当前报告尚未加载完成或已确认，请等待加载完成后再操作')
@@ -322,30 +449,7 @@ async function save(finalize) {
   submitNotice.value = ''
   try {
     cacheDraft(date,true)
-    try {
-      if (!idleTimeRef.value || !await idleTimeRef.value.validate()) {
-        throw new Error('请填写空闲时间并确认声明')
-      }
-    } catch {
-      submissionNotice('尚未提交：请填写空闲时间并确认声明')
-      return
-    }
-    try {
-      if (!sheetRef.value || !await sheetRef.value.validate()) {
-        throw new Error('请检查工作报告必填内容')
-      }
-    } catch (error) {
-      const firstField = error && !(error instanceof Error)
-        ? Object.entries(error).find(([, issues]) => Array.isArray(issues) && issues.length)
-        : null
-      const index = firstField?.[0].match(/^rows\.(\d+)\./)?.[1]
-      const detail = firstField?.[1]?.[0]?.message
-      const message = detail
-        ? `${index === undefined ? '' : '第' + (Number(index) + 1) + '行：'}${detail}`
-        : getLocalizedErrorMessage(error, '请补全任务类型、具体任务、工作量、单位和耗时')
-      submissionNotice('尚未提交：' + message)
-      return
-    }
+    if(!await validateTaskSheet())return
     if (date !== props.reportDate) {
       submissionNotice('报告日期已变化，请核对当前日期后重新提交')
       return
@@ -355,7 +459,14 @@ async function save(finalize) {
       submissionNotice('尚未提交：请补全任务类型、具体任务及必填的项目名称')
       return
     }
-    validating.value = false
+    try {
+      if (!idleTimeRef.value || !await idleTimeRef.value.validate()) {
+        throw new Error('请填写空闲时间并确认声明')
+      }
+    } catch {
+      submissionNotice('尚未提交：请填写空闲时间并确认声明')
+      return
+    }
     if (finalize) await ElMessageBox.confirm(`报告日期：${date}。`+(amending.value?'保存后将更新已提交的工作报告，并用完本日报告的一次修改机会，修改记录对查看人可见。是否保存？':'确认后将保存并发送该日期的工作报告，接收人可在系统「查看工作报告」中查看。确认后仅有一次修订机会，是否继续？'), '确认报告', { type: 'warning' })
     if (date !== props.reportDate) {
       submissionNotice('报告日期已变化，请核对当前日期后重新提交')
@@ -377,28 +488,6 @@ async function save(finalize) {
       submissionNotice('保存或提交未完成：' + getLocalizedErrorMessage(error, '请求失败，请稍后重试'), 'error')
     }
   } finally { saving.value = false; validating.value = false }
-}
-
-async function saveEditDraft() {
-  if(saving.value||validating.value||loading.value||!editable.value)return
-  const date=props.reportDate
-  saving.value=true
-  submitNotice.value=''
-  try{
-    const snapshot=cacheDraft(date,true)
-    if(!snapshot)throw new Error('当前日期的报告尚未准备好，请稍后重试')
-    await saveCloudDraft('work-report',date,snapshot)
-    submissionNotice(`草稿已保存，报告日期：${date}，未填写完整的内容也已保留，刷新后可继续填写`,'success')
-  }catch(error){
-    submissionNotice('云端草稿保存未完成：'+getLocalizedErrorMessage(error,'请稍后重试')+
-      (localDraftError.value?'；'+localDraftError.value:'；本机已备份当前内容'),'error')
-  }finally{saving.value=false}
-}
-
-function submissionNotice(message, type = 'warning') {
-  submitNotice.value = message
-  submitNoticeType.value = type
-  ElMessage({ message, type })
 }
 
 async function downloadReport() {
@@ -424,6 +513,7 @@ watch(() => props.reportDate, async (_date,previousDate) => {
   submitNotice.value = ''
   cacheDraft(previousDate)
   supplementExpanded.value = false
+  unfinishedExpanded.value=false
   await loadReport(false)
 })
 const stopUpdates=subscribe('daily_report_updated',event=>{if(event.user_id!==owner||event.report_date!==props.reportDate)return;if(hasUnsavedChanges.value)ElMessage.info('新咨询工作项已追加，保存当前修改时会自动保留');else loadReport(false)})
@@ -440,3 +530,4 @@ defineExpose({prepareClose(){if(saving.value||validating.value)return false;cach
 <style scoped>.report-feedback-section{margin-top:20px;padding:16px;border:1px solid #dbe3ec;border-radius:8px}</style>
 
 <style scoped>.report-autosave-state{font-size:12px;color:#64748b;white-space:nowrap}</style>
+<style scoped>.unfinished-content{padding:12px}.unfinished-content>.sheet-tip{margin-bottom:10px}</style>

@@ -1,5 +1,5 @@
 """当前用户的历史提及收件箱；阅读位置只影响未读标记，不影响列表。"""
-from search_matching import keyword_ilike, keyword_or
+from search_matching import keyword_ilike, keyword_or, keyword_any
 from chat_receipt_read import received
 from sqlalchemy import and_, case, false, func, literal, or_
 
@@ -100,7 +100,7 @@ def history_query(db,user,keyword='',*,project_type=None,project_status=None,pro
             query = query.filter(message.direct_conversation_id.in_(scope['direct']))
         if keyword.strip():
             from search_matching import keyword_contains
-            query=query.filter(or_(*[keyword_contains(column,keyword) for column in (message.content,message.sender_name)]))
+            query=query.filter(keyword_any([message.content,message.sender_name],keyword))
         sources.append(query.with_entities(cast(message.id,String).label('message_id'),cast(message.direct_conversation_id,String).label('project_id'),literal('direct').label('kind'),literal('私聊').label('title'),literal('').label('subtitle'),func.coalesce(cast(message.sender_user_id,String),literal('')).label('sender_id'),message.sender_name.label('sender_name'),message.content.label('content'),message.created_at.label('stamp'),message.sequence_no.label('sequence_no'),func.coalesce(message.event_data['mention_all'].as_boolean(), false()).label('mention_all'),and_(~received(db,message,user.id),message.sequence_no>ChatDirectMember.last_read_sequence).label('unread')).statement)
     from discussion_mentions import ready
     if project_type in (None,'discussion') and not project_status and (scope is None or 'discussion' in scope) and ready(db):
@@ -118,7 +118,7 @@ def history_query(db,user,keyword='',*,project_type=None,project_status=None,pro
         title=func.coalesce(ChatSessionCategory.name,case(titles,value=Message.room_id,else_=literal('讨论会话')))
         if keyword.strip():
             from search_matching import keyword_contains
-            query=query.filter(or_(*[keyword_contains(column,keyword) for column in (title,Message.content,Message.sender_name)]))
+            query=query.filter(keyword_any([title,Message.content,Message.sender_name],keyword))
         stamp=func.timezone('Asia/Hong_Kong',Message.created_at) if db.get_bind().dialect.name=='postgresql' else Message.created_at
         sources.append(query.with_entities(cast(Message.id,String).label('message_id'),cast(Message.room_id,String).label('project_id'),literal('discussion').label('kind'),title.label('title'),literal('讨论会话').label('subtitle'),func.coalesce(cast(Message.sender_id,String),literal('')).label('sender_id'),Message.sender_name.label('sender_name'),Message.content.label('content'),stamp.label('stamp'),Message.id.label('sequence_no'),func.coalesce(Mention.is_all, false()).label('mention_all'),and_(~received(db,Message,user.id,discussion=True),Message.id>Member.last_read_id).label('unread')).statement)
     if not sources:

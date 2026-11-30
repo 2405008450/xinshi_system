@@ -34,7 +34,7 @@ let timer
 async function applySearch(){clearTimeout(timer);appliedKeyword.value=keyword.value;activeId.value=visibleSections.value[0]?.id||'';await nextTick();if(content.value)content.value.scrollTop=0}
 watch(keyword,value=>{clearTimeout(timer);if(!value.trim())applySearch();else timer=setTimeout(applySearch,400)})
 function goTo(id){activeId.value=id;const element=sectionElements[id],body=content.value;if(element&&body)body.scrollTo({top:body.scrollTop+element.getBoundingClientRect().top-body.getBoundingClientRect().top-12,behavior:'smooth'})}
-function trackSection(){const top=content.value?.getBoundingClientRect().top||0;const current=visibleSections.value.filter(section=>(sectionElements[section.id]?.getBoundingClientRect().top??Infinity)<=top+90).at(-1);if(current)activeId.value=current.id}
+function trackSection(){const body=content.value;if(!body)return;if(body.scrollTop>0&&body.scrollHeight-body.scrollTop-body.clientHeight<=2){activeId.value=visibleSections.value.at(-1)?.id||'';return}const top=body.getBoundingClientRect().top;const current=visibleSections.value.filter(section=>(sectionElements[section.id]?.getBoundingClientRect().top??Infinity)<=top+90).at(-1);if(current)activeId.value=current.id}
 onBeforeUnmount(()=>clearTimeout(timer))
 </script>
 <style scoped>

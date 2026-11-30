@@ -1,6 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {summarizeReportTypes,reportItemsSortedByType} from '../src/utils/workReportTypeSummary.js'
+import {buildWorkTypeOptions,requiresProjectIdentity,projectCategory} from '../src/utils/workReportForm.js'
+
+test('三级分类按二级汇总，同一行多选同二级的三级不会重复累计上级',()=>{
+ const group=summarizeReportTypes([
+  {duration_minutes:10,display_metadata:{report_types:['非项目工作::行政工作::归档','非项目工作::行政工作::复核']}},
+  {duration_minutes:20,display_metadata:{report_types:['非项目工作::行政工作::归档']}},
+  {duration_minutes:5,display_metadata:{report_types:['非项目工作::行政工作']}}
+ ])[0]
+ assert.equal(group.minutes,35);assert.equal(group.children[0].minutes,35)
+ assert.equal(group.children[0].grandchildren.find(row=>row.label==='归档').minutes,30)
+ assert.equal(group.children[0].grandchildren.find(row=>row.label==='复核').minutes,10)
+ const options=buildWorkTypeOptions({'项目工作::笔译项目':['复核']})
+ const translation=options.find(row=>row.label==='项目工作').children.find(row=>row.label==='笔译项目')
+ assert.equal(translation.children[0].value,'笔译项目')
+ assert.equal(translation.children[1].value,'项目工作::笔译项目::复核')
+ assert.equal(options.some(row=>row.label==='项目工作::笔译项目'),false)
+ assert.equal(projectCategory('项目工作::笔译项目::复核'),'笔译项目')
+ assert.equal(requiresProjectIdentity({display_metadata:{report_types:['项目工作::笔译项目::复核']}}),true)
+})
 
 test('同一类型内相同项目和具体任务累计，不同项目分开，多选类型分别计入',()=>{
  const row=(name,minutes,types,project='p')=>({task_name:name,progress_content:'处理文档',duration_minutes:minutes,display_metadata:{project_id:project,report_types:types}})
