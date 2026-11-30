@@ -36,6 +36,9 @@ class Write(StrictInput):
     settlement_adjustments: list[SettlementAmountAdjustment] = Field(default_factory=list, max_length=20)
     explanation: str = Field(default='', max_length=5000)
     salary_basis: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=2)
+    salary_pricing: bool | None = None
+    salary_period: Literal['monthly','annual'] | None = None
+    salary_multiplier: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=6)
     payment_registration: Registration | None = None
 
 
@@ -54,8 +57,11 @@ def initial(module, project):
                     currency=row['currency'], unit=row['unit'] or '个', quantity=None) for row in source.prices(project)]
     else:
         rates=[dict(direction=project.position_title or '招聘服务费', amount=str(project.service_fee_amount) if project.service_fee_type=='fixed' and project.service_fee_amount is not None else None,
-                    currency=project.service_fee_currency or 'CNY', unit='人', quantity=None)]
-    return dict(revision=0, rates=rates, settlement=InterpretationSettlement().model_dump(mode='json'), settlement_adjustments=[], explanation='', salary_basis=None)
+                    currency=project.service_fee_currency or 'CNY', unit='人', quantity=getattr(project,'headcount_min',None) if getattr(project,'headcount_min',None) is not None else getattr(project,'headcount_max',None))]
+    result=dict(revision=0, rates=rates, settlement=InterpretationSettlement().model_dump(mode='json'), settlement_adjustments=[], explanation='', salary_basis=None)
+    if module=='recruitment':
+        result.update(salary_pricing=project.service_fee_type!='fixed',salary_period='annual' if project.service_fee_type=='annual_salary_rate' else 'monthly',salary_multiplier=str(Decimal(str(project.service_fee_rate))/100) if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else str(project.service_fee_multiplier) if project.service_fee_multiplier is not None else None)
+    return result
 
 
 def record(db,module,uid):
@@ -74,11 +80,14 @@ def month(project,payload):
 
 def normalized(module,project,payload):
     result=deepcopy(payload)
-    if module=='recruitment' and project.service_fee_type in ('annual_salary_rate','monthly_salary_multiple'):
+    if module=='recruitment' and (payload.get('salary_pricing') if payload.get('salary_pricing') is not None else project.service_fee_type in ('annual_salary_rate','monthly_salary_multiple')):
         basis=payload.get('salary_basis')
-        factor=project.service_fee_rate if project.service_fee_type=='annual_salary_rate' else project.service_fee_multiplier
+        factor=payload.get('salary_multiplier')
+        if factor is None and payload.get('salary_period') is None:factor=Decimal(str(project.service_fee_rate))/100 if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else project.service_fee_multiplier
         for row in result['rates']:
-            row['amount']=str(Decimal(str(basis))*Decimal(str(factor))/(100 if project.service_fee_type=='annual_salary_rate' else 1)) if basis is not None and factor is not None else None
+            row['amount']=str(Decimal(str(basis))*Decimal(str(factor))) if basis is not None and factor is not None else None
+            row['unit']='人'
+            row['tax_prices']=None
     # 不把未填写的验收量/单价伪装为已确定的零。
     for row in result['rates']:
         basis=result['settlement'].get('tax_basis','legacy')
@@ -128,6 +137,7 @@ def context(db,module,project,payload=None,stored=None):
                 service_fee_type=getattr(project,'service_fee_type',None),service_fee_rate=str(project.service_fee_rate) if getattr(project,'service_fee_rate',None) is not None else None,
                 service_fee_multiplier=str(project.service_fee_multiplier) if getattr(project,'service_fee_multiplier',None) is not None else None,
                 position_title=getattr(project,'position_title',None),**amounts,billing_totals=billing,
+                headcount_min=getattr(project,'headcount_min',None),headcount_max=getattr(project,'headcount_max',None),
                 received_totals={code:format(value,'.2f') for code,value in received.items()},
                 payment_difference={code:format(received.get(code,Decimal(0))-Decimal(value),'.2f') for code,value in billing.items()})
 

@@ -130,6 +130,18 @@ def conversation_progress_context(kind: Literal['annotation','translation','disc
     return work_report_context(db,user,kind,conversation_id)
 
 
+@router.get('/conversations/{kind}/{conversation_id}/deadline-context')
+def conversation_deadline_context(kind:Literal['annotation','translation','discussion','direct'],conversation_id:UUID,
+                                  db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
+    from chat_project_views import work_report_context
+    from models import TranslationProject
+    from annotation_progress_time import business_datetime
+    context=work_report_context(db,user,kind,conversation_id).get('project')
+    if not context or context['type']!='translation':return dict(applicable=False)
+    project=db.get(TranslationProject,UUID(context['id']))
+    return dict(applicable=True,deadline=business_datetime(project.customer_deadline_time).isoformat() if project.customer_deadline_time else None)
+
+
 @router.post('/conversations/{kind}/{conversation_id}/invitations')
 def conversation_invite(kind: Literal['translation', 'discussion'], conversation_id: UUID, payload: ConversationInviteWrite,
                         db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):

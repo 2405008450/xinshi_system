@@ -3234,3 +3234,21 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 ### interpretation_project_lifecycle.assignment_data：译员费用扩展
 
 每位译员既有 JSON 增加 `has_overtime` 与 `overtime`。后者沿用口译财务 Overtime 契约，支持直接金额、基准单价倍数及独立组合单价。独立单价方向须属于译员选定的项目方向；基准索引须有效。关闭加班费时清空 overtime；旧客户端未传字段时保留原值。无需新增或修改物理列。
+
+
+## recruitment_candidate_salary（候选人薪资附加记录）
+
+独立于既有候选人表；空值表示未登记，不自动从月薪推算年薪。金额与货币随候选人保存，修订号用于防止覆盖他人更新。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| candidate_id | UUID，主键/外键 | recruitment_candidate.id；删除候选人时级联删除 |
+| monthly_salary | Numeric(16,2)，可空 | 月薪，非负 |
+| annual_salary | Numeric(16,2)，可空 | 年薪，非负 |
+| currency | String(3)，必填 | ISO 货币代码，默认 CNY |
+| revision | Integer，必填 | 乐观锁版本，从 0 开始 |
+| updated_by | UUID，外键，可空 | 最近保存人；关联 app_user |
+| updated_at | DateTime(timezone=True) | 保存时刻，接口统一 +08:00 |
+| history | JSON，必填 | 修改前后值、记录人和 +08:00 时间 |
+
+初始化脚本：`tools/apply_recruitment_salary_migration.py`。仅创建本表，不修改已有表。招聘财务的薪资基数、周期及倍数复用已有财务账簿 JSON，不新增现有表字段。

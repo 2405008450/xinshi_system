@@ -3,6 +3,7 @@
     <header class="chat-workspace__header" :class="{ 'chat-workspace__header--dragging': dragging, 'chat-workspace__header--pinned': maximized }" @mousedown="emit('header-mousedown', $event)" @dblclick="emit('header-dblclick', $event)">
       <el-button v-if="narrow && !listView" link :aria-label="mobile ? '返回会话列表' : '会话列表'" :title="messageBadgeTotal ? `${messageBadgeTotal} 条未读 @我，点击查看会话列表` : (mobile ? '返回会话列表' : '会话列表')" @click="openMobileSessions"><el-badge :value="messageBadgeTotal" :max="99" :hidden="!messageBadgeTotal"><el-icon><ArrowLeft v-if="mobile" /><ChatDotRound v-else /></el-icon></el-badge></el-button>
       <div class="chat-workspace__heading" @mousedown.stop @dblclick.stop>
+        <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active"/>
         <ChatOrderIdentity v-if="!listView && !['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" show-managers>
           <template v-if="projectType === 'annotation' && pane === 'messages'" #filters>
             <ChatAnnotationFilters v-bind="annotationFilters" @change="emit('annotation-filters', $event)" />
@@ -241,6 +242,7 @@ import {activeConversationFolder} from '@/utils/chatActiveFolder'
 import { locateConversationFolder } from '@/utils/chatLocateFolder'
 import { matchesSearch } from '@/utils/searchMatching'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
+import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
 import { chatRequest } from '@/api/projectChat'
 import api from '@/api'

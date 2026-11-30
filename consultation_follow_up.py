@@ -79,6 +79,10 @@ def listing(consultation_id: UUID, page: int = Query(1, ge=1), page_size: int = 
 
 @router.post('/{consultation_id}/follow-ups', dependencies=[Depends(require_any_permission('consultations:write'))])
 def create(consultation_id: UUID, payload: FollowUpWrite, db=Depends(get_db), actor=Depends(get_current_user)):
+    return save_follow_up(consultation_id,payload,db,actor)
+
+
+def save_follow_up(consultation_id,payload,db,actor,*,commit=True):
     if not ready(db): raise HTTPException(503, '跟进记录表尚未初始化，请联系管理员')
     consultation = db.query(Consultation).filter_by(id=consultation_id).with_for_update().first()
     if not consultation: raise HTTPException(404, '咨询不存在')
@@ -100,5 +104,22 @@ def create(consultation_id: UUID, payload: FollowUpWrite, db=Depends(get_db), ac
     consultation.follow_up_remarks = payload.remarks.strip()
     consultation.follow_up_person_id = person_id
     consultation.updated_at = now().replace(tzinfo=None)
-    db.commit()
+    if commit:db.commit()
+    else:db.flush()
     return serialize(db, row)
+
+
+class FollowUpBatch(BaseModel):
+    items:list[FollowUpWrite]=Field(min_length=1,max_length=100)
+
+
+@router.post('/{consultation_id}/follow-ups/batch',dependencies=[Depends(require_any_permission('consultations:write'))])
+def create_batch(consultation_id:UUID,payload:FollowUpBatch,db=Depends(get_db),actor=Depends(get_current_user)):
+    if len({item.request_id for item in payload.items})!=len(payload.items):raise HTTPException(422,'同一批次的行标识不能重复')
+    try:
+        items=[save_follow_up(consultation_id,item,db,actor,commit=False) for item in payload.items]
+        db.commit()
+        return dict(items=items,saved=True)
+    except Exception:
+        db.rollback()
+        raise

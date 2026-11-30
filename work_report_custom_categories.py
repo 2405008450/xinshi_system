@@ -48,7 +48,9 @@ def save_path(db,user,parent,secondary,tertiary='',quaternary=''):
             try:db.add(ReportCustomCategory(user_id=user.id,path_key=key,created_at=now()));db.flush()
             except IntegrityError:raise ValueError('相同分类正在保存，请重试')
     db.commit()
-    return {**category_catalog(db,user),'selected_path':'::'.join(parts)}
+    selected_path='::'.join(parts)
+    recorded=db.query(ReportCustomCategory).filter_by(user_id=user.id,path_key=selected_path).first()
+    return {**category_catalog(db,user),'selected_path':selected_path,'created_at':api_time(recorded.created_at) if recorded else None}
 
 def preferred(db,user):
     if not inspect(db.connection()).has_table(ReportTypePreference.__tablename__):return []

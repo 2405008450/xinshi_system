@@ -7,7 +7,7 @@
    <el-form-item label="三级分类名称（选填）"><el-input v-model="form.tertiary" maxlength="80" :disabled="!form.secondary" placeholder="留空则保存至二级" /></el-form-item>
    <el-form-item label="四级分类名称（选填）"><el-input v-model="form.quaternary" maxlength="80" :disabled="!form.tertiary.trim()" placeholder="填写四级前先填写三级" /></el-form-item>
   </AppForm>
-  <el-alert v-if="saved" title="分类已保存。再次按Enter或点击填入工作报告。" type="success" :closable="false" />
+  <el-alert v-if="saved" :title="'分类已保存。'+(savedAt?'新增时间：'+formatBusinessDateTime(savedAt)+'。':'')+'再次按Enter或点击填入工作报告。'" type="success" :closable="false" />
   <el-alert v-if="error" :title="error" type="error" :closable="false" />
   <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" @click="action">{{saved?'填入工作报告':'保存分类'}}</el-button></template>
  </DraggableFormDialog>
@@ -19,6 +19,8 @@ import AppForm from '@/components/common/AppForm.vue'
 import presets from '@/data/workReportPresets.json'
 import {createPrivateReportCategory} from '@/api/tasks'
 import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
+import {formatBusinessDateTime} from '@/utils/dateTime'
+const savedAt=ref(null)
 const props=defineProps({categories:{type:Object,default:()=>({})},canAddProjectCategory:Boolean})
 const emit=defineEmits(['saved','select'])
 const visible=ref(false),saving=ref(false),saved=ref(''),error=ref(''),formRef=ref(),form=reactive({parent:'',secondary:'',tertiary:'',quaternary:''})
@@ -28,6 +30,6 @@ watch(()=>form.tertiary,value=>{if(!value.trim())form.quaternary=''})
 function resetChildren(){form.secondary='';form.tertiary='';form.quaternary=''}
 function open(path=[]){Object.assign(form,{parent:roots.includes(path[0])&&path[0]!=='开发工作'?path[0]:'',secondary:path[1]||'',tertiary:'',quaternary:''});saved.value='';error.value='';visible.value=true}
 function enter(event){if(event.isComposing||event.repeat||event.target?.getAttribute('role')==='combobox'&&event.target?.getAttribute('aria-expanded')==='true')return;event.preventDefault();event.stopPropagation();action()}
-async function action(){if(saving.value)return;if(saved.value){emit('select',saved.value);visible.value=false;return}if(!await formRef.value.validate().catch(()=>false))return;saving.value=true;error.value='';try{const result=await createPrivateReportCategory({...form});saved.value=result.selected_path;acknowledgeUnsavedModel(form);emit('saved',result)}catch(e){error.value=e.detail||'保存分类失败'}finally{saving.value=false}}
+async function action(){if(saving.value)return;if(saved.value){emit('select',saved.value);visible.value=false;return}if(!await formRef.value.validate().catch(()=>false))return;saving.value=true;error.value='';try{const result=await createPrivateReportCategory({...form});saved.value=result.selected_path;savedAt.value=result.created_at;window.dispatchEvent(new CustomEvent('work-report-category-created'));acknowledgeUnsavedModel(form);emit('saved',result)}catch(e){error.value=e.detail||'保存分类失败'}finally{saving.value=false}}
 defineExpose({open})
 </script>

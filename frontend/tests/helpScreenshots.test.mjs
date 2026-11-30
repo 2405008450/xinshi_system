@@ -23,3 +23,26 @@ test('chapter screenshots preserve existing images and deduplicate shared assets
   assert.ok(helpSectionImages('招聘', { id: 'project-entry' }).length)
   assert.ok(helpSectionImages('标注', { id: 'project-entry' }).length)
 })
+
+
+test('current form help chapters link to existing screenshot files', async () => {
+  const modules = await Promise.all([
+    import('../src/utils/nov30HelpContent.js'),
+    import('../src/utils/workReportHelp.js'),
+    import('../src/utils/chatNavigationHelp.js'),
+    import('../src/utils/financeWorkflowHelp.js'),
+  ])
+  let images = 0
+  function visit(value) {
+    if (!value || typeof value !== 'object') return
+    if (typeof value.src === 'string' && value.src.startsWith('/help/')) {
+      const bytes = readFileSync(new URL('../public' + value.src, import.meta.url))
+      assert.ok(bytes.length > 1000, value.src)
+      assert.ok(value.alt && value.caption, value.src)
+      images++
+    }
+    for (const child of Object.values(value)) visit(child)
+  }
+  for (const module of modules) visit(module)
+  assert.ok(images >= 11)
+})

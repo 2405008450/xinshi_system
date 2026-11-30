@@ -52,6 +52,7 @@
           </div>
         </section>
 
+        <RecruitmentCandidateSalary :candidate-id="row.id" :can-write="canWrite"/><details><summary>沟通记录</summary>
         <section class="candidate-detail-section">
           <div class="candidate-detail-section__heading">
             <strong>沟通记录（{{ row.communications?.length || 0 }}）</strong>
@@ -77,8 +78,9 @@
             </el-collapse-item>
           </el-collapse>
         </section>
+        </details>
 
-        <section v-for="interview in row.interviews || []" :key="interview.id || interview.roundNo" class="candidate-detail-section interview-editor-section">
+        <details v-for="interview in row.interviews || []" :key="interview.id || interview.roundNo" class="candidate-detail-section interview-editor-section"><summary>{{interviewLabel(interview.roundNo)}}日期与信息</summary>
           <div class="candidate-detail-section__heading"><strong>{{ interviewLabel(interview.roundNo) }}日期与详情</strong><span>日期和详情可分别填写</span></div>
           <template v-if="canWrite">
             <div class="vertical-editor">
@@ -91,7 +93,7 @@
             <el-descriptions-item label="日期">{{ formatDate(interview.interviewDate) }}</el-descriptions-item>
             <el-descriptions-item label="详情"><div class="detail-text">{{ interview.details || '-' }}</div></el-descriptions-item>
           </el-descriptions>
-        </section>
+        </details>
       </div>
     </article>
   </div>
@@ -103,7 +105,7 @@
     <el-table-column label="简历人选姓名" min-width="180" fixed="left">
       <template #default="{ row }">
         <div class="candidate-name-cell">
-          <span>{{ row.candidateName || '-' }}</span>
+          <span>{{ row.candidateName || '-' }}</span><RecruitmentCandidateSalary :candidate-id="row.id" :can-write="canWrite"/>
           <el-popover trigger="click" placement="bottom-start" :width="150">
             <template #reference><el-button link type="primary" class="resume-actions">简历操作</el-button></template>
             <div class="resume-action-list">
@@ -227,6 +229,7 @@
 </template>
 
 <script setup>
+import RecruitmentCandidateSalary from './RecruitmentCandidateSalary.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import PathActionButtons from '@/components/common/PathActionButtons.vue'
@@ -414,3 +417,5 @@ const copyResumePath = async (path) => {
 .candidate-card-list{display:flex;flex-direction:column;gap:12px;width:100%}.candidate-card{overflow:hidden;border:1px solid var(--el-border-color-lighter);border-radius:9px;background:var(--el-bg-color)}.candidate-card__header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;background:var(--el-fill-color-extra-light)}.candidate-card__identity{display:flex;align-items:center;gap:14px;min-width:0}.candidate-card__identity strong{color:var(--el-text-color-primary);font-size:15px}.candidate-card__identity span{color:var(--el-text-color-secondary);font-size:12px}.candidate-card__actions{display:flex;align-items:center;gap:4px;flex:none}.candidate-card__body{display:flex;flex-direction:column;gap:14px;padding:14px}.candidate-detail-section{padding:14px;border:1px solid var(--el-border-color-lighter);border-radius:8px;background:var(--el-fill-color-blank)}.candidate-detail-section__heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;color:var(--el-text-color-secondary);font-size:12px}.candidate-detail-section__heading strong{color:var(--el-text-color-primary);font-size:14px}.candidate-basic-grid{display:grid;grid-template-columns:minmax(160px,.6fr) minmax(240px,1fr);gap:12px}.candidate-field{display:flex;flex-direction:column;gap:6px}.candidate-field>span{color:var(--el-text-color-secondary);font-size:12px}.candidate-field>b{font-size:14px;font-weight:500}.vertical-editor{display:flex;flex-direction:column;gap:10px}.vertical-editor__footer{display:flex;justify-content:flex-end}.communication-create-editor{margin-bottom:12px;padding:12px;border-radius:8px;background:var(--el-color-primary-light-9)}.communication-collapse{border-top:0}.communication-collapse :deep(.el-collapse-item__header){height:auto;min-height:44px;line-height:1.5}.communication-collapse :deep(.el-collapse-item__content){padding:12px}.interview-editor-section :deep(.el-textarea__inner){line-height:1.65}
 @media(max-width:720px){.candidate-card__header,.candidate-card__identity{align-items:flex-start;flex-direction:column}.candidate-card__actions{width:100%;flex-wrap:wrap}.candidate-basic-grid{grid-template-columns:1fr}.candidate-card__body{padding:10px}.candidate-detail-section{padding:12px}}
 </style>
+
+<style scoped>summary{cursor:pointer;font-weight:600;margin:12px 0}</style>
