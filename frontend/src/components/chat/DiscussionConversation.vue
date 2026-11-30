@@ -2,10 +2,10 @@
   <section class="discussion-chat" aria-label="资源讨论会话">
     <ChatInitialLoad v-if="accessPending" :error="error" :loading="loading" @retry="refresh(true)" />
     <template v-else>
-    <TechnicalRequirementsPanel ref="technicalPanel" :room-id="projectId" :active="active" @loaded="technicalRoom=$event" />
+    <TechnicalRequirementsPanel v-if="storageReady" ref="technicalPanel" :room-id="projectId" :active="active" @loaded="technicalRoom=$event" />
     <DiscussionSearchFilters v-if="searchOpen" v-model:keyword="keyword" v-model:kind="searchKind" v-model:formats="searchFormats" v-model:sender="searchSender" v-model:dates="searchDates" v-model:favorites="favoritesOnly" :senders="searchSenders" :loading-senders="loadingSearchSenders" @search="searchNow" @reset="resetSearchFilters" @close="closeSearch" />
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button v-if="!loading" link @click="refresh(true)">重试</el-button></el-alert>
-    <div ref="list" class="discussion-chat__timeline" @scroll="onScroll">
+    <div ref="list" class="discussion-chat__timeline" :data-chat-first-screen="storageReady && !loading ? '' : null" @scroll="onScroll">
       <div class="chat-timeline-content" style="display: flow-root">
       <el-button v-if="hasEarlier" link :loading="loadingEarlier" @click="loadEarlier">加载更早的消息</el-button>
       <div v-if="loading" class="discussion-chat__hint">正在加载消息…</div>
@@ -104,8 +104,6 @@ function createDevelopmentTask(message, excerpt) {
   taskDraft.value = { content }
 }
 const progressProject=ref(null)
-let progressContextVersion=0
-watch(()=>[props.projectId,props.active],async()=>{const current=++progressContextVersion;progressProject.value=null;if(!props.active)return;try{const result=await chatRequest(`conversations/discussion/${props.projectId}/progress-context`);if(current===progressContextVersion)progressProject.value=result.project}catch{}},{immediate:true})
 const currentUserId = localStorage.getItem('user_id') || ''
 const currentUserName = localStorage.getItem('user_name') || localStorage.getItem('username') || '我'
 const outboxScope = () => ({ userId: currentUserId, projectType: 'discussion', projectId: String(props.projectId || '') })
@@ -118,6 +116,19 @@ const technicalPanel=ref(),technicalRoom=ref(null)
 const messageInteractions=useChatMessageInteractions({projectId:computed(()=>props.projectId),projectType:computed(()=>'discussion'),messages,active:computed(()=>props.active)})
 const mentionsMe = message => !message?.recalledAt && (message?.mentions || []).some(item => String(item.mentionedUserId ?? item.mentioned_user_id) === String(currentUserId))
 const loading = ref(false), loadingEarlier = ref(false), hasEarlier = ref(false), storageReady = ref(false)
+watch(() => props.projectId, () => { progressProject.value = null })
+watch(() => props.active && storageReady.value ? props.projectId : '', (roomId, _, onCleanup) => {
+  if (!roomId) return
+  const request = new AbortController()
+  // 先显示聊天记录，快速切走的群不再查询项目进度。
+  const timer = setTimeout(async () => {
+    try {
+      const result = await chatRequest(`conversations/discussion/${roomId}/progress-context`, { signal: request.signal })
+      if (!request.signal.aborted) progressProject.value = result.project
+    } catch { /* 项目信息暂不可用时，聊天记录仍然可用。 */ }
+  }, 250)
+  onCleanup(() => { clearTimeout(timer); request.abort() })
+}, { immediate: true })
 const error = ref(''), sendError = ref(''), sending = ref(false), retryPayload = ref(null), pendingNew = ref(false)
 const searchOpen = ref(false), keyword = ref(''), favoritesOnly=ref(false)
 const searchFormats=ref([])
@@ -207,7 +218,7 @@ function pruneMessageWindow() {
   messages.value = result.messages
   hasEarlier.value = true
 }
-async function goBottom() { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = false; pruneMessageWindow(); await markRead() }
+async function goBottom() { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = false; pruneMessageWindow(); void markRead() }
 function onScroll() { if (atBottom()) { pendingNew.value = false; markRead() } }
 async function refresh(reset = false) {
   if (!props.active || disposed || (!reset && searchTimer) || ((loading.value || loadingEarlier.value) && !reset)) return
@@ -281,10 +292,10 @@ async function deliverOptimisticMessage(tempMessage) {
     const row = await sendWithAutoRetry(() => chatRequest(`${base}/messages`, { method: 'post', data: payload }))
     removeOutboxMessage(scope, tempMessage.id)
     if (disposed) {
-      if (payload.replyToId) void refreshSessions()
+      if (payload.replyToId) void refreshSessions({ projectType: 'discussion', projectId: props.projectId })
       return
     }
-    if (payload.replyToId) void refreshSessions()
+    if (payload.replyToId) void refreshSessions({ projectType: 'discussion', projectId: props.projectId })
     if (keyword.value) {
       keyword.value = ''
       await refresh(true)
@@ -388,7 +399,7 @@ const menuHandlers=computed(()=>({
   copy:async(message,excerpt)=>{if(!await copyTextToClipboard(excerpt||message.content))ElMessage.error('复制失败，请使用 Ctrl+C')},
   reply:quoteMessage,
   favorite:message=>action(message,'favorite',!message.isFavorited),acknowledge,edit:startEdit,recall,
-  ...(technicalRoom.value?{technical:message=>technicalPanel.value.append(message)}:{}),
+  ...(storageReady.value && technicalRoom.value?{technical:message=>technicalPanel.value?.append(message)}:{}),
   ...(canCreateDevelopmentTask.value ? { 'development-task': createDevelopmentTask } : {}),
 }))
 const discussionFilterKey = () => JSON.stringify([favoritesOnly.value, searchKind.value, searchSender.value, searchFormats.value, searchDates.value])
@@ -412,6 +423,7 @@ watch(() => props.active, active => {
 const cleanup = [
   subscribe('chat_sessions_changed', event => {
     if (event.projectType && (event.projectType !== 'discussion' || String(event.projectId) !== String(props.projectId))) return
+    if (!event.membersChanged && ['state', 'read'].includes(event.kind)) return
     messageFreshness.invalidate()
     void messageRefresh.schedule()
     if (!event.projectType || event.membersChanged) memberFreshness.invalidate()

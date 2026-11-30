@@ -423,7 +423,7 @@ function contactOpened() {
 const groups = [{ key: 'all', label: '消息' }, { key: 'pinned', label: '置顶' }, { key: 'unread', label: '未读' }, { key: 'mention', label: '@我' }, { key: 'direct', label: '单聊' }, { key: 'starred', label: '收藏会话' }, { key: 'project', label: '项目群' }, { key: 'annotation', label: '标注项目群' }, { key: 'translation', label: '笔译项目群' }, { key: 'creator', label: '我创建的' }]
 const { categories } = useChatSessionCategories()
 const sessionScope = ref('recent')
-const directoryPreferencesRevision = computed(()=>allMentionSessions.value.map(row=>`${row.key}:${!!row.pinned}:${!!row.starred}`).sort().join('|'))
+const directoryPreferencesRevision = computed(() => [...new Set(allMentionSessions.value.filter(row => row.pinned).map(row => row.key))].sort().join('|'))
 const middleHost = ref(null)
 const frameRoot=ref(null)
 const middleSplit=useChatWorkspaceSplit(frameRoot,computed(()=>props.active),computed(()=>props.narrow),computed(()=>props.maximized),{storageKey:`xinshi.chatWorkspaceMiddleSplit.${localStorage.getItem('user_id')||'anonymous'}`,defaultWidth:300,reservedWidth:()=>props.sessionWidth})
@@ -814,28 +814,10 @@ function locateSessionInFolders(raw) {
   if (!target) { ElMessage.info('未找到该会话所属分组'); return }
   pendingContextFolder = ''
   pane.value = 'messages'
-  annotationMode.value = 'group'
-  tab.value = 'all'
-  selectedMentionSender.value = ''
-  searchMode.value = 'sessions'
-  if (keyword.value || appliedKeyword.value) { keyword.value = ''; applyKeyword() }
-  sessionScope.value = 'recent'
-  selectedFolder.value = target
-  const matchRow = row => (session.key && row.key === session.key)
-    || (session.projectId && String(row.projectId) === String(session.projectId) && row.projectType === session.projectType)
-    || row.variants?.some(item => (session.key && item.key === session.key) || (session.projectId && String(item.projectId) === String(session.projectId) && item.projectType === session.projectType))
+  if (annotationMode.value === 'direct') annotationMode.value = 'group'
+  // 仅在左侧会话分组树中展开并闪烁定位目标节点，保持当前会话列表完整不被过滤成单条。
   nextTick(() => {
     folderTreeRef.value?.reveal(target, { expand: true, flash: true })
-    const index = visibleSessions.value.findIndex(matchRow)
-    if (index >= 0) {
-      sessionPage.value = Math.floor(index / sessionPageSize.value) + 1
-      const matchedKey = visibleSessions.value[index].key
-      nextTick(() => {
-        const rows = sessionList.value?.querySelectorAll('.chat-workspace__session') || []
-        const element = [...rows].find(node => node.getAttribute('data-session-key') === matchedKey)
-        element?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      })
-    }
   })
 }
 function locateActiveConversation() { locateSessionInFolders(activeLocateSession.value) }

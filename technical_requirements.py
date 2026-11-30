@@ -19,12 +19,15 @@ def ready(db):
 
 
 @catalog_cached
-def specs(db):
+def specs(db, room_ids=None):
     if not ready(db): return []
     from discussion_chat_service import ANNOTATION_ROOT
+    query = db.query(TechnicalRoom, AnnotationProject).join(AnnotationProject, AnnotationProject.id == TechnicalRoom.project_id)
+    if room_ids is not None:
+        query = query.filter(TechnicalRoom.room_id.in_(room_ids))
     return [dict(id=str(room.room_id),name=f'技术需求 · {project.project_name or project.order_no}',parent_key=ANNOTATION_ROOT,
         technical_project_id=str(project.id),technical_order_no=project.order_no,
-        technical_folder_day=api_time(room.created_at).date().isoformat()) for room,project in db.query(TechnicalRoom,AnnotationProject).join(AnnotationProject,AnnotationProject.id==TechnicalRoom.project_id)]
+        technical_folder_day=api_time(room.created_at).date().isoformat()) for room,project in query]
 
 
 def folder_catalog(db, user, active_category_ids):

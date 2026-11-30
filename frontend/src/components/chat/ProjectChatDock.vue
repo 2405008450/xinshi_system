@@ -79,7 +79,7 @@
         <el-button size="small" title="退出整个会话窗口，保留聊天记录" @click="closeAllChats">退出会话窗口</el-button>
         <el-button size="small" @click="exitTiling">退出多窗状态</el-button>
       </div>
-      <div :class="{ 'chat-tile-grid': tiled }" :style="tiled ? tileGridStyle : undefined" @keydown.capture="cycleComposer">
+      <div ref="chatWindowsRoot" :class="{ 'chat-tile-grid': tiled }" :style="tiled ? tileGridStyle : undefined" @keydown.capture="cycleComposer">
       <section
         v-for="chatWindow in state.windows"
         v-show="isChatWindowVisible(chatWindow) && !(state.layout === 'workspace' && (['topics','summary','notifications','annotation-projects','translation-projects','interpretation-projects','consultations'].includes(workspacePane) || (workspaceNarrow && sidebarOpen)))"
@@ -218,6 +218,7 @@ import ChatMultiWindowPicker from './ChatMultiWindowPicker.vue'
 import { chatTileLayout } from '@/utils/chatTiling'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { createChatFirstScreenTracker } from '@/utils/chatFirstScreen'
 import { ChatDotRound, CircleClose, Search } from '@element-plus/icons-vue'
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue'
 import { chatRequest } from '@/api/projectChat'
@@ -290,7 +291,8 @@ const {
   restoreWorkspace,
   ensurePreferences,
 } = useProjectChatDock()
-const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError, refresh: refreshFollowed } = useAnnotationFollowed()
+const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError,
+  refresh: refreshFollowed, updatePreferences: updateSessionPreferences } = useAnnotationFollowed()
 watch(followed, syncClosedSessionCatalog, { immediate: true })
 
 const COMPACT_SCREEN_WIDTH = 768
@@ -301,7 +303,6 @@ function resizeChatRect(chat,rect){if(tiled.value)state.tileMode='';focusChat(ch
 function normalWorkspace(){const active=state.activeKey;workspaceRect.value=null;if(state.workspaceMaximized)toggleWorkspaceMaximize();else setWorkspaceSize(state.workspaceSize);if(state.layout==='float'&&active)restoreChat(active)}
 watch(()=>state.workspaceMaximized,()=>{workspaceRect.value=null})
 watch(()=>state.workspaceSize,()=>{workspaceRect.value=null})
-watch(()=>state.windows.map(row=>row.key),keys=>{for(const key of Object.keys(chatRects.value))if(!keys.includes(key))delete chatRects.value[key]})
 const dockReady = ref(false)
 const isCompactScreen = ref(false)
 const viewportSize = ref({ width: window.innerWidth, height: window.innerHeight })
@@ -446,7 +447,7 @@ async function updatePreference({ session, data }) {
       if (typeof result?.starred === 'boolean') item.starred = result.starred
       else if (typeof data?.starred === 'boolean') item.starred = data.starred
     })
-    await refreshFollowed()
+    void updateSessionPreferences(session, result)
     if (typeof data?.pinned === 'boolean') ElMessage.success(data.pinned ? '已置顶会话' : '已取消置顶')
     else if (typeof data?.starred === 'boolean') ElMessage.success(data.starred ? '已加入收藏夹' : '已取消收藏')
     else if (data?.markRead) ElMessage.success('已标为已读')
@@ -467,6 +468,9 @@ function updateTitle() {
 watch(mentionTotal, updateTitle)
 const route = useRoute()
 watch(() => route.fullPath, () => nextTick(updateTitle))
+watch(() => state.workspaceOpened && !state.workspaceMinimized, visible => {
+  if (visible && !followed.value.length) void refreshFollowed({ immediate: true })
+})
 onMounted(() => { dockReady.value = true; window.addEventListener('focus', updateTitle); window.addEventListener('blur', updateTitle) })
 onBeforeUnmount(() => { window.removeEventListener('focus', updateTitle); window.removeEventListener('blur', updateTitle); document.title = document.title.replace(/^\[(?:有人@我|有未读提及)\]\s*/, '') })
 const workspaceUnread = computed(() => mentionUnreadCount(sessions.value))
@@ -528,7 +532,13 @@ const maximizeChat = (key) => {
   openFullscreen()
 }
 
+const chatWindowsRoot = ref(null)
+const firstScreen = createChatFirstScreenTracker(() => chatWindowsRoot.value)
+watch(() => state.activeKey, firstScreen.cancelUnless)
+onBeforeUnmount(firstScreen.cancel)
+
 const openFollowed = (session) => {
+  const start = performance.now()
   openChat({
     projectId: session.projectId,
     projectType: session.projectType,
@@ -537,11 +547,15 @@ const openFollowed = (session) => {
     projectStatus: session.projectStatus,
   })
   if (workspaceNarrow.value) sidebarOpen.value = false
+  firstScreen.start(state.activeKey, session.projectType, start)
 }
 
 const selectWorkspaceSession = (key) => {
+  const start = performance.now()
   selectSession(key)
   if (workspaceNarrow.value) sidebarOpen.value = false
+  const selected = state.windows.find(row => row.key === state.activeKey)
+  if (selected) firstScreen.start(selected.key, selected.projectType, start)
 }
 
 const locateMention = async (item) => {

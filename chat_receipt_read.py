@@ -67,7 +67,7 @@ def settle_received(db, message, user_id, discussion=False):
     return mark_notifications_read(query) > 0
 
 
-def notify_settled(user_id):
+def notify_settled(user_id, kind, project_id):
     from notification_ws import broadcast_to_users
-    broadcast_to_users([user_id], {'type': 'chat_sessions_changed'})
-    broadcast_to_users([user_id], {'type': 'chat_mention_changed'})
+    broadcast_to_users([user_id], {'type': 'chat_mention_changed', 'projectType': kind,
+                                   'projectId': str(project_id), 'kind': 'read'})

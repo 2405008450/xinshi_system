@@ -14,7 +14,7 @@
     </div></Teleport>
     <div v-if="draggingFiles" class="chat-file-drop">松开鼠标，添加图片或文件</div>
     <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="search">重新加载</el-button></div>
-    <div class="chat-timeline-area" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
+    <div class="chat-timeline-area" :data-chat-first-screen="timelineReady ? '' : null" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
       <ChatTimeline />
       <div v-if="$slots['mention-navigation'] || unreadMentions.length" class="chat-timeline-corner">
         <slot name="mention-navigation" />
@@ -416,7 +416,7 @@ async function favorite(message) {
   try { const result = await (message.isFavorited ? unfavoriteProjectChatMessage : favoriteProjectChatMessage)(message.id); Object.assign(message, result);return result } catch (e) { ElMessage.error(detail(e)) }
 }
 async function acknowledge(message) {
-  try { const result = await (message.isAcknowledged ? unacknowledgeProjectChatMessage : acknowledgeProjectChatMessage)(message.id); Object.assign(message, result); if (message.isAcknowledged) { seenMentions.value = [...new Set([...seenMentions.value, message.id])]; void refreshSessions() } } catch (e) { ElMessage.error(detail(e)) }
+  try { const result = await (message.isAcknowledged ? unacknowledgeProjectChatMessage : acknowledgeProjectChatMessage)(message.id); Object.assign(message, result); if (message.isAcknowledged) { seenMentions.value = [...new Set([...seenMentions.value, message.id])] }; void refreshSessions({ projectType: props.projectType, projectId: props.projectId }) } catch (e) { ElMessage.error(detail(e)) }
 }
 async function recall(message) {
   try {
@@ -605,10 +605,8 @@ async function deliverOptimisticMessage(tempMessage) {
     }
     if (payload.replyToMessageId) {
       seenMentions.value = [...new Set([...seenMentions.value, payload.replyToMessageId])]
-      void refreshSessions()
-    } else {
-      void refreshSessions({ projectType: scope.projectType, projectId: scope.projectId })
     }
+    void refreshSessions({ projectType: scope.projectType, projectId: scope.projectId })
     if (viewingHistory.value) {
       await search()
     } else {

@@ -120,15 +120,17 @@ def _notification_payloads(notifications):
 
 
 def _dispatch_notifications(payloads):
-    mentions = []
+    mentions = {}
     for user_id, payload in payloads:
         dispatch_personal_message(
             user_id, {'type': 'notification', 'notification': payload},
         )
         if (payload['notification_type'] or '').endswith('_mention'):
-            mentions.append(user_id)
-    if mentions:
-        broadcast_to_users(mentions, {'type': 'chat_mention_changed'})
+            key = (payload['related_project_type'], payload['related_entity_id'] or payload['related_project_id'])
+            mentions.setdefault(key, set()).add(user_id)
+    for (kind, project_id), recipients in mentions.items():
+        broadcast_to_users(list(recipients), {'type': 'chat_mention_changed', 'projectType': kind,
+                                              'projectId': project_id})
 
 
 def commit_chat_notifications(db, notifications):
@@ -1031,7 +1033,7 @@ def create_project_chat_message(
     )
     if reply_settled:
         from chat_receipt_read import notify_settled
-        notify_settled(sender.id)
+        notify_settled(sender.id, 'translation', project_id)
 
     return created
 

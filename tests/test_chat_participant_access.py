@@ -112,6 +112,30 @@ def test_all_conversation_memberships_are_independent_and_admin_has_no_implicit_
             assert failure.value.status_code == 404
 
 
+def test_translation_participants_batch_candidate_permissions(environment, monkeypatch):
+    from annotation_chat_service import can_view
+    from models import ChatProjectMemberPref, TranslationProject, UserRole
+    from routers.chat_sessions import conversation_participants
+
+    db, (owner, member, outsider) = environment
+    project = TranslationProject(id=uuid4(), order_no='TP-PARTICIPANTS', project_name='隔离名单')
+    db.add(project)
+    db.add(ChatProjectMemberPref(project_id=project.id, user_id=owner.id))
+    db.query(UserRole).filter_by(user_id=outsider.id).delete()
+    db.commit()
+    calls = []
+
+    def checked(session, user):
+        calls.append(user.id)
+        return can_view(session, user)
+
+    monkeypatch.setattr('annotation_chat_service.can_view', checked)
+    result = conversation_participants('translation', project.id, db, owner)
+    assert [row['id'] for row in result['members']] == [owner.id]
+    assert [row['id'] for row in result['eligible_users']] == [member.id]
+    assert calls == [owner.id]
+
+
 def test_legacy_annotation_message_and_attachment_routes_do_not_bypass_membership(environment, monkeypatch):
     db, (owner, member, outsider) = environment
     from models import AnnotationChatMember, ChatProjectMessage, ChatProjectAttachment, ChatProjectMessageAttachment

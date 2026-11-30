@@ -5,7 +5,7 @@ from datetime import date
 from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from weakref import WeakKeyDictionary
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, JSON, String, Text, Uuid, inspect, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, JSON, String, Text, Uuid, inspect, func, or_
 from sqlalchemy.orm import mapped_column
 from fastapi import HTTPException
 from models import Base, AppUser, TranslationProject
@@ -155,10 +155,14 @@ def recipients(db,config,at,extra=()):
 
 
 @catalog_cached
-def aliases(db):
+def aliases(db, room_ids=None):
     if not ready(db):return {}
+    query = db.query(TranslationProjectConversation)
+    if room_ids is not None:
+        query = query.filter(or_(TranslationProjectConversation.room_id.in_(room_ids),
+                                 TranslationProjectConversation.folder_id.in_(room_ids)))
     result={}
-    for row in db.query(TranslationProjectConversation):
+    for row in query:
         result[str(row.room_id)]=row.title
         result[str(row.folder_id)]=row.day.strftime('%y%m%d')
     return result

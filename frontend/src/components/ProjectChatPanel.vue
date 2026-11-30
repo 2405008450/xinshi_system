@@ -128,7 +128,7 @@
 
       <div v-if="conversationMode" class="chat-conversation-wrap">
         <el-button v-if="unreadMentions.length" class="chat-mention-jump" size="small" type="warning" @click="nextUnreadMention">{{ unreadMentions.length }} 条消息@了你</el-button>
-        <el-scrollbar ref="chatListRef" v-loading="messagesLoading" class="chat-list chat-list--conversation" @scroll="handleConversationScroll">
+        <el-scrollbar ref="chatListRef" v-loading="messagesLoading" class="chat-list chat-list--conversation" :data-chat-first-screen="timelineReady && !messagesLoading ? '' : null" @scroll="handleConversationScroll">
           <div v-if="messages.length" class="chat-conversation">
             <div v-if="loadingEarlier" class="chat-conversation__notice">正在加载更早的消息…</div>
             <div v-else-if="!hasEarlierMessages && messages.length > conversationPageSize" class="chat-conversation__notice">已经到最早的消息了</div>
@@ -777,7 +777,7 @@ async function nextUnreadMention() {
   if (!props.active || !document.hasFocus()) return
   try {
     await chatRequest(`sessions/${props.projectType}/${props.projectId}/preferences`, { method: 'put', data: { readMessageId: id } })
-    seenMentions.value.push(id); await refreshSessions()
+    seenMentions.value.push(id); void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
   } catch (e) { ElMessage.error(getLocalizedErrorMessage(e, '更新已读失败')) }
 }
 function scheduleRead() { window.clearTimeout(readTimer); readTimer = window.setTimeout(markVisibleRead, 350) }
@@ -1655,10 +1655,8 @@ const handleSend = async () => {
     if (generation !== composerGeneration) return
     if (payload.replyToMessageId) {
       seenMentions.value = [...new Set([...seenMentions.value, payload.replyToMessageId])]
-      void refreshSessions()
-    } else {
-      void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
     }
+    void refreshSessions({ projectType, projectId })
     if (composer.mentionedUserIds.length) memberFreshness.invalidate()
     composer.content = ''; replyToMessage.value = null
     sendRequestId = ''; sendFingerprint = ''
@@ -1730,7 +1728,8 @@ const handleAcknowledgementToggle = async (message) => {
       ? await acknowledgeProjectChatMessage(message.id)
       : await unacknowledgeProjectChatMessage(message.id)
     syncAcknowledgementState(message, res)
-    if (message.isAcknowledged) { seenMentions.value = [...new Set([...seenMentions.value, message.id])]; void refreshSessions() }
+    if (message.isAcknowledged) seenMentions.value = [...new Set([...seenMentions.value, message.id])]
+    void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
     ElMessage.success(message.isAcknowledged ? '已标记收到' : '已取消收到')
   } catch (error) {
     ElMessage.error(getLocalizedErrorMessage(error, nextAcknowledged ? '标记收到失败' : '取消收到失败'))

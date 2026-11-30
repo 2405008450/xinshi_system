@@ -2,10 +2,12 @@
 from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import inspect
+from chat_catalog_read import catalog_cached
 from models import AppUser
 from discussion_chat_models import DiscussionMention as Mention, DiscussionMember as Member, DiscussionMessage as Message
 
 
+@catalog_cached
 def ready(db):
     return inspect(db.connection()).has_table(Mention.__tablename__)
 

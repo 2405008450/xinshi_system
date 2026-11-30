@@ -130,15 +130,19 @@ def mark_views(db, kind, conversation_id, user, values):
     from sqlalchemy.dialects.postgresql import insert as pg_insert
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
     insert = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
-    for row in rows:
-        if row.recalled_at or sender_id(row, kind) == user.id:
-            continue
-        db.execute(insert(ChatMessageView).values(conversation_kind=kind, conversation_id=conversation_id,
-            message_id=str(row.id), user_id=user.id, seen_at=now()).on_conflict_do_nothing())
+    stamp = now()
+    entries = [dict(conversation_kind=kind, conversation_id=conversation_id, message_id=str(row.id),
+                    user_id=user.id, seen_at=stamp) for row in rows
+               if not row.recalled_at and sender_id(row, kind) != user.id]
+    recorded = db.execute(insert(ChatMessageView).values(entries).on_conflict_do_nothing()
+                          .returning(ChatMessageView.message_id)).scalars().all() if entries else []
+    recorded_ids = set(recorded)
+    authors = {sender_id(row, kind) for row in rows if str(row.id) in recorded_ids}
     db.commit()
-    from notification_ws import broadcast_to_users
-    broadcast_to_users(list(recipients), dict(type='chat_message_interactions', projectType=kind,
-        projectId=str(conversation_id), messageIds=[str(value) for value in ids]))
+    if recorded:
+        from notification_ws import broadcast_to_users
+        broadcast_to_users(list(recipients & authors), dict(type='chat_message_interactions', projectType=kind,
+            projectId=str(conversation_id), messageIds=recorded))
     return dict(message_ids=[str(value) for value in ids])
 
 

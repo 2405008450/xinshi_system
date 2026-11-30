@@ -137,7 +137,7 @@ def send_message(db, project_id, user, payload):
     publish(db, project_id, 'message', message_id, participants)
     if reply_settled:
         from chat_receipt_read import notify_settled
-        notify_settled(user.id)
+        notify_settled(user.id, 'direct', project_id)
     message = message_query(db, project_id).filter_by(id=message_id).one()
     from project_chat_crud import _broadcast_live_message
     _broadcast_live_message(db, message, 'direct', participants=live_recipients)

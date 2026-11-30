@@ -9,7 +9,7 @@
       <div class="request-dispatch__quick"><el-button v-if="kind!=='development'" size="small" :disabled="disabled || sending || loading" @click="ids=people.map(p=>p.id)">通知全体</el-button><el-button size="small" :disabled="disabled || sending || loading" @click="loadDefaults">恢复默认名单</el-button></div>
       <el-select v-model="ids" multiple filterable collapse-tags collapse-tags-tooltip :max-collapse-tags="kind==='circle' ? 2 : 3" :placeholder="kind==='development' ? '选择标注项目部人员（可多选）' : '选择全公司人员（可多选）'" :disabled="disabled || sending" :loading="loading"><el-option v-for="p in people" :key="p.id" :value="p.id" :label="p.name" /></el-select>
       <el-button type="primary" :loading="sending" :disabled="disabled || !ids.length || loading || historyLoading || records.length >= 5" @click="send">{{ records.length >= 5 ? '已达到5次上限' : records.length ? '再次发送'+label : '发送'+label }}</el-button>
-      <p v-if="kind==='wechat_public'">先通知指定执行人，填写“公众号执行说明”后自动通知全体；全体可反馈“已收到”“已执行”。</p>
+      <p v-if="kind==='wechat_public'">仅通知所选接收人，接收人可在会话左侧“通知”中确认收到并填写“公众号执行说明”。</p>
       <p v-else>接收人可在会话左侧“通知”中查看完整需求并反馈“已收到”“已执行”。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
     </div>

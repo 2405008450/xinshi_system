@@ -183,9 +183,7 @@ def unread(db: Session = Depends(get_db), user: AppUser = Depends(get_current_us
 
 @router.get('/{project_id}/group')
 def group(project_id: UUID, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    project = service.require_project(db, project_id, user, lock=True)
-    service.ensure_default_members(db, project_id)
-    db.commit()
+    project = service.require_project(db, project_id, user)
     users = service.eligible_users(db)
     members = {m.user_id for m in db.query(AnnotationChatMember).filter_by(project_id=project_id).all()}
     me = db.get(AnnotationChatMember, (project_id, user.id))

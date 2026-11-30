@@ -1,6 +1,8 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { chatRequest } from '@/api/projectChat'
 import { subscribe } from '@/utils/realtimeSocket'
+import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
+import { isChatMentionNotification } from '@/utils/notificationChannels'
 
 export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'personal' })) {
   const items = ref([])
@@ -10,7 +12,7 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
   let generation = 0
   let controller
   let timer
-  let eventTimer
+  let scheduler
   let cleanup = []
 
   async function load({ background = false } = {}) {
@@ -45,26 +47,38 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
   }
 
   function refresh() {
-    clearTimeout(eventTimer)
-    if (active.value) eventTimer = setTimeout(() => load({ background: true }), 150)
+    if (active.value) void scheduler?.schedule()
   }
 
   function cancel() {
     ++generation
     controller?.abort()
-    clearTimeout(eventTimer)
     loading.value = false
   }
 
   watch(paramsRef, () => load(), { deep: true })
   watch(active, value => { if (value) load(); else cancel() })
   onMounted(() => {
+    scheduler = createCoalescedRefresh(() => load({ background: true }), {
+      debounceMs: 1000 + Math.floor(Math.random() * 2000),
+      minIntervalMs: 10000,
+      visible: () => active.value && document.visibilityState !== 'hidden',
+    })
     if (active.value) load()
-    cleanup = ['annotation_chat_changed', 'chat_sessions_changed', 'chat_message_acknowledgement', 'chat_message', 'notification', 'connected'].map(event => subscribe(event, refresh))
-    timer = setInterval(refresh, 15000)
+    cleanup = [
+      ...['chat_mention_changed', 'chat_realtime_recovered', 'connected', 'foreground'].map(event => subscribe(event, refresh)),
+      ...['chat_sessions_changed', 'annotation_chat_changed', 'direct_chat_changed'].map(event => subscribe(event, payload => {
+        if (['read', 'recall'].includes(payload?.kind)) refresh()
+      })),
+      subscribe('notification', payload => {
+        if (isChatMentionNotification(payload?.notification)) refresh()
+      }),
+    ]
+    timer = setInterval(refresh, 60000 + Math.floor(Math.random() * 10000))
   })
   onBeforeUnmount(() => {
     cancel()
+    scheduler?.stop()
     clearInterval(timer)
     cleanup.forEach(fn => fn())
   })

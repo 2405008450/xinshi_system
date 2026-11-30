@@ -111,6 +111,33 @@ def test_session_directory_sql_count_does_not_grow_with_conversations(environmen
     assert len(direct_rows) == 3 and all(row['last_message'] for row in direct_rows)
 
 
+def test_scoped_directory_keeps_personal_mention_count_after_read(environment):
+    from annotation_models import AnnotationProject
+    from models import AnnotationChatMember
+    from routers.chat_sessions import PreferenceRequest, preferences, session_updates
+    from schemas import AnnotationProjectChatMessageCreate
+    import annotation_chat_service as annotation
+
+    db, (author, reader, *_), _ = environment
+    project = AnnotationProject(id=uuid4(), order_no='SCOPED-' + uuid4().hex[:8], project_name='增量目录')
+    db.add(project)
+    db.flush()
+    db.add_all(AnnotationChatMember(project_id=project.id, user_id=user.id, following=True, last_read_sequence=0)
+               for user in (author, reader))
+    db.commit()
+    message = annotation.send_message(db, project.id, author, AnnotationProjectChatMessageCreate(
+        content='请确认', mentioned_user_ids=[reader.id]))
+    key = f'annotation:{project.id}'
+    first = session_updates(db, reader, keys=key)
+    assert first['mention_session_counts'] == [{'key': key, 'count': 1}]
+    assert first['items'][0]['mention_unread'] == 1
+    preferences('annotation', project.id, PreferenceRequest(read_message_id=message.id, pinned=True), db, reader)
+    updated = session_updates(db, reader, keys=key)
+    assert updated['mention_session_counts'] == first['mention_session_counts']
+    assert updated['items'][0]['mention_unread'] == 0
+    assert updated['items'][0]['pinned'] is True
+
+
 def test_pair_idempotency_concurrency_and_member_access(environment):
     db, users, engine = environment
     import direct_chat_service as service

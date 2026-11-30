@@ -47,11 +47,17 @@ def eligible(db):
     return db.query(AppUser).filter(AppUser.is_active.is_(True), AppUser.is_deleted.is_(False),department_condition(db,tasks.TECHNICAL_DEPARTMENTS))
 
 @catalog_cached
-def specs(db):
+def specs(db, room_ids=None):
     if not ready(db): return {}
+    query = db.query(TaskConversation, tasks.DevelopmentTask).join(tasks.DevelopmentTask, tasks.DevelopmentTask.id == TaskConversation.task_id)
+    if room_ids is not None:
+        query = query.filter(TaskConversation.room_id.in_(room_ids))
+    rows = query.all()
+    if not rows:
+        return {}
     from technical_task_management import numbers
     task_numbers=numbers(db)
-    return {str(link.room_id):dict(id=str(link.room_id),name=f"{task_numbers.get(task.id,'')} · {task.name}"[:80],parent_key=ROOT_ID,technical_task_id=str(task.id)) for link,task in db.query(TaskConversation,tasks.DevelopmentTask).join(tasks.DevelopmentTask,tasks.DevelopmentTask.id==TaskConversation.task_id)}
+    return {str(link.room_id):dict(id=str(link.room_id),name=f"{task_numbers.get(task.id,'')} · {task.name}"[:80],parent_key=ROOT_ID,technical_task_id=str(task.id)) for link,task in rows}
 
 def snapshots(db):
     if not ready(db): return {}

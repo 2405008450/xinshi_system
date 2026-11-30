@@ -107,15 +107,15 @@ def history_query(db,user,keyword='',*,project_type=None,project_status=None,pro
         import discussion_chat_service as discussion
         from discussion_chat_models import DiscussionMessage as Message, DiscussionMention as Mention, DiscussionMember as Member
         from chat_session_category_models import ChatSessionCategory
-        room_specs=discussion.room_specs(db)
-        if scope is not None:
-            room_ids = {str(uid) for uid in scope['discussion']}
-            room_specs = [room for room in room_specs if room['id'] in room_ids]
+        room_ids = tuple(sorted(scope['discussion'])) if scope is not None else (project_id,) if project_id else None
+        room_specs = discussion.room_specs(db, room_ids)
         visible=[__import__('uuid').UUID(room['id']) for room in discussion.visible_room_specs(db,user,room_specs)]
         query=db.query(Message).join(Mention,Mention.message_id==Message.id).join(Member,and_(Member.room_id==Message.room_id,Member.user_id==user.id)).outerjoin(ChatSessionCategory,ChatSessionCategory.id==Message.room_id).filter(Mention.user_id==user.id,Message.room_id.in_(visible),Message.recalled_at.is_(None))
         if project_id:query=query.filter(Message.room_id==project_id)
         titles={__import__('uuid').UUID(room['id']):room['name'] for room in room_specs}
-        title=func.coalesce(ChatSessionCategory.name,case(titles,value=Message.room_id,else_=literal('讨论会话')))
+        fallback_title = literal('讨论会话')
+        title = func.coalesce(ChatSessionCategory.name,
+                              case(titles, value=Message.room_id, else_=fallback_title) if titles else fallback_title)
         if keyword.strip():
             from search_matching import keyword_contains
             query=query.filter(keyword_any([title,Message.content,Message.sender_name],keyword))

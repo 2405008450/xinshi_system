@@ -8,8 +8,10 @@ import { subscribe } from '@/utils/realtimeSocket'
 import { createVisiblePolling } from '@/utils/visiblePolling'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import { showDesktopNotification } from '@/utils/desktopNotifications'
-import { isChatNotification, isChatMentionNotification, CONVERSATION_NOTIFICATION_TYPES } from '@/utils/notificationChannels'
+import { CHAT_NOTIFICATION_TYPES, isChatNotification, isChatMentionNotification, CONVERSATION_NOTIFICATION_TYPES } from '@/utils/notificationChannels'
 import { notificationAcknowledgements } from '@/utils/notificationAcknowledgements'
+
+const mentionTypes = CHAT_NOTIFICATION_TYPES.filter(type => type.endsWith('_mention'))
 
 /** 聊天独立承接留言、提及和群邀请，通知铃铛仅负责业务提醒。 */
 export function useChatNotifications() {
@@ -70,7 +72,8 @@ export function useChatNotifications() {
       const items = []
       // 重连期间可能超过一页；一直读取到上次基线，避免仅取最新十条漏消息。
       for (let skip = 0; ; skip += 100) {
-        const rows = await getNotifications({ channel: 'chat', limit: 100, skip, ...(!feed.initialized ? { unread_only: true } : {}) }, { signal: current.signal })
+        const rows = await getNotifications({ channel: 'chat', notification_types: mentionTypes, limit: 100, skip,
+          ...(!feed.initialized ? { unread_only: true } : {}) }, { signal: current.signal })
         if (disposed || version !== generation || actor !== localStorage.getItem('user_id')) return
         const page = (Array.isArray(rows) ? rows : []).filter(isChatNotification)
         items.push(...page)
@@ -92,7 +95,8 @@ export function useChatNotifications() {
       if (item && (isChatNotification(item) || isConversationNotice(item)) && remember(item.id)) display(item)
     }))
     cleanups.push(subscribe('connected', () => poll(true)))
-    for (const event of ['chat_sessions_changed', 'annotation_chat_changed', 'direct_chat_changed', 'chat_remote_message_changed', 'chat_realtime_recovered', 'chat_mention_changed']) {
+    // 普通消息由会话实时链路更新，只有提及和重连需要补查桌面提醒。
+    for (const event of ['chat_realtime_recovered', 'chat_mention_changed']) {
       cleanups.push(subscribe(event, () => eventRefresh.schedule()))
     }
     cleanups.push(subscribe('foreground', () => poll(true, true)))

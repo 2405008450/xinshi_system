@@ -5,7 +5,7 @@ import { useProjectChatDock, refreshOpenAnnotationStatuses } from '@/composables
 import { applySessionCategories } from '@/composables/useChatSessionCategories'
 import { useChatTopics } from '@/composables/useChatTopics'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
-import { isChatNotification, CONVERSATION_NOTIFICATION_TYPES } from '@/utils/notificationChannels'
+import { isChatNotification } from '@/utils/notificationChannels'
 const { refresh: refreshTopics } = useChatTopics()
 
 const sessions = ref([])
@@ -20,6 +20,7 @@ let users = 0
 let timer = 0
 let refreshScheduler
 let updateScheduler
+let initialTimer
 let retryTimer
 let retryPending = false
 let cleanup = []
@@ -27,19 +28,25 @@ let generation = 0
 let controller
 let updateController
 let catalogUserId
+let mentionCounts
 const pendingSessions = new Set()
 let lastSuccessfulRefresh = 0
 const RATE_LIMIT_STALE_MS = 60000
+const SESSION_INITIAL_DELAY_MS = 200
+const SESSION_INITIAL_JITTER_MS = 4000
 const SESSION_UPDATE_BATCH_SIZE = 12
 const SESSION_UPDATE_MIN_INTERVAL_MS = 8000
 const SESSION_UPDATE_DELAY_MS = 1000
 const SESSION_UPDATE_JITTER_MS = 2000
+const SESSION_FULL_CALIBRATION_MS = 180000
 
 function refresh(options = {}) {
   if (!refreshScheduler) return Promise.resolve()
   if (queueSessionUpdate(options)) {
     return Promise.resolve()
   }
+  window.clearTimeout(initialTimer)
+  initialTimer = undefined
   if (options?.force === true) {
     // 前台恢复时旧连接可能已挂起；废弃旧响应，恢复请求与随后的连接事件仍合并。
     ++generation
@@ -50,7 +57,7 @@ function refresh(options = {}) {
     refreshScheduler.stop()
     refreshScheduler = createScheduler()
   }
-  return refreshScheduler.schedule()
+  return refreshScheduler.schedule({ immediate: options?.immediate === true })
 }
 
 function queueSessionUpdate(event) {
@@ -66,11 +73,12 @@ function queueSessionUpdate(event) {
 }
 
 function refreshForStateEvent(event) {
-  if (!event?.membersChanged && ['message', 'read', 'state'].includes(event?.kind) && queueSessionUpdate(event)) return
+  if (!event?.membersChanged && queueSessionUpdate(event)) return
   void refresh()
 }
 function createScheduler() {
   return createCoalescedRefresh(fetchSessions, {
+    debounceMs: 800 + Math.floor(Math.random() * 1200),
     visible: () => document.visibilityState !== 'hidden',
   })
 }
@@ -103,6 +111,28 @@ function applySessions(rows, updatedKeys) {
   })
 }
 
+function applyMentionCounts(rows, keys) {
+  if (!Array.isArray(rows) || (keys && !mentionCounts)) return
+  if (keys) keys.forEach(key => mentionCounts.delete(key))
+  else mentionCounts = new Map()
+  for (const { key, count } of rows) mentionCounts.set(key, count)
+  mentionHistoryTotal.value = [...mentionCounts.values()].reduce((sum, count) => sum + count, 0)
+  annotationMentionCounts.value = [...mentionCounts].filter(([key]) => key.startsWith('annotation:'))
+    .map(([key, count]) => ({ projectId: key.slice('annotation:'.length), count }))
+}
+
+function updatePreferences({ projectType, projectId }, result) {
+  const key = `${projectType}:${projectId}`
+  if (catalogUserId === localStorage.getItem('user_id')) {
+    const preferences = Object.fromEntries(['pinned', 'starred'].filter(field => typeof result?.[field] === 'boolean')
+      .map(field => [field, result[field]]))
+    if (Object.keys(preferences).length) {
+      sessions.value = sessions.value.map(row => row.key === key ? { ...row, ...preferences } : row)
+    }
+  }
+  return refresh({ projectType, projectId })
+}
+
 async function fetchSessionUpdates() {
   const userId = localStorage.getItem('user_id')
   if (controller || !userId || userId !== catalogUserId || !pendingSessions.size) return
@@ -121,8 +151,11 @@ async function fetchSessionUpdates() {
       else merged.delete(key)
     }
     applySessions([...merged.values()], keys)
-  } catch {
-    // 周期校准和连接恢复会补齐目录。单次局部读取失败不挤占全量目录配额。
+    applyMentionCounts(data.mentionSessionCounts, keys)
+  } catch (cause) {
+    if (!current.signal.aborted && transientFailure(cause) && userId === localStorage.getItem('user_id')) {
+      keys.forEach(key => pendingSessions.add(key))
+    }
   } finally {
     if (updateController === current) updateController = undefined
     if (users && userId === catalogUserId && userId === localStorage.getItem('user_id')) {
@@ -154,6 +187,8 @@ async function fetchSessions() {
     phaseOneEnabled.value = !!data.phaseOneEnabled
     mentionHistoryTotal.value = data.mentionHistoryTotal || 0
     annotationMentionCounts.value = data.annotationMentionCounts || []
+    mentionCounts = undefined
+    applyMentionCounts(data.mentionSessionCounts)
     error.value = ''
     void refreshOpenAnnotationStatuses(sessions.value).catch(() => {})
   } catch (cause) {
@@ -162,7 +197,7 @@ async function fetchSessions() {
       if (!retry && transientFailure(cause)) {
         const retryAfter = Number(cause.response?.headers?.['retry-after'])
         const delay = Math.max(1000, Math.min(10000, (retryAfter || 1) * 1000))
-          + (rateLimited ? Math.floor(Math.random() * 1500) : 0)
+          + (rateLimited ? Math.floor(Math.random() * 3000) : 0)
         retryTimer = window.setTimeout(() => {
           retryTimer = undefined
           if (version === generation && userId === localStorage.getItem('user_id')) {
@@ -191,14 +226,17 @@ function start() {
     minIntervalMs: SESSION_UPDATE_MIN_INTERVAL_MS,
     visible: () => document.visibilityState !== 'hidden',
   })
-  refreshScheduler.schedule({ immediate: true })
+  // 后台预取分散到不同时间，用户主动打开会话时可以立即读取。
+  initialTimer = window.setTimeout(() => {
+    initialTimer = undefined
+    void refreshScheduler.schedule({ immediate: true })
+  }, SESSION_INITIAL_DELAY_MS + Math.floor(Math.random() * SESSION_INITIAL_JITTER_MS))
   refreshTopics().catch(() => {})
   ensureConnected()
   cleanup = [
     subscribe('annotation_chat_changed', refreshForStateEvent),
     subscribe('direct_chat_changed', refreshForStateEvent),
     subscribe('chat_sessions_changed', refreshForStateEvent),
-    subscribe('chat_message_acknowledgement', refresh),
     subscribe('chat_conversation_removed', event => {
       window.dispatchEvent(new CustomEvent('chat-conversation-access-denied', { detail: { projectType: event.projectType, projectId: event.projectId } }))
       refresh()
@@ -206,26 +244,29 @@ function start() {
     subscribe('chat_topics_changed', () => refreshTopics(true).catch(() => {})),
     subscribe('chat_message', event => queueSessionUpdate(event)),
     subscribe('chat_remote_message_changed', refreshForStateEvent),
-    subscribe('chat_mention_changed', refresh),
+    subscribe('chat_mention_changed', refreshForStateEvent),
     subscribe('chat_realtime_recovered', refresh),
     subscribe('notification', payload => {
       const item = payload?.notification
-      const type = String(item?.notification_type || '').trim().toLowerCase()
-      if (CONVERSATION_NOTIFICATION_TYPES.includes(type) ||
-        (isChatNotification(item) && (type.endsWith('_mention') || type.endsWith('_invite')))) void refresh()
-      else if (isChatNotification(item)) queueSessionUpdate({
-        projectType: item.related_project_type, projectId: item.related_entity_id || item.related_project_id,
-      })
+      if (!isChatNotification(item)) return
+      if (String(item.notification_type || '').toLowerCase().endsWith('_invite')) void refresh()
+      else queueSessionUpdate({ projectType: item.related_project_type, projectId: item.related_entity_id || item.related_project_id })
     }),
-    subscribe('connected', refresh),
-    subscribe('foreground', () => refresh({ force: true })),
+    subscribe('connected', () => {
+      if (initialTimer === undefined && !controller) void refresh()
+    }),
+    subscribe('foreground', () => {
+      if (initialTimer !== undefined) return
+      if (Date.now() - lastSuccessfulRefresh >= SESSION_FULL_CALIBRATION_MS) void refresh()
+      else if (pendingSessions.size) void updateScheduler.schedule()
+    }),
   ]
   // 实时事件继续合并刷新；跨环境仍以较低频率兜底，避免所有客户端同时请求。
   timer = window.setInterval(() => {
-    if (document.visibilityState === 'hidden' || Date.now() - lastSuccessfulRefresh < 55000) return
+    if (document.visibilityState === 'hidden' || Date.now() - lastSuccessfulRefresh < SESSION_FULL_CALIBRATION_MS) return
     void refresh()
     refreshTopics().catch(() => {})
-  }, 60000 + Math.floor(Math.random() * 10000))
+  }, SESSION_FULL_CALIBRATION_MS + Math.floor(Math.random() * 15000))
 }
 
 function stop() {
@@ -240,8 +281,11 @@ function stop() {
   updateController?.abort()
   updateController = undefined
   cancelRetry()
+  window.clearTimeout(initialTimer)
+  initialTimer = undefined
   pendingSessions.clear()
   catalogUserId = undefined
+  mentionCounts = undefined
   retryPending = false
   lastSuccessfulRefresh = 0
   sessions.value = []
@@ -266,5 +310,5 @@ export function useAnnotationFollowed() {
     users -= 1
     stop()
   })
-  return { followed, sessions, total, mentionTotal, mentionHistoryTotal, annotationMentionCounts, phaseOneEnabled, error, refresh }
+  return { followed, sessions, total, mentionTotal, mentionHistoryTotal, annotationMentionCounts, phaseOneEnabled, error, refresh, updatePreferences }
 }

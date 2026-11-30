@@ -246,7 +246,7 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
         publish(db, project_id, 'message', message.id)
         if reply_settled:
             from chat_receipt_read import notify_settled
-            notify_settled(user.id)
+            notify_settled(user.id, 'annotation', project_id)
         from project_chat_crud import _broadcast_live_message
         _broadcast_live_message(db, message, 'annotation')
         notify_state(user.id, project_id)

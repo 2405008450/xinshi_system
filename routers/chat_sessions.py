@@ -85,27 +85,31 @@ class ConversationInviteWrite(BaseModel):
 
 
 def _require_participant_scope(db, user, kind, conversation_id):
-    from chat_access_service import require_member
-    require_member(db, kind, conversation_id, user)
     if kind == 'discussion':
         import discussion_chat_service
-        discussion_chat_service.require_room(db, user, conversation_id)
-    elif not annotation.can_view(db, user):
+        return discussion_chat_service.require_room(db, user, conversation_id)
+    from chat_access_service import require_member
+    require_member(db, kind, conversation_id, user)
+    if not annotation.can_view(db, user):
         raise HTTPException(403, '没有项目沟通权限')
 
 
 @router.get('/conversations/{kind}/{conversation_id}/participants')
 def conversation_participants(kind: Literal['annotation', 'translation', 'discussion'], conversation_id: UUID,
                               db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    _require_participant_scope(db, user, kind, conversation_id)
+    room = _require_participant_scope(db, user, kind, conversation_id)
     from chat_access_service import member_ids
     ids = member_ids(db, kind, conversation_id)
     users = db.query(AppUser).order_by(AppUser.full_name, AppUser.username).all()
     import discussion_chat_service
-    room = discussion_chat_service.require_room(db, user, conversation_id) if kind == 'discussion' else None
-    eligible = [row for row in users if row.is_active and (discussion_chat_service.can_view_room(db, row, room) if kind == 'discussion' else annotation.can_view(db, row))]
+    candidates = [row for row in users if row.is_active and row.id not in ids]
+    if room is None:
+        allowed = annotation.project_chat_eligible_ids(db, {row.id for row in candidates}, allow_annotation_department=True)
+        eligible = [row for row in candidates if row.id in allowed]
+    else:
+        eligible = [row for row in candidates if discussion_chat_service.can_view_room(db, row, room)]
     item = lambda row: dict(id=row.id, name=row.full_name or row.username, username=row.username)
-    return dict(members=[item(row) for row in users if row.id in ids], eligible_users=[item(row) for row in eligible if row.id not in ids])
+    return dict(members=[item(row) for row in users if row.id in ids], eligible_users=[item(row) for row in eligible])
 
 
 @router.get('/conversations/{kind}/{conversation_id}/work-report-context')
@@ -129,12 +133,11 @@ def conversation_progress_context(kind: Literal['annotation','translation','disc
 @router.post('/conversations/{kind}/{conversation_id}/invitations')
 def conversation_invite(kind: Literal['translation', 'discussion'], conversation_id: UUID, payload: ConversationInviteWrite,
                         db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    _require_participant_scope(db, user, kind, conversation_id)
+    room = _require_participant_scope(db, user, kind, conversation_id)
     if not payload.user_ids or len(payload.user_ids) > 1000:
         raise HTTPException(422, '每次请选择1至1000位人员')
     targets = db.query(AppUser).filter(AppUser.id.in_(set(payload.user_ids)), AppUser.is_active.is_(True)).all()
     import discussion_chat_service
-    room = discussion_chat_service.require_room(db, user, conversation_id) if kind == 'discussion' else None
     if len(targets) != len(set(payload.user_ids)) or any(not (discussion_chat_service.can_view_room(db, target, room) if kind == 'discussion' else annotation.can_view(db, target)) for target in targets):
         raise HTTPException(422, '邀请对象已停用或没有相应模块权限')
     from chat_access_service import MEMBERS
@@ -403,9 +406,10 @@ def session_updates(db: Session = Depends(get_db), user: AppUser = Depends(get_c
         raise HTTPException(422, '会话标识无效') from None
 
     rows = session_rows(db, user, phase_one_ready(db), recent_only=True, scope=scope)
+    mention_stats = mention_session_statistics(db, user, scope=scope)
     if rows:
-        decorate_mention_sessions(db, user, rows, mention_session_statistics(db, user, scope=scope))
-    return {'items': rows}
+        decorate_mention_sessions(db, user, rows, mention_stats)
+    return {'items': rows, 'mention_session_counts': mention_session_counts(mention_stats)}
 
 
 @catalog_read
@@ -418,7 +422,13 @@ def sessions(db, user, *, recent_only=False):
     decorate_mention_sessions(db, user, rows, mention_stats)
     return {'phase_one_enabled': ready, 'items': rows, 'session_categories': session_categories.catalog(db, user),
             'total': sum(row['unread'] for row in rows), 'mention_history_total': history_total,
-            'annotation_mention_counts': annotation_counts, 'mention_total': sum(row['mention_unread'] for row in rows)}
+            'annotation_mention_counts': annotation_counts, 'mention_session_counts': mention_session_counts(mention_stats),
+            'mention_total': sum(row['mention_unread'] for row in rows)}
+
+
+def mention_session_counts(stats):
+    return [{'key': f'{kind}:{project_id}', 'count': count}
+            for (kind, project_id), (count, _stamp) in stats.items()]
 
 
 def session_rows(db, user, ready, *, recent_only, scope=None):

@@ -1,4 +1,4 @@
-"""公众号先执行、后通知全体；复用通知批次与执行回执表，不改写历史快照。"""
+"""公众号执行说明与回执；仅通知指定执行人及发送人，不再自动发送全体广播，保留历史广播记录读取兼容。"""
 from uuid import UUID
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -7,7 +7,7 @@ from resource_request_dispatch_models import (
     ResourceRequestDispatch as Batch, ResourceRequestDispatchRecipient as Recipient,
     ResourceRequestExecutionReply as Reply,
 )
-from resource_request_dispatch_kinds import PUBLIC_BROADCAST_KIND, LABELS
+from resource_request_dispatch_kinds import PUBLIC_BROADCAST_KIND
 from resource_request_send_history import stamp
 from business_time import business_now
 
@@ -62,18 +62,5 @@ def execute(db, user, batch_id: UUID, payload: PublicExecutionWrite):
                  idempotency_key=payload.idempotency_key))
     recipient.processed_at = business_now()
     publish(db, [candidate.sender_id], f'{user.full_name or user.username} · 公众号执行说明', candidate)
-    # 同一需求锁保证两位执行人同时提交或重试时，全体只收到一批通知。
-    if not broadcast(db, candidate):
-        targets = [p.id for p in db.query(AppUser).filter(
-            AppUser.is_active.is_(True), AppUser.is_deleted.is_(False))]
-        row = Batch(request_id=candidate.request_id, sender_id=candidate.sender_id,
-                    kind=PUBLIC_BROADCAST_KIND, idempotency_key=f'public-broadcast:{batch_id}',
-                    snapshot={**candidate.snapshot, 'original_dispatch_id': str(batch_id),
-                              'public_execution_content': content,
-                              'public_executed_by': user.full_name or user.username})
-        db.add(row)
-        db.flush()
-        db.add_all([Recipient(dispatch_id=row.id, user_id=uid) for uid in targets])
-        publish(db, targets, LABELS[PUBLIC_BROADCAST_KIND], row)
     commit(db)
     return detail(db, user, batch_id)

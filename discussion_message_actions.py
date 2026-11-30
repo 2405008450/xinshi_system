@@ -1,9 +1,11 @@
 from fastapi import HTTPException
 from sqlalchemy import inspect
+from chat_catalog_read import catalog_cached
 from discussion_chat_models import DiscussionMessageAction as Action
 from chat_time import now, api_time
 
 
+@catalog_cached
 def ready(db):
     return inspect(db.connection()).has_table(Action.__tablename__)
 

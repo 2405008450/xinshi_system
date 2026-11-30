@@ -272,7 +272,8 @@ from routers import editor_screenshots
 app.include_router(editor_screenshots.router)
 app.add_middleware(EditorScreenshotMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-app.add_middleware(DatabaseRequestCapacityMiddleware, transfer_limit=4, chat_send_reserve=4, chat_catalog_limit=4)
+app.add_middleware(DatabaseRequestCapacityMiddleware, transfer_limit=4, chat_send_reserve=4,
+                   chat_catalog_limit=4, chat_catalog_waiters=12)
 
 
 @app.middleware("http")

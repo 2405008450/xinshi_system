@@ -21,7 +21,7 @@ def is_chat_message_send(method, path):
 
 class DatabaseRequestCapacityMiddleware:
     def __init__(self, app, limit=None, transfer_limit=0, queue_timeout=None,
-                 chat_send_reserve=0, chat_catalog_limit=0):
+                 chat_send_reserve=0, chat_catalog_limit=0, chat_catalog_waiters=0, chat_catalog_queue_timeout=1.25):
         self.app = app
         if limit is None:
             size = int(engine_options.get('pool_size', 5))
@@ -40,6 +40,9 @@ class DatabaseRequestCapacityMiddleware:
         reserve = min(chat_send_reserve, max(0, ordinary_limit - 1))
         self.non_send_capacity = anyio.CapacityLimiter(ordinary_limit - reserve) if reserve else None
         self.catalog_capacity = anyio.CapacityLimiter(min(chat_catalog_limit, ordinary_limit - reserve)) if chat_catalog_limit else None
+        self.catalog_admission = (anyio.CapacityLimiter(self.catalog_capacity.total_tokens + chat_catalog_waiters)
+                                  if self.catalog_capacity and chat_catalog_waiters else self.catalog_capacity)
+        self.catalog_queue_timeout = min(self.queue_timeout, chat_catalog_queue_timeout)
 
     @staticmethod
     def is_transfer(scope):
@@ -56,6 +59,7 @@ class DatabaseRequestCapacityMiddleware:
         path = scope.get('path', '').rstrip('/')
         method = scope.get('method')
         is_catalog = method == 'GET' and path in {'/chat/sessions', '/chat/sessions/history'}
+        queued_catalog = is_catalog and self.catalog_admission is not self.catalog_capacity
         is_send = is_chat_message_send(method, path)
         if path in auth_paths:
             capacities = [self.auth_capacity]
@@ -68,21 +72,26 @@ class DatabaseRequestCapacityMiddleware:
             capacities.append(self.capacity)
 
         async with AsyncExitStack() as acquired:
-            if is_catalog and self.catalog_capacity:
+            if is_catalog and self.catalog_admission:
                 try:
-                    self.catalog_capacity.acquire_nowait()
+                    self.catalog_admission.acquire_nowait()
                 except anyio.WouldBlock:
                     return await self.reject(send, 429, b'3', '会话目录繁忙，请稍后刷新')
-                acquired.callback(self.catalog_capacity.release)
-            with anyio.move_on_after(self.queue_timeout) as waiting:
+                acquired.callback(self.catalog_admission.release)
+            with anyio.move_on_after(self.catalog_queue_timeout if queued_catalog else self.queue_timeout) as waiting:
+                if queued_catalog:
+                    # 先排目录专属队列，排队时不占用业务和消息发送名额。
+                    await acquired.enter_async_context(self.catalog_capacity)
                 for capacity in capacities:
                     await acquired.enter_async_context(capacity)
-            if waiting.cancel_called:
-                return await self.reject(send, 503, b'1', '服务繁忙，请稍后重试')
             # 响应体发送和依赖清理结束后才归还名额。
             metrics = current_metrics()
             if metrics is not None:
                 metrics.capacity_wait_ms += (perf_counter() - started) * 1000
+            if waiting.cancel_called:
+                if queued_catalog:
+                    return await self.reject(send, 429, b'3', '会话目录繁忙，请稍后刷新')
+                return await self.reject(send, 503, b'1', '服务繁忙，请稍后重试')
             await self.app(scope, receive, send)
 
     @staticmethod
