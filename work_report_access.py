@@ -229,6 +229,8 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
         for day, people in people_by_day.items()
     }
     report_clocks = report_clock_times_for(db, {(row.user_id, row.report_date) for row in rows})
+    from work_report_search import report_search_matches
+    search_matches = report_search_matches(db, rows, content_keyword)
     return {'total': total, 'idle_over_limit_count': over_limit_count, 'items': [{
         'id': row.id, 'user_name': row.user.full_name or row.user.username, 'report_date': row.report_date,
         'user_id': row.user_id,
@@ -241,6 +243,7 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
         'idle_minutes': declared_minutes(row.idle_declaration),
         'has_lunch_work': any((item.display_metadata or {}).get('lunch_overtime') is True for item in row.items),
         **period_totals[row.id],
+        **search_matches.get(row.id, {}),
     } for row in rows]}
 
 

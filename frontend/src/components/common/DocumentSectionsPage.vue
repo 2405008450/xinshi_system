@@ -55,11 +55,11 @@
       <el-empty v-else-if="searched && !searching" description="未找到匹配的栏目或内容" :image-size="88" />
       <el-empty v-else-if="!searching" description="输入关键词后开始搜索" :image-size="88" />
       <el-pagination
-        v-if="searchPagination.total > searchPagination.limit"
+        v-if="searchPagination.total > 0"
         v-model:current-page="searchPagination.page"
-        :page-size="searchPagination.limit"
+        v-model:page-size="searchPagination.limit" :page-sizes="[10, 20, 50]" @size-change="searchPagination.page=1;runSearch(false, false)"
         :total="searchPagination.total"
-        layout="total, prev, pager, next, jumper"
+        layout="total, sizes, prev, pager, next, jumper"
         @current-change="runSearch(false, false)"
       />
     </section>

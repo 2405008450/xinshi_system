@@ -25,6 +25,7 @@
         </div>
         <el-alert v-if="stats.undated_count" :title="`${stats.undated_count} 条记录未填写咨询时间，已计入${confirmedOnly ? '成交汇总' : '分类汇总'}，未计入日期趋势。`" type="info" :closable="false" />
         <h4>{{ dimensionTitle }}{{ confirmedOnly ? '成交分布' : '分布' }} <small>点击分类查看{{ confirmedOnly ? '成交明细' : '咨询记录' }}</small></h4>
+        <ProjectStatusPie :title="dimensionTitle+'分布'" unit="条咨询" :columns="pieColumns" :counts="pieCounts" @select="slice=>selectSource(stats.sources[Number(slice.key)].source)"/>
         <el-table :data="stats.sources" stripe max-height="360" empty-text="暂无咨询统计数据">
           <el-table-column :label="dimensionTitle" min-width="180">
             <template #default="{ row }"><el-button link type="primary" :disabled="loading" @click="selectSource(row.source)">{{ dimensionLabel(row.source) }}</el-button></template>
@@ -75,13 +76,15 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="loadRecords" />
+      <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="loadRecords"  @size-change="page=1;loadRecords()"/>
     </template>
   </section>
 </template>
 
 <script setup>
+const listPageSize = ref(20)
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ProjectStatusPie from './ProjectStatusPie.vue'
 import CustomerSourceAiPanel from './CustomerSourceAiPanel.vue'
 import { getCustomerSourceRecords, getCustomerSourceSummary } from '@/api/customerSources'
 import { formatBusinessDateTimeMinute } from '@/utils/dateTime'
@@ -101,6 +104,8 @@ const aiVisible = ref(false)
 const dateRange = ref(null)
 const emptyStats = () => ({ total: 0, client_count: 0, sources: [], periods: [], undated_count: 0 })
 const stats = ref(emptyStats())
+const pieColumns=computed(()=>stats.value.sources.map((row,index)=>({key:String(index),label:dimensionLabel(row.source)||'未知'})))
+const pieCounts=computed(()=>Object.fromEntries(stats.value.sources.map((row,index)=>[String(index),{count:Number(row.count)||0}])))
 const combinationTypes = computed(() => [...new Set(stats.value.sources.map(item => item.values[0]))].map(type => ({ type })))
 const combinationStatuses = computed(() => [...new Set(stats.value.sources.map(item => item.values[1]))])
 const combinationCount = (type, status) => stats.value.sources.find(item => item.values[0] === type && item.values[1] === status)?.count || 0
@@ -137,7 +142,7 @@ const periodCount = (row, key) => Object.hasOwn(row.sources, key) ? row.sources[
 const periodLabel = value => granularity.value === 'month' ? value.slice(0, 7) : granularity.value === 'week' ? `${value} 起一周` : value
 const baseParams = () => ({ ...(!props.customerMode ? { dimension: props.dimension } : {}), ...(dateRange.value?.length === 2 ? { start: dateRange.value[0], end: dateRange.value[1] } : {}) })
 function recordParams() {
-  const params = { ...baseParams(), page: page.value, page_size: 20 }
+  const params = { ...baseParams(), page: page.value, page_size:listPageSize.value }
   if (selectedSource.value !== null) params.source = selectedSource.value
   if (selectedPeriod.value) {
     const start = selectedPeriod.value

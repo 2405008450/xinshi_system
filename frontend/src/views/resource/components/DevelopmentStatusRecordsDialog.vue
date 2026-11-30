@@ -26,7 +26,7 @@
       <DevelopmentRecordsTable column-settings-key="resource-development-status-records" ref="tableRef" :rows="rows" :options="options" :selected-columns="selectedColumns" :column-filters="columnFilters" :page="page" :page-size="pageSize" :loading="loading" height="100%" cross-date
         @column-filter="setColumnFilter" @text-input="columnTextInput" @query="query" @edit="(row, channel, status) => $emit('edit', row, channel, status)" @saved="$emit('saved')" />
     </div>
-    <template #footer><div class="status-records-footer"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50, 100]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="sizeChanged" @current-change="pageChanged" /><el-button @click="visible = false">关闭</el-button></div></template>
+    <template #footer><div class="status-records-footer"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="sizeChanged" @current-change="pageChanged" /><el-button @click="visible = false">关闭</el-button></div></template>
   </DraggableFormDialog>
 </template>
 

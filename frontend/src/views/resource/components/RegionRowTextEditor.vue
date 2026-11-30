@@ -19,10 +19,11 @@
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
       </AppForm>
     </div>
-    <template #footer><el-pagination v-if="form.entries.length>10" v-model:current-page="page" :page-size="10" :total="form.entries.length" layout="total,prev,pager,next" /><span>未勾选的字保留。</span><el-button @click="visible=false">取消</el-button><el-button type="primary" @click="submit">保存并重新匹配</el-button></template>
+    <template #footer><el-pagination v-if="form.entries.length > 0" v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="form.entries.length" layout="sizes, total,prev,pager,next"  @size-change="page=1"/><span>未勾选的字保留。</span><el-button @click="visible=false">取消</el-button><el-button type="primary" @click="submit">保存并重新匹配</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import { ref,reactive,computed,nextTick } from 'vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
@@ -30,7 +31,7 @@ import { prepareRegionSource,removeRegionCharacters } from '@/utils/regionMatchI
 const props=defineProps({columns:{type:Array,default:()=>[]},rules:{type:Object,default:()=>({})}})
 const emit=defineEmits(['apply'])
 const visible=ref(false),bodyRef=ref(),error=ref(''),form=reactive({entries:[]})
-const page=ref(1),visibleEntries=computed(()=>form.entries.slice((page.value-1)*10,page.value*10))
+const page=ref(1),visibleEntries=computed(()=>form.entries.slice((page.value-1)*listPageSize.value,page.value*listPageSize.value))
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,locateDialogFieldByLabel,clearFieldSearch}=useDialogFieldSearch(bodyRef)
 function edited(entry,column){return removeRegionCharacters(entry.values[column],entry.removed[column])}
 function restore(entry,column){entry.values[column]=entry.original[column];entry.removed[column]=[]}

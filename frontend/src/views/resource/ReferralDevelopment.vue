@@ -49,7 +49,7 @@
       <el-table-column v-if="!deleteMode" label="操作" fixed="right" width="185"><template #default="{ row }"><el-button v-if="row.can_edit" link type="primary" @click="editorRef.open(row)">编辑</el-button><el-button v-if="row.can_edit" link type="primary" @click="editorRef.open(row, 'payment')">{{ row.payment_status === 'paid' ? '更正付款' : '登记付款' }}</el-button><span v-if="!row.can_edit" class="referral-muted">只读</span></template></el-table-column>
     </OrderedTableColumns>
 </el-table>
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="[10,20,50,100]" :total="pagination.total" layout="total, sizes, prev, pager, next, jumper" @current-change="pageChanged" @size-change="sizeChanged" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="[10, 20, 50]" :total="pagination.total" layout="total, sizes, prev, pager, next, jumper" @current-change="pageChanged" @size-change="sizeChanged" />
     <ReferralRecordEditor ref="editorRef" @saved="recordSaved" />
   </el-card>
 </template>

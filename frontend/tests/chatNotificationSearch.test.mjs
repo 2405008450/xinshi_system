@@ -41,7 +41,7 @@ test('输入400ms后查询，清空立即查询；取消旧请求并拒绝旧响
 test('翻页保持筛选，重置清空全部条件并回到第一页',async()=>{
  const {feed,requests}=setup();feed.filters.keyword='编号';feed.filters.readStatus='read'
  const initial=feed.query();requests[0].resolve({items:[],total:90});await initial
- feed.page.value=2;const next=feed.pageChanged();assert.equal(requests[1].params.skip,30);assert.equal(requests[1].params.keyword,'编号')
+ feed.page.value=2;const next=feed.pageChanged();assert.equal(requests[1].params.skip,20);assert.equal(requests[1].params.keyword,'编号')
  requests[1].resolve({items:[],total:90});await next
  const reset=feed.reset();assert.equal(requests[2].params.skip,0);assert.equal(requests[2].params.keyword,undefined);assert.equal(requests[2].params.read_status,'all')
  requests[2].resolve({items:[],total:0});await reset

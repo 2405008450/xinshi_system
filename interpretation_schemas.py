@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from path_security import validate_managed_path
 from language_catalog import normalize_language_label
 from schemas import ProjectRoleAssignmentInput, ProjectRoleAssignmentResponse
-from interpretation_finance_schemas import InterpretationProjectFinanceDraft
+from interpretation_finance_schemas import InterpretationProjectFinanceDraft, Overtime
 
 
 PROJECT_TYPE_LABELS = {
@@ -159,6 +159,8 @@ class InterpretationInterpreterInput(BaseModel):
     contract_path: Optional[str] = Field(default=None,max_length=4000)
     language_ids: Optional[list[UUID]] = None
     rates: Optional[list] = None
+    has_overtime: Optional[bool] = None
+    overtime: Optional['Overtime'] = None
     translator_id: UUID
     customer_rating: Optional[str] = None
     evaluation_note: Optional[str] = None
@@ -179,6 +181,12 @@ class InterpretationInterpreterInput(BaseModel):
         if len(value)>100:raise ValueError('组合单价最多100行')
         return [Rate.model_validate(row) for row in value]
 
+    @model_validator(mode='after')
+    def validate_overtime(self):
+        if self.has_overtime and self.overtime is None:
+            raise ValueError('请填写译员加班费')
+        return self
+
     _normalize_note = field_validator("evaluation_note", mode="before")(_nullable_text)
 
 
@@ -188,6 +196,7 @@ class InterpretationInterpreterResponse(InterpretationInterpreterInput):
     contract_path: str = ''
     language_ids: list[UUID] = Field(default_factory=list)
     rates: list = Field(default_factory=list)
+    has_overtime: bool = False
     id: UUID
     sequence_no: int
     translator_name: str

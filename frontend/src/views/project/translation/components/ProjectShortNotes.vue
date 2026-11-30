@@ -23,14 +23,15 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <div class="requirement-history-actions"><strong>需求记录及收到回复</strong><el-button text :loading="loading" :disabled="saving" @click="load(page)">刷新回复</el-button></div>
     <div v-loading="loading" class="requirement-history"><el-empty v-if="!items.length && !loading && !error" description="暂无简单需求" :image-size="48" /><TranslationSimpleRequirementRecord v-for="item in items" :key="item.id" :item="item" /></div>
-    <el-pagination v-if="total > 10" small layout="prev,pager,next,total" :page-size="10" :total="total" :current-page="page" @current-change="load" />
+    <el-pagination v-if="total > 0" small layout="sizes,prev,pager,next,total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="load(1)" :total="total" :current-page="page" @current-change="load" />
     <RequirementDispatchPanel ref="dispatchPanel" :active="visible" :blocked="loading||saving" :project-id="projectId" :project-updated-at="projectUpdatedAt" :customer-deadline-time="customerDeadlineTime" :latest-requirement="latestRequirement" :people="people" :can-write="canWrite" />
-    <details v-if="legacyTotal" class="legacy-notes"><summary>历史简短记录（{{ legacyTotal }}）</summary><article v-for="item in legacyItems" :key="item.id"><strong>{{ item.actor_name }}</strong> · {{ formatBusinessDateTime(item.created_at) }}<p>{{ item.content }}</p></article><el-pagination v-if="legacyTotal > 10" small layout="prev,pager,next" :page-size="10" :total="legacyTotal" :current-page="legacyPage" @current-change="loadLegacy" /></details>
+    <details v-if="legacyTotal" class="legacy-notes"><summary>历史简短记录（{{ legacyTotal }}）</summary><article v-for="item in legacyItems" :key="item.id"><strong>{{ item.actor_name }}</strong> · {{ formatBusinessDateTime(item.created_at) }}<p>{{ item.content }}</p></article><el-pagination v-if="legacyTotal > 0" small layout="sizes,prev,pager,next" v-model:page-size="legacyPageSize" :page-sizes="[10, 20, 50]" @size-change="loadLegacy(1)" :total="legacyTotal" :current-page="legacyPage" @current-change="loadLegacy" /></details>
     </div>
     <template #footer><el-button :disabled="saving" @click="visible=false">关闭</el-button><el-button v-if="canWrite" type="primary" :loading="saving" :disabled="loading||!!error" @click="save">保存需求</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize=ref(10),legacyPageSize=ref(10)
 import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
@@ -62,7 +63,7 @@ async function load(nextPage){
   if(!props.projectId)return
   const request=++sequence,projectId=props.projectId;controller?.abort();controller=new AbortController();loading.value=true;error.value='';page.value=nextPage
   try{
-    const [data,options]=await Promise.all([api.get(`/translation-simple-requirements/projects/${projectId}`,{params:{skip:(nextPage-1)*10,limit:10},signal:controller.signal}),props.canWrite?api.get('/translation-simple-requirements/recipients',{signal:controller.signal}):Promise.resolve({items:[]})])
+    const [data,options]=await Promise.all([api.get(`/translation-simple-requirements/projects/${projectId}`,{params:{skip:(nextPage-1)*listPageSize.value,limit:listPageSize.value},signal:controller.signal}),props.canWrite?api.get('/translation-simple-requirements/recipients',{signal:controller.signal}):Promise.resolve({items:[]})])
     if(request!==sequence)return
     items.value=data.items||[];total.value=data.total||0;currentStatus.value=data.project_status;people.value=options.items||[]
     customerDeadlineTime.value=data.customer_deadline_time||null;latestRequirement.value=data.latest_requirement||null
@@ -70,7 +71,7 @@ async function load(nextPage){
     if(!defaultsInitialized&&props.canWrite){form.recipient_ids=options.default_recipient_ids||[];defaultsInitialized=true}
   }catch{if(request===sequence)error.value='简单需求加载失败，请关闭后重试'}finally{if(request===sequence)loading.value=false}
 }
-async function loadLegacy(nextPage){const request=++legacySequence,projectId=props.projectId;if(!projectId)return;try{const data=await api.get(`/projects/translation/${projectId}/short-notes`,{params:{skip:(nextPage-1)*10,limit:10}});if(request===legacySequence&&projectId===props.projectId){legacyItems.value=data.items||[];legacyTotal.value=data.total||0;legacyPage.value=nextPage}}catch{if(request===legacySequence)ElMessage.error('历史简短记录加载失败')}}
+async function loadLegacy(nextPage){const request=++legacySequence,projectId=props.projectId;if(!projectId)return;try{const data=await api.get(`/projects/translation/${projectId}/short-notes`,{params:{skip:(nextPage-1)*legacyPageSize.value,limit:legacyPageSize.value}});if(request===legacySequence&&projectId===props.projectId){legacyItems.value=data.items||[];legacyTotal.value=data.total||0;legacyPage.value=nextPage}}catch{if(request===legacySequence)ElMessage.error('历史简短记录加载失败')}}
 async function save(){
   if(saving.value||loading.value||!props.projectId||!props.canWrite||!await formRef.value?.validate().catch(()=>false))return
   if(saving.value)return;saving.value=true

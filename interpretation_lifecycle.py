@@ -34,6 +34,7 @@ def attach(db,projects):
         for assignment in project.interpreter_assignments:
             item=data.get(str(assignment.translator_id),{})
             assignment.cancellation_issues=item.get('cancellation_issues',[]);assignment.contract_path=item.get('contract_path','');assignment.language_ids=item.get('language_ids') or auto_direction(db,assignment.translator,project.language_directions,people);assignment.rates=item.get('rates',[])
+            assignment.has_overtime=bool(item.get('has_overtime'));assignment.overtime=item.get('overtime')
 
 def bounds(project):
     starts=[business_datetime(row.scheduled_start) for row in project.time_ranges if row.scheduled_start]
@@ -56,7 +57,7 @@ def auto_direction(db,translator,directions,people=None):
 def save_assignments(db,project,payload_items,id_map):
     from fastapi import HTTPException
     if not ready(db):
-        if any(getattr(row,'contract_path',None) or getattr(row,'rates',None) or getattr(row,'language_ids',None) for row in payload_items):raise HTTPException(503,'口译合同与译员附加信息表尚未初始化')
+        if any(getattr(row,'contract_path',None) or getattr(row,'rates',None) or getattr(row,'language_ids',None) or getattr(row,'has_overtime',False) for row in payload_items):raise HTTPException(503,'口译合同与译员附加信息表尚未初始化')
         return
     record=db.get(InterpretationLifecycle,project.id)
     if record is None:
@@ -68,6 +69,11 @@ def save_assignments(db,project,payload_items,id_map):
         fields=item.model_fields_set;details=deepcopy(before)
         if 'contract_path' in fields:details['contract_path']=(item.contract_path or '').strip()
         if 'rates' in fields and item.rates is not None:details['rates']=[rate.model_dump(mode='json') for rate in item.rates]
+        if 'has_overtime' in fields and item.has_overtime is not None:
+            details['has_overtime']=item.has_overtime
+            if not item.has_overtime:details['overtime']=None
+        if 'overtime' in fields and item.overtime is not None:
+            details['overtime']=item.overtime.model_dump(mode='json') if details.get('has_overtime') else None
         directions=[[str(value) for value in row.language_ids] for row in project.language_directions]
         chosen=[str(value) for value in item.language_ids] if item.language_ids is not None else details.get('language_ids',[])
         if not chosen:chosen=auto_direction(db,db.get(Translator,id_map[item.translator_id]),project.language_directions)
@@ -75,6 +81,11 @@ def save_assignments(db,project,payload_items,id_map):
         details['language_ids']=chosen
         allowed={row.display for row in project.language_directions if list(map(str,row.language_ids))==chosen}
         if any(rate.get('direction') not in allowed for rate in details.get('rates',[])):raise HTTPException(422,'译员组合单价必须使用已选择的口译方向')
+        overtime=details.get('overtime') or {}
+        if details.get('has_overtime'):
+            if not overtime:raise HTTPException(422,'请填写译员加班费')
+            if overtime.get('pricing_mode')=='rates' and (not overtime.get('rates') or any(rate.get('direction') not in allowed for rate in overtime['rates'])):raise HTTPException(422,'译员加班费组合单价必须使用已选择的口译方向')
+            if overtime.get('pricing_mode')=='multiplier' and overtime.get('base_rate_index',0)>=len(details.get('rates',[])):raise HTTPException(422,'请选择有效的译员加班费基准单价')
         data[key]=details
     record.assignment_data=data
     _,end=bounds(project)

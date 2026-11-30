@@ -1,5 +1,6 @@
 <template>
-  <DraggableFormDialog v-model="visible" :title="`${projectType} · 搜索选择项目`" class="report-project-picker" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close>
+  <DraggableFormDialog v-model="visible" :title="`${effectiveType} · 搜索选择项目`" class="report-project-picker" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close>
+    <el-select v-if="allowTypeChoice" v-model="chosenType" aria-label="关联项目类型" @change="projectStatus='';query()"><el-option v-for="type in ['笔译项目','标注项目','口译项目','招聘项目']" :key="type" :value="type" :label="type" /></el-select>
     <el-alert :title="rangeHint" type="info" :closable="false" class="project-picker-hint" />
     <div class="project-picker-search" data-auto-draft="off"><el-input v-model="keyword" clearable placeholder="订单号、项目名称、客户名称、翻译方向，可输入多个关键词" aria-label="搜索报告关联项目" @input="onInput" @clear="query" @keyup.enter="query" /><el-button :loading="loading" @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
     <div class="project-picker-fields" data-auto-draft="off"><el-input v-model="clientKeyword" clearable placeholder="搜索客户全称或简称" aria-label="搜索客户名称" @input="onInput" @clear="query" @keyup.enter="query" /><el-input v-model="directionKeyword" clearable placeholder="搜索翻译方向，如：日文 中文" aria-label="搜索翻译方向" @input="onInput" @clear="query" @keyup.enter="query" /></div>
@@ -24,15 +25,18 @@
       </el-table-column>
       <el-table-column label="操作" width="85" fixed="right"><template #default="{row}"><el-button type="primary" link @click="select(row)">选定</el-button></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :total="total" :page-size="10" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
     <template #footer><el-button @click="visible=false">取消</el-button><el-button type="primary" :disabled="!selected||loading" @click="select(selected)">确认选择</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {searchReportProjects} from '@/api/projectArrangements'
 import { getProjectStatusLabel, PROJECT_STATUS_OPTIONS } from '@/utils/projectStatus'
-const props=defineProps({modelValue:Boolean,projectType:{type:String,default:''},taskScope:Boolean})
+const props=defineProps({modelValue:Boolean,projectType:{type:String,default:''},taskScope:Boolean,allowTypeChoice:Boolean})
+const chosenType=ref('笔译项目')
+const effectiveType=computed(()=>props.allowTypeChoice?chosenType.value:props.projectType)
 const emit=defineEmits(['update:modelValue','selected'])
 const visible=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 const keyword=ref(''),rows=ref([]),selected=ref(null),page=ref(1),total=ref(0),loading=ref(false),error=ref('')
@@ -46,7 +50,7 @@ const consultationStatuses = [
   { value: 'failed', label: '未成交' },
   { value: 'success', label: '已确认' },
 ]
-const statusType = computed(() => statusTypes[props.projectType] || 'translation')
+const statusType = computed(() => statusTypes[effectiveType.value] || 'translation')
 const statusOptions = computed(() => PROJECT_STATUS_OPTIONS[statusType.value] || consultationStatuses)
 function statusLabel(value) {
   return statusType.value === 'consultation'
@@ -66,9 +70,9 @@ async function load() {
   error.value = ''
   try {
     const data = await searchReportProjects({
-      project_type: props.projectType, task_scope: props.taskScope || undefined,
+      project_type: effectiveType.value, task_scope: props.taskScope || undefined,
       keyword: keyword.value.trim(), client_keyword: clientKeyword.value.trim(),
-      direction_keyword: directionKeyword.value.trim(), period: period.value, page: page.value,
+      direction_keyword: directionKeyword.value.trim(), period: period.value, page: page.value,page_size:listPageSize.value,
       manager_keyword: managerKeyword.value.trim() || undefined,
       project_status: projectStatus.value || undefined,
       status_label: statusOptions.value.find(option => option.value === projectStatus.value)?.label,
@@ -87,7 +91,7 @@ async function load() {
 function query(){clearTimeout(timer);page.value=1;load()}
 function onInput(value){clearTimeout(timer);sequence++;controller?.abort();selected.value=null;loading.value=true;if(!value.trim())query();else timer=setTimeout(query,400)}
 function changePeriod(value){period.value=value;dateFrom.value='';dateTo.value='';query()}
-function restoreFilterDefaults(){keyword.value='';clientKeyword.value='';directionKeyword.value='';managerKeyword.value='';projectStatus.value='';period.value=props.taskScope?'all':'week';page.value=1;dateFrom.value='';dateTo.value=''}
+function restoreFilterDefaults(){chosenType.value=['笔译项目','标注项目','口译项目','招聘项目'].includes(props.projectType)?props.projectType:'笔译项目';keyword.value='';clientKeyword.value='';directionKeyword.value='';managerKeyword.value='';projectStatus.value='';period.value=props.taskScope?'all':'week';page.value=1;dateFrom.value='';dateTo.value=''}
 function reset(){restoreFilterDefaults();query()}
 function select(row){if(!row||loading.value)return;emit('selected',row);visible.value=false}
 watch(()=>props.modelValue,open=>{clearTimeout(timer);sequence++;controller?.abort();rows.value=[];total.value=0;selected.value=null;error.value='';loading.value=false;restoreFilterDefaults();if(open)query()},{immediate:true})

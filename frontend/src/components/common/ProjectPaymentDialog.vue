@@ -168,7 +168,7 @@
           </el-table-column>
         </el-table>
         <p v-if="ledgerOnly&&settlementSummary" class="ledger-total"><strong>项目计费金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>客户实际付款小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatTotals(settlementSummary.paymentDifferenceTotals)}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p>
-        <el-pagination v-model:current-page="projectPage" :page-size="20" :total="displayedProjectTotal" layout="total,prev,pager,next" @current-change="searchProjects(projectKeyword)" />
+        <el-pagination v-model:current-page="projectPage" v-model:page-size="projectPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;searchProjects(projectKeyword)" :total="displayedProjectTotal" layout="sizes, total,prev,pager,next" @current-change="searchProjects(projectKeyword)" />
       </section>
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="reloadPayment">重新加载付款情况</el-button></el-alert>
       </template>
@@ -195,6 +195,7 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+const projectPageSize=ref(20)
 import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import { useManagerFilterDraft } from '@/composables/useManagerFilterDraft'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -523,8 +524,8 @@ function paymentQuery(keyword){
     exclude_full:collectionDefaultView.value,
     settlement_project_id:invoice&&order?(order.rootId||order.id):undefined,
     payment_project_id:order&&!invoice&&!scoped?(order.rootId||order.id):props.lockProject?props.initialProjectId||undefined:undefined,
-    skip:(projectPage.value-1)*20,
-    limit:20,
+    skip:(projectPage.value-1)*projectPageSize.value,
+    limit:projectPageSize.value,
     ...props.managerQuery,
   }
 }

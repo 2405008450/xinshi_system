@@ -144,7 +144,7 @@
     </OrderedTableColumns>
 </el-table>
     </div>
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="fetchData" @size-change="handleSizeChange" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="fetchData" @size-change="handleSizeChange" />
 
     <DraggableFormDialog v-model="detailVisible" width="min(1120px, calc(100vw - 32px))" top="5vh" class="talent-detail-dialog" destroy-on-close @close="detailFieldSearch.clearFieldSearch">
       <template #header>

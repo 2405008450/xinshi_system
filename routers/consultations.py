@@ -60,6 +60,8 @@ from inline_text_update import (
 from field_filtering import ensure_filter_fields, ensure_filter_operators, parse_field_filters
 
 router = APIRouter(prefix="/consultations", tags=["consultations"], dependencies=[Depends(require_module_access("consultations:read", "consultations:write"))])
+from consultation_follow_up import router as follow_up_router
+router.include_router(follow_up_router)
 
 
 CONSULTATION_TEXT_FIELDS = {

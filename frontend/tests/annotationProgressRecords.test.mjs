@@ -13,8 +13,8 @@ test('项目进度记录入口和分页接口已接入', () => {
   assert.match(dialog, /getRecentStatusHistory\(\{ skip, limit, track: filters\.track \}, config\)/)
 })
 
-test('提供10、20、50、100和全部五个显示档位', () => {
-  for (const size of [10, 20, 50, 100]) {
+test('提供10、20、50和全部四个显示档位', () => {
+  for (const size of [10, 20, 50]) {
     assert.match(dialog, new RegExp(`value: ${size}, label: '${size} 条/页'`))
   }
   assert.match(dialog, /value: 'all', label: '全部（逐步加载）'/)

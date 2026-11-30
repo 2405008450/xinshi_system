@@ -30,8 +30,8 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next"
-      @current-change="load" />
+    <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next"
+      @current-change="load"  @size-change="page=1;load()"/>
 
     <FieldWorkEditor v-if="editorOpen" :record="editing" @close="editorOpen = false" @saved="onSaved" />
     <DraggableFormDialog v-model="photoOpen" title="外勤打卡照片" width="min(760px, calc(100vw - 32px))" @close="clearPhoto">
@@ -44,6 +44,7 @@
 </template>
 
 <script setup>
+const listPageSize = ref(20)
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getFieldWork, getFieldWorkPhoto } from '@/api/fieldWork'
@@ -71,7 +72,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const data = await getFieldWork(props.customerView, { keyword: appliedKeyword, page: page.value }, controller.signal)
+    const data = await getFieldWork(props.customerView, { keyword: appliedKeyword, page: page.value,limit:listPageSize.value }, controller.signal)
     if (controller.signal.aborted) return
     total.value = data.total
     rows.value = data.items.map(row => ({

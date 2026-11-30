@@ -6,10 +6,11 @@
     <p class="child-progress-hint">已读 {{ readCount }}/{{ totalCount }}。以下记录尚未以相同类型、相同正文登记在当前订单，滚动查看记录后自动计为已读。已读按当前账号保存在本机浏览器，查看不会自动复制进度。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
     <div ref="recordArea" v-loading="loading"><el-timeline><el-timeline-item v-for="row in rows" :key="`${row.track}:${row.id}`" :timestamp="formatBusinessDateTime(row.effectiveOn)" placement="top"><div class="child-progress-heading"><b>{{ row.orderNo }}</b><el-tag size="small">{{ labels[row.track] }}</el-tag></div><p>{{ row.projectName }}</p><ScreenshotText :text="row.changeNote" /><p class="child-progress-hint">登记人：{{ row.changedByName }} · 登记时间：{{ formatBusinessDateTime(row.changedAt) }}</p><span :data-read-key="row.readKey" class="child-progress-read-marker"></span></el-timeline-item></el-timeline><el-empty v-if="!loading&&!error&&!rows.length" description="暂无未体现的子订单进度" :image-size="48" /></div>
-    <template #footer><el-pagination small layout="total, prev, pager, next" :total="total" :page-size="20" v-model:current-page="page" @current-change="load" /><el-button :disabled="loading" @click="load">刷新</el-button><el-button @click="visible=false">关闭</el-button></template>
+    <template #footer><el-pagination small layout="sizes, total, prev, pager, next" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" v-model:current-page="page" @current-change="load"  @size-change="page=1;load()"/><el-button :disabled="loading" @click="load">刷新</el-button><el-button @click="visible=false">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize = ref(20)
 import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
@@ -34,7 +35,7 @@ async function observeRecords(){
   for(const node of recordArea.value?.querySelectorAll('[data-read-key]')||[])observer.observe(node)
 }
 function open(){page.value=1;visible.value=true;void load()}
-async function load(){stopObserving();controller?.abort();controller=new AbortController();const current=++version;loading.value=true;error.value='';rows.value=[];try{const data=await getAnnotationChildProgress(props.projectId,{skip:(page.value-1)*20,limit:20},{signal:controller.signal});if(current===version){rows.value=data.items;total.value=data.total;freshKeys.value=data.recordKeys;await observeRecords()}}catch(e){if(current===version&&e.code!=='ERR_CANCELED')error.value=e.detail||e.message||'子订单进度加载失败'}finally{if(current===version)loading.value=false}}
+async function load(){stopObserving();controller?.abort();controller=new AbortController();const current=++version;loading.value=true;error.value='';rows.value=[];try{const data=await getAnnotationChildProgress(props.projectId,{skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},{signal:controller.signal});if(current===version){rows.value=data.items;total.value=data.total;freshKeys.value=data.recordKeys;await observeRecords()}}catch(e){if(current===version&&e.code!=='ERR_CANCELED')error.value=e.detail||e.message||'子订单进度加载失败'}finally{if(current===version)loading.value=false}}
 watch(()=>props.recordKeys,()=>{freshKeys.value=null})
 watch(()=>props.projectId,()=>{freshKeys.value=null;visible.value=false;controller?.abort();++version})
 watch(visible,value=>{if(!value){stopObserving();controller?.abort();++version;loading.value=false}})

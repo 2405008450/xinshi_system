@@ -20,7 +20,7 @@
           v-model:current-page="pagination[group.module].page"
           v-model:page-size="pagination[group.module].limit"
           :total="group.items.length"
-          :page-sizes="[10, 20, 50, 100]"
+          :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next, jumper"
           size="small"
           class="project-pagination"

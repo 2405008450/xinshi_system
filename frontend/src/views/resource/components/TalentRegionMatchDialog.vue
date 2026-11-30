@@ -45,7 +45,7 @@
           <div class="region-match-expanded" v-loading="row.loading">
             <el-alert v-if="row.error" :title="row.error" type="error" :closable="false"><el-button link @click="loadRow(row)">重试</el-button></el-alert>
             <TalentMatchRecords :rows="row.items || []" :columns="visibleColumns" settings-key="talent-region-match" :offset="(row.page-1)*row.size" />
-            <div class="region-match-paging"><el-pagination v-model:current-page="row.page" v-model:page-size="row.size" :total="row.total" :page-sizes="[10,20,50,100]" layout="total,sizes,prev,pager,next,jumper" @current-change="loadRow(row)" @size-change="row.page=1;loadRow(row)" /><el-button link @click="loadRow(row)">刷新该行</el-button></div>
+            <div class="region-match-paging"><el-pagination v-model:current-page="row.page" v-model:page-size="row.size" :total="row.total" :page-sizes="[10, 20, 50]" layout="total,sizes,prev,pager,next,jumper" @current-change="loadRow(row)" @size-change="row.page=1;loadRow(row)" /><el-button link @click="loadRow(row)">刷新该行</el-button></div>
           </div>
         </template></el-table-column>
         <el-table-column prop="sourceRow" label="原行号" width="88" />
@@ -55,7 +55,7 @@
       </el-table>
       <el-empty v-else-if="!matching" description="读取表格并设置映射后，点击开始匹配" />
     </div>
-    <template #footer><span class="muted">只读匹配，不修改人才档案。匹配结果展开后可分页查看；“字段设置”控制人才展示列。</span><el-pagination v-if="results.length" v-model:current-page="resultPage" v-model:page-size="resultSize" :total="filteredResults.length" :page-sizes="[10,20,50,100]" layout="total,sizes,prev,pager,next" @size-change="resultPage=1" /><el-button @click="visible=false">关闭</el-button></template>
+    <template #footer><span class="muted">只读匹配，不修改人才档案。匹配结果展开后可分页查看；“字段设置”控制人才展示列。</span><el-pagination v-if="results.length" v-model:current-page="resultPage" v-model:page-size="resultSize" :total="filteredResults.length" :page-sizes="[10, 20, 50]" layout="total,sizes,prev,pager,next" @size-change="resultPage=1" /><el-button @click="visible=false">关闭</el-button></template>
     <RegionRowTextEditor ref="rowEditor" :columns="editColumns" :rules="settings" @apply="applyRowEdits" />
   </DraggableFormDialog>
 </template>

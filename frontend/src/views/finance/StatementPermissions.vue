@@ -13,11 +13,12 @@
       <p v-if="pairCount">已选 {{form.user_ids.length}} 人、{{form.client_ids.length}} 个客户，共 {{pairCount}} 组授权。<template v-if="form.edit_content===null||form.cross_client===null">横线表示现有设置不一致；未点击的横线权限保持各组合原设置。</template></p>
       <el-table :data="data.grants" border><el-table-column label="人员"><template #default="{row}">{{userName(row.user_id)}}</template></el-table-column><el-table-column label="客户"><template #default="{row}">{{clientName(row.client_id)}}</template></el-table-column><el-table-column label="内容修改"><template #default="{row}">{{row.edit_content?'已授权':'无'}}</template></el-table-column><el-table-column label="跨客户操作"><template #default="{row}">{{row.cross_client?'已授权':'无'}}</template></el-table-column><el-table-column label="设置" width="100"><template #default="{row}"><el-button link @click="editRow(row)">调整</el-button></template></el-table-column></el-table>
       <h4>授权调整记录</h4><el-table :data="history" border max-height="400"><el-table-column label="人员"><template #default="{row}">{{userName(row.user_id)}}</template></el-table-column><el-table-column label="客户"><template #default="{row}">{{clientName(row.client_id)}}</template></el-table-column><el-table-column prop="actor_name" label="调整人" width="120" /><el-table-column label="调整时间" width="180"><template #default="{row}">{{formatBusinessDateTime(row.created_at)}}</template></el-table-column><el-table-column label="调整前／后" min-width="250"><template #default="{row}">内容修改：{{row.before.edit_content?'允许':'禁止'}} → {{row.after.edit_content?'允许':'禁止'}}；跨客户：{{row.before.cross_client?'允许':'禁止'}} → {{row.after.cross_client?'允许':'禁止'}}</template></el-table-column></el-table>
-      <el-pagination v-model:current-page="historyPage" :page-size="20" :total="historyTotal" layout="total,prev,pager,next" @current-change="loadHistory" />
+      <el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="historyTotal" layout="sizes, total,prev,pager,next" @current-change="loadHistory"  @size-change="historyPage=1;loadHistory()"/>
     </template>
   </el-card>
 </template>
 <script setup>
+const listPageSize = ref(20)
 import {computed,onMounted,reactive,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -34,7 +35,7 @@ const clientName=id=>data.value.clients.find(client=>client.id===id)?.name||id
 function select(){for(const field of ['edit_content','cross_client']){const values=new Set(form.user_ids.flatMap(uid=>form.client_ids.map(cid=>!!grantMap.value.get(`${uid}:${cid}`)?.[field])));form[field]=values.size>1?null:values.has(true)}}
 function editRow(row){form.user_ids=[row.user_id];form.client_ids=[row.client_id];select()}
 
-async function loadHistory(){const result=await getStatementGrantHistory({skip:(historyPage.value-1)*20,limit:20});history.value=result.items||[];historyTotal.value=result.total||0}
+async function loadHistory(){const result=await getStatementGrantHistory({skip:(historyPage.value-1)*listPageSize.value,limit:listPageSize.value});history.value=result.items||[];historyTotal.value=result.total||0}
 async function load(){loading.value=true;try{data.value=await getStatementAccessConfiguration();allowed.value=true;await loadHistory()}catch(e){error.value=getLocalizedErrorMessage(e,'权限配置加载失败')}finally{loading.value=false}}
 async function save(){
   const userIds=[...form.user_ids],clientIds=[...form.client_ids]

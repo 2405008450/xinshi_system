@@ -30,7 +30,7 @@
           <el-tag v-if="group.agent_review?.buckets.includes('high_same')" size="small" type="success">Agent：有高置信度重复</el-tag>
           <el-tag v-else-if="group.agent_review?.state === 'stale'" size="small" type="warning">初筛已过期，需重新核对</el-tag>
         </button>
-        <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="prev, pager, next" small @current-change="loadGroups" />
+        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;loadGroups()" :total="total" layout="sizes, prev, pager, next" small @current-change="loadGroups" />
       </aside>
       <main v-loading="detailLoading" class="comparison-pane">
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
@@ -139,7 +139,7 @@
         </template></el-table-column>
         <el-table-column v-if="canOperate" label="操作" width="110" fixed="right"><template #default="{ row }"><el-button v-if="!row.undone_at" link type="warning" :loading="undoingId === row.id" @click="undoOperation(row)">撤销处理</el-button></template></el-table-column>
       </el-table>
-      <template #footer><el-pagination v-model:current-page="historyPage" :page-size="20" :total="historyTotal" layout="total, prev, pager, next" @current-change="loadHistory" /><el-button @click="historyVisible = false">关闭</el-button></template>
+      <template #footer><el-pagination v-model:current-page="historyPage" v-model:page-size="historyPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" :total="historyTotal" layout="sizes, total, prev, pager, next" @current-change="loadHistory" /><el-button @click="historyVisible = false">关闭</el-button></template>
     </DraggableFormDialog>
     <TalentNameMergeDialog v-model="nameMergeVisible" @processed="refreshAfterBatch" />
     <DraggableFormDialog v-model="auditVisible" title="人才同名合并记录" width="min(1120px, calc(100vw - 32px))" top="5vh" class="review-action-dialog" append-to-body>
@@ -157,6 +157,8 @@
 </template>
 
 <script setup>
+const historyPageSize=ref(20)
+const pageSize=ref(20)
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -197,14 +199,14 @@ async function loadGroups() {
   clearTimeout(timer); listController?.abort(); listController = new AbortController(); const sequence = ++listSequence
   loading.value = true; pageError.value = ''
   try {
-    const result = await getDuplicateGroups({ ...filters, skip: (page.value - 1) * 20, limit: 20 }, listController.signal)
+    const result = await getDuplicateGroups({ ...filters, skip: (page.value - 1) *pageSize.value, limit:pageSize.value }, listController.signal)
     if (sequence !== listSequence) return
     items.value = result.items; total.value = result.total; counts.value = result.counts; ready.value = result.ready
     agentSummary.value = result.agent_summary || null
     identityCounts.value = result.identity_counts || {}
     nameMergeAvailable.value = Boolean(result.name_merge_available)
     originalDataAvailable.value = Boolean(result.original_data_available)
-    if (!items.value.length && page.value > 1 && total.value) { page.value = Math.max(1, Math.ceil(total.value / 20)); return loadGroups() }
+    if (!items.value.length && page.value > 1 && total.value) { page.value = Math.max(1, Math.ceil(total.value / pageSize.value)); return loadGroups() }
   } catch (error) { if (!cancelled(error) && sequence === listSequence) pageError.value = errorText(error) }
   finally { if (sequence === listSequence) loading.value = false }
 }
@@ -282,7 +284,7 @@ async function refreshAfterBatch() {
   if (historyVisible.value) await loadHistory()
 }
 async function loadHistoryTalent(id) { if (historyTalents.value[id] || historyTalentLoading[id]) return; historyTalentLoading[id] = true; try { historyTalents.value[id] = await getTalent(id) } catch (error) { ElMessage.error(errorText(error)) } finally { historyTalentLoading[id] = false } }
-async function loadHistory() { historyLoading.value = true; try { const result = await getDuplicateHistory({ skip: (historyPage.value - 1) * 20, limit: 20 }); historyItems.value = result.items; historyTotal.value = result.total } catch (error) { ElMessage.error(errorText(error)) } finally { historyLoading.value = false } }
+async function loadHistory() { historyLoading.value = true; try { const result = await getDuplicateHistory({ skip: (historyPage.value - 1) *historyPageSize.value, limit:historyPageSize.value }); historyItems.value = result.items; historyTotal.value = result.total } catch (error) { ElMessage.error(errorText(error)) } finally { historyLoading.value = false } }
 function openHistory() { historyPage.value = 1; historyVisible.value = true; loadHistory() }
 async function undoOperation(row) {
   try { await ElMessageBox.confirm('仅当档案、明细与业务关联均未变化且无后续核重时才能撤销。确认恢复本次处理前状态？', '撤销核重', { type: 'warning' }) } catch { return }

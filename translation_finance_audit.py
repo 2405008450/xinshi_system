@@ -69,11 +69,11 @@ def append_snapshots(db,user,project_id,before,after):
         db.add(TranslationFinanceEventItem(event_id=event.id,order_id=UUID(key),order_no=row['order_no'],project_name=row['project_name'] or '-',before_snapshot=before.get(key,{}),after_snapshot=after.get(key,{})))
 
 
-def history(db,project_id,order_id=None,page=1):
+def history(db,project_id,order_id=None,page=1,page_size=10):
     if not ready(db):return {'ready':False,'items':[],'total':0}
     q=db.query(TranslationFinanceEventItem,TranslationFinanceEvent).join(TranslationFinanceEvent,TranslationFinanceEvent.id==TranslationFinanceEventItem.event_id).filter(TranslationFinanceEvent.project_id==project_id)
     if order_id and order_id!=project_id:q=q.filter(TranslationFinanceEventItem.order_id==order_id)
     total=q.count()
-    rows=q.order_by(TranslationFinanceEvent.created_at.desc(),TranslationFinanceEvent.id.desc(),TranslationFinanceEventItem.order_no).offset((page-1)*10).limit(10).all()
+    rows=q.order_by(TranslationFinanceEvent.created_at.desc(),TranslationFinanceEvent.id.desc(),TranslationFinanceEventItem.order_no).offset((page-1)*page_size).limit(page_size).all()
     return {'ready':True,'total':total,'items':[{'id':str(event.id)+':'+str(item.order_id),'actor_name':event.actor_name,'created_at':business_datetime(event.created_at).isoformat(),
         'order_no':item.order_no,'project_name':item.project_name,'before':item.before_snapshot,'after':item.after_snapshot} for item,event in rows]}

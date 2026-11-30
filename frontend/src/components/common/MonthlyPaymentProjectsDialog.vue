@@ -44,7 +44,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination v-if="total > pageSize" v-model:current-page="page" :page-size="pageSize" :total="total" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-if="total > 0" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="sizes, total, prev, pager, next" @current-change="load" />
     </template>
     <template #footer><el-button @click="$emit('close')">关闭</el-button></template>
   </DraggableFormDialog>
@@ -65,7 +65,7 @@ defineEmits(['close'])
 
 const isStatement = props.context.type === 'statement'
 const filters = reactive({ month: props.context.month || previousStatementMonth() })
-const pageSize = 20
+const pageSize=ref(20)
 const page = ref(1)
 const rows = ref([])
 const total = ref(0)
@@ -85,7 +85,7 @@ async function load() {
       client_ids: [props.context.clientId], billing_month: filters.month, statement_required:isStatement?true:undefined,
       sub_client_id:props.context.subClientId,period_number:props.context.subClientId?props.context.periodNumber:undefined,
       settlement_project_id: isStatement ? undefined : props.context.projectId,
-      skip: (page.value - 1) * pageSize, limit: pageSize,
+      skip: (page.value - 1) * pageSize.value, limit: pageSize.value,
     }, { signal: request.signal })
     if (request.signal.aborted) return
     rows.value = result.items || []

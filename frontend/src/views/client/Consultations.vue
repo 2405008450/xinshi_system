@@ -4,7 +4,7 @@
       <div class="card-header">
         <span>新咨询管理</span>
         <div class="header-actions">
-          <el-button v-if="hasPermission('consultations:read')" @click="router.push('/data-analysis')">数据分析</el-button>
+          <el-button v-if="hasPermission('consultations:read')" @click="analysisVisible=true">数据分析</el-button>
           <TableColumnSettings settings-key="client-consultations"
             v-model="visibleColumnKeys"
             :columns="consultationColumnOptions"
@@ -64,10 +64,12 @@
       </el-form-item>
     </AppForm>
 
+    <p class="consultation-follow-up-hint">点击每条咨询左侧的展开箭头，查看跟进记录或新增一次跟进。</p>
     <div class="list-table-region" :class="{'viewport-list-table':!props.embedded}">
     <el-table :height="props.embedded ? undefined : '100%'" ref="consultationTableRef" :data="tableData" v-loading="loading" row-key="id" border class="consultation-list-table project-detail-list-table" @selection-change="handleDeleteSelectionChange">
 <OrderedTableColumns settings-key="client-consultations">
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
+      <el-table-column v-if="!deleteMode" type="expand" width="45"><template #default="{row}"><ConsultationFollowUps :consultation-id="row.id" :editable="canWrite" :people="userOptions" @saved="fetchData"/></template></el-table-column>
       <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.index" align="center">
         <template #default="{ $index }">{{ (pagination.page - 1) * pagination.limit + $index + 1 }}</template>
       </el-table-column>
@@ -358,7 +360,7 @@
       :page-size="pagination.limit"
       :disabled="loading"
       :total="pagination.total"
-      :page-sizes="[10, 20, 50, 100]"
+      :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next, jumper"
       @update:page-size="handlePageSizeChange"
       @update:current-page="handlePageChange"
@@ -1303,6 +1305,7 @@
         >确认建项并发送邮件</el-button>
       </template>
     </DraggableFormDialog>
+    <DraggableFormDialog v-model="analysisVisible" title="新咨询数据分析" width="min(1280px, calc(100vw - 32px))" top="5vh" class="consultation-analysis-dialog" append-to-body destroy-on-close><DataAnalysis v-if="analysisVisible"/><template #footer><el-button @click="analysisVisible=false">关闭</el-button></template></DraggableFormDialog>
     <ConsultationFailureReasonDialog v-model="failureDialogVisible" :initial-value="failureInitialValue" @confirm="finishFailureReason" @cancel="finishFailureReason(null)" />
   </el-card>
 </template>
@@ -1316,9 +1319,12 @@ import ClientContactNamesEditor from '@/components/common/ClientContactNamesEdit
 import ConsultationFailureReasonDialog from '@/components/common/ConsultationFailureReasonDialog.vue'
 import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
+const ConsultationFollowUps=defineAsyncComponent(()=>import('./components/ConsultationFollowUps.vue'))
+const DataAnalysis=defineAsyncComponent(()=>import('./DataAnalysis.vue'))
+const analysisVisible=ref(false)
 const props=defineProps({embedded:Boolean,myProjects:Boolean})
 import { managedProjectFilters } from "@/utils/managedProjectFilters"
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, defineAsyncComponent } from 'vue'
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import ConsultationWorkReportDialog from './components/ConsultationWorkReportDialog.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -1517,7 +1523,6 @@ const defaultVisibleColumnKeys = [
   'status',
   'client_short_name',
   'follow_up_person_id',
-  'follow_up_count',
   'consultation_time',
   'client_source',
   'source_keyword',
@@ -3892,3 +3897,7 @@ onBeforeUnmount(() => {
   }
 }
 </style>
+
+<style>.consultation-analysis-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.consultation-analysis-dialog .el-dialog__header,.consultation-analysis-dialog .el-dialog__footer{flex-shrink:0}.consultation-analysis-dialog .el-dialog__body{flex:1;min-height:0;overflow:auto}.consultation-analysis-dialog .el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}</style>
+
+<style scoped>.consultation-follow-up-hint{margin:6px 0 10px;font-size:12px;color:#64748b}</style>

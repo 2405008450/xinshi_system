@@ -8,6 +8,10 @@ BASE='http://localhost:3000'
 shots=Path('frontend/public/help/20261130');shots.mkdir(parents=True,exist_ok=True)
 vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',urlopen(BASE+'/src/components/common/AppForm.vue').read().decode()).group(1)
 catalog=json.loads(Path('frontend/src/data/workReportPresets.json').read_text(encoding='utf-8'))
+platform_root='资源与渠道::人才资源开拓::招聘平台'
+catalog[platform_root+'::国外平台']=['HiredChina','Proz','领英']
+catalog[platform_root+'::全国性平台']=['BOSS直聘']
+catalog[platform_root+'::地方性平台']=['温州招聘网']
 def task(key,content):return {'source_type':'manual','task_type':'财务工作','task_name':'','progress_content':content,'duration_minutes':15,'display_metadata':{'report_types':['财务工作::付款办理::转账'],'quantity':2,'quantity_unit':'次','_feedback_key':key}}
 row=task('today','核对付款资料');writes=[];common=[]
 html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/theme.css"><link rel="stylesheet" href="/src/styles/common.css"><div id="app" style="padding:16px"></div><script type="module">
@@ -46,19 +50,83 @@ with sync_playwright() as p:
  page.route(re.compile(BASE+r'/category-batch/(editor|conflict|audit|execution|execution-public)$'),lambda route:route.fulfill(content_type='text/html',body=html))
  page.goto(BASE+'/category-batch/editor');expect(page.locator('[data-report-row]')).to_have_count(1)
  page.set_viewport_size({'width':800,'height':600});page.locator('.report-type-trigger').first.click()
- small=page.locator('.report-type-selector-popover:visible');expect(small.get_by_role('button',name='确认选择',exact=True)).to_be_visible();box=small.bounding_box();assert box['x']>=0 and box['x']+box['width']<=801
+ small=page.locator('.report-type-selector-popover:visible');expect(small.get_by_role('button',name='确认选择',exact=True)).to_be_visible();box=small.bounding_box();assert box['x']>=0 and box['x']+box['width']<=801 and box['width']<=562
  small.get_by_role('button',name='取消',exact=True).click();page.set_viewport_size({'width':1500,'height':1050})
  page.locator('.report-type-trigger').first.click();popover=page.locator('.report-type-selector-popover:visible')
- expect(popover.get_by_text('我的常见任务/项目类型',exact=True)).to_be_visible()
- assert popover.locator('.el-collapse-item').first.get_attribute('class').find('is-active')>=0
- assert 'is-active' not in popover.locator('.el-collapse-item').nth(1).get_attribute('class')
- popover.get_by_text('全部常见任务/项目类型',exact=True).click()
+ expect(popover.get_by_role('tab',name='我的常见任务/项目类型',exact=True)).to_have_attribute('aria-selected','true')
+ assert popover.bounding_box()['x']>=page.locator('.report-type-trigger').first.bounding_box()['x']+page.locator('.report-type-trigger').first.bounding_box()['width']
+ nav=popover.locator('.type-group-tabs').bounding_box();query_box=popover.get_by_role('textbox',name='跨级搜索任务类型').bounding_box();assert abs(nav['y']-query_box['y'])<8
+ page.screenshot(path=str(shots/'work-report-type-placement.png'),animations='disabled')
+ popover.get_by_role('tab',name='全部常见任务/项目类型',exact=True).click()
  page.wait_for_timeout(350)
- page.screenshot(path='tmp/report-type-expanded.png')
- popover.locator('.type-option').filter(has_text=re.compile('^沟通与协作 / 电话沟通$')).locator('label').click()
+ all_types=popover.locator('[data-type-group=all]')
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(1)
+ all_types.get_by_role('button',name='展开沟通与协作下级',exact=True).hover()
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(2)
+ assert page.evaluate('window.rows()')[0]['display_metadata']['report_types']==['财务工作::付款办理::转账']
+ assert not all_types.get_by_role('checkbox',name='沟通与协作 / 电话沟通',exact=True).is_checked()
+ all_types.get_by_role('checkbox',name='沟通与协作 / 电话沟通',exact=True).locator('..').click()
  popover.get_by_role('button',name='将所选加入我的常见').click()
- expect(popover.get_by_role('button',name='移出常见').first).to_be_visible()
- page.wait_for_timeout(350);popover.locator('.el-collapse').evaluate('el=>el.scrollTop=0');popover.screenshot(path=str(shots/'work-report-type-picker.png'),animations='disabled')
+ mine=popover.locator('[data-type-group=mine]')
+ mine.get_by_role('button',name='展开沟通与协作下级',exact=True).hover()
+ expect(mine.get_by_role('button',name='移出常见：沟通与协作 / 电话沟通',exact=True)).to_be_visible()
+ popover.get_by_role('button',name='整理选项',exact=True).click()
+ mine.get_by_role('checkbox',name='整理：沟通与协作 / 电话沟通',exact=True).locator('..').click()
+ mine.get_by_role('button',name='隐藏所选',exact=True).click()
+ expect(mine.get_by_role('checkbox',name='整理：沟通与协作 / 电话沟通',exact=True)).to_have_count(0)
+ popover.get_by_role('tab',name='全部常见任务/项目类型',exact=True).click()
+ all_types.get_by_role('button',name='展开沟通与协作下级',exact=True).hover()
+ expect(all_types.get_by_role('checkbox',name='整理：沟通与协作 / 电话沟通',exact=True).locator('..')).to_be_visible()
+ popover.get_by_role('tab',name='我的常见任务/项目类型',exact=True).click()
+ popover.get_by_role('checkbox',name='显示隐藏选项',exact=True).locator('..').click()
+ mine.get_by_role('checkbox',name='整理：沟通与协作 / 电话沟通',exact=True).locator('..').click()
+ mine.get_by_role('button',name='恢复所选',exact=True).click()
+ popover.get_by_role('checkbox',name='显示隐藏选项',exact=True).locator('..').click()
+ popover.get_by_role('button',name='完成整理',exact=True).click()
+ popover.get_by_role('tab',name='全部常见任务/项目类型',exact=True).click()
+ all_types.get_by_role('button',name='展开人事工作下级',exact=True).hover()
+ all_types.get_by_role('button',name='展开人事工作 / 全职人员招聘下级',exact=True).hover()
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(3)
+ page.wait_for_timeout(350);popover.locator('.type-group-content').evaluate('el=>el.scrollTop=0');popover.screenshot(path=str(shots/'work-report-type-picker.png'),animations='disabled')
+ for path in ['资源与渠道','资源与渠道 / 人才资源开拓','资源与渠道 / 人才资源开拓 / 招聘平台','资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台']:
+  all_types.get_by_role('button',name='展开'+path+'下级',exact=True).hover()
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(5)
+ platform=all_types.get_by_role('checkbox',name='资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台 / Proz',exact=True).locator('..');expect(platform).to_be_visible()
+ page.wait_for_timeout(350);popover.screenshot(path=str(shots/'work-report-platform-levels.png'),animations='disabled')
+ # Management checkboxes only organize the directory, never select report types.
+ popover.get_by_role('button',name='整理选项',exact=True).click()
+ for name in ['沟通与协作','管理工作']:
+  all_types.get_by_role('checkbox',name='整理：'+name,exact=True).locator('..').click()
+ all_types.get_by_role('button',name='上移',exact=True).click()
+ labels=all_types.locator('.report-type-cascade-column').first.locator('.cascade-node-label').all_text_contents()
+ assert [label.strip().rstrip('›').strip() for label in labels[:3]]==['沟通与协作','管理工作','财务工作']
+ popover.screenshot(path=str(shots/'work-report-type-organize.png'),animations='disabled')
+ all_types.get_by_role('button',name='隐藏所选',exact=True).click()
+ expect(all_types.get_by_role('button',name='展开沟通与协作下级',exact=True)).to_have_count(0)
+ popover.get_by_role('checkbox',name='显示隐藏选项',exact=True).locator('..').click()
+ for name in ['沟通与协作','管理工作']:
+  all_types.get_by_role('checkbox',name='整理：'+name,exact=True).locator('..').click()
+ all_types.get_by_role('button',name='恢复所选',exact=True).click()
+ popover.get_by_role('checkbox',name='显示隐藏选项',exact=True).locator('..').click()
+ popover.get_by_role('button',name='完成整理',exact=True).click()
+ assert page.evaluate('window.rows()')[0]['display_metadata']['report_types']==['财务工作::付款办理::转账']
+ for path in ['资源与渠道','资源与渠道 / 人才资源开拓','资源与渠道 / 人才资源开拓 / 招聘平台','资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台']:
+  all_types.get_by_role('button',name='展开'+path+'下级',exact=True).hover()
+ popover.get_by_role('checkbox',name='下次打开保持本次关闭状态',exact=True).locator('..').click()
+ popover.screenshot(path=str(shots/'work-report-type-memory.png'),animations='disabled')
+ popover.get_by_role('button',name='取消',exact=True).click();page.locator('.report-type-trigger').first.click()
+ popover=page.locator('.report-type-selector-popover:visible');all_types=popover.locator('[data-type-group=all]')
+ expect(popover.get_by_role('tab',name='全部常见任务/项目类型',exact=True)).to_have_attribute('aria-selected','true')
+ expect(all_types.locator('.report-type-cascade-column')).to_have_count(5)
+ popover.get_by_role('tab',name='我的常见任务/项目类型',exact=True).click()
+ expect(popover.locator('[data-type-group=mine] .report-type-cascade-column')).to_have_count(2)
+ popover.get_by_role('tab',name='全部常见任务/项目类型',exact=True).click()
+ assert page.evaluate('window.rows()')[0]['display_metadata']['report_types']==['财务工作::付款办理::转账']
+ popover.get_by_role('checkbox',name='下次打开保持本次关闭状态',exact=True).locator('..').click()
+ popover.get_by_role('button',name='取消',exact=True).click();page.locator('.report-type-trigger').first.click()
+ popover=page.locator('.report-type-selector-popover:visible')
+ expect(popover.get_by_role('tab',name='我的常见任务/项目类型',exact=True)).to_have_attribute('aria-selected','true')
+ popover.get_by_role('tab',name='全部常见任务/项目类型',exact=True).click()
  search=popover.get_by_role('textbox',name='跨级搜索任务类型');search.fill('入职 人事 合同')
  expect(popover.get_by_role('checkbox',name='人事工作 / 全职人员招聘 / 入职手续 / 合同签署',exact=True).locator('..')).to_be_visible()
  expect(page.get_by_role('dialog',name='开发工作 · 搜索技术开发任务',exact=True)).to_have_count(0)
@@ -70,10 +138,17 @@ with sync_playwright() as p:
  expect(dialog.get_by_role('button',name='填入工作报告',exact=True)).to_be_visible()
  assert len(writes)==1 and writes[0]['quaternary']=='附件归档'
  dialog.locator('.el-dialog').screenshot(path=str(shots/'work-report-custom-category.png'))
- before=dialog.locator('.el-dialog').bounding_box();header=dialog.locator('.el-dialog__header').bounding_box()
- page.mouse.move(header['x']+50,header['y']+20);page.mouse.down();page.mouse.move(header['x']+190,header['y']+70,steps=8);page.mouse.up()
+ window=dialog.locator('.el-dialog')
+ expect(dialog.locator('.el-dialog__header')).to_be_visible()
+ page.wait_for_function("!document.querySelector('.dialog-fade-enter-active')")
+ before=window.bounding_box()
+ def drag_from_header(dx,dy):
+  header=dialog.locator('.app-window-drag-strip').bounding_box()
+  x,y=header['x']+40,header['y']+12
+  page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+dx,y+dy,steps=8);page.mouse.up()
+ drag_from_header(140,58)
  assert abs(dialog.locator('.el-dialog').bounding_box()['x']-before['x'])>30
- page.mouse.move(header['x']+190,header['y']+70);page.mouse.down();page.mouse.move(-2000,-2000,steps=8);page.mouse.up()
+ drag_from_header(-2000,-2000)
  bounded=dialog.locator('.el-dialog').bounding_box();assert bounded['x']>=0 and bounded['y']>=0
  fourth.press('Enter');expect(dialog).not_to_be_visible()
  assert '财务工作::付款办理::资料复核::附件归档' in page.evaluate('window.rows()')[0]['display_metadata']['report_types']
@@ -99,6 +174,13 @@ with sync_playwright() as p:
  report=page.get_by_role('dialog',name='发布执行工作报告',exact=True);expect(report.locator('[data-report-row]')).to_have_count(1)
  expect(report).to_contain_text('社交媒体协助');expect(report.get_by_role('textbox',name='第1行具体任务',exact=True)).to_have_value('发朋友圈\n已按需求发布朋友圈，并核对发布结果')
  expect(report.locator('.el-loading-mask:visible')).to_have_count(0);report.locator('.el-dialog').screenshot(path=str(shots/'work-report-publication-report.png'),animations='disabled')
+ regions=report.locator('.report-meal-regions');left=regions.locator('.lunch-report-tools').bounding_box();right=regions.locator('.report-dinner-region').bounding_box()
+ assert right['x']>left['x'] and abs(right['y']-left['y'])<3
+ expect(regions.locator('.lunch-report-tools').get_by_role('textbox',name='工作报告项目筛选',exact=True)).to_be_visible()
+ expect(regions.locator('.lunch-report-tools')).to_contain_text('仅看中午加班')
+ assert report.locator('.report-project-filter:visible').count()==1
+ assert report.locator('form form').count()==0,'Dinner and report forms must remain separate'
+ regions.screenshot(path=str(shots/'work-report-meal-regions.png'),animations='disabled')
  page.goto(BASE+'/category-batch/execution-public');page.locator('textarea').fill('已发布公众号并核对结果');page.get_by_role('button',name='执行＋添加到工作报告',exact=True).click()
  public_report=page.get_by_role('dialog',name='发布执行工作报告',exact=True);expect(public_report.locator('[data-report-row]')).to_have_count(1);expect(public_report).to_contain_text('发圈（+公众号）')
  assert not errors,errors

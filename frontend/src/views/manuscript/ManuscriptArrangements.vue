@@ -158,9 +158,9 @@
           <el-pagination
             v-model:current-page="projectPage"
             class="workbench-pagination"
-            :page-size="workbenchPageSize"
+            v-model:page-size="workbenchPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;translatorPage=1"
             :total="activeProjects.length"
-            layout="total, prev, pager, next"
+            layout="total, sizes, prev, pager, next"
             small
           />
         </el-card>
@@ -255,9 +255,9 @@
           <el-pagination
             v-model:current-page="translatorPage"
             class="workbench-pagination"
-            :page-size="workbenchPageSize"
+            v-model:page-size="workbenchPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;translatorPage=1"
             :total="filteredTranslators.length"
-            layout="total, prev, pager, next"
+            layout="total, sizes, prev, pager, next"
             small
           />
         </el-card>
@@ -1273,9 +1273,9 @@
       <el-pagination
         :current-page="dispatchPage"
         class="dispatch-records-pagination"
-        :page-size="dispatchPageSize"
+        v-model:page-size="dispatchPageSize" :page-sizes="[10, 20, 50]" @size-change="loadDispatches({resetPage:true})"
         :total="dispatchTotal"
-        layout="total, prev, pager, next, jumper"
+        layout="total, sizes, prev, pager, next, jumper"
         small
         @current-change="changeDispatchPage"
       />
@@ -2026,14 +2026,14 @@ const sendingId = ref('')
 const sendingBatchId = ref('')
 const withdrawingBatchId = ref('')
 const activeProjects = ref([])
-const workbenchPageSize = 10
+const workbenchPageSize = ref(10)
 const projectPage = ref(1)
 const translatorPage = ref(1)
 const pagedProjects = computed(() => {
-  const start = (projectPage.value - 1) * workbenchPageSize
-  return activeProjects.value.slice(start, start + workbenchPageSize)
+  const start = (projectPage.value - 1) * workbenchPageSize.value
+  return activeProjects.value.slice(start, start + workbenchPageSize.value)
 })
-const projectRowIndex = (index) => (projectPage.value - 1) * workbenchPageSize + index + 1
+const projectRowIndex = (index) => (projectPage.value - 1) * workbenchPageSize.value + index + 1
 watch(activeProjects, () => { projectPage.value = 1 })
 const translators = ref([])
 const dispatches = ref([])
@@ -2043,7 +2043,7 @@ const knownDispatches = computed(() => [...new Map(
 ).values()])
 const dispatchPage = ref(1)
 const dispatchTotal = ref(0)
-const dispatchPageSize = 10
+const dispatchPageSize = ref(10)
 const pagedDispatches = computed(() => dispatches.value)
 const dispatchTableRef = ref(null)
 const expandedDispatchIds = ref(new Set())
@@ -2832,8 +2832,8 @@ const filteredTranslators = computed(() => {
 })
 
 const pagedTranslators = computed(() => {
-  const start = (translatorPage.value - 1) * workbenchPageSize
-  return filteredTranslators.value.slice(start, start + workbenchPageSize)
+  const start = (translatorPage.value - 1) * workbenchPageSize.value
+  return filteredTranslators.value.slice(start, start + workbenchPageSize.value)
 })
 watch(filteredTranslators, () => { translatorPage.value = 1 })
 
@@ -4334,11 +4334,12 @@ async function loadDispatches({ resetPage = false } = {}) {
   dispatchController?.abort()
   dispatchController = new AbortController()
   const requestId = ++dispatchRequestId
+  const requestedPageSize = dispatchPageSize.value
   recordsLoading.value = true
   try {
     const response = await getManuscriptDispatchPage({
-      skip: (dispatchPage.value - 1) * dispatchPageSize,
-      limit: dispatchPageSize,
+      skip: (dispatchPage.value - 1) * requestedPageSize,
+      limit: requestedPageSize,
       keyword: dispatchKeyword.value.trim() || undefined,
       field_filters: serializeFieldFilters(dispatchFilterModel, dispatchFilterFields),
       project_id: selectedProject.value?.translation_project_id || undefined,
@@ -4349,7 +4350,7 @@ async function loadDispatches({ resetPage = false } = {}) {
     dispatches.value = Array.isArray(response?.items) ? response.items : []
     workbenchDispatches.value = Array.isArray(response?.workbench_items) ? response.workbench_items : []
     dispatchTotal.value = response?.total || 0
-    dispatchPage.value = Math.floor((response?.skip || 0) / dispatchPageSize) + 1
+    dispatchPage.value = Math.floor((response?.skip || 0) / requestedPageSize) + 1
     const creatorOptions = new Map((response?.creator_options || []).map(item => [item.value, item]))
     for (const item of dispatches.value) {
       if (item.created_by) creatorOptions.set(item.created_by, { value: item.created_by, label: item.created_by_name || '未命名用户' })

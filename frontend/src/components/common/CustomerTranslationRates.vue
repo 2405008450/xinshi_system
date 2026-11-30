@@ -27,8 +27,8 @@
                   </div>
                 </el-collapse-item>
               </el-collapse>
-              <el-pagination v-if="historyTotal > 0" v-model:current-page="historyPage" :page-size="10"
-                :total="historyTotal" layout="total, prev, pager, next" @current-change="loadHistory" />
+              <el-pagination v-if="historyTotal > 0" v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]"
+                :total="historyTotal" layout="sizes, total, prev, pager, next" @current-change="loadHistory"  @size-change="historyPage=1;loadHistory()"/>
             </div>
           </el-collapse-item>
         </el-collapse>
@@ -38,6 +38,7 @@
   </div>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {taxPriceForm,taxPriceSummary} from '@/utils/taxPrices'
 import {ref,watch,onBeforeUnmount,onMounted} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -87,7 +88,7 @@ async function loadHistory() {
   historyLoading.value = true
   historyError.value = ''
   try {
-    const data = await getCustomerTranslationRateHistory(client, { page: historyPage.value }, { signal: request.signal, params: { sub_client_id: props.subClientId || undefined } })
+    const data = await getCustomerTranslationRateHistory(client, { page: historyPage.value,page_size:listPageSize.value }, { signal: request.signal, params: { sub_client_id: props.subClientId || undefined } })
     if (!request.signal.aborted) applyHistory(data)
   } catch (error) {
     if (!request.signal.aborted) historyError.value = getLocalizedErrorMessage(error, '修改记录加载失败')

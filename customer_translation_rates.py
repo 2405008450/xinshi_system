@@ -1,4 +1,5 @@
 """客户语种参考价、订单收费语种关联及不可覆盖的变更记录。"""
+from typing import Annotated
 from tax_prices import TaxPrices, reference_tax_prices
 from tax_prices import TaxPriceMixin, TaxFieldsMixin
 import hashlib
@@ -294,7 +295,7 @@ def put(client_id:UUID,payload:LibraryWrite,db=Depends(get_db),user=Depends(get_
 
 
 @router.get('/{client_id}/history',dependencies=[Depends(read_access)])
-def history(client_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),sub_client_id:UUID|None=None):
+def history(client_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),sub_client_id:UUID|None=None, page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     if not ready(db):return {'items':[],'total':0}
     query=db.query(CustomerTranslationRateHistory).filter_by(client_id=client_id).filter(
         ~CustomerTranslationRateHistory.origin.in_(('document_defaults_client','document_defaults_project','order_documents')))
@@ -303,7 +304,7 @@ def history(client_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),sub_client_
         query = query.filter_by(origin=scoped_origin(sub_client_id))
     else:
         query = query.filter(~CustomerTranslationRateHistory.origin.startswith('sub:'))
-    total=query.count();rows=query.order_by(CustomerTranslationRateHistory.created_at.desc(),CustomerTranslationRateHistory.id.desc()).offset((page-1)*10).limit(10).all()
+    total=query.count();rows=query.order_by(CustomerTranslationRateHistory.created_at.desc(),CustomerTranslationRateHistory.id.desc()).offset((page-1)*page_size).limit(page_size).all()
     return {'total':total,'items':[history_entry(row) for row in rows]}
 
 

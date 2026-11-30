@@ -62,3 +62,21 @@ def test_private_migration_is_repeatable_and_preserves_existing_data():
         apply_migration(connection);apply_migration(connection)
         assert {'work_report_custom_category','work_report_type_preference'}<=set(inspect(connection).get_table_names())
         assert connection.execute(text('SELECT value FROM history_marker')).scalar()=='unchanged'
+
+def test_recruiting_platforms_follow_resource_categories_at_fifth_level(environment):
+    from resource_development_models import DevelopmentOption
+    from work_report_categories import valid_category_value
+    from task_schemas import DailyReportItemInput
+    db,(owner,_,_)=environment
+    db.add_all([DevelopmentOption(kind='platform',category=category,name=name) for category,name in [('national','BOSS直聘'),('international','Proz'),('local','温州招聘网')]])
+    db.commit()
+    catalog=category_catalog(db,owner)['work_categories'];root='资源与渠道::人才资源开拓::招聘平台'
+    assert catalog[root+'::全国性平台']==['BOSS直聘']
+    assert catalog[root+'::国外平台']==['Proz']
+    assert catalog[root+'::地方性平台']==['温州招聘网']
+    assert 'Proz' not in catalog['资源与渠道::人才资源开拓']
+    value=root+'::国外平台::Proz';assert valid_category_value(value)
+    row=DailyReportItemInput(source_type='manual',task_type='资源与渠道',task_name='',progress_content='联系资源',duration_minutes=10,display_metadata={'report_types':[value],'quantity':1,'quantity_unit':'次'})
+    validate_categories(db,owner,[row]);save_preferred(db,owner,[value]);assert preferred(db,owner)==[value]
+    assert not valid_category_value(value+'::第六级')
+    assert not valid_category_value('行政与后勤::二级::三级::四级::五级')

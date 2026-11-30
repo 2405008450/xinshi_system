@@ -95,7 +95,13 @@ def test_content_search_cross_fields_tasks_json_and_literal_characters(environme
         result=find(text)
         assert result['total']==1 and result['items'][0]['id']==target.id
         assert result['idle_over_limit_count']==1
+        assert result['items'][0]['search_matches']
+        assert all(match['target']['kind'] in {'summary','item','unfinished','idle','dinner'} for match in result['items'][0]['search_matches'])
         assert find(text,page=2)['items']==[]
+    hits=find('ALPHA')['items'][0]['search_matches']
+    assert hits[0]['target']['item_id']==str(target.items[1].id)
+    assert hits[0]['label']=='项目名称'
+    assert find('后续复核')['items'][0]['search_matches'][0]['target']=={'kind':'unfinished','index':0}
     assert find('测试客户 不存在')['total']==0
     assert find('AP_50X')['total']==0
     assert find('测试客户',start=date(2026,11,1))['total']==0

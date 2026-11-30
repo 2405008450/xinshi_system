@@ -1,4 +1,5 @@
 from uuid import UUID
+from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException,Query
 from sqlalchemy.exc import IntegrityError
 from database import get_db
@@ -36,9 +37,9 @@ def write(project_id:UUID,payload:payments.PaymentWrite,db=Depends(get_db),actor
 
 
 @router.get('/{project_id}/confirmation-history')
-def confirmation_history(project_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),actor=Depends(require_any_permission('projects:read','finance:read'))):
+def confirmation_history(project_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),actor=Depends(require_any_permission('projects:read','finance:read')), page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     project(db,project_id)
-    return payments.confirmations.history(db,project_id,page)
+    return payments.confirmations.history(db,project_id,page,page_size)
 
 
 @router.get('/{project_id}/totals')

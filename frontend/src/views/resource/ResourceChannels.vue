@@ -65,7 +65,7 @@
       <el-table-column v-if="!deleteMode" label="操作" :width="compactViewport ? 80 : fittedViewport ? 90 : 120" fixed="right"><template #default="{ row }"><template v-if="options.can_write && !deleteMode"><el-button link type="primary" @click="openEditor(row)">编辑</el-button><el-button v-if="options.hierarchy_available" link type="primary" @click="openEditor(null, row)">新增账号</el-button></template><span v-else class="channel-muted">-</span></template></el-table-column>
     </OrderedTableColumns>
 </el-table>
-    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50,100]" :total="total" layout="total, sizes, prev, pager, next, jumper" @current-change="loadList" @size-change="query" />
+    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next, jumper" @current-change="loadList" @size-change="query" />
     <ChannelAuditDialog ref="auditRef" /><ChannelEditor ref="editorRef" :options="options" @saved="saved" />
   </el-card>
 </template>

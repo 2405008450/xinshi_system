@@ -98,3 +98,17 @@ def test_failed_status_notice_retries_same_event_without_duplicate_transition(en
  assert len(attempts)==2 and attempts[0]==attempts[1]
  assert db.get(lifecycle.InterpretationLifecycle,project.id).pending_status_ids==[]
  assert db.query(InterpretationProjectStatusHistory).filter_by(project_id=project.id).count()==1
+
+
+def test_interpreter_overtime_roundtrip_uses_assignment_json(environment, monkeypatch):
+ db,users=environment;setup_service(db,monkeypatch)
+ person=ResourcePerson(id=uuid4(),resource_code='RC-OVERTIME',full_name='加班费译员',status='standby')
+ db.add(person);db.commit()
+ project=service.create_interpretation_project(db,InterpretationProjectCreate(project_name='译员加班费',interpreter_assignments=[{'translator_id':person.id,'has_overtime':True,'overtime':{'pricing_mode':'total','amount':120,'currency':'CNY'}}]),users[0].id)
+ assert project.interpreter_assignments[0].has_overtime is True
+ assert str(project.interpreter_assignments[0].overtime['amount'])=='120'
+ project=service.update_interpretation_project(db,project.id,InterpretationProjectUpdate(project_name='只改名称',interpreter_assignments=[{'translator_id':person.id}]),users[0].id)
+ assert project.interpreter_assignments[0].overtime['currency']=='CNY'
+ project=service.update_interpretation_project(db,project.id,InterpretationProjectUpdate(interpreter_assignments=[{'translator_id':person.id,'has_overtime':False}]),users[0].id)
+ assert project.interpreter_assignments[0].has_overtime is False
+ assert project.interpreter_assignments[0].overtime is None

@@ -2,8 +2,8 @@
   <div v-if="!message.recalledAt && !message.optimisticStatus" class="chat-message-actions" :class="{'is-own': own}">
     <button type="button" class="chat-message-actions__btn" @click="$emit('reply', message)">引用</button>
     <button v-if="!own && acknowledgeEnabled" type="button" class="chat-message-actions__btn" :disabled="acknowledging" :class="{'is-active':message.isAcknowledged}" :title="message.isAcknowledged ? '再次点击可取消收到确认' : '让发送者知道你已确认收到'" @click="$emit('acknowledge',message)">{{ message.isAcknowledged ? '✓ 已收到' : '收到' }}</button>
-    <span v-if="message.acknowledgements?.length" class="chat-message-actions__status" :title="message.acknowledgements.map(row => `${row.userName} · ${formatBusinessDateTime(row.acknowledgedAt)}`).join('\n')">{{ message.acknowledgements.map(row=>row.userName).join('、') }} 已收到</span>
-    <button v-if="message.reply || stats?.replyCount" type="button" class="chat-message-actions__meta-btn" :title="stats?.replyUsers?.map(row=>row.name).join('、')" @click="$emit('references', message.id, $event)">{{ stats?.hasReplied ? '我已回复 · ' : '' }}{{ stats?.replyCount ? `${stats.replyCount} 条回复` : '查看引用' }}</button>
+    <span v-if="message.acknowledgements?.length" class="chat-acknowledgements chat-message-actions__status" :title="message.acknowledgements.map(row => `${row.userName} · ${formatBusinessDateTime(row.acknowledgedAt)}`).join('\n')"><span>{{ visibleAcknowledgements.map(row=>row.userName).join('、') }} 已收到</span><button v-if="message.acknowledgements.length>5" type="button" :aria-expanded="acknowledgementsExpanded" @click="acknowledgementsExpanded=!acknowledgementsExpanded">{{acknowledgementsExpanded?'收起':`展开全部（共${message.acknowledgements.length}人）`}}</button></span>
+    <button v-if="message.reply || stats?.replyCount" type="button" class="chat-message-actions__meta-btn" :title="stats?.replyUsers?.map(row=>row.name).join('、')" @click="$emit('references', stats?.replyCount ? message.id : message.reply?.id || message.id, $event)">{{ stats?.hasReplied ? '我已回复 · ' : '' }}{{ stats?.replyCount ? `${stats.replyCount} 条回复` : '查看引用' }}</button>
     <el-popover title="阅读详情" v-if="own && (viewsAvailable === false || stats?.seenCount != null)" trigger="click" placement="top-end" :width="300" :z-index="readerZ" :disabled="viewsAvailable !== true || stats?.seenCount == null">
       <template #reference><button type="button" class="chat-message-actions__meta-btn chat-message-actions__seen" :title="seenTooltip" aria-label="查看已读人数和阅读时间" @click="readerZ = chatOverlayZIndex($event.currentTarget)">{{ viewsAvailable === false ? '已读统计待启用' : `已读 ${stats.seenCount}/${stats.recipientCount}` }}</button></template>
       <strong>阅读详情 · {{ stats?.seenCount || 0 }}/{{ stats?.recipientCount || 0 }} 人已读</strong>
@@ -20,7 +20,7 @@
   </div>
 </template>
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 const props = defineProps({ message: {type:Object,required:true}, currentUserId: String, stats: Object, viewsAvailable: {default:null}, acknowledging: Boolean, acknowledgeEnabled: {type:Boolean,default:true} })
@@ -28,6 +28,9 @@ defineEmits(['reply','acknowledge','references'])
 const own = computed(() => String(props.message.senderUserId) === String(props.currentUserId))
 const readerZ = ref(2120)
 const readerTab = ref('seen')
+const acknowledgementsExpanded=ref(false)
+const visibleAcknowledgements=computed(()=>acknowledgementsExpanded.value?props.message.acknowledgements||[]:(props.message.acknowledgements||[]).slice(0,5))
+watch([()=>props.message.id,()=>(props.message.acknowledgements?.length||0)>5],()=>{acknowledgementsExpanded.value=false})
 const seenTooltip = computed(() => props.viewsAvailable === false ? '逐条阅读回执尚未启用；不会按关注状态推算已读' : props.stats?.seenUsers?.length ? props.stats.seenUsers.map(row=>`${row.name} · ${formatBusinessDateTime(row.seenAt)}`).join('\n') : '统计当前其他参与人实际查看此消息的情况，不包含自己')
 </script>
 <style scoped>
@@ -42,4 +45,5 @@ const seenTooltip = computed(() => props.viewsAvailable === false ? '逐条阅�
 .chat-message-actions__meta-btn{border:0;border-radius:4px;background:transparent;padding:2px 6px;font:inherit;font-size:11px;color:#64748b;cursor:pointer;transition:background-color .12s ease,color .12s ease}
 .chat-message-actions__meta-btn:hover{background:#e2e8f0;color:#1e293b}
 .chat-message-actions__seen{font-variant-numeric:tabular-nums}
+.chat-acknowledgements{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;max-width:100%;overflow-wrap:anywhere}.chat-acknowledgements>button{white-space:nowrap}
 </style>

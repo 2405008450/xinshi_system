@@ -128,7 +128,6 @@ const PAGE_SIZE_OPTIONS = [
   { value: 10, label: '10 条/页' },
   { value: 20, label: '20 条/页' },
   { value: 50, label: '50 条/页' },
-  { value: 100, label: '100 条/页' },
   { value: 'all', label: '全部（逐步加载）' },
 ]
 const ALL_BATCH_SIZE = 100

@@ -26,7 +26,7 @@
         </el-collapse-item>
       </el-collapse>
     </div>
-    <el-pagination v-if="items.length>pageSize" v-model:current-page="page" :page-size="pageSize" :total="items.length" layout="slot,prev,pager,next"><span>共 {{items.length}} 个客户</span></el-pagination>
+    <el-pagination v-if="items.length>0" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1" :total="items.length" layout="sizes, slot,prev,pager,next"><span>共 {{items.length}} 个客户</span></el-pagination>
   </section>
 </template>
 
@@ -43,10 +43,10 @@ const props=defineProps({months:{type:Array,default:()=>[]},keywordValue:{type:S
 const emit=defineEmits(['drop-client','move-client','managers','keyword-change'])
 const groupLabel=computed(()=>props.settlementScope==='special'?(props.required?'特殊结算客户':'非特殊结算客户'):(props.required?'需对账单客户':'无需对账单客户'))
 const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
-const canWrite=hasPermission('projects:write'),pageSize=20
+const canWrite=hasPermission('projects:write'),pageSize=ref(20)
 const items=ref([]),page=ref(1),keyword=ref(props.keywordValue),expanded=ref([]),expandedMonths=ref([]),progressSaving=ref(new Set())
 const loading=ref(false),error=ref(''),dragOver=ref(false)
-const pagedItems=computed(()=>items.value.slice((page.value-1)*pageSize,page.value*pageSize))
+const pagedItems=computed(()=>items.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 const monthKey=(client,entry)=>`${client.id}:${entry.month}`
 let controller,sequence=0,timer
 async function load(){
@@ -72,7 +72,7 @@ async function load(){
     await Promise.all(Array.from({length:Math.min(2,months.length)},worker))
     if(seq!==sequence||request.signal.aborted)return
     items.value=groupStatementClientsByMonth(sources)
-    page.value=Math.min(page.value,Math.max(1,Math.ceil(items.value.length/pageSize)))
+    page.value=Math.min(page.value,Math.max(1,Math.ceil(items.value.length/pageSize.value)))
     expanded.value=expanded.value.filter(id=>items.value.some(client=>client.id===id))
     const keys=new Set(items.value.flatMap(client=>client.months.map(entry=>monthKey(client,entry))))
     expandedMonths.value=expandedMonths.value.filter(key=>keys.has(key))

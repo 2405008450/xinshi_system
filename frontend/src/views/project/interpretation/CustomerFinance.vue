@@ -34,7 +34,7 @@
     </AppForm>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-loading="loading" :data="rows" border row-key="id">
-      <el-table-column type="index" label="序号" width="65" :index="index=>(page-1)*10+index+1" />
+      <el-table-column type="index" label="序号" width="65" :index="index=>(page-1)*listPageSize+index+1" />
       <el-table-column v-for="column in visibleColumns" :key="column.key" :label="column.label" show-sub-client :min-width="column.width">
         <template #header>
           <ConfiguredColumnHeaderFilter :definition="headerDefinitions[column.key]" :model-value="columnFilters[column.key]"
@@ -73,7 +73,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :total="total" :page-size="10" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
     <el-descriptions title="当前筛选金额小计" :column="3" border>
       <el-descriptions-item label="不含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsExclTax)}}</span></el-descriptions-item>
       <el-descriptions-item label="含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsInclTax)}}</span></el-descriptions-item>
@@ -83,6 +83,7 @@
   </el-card>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import {computed,nextTick,ref,reactive,onMounted,onBeforeUnmount,watch} from 'vue'
 import {saveInterpretationFinance,getInterpretationFinancePage,saveInterpretationSettlementMode} from '@/api/interpretationCustomerFinance'
@@ -192,7 +193,7 @@ function handleRowAction(row,command){
 }
 let sequence=0,controller,timer
 function queryParams(){return {field_filters:serializeFieldFilters(columnFilters,headerFields),client_id:props.clientId||undefined,missing_amount:filters.missingAmount||undefined,only_mine:filters.manager==='self',client_manager:filters.manager==='name'?filters.managerName:undefined}}
-async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getInterpretationFinancePage({...queryParams(),keyword:filters.keyword,skip:(page.value-1)*10,limit:10},controller.signal);if(seq===sequence){totalsExclTax.value=data.totals_excl_tax||{};totalsInclTax.value=data.totals_incl_tax||{};billingTotals.value=data.billing_totals||{};rows.value=data.items;total.value=data.total;incomplete.value=data.incomplete}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'口译财务加载失败')}finally{if(seq===sequence)loading.value=false}}
+async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getInterpretationFinancePage({...queryParams(),keyword:filters.keyword,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},controller.signal);if(seq===sequence){totalsExclTax.value=data.totals_excl_tax||{};totalsInclTax.value=data.totals_incl_tax||{};billingTotals.value=data.billing_totals||{};rows.value=data.items;total.value=data.total;incomplete.value=data.incomplete}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'口译财务加载失败')}finally{if(seq===sequence)loading.value=false}}
 function search(){clearTimeout(timer);page.value=1;void load()}
 function queueSearch(){clearTimeout(timer);controller?.abort();sequence++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function clearAdvanced(){Object.assign(filters,defaultAdvanced());search()}

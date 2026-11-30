@@ -7,8 +7,9 @@
 </template>
 <script setup>
 import { computed } from 'vue'
+import { workStatusLabel } from '@/utils/chatWorkStatus'
 const props = defineProps({ online: { type: Boolean, default: undefined }, loading: Boolean, workStatus: Object })
-const workLabel = computed(() => ({ on_leave:'请假中',flexible:'灵活班次',working: '工作时间', off_hours: '非工作时间', unscheduled: '未排班' })[props.workStatus?.workState] || (props.loading ? '班次检测中' : '班次未知'))
+const workLabel = computed(() => workStatusLabel(props.workStatus, props.loading))
 const scheduleTitle = computed(() => [
   '电脑在线依据实时连接或最近120秒的电脑端心跳；无记录时显示未知，不代表已读',
   '加班中表示非班次时间电脑在线',
@@ -16,6 +17,7 @@ const scheduleTitle = computed(() => [
   props.workStatus?.shiftPeriods?.join('、'),
   props.workStatus?.workState==='flexible'?'灵活班次，不按固定班次时段判断在岗':null,
   '按排班、当前请假状态及 UTC+8 判断',
+  !props.loading && !props.workStatus?.workState ? '未收到排班字段，请检查前后端是否为同一发布版本；不能据此判断为未排班' : null,
 ].filter(Boolean).join(' · '))
 </script>
 <style scoped>

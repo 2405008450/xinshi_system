@@ -25,6 +25,7 @@
         </div>
       </div>
       <BaseInput ref="input" class="group-compose-input" v-model="plainContent" type="textarea" :rows="3" :input-style="inputStyle" resize="none" maxlength="10000" :disabled="sending || !!retryPayload" placeholder="输入消息…" :aria-expanded="mentionOpen" aria-autocomplete="list" :aria-controls="mentionOpen ? mentionListId : undefined" :aria-activedescendant="mentionOpen && mentionCandidates.length ? `${mentionListId}-${mentionIndex}` : undefined" @input="onInput" @click="onInput" @keyup.left="onInput" @keyup.right="onInput" @scroll.capture="closeMention" @blur="onMentionBlur" @keydown="onKeydown" @compositionstart="composing=true; closeMention()" @compositionend="finishComposition" />
+      <SelectedMentionStatus :people="selectedPeople" :active="props.active" />
       <div v-if="mentionOpen" :id="mentionListId" ref="mentionMenu" class="group-mention-menu" :style="mentionStyle" role="listbox" aria-label="选择提及用户" @mousedown="keepMentionFocus">
         <div class="group-mention-heading">提及用户<span>↑↓ 选择 · Enter 确认</span></div>
         <el-input v-model="mentionQuery" class="group-mention-search" clearable placeholder="搜索要 @ 的人员" aria-label="搜索要提及的人员" @input="mentionIndex = 0" @blur="onMentionBlur" @keydown="onKeydown" />
@@ -51,17 +52,19 @@ import { ElInput as BaseInput } from 'element-plus'
 import 'element-plus/es/components/input/style/css'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import ChatFormattingToolbar from './ChatFormattingToolbar.vue'
+import SelectedMentionStatus from './SelectedMentionStatus.vue'
 import ChatDesktopPresence from './ChatDesktopPresence.vue'
 import { useDesktopPresence } from '@/composables/useDesktopPresence'
 import { Close, Paperclip, Picture } from '@element-plus/icons-vue'
 import { useChatComposerHeight } from '@/composables/useChatComposerHeight'
 const { composerStyle, inputStyle, start, resizeByKeyboard } = useChatComposerHeight()
-const { contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
+const { selectedMentionPeople, contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
 // 仅在发送时组合截图引用，文本框始终只编辑可见文字，兼容历史草稿。
 const legacyImageIds = computed(() => screenshotIds(content.value))
 const plainContent = computed({ get: () => screenshotText(content.value), set: value => { content.value = screenshotValue(value, legacyImageIds.value) } })
 function removeLegacyImage(id) { content.value = screenshotValue(plainContent.value, legacyImageIds.value.filter(value => value !== id)) }
 const { statuses: desktopPresence, workStatuses, loading: desktopPresenceLoading } = useDesktopPresence(computed(() => mentionCandidates.value.filter(user=>!user.all && !user.managerGroup).map(user => user.id)), computed(() => props.active && mentionOpen.value))
+const selectedPeople=computed(()=>(selectedMentionPeople?.()||[]).filter(person=>person.name&&content.value.includes(`@${person.name} `)))
 function keepMentionFocus(event) {
   // 搜索框需要获得焦点；候选按钮保留输入光标，确保选择时替换正确的 @ 文本。
   if (!event.target.closest('input')) event.preventDefault()
@@ -85,13 +88,14 @@ async function insertMention() {
 /* 手机端输入区仿微信：输入框与发送按钮同一行，快捷工具收在下方一行，贴底固定。 */
 @media (max-width: 640px) {
   .group-compose-shortcut{display:none}
-  .group-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'reply reply' 'queue queue' 'images images' 'input send' 'tools tools' 'error error';align-items:end;gap:6px 8px;margin:0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--chat-border,#e2e8f0);border-radius:0;background:var(--chat-sidebar-bg,#f8fafc);box-shadow:none}
+  .group-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'reply reply' 'queue queue' 'images images' 'input send' 'status status' 'tools tools' 'error error';align-items:end;gap:6px 8px;margin:0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--chat-border,#e2e8f0);border-radius:0;background:var(--chat-sidebar-bg,#f8fafc);box-shadow:none}
   .group-composer:focus-within{border-color:var(--chat-border,#e2e8f0);box-shadow:none}
   .chat-composer-resize{display:none}
   .group-compose-reply{grid-area:reply;margin:0}
   .group-file-queue{grid-area:queue}
   .group-image-queue{grid-area:images;height:80px}
   .group-image-card{width:96px}
+  .group-composer > .selected-mention-status{grid-area:status}
   .group-composer > .group-compose-input{grid-area:input;min-width:0}
   .group-composer :deep(.el-textarea__inner){padding:9px 10px;border-radius:6px;background:#fff;font-size:16px}
   .group-compose-footer{grid-area:send;margin:0}

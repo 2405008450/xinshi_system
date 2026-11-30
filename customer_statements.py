@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+from typing import Annotated
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from io import BytesIO
@@ -434,12 +435,12 @@ def read_preference(client_id:UUID,db=Depends(get_db),user=Depends(read_settings
 
 
 @router.get('/clients/{client_id}/statement-preference/history')
-def preference_history(client_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),user=Depends(read_settings)):
+def preference_history(client_id:UUID,page:int=Query(1,ge=1),db=Depends(get_db),user=Depends(read_settings), page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     if not inspect(db.connection()).has_table(CustomerTranslationRateHistory.__tablename__):
         return {'items': [], 'total': 0}
     model = CustomerTranslationRateHistory
     query = db.query(model).filter(model.client_id == client_id, model.origin.in_(DOCUMENT_HISTORY_ORIGINS))
-    rows = query.order_by(model.created_at.desc(),model.id.desc()).offset((page-1)*10).limit(10).all()
+    rows = query.order_by(model.created_at.desc(),model.id.desc()).offset((page-1)*page_size).limit(page_size).all()
     from customer_translation_rates import history_entry
     return {'total':query.count(),'items':[history_entry(row) for row in rows]}
 

@@ -17,7 +17,7 @@
       <p>{{ event.actor_name }} · {{ time(event.operated_at) }}<span v-if="event.carried_from"> · 来源日期 {{ event.carried_from }}</span></p>
       <div v-for="change in event.changes" :key="change.field" class="arrangement-operation-change"><b>{{ change.label }}：</b><span>{{ change.before }} → {{ change.after }}</span></div>
     </article>
-    <el-pagination v-if="total > size" v-model:current-page="page" :page-size="size" :total="total" small layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-if="total > 0" v-model:current-page="page" v-model:page-size="size" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" small layout="sizes, total, prev, pager, next" @current-change="load" />
   </section>
 </template>
 <script setup>
@@ -26,13 +26,13 @@ import { developmentApi as api } from '@/api/resourceDevelopment'
 import { arrangementChineseTime } from '@/utils/resourceArrangements'
 const props = defineProps({ day: { type: Object, required: true }, cell: { type: Object, required: true } })
 const time = value => value ? arrangementChineseTime(value) : '未记录'
-const page = ref(1), size = 20, items = ref([]), total = ref(0), loading = ref(false), error = ref('')
+const page = ref(1), size=ref(20), items = ref([]), total = ref(0), loading = ref(false), error = ref('')
 let controller, sequence = 0
 async function load() {
   controller?.abort(); controller = new AbortController(); const seq = ++sequence
   loading.value = true; error.value = ''; items.value = []
   try {
-    const data = await api.arrangementHistory(props.day.work_date, props.cell.platform_id, { skip: (page.value - 1) * size, limit: size }, controller.signal)
+    const data = await api.arrangementHistory(props.day.work_date, props.cell.platform_id, { skip: (page.value - 1) * size.value, limit: size.value }, controller.signal)
     if (seq === sequence) { items.value = data.items; total.value = data.total }
   } catch (e) { if (seq === sequence && e.code !== 'ERR_CANCELED') error.value = e.message || '操作历史加载失败' }
   finally { if (seq === sequence) loading.value = false }

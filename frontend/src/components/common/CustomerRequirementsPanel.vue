@@ -37,7 +37,7 @@
           </el-collapse-item>
         </el-collapse>
         <el-pagination v-if="projectsTotal" v-model:current-page="projectsPage" v-model:page-size="projectsPageSize"
-          :total="projectsTotal" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next"
+          :total="projectsTotal" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next"
           @current-change="loadProjects" @size-change="projectsPage=1;loadProjects()" />
       </div>
       </el-collapse-item>

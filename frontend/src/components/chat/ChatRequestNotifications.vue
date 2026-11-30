@@ -12,7 +12,7 @@
         <el-button v-if="item.can_open_resource_request && hasPermission('projects:write')" type="primary" plain class="chat-request-notifications__entry" @click="editRequest(item)">资源需求</el-button>
       </article>
     </div>
-    <el-pagination v-model:current-page="feed.page.value" v-model:page-size="feed.pageSize.value" :page-sizes="[10,30,50,100]" :total="feed.total.value" layout="total,sizes,prev,pager,next,jumper" class="chat-request-notifications__pagination" @current-change="feed.pageChanged" @size-change="feed.pageSizeChanged" />
+    <el-pagination v-model:current-page="feed.page.value" v-model:page-size="feed.pageSize.value" :page-sizes="[10, 20, 50]" :total="feed.total.value" layout="total,sizes,prev,pager,next,jumper" class="chat-request-notifications__pagination" @current-change="feed.pageChanged" @size-change="feed.pageSizeChanged" />
     <el-config-provider :z-index="10000"><ResourceRequestDispatchDialog v-if="batchId" :batch-id="batchId" @close="batchId=''" /><ResourceRequestEditor v-if="requestSource" editor-only :source-request="requestSource" @editor-closed="requestSource=null" /></el-config-provider>
   </section>
 </template>

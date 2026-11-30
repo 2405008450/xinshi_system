@@ -30,11 +30,12 @@
           <div class="history-snapshots"><div v-for="(snapshot,key) in {before:event.before_snapshot,after:event.after_snapshot}" :key="key"><strong>{{key==='before'?'调整前':'调整后'}}</strong><p class="common-instruction-text">共同说明：{{snapshot.common_instruction||'未填写'}}</p><ol><li v-for="task in snapshot.tasks||[]" :key="task.id"><strong>{{task.assignee_name}}</strong> · {{task.content}} · {{task.work_date}} · {{statusLabels[task.status]}} · 预计{{task.estimated_minutes}}分钟 / 实际{{task.actual_minutes}}分钟</li></ol><span v-if="!snapshot.tasks?.length">暂无安排</span></div></div>
         </el-collapse-item>
       </el-collapse>
-      <el-pagination v-model:current-page="historyPage" :total="data.history_total" :page-size="10" layout="total, prev, pager, next" small @current-change="load" />
+      <el-pagination v-model:current-page="historyPage" :total="data.history_total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" small @current-change="load"  @size-change="historyPage=1;load()"/>
     </el-collapse-item></el-collapse>
   </section>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {onBeforeUnmount,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {getProjectArrangementDetail,reorderProjectArrangements,editArrangementTask,removeArrangementTask,saveProjectArrangementInstruction} from '@/api/projectArrangements'
@@ -50,7 +51,7 @@ function applyData(result){data.value=result;instructionDraft.value=result.commo
 function getInstruction(){return loading.value||saving.value||error.value?null:{common_instruction:instructionDraft.value,instruction_revision:data.value.instruction_revision||0}}
 async function saveInstruction(){if(saving.value||loading.value)return;saving.value=true;error.value='';try{applyData(await saveProjectArrangementInstruction(props.projectId,{content:instructionDraft.value,revision:data.value.instruction_revision||0}));historyPage.value=1;emit('changed');ElMessage.success('共同说明已保存，所有被安排人员可查看')}catch(e){error.value=e.detail||'保存共同说明失败，请刷新后重试'}finally{saving.value=false}}
 defineExpose({getInstruction})
-async function load(){const id=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const result=await getProjectArrangementDetail(props.projectId,{page:historyPage.value},{signal:controller.signal});if(id===sequence)applyData(result)}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'读取安排失败'}finally{if(id===sequence)loading.value=false}}
+async function load(){const id=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const result=await getProjectArrangementDetail(props.projectId,{page:historyPage.value,page_size:listPageSize.value},{signal:controller.signal});if(id===sequence)applyData(result)}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'读取安排失败'}finally{if(id===sequence)loading.value=false}}
 function startDrag(event,task){dragged.value=task.id;event.dataTransfer.setData('application/x-arrangement-task',task.id);event.dataTransfer.effectAllowed='move'}
 async function dropTask(event,target){
   if(!dragged.value)return

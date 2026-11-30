@@ -213,7 +213,7 @@
     </AnnotationOrderTable>
     </div>
 
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50,100]" :layout="isMobile ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'" :small="isMobile" :pager-count="isMobile ? 5 : 7" class="pagination" @size-change="handlePageSizeChange" @current-change="handlePageChange" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" :layout="isMobile ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'" :small="isMobile" :pager-count="isMobile ? 5 : 7" class="pagination" @size-change="handlePageSizeChange" @current-change="handlePageChange" />
 
     <AnnotationProgressSearchDialog
       ref="progressSearchDialogRef"

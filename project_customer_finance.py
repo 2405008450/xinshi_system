@@ -1,6 +1,7 @@
 """标注、招聘客户财务：复用项目报价，单独记录修改前后快照。"""
 import hashlib
 import json
+from typing import Annotated
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
@@ -211,10 +212,10 @@ def save_project(module: Module, project_id: UUID, data: FinanceWrite, db=Depend
 
 
 @router.get('/{module}/project/{project_id}/history')
-def read_history(module: Module, project_id: UUID, page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(access)):
+def read_history(module: Module, project_id: UUID, page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(access), page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     owner(db, module, project_id)
     query = db.query(ProjectCustomerFinanceHistory).filter_by(module=module, project_id=project_id)
     total = query.count()
-    rows = query.order_by(ProjectCustomerFinanceHistory.created_at.desc(), ProjectCustomerFinanceHistory.id.desc()).offset((page-1)*10).limit(10).all()
+    rows = query.order_by(ProjectCustomerFinanceHistory.created_at.desc(), ProjectCustomerFinanceHistory.id.desc()).offset((page-1)*page_size).limit(page_size).all()
     return dict(total=total, items=[dict(id=str(row.id), actor_name=row.actor_name,
                 created_at=business_datetime(row.created_at).isoformat(), before=row.before, after=row.after) for row in rows])

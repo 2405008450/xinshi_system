@@ -588,7 +588,7 @@ def _sync_nested(db: Session, project: InterpretationProject, payload) -> None:
     if set(translator_ids_by_resource.values())-translators.keys():
         raise ValueError('所选译员关联已失效，请重新选择')
     project.interpreter_assignments = [
-        InterpretationProjectInterpreter(sequence_no=index,translator=translators[translator_ids_by_resource[item.translator_id]], **{**item.model_dump(exclude={'client_selected','contract_path','language_ids','rates'}),'translator_id':translator_ids_by_resource[item.translator_id]})
+        InterpretationProjectInterpreter(sequence_no=index,translator=translators[translator_ids_by_resource[item.translator_id]], **{**item.model_dump(exclude={'client_selected','contract_path','language_ids','rates','has_overtime','overtime'}),'translator_id':translator_ids_by_resource[item.translator_id]})
         for index, item in enumerate(payload.interpreter_assignments, start=1)
     ]
     save_lifecycle(db,project,payload.interpreter_assignments,translator_ids_by_resource)

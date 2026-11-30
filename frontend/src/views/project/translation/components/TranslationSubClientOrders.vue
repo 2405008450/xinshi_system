@@ -39,7 +39,7 @@
         <template #default="{ row }">{{ formatBusinessDateTimeMinute(row.received_at) }}</template>
       </el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="limit" :page-sizes="[15, 20, 50, 100]"
+    <el-pagination v-model:current-page="page" :page-size="limit" :page-sizes="[10, 20, 50]"
       :total="total" layout="total, sizes, prev, pager, next" @update:page-size="changePageSize" />
   </div>
 </template>

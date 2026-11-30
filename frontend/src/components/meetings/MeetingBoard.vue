@@ -18,7 +18,7 @@
       <el-table-column label="详情" width="115" fixed="right"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="`${row.meeting_no} · 详情`"><div class="meeting-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="会议编号">{{row.meeting_no}}</el-descriptions-item><el-descriptions-item label="主题">{{row.topic}}</el-descriptions-item><el-descriptions-item label="召开人">{{row.organizer_name}}</el-descriptions-item><el-descriptions-item label="类型">{{row.meeting_type}}</el-descriptions-item><el-descriptions-item label="地点">{{row.location}}</el-descriptions-item><el-descriptions-item label="开始">{{formatBusinessDateTime(row.start_at)}}</el-descriptions-item><el-descriptions-item label="结束">{{formatBusinessDateTime(row.end_at)}}</el-descriptions-item><el-descriptions-item label="关联信息" :span="2">{{associationText(row)}}</el-descriptions-item><el-descriptions-item label="说明" :span="2">{{row.note||'-'}}</el-descriptions-item></el-descriptions></div><template #reference><el-button link type="primary">查看详情</el-button></template></el-popover></template></el-table-column>
       <el-table-column label="操作" width="160" fixed="right"><template #default="{row}"><el-button v-if="row.is_organizer||row.my_response" link type="primary" @click="openDetail(row.id)">{{row.is_organizer?'阅读参会回执':'查看并回执'}}</el-button></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :total="total" :page-size="10" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="query" layout="total, sizes, prev, pager, next" @current-change="load" />
     <MeetingForm v-model="createVisible" @saved="saved" />
     <DraggableFormDialog v-model="detailVisible" :title="detail?`${detail.meeting_no} · ${detail.topic}`:'会议回执'" class="meeting-receipt-dialog" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false">
       <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
@@ -43,6 +43,7 @@
   </section>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -67,7 +68,7 @@ const helpVisible=ref(false)
 const receiptRules={response:[{required:true,message:'请选择是否参加',trigger:'change'}],reason:[{validator:(_r,v,done)=>done(response.response!=='declined'||v.trim()?undefined:new Error('请说明不能参加的事由')),trigger:'blur'}]}
 function associationText(row){const a=row.association||{};return [a.project&&`${a.project.project_type} · ${a.project.order_no} · ${a.project.project_name}`,a.department_names?.join('、'),a.clients?.map(c=>c.name).join('、'),a.task_name].filter(Boolean).join('；')||'未关联项目/客户'}
 let clockOffset=0,sequence=0,controller,timer,tick,detailSequence=0
-async function load(){controller?.abort();controller=new AbortController();const id=++sequence,sent=Date.now();loading.value=true;error.value='';try{const data=await meetingList({keyword:keyword.value,page:page.value,page_size:10,period:period.value,anchor:anchor.value},controller.signal);if(id===sequence){if(data.server_now){clockOffset=Date.parse(data.server_now)-(sent+Date.now())/2;currentTime.value=Date.now()+clockOffset}rows.value=data.items;total.value=data.total}}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'会议安排加载失败，请重试'}finally{if(id===sequence)loading.value=false}}
+async function load(){controller?.abort();controller=new AbortController();const id=++sequence,sent=Date.now();loading.value=true;error.value='';try{const data=await meetingList({keyword:keyword.value,page:page.value,page_size:listPageSize.value,period:period.value,anchor:anchor.value},controller.signal);if(id===sequence){if(data.server_now){clockOffset=Date.parse(data.server_now)-(sent+Date.now())/2;currentTime.value=Date.now()+clockOffset}rows.value=data.items;total.value=data.total}}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'会议安排加载失败，请重试'}finally{if(id===sequence)loading.value=false}}
 function query(){clearTimeout(timer);page.value=1;load()}
 function reset(){keyword.value='';period.value='day';anchor.value=businessDateTimeInputValue().slice(0,10);query()}
 watch(keyword,value=>{clearTimeout(timer);controller?.abort();sequence++;loading.value=false;if(!value)query();else timer=setTimeout(query,400)})

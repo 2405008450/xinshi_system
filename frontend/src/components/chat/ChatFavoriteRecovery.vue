@@ -9,11 +9,12 @@
       <el-empty v-if="!loading && !error && !items.length" description="没有可恢复的项目" :image-size="44" />
     </div>
     <p v-for="failure in failures" :key="failure.projectId" class="favorite-recovery-failure" role="alert">{{ names.get(failure.projectId) || failure.projectId }}：{{ failure.reason }}</p>
-    <el-pagination v-if="total > 10" small layout="prev, pager, next, total" :page-size="10" :total="total" v-model:current-page="page" :disabled="saving || loading" @current-change="load" />
+    <el-pagination v-if="total > 0" small layout="sizes, prev, pager, next, total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" v-model:current-page="page" :disabled="saving || loading" @current-change="load"  @size-change="page=1;load()"/>
     <template #footer><span class="favorite-recovery-selected">已选 {{ selected.length }}/10</span><el-button :disabled="saving" @click="visible=false">关闭</el-button><el-button :disabled="saving || loading || !total" @click="restoreAll">{{ total > 10 ? '恢复前10个' : '全部恢复' }}</el-button><el-button type="primary" :loading="saving" :disabled="loading || !selected.length" @click="restore(selected)">恢复所选</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -27,11 +28,11 @@ function reset(){controller?.abort();++sequence;selected.value=[];failures.value
 async function load(){
   controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value=''
   try{
-    const data=await annotationChatRequest('', 'unfollowed-projects',{params:{offset:(page.value-1)*10,limit:10},signal:controller.signal})
+    const data=await annotationChatRequest('', 'unfollowed-projects',{params:{offset:(page.value-1)*listPageSize.value,limit:listPageSize.value},signal:controller.signal})
     if(current!==sequence)return
     total.value=data.total;items.value=data.items
     for(const item of items.value)names.set(item.projectId,item.orderNo)
-    const last=Math.max(1,Math.ceil(total.value/10))
+    const last=Math.max(1,Math.ceil(total.value/listPageSize.value))
     if(page.value>last){page.value=last;void load()}
   }catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||e.message||'恢复列表加载失败'}
   finally{if(current===sequence)loading.value=false}

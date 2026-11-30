@@ -7,7 +7,7 @@ import { CONVERSATION_NOTIFICATION_TYPES, isBusinessNotification } from '@/utils
 const types = [...CONVERSATION_NOTIFICATION_TYPES, 'meeting_invitation', 'meeting_task']
 export function useChatRequestNotifications({ allBusiness = false, channel = 'business' } = {}) {
   const params = allBusiness || channel==='system' ? { channel } : { channel, notification_types: types }
-  const items = ref([]), unread = ref(0), loading = ref(false), error = ref(''), total = ref(0), page = ref(1), pageSize = ref(30)
+  const items = ref([]), unread = ref(0), loading = ref(false), error = ref(''), total = ref(0), page = ref(1), pageSize = ref(20)
   const options=ref({senders:[],types:[]})
   const defaults = { keyword: '', notificationType: '', readStatus: 'all', category: '', summaryCategory: '', senderUserId:'', executionStatus:'' }
   const filters = reactive({ ...defaults })

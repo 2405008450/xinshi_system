@@ -35,7 +35,7 @@
       <el-table-column label="任务状态" width="140" fixed="right"><template #default="{row}"><el-select v-if="!review&&row.status!=='completed'" :disabled="saving" :model-value="row.status" @change="statusChange(row,$event)"><el-option v-for="(label,key) in labels" :key="key" :value="key" :label="label" /></el-select><el-tag v-else>{{labels[row.status]}}</el-tag></template></el-table-column>
       <el-table-column v-if="!review" label="编辑" width="95" fixed="right"><template #default="{row}"><el-button v-if="row.source==='personal'&&row.status!=='completed'" type="primary" link @click="openPersonal(row)">编辑任务</el-button><span v-else>-</span></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :total="total" :page-size="10" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="query" layout="total, sizes, prev, pager, next" @current-change="load" />
     </section>
     <DraggableFormDialog v-model="personalVisible" :title="personalTarget?'编辑自主任务':'自行填写今日任务'" width="min(1440px, calc(100vw - 32px))" top="5vh" class="task-report-dialog" append-to-body :close-on-click-modal="false" :before-close="done=>{if(!saving)done()}">
       <template #header><DialogFieldSearchHeader ref="personalFieldSearchRef" v-model="personalFieldSearchKeyword" :title="personalTarget?'编辑自主任务':'自行填写今日任务'" :fetch-suggestions="fetchPersonalFieldSuggestions" @select="locatePersonalField" @clear="clearPersonalFieldSearch" /></template>
@@ -58,6 +58,7 @@
   </section>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {getArrangementTasks,getTaskReviewDirectory,editArrangementTask,completeArrangementTask,createPersonalTasks,editPersonalTask,updatePersonalTask,completePersonalTask} from '@/api/projectArrangements'
@@ -85,7 +86,7 @@ const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField
 const labels={pending:'待进行',in_progress:'进行中',completed:'已完成'}
 const filteredPeople=computed(()=>directory.value.people.filter(p=>!departmentId.value||p.departments.some(d=>d.id===departmentId.value)))
 let requestId=0,controller
-async function load(){if(!props.review)return unifiedTable.value?.refresh();controller?.abort();controller=new AbortController();const id=++requestId;loading.value=true;try{const data=await getArrangementTasks({day:props.day||reportBusinessDate(),date_from:dateRange.value?.[0],date_to:dateRange.value?.[1],review:props.review,department_id:departmentId.value||undefined,person_id:personId.value||undefined,page:page.value},{signal:controller.signal});if(id!==requestId)return;rows.value=data.items;total.value=data.total;ready.value=data.ready}catch(error){if(id===requestId&&error.code!=='ERR_CANCELED')ElMessage.error(error.detail||'读取今日任务失败')}finally{if(id===requestId)loading.value=false}}
+async function load(){if(!props.review)return unifiedTable.value?.refresh();controller?.abort();controller=new AbortController();const id=++requestId;loading.value=true;try{const data=await getArrangementTasks({day:props.day||reportBusinessDate(),date_from:dateRange.value?.[0],date_to:dateRange.value?.[1],review:props.review,department_id:departmentId.value||undefined,person_id:personId.value||undefined,page:page.value,page_size:listPageSize.value},{signal:controller.signal});if(id!==requestId)return;rows.value=data.items;total.value=data.total;ready.value=data.ready}catch(error){if(id===requestId&&error.code!=='ERR_CANCELED')ElMessage.error(error.detail||'读取今日任务失败')}finally{if(id===requestId)loading.value=false}}
 function query(){page.value=1;load()}
 async function save(row,values){if(saving.value)return;saving.value=true;try{Object.assign(row,await (row.source==='personal'?editPersonalTask:editArrangementTask)(row.id,{revision:row.revision,...values}));await load()}catch(error){ElMessage.error(error.detail||'保存任务失败');await load()}finally{saving.value=false}}
 async function statusChange(row,status){if(status!=='completed')return save(row,{status});try{context.value=await getDailyReportEditorContext();selected.value={...row};const personal=row.source==='personal';reportRows.value=[{...(personal?row.report_row:{}),source_type:'manual',source_id:row.id,task_type:personal?row.report_row.task_type:'项目工作',task_name:row.project_name,progress_content:row.content,duration_minutes:row.actual_minutes,display_metadata:personal?{...row.report_row.display_metadata}:{report_types:['笔译项目'],order_no:row.order_no,quantity:'',quantity_unit:''}}];completionVisible.value=true}catch(error){ElMessage.error(error.detail||'读取工作报告表单失败')}}

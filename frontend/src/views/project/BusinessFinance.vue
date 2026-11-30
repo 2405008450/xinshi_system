@@ -14,7 +14,7 @@
       <el-table-column label="操作" fixed="right" width="110"><template #default="{row}"><el-dropdown @command="command=>open(command,row)"><el-button link type="primary">操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="edit">价格与付款</el-dropdown-item><el-dropdown-item command="statement">对账单</el-dropdown-item><el-dropdown-item command="invoice">发票／开票需求</el-dropdown-item><el-dropdown-item command="special">特殊结算</el-dropdown-item></el-dropdown-menu></template></el-dropdown></template></el-table-column>
     </el-table>
     <p>筛选后项目金额小计：{{money(sum(filteredRows,'billing_totals'))}}；已付小计：{{money(sum(filteredRows,'received_totals'))}}；实付－应付差异：{{money(sum(filteredRows,'payment_difference'))}}</p>
-    <el-pagination v-model:current-page="page" :page-size="20" :total="filteredRows.length" layout="total, prev, pager, next" />
+    <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="filteredRows.length" layout="sizes, total, prev, pager, next"  @size-change="page=1"/>
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :module="module" :project-id="actionRow?.id" :projects="documentProjects" :query="query" :initial-mode="special?'special':undefined" />
     <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" :module="module" :query="query" />
     <DraggableFormDialog v-model="invoicePicker" title="选择开票项目／客户" width="min(760px, calc(100vw - 32px))" append-to-body><el-select v-model="invoiceId" filterable style="width:100%"><el-option v-for="row in filteredRows" :key="row.id" :value="row.id" :label="row.client_name+' · '+row.order_no+' · '+row.project_name" /></el-select><template #footer><el-button @click="invoicePicker=false">取消</el-button><el-button type="primary" :disabled="!invoiceId" @click="invoicePicker=false;invoiceVisible=true">打开发票窗口</el-button></template></DraggableFormDialog>
@@ -32,6 +32,7 @@
   </el-card>
 </template>
 <script setup>
+const listPageSize = ref(20)
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {useRoute} from 'vue-router'
@@ -67,7 +68,7 @@ function sourcePrice(row){return row.module==='annotation'?(row.source_price?.pr
 const money=value=>Object.entries(value||{}).map(([code,amount])=>code+' '+amount).join(' / ')||'待填写'
 function cell(row,key){if(key==='source_price')return sourcePrice(row);if(['billing_totals','received_totals','payment_difference'].includes(key))return money(row[key]);if(key==='pricing')return row.payload.rates.map(price=>`${price.currency} ${price.amount??'待填'}/${price.unit}`).join('；');if(key==='quantity')return row.payload.rates.map(price=>(price.quantity??'待填')+' '+price.unit).join('；');if(key==='settlement_mode')return modes[row[key]];if(key==='invoice')return (row.payload.settlement.invoice_required?'需发票':'无需发票')+' / '+({issued:'已开票',partial:'部分开票'}[row.payload.invoice?.invoice_status]||'未开票');return row[key]||'-'}
 const filteredRows=computed(()=>rows.value.filter(row=>columns.every(column=>matchesSearch(cell(row,column.key),columnFilters[column.key]))))
-const pagedRows=computed(()=>filteredRows.value.slice((page.value-1)*20,page.value*20))
+const pagedRows=computed(()=>filteredRows.value.slice((page.value-1)*listPageSize.value,page.value*listPageSize.value))
 function sum(items,key){const values={};for(const row of items)for(const [code,amount] of Object.entries(row[key]||{})){const cents=quotationLineCents({quantity:1,unit_price:amount},6);if(cents!=null)values[code]=(values[code]||0n)+cents}return Object.fromEntries(Object.entries(values).map(([code,cents])=>[code,quotationMoney(cents)]))}
 let controller,timer,seq=0
 async function load(){const number=++seq;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const collected=[];let skip=0,total=0;do{const data=await api.get(`/business-finance/${module.value}/page`,{params:{...query.value,keyword:filters.keyword,skip,limit:1000},signal:controller.signal});collected.push(...data.items);total=data.total;skip+=1000}while(skip<total&&number===seq);if(number===seq)rows.value=collected}catch(e){if(number===seq&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'财务加载失败')}finally{if(number===seq)loading.value=false}}

@@ -3216,3 +3216,21 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | paths | JSONB 非空 | 完整类型路径数组；只允许该用户可选目录中的路径 |
 
 迁移 `tools/apply_work_report_private_categories_migration.py` 只创建以上两表及必要索引、约束，可重复执行。旧个人分类按原 scope 识别所有者；没有创建日期的记录不伪造时间，日期筛选时排除。原共享三级表未保存创建者，不回填归属。赵震锋专用 `GET /daily-reports/category-audit` 可按创建人、UTC+8日期范围及多关键词查询并分页。新分类接口 `POST /daily-reports/custom-categories`；常用类型 `PUT /daily-reports/common-types`。分类完整路径保留至工作报告、未完成任务、草稿、复制、导出及四级统计，不修改历史报告。
+
+
+工作报告平台目录补充（2026-11-30）：资源与渠道／人才资源开拓／招聘平台／平台分类／具体平台为五级预设路径。第四级标签与资源开拓共用 `frontend/src/data/resourcePlatformCategories.json`，第五级实时读取 `resource_development_option(kind=platform)` 的名称和 category，不写回平台表。未分类历史平台显示为“未分类平台”。五级路径保存在既有 JSONB 明细与常见类型中，不新增或修改表结构；普通自定义表单仍仅支持二至四级。旧三级平台路径按本人历史报告保留，未执行数据迁移。
+
+
+### consultation_follow_up：新咨询逐次跟进记录
+
+- `id`：UUID 主键；`consultation_id`：关联 consultation，删除咨询时级联删除，建查询索引。
+- `request_id`：UUID 唯一请求标识，重复提交去重；相同请求标识但不同内容拒绝复用。
+- `occurred_at`：实际跟进时间；`created_at`：记录时间，带时区，业务接口统一 `+08:00`。
+- `status`、`remarks`：本次跟进状态和备注；`person_id`：跟进人；`actor_id`：记录人，均关联 app_user，删除账号时置空。
+- `legacy_snapshot`：首次追加前的既有跟进汇总 JSON；后续条目为空。不补造历史逐次明细。
+- 新增同时在同一事务更新 consultation 既有跟进汇总字段，累计次数加一，供旧查询及筛选继续使用；不修改既有表结构。
+- 初始化脚本：`tools/apply_consultation_follow_up_migration.py`，仅创建新表及必要索引／约束，禁止启动自动迁移。
+
+### interpretation_project_lifecycle.assignment_data：译员费用扩展
+
+每位译员既有 JSON 增加 `has_overtime` 与 `overtime`。后者沿用口译财务 Overtime 契约，支持直接金额、基准单价倍数及独立组合单价。独立单价方向须属于译员选定的项目方向；基准索引须有效。关闭加班费时清空 overtime；旧客户端未传字段时保留原值。无需新增或修改物理列。

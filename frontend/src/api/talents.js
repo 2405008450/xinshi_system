@@ -41,9 +41,9 @@ export const updateOverviewGroup = (id, data) => api.put(overviewGroupPath(id), 
 export const archiveOverviewGroup = (id, data) => api.put(`${overviewGroupPath(id)}/archive`, toApi(data)).then(fromApi)
 export const registerOverviewGroupCount = (id, data) => api.post(`${overviewGroupPath(id)}/counts`, toApi(data)).then(fromApi)
 export const voidOverviewGroupCount = (id, countId, data) => api.put(`${overviewGroupPath(id)}/counts/${countId}/void`, toApi(data)).then(fromApi)
-export const getOverviewGroupCounts = (id, page = 1) => api.get(`${overviewGroupPath(id)}/counts`, { params: { page } }).then(fromApi)
-export const getOverviewGroupHistory = (id, page = 1) => api.get(`${overviewGroupPath(id)}/history`, { params: { page } }).then(fromApi)
-export const getOverviewLanguageHistory = (key, page = 1) => api.get(`${overviewLanguagePath(key)}/history`, { params: { page } }).then(fromApi)
+export const getOverviewGroupCounts = (id, page = 1, pageSize = 10) => api.get(`${overviewGroupPath(id)}/counts`, { params: { page, page_size:pageSize } }).then(fromApi)
+export const getOverviewGroupHistory = (id, page = 1, pageSize = 10) => api.get(`${overviewGroupPath(id)}/history`, { params: { page, page_size:pageSize } }).then(fromApi)
+export const getOverviewLanguageHistory = (key, page = 1, pageSize = 10) => api.get(`${overviewLanguagePath(key)}/history`, { params: { page, page_size:pageSize } }).then(fromApi)
 export const getTalentPoolStatistics = () => api.get('/talents/overview/pool-statistics').then(fromApi)
 export const saveTalentOverview = (data) => api.put('/talents/overview', {
   expected_revision: data.expectedRevision,

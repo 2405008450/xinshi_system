@@ -17,7 +17,7 @@ test('点击消息气泡与气泡内引用摘要不再直接弹出引用关系�
   assert.doesNotMatch(panel, /openMessageReferences/)
   assert.doesNotMatch(panel, /class="group-reply"[^>]*@click/)
 
-  assert.match(actions, /@click="\$emit\('references',\s*message\.id,\s*\$event\)"/)
+  assert.match(actions, /@click="\$emit\('references',\s*stats\?\.replyCount \? message\.id : message\.reply\?\.id \|\| message\.id,\s*\$event\)"/)
   assert.match(actions, /查看引用/)
 })
 
