@@ -22,7 +22,7 @@
         <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制工作报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
-          <el-button v-if="editable" size="small" type="success" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(true)">{{amending?'保存修改':'确认报告'}}</el-button>
+          <el-button v-if="editable" size="small" type="success" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(!draftOnly)">{{draftOnly?'保存':amending?'保存修改':'确认报告'}}</el-button>
         </Teleport>
         <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="cancelAmendment">取消本次修改</el-button>
         <el-button size="small" :disabled="report.status !== 'finalized'" :loading="exporting" @click="downloadReport">导出 Excel</el-button>
@@ -106,7 +106,7 @@ import ReportDailyNotices from './ReportDailyNotices.vue'
 import ReportFeedbackPanel from './ReportFeedbackPanel.vue'
 import ReportRevisionHistory from './ReportRevisionHistory.vue'
 import {subscribe} from '@/utils/realtimeSocket'
-import {readCloudDraft,clearCloudDraft,queueCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
+import {readCloudDraft,clearCloudDraft,queueCloudDraft,saveCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
 import {chooseDraft} from '@/utils/draftRecovery'
 import {createAutoDraftStore} from '@/utils/autoDraftStore'
 import {mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
@@ -124,7 +124,7 @@ import {
 
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
 const helpVisible=ref(false)
-const props = defineProps({ reportDate: { type: String, required: true }, initialFieldWork: Object, footerTarget: Object, annotationProject: Object, prefillRows:{type:Array,default:()=>[]} })
+const props = defineProps({ reportDate: { type: String, required: true }, draftOnly: Boolean, initialFieldWork: Object, footerTarget: Object, annotationProject: Object, prefillRows:{type:Array,default:()=>[]} })
 const emit = defineEmits(['status-change','update:report-date','annotation-project-applied'])
 const loading = ref(false)
 const saving = ref(false)
@@ -438,6 +438,20 @@ async function save(finalize) {
   if (saving.value || validating.value) return
   if (loading.value || !editable.value) {
     submissionNotice('当前报告尚未加载完成或已确认，请等待加载完成后再操作')
+    return
+  }
+  if (props.draftOnly || !finalize) {
+    saving.value = true
+    try {
+      syncSheetRows()
+      const date = props.reportDate
+      const snapshot = cacheDraft(date, true)
+      if (!snapshot) throw new Error('当前报告不可编辑，请刷新后重试')
+      await saveCloudDraft('work-report', date, snapshot)
+      submissionNotice(`已保存云端草稿，报告日期：${date}；尚未确认或发送`, 'success')
+    } catch (error) {
+      submissionNotice('云端草稿保存失败：' + getLocalizedErrorMessage(error, '请稍后重试'), 'error')
+    } finally { saving.value = false }
     return
   }
   const date = props.reportDate

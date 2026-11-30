@@ -2124,7 +2124,7 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 - `flexible`：不设预定时间，工作日/休息日均可主动多组打卡；不判迟到，记录 `work_minutes`，无预定时间不自动将全部时长认定为加班。上一组未签退不得开始下一组。普通组序号0、1、3、4……，既有2仍专用于公司要求居家加班；接口 `next_segment` 决定下次序号，`segment_count=null` 表示不限制组数。
 - 上述三类仅在固定配置和本人打卡/考勤呈现，不占每周/月轮班单元格；服务端过滤轮班人员候选及旧公开快照，禁止通过普通排班接口伪造这些班次代码。考勤按生效版本解析，不回写既有打卡快照。
 - `home_rotation`：居家轮班资格标记，保留原周早晚班安排，允许调班/复制/转移/互换，不锁定单元格；快照保留 `home_rotation`、`home_office_day`。签退要求居家有效工作声明和可选无效时间说明；签退超过原考勤日18:50同样确认晚餐，有则扣20分钟；不创建普通居家申请或消耗其额度。
-- 所有班次多组打卡签退超过原考勤日18:50且本人确认进食晚餐时最多扣一次20分钟；后续快照保存 `dinner_already_deducted` 防止重复。固定班次标记不触发晚餐抵扣；公司要求居家加班仍独立。
+- 所有班次多组打卡签退超过原考勤日18:50且本人确认用晚餐时最多扣一次20分钟；后续快照保存 `dinner_already_deducted` 防止重复。固定班次标记不触发晚餐抵扣；公司要求居家加班仍独立。
 - 指定人员配置入口 `tools/configure_named_fixed_shifts.py`：默认只读预览；显式执行需同时核对主机、项目、Git、数据库、配置版本及8个账号和真实姓名。仅调整指定人员，保留其余人员，不改组织归属、不生成打卡和通知；已应用时不重复提升版本。
 
 
@@ -3254,3 +3254,14 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - `resource_development_work_projects`：work_id UUID 主键和 resource_development_work 外键；projects JSON，四类项目的ID、类型、订单号、名称及客户快照；仅开拓工作报告允许单行关联多个项目。保存时服务器重新解析所选项目，拒绝伪造快照。
 - `technical_task_attachment`：id UUID 主键；task_id UUID 任务外键及索引；file_name VARCHAR(255)、storage_name VARCHAR(80) 唯一；size INTEGER；uploaded_by UUID 用户外键；uploaded_at TIMESTAMPTZ。文件以随机名存入受控附件目录，接口沿用技术开发权限，每个文件25MB、每项任务20个；下载不暴露实际存储路径。
 - 迁移入口 `tools/apply_workflow_extensions_migration.py`：仅 create(checkfirst=True)，不自动修改或删除既有表；常驻启动自动迁移保持关闭。
+
+
+### 工作报告与考勤规则扩展（2026-11-30，跨日完成）
+- `resource_development_work_completion`：work_id UUID 主键及开拓工作外键，级联删除；status VARCHAR(20)，unset/partial/complete/no 对应未填写/部分完成/全部完成/否。旧 completed 布尔字段保留兼容，新表保存详细状态。
+- `attendance_rule_audit`：id UUID；entity_id UUID 索引；entity_type VARCHAR(40)；actor_id UUID 用户外键；reason VARCHAR(500)；before/after JSON；created_at TIMESTAMPTZ。记录班次、请假快照及早餐规则调整，不改原始打卡时刻。
+- `file_office_preview_session`：id VARCHAR(32) 主键；user_id UUID 外键；name VARCHAR(255)；content BYTEA；expires_at TIMESTAMPTZ 索引。签名会话20分钟有效，单文件25MB、有效副本总容量100MB；创建时清理过期副本，下载限定签名用途和会话ID，跨进程共享。只读查看不覆盖原附件。
+- 初始化：`tools/apply_attendance_report_rules_migration.py`，仅幂等创建新表。employee_identity 独立保存人员身份，不复用权限角色，也不由共用 management 班次代码推断。
+- attendance_clock_session.confirmations 复用 JSON 保存 breakfast_revision 和 breakfast_adjustments（前后值、调整人、+08:00时间、原因）；旧打卡时刻保留。班次 JSON 的 effective_periods 保存顺延后的完整时间区间，保留申请来源和原上下班时间。延迟后提前下班派生请假，不复制真实请假单，并扣除与正式请假的重叠。
+- 维护脚本 `tools/repair_attendance_november_2026.py` 默认事务回滚预览；--apply 处理已授权11月范围。晚餐恢复须额外提供用户确认的 --dinner-users 账号，空值不处理晚餐，禁止从共用班次推断身份。
+
+- `employee_identity`：user_id UUID 主键和 app_user 外键，级联删除；is_management_trainee BOOLEAN 默认 false；updated_by UUID 用户外键；updated_at TIMESTAMPTZ。人员新增/编辑复用原事务写入并保存身份变更审计。用户列表返回身份字段；考勤批量查询身份后生成 dinner_exempt 快照。此次仅余钟毓被用户确认设为管培生，卢少妃不变。

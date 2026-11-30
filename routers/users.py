@@ -79,6 +79,7 @@ def _serialize_user(
         "is_active": user.is_active,
         "department": user.department,
         "hire_date": getattr(user,"hire_date",None),
+        "is_management_trainee": bool(getattr(user,"is_management_trainee",False)),
         "office_city_id":getattr(user,"office_city_id",None),
         "city":getattr(user,"city",None),
         "office_name":getattr(user,"office_name",None),
@@ -144,7 +145,7 @@ def read_user_options(
 
 
 @router.post("/", response_model=AppUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_any_permission("system:users:write", "system:organization:write"))])
-def create_user_endpoint(user: AppUserCreate, db: Session = Depends(get_db)):
+def create_user_endpoint(user: AppUserCreate, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
     # 检查用户名是否已存在
     db_user = get_user_by_username(db, username=user.username)
     if db_user:
@@ -158,7 +159,7 @@ def create_user_endpoint(user: AppUserCreate, db: Session = Depends(get_db)):
             detail=EMAIL_ALREADY_BOUND_DETAIL,
         )
     try:
-        return create_user(db=db, user=user)
+        return create_user(db=db, user=user, actor_id=getattr(current_user,'id',None))
     except IntegrityError as exc:
         db.rollback()
         _raise_user_integrity_error(exc)
@@ -396,7 +397,8 @@ def update_user_mail_profile(
 def update_user_endpoint(
     user_id: UUID,
     user_update: AppUserUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user)
 ):
     if "email" in user_update.model_fields_set and get_user_by_email(
         db,
@@ -410,7 +412,7 @@ def update_user_endpoint(
     existing_user = get_user(db, user_id=user_id)
     previous_email = (existing_user.email or "").strip().casefold() if existing_user else ""
     try:
-        db_user = update_user(db, user_id=user_id, user_update=user_update)
+        db_user = update_user(db, user_id=user_id, user_update=user_update, actor_id=getattr(current_user,'id',None))
     except IntegrityError as exc:
         db.rollback()
         _raise_user_integrity_error(exc)

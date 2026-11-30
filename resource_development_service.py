@@ -574,6 +574,9 @@ def work_result(db, user, work_date, owner_id):
     from workflow_extension_models import DevelopmentWorkProjects
     linked = db.get(DevelopmentWorkProjects,row.id) if row else None
     result['projects'] = linked.projects if linked else []
+    from workflow_extension_models import DevelopmentWorkCompletion
+    completion = db.get(DevelopmentWorkCompletion, row.id) if row else None
+    result['completion_status'] = completion.status if completion else ('unset' if not row or row.completed is None else 'complete' if row.completed else 'no')
     result.update(owner_name=user_name(db, owner_id), can_edit=allowed, screenshots=[])
     if row and allowed:
         result["screenshots"] = [{"id": str(s.id), "name": s.name} for s in db.query(Screenshot.id, Screenshot.name).filter_by(work_id=row.id)]
@@ -590,6 +593,9 @@ def report_item(db, owner_id, work_date):
     completion = "未填写" if not work or work.completed is None else ("是" if work.completed else "否")
     from workflow_extension_models import DevelopmentWorkProjects
     linked = db.get(DevelopmentWorkProjects,work.id) if work else None
+    from workflow_extension_models import DevelopmentWorkCompletion
+    status = db.get(DevelopmentWorkCompletion, work.id) if work else None
+    if status: completion = {'unset':'未填写','partial':'部分完成','complete':'全部完成','no':'否'}[status.status]
     projects = linked.projects if linked else []
     names = '\n'.join(p['project_name'] for p in projects)
     metadata = {"source":"resource_development", "work_date":work_date.isoformat(), "linked_projects":projects}
@@ -636,7 +642,8 @@ def save_work(db, user, payload):
         db.add(row)
     row.periods = [p.model_dump() for p in payload.periods]
     row.deduction, row.duration_minutes = payload.deduction, payload.duration_minutes
-    row.completed, row.explanation = payload.completed, payload.explanation
+    row.completed = {'unset':None,'partial':False,'complete':True,'no':False}[payload.completion_status] if payload.completion_status else payload.completed
+    row.explanation = payload.explanation
     row.updated_by, row.revision = user.id, row.revision + 1
     audit(db, user, row, "update" if before else "create", before)
     db.flush()
@@ -652,6 +659,10 @@ def save_work(db, user, payload):
     link=db.get(DevelopmentWorkProjects,row.id)
     if not link: link=DevelopmentWorkProjects(work_id=row.id);db.add(link)
     link.projects=projects
+    from workflow_extension_models import DevelopmentWorkCompletion
+    completion = db.get(DevelopmentWorkCompletion, row.id)
+    if not completion: completion = DevelopmentWorkCompletion(work_id=row.id); db.add(completion)
+    completion.status = payload.completion_status or ('unset' if payload.completed is None else 'complete' if payload.completed else 'no')
     db.flush()
     refresh_draft(db, row.owner_id, row.work_date)
     return row

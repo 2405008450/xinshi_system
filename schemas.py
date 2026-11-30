@@ -87,6 +87,7 @@ class AppUserBase(BaseModel):
     is_active: Optional[bool] = True
     department: Optional[str] = None
     hire_date: Optional[date] = None
+    is_management_trainee: bool = False
     office_city_id: Optional[UUID] = None
 
     @field_validator('email', mode='before')
@@ -113,6 +114,7 @@ class AppUserUpdate(BaseModel):
     is_active: Optional[bool] = None
     department: Optional[str] = None
     hire_date: Optional[date] = None
+    is_management_trainee: bool = False
     office_city_id: Optional[UUID] = None
 
     @field_validator('email', mode='before')

@@ -98,6 +98,9 @@ def save_config(db,user,payload:PlanWrite):
     if history and all(history[-1][key]==snapshot[key] for key in ('week_start','month_start')):history[-1]=snapshot
     else:history.append(snapshot)
     row.assignments={'current':values,'versions':history};row.revision+=1;row.updated_by=user.id;row.updated_at=now()
+    from attendance_recalculation import recalculate
+    db.flush()
+    recalculate(db,user,today-timedelta(days=today.weekday()),today,reason='固定班次调整后重算考勤')
     try:db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,'固定班次已被其他人创建，请重新打开后重试')

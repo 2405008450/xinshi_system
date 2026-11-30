@@ -99,6 +99,7 @@ class WorkWrite(CleanModel):
     revision: int = Field(default=0, ge=0)
     periods: list[Period] = Field(default_factory=list, max_length=30)
     deduction: int = Field(default=0, ge=0)
+    completion_status: Literal["unset", "partial", "complete", "no"] | None = None
     completed: bool | None = None
     explanation: str = Field(default="", max_length=5000)
 
@@ -120,7 +121,7 @@ class WorkWrite(CleanModel):
             previous = end
         if self.duration_minutes < 0:
             raise ValueError("扣减分钟不能超过工作时长")
-        if self.completed is False and not self.explanation:
+        if (self.completion_status in ("partial", "no") or self.completion_status is None and self.completed is False) and not self.explanation:
             raise ValueError("未完成时必须填写说明")
         return self
 

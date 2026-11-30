@@ -7,7 +7,7 @@
         <el-form-item v-if="!record?.shift?.overtime_only&&!record?.shift?.flexible" prop="early_work_confirmed" label="1. 请确认你提前到达公司的一段时间，已经在工作。"><el-radio-group v-model="form.early_work_confirmed"><el-radio :value="true">是，提前时间计加班</el-radio><el-radio :value="false">否，提前时间不计加班</el-radio></el-radio-group></el-form-item>
         <el-form-item prop="breakfast_after_eating" label="2. 请确认你没有在进食早餐前打卡。"><el-radio-group v-model="form.breakfast_after_eating"><el-radio :value="true">是</el-radio><el-radio :value="false">否</el-radio></el-radio-group></el-form-item>
         <el-alert v-if="form.breakfast_after_eating===false" title="将记录15分钟早餐时间，抵扣加班，并记违纪一次；抵扣过程可在每日明细中查看。" type="warning" :closable="false" />
-        <el-form-item v-if="askDinner" prop="dinner_eaten" label="3. 今天有无进食晚餐？"><el-radio-group v-model="form.dinner_eaten"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group></el-form-item>
+        <el-form-item v-if="askDinner" prop="dinner_eaten" label="3. 今天有无用晚餐？"><el-radio-group v-model="form.dinner_eaten"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group></el-form-item>
         <p v-if="askDinner" class="clock-note">签退超过考勤日18:50，所有班次均须本人确认是否吃过晚饭；选择“有”扣除20分钟，选择“无”不扣。同一天最多扣一次，当天加班不足的部分继续抵扣当月累计加班。</p>
         <p v-if="record?.shift?.flexible" class="clock-note">灵活班次不设预定上下班时间，不判迟到；本次打卡时长可查，不自动将全部工作时间计为加班。</p><p class="clock-warning">郑重提示：<br>弄虚作假一经查实，公司有权视情节每次处以 50—200 元绩效扣款，并给予警告或通报批评等纪律处分</p>
         <template v-if="atHome"><p v-if="record?.shift?.home_office_approval_status==='pending'" class="clock-note">居家申请仍待审批；此打卡声明不代表已获准居家。</p><p class="clock-warning">郑重提示：<br>请确认下班打卡之前的时间，均为真实、有效的工作时间。弄虚作假一经查实，公司有权视情节每次处以 50—200 元绩效扣款，并给予警告或通报批评等纪律处分。如需减去中间的无效时间，请选择是</p>

@@ -430,6 +430,8 @@ from routers.technical_task_files import router as technical_task_files_router
 app.include_router(technical_task_files_router)
 from routers.file_preview import router as file_preview_router
 app.include_router(file_preview_router)
+from file_preview_office import router as file_preview_office_router
+app.include_router(file_preview_office_router)
 from chat_attachment_auth import router as chat_attachment_auth_router
 app.include_router(chat_attachment_auth_router)
 from routers import thoughts_ai

@@ -352,6 +352,7 @@
     <ConsultationWorkReportDialog v-if="pendingReportId && !saving" :key="pendingReportId" :project-id="pendingReportId" project-type="recruitment" @saved="completeReport" />
   </el-card>
   <ProjectStatisticsDialog v-model="statisticsVisible" module="recruitment" />
+<ResourceRequestEditor v-if="resourceRequestSource" editor-only :source-request="resourceRequestSource" @requests-changed="loadResourceRequestStatuses" @editor-closed="resourceRequestSource=null;loadResourceRequestStatuses()" />
 </template>
 
 <script setup>
@@ -384,7 +385,7 @@ const clientManagerBaseline = ref(localStorage.getItem('user_id') || '')
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { recruitmentProjectDetailItems, formatDate, formatDateTime, headcountText, languageText, fullPeriodText, periodText, feeText } from '@/utils/recruitmentProjectDetail'
 import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, CaretBottom, Check, FullScreen, MagicStick, Plus } from '@element-plus/icons-vue'
@@ -436,7 +437,9 @@ const canWrite = hasPermission('projects:write')
 const route = useRoute()
 const router = useRouter()
 const { load: loadResourceRequestStatuses, actionLabel: resourceRequestActionLabel } = useResourceRequestStatuses('recruitment')
-const startResourceRequest = (row) => router.push({ name: 'ResourceRequests', query: { sourceType: 'recruitment', sourceProjectId: row.id } })
+const ResourceRequestEditor=defineAsyncComponent(()=>import('@/views/resource/ResourceRequests.vue'))
+const resourceRequestSource=ref(null)
+const startResourceRequest=row=>{if(!resourceRequestSource.value)resourceRequestSource.value={sourceType:'recruitment',sourceProjectId:row.id}}
 const highlightedProjectId = ref('')
 const statusOptions = [
   ['pending_setup','新建待立项'],['sourcing','立项启动（寻访阶段）'],['recommending','简历推荐中'],['interviewing','面试进行中'],['offer_negotiation','Offer谈判阶段'],['pending_onboard','候选人待入职'],['probation','已入职保用期'],['full_time_dispatch','全职外派'],['cancelled','项目取消'],['closed','项目结案'],

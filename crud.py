@@ -140,7 +140,7 @@ def count_users(
     return query.count()
 
 
-def create_user(db: Session, user: AppUserCreate) -> AppUser:
+def create_user(db: Session, user: AppUserCreate, *, actor_id=None) -> AppUser:
     from department_service import canonical_name
     from office_management import validate_city,write_user,attach_users
     if 'office_city_id' in user.model_fields_set:validate_city(db,user.office_city_id)
@@ -159,6 +159,8 @@ def create_user(db: Session, user: AppUserCreate) -> AppUser:
     from employee_employment import write as write_employment
     if 'hire_date' in user.model_fields_set:write_employment(db,db_user,user.hire_date)
     if 'office_city_id' in user.model_fields_set:write_user(db,db_user,user.office_city_id)
+    from employee_identity import write as write_identity
+    if 'is_management_trainee' in user.model_fields_set:write_identity(db,db_user,user.is_management_trainee,actor_id)
     db.commit()
     db.refresh(db_user)
     from organization_service import publish
@@ -169,13 +171,15 @@ def create_user(db: Session, user: AppUserCreate) -> AppUser:
     return db_user
 
 
-def update_user(db: Session, user_id: UUID, user_update: AppUserUpdate) -> Optional[AppUser]:
+def update_user(db: Session, user_id: UUID, user_update: AppUserUpdate, *, actor_id=None) -> Optional[AppUser]:
     db_user = get_user(db, user_id)
     if not db_user or db_user.is_deleted:
         return None
     
     previous_department = db_user.department
     update_data = user_update.model_dump(exclude_unset=True)
+    identity_changed='is_management_trainee' in update_data
+    identity=update_data.pop('is_management_trainee',False)
     employment_changed='hire_date' in update_data
     hire_date=update_data.pop('hire_date',None)
     city_changed='office_city_id' in update_data
@@ -199,6 +203,9 @@ def update_user(db: Session, user_id: UUID, user_update: AppUserUpdate) -> Optio
         from employee_employment import write as write_employment
         write_employment(db,db_user,hire_date)
     if city_changed:write_user(db,db_user,city_id)
+    if identity_changed:
+        from employee_identity import write as write_identity
+        write_identity(db,db_user,identity,actor_id)
     db.commit()
     db.refresh(db_user)
     if 'department' in update_data:

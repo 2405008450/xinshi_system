@@ -159,3 +159,20 @@ def test_new_interpreter_talent_enters_resume_processing(setup):
     row=db.query(ResumeProcessing).filter_by(person_id=person.id,source_kind='口译项目').one()
     assert row.full_name==person.full_name and row.resume_path==person.resume_path
     assert row.contacts['primary_phone']=='13800000003'
+
+
+@pytest.mark.parametrize('state,label,legacy',[('unset','未填写',None),('partial','部分完成',False),('complete','全部完成',True),('no','否',False)])
+def test_four_completion_states_round_trip(setup,monkeypatch,state,label,legacy):
+    from datetime import date
+    from resource_development_schemas import WorkWrite
+    import resource_development_service as service
+    db,(user,_,_)=setup
+    monkeypatch.setattr(service,'lock_writes',lambda db:None)
+    monkeypatch.setattr(service,'require_owner',lambda *args:None)
+    monkeypatch.setattr(service,'audit',lambda *args:None)
+    monkeypatch.setattr(service,'refresh_draft',lambda *args:None)
+    row=service.save_work(db,user,WorkWrite(work_date=date(2026,11,30),owner_id=user.id,completion_status=state,explanation='完成情况说明'))
+    db.commit()
+    assert row.completed is legacy
+    assert service.work_result(db,user,row.work_date,user.id)['completion_status']==state
+    assert f'是否完成：{label}\n完成情况说明：完成情况说明' in service.report_item(db,user.id,row.work_date)['progress_content']

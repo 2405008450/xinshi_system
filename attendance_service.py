@@ -60,6 +60,8 @@ def shifts_for(db,users,day):
     monthly_entries={value['user_id']:value for value in values}
     fixed_entries={entry['user_id']:entry for entry in fixed_shift.effective(db,[],day-timedelta(days=day.weekday()),weekly=True,for_schedule=False)}
     shifts={row['code']:row for row in monthly.SHIFTS+fixed_shift.FIXED_ONLY_SHIFTS}
+    from employee_identity import trainee_ids
+    trainees=trainee_ids(db,[person.id for person in users])
     result={}
     for user in users:
         uid=str(user.id)
@@ -68,11 +70,13 @@ def shifts_for(db,users,day):
         entry=setting if setting and setting['shift'] in fixed_shift.FIXED_ONLY_CODES else weekly_entries.get(uid) or monthly_entries.get(uid)
         if setting and setting['shift']=='home_rotation' and entry:entry={**entry,'home_office_day':True,'home_rotation':True}
         shift=shifts.get(entry['shift']) if entry else None
-        if shift:result[uid]={**shift,'department':entry['department'],'weekend_duty':uid in duty_ids,'fixed':bool(entry.get('fixed')),'home_office_day':bool(entry.get('home_office_day')),'home_rotation':bool(entry.get('home_rotation'))}
+        if shift:result[uid]={**shift,'department':entry['department'],'weekend_duty':uid in duty_ids,'fixed':bool(entry.get('fixed')),'home_office_day':bool(entry.get('home_office_day')),'home_rotation':bool(entry.get('home_rotation')),**({'dinner_exempt':True} if user.id in trainees else {})}
         if uid in night_entries:result[uid]=night.decorate(result.get(uid),night_entries[uid])
-    return result
+    from attendance_delay_start import effective_shifts
+    return effective_shifts(db,day,result)
 
 def intervals(day,shift):
+    if shift and shift.get('effective_periods') is not None:return [(stamp(datetime.fromisoformat(a)),stamp(datetime.fromisoformat(b))) for a,b in shift['effective_periods']]
     result=[]
     for value in (shift or {}).get('periods',[]):
         start,end=re.split('[–—-]',value)
@@ -212,6 +216,7 @@ def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department=
             daily[key]={'user_id':str(uid),'name':person['name'],'username':person['username'],'department':'、'.join(row['name'] for row in person['departments']),'day':day.isoformat(),'check_in':None,'check_out':None,'shift':None,'late_count':0,'late_minutes':0,'overtime_minutes':0,'lunch_deducted_minutes':0,'leave_minutes':0,'leaves':[]}
         return daily[key]
     for leave in leaves:
+        # 排班/延迟修改事务已同步重算快照，列表复用快照，避免逐条重新查班次。
         if leave.id in snapshots:days=snapshots[leave.id].days
         else:
             employee=db.get(AppUser,leave.employee_id)

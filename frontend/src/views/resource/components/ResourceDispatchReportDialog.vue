@@ -1,7 +1,7 @@
 <template>
  <DraggableFormDialog :model-value="true" title="发布执行工作报告" width="min(1500px, calc(100vw - 32px))" top="5vh" append-to-body class="dispatch-work-report" @update:model-value="value=>!value&&emit('close')">
-  <p>已带入发布类型、项目及执行说明。请按实际填写工作量、单位、耗时，再确认报告；此窗口不会自动提交工作报告。</p>
-  <DailyReportPanel :report-date="date" :prefill-rows="rows" @update:report-date="date=$event" />
+  <p>已带入发布类型、项目及执行说明。请按实际填写工作量、单位、耗时，再保存云端草稿；请到工作台「我的工作报告」统一确认发送。</p>
+  <DailyReportPanel draft-only :report-date="date" :prefill-rows="rows" @update:report-date="date=$event" />
   <template #footer><el-button @click="emit('close')">关闭</el-button></template>
  </DraggableFormDialog>
 </template>

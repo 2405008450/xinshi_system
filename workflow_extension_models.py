@@ -54,3 +54,10 @@ class TechnicalTaskAttachment(Base):
     size = mapped_column(Integer, nullable=False)
     uploaded_by = mapped_column(Uuid, ForeignKey('app_user.id'), nullable=False)
     uploaded_at = mapped_column(DateTime(timezone=True), nullable=False, default=now)
+
+
+class DevelopmentWorkCompletion(Base):
+    """保留旧 completed 布尔字段，独立存储四种完成状态。"""
+    __tablename__ = 'resource_development_work_completion'
+    work_id = mapped_column(Uuid, ForeignKey('resource_development_work.id', ondelete='CASCADE'), primary_key=True)
+    status = mapped_column(String(20), nullable=False, default='unset')
