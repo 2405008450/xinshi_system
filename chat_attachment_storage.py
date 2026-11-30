@@ -90,7 +90,8 @@ async def upload_remote_attachment(url, content, filename, content_type, authori
 
 
 async def read_remote_attachment(url, attachment_id: UUID, authorization, forwarded, allow_files=False):
-    headers = request_headers(authorization, forwarded)
+    from chat_attachment_auth import credentials,clear
+    headers = request_headers(credentials(url,authorization), forwarded)
     client = make_client()
     response = None
 
@@ -102,6 +103,11 @@ async def read_remote_attachment(url, attachment_id: UUID, authorization, forwar
     try:
         request = client.build_request('GET', f'{url}/{attachment_id}', headers=headers)
         response = await client.send(request, stream=True)
+        if allow_files and response.status_code==401:
+            clear(url,authorization)
+            from urllib.parse import urlsplit
+            parsed=urlsplit(url)
+            raise HTTPException(409,{'code':'attachment_cloud_login_required','message':'请登录云端附件服务后重试','origin':f'{parsed.scheme}://{parsed.netloc}'})
         check_response(response, 200)
         content_type = response.headers.get('content-type', '').split(';')[0].lower()
         allowed = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}

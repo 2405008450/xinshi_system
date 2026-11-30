@@ -58,6 +58,11 @@ api.interceptors.response.use(
   async error => {
     await decodeBlobApiError(error)
     const detail=error.response?.data?.detail
+    if(detail?.code==='attachment_cloud_login_required'&&String(error.config?.method).toLowerCase()==='get'&&!error.config?.cloudAttachmentRetried){
+      const {requestAttachmentCloudLogin}=await import('@/utils/attachmentCloudLogin')
+      await requestAttachmentCloudLogin(detail)
+      return api.request({...error.config,cloudAttachmentRetried:true})
+    }
     if(error.response?.status===409&&detail?.code==='project_multiple_active_statements'){
       const {ElMessageBox}=await import('element-plus/es/components/message-box/index.mjs')
       const affected=(detail.projects||[]).map(project=>`${project.order_no}：${(project.statements||[]).join('、')}`).join('\n')
