@@ -36,8 +36,8 @@ async def read_file(room_id: UUID, attachment_id: UUID, request: Request, info: 
             raise HTTPException(404, '附件消息不存在或已撤回')
     if info:
         return {'name': row.original_name, 'size': row.file_size}
-    from chat_attachment_storage import remote_attachment_url, read_remote_attachment
-    remote = remote_attachment_url()
+    from chat_attachment_storage import read_attachment_url, read_remote_attachment
+    remote = read_attachment_url(lambda: get_chat_upload_dir() / row.storage_name)
     if remote:
         target = remote.removesuffix('/project-chat/attachments') + f'/chat/discussions/{room_id}/files'
         return await read_remote_attachment(target, attachment_id, request.headers.get('authorization'),

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { normalizeApiError } from '@/utils/errorMessages'
+import { decodeBlobApiError, normalizeApiError } from '@/utils/errorMessages'
 import { clearAuthSession } from '@/utils/authSession'
 import { chatConversationScope } from '@/utils/chatAccess'
 import { screenshotIds, screenshotGrantHeaders, rememberScreenshotGrant } from '@/utils/screenshotReferences'
@@ -56,6 +56,7 @@ api.interceptors.response.use(
     try{return rememberSavedRead(response)}catch{return response.data}
   },
   async error => {
+    await decodeBlobApiError(error)
     const detail=error.response?.data?.detail
     if(error.response?.status===409&&detail?.code==='project_multiple_active_statements'){
       const {ElMessageBox}=await import('element-plus/es/components/message-box/index.mjs')

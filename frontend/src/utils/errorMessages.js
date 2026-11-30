@@ -210,3 +210,10 @@ export function installChineseMessageGuard(messageService) {
 }
 
 export { FIELD_LABELS, STATUS_FALLBACKS }
+
+// 下载接口失败时 axios 仍把 JSON 错误体作为 Blob 返回。
+export async function decodeBlobApiError(error) {
+  const data=error?.response?.data
+  if(typeof Blob==='undefined'||!(data instanceof Blob)||data.size>65536)return
+  try {const payload=JSON.parse(await data.text());if(payload&&typeof payload==='object'&&!Array.isArray(payload))error.response.data=payload}catch{/* 非JSON错误沿用状态码提示。 */}
+}

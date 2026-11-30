@@ -12,7 +12,7 @@ from crud import get_translation_project, get_user_roles_with_role_names
 from database import get_db
 from annotation_models import AnnotationProject
 from models import AppUser, ChatProjectAttachment, ChatProjectMessage
-from chat_attachment_storage import remote_attachment_url, upload_remote_attachment, read_remote_attachment
+from chat_attachment_storage import remote_attachment_url, upload_remote_attachment, read_remote_attachment, read_attachment_url
 from chat_history_search import ChatHistoryError, search_chat_history
 from project_chat_crud import (
     acknowledge_chat_message,
@@ -482,7 +482,7 @@ async def read_attachment_endpoint(
     from chat_screenshot_storage import read_attachment
     stored=read_attachment(db,attachment)
     if stored is not None:return stored
-    remote_url = remote_attachment_url()
+    remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
     if remote_url:
         return await read_remote_attachment(
             remote_url, attachment_id,

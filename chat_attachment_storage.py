@@ -20,7 +20,11 @@ def remote_attachment_url():
         return None
     if mode != 'remote':
         raise HTTPException(503, '图片存储模式配置错误')
-    origin = os.getenv('CHAT_REMOTE_ORIGIN', '').strip().rstrip('/')
+    return attachment_origin_url(os.getenv('CHAT_REMOTE_ORIGIN', ''))
+
+
+def attachment_origin_url(origin):
+    origin = origin.strip().rstrip('/')
     try:
         parsed = urlsplit(origin)
         valid = (parsed.scheme == 'https' and parsed.hostname and not parsed.username
@@ -29,8 +33,21 @@ def remote_attachment_url():
     except ValueError:
         valid = False
     if not valid:
-        raise HTTPException(503, '图片远程服务地址配置错误')
+        raise HTTPException(503, '附件远程服务地址配置错误')
     return origin + '/api/project-chat/attachments'
+
+
+def read_attachment_url(local_path):
+    remote = remote_attachment_url()
+    if remote:
+        return remote
+    local_path = local_path() if callable(local_path) else local_path
+    if local_path.is_file():
+        return None
+    # 仅为本机缺失的历史附件提供只读源站；不改变上传目的地。
+    origin = os.getenv('CHAT_READ_FALLBACK_ORIGIN', '').strip()
+    return attachment_origin_url(origin) if origin else None
+
 
 
 def make_client():

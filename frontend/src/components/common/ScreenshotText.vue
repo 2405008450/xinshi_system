@@ -107,7 +107,7 @@ watch([() => ids.value.join(','), () => props.chatMessageId, () => props.chatKin
         const extension = documentExtensions[blob.type]
         files.value[id] = {
           url: URL.createObjectURL(blob),
-          blob: props.invoiceDrag ? blob : undefined,
+          blob,
           extension,
           fileExtension: extension || imageExtensions[blob.type],
         }

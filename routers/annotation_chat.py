@@ -333,8 +333,8 @@ async def download(project_id: UUID, attachment_id: UUID, request: Request, db: 
         ChatProjectMessageAttachment.message_id == ChatProjectMessage.id).filter(ChatProjectMessageAttachment.attachment_id == attachment_id).all()
     if links and not any(row.annotation_project_id == project_id and not row.recalled_at for row in links):
         raise HTTPException(404, '附件不属于当前项目')
-    from chat_attachment_storage import remote_attachment_url, read_remote_attachment
-    remote_url = remote_attachment_url()
+    from chat_attachment_storage import read_attachment_url, read_remote_attachment
+    remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
     if remote_url:
         return await read_remote_attachment(remote_url, attachment_id, request.headers.get('authorization'),
             request.headers.get('x-chat-attachment-forwarded'), allow_files=True)

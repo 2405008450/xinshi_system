@@ -109,9 +109,9 @@ async def download(project_id: UUID, attachment_id: UUID, request: Request, db: 
     if stored is not None:return stored
     if attachment.direct_conversation_id != project_id:
         raise HTTPException(404, '附件不属于当前会话')
-    from chat_attachment_storage import remote_attachment_url, read_remote_attachment
+    from chat_attachment_storage import read_attachment_url, read_remote_attachment
     from routers.project_chat import get_chat_upload_dir
-    remote = remote_attachment_url()
+    remote = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
     if remote:
         return await read_remote_attachment(remote, attachment_id, request.headers.get('authorization'), request.headers.get('x-chat-attachment-forwarded'), allow_files=True)
     path = get_chat_upload_dir() / attachment.storage_name
