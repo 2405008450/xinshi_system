@@ -60,20 +60,22 @@ with sync_playwright() as p:
  page.wait_for_timeout(350)
  all_types=popover.locator('.el-collapse-item').nth(1)
  expect(all_types.locator('.report-type-cascade-column')).to_have_count(1)
- all_types.get_by_role('button',name='展开沟通与协作下级',exact=True).click()
+ all_types.get_by_role('button',name='展开沟通与协作下级',exact=True).hover()
  expect(all_types.locator('.report-type-cascade-column')).to_have_count(2)
+ assert page.evaluate('window.rows()')[0]['display_metadata']['report_types']==['财务工作::付款办理::转账']
+ assert not all_types.get_by_role('checkbox',name='沟通与协作 / 电话沟通',exact=True).is_checked()
  all_types.get_by_role('checkbox',name='沟通与协作 / 电话沟通',exact=True).locator('..').click()
  popover.get_by_role('button',name='将所选加入我的常见').click()
  mine=popover.locator('.el-collapse-item').first
- mine.get_by_role('button',name='展开沟通与协作下级',exact=True).click()
+ mine.get_by_role('button',name='展开沟通与协作下级',exact=True).hover()
  expect(mine.get_by_role('button',name='移出常见：沟通与协作 / 电话沟通',exact=True)).to_be_visible()
  popover.get_by_text('全部常见任务/项目类型',exact=True).click()
- all_types.get_by_role('button',name='展开人事工作下级',exact=True).click()
- all_types.get_by_role('button',name='展开人事工作 / 全职人员招聘下级',exact=True).click()
+ all_types.get_by_role('button',name='展开人事工作下级',exact=True).hover()
+ all_types.get_by_role('button',name='展开人事工作 / 全职人员招聘下级',exact=True).hover()
  expect(all_types.locator('.report-type-cascade-column')).to_have_count(3)
  page.wait_for_timeout(350);popover.locator('.el-collapse').evaluate('el=>el.scrollTop=0');popover.screenshot(path=str(shots/'work-report-type-picker.png'),animations='disabled')
  for path in ['资源与渠道','资源与渠道 / 人才资源开拓','资源与渠道 / 人才资源开拓 / 招聘平台','资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台']:
-  all_types.get_by_role('button',name='展开'+path+'下级',exact=True).click()
+  all_types.get_by_role('button',name='展开'+path+'下级',exact=True).hover()
  expect(all_types.locator('.report-type-cascade-column')).to_have_count(5)
  platform=all_types.get_by_role('checkbox',name='资源与渠道 / 人才资源开拓 / 招聘平台 / 国外平台 / Proz',exact=True).locator('..');expect(platform).to_be_visible()
  page.wait_for_timeout(350);popover.screenshot(path=str(shots/'work-report-platform-levels.png'),animations='disabled')
@@ -119,6 +121,9 @@ with sync_playwright() as p:
  expect(report.locator('.el-loading-mask:visible')).to_have_count(0);report.locator('.el-dialog').screenshot(path=str(shots/'work-report-publication-report.png'),animations='disabled')
  regions=report.locator('.report-meal-regions');left=regions.locator('.lunch-report-tools').bounding_box();right=regions.locator('.report-dinner-region').bounding_box()
  assert right['x']>left['x'] and abs(right['y']-left['y'])<3
+ expect(regions.locator('.lunch-report-tools').get_by_role('textbox',name='工作报告项目筛选',exact=True)).to_be_visible()
+ expect(regions.locator('.lunch-report-tools')).to_contain_text('仅看中午加班')
+ assert report.locator('.report-project-filter:visible').count()==1
  assert report.locator('form form').count()==0,'Dinner and report forms must remain separate'
  regions.screenshot(path=str(shots/'work-report-meal-regions.png'),animations='disabled')
  page.goto(BASE+'/category-batch/execution-public');page.locator('textarea').fill('已发布公众号并核对结果');page.get_by_role('button',name='执行＋添加到工作报告',exact=True).click()

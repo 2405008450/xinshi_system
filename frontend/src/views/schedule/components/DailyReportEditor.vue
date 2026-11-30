@@ -8,11 +8,12 @@
         <el-checkbox v-if="editable" :model-value="lunchConfirmed" @update:model-value="confirmLunch">我确认上述中午加班声明</el-checkbox>
         <el-button v-if="editable" :disabled="!lunchConfirmed" @click="addLunch">新增中午加班行</el-button>
       </template>
+      <ReportProjectFilter v-model="projectFilter" v-model:only-lunch="onlyLunch" show-lunch />
     </div>
     <section v-if="$slots['meal-record']" class="report-meal-region report-dinner-region"><slot name="meal-record" /></section>
     </div>
   <AppForm ref="form" :model="model" class="report-editor" :aria-label="unfinished?'未完成任务表单':'工作报告表单'" @submit.prevent>
-    <div class="report-project-filter"><el-input v-model="projectFilter" placeholder="筛选项目名称或订单号" clearable aria-label="工作报告项目筛选" /><el-checkbox v-if="!unfinished" v-model="onlyLunch">仅看中午加班</el-checkbox><span>筛选只影响查看，保存仍包含全部工作记录。</span></div>
+    <ReportProjectFilter v-if="unfinished||planning||singleTask" v-model="projectFilter" v-model:only-lunch="onlyLunch" :show-lunch="!unfinished" />
     <div class="report-editor__scroll" v-loading="loading">
       <table class="report-grid"><thead><tr><th class="index">序号</th><th class="types">任务/项目类型（可多选）</th><th class="order">订单号</th><th class="project">项目名称</th><th class="client">客户名</th><th class="task">具体任务</th><th v-if="!unfinished" class="quantity">工作量</th><th v-if="!unfinished" class="unit">单位</th><th class="duration">{{unfinished?'预计耗时':planning?'预计需要时间':'耗时'}}</th><th class="action"></th></tr></thead>
       <tbody><tr v-for="(row,index) in model.rows" :key="reportRowKey(row)" v-show="matchesRow(row)" :data-report-row="index" :class="{'is-system':row.source_type==='system_event','is-child':parentRowKey(row),'is-lunch-overtime':row.display_metadata.lunch_overtime}">
@@ -55,6 +56,7 @@ import {reportRowKey,parentRowKey,reportOutline,syncReportChildren,nestDuplicate
 import {createDailyReportCategory} from '@/api/tasks'
 import {matchesSearch} from '@/utils/searchMatching'
 import ReportTypeSelector from './ReportTypeSelector.vue'
+import ReportProjectFilter from './ReportProjectFilter.vue'
 import ReportCustomCategoryDialog from './ReportCustomCategoryDialog.vue'
 import {durationLabel,durationOptions,newReportRow,reportClientName,applyReportProject,normalizeReportRow,updateRowTypes,validQuantity,defaultWorkCategories,appendReportRows,blockReportImages,requiresProjectIdentity,categoryValue,isEmptyReportRow,projectCategory} from '@/utils/workReportForm'
 const props=defineProps({rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
@@ -191,3 +193,5 @@ defineExpose({focusFirstError:()=>form.value?.locateFirstError(),getRows,validat
 <style scoped>.report-pending-duration :deep(.el-select__selected-item){color:var(--el-text-color-placeholder,#94a3b8)}</style>
 
 <style scoped>.report-meal-regions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin:12px 0}.report-meal-region{min-width:0;border:1px solid #e2e8f0;border-radius:6px;padding:12px;background:#fff}.report-meal-regions .lunch-report-tools{margin:0;align-content:start}.report-dinner-region :deep(.report-dinner){margin:0;padding:0;justify-content:flex-start}@media(max-width:760px){.report-meal-regions{grid-template-columns:1fr}}</style>
+
+<style scoped>.lunch-report-tools>.report-project-filter{flex:0 0 100%;min-width:0;margin:0;padding-top:4px;gap:8px 12px}.lunch-report-tools>.report-project-filter :deep(.el-input){width:min(260px,100%)}.lunch-report-tools>.report-project-filter>span{flex-basis:100%}</style>

@@ -2,7 +2,7 @@
  <div ref="scroller" class="report-type-cascade" aria-label="逐级选择任务类型">
   <section v-for="(column,level) in columns" :key="level" class="report-type-cascade-column" :aria-label="`${level+1}级分类`">
    <div class="cascade-level-heading">{{level+1}}级分类</div>
-   <div v-for="node in column" :key="node.key" class="report-type-cascade-node" :class="{'is-active':active[level]===node.key}" :draggable="!!node.value" @dragstart="event=>node.value&&emit('drag',event,node.value)">
+   <div v-for="node in column" :key="node.key" class="report-type-cascade-node" :class="{'is-active':active[level]===node.key}" :draggable="!!node.value" @mouseenter="expand(node,level)" @dragstart="event=>node.value&&emit('drag',event,node.value)">
     <el-checkbox v-if="node.value" :model-value="modelValue.includes(node.value)" :aria-label="node.path.join(' / ')" @update:model-value="checked=>emit('toggle',node.value,checked)" />
     <span v-else class="cascade-checkbox-space" />
     <button type="button" class="cascade-node-label" :aria-label="node.children.length?`展开${node.path.join(' / ')}下级`:node.path.join(' / ')" :aria-expanded="node.children.length?active[level]===node.key:undefined" @click="select(node,level)">{{node.label}}<span v-if="node.children.length" aria-hidden="true">›</span></button>
@@ -22,7 +22,8 @@ const columns=computed(()=>{
  for(const key of active.value){const node=siblings.find(item=>item.key===key);if(!node?.children.length)break;result.push(node.children);siblings=node.children}
  return result
 })
-function select(node,level){active.value=[...active.value.slice(0,level),node.key];if(!node.children.length&&node.value)emit('toggle',node.value,!props.modelValue.includes(node.value));else nextTick(()=>scroller.value?.scrollTo({left:scroller.value.scrollWidth,behavior:'smooth'}))}
+function expand(node,level){if(active.value[level]===node.key)return;active.value=[...active.value.slice(0,level),node.key];if(node.children.length)nextTick(()=>scroller.value?.scrollTo({left:scroller.value.scrollWidth,behavior:'smooth'}))}
+function select(node,level){expand(node,level);if(!node.children.length&&node.value)emit('toggle',node.value,!props.modelValue.includes(node.value))}
 watch(()=>props.resetKey,()=>{active.value=[];nextTick(()=>scroller.value?.scrollTo({left:0}))})
 </script>
 <style scoped>.report-type-cascade{width:100%;box-sizing:border-box}.report-type-cascade-column{box-sizing:border-box}.cascade-level-heading{position:sticky;top:0;z-index:1;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:12px}</style>
