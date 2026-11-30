@@ -55,6 +55,7 @@
 </template>
 
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import {computed, onMounted, reactive, ref} from 'vue'
 import {ElMessage, ElMessageBox} from 'element-plus'
 import api from '@/api'
@@ -150,12 +151,7 @@ function pasteFiles(event) {
 
 function download(file) {
   const bytes = Uint8Array.from(atob(file.content), char => char.charCodeAt(0))
-  const url = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = file.name
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  openFilePreview(new Blob([bytes],{type:'application/octet-stream'}),file.name)
 }
 
 async function save() {

@@ -5,7 +5,7 @@
       <span v-else-if="part.id" class="screenshot-preview">
         <template v-for="id in [part.id]" :key="id">
         <a v-if="files[id]?.extension" class="screenshot-document" :class="{'invoice-drag-handle':invoiceDrag}" :href="files[id].url"
-          :download="invoiceFilename(id,ids.indexOf(id))" :draggable="invoiceDrag" @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">{{invoiceDrag?'下载或拖动':'下载'}} {{ files[id].extension.toUpperCase() }} 发票</a>
+          :download="invoiceFilename(id,ids.indexOf(id))" :draggable="invoiceDrag" @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">{{invoiceDrag?'下载或拖动':'下载'}} {{ files[id].extension.toUpperCase() }} 发票</a><el-button v-if="files[id]?.extension" link @click.stop="openFilePreview(files[id].blob,invoiceFilename(id,ids.indexOf(id)))">查看</el-button>
         <el-image v-else-if="files[id]" :src="files[id].url" :preview-src-list="imageUrls" :initial-index="imageUrls.indexOf(files[id].url)" preview-teleported fit="contain" @click.stop />
         <span v-else>{{ errors[id] || '正在加载附件…' }}</span>
         <button v-if="removable" type="button" :aria-label="files[id]?.extension ? '移除发票附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
@@ -23,6 +23,7 @@
   </span>
 </template>
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
 import { ElMessage } from 'element-plus'

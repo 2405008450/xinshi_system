@@ -238,6 +238,7 @@ const routes = [
             component: () => import('../views/resource/TalentOverview.vue'),
             meta: { title: '人才概览', roles: ['*'] }
           },
+          {path:'resume-processing',name:'ResumeProcessing',component:()=>import('../views/resource/ResumeProcessing.vue'),meta:{title:'简历处理',roles:['*'],permissions:['talents:read','talents:write','translators:read','translators:write','recruitment_talents:read','recruitment_talents:write']}},
           {
             path: 'development-notices',
             name: 'DevelopmentNotices',

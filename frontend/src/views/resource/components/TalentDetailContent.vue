@@ -167,6 +167,7 @@
 </template>
 
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import { computed,ref,watch } from 'vue'
 import ResumeExperienceGrid from './ResumeExperienceGrid.vue'
 import LocalizedResumeEditor from './LocalizedResumeEditor.vue'
@@ -180,7 +181,7 @@ import { getTalentAttachmentBlob } from '@/api/talents'
 const router = useRouter()
 function openRetained() { router.push({ name: 'Talents', query: { openTalent: props.detail.archivedIntoId } }) }
 async function downloadInherited(attachment) {
-  try { const blob = await getTalentAttachmentBlob(attachment.sourceId, attachment.id); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = attachment.originalName; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000) }
+  try { const blob = await getTalentAttachmentBlob(attachment.sourceId, attachment.id); openFilePreview(blob,attachment.originalName) }
   catch { ElMessage.error('来源附件读取失败') }
 }
 import { formatWechatAccounts } from '@/utils/companyWechatAccounts'

@@ -1,3 +1,4 @@
+import {resumeWorkflowHelp} from '@/utils/workflowNov30Help'
 import {interpreterPricingHelpSection} from '@/utils/nov30HelpContent'
 export const interpretationHelpUpdatedAt='2026-11-30'
 export const interpretationHelpSections=[
@@ -89,3 +90,5 @@ interpretationHelpSections.push(
  {id:'statistics-current',group:'统计与复核',title:'统计筛选、饼图与每页10条客户明细',steps:['打开数据统计，先选日期、统计周期；客户查询与周期筛选在同一行，小屏自动换行。高级筛选可调整日期依据和计费口径。','新老客户、订单数量、金额及项目状态的饼图，扇形和旁边文字都可以点击；客户明细每页10条，金额按币种分别统计。','新老客户合并四类项目母订单判断；限定日期时采用该统计范围的临时规则，详见窗口统计口径说明。']})
 
 interpretationHelpSections.push(interpreterPricingHelpSection)
+
+interpretationHelpSections.push({...resumeWorkflowHelp[0],id:'interpreter-resume-processing',title:'新译员登记与简历处理同步',steps:['在译员安排中搜索整个人才库；已有档案直接选择。需要新登记时，填写姓名、有效联系方式及简历路径。','新译员登记保存成功后自动进入简历处理，来源为口译项目。进入人才资源→简历处理，按姓名查找并登记后续处理行动。']})

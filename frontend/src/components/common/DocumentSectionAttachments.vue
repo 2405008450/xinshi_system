@@ -22,7 +22,7 @@
       <el-table-column label="上传时间" min-width="165"><template #default="{ row }">{{ formatTime(row.uploadedAt) }}</template></el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" :loading="downloading.has(row.id)" @click="download(row)">下载</el-button>
+          <el-button link type="primary" :loading="downloading.has(row.id)" @click="download(row,true)">查看</el-button><el-button link type="primary" :loading="downloading.has(row.id)" @click="download(row)">下载</el-button>
           <el-button v-if="canEdit" link type="danger" :loading="deleting.has(row.id)" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -32,6 +32,7 @@
 </template>
 
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatBusinessDateTime } from '@/utils/dateTime'
@@ -135,12 +136,13 @@ async function processQueue() {
   }
 }
 
-async function download(row) {
+async function download(row,preview=false) {
   if (disposed || downloading.value.has(row.id)) return
   downloading.value.add(row.id)
   try {
     const blob = await props.adapter.download(props.sectionId, row.id, controller.signal)
     if (disposed) return
+    if(preview){openFilePreview(blob,row.originalName);return}
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url

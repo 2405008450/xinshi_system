@@ -48,10 +48,7 @@
               <el-button v-if="options.can_write" @click="languageDialogRef.open()">增加语言/方言</el-button>
             </div>
           </el-form-item>
-          <el-form-item label="资源手机" prop="phone"><el-input v-model="form.phone" maxlength="100" /></el-form-item>
-          <el-form-item label="资源 WhatsApp 号" prop="whatsapp"><el-input v-model="form.whatsapp" maxlength="100" /></el-form-item>
-          <el-form-item label="资源微信号" prop="wechat"><el-input v-model="form.wechat" maxlength="100" /></el-form-item>
-          <el-form-item label="资源小红书号" prop="xiaohongshu"><el-input v-model="form.xiaohongshu" maxlength="100" /></el-form-item>
+          <div class="wide"><DevelopmentContactPicker :row="form" /></div><el-form-item label="简历路径" prop="resume_path"><el-input v-model="form.resume_path" maxlength="4000" placeholder="填写以个人名字命名的文件夹路径"/></el-form-item>
           <div class="wide"><DevelopmentResourceAccounts v-model="form.custom_accounts" /></div>
           <el-form-item v-for="field in customFieldOptions" :key="field.id" :label="field.name" :prop="['custom_fields',field.id]"><el-input v-model="form.custom_fields[field.id]" maxlength="20000" /></el-form-item>
           <div class="wide"><el-button v-if="options.can_write" @click="customFieldDialogRef.open()">增加自定义字段</el-button></div>
@@ -107,6 +104,7 @@
 </template>
 
 <script setup>
+import DevelopmentContactPicker from './DevelopmentContactPicker.vue'
 const listPageSize=ref(20)
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -149,7 +147,7 @@ function saveShortcut(event) {
 const historicalOnly = ref(false), originalActions = ref([])
 const greetingNo = ref(''), personId = ref(null), resourceCode = ref(''), savedActionIds = ref([]), nameCandidates = ref([])
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, locateDialogFieldByLabel, clearFieldSearch } = useDialogFieldSearch(bodyRef)
-const empty = () => ({ id: newDevelopmentId(), revision: 0, platform_id: '', work_date: dateText(new Date()), owner_id: props.options.user_id, full_name: '', account_id: null, friend_accounts: [], phone: '', wechat: '', xiaohongshu: '', whatsapp: '', custom_accounts: [], custom_fields: {}, language_ids: [], follow_up: '', follow_ups: [], remarks: '', actions: [], capabilities: [], link_person_id: null, duplicate_note: '' })
+const empty = () => ({ id: newDevelopmentId(), revision: 0, platform_id: '', work_date: dateText(new Date()), owner_id: props.options.user_id, full_name: '', account_id: null, friend_accounts: [], resume_path:'', phone: '', wechat: '', xiaohongshu: '', whatsapp: '', custom_accounts: [], custom_fields: {}, language_ids: [], follow_up: '', follow_ups: [], remarks: '', actions: [], capabilities: [], link_person_id: null, duplicate_note: '' })
 const form = reactive(empty())
 const recordCandidates = ref([]), recordTotal = ref(0), recordPage = ref(1), recordChecking = ref(false), recordCheckFailed = ref(false), recordPopover = ref(false)
 let recordTimer, recordController, recordSequence = 0, recordQueryKey = ''

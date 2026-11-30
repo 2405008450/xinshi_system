@@ -8,7 +8,7 @@ export const developmentColumns = [
   ['latest_follow_up', '后续跟进情况', 220],
   ['group_status', '企微小群', 140], ['group_large_status', '企微大群', 140], ['communication_status', '沟通', 140], ['project_status', '入项', 140],
   ['greeting_no', '招呼编号', 190],
-  ['phone', '资源手机', 150], ['resource_code', '资源编号', 160],
+  ['resume_path', '简历路径', 220], ['phone', '资源手机', 150], ['resource_code', '资源编号', 160],
   ['whatsapp', '资源 WhatsApp 号', 170], ['custom_accounts_text', '自定义资源账号', 240],
   ['work_date', '日期', 130], ['remarks', '备注', 240], ['updated_at', '更新时间', 190],
 ].map(([key, label, width]) => ({ key, label, width }))

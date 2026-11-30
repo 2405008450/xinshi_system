@@ -54,7 +54,7 @@
             <tbody>
               <tr v-for="entry in entries" :key="entry.key" :data-entry-key="entry.key" :data-entry-kind="entry.kind" :class="{ 'is-selected': selectedKey === entry.key }" :aria-selected="selectedKey === entry.key" tabindex="0" @click="selectEntry(entry)" @dblclick="openEntry(entry)" @contextmenu.prevent.stop="contextEntry(entry)" @keydown.enter.prevent="openEntry(entry)" @keydown.space.prevent="selectEntry(entry)">
                 <td class="explorer-name">
-                  <div class="explorer-name-content"><el-icon :class="entry.kind === 'folder' ? 'explorer-folder-icon' : 'explorer-file-icon'"><component :is="entryIcon(entry)" /></el-icon><span :title="entry.name">{{ entry.name }}</span><el-tag v-if="entry.kind === 'folder' && entry.folder.pending" size="small" type="info">待保存</el-tag><el-tag v-if="entry.kind === 'pending'" size="small" :type="entry.upload.status === 'failed' ? 'danger' : 'info'">{{ entry.upload.fileId ? '待保存新版' : '待保存新文件' }}</el-tag></div>
+                  <div class="explorer-name-content"><el-icon :class="entry.kind === 'folder' ? 'explorer-folder-icon' : 'explorer-file-icon'"><component :is="entryIcon(entry)" /></el-icon><button v-if="entry.kind==='file'" class="explorer-file-preview" :title="entry.name" @click.stop="openEntry(entry)">{{entry.name}}</button><span v-else :title="entry.name">{{ entry.name }}</span><el-tag v-if="entry.kind === 'folder' && entry.folder.pending" size="small" type="info">待保存</el-tag><el-tag v-if="entry.kind === 'pending'" size="small" :type="entry.upload.status === 'failed' ? 'danger' : 'info'">{{ entry.upload.fileId ? '待保存新版' : '待保存新文件' }}</el-tag></div>
                   <template v-if="entry.kind === 'pending'">
                     <el-progress v-if="entry.upload.status === 'uploading'" :percentage="entry.upload.progress" :stroke-width="4" />
                     <small v-else :class="{ 'explorer-error': entry.upload.status === 'failed' }">{{ entry.upload.status === 'queued' ? '等待上传' : entry.upload.error || '已暂存，等待保存项目' }}</small>
@@ -70,7 +70,7 @@
                     <template #dropdown><el-dropdown-menu>
                       <el-dropdown-item v-if="entry.kind === 'folder'" command="open">打开文件夹</el-dropdown-item>
                       <template v-if="entry.kind === 'file'">
-                        <el-dropdown-item command="download">下载</el-dropdown-item>
+                        <el-dropdown-item command="preview">查看</el-dropdown-item><el-dropdown-item command="download">下载</el-dropdown-item>
                         <el-dropdown-item command="history">历史版本</el-dropdown-item>
                         <el-dropdown-item v-if="!readonly" command="replace" :disabled="disabled || hasReplacement(entry.file.file_id)">上传新版</el-dropdown-item>
                         <el-dropdown-item v-if="!readonly" command="remove" :disabled="disabled" divided>移除文件</el-dropdown-item>
@@ -102,7 +102,7 @@ import { ArrowLeft, ArrowRight, Top, Folder, FolderAdd, FolderOpened, Upload, Do
 import { buildFolderTree, folderBreadcrumbs, materialFileType } from '@/utils/annotationMaterialFolders'
 
 const props = defineProps({ folders: { type: Array, default: () => [] }, folderId: { type: String, default: null }, files: { type: Array, default: () => [] }, pending: { type: Array, default: () => [] }, readonly: Boolean, disabled: Boolean, formatSize: { type: Function, required: true }, formatTime: { type: Function, required: true } })
-const emit = defineEmits(['update:folderId', 'create', 'upload', 'replace', 'download', 'history', 'remove', 'retry', 'discard'])
+const emit = defineEmits(['update:folderId', 'create', 'upload', 'replace', 'download', 'preview', 'history', 'remove', 'retry', 'discard'])
 const folderTree = computed(() => buildFolderTree(props.folders))
 const breadcrumbs = computed(() => folderBreadcrumbs(props.folders, props.folderId))
 const childFolders = computed(() => props.folders.filter(folder => (folder.parent_id || null) === props.folderId))
@@ -131,7 +131,7 @@ function contextEntry(entry) {
 function openEntry(entry) {
   selectEntry(entry)
   if (entry.kind === 'folder') navigate(entry.folder.id)
-  else if (entry.kind === 'file') emit('download', entry.file)
+  else if (entry.kind === 'file') emit('preview', entry.file)
 }
 function goUp() { navigate(props.folders.find(folder => folder.id === props.folderId)?.parent_id || null) }
 function travel(step) {
@@ -177,7 +177,7 @@ function entryCommand(command, entry) {
   if (!entry) return
   if (command === 'open') openEntry(entry)
   else if (command === 'replace') replaceFile(entry.file)
-  else if (['download', 'history'].includes(command)) emit(command, entry.file)
+  else if (['download', 'preview', 'history'].includes(command)) emit(command, entry.file)
   else if (!props.disabled && !props.readonly) emit(command, entry.file || entry.upload)
 }
 function isFileDrag(event) { return Array.from(event.dataTransfer?.types || []).includes('Files') }
@@ -262,3 +262,5 @@ function dropFiles(event) {
   .explorer-table td,.explorer-table th { padding: 8px 6px; }
 }
 </style>
+
+<style scoped>.explorer-file-preview{border:0;background:transparent;color:var(--el-color-primary);font:inherit;padding:0;cursor:pointer;text-align:left}</style>

@@ -325,10 +325,10 @@ def create_project(
     dependencies=[Depends(require_any_permission("recruitment_talents:write"))],
 )
 def update_candidate_endpoint(
-    candidate_id: UUID, payload: RecruitmentCandidateUpdate, db: Session = Depends(get_db)
+    candidate_id: UUID, payload: RecruitmentCandidateUpdate, db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
     try:
-        candidate = update_candidate(db, candidate_id, payload)
+        candidate = update_candidate(db, candidate_id, payload, actor_id=current_user.id)
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
@@ -475,10 +475,10 @@ def read_candidates(project_id: UUID, db: Session = Depends(get_db)):
     dependencies=[Depends(require_any_permission("recruitment_talents:write"))],
 )
 def create_candidate_endpoint(
-    project_id: UUID, payload: RecruitmentCandidateCreate, db: Session = Depends(get_db)
+    project_id: UUID, payload: RecruitmentCandidateCreate, db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
     try:
-        candidate = create_candidate(db, project_id, payload)
+        candidate = create_candidate(db, project_id, payload, actor_id=current_user.id)
     except TalentDuplicateError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail={

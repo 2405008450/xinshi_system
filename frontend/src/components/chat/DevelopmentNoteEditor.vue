@@ -28,6 +28,7 @@
   </article>
 </template>
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
@@ -62,7 +63,7 @@ async function chooseFiles(event){
 }
 function removeFile(id){draft.attachment_ids=draft.attachment_ids.filter(value=>value!==id)}
 async function download(id,filename){
-  try{const blob=await api.get(`/development-notes/files/${id}`,{responseType:'blob'});if(disposed)return;const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=filename;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){ElMessage.error(e.detail||'下载失败')}
+  try{const blob=await api.get(`/development-notes/files/${id}`,{responseType:'blob'});if(disposed)return;openFilePreview(blob,filename)}catch(e){ElMessage.error(e.detail||'下载失败')}
 }
 async function save(){
   if(saving.value||uploading.value||imageUploading.value)return

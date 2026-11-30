@@ -25,6 +25,7 @@ import { installChineseValidationMessages } from './utils/validationLocale'
 import { installAutoDrafts } from './utils/autoDrafts'
 
 const app = createApp(App)
+app.mixin({mounted(){if(this.$options.name==='ElTable')import('@/utils/mainTableTools').then(module=>module.mountMainTableTools(this))}})
 installSavedDataRegistry(app,{send:config=>api.request(config),watch:setSavedDataWatch,onEvent:handler=>subscribe('saved_data_changed',event=>handler(event.resources||[])),onResume:handler=>{subscribe('connected',handler);subscribe('foreground',handler)}})
 installTableColumnResize(app)
 installAutoDrafts(app)

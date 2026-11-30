@@ -17,13 +17,13 @@
         :readonly="readonly" :disabled="disabled || loading || !!loadError" :format-size="sizeText" :format-time="timeText"
         @create="openFolderCreator" @upload="files => addFiles(files, 'project')"
         @replace="({ files, fileId }) => addFiles(files, 'project', fileId)"
-        @download="download" @history="showHistory" @remove="remove" @retry="send" @discard="discard"
+        @download="row=>download(row,false)" @preview="row=>download(row,true)" @history="showHistory" @remove="remove" @retry="send" @discard="discard"
       />
       <div v-else>
           <div v-for="row in categoryRows(category.key)" :key="row.file_id" class="material-row">
             <div class="material-info"><span>{{ row.original_name }}</span><small>{{ sizeText(row.file_size) }} · V{{ row.version_no }} · {{ row.uploader_name }} · {{ timeText(row.created_at) }}</small></div>
             <div class="material-actions">
-              <el-button link type="primary" @click="download(row)">下载</el-button>
+              <el-button link type="primary" @click="download(row)">查看/下载</el-button>
               <el-button link type="primary" @click="showHistory(row)">历史版本</el-button>
               <label v-if="!readonly && !hasReplacement(row.file_id)" class="material-upload" :class="{ disabled }">上传新版<input type="file" :disabled="disabled" :aria-label="`为${row.original_name}上传新版`" @change="selectFiles($event, category.key, row.file_id)"></label>
               <el-button v-if="!readonly" link type="danger" :disabled="disabled" @click="remove(row)">移除</el-button>
@@ -52,7 +52,7 @@
     </DraggableFormDialog>
     <DraggableFormDialog v-model="historyVisible" title="资料历史版本" width="min(760px, calc(100vw - 32px))" append-to-body>
       <div v-loading="historyLoading" class="material-history">
-        <div v-for="row in history" :key="row.id" class="material-row"><div class="material-info"><span>V{{ row.version_no }} · {{ row.original_name }}</span><small>{{ sizeText(row.file_size) }} · {{ row.uploader_name }} · {{ timeText(row.created_at) }}</small></div><el-button link type="primary" @click="download(row)">下载</el-button></div>
+        <div v-for="row in history" :key="row.id" class="material-row"><div class="material-info"><span>V{{ row.version_no }} · {{ row.original_name }}</span><small>{{ sizeText(row.file_size) }} · {{ row.uploader_name }} · {{ timeText(row.created_at) }}</small></div><el-button link type="primary" @click="download(row)">查看/下载</el-button></div>
       </div>
       <template #footer><el-button @click="historyVisible = false">关闭</el-button></template>
     </DraggableFormDialog>
@@ -181,7 +181,7 @@ async function remove(row) {
   pending.value.filter(item => item.fileId === row.file_id).forEach(discard)
   removed.value.push(row.file_id)
 }
-async function download(row) { try { await api.downloadMaterial(props.projectId, row) } catch (error) { ElMessage.error(error.detail || '资料下载失败') } }
+async function download(row,preview=true) { try { await api.downloadMaterial(props.projectId, row,preview) } catch (error) { ElMessage.error(error.detail || '资料下载失败') } }
 async function showHistory(row) {
   historyVisible.value = true; historyLoading.value = true; history.value = []
   try { history.value = await api.listMaterialVersions(props.projectId, row.file_id) }

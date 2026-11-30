@@ -320,6 +320,8 @@ class RecruitmentCandidateBase(BaseModel):
 
 
 class RecruitmentCandidateCreate(RecruitmentCandidateBase):
+    contact_info: str = Field(min_length=1, max_length=500)
+    resume_path: str = Field(min_length=1)
     allow_duplicate: bool = False
 
     @field_validator("resume_path")
@@ -329,6 +331,8 @@ class RecruitmentCandidateCreate(RecruitmentCandidateBase):
 
 
 class RecruitmentCandidateUpdate(RecruitmentCandidateBase):
+    contact_info: str = Field(min_length=1, max_length=500)
+    resume_path: str = Field(min_length=1)
     @field_validator("resume_path")
     @classmethod
     def validate_resume_path(cls, value):
@@ -392,6 +396,7 @@ class RecruitmentCandidateCommunicationResponse(RecruitmentCandidateCommunicatio
 
 
 class RecruitmentCandidateResponse(RecruitmentCandidateBase):
+    talent_synced: bool = False
     id: UUID
     project_id: UUID
     owner_name: Optional[str] = None

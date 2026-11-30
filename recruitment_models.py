@@ -308,6 +308,10 @@ class RecruitmentCandidate(Base):
     )
 
     @property
+    def talent_synced(self):
+        return bool(self.person and self.person.full_name==self.candidate_name and self.person.contact_info==self.contact_info and self.person.resume_path==self.resume_path)
+
+    @property
     def owner_name(self):
         return (self.owner.full_name or self.owner.username) if self.owner else None
 

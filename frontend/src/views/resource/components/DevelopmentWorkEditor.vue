@@ -11,8 +11,10 @@
         <el-form-item label="手动扣减（分钟）" prop="deduction"><el-input-number v-model="form.deduction" :min="0" :precision="0" /></el-form-item>
         <el-form-item label="净工作时长"><ReadonlyField :model-value="`${minutes} 分钟`" source="auto" /></el-form-item>
         <el-form-item label="是否完成"><el-select v-model="form.completed"><el-option label="未填写" :value="'unset'" /><el-option label="是" :value="true" /><el-option label="否" :value="false" /></el-select></el-form-item>
+        <el-form-item label="筛选项目"><ReportMultiProjects v-model="form.projects" /></el-form-item>
       </div>
       <el-form-item label="完成情况说明" prop="explanation"><el-input v-model="form.explanation" type="textarea" :rows="4" maxlength="5000" /></el-form-item>
+      <p class="muted">“是否完成”和“完成情况说明”这两项填入工作报告的具体任务，分行填写。</p>
       <el-form-item label="打卡截图"><div><input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="queueFiles" /><el-button @click="fileInput.click()">选择截图</el-button><p class="muted">支持 PNG、JPEG、WebP，每张不超过 5MB；点击保存后上传。</p><div v-for="s in screenshots" :key="s.id"><el-button link @click="preview(s)">{{ s.name }}</el-button><el-button text type="danger" @click="removeImage(s)">删除截图</el-button></div><div v-for="(file, i) in files" :key="i">{{ file.name }} <el-button text @click="files.splice(i, 1)">取消上传</el-button></div></div></el-form-item>
     </AppForm></div>
     <template #footer><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
@@ -20,6 +22,7 @@
   <DraggableFormDialog v-model="previewVisible" title="打卡截图" width="min(900px, calc(100vw - 32px))" append-to-body><img v-if="previewUrl" :src="previewUrl" alt="打卡截图" style="max-width:100%;max-height:65vh" /></DraggableFormDialog>
 </template>
 <script setup>
+import ReportMultiProjects from '@/components/common/ReportMultiProjects.vue'
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
@@ -30,7 +33,7 @@ const props = defineProps({ options: { type: Object, required: true } }), emit =
 const visible = ref(false), saving = ref(false), loaded = ref(false), formRef = ref(null), bodyRef = ref(null), files = ref([]), screenshots = ref([])
 const fileInput = ref(null)
 const previewVisible = ref(false), previewUrl = ref('')
-const form = reactive({ work_date: '', owner_id: '', periods: [], deduction: 0, completed: 'unset', explanation: '', revision: 0 })
+const form = reactive({ work_date: '', owner_id: '', periods: [], deduction: 0, projects:[], completed: 'unset', explanation: '', revision: 0 })
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, clearFieldSearch } = useDialogFieldSearch(bodyRef)
 const toMinutes = value => { const [h, m] = (value || '0:0').split(':').map(Number); return h * 60 + m }
 const minutes = computed(() => form.periods.reduce((sum, p) => sum + toMinutes(p.end) - toMinutes(p.start), 0) - form.deduction)
@@ -51,7 +54,7 @@ async function save() {
   try {
     const row = await api.saveWork({ ...form, completed: form.completed === 'unset' ? null : form.completed }); form.revision = row.revision; loaded.value = true
     while (files.value.length) { const s = await api.upload(row.id, files.value[0]); screenshots.value.push(s); files.value.shift() }
-    visible.value = false; emit('saved'); ElMessage.success('每日工作已保存并更新草稿日报')
+    visible.value = false; emit('saved'); ElMessage.success('工作报告已保存并更新当日报告')
   } catch (e) {
         await formRef.value?.applyServerErrors(e)
  ElMessage.error(e.message); emit('saved') } finally { saving.value = false }

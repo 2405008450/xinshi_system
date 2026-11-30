@@ -3246,3 +3246,11 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | history | JSON，必填 | 修改前后值、记录人和 +08:00 时间 |
 
 初始化脚本：`tools/apply_recruitment_salary_migration.py`。仅创建本表，不修改已有表。招聘财务的薪资基数、周期及倍数复用已有财务账簿 JSON，不新增现有表字段。
+
+
+### 简历处理与工作流扩展（2026-11-30）
+- `resume_processing`：id UUID 主键；person_id UUID 人才外键；full_name VARCHAR(255)；contacts JSON（仅存已填写的联系方式）；resume_path TEXT；source_kind VARCHAR(40)、source_other VARCHAR(255)、source_id UUID，来源及来源记录联合唯一；processed BOOLEAN；revision INTEGER；created_at/updated_at TIMESTAMPTZ（UTC+8接口）；updated_by UUID 用户外键。候选人和口译项目新建人才按来源幂等同步。受限账号沿用人才联系方式权限。
+- `resume_processing_action`：id UUID 主键；resume_id UUID 外键及索引；name VARCHAR(255)、resume_path TEXT、notes TEXT；filled_by/processed_by UUID 用户外键；filled_at/processed_at TIMESTAMPTZ；processed BOOLEAN；revision INTEGER。填写身份和时间仅由服务器生成；处理状态从否变是时写入处理身份和时间，取消处理则清空处理身份与时间；原填写身份时间保留。
+- `resource_development_work_projects`：work_id UUID 主键和 resource_development_work 外键；projects JSON，四类项目的ID、类型、订单号、名称及客户快照；仅开拓工作报告允许单行关联多个项目。保存时服务器重新解析所选项目，拒绝伪造快照。
+- `technical_task_attachment`：id UUID 主键；task_id UUID 任务外键及索引；file_name VARCHAR(255)、storage_name VARCHAR(80) 唯一；size INTEGER；uploaded_by UUID 用户外键；uploaded_at TIMESTAMPTZ。文件以随机名存入受控附件目录，接口沿用技术开发权限，每个文件25MB、每项任务20个；下载不暴露实际存储路径。
+- 迁移入口 `tools/apply_workflow_extensions_migration.py`：仅 create(checkfirst=True)，不自动修改或删除既有表；常驻启动自动迁移保持关闭。

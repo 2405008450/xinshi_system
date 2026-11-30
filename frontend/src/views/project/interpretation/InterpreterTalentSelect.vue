@@ -29,12 +29,13 @@ import { createRemoteTalentSearch } from '@/utils/remoteTalentSearch'
 const props=defineProps({
   modelValue: { type: String, default: '' },
   selectedLabel: { type: String, default: '' },
+  allowCreate:{type:Boolean,default:true},
 })
 const emit = defineEmits(['update:modelValue', 'select'])
 const options = ref([])
 const loading = ref(false)
 const selectRef=ref(),registrationRef=ref(),registrationReady=ref(false),searchVisible=ref(false),lastKeyword=ref('')
-const canCreate=computed(()=>hasPermission(['talents:write','translators:write']))
+const canCreate=computed(()=>props.allowCreate&&hasPermission(['talents:write','translators:write']))
 let lastPopupKeyword=''
 let searchTimer
 // Element Plus 需要真实 option 才能可靠渲染远程下拉的已选姓名。

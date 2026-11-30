@@ -323,10 +323,11 @@
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="candidateEditorVisible" :title="candidateForm.id ? '编辑候选人' : '新增候选人'" width="min(760px, calc(100vw - 32px))" top="5vh" append-to-body class="candidate-editor-dialog">
-      <div class="candidate-editor-body"><AppForm number-scope="talent" number-field="resourceCode" :number-active="candidateEditorVisible && !candidateForm.id && !candidateForm.personId" ref="candidateFormRef" :model="candidateForm" :rules="candidateRules" label-width="110px">
-        <el-form-item label="复用人才档案"><el-select v-model="candidateForm.personId" filterable clearable placeholder="可选择人才库已有人员" style="width:100%" @change="handleCandidatePersonChange"><el-option v-for="person in talentOptions" :key="person.id" :label="`${person.fullName}${person.resourceCode ? `（${person.resourceCode}）` : ''}`" :value="person.id" /></el-select></el-form-item>
+      <template #header><DialogFieldSearchHeader v-model="candidateFieldSearch.fieldSearchKeyword.value" :title="candidateForm.id ? '编辑候选人' : '新增候选人'" :fetch-suggestions="candidateFieldSearch.fetchFieldSuggestions" @select="candidateFieldSearch.locateDialogField" @clear="candidateFieldSearch.clearFieldSearch"/></template><div ref="candidateBody" class="candidate-editor-body"><AppForm number-scope="talent" number-field="resourceCode" :number-active="candidateEditorVisible && !candidateForm.id && !candidateForm.personId" ref="candidateFormRef" :model="candidateForm" :rules="candidateRules" label-width="110px">
+        <el-form-item label="复用人才档案"><InterpreterTalentSelect v-model="candidateForm.personId" :selected-label="candidateForm.candidateName" :allow-create="false" @select="handleCandidatePersonChange" /></el-form-item>
         <el-form-item label="候选人姓名" prop="candidateName"><el-input v-model="candidateForm.candidateName" /></el-form-item>
-        <el-form-item label="简历路径"><el-input v-model="candidateForm.resumePath" /></el-form-item>
+        <el-form-item label="联系方式" prop="contactInfo"><el-input v-model="candidateForm.contactInfo" placeholder="至少填写一种联系方式" /></el-form-item>
+        <el-form-item label="简历路径" prop="resumePath"><el-input v-model="candidateForm.resumePath" placeholder="填写以个人名字命名的文件夹路径" /><small>这里填写以个人名字命名的文件夹路径。</small></el-form-item>
         <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="简历来源"><el-select v-model="candidateForm.resumeSourceId" filterable clearable style="width:100%"><el-option v-for="source in resumeSources" :key="source.id" :label="source.label" :value="source.id" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="入职日期"><el-date-picker v-model="candidateForm.actualOnboardDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col></el-row>
         <div v-for="(interview, index) in candidateForm.interviews" :key="interview.localKey" class="candidate-interview-editor">
           <div class="candidate-interview-editor__heading">
@@ -339,7 +340,7 @@
         <div class="candidate-interview-actions"><el-button type="primary" plain @click="addCandidateInterview">增加下一轮面试</el-button></div>
         <el-collapse><el-collapse-item title="更多信息" name="legacy">
           <el-form-item label="当前阶段"><el-select v-model="candidateForm.stage" style="width:100%"><el-option v-for="item in candidateStageOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
-          <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="联系方式"><el-input v-model="candidateForm.contactInfo" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="跟进人"><el-select v-model="candidateForm.ownerId" filterable clearable style="width:100%"><el-option v-for="user in activeUsers" :key="user.id" :label="userLabel(user)" :value="user.id" /></el-select></el-form-item></el-col></el-row>
+          <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="跟进人"><el-select v-model="candidateForm.ownerId" filterable clearable style="width:100%"><el-option v-for="user in activeUsers" :key="user.id" :label="userLabel(user)" :value="user.id" /></el-select></el-form-item></el-col></el-row>
           <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="推荐时间"><el-date-picker v-model="candidateForm.recommendedAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="原面试时间"><el-date-picker v-model="candidateForm.interviewAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col></el-row>
           <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="Offer时间"><el-date-picker v-model="candidateForm.offerAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="下次跟进"><el-date-picker v-model="candidateForm.nextFollowUpAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col></el-row>
           <el-form-item label="计划入职"><el-date-picker v-model="candidateForm.plannedOnboardDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
@@ -415,7 +416,9 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 import { launchOpenPath } from '@/utils/openPath'
 import { getClients } from '@/api/clients'
 import { getUsers } from '@/api/users'
-import { getRecruitmentTalents } from '@/api/talents'
+import { getRecruitmentTalents, getTalent } from '@/api/talents'
+import projectApi from '@/api'
+import InterpreterTalentSelect from './interpretation/InterpreterTalentSelect.vue'
 import { getProjectLanguages } from '@/api/projectLanguages'
 import {
   createRecruitmentCandidate, createRecruitmentProgress, createRecruitmentProject,
@@ -555,7 +558,7 @@ const saveDetailTextField = async (row, field, value) => {
   if (hasActiveListFilters()) void fetchData()
   return updated
 }
-const loadReferenceData=async()=>{const results=await Promise.allSettled([getUsers({skip:0,limit:500}),getClients({skip:0,limit:500}),getRecruitmentResumeSources(),getRecruitmentTalents({skip:0,limit:500}),getProjectLanguages()]);users.value=results[0].status==='fulfilled'?(results[0].value||[]):[];clients.value=results[1].status==='fulfilled'?(results[1].value||[]):[];resumeSources.value=results[2].status==='fulfilled'?(results[2].value||[]):[];talentOptions.value=results[3].status==='fulfilled'?(results[3].value||[]):[];languages.value=results[4].status==='fulfilled'?(results[4].value||[]):[]}
+const loadReferenceData=async()=>{const results=await Promise.allSettled([getUsers({skip:0,limit:500}),getClients({skip:0,limit:500}),getRecruitmentResumeSources(),Promise.resolve([]),getProjectLanguages()]);users.value=results[0].status==='fulfilled'?(results[0].value||[]):[];clients.value=results[1].status==='fulfilled'?(results[1].value||[]):[];resumeSources.value=results[2].status==='fulfilled'?(results[2].value||[]):[];talentOptions.value=results[3].status==='fulfilled'?(results[3].value||[]):[];languages.value=results[4].status==='fulfilled'?(results[4].value||[]):[]}
 const projectRowClass=({row})=>String(row.id)===highlightedProjectId.value?'workbench-target-row':''
 const focusRouteProject=async(editorReady=Promise.resolve())=>{const projectId=String(route.query.projectId||'');if(!projectId)return;try{const detail=await getRecruitmentProject(projectId);highlightedProjectId.value=projectId;searchForm.keyword=detail.orderNo||'';pagination.page=1;const listPromise=fetchData();if(route.query.openEditor==='1'){await editorReady;await openEdit(detail,true);const query={...route.query};delete query.openEditor;await router.replace({query})}await Promise.all([listPromise,editorReady])}catch(error){ElMessage.error(error?.detail||'定位招聘项目失败')}}
 const handleTextSearch = (value) => { clearTimeout(searchTimer); if(!value)return handleSearch(); searchTimer=setTimeout(handleSearch,400) }
@@ -697,7 +700,8 @@ const candidateVisible=ref(false),candidateLoading=ref(false),candidateRows=ref(
 let candidateInterviewKey=0
 const emptyCandidateInterview=(roundNo)=>({localKey:`interview-${++candidateInterviewKey}`,roundNo,interviewDate:'',details:''})
 const emptyCandidate=()=>({id:'',personId:'',candidateName:'',contactInfo:'',resumePath:'',resumeSourceId:'',stage:'screening',recommendedAt:'',interviewAt:'',offerAt:'',plannedOnboardDate:'',actualOnboardDate:'',interviews:[emptyCandidateInterview(1)],ownerId:'',nextFollowUpAt:'',remarks:''})
-const candidateForm=reactive(emptyCandidate()); const candidateRules={candidateName:[{required:true,message:'请输入候选人姓名',trigger:'blur'}]}
+const candidateBody=ref();const candidateFieldSearch=useDialogFieldSearch(candidateBody)
+const candidateForm=reactive(emptyCandidate()); const candidateRules={candidateName:[{required:true,whitespace:true,message:'请输入候选人姓名',trigger:'blur'}],contactInfo:[{required:true,whitespace:true,message:'请填写联系方式',trigger:'blur'}],resumePath:[{required:true,whitespace:true,message:'请填写以个人名字命名的文件夹路径',trigger:'blur'}]}
 const loadCandidates=async()=>{candidateLoading.value=true;try{candidateRows.value=await getRecruitmentCandidates(activeProject.value.id)}catch{ElMessage.error('候选人加载失败')}finally{candidateLoading.value=false}}
 const openCandidates=async(row)=>{activeProject.value=row;candidateVisible.value=true;await loadCandidates()}
 const normalizeCandidateInterviews=(row)=>{
@@ -708,7 +712,9 @@ const openCandidateEditor=(row=null)=>{Object.assign(candidateForm,emptyCandidat
 const candidateInterviewLabel=(roundNo)=>roundNo<=10?`${['零','一','二','三','四','五','六','七','八','九','十'][roundNo]}面`:`第${roundNo}轮面试`
 const addCandidateInterview=()=>candidateForm.interviews.push(emptyCandidateInterview(candidateForm.interviews.length+1))
 const removeLastCandidateInterview=()=>{if(candidateForm.interviews.length>1)candidateForm.interviews.pop()}
-const handleCandidatePersonChange=(id)=>{const person=talentOptions.value.find(item=>item.id===id);if(!person)return;candidateForm.candidateName=person.fullName||candidateForm.candidateName;candidateForm.contactInfo=[person.primaryPhone,person.primaryEmail].filter(Boolean).join(' / ')||candidateForm.contactInfo}
+let candidatePersonSequence=0
+const handleCandidatePersonChange=async(person)=>{const id=person.id,sequence=++candidatePersonSequence;candidateForm.candidateName=person.fullName||'';try{let full;try{full=await getTalent(id)}catch{full=await projectApi.get('/talent-options/profile/'+id)}if(sequence!==candidatePersonSequence||candidateForm.personId!==id)return;candidateForm.resumePath=full.resumePath||full.resume_path||'';const contacts=[full.contactInfo,full.primaryPhone,full.primaryEmail,full.wechat,full.whatsapp].filter(v=>v&&v!=='******');candidateForm.contactInfo=[...new Set(contacts)].join(' / ')}catch{ElMessage.warning('档案已选中，请核对联系方式与简历路径')}}
+
 const candidatePayloadKeys=['personId','candidateName','contactInfo','resumePath','resumeSourceId','stage','recommendedAt','interviewAt','offerAt','plannedOnboardDate','actualOnboardDate','interviews','ownerId','nextFollowUpAt','remarks']
 const candidatePayload=()=>Object.fromEntries(candidatePayloadKeys.map((key)=>[key,key==='interviews'?candidateForm.interviews.map((item,index)=>({roundNo:index+1,interviewDate:clean(item.interviewDate),details:clean(item.details)})):clean(candidateForm[key])]))
 const saveCandidate=async()=>{const valid=await candidateFormRef.value?.validate().catch(()=>false);if(!valid)return;if (candidateSaving.value) return

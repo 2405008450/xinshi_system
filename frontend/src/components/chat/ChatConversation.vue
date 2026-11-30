@@ -41,6 +41,7 @@
 </template>
 
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import { matchesSearch } from '@/utils/searchMatching'
 import ChatParticipantActions from './ChatParticipantActions.vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
@@ -334,8 +335,8 @@ async function loadImage(file) {
   try { const blob = await fileBlob(file); if (!disposed && messages.value.some(m => !m.recalledAt && m.attachments?.some(f => f.id === file.id))) imageUrls[file.id] = URL.createObjectURL(blob) }
   catch { imageErrors[file.id] = true } finally { imageRequests.delete(file.id) }
 }
-async function download(file) {
-  try { const blob = await fileBlob(file), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = file.originalName; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000) }
+async function download(file,downloadOnly=false) {
+  try { const blob = await fileBlob(file);if(!downloadOnly){openFilePreview(blob,file.originalName);return}const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = file.originalName; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000) }
   catch (e) { ElMessage.error(detail(e)) }
 }
 function chooseFile(file, uploadFiles) { addFiles([file.raw]); uploadFiles.splice(0) }

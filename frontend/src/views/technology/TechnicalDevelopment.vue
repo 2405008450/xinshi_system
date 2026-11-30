@@ -6,7 +6,6 @@
       <div class="page-header">
         <span class="page-title">技术开发</span>
         <div class="actions">
-          <el-button @click="reportHelpVisible=true">工作报告帮助</el-button>
           <TableColumnSettings v-if="!deleteMode" v-model="columnKeys" :columns="columns" settings-key="technical-development" @reset="resetColumns" />
           <BatchDeleteToolbar :active="deleteMode" :selected-count="selectedRows.length" :loading="deleting" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteSelected" />
           <el-button :loading="loading" :disabled="deleting" @click="load">刷新</el-button>
@@ -24,6 +23,7 @@
       拖动任务名称前的 ⠿ 到另一任务名称上，成为其子任务；拖到此处恢复为一级任务。最多支持三级。
     </div>
     <el-table ref="tableRef" @selection-change="handleDeleteSelectionChange" v-loading="loading || moving || deleting" :key="appliedKeyword" :data="pagedTree" row-key="id" border default-expand-all :tree-props="{ children: 'children', checkStrictly: true }">
+      <el-table-column label="上传文件" width="150"><template #default="{row}"><TechnicalTaskFiles :task-id="row.id" /></template></el-table-column>
       <el-table-column v-if="deleteMode" type="selection" width="48" />
       <el-table-column v-if="isVisible('task_no')" label="任务编号" min-width="230"><template #default="{ row }">
           <el-popover trigger="click" placement="left" :width="760" title="技术开发任务详情" @before-enter="loadDetail(row.id)">
@@ -97,7 +97,8 @@
       <template #footer><el-button :disabled="saving" @click="editorVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTask">保存</el-button></template>
     </DraggableFormDialog>
 
-    <DraggableFormDialog v-model="activityVisible" :title="activityMode === 'progress' ? '任务进度与修改记录' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
+    <DraggableFormDialog v-model="progressPickerVisible" title="添加至任务进度 · 选择任务" width="min(700px, calc(100vw - 32px))" append-to-body @closed="!activityVisible&&props.dialogOnly&&emit('close')"><AppForm ref="progressPickerForm" :model="progressPick" label-position="top"><el-form-item label="任务" prop="target" :rules="[{required:true,message:'请选择任务'}]"><el-select v-model="progressPick.target" filterable placeholder="搜索任务编号或任务名称" style="width:100%"><el-option v-for="row in rows" :key="row.id" :value="row.id" :label="`${row.task_no} · ${row.name}`"/></el-select></el-form-item></AppForm><template #footer><el-button @click="progressPickerVisible=false">取消</el-button><el-button type="primary" @click="chooseProgressTask">打开进度并填入消息</el-button></template></DraggableFormDialog>
+    <DraggableFormDialog v-model="activityVisible" @closed="props.dialogOnly&&props.progressMode&&emit('close')" :title="activityMode === 'progress' ? '任务进度与修改记录' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
       <div v-loading="activityLoading">
         <el-alert v-if="activityError" :title="activityError" type="error" :closable="false" class="notice" />
         <template v-if="activity">
@@ -143,6 +144,7 @@
 </template>
 
 <script setup>
+import TechnicalTaskFiles from '@/components/common/TechnicalTaskFiles.vue'
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -172,7 +174,7 @@ import { useChatSessionCategories } from '@/composables/useChatSessionCategories
 
 const WorkReportHelp=defineAsyncComponent(()=>import('@/views/schedule/components/WorkReportHelp.vue'))
 const reportHelpVisible=ref(false)
-const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, initialContent: { type: String, default: '' } })
+const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean, initialContent: { type: String, default: '' } })
 const emit = defineEmits(['close', 'saved'])
 
 function taskActions(row) {
@@ -291,9 +293,11 @@ async function load() {
 function search() { if (deleting.value) return; if (deleteMode.value) exitDeleteMode(); clearTimeout(timer); page.value = 1; appliedKeyword.value = keyword.value }
 watch(keyword, value => { clearTimeout(timer); if (!value) search(); else timer = setTimeout(search, 400) })
 async function loadPeople() { Object.assign(people, await api.getDevelopmentPeople()) }
+const progressPickerVisible=ref(false),progressPickerForm=ref(),progressPick=reactive({target:''})
+async function chooseProgressTask(){if(!await progressPickerForm.value?.validate().catch(()=>false))return;const row=rows.value.find(item=>item.id===progressPick.target);if(!row)return;await openActivity(row,'progress');progress.content=props.initialContent;progressPickerVisible.value=false}
 onMounted(async () => {
-  load()
-  if (props.dialogOnly) { openEditor(); form.content = props.initialContent; return }
+  await load()
+  if (props.dialogOnly) { if(props.progressMode){progressPickerVisible.value=true;return}openEditor(); form.content = props.initialContent; return }
   try { await loadPeople() } catch (e) { error.value = message(e, '人员目录加载失败') }
 })
 onBeforeUnmount(() => { alive = false; sequence++; controller?.abort(); clearTimeout(timer) })

@@ -36,6 +36,7 @@ class ResourceAccountWrite(CleanModel):
 
 
 class RecordWrite(CleanModel):
+    resume_path: str = Field(default="", max_length=4000)
     id: UUID
     revision: int = Field(default=0, ge=0)
     platform_id: UUID
@@ -92,6 +93,7 @@ class Period(CleanModel):
 
 
 class WorkWrite(CleanModel):
+    projects: list[dict] = Field(default_factory=list, max_length=30)
     work_date: date
     owner_id: UUID
     revision: int = Field(default=0, ge=0)

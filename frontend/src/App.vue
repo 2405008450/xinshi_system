@@ -1,7 +1,7 @@
 <template>
   <el-config-provider :locale="zhCn">
     <router-view />
-    <FieldCopyContextMenu />
+    <FieldCopyContextMenu v-if="route.path!=='/login'" />
     <ClientManagementWindow v-if="clientManagementTarget" />
   </el-config-provider>
 </template>
@@ -10,7 +10,9 @@
 import zhCn from 'element-plus/dist/locale/zh-cn.mjs'
 import { defineAsyncComponent, onBeforeUnmount } from 'vue'
 import { watchAuthSession } from '@/utils/authSession'
-import FieldCopyContextMenu from '@/components/common/FieldCopyContextMenu.vue'
+import {useRoute} from 'vue-router'
+const route=useRoute()
+const FieldCopyContextMenu=defineAsyncComponent(()=>import('@/components/common/FieldCopyContextMenu.vue'))
 import { clientManagementTarget } from '@/utils/clientManagementWindow'
 const ClientManagementWindow = defineAsyncComponent(() => import('@/components/common/ClientManagementWindow.vue'))
 onBeforeUnmount(watchAuthSession())

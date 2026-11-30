@@ -31,7 +31,7 @@
     </div>
     <ChatMessageContextMenu ref="messageMenu" :messages="messages" :current-user-id="currentUserId" :handlers="menuHandlers" project-type="discussion" :project-id="projectId" :progress-project-type="progressProject?.type" :progress-project-id="progressProject?.id" :active="active" />
     <ChatMessageReferences ref="references" :project-id="projectId" project-type="discussion" @locate="locate" />
-    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" @close="taskDraft = null" />
+    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :progress-mode="taskDraft.progressMode||false" @close="taskDraft = null" />
   </section>
 </template>
 <script setup>
@@ -203,6 +203,7 @@ const menuHandlers=computed(()=>({
   reply:quoteMessage,
   favorite:message=>action(message,'favorite',!message.isFavorited),acknowledge,recall,
   ...(technicalRoom.value?{technical:message=>technicalPanel.value.append(message)}:{}),
+  ...(canViewTechnicalDevelopment()?{'task-progress':(message,excerpt)=>{const content=excerpt||message.content||'';if(content.length>30000){ElMessage.warning('具体进度最多30000字，请选取部分消息');return}taskDraft.value={content,progressMode:true}}}:{}),
   ...(canCreateDevelopmentTask.value ? { 'development-task': createDevelopmentTask } : {}),
 }))
 watch(()=>[keyword.value,favoritesOnly.value,searchKind.value,searchSender.value,searchFormats.value.join(','),...searchDates.value],(values,old)=>{

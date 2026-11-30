@@ -1,3 +1,4 @@
+import {openFilePreview,downloadBlob} from '@/utils/filePreview'
 import api from './index'
 
 const base = '/projects/annotation'
@@ -14,15 +15,9 @@ export function uploadMaterial(file, onUploadProgress, signal) {
   })
 }
 
-export async function downloadMaterial(projectId, row) {
+export async function downloadMaterial(projectId, row, preview=false) {
   const blob = await api.get(`${base}/${projectId}/materials/${row.file_id}/versions/${row.id}/download`, {
     responseType: 'blob', timeout: 300000,
   })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = row.original_name
-  link.click()
-  // 留出浏览器启动下载的时间。
-  window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+  if(preview)openFilePreview(blob,row.original_name);else downloadBlob(blob,row.original_name)
 }
