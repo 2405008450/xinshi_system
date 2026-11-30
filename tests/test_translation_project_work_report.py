@@ -168,3 +168,50 @@ def test_other_project_types_blank_name_falls_back_to_order_no(environment, monk
     capture.submit(db, actor, row.id, data, project_type)
     item = db.query(DailyReportItem).filter(DailyReportItem.source_id == row.id).one()
     assert item.task_name == row.order_no
+
+
+def test_create_recruitment_project_auto_fills_blank_project_name(environment):
+    from sqlalchemy import event
+    from models import Client
+    from recruitment_schemas import RecruitmentProjectCreate
+    import recruitment_service
+
+    db, (actor, _, _) = environment
+
+    def fill_missing_uuids(session, _flush_context, _instances):
+        for obj in session.new:
+            if hasattr(obj, 'id') and obj.id is None:
+                obj.id = uuid4()
+
+    event.listen(db, 'before_flush', fill_missing_uuids)
+    try:
+        client = Client(id=uuid4(), client_name='山东康迈机械有限公司', client_short_name='山东康迈机械')
+        db.add(client)
+        db.commit()
+
+        created_with_client = recruitment_service.create_recruitment_project(
+            db,
+            RecruitmentProjectCreate(
+                project_name=None,
+                client_id=client.id,
+                position_title='西班牙语翻译',
+            ),
+            created_by=actor.id,
+        )
+        assert created_with_client.project_name == '山东康迈机械-西班牙语翻译'
+        audit1 = db.query(ProjectOperationAudit).filter(
+            ProjectOperationAudit.project_id == created_with_client.id,
+            ProjectOperationAudit.operation_type == 'create',
+        ).one()
+        assert audit1.project_name == '山东康迈机械-西班牙语翻译'
+
+        created_only_order = recruitment_service.create_recruitment_project(
+            db,
+            RecruitmentProjectCreate(project_name='   ', position_title=None),
+            created_by=actor.id,
+        )
+        assert created_only_order.project_name == created_only_order.order_no
+        ctx = capture.capture_context(db, actor, created_only_order.id, 'recruitment')
+        assert ctx['task_name'] == created_only_order.order_no
+    finally:
+        event.remove(db, 'before_flush', fill_missing_uuids)

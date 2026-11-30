@@ -21,12 +21,12 @@ export function useProjectCreationReport(projectType, { restore = true } = {}) {
     if (pendingReportId.value) afterReport = callback
     else callback()
   }
-  async function completeReport() {
+  async function completeReport(payload = {}) {
     pendingReportId.value = ''
     const callback = afterReport
     afterReport = undefined
-    callback?.()
-    if (restore) await restorePending()
+    if (!payload?.deferred) callback?.()
+    if (restore && !payload?.deferred) await restorePending()
   }
   function beforeUnload(event) {
     if (pendingReportId.value) { event.preventDefault(); event.returnValue = '' }

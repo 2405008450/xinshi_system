@@ -2,7 +2,11 @@
   <DraggableFormDialog :model-value="true" :title="reportTitle" class="consultation-report-dialog" width="min(840px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :close-on-press-escape="false" :before-close="preventClose">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="reportTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="editorBody" v-loading="loading">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" /><el-button v-if="error && !context" @click="load">重新加载</el-button>
+      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <div v-if="error && !context" class="report-error-actions">
+        <el-button type="primary" plain @click="load">重新加载</el-button>
+        <el-button @click="dismiss">暂时关闭</el-button>
+      </div>
       <template v-if="context">
         <el-descriptions v-if="!projectCaptureId" :column="2" border size="small"><el-descriptions-item v-if="!projectCaptureId" label="咨询编号">{{context.consultation_code}}</el-descriptions-item><el-descriptions-item v-if="!projectCaptureId" label="客户名称">{{context.client_name}}</el-descriptions-item></el-descriptions>
         <p class="report-tip">保存后加入 {{context.report_date}} 的工作报告；香港时间每天早上 07:00 换日。请完成全部字段后保存，才能关闭窗口。</p>
@@ -45,10 +49,12 @@ watch(()=>[context.value?.order_no,context.value?.task_name],([orderNo,taskName]
 })
 const required=message=>[{required:true,message,trigger:['blur','change']}]
 const rules={order_no:required('请输入订单号'),task_name:required('请输入项目名称'),progress_content:required('请输入具体任务'),quantity:[{required:true,validator:(_r,v,done)=>done(v!==''&&v!=null&&validQuantity(v)?undefined:new Error('请填写非负数字工作量')),trigger:['blur','change']}],quantity_unit:required('请填写单位'),duration_minutes:required('请选择本次任务耗时')}
-function preventClose(){ElMessage.warning('请先完整填写并保存本次工作报告')}
+function isStaleReportError(e){const status=e?.response?.status??e?.status;return status===403||status===404||status===410}
+function dismiss(){emit('saved',{result:null,continueCreate:false,deferred:true})}
+function preventClose(){if(error.value&&!context.value){dismiss();return}ElMessage.warning('请先完整填写并保存本次工作报告')}
 let active=true
-async function load(){loading.value=true;error.value='';try{const data=await (projectCaptureId.value ? api.get(reportEndpoint.value) : getConsultationReportContext(props.consultationId));if(!active)return;if(data.completed){emit('saved',{result:data,continueCreate:false});return}context.value=data;for(const key of ['order_no','task_name','progress_content'])form[key]=data[key]??''}catch(e){if(active)error.value=e.detail||'加载待填工作报告失败，请重试'}finally{if(active)loading.value=false}}
-async function save(continueCreate){if(saving.value||!context.value)return;if(!await formRef.value.validate().catch(()=>false))return;saving.value=true;error.value='';try{const result=await (projectCaptureId.value ? api.post(reportEndpoint.value,form) : saveConsultationReport(props.consultationId,form));emit('saved',{result,continueCreate})}catch(e){error.value=e.detail||'保存失败，请重试'}finally{saving.value=false}}
+async function load(){loading.value=true;error.value='';try{const data=await (projectCaptureId.value ? api.get(reportEndpoint.value) : getConsultationReportContext(props.consultationId));if(!active)return;if(data.completed){emit('saved',{result:data,continueCreate:false});return}context.value=data;for(const key of ['order_no','task_name','progress_content'])form[key]=data[key]??''}catch(e){if(!active)return;if(isStaleReportError(e)){ElMessage.warning(e.detail||'该待填工作报告已失效，已自动关闭');emit('saved',{result:{completed:true,dismissed:true},continueCreate:false,dismissed:true});return}error.value=e.detail||'加载待填工作报告失败，请重试'}finally{if(active)loading.value=false}}
+async function save(continueCreate){if(saving.value||!context.value)return;if(!await formRef.value.validate().catch(()=>false))return;saving.value=true;error.value='';try{const result=await (projectCaptureId.value ? api.post(reportEndpoint.value,form) : saveConsultationReport(props.consultationId,form));emit('saved',{result,continueCreate})}catch(e){if(isStaleReportError(e)){ElMessage.warning(e.detail||'该待填工作报告已失效，已自动关闭');emit('saved',{result:{completed:true,dismissed:true},continueCreate:false,dismissed:true});return}error.value=e.detail||'保存失败，请重试'}finally{saving.value=false}}
 onMounted(load);onBeforeUnmount(()=>{active=false})
 </script>
 <style>
@@ -57,5 +63,6 @@ onMounted(load);onBeforeUnmount(()=>{active=false})
 .consultation-report-dialog .el-dialog__body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
 .consultation-report-dialog .el-dialog__footer{background:#f8fafc;border-top:1px solid #e2e8f0}
 .consultation-report-dialog .report-tip{font-size:13px;color:#64748b;line-height:1.6}
+.consultation-report-dialog .report-error-actions{display:flex;gap:10px;margin-top:12px}
 .consultation-report-dialog .el-select{width:100%}
 </style>

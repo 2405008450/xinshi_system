@@ -388,6 +388,24 @@ def _add_progress(
     return record
 
 
+def _fallback_recruitment_project_name(db: Session, project: RecruitmentProject) -> str:
+    existing = (project.project_name or "").strip()
+    if existing:
+        return existing
+    client_label = ""
+    if project.sub_client_id:
+        sub = db.get(SubClient, project.sub_client_id)
+        if sub:
+            client_label = (sub.client_short_name or sub.client_name or "").strip()
+    if not client_label and project.client_id:
+        client = db.get(Client, project.client_id)
+        if client:
+            client_label = (client.client_short_name or client.client_name or "").strip()
+    position = (project.position_title or "").strip()
+    parts = [part for part in (client_label, position) if part]
+    return "-".join(parts) if parts else project.order_no
+
+
 def create_recruitment_project(
     db: Session, payload: RecruitmentProjectCreate, created_by: Optional[UUID],
     idempotency_key: Optional[str] = None,
@@ -413,6 +431,9 @@ def create_recruitment_project(
     )
     db.add(project)
     db.flush()
+    if not (project.project_name or "").strip():
+        project.project_name = _fallback_recruitment_project_name(db, project)
+        db.flush()
     from project_client_manager import apply as apply_client_manager
     apply_client_manager(db, 'recruitment', project, payload.client_manager_id, payload.client_manager_change_reason, created_by, creating=True)
     from project_workbench_service import assignment_map_from_payload, ensure_project_responsibilities, validate_assignment_map

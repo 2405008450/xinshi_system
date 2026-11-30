@@ -1405,9 +1405,10 @@ async function restorePendingWorkReport(){
   const rows=await consultationApi.getPendingConsultationReports()
   pendingWorkReportId.value=rows[0]?.id||null
 }
-async function handleWorkReportSaved({result,continueCreate}){
+async function handleWorkReportSaved({result,continueCreate,dismissed,deferred} = {}){
   pendingWorkReportId.value=null
-  ElMessage.success(`已加入 ${result.report_date} 工作报告`)
+  if(deferred)return
+  if(!dismissed && result?.report_date)ElMessage.success(`已加入 ${result.report_date} 工作报告`)
   await restorePendingWorkReport()
   if(!pendingWorkReportId.value && continueCreate)await handleAdd()
   await fetchData()

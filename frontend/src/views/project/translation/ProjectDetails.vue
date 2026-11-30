@@ -1173,8 +1173,13 @@ async function restorePendingProjectReports() {
     pendingProjectReportId.value = rows[0]?.id || ''
   } catch (error) { ElMessage.error(getLocalizedErrorMessage(error, '待填写工作报告加载失败，请刷新页面重试')) }
 }
-async function onProjectReportSaved() {
+async function onProjectReportSaved(payload = {}) {
   pendingProjectReportId.value = ''
+  if (payload?.deferred) {
+    mailAfterProjectReport.value = false
+    if (props.editorOnly && !dialogVisible.value && !mailComposerVisible.value) emit('editor-closed')
+    return
+  }
   if (mailAfterProjectReport.value) { mailAfterProjectReport.value = false; mailComposerVisible.value = true }
   if (!props.editorOnly) await restorePendingProjectReports()
   if (props.editorOnly && !dialogVisible.value && !mailComposerVisible.value) emit('editor-closed')
