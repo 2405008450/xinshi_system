@@ -1,3 +1,4 @@
+import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-11-30'
 export const chatNavigationHelpSections=[
@@ -73,3 +74,5 @@ chatNavigationHelpSections.push(
 chatNavigationHelpSections.push({id:'chat-work-report-entry',group:'通知与协作',title:'会话工作报告按钮与带入确认',paragraphs:['群聊、项目沟通、单聊的顶部工具栏提供工作报告按钮。点击后先选择自动带入或空白填写。项目会话带入真实关联项目的订单号、项目名称、客户名称；普通会话可把会话名称填入具体任务。','合并会话、小窗和平铺窗口的置顶、收藏、已读工具各显示一组。工作报告弹窗停止编辑400毫秒后本机保存草稿、约3秒同步云端；正式确认前仍需核对实际内容。']})
 
 chatNavigationHelpSections.push(chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection)
+
+chatNavigationHelpSections.push(translationDeadlineHelpSection)

@@ -28,3 +28,5 @@ export const workReportHelpSections=[
 ]
 
 workReportHelpSections.push({id:'report-technical-support',group:'填写报告',title:'技术支持：可选关联项目',images:[batchImage('technical-support-picker','技术支持行→关联项目（选填）：可切换笔译、标注、口译、招聘项目')],paragraphs:['技术支持是一级任务类型。不关联项目时，订单号、项目名称及客户名称均可留空；具体任务、工作量、单位和实际耗时仍按普通任务校验。','需要对应项目时，点击类型单元格中的关联项目（选填），切换项目类型并搜索、选定。系统带入订单号、项目名称和客户信息，但任务类型仍保留技术支持。','取消关联会清除所带入的项目信息及自动带出的客户，不会删除具体任务或把技术支持改为其他类型。若同时选择了四种必填项目类型之一，仍按该项目类型的规则校验。']})
+
+workReportHelpSections.push({id:'report-default-row-remove-type',group:'填写报告',title:'默认空白行与移除类型',images:[{src:'/help/20261130/work-report-default-row.jpg',alt:'工作报告默认一行',caption:'无任务时默认有一行可填写；支持新增一行和新增多行（隔离演示数据）。'},{src:'/help/20261130/work-report-type-remove.jpg',alt:'长类型右上角删除按钮',caption:'每个已选类型右上角的×可移除该类型；长路径换行后仍可点击。'},{src:'/help/20261130/work-report-category-time.jpg',alt:'自定义分类新增时间',caption:'查看工作报告→自定义分类新增记录：后续新增记录显示实际新增时间，历史未知时间不补造。'}],paragraphs:['没有可编辑工作项时，表格默认提供一行。完全空白的默认行或新行不参与正式提交校验；填写业务内容后才按必填项检查。','点击类型右上角×移除对应类型；移除最后一个类型时，按确认框选择是否同时清空后续字段。只读系统任务不提供删除类型操作。','后续新增个人分类自动记录实际创建时间（UTC+8），再次选择或重复保存原分类不会改写原新增时间。']})

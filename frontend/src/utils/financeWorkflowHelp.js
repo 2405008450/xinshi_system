@@ -1,3 +1,4 @@
+import {recruitmentSalaryHelpSection} from './nov30HelpContent.js'
 import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
@@ -294,3 +295,5 @@ financeWorkflowSections.push({id:'oral-translation-parity',title:'口译与笔�
 financeWorkflowSections.push({id:'full-payment-verification',title:'已付全款的核对结果与双向凭证',paragraphs:['选择已付全款后，按付款币种核对实际金额与对应项目、合并订单或账单总价。加载总价和刷新核对结果属于系统读取，不应清空核对键或制造未保存草稿。','固定收费的计费口径在上方费用区调整；核对区显示系统总价。金额不一致时补充原因，所选币种与总价币种必须对应。','客户支付截图和信实收款截图分别填写；已保存的凭证及备注可查修改记录，行政确认人和时间为系统只读记录。']})
 
 financeWorkflowSections.push(invoiceTaxHelpSection)
+
+financeWorkflowSections.push(recruitmentSalaryHelpSection)

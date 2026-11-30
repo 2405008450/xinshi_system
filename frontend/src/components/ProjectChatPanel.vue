@@ -3,7 +3,7 @@
     <el-empty v-if="!projectId" description="请先选择项目" :image-size="compact ? 56 : 72" />
     <div v-else class="project-chat-panel__main">
       <Teleport :to="headerReady && toolbarTarget ? toolbarTarget : 'body'" :disabled="!toolbarTarget || !headerReady"><div v-show="!toolbarTarget || active" class="chat-toolbar" :class="{ 'chat-toolbar--header': toolbarTarget }">
-        <div class="chat-toolbar__title">
+        <div class="chat-toolbar__title"><ChatCustomerDeadline v-if="!conversationMode" :project-id="projectId" :project-type="projectType" :active="active"/>
           <span v-if="!conversationMode">项目沟通</span>
           <el-tag v-if="!alwaysEnabled" :type="settings.enabled ? 'success' : 'info'" effect="plain">
             {{ settings.enabled ? '已开启' : '未开启' }}
@@ -555,6 +555,7 @@ import { useChatMessageInteractions } from '@/composables/useChatMessageInteract
 import ChatMessageActions from './chat/ChatMessageActions.vue'
 import ChatMessageReferences from './chat/ChatMessageReferences.vue'
 
+import ChatCustomerDeadline from './chat/ChatCustomerDeadline.vue'
 import ChatMessageContextMenu from './chat/ChatMessageContextMenu.vue'
 import { chatAvatarText, chatDayKey, chatGroupStart } from '@/utils/chatLayout'
 import { useChatTimeDisplay } from '@/composables/useChatTimeDisplay'

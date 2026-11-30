@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from database import get_db
 from models import AppUser
 from recruitment_models import RecruitmentCandidate, RecruitmentProject, RecruitmentProjectProgress
+from recruitment_candidate_salary import router as salary_router
 from recruitment_schemas import (
     RecruitmentCandidateCreate,
     RecruitmentCandidateCommunicationCreate,
@@ -576,3 +577,5 @@ def delete_project(
         db.rollback()
         raise HTTPException(status_code=409, detail="无法删除该招聘项目：仍被资源需求等业务数据引用，请先处理关联记录")
     return None
+
+router.include_router(salary_router)
