@@ -184,13 +184,14 @@
     <DraggableFormDialog v-model="historyVisible" title="对账单修改记录" class="statement-edit-dialog" data-auto-draft="off" width="min(1100px, calc(100vw - 32px))" top="5vh" append-to-body>
       <el-alert title="恢复到某次修改前，会撤销该次及其之后的编排与内容修改，并新增一条恢复记录。" type="info" :closable="false" />
       <el-table v-loading="historyLoading" :data="history.items" row-key="id"><el-table-column prop="revision" label="版本" width="70" /><el-table-column prop="actor_name" label="操作人" width="100" /><el-table-column label="时间" width="180"><template #default="{row}">{{formatBusinessDateTime(row.created_at)}}</template></el-table-column><el-table-column prop="action" label="操作" width="170" /><el-table-column label="变更内容" min-width="300"><template #default="{row}"><StatementAuditChanges :changes="row.changes" :labels="historyLabels" :boards="state?.payload?.boards" :tasks="state?.payload?.tasks" /></template></el-table-column><el-table-column label="调整前后" width="120"><template #default="{row}"><el-button link @click="viewAudit(row)">查看前后</el-button></template></el-table-column><el-table-column label="恢复" width="170" fixed="right"><template #default="{row}"><el-button link type="primary" :disabled="!canWrite||!row.restorable||saving" @click="restoreHistory(row)">恢复到本次修改前</el-button></template></el-table-column></el-table>
-      <el-pagination v-model:current-page="historyPage" :page-size="20" :total="history.total" layout="total, prev, pager, next" @current-change="loadHistory" />
+      <el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="history.total" layout="sizes, total, prev, pager, next" @current-change="loadHistory"  @size-change="historyPage=1;loadHistory()"/>
       <template #footer><el-button @click="historyVisible=false">关闭</el-button></template>
     </DraggableFormDialog>
     </el-config-provider>
   </section>
 </template>
 <script setup>
+const listPageSize = ref(20)
 import StatementFileDrag from './StatementFileDrag.vue'
 import StatementAuditChanges from './StatementAuditChanges.vue'
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
@@ -554,7 +555,7 @@ async function selectStamp(event){const file=event.target.files?.[0];if(!file)re
 
 const historyVisible=ref(false),historyLoading=ref(false),historyPage=ref(1),history=reactive({items:[],total:0})
 let historySequence=0
-async function loadHistory(){const seq=++historySequence;historyLoading.value=true;try{const data=await getStatementWorkspaceHistory(state.value.client_id,{skip:(historyPage.value-1)*20,limit:20});if(seq===historySequence&&!disposed)Object.assign(history,data)}catch(e){error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}finally{if(seq===historySequence)historyLoading.value=false}}
+async function loadHistory(){const seq=++historySequence;historyLoading.value=true;try{const data=await getStatementWorkspaceHistory(state.value.client_id,{skip:(historyPage.value-1)*listPageSize.value,limit:listPageSize.value});if(seq===historySequence&&!disposed)Object.assign(history,data)}catch(e){error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}finally{if(seq===historySequence)historyLoading.value=false}}
 function refreshSubject(event){if(['customer-statement-settings','sub-client-finance','statement-subject'].includes(event.detail?.kind)&&String(event.detail.clientId)===String(state.value?.client_id)&&!saving.value)void load()}
 connectInvoiceParties()
 window.addEventListener(invoicePartiesEvent,refreshSubject)

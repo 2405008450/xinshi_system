@@ -36,7 +36,7 @@
                       <el-descriptions-item label="业务日期" :span="2">{{ duplicateDate(item.work_date) }}</el-descriptions-item>
                     </el-descriptions>
                   </div>
-                  <el-pagination v-if="recordTotal > 20" small layout="prev, pager, next" :page-size="20" :total="recordTotal" :current-page="recordPage" @current-change="checkRecordName" />
+                  <el-pagination v-if="recordTotal > 0" small layout="sizes, prev, pager, next" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="checkRecordName(1)" :total="recordTotal" :current-page="recordPage" @current-change="checkRecordName" />
                   <div class="record-name-duplicates-footer"><span>同名仅作提醒，请人工核实是否为同一人。</span><el-button link type="primary" @click="recordPopover = false">关闭</el-button></div>
                 </el-popover>
               </template>
@@ -107,6 +107,7 @@
 </template>
 
 <script setup>
+const listPageSize=ref(20)
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
@@ -162,13 +163,13 @@ async function checkRecordName(page = 1) {
   clearTimeout(recordTimer)
   const name = form.full_name.trim()
   if (!visible.value || form.revision || quickMode.value || !name) return
-  const key = `${name}:${page}`
+  const key = `${name}:${page}:${listPageSize.value}`
   if (key === recordQueryKey && !recordCheckFailed.value) return
   recordController?.abort()
   const controller = new AbortController(), seq = ++recordSequence
   recordController = controller; recordQueryKey = key; recordChecking.value = true; recordCheckFailed.value = false
   try {
-    const result = await api.recordDuplicates({ full_name: name, skip: (page - 1) * 20, limit: 20 }, controller.signal)
+    const result = await api.recordDuplicates({ full_name: name, skip: (page - 1) *listPageSize.value, limit:listPageSize.value }, controller.signal)
     if (seq !== recordSequence) return
     recordCandidates.value = result.items; recordTotal.value = result.total; recordPage.value = page
   } catch (error) {

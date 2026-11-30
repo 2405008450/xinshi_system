@@ -30,7 +30,7 @@
             <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button></template>
           </el-table-column>
         </el-table>
-        <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
+        <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
       </template>
     </div>
     <template #footer>
@@ -41,6 +41,7 @@
 </template>
 
 <script setup>
+const listPageSize = ref(20)
 import {onBeforeUnmount,ref,watch} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
@@ -87,7 +88,7 @@ async function request(fetch,apply){
 }
 function load(){
   return request(config=>getStatementHistoricalVersions(props.clientId,{
-    settlement_scope:props.settlementScope,skip:(page.value-1)*20,limit:20,
+    settlement_scope:props.settlementScope,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value,
   },config),data=>{items.value=data.items;total.value=data.total})
 }
 function openVersion(id){

@@ -10,7 +10,7 @@
     <p class="statement-requirements-hint">按订单号所属月份显示笔译母订单；“是否需对账单”修改后立即保存，与项目主表单同步。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table ref="tableRef" @sort-change="changeSort" v-loading="loading" :data="rows" row-key="id" border empty-text="所选月份暂无笔译项目">
-      <el-table-column type="index" label="序号" width="65" :index="index=>(page-1)*10+index+1" />
+      <el-table-column type="index" label="序号" width="65" :index="index=>(page-1)*listPageSize+index+1" />
       <el-table-column prop="orderNo" label="订单号" width="120" show-overflow-tooltip />
       <el-table-column prop="projectName" label="项目名称" min-width="220" show-overflow-tooltip />
       <el-table-column prop="clientShortName" sortable="custom" :sort-orders="['ascending','descending',null]" label="客户简称" width="120" show-overflow-tooltip />
@@ -20,10 +20,11 @@
       <el-table-column label="是否需对账单" width="115" fixed="right"><template #default="{row}"><CustomerStatementRequiredToggle :row="row" :month="filters.month" @saved="emit('saved',$event)" /></template></el-table-column>
       <el-table-column label="对账单" width="80" fixed="right"><template #default="{row}"><RouterLink v-if="hasMonthlyStatement(row)" class="statement-view-link" :to="{name:'CustomerStatementPage',params:{clientId:row.clientId},query:{month:filters.month}}" :title="`查看 ${row.clientShortName} ${filters.month} 的已生成对账单`" @click="emit('navigate')">查看</RouterLink><span v-else>无</span></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="10" :total="total" layout="slot, prev, pager, next, jumper" @current-change="load"><span>共 {{total}} 条</span></el-pagination>
+    <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, slot, prev, pager, next, jumper" @current-change="load" @size-change="page=1;load()"><span>共 {{total}} 条</span></el-pagination>
   </section>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -47,7 +48,7 @@ const advancedCount=computed(()=>Number(!!filters.required)+Number(!!filters.sta
 function clearAdvanced(){filters.required='';filters.status='';search()}
 function changeSort({order}){sortOrder.value=order==='ascending'?'client_short_name_asc':order==='descending'?'client_short_name_desc':'';search()}
 let controller,sequence=0,timer,disposed=false
-function params(){return {...props.query,group_clients:false,billing_month:filters.month,keyword:filters.keyword.trim()||undefined,client:filters.client.trim()||undefined,project_status:filters.status||undefined,statement_required:filters.required==='yes'?true:filters.required==='no'?false:undefined,sort:sortOrder.value||undefined,skip:(page.value-1)*10,limit:10}}
+function params(){return {...props.query,group_clients:false,billing_month:filters.month,keyword:filters.keyword.trim()||undefined,client:filters.client.trim()||undefined,project_status:filters.status||undefined,statement_required:filters.required==='yes'?true:filters.required==='no'?false:undefined,sort:sortOrder.value||undefined,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value}}
 async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getCustomerFinancePage(params(),{signal:controller.signal});if(seq===sequence&&!disposed){rows.value=data.items||[];total.value=data.total||0;emit('managers',[...new Set(rows.value.map(row=>row.clientManager||'未分配'))])}}catch(e){if(seq===sequence&&!disposed&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'笔译项目加载失败')}finally{if(seq===sequence)loading.value=false}}
 function search(){clearTimeout(timer);page.value=1;void load()}
 function selectMonth(month){filters.month=month;search()}

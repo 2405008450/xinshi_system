@@ -9,6 +9,7 @@
     </div>
     <DiscussionFileReferences :text="modelValue" :room-id="roomId" removable @remove="removeFile" />
     <el-input ref="field" :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
+    <SelectedMentionStatus :people="chosen" :active="!disabled" />
     <div v-if="open" class="discussion-mention-menu" role="listbox" aria-label="选择讨论提及人员" @mousedown.prevent>
       <p>@所有人仅提醒当前会话成员</p><button v-for="(person,index) in candidates" :key="person.id" type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)"><span>{{person.name}}</span><small v-if="person.managerGroup">当前会话项目经理及客户经理</small><small v-else-if="person.all">当前会话所有人</small><small v-else-if="person.outside">发送后加入会话</small><ChatDesktopPresence v-if="!person.all&&!person.managerGroup" :online="presence[person.id]" :work-status="workStatuses[person.id]" :loading="presenceLoading" /></button><small v-if="!candidates.length">没有匹配的人员</small>
     </div>
@@ -21,6 +22,7 @@ import api from '@/api'
 import ChatFormattingToolbar from './ChatFormattingToolbar.vue'
 import DiscussionFileReferences from './DiscussionFileReferences.vue'
 import {ElMessage} from 'element-plus'
+import SelectedMentionStatus from './SelectedMentionStatus.vue'
 import ChatDesktopPresence from './ChatDesktopPresence.vue'
 import {useDesktopPresence} from '@/composables/useDesktopPresence'
 import {editScreenshotText,screenshotEditorText} from '@/utils/screenshotReferences'

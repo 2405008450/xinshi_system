@@ -1,4 +1,5 @@
 """标注与招聘财务账簿；复用已有审计表，项目报价只读，财务保存不改项目管理。"""
+from typing import Annotated
 from copy import deepcopy
 from decimal import Decimal, ROUND_HALF_UP
 import re
@@ -188,7 +189,7 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
 
 
 @router.get('/{module}/project/{uid}/payment-history')
-def payment_history(module:Module,uid:UUID,page:int=Query(1,ge=1),db=Depends(get_db),user=Depends(source.access)):
+def payment_history(module:Module,uid:UUID,page:int=Query(1,ge=1),db=Depends(get_db),user=Depends(source.access), page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     from chat_time import api_time
     source.owner(db,module,uid)
     query=db.query(source.ProjectCustomerFinanceHistory).filter_by(module=module,project_id=uid).order_by(
@@ -200,7 +201,7 @@ def payment_history(module:Module,uid:UUID,page:int=Query(1,ge=1),db=Depends(get
         old=history_snapshot(before or {})
         new=history_snapshot(after)
         if old!=new:items.append(api_time(dict(id=str(row.id),actor_name=row.actor_name,created_at=row.created_at,before=old,after=new)))
-    return dict(items=items[(page-1)*10:page*10],total=len(items))
+    return dict(items=items[(page-1)*page_size:page*page_size],total=len(items))
 
 
 def invoice_scope(db,module,uid):

@@ -9,10 +9,11 @@
   </div>
 </div><div v-else-if="event.after && Object.hasOwn(event.after,'documentConsistencyReview')" class="finance-history-comparison"><div v-for="[label,data] in [['修改前',event.before],['修改后',event.after]]" :key="label"><strong>{{label}} · 单据与计费口径核对</strong><p>{{data.documentConsistencyReview?.reason || '无保留差异的记录'}}</p></div></div><div v-else class="finance-history-comparison"><div v-for="[label,data] in [['修改前',event.before],['修改后',event.after]]" :key="label"><strong>{{label}}</strong><p>{{data.projectName||event.projectName}}</p><p v-for="(price,index) in data.prices||[]" :key="price.id||index">{{price.languagePair}}：{{price.currency}} {{price.amount}} / {{price.unitSize}} · {{metricLabel(price.metric)}}</p><p v-if="!data.prices?.length">暂无单价</p><p>调整后总价：{{data.adjustedTotal==null?'未手动调整':Number(data.adjustedTotal).toFixed(2)}}</p><p>总价汇总：{{amounts(data.totals)}}</p><p>调整后汇总：{{amounts(data.adjustedTotals)}}</p><p>计费口径：{{({incl_tax:'含税',excl_tax:'不含税',mixed:'按子订单口径汇总'})[data.effectiveBillingTaxMode]||'自动选择'}}</p><p>计费总价：{{amounts(data.billingTotals)}}</p><p>说明：{{data.explanation||'-'}}</p><template v-if="data.documentNotes"><p>报价单说明：{{data.documentNotes.quotation||'-'}}</p><p>对账单说明：{{data.documentNotes.statement||'-'}}</p><p>发票说明：{{data.documentNotes.invoice||'-'}}</p></template><template v-if="data.invoiceData"><p>发票状态：{{invoiceStatusLabels[data.invoiceData.invoiceStatus]||'未开票'}}</p><ScreenshotText :text="data.invoiceData.proofs||''" /></template></div></div></el-collapse-item></el-collapse>
     <el-empty v-if="!items.length&&!loading&&!error" description="暂无修改记录" :image-size="45" />
-    <el-pagination v-model:current-page="page" :page-size="10" :total="total" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
   </section>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import {ref,watch,onBeforeUnmount} from 'vue'
 import ScreenshotText from './ScreenshotText.vue'
 import {invoiceStatusLabels} from '@/utils/documentRequirements'
@@ -28,7 +29,7 @@ const metricLabel=basisLabel
 const wordCountDimensionLabels={company:'我司统计',customer:'客户统计',preliminary:'预统计',translatorEstimate:'译员预定（项目预估）',translator_estimate:'译员预定（项目预估）'}
 const wordCountMetricLabels=Object.fromEntries(WORD_COUNT_METRICS.map(metric=>[metric.key,metric.label]))
 const amounts=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${Number(value).toFixed(2)}`).join('；')||'-'
-async function load(){const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getTranslationFinanceHistory(props.projectId,{order_id:props.orderId||undefined,page:page.value},{signal:controller.signal});if(current===sequence){items.value=data.items||[];total.value=data.total||0;if(data.ready===false)error.value='修改记录存储尚未初始化'}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}finally{if(current===sequence)loading.value=false}}
+async function load(){const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getTranslationFinanceHistory(props.projectId,{order_id:props.orderId||undefined,page:page.value,page_size:listPageSize.value},{signal:controller.signal});if(current===sequence){items.value=data.items||[];total.value=data.total||0;if(data.ready===false)error.value='修改记录存储尚未初始化'}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}finally{if(current===sequence)loading.value=false}}
 watch(()=>[props.projectId,props.orderId],()=>{page.value=1;load()},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort()})
 </script>

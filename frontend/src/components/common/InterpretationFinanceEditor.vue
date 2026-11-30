@@ -83,7 +83,7 @@
             <el-button link type="primary" @click="loadHistory">重新加载调整记录</el-button>
           </el-alert>
           <el-collapse><el-collapse-item v-for="item in history" :key="item.id" :title="`第${item.revision}次 · ${item.actor_name} · ${formatTime(item.created_at)}`"><el-descriptions :column="1" border><el-descriptions-item label="调整前"><span class="finance-text">{{financeSummary(item.before)}}</span></el-descriptions-item><el-descriptions-item label="调整后"><span class="finance-text">{{financeSummary(item.after)}}</span></el-descriptions-item></el-descriptions></el-collapse-item></el-collapse>
-          <el-pagination v-model:current-page="historyPage" :total="historyTotal" :page-size="10" layout="total, prev, pager, next" @current-change="loadHistory" />
+          <el-pagination v-model:current-page="historyPage" :total="historyTotal" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" layout="total, sizes, prev, pager, next" @current-change="loadHistory" />
         </section>
         </template></CustomerFinanceModuleTabs>
       </div>
@@ -103,6 +103,7 @@
   </span>
 </template>
 <script setup>
+const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'
 import CustomerQuotationDialog from './CustomerQuotationDialog.vue'
 import TranslationDocumentRequirements from './TranslationDocumentRequirements.vue'
@@ -210,7 +211,7 @@ async function loadHistory(){
   historyLoading.value=true
   historyError.value=''
   try{
-    const data=await getInterpretationFinanceHistory(props.scope,props.targetId,page,request.signal)
+    const data=await getInterpretationFinanceHistory(props.scope,props.targetId,page,request.signal,listPageSize.value)
     if(!request.signal.aborted){history.value=data.items;historyTotal.value=data.total}
   }catch(e){if(!request.signal.aborted)historyError.value=getLocalizedErrorMessage(e,'调整记录加载失败')}
   finally{if(!request.signal.aborted)historyLoading.value=false}

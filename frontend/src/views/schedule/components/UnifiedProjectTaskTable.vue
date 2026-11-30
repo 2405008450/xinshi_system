@@ -117,7 +117,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="query" layout="total, sizes, prev, pager, next" @current-change="load" />
     <AnnotationProjectArrangementDialog v-if="activeProject" v-model="arrangementVisible" :initial-project="activeProject"
       :default-execution-date="day" :can-write="canWrite" @saved="refresh" />
     <AnnotationProgressHost v-if="progressProjectId" :key="progressProjectId" embedded progress-only
@@ -126,6 +126,7 @@
 </template>
 
 <script setup>
+const listPageSize = ref(20)
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getUnifiedProjectTasks } from '@/api/tasks'
 import { getProjectStatusLabel } from '@/utils/projectStatus'
@@ -194,7 +195,7 @@ async function load() {
   try {
     const result = await getUnifiedProjectTasks({
       day: props.day || reportBusinessDate(), keyword: keyword.value.trim(),
-      filters: JSON.stringify(filters), statuses: JSON.stringify(statuses), page: page.value,
+      filters: JSON.stringify(filters), statuses: JSON.stringify(statuses), page:page.value,page_size:listPageSize.value,
       date_from: dateRange.value?.[0], date_to: dateRange.value?.[1],
     }, { signal: controller.signal })
     if (current !== sequence) return
@@ -203,7 +204,7 @@ async function load() {
     availableTypes.value = result.project_types
     emit('types-change', result.project_types)
     if (!rows.value.length && total.value && page.value > 1) {
-      page.value = Math.ceil(total.value / 20)
+      page.value = Math.ceil(total.value / listPageSize.value)
       return load()
     }
   } catch (reason) {

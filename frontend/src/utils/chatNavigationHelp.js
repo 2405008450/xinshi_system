@@ -1,4 +1,5 @@
-export const chatNavigationHelpUpdatedAt='2026-11-29'
+import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
+export const chatNavigationHelpUpdatedAt='2026-11-30'
 export const chatNavigationHelpSections=[
  {id:'chat-start',group:'入口与目录',title:'帮助入口与四个区域',paragraphs:[
   '系统顶栏收藏夹旁，以及会话分组区收藏夹旁的问号，可打开本帮助；会话设置中也保留入口。支持关键词搜索和目录定位。',
@@ -70,3 +71,5 @@ chatNavigationHelpSections.push(
  {id:'chat-development-notes',group:'通知与协作',title:'开发笔记、截图、文件与保存历史',paragraphs:['已授权账号可从会话导航进入开发笔记。支持文字格式、截图和文件，点击保存笔记保存正文，保存历史用于核对每次保存的内容。','入口和编辑权限按账号授权，未授权账号不会因为打开帮助而取得笔记访问权限。未保存提示及本机草稿不代表已经保存到正式记录。']})
 
 chatNavigationHelpSections.push({id:'chat-work-report-entry',group:'通知与协作',title:'会话工作报告按钮与带入确认',paragraphs:['群聊、项目沟通、单聊的顶部工具栏提供工作报告按钮。点击后先选择自动带入或空白填写。项目会话带入真实关联项目的订单号、项目名称、客户名称；普通会话可把会话名称填入具体任务。','合并会话、小窗和平铺窗口的置顶、收藏、已读工具各显示一组。工作报告弹窗停止编辑400毫秒后本机保存草稿、约3秒同步云端；正式确认前仍需核对实际内容。']})
+
+chatNavigationHelpSections.push(chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection)

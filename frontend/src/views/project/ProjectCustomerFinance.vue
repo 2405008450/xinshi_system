@@ -9,7 +9,7 @@
       <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="`${moduleLabel}客户财务详情`"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="finance-detail"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label"><span class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
       <el-table-column label="操作" fixed="right" width="150"><template #default="{row}"><el-button link type="primary" @click="editor.open(row.id)">{{canWrite?'编辑财务':'查看财务'}}</el-button></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" v-model:page-size="limit" :page-sizes="[10,20,50,100]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="search" @current-change="load" />
+    <el-pagination v-model:current-page="page" v-model:page-size="limit" :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="search" @current-change="load" />
     <el-descriptions title="当前筛选金额小计（按币种区分）" :column="2" border><el-descriptions-item label="不含税总价">{{formatAmounts(totalsExcl)}}</el-descriptions-item><el-descriptions-item label="含税总价">{{formatAmounts(totalsIncl)}}</el-descriptions-item></el-descriptions>
     <p v-if="missingTotals.excl_tax||missingTotals.incl_tax" class="finance-hint">未填写的对应税口径金额不参与小计，不视为零税率。</p>
     <ProjectCustomerFinanceEditor ref="editor" :module="module" @saved="load" />

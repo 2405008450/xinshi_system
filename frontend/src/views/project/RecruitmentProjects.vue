@@ -111,7 +111,7 @@
       <el-table-column v-if="!deleteMode" label="操作" :width="PROJECT_LIST_COLUMN_WIDTHS.actions" fixed="right" align="center"><template #default="{ row }"><ProjectListRowActions :editable="canWrite" :show-start-request="canWrite" :conversation-project="{module:'recruitment',id:row.id}" :start-request-label="resourceRequestActionLabel(row.id)" @edit="openEdit(row)" @start-request="startResourceRequest(row)" /></template></el-table-column>
     </OrderedTableColumns>
 </el-table>
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="fetchData" @size-change="handleSizeChange" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="fetchData" @size-change="handleSizeChange" />
 
     <DraggableFormDialog v-model="editorVisible" width="min(1000px, calc(100vw - 32px))" top="5vh" class="recruitment-editor" @closed="onEditorClosed">
       <template #header>

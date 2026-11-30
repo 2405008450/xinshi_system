@@ -1,4 +1,5 @@
 """客户参考价同步与各业务模块的价格差异处理。"""
+from typing import Annotated
 from copy import deepcopy
 from decimal import Decimal
 from typing import Literal
@@ -368,10 +369,10 @@ def translation_difference_tree(owners, numbers, parents, directions, difference
 @router.get('/{module}/{client_id}/differences')
 def differences(module: Literal['translation','interpretation','annotation'], client_id: UUID,
                 page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(get_current_user),
-                group_orders: bool = False, sub_client_id: UUID | None = None):
+                group_orders: bool = False, sub_client_id: UUID | None = None, page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     if module == 'annotation':
         from customer_annotation_rate_sync import differences as annotation_differences
-        return annotation_differences(db, user, client_id, page)
+        return annotation_differences(db, user, client_id, page, page_size)
     require(db, user, 'clients:read' if user_has_permission(db, user.id, 'clients:read') else 'clients:write')
     refs, customer_version, available = library(module, db, client_id, sub_client_id)
     if not available: return dict(ready=False, items=[], total=0)
@@ -431,8 +432,8 @@ def differences(module: Literal['translation','interpretation','annotation'], cl
         else:
             result.extend(project_differences)
     if grouped:
-        return dict(ready=True, items=result[(page-1)*10:page*10], total=len(result), difference_count=difference_count)
-    return dict(ready=True, items=result[(page-1)*10:page*10], total=len(result))
+        return dict(ready=True, items=result[(page-1)*page_size:page*page_size], total=len(result), difference_count=difference_count)
+    return dict(ready=True, items=result[(page-1)*page_size:page*page_size], total=len(result))
 
 
 class SyncWrite(BaseModel):

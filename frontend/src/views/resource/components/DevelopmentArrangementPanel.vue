@@ -46,7 +46,7 @@
         </el-collapse-item>
       </el-collapse>
     </div>
-    <el-pagination v-if="total > pageSize" v-model:current-page="page" :page-size="pageSize" :total="total" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-if="total > 0" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="sizes, total, prev, pager, next" @current-change="load" />
     <DevelopmentArrangementEditor ref="editorRef" :options="options" @saved="saved" />
   </div>
 </template>
@@ -61,7 +61,7 @@ import DevelopmentDemandPanel from './DevelopmentDemandPanel.vue'
 import DevelopmentArrangementProject from './DevelopmentArrangementProject.vue'
 const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['add-platform'])
 const tomorrow = arrangementTomorrow(), range = ref([tomorrow,tomorrow]), editDate = ref(tomorrow)
-const days = ref([]), total = ref(0), page = ref(1), pageSize = 14, loading = ref(false), completing = ref(false), editorRef = ref()
+const days = ref([]), total = ref(0), page = ref(1), pageSize=ref(20), loading = ref(false), completing = ref(false), editorRef = ref()
 const expandedDates = ref([]), demandRef = ref()
 let controller, sequence = 0
 const displayDays = computed(() => days.value.map(day => ({ ...day, rows: arrangementTableRows(groupArrangementAccounts(props.options, day.cells, { includePlaceholders: true })) })))
@@ -70,9 +70,9 @@ async function load(resetExpanded = true) {
   controller?.abort(); controller = new AbortController(); const seq = ++sequence; loading.value = true
   try {
     const [start,end] = range.value || [arrangementToday(),arrangementToday()]
-    const data = await api.arrangements({start,end,skip:(page.value-1)*pageSize,limit:pageSize},controller.signal)
+    const data = await api.arrangements({start,end,skip:(page.value-1)*pageSize.value,limit:pageSize.value},controller.signal)
     if (seq !== sequence) return
-    total.value = data.total; const last = Math.max(1,Math.ceil(data.total/pageSize))
+    total.value = data.total; const last = Math.max(1,Math.ceil(data.total/pageSize.value))
     if (page.value > last) { page.value = last; return load(resetExpanded) }
     let items = data.items
     if (!items.length && start === end) items = [await api.arrangement(start,controller.signal)]

@@ -30,7 +30,7 @@
     </div>
 
     <AnnotationTrialTable ref="trialTableRef" :rows="rows" :columns="visibleColumns" :custom-fields="customFields" :loading="loading" :delete-mode="deleteMode" :can-write="canWrite" @selection-change="handleDeleteSelectionChange" @follow-up="openFollowUps" @accounts="openAccounts" @edit="openEditor" />
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @size-change="handlePageChange" @current-change="handlePageChange" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @size-change="handlePageChange" @current-change="handlePageChange" />
   </el-card>
 
   <DraggableFormDialog v-model="workspaceVisible" :fullscreen="workspaceMaximized" width="min(1500px, calc(100vw - 32px))" top="3vh" class="trial-workspace-dialog" append-to-body @closed="closeWorkspace">
@@ -55,7 +55,7 @@
       <el-alert title="人才概览储备为各来源数量累计，可能包含重复；实际候选人员来自人才总库。语言方向按任一语种命中。" type="info" :closable="false" show-icon />
       <div class="workspace-table-heading"><strong>候选资源</strong><span>共 {{ pagination.total }} 条</span></div>
       <AnnotationTrialTable :rows="rows" :columns="visibleColumns" :custom-fields="customFields" :loading="loading" :delete-mode="false" :can-write="canWrite" @follow-up="openFollowUps" @accounts="openAccounts" @edit="openEditor" />
-      <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next" class="pagination" @size-change="handlePageChange" @current-change="handlePageChange" />
+      <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next" class="pagination" @size-change="handlePageChange" @current-change="handlePageChange" />
     </div>
     <template #footer><el-button @click="workspaceVisible=false">关闭</el-button></template>
   </DraggableFormDialog>

@@ -61,10 +61,10 @@
             <div class="people-summary">
               <span>{{ day.people.length }} 位开拓人 · {{ day.count }} 条记录 · {{ day.people.reduce((n,p) => n + p.duration_minutes, 0) }} 分钟（人员当日总工时）</span>
             </div>
-            <div class="development-pagination"><span class="muted">当日开拓记录</span><el-pagination v-model:current-page="recordPage" v-model:page-size="recordPageSize" :page-sizes="[10, 20, 50, 100]" :total="recordTotal" layout="total, sizes, prev, pager, next, jumper" @size-change="recordSizeChanged" @current-change="recordPageChanged" /></div>
+            <div class="development-pagination"><span class="muted">当日开拓记录</span><el-pagination v-model:current-page="recordPage" v-model:page-size="recordPageSize" :page-sizes="[10, 20, 50]" :total="recordTotal" layout="total, sizes, prev, pager, next, jumper" @size-change="recordSizeChanged" @current-change="recordPageChanged" /></div>
             <DevelopmentRecordsTable :ref="setTableRef" :rows="rows" :loading="recordsLoading" :options="options" :selected-columns="selectedColumns" :column-filters="columnFilters" :page="recordPage" :page-size="recordPageSize" :delete-mode="deleteMode"
               @selection-change="handleDeleteSelectionChange" @column-filter="setColumnFilter" @text-input="columnTextInput" @query="query" @edit="openEditor" @saved="recordSaved" @platform="id => settingsRef.edit(platforms.find(p => p.id === id))" @work="openWork" @statistic="day => friendPanelRef.open(day)" />
-            <el-pagination v-model:current-page="recordPage" :page-size="recordPageSize" :total="recordTotal" layout="total, prev, pager, next" @current-change="recordPageChanged" />
+            <el-pagination v-model:current-page="recordPage" v-model:page-size="recordPageSize" :page-sizes="[10, 20, 50]" :total="recordTotal" layout="total, sizes, prev, pager, next" @size-change="recordSizeChanged" @current-change="recordPageChanged" />
           </template>
         </el-collapse-item>
       </el-collapse>

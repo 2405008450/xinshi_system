@@ -17,11 +17,12 @@
       <el-table-column label="删除时间" min-width="190"><template #default="{row}">{{formatBusinessDateTime(row.deleted_at)}}</template></el-table-column>
       <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover title="删除记录详情" trigger="click" placement="left" :width="760"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="number-history-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="原编号">{{row.number}}</el-descriptions-item><el-descriptions-item label="删除人">{{row.actor_name}}</el-descriptions-item><el-descriptions-item label="原名称" :span="2">{{row.entity_name||'-'}}</el-descriptions-item><el-descriptions-item label="删除时间" :span="2">{{formatBusinessDateTime(row.deleted_at)}}</el-descriptions-item><el-descriptions-item v-for="field in fields(row.snapshot)" :key="field.key" :label="field.label" :span="field.long?2:1">{{field.value}}</el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total,prev,pager,next" @current-change="load" />
+    <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total,prev,pager,next" @current-change="load"  @size-change="page=1;load()"/>
     <template #footer><el-button @click="$emit('update:modelValue',false)">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize = ref(20)
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import api from '@/api'
@@ -35,7 +36,7 @@ const orderNo=ref(''),clientName=ref(''),deletedRange=ref(null)
 let controller,timer,sequence=0
 async function load(){
   const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value=''
-  try{const data=await api.get('/business-numbers/history',{params:{kind:isTranslation.value?'translation':props.kind,include_children:isTranslation.value,keyword:isTranslation.value?'':keyword.value,order_no:orderNo.value,client_name:clientName.value,deleted_from:deletedRange.value?.[0],deleted_to:deletedRange.value?.[1],skip:(page.value-1)*20,limit:20},signal:controller.signal});if(current===sequence){rows.value=data.items;total.value=data.total}}
+  try{const data=await api.get('/business-numbers/history',{params:{kind:isTranslation.value?'translation':props.kind,include_children:isTranslation.value,keyword:isTranslation.value?'':keyword.value,order_no:orderNo.value,client_name:clientName.value,deleted_from:deletedRange.value?.[0],deleted_to:deletedRange.value?.[1],skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},signal:controller.signal});if(current===sequence){rows.value=data.items;total.value=data.total}}
   catch(cause){if(current===sequence&&cause.code!=='ERR_CANCELED')error.value=cause.message||'删除记录加载失败'}
   finally{if(current===sequence)loading.value=false}
 }

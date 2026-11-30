@@ -158,9 +158,9 @@
           <el-pagination
             v-model:current-page="projectPage"
             class="workbench-pagination"
-            :page-size="workbenchPageSize"
+            v-model:page-size="workbenchPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;translatorPage=1"
             :total="activeProjects.length"
-            layout="total, prev, pager, next"
+            layout="total, sizes, prev, pager, next"
             small
           />
         </el-card>
@@ -255,9 +255,9 @@
           <el-pagination
             v-model:current-page="translatorPage"
             class="workbench-pagination"
-            :page-size="workbenchPageSize"
+            v-model:page-size="workbenchPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;translatorPage=1"
             :total="filteredTranslators.length"
-            layout="total, prev, pager, next"
+            layout="total, sizes, prev, pager, next"
             small
           />
         </el-card>
@@ -1273,9 +1273,9 @@
       <el-pagination
         v-model:current-page="dispatchPage"
         class="dispatch-records-pagination"
-        :page-size="dispatchPageSize"
+        v-model:page-size="dispatchPageSize" :page-sizes="[10, 20, 50]" @size-change="dispatchPage=1"
         :total="dispatches.length"
-        layout="total, prev, pager, next, jumper"
+        layout="total, sizes, prev, pager, next, jumper"
         small
       />
     </el-card>
@@ -2019,22 +2019,22 @@ const sendingId = ref('')
 const sendingBatchId = ref('')
 const withdrawingBatchId = ref('')
 const activeProjects = ref([])
-const workbenchPageSize = 10
+const workbenchPageSize = ref(10)
 const projectPage = ref(1)
 const translatorPage = ref(1)
 const pagedProjects = computed(() => {
-  const start = (projectPage.value - 1) * workbenchPageSize
-  return activeProjects.value.slice(start, start + workbenchPageSize)
+  const start = (projectPage.value - 1) * workbenchPageSize.value
+  return activeProjects.value.slice(start, start + workbenchPageSize.value)
 })
-const projectRowIndex = (index) => (projectPage.value - 1) * workbenchPageSize + index + 1
+const projectRowIndex = (index) => (projectPage.value - 1) * workbenchPageSize.value + index + 1
 watch(activeProjects, () => { projectPage.value = 1 })
 const translators = ref([])
 const dispatches = ref([])
 const dispatchPage = ref(1)
-const dispatchPageSize = 10
+const dispatchPageSize = ref(10)
 const pagedDispatches = computed(() => {
-  const start = (dispatchPage.value - 1) * dispatchPageSize
-  return dispatches.value.slice(start, start + dispatchPageSize)
+  const start = (dispatchPage.value - 1) * dispatchPageSize.value
+  return dispatches.value.slice(start, start + dispatchPageSize.value)
 })
 const dispatchTableRef = ref(null)
 const expandedDispatchIds = ref(new Set())
@@ -2791,8 +2791,8 @@ const filteredTranslators = computed(() => {
 })
 
 const pagedTranslators = computed(() => {
-  const start = (translatorPage.value - 1) * workbenchPageSize
-  return filteredTranslators.value.slice(start, start + workbenchPageSize)
+  const start = (translatorPage.value - 1) * workbenchPageSize.value
+  return filteredTranslators.value.slice(start, start + workbenchPageSize.value)
 })
 watch(filteredTranslators, () => { translatorPage.value = 1 })
 

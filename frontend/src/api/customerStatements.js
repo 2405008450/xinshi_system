@@ -2,7 +2,7 @@ import api from './index'
 export const previewStatementProjects=data=>api.post('/translation-customer-finance/statement-preview',data)
 export const getStatementPreference=(id,config={})=>api.get(`/clients/${id}/statement-preference`,config)
 export const saveStatementPreference=(id,data)=>api.put(`/clients/${id}/statement-preference`,data)
-export const getStatementPreferenceHistory=(id,page)=>api.get(`/clients/${id}/statement-preference/history`,{params:{page}})
+export const getStatementPreferenceHistory=(id,page,pageSize=10)=>api.get(`/clients/${id}/statement-preference/history`,{params:{page,page_size:pageSize}})
 export const getStatementSettings=subjectKey=>api.get('/customer-statement-settings',{params:{subject_key:subjectKey}})
 export const saveStatementSettings=(data,subjectKey)=>api.put('/customer-statement-settings',data,{params:{subject_key:subjectKey}})
 export const getStatement=(params,config={})=>api.get('/translation-statements/preview',{...config,params})

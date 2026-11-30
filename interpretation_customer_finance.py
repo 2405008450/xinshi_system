@@ -1,4 +1,5 @@
 """口译客户财务：组合单价、客户参考价、金额计算及不可覆盖的调整记录。"""
+from typing import Annotated
 from decimal import Decimal, ROUND_HALF_UP
 from interpretation_rate_groups import rate_totals,has_adjustments
 from tax_prices import reference_tax_prices
@@ -429,7 +430,7 @@ def confirm_payment(target:UUID,data:PaymentConfirm,db=Depends(get_db),user=Depe
 
 
 @router.get('/{scope}/{target}/history')
-def history(scope: Literal['project', 'client'], target: UUID, page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(get_current_user)):
+def history(scope: Literal['project', 'client'], target: UUID, page: int = Query(1, ge=1), db=Depends(get_db), user=Depends(get_current_user), page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     permission(db, user, scope)
     owner(db, scope, target)
     if not ready(db):
@@ -438,7 +439,7 @@ def history(scope: Literal['project', 'client'], target: UUID, page: int = Query
     if not row:
         return dict(items=[], total=0)
     query = db.query(InterpretationCustomerFinanceHistory).filter_by(finance_id=row.id)
-    events = query.order_by(InterpretationCustomerFinanceHistory.revision.desc()).offset((page-1)*10).limit(10).all()
+    events = query.order_by(InterpretationCustomerFinanceHistory.revision.desc()).offset((page-1)*page_size).limit(page_size).all()
     return dict(total=query.count(), items=[dict(id=item.id, revision=item.revision, actor_name=item.actor_name,
         created_at=item.created_at.replace(tzinfo=business_now().tzinfo).isoformat() if item.created_at.tzinfo is None else item.created_at.astimezone(business_now().tzinfo).isoformat(),
         before=item.before, after=item.after) for item in events])

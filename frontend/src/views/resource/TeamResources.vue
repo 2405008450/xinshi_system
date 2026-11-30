@@ -52,7 +52,7 @@
       <el-table-column v-if="options.can_write && !deleteMode" label="操作" width="90" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openEditor(row)">编辑</el-button></template></el-table-column>
     </OrderedTableColumns>
 </el-table>
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="[10,20,50,100]" :total="pagination.total" layout="total, sizes, prev, pager, next, jumper" @current-change="loadList" @size-change="query" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="[10, 20, 50]" :total="pagination.total" layout="total, sizes, prev, pager, next, jumper" @current-change="loadList" @size-change="query" />
     <TeamResourceEditor ref="editorRef" :options="options" @saved="saved" @attachments="openAttachments" />
     <TeamAttachmentsDialog ref="attachmentsRef" :can-edit="options.can_write && !deleteMode" @changed="attachmentsChanged" />
   </el-card>

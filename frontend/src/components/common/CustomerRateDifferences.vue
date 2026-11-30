@@ -32,12 +32,13 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="10" :total="total" layout="total, prev, pager, next" @current-change="load" />
+      <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="total, sizes, prev, pager, next" @current-change="load" />
       <template #footer><el-button :disabled="busy" @click="load">刷新差异</el-button><el-button :disabled="busy" @click="visible=false">关闭</el-button></template>
     </DraggableFormDialog>
   </div>
 </template>
 <script setup>
+const listPageSize=ref(10)
 import {computed,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {getCustomerRateDifferences,synchronizeCustomerRates} from '@/api/customerFinanceSync'
@@ -101,14 +102,14 @@ async function load(){
   loading.value=true
   error.value=''
   try{
-    const data=await getCustomerRateDifferences(props.module,props.clientId,page.value,controller.signal,props.subClientId)
+    const data=await getCustomerRateDifferences(props.module,props.clientId,page.value,controller.signal,props.subClientId,listPageSize.value)
     if(seq!==sequence)return
     items.value=data.items
     total.value=data.total
     differenceCount.value=data.difference_count ?? data.total
     ready.value=data.ready
     if(page.value>1&&!items.value.length){
-      page.value=Math.max(1,Math.ceil(total.value/10))
+      page.value=Math.max(1,Math.ceil(total.value/listPageSize.value))
       void load()
     }
   }catch(e){

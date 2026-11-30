@@ -18,7 +18,7 @@
         </el-collapse-item>
       </el-collapse>
     </div>
-    <el-pagination v-if="total>pageSize" v-model:current-page="page" :page-size="pageSize" :total="total" layout="slot,prev,pager,next" @current-change="load"><span class="statement-pagination-total">共 {{total}} 个客户</span></el-pagination>
+    <el-pagination v-if="total>0" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="sizes, slot,prev,pager,next" @current-change="load"><span class="statement-pagination-total">共 {{total}} 个客户</span></el-pagination>
   </section>
 </template>
 <script setup>
@@ -34,14 +34,14 @@ const groupLabel=computed(()=>props.settlementScope==='special'
   ? (props.required?'特殊结算客户':'非特殊结算客户')
   : (props.required?'需对账单客户':'无需对账单客户'))
 const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
-const canWrite=hasPermission('projects:write'),pageSize=20
+const canWrite=hasPermission('projects:write'),pageSize=ref(20)
 const progressSaving=ref(new Set())
 const items=ref([]),total=ref(0),page=ref(1),keyword=ref(props.keywordValue),expanded=ref([]),loading=ref(false),error=ref(''),dragOver=ref(false)
 let controller,sequence=0,timer
 async function load(){
   if(!props.month)return
   clearTimeout(timer);controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value=''
-  try{const data=await getStatementCustomerGroups({...props.managerQuery,billing_month:props.month,period_number:props.periodNumber,settlement_scope:props.settlementScope,statement_required:props.required,progress:props.progressFilter||undefined,keyword:keyword.value.trim()||undefined,skip:(page.value-1)*pageSize,limit:pageSize},{signal:controller.signal});if(seq!==sequence)return;items.value=data.items||[];total.value=data.total||0;expanded.value=expanded.value.filter(id=>items.value.some(client=>client.id===id))}
+  try{const data=await getStatementCustomerGroups({...props.managerQuery,billing_month:props.month,period_number:props.periodNumber,settlement_scope:props.settlementScope,statement_required:props.required,progress:props.progressFilter||undefined,keyword:keyword.value.trim()||undefined,skip:(page.value-1)*pageSize.value,limit:pageSize.value},{signal:controller.signal});if(seq!==sequence)return;items.value=data.items||[];total.value=data.total||0;expanded.value=expanded.value.filter(id=>items.value.some(client=>client.id===id))}
   catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED'){error.value=getLocalizedErrorMessage(e,'客户加载失败');items.value=[];emit('managers',[])}}
   finally{if(seq===sequence)loading.value=false}
 }

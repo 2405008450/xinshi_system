@@ -21,8 +21,8 @@
             <template #order="scope"><slot name="order" v-bind="scope" /></template>
             <template #actions="scope"><slot name="actions" v-bind="scope" /></template>
           </AnnotationOrderTable>
-          <el-pagination v-if="(totals[row.id] || 0) > 10" :current-page="pages[row.id] || 1" :page-size="10" :total="totals[row.id]" small
-            layout="total, prev, pager, next" @current-change="page => { pages[row.id] = page; load(row) }" />
+          <el-pagination v-if="(totals[row.id] || 0) > 0" :current-page="pages[row.id] || 1"  :page-size="pageSizes[row.id]||10" :page-sizes="[10, 20, 50]" @update:page-size="size=>{pageSizes[row.id]=size;pages[row.id]=1;load(row)}" :total="totals[row.id]" small
+            layout="total, sizes, prev, pager, next" @current-change="page => { pages[row.id] = page; load(row) }" />
         </div>
       </template>
     </el-table-column>
@@ -57,12 +57,13 @@ onMounted(()=>{
   measure();resizeObserver=new ResizeObserver(measure);resizeObserver.observe(element)
 })
 const children = reactive({}), totals = reactive({}), pages = reactive({}), errors = reactive({})
+const pageSizes=reactive({})
 const requests = new Map()
 const load = async row => {
   requests.get(row.id)?.abort(); const controller = new AbortController(); requests.set(row.id, controller)
   loadingIds.add(row.id); errors[row.id] = ''
   try {
-    const page = await getAnnotationChildren(row.id, {conversation_picker:props.conversationPicker ? '1' : undefined,skip:((pages[row.id] || 1)-1)*10,limit:10,area_ids:props.areaIds?.length ? props.areaIds : undefined}, {signal:controller.signal})
+    const page = await getAnnotationChildren(row.id, {conversation_picker:props.conversationPicker ? '1' : undefined,skip:((pages[row.id] || 1)-1)*(pageSizes[row.id]||10),limit:pageSizes[row.id]||10,area_ids:props.areaIds?.length ? props.areaIds : undefined}, {signal:controller.signal})
     if (requests.get(row.id) !== controller) return
     children[row.id] = page.items; totals[row.id] = page.total
   } catch (error) { if (requests.get(row.id) === controller && error.code !== 'ERR_CANCELED') errors[row.id] = error.detail || '下级订单加载失败' }

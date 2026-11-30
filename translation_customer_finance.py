@@ -1,4 +1,5 @@
 """客户计价及订单树汇总；复用既有收费表，不更改数据库结构。"""
+from typing import Annotated
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import datetime
 import re
@@ -2336,9 +2337,9 @@ def read_sub_client_period_projects(project_id: UUID, db: Session = Depends(get_
 
 
 @router.get('/project/{project_id}/history',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def price_history(project_id:UUID,order_id:UUID|None=None,page:int=Query(1,ge=1),db:Session=Depends(get_db)):
+def price_history(project_id:UUID,order_id:UUID|None=None,page:int=Query(1,ge=1),db:Session=Depends(get_db), page_size: Annotated[int, Query(ge=1, le=100)] = 10):
     if not db.get(TranslationProject,project_id):raise HTTPException(404,'笔译项目不存在')
-    return audit.history(db,project_id,order_id,page)
+    return audit.history(db,project_id,order_id,page,page_size)
 
 
 @router.put('/project/{project_id}',dependencies=[Depends(require_permission('projects:write'))])

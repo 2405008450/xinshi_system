@@ -13,12 +13,13 @@
         <template #default="{row}">{{ formatTime(row.created_at) }}</template>
       </el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
   </el-card>
   <InvoiceRequestDialog v-if="requestId" :key="requestId" :request-id="requestId" @close="requestId = ''" />
 </template>
 
 <script setup>
+const listPageSize = ref(20)
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import {getNotificationPage, markNotificationRead} from '@/api/notifications'
 import {formatBusinessDateTimeMinute as formatTime} from '@/utils/dateTime'
@@ -37,7 +38,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const data = await getNotificationPage({notification_types:notificationTypes, skip:(page.value-1)*20, limit:20}, {signal:current.signal})
+    const data = await getNotificationPage({notification_types:notificationTypes, skip:(page.value-1)*listPageSize.value, limit:listPageSize.value}, {signal:current.signal})
     if (current.signal.aborted) return
     notifications.value = data.items
     total.value = data.total

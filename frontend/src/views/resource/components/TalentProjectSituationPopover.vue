@@ -48,11 +48,11 @@
       </el-table>
       <el-empty v-if="!loading && !rows.length" description="暂无符合条件的参与项目" :image-size="64" />
       <el-pagination
-        v-if="pagination.total > pagination.limit"
+        v-if="pagination.total > 0"
         v-model:current-page="pagination.page"
-        :page-size="pagination.limit"
+        v-model:page-size="pagination.limit" :page-sizes="[10, 20, 50]" @size-change="pagination.page=1;load()"
         :total="pagination.total"
-        layout="total, prev, pager, next"
+        layout="total, sizes, prev, pager, next"
         small
         @current-change="load"
       />

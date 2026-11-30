@@ -426,6 +426,7 @@
               </el-button>
             </div>
           </div>
+          <SelectedMentionStatus :people="userOptions.filter(person=>composer.mentionedUserIds.includes(person.id))" :active="active" />
           <ChatImageAttachments v-if="attachmentsEnabled" :items="pendingImages" :disabled="sending" :show-tools="!conversationMode" allow-files
             @add="addComposerImages" @retry="imageQueue.retry" @remove="imageQueue.remove" />
         </div>
@@ -516,6 +517,7 @@
               发送
             </el-button>
           </div>
+          <SelectedMentionStatus :people="userOptions.filter(person=>composer.mentionedUserIds.includes(person.id))" :active="active" />
           <ChatImageAttachments v-if="attachmentsEnabled" :items="pendingImages" :disabled="sending" :show-tools="!conversationMode" allow-files
             @add="addComposerImages" @retry="imageQueue.retry" @remove="imageQueue.remove" />
         </div>
@@ -537,6 +539,7 @@
 </template>
 
 <script setup>
+import SelectedMentionStatus from '@/components/chat/SelectedMentionStatus.vue'
 import ChatDesktopPresence from '@/components/chat/ChatDesktopPresence.vue'
 import { useDesktopPresence } from '@/composables/useDesktopPresence'
 import ChatRecalledMessage from './chat/ChatRecalledMessage.vue'

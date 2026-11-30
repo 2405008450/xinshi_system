@@ -14,7 +14,7 @@
         <el-table-column label="状态" min-width="180"><template #default="{ row }">{{ row.blocked_reason || outcomes[row.key]?.message || '待预览／执行' }}</template></el-table-column>
         <el-table-column label="详情" width="120" fixed="right"><template #default="{ row }"><el-button link type="primary" :disabled="running || !!row.blocked_reason" :loading="detailLoading && currentKey === row.key" @click="showPreview(row)">{{ outcomes[row.key]?.operation_id ? '查看合并记录' : '逐字段预览' }}</el-button></template></el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="20" :total="rows.length" layout="total, prev, pager, next" />
+      <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="rows.length" layout="sizes, total, prev, pager, next"  @size-change="page=1"/>
       <h4 v-if="currentKey">{{ currentKey }} · {{ outcomes[currentKey]?.operation_id ? '合并记录' : '字段预览' }}</h4>
       <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
       <TalentMergeAuditTable v-if="detailAudit" :audit="detailAudit" />
@@ -31,6 +31,7 @@
 </template>
 
 <script setup>
+const listPageSize = ref(20)
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { getNameMergeGroups, previewNameMerge, commitNameMerge, getDuplicateOperation } from '@/api/talentDuplicateReview'
 import TalentMergeAuditTable from './TalentMergeAuditTable.vue'
@@ -41,7 +42,7 @@ const rows = ref([]), summary = ref(null), page = ref(1), loading = ref(false), 
 const running = ref(false), stopRequested = ref(false), completed = ref(false), acknowledged = ref(false), outcomes = ref({})
 const currentKey = ref(''), detailAudit = ref(null), detailLoading = ref(false), detailError = ref('')
 const detailOperationId = ref('')
-const pageRows = computed(() => rows.value.slice((page.value - 1) * 20, page.value * 20))
+const pageRows = computed(() => rows.value.slice((page.value - 1) * listPageSize.value, page.value * listPageSize.value))
 const executableCount = computed(() => rows.value.filter(row => !row.blocked_reason).length)
 const successCount = computed(() => Object.values(outcomes.value).filter(row => row.success).length)
 const failureCount = computed(() => Object.values(outcomes.value).filter(row => row.success === false).length)

@@ -176,7 +176,7 @@
       v-model:current-page="pagination.page"
       v-model:page-size="pagination.limit"
       :total="pagination.total"
-      :page-sizes="[10, 20, 50, 100]"
+      :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next, jumper"
       class="pagination"
       @size-change="fetchData"
@@ -371,7 +371,12 @@
                 </div>
               </el-form-item>
             </div>
-            <div class="section-title-row"><h3>预定时间</h3><el-button type="primary" plain @click="addTimeRange">增加时间段</el-button></div>
+            <h3>价格与付款</h3>
+            <el-form-item label="价格与付款">
+              <InterpretationFinanceEditor v-model:pending="form.financeDraft" :target-id="form.id"
+                :project="financeProject" :can-write="canWrite" defer-save />
+            </el-form-item>
+            <div class="section-title-row"><h3>时间地点方向</h3><el-button type="primary" plain @click="addTimeRange">增加时间段</el-button></div>
             <div v-for="(item, index) in form.timeRanges" :key="index" class="repeat-card" data-dialog-field-search-group :data-dialog-field-search-group-title="`时间段 ${index + 1}`">
               <div class="repeat-title">时间段 {{ index + 1 }}<el-button v-if="form.timeRanges.length > 1" link type="danger" @click="form.timeRanges.splice(index, 1)">删除</el-button></div>
               <el-row :gutter="12">
@@ -427,10 +432,7 @@
             </el-row>
             <el-form-item label="客户预算"><el-input v-model="form.customerBudget" placeholder="可填写金额、计价单位及差旅说明" /></el-form-item>
             <el-form-item v-if="form.id&&form.projectStatus!==projectStatusBaseline" label="状态变更原因" prop="statusChangeReason" :rules="[{required:true,message:'请填写状态变更原因',trigger:'blur'}]"><el-input v-model="form.statusChangeReason" type="textarea" :rows="2" maxlength="10000" placeholder="填写原因，随本次状态通知发送" /></el-form-item>
-            <el-form-item label="价格与付款">
-              <InterpretationFinanceEditor v-model:pending="form.financeDraft" :target-id="form.id"
-                :project="financeProject" :can-write="canWrite" defer-save />
-            </el-form-item>
+
             <ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.currentClientManager" :project-id="form.id" project-type="interpretation" />
             <el-row :gutter="16">
 
@@ -626,7 +628,7 @@ import InterpreterTalentSelect from './InterpreterTalentSelect.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import PartialCancellationReasonDialog from '@/components/common/PartialCancellationReasonDialog.vue'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
-import {meaningfulRates} from '@/utils/interpretationRateGroups'
+import {interpreterPricingForm,interpreterPricingPayload} from '@/utils/interpreterPricing'
 import {taxPricePayload,taxPriceForm} from '@/utils/taxPrices'
 import InterpreterArrangementFields from './InterpreterArrangementFields.vue'
 import {restoreInterpreterAssignments} from '@/utils/interpretationDraft'
@@ -1272,7 +1274,7 @@ const normalizedNestedPayload = () => {
   interpreterAssignments: form.interpreterAssignments.filter((item) => item.translatorId).map((item) => ({
     translatorId: item.translatorId,
     clientSelected:Boolean(item.clientSelected),
-    languageIds:item.languageIds||[],rates:meaningfulRates(item.rates).map(({taxPrices,tax_prices,...rate})=>({...rate,tax_prices:taxPricePayload(taxPriceForm(taxPrices||tax_prices))})),contractPath:item.contractPath||null,
+    languageIds:item.languageIds||[],...interpreterPricingPayload(item),contractPath:item.contractPath||null,
     customerRating: item.customerRating || null,
     evaluationNote: item.evaluationNote?.trim() || null,
   })),
@@ -1445,7 +1447,7 @@ const assignForm = (detail) => {
       clientSelected:Boolean(item.clientSelected),
       translatorLabel: translatorOptionLabel(item),
       cancellationIssues:item.cancellationIssues||[],
-      languageIds:item.languageIds||[],rates:item.rates||[],contractPath:item.contractPath||'',
+      languageIds:item.languageIds||[],...interpreterPricingForm(item),contractPath:item.contractPath||'',
       customerRating: item.customerRating || '',
       evaluationNote: item.evaluationNote || '',
     })),

@@ -3,7 +3,7 @@
     ref="dialogRef"
     v-bind="$attrs"
     :append-to-body="$attrs.appendToBody ?? $attrs['append-to-body'] ?? true"
-    :model-value="modelValue && !minimized"
+    :model-value="modelValue && !minimized && invoiceNoticeReady"
     :class="['draggable-form-dialog', { 'is-draggable': draggable && !geometry.state.maximized, 'is-dragging': geometry.state.dragging, 'is-maximized': geometry.state.maximized }]"
     :draggable="false"
     :overflow="false"
@@ -27,14 +27,17 @@
     <template v-for="slotName in Object.keys($slots).filter(name=>!['header','header-meta','default'].includes(name))" #[slotName]="slotProps">
       <slot :name="slotName" v-bind="slotProps" />
     </template>
-    <template #default><slot /><Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport></template>
+    <template #default><InvoiceTaxGuidance v-if="showInvoiceGuidance && modelValue && invoiceNoticeReady" /><slot /><Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport></template>
   </el-dialog>
   <WindowMinibar v-if="modelValue && minimized" :title="minimizedTitle" @restore="restoreMinimized" @close="closeMinimized" />
 </template>
 
 <script setup>
-import ModuleHelpEntry from './ModuleHelpEntry.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
+const ModuleHelpEntry=defineAsyncComponent(()=>import('./ModuleHelpEntry.vue'))
+const InvoiceTaxGuidance=defineAsyncComponent(()=>import('./InvoiceTaxGuidance.vue'))
+import {ElMessage} from 'element-plus'
+import {INVOICE_PRIORITY_NOTICE,isInvoiceWindowTitle} from '@/utils/invoiceOpeningNotice'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
 import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'
 import WindowUnsavedIndicator from './WindowUnsavedIndicator.vue'
@@ -54,12 +57,25 @@ const props = defineProps({
   resetOnOpen: { type: Boolean, default: true },
   defaultMaximized: { type: Boolean, default: false },
   maximizeTarget: { type: String, default: '' },
+  invoiceGuidance: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['update:modelValue', 'open','opened','close','closed'])
 const dialogRef = ref(null)
 const contentElement=ref(null)
 const attrs=useAttrs(),minimized=ref(false),restoring=ref(false),minimizedTitle=ref('窗口')
+const showInvoiceGuidance=computed(()=>props.invoiceGuidance||isInvoiceWindowTitle(attrs.title))
+const invoiceNoticeReady=ref(false)
+let invoiceTimer,invoiceNotice
+watch(()=>props.modelValue,visible=>{
+  clearTimeout(invoiceTimer);invoiceNotice?.close();invoiceNotice=null
+  invoiceNoticeReady.value=!visible||!showInvoiceGuidance.value
+  if(visible&&showInvoiceGuidance.value){
+    invoiceNotice=ElMessage({message:INVOICE_PRIORITY_NOTICE,type:'info',duration:3000,showClose:false})
+    invoiceTimer=setTimeout(()=>{invoiceNotice?.close();invoiceNotice=null;invoiceNoticeReady.value=true},3000)
+  }
+},{immediate:true})
+onBeforeUnmount(()=>{clearTimeout(invoiceTimer);invoiceNotice?.close()})
 function maximizeBounds(){
   const target=props.maximizeTarget&&document.querySelector(props.maximizeTarget)
   if(!target)return null

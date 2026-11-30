@@ -1,3 +1,4 @@
+import {paginationHelpSection,consultationFollowUpHelpSection,consultationAnalysisHelpSection,chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection,invoiceTaxHelpSection,interpreterPricingHelpSection} from './nov30HelpContent.js'
 // 模块帮助按完整业务流程组织，不以某次版本变更作为章节。
 export const moduleHelpProfiles=[
  {match:/workbench|schedule|work-schedule/,title:'工作台与排班',purpose:'工作台集中查看本人任务、任务思考、班次与考勤、工作报告及有权查看的他人报告。先确认当前账号、日期和选中的业务标签。',topics:[['任务与状态','今日任务按安排日期及本人归属展示。项目类型、状态与搜索条件共同限定列表；今日安排记录是否今日进行及预计还需时间，状态汇报用于待进行、进行中和已进行任务的操作登记。'],['任务推进与报告','待进行、进行中及已进行任务属于执行状态，不等于工作报告已提交。按实际操作填写、移动任务；加入工作报告后核对具体内容、工作量及实际耗时。'],['班次和考勤','在排班与考勤中分别查看班次、打卡、补卡／跨日、请假、加班及统计。选定日期或周期后检查班次和打卡明细；只有有权管理他人的账号才能查询他人记录。'],['报告与查看','本人工作报告按选定日期记录；草稿自动保存，确认报告才正式提交。查看他人报告受查看规则限制，可按日期、部门、人员检索并查看详情及沟通。']]},
@@ -45,5 +46,11 @@ export function buildModuleHelp(path,title,context={}){
  {id:'form',group:'填写与保存',title:'新增、编辑与校验',paragraphs:['从本页实际提供的新增或编辑入口填写；长表单可在内容区滚动，主要操作保留在底部。支持字段定位的表单可在标题搜索字段名称。','保存前核对日期、对象、类型及关联资料。校验失败时按字段红框和红字修改，系统会定位首个错误；关闭前留意未保存或草稿状态。只有明确显示自动保存的表单才按其草稿规则恢复。']},
  {id:'detail',group:'查询与查看',title:'详情、字段设置与导出',paragraphs:['列表优先显示常用字段；有查看详情入口时按需展开完整资料。字段设置只控制本人列表显示，不修改原始业务数据或其他人的配置。','导出前核对当前筛选、所选范围及页面提示。项目路径可查看或复制，不等于文件已成功读取；本机或共享目录权限仍须单独满足。']},
  {id:'permissions',group:'权限与操作边界',title:'权限、删除与结果核对',paragraphs:['查询、查看、编辑、删除、导出和配置可能分别授权。入口不显示或禁用时不能靠更换筛选或打开帮助绕过权限。','支持删除管理的列表应先进入删除模式、选择并确认。删除与清空表单不是同一操作；执行前核对对象及是否可恢复。保存后核对结果提示和业务状态，不把草稿、本地显示或按钮点击当作已经提交成功。']})
+ sections.push(paginationHelpSection)
+ if(/consultations/.test(path)||/新咨询/.test(currentTitle))sections.push(consultationFollowUpHelpSection,consultationAnalysisHelpSection)
+ if(/data-analysis/.test(path)&&!/consultations/.test(path))sections.push(consultationAnalysisHelpSection)
+ if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection)
+ if(/发票|开票/.test(currentTitle)&&!/finance|statement/.test(path))sections.push(invoiceTaxHelpSection)
+ if(/口译/.test(currentTitle)&&!/interpretation/.test(path))sections.push(interpreterPricingHelpSection)
  return sections
 }

@@ -86,8 +86,8 @@
           <div v-if="row._clientGroup" class="finance-client-group-header">
             <button type="button" class="finance-client-group-toggle" :aria-expanded="!row.collapsed" @click="toggleClientGroup(row.groupKey)">{{row.collapsed?'▶':'▼'}} {{row.clientName}}</button>
             <small>共 {{row.pageCount}} 页，{{row.orderTotal}} 条</small>
-            <el-pagination v-if="!row.collapsed && row.pageCount>1" small layout="prev, pager, next" :pager-count="5"
-              :aria-label="`${row.clientName}订单分页`" :current-page="row.currentPage" :page-size="clientOrderPageSize" :total="row.orderTotal"
+            <el-pagination v-if="!row.collapsed && row.orderTotal>0" small layout="sizes, prev, pager, next" :pager-count="5"
+              :aria-label="`${row.clientName}订单分页`" :current-page="row.currentPage" v-model:page-size="clientOrderPageSize" :page-sizes="[10, 20, 50]" @size-change="clientOrderPages={}" :total="row.orderTotal"
               @update:current-page="changeClientOrderPage(row.groupKey,$event)" />
           </div>
           <div v-else class="finance-order-index" :style="orderTree.indents.get(row.id)">
@@ -203,7 +203,7 @@
     </el-table>
 
     </AppForm>
-    <el-pagination :disabled="editorLoading" v-model:current-page="page" :page-size="10" :total="total" layout="slot, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
+    <el-pagination :disabled="editorLoading" v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="slot, sizes, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
     <section v-if="statementClientView&&projectPreview" class="finance-project-preview">
       <h3>对账单预览</h3>
       <div v-for="preview in projectPreview.settlement_previews || [projectPreview]" :key="`${preview.sub_client_code||preview.client_code}:${preview.month}`">
@@ -228,8 +228,8 @@
           <template #default="{row}">{{row.incomplete?'部分订单缺少数量或单价，当前为已计算金额小计':'完整'}}</template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="subtotalPage" :page-size="subtotalPageSize" :total="subtotals.length"
-        aria-label="客户金额小计分页" :layout="subtotalPageCount > 1 ? 'slot, prev, pager, next, jumper' : 'slot'">
+      <el-pagination v-model:current-page="subtotalPage" v-model:page-size="subtotalPageSize" :page-sizes="[10, 20, 50]" @size-change="subtotalPage=1" :total="subtotals.length"
+        aria-label="客户金额小计分页" layout="slot, sizes, prev, pager, next, jumper">
         <span>共 {{subtotalPageCount}} 页，{{subtotals.length}} 条</span>
       </el-pagination>
     </section>
@@ -581,6 +581,7 @@
 </template>
 
 <script setup>
+const listPageSize=ref(10)
 import BackupCustomerStatementDialog from '@/components/common/statementBackup/BackupCustomerStatementDialog.vue'
 import { translationSettlementModeLabels as settlementModeLabels, translationSettlementMode as paymentMethodFor, isGroupedSettlement, settlementModeDisabled } from '@/utils/settlementModes'
 import SubClientFinancePreferences from '@/components/common/SubClientFinancePreferences.vue'
@@ -817,12 +818,12 @@ function openInvoiceStatement(row){
 }
 const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:[],paymentMethod:'',billingPeriod:undefined,pricingMode:'',client:'',subClient:'',month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
 const statementBoardOptions=ref([])
-const subtotalPageSize = 10
+const subtotalPageSize = ref(10)
 const subtotalPage = ref(1)
-const subtotalPageCount = computed(() => Math.ceil(subtotals.value.length / subtotalPageSize))
+const subtotalPageCount = computed(() => Math.ceil(subtotals.value.length / subtotalPageSize.value))
 const subtotalPageRows = computed(() => {
-  const start = (subtotalPage.value - 1) * subtotalPageSize
-  return subtotals.value.slice(start, start + subtotalPageSize)
+  const start = (subtotalPage.value - 1) * subtotalPageSize.value
+  return subtotals.value.slice(start, start + subtotalPageSize.value)
 })
 watch(subtotalPageCount, count => {
   subtotalPage.value = Math.min(subtotalPage.value, Math.max(1, count))
@@ -857,7 +858,7 @@ const childOrdersExpanded=ref(true)
 const orderExpansionOverrides=ref(new Set())
 const isOrderExpanded=id=>childOrdersExpanded.value!==orderExpansionOverrides.value.has(id)
 const financeChildOrdersLabel=(row,action)=>`${action} ${row.orderNo} 的子订单${row.childOrderCount ? `（${row.childOrderCount} 条）` : ''}`
-const clientOrderPageSize=10,clientOrderPages=ref({})
+const clientOrderPageSize=ref(10),clientOrderPages=ref({})
 const clientOrderGroups=computed(()=>{
   const rootsByClient=new Map()
   for(const row of rows.value){
@@ -877,11 +878,11 @@ const tableRows=computed(()=>{
   }
   return clientOrderGroups.value.map(group=>{
     const orderTotal=group.total
-    const pageCount=Math.ceil(orderTotal/clientOrderPageSize)
+    const pageCount=Math.ceil(orderTotal/clientOrderPageSize.value)
     const currentPage=Math.min(clientOrderPages.value[group.key]||1,pageCount||1)
     const collapsed=collapsedClients.value.includes(group.key)
-    const displayOffset=(currentPage-1)*clientOrderPageSize
-    const children=collapsed?[]:financeOrderPageRows(sliceFinanceClientOrders(group.orders,currentPage,clientOrderPageSize))
+    const displayOffset=(currentPage-1)*clientOrderPageSize.value
+    const children=collapsed?[]:financeOrderPageRows(sliceFinanceClientOrders(group.orders,currentPage,clientOrderPageSize.value))
     return {id:'client-group:'+group.key,_clientGroup:true,groupKey:group.key,clientName:group.name,
       orderTotal,pageCount,currentPage,collapsed,displayOffset,children}
   })
@@ -1039,7 +1040,7 @@ async function loadRows(options={}){
     const data=await getCustomerFinancePage({...params,paginate_children:paginateChildren,count_parent_orders:paginateChildren,
       expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
       order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
-      skip:(page.value-1)*10,limit:10},{signal:controller.signal})
+      skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},{signal:controller.signal})
     if(current===sequence){
       loadedSelectionQuery=JSON.parse(JSON.stringify(params))
       appliedBillingMonth.value=params.billing_month||''

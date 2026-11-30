@@ -54,7 +54,7 @@ def key(value):
     return value['project_type'], value['currency'], value['unit']
 
 
-def differences(db, user, client_id, page):
+def differences(db, user, client_id, page, page_size=10):
     from customer_finance_sync import require, number
     require(db, user, 'clients:read'); require(db, user, 'projects:read')
     ensure_client(db, client_id)
@@ -71,7 +71,7 @@ def differences(db, user, client_id, page):
         result.append(dict(project_id=str(project.id), order_id=str(price.id), order_no=project.order_no,
                            project_name=project.project_name, project_rates=[value], customer_rates=matching,
                            version=version, customer_version=customer_version, sync_blocked_reason=blocked))
-    return dict(ready=True, items=result[(page-1)*10:page*10], total=len(result))
+    return dict(ready=True, items=result[(page-1)*page_size:page*page_size], total=len(result))
 
 
 def synchronize(db, user, client_id, data):

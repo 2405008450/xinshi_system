@@ -13,13 +13,14 @@
       <el-table-column label="安排状态" width="140"><template #default="{row}">{{row.arrangementStatus==='not_today'?'今日暂不进行':'今日进行中'}}</template></el-table-column>
       <el-table-column label="操作" width="210" fixed="right"><template #default="{row}"><el-button type="primary" link @click="openAnnotationWorkStatus({mode:'arrangement',projectId:row.id})">今日安排</el-button><el-button v-if="canOpen" type="primary" link @click="openArrangement(row)">项目安排</el-button></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :total="total" :page-size="10" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="query" layout="total, sizes, prev, pager, next" @current-change="load" />
     <AnnotationProjectArrangementDialog v-if="activeProject" v-model="arrangementVisible" :initial-project="activeProject" :default-execution-date="day" :can-write="canWrite" @saved="refresh" />
     <AnnotationProgressHost v-if="progressProjectId" :key="progressProjectId" embedded progress-only :progress-project-id="progressProjectId" @progress-closed="closeProgress" />
   </section>
 </template>
 
 <script setup>
+const listPageSize = ref(10)
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getManagedAnnotationTasks } from '@/api/projectArrangements'
 import { annotationStatusLabel, annotationStatusType } from '@/utils/annotationStatus'
@@ -46,10 +47,10 @@ async function load() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const data = await getManagedAnnotationTasks({ page: page.value, arrangement_scope:arrangementScope.value }, { signal: controller.signal })
+    const data = await getManagedAnnotationTasks({ page:page.value,page_size:listPageSize.value, arrangement_scope:arrangementScope.value }, { signal: controller.signal })
     if (id !== requestId) return
     if (!data.items.length && data.total && page.value > 1) {
-      page.value = Math.ceil(data.total / 10)
+      page.value = Math.ceil(data.total / listPageSize.value)
       return load()
     }
     rows.value = data.items

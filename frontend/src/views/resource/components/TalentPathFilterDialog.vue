@@ -21,16 +21,17 @@
         <el-table-column label="操作" width="155" fixed="right"><template #default="{row,$index}"><div class="talent-path-row-actions"><template v-if="canWrite"><el-button link type="primary" :loading="row._saving" :disabled="!isDirty(row)" @click="saveRow(row,$index)">保存</el-button><el-button link :disabled="row._saving || !isDirty(row)" @click="undoRow(row)">撤销</el-button></template><el-button link type="primary" @click="openHistory(row)">修改记录</el-button></div><p v-if="row._error" class="talent-path-save-error" role="alert">{{ row._error }}</p></template></el-table-column>
       </el-table>
     </AppForm>
-    <template #footer><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :disabled="busy" :total="total" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next, jumper" @current-change="load" @size-change="query" /><el-button :disabled="busy" @click="requestClose">关闭</el-button></template>
+    <template #footer><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :disabled="busy" :total="total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" @current-change="load" @size-change="query" /><el-button :disabled="busy" @click="requestClose">关闭</el-button></template>
   </DraggableFormDialog>
   <DraggableFormDialog v-model="historyVisible" :title="`${historyName} · 修改记录`" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close class="talent-path-history-dialog" @closed="cancelHistory">
     <p class="talent-path-hint">记录本窗口保存的各字段修改；时间统一为 UTC+8。</p>
     <el-alert v-if="historyError" :title="historyError" type="error" :closable="false"><el-button link @click="loadHistory">重试</el-button></el-alert>
     <el-table v-loading="historyLoading" :data="historyRows" height="100%" border size="small" empty-text="暂无修改记录"><el-table-column prop="time" label="修改时间" width="180" /><el-table-column prop="actor" label="修改人" width="110" /><el-table-column prop="field" label="字段" width="120" /><el-table-column prop="before" label="修改前" min-width="200"><template #default="{row}"><span class="talent-path-value">{{ row.before || '-' }}</span></template></el-table-column><el-table-column prop="after" label="修改后" min-width="200"><template #default="{row}"><span class="talent-path-value">{{ row.after || '-' }}</span></template></el-table-column></el-table>
-    <template #footer><el-pagination v-model:current-page="historyPage" :page-size="20" :total="historyTotal" layout="total, prev, pager, next" @current-change="loadHistory" /><el-button @click="historyVisible=false">关闭</el-button></template>
+    <template #footer><el-pagination v-model:current-page="historyPage" v-model:page-size="historyPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" :total="historyTotal" layout="sizes, total, prev, pager, next" @current-change="loadHistory" /><el-button @click="historyVisible=false">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+const historyPageSize=ref(20)
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getTalentPathPage, patchTalentPathFields, getTalentPathHistory } from '@/api/talents'
@@ -89,7 +90,7 @@ function cancelHistory(){historyController?.abort();historySequence++;historyLoa
 function openHistory(row){historyId.value=row.id;historyName.value=row.fullName;historyPage.value=1;historyTotal.value=0;historyRows.value=[];historyVisible.value=true;return loadHistory()}
 async function loadHistory(){
   historyController?.abort();historyController=new AbortController();const seq=++historySequence;historyLoading.value=true;historyError.value=''
-  try{const data=await getTalentPathHistory(historyId.value,{skip:(historyPage.value-1)*20,limit:20},{signal:historyController.signal});if(seq!==historySequence)return;historyTotal.value=data.total;historyRows.value=data.items.flatMap(item=>Object.entries(item.changes).map(([key,change])=>({id:`${item.id}:${key}`,time:formatBusinessDateTime(item.createdAt),actor:item.actorName,field:allPathFields.find(field=>field.key===key)?.label||key,before:change.before,after:change.after})))}
+  try{const data=await getTalentPathHistory(historyId.value,{skip:(historyPage.value-1)*historyPageSize.value,limit:historyPageSize.value},{signal:historyController.signal});if(seq!==historySequence)return;historyTotal.value=data.total;historyRows.value=data.items.flatMap(item=>Object.entries(item.changes).map(([key,change])=>({id:`${item.id}:${key}`,time:formatBusinessDateTime(item.createdAt),actor:item.actorName,field:allPathFields.find(field=>field.key===key)?.label||key,before:change.before,after:change.after})))}
   catch(failure){if(seq===historySequence&&failure.code!=='ERR_CANCELED')historyError.value=failure.detail||failure.message||'修改记录加载失败'}
   finally{if(seq===historySequence)historyLoading.value=false}
 }

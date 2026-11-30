@@ -11,12 +11,13 @@
           <el-table-column label="评价时间" width="180"><template #default="{row}">{{ formatBusinessDateTime(row.createdAt) }}</template></el-table-column>
           <el-table-column label="修改内容" min-width="240"><template #default="{row}"><div v-for="change in changes(row)" :key="change.key" class="evaluation-change">{{ change.label }}：{{ change.before }} → {{ change.after }}</div></template></el-table-column>
         </el-table>
-        <el-pagination v-model:current-page="page" :page-size="10" :total="total" layout="prev, pager, next, total" @current-change="loadHistory" />
+        <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, prev, pager, next, total" @current-change="loadHistory"  @size-change="page=1;loadHistory()"/>
       </div>
     </el-popover>
   </div>
 </template>
 <script setup>
+const listPageSize = ref(10)
 import { computed, onBeforeUnmount, ref } from 'vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { formatBusinessDateTime } from '@/utils/dateTime'
@@ -30,7 +31,7 @@ const account = computed(() => dirty.value ? localStorage.getItem('user_name') |
 const time = computed(() => dirty.value || !props.evaluation.id ? '保存后自动记录' : meta.value?.createdAt ? formatBusinessDateTime(meta.value.createdAt) : '未记录')
 const items=ref([]),total=ref(0),page=ref(1),loading=ref(false),error=ref('')
 let controller, sequence=0
-async function loadHistory(){controller?.abort();controller=new AbortController();const request=++sequence;loading.value=true;error.value='';try{const result=await getTalentEvaluationHistory(props.evaluation.id,{group_key:props.groupKey,skip:(page.value-1)*10,limit:10},{signal:controller.signal});if(request!==sequence)return;items.value=result.items;total.value=result.total}catch(failure){if(failure.code!=='ERR_CANCELED'&&request===sequence)error.value=failure.detail||'修改记录加载失败'}finally{if(request===sequence)loading.value=false}}
+async function loadHistory(){controller?.abort();controller=new AbortController();const request=++sequence;loading.value=true;error.value='';try{const result=await getTalentEvaluationHistory(props.evaluation.id,{group_key:props.groupKey,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},{signal:controller.signal});if(request!==sequence)return;items.value=result.items;total.value=result.total}catch(failure){if(failure.code!=='ERR_CANCELED'&&request===sequence)error.value=failure.detail||'修改记录加载失败'}finally{if(request===sequence)loading.value=false}}
 function openHistory(){page.value=1;items.value=[];loadHistory()}
 const changes=row=>Object.keys(row.afterValues||{}).filter(key=>JSON.stringify(row.beforeValues?.[key])!==JSON.stringify(row.afterValues[key])).map(key=>({key,label:evaluationFieldLabels[key]||key,before:reviewDisplay(row.beforeValues?.[key]),after:reviewDisplay(row.afterValues[key])}))
 onBeforeUnmount(()=>controller?.abort())

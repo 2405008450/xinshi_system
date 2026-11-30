@@ -320,12 +320,12 @@ def append_history(db,project_id,revision,actor,before,after):
         before=before,after=after,created_at=business_now()))
 
 
-def history(db,project_id,page=1):
+def history(db,project_id,page=1,page_size=10):
     if not ready(db):return {'items':[],'total':0}
     query=db.query(TranslationPaymentConfirmationHistory).filter_by(project_id=project_id)
     return {'total':query.count(),'items':[{'id':str(row.id),'revision':row.revision,'actor_name':row.actor_name,
         'created_at':business_datetime(row.created_at).isoformat(),'before':row.before,'after':row.after}
-        for row in query.order_by(TranslationPaymentConfirmationHistory.revision.desc(),TranslationPaymentConfirmationHistory.created_at.desc()).offset((page-1)*10).limit(10)]}
+        for row in query.order_by(TranslationPaymentConfirmationHistory.revision.desc(),TranslationPaymentConfirmationHistory.created_at.desc()).offset((page-1)*page_size).limit(page_size)]}
 
 
 def recheck_after_fee_change(db,project_id,actor_id):

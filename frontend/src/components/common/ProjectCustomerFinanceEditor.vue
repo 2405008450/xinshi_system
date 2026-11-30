@@ -33,7 +33,7 @@
           </AppForm>
           <el-collapse v-if="context.id" class="finance-history"><el-collapse-item :title="`财务修改记录（${historyTotal}）`" name="history">
             <el-collapse><el-collapse-item v-for="row in history" :key="row.id" :title="`${row.actor_name} · ${formatTime(row.created_at)}`"><p class="finance-text">变更前：{{snapshotText(row.before)}}</p><p class="finance-text">变更后：{{snapshotText(row.after)}}</p></el-collapse-item></el-collapse>
-            <el-pagination v-model:current-page="historyPage" :page-size="10" :total="historyTotal" layout="total, prev, pager, next" @current-change="loadHistory" />
+            <el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" :total="historyTotal" layout="total, sizes, prev, pager, next" @current-change="loadHistory" />
           </el-collapse-item></el-collapse>
         </template>
       </CustomerFinanceModuleTabs>
@@ -42,6 +42,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+const listPageSize=ref(10)
 import {computed,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from './AppForm.vue'
@@ -74,7 +75,7 @@ const signature=()=>JSON.stringify(draft)
 function apply(data){context.value=data;draft.prices=(data.prices||[]).map(row=>({...row,amount:Number(row.amount),taxPrices:taxPriceForm(row.tax_prices)}));draft.currency=data.currency||'CNY';draft.taxPrices=taxPriceForm(data.tax_prices);original=signature()}
 function addPrice(){draft.prices.push({_key:crypto.randomUUID(),project_type:projectTypes.value[0]?.value||'',amount:null,currency:'CNY',unit:'条',taxPrices:taxPriceForm(),remarks:''})}
 function snapshotText(value){return props.module==='annotation'?(value.prices||[]).map(row=>`${settlementLabel(annotationProjectTypeOptions,row.project_type)}：${taxPriceSummary(row.tax_prices,row.currency,row.unit)||`原单价 ${row.currency} ${row.amount}/${row.unit}`}`).join('\n')||'无报价':taxPriceSummary(value.tax_prices,value.currency)||'税口径未填写'}
-async function loadHistory(){const seq=sequence,page=historyPage.value;try{const data=await getProjectCustomerFinanceHistory(props.module,target,page);if(seq===sequence&&page===historyPage.value){history.value=data.items||[];historyTotal.value=data.total||0}}catch(e){if(seq===sequence)error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}}
+async function loadHistory(){const seq=sequence,page=historyPage.value;try{const data=await getProjectCustomerFinanceHistory(props.module,target,page,listPageSize.value);if(seq===sequence&&page===historyPage.value){history.value=data.items||[];historyTotal.value=data.total||0}}catch(e){if(seq===sequence)error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}}
 async function open(id){controller?.abort();controller=new AbortController();const seq=++sequence;target=id;context.value={};history.value=[];historyTotal.value=0;historyPage.value=1;error.value='';activeModule.value=props.module;visible.value=true;loading.value=true;clearFieldSearch();try{const data=await getProjectCustomerFinance(props.module,id,{signal:controller.signal});if(seq!==sequence)return;apply(data);await nextTick();form.value?.clearValidate();await loadHistory()}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'项目财务加载失败')}finally{if(seq===sequence)loading.value=false}}
 async function save(){if(saving.value||!canWrite||activeModule.value!==props.module||!await form.value?.validate().catch(()=>false))return;saving.value=true;error.value='';try{const payload=props.module==='annotation'?{version:context.value.version,prices:draft.prices.map(row=>({id:row.id||null,project_type:row.project_type||null,amount:row.amount,currency:row.currency,unit:row.unit,source_language_id:row.source_language_id||null,target_language_id:row.target_language_id||null,remarks:row.remarks||null,tax_prices:taxPricePayload(row.taxPrices)}))}:{version:context.value.version,currency:draft.currency,tax_prices:taxPricePayload(draft.taxPrices)};apply(await saveProjectCustomerFinance(props.module,target,payload));historyPage.value=1;await loadHistory();emit('saved');ElMessage.success('客户财务已保存并记录')}catch(e){await form.value?.applyServerErrors(e);error.value=getLocalizedErrorMessage(e,'保存失败，请重新打开后重试')}finally{saving.value=false}}
 async function close(done){if(saving.value)return;if(context.value.id&&signature()!==original&&canWrite){try{await ElMessageBox.confirm('存在未保存的财务修改，确定放弃？','关闭客户财务',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑',type:'warning'})}catch{return}}sequence++;controller?.abort();if(typeof done==='function')done();else visible.value=false}

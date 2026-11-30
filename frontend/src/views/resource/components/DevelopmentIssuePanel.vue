@@ -53,7 +53,7 @@
         <el-table-column v-if="!deleteMode" label="操作" fixed="right" width="170"><template #default="{row}"><el-button v-if="row.can_edit" link type="primary" @click="editorRef.open(row)">编辑</el-button><el-button v-if="row.category==='execution' && row.can_update_progress" link type="primary" @click="progressRef.open(row)">更新进度</el-button></template></el-table-column>
       </OrderedTableColumns>
 </el-table>
-      <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50,100]" layout="total, sizes, prev, pager, next, jumper" @current-change="pageChanged" @size-change="sizeChanged" />
+      <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" @current-change="pageChanged" @size-change="sizeChanged" />
     </template>
     <DevelopmentIssueEditor ref="editorRef" @saved="saved" /><IssueProgressEditor ref="progressRef" @saved="saved" />
   </section>

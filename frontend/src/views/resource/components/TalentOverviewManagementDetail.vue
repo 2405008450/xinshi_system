@@ -32,7 +32,7 @@
                 <el-button v-if="!row.voidedAt" link type="danger" @click="requestVoid(row)">作废</el-button>
               </template></el-table-column>
             </el-table>
-            <el-pagination v-model:current-page="countPage" small layout="prev, pager, next, total" :total="counts.total" :page-size="10" @current-change="loadCounts" />
+            <el-pagination v-model:current-page="countPage" v-model:page-size="countPageSize" :page-sizes="[10, 20, 50]" @size-change="countPage=1;loadCounts()" small layout="sizes,prev, pager, next, total" :total="counts.total" @current-change="loadCounts" />
           </el-tab-pane>
           <el-tab-pane label="操作历史" name="audit">
             <el-table :data="history.items" border size="small">
@@ -42,7 +42,7 @@
               <el-table-column prop="operatorName" label="操作人" width="95" />
               <el-table-column label="操作时间" min-width="155"><template #default="{ row }">{{ formatOverviewOperationTime(row.operatedAt) }}</template></el-table-column>
             </el-table>
-            <el-pagination v-model:current-page="historyPage" small layout="prev, pager, next, total" :total="history.total" :page-size="10" @current-change="loadHistory" />
+            <el-pagination v-model:current-page="historyPage" v-model:page-size="historyPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" small layout="sizes,prev, pager, next, total" :total="history.total" @current-change="loadHistory" />
           </el-tab-pane>
         </el-tabs>
       </template>
@@ -51,6 +51,7 @@
 </template>
 
 <script setup>
+const countPageSize=ref(10),historyPageSize=ref(10)
 import { ref, watch } from 'vue'
 import { getOverviewGroup, getOverviewGroupCounts, getOverviewGroupHistory, getOverviewLanguageHistory, getOverviewLanguageManagement } from '@/api/talents'
 import { formatOverviewDate, formatOverviewCount, formatOverviewOperationTime, formatOverviewChange, overviewOperationLabels } from '@/utils/talentOverviewWecom'
@@ -71,14 +72,14 @@ let loadSequence = 0
 async function loadCounts() {
   const seq = ++countSequence
   try {
-    const result = await getOverviewGroupCounts(props.groupId, countPage.value)
+    const result = await getOverviewGroupCounts(props.groupId, countPage.value,countPageSize.value)
     if (seq === countSequence) counts.value = result
   } catch { if (seq === countSequence) errorText.value = '人数历史加载失败，请重新打开重试' }
 }
 async function loadHistory() {
   const seq = ++historySequence
   try {
-    const result = await (props.groupId ? getOverviewGroupHistory(props.groupId, historyPage.value) : getOverviewLanguageHistory(props.overviewKey, historyPage.value))
+    const result = await (props.groupId ? getOverviewGroupHistory(props.groupId, historyPage.value,historyPageSize.value) : getOverviewLanguageHistory(props.overviewKey, historyPage.value,historyPageSize.value))
     if (seq === historySequence) history.value = result
   } catch { if (seq === historySequence) errorText.value = '操作历史加载失败，请重新打开重试' }
 }

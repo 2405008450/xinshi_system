@@ -1,4 +1,5 @@
-export const interpretationHelpUpdatedAt='2026-11-29'
+import {interpreterPricingHelpSection} from '@/utils/nov30HelpContent'
+export const interpretationHelpUpdatedAt='2026-11-30'
 export const interpretationHelpSections=[
  {id:'project-basics',group:'项目填写',title:'新增与编辑：先填写什么',steps:[
  '在“口译项目管理”点击新增，或从操作进入编辑；先完成“项目信息”中的关键必填项。',
@@ -86,3 +87,5 @@ interpretationHelpSections.push(
  {id:'progress-tracks',group:'译员与协作',title:'项目进度、客户进度与译员情况',steps:['项目操作或口译会话消息菜单提供三个进度入口；选择消息后可把内容带入对应进度编辑框。','项目进度可调整状态；客户进度和译员情况分别记录业务跟进。填写节点时间和具体说明，选择保存并发送到会话，或只保存进度。','默认 @ 该项目客户经理、项目经理中的其他负责人，排除本人；可在发送前调整。保存和会话发送在同一事务内，失败时不会只完成一半。']},
  {id:'cancellation-review',group:'统计与复核',title:'取消、部分取消与原因复核',paragraphs:['调整为已取消或已部分取消时，根据窗口选择分级原因并补充说明；需要时关联具体译员问题。招聘项目取消也必须填写原因。','统计→查看未成交原因，待复核分类可点击进入复核；原始说明保留，修改记录可追溯。“客户未回复原因”用于对应的未反馈情况，不代表所有项目取消都属于该原因。','原因饼图可逐级展开，顶部面包屑返回上一级；多选原因按项目去重后归类，一个项目可属于多个原因。']},
  {id:'statistics-current',group:'统计与复核',title:'统计筛选、饼图与每页10条客户明细',steps:['打开数据统计，先选日期、统计周期；客户查询与周期筛选在同一行，小屏自动换行。高级筛选可调整日期依据和计费口径。','新老客户、订单数量、金额及项目状态的饼图，扇形和旁边文字都可以点击；客户明细每页10条，金额按币种分别统计。','新老客户合并四类项目母订单判断；限定日期时采用该统计范围的临时规则，详见窗口统计口径说明。']})
+
+interpretationHelpSections.push(interpreterPricingHelpSection)

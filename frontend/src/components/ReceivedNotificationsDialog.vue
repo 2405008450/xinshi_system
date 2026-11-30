@@ -36,8 +36,8 @@
       </article>
     </div>
     <template #footer>
-      <el-pagination v-model:current-page="page" :total="total" :page-size="pageSize" :pager-count="5"
-        layout="total,prev,pager,next" @current-change="pageChanged" />
+      <el-pagination v-model:current-page="page" :total="total" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="feed.pageSizeChanged" :pager-count="5"
+        layout="total,sizes,prev,pager,next" @current-change="pageChanged" />
       <el-button @click="emit('close')">关闭</el-button>
     </template>
   </DraggableFormDialog>
