@@ -240,5 +240,5 @@ defineExpose({ openSearch: () => { searchOpen.value = true }, locate })
 <style scoped src="./chatQuotes.css" />
 
 <style scoped>
-.discussion-chat__mention-recipients{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;color:#2563eb;font-size:13px}.is-own .discussion-chat__mention-recipients{justify-content:flex-end}.discussion-chat__mention-recipients span{padding:2px 7px;border-radius:4px;background:#eff6ff}
+.discussion-chat__mention-recipients{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;color:#334155;font-size:13px}.is-own .discussion-chat__mention-recipients{justify-content:flex-end}.discussion-chat__mention-recipients span{padding:2px 7px;border-radius:4px;background:#f1f5f9}
 </style>

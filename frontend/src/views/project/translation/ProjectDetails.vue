@@ -352,9 +352,6 @@
                         />
                         <div class="project-name-hint">{{ motherTab.name === 'parentchildren' ? '不能在此处直接登记文件名。请点击右上角的「读取路径」，通过路径获取多个文件或多级文件夹及其中的文件。' : !form.id ? '可手动填入真实文件名（含扩展名），或从左侧原文路径提取。' : '从文件夹创建母子订单时，母订单取根文件夹名，子订单取对应的文件或文件夹名。' }}</div>
                       </el-form-item>
-                      <el-form-item v-if="!form.id && createWithSubOrders && !form.pendingFolderImport && motherTab.name !== 'parentchildren'" label="子订单文件名称" prop="initialSubOrderNamesText">
-                        <el-input v-model="form.initialSubOrderNamesText" type="textarea" :rows="3" placeholder="每行一个文件名称，须带扩展名；保存时同时创建子订单" />
-                      </el-form-item>
                     </el-col>
                   </el-row>
                   <el-row :gutter="16">
@@ -706,7 +703,7 @@
 
 
 
-            <el-tab-pane label="补充子订单" name="suborders" lazy>
+            <el-tab-pane label="补充子订单（暂停使用）" name="suborders" lazy>
               <div>
                 <el-alert v-if="dialogTitle === '新增项目'" title="本选项卡仅用于在当前“新增项目”窗口创建母订单后，为该母订单补充新增子订单。" type="info" :closable="false" show-icon class="sub-order-alert" />
                 <div class="section-header">
@@ -820,7 +817,7 @@
                 @status-change="handleProjectFileStatusChange"
               />
             </el-tab-pane>
-            <el-tab-pane label="进度跟踪" name="progress">
+            <el-tab-pane label="进度跟踪（暂停使用）" name="progress">
               <div class="progress-grid">
                 <div
                   v-for="item in progressFieldConfigs"
@@ -1014,6 +1011,7 @@ import TranslationSubClientQueryDialog from './components/TranslationSubClientQu
 import PendingSubOrderManager from './components/PendingSubOrderManager.vue'
 import SingleSourceExtraction from './components/SingleSourceExtraction.vue'
 import {pendingFolderRows,pendingChildRows,missingChildStatistics,normalizeInitialChildDetails,isDirectionOnlySplit,aggregatePendingStatistics} from '@/utils/translationChildSubmission'
+import {pendingFileOrderTab,prepareMotherOrderCreation} from '@/utils/translationMotherOrderCreation'
 import OrderFieldHint from './components/OrderFieldHint.vue'
 import ProjectCustomerRequirements from '@/components/common/ProjectCustomerRequirements.vue'
 import OrderInheritedExtras from './components/OrderInheritedExtras.vue'
@@ -1332,7 +1330,7 @@ const expandedProjectIds = ref([])
 const expandedProjectRowKeys = computed(() => expandedProjectIds.value)
 const currentProjectSubOrders = ref([])
 const createWithSubOrders = computed({ get: () => form.createWithSubOrders, set: value => { form.createWithSubOrders = value } })
-const parentOrderNameAllowed = computed(() => form.folderRoot || createWithSubOrders.value || currentProjectSubOrders.value.length > 0 || Number(form.wordCountSubOrderCount || 0) > 0)
+const parentOrderNameAllowed = computed(() => !form.id && !['parentchildren','suborders'].includes(projectDialogTab.value) ? false : form.folderRoot || createWithSubOrders.value || currentProjectSubOrders.value.length > 0 || Number(form.wordCountSubOrderCount || 0) > 0)
 const batchExistingNames = computed(() => batchTargetSubOrders.value.map((item) => item.subProjectName).filter(Boolean))
 const getExpandedInlinePendingCount = (projectId) => [...expandedInlineChanges.value.values()]
   .filter((change) => String(change.row?.parentProjectId) === String(projectId))
@@ -1604,6 +1602,7 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
       documentNotesDirty.value = Boolean(draft.documentNotes)
     }
     assignReactive(form, createEmptyProjectForm, draft)
+    if (key === 'create' && !pendingFileOrderTab(form)) prepareMotherOrderCreation(form)
     restoreFolderRootPath(form)
     availableSubClients.value = []
     void loadSubClients(form.clientId)
@@ -1671,9 +1670,7 @@ const rules = {
   customerDeadlineTime: [{ required: true, message: '请选择客户交稿时间', trigger: 'change' }],
   projectStatus: [{ required: true, message: '请选择状态', trigger: 'change' }],
 }
-watch(createWithSubOrders,()=>formRef.value?.clearValidate(['sourceFileName','initialSubOrderNamesText']))
-watch(()=>form.initialSubOrderNamesText,value=>{if(!form.id&&String(value||'').trim())createWithSubOrders.value=true})
-rules.initialSubOrderNamesText = [{required:true,validator:(_rule,value,done)=>{if(!createWithSubOrders.value||form.id||form.pendingFolderImport)return done();const names=String(value||'').split(/\r?\n/).map(name=>name.trim()).filter(Boolean);if(!names.length)return done(new Error('请至少填写一个子订单文件名称'));if(names.length>500)return done(new Error('每次最多创建500个子订单'));for(const name of names){const error=translationFileNameError(name);if(error)return done(new Error(error))}if(new Set(names.map(name=>name.toLowerCase())).size!==names.length)return done(new Error('子订单文件名称不能重复'));done()},trigger:'blur'}]
+watch(createWithSubOrders,()=>formRef.value?.clearValidate(['sourceFileName']))
 const subOrderRules = { subProjectName: [{ required: true, validator: (rule,value,callback)=>subOrderForm.folderInfo?callback(value?.trim()?undefined:new Error('请填写文件夹名称')):validateTranslationFileName(rule,value,callback), trigger: ['blur','change'] }] }
 const NULLABLE_FIELDS = ['sourceFileName', 'emailSubjectPreview', 'serviceContent', 'taskType', 'consultationId', 'clientId', 'subClientId', 'projectManagerId', 'customerOrderNo', 'customerReceptionTime', 'customerDeadlineTime', 'sentToClientTime', 'pmConfirmedBy', 'translatorId', 'translatorAssignmentTime', 'clientFeedback', 'referenceFilePathOne', 'fileTypeSecondary', 'projectContractType', 'projectContractStatus', 'quotationStatus', 'quotationPath', 'customerRequirementProfessional', 'customerRequirementSpecial', 'languagePair', 'priority', 'remarks', 'subProjectName']
 const normalizeStatus = (status) => normalizeProjectStatus('translation',status)
@@ -2443,6 +2440,17 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
   const childEntry=projectDialogTab.value==='parentchildren'
   if (!formRef.value) {ElMessage.warning('表单尚未准备好，请稍后再试');return}
   if (submitLocked) {ElMessage.info('正在校验或保存，请稍候');return}
+  if (!form.id && !['parentchildren','suborders'].includes(projectDialogTab.value)) {
+    const target = pendingFileOrderTab(form)
+    if (target) {
+      projectDialogTab.value = target
+      ElMessage.warning(target === 'parentchildren'
+        ? '文件夹待建资料已保留，请在“新增母子订单”选项卡保存'
+        : '待建文件子订单已保留，请在“补充子订单”选项卡保存；新增母订单只按多个翻译方向生成子订单')
+      return
+    }
+    prepareMotherOrderCreation(form)
+  }
   if (childEntry && !form.id && !form.pendingFolderImport) {
     ElMessage.warning('请先点击右上角的「读取路径」，并将读取结果应用到新增表单')
     return
@@ -2610,7 +2618,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
       // fetchData 内部已处理错误；保存结果不应被误报为失败。
     }
   } catch (error) {
-    await formRef.value?.applyServerErrors(error)
+    if (!projectSaved) await formRef.value?.applyServerErrors(error)
     const timedOut = !error?.response && (['ECONNABORTED','ETIMEDOUT'].includes(error?.code) || /timeout/i.test(String(error?.message || '')))
     ElMessage.error(
       projectSaved

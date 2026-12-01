@@ -274,7 +274,7 @@ onBeforeUnmount(() => { clearInterval(timer); controller.abort() })
 .chat-ai-result { display: flex; align-items: flex-start; gap: 8px; }
 .chat-ai-result .el-checkbox { height: 22px; flex: none; margin-right: 0; }
 .chat-ai-sources summary { cursor: pointer; color: var(--el-color-primary); font-size: 12px; }
-.chat-ai-source { padding: 8px; margin: 4px 0; background: #eff6ff; border-radius: 4px; }
+.chat-ai-source { padding: 8px; margin: 4px 0; background: #f1f5f9; border-radius: 4px; }
 </style>
 
 <style>

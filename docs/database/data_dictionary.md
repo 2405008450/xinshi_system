@@ -3265,3 +3265,9 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - 维护脚本 `tools/repair_attendance_november_2026.py` 默认事务回滚预览；--apply 处理已授权11月范围。晚餐恢复须额外提供用户确认的 --dinner-users 账号，空值不处理晚餐，禁止从共用班次推断身份。
 
 - `employee_identity`：user_id UUID 主键和 app_user 外键，级联删除；is_management_trainee BOOLEAN 默认 false；updated_by UUID 用户外键；updated_at TIMESTAMPTZ。人员新增/编辑复用原事务写入并保存身份变更审计。用户列表返回身份字段；考勤批量查询身份后生成 dinner_exempt 快照。此次仅余钟毓被用户确认设为管培生，卢少妃不变。
+## 咨询笔译临时订单（2026-12-01）
+
+- 复用 `consultation.project_intake` JSONB 的 `translation_draft`，不新增表，不在咨询阶段写入 `translation_project`。
+- `version=1`；`mode=single|folder`；`source_path` 原文路径；`source_file_name` 真实文件名或根目录名；`extracted` 已提取标记；`folder_import` 复用笔译 `FolderDraft`；`sub_order_details` 以层级后缀为键保存工作量和差异字段；`customer_type`、`statement_required`、`statement_explicit`、`quotation_draft`、`remarks` 保存客户类型、对账单、报价及补充说明。根工作量继续使用 `project_intake.word_count_matrix`。
+- 临时母订单号由咨询编号派生，例如 `EQ-261201-001` 对应 `EQ/TP-261201-001`，子订单追加 `.001` 等层级后缀；不占用笔译正式编号池。
+- `conversion` 仅服务器可写，包含 `project_id`、`order_no`、`converted_at`（明确 `+08:00`）、`orders`（每项 `temporary_order_no`、正式 `order_no`、`project_name`）。正式建项及子订单、文件路径、客户类型、对账单和报价在同一事务保存；已转换的临时资料保留为只读快照，后续编辑不得覆盖转换映射。

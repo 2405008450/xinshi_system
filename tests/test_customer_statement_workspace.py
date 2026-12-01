@@ -771,6 +771,42 @@ def test_statement_company_uses_subject_account_and_prefills_new_invoice(setup,m
     assert SUBJECTS['shenzhen'][1] in values and any('shenzhen-account' in value for value in values)
 
 
+@pytest.mark.parametrize('company_alias',[None,'广州总公司'])
+def test_regeneration_fills_materials_missing_from_local_snapshot(setup,monkeypatch,company_alias):
+    http,db,_,_,_,order,_=setup
+    monkeypatch.setenv('APP_ENV','production')
+    stamp=http.get('/customer-statement-settings').json()['default_stamp']
+    result=http.put('/customer-statement-settings',json={
+        'revision':0,'bank_name':'测试银行','account_name':'测试账户',
+        'account_number':'TEST-REGENERATED','stamp_image':stamp,
+    })
+    assert result.status_code==200,result.text
+    monkeypatch.setenv('APP_ENV','development')
+    state=imported(setup,['2026-10'])
+    board_id=state['documents'][0]['id']
+    assert not state['payload']['boards'][0]['fields'].get('account_number')
+    if company_alias:
+        stored=db.get(service.StatementWorkspace,order.client_id)
+        payload=deepcopy(stored.payload)
+        payload['boards'][0]['fields']['company']=company_alias
+        stored.payload=payload;db.commit()
+    monkeypatch.setenv('APP_ENV','production')
+    displayed=http.get(f"/translation-statement-workspaces/{state['client_id']}").json()
+    assert displayed['documents'][0]['statement']['subject_key']=='guangzhou'
+    assert displayed['documents'][0]['statement']['company']=='广州信实翻译服务有限公司'
+    result=http.post('/translation-statement-workspaces/import',json={
+        'project_id':str(order.id),'months':['2026-10'],'revision':state['revision'],
+        'board_id':board_id,'confirmed':True,
+    })
+    assert result.status_code==200,result.text
+    updated=result.json()
+    assert len(updated['documents'])==1
+    assert updated['documents'][0]['statement']['settings']['account_number']=='TEST-REGENERATED'
+    assert updated['documents'][0]['statement']['stamp_image']==stamp
+    history=db.query(service.StatementWorkspaceHistory).order_by(service.StatementWorkspaceHistory.revision.desc()).first()
+    assert history.changes['company_materials'][0]['board_id']==board_id
+
+
 def test_local_workspace_excludes_private_fields_from_documents_and_history(setup,monkeypatch):
     http=setup[0]
     monkeypatch.setenv('APP_ENV','production')

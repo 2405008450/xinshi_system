@@ -28,10 +28,15 @@ def attach(db,projects=(),children=()):
     owners={row.id for row in projects}|{row.parent_project_id for row in children}
     if not owners or not ready(db):return
     records={row.project_id:row for row in db.query(TranslationMotherSplit).filter(TranslationMotherSplit.project_id.in_(owners))}
+    first_ids={row.first_sub_order_id for row in records.values() if row.first_sub_order_id}
+    first_orders={row.id:row for row in db.query(TranslationSubOrder).filter(TranslationSubOrder.id.in_(first_ids))} if first_ids else {}
     for owner in [*projects,*children]:
         record=records.get(owner.id if isinstance(owner,TranslationProject) else owner.parent_project_id)
+        first=first_orders.get(record.first_sub_order_id) if record else None
         owner.mother_split_review=None if not record else {
             'required':record.needs_review,'first_sub_order_id':str(record.first_sub_order_id) if record.first_sub_order_id else None,
+            'first_sub_order_no':first.sub_order_no if first else None,
+            'first_sub_order_name':first.sub_project_name if first else None,
             'original_name':record.original_information.get('source_file_name') or record.original_information.get('project_name'),
             'created_at':business_datetime(record.created_at).isoformat(),
         }
@@ -39,8 +44,8 @@ def attach(db,projects=(),children=()):
             owner.original_project_information=record.original_information
 
 
-def preserve_original(db,root,actor):
-    """调用方持有母订单行锁。没有有效后缀、已有子订单、已转换时均不再复制。"""
+def preserve_original(db,root,actor,*,existing_child=None,original_matrix=None):
+    """调用方持有母订单行锁；默认仅首次补单时复制，指定已有002可补拆历史原单。"""
     from translation_file_name_rules import normalize_single_file_name
     from schemas import TranslationSubOrderCreate, TranslationSubOrderChargeItemInput
     from crud import _create_sub_order_in_transaction, get_translation_project
@@ -49,11 +54,21 @@ def preserve_original(db,root,actor):
     name=root.source_file_name or root.project_name
     try:name=normalize_single_file_name(name)
     except ValueError:return None
-    if db.query(TranslationSubOrder.id).filter_by(parent_project_id=root.id).first():return None
+    children=db.query(TranslationSubOrder).filter_by(parent_project_id=root.id).all()
+    if children:
+        if existing_child is None:return None
+        if len(children)!=1 or children[0].id!=existing_child.id or existing_child.sub_order_no!=root.order_no+'.002' or original_matrix is None:
+            raise ValueError('补拆原母订单时必须仅有一个已调整为002的子订单，并提供原单独立工作量')
+    elif existing_child is not None:
+        raise ValueError('待调整的子订单不存在')
     if not ready(db):raise ValueError('母订单转子订单记录表尚未初始化')
     if db.get(TranslationMotherSplit,root.id):return None
     root=get_translation_project(db,root.id)
     hierarchy_matrix(db,'project',root)
+    if original_matrix is not None:
+        from copy import deepcopy
+        # 已有子订单时，界面上的母订单工作量可能已是汇总值，必须使用原单独立值。
+        root.word_count_matrix=deepcopy(original_matrix)
     excluded={'id','order_no','client_id','sub_client_id','customer_order_no','customer_reception_time','consultation_id','created_at','updated_at','created_by','idempotency_key'}
     encode=lambda value:jsonable_encoder(value,custom_encoder={datetime:lambda moment:business_datetime(moment).isoformat()})
     snapshot=encode({col.key:getattr(root,col.key,None) for col in root.__table__.columns if col.key not in excluded})

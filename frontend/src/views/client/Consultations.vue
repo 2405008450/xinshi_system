@@ -381,8 +381,8 @@
         />
       </template>
       <div ref="consultationEditorRef" v-loading="editorLoading" class="consultation-editor">
-      <AppForm number-scope="consultation" number-field="consultation_code" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
-        <el-form-item label="咨询编号"><ReadonlyField :model-value="form.consultation_code" source="auto" placeholder="正在占用编号" /></el-form-item>
+      <AppForm number-scope="consultation" number-field="consultation_code" :number-active="dialogVisible && dialogTitle === '新增咨询' && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
+        <el-form-item label="咨询编号"><ReadonlyField :model-value="form.consultation_code" source="auto" :placeholder="form.id ? '咨询编号未登记' : '正在占用编号'" /></el-form-item>
         <section v-if="isSimpleConsultationType(form.consultation_type)" class="form-section consultation-form-section consultation-form-section--primary simple-consultation-form">
           <div class="consultation-form-section__header">
             <h3>简单咨询</h3>
@@ -464,7 +464,7 @@
           </el-row>
           <el-row :gutter="20">
             <el-col :span="24">
-              <ClientContactNamesEditor :model-value="form.contact_people" :required="false" @update:model-value="updateConsultationContacts" />
+              <ClientContactNamesEditor :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
               <p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p>
             </el-col>
           </el-row>
@@ -656,17 +656,8 @@
                 </el-form-item>
               </el-col>
             </el-row>
-            <el-form-item label="项目工作量统计">
-              <div class="consultation-word-count-field">
-                <span>{{ formatWordCountMatrix(form.project_intake.word_count_matrix) }}</span>
-                <WordCountMatrixPopover
-                  v-model="form.project_intake.word_count_matrix"
-                  local
-                  title="项目工作量统计"
-                >
-                  <template #reference><el-button type="primary" link>展开工作量统计</el-button></template>
-                </WordCountMatrixPopover>
-              </div>
+            <el-form-item label="笔译临时订单" prop="project_intake.translation_draft">
+              <ConsultationTranslationOrders ref="translationOrdersRef" v-model:pending-matrix="form.translation_word_count_draft" v-model="form.project_intake.translation_draft" v-model:matrix="form.project_intake.word_count_matrix" :consultation-code="form.consultation_code" :language-pair="form.project_intake.language_pair" :service-content="form.project_intake.service_content" :deadline="form.project_intake.customer_deadline_time" :professional="form.project_intake.customer_requirement_professional" :special="form.project_intake.customer_requirement_special" :client-name="form.sub_client_name||form.client_name" :client-id="form.client_id" :sub-client-id="form.sub_client_id" :customer-type="selectedCustomerType" @update:project-name="value=>form.project_name=value" />
             </el-form-item>
           </div>
 
@@ -837,7 +828,7 @@
               </el-form-item>
             </el-col>
             <el-col :span="24">
-              <ClientContactNamesEditor :model-value="form.contact_people" :required="false" @update:model-value="updateConsultationContacts" />
+              <ClientContactNamesEditor :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
               <p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p>
             </el-col>
           </el-row>
@@ -852,10 +843,11 @@
             <span>以下内容随咨询类型变化，用于后续确认建项</span>
           </div>
           <el-row :gutter="20">
-            <el-col :xs="24" :md="12"><el-form-item label="项目名称" prop="project_name"><el-input v-model="form.project_name" placeholder="可留空并在确认前自动生成" /></el-form-item></el-col>
+            <el-col v-if="!isTranslationConsultationType(form.consultation_type)" :xs="24" :md="12"><el-form-item label="项目名称" prop="project_name"><el-input v-model="form.project_name" placeholder="可留空并在确认前自动生成" /></el-form-item></el-col>
             <el-col :xs="24" :md="12"><el-form-item label="客户单号/标识"><el-input v-model="form.customer_order_no" /></el-form-item></el-col>
           </el-row>
-          <el-form-item label="子客户/联系人"><el-input v-model="form.contact_name" /></el-form-item>
+          <el-row v-if="isTranslationConsultationType(form.consultation_type)&&!form.sub_client_id" :gutter="20"><el-col :xs="24" :md="12"><el-form-item label="新增子客户简称"><el-input v-model="form.sub_client_short_name" maxlength="100" placeholder="选填；保存时在当前客户下登记子客户" /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="新增子客户全称"><el-input v-model="form.sub_client_name" maxlength="255" placeholder="选填；已有子客户可在上方直接选择" /></el-form-item></el-col></el-row>
+          <el-form-item v-if="!isTranslationConsultationType(form.consultation_type)" label="子客户/联系人"><el-input v-model="form.contact_name" /></el-form-item>
 
           <template v-if="isTranslationConsultationType(form.consultation_type)">
             <el-row :gutter="20">
@@ -1163,8 +1155,8 @@
             prop="projectName"
             :rules="[{ required: true, message: '请输入项目名称', trigger: 'blur' }]"
           >
-            <el-input v-model="confirmationForm.projectName" maxlength="255" show-word-limit @input="regenerateConfirmationSubject" />
-            <div class="project-name-hint">已按“客户简称-当前日期”预填，可在确认前修改。</div>
+            <ReadonlyField v-if="confirmationPreview.project_type==='translation'" :model-value="confirmationForm.projectName" source="auto" /><el-input v-else v-model="confirmationForm.projectName" maxlength="255" show-word-limit @input="regenerateConfirmationSubject" />
+            <div class="project-name-hint">{{confirmationPreview.project_type==='translation'?'从咨询临时订单带入，确认建项后同步转为正式笔译项目名称':'已按“客户简称-当前日期”预填，可在确认前修改'}}</div>
           </el-form-item>
           <el-form-item label="标题前缀">
             <el-select
@@ -1229,6 +1221,17 @@
               />
             </el-form-item>
           </template>
+          <template v-if="confirmationPreview.project_type==='translation'">
+            <el-descriptions :column="1" border size="small">
+              <el-descriptions-item label="临时母订单号">{{temporaryTranslationNumber(confirmationSource.consultation_code||form.consultation_code)}}</el-descriptions-item>
+              <el-descriptions-item label="原文路径">{{confirmationSource.project_intake?.translation_draft?.source_path||'-'}}</el-descriptions-item>
+              <el-descriptions-item label="客户类型">{{confirmationSource.project_intake?.translation_draft?.customer_type||'-'}}</el-descriptions-item>
+              <el-descriptions-item label="是否需对账单">{{confirmationSource.project_intake?.translation_draft?.statement_required===false?'不需要':'需要'}}</el-descriptions-item>
+            </el-descriptions>
+            <el-form-item label="客户专业要求"><el-input v-model="confirmationForm.professional" type="textarea" @change="refreshConfirmationMailPreview" /></el-form-item>
+            <el-form-item label="客户特殊要求"><el-input v-model="confirmationForm.special" type="textarea" @change="refreshConfirmationMailPreview" /></el-form-item>
+            <el-form-item label="补充说明"><el-input v-model="confirmationForm.remarks" type="textarea" @change="refreshConfirmationMailPreview" /></el-form-item>
+          </template>
           <el-form-item label="收件人" required>
             <InternalMailRecipientSelector
               v-model="confirmationForm.toUserIds"
@@ -1281,6 +1284,11 @@
           :disabled="confirmationSubmitting || confirmationImageUploading || confirmationPreviewLoading || !confirmationPreview.order_no || !confirmationPreview.can_send || !confirmationForm.toUserIds.length || !confirmationForm.emailSubject.trim() || !confirmationForm.emailBody.trim()"
           @click="handleConfirmConsultation(true)"
         >确认建项并发送邮件</el-button>
+        <template v-if="confirmationPreview.project_type==='translation'">
+          <ConversationAudiencePicker v-model="confirmationChatAudience" :disabled="confirmationSubmitting" audience-endpoint="/consultations/translation-chat/audience" />
+          <el-button :loading="confirmationSubmitting&&confirmationSubmitAction==='chat'" :disabled="confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.order_no" @click="handleConfirmConsultation(false,true)">确认建项并发送会话</el-button>
+          <el-button type="primary" :loading="confirmationSubmitting&&confirmationSubmitAction==='chat-email'" :disabled="confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.can_send||!confirmationForm.toUserIds.length" @click="handleConfirmConsultation(true,true)">确认建项并发送会话和邮件</el-button>
+        </template>
       </template>
     </DraggableFormDialog>
     <DraggableFormDialog v-model="analysisVisible" title="新咨询数据分析" width="min(1280px, calc(100vw - 32px))" top="5vh" class="consultation-analysis-dialog" append-to-body destroy-on-close><DataAnalysis v-if="analysisVisible"/><template #footer><el-button @click="analysisVisible=false">关闭</el-button></template></DraggableFormDialog>
@@ -1337,7 +1345,9 @@ import {
   interpretationTimeRangesError,
 } from '@/utils/consultationIntakeValidation'
 import InlineTextField from '@/components/common/InlineTextField.vue'
-import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
+import ConsultationTranslationOrders from '@/components/consultation/ConsultationTranslationOrders.vue'
+import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
+import {emptyTranslationDraft,consultationTranslationReady,temporaryTranslationNumber} from '@/utils/consultationTranslationDraft'
 import { hasPermission } from '@/utils/permission'
 import { COMMON_SUBJECT_PREFIX_OPTIONS } from '@/utils/emailSubject'
 import { createEmptyWordCountMatrix, formatWordCountMatrix, normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
@@ -1390,6 +1400,7 @@ const loading = ref(false)
 const dialogVisible = ref(false)
 const dialogTitle = ref('新增咨询')
 const formRef = ref(null)
+const translationOrdersRef=ref(null)
 const consultationEditorRef = ref(null)
 const {
   fieldSearchRef,
@@ -1411,6 +1422,7 @@ const confirmationDialogVisible = ref(false)
 const confirmationPreviewLoading = ref(false)
 const confirmationSubmitting = ref(false)
 const confirmationSubmitAction = ref('')
+const confirmationChatAudience=ref([]),confirmationChatKey=ref('')
 const formSubmitting = ref(false)
 const editorLoading = ref(false)
 const createIdempotencyKey = ref('')
@@ -1426,6 +1438,7 @@ let confirmationRecipientGroupsPromise = null
 let editorSessionId = 0
 let subClientRequestId = 0
 const confirmationContext = reactive({ mode: '', consultationId: null, consultationPayload: null, row: null, continueCreate: false })
+const confirmationSource=computed(()=>confirmationContext.consultationPayload||confirmationContext.row||{})
 const confirmationForm = reactive({
   projectName: '', subjectPrefix: '', customerOrderNo: '', managerContact: '', serviceContent: '', languagePair: '',
   emailSubject: '', emailBody: '', emailBodyHtml: '', inlineImages: [], toUserIds: [], ccUserIds: [],
@@ -1646,6 +1659,7 @@ const clearAdvancedFilters = () => {
 }
 
 const emptyProjectIntake = () => ({
+  translation_draft: emptyTranslationDraft(),
   service_content: '', language_pair: '', customer_deadline_time: '', file_type_secondary: '',
   priority: '', project_contract_type: '', project_contract_status: '', quotation_required: false,
   quotation_status: '', quotation_path: '',
@@ -1702,9 +1716,12 @@ const ensureInterpretationTimeRange = (projectIntake = form.project_intake) => {
 }
 
 const defaultForm = () => ({
+  translation_word_count_draft:null,
   id: null,
+  consultation_code: '',
   client_id: null,
   sub_client_id: null,
+  sub_client_name:'',sub_client_short_name:'',
   client_code: '',
   client_name: '',
   client_short_name: '',
@@ -1739,6 +1756,7 @@ const defaultForm = () => ({
 })
 
 const form = reactive(defaultForm())
+const selectedCustomerType=computed(()=>availableSubClients.value.find(row=>row.id===form.sub_client_id)?.customer_type||clientDetailCache[form.client_id]?.customer_type||null)
 const interpretationLocationText = computed({
   get: () => (Array.isArray(form.project_intake.locations) ? form.project_intake.locations : [])
     .filter((item) => String(item || '').trim())
@@ -1761,7 +1779,8 @@ const { beginDraft, pauseDraft, clearDraft } = useFormDraft({
   formRef,
   legacyStorageKeys: [`consultation_form_drafts:${currentUserId || 'anonymous'}`],
   applyDraft: (draft) => {
-    Object.assign(form, defaultForm(), draft)
+    const identity = { id: form.id, consultation_code: form.consultation_code, updated_at: form.updated_at }
+    Object.assign(form, defaultForm(), draft, identity)
     ++contactEditRevision
     if (!draft.contact_people?.length) form.contact_people = [{ name: '', contact_method: draft.manager_contact || '', description: '' }]
     if (!Object.prototype.hasOwnProperty.call(draft, 'manager_contact_protected')) {
@@ -1803,6 +1822,7 @@ const consultationMethodOptions = [
   { label: '电话', value: 'phone' },
   { label: '邮件', value: 'email' },
   { label: '在线咨询', value: 'online' },
+  { label: '微信', value: 'wechat' },
   { label: '上门', value: 'onsite' },
   { label: '其他', value: 'other' },
 ]
@@ -1821,6 +1841,7 @@ const consultationMethodDetailPlaceholder = (method) => (
     : '可补充具体号码、邮箱、平台或联系人（选填）'
 )
 const normalizeConsultationMethod = (value, detail = '') => {
+  if (value === '微信') return { method: 'wechat', custom: detail || '' }
   if (!value || consultationMethodLabels[value]) {
     return { method: value || '', custom: detail || '' }
   }
@@ -2062,6 +2083,7 @@ const validateConsultationStatus = (_rule, value, callback) => {
 }
 
 const rules = {
+  'project_intake.translation_draft': [{validator:(_rule,_value,done)=>{const message=form.status===CONFIRMED_CONSULTATION_STATUS&&isTranslationConsultationType(form.consultation_type)&&!detailCache[form.id]?.translation_project_id?consultationTranslationReady(form.project_intake):'';done(message?new Error(message):undefined)},trigger:'change'}],
   client_name: [{ required: true, pattern: /\S/, message: '请输入客户全称', trigger: ['blur','change'] }],
   client_short_name: [{ required: true, pattern: /\S/, message: '请输入客户简称', trigger: 'blur' }],
   status: [{ required: true, message: '请选择咨询状态', validator: validateConsultationStatus, trigger: 'change' }],
@@ -2240,8 +2262,10 @@ const searchClientsByShortName = async (queryString, cb) => {
 
 // 用户从下拉列表选中了已有客户
 const handleExistingClientSelect = (item) => {
+  clientDetailCache[item.id]=item
   form.client_id = item.id
   form.sub_client_id = null
+  form.sub_client_name='';form.sub_client_short_name=''
   form.client_name = item.client_name
   form.client_code = item.client_code || ''
   form.client_short_name = item.client_short_name || ''
@@ -2272,6 +2296,8 @@ function handleSubClientContactsChange(value) {
   ++contactEditRevision
   if (!form.client_id) return
   const owner = value ? availableSubClients.value.find(item => item.id === value) : clientDetailCache[form.client_id]
+  form.sub_client_name=value?owner?.client_name||'':''
+  form.sub_client_short_name=value?owner?.client_short_name||'':''
   if (owner) setConsultationContacts(owner)
   else void loadSubClients(form.client_id)
 }
@@ -2304,6 +2330,7 @@ const handleClientNameInput = () => {
   const hadSelectedClient = !!form.client_id
   form.client_id = null
   form.sub_client_id = null
+  form.sub_client_name='';form.sub_client_short_name=''
   form.client_code = ''
   availableSubClients.value = []
   form.manager_contact_protected = false
@@ -2319,6 +2346,7 @@ const handleClientShortNameInput = (value) => {
   const hadSelectedClient = !!form.client_id
   form.client_id = null
   form.sub_client_id = null
+  form.sub_client_name='';form.sub_client_short_name=''
   form.client_code = ''
   availableSubClients.value = []
   form.manager_contact_protected = false
@@ -2333,6 +2361,7 @@ const handleClientShortNameClear = () => {
   const hadSelectedClient = !!form.client_id
   form.client_id = null
   form.sub_client_id = null
+  form.sub_client_name='';form.sub_client_short_name=''
   form.client_code = ''
   availableSubClients.value = []
   form.client_short_name = ''
@@ -2453,6 +2482,7 @@ const buildPayload = () => {
   const payload = {
     client_id: form.client_id,
     sub_client_id: toNullable(form.sub_client_id),
+    sub_client_name:form.sub_client_name?.trim()||null,sub_client_short_name:form.sub_client_short_name?.trim()||null,
     client_code: form.client_code?.trim() || null,
     client_name: form.client_name?.trim() || null,
     client_short_name: form.client_short_name?.trim() || null,
@@ -2569,14 +2599,17 @@ const fillFormByRow = (row) => {
   }
   Object.assign(form, {
     id: row.id,
+    translation_word_count_draft:null,
+    consultation_code: row.consultation_code || '',
     client_id: row.client_id || null,
     sub_client_id: row.sub_client_id || null,
+    sub_client_name:row.sub_client_name||'',sub_client_short_name:row.sub_client_short_name||'',
     client_code: row.client_code || '',
     client_name: row.client_name || '',
     client_short_name: row.client_short_name || '',
     manager_contact: row.manager_contact || '',
     manager_contact_protected: Boolean(row.manager_contact?.trim()),
-    contact_people: row.contact_people?.length ? row.contact_people.map(item => ({ ...item })) : [{ name: '', contact_method: row.manager_contact || '', description: '' }],
+    contact_people: row.contact_people?.length ? row.contact_people.map(item => ({ ...item })) : [{ name: row.contact_name || '', contact_method: row.manager_contact || '', description: '' }],
     contact_people_updated_at: row.contact_people_updated_at || null,
     contact_name: row.contact_name || '',
     customer_order_no: row.customer_order_no || '',
@@ -2608,6 +2641,7 @@ const fillFormByRow = (row) => {
 }
 
 const handleEdit = async (row) => {
+  pauseDraft()
   editorSessionId += 1
   const sessionId = editorSessionId
   subClientRequestId += 1
@@ -2615,11 +2649,12 @@ const handleEdit = async (row) => {
   dialogTitle.value = '编辑咨询'
   clearFieldSearch()
   personnelAssignmentExpanded.value = false
+  // 打开表单前先确定编辑身份，避免把已有咨询当作新增记录申请并清空编号。
+  detailCache[row.id] = row
+  fillFormByRow(row)
   dialogVisible.value = true
   await nextTick()
   if (sessionId !== editorSessionId) return
-  detailCache[row.id] = row
-  fillFormByRow(row)
   editorLoading.value = false
   await nextTick()
   await beginDraft(`edit:${row.id}`)
@@ -2701,6 +2736,8 @@ const handleInlineStatusChange = async (row, newStatus) => {
 
 const handleSubmit = async (continueCreate = false) => {
   if (!formRef.value || formSubmitting.value) return
+  if(isTranslationConsultationType(form.consultation_type)&&translationOrdersRef.value?.prepareSubmit?.()===false)return
+  await nextTick()
   if (form.status === 'failed' && !form.failure_reason) {
     const result = await requestFailureReason(null)
     if (!result) return
@@ -2852,6 +2889,9 @@ const buildConfirmationProjectIntake = () => {
   if (confirmationPreview.project_type === 'translation' || isTranslationConsultationType(source.consultation_type)) {
     intake.service_content = confirmationForm.serviceContent?.trim() || null
     intake.language_pair = confirmationForm.languagePair?.trim() || null
+    intake.customer_requirement_professional=confirmationForm.professional||''
+    intake.customer_requirement_special=confirmationForm.special||''
+    if(intake.translation_draft)intake.translation_draft={...intake.translation_draft,remarks:confirmationForm.remarks||''}
     intake.word_count_matrix = serializeWordCountMatrix(intake.word_count_matrix)
   }
   return intake
@@ -2897,6 +2937,8 @@ const refreshConfirmationMailPreview = async () => {
       consultation_id: confirmationContext.consultationId || null,
       consultation_type: source.consultation_type,
       client_id: source.client_id || null,
+      sub_client_id: source.sub_client_id || null,
+      sub_client_name:source.sub_client_name||null,sub_client_short_name:source.sub_client_short_name||null,
       client_short_name: source.client_short_name || null,
       manager_contact: confirmationForm.managerContact?.trim() || null,
       project_name: confirmationForm.projectName?.trim() || null,
@@ -2946,6 +2988,13 @@ const openMailProfile = () => {
 }
 
 const openConfirmationDialog = async ({ mode, consultationId, consultationPayload, row, previewSource, continueCreate = false }) => {
+  if(isTranslationConsultationType(previewSource?.consultation_type)){
+    if(mode==='inline'&&consultationId){previewSource=await consultationApi.getConsultation(consultationId);row=previewSource}
+    const problem=previewSource?.translation_project_id?'':consultationTranslationReady(previewSource?.project_intake)
+    if(problem){if(mode==='inline')await handleEdit(previewSource);ElMessage.warning(problem);await nextTick();await formRef.value?.validateField('project_intake.translation_draft').catch(()=>{});return}
+  }
+  confirmationChatAudience.value=[];confirmationChatKey.value=crypto.randomUUID()
+
   const { requestId, signal } = beginConfirmationPreviewRequest()
   Object.assign(confirmationContext, { mode, consultationId, consultationPayload, row, continueCreate })
   Object.assign(confirmationForm, {
@@ -2961,6 +3010,7 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
     managerContact: previewSource?.manager_contact || '',
     serviceContent: previewSource?.project_intake?.service_content || '',
     languagePair: previewSource?.project_intake?.language_pair || '',
+    professional:previewSource?.project_intake?.customer_requirement_professional||'',special:previewSource?.project_intake?.customer_requirement_special||'',remarks:previewSource?.project_intake?.translation_draft?.remarks||'',
     emailSubject: '', emailBody: '', emailBodyHtml: '', inlineImages: [], toUserIds: [], ccUserIds: [],
   })
   Object.assign(confirmationPreview, {
@@ -2976,6 +3026,8 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
         consultation_id: consultationId || null,
         consultation_type: previewSource?.consultation_type,
         client_id: previewSource?.client_id || null,
+      sub_client_id: previewSource?.sub_client_id || null,
+      sub_client_name:previewSource?.sub_client_name||null,sub_client_short_name:previewSource?.sub_client_short_name||null,
         client_short_name: previewSource?.client_short_name || null,
         manager_contact: previewSource?.manager_contact?.trim() || null,
         project_name: confirmationForm.projectName || null,
@@ -3010,7 +3062,7 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
   }
 }
 
-const handleConfirmConsultation = async (sendEmail) => {
+const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
   if (!confirmationFormRef.value) return
   const valid = await confirmationFormRef.value.validate().catch(() => false)
   if(!await confirmationNumbering.ensure()){ElMessage.error(confirmationNumbering.error.value||'请等待订单号占用完成');return}
@@ -3034,6 +3086,7 @@ const handleConfirmConsultation = async (sendEmail) => {
   }
 
   const confirmation = {
+    send_project_chat:sendChat,chat_request_key:sendChat?confirmationChatKey.value:null,chat_audience:sendChat?confirmationChatAudience.value:[],
     project_name: confirmationForm.projectName?.trim() || null,
     expected_order_no: confirmationPreview.order_no,
     subject_prefix: confirmationForm.subjectPrefix?.trim() || null,
@@ -3051,10 +3104,10 @@ const handleConfirmConsultation = async (sendEmail) => {
     email_body_html: sendEmail ? confirmationForm.emailBodyHtml || null : null,
     inline_image_ids: sendEmail ? confirmationForm.inlineImages.map(item => item.id) : [],
     idempotency_key: sendEmail
-      ? (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`)
+      ? confirmationChatKey.value
       : null,
   }
-  confirmationSubmitAction.value = sendEmail ? 'with-email' : 'project-only'
+  confirmationSubmitAction.value = sendChat?(sendEmail?'chat-email':'chat'):sendEmail?'with-email':'project-only'
   if (confirmationSubmitting.value) return
   confirmationSubmitting.value = true
   if (confirmationContext.mode === 'inline') {
@@ -3062,7 +3115,7 @@ const handleConfirmConsultation = async (sendEmail) => {
   }
   try {
     const result = confirmationContext.mode === 'create'
-      ? await consultationApi.createConfirmedConsultation(confirmationContext.consultationPayload, confirmation, {headers:confirmationNumbering.headers()})
+      ? await consultationApi.createConfirmedConsultation(confirmationContext.consultationPayload, confirmation, {headers:{...confirmationNumbering.headers(),'X-Idempotency-Key':createIdempotencyKey.value}})
       : await consultationApi.updateConfirmedConsultation(
           confirmationContext.consultationId,
           confirmationContext.mode === 'update' ? confirmationContext.consultationPayload : null,
@@ -3093,6 +3146,8 @@ const handleConfirmConsultation = async (sendEmail) => {
     }
     if (sendEmail && result?.mail) confirmationBodyEditorRef.value?.markImagesSaved()
     confirmationDialogVisible.value = false
+    if(result?.delivery_errors?.length)ElMessage.warning(result.delivery_errors.join('；'))
+    if(sendChat&&result?.chat?.room_id)ElMessage.success('笔译项目会话已发送')
     if (!sendEmail) {
       ElMessage.success(`${confirmationTypeLabel.value}咨询已确认，项目已生成（未发送内部邮件）`)
     } else {
@@ -3739,6 +3794,7 @@ onBeforeUnmount(() => {
 }
 
 :global(.consultation-confirmation-dialog .el-dialog__footer) {
+  display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;
   border-top: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
   box-shadow: 0 -4px 12px rgb(0 0 0 / 4%);

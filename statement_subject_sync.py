@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import inspect
 
 KEY = 'statement_subject_defaults'
+from statement_subjects import subject_key as resolve_subject
 
 
 def read(db, client_id, sub_client_id=None):
@@ -25,7 +26,7 @@ def apply(db, payload, subject_key, sub_client_id=None, *, only_new=False):
     if subject_key is None:
         defaults.pop(scope, None)
         _, company = source.statement_company_settings(db)
-        subject_key = next((key for key, (_, name) in SUBJECTS.items() if name == company), None)
+        subject_key = resolve_subject(company)
         if subject_key is None:
             return
     else:
@@ -61,3 +62,29 @@ def write(db, user, client_id, subject_key, sub_client_id=None):
 def apply_defaults(db, payload):
     for scope, subject_key in list(payload.get(KEY, {}).items()):
         apply(db, payload, subject_key, None if scope == 'client' else scope, only_new=True)
+
+
+def fill_empty_materials(db, payload, board_ids):
+    """生成时补齐缺失的整组主体资料，不覆盖已有的单据专用资料。"""
+    from invoice_parties import SUBJECTS
+    import customer_statements as source
+    if not source.private_statement_settings_available():
+        return []
+    changes = []
+    for board in payload['boards']:
+        fields = board['fields']
+        if board['id'] not in board_ids or any(fields.get(key) for key in source.PRIVATE_STATEMENT_FIELDS):
+            continue
+        subject_key = resolve_subject(fields.get('company'), fields.get('subject_key'))
+        if subject_key is None:
+            continue
+        settings, _ = source.statement_company_settings(db, subject_key)
+        if settings is None:
+            continue
+        values = {key: getattr(settings, key) for key in source.PRIVATE_STATEMENT_FIELDS}
+        if not any(values.values()):
+            continue
+        changes.append({'board_id': board['id'], 'subject_key': subject_key,
+                        'fields': {key: {'before': fields.get(key), 'after': value} for key, value in values.items()}})
+        fields.update(values, subject_key=subject_key, company=SUBJECTS[subject_key][1])
+    return changes

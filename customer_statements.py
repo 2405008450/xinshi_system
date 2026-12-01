@@ -31,6 +31,7 @@ import crud
 import translation_customer_finance as finance
 from customer_statement_defaults import CustomerStatementDefault, CustomerTranslationFinanceDefault, finance_defaults_ready, write_finance_defaults
 from invoice_parties import SUBJECTS, SubjectKey
+from statement_subjects import subject_key as resolve_statement_subject, company_name as statement_company_name
 
 COMPANIES = tuple(name for _, name in SUBJECTS.values())
 COMPANY = COMPANIES[0]
@@ -165,8 +166,11 @@ def settings_value(row, company=COMPANY):
 
 def statement_company_settings(db, subject_key=None):
     legacy = db.get(CustomerStatementCompany, 'company')
-    default_company = legacy.company if legacy and legacy.company in COMPANY_KEYS else COMPANY
-    company = SUBJECTS[subject_key][1] if subject_key else default_company
+    default_company = statement_company_name(legacy.company) if legacy else COMPANY
+    if default_company not in COMPANY_KEYS:default_company=COMPANY
+    key=resolve_statement_subject(subject_key) if subject_key else None
+    if subject_key and key is None:raise HTTPException(422,'请选择有效的对账单主体')
+    company = SUBJECTS[key][1] if key else default_company
     row = db.get(CustomerStatementSettings, 'company' if company == default_company else COMPANY_KEYS[company])
     return row, company
 
@@ -829,9 +833,9 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
     sums={}
     for row in rows:
         if row.get('counted_in_total',True) and row['subtotal'] is not None:sums[row['currency']]=sums.get(row['currency'],Decimal(0))+Decimal(row['subtotal'])
-    subject=db.get(CustomerStatementCompany,'company')
+    _,company=statement_company_settings(db)
     private_settings=private_statement_settings_available()
-    result=dict(company=subject.company if subject else COMPANY,title='对账单',client_name=client.client_name or client.client_short_name,client_code=client.client_code,
+    result=dict(company=company,title='对账单',client_name=client.client_name or client.client_short_name,client_code=client.client_code,
         month=month,issue_date=business_now().date().isoformat(),scope=scope,order_display=order_display,tax_included=preference['tax_included'],rows=rows,totals={key:money(value) for key,value in sums.items()},pending=pending,
         private_settings_available=private_settings,settings={},stamp_image=None)
     if scope=='project' and project.sub_client and project.settlement_party=='sub_client':

@@ -38,9 +38,9 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
-const props=defineProps({modelValue:Boolean,projects:{type:Array,default:()=>[]},query:{type:Object,default:()=>({})},draftProject:{type:Object,default:null},draft:{type:Object,default:null},deferSave:Boolean,module:{type:String,default:'translation'}})
+const props=defineProps({modelValue:Boolean,projects:{type:Array,default:()=>[]},query:{type:Object,default:()=>({})},draftProject:{type:Object,default:null},draft:{type:Object,default:null},deferSave:Boolean,readOnly:Boolean,writePermission:{type:String,default:'projects:write'},module:{type:String,default:'translation'}})
 const emit=defineEmits(['update:modelValue','update:draft','saved'])
-const canWrite=hasPermission('projects:write')
+const canWrite=computed(()=>!props.readOnly&&hasPermission(props.writePermission||'projects:write'))
 const isInterpretation=computed(()=>props.module==='interpretation')
 const currencyOptions=computed(()=>isInterpretation.value?interpretationCurrencies:['CNY','USD','HKD','EUR','GBP','JPY'])
 const defaultTitle=()=>isInterpretation.value?'口译服务报价单':'翻译服务报价单'

@@ -55,7 +55,7 @@
           @cycle-size="cycleWorkspaceSize"
           @resize="setWorkspaceSize"
           @fullscreen="openFullscreen"
-          @pin="pinChat()"
+          @pin="pinDesktopChat()"
           @toggle-maximize="toggleWorkspaceMaximize"
           @normal-size="normalWorkspace"
           @toggle-layout="setLayout('float')"
@@ -70,7 +70,7 @@
         />
       </div>
 
-      <div v-if="tiled" class="chat-tile-toolbar">
+      <div v-if="tiled" ref="tileToolbar" class="chat-tile-toolbar">
         <strong>{{ state.tileMode === 'medium' ? '中窗' : '小窗' }}平铺 · {{ tileWindows.length }}/{{ state.tileMode === 'medium' ? 3 : 6 }}</strong>
         <el-button size="small" @click="multiPicker.open(state.tileMode)">选择会话</el-button>
         <el-button size="small" @click="multiPicker.open(state.tileMode === 'small' ? 'medium' : 'small')">切换{{ state.tileMode === 'small' ? '中窗' : '小窗' }}</el-button>
@@ -89,7 +89,7 @@
         :style="[windowStyle(chatWindow),windowGroupStyle(chatWindow)]"
         @mousedown="onWindowMouseDown(chatWindow)"
       >
-        <WindowFrameHandles v-if="state.layout!=='workspace'" :ref="el=>el?windowFrames.set(chatWindow.key,el):windowFrames.delete(chatWindow.key)" @change="rect=>resizeChatRect(chatWindow,rect)" />
+        <WindowFrameHandles v-if="state.layout!=='workspace' && !tiled" :ref="el=>el?windowFrames.set(chatWindow.key,el):windowFrames.delete(chatWindow.key)" @change="rect=>resizeChatRect(chatWindow,rect)" />
         <header
           v-if="state.layout !== 'workspace'"
           class="project-chat-window__header"
@@ -129,7 +129,7 @@
             <ChatConversationParticipants menu-layout v-if="['translation', 'discussion'].includes(chatWindow.projectType)" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
             </ChatConversationMore>
             <span class="chat-header-divider" />
-            <el-button v-if="!isCompactScreen" link aria-label="固定小窗" title="固定当前小窗，边聊边工作" @click="pinChat(chatWindow.key)"><el-icon><ChatPinIcon /></el-icon></el-button>
+            <el-button v-if="!isCompactScreen" link aria-label="桌面置顶会话" title="桌面置顶：切换软件或浏览器标签页仍可聊天" @click="pinDesktopChat(chatWindow.key)"><el-icon><ChatPinIcon /></el-icon></el-button>
             <el-button link aria-label="关闭当前会话" title="关闭当前会话，保留聊天记录" @click="closeChat(chatWindow.key)"><el-icon><CircleClose /></el-icon></el-button>
 
           </div>
@@ -164,42 +164,8 @@
       </div>
       <ChatMultiWindowPicker ref="multiPicker" :sessions="sessions" />
 
-      <div v-if="minimizedWindows.length || showWorkspaceTask || hasExtraTasks" class="project-chat-dock__taskbar">
-        <div v-if="minimizedWindows.length || showWorkspaceTask" class="project-chat-dock__chat-tasks">
-          <button
-            v-if="showWorkspaceTask"
-            type="button"
-            class="project-chat-task"
-            title="恢复沟通"
-            @click="restoreWorkspace"
-          >
-            <el-icon><ChatDotRound /></el-icon>
-            <span>沟通</span>
-            <span v-if="workspaceUnread" class="project-chat-task__unread">
-              {{ workspaceUnread > 99 ? '99+' : workspaceUnread }}
-            </span>
-          </button>
-          <div
-            v-for="chatWindow in minimizedWindows"
-            :key="chatWindow.key"
-            class="project-chat-task project-chat-task--closable"
-          >
-          <button
-            type="button"
-            class="project-chat-task__restore"
-            :title="`恢复 ${chatWindow.title}`"
-            @click="restoreChat(chatWindow.key)"
-          >
-            <el-icon><ChatDotRound /></el-icon>
-            <span>{{ chatWindow.title }}</span>
-            <span v-if="chatWindow.subtitle" class="project-chat-task__subtitle">{{ chatWindow.subtitle }}</span>
-            <span v-if="chatWindow.mentionUnread" class="project-chat-task__unread">
-              {{ chatWindow.mentionUnread > 99 ? '99+' : chatWindow.mentionUnread }}
-            </span>
-          </button>
-          <button type="button" class="project-chat-task__close" :aria-label="`关闭会话 ${chatWindow.title}`" :title="`关闭 ${chatWindow.title}`" @click.stop="closeChat(chatWindow.key)">×</button>
-          </div>
-        </div>
+      <div v-if="minimizedTaskRows.length || hasExtraTasks" class="project-chat-dock__taskbar" :style="{zIndex:taskbarZ}">
+        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="restoreMinimizedTask" @close="closeMinimizedTask" @display="setTaskbarDisplay"/>
         <slot name="tasks" />
       </div>
     </div>
@@ -208,6 +174,7 @@
 
 <script setup>
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
+import ChatMinimizedTasks from './ChatMinimizedTasks.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
 import ChatMultiWindowPicker from './ChatMultiWindowPicker.vue'
 import { chatTileLayout } from '@/utils/chatTiling'
@@ -218,6 +185,7 @@ import ProjectChatPanel from '@/components/ProjectChatPanel.vue'
 import { chatRequest } from '@/api/projectChat'
 import { filterClosedSessions, mentionUnreadCount } from '@/utils/chatSessionList'
 import { ElMessage } from 'element-plus'
+import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
@@ -251,6 +219,7 @@ useChatNotifications()
 
 const {
   state,
+  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,setTaskbarDisplay,minimizeSingleChat,
   exitTiling,
   duplicateChat,
   openChat,
@@ -288,22 +257,41 @@ const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMention
 watch(followed, syncClosedSessionCatalog, { immediate: true })
 
 const COMPACT_SCREEN_WIDTH = 768
-const workspaceRect=ref(null)
+const workspaceRect=computed({get:()=>state.workspaceRect,set:value=>{state.workspaceRect=value}})
 const workspaceFrame=ref(),windowFrames=new Map()
 function resizeWorkspaceRect(rect){focusWorkspace();workspaceRect.value=rect;state.workspaceX=rect.x;state.workspaceY=rect.y}
 function resizeChatRect(chat,rect){if(tiled.value)state.tileMode='';focusChat(chat.key);setFloatRect(chat.key,rect)}
 function normalWorkspace(){const active=state.activeKey;workspaceRect.value=null;if(state.workspaceMaximized)toggleWorkspaceMaximize();else setWorkspaceSize(state.workspaceSize);if(state.layout==='float'&&active)restoreChat(active)}
-watch(()=>state.workspaceMaximized,()=>{workspaceRect.value=null})
-watch(()=>state.workspaceSize,()=>{workspaceRect.value=null})
+
+
 
 const isCompactScreen = ref(false)
 const viewportSize = ref({ width: window.innerWidth, height: window.innerHeight })
 const multiPicker = ref(null)
+async function pinDesktopChat(key=state.activeKey){
+  const chat=state.windows.find(item=>item.key===key)
+  if(!chat)return
+  try{await openDesktopChat({...chat,width:state.latestFloatRect?.width,height:state.latestFloatRect?.height,onMinimize:()=>{if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))minimizeSingleChat(chat.key)}})}
+  catch(error){ElMessage.warning(error.message||'桌面置顶窗口未能打开，请重试')}
+}
+const minimizedTaskRows=computed(()=>getMinimizedTasks().map(task=>{
+  const keys=new Set(task.keys.map(key=>state.windows.find(row=>row.key===key)).filter(Boolean).map(row=>row.conversationKey||row.key))
+  return {...task,mentionUnread:mentionUnreadCount(sessions.value.filter(row=>keys.has(row.key)))}
+}))
+const taskbarZ=computed(()=>Math.max(state.workspaceZ,...state.windows.map(item=>item.zIndex||0))+1)
 const tiled = computed(() => state.layout === 'float' && !!state.tileMode)
+const tileToolbar=ref(null),tileToolbarHeight=ref(48)
+let tileToolbarObserver
+watch(tileToolbar,element=>{
+  tileToolbarObserver?.disconnect()
+  if(!element)return
+  const measure=()=>{tileToolbarHeight.value=Math.ceil(element.getBoundingClientRect().height)}
+  measure();tileToolbarObserver=new ResizeObserver(measure);tileToolbarObserver.observe(element)
+},{flush:'post'})
 const tileWindows = computed(() => state.windows.filter(item => !item.minimized && item.accessConfirmed !== false))
 const tileGridStyle = computed(() => {
   const layout = chatTileLayout(tileWindows.value.length, state.tileMode, viewportSize.value.width, viewportSize.value.height)
-  return { gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridAutoRows: `${layout.rowHeight}px` }
+  return { top:`${tileToolbarHeight.value}px`,gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridTemplateRows:`repeat(${layout.rows}, minmax(0, 1fr))` }
 })
 function cycleComposer(event) {
   if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || state.layout !== 'float') return
@@ -375,6 +363,7 @@ const workspaceSplitRoot = ref(null)
 const workspaceSplit = useChatWorkspaceSplit(workspaceSplitRoot, workspaceVisible, workspaceNarrow, computed(() => state.workspaceMaximized),{reservedWidth:()=>sessionPanelWidth.value})
 const sidebarWidth = computed(() => !workspaceVisible.value || workspaceNarrow.value ? 0 : workspaceSplit.width.value)
 const activeWindow = computed(() => state.windows.find(item => item.key === state.activeKey && item.accessConfirmed !== false) || null)
+const workspaceTaskTitle=computed(()=>activeWindow.value?.title||'会话')
 const sessions = computed(() => {
   const rows = followed.value.map(s => ({ ...s, projectType: s.kind, opened: state.windows.some(w => (w.conversationKey || w.key) === s.key) }))
   for (const item of state.windows) {
@@ -612,7 +601,7 @@ const enforceSoloWindow = () => {
   const expanded = state.windows
     .filter(item => !item.minimized)
     .sort((left, right) => right.lastActiveOrder - left.lastActiveOrder)
-  expanded.slice(1).forEach((item) => { item.minimized = true })
+  expanded.slice(1).forEach((item) => minimizeSingleChat(item.key))
 }
 
 const syncViewportState = () => {
@@ -643,6 +632,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  tileToolbarObserver?.disconnect()
   stopDrag()
   window.removeEventListener('resize', syncViewportState)
   document.removeEventListener('app-dialog-opened', onBusinessDialogOpened)
@@ -949,9 +939,18 @@ onBeforeUnmount(() => {
 <style scoped>
 .chat-tile-toolbar{position:fixed;inset:0 0 auto 0;min-height:46px;box-sizing:border-box;padding:7px 10px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;background:white;border-bottom:1px solid #cbd5e1;pointer-events:auto;z-index:3}
 .chat-tile-toolbar strong{font-size:13px}.chat-tile-toolbar>span{font-size:11px;color:#64748b}.chat-tile-toolbar .el-button{margin:0}
-.chat-tile-grid{position:fixed;inset:78px 0 0;display:grid;align-content:start;gap:10px;padding:10px;overflow:auto;box-sizing:border-box;pointer-events:auto;background:#e8edf4}
+.chat-tile-grid{position:fixed;inset:48px 0 0;display:grid;gap:10px;padding:10px;overflow:hidden;box-sizing:border-box;pointer-events:auto;background:#e8edf4}
 .chat-tile-grid .project-chat-window{box-sizing:border-box;box-shadow:0 2px 8px #0f172a12}
 .chat-tile-grid .project-chat-window:focus-within{outline:2px solid #3b82f6;outline-offset:-2px}
+.chat-tile-grid .project-chat-window__header{height:102px;min-height:102px;grid-template-columns:minmax(0,1fr);grid-template-rows:24px 40px 24px;gap:2px;padding:4px 8px;flex-shrink:0;cursor:default}
+.chat-tile-grid .project-chat-window__heading{height:40px}
+.chat-tile-grid .chat-fixed-window-controls,.chat-tile-grid .chat-header-command-row{height:24px}
+.chat-tile-grid .chat-fixed-window-controls>button,.chat-tile-grid .chat-header-command-row :deep(.el-button),.chat-tile-grid .chat-fixed-window-controls :deep(.el-button){height:24px;min-height:24px;width:28px;min-width:28px;padding:3px}
+.chat-tile-grid .project-chat-window__heading :deep(.chat-order-identity__title){height:20px;line-height:20px}
+.chat-tile-grid .project-chat-window__heading :deep(.chat-order-identity__details){height:18px;line-height:18px;margin-top:0}
+.chat-tile-grid :deep(.group-composer),.chat-tile-grid :deep(.discussion-chat__composer),.chat-tile-grid :deep(.chat-composer--conversation){margin:4px 8px;padding:4px 6px;max-height:48%;overflow-y:auto}
+.chat-tile-grid :deep(.group-composer textarea),.chat-tile-grid :deep(.discussion-chat__composer textarea),.chat-tile-grid :deep(.chat-composer--conversation textarea){height:36px!important;min-height:36px!important}
+.chat-tile-grid :deep(.group-compose-tools),.chat-tile-grid :deep(.group-compose-footer){margin:2px 0!important}
 .chat-tile-grid :deep(.group-composer textarea),.chat-tile-grid :deep(.chat-composer--conversation textarea){max-height:80px!important}
 .chat-multi-entry{flex:none;margin:0!important;font-size:11px;padding:6px 8px}
 @media(min-width:1000px){.chat-tile-grid{top:48px}}

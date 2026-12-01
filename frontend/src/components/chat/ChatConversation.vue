@@ -42,6 +42,7 @@
 
 <script setup>
 import {openFilePreview} from '@/utils/filePreview'
+import {chatLoadDeadline} from '@/utils/chatLoadDeadline'
 import { matchesSearch } from '@/utils/searchMatching'
 import ChatParticipantActions from './ChatParticipantActions.vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
@@ -172,7 +173,8 @@ async function startDirect(member) {
 watch(() => props.targetMessageId, id => { if (id) locate(id) })
 
 async function loadGroup() {
-  try { const data = await request(props.projectId, 'group'); if (!disposed) { Object.assign(group, data); lastRead = Math.max(lastRead, data.lastReadSequence || 0) } } catch (e) { error.value = detail(e) }
+  const controller=new AbortController()
+  try { const data = await chatLoadDeadline(()=>request(props.projectId, 'group',{signal:controller.signal}),controller); if (!disposed) { Object.assign(group, data); lastRead = Math.max(lastRead, data.lastReadSequence || 0) } } catch (e) { if(!disposed)error.value = detail(e) }
 }
 function merge(rows) {
   const merged = new Map(messages.value.map(m => [m.id, m]))
@@ -188,15 +190,16 @@ async function search() {
   if (initialized) cancelLocate()
   clearTimeout(searchTimer)
   searchController?.abort()
-  searchController = new AbortController()
+  const controller = new AbortController()
+  searchController = controller
   const version = ++generation
   loading.value = true; error.value = ''; viewingHistory.value = false
   try {
-    const data = await request(props.projectId, 'timeline', { signal: searchController.signal })
+    const data = await chatLoadDeadline(()=>request(props.projectId, 'timeline', { signal: controller.signal }),controller)
     if (version !== generation || disposed) return
     messages.value = []; visibleMessages.clear(); merge(data.items); hasEarlier.value = data.hasMore
     await bottom()
-  } catch (e) { if (version === generation && !searchController.signal.aborted) error.value = detail(e) }
+  } catch (e) { if (version === generation && (!controller.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = detail(e) }
   finally { if (version === generation) loading.value = false }
 }
 async function loadEarlier() {
@@ -231,7 +234,9 @@ async function sync() {
         if (version !== generation || disposed) return
         const incoming = data.items.filter(m => !messages.value.some(existing => existing.id === m.id))
         if (!props.active) incoming.filter(m => !m.recalledAt && m.senderUserId !== currentUserId).forEach(() => emit('unread'))
-        merge(data.items); more = data.hasMore && data.items.length > 0
+        merge(data.items)
+        // 同会话双窗收到重叠分页时，游标未前进就停止本轮补拉，避免无限请求同一页。
+        more = data.hasMore && Number(messages.value.at(-1)?.sequenceNo || 0) > after
         if (!wasBottom || !props.active) pendingNew.value += incoming.length
       }
     }
@@ -460,10 +465,11 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', foreground); window.addEventListener('focus', foreground)
   window.addEventListener('resize', closeMention)
   if (!isDirect.value) {
-    try { await annotationChatRequest(props.projectId, 'start', { method: 'post' }) }
-    catch (e) { error.value = detail(e); resolveReady(); return }
+    const controller=new AbortController()
+    try { await chatLoadDeadline(()=>annotationChatRequest(props.projectId, 'start', { method: 'post',signal:controller.signal }),controller) }
+    catch (e) { if(!disposed)error.value = detail(e); resolveReady(); return }
   }
-  await loadGroup(); await search()
+  await Promise.all([loadGroup(),search()])
   initialized = true; resolveReady()
   if (props.targetMessageId) await locate(props.targetMessageId)
   if (!disposed) syncTimer = setInterval(() => { sync(); loadGroup(); scheduleRead() }, 12000)

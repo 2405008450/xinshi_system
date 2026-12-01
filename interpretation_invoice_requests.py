@@ -27,7 +27,7 @@ def request_storage(db,target,create=False):
     return row
 
 
-def preview(db,user,target):
+def preview(db,user,target,subject_key=None):
     finance.permission(db,user,'project')
     if MODULE.get()=='interpretation':scope=finance.get_invoice(target,db=db,user=user)
     else:
@@ -38,8 +38,9 @@ def preview(db,user,target):
         if not item['client_id']:raise HTTPException(422,'请先为项目关联客户')
         info=profile(db,UUID(item['client_id']),UUID(item['sub_client_id']) if item['sub_client_id'] else None)
         item.update(buyer_group=item['sub_client_id'] or item['client_id'],buyer_options=info['parties'] or [info['party']],buyer=info['party'],default_subject=info['subject_key'],invoice_type=info['invoice_type'])
-    config=batch_settings(db)
-    return dict(projects=items,mode=scope['mode'],month=scope['month'],client_name=scope['client_name'],subjects=[subject(db,key) for key in SUBJECTS],settings_revision=config['revision'],recipients=[item for item in config['users'] if item['id'] in config['user_ids']])
+    config=batch_settings(db,subject_key)
+    from invoice_workflow import recipient_settings_by_subject
+    return dict(recipient_settings=recipient_settings_by_subject(db),projects=items,mode=scope['mode'],month=scope['month'],client_name=scope['client_name'],subjects=[subject(db,key) for key in SUBJECTS],settings_revision=config['revision'],recipients=[item for item in config['users'] if item['id'] in config['user_ids']])
 
 
 def value(request,user):
@@ -97,7 +98,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     if existing:
         if existing['created_by']!=str(user.id) or existing['submission']!=submission:raise HTTPException(409,'发送标识不匹配')
         return value(existing,user)
-    snapshot=preview(db,user,target)
+    snapshot=preview(db,user,target,data.subject_key)
     if not snapshot['projects']:raise HTTPException(422,'当前结算范围没有需开发票项目，请先确认发票需求')
     if data.settings_revision!=snapshot['settings_revision'] or {str(uid) for uid in data.expected_user_ids}!={item['id'] for item in snapshot['recipients']}:raise HTTPException(409,'开票接收人设置已变化，请重新加载')
     if data.project_revisions!={item['id']:item['revision'] for item in snapshot['projects']}:raise HTTPException(409,'项目开票资料已变化，请重新加载')

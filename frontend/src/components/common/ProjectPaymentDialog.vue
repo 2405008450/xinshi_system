@@ -1,5 +1,5 @@
 <template>
-  <component :is="embedded ? 'section' : DraggableFormDialog" v-bind="dialogProps"
+  <component :is="embedded ? 'section' : DraggableFormDialog" v-bind="dialogProps" :invoice-guidance="!embedded&&!ledgerOnly"
     @update:model-value="emit('update:modelValue',$event)">
     <template v-if="!embedded" #header>
       <DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :copyable-title="!!scopeOrder"

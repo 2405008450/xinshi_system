@@ -156,6 +156,8 @@ const eventSource=`invoice-selection-${Math.random()}`
 const special = computed(() => form.type.endsWith('_special'))
 const taxRate=computed(()=>special.value?(form.subject==='guangzhou'?6:form.rate):null)
 const canSaveSelection=computed(()=>!loading.value&&!!form.type&&!!form.subject)
+function applyRecipientSubject(){const selected=preview.value?.recipient_settings?.[form.subject];if(selected){preview.value.recipients=selected.recipients;preview.value.settings_revision=selected.settings_revision}}
+watch(()=>form.subject,applyRecipientSubject)
 const canSend = computed(() => canSaveSelection.value && (!special.value || taxRate.value) && preview.value?.recipients.length)
 const mixedSelection=computed(()=>{
   const rows=preview.value?.projects||[]
@@ -217,6 +219,7 @@ async function load({preserveSelection=false}={}) {
       const result=await api.post('/invoice-workflow/requests/preview', {project_ids:props.projectIds,statement_refs:props.statementRefs,settlement_scope:settlementScope.value}, {timeout:60000})
       if(sequence!==loadingSequence)return
       preview.value=result
+      applyRecipientSubject()
       if(!preserveSelection&&selectionSignature()===initialSelection){
         const subjects=new Set(preview.value.projects.map(row=>row.default_subject))
         const types=new Set(preview.value.projects.map(row=>row.invoice_selection?.invoice_type||'electronic_normal'))

@@ -68,21 +68,34 @@ def directory(db):
              'department':person.department or '', 'customer_department':person.id in customers} for person in users]
 
 
-def settings(db):
+def settings(db,subject_key=None):
     require_ready(db);people=directory(db);allowed={person['id'] for person in people}
-    row=db.get(InvoiceSettings,'invoice')
+    if subject_key is not None and subject_key not in ('guangzhou','shenzhen','shanghai'):raise HTTPException(422,'请选择有效的开票主体')
+    row=db.get(InvoiceSettings,'invoice:'+subject_key) if subject_key else None
+    inherited=bool(subject_key and row is None)
+    if row is None:row=db.get(InvoiceSettings,'invoice')
     ids = list(row.user_ids) if row and row.user_ids is not None else [
         person['id'] for person in people if person['name'].strip() == '熊旺'
         or person['username'].casefold() in {'熊旺', 'sales3@xinshifanyi.com.cn'}
     ]
-    return {'user_ids':[uid for uid in ids if uid in allowed],'users':people,'revision':row.revision if row else 0,'rule_based':not row or row.user_ids is None}
+    return {'user_ids':[uid for uid in ids if uid in allowed],'users':people,'revision':row.revision if row else 0,'rule_based':not row or row.user_ids is None,'inherited':inherited,'subject_key':subject_key,'scope_revision':0 if inherited else row.revision if row else 0}
 
 
-def batch_settings(db):
-    config = settings(db)
+def batch_settings(db,subject_key=None):
+    config = settings(db,subject_key)
+    if subject_key and not config['inherited']:return config
     test_ids = [person['id'] for person in config['users'] if person['username'] == TEST_RECIPIENT_USERNAME]
     config['user_ids'] = list(dict.fromkeys(config['user_ids'] + test_ids))
     return config
+
+
+def recipient_settings_by_subject(db):
+    result={}
+    for key in ('guangzhou','shenzhen','shanghai'):
+        config=batch_settings(db,key)
+        result[key]={'settings_revision':config['revision'],
+                     'recipients':[person for person in config['users'] if person['id'] in config['user_ids']]}
+    return result
 
 
 class SettingsWrite(BaseModel):
@@ -313,7 +326,7 @@ def send_batch(db, actor, payload):
             raise HTTPException(422, '专票税率须匹配开票主体：广州 6%，深圳或上海 1% / 3%')
     elif payload.tax_rate is not None:
         raise HTTPException(422, '普票无需选择专票税率')
-    config = batch_settings(db)
+    config = batch_settings(db,payload.subject_key)
     if config['revision'] != payload.settings_revision or set(config['user_ids']) != {str(uid) for uid in payload.expected_user_ids}:
         raise HTTPException(409, '开票接收人设置已更新，请重新打开后核对')
     issuer = subject(db, payload.subject_key)
@@ -438,7 +451,7 @@ def send_request(db,actor,payload):
     if previous:
         if previous.created_by!=actor.id or previous.project_id!=project.id:raise HTTPException(409,'需求发送标识不匹配')
         return request_value(previous)
-    config=settings(db)
+    config=settings(db,payload.subject_key)
     if config['revision']!=payload.settings_revision or set(config['user_ids'])!={str(uid) for uid in payload.expected_user_ids}:
         raise HTTPException(409,'开票负责人设置已更新，请重新打开后核对')
     if not config['user_ids']:raise HTTPException(422,'请在财务设置选择开票负责人')
@@ -487,8 +500,8 @@ BATCH_WRITE = require_any_permission('projects:write','finance:write')
 
 
 @router.get('/settings')
-def read_settings(db=Depends(get_db),actor=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write','system:users:write'))):
-    return settings(db)
+def read_settings(subject_key:Literal['guangzhou','shenzhen','shanghai']|None=None,db=Depends(get_db),actor=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write','system:users:write'))):
+    return settings(db,subject_key)
 
 
 @router.post('/settings/test-recipient', status_code=201)
@@ -529,6 +542,7 @@ def preview_batch(payload: BatchSelection, db=Depends(get_db), actor=Depends(BAT
     apply_party_choices(projects,payload.client_party_choices)
     return {'statements':documents,'projects': projects, 'customer_groups': customer_groups(projects),
             'subjects': [subject(db, key) for key in SUBJECTS],
+            'recipient_settings':recipient_settings_by_subject(db),
             'settings_revision': config['revision'],
             'recipients': [user for user in config['users'] if user['id'] in config['user_ids']]}
 
@@ -543,13 +557,14 @@ def create_batch(payload: BatchWrite, db=Depends(get_db), actor=Depends(BATCH_WR
 
 
 @router.put('/settings')
-def update_settings(payload:SettingsWrite,db=Depends(get_db),actor=Depends(require_any_permission('projects:write','finance:write','system:users:write'))):
-    current=settings(db);allowed={person['id'] for person in current['users']}
+def update_settings(payload:SettingsWrite,subject_key:Literal['guangzhou','shenzhen','shanghai']|None=None,db=Depends(get_db),actor=Depends(require_any_permission('projects:write','finance:write','system:users:write'))):
+    current=settings(db,subject_key);allowed={person['id'] for person in current['users']}
     if len(set(payload.user_ids))!=len(payload.user_ids) or any(str(uid) not in allowed for uid in payload.user_ids):raise HTTPException(422,'请从在用公司人员中选择负责人，不能重复')
-    row=db.query(InvoiceSettings).filter_by(key='invoice').with_for_update().populate_existing().first()
+    key='invoice:'+subject_key if subject_key else 'invoice'
+    row=db.query(InvoiceSettings).filter_by(key=key).with_for_update().populate_existing().first()
     if payload.revision!=(row.revision if row else 0):raise HTTPException(409,'财务设置已更新，请重新加载')
-    if row is None:row=InvoiceSettings(key='invoice',revision=0);db.add(row)
-    row.user_ids=[str(uid) for uid in payload.user_ids];row.revision+=1;row.updated_by=actor.id;row.updated_at=business_now();db.commit();return settings(db)
+    if row is None:row=InvoiceSettings(key=key,revision=0);db.add(row)
+    row.user_ids=[str(uid) for uid in payload.user_ids];row.revision+=1;row.updated_by=actor.id;row.updated_at=business_now();db.commit();return settings(db,subject_key)
 
 
 @router.post('/requests')

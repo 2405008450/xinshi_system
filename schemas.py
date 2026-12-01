@@ -485,6 +485,8 @@ class ConsultationBase(BaseModel):
     follow_up_person_id: Optional[UUID] = None
 
 class ConsultationCreate(ConsultationBase):
+    sub_client_name: Optional[str] = Field(default=None,max_length=255)
+    sub_client_short_name: Optional[str] = Field(default=None,max_length=100)
     failure_reason: Optional[FailureReasonInput] = None
     contact_people: Optional[list[ClientContactPersonInput]] = Field(default=None, max_length=100)
     contact_people_updated_at: Optional[datetime] = None
@@ -494,6 +496,8 @@ class ConsultationCreate(ConsultationBase):
     manager_contact: Optional[str] = None
 
 class ConsultationUpdate(BaseModel):
+    sub_client_name: Optional[str] = Field(default=None,max_length=255)
+    sub_client_short_name: Optional[str] = Field(default=None,max_length=100)
     failure_reason: Optional[FailureReasonInput] = None
     contact_people: Optional[list[ClientContactPersonInput]] = Field(default=None, max_length=100)
     contact_people_updated_at: Optional[datetime] = None

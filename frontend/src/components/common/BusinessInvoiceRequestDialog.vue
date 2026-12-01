@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" class="business-invoice-request" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
+  <DraggableFormDialog :model-value="modelValue" invoice-guidance class="business-invoice-request" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="开票需求／发票回执" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="body" v-loading="busy">
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
@@ -43,6 +43,8 @@ const props=defineProps({modelValue:Boolean,projectId:String,requestId:String,mo
 const body=ref(),busy=ref(false),uploading=ref(false),error=ref(''),preview=ref(null),request=ref(null),history=ref([])
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const draft=reactive({subject_key:'guangzhou',invoice_type:'electronic_normal',tax_rate:6,buyer_choices:{},note:''}),upload=reactive({project_id:'',proofs:'',invoice_status:'issued'})
+function applyRecipientSubject(){const selected=preview.value?.recipient_settings?.[draft.subject_key];if(selected){preview.value.recipients=selected.recipients;preview.value.settings_revision=selected.settings_revision}}
+watch(()=>draft.subject_key,applyRecipientSubject)
 const types=[{value:'electronic_normal',label:'电子普通发票'},{value:'electronic_special',label:'电子专用发票'},{value:'paper_normal',label:'纸质普通发票'},{value:'paper_special',label:'纸质专用发票'}]
 const buyers=computed(()=>[...new Map((preview.value?.projects||[]).map(row=>[row.buyer_group,row])).values()])
 const money=value=>Object.entries(value||{}).map(([code,total])=>code+' '+total).join(' / ')||'含税金额待补'
@@ -51,6 +53,6 @@ let key
 async function perform(fn){busy.value=true;error.value='';try{await fn()}catch(e){error.value=getLocalizedErrorMessage(e,'开票需求操作失败')}finally{busy.value=false}}
 async function send(){await perform(async()=>{request.value=await api.post(`${path}/project/${props.projectId}/send`,{...draft,tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,settings_revision:preview.value.settings_revision,expected_user_ids:preview.value.recipients.map(row=>row.id),project_revisions:Object.fromEntries(preview.value.projects.map(row=>[row.id,row.revision])),idempotency_key:key},{params:{module:props.module}});emit('saved')})}
 async function act(action,data={}){await perform(async()=>{request.value=await api.post(`${path}/request/${request.value.id}`,{revision:request.value.revision,action,...data},{params:{module:request.value.module||props.module}});emit('saved')})}
-watch(()=>[props.modelValue,props.projectId,props.requestId],async([open])=>{if(!open)return;clearFieldSearch();request.value=null;preview.value=null;history.value=[];key=crypto.randomUUID();await perform(async()=>{if(props.requestId){request.value=await api.get(`${path}/request/${props.requestId}`);return}const [data,old]=await Promise.all([api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module}}),api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module}})]);preview.value=data;history.value=old.items;draft.buyer_choices=Object.fromEntries(data.projects.map(row=>[row.buyer_group,0]));draft.note=''})},{immediate:true})
+watch(()=>[props.modelValue,props.projectId,props.requestId],async([open])=>{if(!open)return;clearFieldSearch();request.value=null;preview.value=null;history.value=[];key=crypto.randomUUID();await perform(async()=>{if(props.requestId){request.value=await api.get(`${path}/request/${props.requestId}`);return}const [data,old]=await Promise.all([api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module}}),api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module}})]);preview.value=data;applyRecipientSubject();history.value=old.items;draft.buyer_choices=Object.fromEntries(data.projects.map(row=>[row.buyer_group,0]));draft.note=''})},{immediate:true})
 </script>
 <style>.business-invoice-request{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-invoice-request>.el-dialog__header,.business-invoice-request>.el-dialog__footer{flex:none}.business-invoice-request>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.business-invoice-request>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>

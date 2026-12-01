@@ -2,6 +2,12 @@
 const base='/help/20261129/'
 const shot=(name,caption)=>({src:base+name,alt:caption,caption:caption+'（演示数据，点击图片放大）'})
 export const helpScreenshotCatalog={
+ taskExpanded:{src:'/help/20261201/chat-tasks-expanded.jpg',alt:'会话条从右向左全部铺开',caption:'全部铺开：最先最小化的会话在右侧，后续依次向左（演示数据，点击放大）'},
+ windowEntry:{src:'/help/20261201/chat-merge-entry.jpg',alt:'独立小窗→更多→合并会话窗口',caption:'独立小窗→…→合并会话窗口（演示数据，点击放大）'},
+ mergedWindow:{src:'/help/20261201/chat-merged-workspace.jpg',alt:'合并会话工作区',caption:'合并后在左侧切换会话，右侧显示当前聊天（演示数据，点击放大）'},
+ taskPartial:{src:'/help/20261201/chat-tasks-partial.jpg',alt:'最小化条显示方式',caption:'右下角→显示方式→全部铺开、完全折叠或部分折叠（演示数据，点击放大）'},
+ taskCollapsed:{src:'/help/20261201/chat-tasks-collapsed.jpg',alt:'折叠会话名单',caption:'完全折叠显示数量；点击可按会话名称恢复或关闭（演示数据，点击放大）'},
+ sixWindows:{src:'/help/20261201/chat-six-fit.jpg',alt:'小窗平铺六窗同屏',caption:'小窗平铺6个会话；消息在各自窗口中滚动（演示数据，点击放大）'},
  regions:shot('chat-regions.jpg','会话：从左到右为功能导航、会话分组、会话列表和聊天内容区'),
  folders:shot('chat-personal-root.jpg','会话分组：点击整行展开或折叠，自定义目录位于公共目录之后'),
  personal:shot('personal-folders.jpg','自定义：文件夹中可同时整理项目群、普通群和单聊'),
@@ -49,7 +55,7 @@ export const helpScreenshotCatalog={
  note:shot('development-note.jpg','会话→开发笔记：正文格式、截图、文件、保存与保存历史，入口按账号授权显示')
 }
 const refs={
- 会话:{'chat-start':['regions'],'chat-folders':['folders'],'chat-recent-all':['regions','closed'],'chat-favorites':['favorites','favoriteProjects'],'chat-recent-closed':['closed'],'chat-mentions':['mention','mentionMulti'],'chat-history-search':['search'],'chat-text-format':['format'],'chat-notifications':['notifications','execution'],'chat-project-events':['entry'],'chat-project-report':['report','reportRow'],'chat-personal-folders':['personal','personalCreate'],'chat-message-tags':['favoriteMessages','tagEditor','tagSave','tagFilter'],'chat-development-notes':['note']},
+ 会话:{'chat-window-modes':['windowEntry','mergedWindow','taskExpanded','taskPartial','taskCollapsed','sixWindows'],'chat-start':['regions'],'chat-folders':['folders'],'chat-recent-all':['regions','closed'],'chat-favorites':['favorites','favoriteProjects'],'chat-recent-closed':['closed'],'chat-mentions':['mention','mentionMulti'],'chat-history-search':['search'],'chat-text-format':['format'],'chat-notifications':['notifications','execution'],'chat-project-events':['entry'],'chat-project-report':['report','reportRow'],'chat-personal-folders':['personal','personalCreate'],'chat-message-tags':['favoriteMessages','tagEditor','tagSave','tagFilter'],'chat-development-notes':['note']},
  口译:{'project-basics':['requirements'],'project-name':['requirements'],'schedule-locations':['requirements'],'demand-release':['requirements'],'demand-language-count':['requirements'],'demand-office':['requirements'],'customer-requirements':['requirements'],'interpreter-arrangement':['requirements','rates'],'send-demand':['requirements'],'public-demand-execution':['notifications'],'demand-settings':['notifications'],'interpretation-settings':['requirements','entry'],'finance-unified-workflow':['financeNotes','rates'],'finance-customer-settings':['financeSettings'],'finance-period-documents':['financeSettings','financeDocuments'],'finance-payments-ledger':['payment'],'progress-tracks':['progressTypes','customerProgress'],'cancellation-review':['cancel','reasonLevels'],'statistics-current':['statistics','charts','reasonCustomers']},
  笔译:{'project-intake-report':['report'],'received-notifications':['notifications'],'business-statistics':['statistics','charts'],'finance':['financeNotes','payment'],'finance-sub-client':['financeSettings'],'finance-notes-sync':['financeNotes'],'finance-statements-current':['financeDocuments'],'project-conversation-entry':['entry'],'draft-number-search':['reportRow']},
  工作台:{'report-categories':['reportRow'],'report-idle':['report'],'workbench-tasks':['status'],'today-collaboration':['regions'],'report-shift-duration':['report'],'reports-period-order':['reportRow'],'reports-feedback-audience':['notifications'],'attendance-department-pages':['status'],'report-client-and-paths':['reportRow'],'status-reminder':['reminder']},

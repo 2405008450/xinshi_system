@@ -23,11 +23,11 @@ defineEmits(['locate','focus'])
 </script>
 <style scoped>
 .reference-branch{display:flex;flex-direction:column;align-items:center;width:max-content}
-.reference-card{box-sizing:border-box;position:relative;flex:none;width:260px;padding:12px;border:1px solid #bfdbfe;border-radius:8px;background:#eff6ff;color:#334155}
-.reference-card.is-original{border-color:#93b8e8;background:#eff6ff}
-.reference-card.is-current,.reference-card.is-highlighted{border-color:#2563eb;box-shadow:0 0 0 2px #bfdbfe}
+.reference-card{box-sizing:border-box;position:relative;flex:none;width:260px;padding:12px;border:1px solid #cbd5e1;border-radius:8px;background:#f1f5f9;color:#334155}
+.reference-card.is-original{border-color:#94a3b8;background:#f1f5f9}
+.reference-card.is-current,.reference-card.is-highlighted{border-color:#334155;box-shadow:0 0 0 2px #cbd5e1}
 .reference-card header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.reference-card header b{color:#345e92;font-size:12px}.reference-card strong{font-size:13px}
-.reference-current{display:block;color:#2563eb;font-size:11px;margin-top:4px}.reference-card time{display:block;color:#64748b;font-size:11px;margin-top:5px}
+.reference-current{display:block;color:#334155;font-size:11px;margin-top:4px}.reference-card time{display:block;color:#64748b;font-size:11px;margin-top:5px}
 .reference-parent{display:block;border:0;background:transparent;color:#4b6a94;font-size:11px;padding:7px 0 0;cursor:pointer}
 .reference-card p{margin:10px 0;line-height:1.65;overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px}.reference-card :deep(.screenshot-preview){max-width:min(100%,320px)}
 .reference-children{position:relative;display:flex;align-items:flex-start;list-style:none;margin:0;padding:0}

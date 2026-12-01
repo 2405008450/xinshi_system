@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" class="interpretation-invoice-dialog"
+  <DraggableFormDialog :model-value="modelValue" invoice-guidance class="interpretation-invoice-dialog"
     width="min(900px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close
     :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header>

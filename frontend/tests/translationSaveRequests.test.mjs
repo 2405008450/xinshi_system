@@ -12,13 +12,14 @@ test('笔译保存独立等待120秒；创建超时重试沿用同一个幂等�
  source=source.replace("import { invalidateOptionCache } from '@/utils/optionCache'",'').replace("import { exportProjectWorkbook } from './projectExports'",'')
  const api=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
  try{
-  const payload={projectName:'测试目录',initialFolderImport:{rootPath:'D:\\测试目录',entries:[{relativePath:'测试目录',files:['文件.docx']}]}}
+  const payload={projectName:'测试目录',optionalField:undefined,initialFolderImport:{rootPath:'D:\\测试目录',entries:[{relativePath:'测试目录',files:['文件.docx'],optional:undefined}]}}
   await assert.rejects(api.createProject(payload),error=>error.code==='ECONNABORTED')
   const saved=await api.createProject(payload)
   assert.equal(saved.orderNo,'TP-261109-999');assert.equal(calls[0][2].timeout,120000)
   assert.equal(calls[0][2].headers['X-Idempotency-Key'],calls[1][2].headers['X-Idempotency-Key'])
   assert.deepEqual(calls[0][1].initial_folder_import.entries[0].files,['文件.docx'])
-  await api.updateProject('p1',{projectName:'更新.docx'})
+  await api.updateProject('p1',{projectName:'更新.docx',optionalField:undefined,initialSubOrderDetails:{'001':{translatorId:undefined,languagePair:'中文→韩语'}}})
   assert.equal(calls[2][2].timeout,120000);assert.equal(calls[2][1].project_name,'更新.docx')
+  assert.equal(calls[2][1].initial_sub_order_details['001'].language_pair,'中文→韩语')
  }finally{delete globalThis.__translationSaveHarness}
 })

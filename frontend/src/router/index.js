@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory,createMemoryHistory } from 'vue-router'
 import {
   canAccessRoute,
   hasPermission,
@@ -14,6 +14,12 @@ import { refreshTechnicalDevelopmentAccess } from '@/composables/useTechnicalDev
 import { resourceRequestsLocation, resolveDevelopmentSection } from '@/utils/resourceDevelopmentNavigation'
 
 const routes = [
+  {
+    path:'/chat-desktop/:kind(annotation|translation|discussion|direct)/:id',
+    name:'ChatDesktopWindow',
+    component:()=>import('../views/chat/ChatDesktopWindow.vue'),
+    meta:{title:'桌面置顶会话',roles:['*']},
+  },
   {
     path: '/login',
     name: 'Login',
@@ -455,8 +461,12 @@ const routes = [
   }
 ]
 
+const desktopFrameRoute=window.frameElement?.getAttribute('data-chat-desktop-route')
+const desktopFrame=/^\/chat-desktop\/(annotation|translation|discussion|direct)\/[0-9a-f-]{36}(?:\?|$)/i.test(desktopFrameRoute||'')
+const history=desktopFrame?createMemoryHistory():createWebHistory()
+if(desktopFrame)history.push(desktopFrameRoute)
 const router = createRouter({
-  history: createWebHistory(),
+  history,
   routes
 })
 
