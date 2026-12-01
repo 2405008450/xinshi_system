@@ -43,6 +43,16 @@ test('财务工作有四种对账分类，独立填写免订单，混选项目�
  }
 })
 
+test('旧草稿补入项目、新咨询和开发入口已保存记录，不覆盖人工修改或重复追加',()=>{
+ const manual={progress_content:'主页面任务'}
+ for(const source of ['consultation_handoff','technical_development','translation_project_creation','interpretation_project_creation','annotation_project_creation','recruitment_project_creation']){
+  const saved={id:'saved',progress_content:'项目端任务',display_metadata:{source,_feedback_key:'capture'}}
+  const edited={...saved,progress_content:'主页面修改',id:undefined}
+  assert.deepEqual(mergeAnnotationOperationRows([manual],[saved,saved]),[manual,saved])
+  assert.deepEqual(mergeAnnotationOperationRows([edited],[saved]),[edited])
+ }
+ assert.deepEqual(mergeAnnotationOperationRows([manual],[{id:'old-manual',progress_content:'已删除普通行'}]),[manual])
+})
 test('旧报告草稿补入标注操作，保留用户修改且不重复',()=>{
  const server={progress_content:'检查样本',display_metadata:{operation_source:'annotation_daily_operation',personal_task_id:'operation-1'}}
  const edited={...server,progress_content:'用户修改后的具体操作'}
