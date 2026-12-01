@@ -33,3 +33,28 @@ export function mergeReportDrafts(base, current, incoming) {
   }
   return clone(result)
 }
+
+// 云端冲突恢复使用双方共同读取的旧版本比较，不能把本机版本强写回云端。
+export function reconcileReportDrafts(base, local, remote, choice = 'local') {
+  if (!local || !remote || local.report_date !== remote.report_date) throw new Error('草稿日期不一致，无法合并')
+  const conflicts = [], result = { report_date: local.report_date }
+  const select = (old, mine, theirs, label) => {
+    if (equal(mine, theirs) || equal(theirs, old)) return mine
+    if (equal(mine, old)) return theirs
+    conflicts.push(label)
+    return choice === 'remote' ? theirs : mine
+  }
+  for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    if (key.startsWith('_') || key === 'report_date') continue
+    if (key === 'items' || key === 'unfinished_tasks') {
+      const rows = value => new Map((value || []).map(row => [rowKey(row), row]))
+      const old = rows(base?.[key]), mine = rows(local[key]), theirs = rows(remote[key])
+      result[key] = []
+      for (const id of new Set([...mine.keys(), ...theirs.keys(), ...old.keys()])) {
+        const row = select(old.get(id), mine.get(id), theirs.get(id), `${key === 'items' ? '工作任务' : '未完成任务'}：${mine.get(id)?.task_name || theirs.get(id)?.task_name || mine.get(id)?.progress_content || theirs.get(id)?.progress_content || id}`)
+        if (row !== undefined) result[key].push(row)
+      }
+    } else result[key] = select(base?.[key], local[key], remote[key], ({dinner:'晚餐记录',supplemental_note:'补充说明',idle_minutes:'空闲时间',idle_declaration_confirmed:'空闲时间声明',amending:'修订状态'})[key] || key)
+  }
+  return { draft: clone(result), conflicts }
+}

@@ -3,6 +3,51 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {resolve} from 'node:path'
+import {reconcileReportDrafts} from '../src/utils/workReportDraftSync.js'
+
+test('云端版本冲突可安全恢复：共同版本合并、取消不丢、期间再编辑阻止旧结果写入',async()=>{
+ const row=(key,text=key)=>({progress_content:text,display_metadata:{_feedback_key:key}})
+ const payload=items=>({report_date:'2026-12-01',items,unfinished_tasks:[]})
+ const initial=payload([row('base')]),local=payload([row('base'),row('local')])
+ let server={payload:initial,revision:1},posts=0
+ const store=new Map()
+ globalThis.localStorage={getItem:key=>key==='user_id'?'owner':store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)}
+ globalThis.__conflictHarness={setTimeout:()=>1,clearTimeout:()=>{},api:{
+  get:async()=>structuredClone(server),
+  post:async(_url,{drafts})=>{posts++;return drafts.map(entry=>{if(entry.revision!==server.revision)return {...entry,conflict:true,revision:server.revision};server={payload:entry.payload,revision:server.revision+1};return {...entry,revision:server.revision}})}
+ }}
+ let source=await readFile(new URL('../src/utils/cloudDrafts.js',import.meta.url),'utf8')
+ source=source.replace("import {reactive} from 'vue'",'const reactive=value=>value').replace("import api from '@/api/index'",'const {api,setTimeout,clearTimeout}=globalThis.__conflictHarness').replace("'./autoDraftStore.js'",JSON.stringify(new URL('../src/utils/autoDraftStore.js',import.meta.url).href))
+ try{
+  const queue=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
+  await queue.readCloudDraft('work-report','2026-12-01')
+  server={payload:payload([row('base'),row('remote')]),revision:2}
+  await assert.rejects(queue.saveCloudDraft('work-report','2026-12-01',local),/另一窗口/)
+  queue.queueCloudDraft('work-report','2026-12-01',local)
+  assert.equal(queue.cloudDraftStatus('work-report','2026-12-01').state,'conflict')
+  await assert.rejects(queue.recoverCloudDraft('work-report','2026-12-01',()=>{throw new Error('cancel')}),/cancel/)
+  assert.equal(posts,1)
+  const merged=await queue.recoverCloudDraft('work-report','2026-12-01',({base,local,remote})=>{
+   assert.deepEqual(base,initial)
+   return reconcileReportDrafts(base,local,remote).draft
+  })
+  assert.deepEqual(merged.items,[row('base'),row('local'),row('remote')])
+  assert.deepEqual(server.payload,merged)
+  assert.equal(queue.cloudDraftState.pending,0)
+  assert.equal(queue.cloudDraftStatus('work-report','2026-12-01').error,'')
+  server={payload:payload([row('base','另一处修改')]),revision:4}
+  await assert.rejects(queue.saveCloudDraft('work-report','2026-12-01',payload([row('base','本机修改')])),/另一窗口/)
+  const before=posts
+  await assert.rejects(queue.recoverCloudDraft('work-report','2026-12-01',({local})=>{
+   queue.queueCloudDraft('work-report','2026-12-01',payload([row('base','核对时又编辑')]))
+   return local
+  }),/又有变化/)
+  assert.equal(posts,before)
+  server={payload:null,revision:5}
+  await assert.rejects(queue.recoverCloudDraft('work-report','2026-12-01',()=>assert.fail('不能复活已清除草稿')),/草稿已清除/)
+  assert.equal(posts,before)
+ }finally{delete globalThis.__conflictHarness;delete globalThis.localStorage}
+})
 
 test('尚未读取云端版本时主动清空，也会清除已有草稿而不是误报冲突',async()=>{
  const storage=new Map(),writes=[];let failWrites=false,server={payload:{form:{projectName:'已保存项目旧草稿'}},revision:7,updated_at:null}

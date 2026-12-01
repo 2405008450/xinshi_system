@@ -1,6 +1,7 @@
 """隔离验证项目工作报告弹窗与主页面同步；所有 API 模拟，不写业务库。"""
 import json
 import re
+from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from urllib.request import urlopen
@@ -42,6 +43,9 @@ def api(route):
             return
         data = []
         for entry in route.request.post_data_json['drafts']:
+            if entry['revision'] != server['revision']:
+                data.append({**entry, 'conflict': True, 'revision': server['revision']})
+                continue
             writes.append(entry)
             server.update(payload=entry['payload'], revision=server['revision'] + 1)
             data.append({**entry, 'revision': server['revision'], 'updated_at': '2026-12-01T12:00:00+08:00'})
@@ -102,7 +106,69 @@ with sync_playwright() as p:
     page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='另一个标签页的更新')")
     assert main.locator('textarea').evaluate_all('(els)=>els.map(e=>e.value)').count('主页面尚未提交的任务') == 1
     other.close()
+    # 强制云端版本先行，重现旧窗口保存冲突；接口严格验证 revision。
+    seed = {'report_date': page.locator('input[aria-label="工作报告日期"]').input_value() if page.locator('input[aria-label="工作报告日期"]').count() else server['payload']['report_date'], 'items': [{'source_type':'manual','task_type':'非项目工作','task_name':'','progress_content':'共同读取的任务','duration_minutes':10,'display_metadata':{'_feedback_key':'conflict-row','report_types':['非项目工作'],'quantity':1,'quantity_unit':'次'}}], 'unfinished_tasks':[], 'dinner':None,'supplemental_note':'','idle_minutes':None,'idle_declaration_confirmed':False,'amending':False}
+    page.context.close()
+    server.update(payload=deepcopy(seed), revision=server['revision']+1)
+    context=browser.new_context(viewport={'width':1600,'height':1000})
+    context.add_init_script("localStorage.setItem('user_id','demo-sync-owner')")
+    context.route(re.compile(r'^http://localhost:3000/api/'),api)
+    context.route(BASE+'/report-sync-harness',lambda route:route.fulfill(content_type='text/html',body=html))
+    page=context.new_page();page.set_default_timeout(20000)
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    main=page.locator('#main-report')
+    page.goto(BASE+'/report-sync-harness')
+    page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='共同读取的任务')")
+    remote = deepcopy(seed)
+    extra = deepcopy(seed['items'][0]);extra['progress_content']='另一窗口新增的任务';extra['display_metadata']['_feedback_key']='remote-added'
+    remote['items'].append(extra)
+    server.update(payload=remote, revision=server['revision']+1)
+    main.locator('textarea[aria-label$="具体任务"]:visible').first.fill('本机对共同任务的修改')
+    recovery = main.get_by_role('button', name='处理草稿冲突', exact=True)
+    expect(recovery).to_be_visible(timeout=10000)
+    page.screenshot(path=str(shots/'report-draft-conflict-entry.png'), animations='disabled')
+    fail[0]=True
+    recovery.click()
+    expect(recovery).to_have_count(0)
+    page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='另一窗口新增的任务')")
+    expect(main.get_by_text('演示保存失败',exact=True).first).to_be_visible()
+    fail[0]=False
+    expect(main.get_by_text('草稿已同步云端',exact=True)).to_be_visible(timeout=15000)
+    assert server['payload']['items'][0]['progress_content']=='本机对共同任务的修改'
+    expect(main.get_by_role('button',name='下载冲突前备份',exact=True)).to_be_visible()
+    page.screenshot(path=str(shots/'report-draft-conflict-recovered.png'), animations='disabled')
+    # 双方修改同一项，关闭核对提示不覆盖；重试后可仅冲突项采用云端。
+    remote=deepcopy(server['payload']);remote['items'][0]['progress_content']='云端对同一项的第二次修改'
+    server.update(payload=remote,revision=server['revision']+1)
+    main.locator('textarea[aria-label$="具体任务"]:visible').first.fill('本机对同一项的第二次修改')
+    expect(recovery).to_be_visible(timeout=10000)
+    recovery.click()
+    prompt=page.get_by_role('dialog',name='核对工作报告草稿冲突')
+    expect(prompt).to_be_visible()
+    prompt.screenshot(path=str(shots/'report-draft-conflict-choice.png'),animations='disabled')
+    prompt.locator('.el-message-box__headerbtn').click()
+    expect(recovery).to_be_visible()
+    assert server['payload']['items'][0]['progress_content']=='云端对同一项的第二次修改'
+    recovery.click()
+    prompt.get_by_role('button',name='冲突项用云端版本',exact=True).click()
+    expect(recovery).to_have_count(0)
+    page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='云端对同一项的第二次修改')")
+    assert len(server['payload']['items'])==2
+    # 项目弹窗直接保存遇到冲突：核对提示须在弹窗上方，处理成功才自动关闭。
+    page.get_by_role('button',name='打开项目工作报告',exact=True).click()
+    dialog=page.locator('.work-report-dialog')
+    expect(dialog.get_by_text('TP-DEMO-001',exact=True)).to_be_visible()
+    remote=deepcopy(server['payload']);remote['items'][0]['progress_content']='项目弹窗期间的云端修改'
+    server.update(payload=remote,revision=server['revision']+1)
+    dialog.locator('textarea[aria-label$="具体任务"]:visible').first.fill('项目弹窗期间的本机修改')
+    dialog.locator('textarea[aria-label$="具体任务"]:visible').last.fill('项目弹窗新任务')
+    dialog.get_by_role('button',name='保存',exact=True).click()
+    expect(prompt).to_be_visible()
+    prompt.get_by_role('button',name='冲突项用本机版本',exact=True).click()
+    expect(dialog).to_have_count(0)
+    page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='项目弹窗期间的本机修改')")
+    assert any(item['progress_content']=='项目弹窗新任务' for item in server['payload']['items'])
     assert not errors, errors
     assert writes
-    print('PASS: 项目保存成功关闭、深蓝灰按钮、主页面即时同步、未提交任务保留、刷新恢复、失败保留及重试、跨标签页同步')
+    print('PASS: 项目保存关闭、双窗口及跨标签页同步、严格版本冲突恢复、独立任务合并、同项选择版本、取消核对不覆盖及备份')
     browser.close()
