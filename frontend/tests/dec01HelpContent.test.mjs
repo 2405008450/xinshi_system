@@ -21,7 +21,7 @@ test('今日帮助按入口分配，财务不会误入笔译建项说明',()=>{
 test('界面帮助的本批截图可读取，保留标题和放大说明',()=>{
  const sections=[consultationTranslationHelp,translationMotherHelp,statementMaterialsHelp,statementPendingHelp,linkedClockCorrectionHelp,invoiceTaxHelpSection]
  const images=sections.flatMap(s=>s.images).filter(i=>i.src.startsWith('/help/20261201/'))
- assert.equal(new Set(images.map(i=>i.src)).size,13)
+ assert.equal(new Set(images.map(i=>i.src)).size,12)
  for(const image of images){
   const bytes=readFileSync(new URL('../public'+image.src,import.meta.url))
   assert.ok(bytes.length>1000,image.src)

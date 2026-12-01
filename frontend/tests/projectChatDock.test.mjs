@@ -25,6 +25,7 @@ const realtimeSocket = readFileSync(new URL('../src/utils/realtimeSocket.js', im
 // 隔离接口与浏览器存储，直接验证窗口状态转换，避免仅靠源码匹配漏掉还原和缩放回归。
 function createDockHarness(storage = new Map(), annotationLoader = async () => ({ projectName: '标注项目', orderNo: 'A-001', projectStatus: 'trial_preparation' })) {
   const viewport = { innerWidth: 1440, innerHeight: 950, events:[], dispatchEvent(event){this.events.push(event)} }
+  const warnings=[]
   const source = dockStore.replace(/^import .*\r?\n/gm, '').replace(/export const /g, 'const ')
   const { dock: instance, size, visible, refreshStatuses } = runInNewContext(`${source}\n;({ dock: useProjectChatDock(), size: resolveChatSize, visible: isChatWindowVisible, refreshStatuses: refreshOpenAnnotationStatuses })`, {
     reactive: value => value,
@@ -32,14 +33,54 @@ function createDockHarness(storage = new Map(), annotationLoader = async () => (
     CustomEvent: class {constructor(type,options){this.type=type;this.detail=options.detail}},
     sessionListKey,
     createChatMinimizedTasks,minimizedTaskTitle,
+    ElMessage:{warning:message=>warnings.push(message)},
     getProject: async () => ({ projectName: '笔译项目', orderNo: 'T-001' }),
     getAnnotationProject: annotationLoader,
     window: viewport,
     localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     console,
   })
-  return { dock: instance, size, visible, viewport, storage, refreshStatuses }
+  return { dock: instance, size, visible, viewport, storage, refreshStatuses,warnings }
 }
+
+test('会话条上限拦截新会话但允许恢复，关闭窗口与关闭会话条独立',()=>{
+ const {dock:d,warnings}=createDockHarness()
+ const session=id=>({projectId:id,projectType:'direct',title:id,subtitle:'测试'})
+ d.ensurePreferences();assert.equal(d.state.taskbarVisibleCount,10)
+ d.setTaskbarDisplay('partial',2)
+ const a=d.openChat(session('A')),b=d.openChat(session('B'))
+ assert.equal(d.getMinimizedTasks().length,2)
+ assert.equal(d.openChat(session('C')),null);assert.equal(warnings.length,1)
+ d.closeChat(a);assert.equal(d.state.windows.length,2);assert.equal(d.getMinimizedTasks().length,2)
+ assert.equal(d.openChat(session('A')),a)
+ const task=d.getMinimizedTasks().find(row=>row.keys.includes(b))
+ d.closeMinimizedTask(task.id);assert.equal(d.getMinimizedTasks().length,1)
+ assert.equal(d.openChat(session('C')),'direct:C')
+ d.closeAllChats();assert.equal(d.getMinimizedTasks().length,2);assert.ok(d.state.windows.every(row=>row.minimized))
+ d.closeAllTaskbars();assert.equal(d.getMinimizedTasks().length,0);assert.equal(d.state.windows.length,0)
+})
+
+test('显示方式及条数上限刷新恢复，并按当前账号隔离',()=>{
+ const storage=new Map([['user_id','one']]),d=createDockHarness(storage).dock
+ d.ensurePreferences();d.setTaskbarDisplay('partial',7)
+ const refreshed=createDockHarness(storage).dock;refreshed.ensurePreferences()
+ assert.equal(refreshed.state.taskbarMode,'partial');assert.equal(refreshed.state.taskbarVisibleCount,7)
+ storage.set('user_id','two');const other=createDockHarness(storage).dock;other.ensurePreferences()
+ assert.equal(other.state.taskbarMode,'expanded');assert.equal(other.state.taskbarVisibleCount,10)
+})
+
+test('上限拦截最近关闭恢复时保留历史记录，关闭已有条后可恢复',()=>{
+ const {dock:d}=createDockHarness()
+ d.ensurePreferences();d.setTaskbarDisplay('expanded',1)
+ const session={key:'direct:B',projectId:'B',projectType:'direct',title:'B'}
+ d.closeSessionEntry(session)
+ d.openChat({projectId:'A',projectType:'direct',title:'A'})
+ assert.equal(d.restoreClosedSession(session),null)
+ assert.equal(d.state.recentClosedSessions.length,1);assert.ok(d.state.closedSessionKeys.includes('direct:B'))
+ d.closeMinimizedTask(d.getMinimizedTasks()[0].id)
+ assert.equal(d.restoreClosedSession(session),'direct:B')
+ assert.ok(!d.state.closedSessionKeys.includes('direct:B'))
+})
 
 test('临时标注会话即使已有名称也补齐状态，并在后续刷新时读取当前状态', async () => {
   let status = 'trial_preparation', calls = 0
@@ -99,7 +140,7 @@ test('关闭会话按当前用户记住移出状态，刷新后不复现，从�
   const storage = new Map()
   const first = createDockHarness(storage).dock
   const key = first.openChat({ projectId: 'parent', projectType: 'annotation', title: '测试项目', subtitle: 'AP-261007-001', projectStatus: 'trial_preparation' })
-  first.closeChat(key)
+  first.closeMinimizedTask(first.getMinimizedTasks().find(task=>task.keys.includes(key)).id)
   assert.equal(first.state.windows.length, 0)
   assert.equal(first.state.activeKey, '')
   assert.deepEqual(Array.from(first.state.closedSessionKeys), [key])
@@ -159,7 +200,8 @@ test('资源讨论自动恢复旧关闭项，后续关闭窗口不会移出列�
   assert.equal(instance.state.recentClosedSessions.length, 0)
   instance.openChat({ projectId: 'resource', projectType: 'discussion', title: '资源讨论' })
   instance.closeChat('discussion:resource')
-  assert.equal(instance.state.windows.length, 0)
+  assert.equal(instance.state.windows.length, 1)
+  assert.equal(instance.state.windows[0].minimized,true)
   assert.equal(instance.state.closedSessionKeys.includes('discussion:resource'), false)
   assert.equal(instance.state.recentClosedSessions.length, 0)
 })
@@ -195,48 +237,36 @@ test('从主订单或子订单发起聊天只创建该订单窗口，异步补�
   }
 })
 
-test('群聊和单聊关闭当前会话，最后一个关闭后保留大屏，由退出按钮单独退出', () => {
-  for (const projectType of ['annotation', 'direct']) {
-    const { dock: instance, visible } = createDockHarness()
-    const key = instance.openChat({ projectId: 'close-me', projectType, title: '待关闭会话', subtitle: '测试' })
-    instance.openFullscreen()
-    assert.equal(visible(instance.state.windows[0]), true)
-    instance.closeWorkspaceSession()
-    assert.equal(instance.state.windows.some(row => row.key === key), false)
-    assert.equal(instance.state.activeKey, '')
-    assert.equal(workspaceVisibility(instance.state).visible, true)
-    assert.equal(workspaceVisibility(instance.state).task, false)
-    instance.openFullscreen()
-    instance.closeWorkspaceSession()
-    assert.equal(workspaceVisibility(instance.state).visible, true)
-    instance.closeAllChats()
-    assert.equal(workspaceVisibility(instance.state).visible, false)
-  }
+test('群聊和单聊关闭窗口后保留会话条，由会话条关闭独立移除', () => {
+ for(const projectType of ['annotation','direct']){
+  const {dock:d,visible}=createDockHarness()
+  const key=d.openChat({projectId:'close-me',projectType,title:'待关闭会话',subtitle:'测试'})
+  d.openFullscreen();d.closeWorkspaceSession()
+  assert.equal(d.state.windows.length,1);assert.equal(visible(d.state.windows[0]),false)
+  assert.equal(d.getMinimizedTasks().length,1)
+  const task=d.getMinimizedTasks()[0]
+  d.restoreMinimizedTask(task.id);assert.equal(d.state.layout,'float');assert.equal(d.state.activeKey,key)
+  d.closeMinimizedTask(task.id);assert.equal(d.state.windows.length,0);assert.equal(d.getMinimizedTasks().length,0)
+ }
 })
 
-test('关闭当前会话不删除其他已打开会话；减号仍只最小化', () => {
-  const { dock: instance } = createDockHarness()
-  const first = instance.openChat({ projectId: 'group', projectType: 'annotation', title: '群聊', subtitle: 'A-001' })
-  const second = instance.openChat({ projectId: 'person', projectType: 'direct', title: '单聊', subtitle: '客户部' })
-  instance.openFullscreen()
-  instance.closeWorkspaceSession()
-  assert.deepEqual(Array.from(instance.state.windows, row => row.key), [first])
-  assert.equal(instance.state.activeKey, first)
-  assert.notEqual(instance.state.activeKey, second)
-  assert.equal(workspaceVisibility(instance.state).visible, true)
-  instance.minimizeWorkspace()
-  assert.equal(instance.state.windows.length, 1)
-  assert.equal(workspaceVisibility(instance.state).task, true)
-  assert.match(workspace, /aria-label="退出整个会话窗口"[^>]*@click.stop="emit\('exit-workspace'\)"/)
-  assert.match(dock, /aria-label="关闭当前会话"[^>]*closeWorkspaceSession\(\)/)
-  assert.match(dock, /@close-active="closeWorkspaceSession"/)
+test('关闭当前窗口不删除其他会话或会话条，减号仍只最小化', () => {
+ const {dock:d}=createDockHarness()
+ const first=d.openChat({projectId:'group',projectType:'annotation',title:'群聊',subtitle:'A-001'})
+ const second=d.openChat({projectId:'person',projectType:'direct',title:'单聊',subtitle:'客户部'})
+ d.openFullscreen();d.closeWorkspaceSession()
+ assert.equal(d.state.windows.length,2);assert.equal(d.state.windows.find(row=>row.key===second).minimized,true)
+ assert.equal(d.getMinimizedTasks().length,2)
+ d.restoreChat(first);d.minimizeChat(first)
+ assert.equal(d.state.windows.length,2);assert.equal(d.getMinimizedTasks().length,2)
+ assert.match(dock, /@close-active="closeWorkspaceSession"/)
 })
 
 test('一键恢复跨分组全部记录，恢复时列表变化也不跳项，最新会话成为当前项', () => {
   const { dock: instance } = createDockHarness()
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 8; i++) {
     const key = instance.openChat({ projectId: String(i), projectType: i % 2 ? 'annotation' : 'direct', title: `会话${i}` })
-    instance.closeChat(key)
+    instance.closeMinimizedTask(instance.getMinimizedTasks().find(task=>task.keys.includes(key)).id)
   }
   const latest = instance.state.recentClosedSessions[0].key
   const source = workspace.slice(workspace.indexOf('function restoreAllRecent()'), workspace.indexOf('const recentInFolder'))
@@ -245,7 +275,7 @@ test('一键恢复跨分组全部记录，恢复时列表变化也不跳项，�
     recentClosedVisible: { value: true },
     emit: (event, item) => instance.restoreClosedSession(item),
   })
-  assert.equal(instance.state.windows.length, 12)
+  assert.equal(instance.state.windows.length, 8)
   assert.equal(instance.state.recentClosedSessions.length, 0)
   assert.equal(instance.state.activeKey, latest)
   assert.equal(instance.state.closedSessionKeys.length, 0)
@@ -644,7 +674,7 @@ test('平铺一次可打开六个小窗或三个中窗，超限不修改窗口�
 
 test('平铺按屏幕调整列数，各行合计不超过视口高度', () => {
   const wide=chatTileLayout(6,'small',1920,1080)
-  assert.equal(wide.columns,3);assert.equal(wide.rows,2);assert.ok(wide.rowHeight>=400)
+  assert.equal(wide.columns,6);assert.equal(wide.rows,1);assert.ok(wide.rowHeight>=400)
   assert.equal(chatTileLayout(3,'medium',1920,1080).columns,3)
   assert.equal(chatTileLayout(6,'small',700,871).columns,2)
   assert.equal(chatTileLayout(6,'small',375,800).columns,1)
@@ -688,11 +718,11 @@ test('普通入口复用项目窗口，仅显式重复打开生成新窗口；�
   assert.equal(instance.openChat(input),duplicate)
   assert.equal(instance.state.windows.length,2)
   assert.ok(instance.state.windows.every(item=>item.projectId==='same' && item.conversationKey===original))
-  instance.closeChat(original)
+  instance.closeMinimizedTask(instance.getMinimizedTasks().find(task=>task.keys.includes(original)).id)
   assert.equal(instance.state.windows.length,1)
   assert.ok(!instance.state.closedSessionKeys.includes(original))
   assert.equal(instance.openChat(input),duplicate)
-  instance.closeChat(duplicate)
+  instance.closeMinimizedTask(instance.getMinimizedTasks().find(task=>task.keys.includes(duplicate)).id)
   assert.deepEqual(Array.from(instance.state.closedSessionKeys),[original])
   assert.equal(instance.state.recentClosedSessions[0].key,original)
 })

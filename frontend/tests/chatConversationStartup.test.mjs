@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import {chatLoadDeadline} from '../src/utils/chatLoadDeadline.js'
+import {chatTileLayout} from '../src/utils/chatTiling.js'
+
+const source=readFileSync(new URL('../src/components/chat/ChatConversation.vue',import.meta.url),'utf8')
+function startup(start){
+ const loading={value:false},error={value:''};let searches=0,groups=0,timers=0
+ const functions=source.slice(source.indexOf('function retryLoad()'),source.indexOf('const draft=useChatDraft'))
+ const api=runInNewContext(`let initialized=false,startupPending,startupController,syncTimer,disposed=false;${functions};({retryLoad,initializeConversation})`,{
+  loading,error,props:{projectId:'demo'},isDirect:{value:false},AbortController,
+  annotationChatRequest:start,chatLoadDeadline:(task,c)=>chatLoadDeadline(task,c,10),
+  loadGroup:async()=>{groups++},search:async()=>{searches++},resolveReady(){},detail:e=>e.message,
+  locate:async()=>{},sync(){},scheduleRead(){},setInterval(){timers++;return 1},
+ })
+ return {api,loading,error,counts:()=>({searches,groups,timers})}
+}
+test('初始化失败结束加载，重试重新初始化而不是直接查询消息',async()=>{
+ let calls=0;const h=startup(async()=>{if(++calls===1)throw new Error('暂时繁忙')})
+ await h.api.initializeConversation()
+ assert.equal(h.loading.value,false);assert.equal(h.error.value,'暂时繁忙')
+ assert.equal(h.counts().searches,0)
+ await h.api.retryLoad()
+ assert.equal(calls,2);assert.equal(h.loading.value,false)
+ assert.deepEqual(h.counts(),{searches:1,groups:1,timers:1})
+ await h.api.retryLoad();assert.equal(calls,2);assert.equal(h.counts().searches,2)
+})
+test('同窗重复初始化合并，挂起请求超时后可恢复',async()=>{
+ const h=startup(()=>new Promise(()=>{}))
+ const first=h.api.initializeConversation(),second=h.api.initializeConversation()
+ assert.equal(first,second);await first
+ assert.equal(h.loading.value,false);assert.match(h.error.value,/超时/)
+})
+test('宽屏小窗六列瘦长，两个副本不再横向撑满屏幕',()=>{
+ const six=chatTileLayout(6,'small',2560,1200)
+ assert.equal(six.columns,6);assert.equal(six.rows,1);assert.equal(six.maxWidth,420)
+ const two=chatTileLayout(2,'small',1920,1080)
+ assert.equal(two.columns,2);assert.equal(two.maxWidth,420)
+ const narrow=chatTileLayout(6,'small',1280,720)
+ assert.equal(narrow.columns,3);assert.equal(narrow.rows,2)
+})

@@ -656,9 +656,9 @@
                 </el-form-item>
               </el-col>
             </el-row>
-            <el-form-item label="笔译临时订单" prop="project_intake.translation_draft">
+            <div class="consultation-temporary-order-section" data-dialog-field-search-label="笔译临时订单">
               <ConsultationTranslationOrders ref="translationOrdersRef" v-model:pending-matrix="form.translation_word_count_draft" v-model="form.project_intake.translation_draft" v-model:matrix="form.project_intake.word_count_matrix" :consultation-code="form.consultation_code" :language-pair="form.project_intake.language_pair" :service-content="form.project_intake.service_content" :deadline="form.project_intake.customer_deadline_time" :professional="form.project_intake.customer_requirement_professional" :special="form.project_intake.customer_requirement_special" :client-name="form.sub_client_name||form.client_name" :client-id="form.client_id" :sub-client-id="form.sub_client_id" :customer-type="selectedCustomerType" @update:project-name="value=>form.project_name=value" />
-            </el-form-item>
+            </div>
           </div>
 
           <el-row v-if="!isCoreFieldsRequiredProjectType(form.consultation_type)" :gutter="20">
@@ -1273,22 +1273,24 @@
         </AppForm>
       </div>
       <template #footer>
+        <el-alert v-if="confirmationSubmitError" :title="confirmationSubmitError" :type="confirmationRecoveredProject ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 12px; text-align: left" />
+        <el-button v-if="confirmationRecoveredProject" type="primary" @click="openRecoveredConfirmationProject">查看已生成项目</el-button>
         <el-button :disabled="confirmationSubmitting" @click="confirmationDialogVisible = false">取消</el-button>
         <el-button
           :loading="confirmationSubmitting && confirmationSubmitAction === 'project-only'"
-          :disabled="confirmationSubmitting || confirmationPreviewLoading || !confirmationPreview.order_no"
+          :disabled="!!confirmationRecoveredProject || confirmationSubmitting || confirmationPreviewLoading || !confirmationPreview.order_no"
           @click="handleConfirmConsultation(false)"
         >只建项（不发邮件）</el-button>
         <el-button
           type="primary"
           :loading="confirmationSubmitting && confirmationSubmitAction === 'with-email'"
-          :disabled="confirmationSubmitting || confirmationImageUploading || confirmationPreviewLoading || !confirmationPreview.order_no || !confirmationPreview.can_send || !confirmationForm.toUserIds.length || !confirmationForm.emailSubject.trim() || !confirmationForm.emailBody.trim()"
+          :disabled="!!confirmationRecoveredProject || confirmationSubmitting || confirmationImageUploading || confirmationPreviewLoading || !confirmationPreview.order_no || !confirmationPreview.can_send || !confirmationForm.toUserIds.length || !confirmationForm.emailSubject.trim() || !confirmationForm.emailBody.trim()"
           @click="handleConfirmConsultation(true)"
         >确认建项并发送邮件</el-button>
         <template v-if="confirmationPreview.project_type==='translation'">
           <ConversationAudiencePicker v-model="confirmationChatAudience" :disabled="confirmationSubmitting" audience-endpoint="/consultations/translation-chat/audience" />
-          <el-button :loading="confirmationSubmitting&&confirmationSubmitAction==='chat'" :disabled="confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.order_no" @click="handleConfirmConsultation(false,true)">确认建项并发送会话</el-button>
-          <el-button type="primary" :loading="confirmationSubmitting&&confirmationSubmitAction==='chat-email'" :disabled="confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.can_send||!confirmationForm.toUserIds.length" @click="handleConfirmConsultation(true,true)">确认建项并发送会话和邮件</el-button>
+          <el-button :loading="confirmationSubmitting&&confirmationSubmitAction==='chat'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.order_no" @click="handleConfirmConsultation(false,true)">确认建项并发送会话</el-button>
+          <el-button type="primary" :loading="confirmationSubmitting&&confirmationSubmitAction==='chat-email'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.can_send||!confirmationForm.toUserIds.length" @click="handleConfirmConsultation(true,true)">确认建项并发送会话和邮件</el-button>
         </template>
       </template>
     </DraggableFormDialog>
@@ -1314,7 +1316,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, d
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import ConsultationWorkReportDialog from './components/ConsultationWorkReportDialog.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Plus } from '@element-plus/icons-vue'
+import { ArrowDown, CaretBottom, Plus } from '@element-plus/icons-vue'
 import * as consultationApi from '@/api/consultations'
 import * as mailApi from '@/api/businessMails'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
@@ -1378,6 +1380,10 @@ async function handleFormStatusChange(value) {
     form.failure_reason = result
   }
   form.status = value
+  if(value===CONFIRMED_CONSULTATION_STATUS&&isTranslationConsultationType(form.consultation_type)){
+    formRef.value?.clearValidate()
+    ElMessageBox.alert('新增（临时）母订单：填写项目名称，或提取文件名即可。新增（临时）母子订单：填写原文路径，并提取至少两个文件名。工作量、客户类型等未标星内容可暂不填写。完成后点击保存进入建项窗口。','已确认 · 建项准备',{confirmButtonText:'知道了',type:'info'}).catch(()=>{})
+  }
 }
 async function editFormFailureReason() {
   const result = await requestFailureReason(form.failure_reason)
@@ -1423,6 +1429,8 @@ const confirmationDialogVisible = ref(false)
 const confirmationPreviewLoading = ref(false)
 const confirmationSubmitting = ref(false)
 const confirmationSubmitAction = ref('')
+const confirmationSubmitError = ref('')
+const confirmationRecoveredProject = ref(null)
 const confirmationChatAudience=ref([]),confirmationChatKey=ref('')
 const formSubmitting = ref(false)
 const editorLoading = ref(false)
@@ -2085,7 +2093,6 @@ const validateConsultationStatus = (_rule, value, callback) => {
 }
 
 const rules = {
-  'project_intake.translation_draft': [{validator:(_rule,_value,done)=>{const message=form.status===CONFIRMED_CONSULTATION_STATUS&&isTranslationConsultationType(form.consultation_type)&&!detailCache[form.id]?.translation_project_id?consultationTranslationReady(form.project_intake):'';done(message?new Error(message):undefined)},trigger:'change'}],
   client_name: [{ required: true, pattern: /\S/, message: '请输入客户全称', trigger: ['blur','change'] }],
   client_short_name: [{ required: true, pattern: /\S/, message: '请输入客户简称', trigger: 'blur' }],
   status: [{ required: true, message: '请选择咨询状态', validator: validateConsultationStatus, trigger: 'change' }],
@@ -2573,6 +2580,7 @@ const handleAdd = async () => {
   dialogTitle.value = '新增咨询'
   clearFieldSearch()
   personnelAssignmentExpanded.value = false
+  availableSubClients.value = []
   resetForm()
   dialogVisible.value = true
   await nextTick()
@@ -2580,8 +2588,11 @@ const handleAdd = async () => {
 }
 
 async function clearConsultationForm(){
- if(formSubmitting.value)return
+ if(formSubmitting.value || form.id)return
+ const session = editorSessionId
  await ElMessageBox.confirm('清空本次新增咨询的全部填写内容及草稿？系统自动编号保留。','清空新增咨询',{confirmButtonText:'确认清空',cancelButtonText:'取消',type:'warning'}).then(async()=>{
+  if(session !== editorSessionId || !dialogVisible.value || form.id || formSubmitting.value)return
+  ++editorSessionId; ++subClientRequestId; ++contactEditRevision
   const identity={id:form.id,consultation_code:form.consultation_code,updated_at:form.updated_at}
   pauseDraft();clearDraft();resetForm();Object.assign(form,identity);availableSubClients.value=[];personnelAssignmentExpanded.value=false;clearFieldSearch();startFreshDraft('create')
  }).catch(()=>{})
@@ -2746,21 +2757,32 @@ const handleInlineStatusChange = async (row, newStatus) => {
 
 const handleSubmit = async (continueCreate = false) => {
   if (!formRef.value || formSubmitting.value) return
-  if(isTranslationConsultationType(form.consultation_type)&&translationOrdersRef.value?.prepareSubmit?.()===false)return
-  await nextTick()
-  if (form.status === 'failed' && !form.failure_reason) {
-    const result = await requestFailureReason(null)
-    if (!result) return
-    form.failure_reason = result
-  }
-  if (formSubmitting.value) return
   formSubmitting.value = true
 
-  await formRef.value.validate(async (valid) => {
-    if (!valid) {
-      formSubmitting.value = false
+  try {
+    if (isTranslationConsultationType(form.consultation_type) && translationOrdersRef.value?.prepareSubmit?.() === false) {
+      ElMessage.warning('临时订单尚未准备完成，请检查工作量统计后重试')
       return
     }
+    await nextTick()
+    if (form.status === CONFIRMED_CONSULTATION_STATUS && isTranslationConsultationType(form.consultation_type) && !detailCache[form.id]?.translation_project_id) {
+      const problem = consultationTranslationReady(form.project_intake)
+      if (problem) {
+        await ElMessageBox.alert(problem, '建项准备', { type: 'warning', confirmButtonText: '返回填写' }).catch(() => {})
+        return
+      }
+    }
+    if (form.status === 'failed' && !form.failure_reason) {
+      const result = await requestFailureReason(null)
+      if (!result) return
+      form.failure_reason = result
+    }
+    const valid = await formRef.value.validate().catch(error => {
+      const messages=Object.values(error||{}).flat().map(item=>item?.message).filter(Boolean)
+      ElMessage.warning('尚未保存或进入建项：'+(messages.length?[...new Set(messages)].join('；'):error?.message||'请检查必填项及编号状态'))
+      return false
+    })
+    if (!valid) return
     try {
       const payload = buildPayload()
       const isUpdate = !!form.id
@@ -2769,12 +2791,15 @@ const handleSubmit = async (continueCreate = false) => {
       const prevStatus = isUpdate
         ? (detailCache[form.id]?.status ?? tableData.value.find((r) => r.id === form.id)?.status)
         : null
+      const existingRow = isUpdate ? detailCache[form.id] || tableData.value.find(row => row.id === form.id) : null
+      const translationProjectId = existingRow?.translation_project_id || form.project_intake?.translation_draft?.conversion?.project_id
+      const needsTranslationProject = isTranslationConsultationType(payload.consultation_type) && !translationProjectId
       const consultationId = form.id
       let savedConsultation = null
 
       if (
         payload.status === CONFIRMED_CONSULTATION_STATUS
-        && prevStatus !== CONFIRMED_CONSULTATION_STATUS
+        && (prevStatus !== CONFIRMED_CONSULTATION_STATUS || needsTranslationProject)
         && isSupportedProjectType(payload.consultation_type)
       ) {
         await openConfirmationDialog({
@@ -2846,11 +2871,15 @@ const handleSubmit = async (continueCreate = false) => {
       }
     } catch (error) {
     await formRef.value?.applyServerErrors(error)
-      ElMessage.error(error?.detail || '操作失败')
+      ElMessage.error(error?.detail || error?.message || '操作失败')
     } finally {
       formSubmitting.value = false
     }
-  })
+  } catch (error) {
+    ElMessage.error(error?.detail||error?.message||'保存准备未完成，请重试')
+  } finally {
+    formSubmitting.value=false
+  }
 }
 
 const applyConfirmationPreview = (preview, { preserveRecipients = false } = {}) => {
@@ -3001,7 +3030,7 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
   if(isTranslationConsultationType(previewSource?.consultation_type)){
     if(mode==='inline'&&consultationId){previewSource=await consultationApi.getConsultation(consultationId);row=previewSource}
     const problem=previewSource?.translation_project_id?'':consultationTranslationReady(previewSource?.project_intake)
-    if(problem){if(mode==='inline')await handleEdit(previewSource);ElMessage.warning(problem);await nextTick();await formRef.value?.validateField('project_intake.translation_draft').catch(()=>{});return}
+    if(problem){if(mode==='inline')await handleEdit(previewSource);ElMessage.warning(problem);await nextTick();return}
   }
   confirmationChatAudience.value=[];confirmationChatKey.value=crypto.randomUUID()
 
@@ -3066,64 +3095,76 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
   } catch (error) {
     if (requestId !== confirmationMailPreviewRequestId || isCanceledRequest(error)) return
     confirmationDialogVisible.value = false
-    ElMessage.error(error?.detail || '加载确认预览失败')
+    ElMessage.error(error?.detail || error?.message || '加载确认预览失败')
   } finally {
     if (requestId === confirmationMailPreviewRequestId) confirmationPreviewLoading.value = false
   }
 }
 
-const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
-  if (!confirmationFormRef.value) return
-  const valid = await confirmationFormRef.value.validate().catch(() => false)
-  if(!await confirmationNumbering.ensure()){ElMessage.error(confirmationNumbering.error.value||'请等待订单号占用完成');return}
-  if (!valid || !confirmationPreview.order_no) return
-  if (
-    sendEmail
-    && (!confirmationPreview.can_send
-      || !confirmationForm.toUserIds.length
-      || !confirmationForm.emailSubject.trim()
-      || !confirmationForm.emailBody.trim()
-      || confirmationImageUploading.value)
-  ) return
-  if (sendEmail && confirmationAllMembersSelected.value) {
-    try {
-      await ElMessageBox.confirm(
-        `本邮件将发送给全体 ${validInternalUsers.value.length} 名内部成员，并同时确认建项。确认继续吗？`,
-        '全体成员发送确认',
-        { type: 'warning', confirmButtonText: '确认发送', cancelButtonText: '取消' },
-      )
-    } catch { return }
-  }
+const openRecoveredConfirmationProject = async () => {
+  const project = confirmationRecoveredProject.value
+  if (!project) return
+  confirmationDialogVisible.value = false
+  dialogVisible.value = false
+  await routeToProjectBoard(project.type, project.id)
+}
 
-  const confirmation = {
-    send_project_chat:sendChat,chat_request_key:sendChat?confirmationChatKey.value:null,chat_audience:sendChat?confirmationChatAudience.value:[],
-    project_name: confirmationForm.projectName?.trim() || null,
-    expected_order_no: confirmationPreview.order_no,
-    subject_prefix: confirmationForm.subjectPrefix?.trim() || null,
-    manager_contact: confirmationForm.managerContact?.trim() || null,
-    customer_order_no: confirmationPreview.project_type !== 'translation'
-      ? confirmationForm.customerOrderNo?.trim() || null
-      : null,
-    project_intake: buildConfirmationProjectIntake(),
-    to_user_ids: sendEmail ? confirmationForm.toUserIds : [],
-    cc_user_ids: sendEmail
-      ? confirmationForm.ccUserIds.filter((id) => !confirmationForm.toUserIds.includes(id))
-      : [],
-    email_subject: sendEmail ? confirmationForm.emailSubject.trim() : null,
-    email_body: sendEmail ? confirmationForm.emailBody.trim() : null,
-    email_body_html: sendEmail ? confirmationForm.emailBodyHtml || null : null,
-    inline_image_ids: sendEmail ? confirmationForm.inlineImages.map(item => item.id) : [],
-    idempotency_key: sendEmail
-      ? confirmationChatKey.value
-      : null,
-  }
+const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
+  if (confirmationSubmitting.value || confirmationRecoveredProject.value) return
+  confirmationSubmitError.value = ''
   confirmationSubmitAction.value = sendChat?(sendEmail?'chat-email':'chat'):sendEmail?'with-email':'project-only'
-  if (confirmationSubmitting.value) return
   confirmationSubmitting.value = true
-  if (confirmationContext.mode === 'inline') {
-    statusUpdatingId.value = confirmationContext.consultationId
-  }
+  let submissionStarted = false
   try {
+    if (!confirmationFormRef.value) throw new Error('建项表单尚未加载完成，请稍后重试')
+    const valid = await confirmationFormRef.value.validate()
+    if (!valid) throw new Error('请检查表单中标红的必填字段')
+    if(!await confirmationNumbering.ensure())throw new Error(confirmationNumbering.error.value||'订单号尚未确认，请稍后重试')
+    if (!confirmationPreview.order_no) throw new Error('尚未取得正式订单号，请重新打开建项窗口')
+    if (
+      sendEmail
+      && (!confirmationPreview.can_send
+        || !confirmationForm.toUserIds.length
+        || !confirmationForm.emailSubject.trim()
+        || !confirmationForm.emailBody.trim()
+        || confirmationImageUploading.value)
+    ) throw new Error('邮件发送条件未完成，请检查收件人、邮件主题、正文及截图上传状态')
+    if (sendEmail && confirmationAllMembersSelected.value) {
+      try {
+        await ElMessageBox.confirm(
+          `本邮件将发送给全体 ${validInternalUsers.value.length} 名内部成员，并同时确认建项。确认继续吗？`,
+          '全体成员发送确认',
+          { type: 'warning', confirmButtonText: '确认发送', cancelButtonText: '取消' },
+        )
+      } catch { return }
+    }
+
+    const confirmation = {
+      send_project_chat:sendChat,chat_request_key:sendChat?confirmationChatKey.value:null,chat_audience:sendChat?confirmationChatAudience.value:[],
+      project_name: confirmationForm.projectName?.trim() || null,
+      expected_order_no: confirmationPreview.order_no,
+      subject_prefix: confirmationForm.subjectPrefix?.trim() || null,
+      manager_contact: confirmationForm.managerContact?.trim() || null,
+      customer_order_no: confirmationPreview.project_type !== 'translation'
+        ? confirmationForm.customerOrderNo?.trim() || null
+        : null,
+      project_intake: buildConfirmationProjectIntake(),
+      to_user_ids: sendEmail ? confirmationForm.toUserIds : [],
+      cc_user_ids: sendEmail
+        ? confirmationForm.ccUserIds.filter((id) => !confirmationForm.toUserIds.includes(id))
+        : [],
+      email_subject: sendEmail ? confirmationForm.emailSubject.trim() : null,
+      email_body: sendEmail ? confirmationForm.emailBody.trim() : null,
+      email_body_html: sendEmail ? confirmationForm.emailBodyHtml || null : null,
+      inline_image_ids: sendEmail ? confirmationForm.inlineImages.map(item => item.id) : [],
+      idempotency_key: sendEmail
+        ? confirmationChatKey.value
+        : null,
+    }
+    if (confirmationContext.mode === 'inline') {
+      statusUpdatingId.value = confirmationContext.consultationId
+    }
+    submissionStarted = true
     const result = confirmationContext.mode === 'create'
       ? await consultationApi.createConfirmedConsultation(confirmationContext.consultationPayload, confirmation, {headers:{...confirmationNumbering.headers(),'X-Idempotency-Key':createIdempotencyKey.value}})
       : await consultationApi.updateConfirmedConsultation(
@@ -3178,13 +3219,33 @@ const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
       : await routeToProjectBoard(targetProjectType, targetProjectId)
     if (!navigated) await fetchData()
   } catch (error) {
+    if (submissionStarted && ['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK'].includes(error?.code)) {
+      try {
+        const saved = await consultationApi.findSavedConfirmation(confirmationContext.consultationId, form.consultation_code)
+        for (const type of ['translation', 'interpretation', 'annotation', 'recruitment']) {
+          if (!saved?.[`${type}_project_id`]) continue
+          confirmationRecoveredProject.value = { type, id: saved[`${type}_project_id`] }
+          const number = saved.project_intake?.translation_draft?.conversion?.order_no || confirmationPreview.order_no
+          confirmationSubmitError.value = `已核实项目 ${number || ''} 已生成。发送结果尚未确认，请查看已生成项目，勿重复建项。`
+          ElMessage.warning(confirmationSubmitError.value)
+          return
+        }
+      } catch { /* 查询失败不能冒充未建项，更不能自动重发请求。 */ }
+      confirmationSubmitError.value = '连接中断或等待超时，提交结果尚未确认；请先查看咨询及项目记录，勿连续重复提交。'
+      ElMessage.warning(confirmationSubmitError.value)
+      return
+    }
+    const fieldMessages = Object.values(error || {}).flat().map(item => item?.message).filter(Boolean)
+    confirmationSubmitError.value = [...new Set(fieldMessages)].join('；') || error?.detail || error?.message || '确认咨询失败，请重试'
+    if (typeof confirmationSubmitError.value !== 'string') confirmationSubmitError.value = '确认咨询失败，请检查表单中的错误提示'
     await confirmationFormRef.value?.applyServerErrors(error)
     const detail = error?.rawDetail || error?.detail
     if (error?.response?.status === 409 && detail?.preview) {
       applyConfirmationPreview(detail.preview)
-      ElMessage.warning(detail.message || '订单号已变化，请核对刷新后的主题并再次确认')
+      confirmationSubmitError.value = detail.message || '订单号已变化，请核对刷新后的主题并再次确认'
+      ElMessage.warning(confirmationSubmitError.value)
     } else {
-      ElMessage.error(typeof detail === 'string' ? detail : '确认咨询失败')
+      ElMessage.error(confirmationSubmitError.value)
     }
   } finally {
     confirmationSubmitting.value = false
@@ -3194,6 +3255,8 @@ const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
 }
 
 const resetConfirmationDraft = () => {
+  confirmationSubmitError.value = ''
+  confirmationRecoveredProject.value = null
   confirmationBodyEditorRef.value?.cleanupDraftImages()
   confirmationMailPreviewController?.abort()
   confirmationMailPreviewController = null

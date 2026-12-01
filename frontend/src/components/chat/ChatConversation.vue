@@ -17,7 +17,7 @@
       <el-button v-if="canAddToProgress" size="small" :disabled="!selected.length" @click="toProgress">转进度 {{ selected.length || '' }}</el-button>
     </div></Teleport>
     <div v-if="draggingFiles" class="chat-file-drop">松开鼠标，添加图片或文件</div>
-    <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="search">重新加载</el-button></div>
+    <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="retryLoad">重新加载</el-button></div>
     <div class="chat-timeline-area" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
       <ChatTimeline />
       <div v-if="$slots['mention-navigation'] || unreadMentions.length" class="chat-timeline-corner">
@@ -130,6 +130,7 @@ const canSend = computed(() => !screenshotUploading.value && !sending.value && (
 const detail = e => e?.detail || e?.message || '操作失败，请重试'
 const sizeLabel = bytes => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`
 let disposed = false, generation = 0, searchController, searchTimer, syncTimer, syncing = false, syncAgain = false, unwatch, observer, readTimer
+let groupPending, groupController, startupController, startupPending
 let locateVersion = 0, locateController, initialized = false, resolveReady
 const ready = new Promise(resolve => { resolveReady = resolve })
 function cancelLocate() {
@@ -172,10 +173,18 @@ async function startDirect(member) {
 }
 watch(() => props.targetMessageId, id => { if (id) locate(id) })
 
-async function loadGroup() {
-  const controller=new AbortController()
-  try { const data = await chatLoadDeadline(()=>request(props.projectId, 'group',{signal:controller.signal}),controller); if (!disposed) { Object.assign(group, data); lastRead = Math.max(lastRead, data.lastReadSequence || 0) } } catch (e) { if(!disposed)error.value = detail(e) }
+function loadGroup() {
+  if (disposed) return Promise.resolve()
+  if (groupPending) return groupPending
+  const controller=new AbortController();groupController=controller
+  groupPending=(async()=>{
+    try { const data = await chatLoadDeadline(()=>request(props.projectId, 'group',{signal:controller.signal}),controller); if (!disposed) { Object.assign(group, data); lastRead = Math.max(lastRead, data.lastReadSequence || 0) } }
+    catch (e) { if(!disposed && (!controller.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT'))error.value = detail(e) }
+    finally {groupPending=null}
+  })()
+  return groupPending
 }
+
 function merge(rows) {
   const merged = new Map(messages.value.map(m => [m.id, m]))
   rows.forEach(m => merged.set(m.id, m))
@@ -284,7 +293,7 @@ async function markRead() {
   const visible = [...visibleMessages.entries()].filter(([id]) => messages.value.some(m => m.id === id)).sort((a, b) => b[1] - a[1])[0]
   if (!visible || visible[1] <= lastRead) return
   readBusy = true
-  try { await request(props.projectId, 'read', { method: 'put', data: { messageId: visible[0] } }); lastRead = visible[1]; await loadGroup() }
+  try { await request(props.projectId, 'read', { method: 'put', data: { messageId: visible[0] } }); lastRead = visible[1] }
   catch { /* 下次进入前台或轮询时重试，不提前清除未读。 */ }
   finally { readBusy = false }
 }
@@ -459,25 +468,38 @@ onMounted(async () => {
   window.addEventListener('chat-topic-message-changed', topicChanged)
   observer = new IntersectionObserver(entries => { entries.forEach(entry => { const id = entry.target.dataset.messageId; if (entry.isIntersecting && entry.intersectionRatio >= 0.5) visibleMessages.set(id, Number(entry.target.dataset.sequence)); else visibleMessages.delete(id) }); scheduleRead() }, { root: list.value, threshold: [0, 0.5, 1] })
   if (!isDirect.value) unwatch = watchAnnotationChat(props.projectId)
-  cleanup.push(subscribe(isDirect.value ? 'direct_chat_changed' : 'annotation_chat_changed', event => { if (!initialized || event.projectId !== String(props.projectId)) return; if (event.kind === 'members' || event.kind === 'message') loadGroup(); if (event.kind !== 'state') sync() }))
+  cleanup.push(subscribe(isDirect.value ? 'direct_chat_changed' : 'annotation_chat_changed', event => { if (!initialized || event.projectId !== String(props.projectId)) return; if (event.kind === 'members') loadGroup(); if (event.kind !== 'state') sync() }))
   cleanup.push(subscribe('connected', () => { if (initialized) { sync(); loadGroup() } }))
   cleanup.push(subscribe('chat_message_acknowledgement', event => { if (event.projectId === String(props.projectId)) sync() }))
   document.addEventListener('visibilitychange', foreground); window.addEventListener('focus', foreground)
   window.addEventListener('resize', closeMention)
-  if (!isDirect.value) {
-    const controller=new AbortController()
-    try { await chatLoadDeadline(()=>annotationChatRequest(props.projectId, 'start', { method: 'post',signal:controller.signal }),controller) }
-    catch (e) { if(!disposed)error.value = detail(e); resolveReady(); return }
-  }
-  await Promise.all([loadGroup(),search()])
-  initialized = true; resolveReady()
-  if (props.targetMessageId) await locate(props.targetMessageId)
-  if (!disposed) syncTimer = setInterval(() => { sync(); loadGroup(); scheduleRead() }, 12000)
+  await initializeConversation()
 })
+function retryLoad(){ return initialized ? search() : initializeConversation() }
+function initializeConversation(){
+  if(startupPending)return startupPending
+  startupPending=(async()=>{
+    loading.value=true;error.value=''
+    try{
+      if(!isDirect.value){
+        const controller=new AbortController();startupController=controller
+        await chatLoadDeadline(()=>annotationChatRequest(props.projectId,'start',{method:'post',signal:controller.signal}),controller)
+      }
+      if(disposed)return
+      await Promise.all([loadGroup(),search()])
+      if(disposed)return
+      initialized=true;resolveReady()
+      if(props.targetMessageId)await locate(props.targetMessageId)
+      if(!disposed && !syncTimer)syncTimer=setInterval(()=>{sync();scheduleRead()},12000)
+    }catch(e){if(!disposed)error.value=detail(e);resolveReady()}
+    finally{if(!disposed)loading.value=false;startupPending=null}
+  })()
+  return startupPending
+}
 const draft=useChatDraft(computed(()=>[props.projectType,props.projectId]),()=>({content:content.value,contentJson:contentJson.value,mentionIds:mentionIds.value,replyTo:replyTo.value,automaticQuoteMention:automaticQuoteMention.value,files:draftFiles(files.value),retryPayload:retryPayload.value}),data=>{content.value=data.content;contentJson.value=data.contentJson||null;mentionIds.value=data.mentionIds||[];replyTo.value=data.replyTo||null;automaticQuoteMention.value=data.automaticQuoteMention||null;files.value=data.files||[];retryPayload.value=data.retryPayload||null})
 onBeforeUnmount(() => {
   window.removeEventListener('chat-topic-message-changed', topicChanged)
-  disposed = true; ++generation; searchController?.abort(); clearTimeout(searchTimer); clearTimeout(readTimer); clearInterval(syncTimer)
+  disposed = true; ++generation; startupController?.abort(); groupController?.abort(); searchController?.abort(); clearTimeout(searchTimer); clearTimeout(readTimer); clearInterval(syncTimer)
   cancelLocate(); resolveReady()
   unwatch?.(); cleanup.forEach(fn => fn()); observer?.disconnect()
   document.removeEventListener('visibilitychange', foreground); window.removeEventListener('focus', foreground)

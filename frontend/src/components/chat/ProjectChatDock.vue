@@ -27,6 +27,7 @@
           @retry-project-mentions="mentionPreview.refresh"
           :active-key="activeWindow?.conversationKey || state.activeKey"
           :error="followedError"
+          :catalog-loading="followedLoading"
           :narrow="workspaceNarrow"
           :sidebar-open="sidebarOpen"
           :size-mode="state.workspaceSize"
@@ -165,7 +166,7 @@
       <ChatMultiWindowPicker ref="multiPicker" :sessions="sessions" />
 
       <div v-if="minimizedTaskRows.length || hasExtraTasks" class="project-chat-dock__taskbar" :style="{zIndex:taskbarZ}">
-        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="restoreMinimizedTask" @close="closeMinimizedTask" @display="setTaskbarDisplay"/>
+        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @close-all="closeAllTaskbars"/>
         <slot name="tasks" />
       </div>
     </div>
@@ -173,6 +174,7 @@
 </template>
 
 <script setup>
+import './chatBusinessTheme.css'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatMinimizedTasks from './ChatMinimizedTasks.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
@@ -219,7 +221,7 @@ useChatNotifications()
 
 const {
   state,
-  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,setTaskbarDisplay,minimizeSingleChat,
+  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,minimizeSingleChat,
   exitTiling,
   duplicateChat,
   openChat,
@@ -253,7 +255,7 @@ const {
   restoreWorkspace,
   ensurePreferences,
 } = useProjectChatDock()
-const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError, refresh: refreshFollowed } = useAnnotationFollowed()
+const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError, loading: followedLoading, refresh: refreshFollowed } = useAnnotationFollowed()
 watch(followed, syncClosedSessionCatalog, { immediate: true })
 
 const COMPACT_SCREEN_WIDTH = 768
@@ -291,7 +293,7 @@ watch(tileToolbar,element=>{
 const tileWindows = computed(() => state.windows.filter(item => !item.minimized && item.accessConfirmed !== false))
 const tileGridStyle = computed(() => {
   const layout = chatTileLayout(tileWindows.value.length, state.tileMode, viewportSize.value.width, viewportSize.value.height)
-  return { top:`${tileToolbarHeight.value}px`,gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridTemplateRows:`repeat(${layout.rows}, minmax(0, 1fr))` }
+  return { top:`${tileToolbarHeight.value}px`,gridTemplateColumns: `repeat(${layout.columns}, minmax(0, ${layout.maxWidth}px))`, gridTemplateRows:`repeat(${layout.rows}, minmax(0, 1fr))` }
 })
 function cycleComposer(event) {
   if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || state.layout !== 'float') return
@@ -309,6 +311,7 @@ function cycleComposer(event) {
 const draggingKey = ref('')
 const workspacePane = ref('messages')
 const sidebarOpen = ref(true)
+function activateTaskbar(id){workspacePane.value='messages';sidebarOpen.value=false;restoreMinimizedTask(id)}
 const annotationFilters = ref({ mine: false, statuses: [] })
 watch(() => !state.workspaceOpened && !state.windows.length, closed => {
   if (closed) annotationFilters.value = { mine: false, statuses: [] }
@@ -385,7 +388,7 @@ function onChatAccessGranted(event) {
 function onChatAccessDenied(event) {
   const key = `${event.detail.projectType}:${event.detail.projectId}`
   const matches = state.windows.filter(row => (row.conversationKey || row.key) === key)
-  for (const item of matches) closeChat(item.key, { recordRecent: false })
+  for (const item of matches) closeChat(item.key, { recordRecent: false, removeBar:true })
   state.recentClosedSessions = state.recentClosedSessions.filter(item => !(item.sessionKeys || [item.key]).includes(key))
   refreshFollowed()
 }
@@ -636,7 +639,8 @@ onBeforeUnmount(() => {
   stopDrag()
   window.removeEventListener('resize', syncViewportState)
   document.removeEventListener('app-dialog-opened', onBusinessDialogOpened)
-  closeAllChats()
+  closeAllTaskbars()
+  state.preferencesReady=false
 })
 </script>
 
@@ -939,7 +943,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .chat-tile-toolbar{position:fixed;inset:0 0 auto 0;min-height:46px;box-sizing:border-box;padding:7px 10px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;background:white;border-bottom:1px solid #cbd5e1;pointer-events:auto;z-index:3}
 .chat-tile-toolbar strong{font-size:13px}.chat-tile-toolbar>span{font-size:11px;color:#64748b}.chat-tile-toolbar .el-button{margin:0}
-.chat-tile-grid{position:fixed;inset:48px 0 0;display:grid;gap:10px;padding:10px;overflow:hidden;box-sizing:border-box;pointer-events:auto;background:#e8edf4}
+.chat-tile-grid{position:fixed;inset:48px 0 0;display:grid;justify-content:center;gap:10px;padding:10px;overflow:hidden;box-sizing:border-box;pointer-events:auto;background:#e8edf4}
 .chat-tile-grid .project-chat-window{box-sizing:border-box;box-shadow:0 2px 8px #0f172a12}
 .chat-tile-grid .project-chat-window:focus-within{outline:2px solid #3b82f6;outline-offset:-2px}
 .chat-tile-grid .project-chat-window__header{height:102px;min-height:102px;grid-template-columns:minmax(0,1fr);grid-template-rows:24px 40px 24px;gap:2px;padding:4px 8px;flex-shrink:0;cursor:default}
@@ -971,4 +975,3 @@ onBeforeUnmount(() => {
 .chat-conversation-close-row{display:flex;justify-content:flex-end;flex:none;height:28px;background:#f1f5f9;padding-right:8px;z-index:2}
 .chat-conversation-close-row button{width:30px;height:26px;line-height:24px;border:0;border-radius:4px;background:transparent;font-size:22px;color:#64748b;cursor:pointer}.chat-conversation-close-row button:hover{background:#fee2e2;color:#dc2626}
 </style>
-<style src="./chatBusinessTheme.css" />

@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { chatRequest } from '@/api/projectChat'
+import { chatLoadDeadline } from '@/utils/chatLoadDeadline'
 import { subscribe, ensureConnected } from '@/utils/realtimeSocket'
 import { useProjectChatDock, refreshOpenAnnotationStatuses } from '@/composables/useProjectChatDock'
 import { applySessionCategories } from '@/composables/useChatSessionCategories'
@@ -14,6 +15,7 @@ const annotationMentionCounts = ref([])
 const phaseOneEnabled = ref(false)
 const total = ref(0)
 const error = ref('')
+const loading = ref(false)
 let users = 0
 let timer = 0
 let retryTimer
@@ -52,12 +54,13 @@ async function refresh(options = {}) {
   }
   cancelRetry()
   pending = true
+  loading.value = true
   const version = ++generation
   const userId = localStorage.getItem('user_id')
   const current = new AbortController()
   controller = current
   try {
-    const data = await chatRequest('sessions', { signal: current.signal, timeout: 20000 })
+    const data = await chatLoadDeadline(() => chatRequest('sessions', { signal: current.signal, timeout: 20000 }), current)
     if (version !== generation || userId !== localStorage.getItem('user_id')) return
     sessions.value = data.items || []
     applySessionCategories(data.sessionCategories)
@@ -74,7 +77,8 @@ async function refresh(options = {}) {
     })
     void refreshOpenAnnotationStatuses(sessions.value).catch(() => {})
   } catch (cause) {
-    if (version === generation && !current.signal.aborted) {
+    if (version === generation && (!current.signal.aborted || cause.code === 'CHAT_LOAD_TIMEOUT')) {
+      error.value = sessions.value.length ? '会话目录刷新失败，已保留当前列表' : '会话目录加载超时或失败，请重试'
       if (!options?.retry && transientFailure(cause)) {
         const retryAfter = Number(cause.response?.headers?.['retry-after'])
         const delay = Math.max(1000, Math.min(10000, (retryAfter || 1) * 1000))
@@ -86,12 +90,13 @@ async function refresh(options = {}) {
         }, delay)
       } else {
         console.warn('会话目录刷新失败', JSON.stringify({ code: cause.code, status: cause.response?.status, message: cause.message }))
-        error.value = '未读消息暂时无法加载'
+        error.value = sessions.value.length ? '会话目录刷新失败，已保留当前列表' : '会话目录加载失败，请重试'
       }
     }
   } finally {
     if (version === generation) {
       pending = false
+      loading.value = false
       if (rerun) {
         rerun = false
         scheduleRefresh()
@@ -116,8 +121,8 @@ function start() {
     subscribe('chat_topics_changed', () => refreshTopics(true).catch(() => {})),
     subscribe('chat_message', scheduleRefresh),
     subscribe('notification', scheduleRefresh),
-    subscribe('connected', () => refresh({ force: true })),
-    subscribe('foreground', () => refresh({ force: true })),
+    subscribe('connected', scheduleRefresh),
+    subscribe('foreground', () => refresh()),
   ]
   timer = window.setInterval(refresh, 15000)
 }
@@ -129,7 +134,7 @@ function stop() {
   cancelRetry()
   window.clearTimeout(eventRefreshTimer)
   eventRefreshTimer = undefined
-  pending = false; rerun = false
+  pending = false; rerun = false; loading.value = false
   sessions.value = []
   applySessionCategories(null)
   total.value = 0
@@ -152,5 +157,5 @@ export function useAnnotationFollowed() {
     users -= 1
     stop()
   })
-  return { followed, sessions, total, mentionTotal, mentionHistoryTotal, annotationMentionCounts, phaseOneEnabled, error, refresh }
+  return { followed, sessions, total, mentionTotal, mentionHistoryTotal, annotationMentionCounts, phaseOneEnabled, error, loading, refresh }
 }

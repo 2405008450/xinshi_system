@@ -732,7 +732,7 @@ def _confirm_consultation_project(
                 project_status=PROJECT_CONFIRMED_STATUS,
                 email_subject_preview=preview["email_subject_preview"],
                 created_by=created_by,
-                submission_mode='normal_children' if (next_project_intake.get('translation_draft') or {}).get('folder_import') else 'normal',
+                submission_mode='draft',
                 sub_orders_reviewed=True,
             )
             project = create_translation_project(
@@ -741,6 +741,7 @@ def _confirm_consultation_project(
                 commit=False,
                 order_no=preview["order_no"],
                 operation_source="consultation_confirmation",
+                folder_root=True,
             )
     elif preview["project_type"] == "annotation":
         project, _created = ensure_annotation_project_for_consultation(
@@ -1368,12 +1369,12 @@ def create_project_from_consultation(
         customer_reception_time=db_consultation.consultation_time,
         project_status=PROJECT_CONFIRMED_STATUS,
         created_by=current_user.id,
-        submission_mode='normal_children' if (intake_values.get('translation_draft') or {}).get('folder_import') else 'normal',
+        submission_mode='draft',
         sub_orders_reviewed=True,
     )
 
     new_project = create_translation_project(
-        db, project_data, operation_source="consultation_confirmation",commit=False,
+        db, project_data, operation_source="consultation_confirmation",commit=False,folder_root=True,
     )
     from consultation_translation_draft import attach_conversion
     attach_conversion(db,db_consultation,new_project,current_user.id)

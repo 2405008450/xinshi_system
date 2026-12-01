@@ -1,10 +1,10 @@
 <template>
-  <section ref="panel" class="chat-folder-tree" aria-label="会话分组" :style="{ height: `${panelHeight}px` }">
+  <section ref="panel" class="chat-folder-tree" aria-label="会话分组" :style="{ height: `${groupsCollapsed ? 100 : panelHeight}px` }">
     <div class="chat-folder-tree__heading"><strong>会话分组</strong><span class="chat-folder-tree__heading-actions"><el-button v-if="categories.canManage" link :disabled="!!editing" @click.stop="start(null, null, true)"><el-icon><ChatDotRound /></el-icon>新建一级会话</el-button><el-button v-if="categories.canManage" link :disabled="!!editing" @click.stop="start()"><el-icon><Plus /></el-icon>新建分组</el-button></span></div>
     <p v-if="categories.canManage && !categories.hierarchyReady" class="chat-folder-tree__hint">分类管理暂未就绪，请联系系统管理员</p>
     <div class="chat-folder-tree__scroll">
-      <div class="chat-folder-tree__all-tools"><button type="button" class="chat-folder-tree__all chat-folder-tree__all-toggle" :disabled="!!editing||saving" :aria-expanded="!!expanded.size" @click.stop="toggleAll">全部分组<small>（{{ expanded.size ? '折叠' : '展开' }}）</small></button></div>
-      <div v-for="root in roots" :key="root.id" class="chat-folder-tree__root" :style="{'--chat-folder-accent':folderAccent(root),'--chat-folder-soft':chatGroupPalette(root).soft}">
+      <div class="chat-folder-tree__all-tools"><button type="button" class="chat-folder-tree__all chat-folder-tree__all-toggle" :disabled="!!editing||saving" :aria-expanded="!groupsCollapsed" @click.stop="toggleAll">全部分组<small>（{{ groupsCollapsed ? '展开' : '折叠' }}）</small></button><el-button link :disabled="!!editing||saving" @click.stop="collapseAll">折叠所有会话</el-button></div>
+      <div v-for="root in roots" v-show="!groupsCollapsed" :key="root.id" class="chat-folder-tree__root" :style="{'--chat-folder-accent':folderAccent(root),'--chat-folder-soft':chatGroupPalette(root).soft}">
         <div class="chat-folder-tree__row" :data-folder-row="root.id" @click.stop="clickRow($event,root)" :class="{ 'is-active': selected === root.id, 'drop-before': dropTarget === root.id && dropSide === 'before', 'drop-after': dropTarget === root.id && dropSide === 'after' }" :draggable="false" @dragstart.stop="beginDrag($event, root.id)" @dragover.prevent="dragOver($event, root.id)" @drop.stop.prevent="drop(root.id)" @dragend="endDrag" @contextmenu="openProjects($event, root)" @keydown.shift.f10="openProjects($event, root)">
           <button v-if="!root.isConversation" type="button" class="chat-folder-tree__toggle" :title="expanded.has(root.id) ? '收起文件夹' : '展开文件夹'" :aria-label="`${expanded.has(root.id) ? '收起' : '展开'}${root.name}`" :aria-expanded="expanded.has(root.id)" @click.stop="toggle(root.id)"><el-icon><FolderOpened v-if="expanded.has(root.id)" /><Folder v-else /></el-icon></button>
           <span v-else class="chat-folder-tree__toggle" aria-hidden="true"><el-icon v-if="root.isConversation"><ChatDotRound /></el-icon><template v-else>#</template></span>
@@ -107,7 +107,7 @@ const manualOrder = ref(saved.orderVersion === 2 && saved.manualOrder === true)
 const dropTarget = ref(''), dropSide = ref('before')
 const roots = computed(() => { const rows = nodes.value.filter(row => !row.parentKey).sort((a,b)=>rank(a.id)-rank(b.id)); return manualOrder.value ? rows : placeCompanyConversations(rows) })
 const rank = id => order.value.includes(id) ? order.value.indexOf(id) : order.value.length
-function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, expanded: [...expanded.value] })) } catch { /* 本次调整仍然生效。 */ } }
+function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, groupsCollapsed:groupsCollapsed.value, expanded: [...expanded.value] })) } catch { /* 本次调整仍然生效。 */ } }
 function beginDrag(event, id) {
   const row=nodes.value.find(item=>item.id===id)
   if (editing.value || row?.builtin && row.parentKey) { event.preventDefault(); return }
@@ -179,12 +179,13 @@ onBeforeUnmount(() => stopResize())
 const children = id => nodes.value.filter(row => row.parentKey === id).sort((a, b) => Number(!!b.fixedTop) - Number(!!a.fixedTop) || rank(a.id) - rank(b.id))
 const visibleChildren = id => annotationFolderEntries(children(id), id).flatMap(row => [row, ...(expanded.value.has(row.id) ? children(row.id) : [])])
 const count = id => id==='personal:root'?personalCount.value:sessionFolderCount(props.sessions, id, nodes.value)
+const groupsCollapsed=ref(saved.groupsCollapsed===true)
 const expanded = ref(new Set(Array.isArray(saved.expanded) ? saved.expanded.filter(id=>typeof id==='string') : []))
 watch(expanded,()=>persist(),{flush:'sync'})
 watch(()=>props.active,active=>{if(!active)persist()})
 onBeforeUnmount(()=>persist())
-function collapseAll(){expanded.value=new Set()}
-function toggleAll(){if(editing.value||saving.value)return;emit('select','');personalExpandRevision.value++;personalExpandAll.value=!expanded.value.size;expanded.value=expanded.value.size?new Set():new Set(nodes.value.filter(row=>!row.isConversation&&!row.isTechnicalEntry).map(row=>row.id))}
+function collapseAll(){if(editing.value||saving.value)return;personalExpandAll.value=false;personalExpandRevision.value++;expanded.value=new Set();persist()}
+function toggleAll(){if(editing.value||saving.value)return;groupsCollapsed.value=!groupsCollapsed.value;persist()}
 const editing = ref(null), saving = ref(false), error = ref(''), editKey = ref(0)
 function toggle(id) { const value = new Set(expanded.value); value.has(id) ? value.delete(id) : value.add(id); expanded.value = value }
 async function reveal(id=props.selected){
@@ -198,6 +199,7 @@ watch(()=>[props.selected,nodes.value.length],()=>reveal(),{immediate:true,flush
 defineExpose({reveal})
 const mentionCount = id => sessionFolderMentionUnread(props.sessions, id, nodes.value)
 function start(parentKey = null, row = null, conversation = false, directory = false) {
+  groupsCollapsed.value=false
   if (editing.value || !categories.canManage || !canStartChatNameEditing()) return
   if (parentKey && !categories.hierarchyReady) return
   editing.value = row ? { ...row } : { id: null, name: '', parentKey, conversation, directory }
@@ -255,4 +257,4 @@ async function save(name) {
 .chat-folder-tree__mention{flex:none;min-width:18px;padding:1px 5px;border-radius:10px;background:#dc2626;color:white;text-align:center;font-size:11px;line-height:16px}
 .chat-folder-tree__all-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}.chat-folder-tree__all-tools>.el-button{font-size:11px}
 </style>
-<style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>
+<style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>

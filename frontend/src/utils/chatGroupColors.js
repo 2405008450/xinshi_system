@@ -36,3 +36,14 @@ export function chatGroupStyle(session, nodes) {
   const palette = chatGroupPalette(session, nodes)
   return { '--chat-group-accent': palette.accent, '--chat-group-soft': palette.soft, '--chat-group-ink': palette.ink }
 }
+
+// 非项目群按稳定会话标识分配柔和底色，不使用粉红色，也不以性别配色。
+const avatarSurfaces = ['#d9ecff', '#e0f0ec', '#e9e7f2', '#fff0dc']
+export function chatAvatarStyle(session = {}) {
+  const module = session.projectModule || session.projectType || session.kind
+  const projects = { annotation: '#e0f0ec', translation: '#d9ecff', interpretation: '#e9e7f2', recruitment: '#f7edda', technical: '#fff0dc', direct: '#e9e7f2' }
+  const identity = String(session.conversationKey || session.key || session.projectId || session.title || '')
+  let hash = 0
+  for (const character of identity) hash = (Math.imul(hash, 31) + character.codePointAt(0)) >>> 0
+  return { '--chat-avatar-bg': projects[module] || avatarSurfaces[hash % avatarSurfaces.length] }
+}

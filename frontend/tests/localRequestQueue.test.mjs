@@ -84,3 +84,18 @@ test('canceling a delayed read stops retries', async () => {
   }), { code: 'ERR_CANCELED' })
   assert.equal(calls, 1)
 })
+
+
+test('会话目录不被首页后台请求堵塞，多个标签页的目录仍串行', async () => {
+ const locks=lockManager(),queue=createLocalRequestQueue({locks,hostname:'localhost',canceledError,slots:1})
+ let releaseBackground,releaseCatalog,started=0
+ const background=queue({url:'/reports'},()=>new Promise(resolve=>{releaseBackground=resolve}))
+ await new Promise(resolve=>setImmediate(resolve))
+ const catalog=queue({url:'/chat/sessions'},()=>new Promise(resolve=>{started++;releaseCatalog=resolve}))
+ const second=createLocalRequestQueue({locks,hostname:'localhost',canceledError})({url:'/chat/topics'},async()=>{started++;return 'topics'})
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(started,1)
+ releaseCatalog('sessions');assert.equal(await catalog,'sessions');assert.equal(await second,'topics')
+ assert.equal(started,2)
+ releaseBackground();await background
+})

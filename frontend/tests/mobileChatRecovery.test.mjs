@@ -132,32 +132,29 @@ function lifecycle() {
   }
 }
 
-test('前台恢复立即补查会话，旧挂起请求迟到也不能覆盖新未读数', async () => {
+test('前台恢复合并在途目录请求，手动重试仍忽略旧响应', async () => {
   const h = lifecycle()
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
   const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
-    ...h, ref, computed, chatRequest: (_path, options) => h.request(options),
+    ...h, ref, computed, chatLoadDeadline: task => task(), chatRequest: (_path, options) => h.request(options),
     ensureConnected() {}, applySessionCategories() {},
     useChatTopics: () => ({ refresh: async () => {} }), useProjectChatDock: () => ({ state: { windows: [] } }),
     refreshOpenAnnotationStatuses: async () => {},
   })
   const store = useStore(); h.mounts.forEach(fn => fn())
-  assert.equal(h.requests.length, 1)
+  assert.equal(store.loading.value,true)
   h.subscribers.get('foreground')()
-  assert.equal(h.requests.length, 2)
-  assert.equal(h.requests[0].signal.aborted, true)
-  h.requests[1].resolve({ items: [{ key: 'new', kind: 'annotation', mentionUnread: 4 }], mentionTotal: 4 })
-  await flush()
-  assert.equal(store.mentionTotal.value, 4)
-  h.requests[0].resolve({ items: [], mentionTotal: 0 }); await flush()
-  assert.equal(store.mentionTotal.value, 4)
-  store.refresh(); assert.equal(h.requests.length, 3)
-  h.subscribers.get('connected')()
-  assert.equal(h.requests.length, 4)
-  assert.equal(h.requests[2].signal.aborted, true)
+  assert.equal(h.requests.length,1)
+  assert.equal(h.requests[0].signal.aborted,false)
+  void store.refresh({force:true})
+  assert.equal(h.requests.length,2)
+  assert.equal(h.requests[0].signal.aborted,true)
+  h.requests[1].resolve({items:[{key:'new',kind:'annotation'}],mentionTotal:4});await flush()
+  assert.equal(store.mentionTotal.value,4)
+  assert.equal(store.loading.value,false)
+  h.requests[0].resolve({items:[],mentionTotal:0});await flush()
+  assert.equal(store.mentionTotal.value,4)
   h.unmounts.forEach(fn => fn())
-  h.requests[3].resolve({ items: [], mentionTotal: 99 }); await flush()
-  assert.equal(store.mentionTotal.value, 0)
 })
 
 test('会话接口暂时繁忙时保留未读数并自动补查', async () => {
@@ -168,7 +165,7 @@ test('会话接口暂时繁忙时保留未读数并自动补查', async () => {
   let requests = 0
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
   const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
-    ...h, ref, computed,
+    ...h, ref, computed, chatLoadDeadline: task => task(),
     window: {
       ...h.window,
       setTimeout(fn, delay) { timers.set(++nextTimer, { fn, delay }); return nextTimer },
@@ -187,7 +184,7 @@ test('会话接口暂时繁忙时保留未读数并自动补查', async () => {
   response = Object.assign(new Error('服务繁忙'), { response: { status: 503, headers: { 'retry-after': '2' } } })
   await store.refresh()
   assert.equal(store.mentionTotal.value, 2)
-  assert.equal(store.error.value, '')
+  assert.match(store.error.value, /已保留当前列表/)
   const [retry] = timers.values()
   assert.equal(retry.delay, 2000)
   response = { items: [], mentionTotal: 0 }
@@ -231,7 +228,7 @@ test('群聊事件风暴合并为一次目录刷新，后台暂停，前台立�
   h.window.clearTimeout = id => timers.delete(id)
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
   const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
-    ...h, document, ref, computed, chatRequest: (_path, options) => h.request(options),
+    ...h, document, ref, computed, chatLoadDeadline: task => task(), chatRequest: (_path, options) => h.request(options),
     ensureConnected() {}, applySessionCategories() {},
     useChatTopics: () => ({ refresh: async () => { topics++ } }),
     useProjectChatDock: () => ({ state: { windows: [] } }), refreshOpenAnnotationStatuses: async () => {},

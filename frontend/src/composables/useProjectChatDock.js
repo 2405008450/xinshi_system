@@ -1,4 +1,5 @@
 import { nextTick, reactive } from 'vue'
+import { ElMessage } from 'element-plus'
 import { sessionListKey } from '@/utils/chatSessionList'
 import { getProject } from '@/api/projects'
 import { translationChatTitle } from '@/utils/translationChatIdentity'
@@ -24,7 +25,7 @@ const state = reactive({
   windows: [],
   minimizedTasks: [],
   taskbarMode:'expanded',
-  taskbarVisibleCount:3,
+  taskbarVisibleCount:10,
   workspaceRect:null,
   closedSessionKeys: [],
   recentClosedSessions: [],
@@ -84,7 +85,7 @@ const persistPreferences = () => {
       sizeByType: { ...sizePreference },
       latestFloatRect: state.latestFloatRect,
       taskbarMode:state.taskbarMode,
-      taskbarVisibleCount:state.taskbarVisibleCount,
+      taskbarLimit:state.taskbarVisibleCount,
       closedSessionKeys: [...state.closedSessionKeys],
       protectedDiscussionKeys: [...protectedDiscussionKeys],
       recentClosedSessions: state.recentClosedSessions,
@@ -98,10 +99,12 @@ const persistPreferences = () => {
 const ensurePreferences = () => {
   if (state.preferencesReady) return
   state.preferencesReady = true
+  state.taskbarMode='expanded'
+  state.taskbarVisibleCount=10
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceStorageKey()) || '{}')
     if(['expanded','collapsed','partial'].includes(saved.taskbarMode))state.taskbarMode=saved.taskbarMode
-    if(Number.isInteger(saved.taskbarVisibleCount))state.taskbarVisibleCount=Math.max(1,Math.min(5,saved.taskbarVisibleCount))
+    if(Number.isInteger(saved.taskbarLimit))state.taskbarVisibleCount=Math.max(1,Math.min(10,saved.taskbarLimit))
     protectedDiscussionKeys = new Set((saved.protectedDiscussionKeys || []).filter(key => typeof key === 'string' && key.startsWith('discussion:')))
     state.closedSessionKeys = Array.isArray(saved.closedSessionKeys)
       ? [...new Set(saved.closedSessionKeys.filter(key => typeof key === 'string' && (/^(annotation|translation|direct):.+$/.test(key) || protectedDiscussionKeys.has(key))))] : []
@@ -321,6 +324,8 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
   ensurePreferences()
   const announce=()=>syncSidebar&&nextTick(()=>{const active=state.windows.find(row=>row.key===state.activeKey);if(active?.projectType===projectType&&active?.projectId===String(projectId))window.dispatchEvent(new CustomEvent('chat-conversation-activated',{detail:{projectType,projectId:String(projectId)}}))})
   const conversationKey = `${projectType}:${projectId}`
+  const alreadyOpened=!allowDuplicate&&state.windows.some(item=>item.conversationKey===conversationKey||item.key===conversationKey)
+  if(!alreadyOpened&&state.minimizedTasks.length>=state.taskbarVisibleCount){ElMessage.warning(`最多打开 ${state.taskbarVisibleCount} 个会话条，请先关闭已打开的会话条`);return null}
   const key = allowDuplicate ? `${conversationKey}:copy-${++duplicateSequence}` : conversationKey
   state.recentClosedSessions = state.recentClosedSessions.filter(item => !(item.sessionKeys || [item.key]).includes(conversationKey))
   if (state.closedSessionKeys.includes(conversationKey)) {
@@ -331,7 +336,6 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
   const existing = !allowDuplicate && (state.windows.find(item => item.key === state.activeKey && item.projectType === projectType && item.projectId === String(projectId)) || state.windows.find(item => item.projectType === projectType && item.projectId === String(projectId)))
   if (existing) {
     const restoredTask=openingTiledSessions?null:minimizedTasks.restoreContaining(existing.key)
-    if(openingTiledSessions)minimizedTasks.removeKey(existing.key)
     if(deletionProtected)existing.deletionProtected=true
     if (messageId) existing.targetMessageId = messageId
     if (title) existing.title = title
@@ -381,6 +385,7 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
   chatWindow.zIndex = ++zSequence
   state.activeKey = key
   state.windows.push(chatWindow)
+  minimizedTasks.minimize(key,false,false)
   if (state.pinnedKey && state.layout === 'float') state.pinnedKey = key
   activateWorkspace(key)
   enforceExpandedLimit(key)
@@ -634,9 +639,11 @@ const rememberClosedSession = (session, sessionKeys = [session.key]) => {
   state.recentClosedHistoryInitialized = true
 }
 
-const closeChat = (key, { session, recordRecent = true } = {}) => {
+const closeChat = (key, { session, recordRecent = true, removeBar = false } = {}) => {
   if (!key) return
   ensurePreferences()
+  const task=state.minimizedTasks.find(row=>row.keys.includes(key))
+  if(task&&!removeBar){minimizedTasks.hide(task.id);return}
   const closing = state.windows.find(item => item.key === key)
   const conversationKey = closing?.conversationKey || key
   const hasAnother = state.windows.some(item => item.key !== key && (item.conversationKey || item.key) === conversationKey)
@@ -663,8 +670,8 @@ const closeSessionEntry = (session) => {
   rememberClosedSession(session, keys)
   for (const key of keys) {
     const windows = state.windows.filter(item => (item.conversationKey || item.key) === key)
-    if (windows.length) for (const item of windows) closeChat(item.key, { session, recordRecent: false })
-    else closeChat(key, { session, recordRecent: false })
+    if (windows.length) for (const item of windows) closeChat(item.key, { session, recordRecent: false, removeBar:true })
+    else closeChat(key, { session, recordRecent: false, removeBar:true })
   }
 }
 
@@ -676,8 +683,9 @@ const revealSession = (session) => {
   persistPreferences()
 }
 const restoreClosedSession = (session) => {
-  revealSession(session)
   const key = openChat(session)
+  if(!key)return null
+  revealSession(session)
   persistPreferences()
   return key
 }
@@ -709,19 +717,25 @@ const syncClosedSessionCatalog = (catalog) => {
 }
 
 const closeAllChats = () => {
+  for(const task of [...state.minimizedTasks])minimizedTasks.hide(task.id)
+  state.workspaceOpened=false
+}
+
+const closeAllTaskbars = () => {
   state.tileMode = ''
   state.windows.splice(0, state.windows.length)
   state.minimizedTasks=[]
   state.activeKey = ''
   state.pinnedKey = ''
   state.workspaceOpened = false
+  state.workspaceMinimized = false
+  state.workspaceMaximized = false
+  floatWindowSnapshot = null
 }
 
 const closeWorkspaceSession = () => {
   if (!state.activeKey) return
   if (state.activeKey) closeChat(state.activeKey)
-  state.workspaceOpened = true
-  state.workspaceMinimized = false
 }
 
 const minimizeChat = (key) => {
@@ -729,6 +743,7 @@ const minimizeChat = (key) => {
 }
 
 const minimizeWorkspace = () => {
+  if(!state.activeKey&&!state.minimizedTasks.some(task=>!task.keys.length)&&state.minimizedTasks.length>=state.taskbarVisibleCount){ElMessage.warning(`最多打开 ${state.taskbarVisibleCount} 个会话条，请先关闭已打开的会话条`);state.workspaceOpened=false;state.workspaceMinimized=true;return}
   if(!minimizedTasks.minimize())state.workspaceMinimized=true
 }
 
@@ -771,6 +786,8 @@ const openTiledSessions = (sessions, mode = 'small') => {
   const limit = mode === 'medium' ? 3 : 6
   if (!unique.length || unique.length > limit) return false
   ensurePreferences()
+  const additional=unique.filter(item=>!state.windows.some(row=>row.projectType===(item.projectType||item.kind)&&row.projectId===String(item.projectId))).length
+  if(state.minimizedTasks.length+additional>state.taskbarVisibleCount){ElMessage.warning(`最多打开 ${state.taskbarVisibleCount} 个会话条，请先关闭已打开的会话条`);return false}
   floatWindowSnapshot = null
   state.layout = 'float'; state.tileMode = mode === 'medium' ? 'medium' : 'small'
   state.workspaceMaximized = false; state.workspaceOpened = false; state.pinnedKey = ''
@@ -790,6 +807,7 @@ const exitTiling = () => { state.tileMode = ''; setLayout('workspace') }
 const duplicateChat = (key = state.activeKey) => {
   const source = state.windows.find(item => item.key === key)
   if (!source || !['annotation', 'translation'].includes(source.projectType)) return null
+  if(state.minimizedTasks.length>=state.taskbarVisibleCount){ElMessage.warning(`最多打开 ${state.taskbarVisibleCount} 个会话条，请先关闭已打开的会话条`);return null}
   floatWindowSnapshot = null
   state.layout = 'float'; state.tileMode = source.sizeMode === 'medium' ? 'medium' : 'small'
   state.workspaceMaximized = false; state.workspaceOpened = false; state.pinnedKey = ''; source.minimized = false
@@ -799,14 +817,14 @@ const duplicateChat = (key = state.activeKey) => {
 const minimizedTasks=createChatMinimizedTasks(state,{changed:persistPreferences,
   captureExtra:()=>({floatWindows:floatWindowSnapshot?[...floatWindowSnapshot]:null,maximizedRestoreX,maximizedRestoreY,maximizedRestoreReady}),
   restoreExtra:extra=>{if(!extra)return;floatWindowSnapshot=extra.floatWindows?new Map(extra.floatWindows):null;maximizedRestoreX=extra.maximizedRestoreX;maximizedRestoreY=extra.maximizedRestoreY;maximizedRestoreReady=extra.maximizedRestoreReady}})
-const restoreMinimizedTask=id=>{const key=minimizedTasks.restore(id);if(key){focusChat(key);enforceExpandedLimit(key)}}
+const restoreMinimizedTask=id=>{const key=minimizedTasks.cycle(id);if(key){if(state.layout==='workspace'){ensureWorkspacePlaced();focusWorkspace()}else{focusChat(key);enforceExpandedLimit(key)}}}
 const minimizeSingleChat=key=>minimizedTasks.minimize(key,false)
-const closeMinimizedTask=id=>{const task=state.minimizedTasks.find(row=>row.id===id);if(task){for(const key of [...task.keys])closeChat(key);minimizedTasks.removeTask(id);if(!state.windows.length)state.workspaceOpened=false}}
-const setTaskbarDisplay=(mode,count=state.taskbarVisibleCount)=>{if(!['expanded','collapsed','partial'].includes(mode))return;state.taskbarMode=mode;state.taskbarVisibleCount=Math.max(1,Math.min(5,Number(count)||3));persistPreferences()}
+const closeMinimizedTask=id=>{const task=state.minimizedTasks.find(row=>row.id===id);if(task){for(const key of [...task.keys])closeChat(key,{removeBar:true});minimizedTasks.removeTask(id);if(!state.windows.length)state.workspaceOpened=false}}
+const setTaskbarDisplay=(mode,count=state.taskbarVisibleCount)=>{if(!['expanded','collapsed','partial'].includes(mode))return;const limit=Math.max(1,Math.min(10,Number(count)||10));if(limit<state.minimizedTasks.length){ElMessage.warning(`当前已打开 ${state.minimizedTasks.length} 个会话条，请先关闭多余会话条`);return}state.taskbarMode=mode;state.taskbarVisibleCount=limit;persistPreferences()}
 const getMinimizedTasks=()=>state.minimizedTasks.map(task=>({...task,title:minimizedTaskTitle(task,state.windows)}))
 
 export const useProjectChatDock = () => ({
-  restoreMinimizedTask,closeMinimizedTask,setTaskbarDisplay,getMinimizedTasks,minimizeSingleChat,
+  restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,getMinimizedTasks,minimizeSingleChat,
   revealSession,
   openTiledSessions,
   exitTiling,

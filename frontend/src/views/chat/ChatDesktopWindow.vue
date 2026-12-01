@@ -6,6 +6,7 @@
   </main>
 </template>
 <script setup>
+import '../../components/chat/chatBusinessTheme.css'
 import {computed,ref} from 'vue'
 import {useRoute} from 'vue-router'
 import AnnotationGroupChat from '@/components/chat/AnnotationGroupChat.vue'
@@ -23,4 +24,3 @@ function minimize(){window.parent.postMessage({type:'xinshi-desktop-chat-minimiz
 <style scoped>
 .desktop-chat{box-sizing:border-box;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:#f4f8ff}.desktop-chat>header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #c4dbef;background:#eaf4ff;flex:none}.desktop-chat>header>div{flex:1;min-width:0}.desktop-chat strong,.desktop-chat small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.desktop-chat small{color:#526781;margin-top:4px}.desktop-chat>:deep(section),.desktop-chat>:deep(.project-chat-panel){flex:1;min-height:0}.desktop-chat :deep(.group-composer),.desktop-chat :deep(.discussion-chat__composer){flex-shrink:0}
 </style>
-<style src="../../components/chat/chatBusinessTheme.css" />

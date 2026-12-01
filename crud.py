@@ -3989,7 +3989,7 @@ def _create_sub_order_in_transaction(
     if prefix != root.order_no:
         parent = db.query(TranslationSubOrder).filter_by(parent_project_id=root.id, sub_order_no=prefix).one()
     folder=sub_order.folder_info
-    file_name=folder_name(sub_order.sub_project_name) if folder else normalize_single_file_name(sub_order.sub_project_name)
+    file_name=folder_name(sub_order.sub_project_name) if folder else normalize_single_file_name(sub_order.sub_project_name,allow_missing_extension=direction_child and bool(root.consultation_id))
     if folder:
         from path_security import validate_managed_path
         if folder.get('source_kind') not in ('local','unc','manifest') or not folder.get('root_path') or not folder.get('relative_path'):raise ValueError('文件夹信息不完整')

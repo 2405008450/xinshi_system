@@ -34,7 +34,7 @@ def test_folder_and_direction_preview_share_numbers_and_require_leaf_counts():
     assert [row.id for row in children]==['001','001.001','001.002','002','002.001','002.001.001','002.001.002']
     assert require_ready(data)['source_file_name']=='资料'
     data[KEY]['sub_order_details']['002.001']={}
-    with pytest.raises(ValueError,match='工作量'):require_ready(data)
+    assert require_ready(data)
 
 
 def test_conversion_creates_files_counts_quote_and_keeps_immutable_mapping(case):
@@ -68,8 +68,10 @@ def test_conversion_creates_files_counts_quote_and_keeps_immutable_mapping(case)
 def test_new_confirm_requires_extraction_and_manual_counts_and_contact():
     from schemas import ConsultationCreate
     from routers.consultations import validate_consultation_required_fields
-    data=intake();data[KEY]['extracted']=False
-    with pytest.raises(ValueError,match='提取文件名'):require_ready(data)
+    data=intake();data[KEY]['extracted']=False;data[KEY]['source_path']='';data[KEY]['customer_type']=None;data['word_count_matrix']={}
+    assert require_ready(data)
+    data[KEY]['source_file_name']=''
+    with pytest.raises(ValueError,match='项目名称'):require_ready(data)
     missing=ConsultationCreate(client_short_name='客户',consultation_type='笔译项目',consultation_method='email',client_source='邮件',consultation_description='需求')
     with pytest.raises(ValueError,match='联系人'):validate_consultation_required_fields(missing)
     validate_consultation_required_fields(missing.model_copy(update={'contact_people':[{'name':'联系人','contact_method':''}]}))
@@ -144,3 +146,25 @@ def test_delivery_failure_is_not_reported_as_project_creation_failure(monkeypatc
     mail,chat,messages=_send_confirmation_deliveries(db,None,SimpleNamespace(id=uuid4()),{},fields,None)
     assert mail is None and chat is None
     assert len(messages)==2 and all('项目已生成' in value for value in messages)
+
+
+def test_manual_project_name_without_optional_fields_can_create_and_send(case):
+    from models import Client,Consultation,ProjectFile
+    from routers.consultations import _confirm_consultation_project,ConsultationConfirmationFields
+    from translation_project_submission import mail_policy
+    db,user,crud=case
+    client=Client(id=uuid4(),client_name='客户',client_short_name='客户');db.add(client);db.flush()
+    data={'service_content':'翻译','language_pair':'中文→英语',KEY:normalize({'source_file_name':'人工项目名称'})}
+    c=Consultation(id=uuid4(),consultation_code='EQ-261201-009',client_id=client.id,consultation_type='笔译项目',contact_name='联系人',project_intake=data)
+    db.add(c);db.flush()
+    from schemas import TranslationProjectCreate
+    project=crud.create_translation_project(db,TranslationProjectCreate(**project_values(data),client_id=client.id,consultation_id=c.id,created_by=user.id,submission_mode='draft'),order_no='TP-261201-109',commit=False,folder_root=True)
+    attach_conversion(db,c,project,user.id);db.commit()
+    assert project.source_file_name=='人工项目名称'
+    assert not db.query(ProjectFile).filter_by(translation_project_id=project.id).first()
+    assert mail_policy(db,project)==(False,'')
+
+def test_folder_requires_two_physical_files_even_with_multiple_directions():
+    data=intake(True);data['language_pair']='中文→英语；中文→法语'
+    data[KEY]['folder_import']['entries']=data[KEY]['folder_import']['entries'][:1]
+    with pytest.raises(ValueError,match='至少两个文件名'):require_ready(data)

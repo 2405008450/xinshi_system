@@ -64,6 +64,9 @@ def test_append_finalized_preserves_items_revision_and_sync(environment,monkeypa
     assert len(existing.items)==2 and existing.items[0].id==original_id
     assert not collaboration.revision_status(db,existing.id)[1]
     assert existing.items[-1].display_metadata['added_at'].endswith('+08:00')
+    assert existing.items[-1].display_metadata['client_name']=='客户全称'
+    assert existing.items[-1].display_metadata['client_short_name']=='客户简称'
+    assert existing.items[-1].display_metadata['client_id']==str(row.client_id)
     assert str(viewer.id) in messages[0][0]
     assert capture.submit(db,owner,row.id,payload())['already_saved']
     assert len(existing.items)==2 and not capture.pending(db,owner)

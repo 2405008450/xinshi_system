@@ -30,7 +30,9 @@ export function createLocalRequestQueue({ locks, hostname, canceledError, slots 
     if (!locks?.request) return sendRead()
     if (config.signal?.aborted) throw canceledError(config)
     const auth = /^\/?auth\//.test(config.url || '')
-    const name = auth ? 'xinshi-local-api-auth' : `xinshi-local-api-${nextSlot++ % slots}`
+    // 目录不能排在首页报表/上传之后；跨标签页仍只有一个目录请求在途。
+    const catalog = String(config.method || 'get').toLowerCase() === 'get' && /^\/?chat\/(sessions|topics)(?:\?|$)/.test(config.url || '')
+    const name = auth ? 'xinshi-local-api-auth' : catalog ? 'xinshi-local-api-chat-catalog' : `xinshi-local-api-${nextSlot++ % slots}`
     try {
       return await locks.request(name, { mode: 'exclusive', ...(config.signal ? { signal: config.signal } : {}) }, () => {
         if (config.signal?.aborted) throw canceledError(config)

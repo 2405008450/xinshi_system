@@ -1,13 +1,14 @@
+import {dec02ModuleHelp,consultationSaveRecoveryHelp} from './dec02HelpContent.js'
 import {followupHelpFor} from './dec01FollowupHelp.js'
 // 图像使用真实组件与隔离演示数据，不包含客户或账号的实际业务记录。
 const image=(name,caption)=>({src:`/help/20261201/${name}.png`,alt:caption,caption:caption+'（当前组件，演示数据；点击放大）'})
 
-export const consultationTranslationHelp={id:'consultation-translation-orders',group:'咨询与正式建项',title:'笔译咨询：路径提取、临时母子订单与确认建项',images:[image('consultation-single-draft','新咨询→选择笔译项目→单文件临时订单：原文路径、文件名和工作量'),image('consultation-folder-draft','从文件夹创建临时母子订单：按层级检查临时编号、名称与汇总'),image('consultation-quotation','填写报价明细、合计及备注：应用后随咨询内容保存'),image('consultation-confirmation','咨询状态已确认→保存→确认建项：核对专业要求、特殊要求和发送按钮'),image('consultation-converted','已转换咨询：查看临时编号与正式笔译订单对应记录')],steps:[
-  '新咨询选择笔译项目后，在笔译订单资料区域选择单文件或从文件夹创建临时母子订单。客户联系人必填，联系方式选填；咨询方式可选择微信。',
+export const consultationTranslationHelp={id:'consultation-translation-orders',group:'咨询与正式建项',title:'笔译咨询：路径提取、临时母子订单与确认建项',images:[consultationSaveRecoveryHelp.images[0],image('consultation-folder-draft','新增（临时）母子订单：按层级检查临时编号、名称与汇总'),image('consultation-quotation','填写报价明细、合计及备注：应用后随咨询内容保存'),image('consultation-confirmation','咨询状态已确认→保存→确认建项：核对专业要求、特殊要求和发送按钮'),image('consultation-converted','已转换咨询：查看临时编号与正式笔译订单对应记录')],steps:[
+  '新咨询选择笔译项目后，在笔译订单资料区域选择“新增（临时）母订单”或“新增（临时）母子订单”。客户联系人必填，联系方式选填；咨询方式可选择微信。',
   '填写原文路径，点击提取文件名与工作量。提取后仍可人工修改文件名和工作量；只填路径不等于已经提取。咨询尚未确认时可先保存未完成的临时资料。',
   '临时母订单编号形如EQ/TP-261201-001，子订单在其后增加.001等层级。文件夹读取的数量与明细需核对；真实共享路径能否读取取决于当前电脑的共享权限。',
   '客户类型随客户或子客户带入；是否需对账单核对当前默认值后可调整。客户要求、报价明细及备注、原文路径和层级信息随本次确认资料进入邮件／会话预览。',
-  '确认建项前完成所需提取和必填字段，再把咨询状态调整为已确认并保存。在确认窗口核对内容，选择确认建项、发送邮件、发送会话或同时发送；会话补充@只调整本次提醒对象。',
+  '单文件方式填写项目名称或提取到文件名即可；文件夹方式需填写路径并提取至少两个文件名。完成必填项后，把咨询状态调整为已确认并保存，未标星字段可暂不填写。在确认窗口核对内容，选择确认建项、发送邮件、发送会话或同时发送；会话补充@只调整本次提醒对象。',
   '正式创建后保留临时与正式编号的转换记录。临时编号不等于正式TP订单；不要重复确认或用手工改编号代替转换。邮件／会话以发送结果为准，保存草稿不等于发送。',
 ]}
 
@@ -47,5 +48,5 @@ export function dec01ModuleHelp(path='',title=''){
   if(/translation/.test(path)&&!/finance/.test(path))result.push(translationMotherHelp)
   if(/finance|statement|财务|对账单/.test(path+' '+title))result.push(statementMaterialsHelp,statementPendingHelp)
   if(/attendance|workbench|scheduling|补卡|考勤|工作台/.test(path+' '+title))result.push(linkedClockCorrectionHelp)
-  return [...result,...followupHelpFor(path,title)]
+  return [...result,...followupHelpFor(path,title),...dec02ModuleHelp(path,title)]
 }

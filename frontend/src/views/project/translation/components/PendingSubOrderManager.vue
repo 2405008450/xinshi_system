@@ -43,7 +43,7 @@ import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import {normalizeWordCountMatrix} from '@/utils/wordCountMatrix'
 import {splitLanguagePairs} from '@/utils/languagePair'
-const props=defineProps({modelValue:Boolean,form:{type:Object,required:true}})
+const props=defineProps({modelValue:Boolean,form:{type:Object,required:true},initialOrderId:{type:String,default:''},requireStatistics:{type:Boolean,default:true}})
 const emit=defineEmits(['update:modelValue','confirmed'])
 const rows=ref([]),selectedId=ref(''),grid=ref(null)
 const statusOptions = getProjectStatusOptions('translation')
@@ -51,7 +51,7 @@ const editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
 const selected=computed(()=>rows.value.find(row=>row.id===selectedId.value))
 const directionOnly=computed(()=>isDirectionOnlySplit(props.form))
-watch(()=>props.modelValue,visible=>{if(visible){rows.value=pendingChildRows(props.form);selectedId.value=rows.value[0]?.id||''}})
+watch(()=>props.modelValue,visible=>{if(visible){rows.value=pendingChildRows(props.form);selectedId.value=rows.value.find(row=>row.id===props.initialOrderId)?.id||rows.value[0]?.id||''}})
 for(const key of ['serviceContent','customerRequirementProfessional','customerRequirementSpecial','remarks','fileTypeSecondary','customerDeadlineTime','languagePair','status']){
  watch(()=>[selected.value?.id,selected.value?.[key]],([id,value],[oldId,oldValue])=>{
   if(!id||id!==oldId||value===oldValue)return
@@ -82,12 +82,12 @@ async function cancel(){await grid.value?.save();persist();emit('update:modelVal
 async function confirm(){
  await grid.value?.save();persist()
  if(!rows.value.length){ElMessage.warning('请先读取文件或添加子订单，再填写工作量');return}
- if(directionOnly.value && !hasActualWordCounts(props.form.pendingDirectionWordCountMatrix ?? props.form.wordCountMatrix)){
+ if(props.requireStatistics && directionOnly.value && !hasActualWordCounts(props.form.pendingDirectionWordCountMatrix ?? props.form.wordCountMatrix)){
   ElMessage.warning('请返回母订单，填写我司统计或客户统计')
   return
  }
  const missing=missingChildStatistics(rows.value)
- if(missing.length){ElMessage.warning('请填写我司统计或客户统计：'+missing.slice(0,5).map(row=>row.subOrderNo).join('、'));return}
+ if(props.requireStatistics&&missing.length){ElMessage.warning('请填写我司统计或客户统计：'+missing.slice(0,5).map(row=>row.subOrderNo).join('、'));return}
  if(directionOnly.value){
   if(props.form.wordCountMatrixSource==='suborder_aggregate'&&props.form.pendingDirectionWordCountMatrix)props.form.wordCountMatrix=normalizeWordCountMatrix(props.form.pendingDirectionWordCountMatrix)
   props.form.wordCountMatrixSource='project'
