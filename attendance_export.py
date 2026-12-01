@@ -13,8 +13,8 @@ def safe(value):
 
 def time_text(value):return api_time(value).strftime('%Y-%m-%d %H:%M:%S') if value else ''
 
-def workbook(db,user,anchor,period,admin=False,keyword='',department=''):
-    report=attendance_report(db,user,anchor,period,admin=admin,keyword=keyword,department=department,page=1,limit=2147483647)
+def workbook(db,user,anchor,period,admin=False,keyword='',department='',*,date_start=None,date_end=None,user_ids=None):
+    report=attendance_report(db,user,anchor,period,admin=admin,keyword=keyword,department=department,page=1,limit=2147483647,date_start=date_start,date_end=date_end,user_ids=user_ids)
     book=Workbook();summary=book.active;summary.title='考勤汇总';detail=book.create_sheet('打卡明细')
     summary.append(['姓名','部门','统计开始','统计结束','迟到次数','迟到分钟','加班原额（分钟）','加班净额（分钟）','请假分钟','早餐扣减分钟','晚餐扣减分钟','无效时间分钟','违纪次数'])
     for person in report['people']:
@@ -30,5 +30,5 @@ def workbook(db,user,anchor,period,admin=False,keyword='',department=''):
         for row in sheet.iter_rows(min_row=2):
             for cell in row:cell.alignment=Alignment(vertical='top',wrap_text=True)
         for index in range(1,sheet.max_column+1):sheet.column_dimensions[get_column_letter(index)].width=22 if index<17 else 45
-    book.properties.description=f"生成于 {now().isoformat()}；普通账号仅本人，行政按权限；同一报表筛选范围，分钟为数值；明细每组一行，本日请假只在首组列示。"
+    book.properties.description=f"生成于 {now().isoformat()}；考勤管理按日期、部门及人员筛选导出全部匹配记录；分钟为数值；明细每组一行，本日请假只在首组列示。"
     stream=BytesIO();book.save(stream);return stream.getvalue()

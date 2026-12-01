@@ -207,18 +207,22 @@ def create_leave(db,user,payload):
     return {'id':str(uid),'minutes':preview['minutes'],'message':'请假记录已保存，全员通知已生成'}
 
 
-def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department='',page=1,limit=50):
+def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department='',page=1,limit=50,date_start=None,date_end=None,user_ids=None):
     require_ready(db)
     if admin:require_hr(db,user)
     if period not in ('week','month'):raise HTTPException(422,'请选择周或月统计')
-    start,end=period_bounds(anchor,period);end_exclusive=end+timedelta(days=1)
+    if (date_start is None)!=(date_end is None):raise HTTPException(422,'请选择完整的考勤日期范围')
+    start,end=(date_start,date_end) if date_start is not None else period_bounds(anchor,period)
+    if start>end or end.year>9998:raise HTTPException(422,'考勤日期范围无效')
+    end_exclusive=end+timedelta(days=1)
     from organization_service import directory
     # 名册及主部门、跨部门使用同一过滤范围；本人接口绝不接受其他人员选择。
     catalog=directory(db,user)
     candidates=catalog['people'] if admin else [person for person in catalog['people'] if person['id']==str(user.id)]
     terms=keyword.casefold().split()
     people={person['id']:person for person in candidates if all(term in f"{person['name']} {person['username']}".casefold() for term in terms)
-            and (not department or any(str(item['id'])==department for item in person['departments']))}
+            and (not department or any(str(item['id'])==department for item in person['departments']))
+            and (not user_ids or person['id'] in {str(value) for value in user_ids})}
     ids=[UUID(uid) for uid in people]
     punches=db.query(AttendanceDay).filter(AttendanceDay.user_id.in_(ids),AttendanceDay.day>=start,AttendanceDay.day<=end).all() if ids else []
     leaves=db.query(EmployeeLeave).filter(EmployeeLeave.employee_id.in_(ids),EmployeeLeave.start_date<midnight(end_exclusive).replace(tzinfo=None),EmployeeLeave.end_date>midnight(start).replace(tzinfo=None)).all() if ids else []

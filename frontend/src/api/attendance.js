@@ -1,7 +1,7 @@
 import api from './index'
 export const getTemporaryShift=(day,config={})=>api.get('/attendance/temporary-shift',{...config,params:{day}})
 export const saveTemporaryShift=data=>api.post('/attendance/temporary-shift',data,{headers:{'X-Client-Type':chatClientType(navigator)}})
-export const exportAttendance=params=>api.get('/attendance/export',{params,responseType:'blob',timeout:120000})
+export const exportAttendance=params=>api.get('/attendance/export',{params,paramsSerializer:{indexes:null},responseType:'blob',timeout:120000})
 import {chatClientType} from '@/utils/chatDevice'
 export const getTodayAttendance=(config={})=>api.get('/attendance/today',config)
 export const checkIn=data=>api.post('/attendance/check-in',data,{headers:{'X-Client-Type':chatClientType(navigator)}})

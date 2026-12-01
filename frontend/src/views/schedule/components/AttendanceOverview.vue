@@ -1,5 +1,5 @@
 <template>
-  <section class="attendance-overview"><div class="attendance-heading"><AttendanceRulesPopover /><el-button :loading="exporting" @click="downloadAttendance">导出考勤（汇总＋明细）</el-button></div>
+  <section class="attendance-overview"><div class="attendance-heading"><AttendanceRulesPopover /><AttendanceExport v-if="admin" :start="report.start" :end="report.end" /></div>
     <el-collapse v-model="expandedSections"><el-collapse-item v-if="!admin" name="clock" title="打卡与请假">
     <template v-if="!admin">
       <header class="attendance-heading"><h3>打卡与请假</h3><div><el-button type="primary" :disabled="!desktop||!today.can_check_in||clockSaving||todayLoading" @click="openClock('in')">上班打卡{{today.segment_count===2||today.multiple_clock_sessions||today.flexible?`（第${(today.next_segment>=3?today.next_segment:today.next_segment+1)}段）`:''}}</el-button><el-button type="primary" :disabled="!desktop||!clockRecord||!!clockRecord.check_out||clockSaving||todayLoading" :loading="clockSaving" @click="openClock('out')">下班打卡</el-button><el-button :disabled="!desktop" @click="openCorrection('in')">补上班打卡</el-button><el-button :disabled="!desktop" @click="openCorrection('out')">补下班打卡</el-button><DelayStartApplication @saved="refresh" /><TemporaryShiftDialog @saved="refresh" /><el-button @click="leaveVisible=true">请假</el-button><el-button @click="refresh">刷新</el-button></div></header>
@@ -52,8 +52,8 @@ import {ElMessage} from 'element-plus'
 import ShiftPeriodControls from '@/components/common/ShiftPeriodControls.vue'
 import AttendanceLeaveDialog from './AttendanceLeaveDialog.vue'
 import AttendanceClockDialog from './AttendanceClockDialog.vue'
-import {getTodayAttendance,getAttendanceReport,exportAttendance} from '@/api/attendance'
-import {downloadBlob} from '@/utils/filePreview'
+import {getTodayAttendance,getAttendanceReport} from '@/api/attendance'
+import AttendanceExport from './AttendanceExport.vue'
 import {currentShiftWeek,currentShiftMonth,shiftWeek} from '@/utils/monthlyShift'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {durationLabel} from '@/utils/attendance'
@@ -65,8 +65,6 @@ const today=ref({}),todayLoading=ref(false),todayError=ref(''),clockSaving=ref(f
 const clockRecord=computed(()=>today.value.pending_previous||today.value.record)
 const expandedSections=ref(props.admin?['statistics']:['clock']),clockVisible=ref(false),clockMode=ref('in')
 const breakfastRecord=ref(null)
-const exporting=ref(false)
-async function downloadAttendance(){if(exporting.value)return;exporting.value=true;try{const blob=await exportAttendance({anchor:mode.value==='week'?week.value:`${month.value}-01`,period:mode.value,company:props.admin,keyword:keyword.value,department:department.value});downloadBlob(blob,`考勤-${periodValue.value}-汇总及明细.xlsx`)}catch(e){ElMessage.error(typeof e.detail==='string'?e.detail:'导出失败，请重试')}finally{exporting.value=false}}
 const correctionPanel=ref()
 async function openCorrection(kind){if(!expandedSections.value.includes('corrections'))expandedSections.value.push('corrections');await nextTick();correctionPanel.value?.open(kind)}
 function openClock(value){clockMode.value=value;clockVisible.value=true}
