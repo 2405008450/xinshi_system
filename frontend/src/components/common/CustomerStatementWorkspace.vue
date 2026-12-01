@@ -104,6 +104,7 @@
             </div>
             <div v-if="!deleteMode" class="statement-board-actions"><StatementFileDrag :client-id="state.client_id" :board-id="board.id" :revision="state.revision" :mode="mode" :settlement-scope="settlementScope" :name="`${board.statement.client_name}-${board.name}`" :disabled="saving||!board.statement.rows.length" :print-html="()=>filePrintHtml(board.id)" /></div>
             <p class="statement-system-meta">客户编号：{{board.statement.client_code||'—'}}（仅系统可见）</p>
+            <StatementPendingNotice :statement="board.statement" />
             <div class="statement-board-content" @click="clickBoard($event,board)"><CustomerStatementPaper :can-open-order="settlementScope!=='special'" :statement="board.statement" :interactive="!deleteMode" :can-write="canWrite&&!saving&&!deleteMode" :can-edit="canEditContent&&!standardStatement" :can-edit-notes="canEditContent&&!saving&&!deleteMode" :selected="selected" @customer-note="(row,value)=>saveCustomerNote(board,row,value)" @task-pointer="startTaskPointer" @task-drag="startNativeTaskDrag" @dragend="stopTaskPointer" @select="selectTasks" @edit="openInline(board)" @open-order="openOrder" /></div>
           </section>
         </div>
@@ -114,6 +115,7 @@
     <DraggableFormDialog :model-value="!!maximizedBoard" default-maximized class="statement-maximized-view"
       :title="`对账单 · ${maximizedBoard?.name||''}`" append-to-body destroy-on-close
       width="min(1100px, calc(100vw - 32px))" top="5vh" @update:model-value="value=>{if(!value)maximizedBoardId=''}">
+      <StatementPendingNotice v-if="maximizedBoard" :statement="maximizedBoard.statement" />
       <CustomerStatementPaper :can-open-order="settlementScope!=='special'" v-if="maximizedBoard" :statement="maximizedBoard.statement"
         :interactive="true" :can-write="false" :can-edit="false" :selected="[]"
         @open-order="openOrder" />
@@ -203,6 +205,7 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
+import StatementPendingNotice from './StatementPendingNotice.vue'
 import CustomerStatementInlineEditor from './CustomerStatementInlineEditor.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import {getStatementWorkspace,getClientStatementWorkspace,importStatementMonths,changeStatementWorkspace,getPendingStatementPeriods,getStatementWorkspaceHistory,getStatementWorkspaceHistoryEntry,exportStatementWorkspace,exportStatementWorkspacePdf,getStatementGenerationStatus} from '@/api/customerStatements'

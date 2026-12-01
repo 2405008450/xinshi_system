@@ -29,6 +29,7 @@ const routes = [
     path: '/',
     component: () => import('../layout/index.vue'),
     children: [
+      {path:'change-history',name:'ChangeHistory',component:()=>import('../views/system/ChangeHistory.vue'),meta:{title:'修改记录',roles:['*']}},
       {
         path: 'invoice-receiver',
         component: () => import('@/views/finance/InvoiceReceiverInbox.vue'),

@@ -114,6 +114,7 @@
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="profile">个人中心 / 发件邮箱</el-dropdown-item>
+                <el-dropdown-item command="change-history">修改记录</el-dropdown-item>
                 <el-dropdown-item command="settings">系统设置</el-dropdown-item>
                 <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
@@ -384,6 +385,8 @@ const currentPageTitle = computed(() => {
 const handleCommand = (command) => {
   if (command === 'logout') {
     handleLogout()
+  } else if (command === 'change-history') {
+    router.push('/change-history')
   } else if (command === 'profile') {
     router.push('/profile')
   } else if (command === 'settings') {

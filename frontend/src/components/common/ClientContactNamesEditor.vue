@@ -24,8 +24,8 @@
         </el-col>
         <el-col :xs="24" :md="12">
           <el-form-item label="联系方式" :prop="['contact_people',index,'contact_method']" :rules="contactMethodRules">
-            <ClientContactMethods v-if="canViewClientContacts" :model-value="row.contact_method"
-              :label="`联系人${index+1}联系方式`" @update:model-value="value=>update(index,'contact_method',value)" />
+            <details v-if="canViewClientContacts" class="contact-methods-disclosure"><summary>展开联系方式{{row.contact_method?'（已填写）':''}}</summary><ClientContactMethods :model-value="row.contact_method"
+              :label="`联系人${index+1}联系方式`" @update:model-value="value=>update(index,'contact_method',value)" /></details>
             <ReadonlyField v-else model-value="仅客户部、销售部、行政部可查看" source="locked" />
           </el-form-item>
         </el-col>

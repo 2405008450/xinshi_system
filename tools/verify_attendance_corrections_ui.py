@@ -1,5 +1,5 @@
 """补卡提交、行政确认全程记录、跨日字段及居家小时选项；全部API拦截。"""
-import json,re
+import json,re,base64
 from urllib.request import urlopen
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,expect
@@ -7,8 +7,15 @@ BASE='http://localhost:3000'
 compiled=urlopen(BASE+'/src/components/common/AppForm.vue').read().decode();vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',compiled).group(1)
 html='''<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><div id="app"></div><script type="module">import {createApp,h,ref} from VUE;import Panel from '/src/views/schedule/components/ClockCorrections.vue';import Home from '/src/views/schedule/components/HomeOfficePanel.vue';import Clock from '/src/views/schedule/components/AttendanceClockDialog.vue';import AppForm from '/src/components/common/AppForm.vue';const app=createApp({setup(){const admin=ref(false),home=ref(false),showClock=ref(false);return()=>h('div',[h('button',{onClick:()=>admin.value=!admin.value},'切换行政'),h('button',{onClick:()=>home.value=!home.value},'检查居家'),h('button',{onClick:()=>showClock.value=true},'检查跨日签退'),home.value?h(Home):h(Panel,{admin:admin.value,key:String(admin.value)}),h(Clock,{modelValue:showClock.value,'onUpdate:modelValue':v=>showClock.value=v,mode:'out',record:{id:'clock-1',check_in:'2026-10-28T09:00:00+08:00',shift:{code:'early',label:'早班',periods:['09:00–12:00','13:30–18:30']},requires_cross_day_reason:true}})])}});app.component('AppForm',AppForm);app.mount('#app');</script>'''.replace('VUE',json.dumps(vue))
 rows=[];writes=[];errors=[]
+proof_id='00000000-0000-4000-8000-000000000099'
+from io import BytesIO
+from PIL import Image,ImageDraw
+proof=Image.new('RGB',(260,90),'white');ImageDraw.Draw(proof).text((12,30),'Attendance proof - demo',fill='black');buffer=BytesIO();proof.save(buffer,'PNG');png=buffer.getvalue()
 def home_data():return {'ready':True,'qualified':True,'quota_available':True,'qualification_hint':'已获得资格','allowed_minutes':[120,240,480],'month_hours':0,'two_hour_count':0,'partial_hours':0,'annual_limit':12,'annual_remaining':12,'manual_used_days':0,'applications':[],'qualification_requests':[]}
 def api(route):
+ if '/api/editor-screenshots' in route.request.url:
+  if route.request.method=='GET':route.fulfill(content_type='image/png',body=png);return
+  route.fulfill(content_type='application/json',body=json.dumps({'id':proof_id,'reference':'screenshot://'+proof_id+'#'+'a'*64}));return
  path=urlparse(route.request.url).path;body=route.request.post_data_json if route.request.method=='POST' else None
  if path=='/api/attendance/clock-corrections' and body:
   writes.append((path,body));rows.append({**body,'id':'request-1','name':'测试人员','status':'pending','created_at':'2026-10-30T10:00:00+08:00','history':[{'action':'submitted','actor_name':'测试人员','at':'2026-10-30T10:00:00+08:00'}]});result={'message':'已提交'}
@@ -26,8 +33,9 @@ with sync_playwright() as pw:
   control=item(dialog,label).locator('input');control.fill(text);control.press('Enter');control.press('Tab')
  def choice(dialog,label,text):item(dialog,label).locator('.el-radio').filter(has_text=re.compile('^'+text+'$')).click()
  page.get_by_role('button',name='补上班打卡',exact=True).click();dialog=page.get_by_role('dialog',name='补上班打卡',exact=True)
- dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog.locator('.el-form-item__error')).to_have_count(4);assert not writes
- filldate(dialog,'考勤日期（原上班日期）','2026-10-28');filldate(dialog,'实际应补上班时间','2026年10月28日 09:00:00');item(dialog,'向行政部说明原因').locator('textarea').fill('忘记打卡，请确认');expect(item(dialog,'证据截图及说明（非必填）').locator('input[type=file]')).to_have_count(1)
+ dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog.locator('.el-form-item__error')).to_have_count(5);assert not writes
+ filldate(dialog,'考勤日期（原上班日期）','2026-10-28');filldate(dialog,'实际应补上班时间','2026年10月28日 09:00:00');item(dialog,'向行政部说明原因').locator('textarea').fill('忘记打卡，请确认');expect(item(dialog,'证据截图及说明（必须有截图）').locator('input[type=file]')).to_have_count(1)
+ item(dialog,'证据截图及说明（必须有截图）').locator('input[type=file]').set_input_files({'name':'证据.png','mimeType':'image/png','buffer':png})
  choice(dialog,'提前到达的时间是否确实已在工作','否');choice(dialog,'是否在早餐后打卡','是')
  page.set_viewport_size({'width':700,'height':550});footer=dialog.locator('.el-dialog__footer').bounding_box();assert footer['y']+footer['height']<=550
  dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog).not_to_be_visible();assert writes[-1][1]['requested_at']=='2026-10-28T09:00:00+08:00';expect(page.locator('.clock-corrections')).to_contain_text('待行政确认')
@@ -37,5 +45,5 @@ with sync_playwright() as pw:
  page.get_by_role('button',name='检查跨日签退',exact=True).click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).to_contain_text('第二天/第二次上班时间');dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog.locator('.el-form-item__error').filter(has_text='请说明跨日/跨组签退原因')).to_have_count(1);dialog.get_by_role('button',name='取消',exact=True).click()
  page.get_by_role('button',name='检查居家',exact=True).click();page.get_by_role('button',name='居家办公申请',exact=True).click();dialog=page.get_by_role('dialog',name='居家办公申请',exact=True);choice(dialog,'申请时长','2小时');dialog.get_by_role('button',name='提交并通知行政部',exact=True).click();expect(dialog).not_to_be_visible();assert writes[-1][1]['minutes']==120
  assert not errors,errors
- print(json.dumps({'correction_required_fields':True,'optional_screenshot_editor':True,'admin_confirmation_history':True,'checkout_next_start_required':True,'cross_day_reason_required':True,'home_hour_choice':True,'fixed_footer':True,'page_errors':errors}))
+ print(json.dumps({'correction_required_fields':True,'evidence_screenshot_required':True,'admin_confirmation_history':True,'checkout_next_start_required':True,'cross_day_reason_required':True,'home_hour_choice':True,'fixed_footer':True,'page_errors':errors}))
  browser.close()

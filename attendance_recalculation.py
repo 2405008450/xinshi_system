@@ -80,6 +80,8 @@ def recalculate(db,actor,start,end,user_ids=None,reason='排班修改后重新�
             merged={**previous,**updated}
             if not updated.get('delay_start_id'):
                 for key in ('effective_periods','delay_start_id','delay_minutes','delayed_start_at','delayed_end_at','original_start_at','original_end_at'):merged.pop(key,None)
+            if not updated.get('temporary_shift_id'):
+                for key in ('temporary_shift_id','temporary_shift_reason','temporary_original_label'):merged.pop(key,None)
             if audit(db,actor,row,previous,merged,reason):row.shift_snapshot=merged;counts['clocks']+=1
     for row in leave_rows:
         value=service.preview_leave(db,people[row.user_id],service.LeaveWindow(start_at=service.stamp(row.start_at),end_at=service.stamp(row.end_at)))['days']

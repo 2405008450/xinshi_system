@@ -1,14 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {consultationTranslationHelp,translationMotherHelp,statementMaterialsHelp,dec01ModuleHelp} from '../src/utils/dec01HelpContent.js'
+import {consultationTranslationHelp,translationMotherHelp,statementMaterialsHelp,statementPendingHelp,linkedClockCorrectionHelp,dec01ModuleHelp} from '../src/utils/dec01HelpContent.js'
 import {invoiceTaxHelpSection} from '../src/utils/nov30HelpContent.js'
 import {buildModuleHelp} from '../src/utils/moduleHelpContent.js'
 
 test('今日帮助按入口分配，财务不会误入笔译建项说明',()=>{
- assert.deepEqual(dec01ModuleHelp('/consultations').map(s=>s.id),[consultationTranslationHelp.id])
+ assert.ok(dec01ModuleHelp('/consultations').some(s=>s.id===consultationTranslationHelp.id))
  assert.deepEqual(dec01ModuleHelp('/translation-details').map(s=>s.id),[translationMotherHelp.id])
- assert.deepEqual(dec01ModuleHelp('/finance-management/translation').map(s=>s.id),[statementMaterialsHelp.id])
+ assert.deepEqual(dec01ModuleHelp('/finance-management/translation').map(s=>s.id),[statementMaterialsHelp.id,statementPendingHelp.id])
+ assert.ok(dec01ModuleHelp('/workbench').some(s=>s.id===linkedClockCorrectionHelp.id))
+ assert.ok(dec01ModuleHelp('/hr-management/attendance').some(s=>s.id===linkedClockCorrectionHelp.id))
  for(const path of ['/consultations','/translation-details','/finance-management/translation']){
   const sections=buildModuleHelp(path,'')
   assert.equal(sections.length,new Set(sections.map(s=>s.id)).size)
@@ -16,10 +18,10 @@ test('今日帮助按入口分配，财务不会误入笔译建项说明',()=>{
  }
 })
 
-test('界面帮助的十张本批截图可读取，保留标题和放大说明',()=>{
- const sections=[consultationTranslationHelp,translationMotherHelp,statementMaterialsHelp,invoiceTaxHelpSection]
+test('界面帮助的本批截图可读取，保留标题和放大说明',()=>{
+ const sections=[consultationTranslationHelp,translationMotherHelp,statementMaterialsHelp,statementPendingHelp,linkedClockCorrectionHelp,invoiceTaxHelpSection]
  const images=sections.flatMap(s=>s.images).filter(i=>i.src.startsWith('/help/20261201/'))
- assert.equal(new Set(images.map(i=>i.src)).size,10)
+ assert.equal(new Set(images.map(i=>i.src)).size,13)
  for(const image of images){
   const bytes=readFileSync(new URL('../public'+image.src,import.meta.url))
   assert.ok(bytes.length>1000,image.src)

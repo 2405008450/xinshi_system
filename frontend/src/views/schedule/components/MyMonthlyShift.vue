@@ -65,8 +65,8 @@ let searchTimer
 function applyPersonSearch(){clearTimeout(searchTimer);appliedPersonSearch.value=personSearch.value.trim();if(appliedPersonSearch.value)scope.value='all'}
 watch(personSearch,value=>{clearTimeout(searchTimer);if(!value.trim())applyPersonSearch();else searchTimer=setTimeout(applyPersonSearch,400)})
 watch(scope,()=>{if(scope.value==='mine'){personSearch.value='';appliedPersonSearch.value='';clearTimeout(searchTimer)}})
-const personSearchResults=computed(()=>(mode.value==='month'?monthPlans.value:[data.value]).flatMap(plan=>(plan.assignments||[]).filter(person=>matchesSearch(person.name,appliedPersonSearch.value)).map(person=>{
-  const shift=plan.shifts?.find(row=>row.code===person.shift)
+const personSearchResults=computed(()=>(mode.value==='month'?monthPlans.value:[data.value]).flatMap(plan=>(plan.searchable_assignments||plan.assignments||[]).filter(person=>matchesSearch([person.name,person.username].filter(Boolean).join(' '),appliedPersonSearch.value)).map(person=>{
+  const shift=(plan.searchable_shifts||plan.shifts)?.find(row=>row.code===person.shift)
   return {...person,weekLabel:`${plan.week_start||week.value} 至 ${plan.week_end||shiftWeekEnd(week.value)}`,departmentLabel:plan.departments?.find(row=>row.code===person.department)?.label||'-',shiftLabel:shift?.label||'-',periods:shift?.periods||[]}
 })))
 const periodValue=computed(()=>mode.value==='week'?week.value:month.value),periodKey=computed(()=>`${scope.value}:${mode.value}:${periodValue.value}`)

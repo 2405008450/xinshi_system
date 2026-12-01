@@ -414,7 +414,7 @@
           </el-row>
           <el-row :gutter="20"><el-col :xs="24" :md="12"><el-form-item label="客户简称" prop="client_short_name">
                 <el-autocomplete
-                  v-model="form.client_short_name"
+                  v-model="form.client_short_name" autocomplete="off"
                   :fetch-suggestions="searchClientsByShortName"
                   placeholder="输入简称联想客户，无匹配时保存后自动新增"
                   value-key="client_short_name"
@@ -464,7 +464,7 @@
           </el-row>
           <el-row :gutter="20">
             <el-col :span="24">
-              <ClientContactNamesEditor :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
+              <ClientContactNamesEditor :key="editorSessionId" :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
               <p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p>
             </el-col>
           </el-row>
@@ -742,7 +742,7 @@
                 <div class="client-short-name-field">
                   <div class="client-short-name-control">
                     <el-autocomplete
-                      v-model="form.client_short_name"
+                      v-model="form.client_short_name" autocomplete="off"
                       :fetch-suggestions="searchClientsByShortName"
                       placeholder="输入简称联想客户，无匹配时保存后自动新增"
                       style="flex: 1;"
@@ -828,7 +828,7 @@
               </el-form-item>
             </el-col>
             <el-col :span="24">
-              <ClientContactNamesEditor :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
+              <ClientContactNamesEditor :key="editorSessionId" :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
               <p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p>
             </el-col>
           </el-row>
@@ -1104,6 +1104,7 @@
       </div>
 
       <template #footer>
+        <el-button v-if="!form.id" type="warning" plain :disabled="formSubmitting" @click="clearConsultationForm">清空</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="formSubmitting" @click="handleSubmit()">保存</el-button>
       </template>
@@ -1772,17 +1773,18 @@ const interpretationRequiredTotal = computed(() => (
 const canWrite = hasPermission('consultations:write')
 const availableSubClients = ref([])
 const personnelAssignmentExpanded = ref(false)
-const { beginDraft, pauseDraft, clearDraft } = useFormDraft({
+const { beginDraft, pauseDraft, clearDraft,startFreshDraft } = useFormDraft({
   namespace: 'consultation',
   form,
   createDefault: defaultForm,
   formRef,
   legacyStorageKeys: [`consultation_form_drafts:${currentUserId || 'anonymous'}`],
-  applyDraft: (draft) => {
+  applyDraft: (draft,key) => {
     const identity = { id: form.id, consultation_code: form.consultation_code, updated_at: form.updated_at }
     Object.assign(form, defaultForm(), draft, identity)
+    if(key==='create')Object.assign(form,{client_id:null,client_short_name:'',client_name:'',sub_client_id:null,sub_client_name:'',sub_client_short_name:'',contact_people:[{name:'',contact_method:'',description:''}],manager_contact:'',manager_contact_protected:false})
     ++contactEditRevision
-    if (!draft.contact_people?.length) form.contact_people = [{ name: '', contact_method: draft.manager_contact || '', description: '' }]
+    if (key!=='create'&&!draft.contact_people?.length) form.contact_people = [{ name: '', contact_method: draft.manager_contact || '', description: '' }]
     if (!Object.prototype.hasOwnProperty.call(draft, 'manager_contact_protected')) {
       form.manager_contact_protected = Boolean(form.client_id && form.manager_contact?.trim())
     }
@@ -2575,6 +2577,14 @@ const handleAdd = async () => {
   dialogVisible.value = true
   await nextTick()
   await beginDraft('create')
+}
+
+async function clearConsultationForm(){
+ if(formSubmitting.value)return
+ await ElMessageBox.confirm('清空本次新增咨询的全部填写内容及草稿？系统自动编号保留。','清空新增咨询',{confirmButtonText:'确认清空',cancelButtonText:'取消',type:'warning'}).then(async()=>{
+  const identity={id:form.id,consultation_code:form.consultation_code,updated_at:form.updated_at}
+  pauseDraft();clearDraft();resetForm();Object.assign(form,identity);availableSubClients.value=[];personnelAssignmentExpanded.value=false;clearFieldSearch();startFreshDraft('create')
+ }).catch(()=>{})
 }
 
 const fillFormByRow = (row) => {

@@ -2282,3 +2282,5 @@ from statement_access import router as statement_access_router
 app.include_router(statement_access_router)
 from statement_reorganization import router as statement_reorganization_router
 app.include_router(statement_reorganization_router)
+from system_change_audit import router as system_change_audit_router
+app.include_router(system_change_audit_router)
