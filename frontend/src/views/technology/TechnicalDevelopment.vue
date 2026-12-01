@@ -6,7 +6,6 @@
       <div class="page-header">
         <span class="page-title">技术开发</span>
         <div class="actions">
-          <el-button @click="reportHelpVisible=true">工作报告帮助</el-button>
           <TableColumnSettings v-if="!deleteMode" v-model="columnKeys" :columns="columns" settings-key="technical-development" @reset="resetColumns" />
           <BatchDeleteToolbar :active="deleteMode" :selected-count="selectedRows.length" :loading="deleting" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteSelected" />
           <el-button :loading="loading" :disabled="deleting" @click="load">刷新</el-button>
@@ -23,9 +22,10 @@
     <div class="tree-help" :class="{ 'is-dragging': draggingId }" @dragover.prevent @drop.prevent="dropTask(null)">
       拖动任务名称前的 ⠿ 到另一任务名称上，成为其子任务；拖到此处恢复为一级任务。最多支持三级。
     </div>
-    <el-table ref="tableRef" @selection-change="handleDeleteSelectionChange" v-loading="loading || moving || deleting" :key="appliedKeyword" :data="pagedTree" row-key="id" border default-expand-all :tree-props="{ children: 'children', checkStrictly: true }">
+    <el-table ref="tableRef" @selection-change="handleDeleteSelectionChange" v-loading="loading || moving || deleting" :key="appliedKeyword" :data="pagedTree" @sort-change="sortTasks" row-key="id" border default-expand-all :tree-props="{ children: 'children', checkStrictly: true }">
+      <el-table-column label="上传文件" width="150"><template #default="{row}"><TechnicalTaskFiles :task-id="row.id" /></template></el-table-column>
       <el-table-column v-if="deleteMode" type="selection" width="48" />
-      <el-table-column v-if="isVisible('task_no')" label="任务编号" min-width="230"><template #default="{ row }">
+      <el-table-column v-if="isVisible('task_no')" label="任务编号" min-width="230" prop="task_no" sortable="custom"><template #header><ColumnHeaderFilter label="任务编号" :active="!!columnFilters.task_no" @clear="columnFilters.task_no=''"><el-input v-model="columnFilters.task_no" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }">
           <el-popover trigger="click" placement="left" :width="760" title="技术开发任务详情" @before-enter="loadDetail(row.id)">
             <template #reference><el-button link type="primary">{{ row.task_no }}</el-button></template>
             <div v-loading="detailLoading" class="task-detail">
@@ -37,7 +37,7 @@
           </el-popover>
       </template></el-table-column>
       <el-table-column v-if="!isVisible('name')" label="层级" width="100"><template #default="{ row }">{{ row.level }}级</template></el-table-column>
-      <el-table-column v-if="isVisible('name')" label="任务名称" min-width="290">
+      <el-table-column v-if="isVisible('name')" label="任务名称" min-width="290" prop="name" sortable="custom"><template #header><ColumnHeaderFilter label="任务名称" :active="!!columnFilters.name" @clear="columnFilters.name=''"><el-input v-model="columnFilters.name" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template>
         <template #default="{ row }">
           <span class="task-name" :class="{ 'drop-target': dropTarget === row.id }" @dragover.prevent="dropTarget = row.id" @dragleave="dropTarget = null" @drop.stop.prevent="dropTask(row.id)">
             <button class="drag-handle" draggable="true" :disabled="moving || deleteMode" :aria-label="`拖动任务：${row.name}`" title="拖动调整任务层级" @dragstart="startDrag($event, row)" @dragend="endDrag">⠿</button>
@@ -46,20 +46,20 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column v-if="isVisible('content')" prop="content" label="具体任务" min-width="230" show-overflow-tooltip />
-      <el-table-column v-if="isVisible('arranger')" prop="arranger_name" label="安排人" width="110" />
-      <el-table-column v-if="isVisible('executor')" label="执行人" min-width="180"><template #default="{ row }">{{ row.executor_name }}<el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">分工与完成情况</el-button></template></el-table-column>
-      <el-table-column v-if="isVisible('due_at')" label="预定完成时间" width="185"><template #default="{ row }">{{ formatTime(row.due_at) }}</template></el-table-column>
-      <el-table-column v-if="isVisible('completed_on')" label="完成日期" min-width="220"><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按分工分别记录</el-button><el-date-picker v-else :ref="control => { if (control) completionPickers.set(row.id, control); else completionPickers.delete(row.id) }" :model-value="row.completed_on" type="date" value-format="YYYY-MM-DD" :automatic-dropdown="false" :disabled="!row.due_at || !row.completion_enabled" :placeholder="row.due_at ? '选择完成日期' : '请先设置预定完成时间'" @update:model-value="value => requestCompletionDate(row, value)" /><TaskCompletionHistory :task-id="row.id" /></template></el-table-column>
-      <el-table-column v-if="isVisible('on_time')" label="是否按时完成" min-width="190"><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按人分别计算</el-button><span v-else-if="row.on_time == null">待完成</span><el-button v-else link :type="row.on_time ? 'success' : 'warning'" @click="completionEditor = { taskId: row.id, mode: 'amount' }">{{ row.on_time ? '是 · 给予奖励' : '否 · 抵消奖金' }}</el-button><small v-if="row.on_time != null">{{ row.incentive ? `当前金额：${row.incentive.amount}` : '待登记金额' }}</small></template></el-table-column>
-      <el-table-column v-if="isVisible('progress')" label="具体进度" min-width="220">
+      <el-table-column v-if="isVisible('content')" prop="content" label="具体任务" min-width="230" show-overflow-tooltip sortable="custom"><template #header><ColumnHeaderFilter label="具体任务" :active="!!columnFilters.content" @clear="columnFilters.content=''"><el-input v-model="columnFilters.content" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
+      <el-table-column v-if="isVisible('arranger')" prop="arranger_name" label="安排人" width="110" sortable="custom"><template #header><ColumnHeaderFilter label="安排人" :active="!!columnFilters.arranger_name" @clear="columnFilters.arranger_name=''"><el-input v-model="columnFilters.arranger_name" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
+      <el-table-column v-if="isVisible('executor')" label="执行人" min-width="180" prop="executor_name" sortable="custom"><template #header><ColumnHeaderFilter label="执行人" :active="!!columnFilters.executor_name" @clear="columnFilters.executor_name=''"><el-input v-model="columnFilters.executor_name" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }">{{ row.executor_name }}<el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">分工与完成情况</el-button></template></el-table-column>
+      <el-table-column v-if="isVisible('due_at')" label="预定完成时间" width="185" prop="due_at" sortable="custom"><template #header><ColumnHeaderFilter label="预定完成时间" :active="!!columnFilters.due_at" @clear="columnFilters.due_at=''"><el-input v-model="columnFilters.due_at" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }">{{ formatTime(row.due_at) }}</template></el-table-column>
+      <el-table-column v-if="isVisible('completed_on')" label="完成日期" min-width="220" prop="completed_on" sortable="custom"><template #header><ColumnHeaderFilter label="完成日期" :active="!!columnFilters.completed_on" @clear="columnFilters.completed_on=''"><el-input v-model="columnFilters.completed_on" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按分工分别记录</el-button><el-date-picker v-else :ref="control => { if (control) completionPickers.set(row.id, control); else completionPickers.delete(row.id) }" :model-value="row.completed_on" type="date" value-format="YYYY-MM-DD" :automatic-dropdown="false" :disabled="!row.due_at || !row.completion_enabled" :placeholder="row.due_at ? '选择完成日期' : '请先设置预定完成时间'" @update:model-value="value => requestCompletionDate(row, value)" /><TaskCompletionHistory :task-id="row.id" /></template></el-table-column>
+      <el-table-column v-if="isVisible('on_time')" label="是否按时完成" min-width="190" prop="on_time" sortable="custom"><template #header><ColumnHeaderFilter label="是否按时完成" :active="!!columnFilters.on_time" @clear="columnFilters.on_time=''"><el-input v-model="columnFilters.on_time" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按人分别计算</el-button><span v-else-if="row.on_time == null">待完成</span><el-button v-else link :type="row.on_time ? 'success' : 'warning'" @click="completionEditor = { taskId: row.id, mode: 'amount' }">{{ row.on_time ? '是 · 给予奖励' : '否 · 抵消奖金' }}</el-button><small v-if="row.on_time != null">{{ row.incentive ? `当前金额：${row.incentive.amount}` : '待登记金额' }}</small></template></el-table-column>
+      <el-table-column v-if="isVisible('progress')" label="具体进度" min-width="220" prop="progress" sortable="custom"><template #header><ColumnHeaderFilter label="具体进度" :active="!!columnFilters.progress" @clear="columnFilters.progress=''"><el-input v-model="columnFilters.progress" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template>
         <template #default="{ row }">
           <button class="progress-button" :aria-label="`${row.name}：进度 ${row.progress}%，查看和修改进度`" @click="openActivity(row, 'progress')"><el-progress :percentage="row.progress" /><small>修改于：{{ formatTime(row.progress_updated_at) }}</small></button>
         </template>
       </el-table-column>
-      <el-table-column v-if="isVisible('feedback')" label="反馈意见" width="140"><template #default="{ row }"><el-button link type="primary" @click="openActivity(row, 'feedback')">查看 / 填写反馈</el-button></template></el-table-column>
-      <el-table-column v-if="isVisible('adjustment')" prop="adjustment" label="反馈后调整" min-width="200" show-overflow-tooltip />
-      <el-table-column v-if="isVisible('notes')" prop="notes" label="备注" min-width="180" show-overflow-tooltip />
+      <el-table-column v-if="isVisible('feedback')" label="反馈意见" width="140" prop="feedback" sortable="custom"><template #header><ColumnHeaderFilter label="反馈意见" :active="!!columnFilters.feedback" @clear="columnFilters.feedback=''"><el-input v-model="columnFilters.feedback" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button link type="primary" @click="openActivity(row, 'feedback')">查看 / 填写反馈</el-button></template></el-table-column>
+      <el-table-column v-if="isVisible('adjustment')" prop="adjustment" label="反馈后调整" min-width="200" show-overflow-tooltip sortable="custom"><template #header><ColumnHeaderFilter label="反馈后调整" :active="!!columnFilters.adjustment" @clear="columnFilters.adjustment=''"><el-input v-model="columnFilters.adjustment" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
+      <el-table-column v-if="isVisible('notes')" prop="notes" label="备注" min-width="180" show-overflow-tooltip sortable="custom"><template #header><ColumnHeaderFilter label="备注" :active="!!columnFilters.notes" @clear="columnFilters.notes=''"><el-input v-model="columnFilters.notes" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
       <el-table-column v-if="!deleteMode" label="操作" width="80" align="center" fixed="right">
         <template #default="{ row }">
           <ProjectListRowActions
@@ -97,7 +97,13 @@
       <template #footer><el-button :disabled="saving" @click="editorVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTask">保存</el-button></template>
     </DraggableFormDialog>
 
-    <DraggableFormDialog v-model="activityVisible" :title="activityMode === 'progress' ? '任务进度与修改记录' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
+    <DraggableFormDialog v-model="activityVisible" @closed="props.dialogOnly&&props.progressMode&&emit('close')" :title="activityMode === 'progress' ? '任务进度与修改记录' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
+      <div v-if="props.progressMode" class="progress-task-picker">
+        <el-input v-model="progressKeyword" clearable placeholder="多关键词搜索任务编号、项目/任务名称、具体任务" aria-label="搜索进度任务" />
+        <el-select v-model="progressExecutor" clearable filterable placeholder="按执行人筛选" aria-label="筛选进度执行人"><el-option v-for="person in progressExecutors" :key="person.id" :value="person.id" :label="person.name" /></el-select>
+        <el-select v-model="progressTarget" filterable clearable :filter-method="value=>progressKeyword=value" placeholder="选择项目/任务，直接在本窗口填写进度" aria-label="选择进度任务" @change="selectProgressTask"><el-option v-for="row in progressTaskOptions" :key="row.id" :value="row.id" :label="`${row.task_no} · ${row.name}`" /></el-select>
+        <p v-if="!progressTaskOptions.length">没有符合条件的任务，请调整搜索或执行人。</p>
+      </div>
       <div v-loading="activityLoading">
         <el-alert v-if="activityError" :title="activityError" type="error" :closable="false" class="notice" />
         <template v-if="activity">
@@ -143,6 +149,10 @@
 </template>
 
 <script setup>
+import { matchesSearchFields } from '@/utils/searchMatching'
+import ColumnHeaderFilter from '@/components/common/ColumnHeaderFilter.vue'
+import {filterAndSortRows} from '@/utils/mainTableTransforms'
+import TechnicalTaskFiles from '@/components/common/TechnicalTaskFiles.vue'
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -172,7 +182,7 @@ import { useChatSessionCategories } from '@/composables/useChatSessionCategories
 
 const WorkReportHelp=defineAsyncComponent(()=>import('@/views/schedule/components/WorkReportHelp.vue'))
 const reportHelpVisible=ref(false)
-const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, initialContent: { type: String, default: '' } })
+const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean, initialContent: { type: String, default: '' } })
 const emit = defineEmits(['close', 'saved'])
 
 function taskActions(row) {
@@ -247,7 +257,20 @@ function completionChanged(value) {
 }
 const columns = [{ key: 'task_no', label: '任务编号' }, { key: 'name', label: '任务名称' }, { key: 'content', label: '具体任务' }, { key: 'arranger', label: '安排人' }, { key: 'executor', label: '执行人' }, { key: 'due_at', label: '预定完成时间' }, { key: 'completed_on', label: '完成日期' }, { key: 'on_time', label: '是否按时完成' }, { key: 'progress', label: '具体进度' }, { key: 'feedback', label: '反馈意见' }, { key: 'adjustment', label: '反馈后调整' }, { key: 'notes', label: '备注' }]
 const { selectedKeys: columnKeys, isVisible, reset: resetColumns } = useTableColumns('technical-development', columns, ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'completed_on', 'on_time', 'progress', 'feedback'], { legacyDefaultKeys: [['name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback'], ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback']] })
-const tree = computed(() => taskTree(rows.value, appliedKeyword.value))
+const columnFilters=reactive({}), appliedColumnFilters=ref({}), taskSort=reactive({field:'',direction:'ascending'})
+let columnTimer,lastColumnFilters={}
+function applyColumnFilters(){clearTimeout(columnTimer);appliedColumnFilters.value={...columnFilters};page.value=1}
+watch(columnFilters,()=>{clearTimeout(columnTimer);const cleared=Object.keys(lastColumnFilters).some(key=>lastColumnFilters[key]&&!columnFilters[key]);lastColumnFilters={...columnFilters};if(cleared||Object.values(columnFilters).every(v=>!v))applyColumnFilters();else columnTimer=setTimeout(applyColumnFilters,400)},{deep:true})
+function sortTasks({prop,order}){taskSort.field=order?prop:'';taskSort.direction=order;page.value=1}
+const tree = computed(() => {
+ const conditions=Object.entries(appliedColumnFilters.value).map(([field,value])=>({field,value}))
+ const value=(row,key)=>key==='due_at'?formatTime(row[key]):key==='on_time'?(row.on_time==null?'待完成':row.on_time?'是':'否'):key==='feedback'?row.feedback_text||'':row[key]
+ const visit=nodes=>{
+  const filtered=nodes.flatMap(row=>{const children=visit(row.children||[]);return filterAndSortRows([row],conditions,'','',value).length||children.length?[{...row,children}]:[]})
+  return filterAndSortRows(filtered,[],taskSort.field,taskSort.direction,value)
+ }
+ return visit(taskTree(rows.value, appliedKeyword.value))
+})
 const page = ref(1), pageSize = ref(10)
 const pagedTree = computed(() => tree.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 function changePage(value) {
@@ -291,12 +314,32 @@ async function load() {
 function search() { if (deleting.value) return; if (deleteMode.value) exitDeleteMode(); clearTimeout(timer); page.value = 1; appliedKeyword.value = keyword.value }
 watch(keyword, value => { clearTimeout(timer); if (!value) search(); else timer = setTimeout(search, 400) })
 async function loadPeople() { Object.assign(people, await api.getDevelopmentPeople()) }
+const progressKeyword=ref(''), progressExecutor=ref(''), progressTarget=ref('')
+const progressExecutors=computed(()=>{
+ const people=new Map()
+ for(const row of rows.value){
+  if(row.executor_id)people.set(row.executor_id,{id:row.executor_id,name:row.executor_name})
+  for(const person of row.allocations||[])people.set(person.executor_id,{id:person.executor_id,name:person.executor_name})
+ }
+ return [...people.values()]
+})
+const progressTaskOptions=computed(()=>rows.value.filter(row=>
+ matchesSearchFields([row.task_no,row.name,row.content,row.executor_name],progressKeyword.value)&&
+ (!progressExecutor.value||row.executor_id===progressExecutor.value||(row.executor_ids||[]).includes(progressExecutor.value))
+))
+async function selectProgressTask(id){
+ const row=rows.value.find(item=>item.id===id)
+ if(!row){activitySequence++;activity.value=null;activityLoading.value=false;return}
+ const text=progress.content||props.initialContent
+ await openActivity(row,'progress')
+ if(progressTarget.value===id)progress.content=text
+}
 onMounted(async () => {
-  load()
-  if (props.dialogOnly) { openEditor(); form.content = props.initialContent; return }
+  await load()
+  if (props.dialogOnly) { if(props.progressMode){activityMode.value='progress';activityVisible.value=true;progress.content=props.initialContent;return}openEditor(); form.content = props.initialContent; return }
   try { await loadPeople() } catch (e) { error.value = message(e, '人员目录加载失败') }
 })
-onBeforeUnmount(() => { alive = false; sequence++; controller?.abort(); clearTimeout(timer) })
+onBeforeUnmount(() => { alive = false; sequence++; controller?.abort(); clearTimeout(timer); clearTimeout(columnTimer) })
 
 const editorVisible = ref(false), editing = ref(null), editorForm = ref(null), editorBody = ref(null), saving = ref(false), saveError = ref('')
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, clearFieldSearch } = useDialogFieldSearch(editorBody)
@@ -407,6 +450,7 @@ async function performMove(row, parentId) {
 </script>
 
 <style scoped>
+.progress-task-picker{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:16px}.progress-task-picker>.el-select:last-of-type,.progress-task-picker>p{grid-column:1/-1}@media(max-width:680px){.progress-task-picker{grid-template-columns:1fr}}
 .page-title{font-size:18px;font-weight:600}.page-header,.actions,.filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.page-header{justify-content:space-between}.filters{margin-bottom:12px}.filters>.el-input{width:450px;max-width:100%}.notice{margin-bottom:12px}.tree-help{padding:10px;margin-bottom:12px;border:1px dashed var(--el-border-color);color:var(--el-text-color-secondary);font-size:13px}.tree-help.is-dragging,.drop-target{background:var(--el-color-primary-light-9);outline:1px dashed var(--el-color-primary)}.task-name{display:inline-flex;align-items:center;gap:6px;min-width:120px;max-width:100%;overflow-wrap:anywhere}.drag-handle{border:0;background:transparent;color:var(--el-text-color-secondary);cursor:grab;font-size:20px;padding:0 4px}.drag-handle:active{cursor:grabbing}.progress-button{display:block;width:100%;border:0;background:transparent;cursor:pointer;text-align:left;padding:4px 0}.progress-button small{display:block;color:var(--el-text-color-secondary);margin-top:5px}.task-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;overflow-x:auto}.task-pagination .count{margin-top:0}.count{font-size:13px;color:var(--el-text-color-secondary);margin-top:12px}.task-detail{max-height:560px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.task-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.full{grid-column:1/-1}.task-form :deep(.el-select),.task-form :deep(.el-date-editor){width:100%}.task-form small{color:var(--el-text-color-secondary)}.history-record{border:1px solid var(--el-border-color);border-radius:6px;padding:12px;margin:10px 0}.history-record>div{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.history-record span{color:var(--el-text-color-secondary);font-size:12px}.history-record p,.activity-name{white-space:pre-wrap;overflow-wrap:anywhere}.move-entry{margin-top:12px}@media(max-width:680px){.task-form{grid-template-columns:1fr}}
 </style>
 

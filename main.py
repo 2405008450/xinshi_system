@@ -451,6 +451,16 @@ app.include_router(tasks.reports_router)
 app.include_router(editor_drafts.router)
 from routers import meetings
 app.include_router(meetings.router)
+from routers.workflow_extensions import router as workflow_extensions_router
+app.include_router(workflow_extensions_router)
+from routers.technical_task_files import router as technical_task_files_router
+app.include_router(technical_task_files_router)
+from routers.file_preview import router as file_preview_router
+app.include_router(file_preview_router)
+from file_preview_office import router as file_preview_office_router
+app.include_router(file_preview_office_router)
+from chat_attachment_auth import router as chat_attachment_auth_router
+app.include_router(chat_attachment_auth_router)
 from routers import thoughts_ai
 app.include_router(thoughts_ai.router)
 from routers.project_arrangements import router as project_arrangements_router

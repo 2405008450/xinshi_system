@@ -111,6 +111,10 @@ def save_plan(db,user,month,payload):
         if entry['user_id'] not in allowed and entry!=previous.get(entry['user_id']):raise HTTPException(422,'所选人员不在参与排班的在用部门名册中，请刷新后重试')
     if not row:row=MonthlyShiftPlan(month=day,revision=0);db.add(row)
     row.assignments=values;row.revision+=1;row.updated_by=user.id;row.updated_at=now()
+    from attendance_recalculation import recalculate
+    db.flush()
+    next_month=(day.replace(day=28)+timedelta(days=4)).replace(day=1)
+    recalculate(db,user,day,next_month-timedelta(days=1),reason='月度班次调整后重算考勤')
     try:db.commit()
     except IntegrityError:
         db.rollback();raise HTTPException(409,'本月排班已被其他人创建，请刷新后重试')

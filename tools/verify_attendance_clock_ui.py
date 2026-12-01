@@ -58,7 +58,7 @@ with sync_playwright() as pw:
  button('上班打卡').click();dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible();assert len(writes)==1
  button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog.locator('.el-form-item__error')).to_have_count(2);assert len(writes)==1
  def choose(prefix,text):dialog.locator('.el-form-item').filter(has_text=prefix).locator('.el-radio').filter(has_text=re.compile('^'+re.escape(text)+'$')).click()
- choose('1. 请确认','否，提前时间不计加班');choose('2. 请确认','否');expect(dialog).to_contain_text('记违纪一次');expect(dialog).not_to_contain_text('固定班次每天扣除一次20分钟');expect(dialog).not_to_contain_text('今天有无进食晚餐')
+ choose('1. 请确认','否，提前时间不计加班');choose('2. 请确认','否');expect(dialog).to_contain_text('记违纪一次');expect(dialog).not_to_contain_text('固定班次每天扣除一次20分钟');expect(dialog).not_to_contain_text('今天有无用晚餐')
  dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible();assert writes[-1][1]['early_work_confirmed'] is False and writes[-1][1]['breakfast_after_eating'] is False
  assert writes[-1][1]['record_id']=='record-0';expect(button('下班打卡')).to_be_disabled();assert pending['check_out'] is None
  page.locator('.el-collapse-item__header').filter(has_text=re.compile('^考勤与加班统计$')).click()
@@ -69,11 +69,11 @@ with sync_playwright() as pw:
   shift={**next(row for row in SHIFTS if row['code']==code),'fixed':True};sessions=[];button('刷新').click();button('上班打卡').click();page.get_by_role('dialog',name='上班打卡',exact=True).get_by_role('button',name='打卡',exact=True).click()
   button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);choose('1. 请确认','是，提前时间计加班');choose('2. 请确认','是')
   dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog.locator('.el-form-item__error')).to_have_count(1)
-  choose('3. 今天有无进食晚餐','有' if eaten else '无');dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible();assert writes[-1][1]['dinner_eaten'] is eaten
+  choose('3. 今天有无用晚餐','有' if eaten else '无');dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible();assert writes[-1][1]['dinner_eaten'] is eaten
  page.clock.set_fixed_time(datetime.fromisoformat('2026-10-28T18:00:00+08:00'))
  shift={**SHIFTS[3],'fixed':True};sessions=[];button('刷新').click();button('上班打卡（第1段）').click();page.get_by_role('dialog',name='上班打卡',exact=True).get_by_role('button',name='打卡',exact=True).click()
  page.set_viewport_size({'width':740,'height':600})
- button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).not_to_contain_text('有无进食晚餐');choose('1. 请确认','是，提前时间计加班');choose('2. 请确认','是');choose('是否扣除中间的无效时间','是')
+ button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).not_to_contain_text('有无用晚餐');choose('1. 请确认','是，提前时间计加班');choose('2. 请确认','是');choose('是否扣除中间的无效时间','是')
  footer=dialog.locator('.el-dialog__footer').bounding_box();assert footer['y']>=0 and footer['y']+footer['height']<=600
  dialog.get_by_role('spinbutton').fill('12');dialog.get_by_role('textbox').fill('处理个人事务');dialog.get_by_role('button',name='打卡',exact=True).click();expect(dialog).not_to_be_visible()
  assert writes[-1][1]['invalid_minutes']==12 and writes[-1][1]['invalid_reason']=='处理个人事务'
@@ -90,7 +90,7 @@ with sync_playwright() as pw:
   button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).to_contain_text('不设预定上下班时间');expect(dialog.locator('.el-form-item').filter(has_text='提前到达')).to_have_count(0);choose('2. 请确认','是');dialog.get_by_role('button',name='打卡',exact=True).click()
  expect(button('上班打卡（第5段）')).to_be_enabled()
  assert [row['segment'] for path,row in writes if path.endswith('/check-in')][-4:]==[0,1,3,4]
- shift={**SHIFTS[2],'home_rotation':True,'home_office_day':True};sessions=[];button('刷新').click();button('上班打卡').click();page.get_by_role('dialog',name='上班打卡',exact=True).get_by_role('button',name='打卡',exact=True).click();button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).to_contain_text('真实、有效的工作时间');expect(dialog).not_to_contain_text('有无进食晚餐');dialog.get_by_role('button',name='取消',exact=True).click()
+ shift={**SHIFTS[2],'home_rotation':True,'home_office_day':True};sessions=[];button('刷新').click();button('上班打卡').click();page.get_by_role('dialog',name='上班打卡',exact=True).get_by_role('button',name='打卡',exact=True).click();button('下班打卡').click();dialog=page.get_by_role('dialog',name='下班打卡确认',exact=True);expect(dialog).to_contain_text('真实、有效的工作时间');expect(dialog).not_to_contain_text('有无用晚餐');dialog.get_by_role('button',name='取消',exact=True).click()
  # 预判刷新、迟到样式，以及跨过宽限后以提交结果为准。
  shift={**SHIFTS[1],'fixed':True};sessions=[];preview={'is_late':False,'late_minutes':0};button('刷新').click()
  expect(button('上班打卡')).to_be_enabled()

@@ -57,8 +57,8 @@ def send(db, user, request_id, payload):
         raise HTTPException(422, '不支持的发送类型')
     # 同一需求串行化发送，重复点击或请求重试只创建一个批次。
     request = db.query(ResourceRequest).filter_by(id=request_id).with_for_update().first()
-    if not request or request.source_type not in {'annotation','interpretation'}:
-        raise HTTPException(404, '标注或口译资源需求不存在')
+    if not request or request.source_type not in {'annotation','interpretation','recruitment'}:
+        raise HTTPException(404, '标注、口译或招聘资源需求不存在')
     ids = set(payload.user_ids)
     previous = db.query(Batch).filter_by(idempotency_key=payload.idempotency_key).first()
     if previous:
@@ -66,7 +66,7 @@ def send(db, user, request_id, payload):
         if previous.sender_id != user.id or previous.request_id != request_id or previous.kind != payload.kind or targets != ids:
             raise HTTPException(409, '发送标识已被其他操作使用，请重新发送')
         return detail(db, user, previous.id)
-    candidates=eligible(db,payload.kind,request.source_type) if request.source_type=='interpretation' else eligible(db,payload.kind)
+    candidates=eligible(db,payload.kind,request.source_type)
     if not ids <= {p.id for p in candidates}:
         raise HTTPException(422, '部分人员已不在当前业务的候选范围内或已停用，请重新选择')
     from resource_request_send_history import assert_limit

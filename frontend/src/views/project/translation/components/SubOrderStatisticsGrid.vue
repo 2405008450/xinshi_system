@@ -1,6 +1,6 @@
 <template>
   <section class="suborder-statistics-grid" data-auto-draft="off">
-    <div class="statistics-actions"><strong>工作量统计</strong><span>可直接输入、Tab切换，或从Excel粘贴多行四列。各订单独立填报，不自动汇总；字数类、份数、页数和时长可同时填写，分钟和小时可切换。方向子订单请通过“调整工作量统计”单独修改。</span><el-button :loading="saving" :disabled="!editable || !pendingCount" type="primary" @click="save">{{ local?'暂存工作量':'保存工作量' }}（{{ pendingCount }} 单）</el-button></div>
+    <div class="statistics-actions"><strong>工作量统计</strong><span>可直接输入、Tab切换，或从Excel粘贴多行四列。各订单独立填报，不自动汇总；字数类、份数、页数和时长可同时填写，分钟和小时可切换。方向子订单请通过“调整工作量统计”单独修改。</span><el-button v-if="hasNestedRows" @click="subOrdersCollapsed=!subOrdersCollapsed">{{subOrdersCollapsed?'展开子订单/子编号':'折叠子订单/子编号'}}</el-button><el-button :loading="saving" :disabled="!editable || !pendingCount" type="primary" @click="save">{{ local?'暂存工作量':'保存工作量' }}（{{ pendingCount }} 单）</el-button></div>
     <p v-if="failure" role="alert" class="statistics-error">{{ failure }}</p>
     <div class="statistics-scroll"><table ref="grid"><thead><tr>
       <th class="statistics-index">序号</th>
@@ -60,7 +60,11 @@ import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.v
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 const props=defineProps({rows:{type:Array,default:()=>[]},visibleRows:Array,rootPath:{type:String,default:''},editable:Boolean,local:Boolean})
 const emit=defineEmits(['saved'])
-const displayedRows = computed(() => props.visibleRows ?? props.rows)
+const subOrdersCollapsed=ref(false)
+const currentRows=computed(()=>props.visibleRows??props.rows)
+const rootDepth=computed(()=>Math.min(...currentRows.value.map(row=>row.subOrderNo.split('.').length)))
+const hasNestedRows=computed(()=>currentRows.value.some(row=>row.subOrderNo.split('.').length>rootDepth.value))
+const displayedRows=computed(()=>subOrdersCollapsed.value?currentRows.value.filter(row=>row.subOrderNo.split('.').length===rootDepth.value):currentRows.value)
 const pathRoots=computed(()=>[...new Set([...props.rows.map(item=>item.folderInfo?.rootPath),props.rootPath]
  .filter(Boolean).map(path=>String(path).replace(/\\/g,'/').replace(/\/+$/,'')))].sort((a,b)=>b.length-a.length))
 function relativePath(row){

@@ -10,7 +10,7 @@
       <span v-else>{{value.start}} — {{value.end}}</span>
       <strong v-if="minutes>0">{{minutes}}分钟</strong>
     </template>
-    <span class="dinner-basis">按所选报告日期记录；实际用餐仅统计，加班仍按现有规则固定扣20分钟，不重复扣除。</span>
+    <span class="dinner-basis">按所选报告日期记录；实际用餐仅统计，加班按考勤规则扣除；经确认的管培生免扣20分钟晚餐时间，其他人员不重复扣除。</span>
   </AppForm>
 </template>
 <script setup>

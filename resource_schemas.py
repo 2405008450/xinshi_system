@@ -343,6 +343,7 @@ class ResourcePersonWrite(BaseModel):
 
 
 class ResourcePersonCreate(ResourcePersonWrite):
+    resume_processing_source: Optional[str] = None
     # 暂时允许新增标注员时留空语言方向，后续可在编辑档案时补充。
     pass
 

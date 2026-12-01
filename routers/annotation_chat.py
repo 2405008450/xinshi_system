@@ -338,22 +338,22 @@ async def download(project_id: UUID, attachment_id: UUID, request: Request, db: 
             ChatProjectMessageAttachment.message_id == ChatProjectMessage.id).filter(ChatProjectMessageAttachment.attachment_id == attachment_id).all()
         if links and not any(row.annotation_project_id == project_id and not row.recalled_at for row in links):
             raise HTTPException(404, '附件不属于当前项目')
-        from chat_attachment_storage import remote_attachment_url, read_remote_attachment
-        remote_url = remote_attachment_url()
+        from chat_attachment_storage import read_attachment_url
+        remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
         if remote_url:
-            return None
+            return ('remote', remote_url)
         path = get_chat_upload_dir() / attachment.storage_name
         if not path.is_file():
             raise HTTPException(404, '文件不存在')
         return FileResponse(path, filename=attachment.original_name, media_type=attachment.content_type,
                             headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
     result = await run_in_threadpool(prepare)
-    if isinstance(result, tuple):
+    if isinstance(result, tuple) and result[0] == 'material':
         from annotation_task_images import download_chat_image
         return await download_chat_image(db, project_id, result[1], request)
-    from chat_attachment_storage import remote_attachment_url, read_remote_attachment
-    remote_url = remote_attachment_url()
-    if result is None:
+    if isinstance(result, tuple) and result[0] == 'remote':
+        from chat_attachment_storage import read_remote_attachment
+        remote_url = result[1]
         return await read_remote_attachment(remote_url, attachment_id, request.headers.get('authorization'),
             request.headers.get('x-chat-attachment-forwarded'), allow_files=True)
     return result

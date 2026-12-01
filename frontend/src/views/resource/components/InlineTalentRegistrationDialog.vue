@@ -62,7 +62,7 @@ async function save(allowDuplicate=false){
  if(!await formRef.value.validate().catch(()=>false))return
  saving.value=true
  try{
-  const payload=inlineTalentPayload(form,contactsAllowed.value,allowDuplicate)
+  const payload={...inlineTalentPayload(form,contactsAllowed.value,allowDuplicate),resumeProcessingSource:'口译项目'}
   const result=await createTalent(payload,{idempotencyKey:resolveIdempotencyKey(createState,payload)})
   completed(result)
  }catch(error){

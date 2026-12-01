@@ -64,7 +64,7 @@
               <tr v-for="entry in entries" :key="entry.key" :data-entry-key="entry.key" :data-entry-kind="entry.kind" :class="{ 'is-selected': selectedKey === entry.key }" :aria-selected="selectedKey === entry.key" tabindex="0" @click="selectEntry(entry)" @dblclick="openEntry(entry)" @contextmenu.prevent.stop="contextEntry(entry)" @keydown.enter.prevent="openEntry(entry)" @keydown.space.prevent="selectEntry(entry)">
                 <td v-if="deleteMode" @click.stop @dblclick.stop><el-checkbox v-if="entry.kind === 'file'" :model-value="checkedIds.includes(entry.file.file_id)" :disabled="disabled" :aria-label="`选择删除${entry.name}`" @change="$emit('toggle-delete', entry.file)" /></td>
                 <td class="explorer-name">
-                  <div class="explorer-name-content"><el-icon :class="entry.kind === 'folder' ? 'explorer-folder-icon' : 'explorer-file-icon'"><component :is="entryIcon(entry)" /></el-icon><span :title="entry.name">{{ entry.name }}</span><el-tag v-if="entry.kind === 'folder' && entry.folder.pending" size="small" type="info">待保存</el-tag><el-tag v-if="entry.kind === 'pending'" size="small" :type="entry.upload.status === 'failed' ? 'danger' : 'info'">{{ entry.upload.status === 'uploading' ? '上传中' : entry.upload.fileId ? '待保存新版' : '待保存新文件' }}</el-tag></div>
+                  <div class="explorer-name-content"><el-icon :class="entry.kind === 'folder' ? 'explorer-folder-icon' : 'explorer-file-icon'"><component :is="entryIcon(entry)" /></el-icon><button v-if="entry.kind==='file'" class="explorer-file-preview" :title="entry.name" @click.stop="!deleteMode && $emit('preview', entry.file)" :disabled="deleteMode">{{entry.name}}</button><span v-else :title="entry.name">{{ entry.name }}</span><el-tag v-if="entry.kind === 'folder' && entry.folder.pending" size="small" type="info">待保存</el-tag><el-tag v-if="entry.kind === 'pending'" size="small" :type="entry.upload.status === 'failed' ? 'danger' : 'info'">{{ entry.upload.status === 'uploading' ? '上传中' : entry.upload.fileId ? '待保存新版' : '待保存新文件' }}</el-tag></div>
                   <template v-if="entry.kind === 'pending'">
                     <el-progress v-if="entry.upload.status === 'uploading'" :percentage="entry.upload.progress" :stroke-width="4" />
                     <small v-else :class="{ 'explorer-error': entry.upload.status === 'failed' }">{{ entry.upload.status === 'queued' ? '等待上传' : entry.upload.error || '已暂存，等待保存项目' }}</small>
@@ -80,6 +80,7 @@
                     <template #dropdown><el-dropdown-menu>
                       <el-dropdown-item v-if="entry.kind === 'folder'" command="open">打开文件夹</el-dropdown-item>
                       <template v-if="entry.kind === 'file'">
+                        <el-dropdown-item command="preview">查看</el-dropdown-item>
                         <el-dropdown-item command="download">下载</el-dropdown-item>
                         <el-dropdown-item v-if="onlineEdit" command="edit" :disabled="!!editBlocked(entry.file)">在线编辑</el-dropdown-item>
                         <el-dropdown-item v-if="onlineEdit && /\.(docx|xlsx)$/i.test(entry.name)" command="edit-window" :disabled="!!editBlocked(entry.file)">小窗编辑</el-dropdown-item>
@@ -116,7 +117,7 @@ import { materialOpenAction } from '@/utils/materialDocument'
 
 const props = defineProps({ folders: { type: Array, default: () => [] }, folderId: { type: String, default: null }, files: { type: Array, default: () => [] }, pending: { type: Array, default: () => [] }, readonly: Boolean, canUpload: { type: Boolean, default: undefined }, disabled: Boolean, deleteMode: Boolean, checkedIds: {type:Array,default:()=>[]}, onlineEdit: Boolean, editBlocked: { type: Function, default: () => '' }, createBlocked: { type: String, default: '' }, formatSize: { type: Function, required: true }, formatTime: { type: Function, required: true } })
 const uploadAllowed = computed(() => props.canUpload !== undefined ? props.canUpload : !props.readonly)
-const emit = defineEmits(['toggle-delete', 'update:folderId', 'create', 'create-document', 'edit', 'edit-window', 'upload', 'replace', 'download', 'history', 'remove', 'retry', 'discard'])
+const emit = defineEmits(['toggle-delete', 'update:folderId', 'create', 'create-document', 'edit', 'edit-window', 'upload', 'replace', 'download', 'preview', 'history', 'remove', 'retry', 'discard'])
 const folderTree = computed(() => buildFolderTree(props.folders))
 const breadcrumbs = computed(() => folderBreadcrumbs(props.folders, props.folderId))
 const childFolders = computed(() => props.folders.filter(folder => (folder.parent_id || null) === props.folderId))
@@ -196,7 +197,7 @@ function entryCommand(command, entry) {
   if (!entry) return
   if (command === 'open') openEntry(entry)
   else if (command === 'replace') replaceFile(entry.file)
-  else if (['download', 'history'].includes(command)) emit(command, entry.file)
+  else if (['download', 'preview', 'history'].includes(command)) emit(command, entry.file)
   else if (['edit', 'edit-window'].includes(command)) { if (props.onlineEdit && entry.file && !props.editBlocked(entry.file)) emit(command, entry.file) }
   else if (!props.disabled && (uploadAllowed.value || !props.readonly)) emit(command, entry.file || entry.upload)
 }
@@ -287,3 +288,5 @@ function dropFiles(event) {
   .explorer-table td,.explorer-table th { padding: 8px 6px; }
 }
 </style>
+
+<style scoped>.explorer-file-preview{border:0;background:transparent;color:var(--el-color-primary);font:inherit;padding:0;cursor:pointer;text-align:left}</style>

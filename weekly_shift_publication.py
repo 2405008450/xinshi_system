@@ -141,6 +141,10 @@ def publish(db,user,week,payload:SyncWrite):
     # 尚未发布的草稿记录在本次同步后才可被工作台读取。
     db.query(WeeklyShiftAudit).filter_by(week_start=start,publication_revision=None).update({'publication_revision':publication.revision},synchronize_session=False)
     audit(db,user,start,'publish',revision,before,values,publication.revision)
+    db.flush()
+    from attendance_recalculation import recalculate
+    from datetime import timedelta
+    recalculate(db,user,start,start+timedelta(days=6))
     db.commit()
     from notification_ws import broadcast_to_users
     recipients=[str(uid) for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).all()]

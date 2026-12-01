@@ -154,3 +154,23 @@ def test_missing_local_token_remains_unauthorized():
     with pytest.raises(HTTPException) as error:
         storage.request_headers(None, None)
     assert error.value.status_code == 401
+
+
+def test_read_fallback_only_for_missing_local_files(monkeypatch,tmp_path):
+    monkeypatch.setenv('CHAT_STORAGE_MODE','local')
+    monkeypatch.setenv('CHAT_READ_FALLBACK_ORIGIN','https://cloud.example.com')
+    existing=tmp_path/'local.zip';existing.write_bytes(b'zip')
+    assert storage.read_attachment_url(existing) is None
+    assert storage.read_attachment_url(tmp_path/'missing.zip')=='https://cloud.example.com/api/project-chat/attachments'
+    assert storage.remote_attachment_url() is None  # 上传仍保留原来的本地模式。
+    monkeypatch.setenv('CHAT_READ_FALLBACK_ORIGIN','http://cloud.example.com')
+    with pytest.raises(HTTPException):storage.read_attachment_url(tmp_path/'missing.zip')
+
+
+def test_remote_mode_never_falls_back_to_local(monkeypatch,tmp_path):
+    monkeypatch.setenv('CHAT_STORAGE_MODE','remote')
+    monkeypatch.setenv('CHAT_REMOTE_ORIGIN','https://primary.example.com')
+    monkeypatch.setenv('CHAT_READ_FALLBACK_ORIGIN','https://other.example.com')
+    existing=tmp_path/'local.zip';existing.write_bytes(b'zip')
+    assert storage.read_attachment_url(existing)=='https://primary.example.com/api/project-chat/attachments'
+    assert storage.read_attachment_url(lambda:pytest.fail('remote mode must not resolve local storage'))=='https://primary.example.com/api/project-chat/attachments'

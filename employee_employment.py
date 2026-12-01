@@ -56,8 +56,11 @@ def attach(db,users):
     """人员列表一次批量读取，避免逐人查询。"""
     ids=[user.id for user in users]
     records={row.user_id:row.hire_date for row in db.query(EmployeeEmployment).filter(EmployeeEmployment.user_id.in_(ids)).all()} if ids and ready(db) else {}
+    from employee_identity import trainee_ids
+    trainees=trainee_ids(db,ids)
     day=now().date()
     for user in users:
+        user.is_management_trainee=user.id in trainees
         for key,value in values(records.get(user.id),day).items():setattr(user,key,value)
     return users
 

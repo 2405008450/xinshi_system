@@ -64,6 +64,8 @@ def shifts_for(db,users,day,*,schedule=None):
     monthly_entries={value['user_id']:value for value in values}
     fixed_entries={entry['user_id']:entry for entry in fixed_shift.effective(db,[],day-timedelta(days=day.weekday()),weekly=True,for_schedule=False,context=schedule)}
     shifts={row['code']:row for row in monthly.SHIFTS+fixed_shift.FIXED_ONLY_SHIFTS}
+    from employee_identity import trainee_ids
+    trainees=schedule.trainee_ids if schedule is not None else trainee_ids(db,[person.id for person in users])
     result={}
     for user in users:
         uid=str(user.id)
@@ -72,7 +74,7 @@ def shifts_for(db,users,day,*,schedule=None):
         entry=setting if setting and setting['shift']!='home_rotation' else weekly_entries.get(uid) or monthly_entries.get(uid)
         if setting and setting['shift']=='home_rotation' and entry:entry={**entry,'home_office_day':True,'home_rotation':True}
         shift=shifts.get(entry['shift']) if entry else None
-        if shift:result[uid]={**shift,'department':entry['department'],'weekend_duty':uid in duty_ids,'fixed':bool(entry.get('fixed')),'home_office_day':bool(entry.get('home_office_day')),'home_rotation':bool(entry.get('home_rotation'))}
+        if shift:result[uid]={**shift,'department':entry['department'],'weekend_duty':uid in duty_ids,'fixed':bool(entry.get('fixed')),'home_office_day':bool(entry.get('home_office_day')),'home_rotation':bool(entry.get('home_rotation')),**({'dinner_exempt':True} if user.id in trainees else {})}
         if uid in duty_entries:
             # 已同步的周末值班独立于常规排班；不继承早晚班的分段或弹性规则。
             duty=duty_entries[uid]
@@ -80,10 +82,16 @@ def shifts_for(db,users,day,*,schedule=None):
                          'department':duty['department'],'weekend_duty':True,'fixed':bool(duty.get('fixed')),
                          'home_office_day':bool(entry and entry.get('home_office_day')),
                          'home_rotation':bool(entry and entry.get('home_rotation'))}
+        if uid in result and user.id in trainees:
+            result[uid]['dinner_exempt'] = True
         if uid in night_entries:result[uid]=night.decorate(result.get(uid),night_entries[uid])
-    return result
+    from attendance_delay_start import apply_delay, effective_shifts
+    if schedule is not None:
+        return {uid: apply_delay(day, shift, schedule.delay_requests.get((uid, day))) for uid, shift in result.items()}
+    return effective_shifts(db,day,result)
 
 def intervals(day,shift):
+    if shift and shift.get('effective_periods') is not None:return [(stamp(datetime.fromisoformat(a)),stamp(datetime.fromisoformat(b))) for a,b in shift['effective_periods']]
     result=[]
     for value in (shift or {}).get('periods',[]):
         start,end=re.split('[–—-]',value)

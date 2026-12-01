@@ -610,8 +610,26 @@ def update_manual_progress(
     return record
 
 
+def _sync_candidate_resource(db, candidate, actor_id=None):
+    from resource_models import ResourcePerson
+    from resource_service import extract_contact_identifiers
+    from resume_processing_service import sync_person
+    person = db.get(ResourcePerson, candidate.person_id) if candidate.person_id else None
+    if person is None:
+        person = ResourcePerson(full_name=candidate.candidate_name, status='standby')
+        db.add(person); db.flush(); candidate.person_id=person.id
+    person.full_name=candidate.candidate_name
+    person.contact_info=candidate.contact_info
+    person.resume_path=candidate.resume_path
+    phone,email=extract_contact_identifiers(candidate.contact_info)
+    if phone: person.primary_phone=phone
+    if email: person.primary_email=email
+    db.flush()
+    sync_person(db,person,'招聘项目',candidate.id,actor_id=actor_id,contact_info=candidate.contact_info)
+
+
 def create_candidate(
-    db: Session, project_id: UUID, payload: RecruitmentCandidateCreate
+    db: Session, project_id: UUID, payload: RecruitmentCandidateCreate, actor_id=None
 ) -> Optional[RecruitmentCandidate]:
     if not db.query(RecruitmentProject.id).filter(RecruitmentProject.id == project_id).first():
         return None
@@ -654,12 +672,13 @@ def create_candidate(
     db.flush()
     if interviews is not None:
         _sync_candidate_interviews(db, candidate, interviews)
+    _sync_candidate_resource(db, candidate, actor_id)
     db.commit()
     return get_candidate(db, candidate.id)
 
 
 def update_candidate(
-    db: Session, candidate_id: UUID, payload: RecruitmentCandidateUpdate
+    db: Session, candidate_id: UUID, payload: RecruitmentCandidateUpdate, actor_id=None
 ) -> Optional[RecruitmentCandidate]:
     candidate = db.query(RecruitmentCandidate).filter(RecruitmentCandidate.id == candidate_id).first()
     if not candidate:
@@ -680,6 +699,7 @@ def update_candidate(
     if interviews is not None:
         _sync_candidate_interviews(db, candidate, interviews)
     candidate.updated_at = datetime.now()
+    _sync_candidate_resource(db, candidate, actor_id)
     db.commit()
     return get_candidate(db, candidate_id)
 

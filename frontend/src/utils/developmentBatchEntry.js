@@ -8,10 +8,8 @@ export const entryFields = [
   { key: 'friend_accounts', label: '加微账号', type: 'friends', width: 200 },
   { key: 'full_name', label: '资源姓名', required: true, width: 170, max: 255 },
   { key: 'language_ids', label: '语种/方言', type: 'languages', width: 220 },
-  { key: 'phone', label: '资源手机', width: 170, max: 100 },
-  { key: 'whatsapp', label: '资源 WhatsApp 号', width: 180, max: 100 },
-  { key: 'wechat', label: '资源微信号', width: 170, max: 100 },
-  { key: 'xiaohongshu', label: '资源小红书号', width: 170, max: 100 },
+  {key:'contacts',label:'资源联系方式',type:'contacts',width:260},
+  {key:'resume_path',label:'简历路径',width:260,max:4000},
   { key: 'custom_accounts', label: '自定义资源账号', type: 'custom', width: 340 },
   { key: '_statuses', label: '跟进进展', type: 'statuses', width: 240 },
   { key: 'capabilities', label: '专业分类/查重关联', type: 'enrollment', width: 250 },
@@ -28,7 +26,7 @@ export function newEntryRow(options, template = {}, now = new Date()) {
   const { _statuses, ...fields } = JSON.parse(JSON.stringify(template))
   const row = {
     platform_id: '', work_date: dateText(now), owner_id: options.user_id, account_id: null,
-    friend_accounts: [], full_name: '', language_ids: [], phone: '', whatsapp: '', wechat: '', xiaohongshu: '',
+    resume_path:'', friend_accounts: [], full_name: '', language_ids: [], phone: '', whatsapp: '', wechat: '', xiaohongshu: '',
     custom_accounts: [], custom_fields: {}, capabilities: [], link_person_id: null, duplicate_note: '', follow_up_content: '', remarks: '',
     ...fields,
     _statuses: Object.fromEntries(entryChannels.map(channel => [channel, _statuses?.[channel] ?? ''])),
@@ -65,7 +63,7 @@ export function restoreEntryRow(options, snapshot) {
 export const entryNeedsEnrollment = row => Object.entries(row._statuses).some(([channel, status]) => ({ wechat: '已添加', enterprise: '已添加', group: '已进群', group_large: '已进群' })[channel] === status && !!status)
 export function entryPayload(row) {
   return {
-    ...Object.fromEntries(['id', 'revision', 'platform_id', 'work_date', 'owner_id', 'account_id', 'friend_accounts', 'full_name', 'language_ids', 'phone', 'whatsapp', 'wechat', 'xiaohongshu', 'custom_accounts', 'custom_fields', 'capabilities', 'link_person_id', 'duplicate_note', 'remarks'].map(key => [key, row[key]])),
+    ...Object.fromEntries(['resume_path','id', 'revision', 'platform_id', 'work_date', 'owner_id', 'account_id', 'friend_accounts', 'full_name', 'language_ids', 'phone', 'whatsapp', 'wechat', 'xiaohongshu', 'custom_accounts', 'custom_fields', 'capabilities', 'link_person_id', 'duplicate_note', 'remarks'].map(key => [key, row[key]])),
     actions: Object.entries(row._statuses).filter(([, status]) => status).map(([channel, status]) => ({ id: row._actionIds[channel], channel, status, action_date: row.work_date, operator_id: row.owner_id, account_id: row.account_id })),
     follow_ups: row.follow_up_content.trim() ? [{ id: row._followupId, content: row.follow_up_content.trim() }] : [],
   }

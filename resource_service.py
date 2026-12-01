@@ -1266,7 +1266,7 @@ def create_talent(
     if duplicates and not payload.allow_duplicate:
         raise TalentDuplicateError(duplicates)
     data = payload.model_dump(exclude={
-        "resume_profile", "settlement", "capabilities", "written_profile", "interpretation_profile",
+        "resume_processing_source", "resume_profile", "settlement", "capabilities", "written_profile", "interpretation_profile",
         "annotation_profile", "annotation_language_skills", "career_profile",
         "education_experiences", "language_skills", "certificates", "allow_duplicate",
         *ACCOUNT_FIELDS,
@@ -1289,6 +1289,11 @@ def create_talent(
     record_evaluation_changes(db, person, {}, actor)
     db.flush()
     _sync_legacy_translator(db, person)
+    if payload.resume_processing_source:
+        from resume_processing_service import sync_person
+        if payload.resume_processing_source not in ('口译项目','标注项目'):
+            raise ValueError('简历处理来源无效')
+        sync_person(db, person, payload.resume_processing_source, actor_id=actor.id if actor else None)
     if commit:
         db.commit()
     else:

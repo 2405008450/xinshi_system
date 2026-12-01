@@ -20,7 +20,11 @@ def remote_attachment_url():
         return None
     if mode != 'remote':
         raise HTTPException(503, '附件存储模式配置错误')
-    origin = os.getenv('CHAT_REMOTE_ORIGIN', '').strip().rstrip('/')
+    return attachment_origin_url(os.getenv('CHAT_REMOTE_ORIGIN', ''))
+
+
+def attachment_origin_url(origin):
+    origin = origin.strip().rstrip('/')
     try:
         parsed = urlsplit(origin)
         valid = (parsed.scheme == 'https' and parsed.hostname and not parsed.username
@@ -31,6 +35,19 @@ def remote_attachment_url():
     if not valid:
         raise HTTPException(503, '附件远程服务地址配置错误')
     return origin + '/api/project-chat/attachments'
+
+
+def read_attachment_url(local_path):
+    remote = remote_attachment_url()
+    if remote:
+        return remote
+    local_path = local_path() if callable(local_path) else local_path
+    if local_path.is_file():
+        return None
+    # 仅为本机缺失的历史附件提供只读源站；不改变上传目的地。
+    origin = os.getenv('CHAT_READ_FALLBACK_ORIGIN', '').strip()
+    return attachment_origin_url(origin) if origin else None
+
 
 
 def make_client():
@@ -74,7 +91,8 @@ async def upload_remote_attachment(url, content, filename, content_type, authori
 
 
 async def read_remote_attachment(url, attachment_id: UUID, authorization, forwarded, allow_files=False):
-    headers = request_headers(authorization, forwarded)
+    from chat_attachment_auth import credentials,clear
+    headers = request_headers(credentials(url,authorization), forwarded)
     client = make_client()
     response = None
 
@@ -86,6 +104,11 @@ async def read_remote_attachment(url, attachment_id: UUID, authorization, forwar
     try:
         request = client.build_request('GET', f'{url}/{attachment_id}', headers=headers)
         response = await client.send(request, stream=True)
+        if allow_files and response.status_code==401:
+            clear(url,authorization)
+            from urllib.parse import urlsplit
+            parsed=urlsplit(url)
+            raise HTTPException(409,{'code':'attachment_cloud_login_required','message':'请登录云端附件服务后重试','origin':f'{parsed.scheme}://{parsed.netloc}'})
         check_response(response, 200)
         content_type = response.headers.get('content-type', '').split(';')[0].lower()
         allowed = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}

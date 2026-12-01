@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, text, cast, String, case
+from sqlalchemy import and_, func, or_, text, cast, String, case, inspect
 from sqlalchemy.orm import Session
 
 from interpretation_models import InterpretationLanguage
@@ -423,6 +423,22 @@ def save_record(db, user, payload, *, historical_markers=None, defer_refresh=Fal
         row.contact_state = overlay
         if historical_markers is None:
             sync_development_channels(db, row, changes, actor=user)
+    from workflow_extension_models import ResumeProcessing
+    if not restricted and development_extension_ready(db, ResumeProcessing):
+        resume = db.query(ResumeProcessing).filter_by(source_kind='每日资源开拓', source_id=row.id).with_for_update().first()
+        if payload.resume_path or resume:
+            if resume is None:
+                resume = ResumeProcessing(source_kind='每日资源开拓', source_id=row.id, processed=False, revision=0)
+                db.add(resume)
+            resume.full_name = row.full_name
+            if 'resume_path' in payload.model_fields_set:
+                resume.resume_path = payload.resume_path
+            resume.contacts = {k: v for k, v in {'primary_phone': row.phone, 'wechat': row.wechat,
+                               'whatsapp': payload.whatsapp, 'other_contact': row.xiaohongshu}.items() if v}
+            resume.updated_by, resume.updated_at = user.id, business_now()
+            resume.revision += 1
+    elif not restricted and payload.resume_path:
+        raise HTTPException(503, '简历处理功能尚未初始化')
     audit(db, user, row, "update" if before else "create", before)
     db.flush()
     if not defer_refresh:
@@ -437,12 +453,23 @@ def current_contact_status(channel):
     return func.coalesce(Record.contact_state[channel]["status"].as_string(), getattr(Record, f"{channel}_status"))
 
 
+def development_extension_ready(db, model):
+    cache = db.info.setdefault('development_extension_tables', {})
+    table = model.__tablename__
+    if table not in cache:
+        cache[table] = inspect(db.connection()).has_table(table)
+    return cache[table]
+
+
 def serialize_record(db, user, row, detail=False, *, delegate=None, admin=None, name_lookup=None, option_lookup=None):
     allowed = user.id == row.owner_id or (can_delegate(db, user) if delegate is None else delegate)
     name_lookup = name_lookup or (lambda user_id: user_name(db, user_id))
     option_lookup = option_lookup or (lambda option_id, kind: option(db, option_id, kind))
     result = snapshot(row)
     result.update(contact_data(db, row.id, allowed))
+    from workflow_extension_models import ResumeProcessing
+    resume = db.query(ResumeProcessing).filter_by(source_kind='每日资源开拓', source_id=row.id).first() if allowed and development_extension_ready(db, ResumeProcessing) else None
+    result['resume_path'] = (resume.resume_path if resume and allowed else '')
     result.update(serialize_custom_fields(db, row.id, allowed))
     for key in ["wechat_status", "enterprise_status"]:
         result[key] = progress_status(result[key], key.removesuffix("_status"))
@@ -613,6 +640,12 @@ def work_result(db, user, work_date, owner_id, *, delegate=None, name_lookup=Non
     allowed = user.id == owner_id or (can_delegate(db, user) if delegate is None else delegate)
     result = snapshot(row) if row else dict(work_date=work_date.isoformat(), owner_id=str(owner_id), periods=[], deduction=0,
                                            completed=None, explanation="", duration_minutes=0, revision=0)
+    from workflow_extension_models import DevelopmentWorkProjects
+    linked = db.get(DevelopmentWorkProjects,row.id) if row and development_extension_ready(db, DevelopmentWorkProjects) else None
+    result['projects'] = linked.projects if linked else []
+    from workflow_extension_models import DevelopmentWorkCompletion
+    completion = db.get(DevelopmentWorkCompletion, row.id) if row and development_extension_ready(db, DevelopmentWorkCompletion) else None
+    result['completion_status'] = completion.status if completion else ('unset' if not row or row.completed is None else 'complete' if row.completed else 'no')
     result.update(owner_name=name_lookup(owner_id) if name_lookup else user_name(db, owner_id), can_edit=bool(user.is_active), contact_restricted=not allowed, screenshots=[])
     if row and allowed:
         result["screenshots"] = [{"id": str(s.id), "name": s.name} for s in db.query(Screenshot.id, Screenshot.name).filter_by(work_id=row.id)]
@@ -627,10 +660,19 @@ def report_item(db, owner_id, work_date):
     if not count and not work:
         return None
     completion = "未填写" if not work or work.completed is None else ("是" if work.completed else "否")
-    return dict(source_type="system_event", source_id=uuid5(NAMESPACE_URL, f"resource-development:{owner_id}:{work_date}"),
-                task_type="资源开拓", task_name="资源开拓每日汇总", progress_content=f"开拓记录 {count} 条，添加成功 {added} 条；完成：{completion}",
-                result_content=work.explanation if work else "", duration_minutes=work.duration_minutes if work else 0,
-                display_metadata={"source": "resource_development", "work_date": work_date.isoformat()})
+    from workflow_extension_models import DevelopmentWorkProjects
+    linked = db.get(DevelopmentWorkProjects, work.id) if work and development_extension_ready(db, DevelopmentWorkProjects) else None
+    from workflow_extension_models import DevelopmentWorkCompletion
+    status = db.get(DevelopmentWorkCompletion, work.id) if work and development_extension_ready(db, DevelopmentWorkCompletion) else None
+    if status: completion = {'unset':'未填写','partial':'部分完成','complete':'全部完成','no':'否'}[status.status]
+    projects = linked.projects if linked else []
+    names = '\n'.join(p['project_name'] for p in projects)
+    metadata = {"source":"resource_development", "work_date":work_date.isoformat(), "linked_projects":projects}
+    if projects:
+        metadata.update(order_no='\n'.join(p.get('order_no','') for p in projects),selected_project_name=names,client_name='\n'.join(p.get('client_short_name') or p.get('client_name','') for p in projects),report_types=[p['project_type'] for p in projects])
+    return dict(source_type="system_event",source_id=uuid5(NAMESPACE_URL,f"resource-development:{owner_id}:{work_date}"),task_type="资源开拓",task_name=(names or "资源开拓每日汇总")[:255],
+                progress_content=f"是否完成：{completion}\n完成情况说明：{work.explanation if work else ''}\n开拓记录 {count} 条，添加成功 {added} 条",result_content="",duration_minutes=work.duration_minutes if work else 0,display_metadata=metadata)
+
 
 
 def refresh_draft(db, owner_id, work_date):
@@ -669,11 +711,43 @@ def save_work(db, user, payload):
         db.add(row)
     row.periods = [p.model_dump() for p in payload.periods]
     row.deduction, row.duration_minutes = payload.deduction, payload.duration_minutes
-    row.completed = payload.completed
-    if before is None or owns(db, user, payload.owner_id):
+    has_completion = bool({'completion_status', 'completed'} & payload.model_fields_set)
+    if has_completion:
+        row.completed = {'unset': None, 'partial': False, 'complete': True, 'no': False}[payload.completion_status] if payload.completion_status else payload.completed
+    if 'explanation' in payload.model_fields_set and (before is None or owns(db, user, payload.owner_id)):
         row.explanation = payload.explanation
     row.updated_by, row.revision = user.id, row.revision + 1
     audit(db, user, row, "update" if before else "create", before)
+    db.flush()
+    from workflow_extension_models import DevelopmentWorkProjects
+    from report_project_picker import resolve
+    from uuid import UUID
+    projects=[];seen=set()
+    for item in payload.projects:
+        kind=item.get('project_type','');identity=item.get('id')
+        if kind not in ('笔译项目','口译项目','标注项目','招聘项目') or not identity: raise HTTPException(422,'请选择有效的项目')
+        key=(kind,str(identity))
+        if key not in seen: projects.append(resolve(db,kind,UUID(str(identity))));seen.add(key)
+    if 'projects' in payload.model_fields_set:
+        if development_extension_ready(db, DevelopmentWorkProjects):
+            link = db.get(DevelopmentWorkProjects, row.id)
+            if link is None and projects:
+                link = DevelopmentWorkProjects(work_id=row.id)
+                db.add(link)
+            if link is not None:
+                link.projects = projects
+        elif projects:
+            raise HTTPException(503, '项目关联功能尚未初始化')
+    from workflow_extension_models import DevelopmentWorkCompletion
+    if has_completion:
+        if development_extension_ready(db, DevelopmentWorkCompletion):
+            completion = db.get(DevelopmentWorkCompletion, row.id)
+            if completion is None:
+                completion = DevelopmentWorkCompletion(work_id=row.id)
+                db.add(completion)
+            completion.status = payload.completion_status or ('unset' if payload.completed is None else 'complete' if payload.completed else 'no')
+        elif payload.completion_status == 'partial':
+            raise HTTPException(503, '完成状态功能尚未初始化')
     db.flush()
     refresh_draft(db, row.owner_id, row.work_date)
     return row

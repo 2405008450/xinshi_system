@@ -10,6 +10,7 @@
         <span v-else-if="errors[id]" class="screenshot-error">{{ errors[id] }}</span>
         <span v-else :class="useThumbnail ? 'screenshot-placeholder' : ''">正在加载附件…</span>
         <button v-if="removable" type="button" class="screenshot-remove-btn" :aria-label="files[id]?.extension ? '移除发票附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
+        <el-button v-if="files[id]?.extension" link @click.stop="previewDocument(id)">查看</el-button>
         <template v-if="invoiceDrag && files[id]?.fileExtension">
           <a v-if="!files[id].extension" class="invoice-drag-handle" :href="files[id].url" :download="invoiceFilename(id,ids.indexOf(id))" draggable="true"
             @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">下载或拖动截图</a>
@@ -26,6 +27,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useZIndex, ElMessage } from 'element-plus'
+import {openFilePreview} from '@/utils/filePreview'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
 import api from '@/api'
 import { invoiceDragType, screenshotIds, screenshotParts } from '@/utils/screenshotReferences'
@@ -100,6 +102,17 @@ const desktopDrag = Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.x
 function invoiceStem(index) {
   const orderNo = props.invoiceOrderNo?.replace(/[^a-z0-9.-]/gi, '_')
   return orderNo ? `${orderNo}-发票-${index+1}` : `发票-${index+1}`
+}
+
+async function previewDocument(id) {
+  const file = files.value[id]
+  if (!file?.extension) return
+  try {
+    const blob = file.blob || (await fetchImageEntry(id, 'original', { retainBlob: true })).blob
+    if (files.value[id] === file) await openFilePreview(blob, invoiceFilename(id, ids.value.indexOf(id)))
+  } catch (error) {
+    ElMessage.error(error.detail || error.message)
+  }
 }
 
 function invoiceFilename(id, index) {

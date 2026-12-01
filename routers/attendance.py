@@ -76,3 +76,15 @@ def mine(anchor:date,period:str='week',page:int=Query(1,ge=1),limit:int=Query(50
 @router.get('/report')
 def report(anchor:date,period:str='week',keyword:str='',department:str='',page:int=Query(1,ge=1),limit:int=Query(50,ge=1,le=100),db=Depends(get_db),user=Depends(get_current_user)):
     return service.attendance_report(db,user,anchor,period,admin=True,keyword=keyword,department=department,page=page,limit=limit)
+
+
+@router.put('/clock/{record_id}/breakfast')
+def adjust_breakfast(record_id:UUID,payload:clock.BreakfastAdjustmentWrite,request:Request,db=Depends(get_db),user=Depends(get_current_user)):
+    if not service.desktop_request(request):return reject_mobile()
+    return clock.adjust_breakfast(db,user,record_id,payload)
+
+
+@router.get('/team-overview')
+def team_overview(db=Depends(get_db),user=Depends(get_current_user)):
+    from attendance_team_overview import overview
+    return overview(db,user)

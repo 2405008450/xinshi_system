@@ -95,4 +95,14 @@ def attach_report(db,daily,leave_items,people,start,end,balances):
         row['late_leave_minutes']=round(row.get('late_leave_minutes',0)+event['minutes'],2)
         row['leave_minutes']=round(row['leave_minutes']+event['minutes'],2)
         row.setdefault('late_leave_events',[]).append(event)
+    from attendance_recalculation import delayed_early_leave
+    rows,formal_leaves=clock_sources(db,ids,start,end)
+    for event in delayed_early_leave(rows,formal_leaves):
+        person=people[event['user_id']]
+        leave_items.append({**event,'name':person['name']})
+        key=(event['user_id'],date.fromisoformat(event['day']))
+        row=daily[key]
+        row.setdefault('requested_leave_minutes',row['leave_minutes'])
+        row['leave_minutes']=round(row['leave_minutes']+event['minutes'],2)
+        row.setdefault('delay_early_leave_events',[]).append(event)
     return policy

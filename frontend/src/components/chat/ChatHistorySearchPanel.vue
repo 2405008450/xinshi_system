@@ -78,7 +78,7 @@
           <div class="chat-history__meta">
             <span>{{ item.senderName || '未知用户' }} · {{ formatDateTime(item.createdAt) }}</span>
             <span>
-              <el-button v-if="item.kind === 'file'" link type="primary" @click="download(item)">下载</el-button>
+              <el-button v-if="item.kind === 'file'" link type="primary" @click="download(item)">查看/下载</el-button>
               <el-button link type="primary" @click="locate(item)">定位</el-button>
             </span>
           </div>
@@ -91,6 +91,7 @@
 </template>
 
 <script setup>
+import {openFilePreview} from '@/utils/filePreview'
 import api from '@/api'
 import {formatSearchOptions} from '@/utils/chatTextFormat'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -241,12 +242,7 @@ function locate(item) {
 async function download(item) {
   try {
     const blob = await loadBlob(item.attachment)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = item.attachment?.originalName || '附件'
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    openFilePreview(blob,item.attachment?.originalName||'附件')
   } catch (reason) {
     ElMessage.error(detail(reason))
   }

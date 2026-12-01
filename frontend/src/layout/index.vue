@@ -99,8 +99,8 @@
           <AutoDraftCenter :show-entry="false" />
           <ScreenshotControl />
           <AnnotationChatInbox />
-          <ModuleHelpEntry />
-          <ChatHelpEntry />
+          <ModuleHelpEntry v-if="!isChatPage && !hasLocalHelp" />
+          <ChatHelpEntry v-if="isChatPage" />
           <NotificationBell />
           <el-dropdown @command="handleCommand">
             <span class="user-info">
@@ -147,6 +147,7 @@
     <AnnotationMaterialEditor v-if="materialEditor.loaded" />
     <AnnotationMaterialDialogs v-if="materialDialogs.loaded" />
     <AnnotationWorkStatusHost />
+    <FilePreviewHost />
     <MeetingHost @badge-change="meetingBadge=$event" />
   </el-container>
 </template>
@@ -167,6 +168,7 @@ import {
 import NotificationBell from '../components/NotificationBell.vue'
 import AnnotationWorkStatusHost from '@/components/annotation/AnnotationWorkStatusHost.vue'
 import AnnotationChatInbox from '@/components/chat/AnnotationChatInbox.vue'
+import FilePreviewHost from '@/components/common/FilePreviewHost.vue'
 import ChatHelpEntry from '@/components/chat/ChatHelpEntry.vue'
 import ModuleHelpEntry from '@/components/common/ModuleHelpEntry.vue'
 import ProjectChatDock from '@/components/chat/ProjectChatDock.vue'
@@ -249,6 +251,9 @@ const { openPanel, syncFromStorage } = useUiZoom()
 const STORAGE_COLLAPSE_KEY = 'sidebar_collapse'
 const appVersion = 'V2.1'
 const appUpdatedAt = businessDateTimeInputValue(__APP_BUILT_AT__).slice(0, 16)
+import {usePageHelpVisibility} from '@/composables/usePageHelpVisibility'
+const {hasLocalHelp}=usePageHelpVisibility()
+const isChatPage = computed(() => route.path.startsWith('/chat') || route.path.startsWith('/annotation-chat'))
 
 /** 侧边栏是否折叠 */
 const { isMobile: isMobileViewport } = useMobileViewport()

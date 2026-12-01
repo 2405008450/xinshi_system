@@ -232,3 +232,17 @@ def test_management_targets_notifications_and_receipts_are_per_send(environment,
     assert [r['processed_count'] for r in records]==[1,0]
     assert service.detail(db,receiver,batches[1].id)['recipients'][0]['received_at'] is None
     assert len(notices)==4
+
+
+@pytest.mark.parametrize('kind',['circle','wechat_public','post','xiaohongshu'])
+def test_recruitment_supports_same_dispatch_channels(environment,monkeypatch,kind):
+    db,sender,receiver,outsider,request,project,service,notices=setup_data(environment,monkeypatch)
+    from recruitment_models import RecruitmentProject
+    recruitment=RecruitmentProject(id=uuid4(),order_no='HP-261130-001',project_name='招聘需求隔离测试',created_by=sender.id)
+    db.add(recruitment);db.flush()
+    request.source_type='recruitment';request.request_category='recruitment';request.annotation_project_id=None;request.recruitment_project_id=recruitment.id
+    db.commit()
+    result=service.send(db,sender,request.id,service.DispatchWrite(kind=kind,user_ids=[receiver.id],idempotency_key=str(uuid4())))
+    assert result['kind']==kind and result['snapshot']['source_type']=='recruitment'
+    assert result['snapshot']['current_project_name']==recruitment.project_name
+    assert notices and result['recipients'][0]['user_id']==str(receiver.id)

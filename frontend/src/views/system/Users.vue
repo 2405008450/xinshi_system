@@ -66,6 +66,7 @@
       <el-table-column column-key="department" v-if="isColumnVisible('department')" prop="department" label="所属部门" min-width="230">
         <template #default="{ row }"><button v-if="canManageDepartments && !deleteMode" type="button" class="department-cell-button" :aria-label="`调整${row.full_name || row.username}的所属部门`" title="点击调整所属部门" @click="openDepartmentDialog(row)"><DepartmentMemberships :user-id="row.id" :primary="row.department" :people="organizationPeople" /></button><DepartmentMemberships v-else :user-id="row.id" :primary="row.department" :people="organizationPeople" /></template>
       </el-table-column>
+      <el-table-column column-key="is_management_trainee" v-if="isColumnVisible('is_management_trainee')" label="身份" min-width="110"><template #default="{row}"><el-tag v-if="row.is_management_trainee" type="success">管培生</el-tag><span v-else>普通员工</span></template></el-table-column>
       <el-table-column column-key="hire_date" v-if="isColumnVisible('hire_date')" label="入职时间" min-width="150"><template #default="{row}">{{annualLeaveDateLabel(row.hire_date)}}</template></el-table-column>
       <el-table-column column-key="annual_leave_days" v-if="isColumnVisible('annual_leave_days')" label="年假额度" min-width="170"><template #default="{row}">{{row.annual_leave_days==null?'待填写入职时间':`${row.annual_leave_days}天`}}</template></el-table-column>
       <el-table-column column-key="email" v-if="isColumnVisible('email')" prop="email" label="邮箱" min-width="220" show-overflow-tooltip>
@@ -213,6 +214,7 @@
             <el-option v-for="department in departments" :key="department" :label="department" :value="department" />
           </el-select>
         </el-form-item>
+        <el-form-item label="身份" prop="is_management_trainee"><UserIdentityField v-model="form.is_management_trainee" /></el-form-item>
         <el-form-item label="入职时间" prop="hire_date"><el-date-picker v-model="form.hire_date" type="date" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" placeholder="选择入职日期" clearable style="width:100%" /></el-form-item>
         <el-form-item label="当前年假额度"><ReadonlyField :model-value="annualPreview==null?'待填写入职时间':`${annualPreview}天`" source="auto" /></el-form-item>
         <p class="employment-hint"><span v-if="nextIncrease">下次增加：{{annualLeaveDateLabel(nextIncrease)}}。</span>6月30日及之前入职首年1天；之后入职首年0天、次年1月1日获1天。此后每满周年再过3个月加1天，上限10天。<AttendanceRulesPopover annual-only /></p>
@@ -445,6 +447,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import {getOffices} from '@/api/offices'
 import * as userApi from '@/api/users'
+import UserIdentityField from '@/components/common/UserIdentityField.vue'
 import * as userRoleApi from '@/api/userRoles'
 import { getRoles } from '@/api/roles'
 import { hasPermission, isSuperAdmin } from '@/utils/permission'
@@ -482,6 +485,7 @@ const userColumns = [
   { key: 'full_name', label: '姓名' },
   {key:'city',label:'城市'},
   { key: 'department', label: '部门' },
+  {key:'is_management_trainee',label:'身份'},
   { key: 'hire_date', label: '入职时间' },
   { key: 'annual_leave_days', label: '年假额度' },
   { key: 'email', label: '邮箱' },
@@ -492,7 +496,7 @@ const userColumns = [
   { key: 'created_at', label: '创建时间' },
 ]
 const { selectedKeys: visibleColumnKeys, isVisible: isColumnVisible, reset: resetColumns } = useTableColumns(
-  'system-users', userColumns, ['username', 'full_name', 'city', 'department', 'hire_date', 'annual_leave_days', 'email', 'mail_account', 'roles', 'is_active'],
+  'system-users', userColumns, ['username', 'full_name', 'city', 'department', 'is_management_trainee', 'hire_date', 'annual_leave_days', 'email', 'mail_account', 'roles', 'is_active'],
   {legacyDefaultKeys:['username','full_name','department','hire_date','annual_leave_days','email','mail_account','roles','is_active']},
 )
 const dialogVisible = ref(false)
@@ -596,6 +600,7 @@ const form = reactive({
   email: '',
   department: '',
   hire_date: null,
+  is_management_trainee: false,
   office_city_id: null,
   is_active: true
 })
@@ -776,6 +781,7 @@ const handleEdit = (row) => {
     email: row.email || '',
     department: normalizeDepartment(row.department),
     hire_date: row.hire_date||null,
+    is_management_trainee: !!row.is_management_trainee,
     office_city_id: row.office_city_id||null,
     is_active: row.is_active
   })
@@ -981,6 +987,7 @@ const handleSubmit = async () => {
         ...form,
         email: form.email.trim() || null,
         hire_date: form.hire_date||null,
+        is_management_trainee: form.is_management_trainee,
         office_city_id:form.office_city_id||null
       }
       if (form.id) {
@@ -1013,6 +1020,7 @@ const resetForm = () => {
     email: '',
     department: '',
     hire_date: null,
+  is_management_trainee: false,
   office_city_id: null,
     is_active: true
   })

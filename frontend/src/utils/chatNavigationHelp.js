@@ -1,3 +1,4 @@
+import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp} from './workflowNov30Help.js'
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-11-30'
@@ -76,3 +77,5 @@ chatNavigationHelpSections.push({id:'chat-work-report-entry',group:'通知与协
 chatNavigationHelpSections.push(chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection)
 
 chatNavigationHelpSections.push(translationDeadlineHelpSection)
+
+chatNavigationHelpSections.push(mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp)

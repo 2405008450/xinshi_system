@@ -19,6 +19,7 @@ export function buildMessageMenu(message, { handlers = {}, currentUserId = '', c
   if (normal && handlers.acknowledge && message.senderUserId !== currentUserId && (!handlers.canAcknowledge || handlers.canAcknowledge(message))) {
     items.push({ id: 'acknowledge', label: message.isAcknowledged ? '取消收到' : '收到', icon: 'acknowledge' })
   }
+  if(normal&&text&&handlers['task-progress'])items.push({id:'task-progress',label:'添加至任务进度',icon:'progress'})
   if (normal && text && canCollect) items.push({ id: 'collect', label: '分类保存和通知', icon: 'collect', submenu: true, separator: true })
   if (normal && text && handlers.technical) items.push({id:'technical',label:'添加技术需求',icon:'technical',separator:true})
   if (normal && text && handlers['development-task']) items.push({id:'development-task',label:'新增技术开发任务',icon:'technical',separator:true})

@@ -43,6 +43,7 @@ export const TALENT_RESOURCE_VIEWS = Object.freeze([
     path: '/resource-management/referral-development',
     permissions: ['talents:read', 'talents:write', 'translators:read', 'translators:write', 'resource_development:delegate'],
   },
+  {label:'简历处理',path:'/resource-management/resume-processing',permissions:['talents:read','talents:write','translators:read','translators:write','recruitment_talents:read','recruitment_talents:write']},
   {
     label: '开拓须知',
     path: '/resource-management/development-notices',

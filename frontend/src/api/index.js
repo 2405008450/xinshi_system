@@ -1,7 +1,7 @@
 import { invalidateOptionCache } from '@/utils/optionCache'
 import { clearListResults } from '@/utils/listResultCache'
 import axios from 'axios'
-import { normalizeApiError } from '@/utils/errorMessages'
+import { decodeBlobApiError, normalizeApiError } from '@/utils/errorMessages'
 import { clearAuthSession } from '@/utils/authSession'
 import { chatConversationScope } from '@/utils/chatAccess'
 import { screenshotIds, screenshotGrantHeaders, rememberScreenshotGrant } from '@/utils/screenshotReferences'
@@ -69,7 +69,13 @@ api.interceptors.response.use(
       })
     }
     if ([401, 403].includes(error.response?.status)) clearListResults()
+    await decodeBlobApiError(error)
     const detail=error.response?.data?.detail
+    if(detail?.code==='attachment_cloud_login_required'&&String(error.config?.method).toLowerCase()==='get'&&!error.config?.cloudAttachmentRetried){
+      const {requestAttachmentCloudLogin}=await import('@/utils/attachmentCloudLogin')
+      await requestAttachmentCloudLogin(detail)
+      return api.request({...error.config,cloudAttachmentRetried:true})
+    }
     if(error.response?.status===409&&detail?.code==='project_multiple_active_statements'){
       const {ElMessageBox}=await import('element-plus/es/components/message-box/index.mjs')
       const affected=(detail.projects||[]).map(project=>`${project.order_no}：${(project.statements||[]).join('、')}`).join('\n')

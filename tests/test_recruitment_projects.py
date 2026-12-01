@@ -295,7 +295,7 @@ def test_candidate_tracking_payloads_normalize_and_validate():
 
 def test_candidate_interviews_support_continuous_dynamic_rounds():
     payload = RecruitmentCandidateCreate(
-        candidate_name="动态面试人选",
+        candidate_name="动态面试人选", contact_info="测试电话", resume_path="示例资料/动态面试人选",
         interviews=[
             {"round_no": 1, "interview_date": date(2026, 8, 18), "details": " 一面通过 "},
             {"round_no": 2, "details": "二面待安排"},
@@ -306,7 +306,7 @@ def test_candidate_interviews_support_continuous_dynamic_rounds():
     assert payload.interviews[0].details == "一面通过"
     with pytest.raises(ValueError, match="连续排列"):
         RecruitmentCandidateCreate(
-            candidate_name="跳号人选",
+            candidate_name="跳号人选", contact_info="测试电话", resume_path="示例资料/跳号人选",
             interviews=[{"round_no": 1}, {"round_no": 3}],
         )
 

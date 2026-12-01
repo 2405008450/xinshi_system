@@ -41,6 +41,7 @@
       <nav v-if="maximized && !narrow" class="chat-workspace__rail" aria-label="沟通导航">
         <span class="chat-workspace__user-avatar" title="我的沟通">{{ chatAvatarText(currentUserName) }}</span>
         <button v-if="developmentNotesAllowed" type="button" aria-label="开发笔记" title="开发笔记（仅赵震锋、黄运坚）" @click="developmentNotesVisible=true"><el-icon><EditPen /></el-icon><small>开发笔记</small></button>
+        <button type="button" class="chat-workspace__attendance-button" title="排班与考勤" aria-label="排班与考勤" @click="attendanceVisible=true"><el-icon><Calendar /></el-icon><small>排班与考勤</small></button>
         <button v-for="item in panes" :key="item.key" type="button" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
           <el-badge :value="item.key === 'meetings' ? meetingAttentionCount : item.key === 'notifications' ? notificationBadgeTotal : messageBadgeTotal" :max="99" :hidden="item.key === 'meetings' ? !meetingAttentionCount : item.key === 'notifications' ? !notificationBadgeTotal : item.key !== 'messages' || !messageBadgeTotal" @click.stop="badgeClick(item.key)"><el-icon><component :is="item.icon" /></el-icon></el-badge><small><b v-if="item.key === 'notifications' && meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b>{{ item.shortLabel || item.label }}</small>
         </button>
@@ -232,6 +233,7 @@
       </el-popover>
     </nav>
   </div>
+<ChatAttendanceDialog v-if="attendanceVisible" @close="attendanceVisible=false" @navigate="emit('project-navigate')" />
 </template>
 
 <script setup>
@@ -258,6 +260,8 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, Collection, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 const DevelopmentIssuePanel=defineAsyncComponent(()=>import('@/views/resource/components/DevelopmentIssuePanel.vue'))
+const ChatAttendanceDialog=defineAsyncComponent(()=>import('./ChatAttendanceDialog.vue'))
+const attendanceVisible=ref(false)
 const DevelopmentNotesDialog=defineAsyncComponent(()=>import('./DevelopmentNotesDialog.vue'))
 const developmentNotesAllowed=ref(false),developmentNotesVisible=ref(false)
 onMounted(async()=>{try{developmentNotesAllowed.value=(await api.get('/development-notes/access')).allowed===true}catch{/* 无授权或离线时不显示私有入口。 */}})
@@ -1032,6 +1036,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace__rail button.is-active{background:#fff;color:var(--color-primary-hover);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.1)}
 .chat-workspace__rail .el-icon{font-size:19px}
 .chat-workspace__rail small{font-size:10.5px;line-height:1.2;white-space:nowrap}
+.chat-workspace__rail .chat-workspace__attendance-button small{white-space:normal;text-align:center;max-width:38px}
 .chat-workspace__rail :deep(.el-badge__content){font-size:9px;height:15px;line-height:15px;padding:0 4px}
 
 /* 最大化与窄屏布局（行高见 chatHeader.css） */

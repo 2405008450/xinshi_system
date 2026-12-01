@@ -25,7 +25,7 @@
         @edit="editOnline" @edit-window="row => editOnline(row, true)" @create-document="openDocumentCreator"
         @create="openFolderCreator" @upload="files => addFiles(files, 'project')"
         @replace="({ files, fileId }) => addFiles(files, 'project', fileId)"
-        @download="download" @history="showHistory" @remove="remove" @retry="send" @discard="discard"
+        @download="row=>download(row,false)" @preview="row=>download(row,true)" @history="showHistory" @remove="remove" @retry="send" @discard="discard"
       />
     </section>
 
@@ -47,7 +47,8 @@
             <el-checkbox v-if="deleteMode" :model-value="selectedIds.includes(row.file_id)" :disabled="deleting" :aria-label="`选择删除${row.original_name}`" @change="toggleDelete(row)" />
             <div class="material-info"><span :title="row.original_name">{{ row.original_name }}</span><small>{{ sizeText(row.file_size) }} · V{{ row.version_no }} · {{ row.uploader_name }} · {{ timeText(row.created_at) }}</small></div>
             <div class="material-actions">
-              <el-button link type="primary" size="small" @click="download(row)">下载</el-button>
+              <el-button link type="primary" size="small" @click="download(row, true)">查看</el-button>
+              <el-button link type="primary" size="small" @click="download(row, false)">下载</el-button>
               <el-button link type="primary" size="small" @click="showHistory(row)">历史</el-button>
               <label v-if="canMutate && !deleteMode && !hasReplacement(row.file_id)" class="material-upload-link" :class="{ disabled }">上传新版<input type="file" :disabled="disabled" :aria-label="`为${row.original_name}上传新版`" @change="selectFiles($event, category.key, row.file_id)"></label>
               <el-button v-if="!readonly" link type="danger" size="small" :disabled="disabled" @click="remove(row)">移除</el-button>
@@ -333,7 +334,7 @@ async function remove(row) {
   pending.value.filter(item => item.fileId === row.file_id).forEach(discard)
   removed.value.push(row.file_id)
 }
-async function download(row) { try { await api.downloadMaterial(props.projectId, row) } catch (error) { ElMessage.error(error.detail || '资料下载失败') } }
+async function download(row,preview=true) { try { await api.downloadMaterial(props.projectId, row,preview) } catch (error) { ElMessage.error(error.detail || '资料下载失败') } }
 function showHistory(row) { openHistory(props.projectId, row) }
 function validate() {
   if (loading.value || loadError.value) { ElMessage.warning('请等待资料加载完成或重新加载后保存'); return false }

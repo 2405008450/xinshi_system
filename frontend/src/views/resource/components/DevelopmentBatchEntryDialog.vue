@@ -8,7 +8,7 @@
             <tbody><tr v-for="(row, index) in model.rows" :key="row.id" data-dialog-field-search-group :class="{ 'batch-row-error': row._error }">
               <td class="batch-index"><strong data-dialog-field-search-group-title>第 {{ index + 1 }} 行</strong></td>
               <td v-for="field in visibleFields" :key="field.key">
-                <el-form-item v-if="field.type === 'extra'" :label="field.label" :prop="['rows',String(index),'custom_fields',field.customId]"><el-input v-model="row.custom_fields[field.customId]" maxlength="20000" /></el-form-item>
+                <DevelopmentContactPicker v-if="field.type==='contacts'" :row="row"/><el-form-item v-else-if="field.type === 'extra'" :label="field.label" :prop="['rows',String(index),'custom_fields',field.customId]"><el-input v-model="row.custom_fields[field.customId]" maxlength="20000" /></el-form-item>
                 <template v-else-if="field.type === 'custom'"><DevelopmentResourceAccounts v-model="row.custom_accounts" :prop-prefix="`rows.${index}.custom_accounts`" :disabled="saving" /></template>
                 <template v-else-if="field.type === 'statuses'">
                   <details class="batch-status-details"><summary>填写跟进进展（{{ Object.values(row._statuses).filter(Boolean).length }}）</summary>
@@ -57,6 +57,7 @@
 </template>
 
 <script setup>
+import DevelopmentContactPicker from './DevelopmentContactPicker.vue'
 import { computed, nextTick, reactive, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import CompanyWechatAccountSelect from '@/components/common/CompanyWechatAccountSelect.vue'
@@ -102,7 +103,9 @@ function readFields() {
     if (raw === null) return resetFields()
     const keys = JSON.parse(raw)
     if (!Array.isArray(keys)) throw new Error('invalid settings')
-    const fields = batchFields.value.filter(field => keys.includes(field.key))
+    const selected = new Set(keys)
+    if (keys.some(key => ['phone', 'wechat', 'whatsapp', 'xiaohongshu'].includes(key))) selected.add('contacts')
+    const fields = batchFields.value.filter(field => selected.has(field.key))
     if (!fields.length) return resetFields()
     selectedFields.value = fields.map(field => field.key)
   } catch { resetFields() }

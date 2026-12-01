@@ -82,7 +82,11 @@ def snapshot(shift,index):
     if shift.get('night_duty'):
         night=shift['night_duty']=='standalone' or index==1
         shift={**shift,'home_office_day':night,'night_duty_session':night,'duty_day_credit':0 if night else 1,'duty_makeup_first':night}
-    return {**shift,'full_periods':shift['periods'],'periods':[] if shift.get('flexible') else shift['periods'] if allows_multiple(shift) else segments(shift)[index],'continuation':(allows_multiple(shift) or shift.get('clock_pairs_unrestricted')) and index>0,'clock_policy':'manual-v1','segment':index}
+    value = {**shift,'full_periods':shift['periods'],'periods':[] if shift.get('flexible') else shift['periods'] if allows_multiple(shift) else segments(shift)[index],'continuation':(allows_multiple(shift) or shift.get('clock_pairs_unrestricted')) and index>0,'clock_policy':'manual-v1','segment':index}
+    if shift.get('effective_periods') is not None:
+        selected=set(value['periods'])
+        value['effective_periods']=[span for label,span in zip(shift['periods'],shift['effective_periods']) if label in selected]
+    return value
 
 
 def import_legacy(db,user,day):
@@ -115,14 +119,14 @@ def serialize(row,leaves=()):
         late=minutes(max(left,periods[-1][1]),right) if periods else 0
         breakfast=0 if row.confirmations.get('breakfast_after_eating') else 15
         remote=row.shift_snapshot.get('code')=='customer_remote' or bool(row.shift_snapshot.get('home_rotation'))
-        dinner=20 if dinner_confirmation_required(row.day,right) and not row.shift_snapshot.get('dinner_already_deducted') and row.confirmations.get('dinner_eaten') is True else 0
+        dinner=20 if not row.shift_snapshot.get('dinner_exempt') and dinner_confirmation_required(row.day,right) and not row.shift_snapshot.get('dinner_already_deducted') and row.confirmations.get('dinner_eaten') is True else 0
         invalid=row.confirmations.get('invalid_minutes',0) if remote or row.shift_snapshot.get('home_office_day') else 0
         raw=minutes(left,right) if row.shift_snapshot.get('overtime_only') else round(early_count+late,2);net=round(raw-breakfast-dinner-invalid,2)
         details=[{'reason':'提前到达并实际工作' if early_count else '提前到达未工作，不计加班','minutes':early_count,'kind':'credit'},
                  {'reason':'班次结束后工作','minutes':late,'kind':'credit'}]
         if row.shift_snapshot.get('overtime_only'):details=[{'reason':'公司要求居家加班的实际工作时间','minutes':raw,'kind':'credit'}]
         if breakfast:details.append({'reason':'早餐前打卡，早餐抵扣并记违纪一次','minutes':breakfast,'kind':'deduction'})
-        if dinner:details.append({'reason':'本人确认已进食晚餐','minutes':dinner,'kind':'deduction'})
+        if dinner:details.append({'reason':'本人确认已用晚餐','minutes':dinner,'kind':'deduction'})
         if invalid:details.append({'reason':row.confirmations.get('invalid_reason','无效工作时间'),'minutes':invalid,'kind':'deduction'})
         result.update(early_overtime_minutes=early_count,raw_overtime_minutes=raw,breakfast_deduction_minutes=breakfast,dinner_deduction_minutes=dinner,invalid_deduction_minutes=invalid,violation_count=int(breakfast>0),overtime_minutes=net,overtime_net_minutes=net,deduction_details=details)
     return api_time({'id':str(row.id),'user_id':str(row.user_id),'day':row.day.isoformat(),'segment':row.segment,'check_in':row.check_in,'check_out':row.check_out,'shift':row.shift_snapshot,'confirmations':row.confirmations,'requires_dinner_confirmation':bool(not row.check_out and dinner_confirmation_required(row.day,now())),**result})
@@ -196,7 +200,7 @@ def validate_checkout(db,user,row,payload,moment):
     at_home=remote or bool(row.shift_snapshot.get('home_office_day')) or bool(home_office_day(db,user,row.day).get('home_office_day'))
     if at_home and payload.deduct_invalid_time is None:raise HTTPException(422,'请选择是否扣除无效时间')
     if not at_home and payload.deduct_invalid_time is not None:raise HTTPException(422,'本班次无需填写居家无效时间')
-    if dinner_confirmation_required(row.day,moment) and payload.dinner_eaten is None:raise HTTPException(422,'签退已超过考勤日18:50，请确认有无进食晚餐')
+    if dinner_confirmation_required(row.day,moment) and payload.dinner_eaten is None:raise HTTPException(422,'签退已超过考勤日18:50，请确认有无用晚餐')
     if payload.invalid_minutes>(moment-service.stamp(row.check_in)).total_seconds()/60:raise HTTPException(422,'扣除时间不能超过本段已打卡时长')
     return at_home
 
@@ -310,3 +314,30 @@ def check_in_home_overtime(db,user,rows,moment):
     row=Clock(user_id=user.id,day=moment.date(),segment=2,check_in=moment,shift_snapshot=shift,confirmations={'breakfast_notice_accepted':True,'work_mode':'company_home_overtime'})
     db.add(row);db.commit()
     return {'message':'公司要求居家加班上班打卡成功，不占居家申请额度','record':serialize(row,service.day_leaves(db,user.id,row.day))}
+
+
+class BreakfastAdjustmentWrite(BaseModel):
+    breakfast_after_eating: bool
+    revision: int = Field(ge=0)
+    reason: str = Field(min_length=1,max_length=500)
+
+
+def adjust_breakfast(db,user,record_id,payload):
+    import attendance_service as service
+    from attendance_recalculation import audit
+    require_ready(db)
+    row=db.query(Clock).filter_by(id=record_id).with_for_update().populate_existing().first()
+    if not row:raise HTTPException(404,'打卡记录不存在')
+    if row.user_id!=user.id:service.require_hr(db,user)
+    if not row.check_out:raise HTTPException(409,'请先完成下班打卡')
+    if not payload.reason.strip():raise HTTPException(422,'请填写调整原因')
+    values=dict(row.confirmations or {})
+    if values.get('breakfast_revision',0)!=payload.revision:raise HTTPException(409,'早餐选项已被调整，请刷新后重试')
+    previous=values.get('breakfast_after_eating')
+    if previous==payload.breakfast_after_eating:return serialize(row,service.day_leaves(db,row.user_id,row.day))
+    entry=dict(before=previous,after=payload.breakfast_after_eating,actor_id=str(user.id),actor_name=user.full_name or user.username,reason=payload.reason.strip(),created_at=api_time(now()).isoformat())
+    values.update(breakfast_after_eating=payload.breakfast_after_eating,breakfast_revision=payload.revision+1,breakfast_adjustments=[*values.get('breakfast_adjustments',[]),entry])
+    audit(db,user,row,dict(breakfast_after_eating=previous),dict(breakfast_after_eating=payload.breakfast_after_eating),payload.reason.strip())
+    row.confirmations={**row.confirmations,**values}
+    db.commit()
+    return serialize(row,service.day_leaves(db,row.user_id,row.day))

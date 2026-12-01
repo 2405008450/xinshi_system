@@ -6,7 +6,7 @@
         <div class="candidate-card__identity">
           <strong>{{ row.candidateName || '未命名候选人' }}</strong>
           <span>最近沟通：{{ formatDate(latestCommunication(row)?.communicationDate) }}</span>
-          <span>来源：{{ row.resumeSourceLabel || '-' }}</span>
+          <span>来源：{{ row.resumeSourceLabel || '-' }}</span><el-tag :type="row.talentSynced?'success':'warning'">{{row.talentSynced?'已同步人才总库':'未同步人才总库'}}</el-tag>
         </div>
         <div class="candidate-card__actions">
           <el-popover trigger="click" placement="bottom-start" :width="150">
@@ -99,6 +99,7 @@
   </div>
 
   <el-table v-else ref="tableRef" :data="rows" v-loading="loading" border row-key="id" class="candidate-tracking-table">
+    <el-table-column label="人才总库同步" width="130"><template #default="{row}"><el-tag :type="row.talentSynced?'success':'warning'">{{row.talentSynced?'已同步':'未同步'}}</el-tag></template></el-table-column>
     <el-table-column label="最近沟通日期" width="126" fixed="left">
       <template #default="{ row }">{{ formatDate(latestCommunication(row)?.communicationDate) }}</template>
     </el-table-column>

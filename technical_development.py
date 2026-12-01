@@ -293,7 +293,10 @@ def list_tasks(db, user):
     source_values = sources.snapshots(db)
     from technical_task_conversations import snapshots as conversation_snapshots
     conversations=conversation_snapshots(db)
-    return dict(enabled=True, items=[{**serialize_task(row, names, numbers), **completions.get(row.id, default_completion), 'source': source_values.get(row.id), 'conversation': conversations.get(row.id), **groups.get(row.id,{})} for row in rows if row.id not in hidden])
+    feedback_text={}
+    for entry in db.query(DevelopmentFeedback).order_by(DevelopmentFeedback.created_at,DevelopmentFeedback.id):
+        feedback_text.setdefault(entry.task_id,[]).append(entry.content or '')
+    return dict(enabled=True, items=[{**serialize_task(row, names, numbers), **completions.get(row.id, default_completion), 'source': source_values.get(row.id), 'conversation': conversations.get(row.id), 'feedback_text':'\n'.join(feedback_text.get(row.id,[])), **groups.get(row.id,{})} for row in rows if row.id not in hidden])
 
 
 def detail(db, user, task_id):

@@ -47,3 +47,26 @@ def test_download_requires_room_access_and_a_visible_message(monkeypatch):
     query.first = lambda: (1,)
     assert asyncio.run(api.read_file(room, id, None, True, db, SimpleNamespace(id=uuid4())))['name'] == '方案.pdf'
     assert len(allowed) == 3
+
+
+def test_missing_discussion_file_uses_scoped_read_origin(monkeypatch,tmp_path):
+    import asyncio
+    from starlette.requests import Request
+    from routers import discussion_chat as api,project_chat
+    import chat_attachment_storage as storage
+    room,id,owner=uuid4(),uuid4(),uuid4()
+    row=SimpleNamespace(storage_name=f'discussion_{room.hex}_{id.hex}.zip',uploaded_by=owner,original_name='工具包.zip',file_size=10)
+    db=SimpleNamespace(get=lambda *args:row)
+    monkeypatch.setattr(api.service,'require_room',lambda *args:None)
+    monkeypatch.setattr(project_chat,'get_chat_upload_dir',lambda:tmp_path)
+    monkeypatch.setenv('CHAT_STORAGE_MODE','local')
+    monkeypatch.setenv('CHAT_READ_FALLBACK_ORIGIN','https://cloud.example.com')
+    calls=[]
+    async def forwarded(url,identity,token,marker,**kwargs):
+        calls.append((url,identity,token,marker,kwargs));return 'scoped attachment response'
+    monkeypatch.setattr(storage,'read_remote_attachment',forwarded)
+    request=Request({'type':'http','headers':[(b'authorization',b'Bearer test-token')]})
+    result=asyncio.run(api.read_file(room,id,request,False,db,SimpleNamespace(id=owner)))
+    assert result=='scoped attachment response'
+    assert calls==[(f'https://cloud.example.com/api/chat/discussions/{room}/files',id,'Bearer test-token',None,{'allow_files':True})]
+    assert not list(tmp_path.iterdir())

@@ -6,6 +6,12 @@ from functools import wraps
 from types import SimpleNamespace
 
 from sqlalchemy.orm import object_session
+from uuid import uuid4
+from sqlalchemy import Uuid, DateTime, JSON, String, ForeignKey, inspect
+from sqlalchemy.orm import mapped_column
+from fastapi.encoders import jsonable_encoder
+from models import Base, AppUser
+from chat_time import now
 
 _context = ContextVar('attendance_calculation', default=None)
 
@@ -17,6 +23,8 @@ class ScheduleInputs:
         self.rows = {}
         self.availability = {}
         self.fixed_people = {}
+        self.trainee_ids = set()
+        self.delay_requests = {}
 
     def ready(self, checker):
         if checker not in self.availability:
@@ -48,6 +56,24 @@ class ScheduleInputs:
                 self.rows[model, key] = None
             for row in rows:
                 self.rows[model, getattr(row, column.name)] = row
+
+    def prefetch_adjustments(self, pairs):
+        from attendance_delay_start import DelayStart, ready
+        from attendance_service import midnight, stamp
+        from employee_identity import trainee_ids
+
+        ids = {uid for uid, _ in pairs}
+        self.trainee_ids.update(trainee_ids(self.db, list(ids)))
+        if not self.ready(ready):
+            return
+        days = {day for _, day in pairs}
+        delays = self.db.query(DelayStart).filter(
+            DelayStart.user_id.in_(ids),
+            DelayStart.requested_start >= midnight(min(days)),
+            DelayStart.requested_start < midnight(max(days) + timedelta(days=1)),
+        ).order_by(DelayStart.created_at.desc(), DelayStart.id.desc())
+        for row in delays:
+            self.delay_requests.setdefault((str(row.user_id), stamp(row.requested_start).date()), row)
 
     def fixed_entries(self, values, only_active):
         import json
@@ -88,6 +114,7 @@ def load_shifts(db, pairs, cache):
     users = {row.id: row for row in db.query(AppUser).filter(AppUser.id.in_({uid for uid, _ in pending})).all()}
     schedule = cache.setdefault('schedule', ScheduleInputs(db))
     schedule.prefetch({day for _, day in pending})
+    schedule.prefetch_adjustments(pending)
     by_day = defaultdict(list)
     for uid, day in pending:
         by_day[day].append(uid)
@@ -192,7 +219,7 @@ def leave_days(db, leave, saved_days=None):
             result.append({**old, 'shift': {**(old.get('shift') or {}), 'recalculation_warning': '缺少有效班次依据，暂按原请假快照核算'}})
             continue
         old = saved.get(day.isoformat())
-        if old and shift and all((old.get('shift') or {}).get(name) == shift.get(name) for name in ('code', 'periods')):
+        if old and shift and all((old.get('shift') or {}).get(name) == shift.get(name) for name in ('code', 'periods', 'effective_periods')):
             # 班次未变时保留既有核准时长；只重算受班次调整影响的日期。
             result.append({**old, 'shift': shift})
             continue
@@ -222,3 +249,105 @@ def publish_change(db):
     from notification_ws import broadcast_to_users
     recipients = [str(uid) for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True), AppUser.is_deleted.is_(False)).all()]
     broadcast_to_users(recipients, {'type': 'attendance_schedule_changed'})
+
+
+class AttendanceRuleAudit(Base):
+    __tablename__='attendance_rule_audit'
+    id=mapped_column(Uuid,primary_key=True,default=uuid4)
+    entity_id=mapped_column(Uuid,nullable=False,index=True)
+    entity_type=mapped_column(String(40),nullable=False)
+    actor_id=mapped_column(Uuid,ForeignKey('app_user.id'),nullable=False)
+    reason=mapped_column(String(500),nullable=False)
+    before=mapped_column(JSON,nullable=False)
+    after=mapped_column(JSON,nullable=False)
+    created_at=mapped_column(DateTime(timezone=True),nullable=False,default=now)
+
+
+def audit(db,user,row,before,after,reason):
+    if before==after:return False
+    if '_attendance_rule_audit_ready' not in db.info:db.info['_attendance_rule_audit_ready']=inspect(db.connection()).has_table('attendance_rule_audit')
+    if db.info['_attendance_rule_audit_ready']:
+        db.add(AttendanceRuleAudit(entity_id=row.id,entity_type=row.__tablename__,actor_id=user.id,reason=reason,before=jsonable_encoder(before),after=jsonable_encoder(after),created_at=now()))
+    else:
+        # 隔离测试和未初始化环境仍保留记录，不静默丢弃审计。
+        if hasattr(row,'confirmations'):
+            values=dict(row.confirmations or {})
+            values['rule_adjustments']=[*values.get('rule_adjustments',[]),jsonable_encoder(dict(actor_id=user.id,reason=reason,before=before,after=after,created_at=now()))]
+            row.confirmations=values
+    return True
+
+
+def recalculate(db, actor, start, end, user_ids=None, reason='排班修改后重新计算考勤'):
+    """审计生效核算的前后变化，原始打卡和请假快照保持不变。"""
+    import attendance_service as service
+    import attendance_clock as clock
+    from attendance_models import AttendanceDay, AttendanceLeave
+
+    counts = dict(clocks=0, leaves=0)
+    if not service.ready(db) or not inspect(db.connection()).has_table(AttendanceRuleAudit.__tablename__):
+        return counts
+    db.info['_attendance_rule_audit_ready'] = True
+    models = [AttendanceDay] + ([clock.Clock] if clock.ready(db) else [])
+    clocks = []
+    for model in models:
+        query = db.query(model).filter(model.day >= start, model.day <= end)
+        if user_ids is not None:
+            query = query.filter(model.user_id.in_(user_ids))
+        clocks.extend(query.with_for_update().all())
+    leaves = db.query(AttendanceLeave).filter(
+        AttendanceLeave.start_at < service.midnight(end + timedelta(days=1)),
+        AttendanceLeave.end_at > service.midnight(start),
+    )
+    if user_ids is not None:
+        leaves = leaves.filter(AttendanceLeave.user_id.in_(user_ids))
+    leaves = leaves.with_for_update().all()
+    if not clocks and not leaves:
+        return counts
+
+    entries = db.query(AttendanceRuleAudit).filter(
+        AttendanceRuleAudit.entity_id.in_([row.id for row in clocks + leaves])
+    ).order_by(AttendanceRuleAudit.created_at.desc(), AttendanceRuleAudit.id.desc())
+    latest = {}
+    for entry in entries:
+        if isinstance(entry.after, list) or isinstance(entry.after, dict) and 'periods' in entry.after:
+            latest.setdefault((entry.entity_type, entry.entity_id), entry.after)
+
+    for row, projected in zip(clocks, project_rows(db, clocks)):
+        if row.shift_snapshot.get('overtime_only') or row.shift_snapshot.get('night_duty_session'):
+            continue
+        value = jsonable_encoder(projected.shift_snapshot)
+        if value.get('recalculation_warning'):
+            continue
+        prior = latest.get((row.__tablename__, row.id), row.shift_snapshot)
+        if audit(db, actor, row, prior, value, reason):
+            counts['clocks'] += 1
+    prime_leaves(db, leaves)
+    for row in leaves:
+        value = jsonable_encoder(leave_days(db, row, row.days))
+        prior = latest.get((row.__tablename__, row.id), row.days)
+        if audit(db, actor, row, prior, value, reason):
+            counts['leaves'] += 1
+    db.flush()
+    return counts
+
+
+def delayed_early_leave(rows,leaves):
+    """顺延后的未出勤尾段折算请假；多段打卡先求并集，扣除正式请假。"""
+    import attendance_service as service
+    grouped={}
+    for row in rows:grouped.setdefault((row.user_id,row.day),[]).append(project(row))
+    events=[]
+    for (uid,day),entries in grouped.items():
+        regular=[r for r in entries if r.shift_snapshot.get('delay_start_id') and not r.shift_snapshot.get('overtime_only')]
+        if not regular or any(not r.check_out for r in regular):continue
+        last=max(regular,key=lambda r:service.stamp(r.check_out))
+        shift=last.shift_snapshot;periods=service.intervals(day,shift)
+        windows=service.merged([(service.stamp(item.start_date),service.stamp(item.end_date)) for item in leaves if item.employee_id==uid])
+        spans=[]
+        for left,right in periods:
+            pieces=[(max(left,service.stamp(last.check_out)),right)]
+            for a,b in windows:pieces=[part for c,d in pieces for part in ((c,min(d,a)),(max(c,b),d)) if part[1]>part[0]]
+            spans.extend((a,b) for a,b in pieces if b>a)
+        minutes=round(sum((b-a).total_seconds()/60 for a,b in service.merged(spans)),2)
+        if minutes:events.append(dict(id=f'delay-early:{last.id}',clock_id=str(last.id),user_id=str(uid),day=day.isoformat(),source='delay_start_early_leave',source_label='延迟上班顺延后提前下班折算请假',start_at=spans[0][0],end_at=spans[-1][1],minutes=minutes,reason=f"延迟上班后应于 {shift['delayed_end_at']} 下班；未出勤尾段按请假统计，已扣除正式请假及班间休息"))
+    return events
