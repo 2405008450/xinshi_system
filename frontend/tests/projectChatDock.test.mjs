@@ -7,8 +7,10 @@ import { runInNewContext } from 'node:vm'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { filterClosedSessions, sessionListKey, mentionUnreadCount, sessionUnreadSignal } from '../src/utils/chatSessionList.js'
 import { chatTileLayout } from '../src/utils/chatTiling.js'
+import {createChatMinimizedTasks,minimizedTaskTitle} from '../src/utils/chatMinimizedTasks.js'
 
 const dock = readFileSync(new URL('../src/components/chat/ProjectChatDock.vue', import.meta.url), 'utf8')
+const taskbar = readFileSync(new URL('../src/components/chat/ChatMinimizedTasks.vue', import.meta.url), 'utf8')
 const dockStore = readFileSync(new URL('../src/composables/useProjectChatDock.js', import.meta.url), 'utf8')
 const workspace = readFileSync(new URL('../src/components/chat/ChatWorkspace.vue', import.meta.url), 'utf8')
 const windowControls = readFileSync(new URL('../src/components/chat/ChatWindowControls.vue', import.meta.url), 'utf8')
@@ -51,6 +53,7 @@ function createDockHarness(storage = new Map(), annotationLoader = async () => (
     nextTick: callback=>Promise.resolve().then(callback),
     CustomEvent: class {constructor(type,options){this.type=type;this.detail=options.detail}},
     sessionListKey,
+    createChatMinimizedTasks,minimizedTaskTitle,
     getProject: async () => ({ projectName: '笔译项目', orderNo: 'T-001' }),
     getAnnotationProject: annotationLoader,
     window: viewport,
@@ -95,6 +98,24 @@ function workspaceVisibility(state, followedItems = [{ projectId: 'followed-proj
     computed: getter => ({ get value() { return getter() } }),
   })
 }
+
+test('统一最小化：导航重新打开后不同会话保留独立小条，多窗整体恢复',()=>{
+  const {dock:instance}=createDockHarness()
+  const session=id=>({projectId:id,projectType:'annotation',title:'会话'+id,subtitle:'AP-'+id,projectStatus:'in_progress'})
+  instance.openFullscreen();instance.openChat(session('A'));instance.minimizeWorkspace()
+  instance.openFullscreen();assert.equal(instance.state.activeKey,'')
+  instance.openChat(session('B'));instance.minimizeWorkspace()
+  assert.equal(instance.getMinimizedTasks().length,2)
+  instance.restoreMinimizedTask(instance.getMinimizedTasks()[0].id)
+  assert.equal(instance.state.activeKey,'annotation:A')
+  instance.closeAllChats()
+  instance.openTiledSessions([session('A'),session('B'),session('C')],'small')
+  instance.minimizeChat('annotation:A')
+  assert.equal(instance.getMinimizedTasks().length,1)
+  instance.restoreMinimizedTask(instance.getMinimizedTasks()[0].id)
+  assert.equal(instance.state.tileMode,'small')
+  assert.equal(instance.state.windows.filter(row=>!row.minimized).length,3)
+})
 
 test('重新加入已关闭会话会清除隐藏标记及最近关闭记录，并持久保留恢复结果', () => {
   const {dock:instance,storage}=createDockHarness()
@@ -384,7 +405,7 @@ test('项目沟通 Dock 全局挂载并支持多窗、最小化和关闭', () =>
   assert.match(dock, /v-show="isChatWindowVisible\(chatWindow\)/)
   assert.match(dock, /:access-pending="chatWindow.accessConfirmed === false"/)
   assert.match(dock, /minimizeChat\(chatWindow\.key\)/)
-  assert.match(dock, /restoreChat\(chatWindow\.key\)/)
+  assert.match(dock, /@restore="restoreMinimizedTask"/)
   assert.match(dock, /closeChat\(chatWindow\.key\)/)
   assert.match(dockStore, /MAX_EXPANDED_WINDOWS\s*=\s*6/)
   assert.match(dockStore, /const closeAllChats = \(\) =>/)
@@ -453,9 +474,9 @@ test('项目信息按 projectType:projectId 缓存并异步补全标题与订单
 
 test('最小化任务只展示未读提及数字，普通未读继续在内部保留用于会话圆点', () => {
   assert.match(dockStore, /if \(!chatWindow \|\| isChatWindowVisible\(chatWindow\)\) return/)
-  assert.match(dock, /chatWindow\.mentionUnread > 99 \? '99\+' : chatWindow\.mentionUnread/)
+  assert.match(taskbar, /task\.mentionUnread\s*>\s*99\s*\?\s*'99\+'\s*:\s*task\.mentionUnread/)
   assert.doesNotMatch(dock, /v-if="chatWindow\.unread"/)
-  assert.match(dock, /project-chat-task__unread/)
+  assert.match(taskbar, /class="task-unread"/)
 })
 
 test('聊天通知和群邀请统一打开聊天小窗且不再跳转页面', () => {
@@ -523,7 +544,7 @@ test('沟通窗口支持小中大三档、会话列表布局，并按用户记�
   assert.match(dock, /v-if="!isCompactScreen"/)
   assert.match(dock, /project-chat-window--embedded/)
   assert.match(dock, /project-chat-window--medium :deep\(\.group-bubble\)/)
-  assert.match(dock, /<span>沟通<\/span>/)
+  assert.match(dock, /<ChatMinimizedTasks\b/)
   assert.match(workspace, /消息/)
   assert.match(workspace, /未读/)
   assert.match(workspace, /setTimeout\(applyKeyword, 400\)/)
@@ -654,14 +675,17 @@ test('平铺一次可打开六个小窗或三个中窗，超限不修改窗口�
   assert.equal(instance.state.layout,'workspace')
 })
 
-test('平铺按屏幕调整列数，窄屏保留输入空间并允许内部滚动', () => {
+test('平铺按屏幕调整列数，各行合计不超过视口高度', () => {
   const wide=chatTileLayout(6,'small',1920,1080)
   assert.equal(wide.columns,3);assert.equal(wide.rows,2);assert.ok(wide.rowHeight>=400)
   assert.equal(chatTileLayout(3,'medium',1920,1080).columns,3)
   assert.equal(chatTileLayout(6,'small',700,871).columns,2)
   assert.equal(chatTileLayout(6,'small',375,800).columns,1)
   assert.equal(chatTileLayout(3,'medium',700,871).columns,1)
-  assert.ok(chatTileLayout(6,'small',375,800).rowHeight>=400)
+  for(const [w,h] of [[1280,720],[1920,1080],[1440,900],[700,871],[375,800]]){
+    const layout=chatTileLayout(6,'small',w,h)
+    assert.ok(layout.rowHeight*layout.rows+10*(layout.rows-1)<=h-70)
+  }
 })
 
 test('Tab 按窗口排列循环切换输入框，Shift+Tab 反向，其他字段与输入法不拦截', () => {

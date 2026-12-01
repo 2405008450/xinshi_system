@@ -55,6 +55,7 @@ def test_annotation_consultation_still_rejects_invalid_priority():
 
 def test_annotation_consultation_save_accepts_frontend_default_empty_priority():
     payload = ConsultationCreate(
+        contact_name="测试联系人",
         client_short_name="测试客户",
         consultation_time=datetime.fromisoformat("2026-10-14T10:00:00+08:00"),
         consultation_method="phone",
@@ -102,6 +103,7 @@ def test_interpretation_invalid_time_range_returns_business_friendly_error():
 
 def test_consultation_save_rejects_invalid_interpretation_time_range():
     payload = ConsultationCreate(
+        contact_name="测试联系人",
         client_short_name="测试客户",
         consultation_time=datetime(2026, 9, 16, 10, 0),
         consultation_method="phone",
@@ -136,8 +138,8 @@ def test_translation_subject_uses_prefix_and_skips_empty_fields():
         sub_order_count=2,
     )
 
-    assert parts == ["***急***", "TP-260812-001", "信实客户", "中译英", "8月12日18点回稿", "2批"]
-    assert subject == "***急***，TP-260812-001，信实客户，中译英，8月12日18点回稿，2批"
+    assert parts == ["***急***", "TP-260812-001", "信实客户", "中译英", "8月12日18点30分回稿", "2批"]
+    assert subject == "***急***，TP-260812-001，信实客户，中译英，8月12日18点30分回稿，2批"
     assert missing == []
 
 
@@ -233,6 +235,7 @@ def test_translation_family_types_use_translation_confirmation_and_keep_task_typ
 
 def test_simple_consultation_requires_minimum_fields_and_rejects_confirmation():
     valid = ConsultationCreate(
+        contact_name="测试联系人",
         client_short_name="测试客户",
         consultation_time=datetime(2026, 8, 31, 10, 30),
         consultation_method="phone",
@@ -256,6 +259,7 @@ def test_simple_consultation_requires_minimum_fields_and_rejects_confirmation():
 @pytest.mark.parametrize("consultation_type", ["口译项目", "招聘项目", "标注项目"])
 def test_project_consultation_requires_front_loaded_core_fields(consultation_type):
     valid = ConsultationCreate(
+        contact_name="测试联系人",
         client_short_name="测试客户",
         consultation_time=datetime(2026, 8, 31, 10, 30),
         consultation_method="phone",
@@ -276,6 +280,7 @@ def test_project_consultation_requires_front_loaded_core_fields(consultation_typ
 @pytest.mark.parametrize("consultation_type", ["简单咨询", "笔译项目", "口译项目", "其他项目"])
 def test_all_consultation_types_require_source_and_description(consultation_type):
     payload = ConsultationCreate(
+        contact_name="测试联系人",
         client_short_name="测试客户",
         consultation_time=datetime(2026, 8, 31, 10, 30),
         consultation_method="phone",
@@ -295,6 +300,7 @@ def test_all_consultation_types_require_source_and_description(consultation_type
 
 def test_consultation_method_is_required_and_supports_optional_detail():
     payload = ConsultationCreate(
+        contact_name="测试联系人",
         client_short_name="测试客户",
         consultation_method="phone",
         consultation_method_detail="总机 021-12345678，张经理 13800000000",
@@ -356,7 +362,7 @@ def test_preview_reads_manager_contact_from_linked_client(monkeypatch):
 
     assert preview["client_short_name"] == "客户简称"
     assert preview["manager_contact"] == "负责人联系方式"
-    assert preview["email_subject_preview"] == "TP-260812-009，客户简称，负责人联系方式"
+    assert preview["email_subject_preview"] == "TP-260812-009，客户简称"
 
 
 def test_preview_prefers_manager_contact_edited_in_consultation_form(monkeypatch):
@@ -379,7 +385,7 @@ def test_preview_prefers_manager_contact_edited_in_consultation_form(monkeypatch
     )
 
     assert preview["manager_contact"] == "表单新联系方式"
-    assert preview["email_subject_preview"] == "TP-260812-011，客户简称，表单新联系方式"
+    assert preview["email_subject_preview"] == "TP-260812-011，客户简称"
 
 
 def test_order_number_conflict_stops_before_project_mutation(monkeypatch):
@@ -506,7 +512,7 @@ def test_reconfirmation_preview_preserves_file_name_and_uses_existing_mail_metad
     ))
     assert preview['project_name'] == '实际文件.docx'
     assert preview['sub_order_count'] == 2
-    assert preview['email_subject_preview'] == 'TP-261009-001，客户，经理，中译英，10月9日18点回稿，2批'
+    assert preview['email_subject_preview'] == 'TP-261009-001，客户，中译英，10月9日18点回稿，2批'
 
 
 @pytest.mark.parametrize('name', ['', '没有后缀', '甲.pdf；乙.docx', '目录/合同.pdf'])
@@ -557,7 +563,9 @@ def test_existing_project_preview_respects_explicit_name(monkeypatch, name):
 
 def test_confirmation_creates_and_reuses_project_in_isolated_database(environment, monkeypatch):
     from sqlalchemy import event
+    from interpretation_models import InterpretationLanguage
     from models import Consultation
+    from tests.test_consultation_translation_draft import intake
     db, (owner, _, _) = environment
 
     def assign_ids(session, *_):
@@ -567,20 +575,22 @@ def test_confirmation_creates_and_reuses_project_in_isolated_database(environmen
 
     event.listen(db, 'before_flush', assign_ids)
     client = Client(id=uuid4(), client_name='隔离确认测试')
-    consultation = Consultation(id=uuid4(), client_id=client.id, consultation_type='笔译项目',
-                                project_name='旧业务摘要', project_intake={}, status='following')
-    db.add_all([client, consultation])
+    prepared = intake()
+    source_name = prepared['translation_draft']['source_file_name']
+    consultation = Consultation(id=uuid4(), consultation_code='EQ-261103-990', client_id=client.id, consultation_type='笔译项目',
+                                project_name='旧业务摘要', project_intake=prepared, status='following')
+    db.add_all([client, consultation, *[InterpretationLanguage(id=uuid4(), label=label) for label in ("\u4e2d\u6587", "\u82f1\u8bed")]])
     db.flush()
     monkeypatch.setattr('routers.consultations._confirmation_preview_values', lambda _db, payload: {
         'project_type': 'translation', 'order_no': 'TP-261103-990',
         'project_name': payload.project_name or '', 'email_subject_preview': '测试主题',
     })
-    fields = ConsultationConfirmationFields(expected_order_no='TP-261103-990', project_name='中文合同.docx')
+    fields = ConsultationConfirmationFields(expected_order_no='TP-261103-990', project_intake=prepared)
     first, _ = _confirm_consultation_project(db, consultation, fields, owner.id)
     second, _ = _confirm_consultation_project(db, consultation, fields, owner.id)
     assert first.id == second.id
     assert db.query(TranslationProject).filter_by(consultation_id=consultation.id).count() == 1
-    assert first.project_name == first.source_file_name == consultation.project_name == '中文合同.docx'
+    assert first.project_name == first.source_file_name == consultation.project_name == source_name
 
 
 def test_confirmation_preserves_parent_name_with_sub_orders(monkeypatch):

@@ -26,6 +26,7 @@
         <el-button v-if="activeSession && canLocateActive && !narrow" link class="chat-workspace__quick-action" aria-label="在分组中定位当前会话" :title="locateActiveTitle" @click="locateActiveConversation"><el-icon><Aim /></el-icon></el-button>
         <ChatConversationMore :title="title" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :can-duplicate="['annotation','translation'].includes(projectType) && !!activeKey" @duplicate="emit('duplicate-window')" @multiple="emit('open-multiple')">
           <div id="chat-workspace-session-tools" class="chat-header-session-tools" />
+          <el-button v-if="activeKey && !narrow" link @click="emit('pin-desktop')">桌面置顶会话</el-button>
         <ChatConversationParticipants menu-layout v-if="['translation', 'discussion'].includes(projectType) && projectId" :key="`${projectType}:${projectId}`" :project-id="projectId" :project-type="projectType" />
 
         </ChatConversationMore>
@@ -328,7 +329,7 @@ const emit = defineEmits([
   'annotation-filters',
   'split-start', 'split-keydown', 'split-reset',
   'remove-closed-history', 'clear-closed-history', 'restore-closed', 'browse-project-mentions', 'select-project-mention', 'more-project-mentions', 'retry-project-mentions',
-  'session-panel-dragging', 'session-panel-width', 'project-navigate', 'normal-size', 'context-empty', 'duplicate-window', 'open-multiple', 'pane-change', 'preference', 'categories-changed', 'select', 'open', 'locate-mention', 'close', 'close-active', 'exit-workspace', 'minimize', 'cycle-size', 'toggle-maximize', 'toggle-layout',
+  'session-panel-dragging', 'session-panel-width', 'project-navigate', 'normal-size', 'context-empty', 'duplicate-window', 'open-multiple', 'pin-desktop', 'pane-change', 'preference', 'categories-changed', 'select', 'open', 'locate-mention', 'close', 'close-active', 'exit-workspace', 'minimize', 'cycle-size', 'toggle-maximize', 'toggle-layout',
   'open-search', 'toggle-sidebar', 'header-mousedown', 'header-dblclick', 'retry', 'pin', 'resize', 'fullscreen', 'contact-opened',
 ])
 
@@ -1068,7 +1069,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-session-panel .chat-workspace__recent-closed :deep(.el-button){margin:0;padding:4px;height:24px;font-size:11px;white-space:nowrap}
 .chat-session-panel .chat-workspace__recent-closed :deep(.annotation-favorites-trigger .el-icon){display:none}
 .chat-session-panel .chat-workspace__recent-closed :deep(.el-button[aria-pressed="true"]){background:var(--color-primary-soft);font-weight:600}
-.chat-session-bottom-target{display:none;flex:none;padding:10px;text-align:center;font-size:12px;color:#2563eb;border:2px dashed #93c5fd}
+.chat-session-bottom-target{display:none;flex:none;padding:10px;text-align:center;font-size:12px;color:#334155;border:2px dashed #94a3b8}
 .chat-session-bottom-target.is-drop-target{display:block}
 .chat-session-middle-host{display:flex;flex:none;flex-direction:column;width:300px;min-height:0;border-right:1px solid #e6eaf0;background:#f9fafc}
 .chat-session-middle-host{position:relative}
@@ -1077,7 +1078,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace__recent-closed :deep(.el-button){flex-shrink:0}
 .chat-personal-following-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;font-size:12px;color:#64748b}
 .chat-session-middle-host.is-drop-target{position:relative;z-index:20;outline:2px dashed #60a5fa;outline-offset:-3px}
-.chat-session-middle-host>span{padding:12px;color:#2563eb;font-size:12px}
+.chat-session-middle-host>span{padding:12px;color:#334155;font-size:12px}
 .chat-workspace--middle-list :deep(.chat-folder-tree){flex:1;max-height:none}
 .chat-workspace--maximized.chat-workspace--middle-list:not(.chat-workspace--narrow){grid-template-columns:var(--chat-rail-w,64px) var(--chat-session-width) var(--chat-middle-width,300px) minmax(0,1fr)}
 .chat-workspace--maximized:not(.chat-workspace--narrow) .chat-session-middle-host{grid-column:3;grid-row:1 / 3}
@@ -1159,6 +1160,10 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 }
 .chat-workspace__split-handle{position:absolute;right:0;top:0;bottom:0;width:6px;z-index:3;cursor:col-resize;touch-action:none;transition:background-color .14s ease}
 .chat-workspace__split-handle:hover,.chat-workspace__split-handle:focus-visible{background:#cbd5e1;outline:0}
+.chat-workspace__rail{min-height:0;overflow-y:auto}.chat-workspace__rail>button,.chat-workspace__user-avatar{flex-shrink:0}
+.chat-workspace__split-tools{display:flex;justify-content:flex-end;flex:none;padding:0 12px 4px}
+.chat-workspace__split-tools button{border:0;background:transparent;font:inherit;font-size:11px;color:#64748b;cursor:pointer;padding:3px 5px}
+.chat-workspace__split-tools button:hover{color:#334155;background:#f1f5f9}
 </style>
 
 <style scoped src="./chatSidebar.css" />

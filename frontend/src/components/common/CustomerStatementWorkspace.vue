@@ -90,6 +90,7 @@
               <el-tooltip v-else content="公司主体与收款账户在正式 OA 中调整">
                 <span class="statement-company-label">对账单主体：{{statementCompanyLabel(board)}}</span>
               </el-tooltip>
+              <el-button v-if="state.private_settings_available&&board.statement.subject_key" :disabled="!canChangeCompany" @click="changeCompany(board,board.statement.subject_key)">更新账户/印章</el-button>
               <el-button :disabled="!canWrite||saving" @click="createBoard(board)">{{settlementScope==='special'?'新增对账单':'新增下一期对账单'}}</el-button>
               <template v-if="settlementScope==='special'"><el-tooltip content="有勾选添加勾选项目；未勾选添加上方客户项目的全部筛选结果。本单已有项目跳过，不改变财务主表。"><el-button :disabled="!canWrite||saving" @click="addSpecialProjects(board)">添加筛选／勾选项目</el-button></el-tooltip><el-button type="danger" plain :disabled="!canWrite||saving||!selected.some(id=>state.payload.tasks[id]?.board_id===board.id)" @click="removeSpecialProjects(board)">移除所选项目</el-button><el-button :disabled="!board.removed_projects?.length" @click="removedBoardId=board.id;removedVisible=true">已移除项目／恢复（{{board.removed_projects?.length||0}}）</el-button></template>
               <el-dropdown :disabled="downloading||!board.statement.rows.length" trigger="click" @command="command=>exportStatements(command,[board.id])">
@@ -521,7 +522,7 @@ let inlineRevision=0
 function openInline(board){if(standardStatement.value||deleteMode.value||saving.value||inlineVisible.value)return;inlineBoard.value=board;inlineRevision=state.value.revision;error.value='';inlineVisible.value=true}
 async function changeCompany(board,subject){
   if(!canChangeCompany.value)return
-  const changed=await mutate('change_company_subject',{board_id:board.id,subject_key:subject},`将对应客户或子客户的对账单主体同步为${companySubjects[subject]}，同时更新其对账单的公司名称、收款账户和印章？`)
+  const changed=await mutate('change_company_subject',{board_id:board.id,subject_key:subject},props.settlementScope==='special'?`用${companySubjects[subject]}的最新设置更新本份对账单的公司名称、收款账户和印章？`:`将对应客户或子客户的对账单主体同步为${companySubjects[subject]}，同时按最新设置更新其对账单的公司名称、收款账户和印章？`)
   if(changed)notifyInvoiceParties({kind:'statement-subject',clientId:String(state.value.client_id),subClientId:board.sub_client_id})
 }
 function clickBoard(event,board){if(Date.now()<suppressBoardClickUntil||event.target.closest('button,input,textarea,label,.statement-ui'))return;openInline(board)}

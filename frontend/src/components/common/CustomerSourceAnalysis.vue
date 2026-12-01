@@ -93,7 +93,7 @@ const props = defineProps({ clientId: { type: String, default: null }, customerM
 const confirmedOnly = computed(() => ['type_confirmed', 'source_confirmed'].includes(props.dimension))
 const dimensionTitle = computed(() => ({ source: '客户来源', method: '咨询方式', type: '咨询类型', keyword: '来源关键词', status: '咨询状态', type_status: '类型与状态组合', type_confirmed: '项目类型', source_confirmed: '客户来源' }[props.dimension]))
 const statusLabel = value => ({ pending: '待处理', following: '跟进中', emphasis: '重点跟进', success: '已确认', failed: '未成交' }[value] || value || '未知')
-const methodLabel = value => ({ phone: '电话', email: '邮件', online: '在线咨询', onsite: '上门', other: '其他' }[value] || value || '-')
+const methodLabel = value => ({ phone: '电话', email: '邮件', online: '在线咨询', wechat: '微信', onsite: '上门', other: '其他' }[value] || value || '-')
 function dimensionLabel(value) {
   if (props.dimension === 'status') return statusLabel(value)
   if (props.dimension === 'type_status') { try { const pair = JSON.parse(value); return `${pair[0]} / ${statusLabel(pair[1])}` } catch { return value } }

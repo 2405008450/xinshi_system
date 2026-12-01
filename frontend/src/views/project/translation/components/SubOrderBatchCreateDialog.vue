@@ -176,6 +176,7 @@ const props = defineProps({
   project: { type: Object, default: () => ({}) },
   existingNames: { type: Array, default: () => [] },
   folderOnly:Boolean,
+  inspectTree:Function,
   initialMode: { type: String, default: 'quantity' },
 })
 const emit = defineEmits(['update:modelValue', 'created'])
@@ -295,7 +296,7 @@ const readUncFolder = async () => {
     ? api.post('/document-word-count/discover', { path, recursive: true }, { signal, timeout: 60000 }).catch(() => null)
     : undefined
   try {
-    const tree=await inspectSharedSubOrderTree(path,{signal})
+    const tree=await (props.inspectTree||inspectSharedSubOrderTree)(path,{signal})
     if(request!==uncRequest)return
     const entries = tree.folderEntries || []
     if (props.folderOnly) validateFolderFiles(entries)

@@ -473,6 +473,8 @@ def _project_source(project_type: str, project) -> dict:
             )) or getattr(project, "network_file_path", None),
             "quotation_status": getattr(project, "quotation_status", None),
             "quotation_path": getattr(project, "quotation_path", None),
+            "customer_type": getattr(project,"customer_type",None),
+            "statement_required": getattr(project,"statement_required",None),
         })
         source["sub_order_count"] = len(getattr(project, "sub_orders", []) or [])
         from translation_order_inheritance import hierarchy_summary
@@ -616,6 +618,10 @@ def build_preview(
         if project_type == 'translation':
             from translation_folder_orders import attach as attach_folder_orders
             attach_folder_orders(db, project.sub_orders)
+            from translation_customer_type import attach as attach_customer_type
+            from translation_document_requirements import attach as attach_documents
+            attach_customer_type(db,[project])
+            attach_documents(db,[project])
         if project_type=='interpretation':
             from interpretation_interpreter_requirements import attach as attach_interpreter_requirements
             attach_interpreter_requirements(db,[project])
@@ -700,6 +706,8 @@ def build_preview(
             ("子客户简称", values.get("sub_client_short_name")),
             ("报价单状态", values.get("quotation_status")),
             ("报价单路径", values.get("quotation_path")),
+            ("客户类型", values.get("customer_type")),
+            ("是否需对账单", '需要' if values.get('statement_required') is True else '不需要' if values.get('statement_required') is False else None),
         )
     else:
         # 三类项目统一展示已登记的项目路径，不重新枚举本地或网络目录。

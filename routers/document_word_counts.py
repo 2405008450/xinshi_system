@@ -9,7 +9,7 @@ import document_word_count_jobs as jobs
 from document_word_count_worker import EXTENSIONS
 from translation_file_name_rules import normalize_single_file_name
 
-router=APIRouter(prefix='/document-word-count',tags=['document_word_count'],dependencies=[Depends(require_any_permission('projects:read','projects:write'))])
+router=APIRouter(prefix='/document-word-count',tags=['document_word_count'],dependencies=[Depends(require_any_permission('projects:read','projects:write','consultations:write'))])
 
 class PathSelection(BaseModel):
     path: str = Field(min_length=1,max_length=2048)
@@ -22,7 +22,7 @@ class SinglePathSelection(BaseModel):
     path: str = Field(min_length=1, max_length=2048)
 
 
-@router.post('/single-path', dependencies=[Depends(require_any_permission('project_files:write'))])
+@router.post('/single-path', dependencies=[Depends(require_any_permission('project_files:write','consultations:write'))])
 def submit_single_path(payload: SinglePathSelection, user=Depends(get_current_user)):
     try:
         file = jobs.single_source_file(payload.path)

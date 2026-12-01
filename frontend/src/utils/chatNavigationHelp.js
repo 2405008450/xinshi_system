@@ -1,7 +1,7 @@
 import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp} from './workflowNov30Help.js'
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-11-30'
+export const chatNavigationHelpUpdatedAt='2026-12-01'
 export const chatNavigationHelpSections=[
  {id:'chat-start',group:'入口与目录',title:'帮助入口与四个区域',paragraphs:[
   '系统顶栏收藏夹旁，以及会话分组区收藏夹旁的问号，可打开本帮助；会话设置中也保留入口。支持关键词搜索和目录定位。',
@@ -26,16 +26,16 @@ export const chatNavigationHelpSections=[
   ['消息右键→消息收藏','只收藏单条消息，不会自动收藏整个会话。'],
   ['收藏夹→消息收藏','跨会话搜索已收藏消息，并定位回原消息。'],
   ['其他收藏分类','各类项目、技术/开发项目、其他会话/群分别整理对象。项目按类型归类，数量较多时按日期分组。'],
-  ['置顶与固定小窗','置顶影响列表排序；固定小窗影响窗口位置，两者不等于收藏。']
+  ['列表置顶与桌面置顶','向上箭头影响列表排序；图钉打开桌面置顶窗口，与星星收藏独立。']
  ],paragraphs:[
   '在加入收藏中搜索候选项目或会话，点击加入，可连续添加。收藏及类型顺序按账号独立保存，取消收藏不删除消息。',
   '小窗内列表独立滚动，底部可选10、20、50条/页；已取消的标注项目可从恢复入口找回。']},
  {id:'chat-recent-closed',group:'收藏与窗口',title:'最近关闭、最小化与退出',paragraphs:[
   '最近关闭位于会话标签区域最右侧，不再只保留10条；点击记录可恢复窗口。可移除单条记录或清空目录，只移除关闭记录，不删除聊天内容。',
-  '最小化、最大化、还原及固定小窗用于调整工作区域。退出整个会话窗口不会删除聊天记录。']},
+  '点击减号统一收至右下角，始终显示会话名称；不同单会话各占一条，平铺多窗及另开一窗整体只占一条。点击小条恢复原来的会话、布局与展开状态，×关闭该条对应的窗口，不删除聊天记录。']},
  {id:'chat-mentions',group:'消息与检索',title:'@提及、人员筛选与未读数字',paragraphs:[
   '发送时明确选择人员、部门、所有人或经理范围，按实际解析对象生成提及。项目经理范围按当前项目责任人员解析；正文出现姓名不等于对方已被通知。',
-  '会话消息及系统侧栏会话数字统计未读提及，普通留言只在具体会话显示较弱提示。发送人区域默认折叠；展开后支持多选（所选人员之间为“或”），并与其他条件同时筛选。快速切换不会采用旧查询结果。',
+  '会话消息及系统侧栏会话数字统计未读提及，普通留言只在具体会话显示灰色未读点，灰点表示普通未读消息，不是在线状态；数字表示未读@提及。发送人区域默认折叠；展开后支持多选（所选人员之间为“或”），并与其他条件同时筛选。快速切换不会采用旧查询结果。',
   '提及箭头支持首尾循环：第一条向前到最后一条，最后一条向后到第一条。@我与@所有人按当前入口分别查看。',
   '普通群聊、私聊不额外弹Windows提醒；系统业务通知和实际@提及可主动提醒，仍受浏览器授权和系统通知设置限制。']},
  {id:'chat-history-search',group:'消息与检索',title:'聊天记录、图片和组合搜索',steps:[
@@ -79,3 +79,7 @@ chatNavigationHelpSections.push(chatShiftHelpSection,chatAcknowledgementHelpSect
 chatNavigationHelpSections.push(translationDeadlineHelpSection)
 
 chatNavigationHelpSections.push(mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp)
+
+chatNavigationHelpSections.push(
+ {id:'chat-window-modes',group:'收藏与窗口',title:'最小化条：全部铺开、完全折叠与部分折叠',steps:['会话处于普通、合并或最大化状态时，点击减号都会收至右下角；打开不同会话再次最小化，会依次从右向左增加小条。重复打开同一会话会恢复原有窗口。','多窗平铺、另开一窗作为一个整体收起，条上列出会话名称及窗口数。恢复时回到收起前的多窗布局。加载尚未完成也不阻止最小化或关闭。','小条旁点击“显示方式”：全部铺开显示所有小条；完全折叠显示数量，点击数量展开名单；部分折叠保留最近若干条，其余放入折叠名单。部分折叠默认保留3条，可改为1～5条。','点击名称恢复，点击×关闭对应会话或整个多窗组；聊天记录保留。显示方式按本浏览器、当前账号记忆。'],tip:'小窗平铺最多6个，中窗平铺最多3个。平铺高度按当前视口分配，消息在各窗口内部滚动。'},
+ {id:'chat-desktop-pin',group:'收藏与窗口',title:'图钉：跨软件的桌面置顶会话',paragraphs:['点击会话标题栏图钉，使用支持此能力的桌面版Chrome或Edge打开独立置顶窗口。切换浏览器标签页、切到其他软件时，置顶会话仍可显示；不支持的浏览器会明确提示。','使用HTTPS或localhost访问。浏览器最多保留一个这种置顶窗口；再次固定不同会话会切换其内容。窗口继续沿用当前账号与会话权限，不会给其他人增加权限。','置顶窗口中的最小化可将会话收入原页面右下角；关闭置顶只关闭这个桌面窗口。关闭或刷新来源标签页、关闭浏览器或退出登录时，置顶窗口也会关闭。'],tip:'图钉与右上角还原按钮不同：图钉打开桌面置顶窗口；还原只是恢复网页内会话窗口大小。'})

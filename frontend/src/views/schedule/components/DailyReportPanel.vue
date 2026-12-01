@@ -1,5 +1,5 @@
 <template>
-  <div class="daily-report-panel" data-auto-draft="off">
+  <div ref="panelRoot" class="daily-report-panel" data-auto-draft="off">
     <div class="report-identity">
       <div class="report-date"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">前一日</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">后一日</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button></div>
       <div>姓名：<strong>{{editorContext.user_name||report.user_name||'-'}}</strong></div><div class="report-departments">部门：<el-tag v-for="name in editorContext.departments" :key="name" effect="plain">{{name}}</el-tag><span v-if="!editorContext.departments.length">未设置部门</span></div>
@@ -23,7 +23,7 @@
         <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制工作报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
-          <el-button v-if="editable" size="small" type="success" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(!draftOnly)">{{draftOnly?'保存':amending?'保存修改':'确认报告'}}</el-button>
+          <el-button v-if="editable" size="small" :type="draftOnly?'primary':'success'" :color="draftOnly?'#334155':undefined" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(!draftOnly)">{{draftOnly?'保存':amending?'保存修改':'确认报告'}}</el-button>
         </Teleport>
         <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="cancelAmendment">取消本次修改</el-button>
         <el-button size="small" :disabled="report.status !== 'finalized'" :loading="exporting" @click="downloadReport">导出 Excel</el-button>
@@ -32,6 +32,8 @@
 
     <el-alert v-if="amending" title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" />
     <el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
+    <el-button v-if="reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
+    <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
     <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
@@ -108,10 +110,12 @@ import ReportDailyNotices from './ReportDailyNotices.vue'
 import ReportFeedbackPanel from './ReportFeedbackPanel.vue'
 import ReportRevisionHistory from './ReportRevisionHistory.vue'
 import {subscribe} from '@/utils/realtimeSocket'
-import {readCloudDraft,clearCloudDraft,queueCloudDraft,saveCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
+import {readCloudDraft,clearCloudDraft,queueCloudDraft,saveCloudDraft,recoverCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
 import {chooseDraft} from '@/utils/draftRecovery'
+import {REPORT_DRAFT_CHANGED,mergeReportDrafts,reconcileReportDrafts} from '@/utils/workReportDraftSync'
+import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import {createAutoDraftStore} from '@/utils/autoDraftStore'
-import {mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
+import {isEmptyReportRow,mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
 import { formatBusinessDateTimeMinute,businessDateTimeInputValue } from '@/utils/dateTime'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { projectTypeNames } from '@/utils/projectIdentity'
@@ -127,7 +131,10 @@ import {
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
 const helpVisible=ref(false)
 const props = defineProps({ reportDate: { type: String, required: true }, draftOnly: Boolean, initialFieldWork: Object, footerTarget: Object, annotationProject: Object, prefillRows:{type:Array,default:()=>[]} })
-const emit = defineEmits(['status-change','update:report-date','annotation-project-applied'])
+const emit = defineEmits(['status-change','update:report-date','annotation-project-applied','draft-saved'])
+const draftSource = Symbol('work-report-panel')
+let sharedDraftBase = null
+const copyDraft = value => JSON.parse(JSON.stringify(value))
 const loading = ref(false)
 const saving = ref(false)
 const validating = ref(false)
@@ -147,7 +154,11 @@ const unfinishedCount=computed(()=>unfinishedRef.value?.getRows().length??report
 const sheetRef = ref(null)
 const hasLunchWork = ref(false)
 const localDraftError=ref('')
+const panelRoot=ref()
+const conflictBackup=ref(null)
 const reportCloud=computed(()=>cloudDraftStatus('work-report',props.reportDate))
+let conflictSyncPending=false
+watch(()=>reportCloud.value.state,state=>{if(state==='synced'&&conflictSyncPending){conflictSyncPending=false;submitNotice.value='草稿冲突已处理，合并内容已同步云端，请核对后再确认报告';submitNoticeType.value='success'}})
 const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：停止编辑400毫秒后保存本机草稿，约3秒同步云端')
 const idleTimeRef=ref()
 const report = reactive({dinner:null,idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
@@ -160,6 +171,7 @@ const editable = computed(() => (report.status !== 'finalized'||amending.value) 
 const hasUnsavedChanges = computed(() => dirtyCount.value > 0 || supplementDirty.value)
 
 function applyReport(data) {
+  sharedDraftBase=null
   amending.value=false
   report.can_amend=!!data?.can_amend
   report.amendment_used=!!data?.amendment_used
@@ -190,6 +202,7 @@ async function loadReport(refresh = false) {
   if (!props.reportDate) return
   if(refresh&&hasUnsavedChanges.value){try{await ElMessageBox.confirm('重新汇总会覆盖当前未保存修改，是否继续？','重新汇总',{type:'warning'})}catch{return}}
   const sequence=++loadSequence,date=props.reportDate
+  try{conflictBackup.value=JSON.parse(localStorage.getItem(`work-report-conflict-backup:${owner}:${date}`)||'null')}catch{conflictBackup.value=null}
   loadController?.abort();loadController=new AbortController();loading.value=true
   try {
     const [data,cloud]=await Promise.all([previewDailyReport(date,refresh===true,{signal:loadController.signal}),readCloudDraft('work-report',date).catch(()=>null)])
@@ -216,7 +229,7 @@ async function loadReport(refresh = false) {
       await nextTick();dirtyCount.value=1
       if(draft===local&&cloud)cacheDraft(date,true)
     }
-    if (sequence === loadSequence){await applyFieldWork(date);await applyPrefillRows(date)}
+    if (sequence === loadSequence){await applyFieldWork(date);await applyPrefillRows(date);await nextTick();sharedDraftBase=copyDraft(autoDraftPayload(date))}
   }catch(error){if(sequence===loadSequence&&error?.code!=='ERR_CANCELED'){loadedDate.value='';ElMessage.error(error?.detail||'加载工作报告失败')}}
   finally{if(sequence===loadSequence)loading.value=false}
 }
@@ -267,7 +280,7 @@ const cleanTaskHistory=list=>[...new Set((list||[]).filter(value=>typeof value==
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=cleanTaskHistory(saved)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim()||value.includes('screenshot://')||autoTaskHistoryPattern.test(value.trim()))return;taskHistory.value=cleanTaskHistory([value,...taskHistory.value]);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return {dinner:report.dinner,report_date:date,amending:amending.value,items:sheetRef.value?.getRows()||report.items,unfinished_tasks:unfinishedRef.value?.getRows()||report.unfinished_tasks,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
+function autoDraftPayload(date){return {dinner:report.dinner,report_date:date,amending:amending.value,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
 const prefillDate=props.reportDate
 let prefillApplied=false
 async function applyPrefillRows(date){
@@ -368,16 +381,76 @@ function scheduleLocalDraft(){clearTimeout(localDraftTimer);const date=props.rep
 function cacheDraft(date=props.reportDate,force=false){
  clearTimeout(localDraftTimer)
  if((report.status==='finalized'&&!amending.value)||loadedDate.value!==date||(!force&&!hasUnsavedChanges.value))return
- const value=autoDraftPayload(date)
+ let value=autoDraftPayload(date)
  let snapshot={...value,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
  try{
   const previous=JSON.parse(localStorage.getItem(draftKey(date))||'null')
+  if(previous&&sharedDraftBase&&previous.report_date===date){
+   value=mergeReportDrafts(sharedDraftBase,value,previous)
+   snapshot={...value,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
+  }
   if(previous&&JSON.stringify({...previous,_savedAt:undefined,_baseRevision:undefined})===JSON.stringify(value))snapshot=previous
   else localStorage.setItem(draftKey(date),JSON.stringify(snapshot))
   localDraftError.value=''
  }catch{localDraftError.value='浏览器备份失败，请检查存储空间；正在尝试同步云端'}
  queueCloudDraft('work-report',date,snapshot)
+ if(JSON.stringify(value)!==JSON.stringify(autoDraftPayload(date))){
+  for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=value[key]
+ }
+ sharedDraftBase=copyDraft(value)
+ window.dispatchEvent(new CustomEvent(REPORT_DRAFT_CHANGED,{detail:{owner,date,snapshot,source:draftSource}}))
  return snapshot
+}
+function receiveDraftChange(event){
+ const {owner:sender,date,snapshot,source}=event.detail||{}
+ if(source===draftSource||sender!==owner||date!==props.reportDate||loading.value||!editable.value)return
+ const merged=mergeReportDrafts(sharedDraftBase,autoDraftPayload(date),snapshot)
+ for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=merged[key]
+ sharedDraftBase=copyDraft(snapshot)
+ dirtyCount.value=Math.max(1,dirtyCount.value)
+}
+function receiveStoredDraft(event){
+ if(event.key!==draftKey(props.reportDate)||!event.newValue)return
+ try{receiveDraftChange({detail:{owner,date:props.reportDate,snapshot:JSON.parse(event.newValue)}})}catch{/* 不采用损坏的跨窗口草稿。 */}
+}
+async function reconcileCloudDraft(date){
+ const snapshot=await recoverCloudDraft('work-report',date,async({base,local,remote})=>{
+  conflictBackup.value={report_date:date,base,local,remote}
+  // 双方内容先完整留存；选择冲突项版本后仍可下载核对原始数据。
+  localStorage.setItem(`work-report-conflict-backup:${owner}:${date}`,JSON.stringify(conflictBackup.value))
+  const mine={...local,report_date:local.report_date||date},theirs={...remote,report_date:remote.report_date||date}
+  let result=reconcileReportDrafts(base,mine,theirs)
+  if(result.conflicts.length){
+   try{await ElMessageBox.confirm(`两边同时修改了 ${result.conflicts.length} 项：${result.conflicts.slice(0,5).map(value=>value.slice(0,100)).join('；')}。请选择这些冲突项采用的版本；其余独立新增和修改均合并保留。关闭此提示将暂不保存，两边原始内容已备份。`,'核对工作报告草稿冲突',{confirmButtonText:'冲突项用本机版本',cancelButtonText:'冲突项用云端版本',distinguishCancelAndClose:true,type:'warning',zIndex:chatOverlayZIndex(panelRoot.value)})}
+   catch(action){if(action==='cancel')result=reconcileReportDrafts(base,mine,theirs,'remote');else throw new Error('已取消冲突处理，本机和云端内容均已保留')}
+  }
+  const merged={...result.draft,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
+  // 网络重试前也保留合并结果，不能再次把旧本机内容排入保存队列。
+  applyRecoveredSnapshot(date,merged)
+  return merged
+ })
+ applyRecoveredSnapshot(date,snapshot)
+ await nextTick()
+}
+function applyRecoveredSnapshot(date,snapshot){
+ if(date!==props.reportDate)return
+ conflictSyncPending=reportCloud.value.state!=='synced'
+ for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=snapshot[key]
+ sharedDraftBase=copyDraft(snapshot)
+ try{localStorage.setItem(draftKey(date),JSON.stringify(snapshot));localDraftError.value=''}catch{localDraftError.value='云端已保存，但浏览器备份未成功，请下载冲突前备份'}
+ dirtyCount.value=Math.max(1,dirtyCount.value)
+ window.dispatchEvent(new CustomEvent(REPORT_DRAFT_CHANGED,{detail:{owner,date,snapshot,source:draftSource}}))
+}
+async function handleConflictRecovery(){
+ if(saving.value||loading.value||validating.value)return
+ saving.value=true
+ try{cacheDraft(props.reportDate,true);await reconcileCloudDraft(props.reportDate);submissionNotice('草稿冲突已处理，合并内容已保存云端，请核对任务后再确认报告','success')}
+ catch(error){submissionNotice(getLocalizedErrorMessage(error,'草稿冲突尚未处理，内容已保留'),'warning')}
+ finally{saving.value=false}
+}
+function downloadConflictBackup(){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(conflictBackup.value,null,2)],{type:'application/json'})),link=document.createElement('a')
+ link.href=url;link.download=`工作报告冲突前备份-${conflictBackup.value.report_date}.json`;link.click();URL.revokeObjectURL(url)
 }
 function onUnfinishedChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
 async function copyUnfinished(row){
@@ -451,8 +524,10 @@ async function save(finalize) {
       const date = props.reportDate
       const snapshot = cacheDraft(date, true)
       if (!snapshot) throw new Error('当前报告不可编辑，请刷新后重试')
-      await saveCloudDraft('work-report', date, snapshot)
+      try{await saveCloudDraft('work-report', date, snapshot)}
+      catch(error){if(cloudDraftStatus('work-report',date).state==='conflict')await reconcileCloudDraft(date);else throw error}
       submissionNotice(`已保存云端草稿，报告日期：${date}；尚未确认或发送`, 'success')
+      emit('draft-saved',{report_date:date})
     } catch (error) {
       submissionNotice('云端草稿保存失败：' + getLocalizedErrorMessage(error, '请稍后重试'), 'error')
     } finally { saving.value = false }
@@ -531,9 +606,9 @@ watch(() => props.reportDate, async (_date,previousDate) => {
   unfinishedExpanded.value=false
   await loadReport(false)
 })
-const stopUpdates=subscribe('daily_report_updated',event=>{if(event.user_id!==owner||event.report_date!==props.reportDate)return;if(hasUnsavedChanges.value)ElMessage.info('新咨询工作项已追加，保存当前修改时会自动保留');else loadReport(false)})
-onMounted(() => { loadReport(false); loadEditorContext(); window.addEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.addEventListener('open-my-work-report',refreshAnnotationOperations);window.addEventListener('beforeunload', beforeUnload);document.addEventListener('visibilitychange',onReportHidden) })
-onBeforeUnmount(() => {stopUpdates();cacheDraft();loadSequence++;loadController?.abort();window.removeEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.removeEventListener('open-my-work-report',refreshAnnotationOperations);window.removeEventListener('beforeunload', beforeUnload);document.removeEventListener('visibilitychange',onReportHidden)})
+const stopUpdates=subscribe('daily_report_updated',event=>{if(event.user_id!==owner||event.report_date!==props.reportDate||saving.value)return;cacheDraft();loadReport(false)})
+onMounted(() => { loadReport(false); loadEditorContext();window.addEventListener(REPORT_DRAFT_CHANGED,receiveDraftChange);window.addEventListener('storage',receiveStoredDraft); window.addEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.addEventListener('open-my-work-report',refreshAnnotationOperations);window.addEventListener('beforeunload', beforeUnload);document.addEventListener('visibilitychange',onReportHidden) })
+onBeforeUnmount(() => {stopUpdates();cacheDraft();loadSequence++;loadController?.abort();window.removeEventListener(REPORT_DRAFT_CHANGED,receiveDraftChange);window.removeEventListener('storage',receiveStoredDraft);window.removeEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.removeEventListener('open-my-work-report',refreshAnnotationOperations);window.removeEventListener('beforeunload', beforeUnload);document.removeEventListener('visibilitychange',onReportHidden)})
 defineExpose({prepareClose(){if(saving.value||validating.value)return false;cacheDraft();return !localDraftError.value}})
 </script>
 

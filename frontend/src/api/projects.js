@@ -18,7 +18,7 @@ function toSnakeCase(str) {
 function convertKeys(obj, converter) {
     if (Array.isArray(obj)) {
         return obj.map(v => convertKeys(v, converter))
-    } else if (obj !== null && obj.constructor === Object) {
+    } else if (obj != null && obj.constructor === Object) {
         return Object.keys(obj).reduce((result, key) => {
             // API expects/returns strings and simple objects mostly, just recursively convert
             result[converter(key)] = convertKeys(obj[key], converter)

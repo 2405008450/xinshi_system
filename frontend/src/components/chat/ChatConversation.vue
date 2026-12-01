@@ -41,6 +41,7 @@
 import { chatFileCategory, chatFileMaxBytes, chatFileHint, chatFileSupported, chatClipboardFiles } from '@/utils/chatFileTypes'
 import { mentionAudience } from '@/utils/mentionAudience'
 import {openFilePreview} from '@/utils/filePreview'
+import {chatLoadDeadline} from '@/utils/chatLoadDeadline'
 import { matchesSearch } from '@/utils/searchMatching'
 import ChatParticipantActions from './ChatParticipantActions.vue'
 import ChatParticipantsPopover from './ChatParticipantsPopover.vue'
@@ -210,8 +211,9 @@ let groupVersion = 0
 async function loadGroup() {
   const version = ++groupVersion
   const markFresh = memberFreshness.begin()
+  const controller = new AbortController()
   try {
-    const data = await request(props.projectId, 'group')
+    const data = await chatLoadDeadline(() => request(props.projectId, 'group', { signal: controller.signal }), controller)
     if (disposed || version !== groupVersion) return
     Object.assign(group, data)
     lastRead = Math.max(lastRead, data.lastReadSequence || 0)
@@ -270,12 +272,13 @@ async function search({ scrollToBottom = true } = {}) {
   if (initialized) cancelLocate()
   clearTimeout(searchTimer)
   searchController?.abort()
-  searchController = new AbortController()
+  const controller = new AbortController()
+  searchController = controller
   const version = ++generation
   const markFresh = messageFreshness.begin()
   loading.value = true; error.value = ''; viewingHistory.value = false
   try {
-    const data = await request(props.projectId, 'timeline', { signal: searchController.signal })
+    const data = await chatLoadDeadline(()=>request(props.projectId, 'timeline', { signal: controller.signal }),controller)
     if (version !== generation || disposed) return
     const pendingOutbox = loadOutboxMessages(outboxScope())
     messages.value = []; visibleMessages.clear(); merge([...pendingOutbox, ...data.items]); hasEarlier.value = data.hasMore
@@ -283,7 +286,7 @@ async function search({ scrollToBottom = true } = {}) {
     timelineReady.value = true
     markFresh()
     if (scrollToBottom) await bottom()
-  } catch (e) { if (version === generation && !searchController.signal.aborted) error.value = detail(e) }
+  } catch (e) { if (version === generation && (!controller.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = detail(e) }
   finally { if (version === generation) loading.value = false }
 }
 async function loadEarlier() {
@@ -321,8 +324,10 @@ async function sync() {
         if (version !== generation || disposed) return
         const incoming = data.items.filter(m => !messages.value.some(existing => existing.id === m.id))
         if (!props.active) incoming.filter(m => !m.recalledAt && m.senderUserId !== currentUserId).forEach(() => emit('unread'))
-        merge(data.items); more = data.hasMore && data.items.length > 0
-        if (data.items.length) syncedSequence = data.items.at(-1).sequenceNo
+        const next = Number(data.items.at(-1)?.sequenceNo || 0)
+        merge(data.items)
+        more = data.hasMore && next > syncedSequence
+        if (next > syncedSequence) syncedSequence = next
         if (!wasBottom || !props.active) pendingNew.value += incoming.length
       }
     }
@@ -717,7 +722,10 @@ async function initializeConversation() {
   initializing.value = true
   error.value = ''
   try {
-    if (!isDirect.value) await annotationChatRequest(props.projectId, 'start', { method: 'post' })
+    if (!isDirect.value) {
+      const controller = new AbortController()
+      await chatLoadDeadline(() => annotationChatRequest(props.projectId, 'start', { method: 'post', signal: controller.signal }), controller)
+    }
     if (disposed) return
     await Promise.all([loadGroup(), search({ scrollToBottom: !props.targetMessageId })])
     if (disposed) return

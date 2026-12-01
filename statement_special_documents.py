@@ -46,7 +46,9 @@ def import_documents(db,user,client,row,before,payload,data,statements,mode):
                       original=dict(rows=deepcopy(lines),month=month,board_id=board['id']))
             payload['tasks'][key]=task;generated[key]=task;represented.add(source_id);added+=1
     if not added and not existing:raise HTTPException(422,'当前筛选没有可生成的项目')
-    row=save(db,user,client.id,row,before,payload,'生成特殊结算对账单',dict(board_id=board['id'],added_tasks=added,existing_tasks_kept=existing),
+    from statement_subject_sync import fill_empty_materials
+    material_changes=fill_empty_materials(db,payload,{board['id']})
+    row=save(db,user,client.id,row,before,payload,'生成特殊结算对账单',dict(board_id=board['id'],added_tasks=added,existing_tasks_kept=existing,company_materials=material_changes),
              generation=(data,mode,generated) if generated else None)
     return {**serialize(row,mode,user=user,db=db,settlement_scope='special'),
             'imported':added,'existing':existing,'excluded':0,'accepted_pending_count':0,'generation_saved':bool(generated)}

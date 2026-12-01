@@ -3683,7 +3683,9 @@ def _apply_consultation_filters(
         query = query.filter(Consultation.consultation_time < end_exclusive)
     if consultation_method:
         if consultation_method == 'other':
-            query = query.filter(Consultation.consultation_method.notin_(['phone', 'email', 'online', 'onsite']))
+            query = query.filter(Consultation.consultation_method.notin_(['phone', 'email', 'online', 'onsite', 'wechat', '微信']))
+        elif consultation_method == 'wechat':
+            query = query.filter(Consultation.consultation_method.in_(['wechat', '微信']))
         else:
             query = query.filter(Consultation.consultation_method == consultation_method)
     if consultation_type:
@@ -3746,12 +3748,14 @@ def _apply_consultation_filters(
             values = [str(value) for value in descriptor.get("value") or []]
             if values:
                 regular_values = [value for value in values if value != "other"]
+                if 'wechat' in regular_values:
+                    regular_values.append('微信')
                 conditions = []
                 if regular_values:
                     conditions.append(Consultation.consultation_method.in_(regular_values))
                 if "other" in values:
                     conditions.append(or_(
-                        Consultation.consultation_method.notin_(["phone", "email", "online", "onsite"]),
+                        Consultation.consultation_method.notin_(["phone", "email", "online", "onsite", "wechat", "微信"]),
                         Consultation.consultation_method.is_(None),
                     ))
                 query = query.filter(or_(*conditions))
@@ -3871,6 +3875,7 @@ def create_consultation(
 
     consultation_data = consultation.model_dump(exclude={
         'consultation_code',
+        'sub_client_name','sub_client_short_name',
         'client_code',
         'client_name',
         'client_short_name',
@@ -3881,6 +3886,8 @@ def create_consultation(
     from consultation_work_report import preserve_capture
     consultation_data['project_intake'] = preserve_capture(None, consultation_data.get('project_intake'))
     created_client_id = None
+    from consultation_translation_draft import preserve as preserve_translation_draft
+    consultation_data['project_intake'] = preserve_translation_draft(None, consultation_data['project_intake'])
     from consultation_outcome import apply_failure
     consultation_data['project_intake'] = apply_failure(consultation, consultation_data['project_intake'], consultation_data.get('status'))
     if not consultation_data.get('client_id') and (consultation.client_short_name or '').strip():
@@ -3895,6 +3902,8 @@ def create_consultation(
         if _created:
             created_client_id = client_id
 
+    if not consultation_data.get('sub_client_id') and consultation.sub_client_short_name:
+        consultation_data['sub_client_id']=_resolve_or_create_project_sub_client(db,consultation_data.get('client_id'),consultation.sub_client_short_name,consultation.sub_client_name)
     from consultation_contacts import sync_contacts
     sync_contacts(db, consultation_data.get('client_id'), consultation_data.get('sub_client_id'),
                   consultation.contact_people, consultation.contact_people_updated_at)
@@ -3934,12 +3943,14 @@ def update_consultation(
         return None
     update_data = consultation_update.model_dump(
         exclude_unset=True,
-        exclude={'client_code', 'client_name', 'client_short_name', 'manager_contact', 'contact_people', 'contact_people_updated_at', 'failure_reason', VERSION_FIELD},
+        exclude={'sub_client_name','sub_client_short_name','client_code', 'client_name', 'client_short_name', 'manager_contact', 'contact_people', 'contact_people_updated_at', 'failure_reason', VERSION_FIELD},
     )
     assert_fresh(db_consultation, consultation_update.expected_updated_at)
     if 'project_intake' in update_data:
         from consultation_work_report import preserve_capture
         update_data['project_intake'] = preserve_capture(db_consultation.project_intake, update_data['project_intake'])
+        from consultation_translation_draft import preserve as preserve_translation_draft
+        update_data['project_intake'] = preserve_translation_draft(db_consultation.project_intake, update_data['project_intake'])
     from consultation_outcome import apply_failure
     next_intake = apply_failure(consultation_update, update_data.get('project_intake', db_consultation.project_intake),
                                update_data.get('status', db_consultation.status), db_consultation)
@@ -3963,6 +3974,8 @@ def update_consultation(
                 from client_operator import record
                 record(db, client_id, actor, 'consultation_edit_create', db_consultation)
 
+    if not update_data.get('sub_client_id',db_consultation.sub_client_id) and consultation_update.sub_client_short_name:
+        update_data['sub_client_id']=_resolve_or_create_project_sub_client(db,update_data.get('client_id',db_consultation.client_id),consultation_update.sub_client_short_name,consultation_update.sub_client_name)
     from consultation_contacts import sync_contacts
     sync_contacts(db, update_data.get('client_id', db_consultation.client_id),
                   update_data.get('sub_client_id', db_consultation.sub_client_id),

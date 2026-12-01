@@ -1,0 +1,26 @@
+<template>
+  <main class="desktop-chat project-chat-dock">
+    <header><div><strong>{{ title }}</strong><small>{{ subtitle }}</small></div><el-button text @click="panel?.openSearch?.()">聊天记录</el-button><el-button text @click="minimize">最小化</el-button><el-button text @click="close">关闭置顶</el-button></header>
+    <component :is="conversation" ref="panel" :project-id="projectId" :project-type="kind" :room-title="title" active conversation-mode compact :always-enabled="kind==='annotation'"/>
+    <FilePreviewHost/>
+  </main>
+</template>
+<script setup>
+import {computed,ref} from 'vue'
+import {useRoute} from 'vue-router'
+import AnnotationGroupChat from '@/components/chat/AnnotationGroupChat.vue'
+import ProjectChatPanel from '@/components/ProjectChatPanel.vue'
+import DiscussionConversation from '@/components/chat/DiscussionConversation.vue'
+import DirectChat from '@/components/chat/DirectChat.vue'
+import FilePreviewHost from '@/components/common/FilePreviewHost.vue'
+const route=useRoute(),panel=ref()
+const kind=computed(()=>route.params.kind),projectId=computed(()=>route.params.id)
+const title=computed(()=>String(route.query.title||'会话')),subtitle=computed(()=>String(route.query.subtitle||''))
+const conversation=computed(()=>({annotation:AnnotationGroupChat,translation:ProjectChatPanel,discussion:DiscussionConversation,direct:DirectChat})[kind.value])
+function close(){window.top.close()}
+function minimize(){window.parent.postMessage({type:'xinshi-desktop-chat-minimize'},location.origin)}
+</script>
+<style scoped>
+.desktop-chat{box-sizing:border-box;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:#f4f8ff}.desktop-chat>header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #c4dbef;background:#eaf4ff;flex:none}.desktop-chat>header>div{flex:1;min-width:0}.desktop-chat strong,.desktop-chat small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.desktop-chat small{color:#526781;margin-top:4px}.desktop-chat>:deep(section),.desktop-chat>:deep(.project-chat-panel){flex:1;min-height:0}.desktop-chat :deep(.group-composer),.desktop-chat :deep(.discussion-chat__composer){flex-shrink:0}
+</style>
+<style src="../../components/chat/chatBusinessTheme.css" />

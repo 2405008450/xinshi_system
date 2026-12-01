@@ -11,7 +11,7 @@ test('本批入口和界面帮助引用的截图均存在且可读取',()=>{
  for (const path of paths) {
   const data = readFileSync(new URL('../public' + path, import.meta.url))
   assert.ok(data.length > 1000, path)
-  if (path.endsWith('.jpg')) {
+  if (/\.jpe?g$/i.test(path)) {
    assert.equal(data.subarray(0, 3).toString('hex'), 'ffd8ff', path)
   } else {
    assert.equal(data.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path)

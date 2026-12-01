@@ -16,7 +16,7 @@ DIMENSION_FIELDS = {
     'type_confirmed': ('consultation_type',), 'source_confirmed': ('client_source',),
 }
 VALUE_ALIASES = {
-    'consultation_method': {'phone': '电话', 'email': '邮件', 'online': '在线咨询', 'onsite': '上门', 'other': '其他'},
+    'consultation_method': {'phone': '电话', 'email': '邮件', 'online': '在线咨询', 'wechat': '微信', 'onsite': '上门', 'other': '其他'},
     'consultation_type': {
         'simple': '简单咨询', 'translation': '笔译项目', '笔译': '笔译项目',
         'interpretation': '口译项目', '口译': '口译项目', 'recruitment': '招聘项目', '招聘': '招聘项目',

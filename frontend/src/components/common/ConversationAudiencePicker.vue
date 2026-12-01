@@ -13,13 +13,13 @@
 import {ref} from 'vue'
 import api from '@/api/index'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean})
+const props=defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean,audienceEndpoint:{type:String,default:'/project-delivery/audience'}})
 defineEmits(['update:modelValue'])
 const loading=ref(false),error=ref(''),audience=ref([])
 async function load(){
  if(loading.value)return
  loading.value=true;error.value=''
- try{audience.value=(await api.get('/project-delivery/audience')).audience||[]}
+ try{audience.value=(await api.get(props.audienceEndpoint)).audience||[]}
  catch(reason){error.value='会话补充 @ 名单加载失败：'+getLocalizedErrorMessage(reason,'请重试')}
  finally{loading.value=false}
 }

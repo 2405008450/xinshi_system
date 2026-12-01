@@ -25,6 +25,7 @@ import statement_pending_tasks as pending_tasks
 import statement_access as access
 from translation_document_requirements import StatementScope, matches_statement_scope
 from invoice_parties import SUBJECTS
+from statement_subjects import subject_key as resolve_statement_subject, company_name as statement_company_name
 from translation_payment_confirmation import PaymentConfirmationWrite
 from translation_payment_service import PaymentWrite
 import translation_statement_number as statement_number
@@ -235,14 +236,15 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     number=document_status.number(board) if board.get('settlement_scope')!='special' else None
     period_label=(billing_period_name(months[0],number) if len(months)==1 else f"{'、'.join(months)} · 第 {number} 期") if number else ''
     private_settings=source.private_statement_settings_available()
-    subject_key=next((key for key,(_,company) in SUBJECTS.items() if company==fields['company']),None)
-    return dict(company=fields['company'],title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
+    subject_key=resolve_statement_subject(fields['company'],fields.get('subject_key'))
+    company=statement_company_name(fields['company'],subject_key)
+    return dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
                 subject_key=subject_key,
                 sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=period_label or fields.get('billing_label') or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,
                 settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
-                stamp_image=(fields.get('stamp_image') or source.default_stamp(fields['company'] if fields['company'] in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included'])
+                stamp_image=(fields.get('stamp_image') or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included'])
 
 
 def board_issue_dates(db,row):
@@ -353,8 +355,8 @@ def invoice_subjects_by_order(db, client_id, *, special=False):
     payload = scoped_payload(db, row.payload, 'special') if special else row.payload
     for board in payload['boards']:
         fields=board['fields']
-        key=fields.get('subject_key')
-        if key in SUBJECTS and SUBJECTS[key][1]==fields['company']:
+        key=resolve_statement_subject(fields.get('company'),fields.get('subject_key'))
+        if key in SUBJECTS:
             boards[board['id']]=key
     subjects={}
     for task in payload['tasks'].values():
@@ -1212,8 +1214,10 @@ def import_months(data:ImportRequest,mode:Literal['parents','all','children']='c
         if pending_tasks.pending(before['tasks'].get(task_id,{})) and not pending_tasks.pending(task):
             generated[task_id]=task
     requirement_changes=mark_generated_statement_required(db,user,generated)
+    from statement_subject_sync import fill_empty_materials
+    material_changes=fill_empty_materials(db,payload,{task['board_id'] for task in generated.values() if task.get('board_id')})
     row=save(db,user,client.id,row,before,payload,'导入月份',{'months':months,'added_tasks':added,'existing_tasks_kept':existing,'excluded_tasks':excluded,'accepted_pending':accepted,
-             'statement_requirements':requirement_changes},
+             'statement_requirements':requirement_changes,'company_materials':material_changes},
              generation=(generation_request,mode,generated) if generated else None)
     return {**serialize(row,mode,user=user,db=db,settlement_scope=data.settlement_scope),'imported':added,'existing':existing,'excluded':excluded,'accepted_pending_count':len(accepted),'generation_saved':bool(generated)}
 

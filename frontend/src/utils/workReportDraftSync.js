@@ -1,0 +1,60 @@
+// 同一账号、同一报告日期的主页面和项目弹窗共享草稿。
+export const REPORT_DRAFT_CHANGED = 'work-report-draft-changed'
+const clone = value => JSON.parse(JSON.stringify(value))
+const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const rowKey = row => row.display_metadata?._feedback_key || row.id ||
+  (row.display_metadata?.personal_task_id && `operation:${row.display_metadata.personal_task_id}`) || JSON.stringify(row)
+
+function mergeRows(base = [], current = [], incoming = []) {
+  const previous = new Map(base.map(row => [rowKey(row), row]))
+  const local = new Map(current.map(row => [rowKey(row), row]))
+  const remote = new Map(incoming.map(row => [rowKey(row), row]))
+  const result = []
+  for (const [key, row] of local) {
+    const old = previous.get(key)
+    // 另一窗口删除的旧行不复活；当前窗口修改过的行仍保留。
+    if (old && !remote.has(key) && equal(old, row)) continue
+    result.push(old && equal(old, row) && remote.has(key) ? remote.get(key) : row)
+  }
+  for (const [key, row] of remote) {
+    if (!local.has(key) && !previous.has(key)) result.push(row)
+  }
+  return result
+}
+
+export function mergeReportDrafts(base, current, incoming) {
+  if (!incoming || incoming.report_date !== current.report_date) return clone(current)
+  if (!base) return clone(incoming)
+  const result = Object.fromEntries(Object.entries(incoming).filter(([key])=>!key.startsWith('_')))
+  for (const key of Object.keys(current)) {
+    if (key.startsWith('_')) continue
+    if (key === 'items' || key === 'unfinished_tasks') result[key] = mergeRows(base[key], current[key], incoming[key])
+    else if (!equal(current[key], base[key])) result[key] = current[key]
+  }
+  return clone(result)
+}
+
+// 云端冲突恢复使用双方共同读取的旧版本比较，不能把本机版本强写回云端。
+export function reconcileReportDrafts(base, local, remote, choice = 'local') {
+  if (!local || !remote || local.report_date !== remote.report_date) throw new Error('草稿日期不一致，无法合并')
+  const conflicts = [], result = { report_date: local.report_date }
+  const select = (old, mine, theirs, label) => {
+    if (equal(mine, theirs) || equal(theirs, old)) return mine
+    if (equal(mine, old)) return theirs
+    conflicts.push(label)
+    return choice === 'remote' ? theirs : mine
+  }
+  for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    if (key.startsWith('_') || key === 'report_date') continue
+    if (key === 'items' || key === 'unfinished_tasks') {
+      const rows = value => new Map((value || []).map(row => [rowKey(row), row]))
+      const old = rows(base?.[key]), mine = rows(local[key]), theirs = rows(remote[key])
+      result[key] = []
+      for (const id of new Set([...mine.keys(), ...theirs.keys(), ...old.keys()])) {
+        const row = select(old.get(id), mine.get(id), theirs.get(id), `${key === 'items' ? '工作任务' : '未完成任务'}：${mine.get(id)?.task_name || theirs.get(id)?.task_name || mine.get(id)?.progress_content || theirs.get(id)?.progress_content || id}`)
+        if (row !== undefined) result[key].push(row)
+      }
+    } else result[key] = select(base?.[key], local[key], remote[key], ({dinner:'晚餐记录',supplemental_note:'补充说明',idle_minutes:'空闲时间',idle_declaration_confirmed:'空闲时间声明',amending:'修订状态'})[key] || key)
+  }
+  return { draft: clone(result), conflicts }
+}

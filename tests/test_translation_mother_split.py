@@ -38,6 +38,43 @@ def test_bulk_creation_offsets_all_new_files(case):
     assert [row.sub_order_no.rsplit('.',1)[1] for row in children]==['002','003']
 
 
+def test_preserve_parent_when_existing_child_is_renumbered(case):
+    from translation_mother_split import preserve_original
+    db,user,crud=case
+    parent=root(case)
+    child=crud.create_sub_order(db,TranslationSubOrderCreate(parent_project_id=parent.id,
+        sub_project_name='第二批.docx',word_count_matrix={'company':{'words':20}},created_by=user.id))
+    child.sub_order_no=parent.order_no+'.002';db.flush()
+    first=preserve_original(db,parent,user.id,existing_child=child,original_matrix={'company':{'words':100}})
+    assert first.sub_order_no==parent.order_no+'.001'
+    assert crud.get_sub_order(db,first.id).word_count_matrix['company']['words']==100
+    assert crud.get_sub_order(db,child.id).word_count_matrix['company']['words']==20
+    assert crud.get_translation_project(db,parent.id).word_count_matrix['company']['words']==100
+
+
+def test_existing_child_split_requires_independent_parent_workload(case):
+    from translation_mother_split import preserve_original
+    db,user,crud=case
+    parent=root(case)
+    child=crud.create_sub_order(db,TranslationSubOrderCreate(parent_project_id=parent.id,
+        sub_project_name='第二批.docx',word_count_matrix={'company':{'words':20}},created_by=user.id))
+    with pytest.raises(ValueError,match='独立工作量'):
+        preserve_original(db,parent,user.id,existing_child=child)
+
+
+def test_review_uses_current_child_name_and_keeps_original_snapshot(case):
+    db,user,crud=case;parent=root(case)
+    crud.create_sub_order(db,TranslationSubOrderCreate(parent_project_id=parent.id,sub_project_name='新增.pdf',created_by=user.id,preserve_original_file=True))
+    parent=crud.get_translation_project(db,parent.id)
+    first=next(row for row in parent.sub_orders if row.sub_order_no.endswith('.001'))
+    first.sub_project_name='留学文件.zip';db.commit()
+    review=crud.get_translation_project(db,parent.id).mother_split_review
+    assert review['original_name']=='原文件.docx'
+    assert review['first_sub_order_no']==parent.order_no+'.001'
+    assert review['first_sub_order_name']=='留学文件.zip'
+    assert review['required']
+
+
 def test_no_extension_and_already_hierarchical_mother_do_not_convert(case):
     from translation_mother_split import TranslationMotherSplit
     db,user,crud=case;parent=root(case,'汇总项目')

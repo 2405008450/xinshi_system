@@ -135,6 +135,9 @@ class CreateProjectFromConsultationRequest(BaseModel):
 
 
 class ConsultationConfirmationFields(BaseModel):
+    send_project_chat: bool = False
+    chat_request_key: Optional[UUID] = None
+    chat_audience: List[str] = Field(default_factory=list,max_length=1000)
     project_name: Optional[str] = Field(default=None, max_length=255)
     expected_order_no: str = Field(min_length=1, max_length=50)
     subject_prefix: Optional[str] = Field(default=None, max_length=50)
@@ -154,6 +157,9 @@ class ConsultationConfirmationPreviewRequest(BaseModel):
     consultation_id: Optional[UUID] = None
     consultation_type: str = Field(min_length=1, max_length=50)
     client_id: Optional[UUID] = None
+    sub_client_id: Optional[UUID] = None
+    sub_client_name: Optional[str] = Field(default=None,max_length=255)
+    sub_client_short_name: Optional[str] = Field(default=None,max_length=100)
     client_short_name: Optional[str] = Field(default=None, max_length=100)
     manager_contact: Optional[str] = Field(default=None, max_length=100)
     project_name: Optional[str] = Field(default=None, max_length=255)
@@ -293,6 +299,9 @@ def validate_simple_consultation(payload, existing=None) -> None:
 
 
 def validate_consultation_required_fields(payload, existing=None) -> None:
+    people=_consultation_value(payload,'contact_people',existing) or []
+    if not _clean_text(_consultation_value(payload,'contact_name',existing)) and not any(_clean_text(person.get('name') if isinstance(person,dict) else getattr(person,'name',None)) for person in people):
+        raise ValueError('请填写客户联系人姓名，联系方式可选填')
     consultation_type = (_consultation_value(payload, "consultation_type", existing) or "").strip()
     if consultation_type in CORE_REQUIRED_PROJECT_TYPE_VALUES:
         required_fields = (
@@ -496,6 +505,9 @@ def _confirmation_preview_values(
             else getattr(existing_project, "source_file_name", None)
             or getattr(existing_project, "project_name", None) or ""
         )
+        draft = intake_values.get('translation_draft') or {}
+        if draft:
+            project_name = getattr(existing_project, 'source_file_name', None) or draft.get('source_file_name') or project_name
     customer_order_no = (
         _clean_text(payload.customer_order_no)
         if project_type != "translation"
@@ -527,6 +539,12 @@ def _confirmation_preview_values(
         **translation_mail_values,
     }
     if project_type == "translation":
+        # 咨询可以先建项目，未提交真实文件名时正文不使用业务摘要冒充文件名。
+        from consultation_translation_draft import mail_values,KEY
+        if intake_values.get(KEY):
+            source.update(mail_values(db,intake_values,sub_client_id=payload.sub_client_id or getattr(consultation,'sub_client_id',None)))
+            if not source.get('sub_client_name'):source['sub_client_name']=payload.sub_client_name
+            if not source.get('sub_client_short_name'):source['sub_client_short_name']=payload.sub_client_short_name
         source["source_file_name"] = project_name or None
         source["customer_order_no"] = (
             _clean_text(payload.customer_order_no) or getattr(existing_project, "customer_order_no", None)
@@ -558,7 +576,7 @@ def _confirmation_preview_values(
     return {
         "project_type": project_type,
         "order_no": order_no,
-        "existing_project_id": str(existing_project.id) if existing_project else None,
+        "existing_project_id": str(existing_project.id) if getattr(existing_project,'id',None) else None,
         "client_short_name": _clean_text(client_short_name) or None,
         "manager_contact": _clean_text(manager_contact) or None,
         "project_name": project_name,
@@ -590,6 +608,10 @@ def _confirm_consultation_project(
     current_user: Optional[AppUser] = None,
 ):
     confirmation_project_type = _confirmation_project_type(consultation.consultation_type)
+    if confirmation.send_project_chat and confirmation_project_type != 'translation':
+        raise ValueError('此会话发送入口仅适用于笔译项目')
+    if confirmation.send_project_chat and not confirmation.chat_request_key:
+        raise ValueError('缺少本次会话发送标识，请重新确认')
     next_project_name = _clean_text(confirmation.project_name) or getattr(consultation, "project_name", None)
     next_customer_order_no = _clean_text(confirmation.customer_order_no) or getattr(consultation, "customer_order_no", None)
     next_project_intake = (
@@ -601,10 +623,15 @@ def _confirm_consultation_project(
             else (getattr(consultation, "project_intake", None) or {})
         )
     )
+    if confirmation_project_type == 'translation':
+        from consultation_translation_draft import preserve
+        next_project_intake=preserve(getattr(consultation,'project_intake',None),next_project_intake)
+        next_project_name=(next_project_intake.get('translation_draft') or {}).get('source_file_name') or next_project_name
     preview_request_data = dict(
         consultation_id=consultation.id,
         consultation_type=consultation.consultation_type,
         client_id=consultation.client_id,
+        sub_client_id=getattr(consultation,'sub_client_id',None),
         client_short_name=getattr(consultation, "client_short_name", None),
         project_name=next_project_name,
         subject_prefix=confirmation.subject_prefix,
@@ -660,11 +687,13 @@ def _confirm_consultation_project(
         translation_project = db.query(TranslationProject).filter(
             TranslationProject.consultation_id == consultation.id
         ).first()
+        draft = next_project_intake.get('translation_draft') or {}
         try:
             next_project_name = normalize_translation_file_name(
-                confirmation.project_name if "project_name" in confirmation.model_fields_set
+                (getattr(translation_project, 'source_file_name', None) or draft.get('source_file_name')) if draft
+                else confirmation.project_name if "project_name" in confirmation.model_fields_set
                 else getattr(translation_project, "source_file_name", None) or preview["project_name"],
-                allow_missing_extension=bool(getattr(translation_project, "sub_orders", [])),
+                allow_missing_extension=bool(draft.get('folder_import') or getattr(translation_project, "sub_orders", [])),
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={
@@ -719,8 +748,9 @@ def _confirm_consultation_project(
                 project.project_status = PROJECT_CONFIRMED_STATUS
             db.flush()
         else:
+            from consultation_translation_draft import project_values
             project_data = TranslationProjectCreate(
-                project_name=preview["project_name"],
+                **project_values(next_project_intake),
                 task_type=consultation_task_type_label(consultation.consultation_type),
                 consultation_id=consultation.id,
                 client_id=consultation.client_id,
@@ -730,6 +760,8 @@ def _confirm_consultation_project(
                 project_status=PROJECT_CONFIRMED_STATUS,
                 email_subject_preview=preview["email_subject_preview"],
                 created_by=created_by,
+                submission_mode='normal_children' if (next_project_intake.get('translation_draft') or {}).get('folder_import') else 'normal',
+                sub_orders_reviewed=True,
             )
             project = create_translation_project(
                 db,
@@ -748,14 +780,36 @@ def _confirm_consultation_project(
             db, consultation, created_by, order_no=preview["order_no"],
             project_name=preview["project_name"], email_subject_preview=preview["email_subject_preview"],
         )
-    apply_intake(
-        db, project_type=preview["project_type"], project=project,
-        intake=confirmation.project_intake or consultation.project_intake,
-        sub_client_id=consultation.sub_client_id, contact_name=consultation.contact_name,
-        customer_order_no=consultation.customer_order_no or confirmation.customer_order_no,
-        updated_by=created_by,
-    )
+    already_converted=preview['project_type']=='translation' and bool((consultation.project_intake.get('translation_draft') or {}).get('conversion'))
+    if not already_converted:
+        apply_intake(
+            db, project_type=preview["project_type"], project=project,
+            intake=confirmation.project_intake or consultation.project_intake,
+            sub_client_id=consultation.sub_client_id, contact_name=consultation.contact_name,
+            customer_order_no=consultation.customer_order_no or confirmation.customer_order_no,
+            updated_by=created_by,
+        )
+    if preview['project_type']=='translation':
+        from consultation_translation_draft import attach_conversion
+        attach_conversion(db,consultation,project,created_by)
+        consultation.project_name=project.source_file_name
     return project, preview
+
+
+def _send_confirmation_deliveries(db,consultation,project,preview,confirmation,actor):
+    """建项已经提交；发送失败单独返回，不能误报建项失败或诱发重复建项。"""
+    mail=None;chat=None;errors=[]
+    try:mail=_send_confirmation_mail(db,consultation,project,preview,confirmation,actor)
+    except Exception:
+        db.rollback();errors.append('项目已生成，邮件发送尚未确认，请在项目中查看发送记录后重试')
+    if confirmation.send_project_chat:
+        try:
+            from translation_chat_delivery import send
+            chat=send(db,actor,project.id,confirmation.chat_request_key,confirmation.chat_audience,
+                UUID(mail['id']) if mail and mail.get('status')=='sent' else None)
+        except Exception as exc:
+            db.rollback();errors.append('项目已生成，会话发送未完成：'+str(getattr(exc,'detail','请到笔译项目中重试发送')))
+    return mail,chat,errors
 
 
 def _send_confirmation_mail(
@@ -801,6 +855,19 @@ def _attach_linked_project_ids(db: Session, consultation):
     return consultation
 
 
+@router.get('/translation-folder/tree',dependencies=[Depends(require_any_permission('consultations:write'))])
+def inspect_consultation_translation_folder(storage_path:str):
+    from translation_folder_orders import inspect_tree
+    try:return inspect_tree(storage_path)
+    except (ValueError,OSError) as exc:raise HTTPException(400,str(exc)) from exc
+
+
+@router.get('/translation-chat/audience',dependencies=[Depends(require_any_permission('consultations:write'))])
+def consultation_chat_audience(db:Session=Depends(get_db)):
+    from project_delivery import audience_catalog
+    return audience_catalog(db)
+
+
 @router.post(
     "/confirmation-preview",
     response_model=ConsultationConfirmationPreviewResponse,
@@ -825,6 +892,7 @@ def create_confirmed_consultation(
     body: CreateConfirmedConsultationRequest,
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
+    idempotency_key: Optional[str] = Header(default=None,alias='X-Idempotency-Key',max_length=128),
 ):
     try:
         _confirmation_project_type(body.consultation.consultation_type)
@@ -832,12 +900,18 @@ def create_confirmed_consultation(
         confirmed_payload = body.consultation.model_copy(
             update={"status": CONSULTATION_CONFIRMED_STATUS}
         )
-        consultation = create_consultation(
-            db,
-            confirmed_payload,
-            commit=False,
-            actor=current_user,
-        )
+        existing = db.query(Consultation).filter_by(idempotency_key=idempotency_key).first() if isinstance(idempotency_key, str) else None
+        if existing is not None:
+            capture = (existing.project_intake or {}).get(report_capture.CAPTURE_KEY, {})
+            owner_id = capture.get('owner_id') or (str(existing.editor_id) if existing.editor_id else None)
+            if owner_id != str(current_user.id) or existing.consultation_type != confirmed_payload.consultation_type:
+                raise HTTPException(status_code=409, detail='咨询提交标识已被使用')
+            consultation = existing
+        else:
+            consultation = create_consultation(
+                db, confirmed_payload, commit=False, actor=current_user,
+                idempotency_key=idempotency_key if isinstance(idempotency_key, str) else None,
+            )
         project, preview = _confirm_consultation_project(
             db,
             consultation,
@@ -845,9 +919,9 @@ def create_confirmed_consultation(
             current_user.id,
             current_user=current_user,
         )
-        report_capture.mark_pending(consultation, current_user)
+        if not existing:report_capture.mark_pending(consultation, current_user)
         db.commit()
-        mail = _send_confirmation_mail(
+        mail, chat, delivery_errors = _send_confirmation_deliveries(
             db, consultation, project, preview, body.confirmation, current_user
         )
         saved = _attach_linked_project_ids(
@@ -860,6 +934,8 @@ def create_confirmed_consultation(
             "order_no": project.order_no,
             "email_subject_preview": preview["email_subject_preview"],
             "mail": mail,
+            "chat": chat,
+            "delivery_errors": delivery_errors,
         }
     except HTTPException:
         db.rollback()
@@ -915,7 +991,7 @@ def update_confirmed_consultation(
             current_user=current_user,
         )
         db.commit()
-        mail = _send_confirmation_mail(
+        mail, chat, delivery_errors = _send_confirmation_deliveries(
             db, consultation, project, preview, body.confirmation, current_user
         )
         saved = _attach_linked_project_ids(
@@ -928,6 +1004,8 @@ def update_confirmed_consultation(
             "order_no": project.order_no,
             "email_subject_preview": preview["email_subject_preview"],
             "mail": mail,
+            "chat": chat,
+            "delivery_errors": delivery_errors,
         }
     except HTTPException:
         db.rollback()
@@ -1318,8 +1396,9 @@ def create_project_from_consultation(
             detail="客户简称缺失，无法按规则生成项目名称",
         )
 
+    from consultation_translation_draft import project_values
     project_data = TranslationProjectCreate(
-        project_name=project_name,
+        **project_values(intake_values),
         task_type=CONSULTATION_TASK_TYPE_LABELS.get(
             db_consultation.consultation_type,
             db_consultation.consultation_type,
@@ -1330,11 +1409,16 @@ def create_project_from_consultation(
         customer_reception_time=db_consultation.consultation_time,
         project_status=PROJECT_CONFIRMED_STATUS,
         created_by=current_user.id,
+        submission_mode='normal_children' if (intake_values.get('translation_draft') or {}).get('folder_import') else 'normal',
+        sub_orders_reviewed=True,
     )
 
     new_project = create_translation_project(
-        db, project_data, operation_source="consultation_confirmation",
+        db, project_data, operation_source="consultation_confirmation",commit=False,
     )
+    from consultation_translation_draft import attach_conversion
+    attach_conversion(db,db_consultation,new_project,current_user.id)
+    db.commit()
     return new_project
 
 

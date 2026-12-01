@@ -52,8 +52,10 @@ export function isEmptyReportRow(row) {
   return !Object.entries(row.display_metadata || {}).some(([key, value]) => key !== '_feedback_key' && hasValue(value))
 }
 export function mergeAnnotationOperationRows(draft,server) {
-  const rows=[...draft],keys=new Set(rows.map(row=>row.display_metadata?.personal_task_id).filter(Boolean))
-  for(const row of server){const metadata=row.display_metadata||{};if(metadata.operation_source==='annotation_daily_operation'&&metadata.personal_task_id&&!keys.has(metadata.personal_task_id)){rows.push(row);keys.add(metadata.personal_task_id)}}
+  const identity=row=>row.display_metadata?._feedback_key||row.id||row.display_metadata?.personal_task_id
+  const rows=[...draft],keys=new Set(rows.flatMap(row=>[identity(row),row.id,row.display_metadata?.personal_task_id]).filter(Boolean))
+  const externalSources=new Set(['consultation_handoff','technical_development','translation_project_creation','interpretation_project_creation','annotation_project_creation','recruitment_project_creation'])
+  for(const row of server){const metadata=row.display_metadata||{},key=identity(row);if((metadata.operation_source==='annotation_daily_operation'||externalSources.has(metadata.source))&&key&&!keys.has(key)&&!keys.has(row.id)&&!keys.has(metadata.personal_task_id)){rows.push(row);[key,row.id,metadata.personal_task_id].filter(Boolean).forEach(value=>keys.add(value))}}
   return rows
 }
 export function requiresProjectIdentity(row) {return rowTypes(row).some(type=>['笔译项目','口译项目','招聘项目','标注项目'].includes(projectCategory(type)))}
