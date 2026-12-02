@@ -3,5 +3,5 @@
 import { ref } from 'vue'
 import ChatConversation from './ChatConversation.vue'
 const panel = ref(null)
-defineExpose({ openSearch: () => panel.value?.openSearch(), locate: id => panel.value?.locate(id) })
+defineExpose({ openSearch: () => panel.value?.openSearch(), locate: id => panel.value?.locate(id), addFiles:files=>panel.value?.addFiles(files) })
 </script>

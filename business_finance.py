@@ -67,7 +67,17 @@ def initial(module, project):
 def record(db,module,uid):
     project=source.owner(db,module,uid)
     row=latest(db,module,uid)
-    return SimpleNamespace(payload=deepcopy(row.after['_ledger'] if row else initial(module,project)),revision=row.after['_ledger']['revision'] if row else 0)
+    return SimpleNamespace(payload=subject_defaults(db,project,deepcopy(row.after['_ledger'] if row else initial(module,project))),revision=row.after['_ledger']['revision'] if row else 0)
+
+
+def subject_defaults(db,project,payload):
+    if payload.get('settlement',{}).get('payment_method')!='special' and not payload.get('settlement',{}).get('statement_subject_key'):
+        from statement_subject_sync import read
+        from finance_subject_sync import align
+        client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
+        key=read(db,client_id,project.sub_client_id) if client_id else None
+        if key:align(payload,key)
+    return payload
 
 
 def month(project,payload):
@@ -113,7 +123,7 @@ def records(db,module,projects):
     ranked=select(History.id,func.row_number().over(partition_by=History.project_id,order_by=(History.created_at.desc(),History.id.desc())).label('position')).where(
         History.module==module,History.project_id.in_([item.id for item in projects]),History.after['_ledger'].as_string().is_not(None)).subquery()
     values={row.project_id:row.after['_ledger'] for row in db.query(History).join(ranked,History.id==ranked.c.id).filter(ranked.c.position==1).all()}
-    return {item.id:SimpleNamespace(payload=deepcopy(values.get(item.id) or initial(module,item)),revision=(values.get(item.id) or {}).get('revision',0)) for item in projects}
+    return {item.id:SimpleNamespace(payload=subject_defaults(db,item,deepcopy(values.get(item.id) or initial(module,item))),revision=(values.get(item.id) or {}).get('revision',0)) for item in projects}
 
 
 def context(db,module,project,payload=None,stored=None):
@@ -145,9 +155,13 @@ def context(db,module,project,payload=None,stored=None):
 def append(db,module,project,payload,user):
     previous=record(db,module,project.id)
     payload=deepcopy(payload);payload['revision']=previous.revision+1
+    from finance_subject_sync import changed, align, project_changed
+    subject = changed(previous.payload, payload)
+    if subject:align(payload, subject)
     db.add(source.ProjectCustomerFinanceHistory(module=module,project_id=project.id,order_no=project.order_no,
            actor_id=user.id,actor_name=user.full_name or user.username,before={'_ledger':previous.payload},after={'_ledger':payload},created_at=business_now()))
     db.flush()
+    project_changed(db,user,module,project,previous.payload,payload)
     return payload
 
 
@@ -214,6 +228,13 @@ def payment_history(module:Module,uid:UUID,page:int=Query(1,ge=1),db=Depends(get
     return dict(items=items[(page-1)*page_size:page*page_size],total=len(items))
 
 
+def invoice_values(payload,mode):
+    values={key:payload.get('invoice',{}).get(key) for key in ('subject_key','invoice_type','buyer_index')}
+    if mode!='special' and not values['subject_key']:
+        values['subject_key']=payload.get('settlement',{}).get('statement_subject_key')
+    return values
+
+
 def invoice_scope(db,module,uid):
     project=source.owner(db,module,uid);anchor=context(db,module,project);mode=anchor['settlement_mode']
     model=source.MODELS[module]
@@ -221,7 +242,7 @@ def invoice_scope(db,module,uid):
     projects=query.order_by(model.order_no).all();saved=records(db,module,projects)
     rows=[context(db,module,item,stored=saved[item.id]) for item in projects]
     rows=[item for item in rows if (item['id']==str(uid) if mode in ('individual','special') else item['settlement_mode']==mode and item['billing_month']==anchor['billing_month'] and (mode!='sub_client' or item['sub_client_id']==anchor['sub_client_id']))]
-    items=[dict(id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**{key:item['payload'].get('invoice',{}).get(key) for key in ('subject_key','invoice_type','buyer_index')}) for item in rows]
+    items=[dict(id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**invoice_values(item['payload'],item['settlement_mode'])) for item in rows]
     total={}
     for item in items:
         if item['required']:

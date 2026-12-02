@@ -66,7 +66,7 @@ export function useAnnotationCustomerProgress({ projectId, active, busy, entryRe
     if (!form.changeNote.trim()) form.effectiveOn = draft.effectiveOn
     form.changeNote = note
     draftSource.value = draftSource.value && draft.source
-      ? { messageCount: draftSource.value.messageCount + draft.source.messageCount, senderSummary: [...new Set([...draftSource.value.senderSummary.split('、'), ...draft.source.senderSummary.split('、')])].join('、') }
+      ? { chatSources:[...(draftSource.value.chatSources||[]),...(draft.source.chatSources||[])],messageCount: draftSource.value.messageCount + draft.source.messageCount, senderSummary: [...new Set([...draftSource.value.senderSummary.split('、'), ...draft.source.senderSummary.split('、')])].join('、') }
       : draft.source || draftSource.value
     await focusEntry()
   }
@@ -85,7 +85,7 @@ export function useAnnotationCustomerProgress({ projectId, active, busy, entryRe
       const chatDelivery=beforeSave?await beforeSave():undefined
       if(beforeSave&&!chatDelivery)return
       submitting.value = true; validating.value = false
-      const payload = { ...form, effectiveOn: form.effectiveOn.replace(' ', 'T') + '+08:00', changeNote: form.changeNote.trim(), ...(chatDelivery?{chatDelivery}:{}) }
+      const payload = { ...form,chatSources:draftSource.value?.chatSources||[], effectiveOn: form.effectiveOn.replace(' ', 'T') + '+08:00', changeNote: form.changeNote.trim(), ...(chatDelivery?{chatDelivery}:{}) }
       const saved = editingId.value ? await api.updateCustomerProgress(editingId.value, { ...payload, expectedUpdatedAt: expectedUpdatedAt.value }) : await api.createCustomerProgress(projectId.value, payload)
       clearDraft(); ElMessage.success('客户进度已保存')
       // 写入成功与刷新失败分开处理，避免提示失败后重复提交已经保存的记录。

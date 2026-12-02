@@ -5,6 +5,10 @@
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" @change="query" />
       <el-button type="primary" @click="query">查询</el-button><el-button @click="selectTomorrow">明天</el-button>
       <template v-if="options.can_delegate"><el-date-picker v-model="editDate" value-format="YYYY-MM-DD" :clearable="false" aria-label="新增或编辑安排日期" /><el-button @click="openDate">明天/第二天</el-button><el-button @click="carry">沿用最近一次安排</el-button><el-button @click="emit('add-platform')">增加平台</el-button></template>
+      <div class="arrangement-date-settings"><el-popover v-model:visible="dateSettingsVisible" trigger="click" placement="bottom-end" :width="320" @show="draftDateOffset=defaultDateOffset">
+        <template #reference><el-button>设置</el-button></template>
+        <div class="arrangement-date-preference"><strong>每日安排默认日期</strong><el-radio-group v-model="draftDateOffset" aria-label="每日安排默认日期"><el-radio v-for="choice in arrangementDateChoices" :key="choice.value" :value="choice.value">{{ choice.label }}</el-radio></el-radio-group><p>按当前账号记住；保存后立即显示所选日期，下次进入时自动应用（UTC+8）。</p><div><el-button @click="dateSettingsVisible=false">取消</el-button><el-button type="primary" @click="saveDatePreference">保存设置</el-button></div></div>
+      </el-popover></div>
     </div>
     <p class="muted">每个账号每天一位负责人，多个语种和岗位统一确认完成；已完成表示当天安排已执行。沿用后可调整，保存才生效。</p>
     <div v-loading="loading">
@@ -59,8 +63,10 @@ import DevelopmentArrangementEditor from './DevelopmentArrangementEditor.vue'
 import DevelopmentArrangementDetail from './DevelopmentArrangementDetail.vue'
 import DevelopmentDemandPanel from './DevelopmentDemandPanel.vue'
 import DevelopmentArrangementProject from './DevelopmentArrangementProject.vue'
+import { arrangementDateChoices,arrangementDatePreferenceKey,readArrangementDateOffset,arrangementDefaultDate } from '@/utils/arrangementDatePreference'
 const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['add-platform'])
-const tomorrow = arrangementTomorrow(), range = ref([tomorrow,tomorrow]), editDate = ref(tomorrow)
+const defaultDateOffset=ref(readArrangementDateOffset(localStorage,props.options.user_id)),draftDateOffset=ref(defaultDateOffset.value),dateSettingsVisible=ref(false)
+const initialDate=arrangementDefaultDate(defaultDateOffset.value),range=ref([initialDate,initialDate]),editDate=ref(initialDate)
 const days = ref([]), total = ref(0), page = ref(1), pageSize=ref(20), loading = ref(false), completing = ref(false), editorRef = ref()
 const expandedDates = ref([]), demandRef = ref()
 let controller, sequence = 0
@@ -84,6 +90,12 @@ async function load(resetExpanded = true) {
   finally { if (seq === sequence) loading.value = false }
 }
 function query() { page.value = 1; if (range.value?.[0] === range.value?.[1]) editDate.value = range.value[0]; load() }
+function saveDatePreference(){
+  try{localStorage.setItem(arrangementDatePreferenceKey(props.options.user_id),JSON.stringify(draftDateOffset.value))}catch{ElMessage.error('浏览器无法保存设置，请检查本地存储权限');return}
+  defaultDateOffset.value=draftDateOffset.value;dateSettingsVisible.value=false
+  const date=arrangementDefaultDate(defaultDateOffset.value);range.value=[date,date];query()
+  ElMessage.success('默认日期已保存')
+}
 function selectTomorrow() { const tomorrow = arrangementTomorrow(); range.value = [tomorrow,tomorrow]; query() }
 async function edit(day, platform) { try { await editorRef.value.open(await api.arrangement(day.work_date), platform) } catch (e) { ElMessage.error(e.message) } }
 async function openDate() { if (editDate.value) await edit({work_date:editDate.value}) }
@@ -99,6 +111,9 @@ async function complete(day, platform, completed) {
 onMounted(load)
 onBeforeUnmount(() => { sequence++; controller?.abort() })
 </script>
+<style scoped>
+.arrangement-date-settings{margin-left:auto!important}.arrangement-date-preference{max-width:calc(100vw - 64px);display:grid;gap:12px}.arrangement-date-preference p{margin:0;font-size:12px;line-height:1.6;color:var(--el-text-color-secondary)}.arrangement-date-preference>div:last-child{display:flex;justify-content:flex-end;gap:8px}
+</style>
 <style>
 .arrangement-panel .development-filters{margin:12px 0;padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-page-bg)}.arrangement-panel .development-filters>.el-date-editor{max-width:310px}.arrangement-panel .development-filters>.el-input{width:160px}.arrangement-table .cell{white-space:normal;overflow-wrap:anywhere}.arrangement-owner,.arrangement-targets,.arrangement-linked-projects{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0}.arrangement-owner{justify-content:space-between}.arrangement-targets .el-tag{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}.arrangement-cell-remarks{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.arrangement-table small{display:block}.arrangement-panel>.muted{margin:12px 0}
 .arrangement-day-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0}.arrangement-day-heading>.el-button{margin-left:auto}.arrangement-days .el-collapse-item__header{height:auto;min-height:48px}.arrangement-day-heading{flex:1;padding-right:12px}.arrangement-day-remarks{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--el-text-color-secondary);margin:8px 0 12px}.arrangement-table .el-checkbox{height:auto;white-space:normal;align-items:flex-start}.arrangement-table .el-checkbox__label{white-space:normal;padding-left:5px}.arrangement-table .el-checkbox__input{margin-top:3px}.arrangement-table .el-tag__content{min-width:0;white-space:normal;overflow-wrap:anywhere}

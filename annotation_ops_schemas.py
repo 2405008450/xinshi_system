@@ -505,6 +505,7 @@ class AnnotationWorkflowResponse(AnnotationWorkflowWrite):
 
 
 class StatusHistoryResponse(BaseModel):
+    chat_sources: list[dict] = Field(default_factory=list)
     id: UUID
     project_id: UUID
     from_status: Optional[str] = None

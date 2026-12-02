@@ -5,6 +5,7 @@
         <WindowFrameHandles ref="workspaceFrame" :disabled="state.workspaceMaximized" @change="resizeWorkspaceRect" />
         <ChatWorkspace
           :active="workspaceVisible"
+          @add-files="files=>panelRefs.get(state.activeKey)?.addFiles?.(files)"
           @session-panel-width="sessionPanelWidth = $event"
           @session-panel-dragging="sessionPanelDragging = $event"
           :annotation-filters="annotationFilters"
@@ -94,6 +95,7 @@
         <header
           v-if="state.layout !== 'workspace'"
           class="project-chat-window__header"
+          @dragover="headerFiles($event,chatWindow.key)" @drop.capture="headerFiles($event,chatWindow.key)"
           :class="{ 'project-chat-window__header--dragging': draggingKey === chatWindow.key }"
           @mousedown="startDrag($event, chatWindow)"
           @dblclick="onHeaderDblClick($event, chatWindow)"
@@ -191,6 +193,7 @@ import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 import ChatProjectFields from './ChatProjectFields.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
@@ -479,6 +482,7 @@ const maximizeChat = (key) => {
   focusChat(key)
   openFullscreen()
 }
+const headerFiles=(event,key)=>handleChatHeaderFiles(event,files=>panelRefs.get(key)?.addFiles?.(files))
 
 const openFollowed = (session) => {
   openChat({
@@ -948,8 +952,8 @@ onBeforeUnmount(() => {
 .chat-tile-grid{position:fixed;inset:48px 0 0;display:grid;justify-content:center;gap:10px;padding:10px;overflow:hidden;box-sizing:border-box;pointer-events:auto;background:#e8edf4}
 .chat-tile-grid .project-chat-window{box-sizing:border-box;box-shadow:0 2px 8px #0f172a12}
 .chat-tile-grid .project-chat-window:focus-within{outline:2px solid #3b82f6;outline-offset:-2px}
-.chat-tile-grid .project-chat-window__header{height:102px;min-height:102px;grid-template-columns:minmax(0,1fr);grid-template-rows:24px 40px 24px;gap:2px;padding:4px 8px;flex-shrink:0;cursor:default}
-.chat-tile-grid .project-chat-window__heading{height:40px}
+.chat-tile-grid .project-chat-window__header{height:124px;min-height:124px;grid-template-columns:minmax(0,1fr);grid-template-rows:24px 62px 24px;gap:2px;padding:4px 8px;flex-shrink:0;cursor:default}
+.chat-tile-grid .project-chat-window__heading{height:62px}
 .chat-tile-grid .chat-fixed-window-controls,.chat-tile-grid .chat-header-command-row{height:24px}
 .chat-tile-grid .chat-fixed-window-controls>button,.chat-tile-grid .chat-header-command-row :deep(.el-button),.chat-tile-grid .chat-fixed-window-controls :deep(.el-button){height:24px;min-height:24px;width:28px;min-width:28px;padding:3px}
 .chat-tile-grid .project-chat-window__heading :deep(.chat-order-identity__title){height:20px;line-height:20px}

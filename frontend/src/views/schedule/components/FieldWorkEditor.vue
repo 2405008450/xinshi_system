@@ -41,11 +41,8 @@
           <span v-if="clientLookupError" class="field-work-error">{{ clientLookupError }}</span>
         </el-form-item>
         <el-form-item label="外勤打卡照片" prop="photo">
-          <div class="field-work-photo-editor" tabindex="0" aria-label="上传或粘贴外勤打卡照片" @paste="pastePhoto">
-            <el-upload accept="image/jpeg,image/png,image/webp" :auto-upload="false" :show-file-list="false"
-              :on-change="file => selectPhoto(file.raw)">
-              <el-button>{{ draft.photo || previewUrl || (record?.has_photo && !draft.remove_photo) ? '更换照片' : '上传照片' }}</el-button>
-            </el-upload>
+          <div class="field-work-photo-editor">
+            <ScreenshotPasteArea :disabled="saving" :multiple="false" label="外勤打卡照片粘贴框" :button-text="draft.photo || previewUrl || (record?.has_photo && !draft.remove_photo)?'选择文件更换照片':'选择照片文件'" @files="files=>selectPhoto(files[0])" />
             <el-button v-if="draft.photo || (record?.has_photo && !draft.remove_photo)" link type="danger" @click="removePhoto">移除照片</el-button>
             <span v-if="photoError" class="field-work-error">{{ photoError }}</span>
             <img v-if="previewUrl" :src="previewUrl" alt="外勤照片预览">
@@ -86,6 +83,7 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
 import { hasPermission } from '@/utils/permission'
 import { newFolderId } from '@/utils/annotationMaterialFolders'
+import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
 
 const props = defineProps({ record: Object })
 const emit = defineEmits(['close', 'saved'])
@@ -238,13 +236,6 @@ function selectPhoto(file) {
   setPreview(file)
 }
 
-function pastePhoto(event) {
-  const file = [...(event.clipboardData?.files || [])].find(file => file.type.startsWith('image/'))
-  if (file) {
-    event.preventDefault()
-    selectPhoto(file)
-  }
-}
 
 function removePhoto() {
   draft.photo = null

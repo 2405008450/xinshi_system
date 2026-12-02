@@ -7,9 +7,7 @@
     <div class="report-toolbar">
       <div class="toolbar-primary">
         <div class="toolbar-status">
-          <el-tag size="small" :type="report.status === 'finalized' ? 'success' : 'info'">
-            {{ report.status === 'finalized' ? '已确认' : '草稿' }}
-          </el-tag>
+          <ReportSubmissionStatus :report="report" />
           <el-tag v-if="dirtyCount" size="small" :type="reportCloud.state==='synced'?'success':'warning'">{{reportCloud.state==='synced'?'草稿已自动保存':'编辑内容待同步'}}</el-tag>
         </div>
         <span v-if="editable" class="sheet-tip">
@@ -22,14 +20,14 @@
         <el-button size="small" :disabled="loading||saving||copying" @click="openCopyPicker">复制工作报告至今日</el-button>
         <el-button v-if="editable&&!amending" size="small" :loading="loading" @click="loadReport(true)">重新汇总</el-button>
         <Teleport :to="footerTarget || 'body'" :disabled="!footerTarget">
-          <el-button v-if="editable" size="small" :type="draftOnly?'primary':'success'" :color="draftOnly?'#334155':undefined" :title="amending?'工作报告第一次保存后，仅可再修改、保存一次。':undefined" :loading="saving || validating" @click="save(!draftOnly)">{{draftOnly?'保存':amending?'保存修改':'确认报告'}}</el-button>
+          <el-button v-if="editable" size="small" :type="draftOnly?'primary':'success'" :color="draftOnly?'#334155':undefined" :title="amending?'工作报告首次提交后，仅可再修改并提交一次。':undefined" :loading="saving || validating" @click="save(!draftOnly)">{{draftOnly?'保存':amending?'提交修改':'提交报告'}}</el-button>
         </Teleport>
         <el-button v-if="report.can_amend&&!amending" size="small" type="warning" plain @click="amending=true">修改一次</el-button><el-button v-if="amending" size="small" :disabled="saving" @click="cancelAmendment">取消本次修改</el-button>
         <el-button size="small" :disabled="report.status !== 'finalized'" :loading="exporting" @click="downloadReport">导出 Excel</el-button>
       </div>
     </div>
 
-    <CollapsibleHint v-if="amending"><el-alert  title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" /></CollapsibleHint>
+    <CollapsibleHint v-if="amending"><el-alert  title="工作报告首次提交后，仅可再修改并提交一次。请核对本次修改内容后再提交。" type="info" :closable="false" /></CollapsibleHint>
     <div class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-button v-if="reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
     <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
@@ -37,7 +35,7 @@
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
     <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
     <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask">
-      <template #meal-record><ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" /></template>
+      <template #meal-record><div class="report-dinner-with-status"><ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" /><div class="report-submission-corner"><ReportSubmissionStatus :report="report" /></div></div></template>
     </DailyReportEditor>
 
     <ReportRevisionHistory v-if="report.id" :report-id="report.id" :version="report.amendment_used" />
@@ -84,7 +82,7 @@
     <ReportCopyConflictDialog ref="copyConflictRef" />
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
-      <CollapsibleHint><p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p></CollapsibleHint>
+      <CollapsibleHint><p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再提交报告。</p></CollapsibleHint>
       <el-radio-group v-model="copySourceMode" aria-label="复制来源"><el-radio value="date">指定日期的工作报告</el-radio><el-radio value="current">当前界面的工作报告</el-radio></el-radio-group>
       <p v-if="copySourceMode==='current'">当前报告日期：{{reportDate}}。复制当前界面中的任务内容；今日报告不能重复复制到今日。</p>
       <el-date-picker v-else v-model="copySourceDate" type="date" value-format="YYYY-MM-DD" :clearable="false" aria-label="复制来源日期" />
@@ -94,6 +92,7 @@
 </template>
 
 <script setup>
+import ReportSubmissionStatus from './ReportSubmissionStatus.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -158,10 +157,10 @@ const panelRoot=ref()
 const conflictBackup=ref(null)
 const reportCloud=computed(()=>cloudDraftStatus('work-report',props.reportDate))
 let conflictSyncPending=false
-watch(()=>reportCloud.value.state,state=>{if(state==='synced'&&conflictSyncPending){conflictSyncPending=false;submitNotice.value='草稿冲突已处理，合并内容已同步云端，请核对后再确认报告';submitNoticeType.value='success'}})
+watch(()=>reportCloud.value.state,state=>{if(state==='synced'&&conflictSyncPending){conflictSyncPending=false;submitNotice.value='草稿冲突已处理，合并内容已同步云端，请核对后再提交报告';submitNoticeType.value='success'}})
 const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：停止编辑400毫秒后保存本机草稿，约3秒同步云端')
 const idleTimeRef=ref()
-const report = reactive({dinner:null,idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
+const report = reactive({submission_count:0,submission_times:[],finalized_at:null,dinner:null,idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
 watch(() => report.items, items => { hasLunchWork.value = items.some(item => item.display_metadata?.lunch_overtime === true) }, { flush: 'sync' })
 
 
@@ -179,6 +178,9 @@ function applyReport(data) {
   report.user_name = data?.user_name || ''
   report.id = data?.id || null
   report.status = data?.status || 'draft'
+  report.submission_count=data?.submission_count??(report.status==='finalized'?(data?.amendment_used?2:1):0)
+  report.submission_times=data?.submission_times||[]
+  report.finalized_at=data?.finalized_at||null
   report.dinner=data?.dinner?{...data.dinner}:null
   report.unfinished_tasks=(data?.unfinished_tasks||[]).map(normalizeUnfinishedTask)
   report.supplemental_note = data?.supplemental_note || ''
@@ -189,7 +191,7 @@ function applyReport(data) {
   dirtyCount.value = 0
   supplementDirty.value = false
   nextTick(()=>{dirtyCount.value=0;supplementDirty.value=false})
-  emit('status-change', { date: props.reportDate, status: report.status })
+  emit('status-change', { date: props.reportDate, status: report.status, submission_count:report.submission_count,submission_times:report.submission_times,finalized_at:report.finalized_at })
 }
 
 function syncSheetRows() {
@@ -268,7 +270,7 @@ async function copyToToday(sourceDate){
    emit('update:report-date',today)
   }
   copyPickerVisible.value=false
-  ElMessage.success(`已追加 ${result.count} 项工作任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再确认报告`)
+  ElMessage.success(`已追加 ${result.count} 项工作任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再提交报告`)
  }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'复制未完成，请重试'))}finally{copying.value=false}
 }
 const editorContext=reactive({user_name:'',departments:[]})
@@ -442,7 +444,7 @@ function applyRecoveredSnapshot(date,snapshot){
 async function handleConflictRecovery(){
  if(saving.value||loading.value||validating.value)return
  saving.value=true
- try{cacheDraft(props.reportDate,true);await reconcileCloudDraft(props.reportDate);submissionNotice('草稿冲突已处理，合并内容已保存云端，请核对任务后再确认报告','success')}
+ try{cacheDraft(props.reportDate,true);await reconcileCloudDraft(props.reportDate);submissionNotice('草稿冲突已处理，合并内容已保存云端，请核对任务后再提交报告','success')}
  catch(error){submissionNotice(getLocalizedErrorMessage(error,'草稿冲突尚未处理，内容已保留'),'warning')}
  finally{saving.value=false}
 }
@@ -555,7 +557,7 @@ async function save(finalize) {
       submissionNotice('尚未提交：请填写空闲时间并确认声明')
       return
     }
-    if (finalize) await ElMessageBox.confirm(`报告日期：${date}。`+(amending.value?'保存后将更新已提交的工作报告，并用完本日报告的一次修改机会，修改记录对查看人可见。是否保存？':'确认后将保存并发送该日期的工作报告，接收人可在系统「查看工作报告」中查看。确认后仅有一次修订机会，是否继续？'), '确认报告', { type: 'warning' })
+    if (finalize) await ElMessageBox.confirm(`报告日期：${date}。`+(amending.value?'保存后将更新已提交的工作报告，并用完本日报告的一次修改机会，修改记录对查看人可见。是否保存？':'提交后将保存并发送该日期的工作报告，接收人可在系统「查看工作报告」中查看。首次提交后仅有一次修改机会，是否继续？'), '提交报告', { type: 'warning',confirmButtonText:amending.value?'提交修改':'提交报告',cancelButtonText:'返回核对' })
     if (date !== props.reportDate) {
       submissionNotice('报告日期已变化，请核对当前日期后重新提交')
       return
@@ -620,3 +622,5 @@ defineExpose({prepareClose(){if(saving.value||validating.value)return false;cach
 <style scoped>.report-autosave-state{font-size:12px;color:#64748b;margin:8px 0}</style>
 
 <style scoped>.unfinished-content{padding:12px}.unfinished-content>.sheet-tip{margin-bottom:10px}</style>
+
+<style scoped>.report-dinner-with-status{display:flex;flex-direction:column;gap:10px;min-height:100%;height:100%;box-sizing:border-box}.report-submission-corner{display:flex;justify-content:flex-end;margin-top:auto;padding-top:4px}</style>

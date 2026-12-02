@@ -61,7 +61,7 @@ def title_without_date(payload):
     return re.sub(r'^\s*'+date+r'(?:\s*[（(](?:上午|下午|全天|晚上|早上)[）)])?\s*[-—:：]?\s*', '', name).strip() or name
 
 
-def build_release(payload, directions, office):
+def build_release(payload, directions, office, lines=None):
     count = sum(item.required_count or 0 for item in payload.language_directions)
     cities = interpretation_cities(payload)
     city = '、'.join(cities) or 'XXXX'
@@ -74,26 +74,18 @@ def build_release(payload, directions, office):
     for period in payload.time_ranges:
         start,end=business_datetime(period.scheduled_start),business_datetime(period.scheduled_end)
         times.append(start.strftime('%Y年%m月%d日 %H:%M')+'—'+end.strftime('%H:%M' if start.date()==end.date() else '%Y年%m月%d日 %H:%M'))
-    return f"""{title_without_date(payload)}（{company}）
-
-{staffing}
-项目时间：{'；'.join(times)}
-项目地点：{city}
-领域/行业/产品：{payload.interpretation_domain}
-工作内容：{payload.task_description}
-应聘要求：{languages}口译流利，临场应变能力强。XXXXXXXXX优先考虑；居住在{city}及周边地区的优先考虑。
-
-🙏投递格式：
-
-#没有这边微信的（号满）-请优先投邮箱hr4@xinshifanyi.com.cn：
-
-简历 ➕"姓名+现居地 +可看看优惠的-报价xx元 一天 项目总计 ，其他费用如有说明；是否全含   +有没有做过相关的-请备注说明个人情况/经验背景等--这边提交   +Telephone请附一起   +{payload.project_name}（{company}招募）+兼职来源+相关证书如有(毕业学位双证、语言水平证明之类等）”
-
-🌹咨询联系：优先投递邮箱（高效）👉hr4@xinshifanyi.com.cn，谢谢！！
-
-🌹已加 口译微信的HR1-Alice//HR2-Mary微信的（号满），直接投递，不要重复添加！！{{没有前面2个的-其他临时储备沟通微信HR4-Emma（微信17324319719//Geeksbin）-注意备注语种名字和咨询兼职项目}}
-
-信实翻译公司深耕口译领域十余载，专业覆盖国际会议口译、同声传译、同传设备租赁、交替传译、商务口译五大核心场景。公司持有ISO三大国际权威认证，核心译员均具备CATTI一级资质及3年以上全职经验，曾为众多全球500强企业国际会议提供稳定口译支持。依托“会前-会中-会后”闭环服务，精准把控行业术语，保障跨语言沟通零误差，是企业国际化沟通的信赖之选。"""
+    from interpretation_release_format import DEFAULT_ROWS, render_release
+    multiple = len(payload.language_directions) > 1
+    values = {
+        '项目标题': title_without_date(payload), '完整项目名称': payload.project_name,
+        '公司名称': company, '项目语言': languages,
+        '需求人数行': '' if multiple else f'需求人数：{count}人',
+        '项目语言行': '' if multiple else f'项目语言：{languages}',
+        '多方向人数行': staffing if multiple else '',
+        '项目时间': '；'.join(times), '项目地点': city,
+        '领域行业产品': payload.interpretation_domain, '工作内容': payload.task_description,
+    }
+    return render_release(DEFAULT_ROWS if lines is None else lines, values)
 
 router = APIRouter(prefix='/projects/interpretation-demand-release', tags=['interpretation-demand-release'])
 
@@ -110,6 +102,7 @@ def generate(payload: DemandReleaseRequest, db: Session = Depends(get_db)):
         raise HTTPException(422,'请填写各口译方向的需求人数')
     directions = [' ↔ '.join(catalog[language] for language in direction.language_ids) for direction in payload.language_directions]
     office = choose_office(db,payload.request_key,payload.locations)
-    content = build_release(payload,directions,office)
+    from interpretation_release_format import saved_lines
+    content = build_release(payload,directions,office,saved_lines(db))
     db.commit()
     return {'content':content,'office':office}

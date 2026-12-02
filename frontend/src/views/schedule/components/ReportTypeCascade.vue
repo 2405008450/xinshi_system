@@ -9,7 +9,7 @@
      <el-checkbox v-else-if="node.value" :model-value="modelValue.includes(node.value)" :aria-label="node.path.join(' / ')" @update:model-value="checked=>emit('toggle',node.value,checked)" />
      <span v-else class="cascade-checkbox-space" />
      <button type="button" class="cascade-node-label" :aria-label="node.children.length?`展开${node.path.join(' / ')}下级`:node.path.join(' / ')" :aria-expanded="node.children.length?active[level]===node.key:undefined" @click="select(node,level)">{{node.label}}<small v-if="node.hidden">{{node.ownHidden?'已隐藏':'上级已隐藏'}}</small><span v-if="node.children.length" aria-hidden="true">›</span></button>
-     <el-button v-if="removable&&node.value&&!managing" link type="danger" :aria-label="`移出常见：${node.path.join(' / ')}`" title="移出常见" @click="emit('remove',node.value)">×</el-button>
+     <el-button v-if="removable&&node.value&&!managing" link type="danger" :aria-label="`移出常用：${node.path.join(' / ')}`" title="移出常用" @click="emit('remove',node.value)">×</el-button>
     </div>
     <span v-if="!column.length" class="cascade-empty">暂无可见选项</span>
    </section>

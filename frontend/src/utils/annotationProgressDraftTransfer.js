@@ -7,6 +7,7 @@ export function combineAnnotationProgressDrafts(existing, incoming) {
   if (changeNote.length > 10000) throw new Error('合并后的具体进度超过 10000 字，请先整理内容；两边草稿均已保留')
   const sources = [existing.source, incoming.source].filter(Boolean)
   const source = sources.length ? {
+    ...(sources.some(item=>item.chatSources?.length)?{chatSources:sources.flatMap(item=>item.chatSources||[])}:{}),
     messageCount: sources.reduce((total, item) => total + item.messageCount, 0),
     senderSummary: [...new Set(sources.flatMap((item) => String(item.senderSummary || '').split('、')).filter(Boolean))].join('、'),
   } : null

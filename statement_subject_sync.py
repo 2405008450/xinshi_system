@@ -39,7 +39,7 @@ def apply(db, payload, subject_key, sub_client_id=None, *, only_new=False):
         # 切换主体时不能沿用另一主体的银行账号或印章。
         fields.update({key: '' for key in source.PRIVATE_STATEMENT_FIELDS})
     for board in payload['boards']:
-        if board.get('settlement_scope')=='special':continue
+        if board.get('settlement_scope')=='special' or board.get('status')=='void':continue
         if str(board.get('sub_client_id') or 'client') == scope:
             if not only_new or board['fields'].get('subject_key') != subject_key:
                 board['fields'].update(fields)
@@ -57,6 +57,11 @@ def write(db, user, client_id, subject_key, sub_client_id=None):
             'before': before.get(KEY, {}).get(str(sub_client_id or 'client')),
             'after': subject_key,
         }, commit=False)
+    from finance_subject_sync import synchronize
+    import customer_statements as source
+    effective_key=subject_key or resolve_subject(source.statement_company_settings(db)[1])
+    if effective_key:
+        synchronize(db,user,client_id,effective_key,sub_client_id,translation_payload=payload,keep_translation_default=subject_key is None)
 
 
 def apply_defaults(db, payload):

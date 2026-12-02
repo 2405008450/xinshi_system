@@ -1,6 +1,6 @@
 <template>
   <main class="desktop-chat project-chat-dock">
-    <header><div><strong>{{ title }}</strong><small>{{ subtitle }}</small></div><el-button text @click="panel?.openSearch?.()">聊天记录</el-button><el-button text @click="minimize">最小化</el-button><el-button text @click="close">关闭置顶</el-button></header>
+    <header @dragover="headerFiles" @drop.capture="headerFiles"><div><strong>{{ title }}</strong><small>{{ subtitle }}</small></div><el-button text @click="panel?.openSearch?.()">聊天记录</el-button><el-button text @click="minimize">最小化</el-button><el-button text @click="close">关闭置顶</el-button></header>
     <component :is="conversation" ref="panel" :project-id="projectId" :project-type="kind" :room-title="title" active conversation-mode compact :always-enabled="kind==='annotation'"/>
     <FilePreviewHost/>
   </main>
@@ -14,7 +14,9 @@ import ProjectChatPanel from '@/components/ProjectChatPanel.vue'
 import DiscussionConversation from '@/components/chat/DiscussionConversation.vue'
 import DirectChat from '@/components/chat/DirectChat.vue'
 import FilePreviewHost from '@/components/common/FilePreviewHost.vue'
+import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 const route=useRoute(),panel=ref()
+const headerFiles=event=>handleChatHeaderFiles(event,files=>panel.value?.addFiles?.(files))
 const kind=computed(()=>route.params.kind),projectId=computed(()=>route.params.id)
 const title=computed(()=>String(route.query.title||'会话')),subtitle=computed(()=>String(route.query.subtitle||''))
 const conversation=computed(()=>({annotation:AnnotationGroupChat,translation:ProjectChatPanel,discussion:DiscussionConversation,direct:DirectChat})[kind.value])

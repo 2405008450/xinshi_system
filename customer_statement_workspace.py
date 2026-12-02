@@ -1483,6 +1483,9 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
         fields.update(values)
         from statement_subject_sync import apply
         if board.get('settlement_scope')!='special':apply(db,payload,subject_key,board.get('sub_client_id'))
+        if board.get('settlement_scope')!='special':
+            from finance_subject_sync import synchronize
+            synchronize(db,user,client_id,subject_key,board.get('sub_client_id'),translation_payload=payload)
         label='调整公司主体并同步客户设置'
     elif request.action=='edit_document':
         for edit in data.get('rows',[]):
@@ -1578,7 +1581,8 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
         if history.action=='跨客户对账单调配':raise HTTPException(422,'跨客户操作涉及多方账单，请通过跨客户调配移回；不能单独恢复一方版本')
         payload=copy.deepcopy(history.before)
         from sub_client_finance import DOCUMENT_SETTINGS, PERIOD_PARTIES
-        for key in (PERIOD_PARTIES, DOCUMENT_SETTINGS):
+        from statement_subject_sync import KEY as SUBJECT_DEFAULTS
+        for key in (PERIOD_PARTIES, DOCUMENT_SETTINGS, SUBJECT_DEFAULTS):
             if key in before:
                 payload[key] = before[key]
             else:
@@ -1594,6 +1598,13 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
                     else:board['fields'].pop(key,None)
         label='恢复历史版本';changes={'restored_before_revision':history.revision}
         access.require(db,user,access.content_clients(client_id,payload),'edit_content')
+    if request.action in ('edit_board','edit_document') and data.get('fields',{}).get('company'):
+        board=board_by_id(payload,data.get('board_id'))
+        if board.get('settlement_scope')!='special':
+            from statement_subjects import subject_key as resolve_subject
+            subject=resolve_subject(data['fields']['company'])
+            from finance_subject_sync import synchronize
+            if subject:synchronize(db,user,client_id,subject,board.get('sub_client_id'),translation_payload=payload)
     row=save(db,user,client_id,row,before,payload,label,changes)
     return serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope)
 

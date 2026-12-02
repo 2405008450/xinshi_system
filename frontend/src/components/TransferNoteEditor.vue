@@ -6,17 +6,7 @@
       @update:model-value="patch({ contentJson: $event })"
       @update:plain-text="patch({ content: $event })"
     />
-    <div class="attachment-row">
-      <el-upload
-        :show-file-list="false"
-        :http-request="handleUpload"
-        accept="image/jpeg,image/png,image/gif,image/webp"
-        multiple
-      >
-        <el-button :loading="uploading" :disabled="attachments.length >= 9">添加图片</el-button>
-      </el-upload>
-      <span class="attachment-tip">支持 JPEG、PNG、GIF、WebP，单张不超过 10MB</span>
-    </div>
+    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" accept="image/jpeg,image/png,image/gif,image/webp" label="交接截图粘贴框" hint="支持 JPEG、PNG、GIF、WebP，单张不超过 10MB，最多9张" @files="addImages" />
     <div v-if="attachments.length" class="attachment-tags">
       <el-tag
         v-for="attachment in attachments"
@@ -36,6 +26,8 @@ import { ElMessage } from 'element-plus'
 import RichTextComposer from '@/components/RichTextComposer.vue'
 import { uploadProjectChatAttachment } from '@/api/projectChat'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
+import { screenshotFileError } from '@/utils/screenshotFiles'
 
 const props = defineProps({
   modelValue: {
@@ -53,20 +45,20 @@ const patch = (value) => {
 }
 
 const handleUpload = async ({ file }) => {
+  const error=screenshotFileError(file,['image/jpeg','image/png','image/gif','image/webp'],10*1024*1024)
+  if(error){ElMessage.warning(error);return}
   if (attachments.value.length >= 9) {
     ElMessage.warning('每次交接最多添加 9 张图片')
     return
   }
-  uploading.value = true
   try {
     const attachment = await uploadProjectChatAttachment(file)
     patch({ attachments: [...attachments.value, attachment] })
   } catch (error) {
     ElMessage.error(getLocalizedErrorMessage(error, '图片上传失败'))
-  } finally {
-    uploading.value = false
   }
 }
+async function addImages(files){if(uploading.value)return;uploading.value=true;try{for(const file of files)await handleUpload({file})}finally{uploading.value=false}}
 
 const removeAttachment = (attachmentId) => {
   patch({ attachments: attachments.value.filter(item => item.id !== attachmentId) })

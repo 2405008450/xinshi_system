@@ -231,6 +231,10 @@ def store_oral(db, user, scope, target, payload, row=None):
     import interpretation_customer_finance as oral
     row = row or oral.record(db, scope, target)
     before = deepcopy(row.payload) if row else {}
+    payload = deepcopy(payload)
+    from finance_subject_sync import changed, align, project_changed
+    subject = changed(before, payload) if scope == 'project' else None
+    if subject:align(payload, subject)
     if row is None:
         row = oral.InterpretationCustomerFinance(**{scope+'_id': target}, revision=0, payload={})
         db.add(row); db.flush()
@@ -238,6 +242,8 @@ def store_oral(db, user, scope, target, payload, row=None):
     db.add(oral.InterpretationCustomerFinanceHistory(finance_id=row.id, revision=row.revision,
         actor_id=user.id, actor_name=user.full_name or user.username, before=before, after=deepcopy(payload)))
     db.flush()
+    if scope == 'project':
+        project_changed(db,user,'interpretation',oral.owner(db,'project',target),before,payload)
     return row
 
 

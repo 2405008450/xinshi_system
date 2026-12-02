@@ -117,7 +117,7 @@
             </AppForm>
             <h4>进度修改记录</h4>
             <el-empty v-if="!activity.progress_history.length" description="暂无修改记录" :image-size="60" />
-            <article v-for="record in activity.progress_history" :key="record.id" class="history-record"><div><strong>{{ record.previous_percentage }}% → {{ record.percentage }}%</strong><span>{{ record.author_name }} · {{ formatTime(record.created_at) }}</span></div><p v-if="record.content">{{ record.content }}</p><p v-if="record.reason">修改原因：{{ record.reason }}</p></article>
+            <article v-for="record in activity.progress_history" :key="record.id" class="history-record"><div><strong>{{ record.previous_percentage }}% → {{ record.percentage }}%</strong><span>{{ record.author_name }} · {{ formatTime(record.created_at) }}</span></div><ChatSavedContent v-if="record.content" :text="record.content" :sources="record.chat_sources"/><p v-if="record.reason">修改原因：{{ record.reason }}</p></article>
           </template>
           <template v-else>
             <AppForm ref="feedbackForm" :model="feedback" :rules="feedbackRules" label-position="top"><el-form-item label="反馈意见" prop="content"><el-input v-model="feedback.content" type="textarea" :rows="4" maxlength="30000" placeholder="填写反馈意见，保存后自动记录反馈人和时间" /></el-form-item></AppForm>
@@ -163,6 +163,7 @@ import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
+import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import DevelopmentReportDialog from './DevelopmentReportDialog.vue'
@@ -184,7 +185,7 @@ import { useChatSessionCategories } from '@/composables/useChatSessionCategories
 
 const WorkReportHelp=defineAsyncComponent(()=>import('@/views/schedule/components/WorkReportHelp.vue'))
 const reportHelpVisible=ref(false)
-const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean, initialContent: { type: String, default: '' } })
+const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean,initialChatSources:{type:Array,default:()=>[]}, initialContent: { type: String, default: '' } })
 const emit = defineEmits(['close', 'saved'])
 
 function taskActions(row) {
@@ -429,7 +430,7 @@ async function saveActivity() {
   if (saving.value || !activity.value || !await target.value.validate().catch(() => false)) return
   saving.value = true; activityError.value = ''
   try {
-    const result = activityMode.value === 'progress' ? await api.saveDevelopmentProgress(activity.value.id, { ...progress, revision: activity.value.revision }) : await api.addDevelopmentFeedback(activity.value.id, { content: feedback.content })
+    const result = activityMode.value === 'progress' ? await api.saveDevelopmentProgress(activity.value.id, { ...progress, chat_sources:props.initialChatSources.map(source=>({project_type:source.projectType,project_id:source.projectId,message_id:source.messageId})),revision: activity.value.revision }) : await api.addDevelopmentFeedback(activity.value.id, { content: feedback.content })
     activity.value = result; progress.percentage = result.progress || 1; progress.content = ''; progress.reason = ''; feedback.content = ''; detail.value = null; ElMessage.success('记录已保存'); await load()
   } catch (e) { activityError.value = message(e, '记录保存失败') } finally { saving.value = false }
 }

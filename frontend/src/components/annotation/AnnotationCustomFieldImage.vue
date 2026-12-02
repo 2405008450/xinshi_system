@@ -10,15 +10,7 @@
     />
     <div v-else-if="loading" class="custom-field-image__placeholder">图片加载中…</div>
     <div v-else-if="modelValue" class="custom-field-image__placeholder custom-field-image__placeholder--error">图片加载失败</div>
-    <el-upload
-      v-if="!readonly"
-      :show-file-list="false"
-      :http-request="upload"
-      accept="image/jpeg,image/png,image/gif,image/webp"
-      :disabled="disabled || uploading"
-    >
-      <el-button :loading="uploading" :disabled="disabled">{{ modelValue ? '替换图片' : '上传图片' }}</el-button>
-    </el-upload>
+    <ScreenshotPasteArea v-if="!readonly" :disabled="disabled" :busy="uploading" :multiple="false" accept="image/jpeg,image/png,image/gif,image/webp" label="自定义图片截图粘贴框" :button-text="modelValue?'选择文件替换图片':'选择截图文件'" @files="files=>upload({file:files[0]})" />
     <el-button v-if="!readonly && modelValue" type="danger" link :disabled="disabled || uploading" @click="remove">删除图片</el-button>
     <span v-if="!readonly" class="custom-field-image__tip">JPEG/PNG/GIF/WebP，最大 10MB</span>
   </div>
@@ -29,6 +21,8 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { deletePendingCustomFieldImage, getCustomFieldImageBlob, uploadCustomFieldImage } from '@/api/annotationOps'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
+import { screenshotFileError } from '@/utils/screenshotFiles'
 
 const props=defineProps({
   modelValue:{type:String,default:null},
@@ -65,7 +59,9 @@ const cleanupPending=async()=>{
 }
 const markSaved=()=>pendingIds.clear()
 const upload=async({file})=>{
-  if(file.size>10*1024*1024)return ElMessage.warning('单张图片不能超过 10MB')
+  if(props.readonly||props.disabled||uploading.value||!file)return
+  const error=screenshotFileError(file,['image/jpeg','image/png','image/gif','image/webp'],10*1024*1024)
+  if(error)return ElMessage.warning(error)
   uploading.value=true
   try{
     const previous=props.modelValue

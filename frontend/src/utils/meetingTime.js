@@ -1,6 +1,7 @@
-export function meetingLeadMinutes(start,end){const minutes=(Date.parse(end)-Date.parse(start))/60000;return minutes<=30?10:minutes<=60?15:20}
+export function meetingLeadMinutes(start,end){const minutes=(Date.parse(end)-Date.parse(start))/60000;return minutes<=30?10:minutes<=60?15:minutes<=120?20:30}
 export function meetingCountdown(meeting,now=Date.now()){
  const start=Date.parse(meeting.start_at),end=Date.parse(meeting.end_at)
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(now))return ''
  const status=meeting.status||'pending'
  if(status==='ended'||status==='cancelled')return ''
  if(status==='in_progress'){
@@ -14,6 +15,7 @@ export function meetingCountdown(meeting,now=Date.now()){
  if(now>=start)return '已到计划开始时间，等待召开人开始'
  const remaining=start-now,lead=meeting.remind_before_minutes??meetingLeadMinutes(meeting.start_at,meeting.end_at)
  if(remaining>lead*60000)return ''
- return '会议即将开始，等待召开人开始'
+ const seconds=Math.ceil(remaining/1000)
+ return `会议即将开始，距开始 ${Math.floor(seconds/60)}分${String(seconds%60).padStart(2,'0')}秒`
 }
 export const meetingStamp=value=>value?value.replace(' ','T').replace(/(?:Z|[+-]\d\d:\d\d)$/,'')+'+08:00':null

@@ -765,6 +765,7 @@ def update_project_status(
             current_user.id,
             payload.progress_only,
             payload.chat_delivery,
+            payload.chat_sources,
         )
     except ValueError as exc:
         db.rollback()

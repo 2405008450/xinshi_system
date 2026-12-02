@@ -17,13 +17,14 @@
     <div class="chat-progress-tools"><AnnotationProgressTrackSelect :model-value="historyTrack" @change="changeHistoryTrack" /><el-button :loading="historyLoading" @click="loadHistory">刷新</el-button></div>
     <div v-loading="historyLoading">
       <el-alert v-if="historyError" :title="historyError" type="error" :closable="false" />
-      <el-timeline v-else><el-timeline-item v-for="row in historyRows" :key="row.id" :timestamp="formatBusinessDateTime(row.effectiveOn || row.changedAt)" placement="top"><b v-if="historyTrack==='project'">{{ annotationStatusLabel(row.toStatus) }}</b><ScreenshotText :text="row.changeNote || '暂无具体进度'" /><p class="chat-progress-meta">{{ row.changedByName || '系统' }}</p></el-timeline-item></el-timeline>
+      <el-timeline v-else><el-timeline-item v-for="row in historyRows" :key="row.id" :timestamp="formatBusinessDateTime(row.effectiveOn || row.changedAt)" placement="top"><b v-if="historyTrack==='project'">{{ annotationStatusLabel(row.toStatus) }}</b><ChatSavedContent :text="row.changeNote || '暂无具体进度'" :sources="row.chatSources" /><p class="chat-progress-meta">{{ row.changedByName || '系统' }}</p></el-timeline-item></el-timeline>
       <el-empty v-if="!historyLoading&&!historyError&&!historyRows.length" :description="'暂无'+historyLabel+'记录'" :image-size="48" />
     </div>
     <template #footer><el-button @click="historyVisible=false">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+import ChatSavedContent from './ChatSavedContent.vue'
 import { computed,nextTick,onBeforeUnmount,reactive,ref,watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -41,6 +42,7 @@ import { formatBusinessDateTime } from '@/utils/dateTime'
 import '@/views/resource/components/issueDialogs.css'
 const visible=ref(false),loading=ref(false),saving=ref(false),error=ref(''),track=ref('project'),project=ref(null),formRef=ref()
 const trackLabel=computed(()=>({project:'项目进度',customer:'客户进度',annotator:'标注员情况'}[track.value]))
+const chatSources=ref([])
 const form=reactive({projectStatus:'',effectiveOn:'',changeNote:''})
 const delivery=ref({sendToChat:true,userIds:[],departmentIds:[]}),deliveryState=ref({loading:false,error:''})
 const rules={projectStatus:[{required:true,message:'请先在项目管理中设置项目状态',trigger:'change'}],effectiveOn:[{required:true,message:'请选择节点时间',trigger:'change'}],changeNote:[{required:true,whitespace:true,message:'请填写具体进度',trigger:'blur'}]}
@@ -68,6 +70,7 @@ watch(visible,value=>{if(!value)historyVisible.value=false})
 onBeforeUnmount(()=>{historyController?.abort();++historyVersion})
 async function open(projectId,message,type,excerpt=''){
   if(saving.value)return
+  chatSources.value=message.chatSources||[]
   const current=++version;targetId=String(projectId);track.value=type;delivery.value={sendToChat:true,userIds:[],departmentIds:[]};deliveryState.value={loading:false,error:''};visible.value=true;loading.value=true;error.value='';project.value=null;historyVisible.value=false
   try{const draft=progressChatDraft([{...message,content:excerpt||message.content}]);const data=await getAnnotationProject(targetId);if(current!==version)return;project.value=data;const initial={projectStatus:data.projectStatus||'',effectiveOn:draft.effectiveOn,changeNote:draft.changeNote};for(const key of ['project','customer','annotator'])drafts[key]={...initial};Object.assign(form,initial);await nextTick();formRef.value?.clearValidate()}
   catch(e){if(current===version)error.value=e.detail||e.message||'项目加载失败'}finally{if(current===version)loading.value=false}
@@ -75,7 +78,7 @@ async function open(projectId,message,type,excerpt=''){
 async function save(){
   if(saving.value||loading.value||deliveryState.value.loading||(delivery.value.sendToChat&&deliveryState.value.error)||!await formRef.value.validate().catch(()=>false))return
   saving.value=true;error.value=''
-  try{const chatDelivery={...delivery.value};await saveAnnotationChatProgress({projectId:targetId,track:track.value,...form,chatDelivery});window.dispatchEvent(new CustomEvent('annotation-chat-progress-saved',{detail:{projectId:targetId,track:track.value}}));visible.value=false;ElMessage.success('已保存到该订单的'+trackLabel.value)}
+  try{const chatDelivery={...delivery.value};await saveAnnotationChatProgress({projectId:targetId,track:track.value,...form,chatDelivery,chatSources:chatSources.value});window.dispatchEvent(new CustomEvent('annotation-chat-progress-saved',{detail:{projectId:targetId,track:track.value}}));visible.value=false;ElMessage.success('已保存到该订单的'+trackLabel.value)}
   catch(e){error.value=e.detail||e.message||'进度保存失败'}finally{saving.value=false}
 }
 defineExpose({open})

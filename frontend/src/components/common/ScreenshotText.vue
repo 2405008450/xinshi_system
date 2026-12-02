@@ -1,5 +1,5 @@
 <template>
-  <span class="screenshot-text" :class="{ 'screenshot-text--with-images': ids.length }">
+  <span class="screenshot-text" :class="{ 'screenshot-text--with-images': ids.length }" @copy="copySelectedImage">
     <template v-for="(part, position) in parts" :key="position">
       <span v-if="!part.id && showText && (!ids.length || part.text.trim())" class="screenshot-plain"><ChatTalentText :text="ids.length ? part.text.replace(/^\n|\n$/g, '') : part.text" /></span>
       <span v-else-if="part.id" class="screenshot-preview">
@@ -8,6 +8,7 @@
           :download="invoiceFilename(id,ids.indexOf(id))" :draggable="invoiceDrag" @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">{{invoiceDrag?'下载或拖动':'下载'}} {{ files[id].extension.toUpperCase() }} 发票</a><el-button v-if="files[id]?.extension" link @click.stop="openFilePreview(files[id].blob,invoiceFilename(id,ids.indexOf(id)))">查看</el-button>
         <el-image v-else-if="files[id]" :src="files[id].url" :preview-src-list="imageUrls" :initial-index="imageUrls.indexOf(files[id].url)" preview-teleported fit="contain" @click.stop />
         <span v-else>{{ errors[id] || '正在加载附件…' }}</span>
+        <el-button v-if="files[id]&&!files[id].extension" class="screenshot-copy-image" link size="small" @click.stop="copyImage(id)">复制图片</el-button>
         <button v-if="removable" type="button" :aria-label="files[id]?.extension ? '移除发票附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
         <template v-if="invoiceDrag && files[id]?.fileExtension">
           <a v-if="!files[id].extension" class="invoice-drag-handle" :href="files[id].url" :download="invoiceFilename(id,ids.indexOf(id))" draggable="true"
@@ -24,6 +25,7 @@
 </template>
 <script setup>
 import {openFilePreview} from '@/utils/filePreview'
+import {copyImageBlob} from '@/utils/imageClipboard'
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
 import { ElMessage } from 'element-plus'
@@ -37,6 +39,8 @@ const imageUrls = computed(() => ids.value.filter(id => files.value[id] && !file
 const documentExtensions = {'application/pdf':'pdf','application/ofd':'ofd'}
 const imageExtensions = {'image/png':'png','image/jpeg':'jpg'}
 const desktopDrag = Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
+async function copyImage(id){try{await copyImageBlob(files.value[id].blob);ElMessage.success('图片已复制，可直接粘贴到Word')}catch(e){ElMessage.error(e.message||'图片复制失败，请先下载图片')}}
+function copySelectedImage(event){const selection=window.getSelection();if(!selection?.rangeCount)return;const selected=selection.getRangeAt(0).cloneContents();const images=[...selected.querySelectorAll('img')];if(images.length!==1)return;const entry=Object.entries(files.value).find(([,file])=>file.url===images[0].src&&!file.extension);if(!entry)return;event.preventDefault();event.stopPropagation();void copyImage(entry[0])}
 
 function invoiceStem(index) {
   const orderNo = props.invoiceOrderNo?.replace(/[^a-z0-9.-]/gi, '_')
@@ -127,4 +131,5 @@ onBeforeUnmount(() => {
 .invoice-drag-handle { cursor: grab; padding: 5px 8px; color: var(--el-color-primary); border: 1px solid var(--el-border-color); border-radius: 4px; }
 .invoice-drag-handle:active { cursor: grabbing; }
 </style>
+<style scoped>.screenshot-preview .screenshot-copy-image{position:static;width:auto;height:auto;border:0;background:transparent;align-self:flex-start;padding:3px 0;font-size:11px}</style>
 <style scoped>.screenshot-text--with-images{display:inline-flex;flex-direction:column;gap:6px;max-width:100%;white-space:normal;vertical-align:top}.screenshot-plain{white-space:pre-wrap;overflow-wrap:anywhere}.screenshot-preview{position:relative;display:inline-flex;flex-direction:column;max-width:280px;min-width:80px;font-size:11px;color:#94a3b8}.screenshot-preview .el-image{max-width:280px;height:130px;border:1px solid #e2e8f0;border-radius:6px}.screenshot-preview button{position:absolute;right:0;top:0;width:22px;height:22px;border:1px solid #cbd5e1;background:white;border-radius:4px;cursor:pointer}</style>

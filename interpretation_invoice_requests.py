@@ -115,6 +115,16 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     snapshot.update(subject=subject(db,data.subject_key),invoice_type=INVOICE_TYPES[data.invoice_type],tax_rate=rate,note=data.note,sender=user.full_name or user.username)
     request=dict(module=MODULE.get(),id=str(uuid4()),anchor_id=str(target),created_by=str(user.id),created_at=business_now().isoformat(),revision=1,recipients=[item['id'] for item in snapshot['recipients']],snapshot=snapshot,request_receipts={},completion_receipts={},completed_by=None,idempotency_key=str(data.idempotency_key),submission=submission)
     requests[request['id']]=request;save(db,user,row,before,payload)
+    db.flush()
+    if snapshot['mode']!='special':
+        from finance_subject_sync import synchronize, scope as subject_scope
+        synced=set()
+        for item in snapshot['projects']:
+            project=sources.owner(db,UUID(item['id']))
+            finance_row=sources.record(db,project.id)
+            client_id,sub_id=subject_scope(db,MODULE.get(),project,finance_row.payload if finance_row else {})
+            if (client_id,sub_id) not in synced:
+                synchronize(db,user,client_id,data.subject_key,sub_id);synced.add((client_id,sub_id))
     notices=[notice(uid,request,f"口译开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user)

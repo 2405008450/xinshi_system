@@ -80,7 +80,7 @@ import CustomerInvoiceProfile from './CustomerInvoiceProfile.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
-import {getClientInvoiceProfile,invoiceTypeLabels} from '@/api/invoiceParties'
+import {getClientInvoiceProfile,invoiceTypeLabels,notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
 import {getInterpretationFinancePage} from '@/api/interpretationCustomerFinance'
 import ScreenshotText from './ScreenshotText.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
@@ -130,24 +130,38 @@ async function save(){
     const item=await (props.module==='interpretation'?saveInterpretationInvoice(id,{...draft,revision}):api.put(`/business-finance/${props.module}/project/${id}/invoice`,{...draft,revision}))
     scope.value.items=scope.value.items.map(row=>row.id===id?item:row)
     assign(id)
+    await refreshScope(id)
+    notifyInvoiceParties({kind:'statement-subject',clientId:item.client_id})
     emit('saved')
     ElMessage.success('发票已保存')
   }catch(e){error.value=getLocalizedErrorMessage(e,'口译发票保存失败')}
   finally{saving.value=false}
 }
+async function refreshScope(preferred=selection.id){
+  controller?.abort()
+  if(!props.modelValue||!props.projectId)return
+  const request=controller=new AbortController()
+  loading.value=true
+  try{
+    const data=await (props.module==='interpretation'?getInterpretationInvoice(props.projectId,{signal:request.signal}):api.get(`/business-finance/${props.module}/project/${props.projectId}/invoice`,{signal:request.signal}))
+    if(!request.signal.aborted){scope.value=data;assign(data.items.some(item=>item.id===preferred)?preferred:data.items[0]?.id||'')}
+  }catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'发票列表刷新失败，请重新打开窗口')}
+  finally{if(!request.signal.aborted)loading.value=false}
+}
 watch(()=>[props.modelValue,props.projectId],async ([opened,id])=>{
   controller?.abort()
   if(!opened||!id)return
-  const request=controller=new AbortController()
-  clearFieldSearch()
+  clearFieldSearch();scope.value=null;error.value=''
   api.get('/invoice-parties/subjects').then(data=>subjects.value=data.items).catch(()=>{})
-  scope.value=null;error.value='';loading.value=true
-  try{
-    const data=await (props.module==='interpretation'?getInterpretationInvoice(id,{signal:request.signal}):api.get(`/business-finance/${props.module}/project/${id}/invoice`,{signal:request.signal}))
-    if(!request.signal.aborted){scope.value=data;assign(id)}
-  }catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'口译发票加载失败')}
-  finally{if(!request.signal.aborted)loading.value=false}
+  await refreshScope(id)
 },{immediate:true})
+function subjectChanged(event){
+  if(!props.modelValue||busy.value||String(event.detail?.clientId)!==String(current.value?.client_id))return
+  if(dirty.value){error.value='主体已在其他窗口更新，请保留当前修改并重新加载发票。';return}
+  void refreshScope()
+}
+connectInvoiceParties();window.addEventListener(invoicePartiesEvent,subjectChanged)
+onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,subjectChanged))
 onBeforeUnmount(()=>controller?.abort())
 </script>
 

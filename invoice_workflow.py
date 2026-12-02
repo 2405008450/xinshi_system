@@ -346,6 +346,17 @@ def send_batch(db, actor, payload):
         store_order_invoice_selection(db,project_id,payload.subject_key,payload.invoice_type,actor.id,
                                       revision=payload.selection_revisions[project_id] if payload.selection_revisions is not None else None,
                                       special_root=roots.get(project_id))
+    if not documents and not roots:
+        from finance_subject_sync import synchronize
+        from translation_document_requirements import attach, payment_method
+        synced=set()
+        for item in projects:
+            project=db.get(TranslationProject,UUID(item['project_id']))
+            attach(db,[project])
+            client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
+            identity=(client_id,project.sub_client_id)
+            if client_id and payment_method(project)!='special' and identity not in synced:
+                synchronize(db,actor,client_id,payload.subject_key,project.sub_client_id);synced.add(identity)
     title = f"开票需求 · {first['order_no']}" + (f' 等 {len(projects)} 个项目' if len(projects) > 1 else '')
     notices = [create_notice(db, row, UUID(uid), 'invoice_request', title,
                              f"{snapshot['sender']}发来{snapshot['invoice_type']}开票需求，请确认收到。")

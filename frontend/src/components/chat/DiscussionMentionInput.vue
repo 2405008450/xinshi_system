@@ -36,7 +36,7 @@ const fileCount=computed(()=>props.modelValue.match(filePattern)?.length || 0)
 const textValue=computed(()=>props.modelValue.replace(/(?:\n)?\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,''))
 function updateText(value){const files=props.modelValue.match(filePattern)||[];emit('update:modelValue',[value,...files].filter(Boolean).join('\n'))}
 let uploadChain=Promise.resolve(), pendingUploads=0
-function chooseFile(item,files){files.splice(0);if(props.disabled)return;const file=item.raw;if(file.type.startsWith('image/')){field.value?.addScreenshots([file]);return}const room=props.roomId;pendingUploads++;uploading.value=true;emit('uploading-change',true);uploadChain=uploadChain.then(async()=>{
+function chooseFile(item,files){files.splice(0);if(props.disabled)return;const file=item.raw;if(file.type.startsWith('image/'))return field.value?.addScreenshots([file]);const room=props.roomId;pendingUploads++;uploading.value=true;emit('uploading-change',true);uploadChain=uploadChain.then(async()=>{
   if(room!==props.roomId)return
   if(!file.size || file.size>(file.type.startsWith('image/')?10:20)*1024*1024)throw new Error('文件不能为空，图片最多10MB，其他文件最多20MB')
   const {screenshotIds}=await import('@/utils/screenshotReferences')
@@ -45,7 +45,8 @@ function chooseFile(item,files){files.splice(0);if(props.disabled)return;const f
   const saved=await api.post(`/chat/discussions/${room}/files`,data,{timeout:60000,headers:{'Content-Type':'multipart/form-data'}})
   const token=`[附件](discussion-file://${saved.id})`
   if(room===props.roomId){emit('update:modelValue',[props.modelValue,token].filter(Boolean).join('\n'));await nextTick()}
-}).catch(error=>ElMessage.error(error.response?.data?.detail||error.message||'附件上传失败')).finally(()=>{pendingUploads--;uploading.value=pendingUploads>0;emit('uploading-change',uploading.value || imageUploading.value)})}
+}).catch(error=>ElMessage.error(error.response?.data?.detail||error.message||'附件上传失败')).finally(()=>{pendingUploads--;uploading.value=pendingUploads>0;emit('uploading-change',uploading.value || imageUploading.value)});return uploadChain}
+async function addFiles(files){const room=props.roomId;for(const file of files){if(props.disabled||room!==props.roomId)break;await chooseFile({raw:file},[])}}
 function removeFile(id){emit('update:modelValue',props.modelValue.replace(`[附件](discussion-file://${id})`,'').trimEnd())}
 const current=localStorage.getItem('user_id')||''
 let trigger=-1
@@ -63,7 +64,7 @@ async function changed(){if(composing.value)return;await nextTick();const input=
 async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
 async function insert(){const input=field.value?.textarea;const visible=input?.value??screenshotEditorText(textValue.value),start=input?.selectionStart??visible.length,end=input?.selectionEnd??start;const token=(start&&!/\s$/.test(visible.slice(0,start))?' ':'')+'@';updateText(editScreenshotText(textValue.value,start,end,token));await nextTick();field.value?.focus();input?.setSelectionRange(start+token.length,start+token.length);changed()}
 function keydown(event){if((uploading.value || imageUploading.value) && event.key==='Enter' && !event.shiftKey){event.preventDefault();return;}if(event.isComposing||composing.value||event.keyCode===229)return;if(open.value){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();open.value=false;return}if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();selected.value=(selected.value+(event.key==='ArrowDown'?1:-1)+candidates.value.length)%Math.max(1,candidates.value.length);return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(candidates.value[selected.value])choose(candidates.value[selected.value]);return}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();emit('send')}}
-defineExpose({focus:()=>field.value?.focus()})
+defineExpose({focus:()=>field.value?.focus(),addFiles})
 </script>
 <style scoped>.discussion-compose-tools{flex-wrap:wrap}</style>
 <style scoped>

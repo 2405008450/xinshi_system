@@ -6,6 +6,7 @@
       <input ref="inputRef" type="file" multiple :accept="extensions.join(',')" class="company-attachments__input" @change="selectFiles" />
     </div>
     <p v-if="canEdit" class="company-attachments__hint">支持办公文档、PDF、TXT、CSV、常见图片及 ZIP/RAR/7Z；单个文件不超过20MB，每{{ entityLabel }}最多50个。</p>
+    <ScreenshotPasteArea v-if="canEdit" :disabled="loading || !!loadError || attachments.length >= 50" :show-picker="false" label="栏目附件截图粘贴框" @files="receiveFiles" />
     <el-alert v-if="loadError" :title="loadError" type="warning" :closable="false" show-icon />
     <el-button v-if="loadError" link type="primary" :disabled="loading" @click="load">重新加载</el-button>
     <div v-for="item in queue" :key="item.id" class="company-attachments__upload">
@@ -37,6 +38,7 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import ScreenshotPasteArea from './ScreenshotPasteArea.vue'
 
 const props = defineProps({
   sectionId: { type: String, required: true },
@@ -83,12 +85,15 @@ function validationError(file) {
 }
 
 function selectFiles(event) {
+  receiveFiles(Array.from(event.target.files || []))
+  event.target.value = ''
+}
+function receiveFiles(files) {
   if (!props.canEdit || disposed || loadError.value) return
-  for (const file of Array.from(event.target.files || [])) {
+  for (const file of files) {
     const message = validationError(file)
     queue.value.push({ id: ++nextId, file, progress: 0, status: message ? 'failed' : 'pending', message: message || '等待上传' })
   }
-  event.target.value = ''
   processQueue()
 }
 

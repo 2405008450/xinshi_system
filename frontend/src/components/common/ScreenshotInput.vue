@@ -3,10 +3,10 @@
     <component :is="autocomplete ? ElAutocomplete : BaseInput" ref="control" v-bind="$attrs" :type="type" :readonly="readonly || uploading" :maxlength="effectiveMax" :model-value="enabled?editorText:modelValue" @update:model-value="update" @input="inputChanged" @change="value=>$emit('change',outputValue(value))"><template v-for="(_,name) in $slots" #[name]="data"><slot :name="name" v-bind="data" /></template></component>
     <div v-if="enabled && !readonly && !hideScreenshotTools" class="app-screenshot-tools">
       <label>
-        <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '插入截图' }}</span>
+        <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
       </label>
-      <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '聊天截图保留30天' : '支持粘贴截图，长期保存' }}</small>
+      <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '在输入框按 Ctrl+V 粘贴截图；聊天截图保留30天' : '在输入框按 Ctrl+V 粘贴截图，长期保存' }}</small>
       <small v-if="uploadHelp" class="app-screenshot-upload-help">{{ uploadHelp }}</small>
     </div>
     <small v-if="enabled && ids.length && !allowInvoiceFiles" class="app-screenshot-position">▧ 表示截图位置，以下为图文顺序预览。</small>
@@ -18,19 +18,21 @@
   <BaseInput v-else ref="control" v-bind="$attrs" :type="type" :model-value="modelValue" @update:model-value="value=>$emit('update:modelValue',value)" @input="value=>$emit('input',value)" @change="value=>$emit('change',value)"><template v-for="(_,name) in $slots" #[name]="data"><slot :name="name" v-bind="data" /></template></BaseInput>
 </template>
 <script setup>
-import { computed,defineAsyncComponent,nextTick,onBeforeUnmount,onMounted,ref,useAttrs } from 'vue'
-import { ElAutocomplete, ElInput as BaseInput } from 'element-plus'
+import { computed,defineAsyncComponent,inject,nextTick,onBeforeUnmount,onMounted,ref,useAttrs } from 'vue'
+import { ElAutocomplete, ElInput as BaseInput,formContextKey } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
 import 'element-plus/es/components/input/style/css'
 import { insertScreenshot, invoiceDragType, screenshotEditorText, screenshotIds, screenshotMarker, screenshotParts, updateScreenshotText } from '@/utils/screenshotReferences'
 import { registerScreenshotUpload } from '@/utils/screenshotUploads'
+import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
 const props=defineProps({modelValue:[String,Number],type:{type:String,default:'text'},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
 const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')
-const ids=computed(()=>screenshotIds(props.modelValue)),editorText=computed(()=>screenshotEditorText(props.modelValue)),readonly=computed(()=>attrs.disabled!==undefined&&attrs.disabled!==false||attrs.readonly!==undefined&&attrs.readonly!==false)
+const parentForm=inject(formContextKey,undefined)
+const ids=computed(()=>screenshotIds(props.modelValue)),editorText=computed(()=>screenshotEditorText(props.modelValue)),readonly=computed(()=>parentForm?.disabled||attrs.disabled!==undefined&&attrs.disabled!==false||attrs.readonly!==undefined&&attrs.readonly!==false)
 const effectiveMax=computed(()=>enabled.value&&ids.value.length&&attrs.maxlength?Math.max(1,Number(attrs.maxlength)-(String(props.modelValue).length-editorText.value.length)):attrs.maxlength)
 let disposed=false
 let pendingFiles = []
@@ -110,7 +112,7 @@ async function add(files) {
     complete(!error.value)
   }
 }
-function paste(event){if(!enabled.value||readonly.value)return;const files=Array.from(event.clipboardData?.files||[]).filter(file=>file.type.startsWith('image/'));if(files.length){event.preventDefault();event.stopPropagation();void add(files)}}
+function paste(event){if(!enabled.value||readonly.value)return;const files=clipboardScreenshotFiles(event.clipboardData);if(files.length){event.preventDefault();event.stopPropagation();void add(files)}}
 async function drop(event) {
   if (!enabled.value) return
   const dropped = Array.from(event.dataTransfer?.files || [])

@@ -1,5 +1,6 @@
 <template>
-  <section class="discussion-chat" aria-label="资源讨论会话">
+  <section class="discussion-chat" aria-label="资源讨论会话" @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop">
+    <ChatFileDropOverlay :active="draggingFiles" />
     <TechnicalRequirementsPanel ref="technicalPanel" :room-id="projectId" :active="active" @loaded="technicalRoom=$event" />
     <DiscussionSearchFilters v-if="searchOpen" v-model:keyword="keyword" v-model:kind="searchKind" v-model:formats="searchFormats" v-model:sender="searchSender" v-model:dates="searchDates" v-model:favorites="favoritesOnly" :senders="searchSenders" :loading-senders="loadingSearchSenders" @search="searchNow" @reset="resetSearchFilters" @close="closeSearch" />
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button v-if="!loading" link @click="refresh(true)">重试</el-button></el-alert>
@@ -31,7 +32,7 @@
     </div>
     <ChatMessageContextMenu ref="messageMenu" :messages="messages" :current-user-id="currentUserId" :handlers="menuHandlers" project-type="discussion" :project-id="projectId" :progress-project-type="progressProject?.type" :progress-project-id="progressProject?.id" :active="active" />
     <ChatMessageReferences ref="references" :project-id="projectId" project-type="discussion" @locate="locate" />
-    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :progress-mode="taskDraft.progressMode||false" @close="taskDraft = null" />
+    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :progress-mode="taskDraft.progressMode||false" :initial-chat-sources="taskDraft.chatSources||[]" @close="taskDraft = null" />
   </section>
 </template>
 <script setup>
@@ -43,6 +44,8 @@ import {quoteSpeakerMention,clearAutomaticQuoteMention} from '@/utils/quoteSpeak
 import ChatFormattedText from './ChatFormattedText.vue'
 import {rebaseTextFormat,formatText} from '@/utils/chatTextFormat'
 import DiscussionMentionInput from './DiscussionMentionInput.vue'
+import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
+import {createChatFileDrop} from '@/utils/chatFileDrop'
 import DiscussionSearchFilters from './DiscussionSearchFilters.vue'
 import DiscussionFileReferences from './DiscussionFileReferences.vue'
 import {mentionParts,undisplayedMentions} from '@/utils/chatMentions'
@@ -50,7 +53,7 @@ import { screenshotPreview } from '@/utils/screenshotReferences'
 import ChatMessageActions from './ChatMessageActions.vue'
 import ChatMessageContextMenu from './ChatMessageContextMenu.vue'
 import TechnicalRequirementsPanel from './TechnicalRequirementsPanel.vue'
-import { copyTextToClipboard } from '@/utils/clipboard'
+import { copyChatContent } from '@/utils/chatContentClipboard'
 import { ElMessage } from 'element-plus'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import ChatMessageReferences from './ChatMessageReferences.vue'
@@ -116,6 +119,9 @@ watch(replyTo,value=>{if(!value&&automaticQuoteMention.value)applyQuoteMention(c
 async function loadMentionUsers(){try{const group=await chatRequest(`${base}/group`);mentionUsers.value=[...(group.eligibleUsers||[]),...(group.invitableUsers||[]).map(person=>({...person,outside:true}))]}catch{mentionUsers.value=[]}}
 const canSend = computed(() => !screenshotUploading.value && !sending.value && (!!retryPayload.value || !!content.value.trim()))
 const base = `discussions/${props.projectId}`
+const draggingFiles=ref(false)
+const fileDrop=createChatFileDrop({enabled:()=>props.active&&storageReady.value&&!sending.value&&!retryPayload.value,addFiles:files=>input.value?.addFiles(files),setActive:value=>{draggingFiles.value=value}})
+watch(()=>props.active,active=>{if(!active)fileDrop.reset()})
 let disposed = false, reading = false, requestVersion = 0, controller, pollTimer, searchTimer, readVersion = '0'
 const atBottom = () => !list.value || list.value.scrollHeight - list.value.scrollTop - list.value.clientHeight < 50
 const merge = rows => {
@@ -203,11 +209,11 @@ async function action(message, name, enabled) {
 }
 const acknowledge = message=>action(message,'acknowledgement',!message.isAcknowledged)
 const menuHandlers=computed(()=>({
-  copy:async(message,excerpt)=>{if(!await copyTextToClipboard(excerpt||message.content))ElMessage.error('复制失败，请使用 Ctrl+C')},
+  copy:async(message,excerpt)=>{if(!await copyChatContent(message,excerpt,'discussion'))ElMessage.error('复制失败，请使用 Ctrl+C')},
   reply:quoteMessage,
   favorite:message=>action(message,'favorite',!message.isFavorited),acknowledge,recall,
   ...(technicalRoom.value?{technical:message=>technicalPanel.value.append(message)}:{}),
-  ...(canViewTechnicalDevelopment()?{'task-progress':(message,excerpt)=>{const content=excerpt||message.content||'';if(content.length>30000){ElMessage.warning('具体进度最多30000字，请选取部分消息');return}taskDraft.value={content,progressMode:true}}}:{}),
+  ...(canViewTechnicalDevelopment()?{'task-progress':(message,excerpt)=>{const content=excerpt||message.content||'';if(content.length>30000){ElMessage.warning('具体进度最多30000字，请选取部分消息');return}taskDraft.value={content,progressMode:true,chatSources:[{projectType:'discussion',projectId:props.projectId,messageId:String(message.id)}]}}}:{}),
   ...(canCreateDevelopmentTask.value ? { 'development-task': createDevelopmentTask } : {}),
 }))
 watch(()=>[keyword.value,favoritesOnly.value,searchKind.value,searchSender.value,searchFormats.value.join(','),...searchDates.value],(values,old)=>{
@@ -235,8 +241,9 @@ async function locate(id) {
     await nextTick();const element=list.value?.querySelector(`[data-message-id="${target}"]`);element?.scrollIntoView({block:'center'});element?.animate([{background:'#deeeff'},{background:'transparent'}],{duration:2200})
   }catch(e){error.value=e.detail||e.message||'定位消息失败'}
 }
-defineExpose({ openSearch: () => { searchOpen.value = true }, locate })
+defineExpose({ openSearch: () => { searchOpen.value = true }, locate, addFiles:files=>{if(props.active&&storageReady.value&&!sending.value&&!retryPayload.value)return input.value?.addFiles(files)} })
 </script>
+<style scoped>.discussion-chat{position:relative}</style>
 <style scoped>
 .discussion-chat__message-main{display:flex;align-items:center;gap:5px}.discussion-chat__message.is-own .discussion-chat__message-main{flex-direction:row-reverse}.discussion-chat__message-main .discussion-chat__bubble{margin-left:0;max-width:calc(94% - 35px)}.discussion-chat__message:hover .chat-message-more,.discussion-chat__message:focus-within .chat-message-more{opacity:1}.discussion-mention-highlight{background:#deeeff;color:#334155;border-radius:3px}.discussion-chat__meta{flex-wrap:wrap}.discussion-chat__meta time{overflow-wrap:anywhere}
 .discussion-chat{display:flex;flex-direction:column;height:100%;min-height:0;background:#f6f8fb;color:#334155;font-size:13px}.discussion-chat__search{display:flex;gap:8px;padding:10px;background:white}.discussion-chat__timeline{flex:1;min-height:0;overflow-y:auto;padding:16px;overflow-anchor:none}.discussion-chat__date{text-align:center;color:#94a3b8;font-size:11px;margin:12px 0}.discussion-chat__message{margin:12px 0}.discussion-chat__meta{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:#64748b;font-size:11px}.discussion-chat__meta strong{font-weight:500}.discussion-chat__bubble{width:fit-content;max-width:85%;padding:10px 13px;border:1px solid #e2e8f0;border-radius:12px;background:white;overflow-wrap:anywhere}.discussion-chat__bubble p{white-space:pre-wrap;line-height:1.7;margin:0;user-select:text}.discussion-chat__bubble blockquote{margin:0 0 7px;padding:5px 8px;border-left:2px solid #94a3b8;background:#f1f5f9;color:#64748b;white-space:pre-wrap;font-size:11px}.discussion-chat__message.is-own .discussion-chat__meta,.discussion-chat__message.is-own .discussion-chat__message-actions{justify-content:flex-end}.discussion-chat__message.is-own .discussion-chat__bubble{margin-left:auto;background:#e9f0fb;border-color:#d4e0f3}.discussion-chat__message-actions{display:flex;gap:8px;opacity:0}.discussion-chat__message:hover .discussion-chat__message-actions,.discussion-chat__message:focus-within .discussion-chat__message-actions{opacity:1}.discussion-chat__message-actions .el-button{font-size:10px;color:#94a3b8}.discussion-chat__recalled,.discussion-chat__hint{text-align:center;color:#94a3b8;font-size:12px}.discussion-chat__composer{flex:none;margin:10px 14px 14px;padding:10px;border:1px solid #dfe5ee;border-radius:12px;background:white}.discussion-chat__composer :deep(.el-textarea__inner){box-shadow:none;background:#fff}.discussion-chat__footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px}.discussion-chat__footer>span{margin-right:auto;font-size:11px;color:#94a3b8}.discussion-chat__reply{display:flex;align-items:center;justify-content:space-between;max-height:65px;overflow:auto;padding:5px 8px;background:#f1f5f9;font-size:12px;overflow-wrap:anywhere}.discussion-chat__error{color:#b91c1c;font-size:12px;margin:5px 0}.discussion-chat__new{align-self:center}@media(max-width:600px){.discussion-chat__footer>span{display:none}.discussion-chat__bubble{max-width:94%}}

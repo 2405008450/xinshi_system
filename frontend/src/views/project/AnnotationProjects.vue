@@ -1141,6 +1141,7 @@ const acceptProjectChatDraft=async(draft)=>{
   const previous=progressDraftSource.value
   progressDraftSource.value=previous&&draft.source?{
     messageCount:previous.messageCount+draft.source.messageCount,
+    chatSources:[...(previous.chatSources||[]),...(draft.source.chatSources||[])],
     senderSummary:[...new Set([...previous.senderSummary.split('、'),...draft.source.senderSummary.split('、')])].join('、'),
   }:draft.source||previous
   await nextTick();statusFormRef.value?.clearValidate();await focusProjectProgressEntry()
@@ -1293,7 +1294,7 @@ const confirmStatusChange=async()=>{
     const chatDelivery=await chooseProgressDelivery();if(!chatDelivery)return
     statusSubmitting.value=true;statusValidating.value=false;setProjectStatusSaving(project.id,true)
     const updated=await annotationApi.updateAnnotationProjectStatus(project.id,{
-      ...statusForm.value,effectiveOn:statusForm.value.effectiveOn.replace(' ','T')+'+08:00',changeNote:statusForm.value.changeNote.trim(),progressOnly,chatDelivery,
+      ...statusForm.value,effectiveOn:statusForm.value.effectiveOn.replace(' ','T')+'+08:00',changeNote:statusForm.value.changeNote.trim(),progressOnly,chatDelivery,chatSources:progressDraftSource.value?.chatSources||[],
     })
     const row=tableData.value.find((item)=>item.id===project.id);if(row)Object.assign(row,updated)
     activeProgressProject.value=updated;detailCache[project.id]=updated;targetProgressRecordId.value='';entryTrack.value='project'

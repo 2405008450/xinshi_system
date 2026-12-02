@@ -22,7 +22,7 @@
             <article v-for="row in day[track.key]" :key="row.id" class="progress-compare-record" :class="{ 'is-latest': track.latest?.id === row.id }">
               <header><time>{{ row.businessTime.slice(11, 16) || '-' }}</time><el-tag v-if="track.latest?.id === row.id" size="small" effect="plain">最新</el-tag><span>{{ row.changedByName || '系统' }}</span></header>
               <el-tag v-if="track.key === 'project'" size="small" type="info">{{ statusLabel(row.toStatus) }}</el-tag>
-              <ScreenshotText v-if="row.changeNote" :text="row.changeNote" />
+              <ChatSavedContent v-if="row.changeNote" :text="row.changeNote" :sources="row.chatSources" />
               <p v-else class="progress-compare-empty">{{ track.key === 'project' ? '状态流转：' + statusLabel(row.toStatus) : '未填写说明' }}</p>
             </article>
           </section>
@@ -35,6 +35,7 @@
 </template>
 
 <script setup>
+import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onBeforeUnmount, ref } from 'vue'

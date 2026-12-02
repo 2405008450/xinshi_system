@@ -75,6 +75,7 @@
               <el-table :data="crossMonthStatementProjects(state.payload.tasks,board.id)" size="small" border max-height="180"><el-table-column prop="orderNo" label="订单号" min-width="150" /><el-table-column prop="projectName" label="项目名称" min-width="180" show-overflow-tooltip /><el-table-column prop="sourceMonth" label="订单月份" width="100" /><el-table-column prop="billingMonth" label="归属账单月份" width="120" /></el-table>
             </details>
             <div v-if="!deleteMode" class="statement-board-actions">
+              <el-button @click="previewBoard=board">对账单预览</el-button>
               <template v-if="!standardStatement">
                 <el-button type="primary" plain @click="openInline(board)">{{canEditContent?'放大 / 直接编辑':'放大查看'}}</el-button>
                 <el-button :disabled="!canEditContent" @click="editHeader(board)">修改抬头 / 账户 / 印章</el-button>
@@ -122,6 +123,7 @@
       <template #footer><el-button @click="maximizedBoardId=''">返回画布</el-button></template>
     </DraggableFormDialog>
     <TranslationProjectEditor v-if="orderEditor" :key="`${orderEditor.rootId}:${orderEditor.orderNo}`" editor-only embedded :editor-project-id="orderEditor.rootId" :editor-order-no="orderEditor.orderNo" @editor-closed="orderEditor=null" />
+    <DraggableFormDialog :model-value="!!previewBoard" title="对账单预览" width="min(1400px, calc(100vw - 32px))" top="5vh" append-to-body class="statement-preview-dialog" @update:model-value="previewBoard=null"><CustomerStatementPaper v-if="previewBoard" :statement="previewBoard.statement" /><template #footer><el-button @click="previewBoard=null">关闭</el-button></template></DraggableFormDialog>
     <CustomerStatementInlineEditor v-model="inlineVisible" :board="inlineBoard" :can-write="canEditContent" :saving="saving" :error="error" @save="saveInline" @open-order="openOrder" />
     <CustomerStatementGenerationVersions v-if="state?.client_id" v-model="generationVersionsVisible"
       :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" />
@@ -227,7 +229,7 @@ import {calculateCustomerPrice} from '@/utils/translationCustomerFinance'
 const TranslationProjectEditor=defineAsyncComponent(()=>import('@/views/project/translation/ProjectDetails.vue'))
 const orderEditor=ref(null)
 function openOrder(row){if(!row.root_id)return ElMessage.warning('该订单缺少项目关联，无法打开');orderEditor.value={rootId:row.root_id,orderNo:row.order_no}}
-import {connectInvoiceParties,notifyInvoiceParties,invoicePartiesEvent} from '@/api/invoiceParties'
+import {connectInvoiceParties,notifyInvoiceParties,invoicePartiesEvent,invoiceSubjectLabels} from '@/api/invoiceParties'
 import StatementGenerationProgressDialog from './StatementGenerationProgressDialog.vue'
 const emit=defineEmits(['loaded','show-boards'])
 const props=defineProps({periodNumber:Number,settlementScope:String,subClientId:String,lockMonth:Boolean,enforceStatementRequirement:Boolean,projectSelection:Function,projectReload:Function,managerQuery:{type:Object,default:()=>({})},visibleBoardIds:{type:Array,default:()=>[]},focusMonth:{type:String,default:''},focusBoardId:{type:String,default:''},projectId:{type:[String,Number],default:''},clientId:{type:[String,Number],default:''},billingMonth:String})
@@ -250,7 +252,7 @@ function scrollBoard(event){
   const unit=event.deltaMode===1?16:event.deltaMode===2?target.clientHeight:1
   target.scrollTop+=event.deltaY*unit/(scale.value||1)
 }
-const companySubjects={guangzhou:'广州总公司',shenzhen:'深圳分公司',shanghai:'上海分公司'}
+const companySubjects=invoiceSubjectLabels
 const statementCompanyLabel=board=>companySubjects[board.statement.subject_key]||board.statement.company||'待设置'
 const canEditContent=computed(()=>canWrite&&state.value?.capabilities?.edit_content===true)
 const canChangeCompany=computed(()=>canEditContent.value&&state.value?.private_settings_available&&!saving.value)
@@ -522,12 +524,13 @@ function endBoard() {
   }
 }
 
+const previewBoard=ref(null)
 const inlineVisible=ref(false),inlineBoard=ref(null)
 let inlineRevision=0
 function openInline(board){if(standardStatement.value||deleteMode.value||saving.value||inlineVisible.value)return;inlineBoard.value=board;inlineRevision=state.value.revision;error.value='';inlineVisible.value=true}
 async function changeCompany(board,subject){
   if(!canChangeCompany.value)return
-  const changed=await mutate('change_company_subject',{board_id:board.id,subject_key:subject},props.settlementScope==='special'?`用${companySubjects[subject]}的最新设置更新本份对账单的公司名称、收款账户和印章？`:`将对应客户或子客户的对账单主体同步为${companySubjects[subject]}，同时按最新设置更新其对账单的公司名称、收款账户和印章？`)
+  const changed=await mutate('change_company_subject',{board_id:board.id,subject_key:subject},props.settlementScope==='special'?`用${companySubjects[subject]}的最新设置更新本份对账单的公司名称、收款账户和印章？`:`将对应客户或子客户的对账单主体同步为${companySubjects[subject]}，同步开票主体和财务表单，并按最新设置更新其对账单的公司名称、收款账户和印章？`)
   if(changed)notifyInvoiceParties({kind:'statement-subject',clientId:String(state.value.client_id),subClientId:board.sub_client_id})
 }
 function clickBoard(event,board){if(Date.now()<suppressBoardClickUntil||event.target.closest('button,input,textarea,label,.statement-ui'))return;openInline(board)}
@@ -562,7 +565,7 @@ async function selectStamp(event){const file=event.target.files?.[0];if(!file)re
 const historyVisible=ref(false),historyLoading=ref(false),historyPage=ref(1),history=reactive({items:[],total:0})
 let historySequence=0
 async function loadHistory(){const seq=++historySequence;historyLoading.value=true;try{const data=await getStatementWorkspaceHistory(state.value.client_id,{skip:(historyPage.value-1)*listPageSize.value,limit:listPageSize.value});if(seq===historySequence&&!disposed)Object.assign(history,data)}catch(e){error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}finally{if(seq===historySequence)historyLoading.value=false}}
-function refreshSubject(event){if(['customer-statement-settings','sub-client-finance','statement-subject'].includes(event.detail?.kind)&&String(event.detail.clientId)===String(state.value?.client_id)&&!saving.value)void load()}
+function refreshSubject(event){if(['customer-statement-settings','sub-client-finance','statement-subject','client','records'].includes(event.detail?.kind)&&String(event.detail.clientId)===String(state.value?.client_id)&&!saving.value)void load()}
 connectInvoiceParties()
 window.addEventListener(invoicePartiesEvent,refreshSubject)
 onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,refreshSubject))
@@ -652,4 +655,8 @@ onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abor
 
 <style scoped>
 .statement-maximized-view :deep(.el-dialog__body){overflow-y:scroll;scrollbar-gutter:stable;overscroll-behavior:contain}
+</style>
+
+<style>
+.statement-preview-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.statement-preview-dialog>.el-dialog__header,.statement-preview-dialog>.el-dialog__footer{flex:none}.statement-preview-dialog>.el-dialog__body{min-height:0;overflow:auto;flex:1}.statement-preview-dialog>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}
 </style>

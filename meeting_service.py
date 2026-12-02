@@ -13,7 +13,7 @@ from search_matching import keyword_any
 from meeting_numbering import allocate, code_for, codes_query
 
 TYPES = ('项目会议', '管理会议', '部门会议', '培训会议', '客户会议', '开发会议', '其他会议')
-LOCATIONS = ('广州公司内会议室（+线上）', '广州公司外会议室（+线上）', '线上')
+LOCATIONS = ('广州公司内会议室（+线上）', '广州公司外会议室（+线上）', '总经理办公室', '广州公司财务室', '线上')
 STATUS_LABELS = {'pending': '待开始', 'in_progress': '进行中', 'ended': '已结束', 'cancelled': '已取消'}
 
 
@@ -53,7 +53,8 @@ def change_status(db, user, meeting_id, data):
 def location_conflicts(db, location, start_at, end_at):
     require_ready(db)
     start_at, end_at = stamp(start_at), stamp(end_at)
-    if location not in LOCATIONS or end_at <= start_at:
+    location = location.strip()
+    if not location or len(location) > 80 or end_at <= start_at:
         raise HTTPException(422, '请填写有效的地点和起止时间')
     codes = codes_query(db)
     rows = db.query(Meeting, codes.c.meeting_no).join(codes, codes.c.meeting_id == Meeting.id).filter(
@@ -68,7 +69,7 @@ def stamp(value):
 
 def lead_minutes(start, end):
     minutes = (stamp(end) - stamp(start)).total_seconds() / 60
-    return 10 if minutes <= 30 else 15 if minutes <= 60 else 20
+    return 10 if minutes <= 30 else 15 if minutes <= 60 else 20 if minutes <= 120 else 30
 
 
 class PeopleSelection(BaseModel):
@@ -94,7 +95,7 @@ class AgendaWrite(BaseModel):
 class MeetingWrite(PeopleSelection):
     client_id: UUID
     meeting_type: Literal['项目会议', '管理会议', '部门会议', '培训会议', '客户会议', '开发会议', '其他会议']
-    location: Literal['广州公司内会议室（+线上）', '广州公司外会议室（+线上）', '线上']
+    location: str = Field(min_length=1, max_length=80)
     start_at: datetime
     end_at: datetime
     topic: str = Field(default='', max_length=500)
@@ -108,6 +109,9 @@ class MeetingWrite(PeopleSelection):
 
     @model_validator(mode='after')
     def check_time(self):
+        self.location = self.location.strip()
+        if not self.location or self.location == '其他（自定义）':
+            raise ValueError('请填写具体会议地点')
         if self.start_at.tzinfo is None or self.end_at.tzinfo is None:
             raise ValueError('会议时间必须携带UTC+8时区')
         self.start_at, self.end_at = stamp(self.start_at), stamp(self.end_at)
@@ -384,7 +388,7 @@ def receipt(db, user, meeting_id, data):
     member = db.query(MeetingParticipant).filter_by(meeting_id=row.id, user_id=user.id).with_for_update().first()
     if not member:
         raise HTTPException(403, '只有参会人员可以提交回执')
-    reason = data.reason.strip() if data.response == 'declined' else ''
+    reason = data.reason.strip()
     if member.response == data.response and member.reason == reason:
         return detail(db, user, row.id)
     if member.response_version != data.version:
@@ -412,9 +416,10 @@ def summary(db, user):
     receipts = db.query(MeetingParticipant).join(Meeting, Meeting.id == MeetingParticipant.meeting_id).filter(
         Meeting.organizer_id == user.id, MeetingParticipant.response_version > MeetingParticipant.organizer_seen_version).count()
     state = func.coalesce(Meeting.association['lifecycle']['status'].as_string(), 'pending')
-    upcoming = db.query(Meeting).filter(Meeting.organizer_id == user.id, or_(state == 'in_progress', (state == 'pending') & (Meeting.end_at > now()))).order_by(Meeting.start_at).all()
+    invited = db.query(MeetingParticipant.meeting_id).filter(MeetingParticipant.user_id == user.id, MeetingParticipant.response.in_(['pending', 'attending']))
+    upcoming = db.query(Meeting).filter(or_(Meeting.organizer_id == user.id, Meeting.id.in_(invited)), or_(state == 'in_progress', (state == 'pending') & (Meeting.end_at > now()))).order_by(Meeting.start_at).all()
     unread = db.query(AppNotification).filter(AppNotification.recipient_user_id == user.id, AppNotification.is_read.is_(False),
         AppNotification.notification_type.in_(['meeting_invitation', 'meeting_task'])).count()
     return api_time({'pending': invitations, 'unread_receipts': receipts, 'unread_notifications': unread, 'server_now': now(),
         'upcoming': [{**meeting_state(r), 'meeting_no': code_for(db, r), 'id': r.id, 'number': r.number, 'topic': r.topic, 'start_at': r.start_at, 'end_at': r.end_at,
-                      'remind_before_minutes': lead_minutes(r.start_at, r.end_at)} for r in upcoming]})
+                      'location': r.location, 'remind_before_minutes': lead_minutes(r.start_at, r.end_at)} for r in upcoming]})

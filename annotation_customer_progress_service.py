@@ -65,10 +65,12 @@ def _display_name(user):
 
 
 def _response_rows(db, rows):
+    from chat_saved_sources import source_map
+    sources=source_map(db,'annotation-progress',[row.id for row in rows])
     ids = {user_id for row in rows for user_id in (row.changed_by, row.updated_by) if user_id}
     users = {user.id: user for user in db.query(AppUser).filter(AppUser.id.in_(ids)).all()} if ids else {}
     return [{
-        "id": row.id, "project_id": row.project_id, "track": "customer", "change_note": row.change_note,
+        "id": row.id, "chat_sources": sources.get(row.id,[]), "project_id": row.project_id, "track": "customer", "change_note": row.change_note,
         "effective_on": business_datetime(row.effective_on), "changed_at": business_datetime(row.changed_at),
         "changed_by": row.changed_by, "changed_by_name": _display_name(users.get(row.changed_by)),
         "updated_at": business_datetime(row.updated_at), "updated_by": row.updated_by,
@@ -98,6 +100,9 @@ def create_customer_progress(db, project_id, payload, user_id):
         changed_at=now, updated_at=now,
     )
     db.add(row)
+    db.flush()
+    from chat_saved_sources import attach
+    attach(db,'annotation-progress',row.id,getattr(payload,'chat_sources',[]),user_id)
     from annotation_progress_chat import enqueue, after_commit
     enqueue(db, project_id, user_id, payload.chat_delivery, track='customer', note=payload.change_note, effective_on=payload.effective_on)
     db.commit()

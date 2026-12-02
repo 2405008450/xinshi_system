@@ -18,6 +18,6 @@ export const progressChatDraft = (messages) => {
   return {
     changeNote,
     effectiveOn: businessDateTimeInputValue(latest ? new Date(latest.timestamp) : new Date()),
-    source: { messageCount: rows.length, senderSummary: [...new Set(rows.map(({ message }) => message.senderName || '未知用户'))].join('、') },
+    source: { ...(rows.some(({message})=>message.chatSources?.length)?{chatSources:rows.flatMap(({message})=>message.chatSources||[])}:{}), messageCount: rows.length, senderSummary: [...new Set(rows.map(({ message }) => message.senderName || '未知用户'))].join('、') },
   }
 }

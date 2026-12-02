@@ -374,9 +374,21 @@ def save_profile(db, model, id_field, buyer_id, payload, actor):
         data['_invoice_type']=payload.invoice_type
     elif 'invoice_type' not in payload.model_fields_set and 'invoice_kind' not in payload.model_fields_set and (row.data or {}).get('_invoice_type'):
         data['_invoice_type']=row.data['_invoice_type']
+    old_subject=row.subject_key
     row.data=data;row.subject_key=payload.subject_key
     row.invoice_kind=payload.invoice_type.rsplit('_',1)[-1] if payload.invoice_type else payload.invoice_kind
-    row.revision+=1;row.updated_by=actor.id;row.updated_at=business_now();db.commit()
+    row.revision+=1;row.updated_by=actor.id;row.updated_at=business_now()
+    db.flush()
+    if payload.subject_key and payload.subject_key!=old_subject:
+        from finance_subject_sync import synchronize
+        sub_id=buyer_id if id_field=='sub_client_id' else None
+        client_id=get_sub_client_parent(db,sub_id) if sub_id else buyer_id
+        synchronize(db,actor,client_id,payload.subject_key,sub_id)
+    db.commit()
+
+
+def get_sub_client_parent(db, sub_id):
+    return db.get(SubClient,sub_id).parent_client_id
 
 
 @router.put('/order-selections')
@@ -402,8 +414,45 @@ def update_order_selections(payload:OrderInvoiceSelectionsWrite,db=Depends(get_d
         attach(db,projects)
         if any(payment_method(project)!='special' for project in projects):
             raise HTTPException(422,'所选订单必须属于特殊结算')
+    sync_scopes={}
+    if not roots:
+        from translation_document_requirements import attach, payment_method
+        for item in payload.items:
+            if not item.subject_key:continue
+            project=db.get(TranslationProject,item.project_id);attach(db,[project])
+            if payment_method(project)=='special':continue
+            client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
+            if not client_id:continue
+            scope=(client_id,project.sub_client_id)
+            if scope in sync_scopes and sync_scopes[scope]!=item.subject_key:
+                raise HTTPException(422,'同一客户或子客户的普通结算请选择一致的开票主体')
+            sync_scopes[scope]=item.subject_key
     for item in payload.items:
         store_order_invoice_selection(db,item.project_id,item.subject_key,item.invoice_type,actor.id,
                                       revision=item.revision,special_root=roots.get(item.project_id))
+    if not roots:
+        from finance_subject_sync import synchronize
+        for (client_id,sub_id),key in sync_scopes.items():
+            synchronize(db,actor,client_id,key,sub_id)
     db.commit()
     return {'updated':len(ids)}
+
+
+@router.get('/orders/{project_id}/subject')
+def read_order_subject(project_id:UUID,db=Depends(get_db),actor=Depends(require_any_permission('clients:read','clients:write','projects:read','projects:write','finance:read','finance:write'))):
+    from models import TranslationProject
+    from statement_subject_sync import read
+    from statement_subjects import subject_key as resolve_subject
+    from customer_statements import statement_company_settings
+    project=db.get(TranslationProject,project_id)
+    if not project or project.annotation_migrated_at is not None:raise HTTPException(404,'订单不存在')
+    client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
+    selected=order_invoice_selections(db,[project_id]).get(str(project_id),{})
+    default=read(db,client_id,project.sub_client_id) if client_id else None
+    if not default and client_id:
+        model=SubClientInvoiceProfile if project.sub_client_id else ClientInvoiceProfile
+        if inspect(db.connection()).has_table(model.__tablename__):
+            stored=db.get(model,project.sub_client_id or client_id)
+            if stored:default=stored.subject_key
+    return {**effective_invoice_selection(selected,default or resolve_subject(statement_company_settings(db)[1]),None),
+            'client_id':str(client_id) if client_id else None,'sub_client_id':str(project.sub_client_id) if project.sub_client_id else None}
