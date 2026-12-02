@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" title="固定值班人员" append-to-body width="min(960px, calc(100vw - 32px))" top="5vh" :before-close="close" @update:model-value="$emit('update:modelValue',$event)">
-    <p>选择固定安排周六、周日值班的人员。配置自今天起生效，历史日期保留；保存配置后，请到对应月份点击“同步”更新工作台。</p>
+    <CollapsibleHint><p>选择固定安排周六、周日值班的人员。配置自今天起生效，历史日期保留；保存配置后，请到对应月份点击“同步”更新工作台。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <AppForm v-if="state" :model="state" label-width="80px" v-loading="loading" data-dialog-field-search-group-title="固定值班人员">
       <el-table :data="people" border size="small">
@@ -13,6 +13,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

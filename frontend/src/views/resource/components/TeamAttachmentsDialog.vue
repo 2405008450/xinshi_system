@@ -1,13 +1,15 @@
 <template>
   <DraggableFormDialog ref="dialogRef" v-model="visible" width="min(960px, calc(100vw - 32px))" top="5vh" class="team-form-dialog team-attachments-dialog" append-to-body destroy-on-close :before-close="beforeClose">
     <template #header><span class="el-dialog__title"><span class="team-attachment-title-name" @mousedown.stop>{{ team.short_name }}</span> · 资料附件</span></template>
-    <el-alert title="附件上传、删除立即生效，与团队表单保存独立。" type="info" :closable="false" show-icon />
+    <CollapsibleHint><el-alert title="附件上传、删除立即生效，与团队表单保存独立。" type="info" :closable="false" show-icon /></CollapsibleHint>
     <DocumentSectionAttachments v-if="visible && team.id" :key="team.id" ref="filesRef" :section-id="team.id" :can-edit="canEdit" :adapter="teamAttachmentAdapter" title="团队资料附件" entity-label="团队" @changed="items => emit('changed', team.id, items.length)" />
     <template #footer><el-button @click="dialogRef.handleClose()">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DocumentSectionAttachments from '@/components/common/DocumentSectionAttachments.vue'

@@ -2,10 +2,10 @@
   <DraggableFormDialog :model-value="modelValue" class="pending-suborder-manager" title="子订单管理 · 保存前填写" width="min(1500px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="visible=>visible?$emit('update:modelValue',true):cancel()">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="子订单管理 · 保存前填写" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="editorBodyRef" class="pending-suborder-body">
-    <el-alert :title="directionOnly
+    <CollapsibleHint><el-alert :title="directionOnly
       ? '请在母订单填写工作量。方向子订单自动同步，可点击“调整工作量统计”单独修改。'
       : '请在文件订单填写我司统计或客户统计。方向子订单自动同步上一级，可点击“调整工作量统计”单独修改。确认后随母订单一起保存。'"
-      type="info" :closable="false" />
+      type="info" :closable="false" /></CollapsibleHint>
     <VerticalSplitPanels v-if="modelValue" top-label="工作量统计区" bottom-label="子订单编辑区" :default-ratio=".5" :min-top="140" :min-bottom="140">
     <template #top>
     <SubOrderStatisticsGrid ref="grid" :rows="rows" :root-path="form.pendingFolderImport?.rootPath" editable local @saved="persist" />
@@ -20,7 +20,7 @@
         </el-select>
       </el-form-item>
       <OrderInheritedExtras :model="selected" />
-      <el-form-item label="翻译方向" prop="languagePair"><LanguagePairSelect v-model="selected.languagePair" :single="selected.id.split('.').length>=5" :show-hint="false" /><div class="pending-language-hint">文件订单可多选方向，拆出的子订单共用原文路径。文件夹保留原层级。</div></el-form-item>
+      <el-form-item label="翻译方向" prop="languagePair"><LanguagePairSelect v-model="selected.languagePair" :single="selected.id.split('.').length>=5" :show-hint="false" /><CollapsibleHint><div class="pending-language-hint">文件订单可多选方向，拆出的子订单共用原文路径。文件夹保留原层级。</div></CollapsibleHint></el-form-item>
       <el-form-item label="文本类型"><el-input v-model="selected.fileTypeSecondary" /></el-form-item>
       <el-form-item label="原文路径"><el-input v-model="selected.networkFilePath" clearable placeholder="自动填写“同上一级订单”，可单独修改" /></el-form-item>
       <el-form-item label="客户交稿时间"><el-date-picker v-model="selected.customerDeadlineTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" /></el-form-item>
@@ -31,6 +31,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import SubOrderStatisticsGrid from './SubOrderStatisticsGrid.vue'

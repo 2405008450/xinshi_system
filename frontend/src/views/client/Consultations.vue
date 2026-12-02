@@ -64,7 +64,7 @@
       </el-form-item>
     </AppForm>
 
-    <p class="consultation-follow-up-hint">点击每条咨询左侧的展开箭头，查看跟进记录或新增一次跟进。</p>
+    <CollapsibleHint><p class="consultation-follow-up-hint">点击每条咨询左侧的展开箭头，查看跟进记录或新增一次跟进。</p></CollapsibleHint>
     <el-table ref="consultationTableRef" :data="tableData" v-loading="loading" row-key="id" border class="consultation-list-table project-detail-list-table" @selection-change="handleDeleteSelectionChange">
 <OrderedTableColumns settings-key="client-consultations">
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" /><el-table-column v-if="!deleteMode" type="expand" width="45"><template #default="{row}"><ConsultationFollowUps :consultation-id="row.id" :editable="canWrite" :people="userOptions" @saved="fetchData"/></template></el-table-column>
@@ -388,7 +388,7 @@
             <h3>简单咨询</h3>
             <span>仅记录初步咨询；如需确认建项，请先切换为具体项目类型</span>
           </div>
-          <el-alert title="简单咨询不能直接设为“已确认”，确定项目方向后再切换咨询类型并补充项目资料。" type="info" :closable="false" show-icon />
+          <CollapsibleHint><el-alert title="简单咨询不能直接设为“已确认”，确定项目方向后再切换咨询类型并补充项目资料。" type="info" :closable="false" show-icon /></CollapsibleHint>
           <el-row :gutter="20">
             <el-col :xs="24" :md="12">
               <el-form-item label="咨询类型" prop="consultation_type">
@@ -465,7 +465,7 @@
           <el-row :gutter="20">
             <el-col :span="24">
               <ClientContactNamesEditor :key="editorSessionId" :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
-              <p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p>
+              <CollapsibleHint><p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p></CollapsibleHint>
             </el-col>
           </el-row>
           <el-row :gutter="20">
@@ -764,9 +764,9 @@
                     <el-tag v-if="form.client_id" type="success" size="small" effect="plain">老客户</el-tag>
                     <el-tag v-else-if="form.client_short_name" type="warning" size="small" effect="plain">新客户</el-tag>
                   </div>
-                  <div class="client-short-name-hint">
+                  <CollapsibleHint><div class="client-short-name-hint">
                     未匹配已有客户时，新增或编辑咨询都会自动创建客户并完成关联。
-                  </div>
+                  </div></CollapsibleHint>
                 </div>
               <ClientNameGuidance />
 </el-form-item>
@@ -829,7 +829,7 @@
             </el-col>
             <el-col :span="24">
               <ClientContactNamesEditor :key="editorSessionId" :model-value="form.contact_people" :required="true" @update:model-value="updateConsultationContacts" />
-              <p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p>
+              <CollapsibleHint><p class="client-contact-sync-hint">联系人、联系方式及说明在保存咨询后同步到客户管理；关联子客户时同步到对应子客户。移除本次表单中的联系人不会删除客户名录中的已有联系人。</p></CollapsibleHint>
             </el-col>
           </el-row>
         </section>
@@ -1081,7 +1081,7 @@
                   </el-form-item>
                 </el-col>
               </el-row>
-              <div class="personnel-assignment-hint">默认使用当前用户；仅在需要转交或协作时调整。</div>
+              <CollapsibleHint><div class="personnel-assignment-hint">默认使用当前用户；仅在需要转交或协作时调整。</div></CollapsibleHint>
             </div>
           </el-collapse-transition>
           </section>
@@ -1122,12 +1122,12 @@
       @close="resetConfirmationDraft"
     >
       <div v-loading="confirmationPreviewLoading" class="confirmation-preview-body">
-        <el-alert
+        <CollapsibleHint><el-alert
           title="确认后将更新咨询状态并生成对应项目；可选择仅建项，或同时向内部用户发送邮件。邮件投递失败不会回滚已生成项目。"
           type="info"
           :closable="false"
           show-icon
-        />
+        /></CollapsibleHint>
         <el-descriptions :column="2" border size="small" class="confirmation-summary">
           <el-descriptions-item label="咨询类型">{{ confirmationTypeLabel }}</el-descriptions-item>
           <el-descriptions-item label="预计订单号">{{ confirmationPreview.order_no || '-' }}</el-descriptions-item>
@@ -1157,7 +1157,7 @@
             :rules="[{ required: true, message: '请输入项目名称', trigger: 'blur' }]"
           >
             <ReadonlyField v-if="confirmationPreview.project_type==='translation'" :model-value="confirmationForm.projectName" source="auto" /><el-input v-else v-model="confirmationForm.projectName" maxlength="255" show-word-limit @input="regenerateConfirmationSubject" />
-            <div class="project-name-hint">{{confirmationPreview.project_type==='translation'?'从咨询临时订单带入，确认建项后同步转为正式笔译项目名称':'已按“客户简称-当前日期”预填，可在确认前修改'}}</div>
+            <CollapsibleHint><div class="project-name-hint">{{confirmationPreview.project_type==='translation'?'从咨询临时订单带入，确认建项后同步转为正式笔译项目名称':'已按“客户简称-当前日期”预填，可在确认前修改'}}</div></CollapsibleHint>
           </el-form-item>
           <el-form-item label="标题前缀">
             <el-select
@@ -1300,6 +1300,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
 import { projectTypeOptions as interpretationTypeOptions } from '@/utils/interpretationProjectDetail'
 import InterpretationTypeHelp from '@/components/interpretation/InterpretationTypeHelp.vue'

@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" title="同客户历史项目 · 同步翻译方向" width="min(1120px, calc(100vw - 32px))" top="5vh" class="customer-direction-history-dialog" append-to-body destroy-on-close @update:model-value="$emit('update:modelValue',$event)">
-    <p class="customer-history-note">客户：{{ clientName || '当前客户' }}。按客户档案精确匹配，包含该客户下的子客户项目；按创建日期筛选，不包含当前编辑的项目。首次打开从最近一周开始，没有项目则依次扩大到一个月、一年、全部。</p>
+    <CollapsibleHint><p class="customer-history-note">客户：{{ clientName || '当前客户' }}。按客户档案精确匹配，包含该客户下的子客户项目；按创建日期筛选，不包含当前编辑的项目。首次打开从最近一周开始，没有项目则依次扩大到一个月、一年、全部。</p></CollapsibleHint>
     <div class="customer-history-query"><el-select v-model="period" aria-label="历史项目时间范围" style="width:170px" @change="search(false)"><el-option v-for="item in periods" :key="item.value" :value="item.value" :label="item.label" /></el-select><el-input v-model="keyword" clearable placeholder="搜索订单号、项目名称、翻译方向" @input="onInput" @keyup.enter="search(false)" /><el-button type="primary" @click="search(false)">查询</el-button><el-button @click="reset">重置</el-button></div>
     <p v-if="expanded" class="customer-history-note">较近范围没有项目，已自动扩大至{{ periods.find(item=>item.value===period)?.label }}。</p>
     <el-alert v-if="failure" :title="failure" type="error" :closable="false" />
@@ -14,6 +14,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const pageSize=ref(20)
 import {ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

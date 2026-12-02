@@ -1,6 +1,6 @@
 <template>
  <DraggableFormDialog v-model="visible" title="复制任务重复检查" width="min(1080px, calc(100vw - 32px))" top="5vh" append-to-body class="copy-conflict-dialog" :close-on-click-modal="false" @closed="cancel">
-  <p>以下任务与今日已填写内容相同：编号类按类型及编号匹配，其他任务按完整多级类型匹配。请逐组选择处理方式；取消将不追加本次复制内容。</p>
+  <CollapsibleHint><p>以下任务与今日已填写内容相同：编号类按类型及编号匹配，其他任务按完整多级类型匹配。请逐组选择处理方式；取消将不追加本次复制内容。</p></CollapsibleHint>
   <section v-for="(group,index) in groups" :key="group.id" class="copy-conflict-group">
    <h4>第{{index+1}}组 · {{types(group.items[0].row)}}</h4>
    <el-table :data="group.items" border><el-table-column width="55"><template #default="{row}"><el-checkbox :model-value="group.keys.includes(row.key)" :aria-label="`处理第${index+1}组${row.key}`" @update:model-value="value=>toggle(group,row.key,value)" /></template></el-table-column><el-table-column label="来源" width="100"><template #default="{row}">{{row.copied?'被复制报告':'今日已有'}}</template></el-table-column><el-table-column label="编号／项目" min-width="190"><template #default="{row}">{{row.row.display_metadata?.order_no||row.row.display_metadata?.technical_task_no||'-'}} · {{row.row.task_name||'-'}}</template></el-table-column><el-table-column label="具体任务" min-width="230"><template #default="{row}"><ScreenshotText :text="row.row.progress_content||'-'" /></template></el-table-column><el-table-column label="工作量／耗时" width="170"><template #default="{row}">{{row.row.display_metadata?.quantity??'-'}} {{row.row.display_metadata?.quantity_unit||''}}／{{durationLabel(row.row.duration_minutes)}}</template></el-table-column></el-table>
@@ -15,6 +15,8 @@
  </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {ref} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'

@@ -44,7 +44,7 @@
           <el-button v-if="!localFolders.length" :disabled="!localRows.length" @click="selectedLocalIds=localRows.filter(row=>row.status==='create').map(row=>row.id)">全选可用文件</el-button>
           <el-button v-if="!localFolders.length" :disabled="!selectedLocalIds.length" @click="selectedLocalIds=[]">清空选择</el-button>
         </div>
-        <p class="local-file-help">选择文件夹时，系统窗口只显示文件夹。选定后，下方会显示目录和文件预览。</p>
+        <CollapsibleHint><p class="local-file-help">选择文件夹时，系统窗口只显示文件夹。选定后，下方会显示目录和文件预览。</p></CollapsibleHint>
         <div v-if="!localFolders.length && !folderOnly" class="import-summary"><el-tag>共 {{ localRows.length }} 个文件</el-tag><el-tag type="success">已选 {{ selectedLocalIds.length }} 个</el-tag></div>
         <el-form-item v-if="localFolders.length" label="本地根文件夹完整路径"><el-input v-model="localRootPath" placeholder="请粘贴所选根文件夹的完整路径，如 D:\项目\客户资料" /><small>{{ localRootPathHint }}</small></el-form-item>
         <el-table v-if="!localFolders.length && !folderOnly" :data="localRows" border size="small" max-height="320" empty-text="请先选择本地文件或文件夹">
@@ -63,14 +63,14 @@
           </el-row>
           <el-form-item label="扩展名"><el-input v-model="form.fileExtension" placeholder="如 .docx、.pdf，每条订单对应一个文件" /></el-form-item>
           <el-form-item label="文件名称前缀"><el-input v-model="form.subProjectNamePrefix" maxlength="220" placeholder="留空则以母项目文件名为前缀，序号放在扩展名前" /></el-form-item>
-          <el-alert type="info" :closable="false" show-icon :title="`将生成 ${quantityNames.length} 个子订单，文件名称示例：${quantityNames.slice(0, 3).join('、')}`" />
+          <CollapsibleHint><el-alert type="info" :closable="false" show-icon :title="`将生成 ${quantityNames.length} 个子订单，文件名称示例：${quantityNames.slice(0, 3).join('、')}`" /></CollapsibleHint>
     </AppForm>
 
     </div>
     <SubOrderListImport v-if="modelValue && workflow==='copy'" @plan="importPlan=$event" />
 
-    <el-alert v-if="workflow==='paths'" type="info" :closable="false" show-icon
-      title="根文件夹作为母订单，根目录文件作为一级子订单。读取路径时会自动提取工作量，包括字数、字符数（不计空格）和中朝统计，应用后带入对应子订单的我司统计。" />
+    <CollapsibleHint v-if="workflow==='paths'"><el-alert  type="info" :closable="false" show-icon
+      title="根文件夹作为母订单，根目录文件作为一级子订单。读取路径时会自动提取工作量，包括字数、字符数（不计空格）和中朝统计，应用后带入对应子订单的我司统计。" /></CollapsibleHint>
     <div v-if="workflow === 'paths' && (pathLoading || treeEntries.length)" class="import-summary" role="status">
       <strong>路径读取</strong>
       <span>{{ pathLoading ? '正在读取文件夹和文件路径…' : '已读取 ' + treeEntries.length + ' 个文件夹、' + treeFileCount + ' 个文件' }}</span>
@@ -127,6 +127,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import SubOrderListImport from './SubOrderListImport.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'

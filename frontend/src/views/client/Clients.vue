@@ -4,7 +4,7 @@
       <div class="card-header">
         <div>
           <span>客户管理</span>
-          <small class="header-hint">客户与子客户统一管理</small>
+          <CollapsibleHint><small class="header-hint">客户与子客户统一管理</small></CollapsibleHint>
         </div>
         <div v-if="listTab === 'clients'" class="header-actions">
           <el-button link type="primary" @click="helpVisible = true">帮助</el-button>
@@ -508,6 +508,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import ClientShortNameInput from '@/components/common/ClientShortNameInput.vue'
 import FieldWorkPanel from '@/views/schedule/components/FieldWorkPanel.vue'
 import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'

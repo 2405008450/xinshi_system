@@ -29,7 +29,7 @@
         <el-button v-else link type="primary" :disabled="saving" @click="setArchive(row, false)">恢复</el-button>
       </template></el-table-column>
     </el-table>
-    <p class="group-note">群人数未去重，各群统计日期可能不同；归档群不计入当前汇总。未登记显示“-”，明确的零显示“0”。</p>
+    <CollapsibleHint><p class="group-note">群人数未去重，各群统计日期可能不同；归档群不计入当前汇总。未登记显示“-”，明确的零显示“0”。</p></CollapsibleHint>
 
     <DraggableFormDialog v-model="editorVisible" class="overview-wecom-editor" width="min(800px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeClose" @closed="clearFieldSearch">
       <template #header>
@@ -54,13 +54,13 @@
             <el-form-item label="群名"><ReadonlyField source="auto" :model-value="selectedGroup?.name" /></el-form-item>
             <el-form-item label="统计日期" prop="statisticsDate"><el-date-picker v-model="form.statisticsDate" type="date" value-format="YYYY-MM-DD" placeholder="支持补录历史日期" /></el-form-item>
             <el-form-item label="人数" prop="peopleCount"><el-input-number v-model="form.peopleCount" :min="0" :max="2147483647" :precision="0" :controls="false" placeholder="请输入人数，允许为0" /></el-form-item>
-            <p class="group-note">同日最后一次登记生效；补录更早日期不覆盖较新日期的人数。系统自动记录操作人和操作时间。</p>
+            <CollapsibleHint><p class="group-note">同日最后一次登记生效；补录更早日期不覆盖较新日期的人数。系统自动记录操作人和操作时间。</p></CollapsibleHint>
           </template>
           <template v-if="mode === 'void'">
             <el-form-item label="原统计日期"><ReadonlyField source="auto" :model-value="formatOverviewDate(selectedCount?.statisticsDate)" /></el-form-item>
             <el-form-item label="原人数"><ReadonlyField source="auto" :model-value="formatOverviewCount(selectedCount?.peopleCount)" /></el-form-item>
             <el-form-item label="作废原因" prop="reason"><el-input v-model="form.reason" type="textarea" :rows="4" maxlength="2000" show-word-limit /></el-form-item>
-            <p class="group-note">原记录和作废信息均保留。作废后系统重新计算最新有效人数，正确数据请另行登记。</p>
+            <CollapsibleHint><p class="group-note">原记录和作废信息均保留。作废后系统重新计算最新有效人数，正确数据请另行登记。</p></CollapsibleHint>
           </template>
         </AppForm>
       </div>
@@ -70,6 +70,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'

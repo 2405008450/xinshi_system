@@ -3,7 +3,7 @@
     <el-descriptions :column="2" border size="small">
       <el-descriptions-item v-for="field in referralColumns" :key="field.key" :label="field.label" :span="['pull_description','moments_description','groups_description','remarks'].includes(field.key) ? 2 : 1">{{ displayReferralValue(record, field.key) }}</el-descriptions-item>
     </el-descriptions>
-    <el-alert v-if="record.contact_restricted" title="微信及凭证仅向本人、管理员和有代录权限的人员展示。" type="info" :closable="false" />
+    <CollapsibleHint v-if="record.contact_restricted"><el-alert  title="微信及凭证仅向本人、管理员和有代录权限的人员展示。" type="info" :closable="false" /></CollapsibleHint>
     <template v-else><section v-for="category in imageCategories" :key="category.key"><h4>{{ category.label }}</h4><ReferralImages :images="record.images?.filter(i => i.category === category.key) || []" /></section></template>
     <h4>操作历史</h4>
     <section v-for="entry in record.audit || []" :key="entry.id" class="referral-audit-entry">
@@ -17,6 +17,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import ReferralImages from './ReferralImages.vue'
 import { referralColumns, displayReferralValue, imageCategories, auditLabels, auditChanges, timeText } from '@/utils/referralDevelopment'
 defineProps({ record: { type: Object, required: true } })

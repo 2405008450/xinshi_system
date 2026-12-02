@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog v-model="visible" :z-index="100002" title="设置会话分类" width="min(480px, calc(100vw - 32px))" top="8vh" class="issue-dialog" append-to-body destroy-on-close :close-on-click-modal="false" :before-close="close">
-    <p class="assignment-hint">团队共享归类；仅展示各人有权访问的会话。</p>
+    <CollapsibleHint><p class="assignment-hint">团队共享归类；仅展示各人有权访问的会话。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <AppForm ref="formRef" :model="form" @submit.prevent="save">
       <el-form-item label="团队分类" prop="ids">
@@ -14,6 +14,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, reactive, ref } from 'vue'
 import { chatRequest } from '@/api/projectChat'
 import { useChatSessionCategories } from '@/composables/useChatSessionCategories'

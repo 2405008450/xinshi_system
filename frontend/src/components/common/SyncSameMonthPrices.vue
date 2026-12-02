@@ -24,7 +24,7 @@
           <p v-else>核对下方的匹配订单，再点击「确认同步」。</p>
         </div>
         <p>{{`将${sourceOrder}的单价同步至${destination}。匹配 ${preview?.targets?.length || 0} 个订单。`}}</p>
-        <p>语种方向、实际计量单位、币种和单价对应数量均匹配才会同步。各订单的工作量、调整金额和说明保留。</p>
+        <CollapsibleHint><p>语种方向、实际计量单位、币种和单价对应数量均匹配才会同步。各订单的工作量、调整金额和说明保留。</p></CollapsibleHint>
         <el-table :data="preview?.targets||[]" border max-height="400"><el-table-column prop="orderNo" label="订单号" min-width="180" /><el-table-column prop="projectName" label="项目名称" min-width="180" /><el-table-column prop="languagePair" label="语种方向" min-width="160" /><el-table-column label="当前单价" min-width="220"><template #default="{row}"><p v-for="price in row.before" :key="price.id">{{text(price)}}</p></template></el-table-column><el-table-column label="将同步为" min-width="220"><template #default="{row}"><p v-for="(price,index) in row.prices" :key="index">{{text(price)}}</p></template></el-table-column></el-table>
         <el-alert v-if="preview?.skipped?.length" type="warning" :closable="false" :title="`${preview.skipped.length} 个订单不匹配，已跳过`" /><p v-for="item in preview?.skipped||[]" :key="item.orderNo">{{item.orderNo}}：{{item.reason}}</p>
       </div><template #footer><el-button :disabled="saving" @click="close()">取消</el-button><el-button type="primary" :disabled="loading||!!error||!preview?.targets?.length" :loading="saving" @click="apply">确认同步 {{preview?.targets?.length||0}} 个订单</el-button></template>
@@ -32,6 +32,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import CustomerTranslationRates from './CustomerTranslationRates.vue'
 import {hasPermission} from '@/utils/permission'

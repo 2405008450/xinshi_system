@@ -4,7 +4,7 @@
     <div ref="bodyElement">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="!processing">
-      <p>选择本月需对账单的客户，集中筛选项目并合并出账；客户档案与原始项目不变。</p>
+      <CollapsibleHint><p>选择本月需对账单的客户，集中筛选项目并合并出账；客户档案与原始项目不变。</p></CollapsibleHint>
       <el-input v-model="keyword" placeholder="搜索客户名称、简称或编号" clearable class="merge-client-search" @input="queueSearch" @keyup.enter="search" />
       <span class="merge-selected-count">已选 {{selected.size}} 个客户 · 账单月份 {{month}}</span>
       <el-table v-loading="loading" :data="clients" row-key="id" border max-height="440"><el-table-column label="选择" width="70"><template #default="{row}"><el-checkbox :model-value="selected.has(row.id)" :disabled="!authorized.has(row.id)" :aria-label="`选择客户 ${row.shortName||row.name}`" @change="toggle(row,$event)" /></template></el-table-column><el-table-column prop="shortName" label="客户简称" min-width="200" /><el-table-column prop="code" label="客户编号" width="180" /><el-table-column prop="projectCount" label="项目数" width="90" /><el-table-column label="客户经理" min-width="130"><template #default="{row}">{{row.clientManagers?.join('、')||'未分配'}}</template></el-table-column><el-table-column label="跨客户授权" width="130"><template #default="{row}">{{authorized.has(row.id)?'已授权':'需先授权'}}</template></el-table-column></el-table>
@@ -18,7 +18,7 @@
         <el-form-item label="对账单名称"><el-input v-model="form.name" maxlength="100" style="width:230px" /></el-form-item>
         <el-form-item><el-button type="primary" :loading="saving" :disabled="!form.target||!form.name.trim()" @click="generate">生成合并对账单</el-button></el-form-item>
       </AppForm>
-      <p class="merged-project-help">未勾选时使用当前客户、项目状态筛选结果；已入账任务不重复纳入，目标月份的待入账任务会自动接收。每项任务保留原客户来源。</p>
+      <CollapsibleHint><p class="merged-project-help">未勾选时使用当前客户、项目状态筛选结果；已入账任务不重复纳入，目标月份的待入账任务会自动接收。每项任务保留原客户来源。</p></CollapsibleHint>
       <StatementClientFinance ref="projectTable" client-scope statement-client-view :client-ids="effectiveClients" :initial-month="month" :preview-months="[month]" preview-mode="children" :manager-query="managerQuery" :statement-preview="preview" />
       <section v-if="generated" class="merged-generated"><h3>已生成的合并对账单</h3><CustomerStatementWorkspace :key="generated.board" :client-id="generated.client" :focus-board-id="generated.board" :billing-month="month" /></section>
     </template>
@@ -27,6 +27,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from '../DraggableFormDialog.vue'

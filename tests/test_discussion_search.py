@@ -81,3 +81,14 @@ def test_filtered_cursor_sender_options_and_room_access(history):
     with pytest.raises(HTTPException) as bad:
         service.messages(db,actor,room,start_date=date(2026,11,27),end_date=date(2026,11,26))
     assert bad.value.status_code == 422
+
+
+def test_media_person_date_keyword_and_favorite_use_intersection(history):
+    _, actor, colleague, _, _, _ = history
+    conditions = dict(kind='media',sender_user_id=actor.id,start_date=date(2026,11,26),end_date=date(2026,11,26))
+    assert ids(history,**conditions) == [2,4]
+    assert ids(history,**conditions,keyword='现场') == [2]
+    assert ids(history,**conditions,keyword='现场',favorites_only=True) == []
+    assert ids(history,**{**conditions,'sender_user_id':colleague.id},keyword='现场') == []
+    assert ids(history,**{**conditions,'start_date':date(2026,11,27),'end_date':date(2026,11,27)}) == []
+    assert ids(history,**conditions,before=4) == [2]

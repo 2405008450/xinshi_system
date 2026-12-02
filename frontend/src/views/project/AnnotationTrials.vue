@@ -52,7 +52,7 @@
         </div>
         <el-empty v-if="!languageSummaries.length" description="请先在项目详情中维护语言方向" :image-size="64" />
       </div>
-      <el-alert title="人才概览储备为各来源数量累计，可能包含重复；实际候选人员来自人才总库。语言方向按任一语种命中。" type="info" :closable="false" show-icon />
+      <CollapsibleHint><el-alert title="人才概览储备为各来源数量累计，可能包含重复；实际候选人员来自人才总库。语言方向按任一语种命中。" type="info" :closable="false" show-icon /></CollapsibleHint>
       <div class="workspace-table-heading"><strong>候选资源</strong><span>共 {{ pagination.total }} 条</span></div>
       <AnnotationTrialTable :rows="rows" :columns="visibleColumns" :custom-fields="customFields" :loading="loading" :delete-mode="false" :can-write="canWrite" @follow-up="openFollowUps" @accounts="openAccounts" @edit="openEditor" />
       <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next" class="pagination" @size-change="handlePageChange" @current-change="handlePageChange" />
@@ -63,7 +63,7 @@
   <DraggableFormDialog v-model="editorVisible" width="min(980px, calc(100vw - 32px))" top="5vh" append-to-body class="trial-editor-dialog" @opened="onEditorOpened" @closed="resetEditor">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="form.id?'编辑试标/试采候选':'新增试标/试采候选'" :subtitle="activeProjectLabel" :fetch-suggestions="fetchFieldSuggestions" placeholder="搜索字段，如截止时间" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="editorBodyRef"><AppForm ref="formRef" :model="form" :rules="rules" label-width="110px">
-      <el-alert title="带星号的字段为必填。报价金额与计费单位需同时填写；结果为部分通过时需填写结果说明。" type="info" :closable="false" show-icon class="trial-form-notice" />
+      <CollapsibleHint><el-alert title="带星号的字段为必填。报价金额与计费单位需同时填写；结果为部分通过时需填写结果说明。" type="info" :closable="false" show-icon class="trial-form-notice" /></CollapsibleHint>
       <section class="form-section"><h3>人员与职责</h3>
         <el-form-item label="标注项目" prop="projectId"><ReadonlyField :model-value="activeProjectLabel" source="locked" placeholder="请先选择项目" /></el-form-item>
         <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="语言方向" prop="languageItemId"><el-select v-model="form.languageItemId" :disabled="Boolean(form.id)" style="width:100%" @change="languageChanged"><el-option v-for="item in activeProject?.languageItems||[]" :key="item.id" :label="item.display" :value="item.id" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="人员" prop="personId"><div class="inline-control"><el-select v-model="form.personId" filterable :disabled="!form.languageItemId||Boolean(form.id)" placeholder="按任一语种匹配" style="width:100%" @change="personChanged"><el-option v-for="item in eligibleTalents" :key="item.id" :label="talentLabel(item)" :value="item.id" /></el-select><el-button v-if="canWrite&&!form.id" @click="openQuickTalent">快速新增</el-button></div></el-form-item></el-col></el-row>
@@ -74,7 +74,7 @@
         <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="意愿"><el-select v-model="form.willingnessLevel" clearable style="width:100%"><el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="平台账号"><el-select v-model="form.platformAccountId" clearable filterable :loading="accountLoading" :disabled="!form.personId" style="width:100%"><el-option v-for="item in accountOptions" :key="item.id" :label="accountOptionLabel(item)" :value="item.id" /></el-select></el-form-item></el-col></el-row>
         <el-form-item label="意愿说明"><el-input v-model="form.willingnessText" type="textarea" :rows="2" /></el-form-item>
         <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="报价金额" prop="quoteAmount"><el-input-number v-model="form.quoteAmount" :min="0" :precision="6" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="币种"><el-select v-model="form.quoteCurrency" clearable style="width:100%"><el-option v-for="item in currencyOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="计费单位" prop="billingUnit"><el-select v-model="form.billingUnit" clearable style="width:100%"><el-option v-for="item in billingOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col></el-row>
-        <div class="form-tip">报价可留空；填写时金额必须大于 0，并选择计费单位。报价仅作历史参考，正式安排时需重新确认。</div>
+        <CollapsibleHint><div class="form-tip">报价可留空；填写时金额必须大于 0，并选择计费单位。报价仅作历史参考，正式安排时需重新确认。</div></CollapsibleHint>
       </section>
       <section class="form-section"><h3>时间与结果</h3>
         <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="开始时间"><el-date-picker v-model="form.startedAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="截止时间" prop="deadlineAt"><el-date-picker v-model="form.deadlineAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="实际提交时间"><el-date-picker v-model="form.submittedAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item></el-col></el-row>
@@ -100,7 +100,7 @@
   </DraggableFormDialog>
 
   <DraggableFormDialog v-model="quickTalentVisible" @closed="quickTalentFormRef?.clearValidate()" title="快速新增人才" width="min(620px, calc(100vw - 32px))" append-to-body>
-    <AppForm number-scope="talent" number-field="resourceCode" :number-active="quickTalentVisible" ref="quickTalentFormRef" :model="quickTalentForm" :rules="quickTalentRules" label-width="100px"><el-form-item label="姓名" prop="fullName"><el-input v-model="quickTalentForm.fullName" /></el-form-item><el-form-item label="联系电话"><el-input v-model="quickTalentForm.primaryPhone" /></el-form-item><el-form-item label="电子邮箱"><el-input v-model="quickTalentForm.primaryEmail" /></el-form-item><el-form-item label="掌握语种" prop="languageId"><el-select v-model="quickTalentForm.languageId" style="width:100%"><el-option v-for="item in quickLanguageOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item><el-alert title="保存后生成正式人才档案和资源编号，其他资料可稍后补充。" type="info" :closable="false" show-icon /></AppForm>
+    <AppForm number-scope="talent" number-field="resourceCode" :number-active="quickTalentVisible" ref="quickTalentFormRef" :model="quickTalentForm" :rules="quickTalentRules" label-width="100px"><el-form-item label="姓名" prop="fullName"><el-input v-model="quickTalentForm.fullName" /></el-form-item><el-form-item label="联系电话"><el-input v-model="quickTalentForm.primaryPhone" /></el-form-item><el-form-item label="电子邮箱"><el-input v-model="quickTalentForm.primaryEmail" /></el-form-item><el-form-item label="掌握语种" prop="languageId"><el-select v-model="quickTalentForm.languageId" style="width:100%"><el-option v-for="item in quickLanguageOptions" :key="item.id" :label="item.label" :value="item.id" /></el-select></el-form-item><CollapsibleHint><el-alert title="保存后生成正式人才档案和资源编号，其他资料可稍后补充。" type="info" :closable="false" show-icon /></CollapsibleHint></AppForm>
     <template #footer><el-button @click="quickTalentVisible=false">取消</el-button><el-button type="primary" :loading="quickTalentSaving" @click="saveQuickTalent">保存并选用</el-button></template>
   </DraggableFormDialog>
 
@@ -112,6 +112,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import AnnotationOrderContext from '@/components/annotation/AnnotationOrderContext.vue'
 import { conversionPercent, conversionRate, trialFormValues, trialPayload, trialRules } from '../../utils/annotationTrialForm.js'
 import { refreshAfterSave } from '../../utils/postSaveRefresh.js'

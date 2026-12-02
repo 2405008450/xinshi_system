@@ -1,10 +1,12 @@
 import {recruitmentSalaryHelpSection} from './nov30HelpContent.js'
+import {morningFinanceHelp} from './dec02MorningHelp.js'
 import {statementMaterialsHelp,statementPendingHelp} from './dec01HelpContent.js'
+import {collapsibleHintsHelp} from './collapsibleHintsHelp.js'
 import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-01'
+export const financeHelpUpdatedAt = '2026-12-02'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -108,6 +110,8 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+  morningFinanceHelp,
+  collapsibleHintsHelp,
   statementMaterialsHelp,statementPendingHelp,
   {id:'finance-work-report',title:'在财务管理填写工作报告',paragraphs:[
     '点击财务管理顶部的「工作报告」，在弹窗中填写并保存。任务类型选择「财务工作」后，再选择客户对账、资源对账、供应商对账或其他对账。',
@@ -177,7 +181,7 @@ export const financeWorkflowSections = [
     '展开「客户项目」或子客户窗口中的「子客户项目」，可筛选项目并展开或折叠子订单。勾选时按所选项目预览；未勾选时，使用筛选结果中标记为「需」的项目。',
     '“对账单预览”用于核对当前选定／筛选范围；“生成对账单”才把对应项目保存为正式账单。普通结算的同一项目不能同时归属两份有效对账单；如需重复列入，须先在财务主表把结算模式改为「特殊结算」。废除账单不占用有效归属。',
     '「只显示母订单／同时显示子订单／母子订单只显示子订单」控制单据层级。普通母子订单只显示子订单时隐藏各级母订单；多翻译方向仍按方向呈现，文件名只出现一次。同时显示子订单时，普通各级母订单无需填写单价和金额。',
-    '在 OA 的「财务管理 → 设置 → 对账单设置 · 笔译」可选择公司主体，设置收款账户和公章。账单月份是项目结算所属月，账单日期是出账日期，两者可以不同。',
+    '在 OA 的「财务管理 → 设置 → 对账单设置」可选择公司主体，统一设置笔译、口译、标注、招聘四类项目对账单的收款账户和公章。账单月份是项目结算所属月，账单日期是出账日期，两者可以不同。',
     '每个客户可登记“未开始／部分完成／全部完成”的对账单进度并筛选；这项进度由人工核对，不等于项目状态或付款状态。',
     '可折叠客户项目和子订单。相同订单组合再次制作时，按钮显示「再次生成对账单」。可查看不同订单组合和不同生成时间的对账单版本。',
     '对账单抬头显示客户名称；按子客户结算时同时显示子客户名称。预览时核对编号、月份、账期和出账主体。普通窗口「新增子对账单」默认新增下一期：原单未分期时调整为第1期，新单为第2期；已有第2期则新增第3期。可改期次，但同一范围不能有两份同月同账期的有效账单。',

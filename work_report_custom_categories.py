@@ -94,10 +94,23 @@ def audit(db,user,sender_id=None,date_from=None,date_to=None,keyword='',page=1,p
             path=item.name if item.parent==ROOT_CATEGORY_PARENT else item.parent+' / '+item.name
             if not matches_keywords(f'{person.username} {person.full_name or ""} {path}',keyword):continue
             legacy.append({'id':item.id,'user_id':person.id,'name':person.full_name or person.username,'path':path,'level':1 if item.parent==ROOT_CATEGORY_PARENT else 2,'created_at':None})
+    from department_service import alias_map
+    from heapq import merge
+    from itertools import islice
+    from work_report_ordering import person_order
+    aliases=alias_map(db)
+    def department(person):
+        raw=(person.department or '').strip()
+        return aliases.get(raw,raw) or '未分配部门'
+    def order(item):
+        person=people[str(item['user_id'])]
+        return (department(person),person.full_name or person.username,person.username,str(person.id),
+                item['created_at'] is None,-item['created_at'].timestamp() if item['created_at'] else 0,str(item['id']))
+    for item in legacy:item['department_name']=department(people[str(item['user_id'])])
+    rows=query.order_by(*person_order(db),ReportCustomCategory.created_at.desc(),ReportCustomCategory.id)
+    new_items=({'id':r.id,'user_id':p.id,'name':p.full_name or p.username,'department_name':department(p),'path':r.path_key.replace('::',' / '),'level':len(r.path_key.split('::')),'created_at':api_time(r.created_at)} for r,p in rows)
     offset=(page-1)*page_size
-    rows=query.order_by(ReportCustomCategory.created_at.desc(),ReportCustomCategory.id).offset(offset).limit(page_size).all() if offset<total_new else []
-    items=[{'id':r.id,'user_id':p.id,'name':p.full_name or p.username,'path':r.path_key.replace('::',' / '),'level':len(r.path_key.split('::')),'created_at':api_time(r.created_at)} for r,p in rows]
-    if len(items)<page_size:items+=legacy[max(0,offset-total_new):max(0,offset-total_new)+page_size-len(items)]
+    items=list(islice(merge(new_items,sorted(legacy,key=order),key=order),offset,offset+page_size))
     creators={row.user_id for row in db.query(ReportCustomCategory.user_id).distinct()}|{item['user_id'] for item in legacy}
     return {'total':total_new+len(legacy),'items':items,'people':[{'id':p.id,'name':p.full_name or p.username} for p in people.values() if p.id in creators],
             'basis':'新分类按UTC+8记录创建人和日期。旧个人分类保留原样，创建时间未知时显示未记录；筛选日期时不包含时间未知的历史记录。原共享三级未保存创建人，不伪造归属。历史报告不改写。'}

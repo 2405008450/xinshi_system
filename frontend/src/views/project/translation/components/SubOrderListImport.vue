@@ -1,6 +1,6 @@
 <template>
   <section class="suborder-list-import">
-    <el-alert title="可直接粘贴从 TXT、Word、Excel、可编辑 PDF 复制的内容，也可选择文件。每行一个文件名；带路径的表格请指定对应列，再分析层级。" type="info" :closable="false" />
+    <CollapsibleHint><el-alert title="可直接粘贴从 TXT、Word、Excel、可编辑 PDF 复制的内容，也可选择文件。每行一个文件名；带路径的表格请指定对应列，再分析层级。" type="info" :closable="false" /></CollapsibleHint>
     <div class="import-actions"><el-button :loading="parsing" @click="picker.click()">选择文件</el-button><span>{{ fileName || '支持 .txt、.docx、.pdf、.xlsx、.xls；不超过20MB' }}</span><input ref="picker" type="file" accept=".txt,.docx,.pdf,.xlsx,.xls" hidden @change="readFile" /></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <AppForm label-position="top" :model="mapping">
@@ -20,7 +20,7 @@
     <el-button type="primary" :loading="analyzing" :disabled="!rows.length || parsing" @click="analyze">分析文件与路径层级</el-button>
     <template v-if="plan">
       <el-alert v-for="warning in plan.warnings || []" :key="warning" :title="warning" type="warning" :closable="false" />
-      <el-alert v-if="plan.kind==='tree'" :title="`识别根路径：${plan.rootPath}。根目录作为母订单；确认导入后，母订单项目名称调整为根目录名。`" type="info" :closable="false" />
+      <CollapsibleHint v-if="plan.kind==='tree'"><el-alert  :title="`识别根路径：${plan.rootPath}。根目录作为母订单；确认导入后，母订单项目名称调整为根目录名。`" type="info" :closable="false" /></CollapsibleHint>
       <p>预览将生成 {{ plan.orderCount }} 个子订单<template v-if="plan.emptyFolders?.length">；{{ plan.emptyFolders.length }} 个空文件夹仅记录，不生成订单</template>。</p>
       <el-table :data="previewRows" border max-height="360" size="small">
         <el-table-column prop="levelLabel" label="层级" width="120" /><el-table-column label="文件/文件夹名称" min-width="220"><template #default="{row}"><span :style="{paddingLeft:row.level*12+'px'}">{{ row.name }}</span></template></el-table-column><el-table-column prop="kind" label="类型" width="130" /><el-table-column prop="path" label="完整路径" min-width="300" />
@@ -29,6 +29,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {parseSubOrderListFile,previewSubOrderList} from '@/api/subOrders'
 import {folderOrderPreview} from '@/utils/localSubOrderFiles'

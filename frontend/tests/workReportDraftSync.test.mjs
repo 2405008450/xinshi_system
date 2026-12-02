@@ -37,3 +37,13 @@ test('同一项不同修改或删除对修改需要核对，仅冲突项采用�
  assert.deepEqual(reconcileReportDrafts(base,local,remote,'remote').draft.items,[row('a','云端修改'),row('mine'),row('b','云端修改b'),row('remote')])
  assert.throws(()=>reconcileReportDrafts(base,local,{...remote,report_date:'2026-11-30'}),/日期不一致/)
 })
+
+test('资源开拓的草稿行补上数据库ID后仍是同一行，合并不重复并保留手填',()=>{
+ const resource={source_type:'system_event',source_id:'day-owner',duration_minutes:20,display_metadata:{source:'resource_development'}}
+ const fresh={...resource,id:'database-id',duration_minutes:80}
+ const base=draft([resource]),local=draft([resource,row('manual')]),remote=draft([fresh])
+ const result=reconcileReportDrafts(base,local,remote)
+ assert.deepEqual(result.conflicts,[])
+ assert.deepEqual(result.draft.items,[fresh,row('manual')])
+ assert.deepEqual(mergeReportDrafts(base,local,remote).items,[fresh,row('manual')])
+})

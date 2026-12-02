@@ -1,6 +1,6 @@
 <template>
  <DraggableFormDialog v-model="visible" class="chat-favorite-tag-dialog" title="消息收藏标签" width="min(520px, calc(100vw - 32px))" top="12vh" append-to-body :z-index="110020" destroy-on-close>
-  <p class="hint">标签名称和颜色共享，其他人可从下拉中选择；收藏消息仅自己可见。</p>
+  <CollapsibleHint><p class="hint">标签名称和颜色共享，其他人可从下拉中选择；收藏消息仅自己可见。</p></CollapsibleHint>
   <el-alert v-if="error" :title="error" type="error" :closable="false"/>
   <AppForm :model="form" data-auto-draft="off" @submit.prevent @keydown.capture="tagKeydown" @compositionstart="enterReady=false">
    <el-form-item label="标签"><el-select ref="tagSelect" v-model="form.ids" :reserve-keyword="false" @change="enterReady=true" multiple filterable allow-create default-first-option :multiple-limit="20" popper-class="chat-favorite-tag-options" placeholder="选择已有标签，或输入新名称后回车" aria-label="消息收藏标签" :loading="loading" :disabled="loading||saving" style="width:100%"><template #tag><span v-for="id in form.ids" :key="id" class="favorite-tag-selection"><ChatFavoriteTagLabel :name="catalog.find(tag=>tag.id===id)?.name||id" :color="color(id)"/><button type="button" :disabled="saving" :aria-label="`移除标签 ${catalog.find(tag=>tag.id===id)?.name||id}`" @mousedown.prevent.stop @click.stop="form.ids=form.ids.filter(value=>value!==id)">×</button></span></template><el-option v-for="tag in catalog" :key="tag.id" :value="tag.id" :label="tag.name"><ChatFavoriteTagLabel :name="tag.name" :color="tag.color"/></el-option></el-select></el-form-item>
@@ -9,6 +9,8 @@
  </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {reactive,ref,nextTick} from 'vue'
 import {chatRequest} from '@/api/projectChat'
 import {ElMessage} from 'element-plus'

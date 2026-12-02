@@ -2,21 +2,21 @@
   <section class="consultation-translation-orders" data-dialog-field-search-label="笔译临时订单、原文路径、项目名称、工作量、报价">
     <el-alert v-if="modelValue?.conversion" type="success" :closable="false" :title="`已转到笔译 ${modelValue.conversion.order_no}，以下保留原临时订单及编号`" />
     <el-form-item label="临时订单号"><ReadonlyField :model-value="form.orderNo" source="auto" /></el-form-item>
-    <el-tabs v-model="form.mode" :before-leave="allowModeChange">
+    <el-tabs v-model="form.mode" class="temporary-order-mode-tabs" :before-leave="allowModeChange">
       <el-tab-pane label="新增（临时）母订单" name="single" />
       <el-tab-pane label="新增（临时）母子订单" name="folder" />
     </el-tabs>
-    <div v-if="form.mode==='folder'" class="folder-intro"><span>读取根路径，提取目录、文件名及工作量；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
+    <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>读取根路径，提取目录、文件名及工作量；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
     <el-row :gutter="16">
       <el-col :xs="24" :md="12"><el-form-item label="原文路径"><el-input v-model="form.originalStoragePath" :disabled="converted" clearable placeholder="单文件可留空；文件夹建项前需读取路径并提取至少两个文件名" /><SingleSourceExtraction v-if="form.mode==='single'" :path="form.originalStoragePath" :disabled="converted" :can-apply-counts="()=>true" @extracted="applySingle" /></el-form-item></el-col>
       <el-col :xs="24" :md="12"><el-form-item label="项目名称（文件名）"><ReadonlyField v-if="form.mode==='folder'||converted" :model-value="form.sourceFileName" source="auto" placeholder="读取路径后自动填写" /><el-input v-else v-model="form.sourceFileName" maxlength="255" clearable placeholder="可手工填写项目名称，或提取后再修改" /></el-form-item></el-col>
     </el-row>
     <el-form-item label="项目工作量统计"><span>{{formatWordCountMatrix(form.wordCountMatrix)}}</span><WordCountMatrixPopover ref="matrixRef" :pending-draft="pendingMatrix" @update:pending-draft="value=>emit('update:pendingMatrix',value)" v-if="form.mode==='single'&&!converted" v-model="form.wordCountMatrix" local title="临时订单工作量统计"><template #reference><el-button link type="primary">展开工作量统计</el-button></template></WordCountMatrixPopover><el-button v-if="children.length&&!converted" link type="primary" @click="managerVisible=true">编辑临时子订单及工作量</el-button></el-form-item>
-    <el-table v-if="children.length" :data="children" border size="small" max-height="320">
+    <el-table :data="previewRows" row-key="id" border size="small" max-height="320">
       <el-table-column prop="subOrderNo" label="临时订单号" min-width="230" />
       <el-table-column prop="subProjectName" label="文件/文件夹名称" min-width="230" show-overflow-tooltip />
       <el-table-column prop="languagePair" label="翻译方向" min-width="200" />
-      <el-table-column label="工作量统计" min-width="220"><template #default="{row}"><el-button v-if="!converted" link type="primary" class="temporary-order-count-entry" :aria-label="`登记 ${row.subOrderNo} 工作量`" @click="openOrderCounts(row)">{{formatWordCountMatrix(row.wordCountMatrix)}} · 登记</el-button><span v-else>{{formatWordCountMatrix(row.wordCountMatrix)}}</span></template></el-table-column>
+      <el-table-column label="工作量统计" min-width="220"><template #default="{row}"><el-button v-if="!converted && !row.isRoot" link type="primary" class="temporary-order-count-entry" :aria-label="`登记 ${row.subOrderNo} 工作量`" @click="openOrderCounts(row)">{{formatWordCountMatrix(row.wordCountMatrix)}} · 登记</el-button><span v-else>{{formatWordCountMatrix(row.wordCountMatrix)}}</span></template></el-table-column>
     </el-table>
     <el-descriptions v-if="converted" :column="1" border size="small"><el-descriptions-item v-for="item in modelValue.conversion.orders" :key="item.temporary_order_no" :label="item.temporary_order_no">{{item.order_no}} · {{item.project_name}}</el-descriptions-item></el-descriptions>
     <el-row :gutter="16">
@@ -31,11 +31,12 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import {computed,reactive,ref,watch} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import api from '@/api'
 import {draftToForm,formToDraft,mapDraftKeys,translationDraftSignature,syncTranslationDraftForm} from '@/utils/consultationTranslationDraft'
-import {aggregatePendingStatistics,pendingChildRows} from '@/utils/translationChildSubmission'
+import {aggregatePendingStatistics,pendingChildRows,rollUpPendingRows} from '@/utils/translationChildSubmission'
 import {formatWordCountMatrix,normalizeWordCountMatrix} from '@/utils/wordCountMatrix'
 import {CUSTOMER_TYPES} from '@/utils/customerTypes'
 import {getStatementPreference} from '@/api/customerStatements'
@@ -52,7 +53,15 @@ const selectedOrderId=ref('')
 function openOrderCounts(row){selectedOrderId.value=row.id;managerVisible.value=true}
 const form=reactive(draftToForm()),folderVisible=ref(false),managerVisible=ref(false),quotationVisible=ref(false)
 const converted=computed(()=>!!form.conversion)
-const children=computed(()=>pendingChildRows(form))
+const children=computed(()=>{
+ const rows=pendingChildRows(form)
+ rollUpPendingRows(rows)
+ return rows
+})
+const previewRows=computed(()=>[
+ {id:'root',subOrderNo:form.orderNo,subProjectName:form.sourceFileName||'待填写项目名称',languagePair:form.languagePair||'-',wordCountMatrix:form.wordCountMatrix,isRoot:true},
+ ...children.value,
+])
 let applying=false,defaultsSequence=0
 watch(()=>[props.modelValue,props.matrix,props.consultationCode,props.languagePair,props.serviceContent,props.deadline,props.professional,props.special,props.clientName],()=>{
  applying=true
@@ -91,5 +100,20 @@ watch(()=>[props.clientId,props.subClientId,props.customerType],(value,previous=
 defineExpose({prepareSubmit(){const ready=matrixRef.value?.prepareSubmit?.()!==false;if(ready)persist();return ready}})
 </script>
 <style scoped>
+.temporary-order-mode-tabs :deep(.el-tabs__item) {
+  height: auto;
+  min-height: 40px;
+  padding: 10px 16px !important;
+  margin-right: 8px;
+  border-radius: 6px 6px 0 0;
+  line-height: 1.5;
+  white-space: normal;
+  transition: background-color 0.15s, color 0.15s;
+}
+.temporary-order-mode-tabs :deep(.el-tabs__item.is-active) {
+  background-color: var(--el-color-primary);
+  color: var(--el-color-white, #fff);
+}
+.temporary-order-mode-tabs :deep(.el-tabs__active-bar) { display: none; }
 .consultation-translation-orders{width:100%;min-width:0}.folder-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.consultation-translation-orders .el-select{width:100%}.consultation-translation-orders .el-table{margin-bottom:16px}.consultation-translation-orders .el-alert{margin-bottom:12px}
 </style>

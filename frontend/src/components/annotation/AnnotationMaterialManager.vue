@@ -46,7 +46,7 @@
       <AppForm ref="folderFormRef" :model="folderForm" :rules="folderRules" label-width="90px" @submit.prevent="confirmFolder">
         <el-form-item v-if="folderLevel === 2" label="一级文件夹" prop="parentId"><el-select v-model="folderForm.parentId" style="width:100%" placeholder="请选择一级文件夹"><el-option v-for="folder in rootFolders" :key="folder.id" :label="folder.name" :value="folder.id" /></el-select></el-form-item>
         <el-form-item label="文件夹名称" prop="name"><el-input v-model="folderForm.name" maxlength="100" show-word-limit placeholder="请输入文件夹名称" @keyup.enter="confirmFolder" /></el-form-item>
-        <p class="material-hint">创建后随项目保存生效，取消编辑不会保存文件夹。</p>
+        <CollapsibleHint><p class="material-hint">创建后随项目保存生效，取消编辑不会保存文件夹。</p></CollapsibleHint>
       </AppForm>
       <template #footer><el-button @click="folderCreatorVisible = false">取消</el-button><el-button type="primary" :disabled="disabled" @click="confirmFolder">创建</el-button></template>
     </DraggableFormDialog>
@@ -60,6 +60,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

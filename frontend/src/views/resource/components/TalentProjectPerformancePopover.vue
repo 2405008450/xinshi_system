@@ -86,7 +86,7 @@
           </section>
         </template>
       </template>
-      <el-alert v-else title="当前业务类型暂无独立的项目级评价，以上为该人才的真实参与信息。" type="info" :closable="false" show-icon />
+      <CollapsibleHint v-else><el-alert  title="当前业务类型暂无独立的项目级评价，以上为该人才的真实参与信息。" type="info" :closable="false" show-icon /></CollapsibleHint>
 
       <div class="performance-actions">
         <AnnotationProjectDetailPopover
@@ -108,6 +108,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AnnotationProjectDetailPopover from '@/components/annotation/AnnotationProjectDetailPopover.vue'

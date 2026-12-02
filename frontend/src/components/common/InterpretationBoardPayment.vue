@@ -3,12 +3,14 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
     <AppForm v-if="form" ref="formRef" :model="form" :disabled="!canWrite||saving||loading" label-position="top" data-auto-draft="off">
       <PaymentRegistrationFields v-model="form" :draft-totals="totals" summary-label="对账单" :history-url="`${url}/history?mode=${mode}`" :currency-options="interpretationCurrencies" :show-deposit-currency="false" :can-confirm="canManageHr()&&canWrite" :confirm-disabled="dirty||saving" @confirm-payment="confirmPayment" />
-      <p class="payment-help">{{notice}}</p>
+      <CollapsibleHint><p class="payment-help">{{notice}}</p></CollapsibleHint>
       <el-button v-if="canWrite" type="primary" :disabled="!dirty" @click="save">保存本对账单付款</el-button>
     </AppForm>
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
 import {businessPaymentForm,businessPaymentPayload} from '@/utils/businessFinancePayment'

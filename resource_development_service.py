@@ -606,25 +606,77 @@ def report_item(db, owner_id, work_date):
 
 
 
-def refresh_draft(db, owner_id, work_date):
+def refresh_draft(db, owner_id, work_date, *, create_report=False):
+    from copy import deepcopy
+    from fastapi.encoders import jsonable_encoder
     from task_models import DailyReport, DailyReportItem
-    report = db.query(DailyReport).filter_by(user_id=owner_id, report_date=work_date, status="draft").first()
-    if not report:
-        return
+    from editor_drafts import EditorDraft
+    from chat_time import now
+    # 与云端草稿写入使用同一人员锁，避免覆盖并发保存的其他任务。
+    db.query(AppUser.id).filter_by(id=owner_id).with_for_update().first()
+    report = db.query(DailyReport).filter_by(user_id=owner_id, report_date=work_date).with_for_update().first()
+    if report and report.status != 'draft':
+        return False
     from daily_report_mail_models import DailyReportMailDelivery
-    if db.query(DailyReportMailDelivery.id).filter_by(report_id=report.id, status="sent").first():
-        return
-    source_id = uuid5(NAMESPACE_URL, f"resource-development:{owner_id}:{work_date}")
-    current = next((item for item in report.items if item.source_type == "system_event" and item.source_id == source_id), None)
+    if report and db.query(DailyReportMailDelivery.id).filter_by(report_id=report.id, status='sent').first():
+        return False
     derived = report_item(db, owner_id, work_date)
+    if not report:
+        if not create_report or not derived:
+            return False
+        stamp=now().replace(tzinfo=None)
+        report=DailyReport(id=uuid4(),user_id=owner_id,report_date=work_date,status='draft',
+                           generated_at=stamp,created_at=stamp,updated_at=stamp)
+        db.add(report)
+        db.flush()
+    source_id = uuid5(NAMESPACE_URL, f'resource-development:{owner_id}:{work_date}')
+    def matches(item):
+        return item.source_type=='system_event' and item.source_id==source_id
+    current = next((item for item in report.items if matches(item)), None)
     if not derived:
         if current:
             report.items.remove(current)
     elif current:
+        derived['display_metadata']={**(current.display_metadata or {}),**derived['display_metadata']}
         for key, value in derived.items():
             setattr(current, key, value)
     else:
-        report.items.append(DailyReportItem(**derived, sort_order=max((i.sort_order for i in report.items), default=-1) + 1))
+        current=DailyReportItem(id=uuid4(),**derived,sort_order=max((i.sort_order for i in report.items),default=-1)+1)
+        report.items.append(current)
+    report.updated_at=now().replace(tzinfo=None)
+    db.flush()
+    key=work_date.isoformat()
+    cloud=db.get(EditorDraft,(owner_id,'work-report',key))
+    if cloud is None:
+        cloud=EditorDraft(user_id=owner_id,namespace='work-report',draft_key=key,revision=0,updated_at=now())
+        db.add(cloud)
+    if isinstance(cloud.payload,dict):
+        payload=deepcopy(cloud.payload)
+    else:
+        from task_service import _serialize_report
+        saved=_serialize_report(report)
+        payload={name:saved.get(name) for name in ('items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed')}
+    def cloud_matches(item):
+        return item.get('source_type')=='system_event' and str(item.get('source_id'))==str(source_id)
+    items=payload.get('items') or []
+    replacement=jsonable_encoder({name:getattr(current,name) for name in (
+        'id','source_type','source_id','task_type','task_name','progress_content','result_content','duration_minutes','display_metadata','sort_order')}) if derived else None
+    merged=[];inserted=False
+    for item in items:
+        if not cloud_matches(item):
+            merged.append(item)
+        elif replacement and not inserted:
+            replacement['display_metadata']={**(item.get('display_metadata') or {}),**replacement['display_metadata']}
+            merged.append(replacement);inserted=True
+    if replacement and not inserted:
+        merged.append(replacement)
+    base_revision=payload.get('_resourceDevelopmentBaseRevision') if payload.get('_resourceDevelopmentRevision')==cloud.revision else cloud.revision
+    payload.update(report_date=key,items=merged,_savedAt=int(now().timestamp()*1000),
+                   _resourceDevelopmentBaseRevision=base_revision,_resourceDevelopmentRevision=cloud.revision+1)
+    cloud.payload=jsonable_encoder(payload)
+    cloud.revision+=1
+    cloud.updated_at=now()
+    return True
 
 
 def save_work(db, user, payload):
@@ -664,5 +716,5 @@ def save_work(db, user, payload):
     if not completion: completion = DevelopmentWorkCompletion(work_id=row.id); db.add(completion)
     completion.status = payload.completion_status or ('unset' if payload.completed is None else 'complete' if payload.completed else 'no')
     db.flush()
-    refresh_draft(db, row.owner_id, row.work_date)
+    row.report_draft_synced=refresh_draft(db, row.owner_id, row.work_date,create_report=True)
     return row

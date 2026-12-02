@@ -258,7 +258,7 @@
 
     <DraggableFormDialog v-model="jobDescriptionEditorVisible" title="编辑职位描述" width="min(900px, calc(100vw - 32px))" top="5vh" append-to-body class="job-description-dialog">
       <div class="job-description-dialog__body">
-        <p>可在此集中编辑岗位职责、任职要求及其他补充说明，内容会实时同步到项目表单。</p>
+        <CollapsibleHint><p>可在此集中编辑岗位职责、任职要求及其他补充说明，内容会实时同步到项目表单。</p></CollapsibleHint>
         <el-input v-model="form.jobDescription" class="job-description-large-input" type="textarea" :rows="22" placeholder="填写岗位职责、任职要求和补充说明" />
         <div class="job-description-count">{{ (form.jobDescription || '').length }} 字符</div>
       </div>
@@ -303,7 +303,7 @@
                 <span v-else></span>
                 <el-button v-if="canWrite && !item.isSystem" type="primary" link @click="startEditProgress(item)">编辑</el-button>
               </div>
-              <div class="progress-note">{{ item.note || '-' }}</div>
+              <CollapsibleHint><div class="progress-note">{{ item.note || '-' }}</div></CollapsibleHint>
               <small>{{ item.operatorName || '系统' }} · {{ item.isSystem ? '系统记录' : '人工记录' }}</small>
             </template>
           </el-card>
@@ -356,6 +356,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const props=defineProps({embedded:Boolean,myProjects:Boolean})
 import {managedProjectFilters} from '@/utils/managedProjectFilters'
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'

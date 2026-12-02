@@ -2,7 +2,7 @@
   <DraggableFormDialog v-model="visible" append-to-body width="min(960px, calc(100vw - 32px))" top="5vh" class="inline-talent-registration" :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="beforeClose" @closed="pauseDraft">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" title="登记新译员 · 人才总库" v-model="fieldSearchKeyword" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef">
-      <el-alert title="未保存内容会自动暂存，仅当前账号可恢复。点击保存后自动加入人才总库，并回填当前译员。" type="info" :closable="false" class="registration-notice" />
+      <CollapsibleHint><el-alert title="未保存内容会自动暂存，仅当前账号可恢复。点击保存后自动加入人才总库，并回填当前译员。" type="info" :closable="false" class="registration-notice" /></CollapsibleHint>
       <el-alert v-if="!canCreate" title="当前账号没有人才总库登记权限，请联系有权限的同事登记。" type="warning" :closable="false" />
       <AppForm ref="formRef" :model="form" :disabled="saving||!canCreate" label-position="top" @submit.prevent="save(false)">
         <h3>姓名</h3><p class="required-guidance">以下姓名至少填写一项。</p>
@@ -10,7 +10,7 @@
         <el-form-item label="其他名字" prop="otherNamesText"><el-input v-model="form.otherNamesText" type="textarea" :rows="2" placeholder="多个名字可换行填写" /></el-form-item>
         <h3>联系方式</h3><p class="required-guidance">以下联系方式至少填写一项。</p>
         <el-row v-if="contactsAllowed" :gutter="16"><el-col v-for="field in inlineTalentContactFields" :key="field.key" :xs="24" :md="12"><el-form-item :label="field.label" :prop="field.key" :rules="contactRules(field.key)"><el-input v-model="form[field.key]" maxlength="255" /></el-form-item></el-col></el-row>
-        <el-alert v-else title="联系方式沿用人才总库权限，仅超级管理员可填写。" type="info" :closable="false" />
+        <CollapsibleHint v-else><el-alert  title="联系方式沿用人才总库权限，仅超级管理员可填写。" type="info" :closable="false" /></CollapsibleHint>
         <el-form-item label="简历路径" prop="resumePath" class="resume-required" :rules="[{required:true,whitespace:true,message:'请填写简历路径',trigger:'blur'}]"><el-input v-model="form.resumePath" maxlength="4000" placeholder="填写后保存至人才总库的简历路径" /></el-form-item>
       </AppForm>
     </div>
@@ -18,6 +18,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,nextTick,reactive,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

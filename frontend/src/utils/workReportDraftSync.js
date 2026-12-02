@@ -2,7 +2,7 @@
 export const REPORT_DRAFT_CHANGED = 'work-report-draft-changed'
 const clone = value => JSON.parse(JSON.stringify(value))
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-const rowKey = row => row.display_metadata?._feedback_key || row.id ||
+const rowKey = row => (row.source_type==='system_event'&&row.display_metadata?.source==='resource_development'&&row.source_id?`resource-development:${row.source_id}`:null) || row.display_metadata?._feedback_key || row.id ||
   (row.display_metadata?.personal_task_id && `operation:${row.display_metadata.personal_task_id}`) || JSON.stringify(row)
 
 function mergeRows(base = [], current = [], incoming = []) {

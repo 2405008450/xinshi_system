@@ -34,3 +34,19 @@ def test_report_permission_is_required(history,monkeypatch):
     monkeypatch.setattr(chat_sessions,'user_has_permission',lambda *args:False)
     with pytest.raises(HTTPException) as error: chat_sessions.conversation_work_report_context('discussion',room,db,actor)
     assert error.value.status_code==403
+
+
+def test_project_detail_context_requires_membership_without_report_permission(history, monkeypatch):
+    from routers import chat_sessions
+    from technical_requirement_models import TechnicalRoom
+    db, actor, _, outsider, room, _ = history
+    monkeypatch.setattr(chat_sessions, 'user_has_permission', lambda *args: False)
+    assert chat_sessions.conversation_project_context('discussion', room, db, actor) == {'project': None}
+    row = project(db, actor)
+    db.add(TechnicalRoom(project_id=row.id, room_id=room, created_by=actor.id, updated_by=actor.id))
+    db.commit()
+    context = chat_sessions.conversation_project_context('discussion', room, db, actor)['project']
+    assert context['id'] == str(row.id)
+    assert context['type'] == 'annotation'
+    with pytest.raises(HTTPException):
+        chat_sessions.conversation_project_context('discussion', room, db, outsider)

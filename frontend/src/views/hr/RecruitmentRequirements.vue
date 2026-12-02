@@ -28,12 +28,14 @@
         <el-form-item label="计划到岗日期" prop="planned_onboarding_date"><el-date-picker v-model="form.planned_onboarding_date" type="date" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" :disabled="saving" clearable placeholder="选择计划到岗日期" /></el-form-item>
         <el-form-item label="招聘原因" prop="reason"><el-input v-model="form.reason" type="textarea" :rows="3" maxlength="2000" show-word-limit :disabled="saving" /></el-form-item>
         <el-form-item label="具体需求" prop="details" class="requirement-double-width"><el-input v-model="form.details" type="textarea" :rows="expanded?12:4" maxlength="20000" show-word-limit :disabled="saving" /><el-button link type="primary" @click="expanded=!expanded">{{expanded?'收起具体需求':'展开具体需求编辑'}}</el-button></el-form-item>
-      </AppForm><p class="requirement-note">需求编号如 RT-261029-001：保存时按需求日期分日顺序生成；编辑需求日期不改变已有编号。</p><el-alert v-if="saveError" :title="saveError" type="error" :closable="false" /></div>
+      </AppForm><CollapsibleHint><p class="requirement-note">需求编号如 RT-261029-001：保存时按需求日期分日顺序生成；编辑需求日期不改变已有编号。</p></CollapsibleHint><el-alert v-if="saveError" :title="saveError" type="error" :closable="false" /></div>
       <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存招聘需求</el-button></template>
     </DraggableFormDialog>
   </el-card>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {ref,reactive,watch,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

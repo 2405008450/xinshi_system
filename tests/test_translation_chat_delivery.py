@@ -201,7 +201,7 @@ def test_full_email_body_is_preserved_and_failed_mail_never_dispatches(chat_case
     db.add(mail);db.flush()
     db.add(service.TranslationMailChatIntent(mail_id=mail.id,audience=[]));db.commit()
     service.complete_mail_intent(db,mail,actor)
-    assert db.query(DiscussionMessage).one().content=='测试主题\n\n'+body+'\n\n【登记时自动发送】'
+    assert db.query(DiscussionMessage).one().content=='测试主题\n\n服务内容：翻译\n\n'+body+'\n\n【登记时自动发送】'
     assert mail.subject=='测试主题，33批'
     service.complete_mail_intent(db,mail,actor)
     assert db.query(DiscussionMessage).count()==1

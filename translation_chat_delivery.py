@@ -193,6 +193,13 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
             body+='\n\n'+preview['signature_text']
         if preview.get('signature_html'):
             body_html=(body_html or '')+preview['signature_html']
+    from project_conversation_context import complete_chat_body
+    original_body=body
+    body=complete_chat_body(db,'translation',project,body)
+    if body!=original_body:
+        from mail_inline_image_service import plain_text_to_html
+        prefix=body[:len(body)-len(original_body)]
+        body_html=plain_text_to_html(prefix)+(body_html or plain_text_to_html(original_body))
     subject = re.sub(r'[，,]\s*[0-9]+批\s*\Z', '', subject)
     config,_=settings(db);at=business_now();day=at.date()
     targets,warnings=recipients(db,config,at,extra)

@@ -44,12 +44,14 @@
         <el-empty v-if="isArrangement&&!formModel.entries.length" description="未找到本人负责的项目" />
         <AnnotationDailyOperations v-if="!isArrangement" />
       </template>
-      <el-alert v-else-if="!loading&&!errorMessage" title="状态汇报功能尚待初始化" type="info" :closable="false" />
+      <CollapsibleHint v-else-if="!loading&&!errorMessage"><el-alert  title="状态汇报功能尚待初始化" type="info" :closable="false" /></CollapsibleHint>
     </div>
     <template #footer><el-button :disabled="saving" @click="$emit('update:modelValue',false)">关闭</el-button><el-button :disabled="saving" @click="load(true)">刷新</el-button><el-button v-if="!isArrangement" type="primary" :disabled="saving" @click="editWorkReport">编辑工作报告</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'

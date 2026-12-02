@@ -87,7 +87,7 @@
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="invoice-subjects">发票设置</el-dropdown-item>
-                <el-dropdown-item command="statement-translation">对账单设置 · 笔译</el-dropdown-item>
+                <el-dropdown-item command="statement-settings">对账单设置</el-dropdown-item>
                 <el-dropdown-item command="collection-account">收款账户管理</el-dropdown-item>
                 <el-dropdown-item command="invoice-recipients">开票接收人</el-dropdown-item>
                 <el-dropdown-item v-if="canManageStatementAccess" command="permissions">权限管理</el-dropdown-item>
@@ -218,7 +218,7 @@ async function loadFinancePermissions(visible) {
 function openFinanceSetting(command) {
   if (command === 'permissions') void router.push('/finance-management/permissions')
   else if (command === 'invoice-subjects') invoiceSubjectsVisible.value = true
-  else if (command === 'statement-translation') statementSettingsVisible.value = true
+  else if (command === 'statement-settings') statementSettingsVisible.value = true
   else if (command === 'collection-account') collectionAccountVisible.value = true
   else if (command === 'invoice-recipients') invoiceSettingsVisible.value = true
 }

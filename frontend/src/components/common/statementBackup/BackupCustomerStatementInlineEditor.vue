@@ -2,19 +2,21 @@
   <DraggableFormDialog :model-value="modelValue" class="statement-inline-editor" data-auto-draft="off" width="min(1600px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="`${canWrite?'对账单放大编辑':'对账单放大查看'} · ${board?.name||''}`" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div v-if="draft" ref="body">
-      <p class="inline-help">客户编号：{{draft.statement.client_code||'—'}}（仅系统可见）</p>
+      <CollapsibleHint><p class="inline-help">客户编号：{{draft.statement.client_code||'—'}}（仅系统可见）</p></CollapsibleHint>
       <p v-if="canWrite" class="inline-help">点击账单内的文字或单元格直接修改。订单号不可修改；每项任务的“账单月份”可从 A 月改为 B 月，只改变对账单归属月份。保存时逐项记录修改前后内容，不改变项目数据。</p>
       <p v-if="!canWrite" class="inline-help">当前未获该账单所涉及客户的内容修改授权，仅可查看。任务调配、合并与分拆请返回账单管理操作。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm ref="nameForm" :model="draft" label-position="top"><el-form-item label="对账单名称" prop="name" :rules="[{required:true,whitespace:true,message:'请填写对账单名称',trigger:'blur'}]"><el-input v-model="draft.name" :disabled="!canWrite||saving" maxlength="100" /></el-form-item></AppForm>
       <label v-if="canWrite && draft.statement.private_settings_available !== false" class="inline-stamp">更换印章<input type="file" accept="image/png,image/jpeg,image/webp" :disabled="saving" @change="selectStamp" /></label>
       <fieldset :disabled="saving||!canWrite" class="inline-paper-fields"><CustomerStatementPaper :statement="draft.statement" :editable="canWrite" @open-order="emit('open-order',$event)" /></fieldset>
-      <p class="inline-help">数量或单价与“小计”均可单独编辑，小计不会自动覆盖。改动后请核对合计。右上角的账单月份仅修改显示文案；跨月调整请返回对账单管理进行调配。</p>
+      <CollapsibleHint><p class="inline-help">数量或单价与“小计”均可单独编辑，小计不会自动覆盖。改动后请核对合计。右上角的账单月份仅修改显示文案；跨月调整请返回对账单管理进行调配。</p></CollapsibleHint>
     </div>
     <template #footer><span class="inline-dirty">{{dirty?'有未保存修改':'当前无未保存修改'}}</span><el-button :disabled="saving" @click="close">关闭</el-button><el-button v-if="canWrite" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存修改并记录…</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from '../DraggableFormDialog.vue'

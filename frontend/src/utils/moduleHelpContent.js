@@ -1,5 +1,6 @@
 import {recruitmentSalaryHelpSection,translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {dec01ModuleHelp} from './dec01HelpContent.js'
+import {collapsibleHintsHelp} from './collapsibleHintsHelp.js'
 import {paginationHelpSection,consultationFollowUpHelpSection,consultationAnalysisHelpSection,chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection,invoiceTaxHelpSection,interpreterPricingHelpSection} from './nov30HelpContent.js'
 // 模块帮助按完整业务流程组织，不以某次版本变更作为章节。
 export const moduleHelpProfiles=[
@@ -56,5 +57,5 @@ export function buildModuleHelp(path,title,context={}){
  if(/口译/.test(currentTitle)&&!/interpretation/.test(path))sections.push(interpreterPricingHelpSection)
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(recruitmentSalaryHelpSection)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
- return [...dec01ModuleHelp(path,currentTitle),...sections]
+ return [collapsibleHintsHelp,...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
 }

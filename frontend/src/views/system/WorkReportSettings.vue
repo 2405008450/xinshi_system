@@ -1,9 +1,9 @@
 <template>
   <section class="report-settings" v-loading="loading">
-    <header><div><h3>工作报告与任务查看设置</h3><p>统一配置“谁可以查看谁的工作报告和任务”。同一规则内范围合并，多条规则分别生效。</p></div><el-button type="primary" :disabled="!catalog.ready || saving" @click="edit()">新增匹配规则</el-button></header>
+    <header><div><h3>工作报告与任务查看设置</h3><CollapsibleHint><p>统一配置“谁可以查看谁的工作报告和任务”。同一规则内范围合并，多条规则分别生效。</p></CollapsibleHint></div><el-button type="primary" :disabled="!catalog.ready || saving" @click="edit()">新增匹配规则</el-button></header>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
     <el-alert v-else-if="!loading&&!catalog.ready" title="工作报告与任务查看设置尚未初始化，完成数据库初始化后可保存规则。" type="warning" :closable="false" />
-    <el-alert title="同一查看范围同时适用于工作台的“查看工作报告”和“查看任务”。工作报告确认后开放，任务保存后即可查看。Lulu、Ethan 的查看范围、报告统计和沟通查看权限与赵震锋一致。部门范围随组织名册变化。" type="info" :closable="false" />
+    <CollapsibleHint><el-alert title="同一查看范围同时适用于工作台的“查看工作报告”和“查看任务”。工作报告确认后开放，任务保存后即可查看。Lulu、Ethan 的查看范围、报告统计和沟通查看权限与赵震锋一致。部门范围随组织名册变化。" type="info" :closable="false" /></CollapsibleHint>
 
     <IndividualReportScopes :catalog="catalog" :disabled="saving || !catalog.ready" @configure="editPerson" />
     <div v-if="editing" class="rule-editor" ref="editorElement">
@@ -20,7 +20,7 @@
               </el-select>
             </el-form-item>
             <el-button link type="primary" :disabled="draft.viewers_all" @click="addSuggested">加入预设查看人</el-button>
-            <p class="scope-help">预设：Ethan、Thomas、少妃、Lulu、运坚、家铭、翠珍、宇琪、赵震锋。可搜索并增减其他查看人，赵震锋始终保留。</p></template><p v-if="personalMode" class="scope-help">右侧范围只针对当前查看人设置。赵震锋、Lulu、Ethan 的全体沟通查看权限保持有效；Lulu、Ethan 的查看范围随赵震锋同步。停用个人规则后，恢复该人适用的共享规则。</p>
+            <CollapsibleHint><p class="scope-help">预设：Ethan、Thomas、少妃、Lulu、运坚、家铭、翠珍、宇琪、赵震锋。可搜索并增减其他查看人，赵震锋始终保留。</p></CollapsibleHint></template><p v-if="personalMode" class="scope-help">右侧范围只针对当前查看人设置。赵震锋、Lulu、Ethan 的全体沟通查看权限保持有效；Lulu、Ethan 的查看范围随赵震锋同步。停用个人规则后，恢复该人适用的共享规则。</p>
           </section>
           <section class="scope-card">
             <h4>被查看人员</h4>
@@ -36,7 +36,7 @@
                 <el-option v-for="person in catalog.people" :key="person.id" :value="person.id" :label="personLabel(person)" />
               </el-select>
             </el-form-item>
-            <p class="scope-help">指定部门与指定人员合并计算，跨部门人员自动去重。“全部部门”不包含未分配部门人员。</p>
+            <CollapsibleHint><p class="scope-help">指定部门与指定人员合并计算，跨部门人员自动去重。“全部部门”不包含未分配部门人员。</p></CollapsibleHint>
           </section>
         </div>
         <div class="rule-preview">本条规则：{{ viewerCount }} 位查看人，可查看 {{ matchedSenders.length }} 位人员的已确认工作报告和任务。</div>
@@ -58,6 +58,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getReportAccessSettings, createReportAccessRule, updateReportAccessRule } from '@/api/tasks'

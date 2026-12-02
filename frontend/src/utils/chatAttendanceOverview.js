@@ -1,10 +1,32 @@
 import {matchesSearch} from './searchMatching.js'
 const compareDepartment=(a,b)=>a<b?-1:a>b?1:0
 
-export function filterWeeklyShifts(rows,{name='',shift=''}={}){
- return rows.filter(row=>matchesSearch(row.name,name)&&matchesSearch(row.shift,shift))
-  .map(row=>({...row,department:row.department||'未分配部门'}))
-  .sort((a,b)=>compareDepartment(a.department,b.department)||a.day.localeCompare(b.day)||a.name.localeCompare(b.name,'zh-CN')||String(a.user_id||'').localeCompare(String(b.user_id||'')))
+function shiftDateLabel(dates){
+ const ranges=[]
+ let start,end
+ const append=()=>{if(start)ranges.push(start===end?start:`${start} 至 ${end}`)}
+ for(const day of dates){
+  if(end&&Date.parse(`${day}T00:00:00+08:00`)-Date.parse(`${end}T00:00:00+08:00`)===86400000){end=day;continue}
+  append();start=end=day
+ }
+ append();return ranges.join('、')||'-'
+}
+
+export function filterWeeklyShifts(rows,{name='',shift='',department=''}={}){
+ const combined=new Map()
+ for(const row of rows){
+  const dept=row.department||'未分配部门'
+  if(!matchesSearch(row.name,name)||!matchesSearch(row.shift,shift)||(department&&dept!==department))continue
+  const periods=row.periods||[]
+  // 班次名称相同但时段不同，或同名不同人员，均保留独立记录。
+  const key=JSON.stringify([dept,row.user_id||row.name,row.shift,periods])
+  if(!combined.has(key))combined.set(key,{...row,department:dept,periods,dates:new Set()})
+  if(row.day)combined.get(key).dates.add(row.day)
+ }
+ return [...combined.values()].map(row=>{
+  const dates=[...row.dates].sort()
+  return {...row,dates,day:dates[0]||'',dateLabel:shiftDateLabel(dates)}
+ }).sort((a,b)=>compareDepartment(a.department,b.department)||String(a.name||'').localeCompare(String(b.name||''),'zh-CN')||String(a.user_id||'').localeCompare(String(b.user_id||''))||a.day.localeCompare(b.day)||String(a.shift||'').localeCompare(String(b.shift||''),'zh-CN'))
 }
 
 export function groupWeeklyPage(rows,page=1,size=10){

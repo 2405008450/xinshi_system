@@ -17,7 +17,7 @@
       <el-form-item label="完成情况说明" prop="explanation"><el-input v-model="form.explanation" type="textarea" :rows="4" maxlength="5000" /></el-form-item>
       <el-form-item label="打卡截图"><div><input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="queueFiles" /><el-button @click="fileInput.click()">选择截图</el-button><p class="muted">支持 PNG、JPEG、WebP，每张不超过 5MB；点击保存后上传。</p><div v-for="s in screenshots" :key="s.id"><el-button link @click="preview(s)">{{ s.name }}</el-button><el-button text type="danger" @click="removeImage(s)">删除截图</el-button></div><div v-for="(file, i) in files" :key="i">{{ file.name }} <el-button text @click="files.splice(i, 1)">取消上传</el-button></div></div></el-form-item>
     </AppForm></div>
-    <template #footer><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
+    <template #footer><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存到工作报告草稿</el-button></template>
   </DraggableFormDialog>
   <DraggableFormDialog v-model="previewVisible" title="打卡截图" width="min(900px, calc(100vw - 32px))" append-to-body><img v-if="previewUrl" :src="previewUrl" alt="打卡截图" style="max-width:100%;max-height:65vh" /></DraggableFormDialog>
 </template>
@@ -54,7 +54,7 @@ async function save() {
   try {
     const row = await api.saveWork({ ...form, completed: form.completed === 'unset' ? null : form.completed }); form.revision = row.revision; loaded.value = true
     while (files.value.length) { const s = await api.upload(row.id, files.value[0]); screenshots.value.push(s); files.value.shift() }
-    visible.value = false; emit('saved'); ElMessage.success('工作报告已保存并更新当日报告')
+    visible.value = false; emit('saved'); if(row.report_draft_synced===false)ElMessage.warning('每日工作已保存；该日期工作报告已确认或发送，未修改原报告');else ElMessage.success(`已保存到 ${form.work_date} 的工作报告草稿，尚未确认或发送`)
   } catch (e) {
         await formRef.value?.applyServerErrors(e)
  ElMessage.error(e.message); emit('saved') } finally { saving.value = false }

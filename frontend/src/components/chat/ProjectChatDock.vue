@@ -99,6 +99,7 @@
           @dblclick="onHeaderDblClick($event, chatWindow)"
         >
           <div class="project-chat-window__heading">
+            <ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)" />
             <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)"/>
             <ChatOrderIdentity v-if="['annotation', 'translation'].includes(chatWindow.projectType)" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" show-managers>
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
@@ -135,7 +136,7 @@
 
           </div>
           </div>
-          <div class="chat-fixed-window-controls" @mousedown.stop @dblclick.stop><ChatProjectEntry :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :order-no="chatWindow.subtitle" @navigate="minimizeChat(chatWindow.key)" /><el-button link aria-label="聊天记录" title="聊天记录" @click="openSearch(chatWindow.key)"><el-icon><Search /></el-icon></el-button><button type="button" aria-label="最小化会话窗口" title="最小化" @click="minimizeChat(chatWindow.key)">−</button><button type="button" aria-label="最大化会话窗口" title="最大化" @click="maximizeChat(chatWindow.key)">□</button><button type="button" aria-label="退出整个会话窗口" title="退出整个会话窗口，保留聊天记录" @click.stop="closeAllChats">×</button></div>
+          <div class="chat-fixed-window-controls" @mousedown.stop @dblclick.stop><ChatProjectEntry :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :order-no="chatWindow.subtitle" @navigate="minimizeChat(chatWindow.key)" /><el-button link aria-label="聊天记录" title="聊天记录" @click="openSearch(chatWindow.key)"><el-icon><Search /></el-icon></el-button><button type="button" aria-label="最小化会话窗口" title="最小化" @click="minimizeChat(chatWindow.key)">−</button><button type="button" aria-label="最大化会话窗口" title="最大化" @mousedown.stop.prevent @pointerdown.stop @dblclick.stop @click.stop="maximizeChat(chatWindow.key)">□</button><button type="button" aria-label="退出整个会话窗口" title="退出整个会话窗口，保留聊天记录" @mousedown.stop.prevent @pointerdown.stop @dblclick.stop @click.stop="closeAllChats">×</button></div>
         </header>
         <div class="project-chat-window__body">
           <component
@@ -166,7 +167,7 @@
       <ChatMultiWindowPicker ref="multiPicker" :sessions="sessions" />
 
       <div v-if="minimizedTaskRows.length || hasExtraTasks" class="project-chat-dock__taskbar" :style="{zIndex:taskbarZ}">
-        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @close-all="closeAllTaskbars"/>
+        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :appearance="state.taskbarAppearance" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @appearance="setTaskbarAppearance" @close-all="closeAllTaskbars"/>
         <slot name="tasks" />
       </div>
     </div>
@@ -190,6 +191,7 @@ import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import ChatProjectFields from './ChatProjectFields.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
 import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
@@ -221,7 +223,7 @@ useChatNotifications()
 
 const {
   state,
-  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,minimizeSingleChat,
+  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,setTaskbarAppearance,minimizeSingleChat,
   exitTiling,
   duplicateChat,
   openChat,

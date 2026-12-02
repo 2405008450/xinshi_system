@@ -2,14 +2,14 @@
   <DraggableFormDialog v-model="visible" width="min(1600px, calc(100vw - 32px))" top="5vh" append-to-body class="development-dialog development-batch-dialog" destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="beforeClose">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" class="batch-entry-header" title="新增资源开拓 · 表格录入" placeholder="搜索字段或行号" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><el-button :disabled="saving" @click="languageDialogRef.open()">增加语言/方言</el-button><TableColumnSettings v-model="selectedFields" :settings-key="fieldSettingsKey" :columns="batchFields" :column-count="2" title="录入字段" hint="勾选显示字段；隐藏不会清空已填内容。保存时自动展开缺失的必填项。" @reset="resetFields" /></template></DialogFieldSearchHeader></template>
     <div ref="bodyRef">
-      <p class="muted">每行一位资源；方向键或 Tab 切换单元格，下拉框保留原有按键操作。点击该行右侧“复制”，在弹窗中选择要新增的行数；可删除任意未保存行。</p>
+      <p class="muted">每行一位资源；拖动表头左右调整字段顺序，拖动列边界拉宽或拉窄。方向键或 Tab 切换单元格，下拉框保留原有按键操作。点击该行右侧“复制”可选择新增行数；可删除任意未保存行。</p>
       <AppForm ref="formRef" :model="model" :disabled="saving" label-position="top" @submit.prevent>
         <div class="batch-grid-scroll">
           <table class="batch-grid" @keydown="handleTableArrowNavigation"><thead ref="columnHeaderRef"><tr><th class="batch-index">序号</th><th v-for="field in visibleFields" :key="field.key" :data-column-key="field.key" class="batch-field-header" title="拖动表头调整字段顺序" :style="{ minWidth: `${field.width}px` }">{{ field.label }}</th><th class="batch-row-actions">操作</th></tr></thead>
             <tbody><tr v-for="(row, index) in model.rows" :key="row.id" data-dialog-field-search-group :class="{ 'batch-row-error': row._error }">
               <td class="batch-index"><strong data-dialog-field-search-group-title>第 {{ index + 1 }} 行</strong></td>
               <td v-for="field in visibleFields" :key="field.key">
-                <DevelopmentContactPicker v-if="field.type==='contacts'" :row="row"/><el-form-item v-else-if="field.type === 'extra'" :label="field.label" :prop="['rows',String(index),'custom_fields',field.customId]"><el-input v-model="row.custom_fields[field.customId]" maxlength="20000" /></el-form-item>
+                <el-form-item v-if="field.type === 'extra'" :label="field.label" :prop="['rows',String(index),'custom_fields',field.customId]"><el-input v-model="row.custom_fields[field.customId]" maxlength="20000" /></el-form-item>
                 <template v-else-if="field.type === 'custom'"><DevelopmentResourceAccounts v-model="row.custom_accounts" :prop-prefix="`rows.${index}.custom_accounts`" :disabled="saving" /></template>
                 <template v-else-if="field.type === 'statuses'">
                   <details class="batch-status-details"><summary>填写跟进进展（{{ Object.values(row._statuses).filter(Boolean).length }}）</summary>
@@ -57,7 +57,6 @@
 </template>
 
 <script setup>
-import DevelopmentContactPicker from './DevelopmentContactPicker.vue'
 import { computed, nextTick, reactive, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import CompanyWechatAccountSelect from '@/components/common/CompanyWechatAccountSelect.vue'
@@ -66,7 +65,7 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { handleTableArrowNavigation } from '@/utils/tableArrowNavigation'
 import { developmentApi as api } from '@/api/resourceDevelopment'
 import { categoryOptions, progressChannels, progressStatuses, isGroupChannel, restoreDevelopmentBatch } from '@/utils/resourceDevelopment'
-import { entryFields, newEntryRow, entryPayload, entryNeedsEnrollment, capabilityOptions } from '@/utils/developmentBatchEntry'
+import { entryFields, expandEntryContactKeys, newEntryRow, entryPayload, entryNeedsEnrollment, capabilityOptions } from '@/utils/developmentBatchEntry'
 import DevelopmentResourceAccounts from './DevelopmentResourceAccounts.vue'
 import DevelopmentLanguageDialog from './DevelopmentLanguageDialog.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -103,7 +102,7 @@ function readFields() {
     if (raw === null) return resetFields()
     const keys = JSON.parse(raw)
     if (!Array.isArray(keys)) throw new Error('invalid settings')
-    selectedFields.value = keys.filter(key => batchFields.value.some(field => field.key === key));if(keys.some(key=>['phone','wechat','whatsapp','xiaohongshu'].includes(key))&&!selectedFields.value.includes('contacts'))selectedFields.value.push('contacts');if(!keys.includes('resume_path'))selectedFields.value.push('resume_path')
+    selectedFields.value = expandEntryContactKeys(keys).filter(key => batchFields.value.some(field => field.key === key));if(!keys.includes('resume_path'))selectedFields.value.push('resume_path')
   } catch { resetFields() }
 }
 watch(selectedFields, keys => {
@@ -124,6 +123,13 @@ function beforeClose(done) { if (!saving.value) done() }
 async function open() {
   if (saving.value) return
   readFields()
+  // 顺序公共组件会过滤失效键，先从旧存储恢复 contacts 所在位置再迁移。
+  try {
+    const user = localStorage.getItem('user_id') || localStorage.getItem('user_name') || 'anonymous'
+    const key = `table-column-order:${encodeURIComponent(fieldSettingsKey)}:main:${encodeURIComponent(user)}`
+    const order = JSON.parse(localStorage.getItem(key) || 'null')
+    if (Array.isArray(order) && order.includes('contacts')) setColumnOrder(expandEntryContactKeys(order))
+  } catch { /* 无效顺序沿用公共组件默认值。 */ }
   let batch = {}
   try { batch = restoreDevelopmentBatch(JSON.parse(sessionStorage.getItem(`resource-development:entry-batch:${props.options.user_id}`) || 'null'), props.options) } catch { /* 禁用存储不阻断录入。 */ }
   delete batch.work_date

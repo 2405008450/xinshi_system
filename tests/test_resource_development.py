@@ -499,8 +499,7 @@ def test_filtered_totals_contact_search_work_and_report(db, context):
     assert filtered_records(db, user, **params, keyword="13988880000").count() == 3
     work = save_work(db, user, WorkWrite(work_date=params['start'], owner_id=user.id, periods=[dict(start="09:00",end="10:30")], deduction=10, completed=False, explanation="继续联系"))
     assert report_item(db, user.id, params['start'])["duration_minutes"] == 80
-    report = DailyReport(user_id=user.id, report_date=params['start'], status="draft")
-    db.add(report); db.flush()
+    report = db.query(DailyReport).filter_by(user_id=user.id, report_date=params['start']).one()
     refresh_draft(db, user.id, params['start']); db.flush()
     refresh_draft(db, user.id, params['start']); db.flush()
     assert len(report.items) == 1 and report.items[0].duration_minutes == 80

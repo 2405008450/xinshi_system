@@ -89,7 +89,10 @@ def template(db,target,month):
     import customer_statements as statements
     from annotation_progress_time import business_now
     project=owner(db,target);client=project.sub_client or project.client
+    row=record(db,target)
+    subject_key=(row.payload.get('settlement') or {}).get('statement_subject_key') if row else None
+    setting_row,company=statements.statement_company_settings(db,subject_key)
     private=statements.private_statement_settings_available()
-    settings=statements.settings_value(*statements.statement_company_settings(db)) if private else {}
-    return dict(module=MODULE.get(),company=statements.COMPANY,title={'annotation':'标注','recruitment':'招聘'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',month=month,
-                issue_date=business_now().date().isoformat(),tax_included=False,scope='settlement',rows=[],totals={},pending=[],settings={key:settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)
+    settings=statements.settings_value(setting_row,company) if private else {}
+    return dict(module=MODULE.get(),company=company,title={'annotation':'标注','recruitment':'招聘'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',month=month,
+                issue_date=business_now().date().isoformat(),tax_included=False,scope='settlement',rows=[],totals={},pending=[],private_settings_available=private,settings={key:settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)

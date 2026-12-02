@@ -134,12 +134,15 @@ async function goBottom() { await nextTick(); if (list.value) list.value.scrollT
 function onScroll() { if (atBottom()) { pendingNew.value = false; markRead() } }
 async function refresh(reset = false) {
   if (!props.active || disposed || (!reset && searchTimer) || ((loading.value || loadingEarlier.value) && !reset)) return
+  // 搜索结果按本次条件保存快照；轮询不能将普通时间线追加进搜索结果。
+  if (!reset && searchFiltering.value) return
   controller?.abort(); controller = new AbortController(); const version = ++requestVersion
+  const params = searchParams(), signature = JSON.stringify(params)
   const follow = reset || atBottom(), previousLast = messages.value.at(-1)?.id
   if (reset) { earlierController?.abort();loadingEarlier.value=false;loading.value = true; messages.value = []; replyTo.value = null; pendingNew.value = false }
   try {
-    const data = await chatRequest(`${base}/messages`, { params: searchParams(), signal: controller.signal })
-    if (disposed || version !== requestVersion) return
+    const data = await chatRequest(`${base}/messages`, { params, signal: controller.signal })
+    if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
     storageReady.value = true; error.value = ''; if (reset || !messages.value.length) hasEarlier.value = data.hasMore
     merge(data.items)
     if (follow) await goBottom()
@@ -153,8 +156,9 @@ async function loadEarlier() {
   if (loadingEarlier.value || !hasEarlier.value || !messages.value.length) return
   loadingEarlier.value = true;earlierController?.abort();const request=new AbortController();earlierController=request; const version = requestVersion, height = list.value?.scrollHeight || 0
   try {
-    const data = await chatRequest(`${base}/messages`, { params: { ...searchParams(),before: messages.value[0].id },signal:request.signal })
-    if (disposed || version !== requestVersion) return
+    const params=searchParams(),signature=JSON.stringify(params)
+    const data = await chatRequest(`${base}/messages`, { params: { ...params,before: messages.value[0].id },signal:request.signal })
+    if (disposed || version !== requestVersion || signature!==JSON.stringify(searchParams())) return
     merge(data.items); hasEarlier.value = data.hasMore; await nextTick(); if (list.value) list.value.scrollTop += list.value.scrollHeight - height
   } catch (e) { if (!disposed && version === requestVersion) error.value = e.message } finally { if(version===requestVersion)loadingEarlier.value = false }
 }
@@ -177,7 +181,7 @@ async function send() {
 }
 function keydown(event) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); send() } }
 async function recall(message) {
-  try { await recallDrafts.remember(message); const row = await chatRequest(`${base}/messages/${message.id}/recall`, { method: 'put' }); if (!disposed) merge([row]) }
+  try { await recallDrafts.remember(message); const row = await chatRequest(`${base}/messages/${message.id}/recall`, { method: 'put' }); if (!disposed) { if(searchFiltering.value)await refresh(true);else merge([row]) } }
   catch (e) { if (!disposed && e !== 'cancel' && e !== 'close') error.value = e.message }
 }
 async function reeditMessage(message) {
@@ -194,7 +198,7 @@ async function reeditMessage(message) {
   } catch (e) { ElMessage.warning(e.message) }
 }
 async function action(message, name, enabled) {
-  try { const row=await chatRequest(`${base}/message-actions/${message.id}/${name}`,{method:enabled?'put':'delete'});if(!disposed)merge([row]);return row }
+  try { const row=await chatRequest(`${base}/message-actions/${message.id}/${name}`,{method:enabled?'put':'delete'});if(!disposed){if(searchFiltering.value)await refresh(true);else merge([row])}return row }
   catch(e){ElMessage.error(e.message||'操作失败')}
 }
 const acknowledge = message=>action(message,'acknowledgement',!message.isAcknowledged)
@@ -208,6 +212,7 @@ const menuHandlers=computed(()=>({
 }))
 watch(()=>[keyword.value,favoritesOnly.value,searchKind.value,searchSender.value,searchFormats.value.join(','),...searchDates.value],(values,old)=>{
   clearTimeout(searchTimer);controller?.abort();earlierController?.abort();++requestVersion;loading.value=false;loadingEarlier.value=false
+  messages.value=[];hasEarlier.value=false;pendingNew.value=false
   const textOnly=values[0]!==old[0]&&JSON.stringify(values.slice(1))===JSON.stringify(old.slice(1))
   searchTimer=setTimeout(()=>{searchTimer=undefined;void refresh(true)},textOnly&&values[0]?400:0)
 })
@@ -227,13 +232,13 @@ async function locate(id) {
       const [older,newer]=await Promise.all([chatRequest(`${base}/messages`,{params:{before:(BigInt(target)+1n).toString(),limit:30}}),chatRequest(`${base}/messages`,{params:{after:target,limit:30}})])
       merge([...(older.items||[]),...(newer.items||[])])
     }
-    await nextTick();const element=list.value?.querySelector(`[data-message-id="${target}"]`);element?.scrollIntoView({block:'center'});element?.animate([{background:'#fef3c7'},{background:'transparent'}],{duration:2200})
+    await nextTick();const element=list.value?.querySelector(`[data-message-id="${target}"]`);element?.scrollIntoView({block:'center'});element?.animate([{background:'#deeeff'},{background:'transparent'}],{duration:2200})
   }catch(e){error.value=e.detail||e.message||'定位消息失败'}
 }
 defineExpose({ openSearch: () => { searchOpen.value = true }, locate })
 </script>
 <style scoped>
-.discussion-chat__message-main{display:flex;align-items:center;gap:5px}.discussion-chat__message.is-own .discussion-chat__message-main{flex-direction:row-reverse}.discussion-chat__message-main .discussion-chat__bubble{margin-left:0;max-width:calc(94% - 35px)}.discussion-chat__message:hover .chat-message-more,.discussion-chat__message:focus-within .chat-message-more{opacity:1}.discussion-mention-highlight{background:#fef3c7;color:#92400e;border-radius:3px}.discussion-chat__meta{flex-wrap:wrap}.discussion-chat__meta time{overflow-wrap:anywhere}
+.discussion-chat__message-main{display:flex;align-items:center;gap:5px}.discussion-chat__message.is-own .discussion-chat__message-main{flex-direction:row-reverse}.discussion-chat__message-main .discussion-chat__bubble{margin-left:0;max-width:calc(94% - 35px)}.discussion-chat__message:hover .chat-message-more,.discussion-chat__message:focus-within .chat-message-more{opacity:1}.discussion-mention-highlight{background:#deeeff;color:#334155;border-radius:3px}.discussion-chat__meta{flex-wrap:wrap}.discussion-chat__meta time{overflow-wrap:anywhere}
 .discussion-chat{display:flex;flex-direction:column;height:100%;min-height:0;background:#f6f8fb;color:#334155;font-size:13px}.discussion-chat__search{display:flex;gap:8px;padding:10px;background:white}.discussion-chat__timeline{flex:1;min-height:0;overflow-y:auto;padding:16px;overflow-anchor:none}.discussion-chat__date{text-align:center;color:#94a3b8;font-size:11px;margin:12px 0}.discussion-chat__message{margin:12px 0}.discussion-chat__meta{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:#64748b;font-size:11px}.discussion-chat__meta strong{font-weight:500}.discussion-chat__bubble{width:fit-content;max-width:85%;padding:10px 13px;border:1px solid #e2e8f0;border-radius:12px;background:white;overflow-wrap:anywhere}.discussion-chat__bubble p{white-space:pre-wrap;line-height:1.7;margin:0;user-select:text}.discussion-chat__bubble blockquote{margin:0 0 7px;padding:5px 8px;border-left:2px solid #94a3b8;background:#f1f5f9;color:#64748b;white-space:pre-wrap;font-size:11px}.discussion-chat__message.is-own .discussion-chat__meta,.discussion-chat__message.is-own .discussion-chat__message-actions{justify-content:flex-end}.discussion-chat__message.is-own .discussion-chat__bubble{margin-left:auto;background:#e9f0fb;border-color:#d4e0f3}.discussion-chat__message-actions{display:flex;gap:8px;opacity:0}.discussion-chat__message:hover .discussion-chat__message-actions,.discussion-chat__message:focus-within .discussion-chat__message-actions{opacity:1}.discussion-chat__message-actions .el-button{font-size:10px;color:#94a3b8}.discussion-chat__recalled,.discussion-chat__hint{text-align:center;color:#94a3b8;font-size:12px}.discussion-chat__composer{flex:none;margin:10px 14px 14px;padding:10px;border:1px solid #dfe5ee;border-radius:12px;background:white}.discussion-chat__composer :deep(.el-textarea__inner){box-shadow:none;background:#fff}.discussion-chat__footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px}.discussion-chat__footer>span{margin-right:auto;font-size:11px;color:#94a3b8}.discussion-chat__reply{display:flex;align-items:center;justify-content:space-between;max-height:65px;overflow:auto;padding:5px 8px;background:#f1f5f9;font-size:12px;overflow-wrap:anywhere}.discussion-chat__error{color:#b91c1c;font-size:12px;margin:5px 0}.discussion-chat__new{align-self:center}@media(max-width:600px){.discussion-chat__footer>span{display:none}.discussion-chat__bubble{max-width:94%}}
 </style>
 

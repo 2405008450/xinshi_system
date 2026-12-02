@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" title="复用项目信息" width="min(1150px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="$emit('update:modelValue',$event)">
-    <el-alert title="目前只支持复用母订单（无论是否包含子订单）的信息。" type="info" :closable="false" />
+    <CollapsibleHint><el-alert title="目前只支持复用母订单（无论是否包含子订单）的信息。" type="info" :closable="false" /></CollapsibleHint>
     <div class="reuse-search"><el-input v-model="keyword" clearable placeholder="订单号、客户名称、项目名称、翻译方向、客户经理、客户类型；支持多个关键词" @keyup.enter="search" /><el-button type="primary" @click="search">查询</el-button><el-button @click="keyword='';search()">重置</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-loading="loading" :data="rows" border highlight-current-row max-height="420" @current-change="selected=$event">
@@ -18,6 +18,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import {ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

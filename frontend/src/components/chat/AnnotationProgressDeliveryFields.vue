@@ -3,13 +3,15 @@
     <el-form-item label="是否发送到该订单的会话"><el-radio-group :model-value="modelValue.sendToChat" :disabled="disabled" @update:model-value="setSend"><el-radio :value="false">只保存进度</el-radio><el-radio :value="true">保存并发送到会话</el-radio></el-radio-group></el-form-item>
     <template v-if="modelValue.sendToChat">
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :disabled="disabled" @click="load">重试加载名单</el-button></el-alert>
-      <el-alert v-else-if="!ready&&!loading" title="默认@配置尚未初始化，本次可手动选择人员。" type="info" :closable="false" />
+      <CollapsibleHint v-else-if="!ready&&!loading"><el-alert  title="默认@配置尚未初始化，本次可手动选择人员。" type="info" :closable="false" /></CollapsibleHint>
       <el-form-item label="@ 人员／部门"><SummaryAudienceSelect v-model="audience" :users="users" :departments="departments" :disabled="disabled||loading" popper-class="annotation-progress-audience-popper" /></el-form-item>
-      <p class="issue-hint">默认选中该项目的项目经理及统一默认名单，可增减人员或部门。发送时排除自己，@ 不在群内的人会加入该订单会话。</p>
+      <CollapsibleHint><p class="issue-hint">默认选中该项目的项目经理及统一默认名单，可增减人员或部门。发送时排除自己，@ 不在群内的人会加入该订单会话。</p></CollapsibleHint>
     </template>
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import SummaryAudienceSelect from './SummaryAudienceSelect.vue'
 import {annotationChatRequest} from '@/api/projectChat'

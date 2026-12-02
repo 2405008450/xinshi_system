@@ -186,11 +186,11 @@
 
         <section class="items">
           <div class="section-title">
-            <div><strong>需求语种、人数及详情</strong><div class="section-hint">已自动获取来源项目内容；方言或未收录语种可直接输入后创建。</div></div>
+            <div><strong>需求语种、人数及详情</strong><CollapsibleHint><div class="section-hint">已自动获取来源项目内容；方言或未收录语种可直接输入后创建。</div></CollapsibleHint></div>
             <el-button type="primary" plain @click="addItem">添加明细</el-button>
           </div>
           <el-form-item label="总体需求" prop="requestDetail"><el-input v-model="form.requestDetail" type="textarea" :rows="5" placeholder="填写整个需求的总体说明，支持粘贴截图" /></el-form-item>
-          <el-alert v-if="form.partialRequested" title="已删除语种明细，本次将按“部分语种”编号发送，可继续发起下一批需求。" type="info" :closable="false" />
+          <CollapsibleHint v-if="form.partialRequested"><el-alert  title="已删除语种明细，本次将按“部分语种”编号发送，可继续发起下一批需求。" type="info" :closable="false" /></CollapsibleHint>
           <el-empty v-if="!form.items.length" description="暂无结构化明细" :image-size="64" />
           <template v-for="(group, groupIndex) in [form.items.slice(0, 1), form.items.slice(1)]" :key="`${editorLayoutKey}-${groupIndex}`">
             <component :is="groupIndex === 0 ? 'div' : 'details'" v-if="group.length" :class="{'other-request-items': groupIndex > 0}">
@@ -247,7 +247,7 @@
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="lifecycleDialog" :title="resuming ? '恢复需求' : '暂停需求'" width="min(520px, calc(100vw - 32px))" top="8vh" class="resource-lifecycle-dialog" append-to-body :show-close="!lifecycleSaving" :before-close="beforeLifecycleClose" @closed="scheduleAutoSave">
-      <p class="lifecycle-hint">{{ resuming ? '恢复后可继续资源开拓并新增每日安排，原进度及已有安排将保留。' : '暂停后将停止新增每日安排，已有安排保留并标记暂停，可随时恢复。' }}</p>
+      <CollapsibleHint><p class="lifecycle-hint">{{ resuming ? '恢复后可继续资源开拓并新增每日安排，原进度及已有安排将保留。' : '暂停后将停止新增每日安排，已有安排保留并标记暂停，可随时恢复。' }}</p></CollapsibleHint>
       <AppForm ref="lifecycleFormRef" :model="lifecycleForm" :rules="lifecycleRules" :disabled="lifecycleSaving" label-position="top">
         <el-form-item v-if="!resuming" label="暂停原因（选填）" prop="reason">
           <el-input v-model="lifecycleForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="例如：等待客户反馈或项目计划调整" />
@@ -270,6 +270,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import ElPopover from '@/components/common/WindowPopover.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import AnnotationConversationEntry from '@/components/chat/AnnotationConversationEntry.vue'

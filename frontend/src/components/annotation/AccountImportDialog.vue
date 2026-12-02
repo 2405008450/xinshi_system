@@ -9,7 +9,7 @@
     @update:model-value="emit('update:modelValue', $event)"
     @closed="reset"
   >
-    <el-alert type="info" :closable="false" show-icon title="请先从腾讯文档导出 XLSX。系统会识别说明行、双表头和重复列名，确认预览后才写入数据。" />
+    <CollapsibleHint><el-alert type="info" :closable="false" show-icon title="请先从腾讯文档导出 XLSX。系统会识别说明行、双表头和重复列名，确认预览后才写入数据。" /></CollapsibleHint>
 
     <AppForm label-position="top" class="defaults-grid">
       <el-form-item label="XLSX 文件*">
@@ -91,6 +91,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { importAccounts, previewAccountImport } from '@/api/annotationOps'

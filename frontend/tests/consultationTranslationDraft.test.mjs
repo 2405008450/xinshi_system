@@ -45,3 +45,25 @@ test('接口字段换序和等值草稿回显不反复替换目录、统计及�
  syncTranslationDraftForm(target,{sourceFileName:'新项目.pdf'})
  assert.equal(target.sourceFileName,'新项目.pdf')
 })
+
+test('母单后填方向时，历史空方向文件继承并自动拆出方向子单', () => {
+ const draft={...emptyTranslationDraft(),mode:'folder',source_path:'D:\\资料',source_file_name:'资料',folder_import:{root_path:'D:\\资料',entries:[{relative_path:'资料',files:['a.pdf','b.pdf']}]},sub_order_details:{'001':{language_pair:'',word_count_matrix:{company:{words:100}}}}}
+ const form=draftToForm(draft,{code:'EQ-261202-001',languagePair:''})
+ syncTranslationDraftForm(form,draftToForm(draft,{code:'EQ-261202-001',languagePair:'中文→英语；中文→法语'}))
+ const rows=pendingChildRows(form)
+ assert.deepEqual(rows.map(row=>row.id),['001','002','001.001','001.002','002.001','002.002'])
+ assert.equal(rows[0].languagePair,'中文→英语；中文→法语')
+ assert.equal(rows.find(row=>row.id==='001.001').wordCountMatrix.company.words,100)
+ assert.equal(rows.find(row=>row.id==='001.002').languagePair,'中文→法语')
+ assert.equal(pendingChildRows(draftToForm(formToDraft(form),{code:'EQ-261202-001',languagePair:form.languagePair})).length,6)
+})
+
+test('调整母单方向顺序时，人工统计跟随方向且不会重复拆分', () => {
+ const draft={...emptyTranslationDraft(),source_file_name:'a.pdf',sub_order_details:{'002':{word_count_matrix:{company:{words:42}}}}}
+ const form=draftToForm(draft,{code:'EQ-261202-001',languagePair:'中文→英语；中文→法语'})
+ syncTranslationDraftForm(form,draftToForm(draft,{code:'EQ-261202-001',languagePair:'中文→法语；中文→英语'}))
+ const rows=pendingChildRows(form)
+ assert.equal(rows.length,2)
+ assert.equal(rows[0].languagePair,'中文→法语')
+ assert.equal(rows[0].wordCountMatrix.company.words,42)
+})

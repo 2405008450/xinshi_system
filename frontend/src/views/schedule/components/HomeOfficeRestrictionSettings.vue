@@ -42,7 +42,7 @@
       <el-form-item label="调减天数" prop="days">
         <el-input-number v-model="reductionForm.days" :min="0" :max="12" :precision="0" :disabled="!!savingId" />
       </el-form-item>
-      <p>填写该年度累计要调减的天数，填 0 可取消调减。调整结果会显示在员工的申请页。</p>
+      <CollapsibleHint><p>填写该年度累计要调减的天数，填 0 可取消调减。调整结果会显示在员工的申请页。</p></CollapsibleHint>
       <p v-if="reductionTarget?.reductions?.[reductionForm.year]?.reason">上次调整理由：{{reductionTarget.reductions[reductionForm.year].reason}}</p>
       <el-form-item label="调整理由" prop="reason">
         <el-input v-model="reductionForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :disabled="!!savingId" />
@@ -57,6 +57,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import {computed, nextTick, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import {ElMessage} from 'element-plus'

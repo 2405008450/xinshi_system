@@ -307,12 +307,12 @@
               <div v-if="motherTab.name === (projectDialogTab === 'parentchildren' ? 'parentchildren' : 'basic')">
               <template v-if="motherTab.name === 'parentchildren'">
                 <div class="folder-creation-intro">
-                  <div class="folder-creation-intro__text"><strong>从项目文件夹创建订单</strong><span>读取根路径 → 自动提取目录与文件名 → 完善信息 → 保存登记</span><small>子订单名称从路径自动提取，无需重复填写；点击保存后才正式登记。发送前需完成子订单工作量汇总，紧急预告可跳过汇总。</small></div>
+                  <CollapsibleHint title="从项目文件夹创建订单：填写提示"><div class="folder-creation-intro__text"><span>读取根路径 → 自动提取目录与文件名 → 完善信息 → 保存登记</span><small>子订单名称从路径自动提取，无需重复填写；点击保存后才正式登记。发送前需完成子订单工作量汇总，紧急预告可跳过汇总。</small></div></CollapsibleHint>
                   <el-button v-if="canWriteProjects" type="primary" @click="openBatchDialog(form,'unc')">读取路径</el-button>
                 </div>
                 <FolderRootComparison v-if="pendingFolderPathComparison" :comparison="pendingFolderPathComparison" />
               </template>
-              <el-alert v-if="!form.id && motherTab.name === 'basic'" title="本选项卡仅用于新增母订单和母订单有多个翻译方向、自动生成子订单的情况。如在新增母订单的过程中需要补充子订单，请填写完本选项卡内容后，再到“补充子订单”选项卡补充。" type="info" :closable="false" show-icon class="sub-order-alert" />
+              <CollapsibleHint v-if="!form.id && motherTab.name === 'basic'"><el-alert  title="本选项卡仅用于新增母订单和母订单有多个翻译方向、自动生成子订单的情况。如在新增母订单的过程中需要补充子订单，请填写完本选项卡内容后，再到“补充子订单”选项卡补充。" type="info" :closable="false" show-icon class="sub-order-alert" /></CollapsibleHint>
               <div class="form-section">
                 <div class="project-key-fields">
                   <div class="project-key-fields__header">
@@ -350,7 +350,7 @@
                           show-word-limit
                           :placeholder="parentOrderNameAllowed ? '母订单项目名称可不带扩展名' : '每个订单只填一个真实文件名，必须保留扩展名'"
                         />
-                        <div class="project-name-hint">{{ motherTab.name === 'parentchildren' ? '不能在此处直接登记文件名。请点击右上角的「读取路径」，通过路径获取多个文件或多级文件夹及其中的文件。' : !form.id ? '可手动填入真实文件名（含扩展名），或从左侧原文路径提取。' : '从文件夹创建母子订单时，母订单取根文件夹名，子订单取对应的文件或文件夹名。' }}</div>
+                        <CollapsibleHint><div class="project-name-hint">{{ motherTab.name === 'parentchildren' ? '不能在此处直接登记文件名。请点击右上角的「读取路径」，通过路径获取多个文件或多级文件夹及其中的文件。' : !form.id ? '可手动填入真实文件名（含扩展名），或从左侧原文路径提取。' : '从文件夹创建母子订单时，母订单取根文件夹名，子订单取对应的文件或文件夹名。' }}</div></CollapsibleHint>
                       </el-form-item>
                     </el-col>
                   </el-row>
@@ -409,7 +409,7 @@
                               </div>
                             </template>
                           </el-autocomplete>
-                          <div class="client-autocomplete-hint">没有匹配子客户时，保存项目会在当前客户下自动新增。</div>
+                          <CollapsibleHint><div class="client-autocomplete-hint">没有匹配子客户时，保存项目会在当前客户下自动新增。</div></CollapsibleHint>
                         </div>
                       </el-form-item>
                     </el-col>
@@ -454,7 +454,7 @@
                     </el-col>
                     <el-col :xs="24" :md="12">
                       <el-form-item label="翻译方向" prop="languagePair" data-field-key="languagePair">
-                        <div class="language-pair-history-row"><LanguagePairSelect v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。服务内容中的校对、盖章、润色、审核不作为拆单方向。</p></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
+                        <div class="language-pair-history-row"><LanguagePairSelect v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。服务内容中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
                       <OrderFieldHint :order="form" field="languagePair" /></el-form-item>
                     </el-col>
                   </el-row>
@@ -492,7 +492,7 @@
                       <div class="project-finance-controls">
                         <div class="project-finance-actions">
                           <el-form-item label="价格与付款"><el-button type="primary" plain @click="openCustomerFinance(form)">价格与付款</el-button>
-                            <div class="form-tip">单价填写期限与工作量统计相同。打开价格与付款可查看截止日、逾期提示和记录。</div>
+                            <CollapsibleHint><div class="form-tip">单价填写期限与工作量统计相同。打开价格与付款可查看截止日、逾期提示和记录。</div></CollapsibleHint>
                           </el-form-item>
                         </div>
                         <div class="project-client-documents">
@@ -705,7 +705,7 @@
 
             <el-tab-pane label="补充子订单（暂停使用）" name="suborders" lazy>
               <div>
-                <el-alert v-if="dialogTitle === '新增项目'" title="本选项卡仅用于在当前“新增项目”窗口创建母订单后，为该母订单补充新增子订单。" type="info" :closable="false" show-icon class="sub-order-alert" />
+                <CollapsibleHint v-if="dialogTitle === '新增项目'"><el-alert  title="本选项卡仅用于在当前“新增项目”窗口创建母订单后，为该母订单补充新增子订单。" type="info" :closable="false" show-icon class="sub-order-alert" /></CollapsibleHint>
                 <div class="section-header">
                   <div class="section-title">子订单管理</div>
                   <div class="section-actions">
@@ -891,7 +891,7 @@
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="文本类型"><el-input v-model="subOrderForm.fileTypeSecondary" /><OrderFieldHint :order="subOrderForm" field="fileTypeSecondary" /></el-form-item></el-col>
-                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
+                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="优先级"><el-select v-model="subOrderForm.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
@@ -928,7 +928,7 @@
                   </el-col>
                 </el-row>
                 <el-row :gutter="16">
-                  <el-col :xs="24"><el-alert title="新的译员分配统一由“稿件安排”维护；历史单译员字段仅用于兼容旧数据。" type="info" :closable="false" show-icon /></el-col>
+                  <el-col :xs="24"><CollapsibleHint><el-alert title="新的译员分配统一由“稿件安排”维护；历史单译员字段仅用于兼容旧数据。" type="info" :closable="false" show-icon /></CollapsibleHint></el-col>
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24">
@@ -995,6 +995,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
 import TranslationProjectProgressDialog from '@/components/common/TranslationProjectProgressDialog.vue'

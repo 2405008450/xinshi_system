@@ -18,7 +18,7 @@
         <el-form-item label="对账单名称"><el-input v-model="form.name" maxlength="100" style="width:230px" /></el-form-item>
         <el-form-item><el-button type="primary" :loading="saving" :disabled="!form.target||!form.name.trim()" @click="generate">生成合并对账单</el-button></el-form-item>
       </AppForm>
-      <p class="merged-project-help">未勾选时使用当前客户、项目状态筛选结果；已入账项目不重复纳入，目标月份的待入账项目会自动接收。每项项目保留原客户来源。</p>
+      <CollapsibleHint><p class="merged-project-help">未勾选时使用当前客户、项目状态筛选结果；已入账项目不重复纳入，目标月份的待入账项目会自动接收。每项项目保留原客户来源。</p></CollapsibleHint>
       <StatementClientFinance :read-only-preview="settlementScope==='special'" ref="projectTable" client-scope statement-client-view :client-ids="effectiveClients" :initial-month="month" :preview-months="[month]" preview-mode="children" :manager-query="managerQuery" :statement-preview="preview" />
       <el-table v-if="settlementModes.length" :data="settlementModes" border><el-table-column prop="order_no" label="订单号" /><el-table-column label="当前结款模式"><template #default="{row}">{{settlementModeLabels[row.payment_method]||row.payment_method}}</template></el-table-column><el-table-column label="合并后"><template #default>特殊结算</template></el-table-column></el-table><section v-if="generated" class="merged-generated"><h3>已生成的合并对账单</h3><CustomerStatementWorkspace :key="generated.board" :settlement-scope="settlementScope" :client-id="generated.client" :focus-board-id="generated.board" :billing-month="month" /></section>
     </template>
@@ -27,6 +27,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'

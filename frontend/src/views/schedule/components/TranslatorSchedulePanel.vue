@@ -38,7 +38,7 @@
     </el-table>
 
     <DraggableFormDialog v-model="importVisible" title="导入译员排期" width="min(900px, calc(100vw - 32px))" top="5vh" class="translator-import-dialog" @closed="resetImport">
-      <el-alert type="info" :closable="false" show-icon title="支持现有外部收集表（G–P）和系统标准模板；请先预览，确认匹配结果后再导入。" />
+      <CollapsibleHint><el-alert type="info" :closable="false" show-icon title="支持现有外部收集表（G–P）和系统标准模板；请先预览，确认匹配结果后再导入。" /></CollapsibleHint>
       <div class="import-actions">
         <input type="file" accept=".xlsx" @change="onFileChange" />
         <el-checkbox v-model="overwrite">覆盖同日期已有排期</el-checkbox>
@@ -65,6 +65,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElTag } from 'element-plus'
 import {

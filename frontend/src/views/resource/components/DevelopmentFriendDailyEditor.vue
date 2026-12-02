@@ -3,8 +3,8 @@
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="每日新增微信/企微好友统计" placeholder="查找账号、语种或人数" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef" v-loading="loading" @keydown.ctrl.enter.prevent="save" @keydown.meta.enter.prevent="save">
       <div class="friend-daily-intro"><el-date-picker :model-value="day" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" :clearable="false" :disabled="saving || loading" aria-label="新增统计日期" @update:model-value="switchDay" /><span>填写当天新增微信/企微好友人数</span><el-button link :disabled="saving || loading" @click="open(day)">重新加载</el-button></div>
-      <p class="friend-daily-hint">保存后同步人才概览；修改按差额更新。空白表示未填写，0 表示无新增。同一人同一账号请勿因会多种语言重复计数。</p>
-      <el-alert v-if="!options.can_write" title="当前账号可查看统计；修改需要资源开拓代录权限。" type="info" :closable="false" />
+      <CollapsibleHint><p class="friend-daily-hint">保存后同步人才概览；修改按差额更新。空白表示未填写，0 表示无新增。同一人同一账号请勿因会多种语言重复计数。</p></CollapsibleHint>
+      <CollapsibleHint v-if="!options.can_write"><el-alert  title="当前账号可查看统计；修改需要资源开拓代录权限。" type="info" :closable="false" /></CollapsibleHint>
       <AppForm ref="formRef" :model="form" :disabled="saving || loading || !options.can_write" class="friend-grid-form">
         <div class="friend-grid-scroll">
           <table class="friend-grid" :style="{ minWidth: `${gridAccounts.length * 60 + 420}px` }"><thead>
@@ -24,7 +24,7 @@
         <div class="friend-grid-toolbar"><el-button v-if="options.can_write" :disabled="saving || loading" @click="addLine">＋ 增加语种行</el-button><span>Tab 横向填写，Enter 向下填写；可粘贴连续账号人数（不含小计）。</span></div>
       </AppForm>
       <el-popover title="联系状态设置" v-if="options.can_write" v-model:visible="accountVisible" trigger="click" placement="top-start" :width="340" popper-class="friend-account-popover"><template #reference><el-button link type="primary">新增微信 / 企微账号</el-button></template>
-        <AppForm ref="accountFormRef" :model="newAccount" :rules="{ name: required('请填写账号名') }" label-position="top"><el-form-item label="账号类型"><el-radio-group v-model="newAccount.channel"><el-radio value="wechat">微信</el-radio><el-radio value="enterprise">企微</el-radio></el-radio-group></el-form-item><el-form-item label="账号名" prop="name"><el-input v-model="newAccount.name" maxlength="60" placeholder="例如 HR7" @keyup.enter="createAccount" /></el-form-item></AppForm><p class="friend-daily-hint">同步增加人才概览对应账号列，已有账号不会重复创建。</p><el-button type="primary" :loading="accountSaving" @click="createAccount">新增账号</el-button>
+        <AppForm ref="accountFormRef" :model="newAccount" :rules="{ name: required('请填写账号名') }" label-position="top"><el-form-item label="账号类型"><el-radio-group v-model="newAccount.channel"><el-radio value="wechat">微信</el-radio><el-radio value="enterprise">企微</el-radio></el-radio-group></el-form-item><el-form-item label="账号名" prop="name"><el-input v-model="newAccount.name" maxlength="60" placeholder="例如 HR7" @keyup.enter="createAccount" /></el-form-item></AppForm><CollapsibleHint><p class="friend-daily-hint">同步增加人才概览对应账号列，已有账号不会重复创建。</p></CollapsibleHint><el-button type="primary" :loading="accountSaving" @click="createAccount">新增账号</el-button>
       </el-popover>
       <p class="friend-daily-hint" v-if="updated">最近更新：{{ updated.name }} · {{ formatTime(updated.at) }}</p>
       <el-collapse v-if="audit.length"><el-collapse-item title="查看修改记录"><div v-for="(a, i) in audit" :key="i" class="friend-audit">{{ formatTime(a.at) }} · {{ a.actor }} · 微信 {{ a.totals.wechat }} 人 / 企微 {{ a.totals.enterprise }} 人</div></el-collapse-item></el-collapse>
@@ -33,6 +33,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'

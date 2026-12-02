@@ -162,7 +162,11 @@ def feedback_inbox(db,user,date_from=None,date_to=None,page=1,page_size=20):
         query=query.filter(or_(*scopes))
     if date_from:query=query.filter(DailyReport.report_date>=date_from)
     if date_to:query=query.filter(DailyReport.report_date<=date_to)
-    return {'ready':True,'total':query.count(),'items':[{'report_id':r.id,'user_name':r.user.full_name or r.user.username,'report_date':r.report_date} for r in query.order_by(DailyReport.report_date.desc(),DailyReport.id).offset((page-1)*page_size).limit(page_size)]}
+    from work_report_ordering import department_order, person_order
+    query=query.join(DailyReport.user)
+    total=query.count()
+    rows=query.add_columns(department_order(db).label('department_name')).order_by(*person_order(db),DailyReport.report_date.desc(),DailyReport.id).offset((page-1)*page_size).limit(page_size)
+    return {'ready':True,'total':total,'items':[{'report_id':r.id,'user_name':r.user.full_name or r.user.username,'department_name':department,'report_date':r.report_date} for r,department in rows]}
 
 
 def revision_status(db,report_id):

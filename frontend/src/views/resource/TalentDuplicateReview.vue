@@ -8,7 +8,7 @@
     </template>
     <TalentResourceNav />
     <el-alert v-if="!ready" title="数据库尚未启用核重结构，当前可只读比对。启用需要单独授权数据库迁移。" type="warning" :closable="false" show-icon />
-    <el-alert v-else-if="!canOperate" title="当前账号仅可查看脱敏比对；处理与撤销由超级管理员执行。" type="info" :closable="false" />
+    <CollapsibleHint v-else-if="!canOperate"><el-alert  title="当前账号仅可查看脱敏比对；处理与撤销由超级管理员执行。" type="info" :closable="false" /></CollapsibleHint>
     <AppForm data-auto-draft="off" :inline="true" class="review-query search-form" :model="filters">
       <el-form-item label="姓名／编号"><el-input v-model="filters.keyword" clearable placeholder="搜索姓名或人才编号" @input="onInput" @keyup.enter="searchNow" /></el-form-item>
       <el-form-item label="处理状态"><el-select v-model="filters.status" @change="searchNow" style="width:150px"><el-option label="待核对" value="pending" /><el-option label="已区分" value="different" /><el-option label="暂缓处理" value="deferred" /><el-option label="全部" value="all" /></el-select></el-form-item>
@@ -84,10 +84,10 @@
           </el-form-item>
           <el-form-item label="处理说明"><el-input v-model="note" type="textarea" :rows="2" maxlength="2000" @input="invalidatePreview" /></el-form-item>
         </AppForm>
-        <el-alert v-if="action === 'different'" title="仅确认选中记录之间为不同人员，所有档案保留。资料变化后会重新提示核对。" type="info" :closable="false" />
-        <el-alert v-if="action === 'defer'" title="暂缓所选记录之间的判断；可随时重新打开，资料变化后重新进入待核。" type="info" :closable="false" />
+        <CollapsibleHint v-if="action === 'different'"><el-alert  title="仅确认选中记录之间为不同人员，所有档案保留。资料变化后会重新提示核对。" type="info" :closable="false" /></CollapsibleHint>
+        <CollapsibleHint v-if="action === 'defer'"><el-alert  title="暂缓所选记录之间的判断；可随时重新打开，资料变化后重新进入待核。" type="info" :closable="false" /></CollapsibleHint>
         <el-alert v-if="action === 'keep'" title="仅保留主档当前资料，其余所选档案归档，未并入的资料仍保留在原档案。" type="warning" :closable="false" />
-        <el-alert v-if="action === 'merge'" title="空值补充、多值合并；每个冲突必须明确选择。原档案及业务历史均保留。" type="info" :closable="false" />
+        <CollapsibleHint v-if="action === 'merge'"><el-alert  title="空值补充、多值合并；每个冲突必须明确选择。原档案及业务历史均保留。" type="info" :closable="false" /></CollapsibleHint>
         <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" />
         <div v-if="previewResult?.conflicts.length" class="conflicts">
           <h4>需要确认的冲突（{{ unresolvedCount }} 项未选择）</h4>
@@ -135,7 +135,7 @@
     <DraggableFormDialog v-model="auditVisible" title="人才同名合并记录" width="min(1120px, calc(100vw - 32px))" top="5vh" class="review-action-dialog" append-to-body>
       <div v-loading="auditLoading">
         <el-alert v-if="auditError" :title="auditError" type="error" :closable="false" />
-        <template v-if="auditOperation"><p>{{ auditOperation.actor_name }} · {{ formatBusinessDateTime(auditOperation.created_at) }} · {{ auditOperation.undone_at ? '已撤销' : '已处理' }}</p><p>{{ auditOperation.note }}</p><el-tabs v-model="auditTab"><el-tab-pane label="逐字段合并记录" name="audit"><TalentMergeAuditTable v-if="auditOperation.audit" :audit="auditOperation.audit" /><el-alert v-else title="此旧操作尚无逐字段日志；原档案和处理前快照仍保留。" type="info" :closable="false" /></el-tab-pane><el-tab-pane label="合并前原始资料" name="original" :disabled="!originalDataAvailable"><TalentOriginalData v-if="auditTab === 'original' && originalDataAvailable" :key="auditOperation.id" :operation-id="auditOperation.id" /></el-tab-pane></el-tabs></template>
+        <template v-if="auditOperation"><p>{{ auditOperation.actor_name }} · {{ formatBusinessDateTime(auditOperation.created_at) }} · {{ auditOperation.undone_at ? '已撤销' : '已处理' }}</p><p>{{ auditOperation.note }}</p><el-tabs v-model="auditTab"><el-tab-pane label="逐字段合并记录" name="audit"><TalentMergeAuditTable v-if="auditOperation.audit" :audit="auditOperation.audit" /><CollapsibleHint v-else><el-alert  title="此旧操作尚无逐字段日志；原档案和处理前快照仍保留。" type="info" :closable="false" /></CollapsibleHint></el-tab-pane><el-tab-pane label="合并前原始资料" name="original" :disabled="!originalDataAvailable"><TalentOriginalData v-if="auditTab === 'original' && originalDataAvailable" :key="auditOperation.id" :operation-id="auditOperation.id" /></el-tab-pane></el-tabs></template>
       </div>
       <template #footer><el-button @click="auditVisible = false">关闭</el-button></template>
     </DraggableFormDialog>
@@ -143,6 +143,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const historyPageSize=ref(20)
 const pageSize=ref(20)
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'

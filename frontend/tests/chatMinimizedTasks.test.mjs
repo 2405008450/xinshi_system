@@ -34,7 +34,7 @@ test('另开一窗：同名副本一起最小化，还原两个不同窗口',()=
 test('恢复整体模式前保留当前另一个会话；关闭成员不会遗留空条',()=>{
  const {state,engine,add}=setup();state.layout='float';state.tileMode='medium';add('A');add('B');const group=engine.minimize()
  state.layout='workspace';add('C');engine.restore(group)
- assert.equal(state.tileMode,'medium');assert.deepEqual(state.minimizedTasks.find(row=>row.keys.includes('C')).keys,['C'])
+ assert.equal(state.tileMode,'medium');assert.equal(state.minimizedTasks.some(row=>row.keys.includes('C')),false);assert.equal(state.windows.find(row=>row.key==='C').minimized,true)
  engine.removeKey('C');assert.equal(state.minimizedTasks.length,1)
 })
 test('空会话工作区也能最小化和恢复，名称回退为会话',()=>{
@@ -59,13 +59,20 @@ test('会话条循环小窗、最大化、最小化，窗口关闭后仍保留�
  engine.cycle(id);assert.equal(state.windows[0].minimized,false)
 })
 
-test('部分折叠始终收起至少一半，显示和隐藏无遗漏或重复',()=>{
+test('部分折叠保留全部会话用于重叠显示，完全折叠才进入名单',()=>{
  for(let n=1;n<=10;n++){
   const tasks=Array.from({length:n},(_,id)=>({id}))
   const result=splitChatTasks(tasks,'partial')
-  assert.equal(result.shown.length,Math.floor(n/2));assert.equal(result.hidden.length,Math.ceil(n/2))
+  assert.equal(result.shown.length,n);assert.equal(result.hidden.length,0)
   assert.deepEqual([...result.hidden,...result.shown],tasks)
   assert.deepEqual(splitChatTasks(tasks,'collapsed').shown,[])
   assert.deepEqual(splitChatTasks(tasks,'expanded').shown,tasks)
  }
 })
+
+ test('自动隐藏窗口不生成新条，手动最小化才生成',()=>{
+ const {state,engine,add}=setup();add('A');add('B')
+ engine.minimize('A',false,true,false)
+ assert.equal(state.minimizedTasks.length,0);assert.equal(state.windows[0].minimized,true)
+ engine.minimize('B');assert.equal(state.minimizedTasks.length,1)
+ })

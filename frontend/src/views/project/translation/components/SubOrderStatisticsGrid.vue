@@ -18,9 +18,9 @@
             {{ row.subProjectName }}
             <small v-if="aggregate(row)">（下级汇总）</small>
             <template v-else-if="directionCopy(row)">
-              <small class="statistics-copy-hint" :class="{ 'statistics-copy-hint--modified': hasDirectionCountOverride(row) }">
+              <CollapsibleHint><small class="statistics-copy-hint" :class="{ 'statistics-copy-hint--modified': hasDirectionCountOverride(row) }">
                 {{ hasDirectionCountOverride(row) ? '统计已单独调整' : '工作量跟随' + row.wordCountCopySourceLabel }}
-              </small>
+              </small></CollapsibleHint>
               <WordCountMatrixPopover v-if="editable" local
                 :model-value="previewMatrices.get(row.id)" :title="row.subOrderNo + ' · 调整工作量统计'"
                 :draft-scope="row.subOrderNo + ':' + row.languagePair"
@@ -51,6 +51,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {patchWordCountMatrix} from '@/api/wordCountMatrices'

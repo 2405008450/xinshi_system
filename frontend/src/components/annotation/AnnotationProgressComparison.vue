@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog v-model="visible" title="三进度对比" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body class="annotation-progress-comparison" @closed="cancel">
     <div class="progress-compare-identity"><b>{{ project?.orderNo }}</b><span class="progress-compare-project-name">{{ project?.projectName }}</span><el-tag size="small">{{ statusLabel(project?.projectStatus) }}</el-tag></div>
-    <p class="progress-compare-hint">先看各条线的最新进度，再按同一日期对照记录。时间均为香港时间，最新日期在前；空白表示该条线当天暂无记录。</p>
+    <CollapsibleHint><p class="progress-compare-hint">先看各条线的最新进度，再按同一日期对照记录。时间均为香港时间，最新日期在前；空白表示该条线当天暂无记录。</p></CollapsibleHint>
     <div v-loading="loading">
       <div class="progress-compare-summary">
         <section v-for="track in comparison.tracks" :key="track.key" class="progress-compare-summary__card" :class="`is-${track.key}`">
@@ -35,6 +35,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, ref } from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'

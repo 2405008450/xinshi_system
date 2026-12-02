@@ -2,7 +2,7 @@
   <div class="talent-media-samples">
     <el-upload v-if="editable" :file-list="pending" :auto-upload="false" :disabled="files.length>=10" multiple :accept="sampleAccept" :limit="Math.max(0,10-files.length)" :on-change="checkFile" :on-exceed="exceed" @update:file-list="$emit('update:pending',$event)">
       <el-button :disabled="files.length>=10">上传样音</el-button>
-      <template #tip><div class="el-upload__tip">支持 MP3、WAV、FLAC、M4A、MP4、MOV、MKV 等音视频，单个≤200MB，每个区域最多10个；保存后上传。</div></template>
+      <template #tip><CollapsibleHint><div class="el-upload__tip">支持 MP3、WAV、FLAC、M4A、MP4、MOV、MKV 等音视频，单个≤200MB，每个区域最多10个；保存后上传。</div></CollapsibleHint></template>
     </el-upload>
     <div v-for="file in files" :key="file.id" class="media-sample-row">
       <span class="media-sample-name">{{ file.originalName }}</span><span class="media-sample-size">{{ sizeLabel(file.fileSize) }}</span>
@@ -16,7 +16,7 @@
       <div v-loading="loading" class="media-preview-content">
         <video v-if="previewUrl&&sampleIsVideo(previewFile?.originalName)" :src="previewUrl" controls preload="metadata" @error="playbackError=true" />
         <audio v-else-if="previewUrl" :src="previewUrl" controls preload="metadata" @error="playbackError=true" />
-        <el-alert v-if="playbackError" title="当前浏览器无法播放此格式或编码，可下载后使用本地播放器打开。" type="info" :closable="false" />
+        <CollapsibleHint v-if="playbackError"><el-alert  title="当前浏览器无法播放此格式或编码，可下载后使用本地播放器打开。" type="info" :closable="false" /></CollapsibleHint>
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
       </div>
       <template #footer><el-button :loading="!!downloading[previewFile?.id]" @click="download(previewFile)">下载文件</el-button><el-button @click="previewVisible=false">关闭</el-button></template>
@@ -24,6 +24,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed,onBeforeUnmount,reactive,ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

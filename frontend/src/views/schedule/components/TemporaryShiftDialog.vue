@@ -6,18 +6,20 @@
    <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
     <el-form-item label="调整日期（仅本人当天，其他日期不变）" prop="day"><el-date-picker v-model="form.day" type="date" value-format="YYYY-MM-DD" :disabled="saving" @change="load" /></el-form-item>
     <el-form-item label="当前生效班次"><ReadonlyField :model-value="shiftLabel(data.current_shift)" source="auto" /></el-form-item>
-    <el-form-item label="目标班次" prop="shift_code"><el-select v-model="form.shift_code" :disabled="saving||loading" placeholder="选择目标班次"><el-option v-for="shift in data.choices||[]" :key="shift.code" :value="shift.code" :label="shiftLabel(shift)" /><el-option v-if="data.active" value="__restore__" label="恢复当前正式排班（取消本日临时调整）" /></el-select></el-form-item>
-    <el-form-item label="调整原因" prop="reason"><el-input v-model="form.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :disabled="saving" /></el-form-item>
+    <el-form-item label="目标班次" prop="shift_code"><el-select v-model="form.shift_code" :disabled="saving||loading||data.amendment_used" placeholder="选择目标班次"><el-option v-for="shift in data.choices||[]" :key="shift.code" :value="shift.code" :label="shiftLabel(shift)" /><el-option v-if="data.active" value="__restore__" label="恢复当前正式排班（取消本日临时调整）" /></el-select></el-form-item>
+    <el-form-item label="调整原因" prop="reason"><el-input v-model="form.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :disabled="saving||data.amendment_used" /></el-form-item>
    </AppForm>
-   <el-alert title="确认后立即生效，只调整本人所选日期；保留原始打卡时间，按新班次重算迟到、加班、请假及考勤统计。已存在的多组打卡如与新班次不兼容，将拒绝调整；不会更改长期排班或管培生身份。" type="info" :closable="false" />
-   <p>仍适用早餐、晚餐、居家有效工时及15分钟迟到宽限等规则。已有延迟上班或跨日顺延基准继续按相应规则核算。历史日期请联系行政部。</p>
+   <CollapsibleHint><el-alert title="确认后立即生效，只调整本人所选日期；保留原始打卡时间，按新班次重算迟到、加班、请假及考勤统计。已存在的多组打卡如与新班次不兼容，将拒绝调整；不会更改长期排班或管培生身份。" type="info" :closable="false" /></CollapsibleHint>
+   <CollapsibleHint><p>仍适用早餐、晚餐、居家有效工时及15分钟迟到宽限等规则。已有延迟上班或跨日顺延基准继续按相应规则核算。历史日期请联系行政部。</p></CollapsibleHint>
    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-   <h4>本日调整记录</h4><el-table :data="data.history||[]" border max-height="220"><el-table-column label="时间" min-width="175"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column><el-table-column prop="actor_name" label="调整人" min-width="110" /><el-table-column prop="before" label="原班次" min-width="100" /><el-table-column prop="after" label="调整后" min-width="100" /><el-table-column prop="reason" label="原因" min-width="160" show-overflow-tooltip /></el-table>
+   <CollapsibleHint><el-alert :title="data.amendment_used?'本日临时调班已使用一次修改机会，不能再次修改。':'提交后可再修改一次，恢复正式排班也计入这一次机会；全部调整保留记录。'" type="info" :closable="false" /></CollapsibleHint><h4>本日调整记录</h4><el-table :data="data.history||[]" border max-height="220"><el-table-column label="时间" min-width="175"><template #default="{row}">{{formatBusinessDateTime(row.at)}}</template></el-table-column><el-table-column prop="actor_name" label="调整人" min-width="110" /><el-table-column prop="before" label="原班次" min-width="100" /><el-table-column prop="after" label="调整后" min-width="100" /><el-table-column prop="reason" label="原因" min-width="160" show-overflow-tooltip /></el-table>
   </div>
-  <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :disabled="loading||!data.ready||!data.current_shift" :loading="saving" @click="submit">确认调整并重算</el-button></template>
+  <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :disabled="loading||!data.ready||!data.current_shift||data.amendment_used" :loading="saving" @click="submit">{{data.history?.length?'保存唯一一次修改并重算':'确认调整并重算'}}</el-button></template>
  </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {ref,reactive,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

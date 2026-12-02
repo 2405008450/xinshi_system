@@ -30,11 +30,13 @@
         </AppForm>
       </el-popover>
     </div>
-    <div class="hint">单语听音、正字转写等任务选择“单语/方言”；翻译类标注选择完整方向。自定义方言会进入项目共享语种目录。</div>
+    <CollapsibleHint><div class="hint">单语听音、正字转写等任务选择“单语/方言”；翻译类标注选择完整方向。自定义方言会进入项目共享语种目录。</div></CollapsibleHint>
   </div>
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'

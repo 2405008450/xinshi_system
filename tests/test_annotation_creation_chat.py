@@ -44,8 +44,8 @@ def test_creation_card_has_all_nine_fields_and_sends_images_to_same_project(monk
     from annotation_progress_chat import ProgressChatDelivery
     row=SimpleNamespace(id=uuid4(),order_no='AP-261022-001',project_name='示例项目',project_types=['audio_annotation'],project_status='trial_preparation',client_short_name='示例客户',language_items_display='中文→英语',task_submitted_at=None,customer_price_summary='¥0.5/条',task_description='任务文字',created_at=datetime(2026,10,22,15))
     card=creation_card(row)
-    assert [f['label'] for f in card['fields']]==['订单号','项目名称','项目类型','项目状态/进度','客户简称','语言方向','任务提交时间','客户单价','具体任务']
-    assert card['fields'][-1]['value']=='任务文字'
+    assert [f['label'] for f in card['fields']]==['订单号','项目名称','项目类型','项目状态/进度','客户简称','语言方向','任务提交时间','客户单价','具体任务','服务内容']
+    assert next(f['value'] for f in card['fields'] if f['label']=='具体任务')=='任务文字'
     calls=[];image=uuid4()
     monkeypatch.setattr('annotation_creation_chat.enqueue',lambda *args,**kwargs:calls.append((args,kwargs)))
     monkeypatch.setattr('annotation_creation_chat.chat_attachments',lambda *args:[image])

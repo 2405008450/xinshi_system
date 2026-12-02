@@ -1,5 +1,15 @@
 import { dateText, newDevelopmentId, progressChannels } from './resourceDevelopment.js'
 
+export const entryContactFields = [
+  { key: 'phone', label: '资源手机', width: 190, max: 100 },
+  { key: 'whatsapp', label: '资源 WhatsApp 号', width: 200, max: 100 },
+  { key: 'wechat', label: '资源微信号', width: 190, max: 100 },
+  { key: 'xiaohongshu', label: '资源小红书号', width: 190, max: 100 },
+]
+// 将旧的合并联系方式列原位展开，保留其他字段的选择与顺序。
+export function expandEntryContactKeys(keys) {
+  return [...new Set(keys.flatMap(key => key === 'contacts' ? entryContactFields.map(field => field.key) : [key]))]
+}
 export const entryFields = [
   { key: 'platform_id', label: '开拓平台', type: 'platform', required: true, width: 170 },
   { key: 'work_date', label: '开拓日期', type: 'date', required: true, width: 160 },
@@ -8,7 +18,7 @@ export const entryFields = [
   { key: 'friend_accounts', label: '加微账号', type: 'friends', width: 200 },
   { key: 'full_name', label: '资源姓名', required: true, width: 170, max: 255 },
   { key: 'language_ids', label: '语种/方言', type: 'languages', width: 220 },
-  {key:'contacts',label:'资源联系方式',type:'contacts',width:260},
+  ...entryContactFields,
   {key:'resume_path',label:'简历路径',width:260,max:4000},
   { key: 'custom_accounts', label: '自定义资源账号', type: 'custom', width: 340 },
   { key: '_statuses', label: '跟进进展', type: 'statuses', width: 240 },

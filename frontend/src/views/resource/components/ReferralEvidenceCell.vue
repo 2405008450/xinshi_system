@@ -2,7 +2,7 @@
   <div ref="areaRef" class="referral-evidence-cell" :class="{ 'is-dragging': dragging, 'is-disabled': disabled }"
     :tabindex="disabled ? -1 : 0" role="group" :aria-label="`${category.label}图片粘贴区`" :aria-disabled="disabled"
     @click="focusArea" @paste.stop="paste" @dragenter.prevent="dragEnter" @dragover.prevent @dragleave.prevent="dragLeave" @drop.prevent.stop="drop">
-    <p class="referral-evidence-hint">在此粘贴截图、拖入图片或选择文件</p>
+    <CollapsibleHint><p class="referral-evidence-hint">在此粘贴截图、拖入图片或选择文件</p></CollapsibleHint>
     <p class="referral-evidence-limit">PNG、JPEG、WebP，单张不超过5MB{{ category.key === 'qr' ? '；仅保留一张收款码' : '；支持多张' }}</p>
     <p v-if="category.key === 'qr' && drafts.length && images.length" class="referral-evidence-replacement">新收款码保存成功后替换旧码</p>
     <ReferralImages v-if="images.length" :images="images" editable :disabled="disabled" show-status @remove="$emit('remove', $event)" />
@@ -22,6 +22,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, ref } from 'vue'
 import { pasteReferralImages } from '@/utils/referralImages'
 import ReferralImages from './ReferralImages.vue'

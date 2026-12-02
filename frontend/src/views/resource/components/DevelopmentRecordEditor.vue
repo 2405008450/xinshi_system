@@ -48,7 +48,8 @@
               <el-button v-if="options.can_write" @click="languageDialogRef.open()">增加语言/方言</el-button>
             </div>
           </el-form-item>
-          <div class="wide"><DevelopmentContactPicker :row="form" /></div><el-form-item label="简历路径" prop="resume_path"><el-input v-model="form.resume_path" maxlength="4000" placeholder="填写以个人名字命名的文件夹路径"/></el-form-item>
+          <el-form-item v-for="field in entryContactFields" :key="field.key" :label="field.label" :prop="field.key"><el-input v-model="form[field.key]" :maxlength="field.max" /></el-form-item>
+          <el-form-item label="简历路径" prop="resume_path"><el-input v-model="form.resume_path" maxlength="4000" placeholder="填写以个人名字命名的文件夹路径"/></el-form-item>
           <div class="wide"><DevelopmentResourceAccounts v-model="form.custom_accounts" /></div>
           <el-form-item v-for="field in customFieldOptions" :key="field.id" :label="field.name" :prop="['custom_fields',field.id]"><el-input v-model="form.custom_fields[field.id]" maxlength="20000" /></el-form-item>
           <div class="wide"><el-button v-if="options.can_write" @click="customFieldDialogRef.open()">增加自定义字段</el-button></div>
@@ -104,7 +105,7 @@
 </template>
 
 <script setup>
-import DevelopmentContactPicker from './DevelopmentContactPicker.vue'
+import { entryContactFields } from '@/utils/developmentBatchEntry'
 const listPageSize=ref(20)
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'

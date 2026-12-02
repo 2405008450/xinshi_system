@@ -14,11 +14,11 @@
           <AppForm data-auto-draft="off" :model="filters" label-position="top" @submit.prevent="search">
             <div class="revenue-range-grid"><el-form-item label="排名区间"><div class="revenue-range"><el-input-number v-model="filters.rankMin" :min="1" :precision="0" :controls="false" placeholder="起始名次" aria-label="起始名次" @change="search" /><span>至</span><el-input-number v-model="filters.rankMax" :min="1" :precision="0" :controls="false" placeholder="结束名次" aria-label="结束名次" @change="search" /></div></el-form-item>
             <el-form-item :label="`金额范围（${filters.currency}）`"><div class="revenue-range"><el-input-number v-model="filters.amountMin" :precision="2" :controls="false" placeholder="最低金额" aria-label="最低金额" @change="search" /><span>至</span><el-input-number v-model="filters.amountMax" :precision="2" :controls="false" placeholder="最高金额" aria-label="最高金额" @change="search" /></div></el-form-item></div>
-            <p class="revenue-help">区间包含两端；起止值倒序时自动按大小归一。排名、金额条件同时生效。</p>
+            <CollapsibleHint><p class="revenue-help">区间包含两端；起止值倒序时自动按大小归一。排名、金额条件同时生效。</p></CollapsibleHint>
           </AppForm>
         </AdvancedFilterPopover></el-form-item>
       </AppForm>
-      <p class="revenue-help">按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。统计口径按客户选择后相加；选择仅影响本窗口并按当前用户记忆。</p>
+      <CollapsibleHint><p class="revenue-help">按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。统计口径按客户选择后相加；选择仅影响本窗口并按当前用户记忆。</p></CollapsibleHint>
       <details class="revenue-shortcut-section">
         <summary>排名与金额快捷筛选</summary>
         <div class="revenue-shortcuts">
@@ -65,14 +65,14 @@
                 <template #default="{row}">{{ revenueAmount(row.amount) }}</template>
               </el-table-column>
             </el-table>
-            <p class="revenue-help">客户数按类型去重，仅统计已关联客户。订单数含待补订单，母子订单按母单计数。总金额按所选币种及客户统计口径汇总。</p>
+            <CollapsibleHint><p class="revenue-help">客户数按类型去重，仅统计已关联客户。订单数含待补订单，母子订单按母单计数。总金额按所选币种及客户统计口径汇总。</p></CollapsibleHint>
           </section>
-          <el-alert v-if="data.undated_included" type="info" :closable="false" :title="`历史全部范围已计入 ${data.undated_included} 个无可用日期的项目。`" />
+          <CollapsibleHint v-if="data.undated_included"><el-alert  type="info" :closable="false" :title="`历史全部范围已计入 ${data.undated_included} 个无可用日期的项目。`" /></CollapsibleHint>
           <el-alert v-if="data.overall.missing||data.missing_date||data.fallback_date" type="warning" :closable="false" :title="`本期 ${data.overall.missing} 个项目金额待补；范围内 ${data.fallback_date} 个项目采用备用业务日期，另有 ${data.missing_date} 个项目无可用日期而未计入。金额待补时统计可能不完整。`" />
           <el-tabs v-model="activeTab">
             <el-tab-pane label="客户营收排名" name="ranking">
               <div class="revenue-ranking-toolbar"><el-input v-model="filters.keyword" clearable placeholder="客户全称或简称，多关键词搜索" style="width:290px;max-width:100%" @input="queueSearch" @keyup.enter="search" /><span>匹配 {{data.total}} / {{data.ranked_customers}} 个客户 · 筛选后合计 {{data.currency}} {{revenueAmount(data.filtered_amount)}}</span></div>
-              <p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p>
+              <CollapsibleHint><p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p></CollapsibleHint>
               <StatisticsTable :rows="data.distribution_rows||data.items" :columns="rankingColumns" @filtered="rankingFiltered=$event"><template #cell="{row,column,value}">
                 <el-select v-if="column.key==='basis'" :model-value="row.basis" :disabled="!row.client_id" @change="next=>setBasis(row.client_id,next)"><el-option v-for="item in revenueBases" :key="item.value" :value="item.value" :label="item.label"/></el-select>
                 <span v-else-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><el-popover v-if="row.missing" trigger="click" placement="left" :width="560"><template #reference><el-button link type="warning">待补 {{row.missing}}</el-button></template><el-table :data="row.missing_orders||[]" border max-height="360"><el-table-column prop="order_no" label="订单号"/><el-table-column prop="project_name" label="项目名称"/><el-table-column label="待补内容"><template #default="{row:order}">{{order.reasons.join('、')}}</template></el-table-column></el-table></el-popover></span>
@@ -83,7 +83,7 @@
             </el-tab-pane>
             <el-tab-pane label="周期趋势／客户跟踪" name="trend" lazy>
               <AppForm data-auto-draft="off" :model="filters" inline><el-form-item label="跟踪客户"><el-select v-model="focusClient" filterable clearable placeholder="全部客户汇总" style="width:320px;max-width:100%" @change="load"><el-option v-for="item in data.client_options" :key="item.key" :label="item.name" :value="item.key" /></el-select></el-form-item></AppForm>
-              <p class="revenue-help">{{focusName}} · {{displayedPeriod==='all'?'历史全部':'最近12个'+periodLabel}} · {{data.currency}}。鼠标移到柱形可查看金额；下表列出每期同比、环比。</p>
+              <CollapsibleHint><p class="revenue-help">{{focusName}} · {{displayedPeriod==='all'?'历史全部':'最近12个'+periodLabel}} · {{data.currency}}。鼠标移到柱形可查看金额；下表列出每期同比、环比。</p></CollapsibleHint>
               <svg class="revenue-chart" viewBox="0 0 1000 210" role="img" :aria-label="`${focusName}营收趋势`"><line x1="30" :y1="chart.zero" x2="990" :y2="chart.zero" stroke="currentColor" opacity=".25" /><g v-for="(item,index) in chart.bars" :key="item.start"><title>{{item.label}}：{{data.currency}} {{revenueAmount(item.amount)}}</title><rect :x="42+index*79" :y="item.y" width="42" :height="Math.max(item.height,1)" rx="3" :fill="Number(item.amount)>=0?'#415a77':'#b45309'" /><text :x="63+index*79" y="199" text-anchor="middle" font-size="11">{{item.label.replace('年','/').replace('第','').replace('季度','季')}}</text></g></svg>
               <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
             </el-tab-pane>
@@ -96,6 +96,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {getTranslationRevenue} from '@/api/translationRevenue'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'

@@ -72,12 +72,13 @@ def statistics(db, user, anchor, period, department_id=None, keyword=None, sende
         DailyReport.user_id.in_(allowed), DailyReport.status == 'finalized',
         DailyReport.report_date.between(start, end),
     ).group_by(DailyReport.user_id).subquery()
+    from work_report_ordering import department_order, person_order
     query = db.query(
-        AppUser.id, AppUser.full_name, AppUser.username, reports.c.report_count, reports.c.declared_count,
+        AppUser.id, AppUser.full_name, AppUser.username, department_order(db).label("department_name"), reports.c.report_count, reports.c.declared_count,
         reports.c.idle_minutes, reports.c.over_limit_days,
     ).outerjoin(reports, reports.c.user_id == AppUser.id).filter(AppUser.id.in_(allowed))
     total = query.count()
-    selected = query.order_by(AppUser.full_name, AppUser.username, AppUser.id).offset(
+    selected = query.order_by(*person_order(db)).offset(
         (page - 1) * page_size
     ).limit(page_size).all()
     ids = [row.id for row in selected]
@@ -94,7 +95,7 @@ def statistics(db, user, anchor, period, department_id=None, keyword=None, sende
     return {
         'date_from': start, 'date_to': end, 'period': period, 'total': total,
         'items': [{
-            'id': str(row.id), 'name': row.full_name or row.username,
+            'id': str(row.id), 'name': row.full_name or row.username, 'department_name': row.department_name,
             'idle_minutes': row.idle_minutes if row.declared_count else None,
             'report_count': row.report_count or 0, 'declared_count': row.declared_count or 0,
             'missing_idle_count': (row.report_count or 0) - (row.declared_count or 0),

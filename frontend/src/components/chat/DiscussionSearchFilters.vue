@@ -10,6 +10,7 @@
       <el-button @click="emit('close')">关闭</el-button>
     </div>
     <div class="discussion-search__conditions">
+      <span class="discussion-search__match-mode">同时满足全部条件</span>
       <el-select :model-value="sender" clearable filterable :loading="loadingSenders" placeholder="发送人（全部）" aria-label="按发送人筛选" @update:model-value="emit('update:sender',$event || '')">
         <el-option v-for="person in senders" :key="person.id" :value="person.id" :label="person.name" />
       </el-select>
@@ -27,6 +28,7 @@ const tabs=[{value:'all',label:'全部'},{value:'file',label:'文件'},{value:'m
 </script>
 <style scoped>
 .discussion-search{flex:none;padding:8px 12px;background:white;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px;min-width:0}
+.discussion-search__match-mode{font-size:12px;color:#64748b;white-space:nowrap}
 .discussion-search__tabs{display:flex;gap:18px;overflow-x:auto;flex:none}.discussion-search__tabs button{flex:none;border:0;border-bottom:3px solid transparent;background:transparent;padding:5px 0 7px;color:#64748b;font:inherit;cursor:pointer;white-space:nowrap}.discussion-search__tabs .is-active{border-bottom-color:var(--el-color-primary);color:var(--el-color-primary);font-weight:600}
 .discussion-search__keyword,.discussion-search__conditions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.discussion-search__keyword>.el-input{flex:1;min-width:180px}.discussion-search__keyword>.el-button{margin:0}.discussion-search__conditions>.el-select{width:190px;flex:none}.discussion-search__conditions :deep(.el-date-editor){width:280px;max-width:100%;flex:0 1 280px;min-width:220px}
 @media(max-width:600px){.discussion-search__conditions>.el-select{width:100%;flex:1 1 100%}.discussion-search__keyword>.el-input{flex-basis:100%}.discussion-search__conditions :deep(.el-date-editor){flex:1 1 100%;width:100%}}

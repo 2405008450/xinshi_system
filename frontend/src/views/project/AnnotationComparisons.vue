@@ -52,7 +52,7 @@
       <el-table-column v-if="!deleteMode" label="操作" width="90" fixed="right"><template #default="{ row }"><el-button v-if="canWrite" type="primary" link @click="openEdit(row)">编辑</el-button></template></el-table-column>
     </el-table>
 
-    <div class="comparison-pagination"><el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10,20,50]" layout="total, sizes, prev, pager, next, jumper" @current-change="fetchGroups" @size-change="handlePageSize" /></div>
+    <div class="comparison-pagination"><el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" @current-change="fetchGroups" @size-change="handlePageSize" /></div>
 
     <DraggableFormDialog v-model="dialogVisible" :title="form.id ? '编辑项目比较组' : '新增项目比较组'" width="min(760px, calc(100vw - 32px))" top="5vh" class="comparison-dialog" append-to-body @closed="resetForm">
       <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
@@ -70,7 +70,7 @@
               </AnnotationProjectDetailPopover>
             </el-option>
           </el-select>
-          <div class="project-selection-hint">已选择 {{ form.projectIds.length }} 个；选择顺序即横向对比顺序。</div>
+          <CollapsibleHint><div class="project-selection-hint">已选择 {{ form.projectIds.length }} 个；选择顺序即横向对比顺序。</div></CollapsibleHint>
         </el-form-item>
       </AppForm>
       <template #footer><el-button @click="dialogVisible=false">取消</el-button><el-button type="primary" :loading="submitting" @click="submit">保存</el-button></template>
@@ -79,6 +79,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { annotationStatusLabel as statusLabel, annotationStatusType as statusType } from '@/utils/annotationStatus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'

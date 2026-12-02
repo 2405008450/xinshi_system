@@ -3,7 +3,7 @@
     <template #reference><el-button :disabled="disabled">{{ buttonLabel }}</el-button></template>
     <div class="manager" v-loading="loading">
       <div class="manager__header"><strong>动态字段管理</strong><el-button type="primary" link @click="startAdd">新增字段</el-button></div>
-      <el-alert v-if="scopeHint" class="manager__hint" :title="scopeHint" type="info" :closable="false" show-icon />
+      <CollapsibleHint v-if="scopeHint"><el-alert  class="manager__hint" :title="scopeHint" type="info" :closable="false" show-icon /></CollapsibleHint>
       <el-table :data="fields" size="small" max-height="320">
         <el-table-column prop="fieldLabel" label="字段名" min-width="120" />
         <el-table-column prop="dataType" label="类型" width="105" />
@@ -19,6 +19,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { refreshAfterSave } from '@/utils/postSaveRefresh.js'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'

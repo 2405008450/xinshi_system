@@ -22,3 +22,33 @@ test('周末夜间值班统一置后，普通值班和夜班内部各按部门�
  assert.deepEqual(result.map(r=>r.name),['日1','日2','夜1','夜2'])
  assert.equal(sortWeekendShifts([row('夜','IT部',true),row('日','项目部')])[1].name,'夜')
 })
+
+test('同一人员相同班次合并连续日期，非连续日期不伪装为整段排班',()=>{
+ const row=day=>({user_id:'one',name:'李同学',department:'HR部',day,shift:'早班',periods:['09:00–12:00','13:30–18:30']})
+ const rows=['2026-11-30','2026-12-01','2026-12-02','2026-12-03','2026-12-04'].map(row)
+ const result=filterWeeklyShifts([...rows,rows[0]])
+ assert.equal(result.length,1)
+ assert.equal(result[0].dateLabel,'2026-11-30 至 2026-12-04')
+ assert.equal(result[0].dates.length,5)
+ assert.equal(filterWeeklyShifts([row('2026-12-01'),row('2026-12-03')])[0].dateLabel,'2026-12-01、2026-12-03')
+ assert.equal(rows[0].dates,undefined)
+})
+
+test('同名不同人员、不同班次或不同时段均不合并',()=>{
+ const row={user_id:'one',name:'同名',department:'HR部',day:'2026-12-01',shift:'早班',periods:['09:00–18:30']}
+ const result=filterWeeklyShifts([row,{...row,user_id:'two'},{...row,shift:'晚班'},{...row,periods:['10:00–19:30']},{...row,department:'客户部'}])
+ assert.equal(result.length,5)
+ assert.deepEqual(filterWeeklyShifts([row])[0].dates,['2026-12-01'])
+})
+
+test('部门与人员班次取交集，合并后总数和分页一致，清空部门恢复全部',()=>{
+ const rows=Array.from({length:12},(_,i)=>Array.from({length:5},(_,day)=>({user_id:String(i),name:`AA${i}`,department:i<6?'HR部':'客户部',day:`2026-12-0${day+1}`,shift:'早班',periods:['09:00–18:30']}))).flat()
+ const filtered=filterWeeklyShifts(rows,{department:'HR部',name:'aa',shift:'早 班'})
+ assert.equal(filtered.length,6)
+ assert.ok(filtered.every(row=>row.department==='HR部'&&row.dates.length===5))
+ const all=filterWeeklyShifts(rows,{department:''})
+ assert.equal(all.length,12)
+ assert.equal(groupWeeklyPage(all,1,10).flatMap(group=>group.records).length,10)
+ assert.equal(groupWeeklyPage(all,2,10).flatMap(group=>group.records).length,2)
+ assert.equal(filterWeeklyShifts(rows,{department:'无此部门'}).length,0)
+})

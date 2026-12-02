@@ -26,7 +26,7 @@
               <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price)" /></label>
               <label class="sheet-settings-field"><span>货币</span><el-select v-model="price.currency" aria-label="单价货币" @change="priceChanged(price)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></label>
               <label class="sheet-settings-field"><span>统计口径</span><CustomerQuantityBasisSelect v-model="price.metric" :matrix="row.wordCountMatrix" @update:model-value="priceChanged(price)" /></label>
-              <small class="sheet-settings-help">选择后自动保存，与编辑收费窗口同步。</small>
+              <CollapsibleHint><small class="sheet-settings-help">选择后自动保存，与编辑收费窗口同步。</small></CollapsibleHint>
             </div>
           </el-popover>
         </div>
@@ -74,6 +74,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,ref} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'

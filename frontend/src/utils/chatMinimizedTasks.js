@@ -1,18 +1,20 @@
 // 每个小条保存一个可恢复的会话上下文；多窗上下文作为整体保存。
-export function createChatMinimizedTasks(state,{changed=()=>{},captureExtra=()=>null,restoreExtra=()=>{}}={}){
+export function createChatMinimizedTasks(state,{changed=()=>{},captureExtra=()=>null,restoreExtra=()=>{},limitReached=()=>{}}={}){
  let sequence=0
  const windows=()=>state.windows
  const byKey=key=>windows().find(row=>row.key===key)
  const visible=()=>state.layout==='workspace'
    ?(state.workspaceMinimized?[]:windows().filter(row=>row.key===state.activeKey))
    :windows().filter(row=>!row.minimized)
- function minimize(key=state.activeKey,wholeMode=true,hide=true){
+ function minimize(key=state.activeKey,wholeMode=true,hide=true,manual=true){
    const current=byKey(key)||visible()[0]
    if(!current&&!(state.layout==='workspace'&&state.workspaceOpened))return null
    const multi=wholeMode&&!!state.tileMode
    const members=multi?windows().filter(row=>!row.minimized):current?[current]:[]
    const keys=members.map(row=>row.key)
    const previous=state.minimizedTasks.find(task=>task.keys.length===keys.length&&keys.every(value=>task.keys.includes(value)))
+   const remaining=state.minimizedTasks.filter(task=>keys.length?!task.keys.some(value=>keys.includes(value)):task.keys.length>0)
+   if(manual&&!previous&&remaining.length>=(state.taskbarVisibleCount||10)){limitReached();return null}
    state.minimizedTasks=state.minimizedTasks.filter(task=>keys.length?!task.keys.some(value=>keys.includes(value)):task.keys.length>0)
    const snapshot={layout:state.layout,tileMode:multi?state.tileMode:'',activeKey:state.activeKey,
      workspaceSize:state.workspaceSize,workspaceMaximized:state.workspaceMaximized,maximizedFrom:state.maximizedFrom,
@@ -20,7 +22,7 @@ export function createChatMinimizedTasks(state,{changed=()=>{},captureExtra=()=>
      workspaceRect:state.workspaceRect?{...state.workspaceRect}:null,
      windows:members.map(row=>({key:row.key,sizeMode:row.sizeMode,x:row.x,y:row.y,floatRect:row.floatRect?{...row.floatRect}:null})),extra:captureExtra()}
    const task={id:previous?.id||`chat-task-${++sequence}`,keys,snapshot}
-   state.minimizedTasks.push(task)
+   if(manual||previous)state.minimizedTasks.push(task)
    if(!hide){changed();return task.id}
    members.forEach(row=>{row.minimized=true})
    if(state.layout==='workspace'&&(!current||keys.includes(state.activeKey)))state.workspaceMinimized=true
@@ -37,7 +39,7 @@ export function createChatMinimizedTasks(state,{changed=()=>{},captureExtra=()=>
    // 还原一个整体模式前，保留当前正在用的另一个上下文。
    if(snapshot.layout==='workspace'||snapshot.tileMode||state.layout==='workspace'||state.tileMode){
      const current=visible().filter(row=>!task.keys.includes(row.key))
-     if(current.length){if(state.layout==='workspace'||state.tileMode)minimize(current[0].key);else current.forEach(row=>minimize(row.key))}
+     if(current.length){if(state.layout==='workspace'||state.tileMode)minimize(current[0].key,true,true,false);else current.forEach(row=>minimize(row.key,true,true,false))}
    }
    Object.assign(state,{layout:snapshot.layout,tileMode:snapshot.tileMode,pinnedKey:'',workspaceSize:snapshot.workspaceSize,
      workspaceMaximized:snapshot.workspaceMaximized,maximizedFrom:snapshot.maximizedFrom,workspaceX:snapshot.workspaceX,
@@ -75,7 +77,7 @@ export function createChatMinimizedTasks(state,{changed=()=>{},captureExtra=()=>
 }
 
 export function splitChatTasks(tasks,mode){
- const count=mode==='collapsed'?0:mode==='partial'?Math.floor(tasks.length/2):tasks.length
+ const count=mode==='collapsed'?0:tasks.length
  return {shown:count?tasks.slice(-count):[],hidden:tasks.slice(0,tasks.length-count)}
 }
 

@@ -54,8 +54,8 @@
       </div>
     </AppForm>
 
-    <el-alert v-if="capabilitiesLoaded && !supportsGrandchildOrders" title="当前后端尚未启用三级订单、片区和字段继承；订单、子订单仍可正常使用。" type="info" :closable="false" show-icon />
-    <el-alert v-if="capabilitiesLoaded && !supportsLanguageRegions" title="当前后端尚未启用语种地区，暂不能录入城市、区县、街道；其他项目字段仍可正常使用。" type="info" :closable="false" show-icon />
+    <CollapsibleHint v-if="capabilitiesLoaded && !supportsGrandchildOrders"><el-alert  title="当前后端尚未启用三级订单、片区和字段继承；订单、子订单仍可正常使用。" type="info" :closable="false" show-icon /></CollapsibleHint>
+    <CollapsibleHint v-if="capabilitiesLoaded && !supportsLanguageRegions"><el-alert  title="当前后端尚未启用语种地区，暂不能录入城市、区县、街道；其他项目字段仍可正常使用。" type="info" :closable="false" show-icon /></CollapsibleHint>
     <AnnotationOrderTable :column-settings-key="props.orderScope === 'child' ? 'annotation-child-orders' : 'annotation-projects'" :conversation-picker="props.conversationPicker" :picker-action-label="props.pickerActionLabel" ref="projectTableRef" :supports-grandchild-orders="supportsGrandchildOrders" :rows="tableData" :columns="visibleTableColumns" :editable="canWrite" :delete-mode="deleteMode" :revision="childRevision" :area-ids="supportsGrandchildOrders ? searchForm.areaIds : []" :row-class="projectRowClass" v-loading="loading" class="annotation-table" @selection-change="handleDeleteSelectionChange" @create="openChildCreate" @manage="row => goChildManagement(row.id, row.orderLevel)" @updated="handleOrderUpdated">
       <template #header="{ column }">
           <AnnotationRegionColumnHeader v-if="column.key === 'regionSummary'" v-model:level="regionDisplayLevel" :definition="regionFilterDefinition" :model="searchForm" @update-field="(key,value)=>searchForm[key]=value" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" @clear="handleSearch" />
@@ -332,7 +332,7 @@
             >
               <span class="progress-child-dot" />
               <div class="progress-child-content">
-                <div class="progress-child-note">{{ child.isDeleted || child.noteDeleted ? '该条记录已删除' : child.changeNote }}</div>
+                <CollapsibleHint><div class="progress-child-note">{{ child.isDeleted || child.noteDeleted ? '该条记录已删除' : child.changeNote }}</div></CollapsibleHint>
                 <div class="progress-child-meta">
                   <span>{{ formatDateTime(child.effectiveOn) }}</span>
                   <span>{{ child.changedByName || '系统' }}</span>
@@ -395,7 +395,7 @@
       <el-alert title="删除后无法恢复；原记录、删除原因和操作人将永久保留在项目操作审计中。" type="warning" :closable="false" show-icon />
       <div v-if="progressDeleteTarget" class="progress-delete-preview">
         <div class="progress-delete-preview__meta">{{ formatDateTime(progressDeleteTarget.effectiveOn) }} · {{ progressDeleteTarget.changedByName || '系统' }}</div>
-        <div class="progress-delete-preview__note">{{ progressDeleteTarget.changeNote }}</div>
+        <CollapsibleHint><div class="progress-delete-preview__note">{{ progressDeleteTarget.changeNote }}</div></CollapsibleHint>
       </div>
       <AppForm ref="progressDeleteFormRef" :model="progressDeleteForm" :rules="progressDeleteRules" label-width="86px" class="progress-delete-form">
         <el-form-item label="删除原因" prop="reason">
@@ -466,7 +466,7 @@
             <el-form-item v-if="form.orderLevel !== 2" label="语种方向" prop="languageItems" class="annotation-language-form-item">
               <div class="annotation-language-panel">
                 <div class="section-title-row"><h3>语种方向</h3><div><el-button @click="addLanguage">新增共享语种</el-button><el-button type="primary" plain :disabled="!!form.parentProjectId" @click="addLanguageItem">添加语言项</el-button></div></div>
-                <p class="form-hint">{{ form.parentProjectId ? '子订单必须且只能绑定一个语种或语言方向。' : '一个方向不自动生成子订单；两个及以上方向保存后自动补齐对应子订单，已有子订单不会覆盖。' }}</p><div v-for="(item,index) in form.languageItems" :key="index" class="language-item-card" data-dialog-field-search-group>
+                <CollapsibleHint><p class="form-hint">{{ form.parentProjectId ? '子订单必须且只能绑定一个语种或语言方向。' : '一个方向不自动生成子订单；两个及以上方向保存后自动补齐对应子订单，已有子订单不会覆盖。' }}</p></CollapsibleHint><div v-for="(item,index) in form.languageItems" :key="index" class="language-item-card" data-dialog-field-search-group>
                   <span class="language-item-heading" data-dialog-field-search-group-title>{{ languageItemLabel(item) || `语言项 ${index + 1}` }}</span>
                   <div class="language-row">
                   <el-select v-model="item.mode" style="width:110px" @change="item.targetLanguageId = ''"><el-option label="单语种" value="single" /><el-option label="翻译方向" value="direction" /></el-select>
@@ -585,7 +585,7 @@
             <AnnotationChildOrderPanel v-if="form.id" :parent="form" :editable="canWrite" :revision="childRevision"
               :row-extra-actions="projectRowExtraActions" :start-request-label="() => '资源需求'"
               @create="openChildCreate" @navigate="dialogVisible=false" @start-request="startChildResourceRequest" @extra-command="handleChildProjectExtraAction" />
-            <el-alert v-else title="请先保存订单，再创建子订单。" type="info" :closable="false" />
+            <CollapsibleHint v-else><el-alert  title="请先保存订单，再创建子订单。" type="info" :closable="false" /></CollapsibleHint>
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -619,6 +619,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import ProjectBasicsHelp from '@/components/common/ProjectBasicsHelp.vue'
 const projectHelpVisible=ref(false)
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'

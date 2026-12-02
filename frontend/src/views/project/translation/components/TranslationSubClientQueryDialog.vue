@@ -24,7 +24,7 @@
         <el-button @click="$emit('open-directory', filters.keyword.trim())">打开客户管理 · 子客户</el-button>
       </el-form-item>
     </AppForm>
-    <p class="month-hint">按客户接单月份查询，未填写接单时间的项目按登记月份归入。展开客户可查看项目。</p>
+    <CollapsibleHint><p class="month-hint">按客户接单月份查询，未填写接单时间的项目按登记月份归入。展开客户可查看项目。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false">
       <el-button link @click="search">重试</el-button>
     </el-alert>
@@ -54,6 +54,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { getTranslationSubClientCustomers } from '@/api/translationSubClientQuery'

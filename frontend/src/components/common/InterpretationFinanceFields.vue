@@ -11,7 +11,7 @@
       <section class="settlement-totals" :class="{'settlement-totals--compact':compact}" data-dialog-field-search-group :data-dialog-field-search-group-title="fixed?'固定收费':'总价与说明'">
         <div class="settlement-totals-heading"><h3>{{fixed?'固定收费':'总价与说明'}}</h3><el-button v-if="compact&&!fixed" size="small" :disabled="amountRows.length>=20" @click="addAmount">添加总价调整</el-button></div>
         <template v-if="!fixed">
-          <p>各行小计四舍五入到分，再按币种合计并加上加班费。需要改价时，可单独填写调整后总价。</p>
+          <CollapsibleHint><p>各行小计四舍五入到分，再按币种合计并加上加班费。需要改价时，可单独填写调整后总价。</p></CollapsibleHint>
           <div class="line-totals">
             <el-form-item v-for="basis in taxBases" :key="basis.value" :label="basis.label+'总价（自动计算）'">
               <ReadonlyField type="textarea" autosize :model-value="formatFinanceAmounts(interpretationFinanceTotals(model,basis.value,true))" source="auto" />
@@ -41,6 +41,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import InterpretationOvertimeFields from './InterpretationOvertimeFields.vue'
 import InterpretationCombinationRates from './InterpretationCombinationRates.vue'
 import {computed} from 'vue'

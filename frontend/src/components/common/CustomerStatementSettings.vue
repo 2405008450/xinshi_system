@@ -1,14 +1,15 @@
 <template>
   <DraggableFormDialog :model-value="true" class="statement-settings-dialog" data-auto-draft="off" append-to-body width="min(760px, calc(100vw - 32px))" top="5vh" :before-close="close" :close-on-click-modal="false">
     <template #header>
-      <DialogFieldSearchHeader v-if="ready" ref="fieldSearchRef" v-model="fieldSearchKeyword" title="对账单设置 · 笔译" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" />
-      <span v-else class="el-dialog__title">对账单设置 · 笔译</span>
+      <DialogFieldSearchHeader v-if="ready" ref="fieldSearchRef" v-model="fieldSearchKeyword" title="对账单设置" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" />
+      <span v-else class="el-dialog__title">对账单设置</span>
     </template>
     <div ref="body" v-loading="loading||saving">
-      <el-alert v-if="localEnvironment" title="请登录正式线上系统，在「财务管理 → 设置 → 对账单设置 · 笔译」维护公章和收款账户。" type="info" :closable="false" />
-      <el-alert v-else-if="!canWrite" title="当前账号没有编辑对账单设置的权限。" type="info" :closable="false" />
+      <p>本设置统一适用于笔译、口译、标注、招聘四类项目的对账单，按公司主体共用收款账户和印章。</p>
+      <CollapsibleHint v-if="localEnvironment"><el-alert  title="请登录正式线上系统，在「财务管理 → 设置 → 对账单设置」维护公章和收款账户。" type="info" :closable="false" /></CollapsibleHint>
+      <CollapsibleHint v-else-if="!canWrite"><el-alert  title="当前账号没有编辑对账单设置的权限。" type="info" :closable="false" /></CollapsibleHint>
       <template v-else>
-      <p>选择公司主体，分别维护该主体的收款账户和印章。新生成单据使用该主体设置；已有单据可点击「更新账户/印章」应用最新资料。再次生成时会补入整组为空的账户和印章，已单独填写的资料保留。</p>
+      <CollapsibleHint><p>选择公司主体，分别维护该主体的收款账户和印章。新生成单据使用该主体设置；已有单据可点击「更新账户/印章」应用最新资料。再次生成时会补入整组为空的账户和印章，已单独填写的资料保留。</p></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm v-if="ready" ref="form" :model="draft" :disabled="saving||loading||!canWrite" label-position="top">
         <el-form-item label="公司主体" prop="company"><el-select :model-value="draft.company" aria-label="公司主体" style="width:100%" @change="switchCompany"><el-option v-for="company in companies" :key="company" :label="company" :value="company" /></el-select></el-form-item>
@@ -25,6 +26,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {reactive,ref,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from './DraggableFormDialog.vue'

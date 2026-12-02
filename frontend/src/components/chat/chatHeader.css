@@ -26,7 +26,7 @@
 .chat-workspace--maximized:not(.chat-workspace--narrow){grid-template-rows:136px minmax(0,1fr)}
 .chat-workspace--narrow .chat-workspace__sessions{top:136px}
 .chat-workspace__header>.el-button{grid-column:1;grid-row:1;justify-self:start;z-index:13;width:32px;height:32px;padding:6px}
-.chat-header-command-row :deep(.el-button[aria-label="取消关注"]){color:#b7791f}
+.chat-header-command-row :deep(.el-button[aria-label="取消关注"]){color:#526781}
 .chat-workspace--wide-header .chat-workspace__header{height:88px;min-height:88px;grid-template-columns:minmax(220px,1fr) auto;grid-template-rows:32px 32px;gap:4px 16px}
 .chat-workspace--wide-header .chat-workspace__heading{grid-column:1;grid-row:1 / 3;align-self:center}
 .chat-workspace--wide-header .chat-fixed-window-controls{grid-column:2;grid-row:1}

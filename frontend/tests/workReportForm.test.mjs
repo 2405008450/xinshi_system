@@ -135,3 +135,14 @@ test('开发工作为一级且无需订单，历史二级别名回显为一级',
  assert.deepEqual(rowTypes({display_metadata:{report_types:['管理工作::开发工作']}}),['开发工作'])
  assert.equal(requiresProjectIdentity({display_metadata:{report_types:['开发工作']}}),false)
 })
+
+test('旧草稿补齐并刷新资源开拓系统行，不覆盖其他手填任务且不重复',()=>{
+ const manual={source_type:'manual',progress_content:'尚未同步的手填任务'}
+ const server={id:'db-row',source_id:'resource-day',source_type:'system_event',duration_minutes:80,progress_content:'最新完成说明',display_metadata:{source:'resource_development'}}
+ const stale={...server,id:undefined,duration_minutes:20,progress_content:'旧完成说明',display_metadata:{source:'resource_development',quantity:5}}
+ assert.deepEqual(mergeAnnotationOperationRows([manual],[server]),[manual,server])
+ const merged=mergeAnnotationOperationRows([manual,stale,stale],[server,server])
+ assert.equal(merged.length,2);assert.equal(merged[0],manual);assert.equal(merged[1].duration_minutes,80)
+ assert.equal(merged[1].progress_content,'最新完成说明');assert.equal(merged[1].display_metadata.quantity,5)
+ assert.deepEqual(mergeAnnotationOperationRows([manual,stale],[]),[manual])
+})

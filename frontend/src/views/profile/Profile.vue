@@ -11,12 +11,12 @@
         </div>
       </template>
 
-      <el-alert
+      <CollapsibleHint><el-alert
         title="企业邮箱和 SMTP 发件凭据由管理员统一维护。如需新增、替换或重新验证，请联系系统管理员。"
         type="info"
         :closable="false"
         show-icon
-      />
+      /></CollapsibleHint>
 
       <AppForm label-position="top" class="profile-form" @submit.prevent>
         <el-row :gutter="18">
@@ -70,7 +70,7 @@
       </AppForm>
 
       <el-divider content-position="left">修改登录密码</el-divider>
-      <p class="password-hint">新密码为 8～128 个字符。修改成功后将退出登录，其他设备也需使用新密码重新登录。</p>
+      <CollapsibleHint><p class="password-hint">新密码为 8～128 个字符。修改成功后将退出登录，其他设备也需使用新密码重新登录。</p></CollapsibleHint>
       <AppForm
         ref="passwordFormRef"
         :model="passwordForm"
@@ -108,6 +108,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'

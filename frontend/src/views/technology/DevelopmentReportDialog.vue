@@ -4,7 +4,7 @@
     <div ref="body" v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false" /><el-button v-if="error && !context" @click="load">重新加载</el-button>
       <template v-if="context">
-        <p class="report-note">添加到 {{ context.report_date }} 的工作报告草稿。香港时间每天 07:00 换日，请完整填写本次工作记录。</p>
+        <CollapsibleHint><p class="report-note">添加到 {{ context.report_date }} 的工作报告草稿。香港时间每天 07:00 换日，请完整填写本次工作记录。</p></CollapsibleHint>
         <el-descriptions :column="1" border size="small"><el-descriptions-item label="报告日期">{{ context.report_date }}</el-descriptions-item><el-descriptions-item label="添加时间">确认添加时由系统记录（香港时间 UTC+8）</el-descriptions-item></el-descriptions>
         <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
           <el-form-item label="任务/项目类型" prop="report_types"><el-select v-model="form.report_types" multiple filterable><el-option v-for="type in types" :key="type" :label="type" :value="type" /></el-select></el-form-item>
@@ -24,6 +24,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

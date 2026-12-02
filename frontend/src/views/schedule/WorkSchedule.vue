@@ -45,7 +45,7 @@
           </div>
           <div class="sub-section">
             <h4>3. 文字类今天优先次序</h4>
-            <p class="hint">除要求特别高的找Tom看，其他可自行指定翻译基本检查或直接给客户专员。中英/英中译员优先次序见「译员安排」。</p>
+            <CollapsibleHint><p class="hint">除要求特别高的找Tom看，其他可自行指定翻译基本检查或直接给客户专员。中英/英中译员优先次序见「译员安排」。</p></CollapsibleHint>
           </div>
         </div>
 
@@ -217,6 +217,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { canEditSchedule } from '@/utils/permission'

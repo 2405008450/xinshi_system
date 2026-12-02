@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" title="按姓名批量合并 · 全库预览" width="min(1180px, calc(100vw - 32px))" top="5vh" class="name-merge-dialog" :close-on-click-modal="!running" :close-on-press-escape="!running" :show-close="!running" @update:model-value="value => emit('update:modelValue', value)" @open="load" @closed="cancelLoading">
     <div v-loading="loading" class="name-merge-body">
-      <el-alert title="按客户姓名规则直接合并，不使用 Agent 置信度：中文至少三个汉字，英文至少两个以空白分隔的单词；两个字的中文姓名跳过。" type="info" :closable="false" show-icon />
+      <CollapsibleHint><el-alert title="按客户姓名规则直接合并，不使用 Agent 置信度：中文至少三个汉字，英文至少两个以空白分隔的单词；两个字的中文姓名跳过。" type="info" :closable="false" show-icon /></CollapsibleHint>
       <p>保留项目关联最多的档案，数量相同时保留较早创建的档案。单值冲突保留主档，空值补充，多值明细合并去重；其他联系方式、附件及冲突原值保留来源与历史关联。</p>
       <p v-if="summary">符合规则 {{ summary.total }} 组，预计归档 {{ summary.archive_count }} 条；其中中文 {{ summary.counts.chinese }} 组、英文 {{ summary.counts.english }} 组。跳过短中文姓名 {{ summary.counts.short_chinese }} 组、其他姓名 {{ summary.counts.other }} 组。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -31,6 +31,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { getNameMergeGroups, previewNameMerge, commitNameMerge, getDuplicateOperation } from '@/api/talentDuplicateReview'

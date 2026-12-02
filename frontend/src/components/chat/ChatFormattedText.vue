@@ -16,4 +16,4 @@ const runs=computed(()=>{
  }return result
 })
 </script>
-<style scoped>.chat-formatted-text{white-space:pre-wrap;overflow-wrap:anywhere;color:#111827}.chat-formatted-text mark{background:#ffe49b;color:inherit}</style>
+<style scoped>.chat-formatted-text{white-space:pre-wrap;overflow-wrap:anywhere;color:#111827}.chat-formatted-text mark{background:#deeeff;color:inherit}</style>

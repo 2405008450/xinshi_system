@@ -17,7 +17,7 @@
       <el-table-column label="所属全部部门" min-width="220"><template #default="{row}"><div class="department-tags"><el-tag v-for="dept in row.departments" :key="dept.id" :type="dept.name===row.primaryDepartment ? 'primary' : 'info'" size="small">{{ dept.name }}{{ dept.position ? ` · ${dept.position}` : '' }}{{ dept.name===row.primaryDepartment ? '（主）' : '' }}</el-tag></div></template></el-table-column>
     </el-table>
     <DraggableFormDialog v-model="visible" :title="`${editingName} · ${modeTitle}`" class="department-roster-editor" width="min(900px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="!saving" :before-close="beforeClose">
-      <p>从全公司在用人员中添加，可多选、按姓名或账号搜索；点击“添加并保存”立即保存到本部门，原有部门归属保留。移出仅解除本部门归属，部门职务不会改变系统操作权限。</p>
+      <CollapsibleHint><p>从全公司在用人员中添加，可多选、按姓名或账号搜索；点击“添加并保存”立即保存到本部门，原有部门归属保留。移出仅解除本部门归属，部门职务不会改变系统操作权限。</p></CollapsibleHint>
       <p class="roster-settings">人员管理权限：ethan、jimmy 和超级管理员，所有部门使用同一规则。此处用于添加已有账号；新员工账号请在组织架构的“人员管理”中创建。</p>
       <div v-if="mode === 'add'" class="roster-tools">
         <el-select v-model="adding" multiple filterable clearable collapse-tags collapse-tags-tooltip aria-label="从全公司选择添加人员" placeholder="从全公司人员选择（可多选）" :disabled="saving" :no-data-text="available.length ? '暂无人员' : '没有可添加的在用人员，已在本部门的人员不会重复列出'" no-match-text="未找到匹配的姓名或账号" style="flex:1;min-width:0"><el-option v-for="person in available" :key="person.id" :label="personLabel(person)" :value="person.id" /></el-select>
@@ -38,6 +38,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Minus } from '@element-plus/icons-vue'

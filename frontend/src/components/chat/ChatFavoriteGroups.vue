@@ -33,5 +33,5 @@ const FavoriteRows=defineComponent({props:{items:Array},emits:['open','remove'],
 .favorite-groups :deep(.favorite-row__open){display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;border:0;background:transparent;text-align:left;color:#334155;font:inherit;cursor:pointer}
 .favorite-groups :deep(.favorite-row__open span){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;font-size:13px}
 .favorite-groups :deep(.favorite-row__open small){font-size:11px;color:#7891a8}
-.favorite-groups :deep(.favorite-row .el-button){color:#bc8b3c}
+.favorite-groups :deep(.favorite-row .el-button){color:#526781}
 </style>

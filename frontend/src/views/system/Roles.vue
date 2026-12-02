@@ -76,12 +76,12 @@
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="permissionDialogVisible" title="配置角色权限" width="760px">
-      <el-alert
+      <CollapsibleHint><el-alert
         :title="`正在配置：${selectedRole?.role_name || ''}`"
         type="info"
         :closable="false"
         show-icon
-      />
+      /></CollapsibleHint>
       <div v-loading="catalogLoading" class="permission-groups">
         <section v-for="group in permissionGroups" :key="group.group" class="permission-group">
           <div class="group-header">
@@ -117,6 +117,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as roleApi from '@/api/roles'
