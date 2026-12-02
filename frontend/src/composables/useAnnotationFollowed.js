@@ -70,7 +70,7 @@ function queueSessionUpdate(event) {
   if (!['annotation', 'translation', 'direct', 'discussion'].includes(kind) ||
     !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event?.projectId)) return false
   pendingSessions.add(`${kind}:${event.projectId.toLowerCase()}`)
-  if (catalogUserId && !controller) void updateScheduler?.schedule()
+  if (!controller) void updateScheduler?.schedule()
   return true
 }
 
@@ -137,7 +137,7 @@ function updatePreferences({ projectType, projectId }, result) {
 
 async function fetchSessionUpdates() {
   const userId = localStorage.getItem('user_id')
-  if (controller || !userId || userId !== catalogUserId || !pendingSessions.size) return
+  if (controller || !userId || (catalogUserId && userId !== catalogUserId) || !pendingSessions.size) return
   const version = generation
   const keys = new Set([...pendingSessions].slice(0, SESSION_UPDATE_BATCH_SIZE))
   keys.forEach(key => pendingSessions.delete(key))
@@ -146,6 +146,11 @@ async function fetchSessionUpdates() {
   try {
     const data = await chatRequest('sessions/updates', { params: { keys: [...keys].join(',') }, signal: current.signal })
     if (current.signal.aborted || version !== generation || userId !== localStorage.getItem('user_id')) return
+    if (!catalogUserId) {
+      catalogUserId = userId
+      mentionCounts = new Map()
+      phaseOneEnabled.value = !!data.phaseOneEnabled
+    }
     const merged = new Map(sessions.value.map(row => [row.key, row]))
     const returned = new Map(data.items.map(row => [row.key, row]))
     for (const key of keys) {
@@ -160,7 +165,7 @@ async function fetchSessionUpdates() {
     }
   } finally {
     if (updateController === current) updateController = undefined
-    if (users && userId === catalogUserId && userId === localStorage.getItem('user_id')) {
+    if (users && (!catalogUserId || userId === catalogUserId) && userId === localStorage.getItem('user_id')) {
       if (version !== generation) keys.forEach(key => pendingSessions.add(key))
       if (!controller && pendingSessions.size) void updateScheduler?.schedule()
     }
@@ -217,7 +222,7 @@ async function fetchSessions() {
     if (controller === current) {
       controller = undefined
       loading.value = false
-      if (catalogUserId === userId && pendingSessions.size) void updateScheduler?.schedule()
+      if (pendingSessions.size) void updateScheduler?.schedule()
     }
   }
 }
@@ -249,6 +254,7 @@ function start() {
     subscribe('chat_message', event => queueSessionUpdate(event)),
     subscribe('chat_remote_message_changed', refreshForStateEvent),
     subscribe('chat_mention_changed', refreshForStateEvent),
+    subscribe('chat_mention_notification', event => queueSessionUpdate(event)),
     subscribe('chat_realtime_recovered', refresh),
     subscribe('notification', payload => {
       const item = payload?.notification

@@ -16,15 +16,32 @@ from redis.exceptions import RedisError
 DEFAULT_CHANNEL = 'xinshi:chat:events:v1'
 MAX_EVENT_BYTES = 128 * 1024
 MAX_EVENT_AGE_SECONDS = 5
+MENTION_TYPES = {
+    'discussion_chat_mention': 'discussion', 'direct_chat_mention': 'direct',
+    'annotation_project_chat_mention': 'annotation', 'project_chat_mention': 'translation',
+}
 CHAT_EVENTS = {
     'annotation_chat_changed', 'direct_chat_changed', 'chat_sessions_changed',
     'chat_conversation_removed', 'chat_topics_changed', 'chat_message_topic_changed',
-    'chat_message_acknowledgement', 'chat_remote_message_changed', 'chat_mention_changed',
+    'chat_message_acknowledgement', 'chat_remote_message_changed', 'chat_mention_changed', 'chat_message_interactions',
 }
 EVENT_FIELDS = (
     'type', 'projectType', 'projectId', 'messageId', 'kind', 'membersChanged',
     'userId', 'userName', 'acknowledged', 'acknowledgedAt',
 )
+
+
+def relay_mention(payload):
+    kind = MENTION_TYPES.get(payload.get('notificationType'))
+    if not kind or kind != payload.get('projectType'):
+        return None
+    try:
+        notice_id = str(UUID(payload['notificationId']))
+        project_id = str(UUID(payload['projectId']))
+    except (KeyError, ValueError, AttributeError, TypeError):
+        return None
+    return {'type': 'chat_mention_notification', 'notificationId': notice_id,
+            'notificationType': payload['notificationType'], 'projectType': kind, 'projectId': project_id}
 
 
 def client_name_prefix(channel):
@@ -33,6 +50,15 @@ def client_name_prefix(channel):
 
 def relay_payload(payload):
     event = payload.get('type')
+    if event == 'notification':
+        item = payload.get('notification')
+        if not isinstance(item, dict) or item.get('is_read') is not False:
+            return None
+        return relay_mention({'notificationId': item.get('id'), 'notificationType': item.get('notification_type'),
+                              'projectType': item.get('related_project_type'),
+                              'projectId': item.get('related_entity_id') or item.get('related_project_id')})
+    if event == 'chat_mention_notification':
+        return relay_mention(payload)
     if event in ('chat_message', 'chat_message_edited'):
         message = payload.get('message') or {}
         return relay_payload({
@@ -44,8 +70,15 @@ def relay_payload(payload):
         })
     if event not in CHAT_EVENTS:
         return None
-    return {key: payload[key] for key in EVENT_FIELDS
-            if key in payload and isinstance(payload[key], (str, bool, type(None)))}
+    result = {key: payload[key] for key in EVENT_FIELDS
+              if key in payload and isinstance(payload[key], (str, bool, type(None)))}
+    if event == 'chat_message_interactions':
+        ids = payload.get('messageIds')
+        if not isinstance(ids, list) or not 0 < len(ids) <= 100 or any(
+                not isinstance(value, str) or not 0 < len(value) <= 36 for value in ids):
+            return None
+        result['messageIds'] = ids
+    return result
 
 
 class ChatRealtimeBus:

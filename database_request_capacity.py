@@ -13,6 +13,14 @@ from performance_monitoring import current_metrics
 _MESSAGE_CREATE_PATH = re.compile(
     r'/(?:chat/(?:direct|discussions)|project-chat(?:/annotation)?)/[^/]+/messages'
 )
+_CHAT_READ_PATH = re.compile(
+    r'/(?:chat/(?:direct|discussions)|project-chat(?:/annotation)?)/[0-9a-fA-F-]{36}/(?:messages|timeline)'
+    r'|/chat/mentions/[0-9a-fA-F-]{36}/target'
+)
+_CHAT_AUXILIARY_PATH = re.compile(
+    r'/chat/conversations/(?:annotation|translation|direct|discussion)/[0-9a-fA-F-]{36}/'
+    r'(?:message-stats|message-views|deadline-context|progress-context|project-context)'
+)
 
 
 def is_chat_message_send(method, path):
@@ -21,7 +29,8 @@ def is_chat_message_send(method, path):
 
 class DatabaseRequestCapacityMiddleware:
     def __init__(self, app, limit=None, transfer_limit=0, queue_timeout=None,
-                 chat_send_reserve=0, chat_catalog_limit=0, chat_catalog_waiters=0, chat_catalog_queue_timeout=1.25):
+                 chat_send_reserve=0, chat_catalog_limit=0, chat_catalog_waiters=0, chat_catalog_queue_timeout=1.25,
+                 chat_read_reserve=0, chat_background_limit=0):
         self.app = app
         if limit is None:
             size = int(engine_options.get('pool_size', 5))
@@ -38,8 +47,14 @@ class DatabaseRequestCapacityMiddleware:
         self.transfer_capacity = anyio.CapacityLimiter(transfer_limit) if transfer_limit else self.capacity
         ordinary_limit = limit - transfer_limit
         reserve = min(chat_send_reserve, max(0, ordinary_limit - 1))
-        self.non_send_capacity = anyio.CapacityLimiter(ordinary_limit - reserve) if reserve else None
-        self.catalog_capacity = anyio.CapacityLimiter(min(chat_catalog_limit, ordinary_limit - reserve)) if chat_catalog_limit else None
+        read_limit = ordinary_limit - reserve
+        self.non_send_capacity = anyio.CapacityLimiter(read_limit) if reserve else None
+        read_reserve = min(chat_read_reserve, read_limit - 1)
+        background_budget = read_limit - read_reserve
+        self.non_read_capacity = anyio.CapacityLimiter(background_budget) if read_reserve else None
+        self.chat_background_capacity = (anyio.CapacityLimiter(min(chat_background_limit, background_budget))
+                                         if chat_background_limit else None)
+        self.catalog_capacity = anyio.CapacityLimiter(min(chat_catalog_limit, background_budget)) if chat_catalog_limit else None
         self.catalog_admission = (anyio.CapacityLimiter(self.catalog_capacity.total_tokens + chat_catalog_waiters)
                                   if self.catalog_capacity and chat_catalog_waiters else self.catalog_capacity)
         self.catalog_queue_timeout = min(self.queue_timeout, chat_catalog_queue_timeout)
@@ -61,12 +76,17 @@ class DatabaseRequestCapacityMiddleware:
         is_catalog = method == 'GET' and path in {'/chat/sessions', '/chat/sessions/history'}
         queued_catalog = is_catalog and self.catalog_admission is not self.catalog_capacity
         is_send = is_chat_message_send(method, path)
+        is_chat_read = method == 'GET' and (path == '/chat/sessions/updates' or _CHAT_READ_PATH.fullmatch(path))
         if path in auth_paths:
             capacities = [self.auth_capacity]
         elif self.is_transfer(scope):
             capacities = [self.transfer_capacity]
         else:
             capacities = []
+            if self.chat_background_capacity and _CHAT_AUXILIARY_PATH.fullmatch(path):
+                capacities.append(self.chat_background_capacity)
+            if self.non_read_capacity and not (is_send or is_chat_read):
+                capacities.append(self.non_read_capacity)
             if self.non_send_capacity and not is_send:
                 capacities.append(self.non_send_capacity)
             capacities.append(self.capacity)

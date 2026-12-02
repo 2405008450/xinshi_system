@@ -6,7 +6,6 @@ from models import AppNotification, AppUser, ChatProjectMessage, ChatMentionNoti
 
 
 def ordinary_notifications(db, kind, conversation_id, sender, mentioned_ids, message, *, discussion_room=None):
-    from crud import create_notifications_for_users
     from chat_access_service import member_ids
     if kind == 'direct':
         from models import ChatDirectConversation
@@ -25,6 +24,12 @@ def ordinary_notifications(db, kind, conversation_id, sender, mentioned_ids, mes
         recipients = [uid for uid, in db.query(AppUser.id).filter(
             AppUser.id.in_(ids), AppUser.is_active.is_(True),
         )] if ids else []
+    return create_ordinary_notifications(db, kind, conversation_id, sender.full_name or sender.username, message, recipients)
+
+
+def create_ordinary_notifications(db, kind, conversation_id, sender_name, message, recipients):
+    from crud import create_notifications_for_users
+
     labels = {'direct': '私聊', 'translation': '项目群聊', 'annotation': '标注群聊', 'discussion': '讨论群聊'}
     types = {'direct': 'direct_chat', 'translation': 'project_chat', 'annotation': 'annotation_project_chat', 'discussion': 'discussion_chat'}
     # 讨论使用独立整数消息 ID，同事务的业务时间用于同步阅读和撤回。
@@ -32,7 +37,7 @@ def ordinary_notifications(db, kind, conversation_id, sender, mentioned_ids, mes
     if stamp.tzinfo:
         stamp = stamp.astimezone(BUSINESS_TIMEZONE).replace(tzinfo=None)
     return create_notifications_for_users(db, sorted(recipients), title=f'{labels[kind]}新消息',
-        content=f'{sender.full_name or sender.username} 发来了新消息，点击查看', notification_type=types[kind],
+        content=f'{sender_name} 发来了新消息，点击查看', notification_type=types[kind],
         related_project_type=kind, related_entity_id=conversation_id,
         related_project_id=conversation_id if kind == 'translation' else None,
         commit=False, created_at=stamp, batch=kind in {'annotation', 'translation', 'discussion'})

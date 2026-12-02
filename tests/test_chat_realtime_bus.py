@@ -52,6 +52,18 @@ def test_relay_sends_only_chat_hints_to_target_users():
     })]
 
 
+def test_relay_mention_carries_only_the_authorized_lookup_ids():
+    notice, room = str(uuid4()), str(uuid4())
+    item = {'id': notice, 'notification_type': 'discussion_chat_mention', 'related_project_type': 'discussion',
+            'related_entity_id': room, 'is_read': False, 'content': '不应跨端转发的正文'}
+    expected = {'type': 'chat_mention_notification', 'notificationId': notice,
+                'notificationType': 'discussion_chat_mention', 'projectType': 'discussion', 'projectId': room}
+    assert relay_payload({'type': 'notification', 'notification': item}) == expected
+    assert relay_payload(expected) == expected
+    for override in ({'is_read': True}, {'notification_type': 'discussion_chat'}, {'related_project_type': 'direct'}):
+        assert relay_payload({'type': 'notification', 'notification': {**item, **override}}) is None
+
+
 @contextmanager
 def backend(schema, name, tmp_path, settings):
     with socket.socket() as probe:
@@ -182,6 +194,70 @@ def test_chat_send_lock_timeout_and_cross_backend_retry(environment, tmp_path):
         assert db.query(AppNotification).filter_by(related_entity_id=room, notification_type='discussion_chat').count() == 1
 
 
+def test_discussion_delivery_survives_restart_and_respects_read_and_recall(environment, monkeypatch):
+    from discussion_chat_delivery import deliver_one, lock_read_delivery
+    from discussion_chat_models import DiscussionDelivery, DiscussionMember, DiscussionMessage
+    from discussion_chat_service import preferences, send
+    from models import AppNotification
+    from routers.discussion_chat import MessageCreate, PreferenceWrite, recall
+    from sqlalchemy.orm import Session
+
+    db, users, engine = environment
+    db.commit()
+    migration = (Path(__file__).resolve().parents[1] / 'data/migrations/20261202_chat_discussion_delivery.sql')
+    with engine.begin() as connection:
+        DiscussionDelivery.__table__.drop(connection)
+        for _ in range(2):
+            connection.exec_driver_sql(migration.read_text(encoding='utf-8'))
+    _, room, _ = next(room for room in setup_rooms(db, users) if room[0] == 'discussion')
+    monkeypatch.setenv('CHAT_DISCUSSION_ASYNC_DELIVERY', '1')
+    sender, reader = users[:2]
+
+    def write(label):
+        payload = MessageCreate(client_message_id=uuid4(), content=label)
+        message = send(db, sender, room, payload)
+        assert send(db, sender, room, payload)['id'] == message['id']
+        return int(message['id'])
+
+    first = write('先读完再生成通知')
+    preferences(db, reader, room, PreferenceWrite(read_message_id=first))
+    recalled = write('生成前已撤回')
+    recall(room, recalled, db, sender)
+    write('应当只投递一次')
+    assert db.query(DiscussionMessage).count() == 3
+    assert db.query(DiscussionDelivery).count() == 3
+    assert db.query(AppNotification).filter_by(related_entity_id=room).count() == 0
+
+    def drain():
+        with Session(engine) as worker:
+            while deliver_one(worker):
+                pass
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: drain(), range(2)))
+    assert db.query(DiscussionDelivery).count() == 0
+    notice = db.query(AppNotification).filter_by(related_entity_id=room, recipient_user_id=reader.id).one()
+    assert not notice.is_read
+
+    other = users[2]
+    db.add(DiscussionMember(room_id=room, user_id=other.id))
+    db.commit()
+    pending = write('有一位成员的通知稍后重试')
+    with Session(engine) as blocker, Session(engine) as worker:
+        lock_read_delivery(blocker, room, reader.id)
+        assert deliver_one(worker)
+        assert db.get(DiscussionDelivery, pending).recipient_ids == [str(reader.id)]
+        assert db.query(AppNotification).filter_by(related_entity_id=room, recipient_user_id=other.id).count() == 1
+    delivery = db.get(DiscussionDelivery, pending)
+    from chat_session_category_models import category_now
+    delivery.available_at = category_now()
+    db.commit()
+    drain()
+    assert db.query(DiscussionDelivery).count() == 0
+    assert db.query(AppNotification).filter_by(related_entity_id=room, recipient_user_id=reader.id).count() == 2
+    assert db.query(AppNotification).filter_by(related_entity_id=room, recipient_user_id=other.id).count() == 1
+
+
 def test_chat_pin_and_star_ignore_notification_locks(environment, tmp_path):
     from discussion_chat_models import DiscussionMember
     from models import AppNotification, ChatDirectMember
@@ -283,6 +359,8 @@ def test_chat_pin_succeeds_during_concurrent_read_and_project_locks(environment,
                 result = writer.put(f'/chat/sessions/{kind}/{project}/preferences', headers=reader, json={'pinned': True})
                 assert result.status_code == 200, result.text
                 assert result.json()['pinned'] is True
+                result = writer.put(f'/chat/sessions/{kind}/{project}/preferences', headers=reader, json={'mark_read': True})
+                assert result.status_code == 200, result.text
 
 
 def test_chat_relay_across_two_local_backends_and_catchup(environment, tmp_path):
@@ -332,8 +410,7 @@ def test_chat_relay_across_two_local_backends_and_catchup(environment, tmp_path)
                     event = read_event(target, lambda item: item.get('relayed') and item.get('projectId') == str(room)
                                        and item.get('type') in {'chat_remote_message_changed', 'chat_sessions_changed'})
                     assert 'message' not in event and 'content' not in event
-                    if kind != 'discussion':
-                        assert event['messageId'] == row['id']
+                    assert event['messageId'] == row['id']
                     timeline = 'timeline' if kind in {'direct', 'annotation'} else 'messages'
                     response = reader.get(f'{path}/{timeline}', headers={'Authorization': f'Bearer {reader_token}'})
                     assert response.status_code == 200
@@ -349,7 +426,17 @@ def test_chat_relay_across_two_local_backends_and_catchup(environment, tmp_path)
                 response = lan[1].get('/chat/sessions/updates', params={'keys': f'{kind}:{room}'},
                                       headers={'Authorization': f'Bearer {tokens[2]}'})
                 assert response.status_code == 200
-                assert response.json() == {'items': []}
+                assert response.json()['items'] == []
+                assert response.json()['mention_session_counts'] == []
+
+            _, room, path = rooms[-1]
+            response = cloud[1].post(f'{path}/messages', headers={'Authorization': f'Bearer {tokens[0]}'},
+                json={'client_message_id': str(uuid4()), 'content': '跨入口提及', 'mentioned_user_ids': [str(users[1].id)]})
+            assert response.status_code == 201, response.text
+            notice = read_event(b, lambda item: item.get('type') == 'chat_mention_notification')
+            assert notice['relayed'] and notice['projectId'] == str(room) and 'content' not in notice
+            target = lan[1].get(f"/chat/mentions/{notice['notificationId']}/target", headers={'Authorization': f'Bearer {tokens[1]}'})
+            assert target.status_code == 200 and target.json()['message_id'] == response.json()['id']
             with pytest.raises(TimeoutError):
                 outsider.recv(timeout=.25)
 
@@ -380,4 +467,4 @@ def test_chat_relay_across_two_local_backends_and_catchup(environment, tmp_path)
             assert response.json()['items'][0]['unread'] == 0
 
         assert db.query(ChatProjectMessage).count() == 8
-        assert db.query(DiscussionMessage).count() == 2
+    assert db.query(DiscussionMessage).count() == 3

@@ -273,7 +273,7 @@ app.include_router(editor_screenshots.router)
 app.add_middleware(EditorScreenshotMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 app.add_middleware(DatabaseRequestCapacityMiddleware, transfer_limit=4, chat_send_reserve=4,
-                   chat_catalog_limit=4, chat_catalog_waiters=12)
+                   chat_catalog_limit=4, chat_catalog_waiters=12, chat_read_reserve=2, chat_background_limit=8)
 
 
 @app.middleware("http")
@@ -304,7 +304,8 @@ async def add_security_headers(request: Request, call_next):
             "Server-Timing",
             f'app;dur={total_ms:.2f}, db;dur={metrics.db_ms:.2f};desc="{metrics.sql_count} queries", '
             f'capacity;dur={metrics.capacity_wait_ms:.2f}, pool_acquire;dur={metrics.pool_acquire_ms:.2f}, '
-            f'loop_lag;dur={metrics.loop_lag_ms:.2f}',
+            f'loop_lag;dur={metrics.loop_lag_ms:.2f}'
+            + ''.join(f', {name};dur={duration:.2f}' for name, duration in metrics.chat_timings.items()),
         )
         return response
     finally:

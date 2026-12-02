@@ -4,6 +4,46 @@ import pytest
 from database_request_capacity import DatabaseRequestCapacityMiddleware
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize('anyio_backend', ['asyncio'])
+async def test_chat_reads_keep_a_slot_when_background_capacity_is_busy():
+    project_id = '12345678-1234-1234-1234-123456789abc'
+    entered = set()
+    statuses = {}
+    release = anyio.Event()
+
+    async def endpoint(scope, receive, send):
+        name = scope['name']
+        entered.add(name)
+        if name in {'background', 'business'}:
+            await release.wait()
+        await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+
+    middleware = DatabaseRequestCapacityMiddleware(endpoint, limit=4, chat_send_reserve=1,
+        chat_read_reserve=1, chat_background_limit=1, queue_timeout=.1)
+
+    async def invoke(name, method, path):
+        async def send(message):
+            if message['type'] == 'http.response.start':
+                statuses[name] = message['status']
+        await middleware({'type': 'http', 'name': name, 'method': method, 'path': path}, None, send)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(invoke, 'background', 'POST', f'/chat/conversations/discussion/{project_id}/message-stats')
+        tasks.start_soon(invoke, 'business', 'GET', '/workbench')
+        with anyio.fail_after(1):
+            while len(entered) < 2:
+                await anyio.sleep(0)
+            tasks.start_soon(invoke, 'waiting-background', 'GET', f'/chat/conversations/discussion/{project_id}/deadline-context')
+            await invoke('read', 'GET', f'/chat/discussions/{project_id}/messages')
+            await invoke('target', 'GET', f'/chat/mentions/{project_id}/target')
+            await invoke('send', 'POST', f'/chat/discussions/{project_id}/messages')
+            while 'waiting-background' not in statuses:
+                await anyio.sleep(0)
+            assert statuses == {'read': 200, 'target': 200, 'send': 200, 'waiting-background': 503}
+            release.set()
+
+
 def test_concurrent_requests_are_bounded_through_response_cleanup():
     async def check():
         active = 0

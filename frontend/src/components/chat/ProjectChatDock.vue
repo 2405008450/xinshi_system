@@ -43,6 +43,7 @@
           :project-id="activeWindow?.projectId || ''"
           :project-type="activeWindow?.projectType || ''"
           :meta-loading="!!activeWindow?.metaLoading"
+          :timeline-ready="!!activeWindow && timelineReadyWindows.has(activeWindow.key)"
           :dragging="draggingKey === '__workspace__'"
           @select="selectWorkspaceSession($event.key)"
           @open="openFollowed"
@@ -101,9 +102,9 @@
           @dblclick="onHeaderDblClick($event, chatWindow)"
         >
           <div class="project-chat-window__heading">
-            <ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)" />
-            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)"/>
-            <ChatOrderIdentity v-if="['annotation', 'translation'].includes(chatWindow.projectType)" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" show-managers>
+            <ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" />
+            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/>
+            <ChatOrderIdentity v-if="['annotation', 'translation'].includes(chatWindow.projectType)" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" :show-managers="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)">
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
                 <ChatAnnotationFilters v-bind="annotationFilters" @change="applyAnnotationFilters($event, chatWindow.key)" />
               </template>
@@ -162,6 +163,7 @@
             :text-only="chatWindow.projectType === 'annotation'"
             :always-enabled="chatWindow.projectType === 'annotation'"
             @unread="incrementUnread(chatWindow.key)"
+            @timeline-ready="ready => setTimelineReady(chatWindow.key, ready)"
           >
             <template v-if="chatWindow.projectType === 'annotation' && mentionSession(chatWindow).mentionHistoryCount" #mention-navigation>
               <ProjectMentionCorner :ref="el => setMentionRef(chatWindow.key, el)" :session="mentionSession(chatWindow)"
@@ -354,6 +356,14 @@ async function selectPreviewMention(item) {
   if (state.activeKey === key) await mentionRefs.get(key)?.select(item)
 }
 
+const timelineReadyWindows = reactive(new Set())
+function setTimelineReady(key, ready) {
+  if (ready) timelineReadyWindows.add(key)
+  else timelineReadyWindows.delete(key)
+}
+watch(() => state.windows.map(row => row.key), keys => {
+  for (const key of timelineReadyWindows) if (!keys.includes(key)) timelineReadyWindows.delete(key)
+})
 const setPanelRef = (key, el) => {
   if (el) panelRefs.set(key, el)
   else panelRefs.delete(key)

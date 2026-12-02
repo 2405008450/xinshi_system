@@ -22,7 +22,23 @@ def access(db,user,batch_id,recipient_only=False):
     return batch,recipient
 
 def matched(db,user):
-    return db.query(Option).join(Member,Member.platform_id==Option.id).filter(Option.kind.in_(CHANNEL_KINDS),Member.user_id==user.id,Member.role=='user').order_by(Option.name,Option.id).all()
+    from sqlalchemy import select
+    from resource_channel_service import hierarchy_available
+    from resource_channel_models import ChannelAccountLink as Link
+    query=db.query(Option).filter(Option.kind.in_(CHANNEL_KINDS))
+    available=hierarchy_available(db)
+    if available:
+        # 已有子账号的平台分组仅作为归属容器，执行回执直接选择其下具体账号或无子账号的独立平台。
+        query=query.filter(~Option.id.in_(select(Link.parent_id)))
+    rows=query.order_by(Option.name,Option.id).all()
+    if not rows:
+        return []
+    mine={pid for (pid,) in db.query(Member.platform_id).filter(Member.user_id==user.id,Member.role=='user').all()}
+    parents={}
+    if available:
+        parents={aid:pname for aid,pname in db.query(Link.account_id,Option.name).join(Option,Option.id==Link.parent_id).all()}
+    rows.sort(key=lambda r:(0 if r.id in mine else 1,(parents.get(r.id) or '').casefold(),(r.name or '').casefold(),str(r.id)))
+    return rows
 
 def channels(db,user,batch_id):
     access(db,user,batch_id,True)
@@ -52,7 +68,7 @@ def send(db,user,batch_id,payload):
         from resource_request_dispatch import detail
         return detail(db,user,batch_id)
     rows={p.id:p for p in matched(db,user)}
-    if not ids<=rows.keys():raise HTTPException(422,'所选平台已删除或不再由你使用，请刷新后重新选择')
+    if not ids<=rows.keys():raise HTTPException(422,'所选平台不存在或已删除，请刷新后重新选择')
     if not recipient.received_at:raise HTTPException(409,'请先确认已收到，再提交执行回执')
     if not payload.content.strip():raise HTTPException(422,'请填写具体处理／发布情况')
     from resource_channel_models import ChannelAccountLink

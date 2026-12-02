@@ -236,11 +236,13 @@ def invite(project_id: UUID, payload: InviteRequest, db: Session = Depends(get_d
 
 @router.put('/{project_id}/read')
 def read(project_id: UUID, payload: ReadRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    service.require_project(db, project_id, user, lock=True)
+    service.require_project(db, project_id, user)
     message = service.message_query(db, project_id).filter(ChatProjectMessage.id == payload.message_id).first()
     if not message:
         raise HTTPException(404, '消息不存在')
-    member = service.add_member(db, project_id, user.id, following=False, baseline=0)
+    member = db.get(AnnotationChatMember, (project_id, user.id), with_for_update=True, populate_existing=True)
+    if member is None:
+        raise HTTPException(404, '会话不存在或你不是该会话参与人')
     member.last_read_sequence = max(member.last_read_sequence or 0, message.sequence_no or 0)
     from chat_message_notifications import settle_notifications
     settle_notifications(db, 'annotation', project_id, user_id=user.id, sequence=member.last_read_sequence)
@@ -291,7 +293,7 @@ def refresh(project_id: UUID, payload: RefreshRequest, db: Session = Depends(get
 
 @router.get('/{project_id}/sent/{client_message_id}')
 def sent(project_id: UUID, client_message_id: UUID, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    service.require_project(db, project_id, user, lock=True)
+    service.require_project(db, project_id, user)
     row = service.message_query(db, project_id).filter(ChatProjectMessage.sender_user_id == user.id,
         ChatProjectMessage.client_message_id == client_message_id).first()
     return {'message': service.serialize_many(db, [row], user)[0] if row else None}

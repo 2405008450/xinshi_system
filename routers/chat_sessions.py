@@ -424,11 +424,12 @@ def session_updates(db: Session = Depends(get_db), user: AppUser = Depends(get_c
     except ValueError:
         raise HTTPException(422, '会话标识无效') from None
 
-    rows = session_rows(db, user, phase_one_ready(db), recent_only=True, scope=scope)
+    ready = phase_one_ready(db)
+    rows = session_rows(db, user, ready, recent_only=True, scope=scope)
     mention_stats = mention_session_statistics(db, user, scope=scope)
     if rows:
         decorate_mention_sessions(db, user, rows, mention_stats)
-    return {'items': rows, 'mention_session_counts': mention_session_counts(mention_stats)}
+    return {'items': rows, 'mention_session_counts': mention_session_counts(mention_stats), 'phase_one_enabled': ready}
 
 
 @catalog_read
@@ -590,11 +591,11 @@ def preferences(kind: str, project_id: UUID, payload: PreferenceRequest, db: Ses
     if not ready and (kind != 'annotation' or payload.pinned is not None or payload.starred is not None):
         require_phase_one(db)
     if kind == 'direct':
-        direct.require_project(db, project_id, user, lock=updates_read)
+        direct.require_project(db, project_id, user)
         member_model = ChatDirectMember
         column = ChatProjectMessage.direct_conversation_id
     elif kind == 'annotation':
-        annotation.require_project(db, project_id, user, lock=updates_read)
+        annotation.require_project(db, project_id, user)
         member_model = AnnotationChatMember
         column = ChatProjectMessage.annotation_project_id
     elif kind == 'translation':
@@ -603,8 +604,6 @@ def preferences(kind: str, project_id: UUID, payload: PreferenceRequest, db: Ses
         if not user_has_permission(db, user.id, 'projects:read'):
             raise HTTPException(403, '没有项目查看权限')
         project_query = db.query(TranslationProject).filter_by(id=project_id)
-        if updates_read:
-            project_query = project_query.with_for_update()
         if not project_query.first():
             raise HTTPException(404, '项目不存在')
         member_model = ChatProjectMemberPref
@@ -612,7 +611,7 @@ def preferences(kind: str, project_id: UUID, payload: PreferenceRequest, db: Ses
     else:
         raise HTTPException(400, '不支持的会话类型')
     user_id = user.id
-    member = db.get(member_model, (project_id, user_id), with_for_update=not updates_read)
+    member = db.get(member_model, (project_id, user_id), with_for_update=True, populate_existing=True)
     if member is None:
         raise HTTPException(404, '会话不存在或你不是该会话参与人')
     for field in ('pinned', 'starred'):

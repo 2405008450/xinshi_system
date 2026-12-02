@@ -172,6 +172,9 @@ def _dispatch_on_main_loop(coroutine_factory) -> None:
 
 def dispatch_personal_message(user_id: UUID, payload: dict) -> None:
     _dispatch_on_main_loop(lambda: notification_manager.send_personal_message(user_id, payload))
+    bus = _chat_bus
+    if bus is not None and payload.get('type') == 'notification':
+        bus.enqueue((user_id,), payload)
 
 
 def broadcast_to_users(user_ids: Iterable[UUID], payload: dict) -> None:

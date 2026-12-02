@@ -83,6 +83,7 @@ class RequestPerformance:
     capacity_wait_ms: float = 0.0
     pool_acquire_ms: float = 0.0
     loop_lag_ms: float = 0.0
+    chat_timings: dict[str, float] = field(default_factory=dict)
     _query_starts: list[float] = field(default_factory=list)
 
 

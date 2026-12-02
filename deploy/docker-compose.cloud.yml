@@ -55,6 +55,7 @@ services:
       CHAT_UPLOAD_DIR: /app/data/chat_uploads
       CHAT_REALTIME_REDIS_URL: "${CHAT_REALTIME_REDIS_URL:-}"
       CHAT_REALTIME_CHANNEL: "${CHAT_REALTIME_CHANNEL:-xinshi:chat:events:v1}"
+      CHAT_DISCUSSION_ASYNC_DELIVERY: "${CHAT_DISCUSSION_ASYNC_DELIVERY:-false}"
       COMPANY_MANAGEMENT_UPLOAD_DIR: /app/data/company_management_uploads
       COMPANY_MANAGEMENT_ATTACHMENT_STORAGE_MODE: local
       ANNOTATION_CUSTOM_FIELD_IMAGE_DIR: /app/data/annotation_custom_field_images

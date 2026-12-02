@@ -1,5 +1,6 @@
 """资源讨论权限、独立消息、稳定分页及幂等发送。"""
 from datetime import timedelta
+from time import perf_counter
 from chat_catalog_read import catalog_cached, catalog_read
 from uuid import UUID
 from search_matching import keyword_contains
@@ -144,7 +145,7 @@ def require_room(db, user, room_id, *, storage=True):
     return row
 
 
-def publish(db, room=None, recipients=None, *, members_changed=False, kind=None):
+def publish(db, room=None, recipients=None, *, members_changed=False, kind=None, message_id=None):
     event = {'type': 'chat_sessions_changed'}
     if room is None:
         if recipients is None:
@@ -153,6 +154,8 @@ def publish(db, room=None, recipients=None, *, members_changed=False, kind=None)
         event.update(projectType='discussion', projectId=str(room['id']), membersChanged=members_changed)
         if kind:
             event['kind'] = kind
+        if message_id is not None:
+            event['messageId'] = str(message_id)
         if recipients is None:
             from chat_access_service import member_ids
             from discussion_mentions import eligible_users
@@ -290,6 +293,13 @@ def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', f
 
 
 def send(db, user, room_id, payload):
+    from discussion_chat_delivery import lock_read_delivery, ready as async_delivery_ready
+    from discussion_chat_models import DiscussionDelivery
+    from discussion_mentions import create as create_mentions, eligible_users, recipients
+    from performance_monitoring import current_metrics
+    from chat_text_format import validate_format, save_format
+
+    metrics = current_metrics()
     room = require_room(db, user, room_id)
     existing = db.query(Message).filter_by(room_id=room_id, sender_id=user.id, client_message_id=payload.client_message_id)
     row = existing.first()
@@ -297,10 +307,26 @@ def send(db, user, room_id, payload):
         return serialize(db, row, user)
     from discussion_chat_files import validate_files
     validate_files(db, user, room_id, payload.content)
+    formatted = validate_format(payload.content, getattr(payload, 'content_json', None))
+    async_delivery = async_delivery_ready(db)
+    ordinary_recipients = set()
+    if async_delivery:
+        from chat_access_service import member_ids
+        members = member_ids(db, 'discussion', room_id) - {user.id}
+        ordinary_recipients = {person.id for person in eligible_users(db, room, members)} if members else set()
+        people, members = recipients(db, user, room_id, payload, room=room)
+        ordinary_recipients.difference_update(person.id for person in people)
+        if payload.reply_to_id is not None:
+            lock_read_delivery(db, room_id, user.id)
     if db.get_bind().dialect.name == 'postgresql':
         # 热门群有竞争时尽早归还连接。重试仍需在会话锁内判断幂等。
         db.execute(text("SET LOCAL lock_timeout = '1500ms'"))
-        db.execute(text('SELECT pg_advisory_xact_lock(:room)'), {'room': room_id.int & ((1 << 63) - 1)})
+        lock_started = perf_counter()
+        try:
+            db.execute(text('SELECT pg_advisory_xact_lock(:room)'), {'room': room_id.int & ((1 << 63) - 1)})
+        finally:
+            if metrics is not None:
+                metrics.chat_timings['chat_lock'] = (perf_counter() - lock_started) * 1000
         row = existing.first()
         if row:
             return serialize(db, row, user)
@@ -309,20 +335,23 @@ def send(db, user, room_id, payload):
         reply = db.get(Message, payload.reply_to_id)
         if not reply or reply.room_id != room_id or reply.recalled_at:
             raise HTTPException(422, '引用消息不属于当前讨论或已撤回')
-    from discussion_mentions import recipients,create as create_mentions
-    people,members=recipients(db,user,room_id,payload,room=room)
+    if not async_delivery:
+        people, members = recipients(db, user, room_id, payload, room=room)
     row = Message(room_id=room_id, sender_id=user.id, sender_name=user.full_name or user.username,
         client_message_id=payload.client_message_id, content=payload.content, reply_to_id=payload.reply_to_id)
-    from chat_text_format import validate_format,save_format
-    formatted=validate_format(payload.content,getattr(payload,'content_json',None))
     db.add(row); db.flush()
     save_format(db,row.id,formatted)
     notifications=create_mentions(db,user,row,payload,people,members)
-    from chat_message_notifications import ordinary_notifications
-    notifications.extend(ordinary_notifications(
-        db, 'discussion', room_id, user, [p.id for p in people], row, discussion_room=room,
-    ))
-    notified = {notification.recipient_user_id for notification in notifications}
+    if async_delivery:
+        if ordinary_recipients:
+            db.add(DiscussionDelivery(message_id=row.id, recipient_ids=sorted(map(str, ordinary_recipients))))
+    else:
+        from chat_message_notifications import ordinary_notifications
+        notifications.extend(ordinary_notifications(
+            db, 'discussion', room_id, user, [person.id for person in people], row, discussion_room=room,
+        ))
+    notified = {notification.recipient_user_id for notification in notifications} | ordinary_recipients | {user.id}
+    message_id = row.id
     members_changed = any(person.id not in members for person in people)
     reply_settled = False
     if reply is not None and reply.sender_id != user.id:
@@ -330,13 +359,20 @@ def send(db, user, room_id, payload):
         settle_received(db, reply, user.id, discussion=True)
         reply_settled = True
     from project_chat_crud import commit_chat_notifications
-    commit_chat_notifications(db, notifications)
-    db.refresh(row)
-    publish(db, room, notified | {user.id}, members_changed=members_changed, kind='message')
+    try:
+        commit_chat_notifications(db, notifications)
+    finally:
+        if metrics is not None:
+            metrics.chat_timings['chat_pre_ack'] = (perf_counter() - metrics.started_at) * 1000
+    publish(db, room, notified, members_changed=members_changed, kind='message', message_id=message_id)
     if reply_settled:
         from chat_receipt_read import notify_settled
         notify_settled(user.id, 'discussion', room_id)
-    return serialize(db, row, user)
+    try:
+        return serialize(db, row, user)
+    finally:
+        if metrics is not None:
+            metrics.chat_timings['chat_after_commit'] = (perf_counter() - metrics.started_at) * 1000 - metrics.chat_timings['chat_pre_ack']
 
 
 def edit(db, user, room_id, message_id, payload):
@@ -366,6 +402,8 @@ def edit(db, user, room_id, message_id, payload):
 
 
 def preferences(db, user, room_id, payload):
+    from discussion_chat_delivery import lock_read_delivery, ready as async_delivery_ready
+
     room = require_room(db, user, room_id)
     user_id = user.id
     member = db.query(Member).filter_by(room_id=room_id, user_id=user_id)
@@ -378,7 +416,8 @@ def preferences(db, user, room_id, payload):
     elif payload.mark_read:
         read_to = db.query(func.max(Message.id)).filter_by(room_id=room_id).scalar() or 0
     if read_to is not None:
-        # 通知写入可能等待行锁，完成后再锁定成员并提交阅读游标。
+        if async_delivery_ready(db):
+            lock_read_delivery(db, room_id, user_id)
         previous = member.with_entities(Member.last_read_id).scalar() or 0
         from chat_message_notifications import settle_notifications
         settle_notifications(db, 'discussion', room_id, user_id=user_id, sequence=max(previous, read_to))

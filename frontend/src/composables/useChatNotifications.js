@@ -94,6 +94,12 @@ export function useChatNotifications() {
       const item = payload?.notification
       if (item && (isChatNotification(item) || isConversationNotice(item)) && remember(item.id)) display(item)
     }))
+    cleanups.push(subscribe('chat_mention_notification', event => {
+      if (!event.notificationId || !remember(event.notificationId)) return
+      display({ id: event.notificationId, notification_type: event.notificationType, is_read: false,
+        related_project_type: event.projectType, related_entity_id: event.projectId,
+        title: '有人在会话中 @ 你', content: '点击查看消息' })
+    }))
     cleanups.push(subscribe('connected', () => poll(true)))
     // 普通消息由会话实时链路更新，只有提及和重连需要补查桌面提醒。
     for (const event of ['chat_realtime_recovered', 'chat_mention_changed']) {

@@ -83,16 +83,22 @@ def ready(db):
     return inspect(db.connection()).has_table(ChatMessageView.__tablename__)
 
 
-def stats(db, kind, conversation_id, user, values):
+def stats(db, kind, conversation_id, user, values, *, include_readers=True):
     query, model, recipients = scope(db, kind, conversation_id, user)
     ids = message_ids(kind, values)
     rows = query.filter(model.id.in_(ids)).all()
     if len(rows) != len(ids):
         raise HTTPException(404, '消息不属于当前会话')
     available = ready(db)
-    names = {person.id: person.full_name or person.username for person in db.query(AppUser).filter(AppUser.id.in_(recipients))}
+    own_ids = [str(row.id) for row in rows if sender_id(row, kind) == user.id and not row.recalled_at]
+    names = {person.id: person.full_name or person.username for person in db.query(AppUser).filter(
+        AppUser.id.in_(recipients))} if include_readers and own_ids and available else {}
     views = db.query(ChatMessageView).filter_by(conversation_kind=kind, conversation_id=conversation_id).filter(
-        ChatMessageView.message_id.in_([str(value) for value in ids]), ChatMessageView.user_id.in_(recipients)).all() if available and ids else []
+        ChatMessageView.message_id.in_(own_ids), ChatMessageView.user_id.in_(recipients)).all() if available and own_ids else []
+    views_by_message = {}
+    for view in views:
+        if view.user_id != user.id:
+            views_by_message.setdefault(view.message_id, []).append(view)
     reply_field = model.reply_to_id if kind == 'discussion' else model.reply_to_message_id
     replies = query.filter(reply_field.in_(ids), model.recalled_at.is_(None)).all() if ids else []
     grouped = {}
@@ -102,19 +108,19 @@ def stats(db, kind, conversation_id, user, values):
     result = []
     for row in rows:
         mid, author = str(row.id), sender_id(row, kind)
-        seen = [view for view in views if view.message_id == mid and view.user_id != author]
+        seen = views_by_message.get(mid, [])
         quoted = grouped.get(mid, []) if not row.recalled_at else []
         reply_users = {str(sender_id(reply, kind)): reply.sender_name for reply in quoted}
         own = author == user.id
         readable = own and available and not row.recalled_at
         unread = sorted(recipients - {author} - {view.user_id for view in seen},
-                        key=lambda uid: (names[uid].casefold(), str(uid))) if readable else []
+                        key=lambda uid: (names[uid].casefold(), str(uid))) if readable and include_readers else []
         result.append(dict(message_id=mid, reply_count=len(quoted), has_replied=str(user.id) in reply_users,
             reply_users=[dict(id=uid, name=name) for uid, name in reply_users.items()],
             seen_count=len(seen) if own and available and not row.recalled_at else None,
             recipient_count=len(recipients - {author}) if own else None,
-            seen_users=[dict(id=view.user_id, name=names[view.user_id], seen_at=api_time(view.seen_at)) for view in seen] if own and not row.recalled_at else [],
-            unread_count=len(unread) if readable else None,
+            seen_users=[dict(id=view.user_id, name=names[view.user_id], seen_at=api_time(view.seen_at)) for view in seen] if readable and include_readers else [],
+            unread_count=len(recipients - {author}) - len(seen) if readable else None,
             unread_users=[dict(id=uid, name=names[uid]) for uid in unread]))
     return dict(views_available=available, items=result)
 

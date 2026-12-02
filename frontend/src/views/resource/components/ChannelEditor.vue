@@ -34,7 +34,7 @@
       <el-button type="primary" :loading="saving" :disabled="loading || conflict || failed" @click="save">{{ accountDraft ? '确定' : '保存' }}</el-button>
     </template>
   </DraggableFormDialog>
-  <ChannelEditor v-if="!accountDraft && visible" ref="accountEditorRef" :options="options" account-draft @saved="stageAccount" />
+  <ChannelEditor v-if="!accountDraft && visible" ref="accountEditorRef" :options="options" :default-user-id="defaultUserId" account-draft @saved="stageAccount" />
 </template>
 
 <script setup>

@@ -14,7 +14,7 @@ function harness({available=true}={}){
   const api=runInNewContext(source+`;useChatMessageInteractions(options)`,{
     options:{projectId:{value:'project'},projectType:{value:'annotation'},messages:{value:[{id:'visible'},{id:'hidden'}]},active},
     computed:fn=>({get value(){return fn()}}),reactive:value=>value,ref:value=>({value}),watch(){},onMounted:fn=>mounted.push(fn),onBeforeUnmount:fn=>disposed.push(fn),
-    document,window,AbortController,subscribe:()=>()=>{},
+    document,window,AbortController,performance:{now:()=>1000},subscribe:()=>()=>{},
     setTimeout:setTimer,clearTimeout:id=>timers.delete(id),setInterval:()=>1,clearInterval(){},
     createCoalescedRefresh: (task, options) => createCoalescedRefresh(task, {
       ...options, setTimer: callback => setTimer(function refresh() { return callback() }),
@@ -34,6 +34,9 @@ test('逐条回执只记录实际可见、前台聚焦的消息，屏幕外和�
   assert.equal(h.observer.options.root,null)
   h.expose('visible',.8);h.expose('hidden',.3)
   await h.run('refresh')
+  const summary = h.calls.find(call=>call.path.endsWith('message-stats'))
+  assert.deepEqual(Array.from(summary.options.data.messageIds),['visible'])
+  assert.equal(summary.options.data.includeReaders,false)
   h.setFocus(false);await h.run('flush')
   assert.equal(h.calls.filter(call=>call.path.endsWith('message-views')).length,0)
   h.setFocus(true);h.expose('visible',.8);await h.run('flush')
@@ -42,6 +45,12 @@ test('逐条回执只记录实际可见、前台聚焦的消息，屏幕外和�
   assert.deepEqual(Array.from(reads[0].options.data.messageIds),['visible'])
   h.expose('visible',.8);await h.run('flush')
   assert.equal(h.calls.filter(call=>call.path.endsWith('message-views')).length,1)
+  await h.run('refresh')
+  assert.equal(h.calls.filter(call=>call.path.endsWith('message-stats')).length,1)
+  await h.api.loadReaders('visible')
+  const detail = h.calls.at(-1)
+  assert.deepEqual(Array.from(detail.options.data.messageIds),['visible'])
+  assert.notEqual(detail.options.data.includeReaders,false)
   h.dispose()
 })
 

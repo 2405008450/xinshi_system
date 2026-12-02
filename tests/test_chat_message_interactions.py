@@ -41,6 +41,9 @@ def test_views_are_explicit_idempotent_and_independent_of_follow_cursor_and_ack(
     assert item['unread_users'] == []
     assert item['seen_users'][0]['id'] == member.id
     assert item['seen_users'][0]['seen_at'].utcoffset().total_seconds() == 8 * 3600
+    summary = service.stats(db, 'annotation', row.id, owner, [str(message.id)], include_readers=False)['items'][0]
+    assert (summary['seen_count'], summary['unread_count'], summary['recipient_count']) == (1, 0, 1)
+    assert summary['seen_users'] == summary['unread_users'] == []
     assert service.stats(db, 'annotation', row.id, member, [str(message.id)])['items'][0]['seen_users'] == []
     assert service.stats(db, 'annotation', row.id, member, [str(message.id)])['items'][0]['unread_users'] == []
     service.mark_views(db, 'annotation', row.id, owner, [str(message.id)])

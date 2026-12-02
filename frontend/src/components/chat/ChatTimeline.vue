@@ -39,7 +39,7 @@
             <button type="button" class="chat-optimistic-action is-muted" @click="removeOptimisticMessage(message)">移除</button>
           </span>
           </div>
-          <ChatMessageActions :message="message" :current-user-id="currentUserId" :stats="interactions.stats[message.id]" :views-available="interactions.viewsAvailable.value" :acknowledging="ackBusy.has(message.id)" @reply="menuHandlers.reply" @acknowledge="confirmReceived" @references="(id,event)=>references.open(id,event)" />
+          <ChatMessageActions :message="message" :current-user-id="currentUserId" :stats="interactions.stats[message.id]" :load-readers="interactions.loadReaders" :views-available="interactions.viewsAvailable.value" :acknowledging="ackBusy.has(message.id)" @reply="menuHandlers.reply" @acknowledge="confirmReceived" @references="(id,event)=>references.open(id,event)" />
         </template>
       </article>
       </template>

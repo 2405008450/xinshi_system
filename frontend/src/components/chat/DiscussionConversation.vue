@@ -27,7 +27,7 @@
               <button type="button" class="chat-optimistic-action is-muted" @click="removeOptimisticMessage(message)">移除</button>
             </span>
             </div>
-            <ChatMessageActions :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :views-available="messageInteractions.viewsAvailable.value" @acknowledge="acknowledge" @reply="quoteMessage" @references="(id,event)=>references.open(id,event)" />
+            <ChatMessageActions :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" @acknowledge="acknowledge" @reply="quoteMessage" @references="(id,event)=>references.open(id,event)" />
           </template>
         </article>
       </template>
@@ -94,6 +94,7 @@ import { loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAu
 import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
 const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, active: Boolean, accessPending: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
+const emit = defineEmits(['timeline-ready'])
 const TechnicalTaskDialog = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const taskDraft = ref(null)
 const canCreateDevelopmentTask = computed(() => props.roomTitle.replace(/\s/g, '') === '技术/开发沟通' && canViewTechnicalDevelopment())
@@ -116,6 +117,7 @@ const technicalPanel=ref(),technicalRoom=ref(null)
 const messageInteractions=useChatMessageInteractions({projectId:computed(()=>props.projectId),projectType:computed(()=>'discussion'),messages,active:computed(()=>props.active)})
 const mentionsMe = message => !message?.recalledAt && (message?.mentions || []).some(item => String(item.mentionedUserId ?? item.mentioned_user_id) === String(currentUserId))
 const loading = ref(false), loadingEarlier = ref(false), hasEarlier = ref(false), storageReady = ref(false)
+watch(() => storageReady.value && !loading.value && !props.accessPending, ready => emit('timeline-ready', ready), { flush: 'post' })
 watch(() => props.projectId, () => { progressProject.value = null })
 watch(() => props.active && storageReady.value ? props.projectId : '', (roomId, _, onCleanup) => {
   if (!roomId) return
@@ -172,7 +174,22 @@ let pendingFilterReset = false
 const canRefresh = () => !disposed && props.active && document.visibilityState === 'visible'
 const messageFreshness = createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS)
 const memberFreshness = createChatWindowFreshness(CHAT_MEMBERS_REFRESH_MS)
-const messageRefresh = createCoalescedRefresh(refresh, { visible: canRefresh, minIntervalMs: 1500 })
+let pendingLatestWindow = false, pendingLiveId
+const messageRefresh = createCoalescedRefresh(() => {
+  if (loading.value || loadingEarlier.value) return
+  const liveId = pendingLatestWindow ? undefined : pendingLiveId
+  pendingLatestWindow = false
+  pendingLiveId = undefined
+  return refresh(false, liveId)
+}, { visible: canRefresh, minIntervalMs: 1500 })
+function scheduleMessageRefresh(options, messageId) {
+  if (!messageId) pendingLatestWindow = true
+  else if (!pendingLiveId || BigInt(messageId) < BigInt(pendingLiveId)) pendingLiveId = messageId
+  return messageRefresh.schedule(options)
+}
+watch([loading, loadingEarlier], ([busy, earlier]) => {
+  if (!busy && !earlier && canRefresh() && (pendingLatestWindow || pendingLiveId)) void messageRefresh.schedule()
+})
 let membersRequest
 function ensureMentionUsers() {
   if (!canRefresh() || !memberFreshness.isStale()) return Promise.resolve()
@@ -220,7 +237,7 @@ function pruneMessageWindow() {
 }
 async function goBottom() { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = false; pruneMessageWindow(); void markRead() }
 function onScroll() { if (atBottom()) { pendingNew.value = false; markRead() } }
-async function refresh(reset = false) {
+async function refresh(reset = false, liveId) {
   if (!props.active || disposed || (!reset && searchTimer) || ((loading.value || loadingEarlier.value) && !reset)) return
   // 搜索结果按本次条件保存快照；轮询不能将普通时间线追加进搜索结果。
   if (!reset && searchFiltering.value) return
@@ -232,11 +249,23 @@ async function refresh(reset = false) {
   const follow = !messageScroller.isLocating() && ((reset && !hasPendingLocate) || (!reset && atBottom())), previousLast = [...messages.value].reverse().find(row => !row?.optimisticStatus)?.id
   if (reset) { earlierController?.abort(); loadingEarlier.value = false; loading.value = true; messages.value = []; replyTo.value = null; pendingNew.value = false }
   try {
-    const data = await chatRequest(`${base}/messages`, { params, signal })
+    const forwardOnly = !reset && previousLast && liveId && BigInt(liveId) > 1n
+    const after = forwardOnly ? (BigInt(previousLast) < BigInt(liveId) ? previousLast : String(BigInt(liveId) - 1n)) : null
+    const data = await chatRequest(`${base}/messages`, { params: after ? { after, limit: 100 } : params, signal })
     if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
     const missed = []
     const firstRecent = data.items[0]?.id
-    if (!reset && !keyword.value.trim() && !favoritesOnly.value && data.hasMore && previousLast && firstRecent) {
+    if (after) {
+      let page = data, cursor = after
+      while (page.hasMore) {
+        const last = page.items.at(-1)?.id
+        if (!last || BigInt(last) <= BigInt(cursor)) break
+        cursor = last
+        page = await chatRequest(`${base}/messages`, { params: { after: cursor, limit: 100 }, signal })
+        if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
+        missed.push(...page.items)
+      }
+    } else if (!reset && !keyword.value.trim() && !favoritesOnly.value && data.hasMore && previousLast && firstRecent) {
       let after = previousLast
       // 断线时最新一页可能与本地消息完全错开，按游标补齐中间的消息。
       while (BigInt(after) < BigInt(firstRecent)) {
@@ -424,9 +453,9 @@ watch(() => props.active, active => {
       clearTimeout(searchTimer)
       void refresh(true)
     }
-    else if (messageFreshness.isStale()) void messageRefresh.schedule({ immediate: true })
+    else if (messageFreshness.isStale()) void scheduleMessageRefresh({ immediate: true })
     else if (atBottom()) void markRead()
-    pollTimer = setInterval(() => messageRefresh.schedule(), 15000 + Math.floor(Math.random() * 5000))
+    pollTimer = setInterval(() => scheduleMessageRefresh(), 15000 + Math.floor(Math.random() * 5000))
   } else { messageScroller.stop(); controller?.abort(); ++requestVersion; loading.value = false; pruneMessageWindow() }
 }, { immediate: true })
 const cleanup = [
@@ -434,15 +463,16 @@ const cleanup = [
     if (event.projectType && (event.projectType !== 'discussion' || String(event.projectId) !== String(props.projectId))) return
     if (!event.membersChanged && ['state', 'read'].includes(event.kind)) return
     messageFreshness.invalidate()
-    void messageRefresh.schedule()
+    const liveId = event.kind === 'message' && /^\d+$/.test(event.messageId || '') ? event.messageId : undefined
+    void scheduleMessageRefresh({ immediate: !!liveId }, liveId)
     if (!event.projectType || event.membersChanged) memberFreshness.invalidate()
   }),
   ...['connected', 'chat_realtime_recovered'].map(event => subscribe(event, () => {
     messageFreshness.invalidate(); memberFreshness.invalidate()
-    return messageRefresh.schedule()
+    return scheduleMessageRefresh()
   })),
   subscribe('foreground', () => {
-    if (messageFreshness.isStale()) void messageRefresh.schedule()
+    if (messageFreshness.isStale()) void scheduleMessageRefresh()
     else if (atBottom()) void markRead()
   }),
 ]

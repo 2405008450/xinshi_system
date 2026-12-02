@@ -16,19 +16,19 @@ def setup_execution(environment,monkeypatch):
     return db,sender,receiver,outsider,request,dispatch,notices,UUID(post['id']),channel,alien
 
 
-def test_execution_only_own_platforms_and_post_recipient(environment,monkeypatch):
+def test_execution_returns_all_system_platforms_with_own_first_and_post_recipient(environment,monkeypatch):
     db,sender,receiver,outsider,request,dispatch,notices,batch_id,channel,alien=setup_execution(environment,monkeypatch)
     import resource_request_execution as service
-    assert [p['name'] for p in service.channels(db,receiver,batch_id)['items']]==['虚拟平台']
+    assert [p['name'] for p in service.channels(db,receiver,batch_id)['items']]==['虚拟平台','他人的平台']
     for person in [sender,outsider]:
         with pytest.raises(HTTPException):service.channels(db,person,batch_id)
     payload=service.ExecutionWrite(platform_ids=[UUID(channel['id'])],content='已发帖',idempotency_key=str(uuid4()))
     with pytest.raises(HTTPException) as pending:service.send(db,receiver,batch_id,payload)
     assert pending.value.status_code==409
     dispatch.receipt(db,receiver,batch_id,'received')
-    with pytest.raises(HTTPException) as forbidden:
-        service.send(db,receiver,batch_id,service.ExecutionWrite(platform_ids=[UUID(alien['id'])],idempotency_key=str(uuid4())))
-    assert forbidden.value.status_code==422
+    with pytest.raises(HTTPException) as missing:
+        service.send(db,receiver,batch_id,service.ExecutionWrite(platform_ids=[uuid4()],content='不存在的平台',idempotency_key=str(uuid4())))
+    assert missing.value.status_code==422
     result=service.send(db,receiver,batch_id,payload)
     assert result['execution_replies'][0]['platforms'][0]['name']=='虚拟平台'
     assert result['recipients'][0]['processed_at']
@@ -37,6 +37,22 @@ def test_execution_only_own_platforms_and_post_recipient(environment,monkeypatch
     assert len(service.replies(db,[batch_id]))==1 and len(notices)==3
     with pytest.raises(HTTPException):
         service.send(db,receiver,batch_id,service.ExecutionWrite(platform_ids=[UUID(channel['id'])],content='不同内容',idempotency_key=payload.idempotency_key))
+    other=service.send(db,receiver,batch_id,service.ExecutionWrite(platform_ids=[UUID(alien['id'])],content='也在其他平台发布',idempotency_key=str(uuid4())))
+    assert other['execution_replies'][0]['platforms'][0]['name']=='他人的平台'
+
+
+def test_execution_channels_hide_parent_group_when_accounts_exist(environment,monkeypatch):
+    db,sender,receiver,outsider,request,dispatch,notices,batch_id,channel,alien=setup_execution(environment,monkeypatch)
+    import resource_request_execution as service
+    from resource_channel_service import save_channel
+    from resource_channel_schemas import ChannelWrite
+    group=save_channel(db,sender,ChannelWrite(name='小红书',category='national',is_group=True,account_ids=[UUID(alien['id'])],account_revisions={UUID(alien['id']):alien['revision']}))
+    db.commit()
+    items=service.channels(db,receiver,batch_id)['items']
+    names=[(item['parent_name'],item['name']) for item in items]
+    assert (None,group['name']) not in names
+    assert ('小红书','他人的平台') in names
+    assert names[0]==(None,'虚拟平台')
 
 
 def test_channel_edit_delete_preserves_execution_and_audits(environment,monkeypatch):
@@ -49,7 +65,7 @@ def test_channel_edit_delete_preserves_execution_and_audits(environment,monkeypa
     service.send(db,receiver,batch_id,service.ExecutionWrite(platform_ids=[UUID(channel['id'])],content='已发布',idempotency_key=str(uuid4())))
     saved=save_channel(db,receiver,ChannelWrite(name='平台已改名',category='national',user_ids=[receiver.id],revision=channel['revision']),UUID(channel['id']));db.commit()
     delete_channel(db,receiver,UUID(channel['id']),saved['revision']);db.commit()
-    assert service.channels(db,receiver,batch_id)['items']==[]
+    assert [p['name'] for p in service.channels(db,receiver,batch_id)['items']]==['他人的平台']
     record=history(db,request.id)['records']['post'][0]
     assert record['execution_replies'][0]['platforms'][0]['name']=='虚拟平台'
     changes=channel_history(db,UUID(channel['id']))
