@@ -86,7 +86,7 @@ MANUSCRIPT_PROJECT_FILTER_FIELDS = {
 }
 MANUSCRIPT_DISPATCH_FILTER_FIELDS = {
     "order_no", "project_name", "translator_name", "status", "delivery_status",
-    "completion_status", "created_by", "created_at",
+    "completion_status", "completion_remarks", "created_by", "created_at",
 }
 
 

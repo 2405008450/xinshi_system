@@ -108,6 +108,7 @@ class RecordingTranslationDb:
         (consultation_field_filters, {"follow_up_count": {"op": "between", "min": 1, "max": 5}}),
         (manuscript_project_field_filters, {"project_status": {"op": "in", "value": ["confirmed", "organized"]}}),
         (manuscript_dispatch_field_filters, {"completion_status": {"op": "in", "value": ["pending"]}}),
+        (manuscript_dispatch_field_filters, {"completion_remarks": {"op": "contains", "value": "已返稿"}}),
         (client_field_filters, {"english_short_name": {"op": "is_empty"}}),
         (consultation_field_filters, {"editor_id": {"op": "is_empty"}}),
         (translation_field_filters, {"customer_deadline_time": {"op": "is_empty"}}),

@@ -1175,7 +1175,7 @@
           </template>
         </el-table-column>
         <el-table-column label="任务完成情况" width="240">
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('completionStatus')" :model-value="dispatchFilterModel.completionStatus" @update:model-value="updateDispatchFilter('completionStatus', $event)" @change="runDispatchSearch" @clear="runDispatchSearch" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('completionStatus')" :model="dispatchFilterModel" @update-field="updateDispatchFilter" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">
             <div class="dispatch-completion-cell">
               <div
@@ -2107,11 +2107,24 @@ const dispatchFilterFields = [
   { key: 'translatorName', apiKey: 'translator_name', label: '译员', type: 'text' },
   { key: 'deliveryStatus', apiKey: 'delivery_status', label: '邮件投递', type: 'select', options: [{ value: 'draft', label: '草稿' }, { value: 'ready', label: '待发送' }, { value: 'sent', label: '已发送' }, { value: 'failed', label: '发送失败' }, { value: 'cancelled', label: '已取消' }] },
   { key: 'completionStatus', apiKey: 'completion_status', label: '任务完成情况', type: 'select', options: [{ value: 'completed', label: '已填写' }, { value: 'pending', label: '未填写' }] },
+  { key: 'completionRemarks', apiKey: 'completion_remarks', label: '任务完成情况关键词', type: 'text', allowEmpty: false },
   { key: 'createdBy', apiKey: 'created_by', label: '实际安排人', type: 'select', options: () => dispatchCreatorOptions.value },
   { key: 'createdAt', apiKey: 'created_at', label: '创建时间', type: 'date-range', wide: true },
 ]
 const dispatchFilterModel = reactive(createFilterModel(dispatchFilterFields))
-const dispatchHeaderFilter = (key) => dispatchFilterFields.find((item) => item.key === key)
+const dispatchCompletionGroupFilter = {
+  key: 'completionStatusGroup',
+  label: '任务完成情况',
+  type: 'group',
+  headerWidth: 340,
+  fields: [
+    { ...dispatchFilterFields.find((item) => item.key === 'completionStatus'), groupLabel: '填写状态' },
+    { ...dispatchFilterFields.find((item) => item.key === 'completionRemarks'), groupLabel: '关键词筛选', placeholder: '输入任务完成情况关键词' },
+  ],
+}
+const dispatchHeaderFilter = (key) => key === 'completionStatus'
+  ? dispatchCompletionGroupFilter
+  : dispatchFilterFields.find((item) => item.key === key)
 const updateProjectFilter = (key, value) => { projectFilterModel[key] = value }
 const updateTranslatorFilter = (key, value) => { translatorFilterModel[key] = value }
 const updateDispatchFilter = (key, value) => { dispatchFilterModel[key] = value }

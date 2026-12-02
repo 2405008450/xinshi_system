@@ -1505,10 +1505,11 @@ def _dispatch_list_query(
     field_filters = field_filters or {}
     for field, descriptor in field_filters.items():
         if descriptor.get("op") == "is_empty":
-            if field in {"translator_name", "delivery_status", "completion_status"}:
+            if field in {"translator_name", "delivery_status", "completion_status", "completion_remarks"}:
                 columns = {"translator_name": ManuscriptArrangement.translator_name_snapshot,
                            "delivery_status": ManuscriptArrangement.status,
-                           "completion_status": ManuscriptArrangement.completion_remarks}
+                           "completion_status": ManuscriptArrangement.completion_remarks,
+                           "completion_remarks": ManuscriptArrangement.completion_remarks}
                 query = query.filter(~ManuscriptDispatch.arrangements.any(~blank_condition(columns[field])))
             else:
                 columns = {"order_no": (ManuscriptDispatch.order_no_snapshot, "string"),
@@ -1550,6 +1551,12 @@ def _dispatch_list_query(
                 ))) > 0
                 condition = completed if "completed" in values else ~completed
                 query = query.filter(ManuscriptDispatch.arrangements.any(condition))
+        elif field == "completion_remarks":
+            value = str(descriptor.get("value") or "").strip()
+            if value:
+                query = query.filter(ManuscriptDispatch.arrangements.any(
+                    keyword_ilike(ManuscriptArrangement.completion_remarks, f"%{value}%")
+                ))
         elif field == "created_by":
             values = [UUID(str(value)) for value in descriptor.get("value") or []]
             if values:
