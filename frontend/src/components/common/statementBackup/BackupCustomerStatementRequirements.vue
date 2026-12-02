@@ -7,7 +7,7 @@
       <el-form-item label="客户"><el-input v-model="filters.client" placeholder="客户全称或简称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="clearAdvanced"><el-form-item label="是否需对账单"><el-select v-model="filters.required" clearable placeholder="全部" @change="search"><el-option label="需对账单" value="yes" /><el-option label="不需对账单" value="no" /></el-select></el-form-item><el-form-item label="项目状态"><el-select v-model="filters.status" clearable placeholder="全部状态" @change="search"><el-option v-for="item in statuses" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></AdvancedFilterPopover></el-form-item>
     </AppForm>
-    <p class="statement-requirements-hint">按订单号所属月份显示笔译母订单；“是否需对账单”修改后立即保存，与项目主表单同步。</p>
+    <CollapsibleHint><p class="statement-requirements-hint">按订单号所属月份显示笔译母订单；“是否需对账单”修改后立即保存，与项目主表单同步。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table ref="tableRef" @sort-change="changeSort" v-loading="loading" :data="rows" row-key="id" border empty-text="所选月份暂无笔译项目">
       <el-table-column type="index" label="序号" width="65" :index="index=>(page-1)*10+index+1" />
@@ -24,6 +24,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'

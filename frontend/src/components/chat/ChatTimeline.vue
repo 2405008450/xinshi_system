@@ -83,7 +83,7 @@ const menuHandlers = {
 <style scoped src="./chatConversation.css" />
 
 <style scoped>
-.group-message--mentioned .group-bubble{background:var(--chat-bubble-mention-bg,#fef9ec);border-color:#f3d99b;border-left:3px solid var(--chat-bubble-mention-accent,#d97706)}.group-content mark{background:#fef3c7;color:#92400e;border-radius:4px;padding:0 3px;font-weight:500}
+.group-message--mentioned .group-bubble{background:var(--chat-bubble-mention-bg,#eaf4ff);border-color:#bfdbfe;border-left:3px solid var(--chat-bubble-mention-accent,#d97706)}.group-content mark{background:#deeeff;color:#334155;border-radius:4px;padding:0 3px;font-weight:500}
 .group-message-main{display:flex;align-items:center;gap:6px}.group-message--own .group-message-main{flex-direction:row-reverse}.group-message-main .group-bubble{margin-left:0;max-width:min(680px,calc(100% - 34px))}.group-bubble:focus-visible{outline:2px solid var(--el-color-primary-light-5);outline-offset:2px}
 .group-topic-label{margin-top:6px;max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
 .chat-edited-tag{display:inline-block;margin-top:4px;font-size:11px;color:#94a3b8}

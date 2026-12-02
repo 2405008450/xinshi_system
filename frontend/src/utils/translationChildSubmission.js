@@ -54,12 +54,12 @@ export function reindexDirectionDetails(details, parentId, previous, next) {
   const nextPairs = splitLanguagePairs(next)
   const remapped = {}
   oldPairs.forEach((pair, index) => {
-    const prefix = parentId+'.'+String(index+1).padStart(3,'0')
+    const prefix = [parentId, String(index+1).padStart(3,'0')].filter(Boolean).join('.')
     const nextIndex = nextPairs.length > 1 ? nextPairs.indexOf(pair) : -1
     for (const key of Object.keys(details)) {
       if (key !== prefix && !key.startsWith(prefix+'.')) continue
       if (nextIndex >= 0) {
-        const newPrefix = parentId+'.'+String(nextIndex+1).padStart(3,'0')
+        const newPrefix = [parentId, String(nextIndex+1).padStart(3,'0')].filter(Boolean).join('.')
         remapped[newPrefix+key.slice(prefix.length)] = details[key]
       }
       delete details[key]

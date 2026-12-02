@@ -59,13 +59,13 @@
       />
     </section>
 
-    <el-alert
-      v-else
+    <CollapsibleHint v-else><el-alert
+
       type="info"
       :closable="false"
       show-icon
       title="当前账号可查看需求说明，但没有编辑权限。"
-    />
+    /></CollapsibleHint>
 
     <section class="daily-note-history" v-loading="loading">
       <div class="daily-note-history__heading">
@@ -110,6 +110,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox, useZIndex } from 'element-plus'
 import { Minus } from '@element-plus/icons-vue'

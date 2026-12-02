@@ -18,7 +18,7 @@
         <div class="requirement-count-actions"><el-button :disabled="saving" @click="countVisible=!countVisible">{{ countVisible?'收起工作量统计':'统计工作量' }}</el-button><span>请人工填写本次工作量。保存需求后自动累加到本项目统计，并在修改记录中标注“简单需求新增工作量”；重复重试不会重复加入。</span></div>
         <WordCountMatrixForm v-if="countVisible" v-model="form.wordCountMatrix" :disabled="saving" />
       </template>
-      <p class="requirement-tip">保存需求保留当前项目状态并通知所选人员；项目状态可用上方按钮单独调整。</p>
+      <CollapsibleHint><p class="requirement-tip">保存需求保留当前项目状态并通知所选人员；项目状态可用上方按钮单独调整。</p></CollapsibleHint>
     </AppForm>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <div class="requirement-history-actions"><strong>需求记录及收到回复</strong><el-button text :loading="loading" :disabled="saving" @click="load(page)">刷新回复</el-button></div>
@@ -31,6 +31,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize=ref(10),legacyPageSize=ref(10)
 import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'

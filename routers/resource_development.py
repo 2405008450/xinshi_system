@@ -279,7 +279,17 @@ def read_work(work_date: date, owner_id: UUID, db: Session = Depends(get_db), us
 def write_work(payload: WorkWrite, db: Session = Depends(get_db), user=Depends(get_current_user)):
     row = save_work(db, user, payload)
     db.commit()
-    return work_result(db, user, row.work_date, row.owner_id)
+    result=work_result(db, user, row.work_date, row.owner_id)
+    result['report_draft_synced']=row.report_draft_synced
+    if row.report_draft_synced:
+        from task_models import DailyReport
+        from consultation_work_report import publish_report_update
+        report=db.query(DailyReport).filter_by(user_id=row.owner_id,report_date=row.work_date).one()
+        try:publish_report_update(db,report)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('资源开拓工作报告草稿已保存，实时通知暂未完成')
+    return result
 
 
 def screenshot_work(db, user, work_id):

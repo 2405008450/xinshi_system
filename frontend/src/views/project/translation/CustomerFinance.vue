@@ -62,12 +62,12 @@
             </label>
           </div>
         </el-form-item>
-        <el-form-item label="工作量统计"><el-checkbox v-model="filters.missingWordCount" @change="search">我司、客户统计均未填写</el-checkbox></el-form-item><el-form-item label="单价"><el-checkbox v-model="filters.missingUnitPrice" @change="search">未填写单价（固定收费除外）</el-checkbox></el-form-item><el-form-item label="总价"><el-select v-model="filters.missingTotal" clearable placeholder="全部" @change="search"><el-option label="不含税总价为空" value="excl" /><el-option label="含税总价为空" value="incl" /><el-option label="两种总价均为空" value="both" /><el-option label="任一种总价为空" value="either" /><el-option label="固定收费金额为空" value="fixed" /></el-select></el-form-item><p class="finance-help">按母订单汇总结果筛选；零值视为已填写，预统计不视为我司或客户统计。</p></AdvancedFilterPopover></el-form-item>
+        <el-form-item label="工作量统计"><el-checkbox v-model="filters.missingWordCount" @change="search">我司、客户统计均未填写</el-checkbox></el-form-item><el-form-item label="单价"><el-checkbox v-model="filters.missingUnitPrice" @change="search">未填写单价（固定收费除外）</el-checkbox></el-form-item><el-form-item label="总价"><el-select v-model="filters.missingTotal" clearable placeholder="全部" @change="search"><el-option label="不含税总价为空" value="excl" /><el-option label="含税总价为空" value="incl" /><el-option label="两种总价均为空" value="both" /><el-option label="任一种总价为空" value="either" /><el-option label="固定收费金额为空" value="fixed" /></el-select></el-form-item><CollapsibleHint><p class="finance-help">按母订单汇总结果筛选；零值视为已填写，预统计不视为我司或客户统计。</p></CollapsibleHint></AdvancedFilterPopover></el-form-item>
     </AppForm>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
       <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
-      <p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p>
+      <CollapsibleHint><p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <p v-if="!statementClientView" class="finance-help">按语种方向维护多条单价，默认优先采用客户统计的数量和单位，客户未填时采用我司统计；也可手动选择我司统计，两者均未填时提示补录。单价保存后自动同步对应客户或子客户资料及匹配订单，以最近一次保存为准；工作量时父级汇总下级金额，各币种单独小计；固定收费直接采用登记的一口价。</p>
@@ -267,7 +267,7 @@
               <el-radio-group :model-value="editor.paymentMethod" aria-label="结算模式" class="finance-payment-methods" @update:model-value="changeEditorSettlementMode">
                 <div v-for="method in paymentMethods" :key="method.value" :data-dialog-field-search-label="method.label">
                   <el-radio :value="method.value" :disabled="settlementModeDisabled(editor,method.value)">{{method.label}}</el-radio>
-                  <p class="finance-payment-method-hint">{{method.hint}}</p>
+                  <CollapsibleHint><p class="finance-payment-method-hint">{{method.hint}}</p></CollapsibleHint>
                 </div>
               </el-radio-group>
               <div v-if="editor.clientId && editor.paymentMethod!=='sub_client'">
@@ -301,7 +301,7 @@
                 </template>
                 <template #settings-link>
                   <div><el-button link type="primary" @click="openSubClientSettings(editor)">客户管理 · 子客户结算设置</el-button>
-                    <small class="finance-help">修改后自动同步</small>
+                    <CollapsibleHint><small class="finance-help">修改后自动同步</small></CollapsibleHint>
                   </div>
                 </template>
               </SubClientFinancePreferences>
@@ -452,7 +452,7 @@
             @confirm-payment="confirmPayment"
           >
             <template #actions><el-button :disabled="!editor.rootId||saving" @click="openLinkedPayment">打开发票</el-button></template>
-            <template v-if="!editor.rootId" #footer><p class="finance-help">保存项目后可打开完整付款情况。</p></template>
+            <template v-if="!editor.rootId" #footer><CollapsibleHint><p class="finance-help">保存项目后可打开完整付款情况。</p></CollapsibleHint></template>
           </PaymentRegistrationFields>
           </div>
           </el-tab-pane>
@@ -581,6 +581,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize=ref(10)
 import BackupCustomerStatementDialog from '@/components/common/statementBackup/BackupCustomerStatementDialog.vue'
 import { translationSettlementModeLabels as settlementModeLabels, translationSettlementMode as paymentMethodFor, isGroupedSettlement, settlementModeDisabled } from '@/utils/settlementModes'

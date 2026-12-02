@@ -1,6 +1,6 @@
 <template>
   <section class="chat-request-notifications" aria-label="会话业务通知">
-    <header><div><h3>通知</h3><p>会议安排、会议回执、总结同步、资源需求、取消通知及回执。点击查看完整内容。</p></div><el-button :loading="feed.loading.value" @click="feed.pageChanged()">刷新</el-button></header>
+    <header><div><h3>通知</h3><CollapsibleHint><p>会议安排、会议回执、总结同步、资源需求、取消通知及回执。点击查看完整内容。</p></CollapsibleHint></div><el-button :loading="feed.loading.value" @click="feed.pageChanged()">刷新</el-button></header>
     <NotificationQueryFilters :feed="feed" />
     <el-alert v-if="feed.error.value" :title="feed.error.value" type="error" :closable="false" />
     <div class="chat-request-notifications__list" v-loading="feed.loading.value">
@@ -17,6 +17,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { defineAsyncComponent, ref } from 'vue'
 import NotificationQueryFilters from '@/components/common/NotificationQueryFilters.vue'
 import { hasPermission } from '@/utils/permission'

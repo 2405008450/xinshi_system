@@ -222,16 +222,18 @@ async function goBottom() { messageScroller.stop(); await autoScroll.bottom(); p
 function onScroll() { if (atBottom()) { pendingNew.value = false; markRead() } }
 async function refresh(reset = false) {
   if (!props.active || disposed || (!reset && searchTimer) || ((loading.value || loadingEarlier.value) && !reset)) return
+  // 搜索结果按本次条件保存快照；轮询不能将普通时间线追加进搜索结果。
+  if (!reset && searchFiltering.value) return
   controller?.abort(); controller = new AbortController(); const version = ++requestVersion
-  const signal = controller.signal
+  const signal = controller.signal, params = searchParams(), signature = JSON.stringify(params)
   if (reset) { pendingFilterReset = false; messageFreshness.invalidate() }
   const markFresh = messageFreshness.begin()
   const hasPendingLocate = Boolean(props.targetMessageId && locatedTarget !== `${props.targetMessageId}:${props.targetMessageSeq}`)
   const follow = !messageScroller.isLocating() && ((reset && !hasPendingLocate) || (!reset && atBottom())), previousLast = [...messages.value].reverse().find(row => !row?.optimisticStatus)?.id
-  if (reset) { loading.value = true; messages.value = []; replyTo.value = null; pendingNew.value = false }
+  if (reset) { earlierController?.abort(); loadingEarlier.value = false; loading.value = true; messages.value = []; replyTo.value = null; pendingNew.value = false }
   try {
-    const data = await chatRequest(`${base}/messages`, { params: searchParams(), signal })
-    if (disposed || version !== requestVersion) return
+    const data = await chatRequest(`${base}/messages`, { params, signal })
+    if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
     const missed = []
     const firstRecent = data.items[0]?.id
     if (!reset && !keyword.value.trim() && !favoritesOnly.value && data.hasMore && previousLast && firstRecent) {
@@ -239,7 +241,7 @@ async function refresh(reset = false) {
       // 断线时最新一页可能与本地消息完全错开，按游标补齐中间的消息。
       while (BigInt(after) < BigInt(firstRecent)) {
         const page = await chatRequest(`${base}/messages`, { params: { after, limit: 100 }, signal })
-        if (disposed || version !== requestVersion) return
+        if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
         missed.push(...page.items.filter(row => BigInt(row.id) < BigInt(firstRecent)))
         const last = page.items.at(-1)?.id
         if (!page.hasMore || !last || BigInt(last) <= BigInt(after)) break
@@ -260,12 +262,16 @@ async function loadEarlier() {
   const firstId = firstRealMessageId()
   if (loadingEarlier.value || !hasEarlier.value || !firstId) return
   autoScroll.pause()
+  earlierController?.abort()
+  const request = new AbortController()
+  earlierController = request
   loadingEarlier.value = true; const version = requestVersion, height = list.value?.scrollHeight || 0
   try {
-    const data = await chatRequest(`${base}/messages`, { params: { ...searchParams(), before: firstId } })
-    if (disposed || version !== requestVersion) return
+    const params = searchParams(), signature = JSON.stringify(params)
+    const data = await chatRequest(`${base}/messages`, { params: { ...params, before: firstId }, signal: request.signal })
+    if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
     merge(data.items); hasEarlier.value = data.hasMore; await nextTick(); if (list.value) list.value.scrollTop += list.value.scrollHeight - height
-  } catch (e) { if (!disposed && version === requestVersion) error.value = e.message } finally { if(version===requestVersion)loadingEarlier.value = false }
+  } catch (e) { if (!disposed && version === requestVersion && !request.signal.aborted) error.value = e.message } finally { if(version===requestVersion)loadingEarlier.value = false }
 }
 function newClientId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16)); bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128
@@ -348,7 +354,7 @@ async function send() {
 }
 function keydown(event) { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); send() } }
 async function recall(message) {
-  try { await recallDrafts.remember(message); const row = await chatRequest(`${base}/messages/${message.id}/recall`, { method: 'put' }); if (!disposed) merge([row]) }
+  try { await recallDrafts.remember(message); const row = await chatRequest(`${base}/messages/${message.id}/recall`, { method: 'put' }); if (!disposed) { if(searchFiltering.value)await refresh(true);else merge([row]) } }
   catch (e) { if (!disposed && e !== 'cancel' && e !== 'close') error.value = e.message }
 }
 const editingMessageId = ref(''), editingSaving = ref(false), editingError = ref('')
@@ -391,7 +397,7 @@ async function reeditMessage(message) {
   } catch (e) { ElMessage.warning(e.message) }
 }
 async function action(message, name, enabled) {
-  try { const row=await chatRequest(`${base}/message-actions/${message.id}/${name}`,{method:enabled?'put':'delete'});if(!disposed)merge([row]);return row }
+  try { const row=await chatRequest(`${base}/message-actions/${message.id}/${name}`,{method:enabled?'put':'delete'});if(!disposed){if(searchFiltering.value)await refresh(true);else merge([row])}return row }
   catch(e){ElMessage.error(e.message||'操作失败')}
 }
 const acknowledge = message=>action(message,'acknowledgement',!message.isAcknowledged)
@@ -406,8 +412,10 @@ const menuHandlers=computed(()=>({
 const discussionFilterKey = () => JSON.stringify([favoritesOnly.value, searchKind.value, searchSender.value, searchFormats.value, searchDates.value])
 watch([keyword, discussionFilterKey], ([value, filters], [, previousFilters]) => {
   pendingFilterReset = true
-  clearTimeout(searchTimer); controller?.abort(); ++requestVersion
-  searchTimer = setTimeout(() => refresh(true), value && filters === previousFilters ? 400 : 0)
+  clearTimeout(searchTimer); controller?.abort(); earlierController?.abort(); ++requestVersion
+  loading.value = false; loadingEarlier.value = false
+  messages.value = []; hasEarlier.value = false; pendingNew.value = false
+  searchTimer = setTimeout(() => { searchTimer = undefined; void refresh(true) }, value && filters === previousFilters ? 400 : 0)
 })
 watch(() => props.active, active => {
   clearInterval(pollTimer)
@@ -445,7 +453,7 @@ watch(() => [props.active, props.targetMessageId, props.targetMessageSeq, loadin
 const draft=useChatDraft(computed(()=>['discussion',props.projectId]),()=>({content:content.value,contentJson:contentJson.value,mentionSelection:mentionSelection.value,replyTo:replyTo.value,automaticQuoteMention:automaticQuoteMention.value,retryPayload:retryPayload.value}),data=>{content.value=data.content;contentJson.value=data.contentJson||null;mentionSelection.value=data.mentionSelection||{mentionedUserIds:[],mentionAll:false};replyTo.value=data.replyTo||null;automaticQuoteMention.value=data.automaticQuoteMention||null;retryPayload.value=data.retryPayload||null})
 onBeforeUnmount(() => {
   messageScroller.stop()
-  disposed = true; controller?.abort(); optionsController?.abort(); clearInterval(pollTimer); clearTimeout(searchTimer)
+  disposed = true; controller?.abort(); earlierController?.abort(); optionsController?.abort(); clearInterval(pollTimer); clearTimeout(searchTimer)
   messageRefresh.stop(); cleanup.forEach(unsubscribe => unsubscribe())
 })
 async function locate(id) {

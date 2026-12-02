@@ -39,14 +39,16 @@
           <el-tag v-else type="info" size="small" effect="plain">角色池</el-tag>
         </div>
       </div>
-      <div class="role-popover__hint">
+      <CollapsibleHint><div class="role-popover__hint">
         客户专员显示当前接单阶段的承接人；临时任务交接只改变当前处理人，不修改其他项目固定角色。
-      </div>
+      </div></CollapsibleHint>
     </div>
   </el-popover>
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed } from 'vue'
 
 const PROJECT_ROLES = [

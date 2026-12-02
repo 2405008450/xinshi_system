@@ -1,9 +1,9 @@
 <template>
   <section class="source-ai-panel" aria-label="AI来源分析" data-auto-draft="off" :aria-busy="busy">
     <div class="source-ai-heading"><strong>{{ dimension === 'keyword' ? '来源关键词 AI 分析与分类' : '客户来源 AI 分析与分类' }}</strong><span>复用“我的思考与发散”AI 服务</span></div>
-    <p class="source-ai-note">发送当前筛选范围内的原始来源或关键词、咨询次数与关联客户数。结果提供分类建议，原始记录保留。</p>
-    <p class="source-ai-note">{{ context.scope }}；本次 {{ context.itemCount }}/{{ context.totalItems }} 个原始项，覆盖 {{ context.covered }}/{{ context.total }} 条咨询。</p>
-    <el-alert v-if="context.partial" type="info" :closable="false" :title="`受同一 AI 接口 ${maxChars} 字上限限制，本次按数量选择前 ${context.itemCount} 项；其余 ${context.omitted} 条咨询未参与分析，可缩小日期范围后重试。`" />
+    <CollapsibleHint><p class="source-ai-note">发送当前筛选范围内的原始来源或关键词、咨询次数与关联客户数。结果提供分类建议，原始记录保留。</p></CollapsibleHint>
+    <CollapsibleHint><p class="source-ai-note">{{ context.scope }}；本次 {{ context.itemCount }}/{{ context.totalItems }} 个原始项，覆盖 {{ context.covered }}/{{ context.total }} 条咨询。</p></CollapsibleHint>
+    <CollapsibleHint v-if="context.partial"><el-alert  type="info" :closable="false" :title="`受同一 AI 接口 ${maxChars} 字上限限制，本次按数量选择前 ${context.itemCount} 项；其余 ${context.omitted} 条咨询未参与分析，可缩小日期范围后重试。`" /></CollapsibleHint>
     <div class="source-ai-qa" :class="{ 'source-ai-qa--expanded': answerOpen }">
       <div class="source-ai-question">
         <AppForm :model="form" label-position="top" :saved-sync-enabled="false">
@@ -16,7 +16,7 @@
           <el-button v-if="busy" :disabled="changing || job?.state === 'cancelling'" @click="cancel">取消 AI 任务</el-button>
           <el-button v-if="!busy" :disabled="changing" @click="refresh">刷新 AI 状态</el-button>
         </div>
-        <p class="source-ai-note" role="status">{{ error || statusText }}</p>
+        <CollapsibleHint><p class="source-ai-note" role="status">{{ error || statusText }}</p></CollapsibleHint>
         <button v-if="job" type="button" class="source-ai-question-toggle" :aria-expanded="answerOpen" :aria-controls="answerId" @click="answerOpen = !answerOpen">
           <span class="source-ai-question-text">{{ submittedQuestion }}</span>
           <span class="source-ai-toggle-label">{{ answerOpen ? '收起答案' : '展开答案' }}</span>
@@ -28,9 +28,9 @@
           <el-button v-if="job.state === 'succeeded'" link type="primary" @click="copy">复制结果</el-button>
         </div>
         <template v-if="job.state === 'succeeded'">
-          <p class="source-ai-note">{{ resultContext?.scope }}；覆盖 {{ resultContext?.covered }}/{{ resultContext?.total }} 条咨询，{{ resultContext?.itemCount }} 个原始项。</p>
+          <CollapsibleHint><p class="source-ai-note">{{ resultContext?.scope }}；覆盖 {{ resultContext?.covered }}/{{ resultContext?.total }} 条咨询，{{ resultContext?.itemCount }} 个原始项。</p></CollapsibleHint>
           <div class="source-ai-result-text">{{ job.result }}</div>
-          <el-alert v-if="job.truncated" type="info" :closable="false" title="本次结果达到 AI 服务输出上限，可缩小日期范围或补充更具体的问题后再次分析。" />
+          <CollapsibleHint v-if="job.truncated"><el-alert  type="info" :closable="false" title="本次结果达到 AI 服务输出上限，可缩小日期范围或补充更具体的问题后再次分析。" /></CollapsibleHint>
         </template>
         <p v-else class="source-ai-note">{{ error || statusText }}</p>
       </section>
@@ -39,6 +39,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from './AppForm.vue'

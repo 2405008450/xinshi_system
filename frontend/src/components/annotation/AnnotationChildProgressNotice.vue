@@ -3,13 +3,15 @@
     <el-button link :type="readCount<totalCount?'danger':'primary'" class="child-progress-notice" :aria-label="`查看子订单进度，已读${readCount}条，共${totalCount}条`" @click.stop="open"><span v-if="showLabel">子订单&nbsp;</span>{{ readCount }}/{{ totalCount }}</el-button>
   </el-tooltip>
   <DraggableFormDialog v-model="visible" title="子订单进度提醒" width="min(900px, calc(100vw - 32px))" top="5vh" class="issue-dialog" append-to-body :z-index="100006">
-    <p class="child-progress-hint">已读 {{ readCount }}/{{ totalCount }}。以下记录尚未以相同类型、相同正文登记在当前订单，滚动查看记录后自动计为已读。已读按当前账号保存在本机浏览器，查看不会自动复制进度。</p>
+    <CollapsibleHint><p class="child-progress-hint">已读 {{ readCount }}/{{ totalCount }}。以下记录尚未以相同类型、相同正文登记在当前订单，滚动查看记录后自动计为已读。已读按当前账号保存在本机浏览器，查看不会自动复制进度。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
-    <div ref="recordArea" v-loading="loading"><el-timeline><el-timeline-item v-for="row in rows" :key="`${row.track}:${row.id}`" :timestamp="formatBusinessDateTime(row.effectiveOn)" placement="top"><div class="child-progress-heading"><b>{{ row.orderNo }}</b><el-tag size="small">{{ labels[row.track] }}</el-tag></div><p>{{ row.projectName }}</p><ScreenshotText :text="row.changeNote" /><p class="child-progress-hint">登记人：{{ row.changedByName }} · 登记时间：{{ formatBusinessDateTime(row.changedAt) }}</p><span :data-read-key="row.readKey" class="child-progress-read-marker"></span></el-timeline-item></el-timeline><el-empty v-if="!loading&&!error&&!rows.length" description="暂无未体现的子订单进度" :image-size="48" /></div>
+    <div ref="recordArea" v-loading="loading"><el-timeline><el-timeline-item v-for="row in rows" :key="`${row.track}:${row.id}`" :timestamp="formatBusinessDateTime(row.effectiveOn)" placement="top"><div class="child-progress-heading"><b>{{ row.orderNo }}</b><el-tag size="small">{{ labels[row.track] }}</el-tag></div><p>{{ row.projectName }}</p><ScreenshotText :text="row.changeNote" /><CollapsibleHint><p class="child-progress-hint">登记人：{{ row.changedByName }} · 登记时间：{{ formatBusinessDateTime(row.changedAt) }}</p></CollapsibleHint><span :data-read-key="row.readKey" class="child-progress-read-marker"></span></el-timeline-item></el-timeline><el-empty v-if="!loading&&!error&&!rows.length" description="暂无未体现的子订单进度" :image-size="48" /></div>
     <template #footer><el-pagination small layout="sizes, total, prev, pager, next" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" v-model:current-page="page" @current-change="load"  @size-change="page=1;load()"/><el-button :disabled="loading" @click="load">刷新</el-button><el-button @click="visible=false">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

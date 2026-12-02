@@ -42,5 +42,5 @@ defineExpose({ select })
 .project-mention-corner button:focus-visible{outline:2px solid #5479be}
 .project-mention-corner button:disabled{color:#b1bbc9;cursor:default}
 .mention-pill{font:inherit;min-height:26px}.mention-feedback{flex-basis:100%;font-size:11px;text-align:right;max-width:240px;overflow-wrap:anywhere}
-.mention-feedback[role=alert]{color:#b45309}
+.mention-feedback[role=alert]{color:#526781}
 </style>

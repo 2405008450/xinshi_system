@@ -12,7 +12,7 @@
       <el-alert v-if="error" type="error" :title="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
       <template v-if="state">
         <h4>{{state.client_name}} · {{filters.months.join('、')}} · {{modeLabels[filters.mode]}}</h4>
-        <p class="statement-hint">{{modeHint}}</p>
+        <CollapsibleHint><p class="statement-hint">{{modeHint}}</p></CollapsibleHint>
         <details class="oral-customer-projects"><summary>客户项目（{{state.candidates.length}}）</summary><el-table :data="state.candidates" row-key="id" border max-height="340" @selection-change="candidateIds=$event.map(row=>row.id)"><el-table-column type="selection" width="42" /><el-table-column prop="order_no" label="订单号" min-width="145" /><el-table-column prop="project_name" label="项目名称" min-width="230" /><el-table-column prop="billing_month" label="账单月份" width="110" /><el-table-column label="计费金额" min-width="150"><template #default="{row}">{{money(row.billing_totals)}}</template></el-table-column><el-table-column label="当前有效对账单" min-width="200"><template #default="{row}">{{memberships(row.id)}}</template></el-table-column></el-table></details>
         <div class="statement-toolbar"><el-button @click="historyVisible=true">查看历史对账单／历史版本</el-button><el-button :disabled="!canWrite||selectedBoards.length<2" @click="change('merge',null,{board_ids:selectedBoards},'合并所选有效对账单，原单自动废除并保留历史？')">合并月份／所选账单</el-button><el-button type="primary" :disabled="!canWrite" @click="generate">{{visibleBoards.length?'再次生成对账单':'生成对账单'}}</el-button></div>
         <div v-if="uncovered.length" class="oral-uncovered"><strong>本月尚未体现的项目（{{uncovered.length}}）</strong><p>可拖入对应对账单，或在客户项目中勾选后添加。</p><div v-for="row in uncovered" :key="row.id" draggable="true" class="oral-drag-project" @dragstart="dragProject($event,row.id,null)">⠿ {{row.order_no}} · {{row.project_name}} · {{row.billing_month}}</div></div>
@@ -39,6 +39,8 @@
   <DraggableFormDialog v-model="editVisible" :title="editingRow?'编辑单内项目':'修改单据抬头／账户'" width="min(760px, calc(100vw - 32px))" append-to-body class="oral-child-dialog"><template #header><DialogFieldSearchHeader ref="editFieldSearchRef" v-model="editFieldKeyword" :title="editingRow?'编辑单内项目':'修改单据抬头／账户'" :fetch-suggestions="editSuggestions" @select="editLocate" @clear="editClear" /></template><div ref="editBody"><AppForm :model="editForm" label-position="top"><el-form-item v-for="field in editFields" :key="field.key" :label="field.label"><el-input-number v-if="field.key==='subtotal'" v-model="editForm[field.key]" :precision="2" :controls="false" /><el-input v-else v-model="editForm[field.key]" :type="field.key==='remarks'?'textarea':'text'" /></el-form-item></AppForm></div><template #footer><el-button @click="editVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveEdit">保存并记录</el-button></template></DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import api from '@/api'

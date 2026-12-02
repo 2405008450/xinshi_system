@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog v-model="visible" :title="defaultsMode?(scope==='creation'?'新增标注项目 · 默认@':'标注项目 · 默认@'):(scope==='creation'?'新增项目并同步会话':'保存进度并同步会话')" width="min(680px, calc(100vw - 32px))" top="7vh" class="issue-dialog" append-to-body :z-index="100010" @closed="cancel">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-alert v-if="!ready && !loading" title="默认@配置尚未初始化；本次仍可手动选择发送名单。" type="info" :closable="false" />
+    <CollapsibleHint v-if="!ready && !loading"><el-alert  title="默认@配置尚未初始化；本次仍可手动选择发送名单。" type="info" :closable="false" /></CollapsibleHint>
     <AppForm :model="form" label-position="top" v-loading="loading">
       <p v-if="defaultsMode">{{ scope==='creation'?'新增标注项目默认 @ 赵震锋，可以调整此统一名单。':'所有标注项目默认优先 @ 该项目的项目经理，下方设置额外默认名单。' }}所有账号共用，发送前可临时增删；这里只设置预选对象，不会发消息或修改已有参与人。</p>
       <template v-else>
@@ -17,6 +17,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

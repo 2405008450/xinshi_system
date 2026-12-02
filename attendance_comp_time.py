@@ -75,7 +75,7 @@ def request_value(row):return api_time({'id':str(row.id),'user_id':str(row.user_
 
 
 @calculation_scope
-def balances(db,users,cutoff):
+def balances(db,users,cutoff,exclude_request_id=None):
     ids=[user.id for user in users]
     hires={row.user_id:row.hire_date for row in db.query(EmployeeEmployment).filter(EmployeeEmployment.user_id.in_(ids)).all()} if ids and employment_ready(db) else {}
     left=min([value for value in hires.values() if value and value<=cutoff] or [date(cutoff.year,1,1)])
@@ -88,6 +88,7 @@ def balances(db,users,cutoff):
     late=lateness_events(clocks,leaves)
     snapshots={row.id:row for row in db.query(AttendanceLeave).filter(AttendanceLeave.user_id.in_(ids)).all()} if ids else {}
     requests=db.query(CompRequest).filter(CompRequest.user_id.in_(ids),CompRequest.status.in_(['pending','approved'])).all() if ids and ready(db) else []
+    if exclude_request_id:requests=[row for row in requests if row.id!=exclude_request_id]
     from attendance_annual_leave import ledger
     years={row.day.year for row in clocks}
     for leave in leaves:years.update(range(leave.start_date.year,leave.end_date.year+1))

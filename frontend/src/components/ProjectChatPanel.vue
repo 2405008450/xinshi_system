@@ -85,13 +85,13 @@
       </div></Teleport>
       <div v-if="!alwaysEnabled && !conversationMode" class="chat-toolbar__hint">交接与继承记录始终可见；普通留言由管理员或项目经理开启。</div>
 
-      <el-alert
-        v-if="!alwaysEnabled && !settings.enabled"
+      <CollapsibleHint v-if="!alwaysEnabled && !settings.enabled"><el-alert
+
         type="info"
         :closable="false"
         show-icon
         :title="settings.canManage ? '当前项目沟通未开启，可在右上角打开。' : '当前项目沟通未开启。'"
-      />
+      /></CollapsibleHint>
 
       <AppForm data-auto-draft="off" v-if="conversationMode && conversationFiltersVisible" :model="filters" label-position="top" size="small" class="chat-filter-bar chat-filter-bar--popover chat-filter-panel">
         <el-form-item label="关键词" class="chat-filter-bar__field">
@@ -577,6 +577,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import SelectedMentionStatus from '@/components/chat/SelectedMentionStatus.vue'
 import ChatDesktopPresence from '@/components/chat/ChatDesktopPresence.vue'
 import { Close } from '@element-plus/icons-vue'

@@ -112,3 +112,17 @@ def adjust_breakfast(record_id:UUID,payload:clock.BreakfastAdjustmentWrite,reque
 def team_overview(db=Depends(get_db),user=Depends(get_current_user)):
     from attendance_team_overview import overview
     return overview(db,user)
+
+
+from attendance_application_amendments import Kind,AmendmentWrite
+
+@router.get('/application-records/{kind}')
+def application_records(kind:Kind,company:bool=False,db=Depends(get_db),user=Depends(get_current_user)):
+    from attendance_application_amendments import mine
+    return mine(db,user,kind,company)
+
+@router.put('/application-records/{kind}/{record_id}')
+def amend_application(kind:Kind,record_id:UUID,payload:AmendmentWrite,request:Request,db=Depends(get_db),user=Depends(get_current_user)):
+    if kind=='comp_time' and not service.desktop_request(request):return reject_mobile()
+    from attendance_application_amendments import amend
+    return amend(db,user,kind,record_id,payload)

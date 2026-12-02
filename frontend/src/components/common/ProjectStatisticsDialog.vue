@@ -23,7 +23,7 @@
             <StatisticsCustomerCharts :rows="filteredCustomers"/>
           </el-tab-pane>
           <el-tab-pane v-if="showReasons" :label="`查看未成交原因（${data.unconverted_projects?.length||0}）`" name="unconverted">
-            <p class="statistics-reason-hint">列出{{module==='recruitment'?'已取消':'已取消、已部分取消'}}的项目；原因取状态变更时填写的“进度/说明”，未登记的显示“未填写”。</p>
+            <CollapsibleHint><p class="statistics-reason-hint">列出{{module==='recruitment'?'已取消':'已取消、已部分取消'}}的项目；原因取状态变更时填写的“进度/说明”，未登记的显示“未填写”。</p></CollapsibleHint>
             <StatisticsTable :rows="data.unconverted_projects||[]" :columns="reasonColumns" @filtered="filteredReasons=$event"><template #cell="{row,column,value}"><el-button v-if="column.key==='classification_paths'&&module==='interpretation'&&row.classification_id&&canReview" link type="primary" @click="reviewReason(row)">{{value}} · 调整原因</el-button><ScreenshotText v-else-if="column.key==='reason'" :text="value"/><span v-else>{{value}}</span></template></StatisticsTable><CancellationReasonCharts :rows="filteredReasons"/>
           </el-tab-pane>
         </el-tabs>
@@ -34,6 +34,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import StatisticsTable from './StatisticsTable.vue'
 import StatisticsOrderDetails from './StatisticsOrderDetails.vue'

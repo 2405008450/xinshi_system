@@ -48,7 +48,7 @@
       </el-form-item>
     </AppForm>
 
-    <div class="progress-search-hint">默认按填写时间展示最近提交的记录；关键词检索默认查询最近 3 个月，单次时间范围最多 366 天。</div>
+    <CollapsibleHint><div class="progress-search-hint">默认按填写时间展示最近提交的记录；关键词检索默认查询最近 3 个月，单次时间范围最多 366 天。</div></CollapsibleHint>
     <div class="progress-search-summary">
       <template v-if="pageSizeMode === 'all'">
         {{ allLoaded ? `已加载全部 ${pagination.total} 条记录` : `已加载 ${rows.length} / 总计 ${pagination.total} 条记录` }}
@@ -112,6 +112,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as annotationOpsApi from '@/api/annotationOps'

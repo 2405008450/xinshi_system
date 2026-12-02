@@ -9,13 +9,15 @@
     <div v-show="activeGroup==='mine'" class="type-favorite-drop" data-type-group="mine" @dragover.prevent @drop.prevent="drop"><p v-if="!myRows.length">从“全部常见”多选后加入，也可拖入所选类型。</p><ReportTypeCascade v-else ref="mineCascade" :options="myRows" :model-value="draft" :reset-key="openCount" :preferences="preferences.mine" :managing="managing" :show-hidden="showHidden" :initial-state="initialStates.mine" removable @toggle="toggle" @drag="drag" @remove="removeFavorite" @preferences-change="value=>changePreferences('mine',value)" /></div>
     <div v-show="activeGroup==='all'" data-type-group="all"><ReportTypeCascade ref="allCascade" :options="allRows" :model-value="draft" :reset-key="openCount" :preferences="preferences.all" :managing="managing" :show-hidden="showHidden" :initial-state="initialStates.all" @toggle="toggle" @drag="drag" @preferences-change="value=>changePreferences('all',value)" /></div>
    </div>
-   <p class="type-cascade-hint">{{managing?'勾选整理对象后移动、隐藏或恢复；不改变分类层级和报告内容。':'鼠标移至名称展开下级；勾选需要使用的分类。'}}</p>
+   <CollapsibleHint><p class="type-cascade-hint">{{managing?'勾选整理对象后移动、隐藏或恢复；不改变分类层级和报告内容。':'鼠标移至名称展开下级；勾选需要使用的分类。'}}</p></CollapsibleHint>
    <el-alert v-if="error" :title="error" type="warning" :closable="false" />
    <footer><el-checkbox v-model="preferences.remember" @change="rememberChanged">下次打开保持本次关闭状态</el-checkbox><div class="type-selection-summary"><span>已选{{draft.length}}项</span><el-button link :disabled="!draft.length" @click="draft=[]">清空所选</el-button><el-button :disabled="!draft.length||saving" @click="addFavorites(draft)">将所选加入我的常见</el-button></div><div class="type-picker-actions"><el-button @click="emit('create');visible=false">新增自定义分类</el-button><el-button @click="visible=false">取消</el-button><el-button type="primary" @click="confirm">确认选择</el-button></div></footer>
   </section>
  </el-popover>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {flattenReportTypes,filterReportTypes,reportTypeSelectionError,buildReportTypeTree} from '@/utils/reportTypeCatalog'
 import {defaultTypePreferences,readTypePreferences,writeTypePreferences,preferenceTree,visibleTypeValues} from '@/utils/reportTypePreferences'

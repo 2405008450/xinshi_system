@@ -3,11 +3,13 @@
     :history-url="projectId?`/interpretation-customer-finance/project/${projectId}/payment-history`:''"
     :can-confirm="canConfirm" :confirm-disabled="confirmDisabled" @confirm-payment="$emit('confirm-payment',$event)">
     <template #actions><el-button :disabled="!projectId" @click="invoiceVisible=true">打开发票</el-button></template>
-    <template v-if="!projectId" #footer><p class="payment-help">保存项目后可打开完整付款情况。</p></template>
+    <template v-if="!projectId" #footer><CollapsibleHint><p class="payment-help">保存项目后可打开完整付款情况。</p></CollapsibleHint></template>
   </PaymentRegistrationFields>
   <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="projectId" :can-write="canWrite" @saved="$emit('invoice-saved')" />
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,ref} from 'vue'
 import PaymentRegistrationFields from './PaymentRegistrationFields.vue'
 import InterpretationInvoiceDialog from './InterpretationInvoiceDialog.vue'

@@ -5,7 +5,7 @@
 .group-compose-tools .el-button:hover{background:#eef2f7;color:#1e293b}
 .group-toolbar-spacer{flex:1}
 .group-toolbar .el-button{padding:5px 7px;height:28px;color:#64748b}
-.group-toolbar .group-follow.is-following{color:#b7791f}
+.group-toolbar .group-follow.is-following{color:#526781}
 .group-member-count{margin-left:5px;padding:1px 6px;border-radius:10px;background:#edf2f7;font-size:11px}
 .group-composer :deep(.el-textarea__inner){box-shadow:none!important;border:0;background:transparent;padding:4px 2px;line-height:1.6;color:#1e293b}
 .group-composer :deep(.el-textarea__inner:focus){box-shadow:none!important}

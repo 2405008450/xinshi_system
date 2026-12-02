@@ -25,7 +25,7 @@
       <div v-if="detail" v-loading="detailLoading">
         <p>会议编号：{{detail.meeting_no}}</p><p><strong>{{detail.meeting_type}} · {{detail.organizer_name}}</strong></p><p>{{formatBusinessDateTime(detail.start_at)}} 至 {{formatBusinessDateTime(detail.end_at)}}（UTC+8）</p><p>{{detail.location}}</p><p>{{associationText(detail)}}</p>
         <h4>会议议程</h4><div v-for="(agenda,index) in detail.agendas" :key="index" class="meeting-note"><strong>议程{{index+1}}</strong><p>{{agenda.content}}</p><small>参与人员：{{detail.participants.filter(p=>agenda.user_ids.includes(p.user_id)).map(p=>p.name).join('、')}}</small></div>
-        <h4>补充说明</h4><p class="meeting-note">{{detail.note||'-'}}</p>
+        <h4>补充说明</h4><CollapsibleHint><p class="meeting-note">{{detail.note||'-'}}</p></CollapsibleHint>
         <el-button v-if="detail.is_organizer&&!detail.confirmed_at" type="success" @click="actualVisible=true">确认正式时间与参与人员，填入工作报告</el-button>
         <el-alert v-if="detail.confirmed_at" :title="`已确认实际会议：${formatBusinessDateTime(detail.actual_start_at)} 至 ${formatBusinessDateTime(detail.actual_end_at)}；${detail.actual_user_ids.length}人已填入报告`" type="success" :closable="false" />
         <AppForm v-if="detail.my_version!=null" ref="receiptForm" :model="response" :rules="receiptRules" label-position="top" @submit.prevent="respond">
@@ -43,6 +43,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(10)
 import {onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'

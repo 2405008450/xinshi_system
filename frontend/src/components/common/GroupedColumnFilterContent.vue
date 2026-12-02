@@ -1,7 +1,7 @@
 <template>
   <div class="grouped-column-filter">
     <div class="grouped-column-filter__body">
-      <p class="grouped-column-filter__hint">点击“确定”应用筛选，关闭窗口可保留待确认的输入。</p>
+      <CollapsibleHint><p class="grouped-column-filter__hint">点击“确定”应用筛选，关闭窗口可保留待确认的输入。</p></CollapsibleHint>
       <div v-for="field in definition.fields" :key="field.key" class="grouped-column-filter__field">
         <div class="grouped-column-filter__label">{{ field.groupLabel || field.label }}</div>
         <template v-if="isMultiple(field)">
@@ -38,6 +38,7 @@
 
 <script setup>
 import { Search } from '@element-plus/icons-vue'
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { matchesSearch } from '@/utils/searchMatching'
 
 import { computed, reactive, watch } from 'vue'

@@ -28,7 +28,7 @@
 
     <div v-if="isAtReception && !workflowState.difficulty" class="stage-difficulty">
       <div class="section-label">来稿难度评级（客户专员初步判断）</div>
-      <p class="handover-hint">请根据来稿情况选择难度，将决定后续流程是否经过「项目经理」「译审」环节。</p>
+      <CollapsibleHint><p class="handover-hint">请根据来稿情况选择难度，将决定后续流程是否经过「项目经理」「译审」环节。</p></CollapsibleHint>
       <el-radio-group v-model="uiState.pendingDifficulty" class="difficulty-radio">
         <el-radio label="simple">简单（直接指派 HR）</el-radio>
         <el-radio label="normal">普通（跳过译审）</el-radio>
@@ -36,7 +36,7 @@
       </el-radio-group>
 
       <div class="section-label">文件是否可编辑</div>
-      <p class="handover-hint">不可编辑文件将自动增加「预处理」阶段（由排版专员承接）。</p>
+      <CollapsibleHint><p class="handover-hint">不可编辑文件将自动增加「预处理」阶段（由排版专员承接）。</p></CollapsibleHint>
       <el-radio-group v-model="uiState.pendingFileEditable" class="difficulty-radio">
         <el-radio :label="true">无需预处理</el-radio>
         <el-radio :label="false">需要预处理</el-radio>
@@ -44,7 +44,7 @@
 
       <div v-if="currentStageEditableFields.length" class="stage-progress">
         <div class="section-label">本阶段进度填写</div>
-        <p class="handover-hint">请填写接稿阶段的关键进度信息，提交后将传递给下一阶段查看。</p>
+        <CollapsibleHint><p class="handover-hint">请填写接稿阶段的关键进度信息，提交后将传递给下一阶段查看。</p></CollapsibleHint>
         <AppForm :disabled="!canOperateCurrentStage" label-width="130px" size="small" class="stage-form">
           <template v-for="field in currentStageEditableFields" :key="field.key">
             <el-form-item :label="field.label">
@@ -87,7 +87,7 @@
       </div>
 
       <div class="section-label">处理备注 / 交接留言</div>
-      <p class="handover-hint">向下一阶段负责人传递关键信息，提交后将推进流程并锁定本阶段备注。</p>
+      <CollapsibleHint><p class="handover-hint">向下一阶段负责人传递关键信息，提交后将推进流程并锁定本阶段备注。</p></CollapsibleHint>
       <AppForm ref="handoverFormRef" :model="uiState">
       <el-input
         v-model="uiState.handoverNote"
@@ -102,7 +102,7 @@
 
       <template v-if="nextStageAfterReception">
         <div class="section-label">下一环节负责人</div>
-        <p class="handover-hint">指定由哪位同事处理下一环节「{{ nextStageAfterReception.title }}」，或选择同组指派给整个角色组。</p>
+        <CollapsibleHint><p class="handover-hint">指定由哪位同事处理下一环节「{{ nextStageAfterReception.title }}」，或选择同组指派给整个角色组。</p></CollapsibleHint>
         <el-radio-group v-model="uiState.assignMode" class="assign-mode-radio" style="margin-bottom: 12px">
           <el-radio-button label="personal">指定个人</el-radio-button>
           <el-radio-button label="group">同组指派</el-radio-button>
@@ -162,7 +162,7 @@
     <template v-else>
       <div v-if="currentStageEditableFields.length && !isCurrentStageDone" class="stage-progress">
         <div class="section-label">本阶段进度填写</div>
-        <p class="handover-hint">请填写本阶段的关键进度信息，提交后将传递给下一阶段查看。</p>
+        <CollapsibleHint><p class="handover-hint">请填写本阶段的关键进度信息，提交后将传递给下一阶段查看。</p></CollapsibleHint>
         <AppForm :disabled="!canOperateCurrentStage" label-width="130px" size="small" class="stage-form">
           <template v-for="field in currentStageEditableFields" :key="field.key">
             <el-form-item :label="field.label">
@@ -217,7 +217,7 @@
 
       <div v-if="!isCurrentStageDone" class="stage-handover">
         <div class="section-label">处理备注 / 交接留言</div>
-        <p class="handover-hint">向下一阶段负责人传递关键信息，提交后将推进流程并锁定本阶段备注。</p>
+        <CollapsibleHint><p class="handover-hint">向下一阶段负责人传递关键信息，提交后将推进流程并锁定本阶段备注。</p></CollapsibleHint>
         <AppForm ref="handoverFormRef" :model="uiState">
         <el-input
           v-model="uiState.handoverNote"
@@ -231,7 +231,7 @@
         </AppForm>
         <template v-if="nextStageForAssignee">
           <div class="section-label">下一环节负责人</div>
-          <p class="handover-hint">指定由哪位同事处理下一环节「{{ nextStageForAssignee.title }}」，或选择同组指派给整个角色组。</p>
+          <CollapsibleHint><p class="handover-hint">指定由哪位同事处理下一环节「{{ nextStageForAssignee.title }}」，或选择同组指派给整个角色组。</p></CollapsibleHint>
           <el-radio-group v-model="uiState.assignMode" class="assign-mode-radio" style="margin-bottom: 12px">
             <el-radio-button label="personal">指定个人</el-radio-button>
             <el-radio-button label="group">同组指派</el-radio-button>
@@ -291,7 +291,7 @@
 
       <div v-else class="stage-handover-readonly">
         <div class="section-label">本阶段交接留言</div>
-        <div class="readonly-note"><ScreenshotText :text="stageNoteForCurrentStage || '（无）'" /></div>
+        <CollapsibleHint><div class="readonly-note"><ScreenshotText :text="stageNoteForCurrentStage || '（无）'" /></div></CollapsibleHint>
         <div v-if="canRollbackOne || canRollbackTwo || canRollbackToStart" class="stage-actions" style="margin-top: 12px">
           <el-button v-if="canRollbackOne" type="warning" plain @click="$emit('rollback', 1, false)">
             打回上一环节
@@ -313,6 +313,7 @@ import { ref } from 'vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 const handoverFormRef=ref()
 defineExpose({ validate: () => handoverFormRef.value?.validate() ?? Promise.resolve(true) })
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 defineEmits(['save-progress', 'confirm-difficulty', 'complete-stage', 'rollback'])
 
 defineProps({

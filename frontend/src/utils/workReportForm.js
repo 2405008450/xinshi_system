@@ -53,7 +53,18 @@ export function isEmptyReportRow(row) {
 }
 export function mergeAnnotationOperationRows(draft,server) {
   const identity=row=>row.display_metadata?._feedback_key||row.id||row.display_metadata?.personal_task_id
-  const rows=[...draft],keys=new Set(rows.flatMap(row=>[identity(row),row.id,row.display_metadata?.personal_task_id]).filter(Boolean))
+  const resource=row=>row.source_type==='system_event'&&row.display_metadata?.source==='resource_development'
+  const serverResources=new Map(server.filter(resource).map(row=>[String(row.source_id),row]))
+  const seenResources=new Set()
+  const rows=[]
+  for(const row of draft){
+    if(!resource(row)){rows.push(row);continue}
+    const key=String(row.source_id),fresh=serverResources.get(key)
+    if(fresh&&!seenResources.has(key))rows.push({...row,...fresh,display_metadata:{...row.display_metadata,...fresh.display_metadata}})
+    seenResources.add(key)
+  }
+  for(const [key,row] of serverResources)if(!seenResources.has(key)){rows.push(row);seenResources.add(key)}
+  const keys=new Set(rows.flatMap(row=>[identity(row),row.id,row.display_metadata?.personal_task_id]).filter(Boolean))
   const externalSources=new Set(['consultation_handoff','technical_development','translation_project_creation','interpretation_project_creation','annotation_project_creation','recruitment_project_creation'])
   for(const row of server){const metadata=row.display_metadata||{},key=identity(row);if((metadata.operation_source==='annotation_daily_operation'||externalSources.has(metadata.source))&&key&&!keys.has(key)&&!keys.has(row.id)&&!keys.has(metadata.personal_task_id)){rows.push(row);[key,row.id,metadata.personal_task_id].filter(Boolean).forEach(value=>keys.add(value))}}
   return rows

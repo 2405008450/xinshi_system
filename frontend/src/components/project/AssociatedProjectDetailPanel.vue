@@ -1,9 +1,9 @@
 <template>
   <section class="associated-project-detail" :aria-label="title" v-loading="state.loading">
-    <header class="associated-project-detail__header">
+    <header v-if="showHeader" class="associated-project-detail__header">
       <strong>{{ title }}</strong>
       <div class="associated-project-detail__actions">
-        <el-button v-if="state.detail" link type="primary" @click="$emit('enter')">进入项目</el-button>
+        <el-button v-if="state.detail && showEntry" link type="primary" @click="$emit('enter')">进入项目</el-button>
         <el-button link @click="$emit('close')">{{ mobile ? backLabel : '关闭' }}</el-button>
       </div>
     </header>
@@ -35,7 +35,7 @@ import { translationProjectDetailItems } from '@/utils/translationProjectDetail'
 import { recruitmentProjectDetailItems } from '@/utils/recruitmentProjectDetail'
 import { getTranslationClientDetailItems } from '@/utils/translationClientLabels'
 import { getProjectStatusLabel, getProjectStatusType } from '@/utils/projectStatus'
-const props = defineProps({ sourceType: String, projectId: String, state: { type: Object, required: true }, title: String, mobile: Boolean, backLabel: { type: String, default: '返回资源需求' } })
+const props = defineProps({ sourceType: String, projectId: String, state: { type: Object, required: true }, title: String, mobile: Boolean, showHeader: { type: Boolean, default: true }, showEntry: { type: Boolean, default: true }, backLabel: { type: String, default: '返回资源需求' } })
 defineEmits(['close', 'retry', 'enter'])
 const pathFields = [
   ['storage_path','原文路径'],['dispatch_path','派稿文路径'],['translation_path','译文路径'],

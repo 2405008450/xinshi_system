@@ -82,6 +82,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

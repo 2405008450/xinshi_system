@@ -11,8 +11,8 @@
       <span v-else class="el-dialog__title">收款账户管理</span>
     </template>
     <div ref="body" v-loading="loading||saving">
-      <el-alert v-if="localEnvironment" title="请在正式线上系统维护收款账户和附件。" type="info" :closable="false" />
-      <el-alert v-else-if="!canWrite" title="当前账号没有管理收款账户的权限。" type="info" :closable="false" />
+      <CollapsibleHint v-if="localEnvironment"><el-alert  title="请在正式线上系统维护收款账户和附件。" type="info" :closable="false" /></CollapsibleHint>
+      <CollapsibleHint v-else-if="!canWrite"><el-alert  title="当前账号没有管理收款账户的权限。" type="info" :closable="false" /></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm v-if="ready" :model="draft" :disabled="saving" label-position="top">
         <p>账户信息与对账单设置共用。备注、截图和附件仅在此处查看。</p>
@@ -55,6 +55,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {openFilePreview} from '@/utils/filePreview'
 import {computed, onMounted, reactive, ref} from 'vue'
 import {ElMessage, ElMessageBox} from 'element-plus'

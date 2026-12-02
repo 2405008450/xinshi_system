@@ -7,8 +7,11 @@ import {buildModuleHelp} from '../src/utils/moduleHelpContent.js'
 
 test('今日帮助按入口分配，财务不会误入笔译建项说明',()=>{
  assert.ok(dec01ModuleHelp('/consultations').some(s=>s.id===consultationTranslationHelp.id))
- assert.deepEqual(dec01ModuleHelp('/translation-details').map(s=>s.id),[translationMotherHelp.id])
- assert.deepEqual(dec01ModuleHelp('/finance-management/translation').map(s=>s.id),[statementMaterialsHelp.id,statementPendingHelp.id])
+ assert.ok(dec01ModuleHelp('/translation-details').some(s=>s.id===translationMotherHelp.id))
+ const financeSections=dec01ModuleHelp('/finance-management/translation')
+ assert.ok(financeSections.some(s=>s.id===statementMaterialsHelp.id))
+ assert.ok(financeSections.some(s=>s.id===statementPendingHelp.id))
+ assert.ok(!financeSections.some(s=>s.id===translationMotherHelp.id))
  assert.ok(dec01ModuleHelp('/workbench').some(s=>s.id===linkedClockCorrectionHelp.id))
  assert.ok(dec01ModuleHelp('/hr-management/attendance').some(s=>s.id===linkedClockCorrectionHelp.id))
  for(const path of ['/consultations','/translation-details','/finance-management/translation']){

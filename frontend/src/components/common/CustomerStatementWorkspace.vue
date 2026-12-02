@@ -69,7 +69,7 @@
               <span>项目 {{tasksFor(board.id).length}} 项</span>
               <el-button v-if="!deleteMode" link :aria-label="`最大化查看对账单：${board.name}`" @click="maximizedBoardId=board.id">最大化查看</el-button>
             </div>
-            <el-alert v-if="statementBoardMonths(board).length>1" class="statement-merged-months" :title="`合并对账单 · 共 ${statementBoardMonths(board).length} 个月份：${statementBoardMonths(board).join('、')}`" type="info" :closable="false" />
+            <CollapsibleHint v-if="statementBoardMonths(board).length>1"><el-alert  class="statement-merged-months" :title="`合并对账单 · 共 ${statementBoardMonths(board).length} 个月份：${statementBoardMonths(board).join('、')}`" type="info" :closable="false" /></CollapsibleHint>
             <details v-if="crossMonthStatementProjects(state.payload.tasks,board.id).length" class="statement-cross-month-projects">
               <summary>非本月项目归入本账单 · {{crossMonthStatementProjects(state.payload.tasks,board.id).length}} 个项目<span v-if="board.period_number"> · 第 {{board.period_number}} 期</span></summary>
               <el-table :data="crossMonthStatementProjects(state.payload.tasks,board.id)" size="small" border max-height="180"><el-table-column prop="orderNo" label="订单号" min-width="150" /><el-table-column prop="projectName" label="项目名称" min-width="180" show-overflow-tooltip /><el-table-column prop="sourceMonth" label="订单月份" width="100" /><el-table-column prop="billingMonth" label="归属账单月份" width="120" /></el-table>
@@ -174,7 +174,7 @@
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="removedVisible" title="已移除项目／恢复" class="statement-edit-dialog" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body>
-      <el-alert title="恢复仅将所选项目及其原有内容放回本单，保留此后其他修改；财务主表不变。本单已重新添加的项目不能重复恢复。" type="info" :closable="false" />
+      <CollapsibleHint><el-alert title="恢复仅将所选项目及其原有内容放回本单，保留此后其他修改；财务主表不变。本单已重新添加的项目不能重复恢复。" type="info" :closable="false" /></CollapsibleHint>
       <el-table :data="removedProjects" row-key="id" border max-height="460"><el-table-column label="订单号" min-width="150"><template #default="{row}">{{row.task.rows[0].order_no}}</template></el-table-column><el-table-column label="项目名称" min-width="200"><template #default="{row}">{{row.task.rows[0].project_name}}</template></el-table-column><el-table-column prop="actor_name" label="移除人" width="110" /><el-table-column label="移除时间" width="180"><template #default="{row}">{{formatBusinessDateTime(row.removed_at)}}</template></el-table-column><el-table-column label="操作" fixed="right" width="90"><template #default="{row}"><el-button link type="primary" :disabled="!canWrite||saving" @click="restoreRemovedProject(row)">恢复项目</el-button></template></el-table-column></el-table>
       <template #footer><el-button @click="removedVisible=false">关闭</el-button></template>
     </DraggableFormDialog>
@@ -185,7 +185,7 @@
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="historyVisible" title="对账单修改记录" class="statement-edit-dialog" data-auto-draft="off" width="min(1100px, calc(100vw - 32px))" top="5vh" append-to-body>
-      <el-alert title="恢复到某次修改前，会撤销该次及其之后的编排与内容修改，并新增一条恢复记录。" type="info" :closable="false" />
+      <CollapsibleHint><el-alert title="恢复到某次修改前，会撤销该次及其之后的编排与内容修改，并新增一条恢复记录。" type="info" :closable="false" /></CollapsibleHint>
       <el-table v-loading="historyLoading" :data="history.items" row-key="id"><el-table-column prop="revision" label="版本" width="70" /><el-table-column prop="actor_name" label="操作人" width="100" /><el-table-column label="时间" width="180"><template #default="{row}">{{formatBusinessDateTime(row.created_at)}}</template></el-table-column><el-table-column prop="action" label="操作" width="170" /><el-table-column label="变更内容" min-width="300"><template #default="{row}"><StatementAuditChanges :changes="row.changes" :labels="historyLabels" :boards="state?.payload?.boards" :tasks="state?.payload?.tasks" /></template></el-table-column><el-table-column label="调整前后" width="120"><template #default="{row}"><el-button link @click="viewAudit(row)">查看前后</el-button></template></el-table-column><el-table-column label="恢复" width="170" fixed="right"><template #default="{row}"><el-button link type="primary" :disabled="!canWrite||!row.restorable||saving" @click="restoreHistory(row)">恢复到本次修改前</el-button></template></el-table-column></el-table>
       <el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="history.total" layout="sizes, total, prev, pager, next" @current-change="loadHistory"  @size-change="historyPage=1;loadHistory()"/>
       <template #footer><el-button @click="historyVisible=false">关闭</el-button></template>
@@ -194,6 +194,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import StatementFileDrag from './StatementFileDrag.vue'
 import StatementAuditChanges from './StatementAuditChanges.vue'

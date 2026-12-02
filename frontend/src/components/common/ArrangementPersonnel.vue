@@ -14,8 +14,8 @@
     </div>
     <small>{{assignmentCounts?'将人员拖到右侧周末日期；可多次安排，右上角数字为本月值班次数。拖回左侧撤销对应日期的安排。':monthly?`将人员拖到右侧班次；已排班人员会变灰，拖回此处即可撤销${schedulePeriod}安排。`:'勾选一人或多人后点击项目的“安排”，也可拖到项目上。'}}</small>
     <div class="personnel-order-tip"><small>拖动 ⠿ 调整部门或人员顺序；{{monthly?'拖动人员姓名可安排班次。':'拖动人员姓名可安排项目。'}}</small><el-button v-if="hasCustomOrder" link size="small" @click="resetOrder">恢复默认顺序</el-button></div>
-    <el-alert v-if="ready === false" title="任务保存尚未开通，需先初始化数据库；人员仍可查看与选择。" type="info" :closable="false" />
-    <el-alert v-else-if="serviceUnavailable" title="任务保存服务暂不可用，人员仍可查看与选择。" type="info" :closable="false" />
+    <CollapsibleHint v-if="ready === false"><el-alert  title="任务保存尚未开通，需先初始化数据库；人员仍可查看与选择。" type="info" :closable="false" /></CollapsibleHint>
+    <CollapsibleHint v-else-if="serviceUnavailable"><el-alert  title="任务保存服务暂不可用，人员仍可查看与选择。" type="info" :closable="false" /></CollapsibleHint>
     <el-alert v-if="directoryError" :title="directoryError" type="error" :closable="false" />
     <el-collapse v-model="expanded">
       <el-collapse-item v-for="group in visibleGroups" :key="group.id" :name="group.id" @dragover="allowOrderDrop($event,'department')" @drop="dropDepartment($event,group.id)">
@@ -33,6 +33,8 @@
   </aside>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,onMounted,ref,watch} from 'vue'
 import {getArrangementDirectory, getArrangementPersonnel} from '@/api/projectArrangements'
 import {matchesSearchFields} from '@/utils/searchMatching'

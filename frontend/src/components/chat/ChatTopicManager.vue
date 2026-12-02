@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :z-index="100002" v-model="visible" title="讨论主题管理" width="min(760px, calc(100vw - 32px))" top="5vh" class="issue-dialog" append-to-body destroy-on-close :close-on-click-modal="false" :before-close="closeManager">
-    <p class="topic-manager-hint">点击主题名称即可改名；Enter 保存，Esc 取消。</p>
+    <CollapsibleHint><p class="topic-manager-hint">点击主题名称即可改名；Enter 保存，Esc 取消。</p></CollapsibleHint>
     <div class="topic-manager-tree">
       <div v-for="root in roots" :key="root.id" class="topic-manager-root">
         <div class="topic-manager-row">
@@ -35,6 +35,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, reactive, ref } from 'vue'
 import { useChatTopics } from '@/composables/useChatTopics'
 import { topicApi } from '@/api/chatTopics'

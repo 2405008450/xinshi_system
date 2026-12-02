@@ -2,7 +2,7 @@
   <div class="my-project-group">
     <div class="project-search"><el-input v-model="keyword" clearable placeholder="搜索订单号、项目名称或客户" @keyup.enter="query" /><el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-alert v-if="!ready" title="项目安排尚未初始化" type="info" :closable="false" />
+    <CollapsibleHint v-if="!ready"><el-alert  title="项目安排尚未初始化" type="info" :closable="false" /></CollapsibleHint>
     <el-table :data="rows" v-loading="loading" border size="small" row-key="id">
       <el-table-column prop="order_no" label="订单号" width="165"><template #default="{row}"><el-button link type="primary" @click="$emit('open-project',row)">{{row.order_no}}</el-button></template></el-table-column>
       <el-table-column prop="project_name" label="项目名称" min-width="260" show-overflow-tooltip />
@@ -14,6 +14,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(10)
 import {onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {getMyProjectTasks} from '@/api/tasks'

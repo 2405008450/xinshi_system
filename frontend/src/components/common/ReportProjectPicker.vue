@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog v-model="visible" :title="`${effectiveType} · 搜索选择项目`" class="report-project-picker" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close>
     <el-select v-if="allowTypeChoice" v-model="chosenType" aria-label="关联项目类型" @change="projectStatus='';query()"><el-option v-for="type in ['笔译项目','标注项目','口译项目','招聘项目']" :key="type" :value="type" :label="type" /></el-select>
-    <el-alert :title="rangeHint" type="info" :closable="false" class="project-picker-hint" />
+    <CollapsibleHint><el-alert :title="rangeHint" type="info" :closable="false" class="project-picker-hint" /></CollapsibleHint>
     <div class="project-picker-search" data-auto-draft="off"><el-input v-model="keyword" clearable placeholder="订单号、项目名称、客户名称、翻译方向，可输入多个关键词" aria-label="搜索报告关联项目" @input="onInput" @clear="query" @keyup.enter="query" /><el-button :loading="loading" @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
     <div class="project-picker-fields" data-auto-draft="off"><el-input v-model="clientKeyword" clearable placeholder="搜索客户全称或简称" aria-label="搜索客户名称" @input="onInput" @clear="query" @keyup.enter="query" /><el-input v-model="directionKeyword" clearable placeholder="搜索翻译方向，如：日文 中文" aria-label="搜索翻译方向" @input="onInput" @clear="query" @keyup.enter="query" /></div>
     <div class="project-picker-fields" data-auto-draft="off">
@@ -30,6 +30,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(10)
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {searchReportProjects} from '@/api/projectArrangements'

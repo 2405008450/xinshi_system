@@ -2,7 +2,7 @@
   <section class="report-statistics" v-loading="loading">
     <div class="stat-filter"><el-select v-model="period" aria-label="统计周期" @change="load"><el-option label="按日" value="day" /><el-option label="按周" value="week" /><el-option label="按月" value="month" /></el-select><el-date-picker v-model="anchor" :type="period==='day'?'date':period==='week'?'week':'month'" value-format="YYYY-MM-DD" :clearable="false" aria-label="统计日期" @change="load" /><el-button @click="load">刷新统计</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <template v-if="result"><el-alert :title="result.basis" type="info" :closable="false" /><div class="stat-counters"><span>{{result.date_from}} 至 {{result.date_to||'尚未开始'}}</span><strong>{{result.days.length}} 个工作日</strong><strong>缺报 {{result.people.reduce((sum,person)=>sum+person.missing_dates.length,0)}} 人次</strong></div>
+    <template v-if="result"><CollapsibleHint><el-alert :title="result.basis" type="info" :closable="false" /></CollapsibleHint><div class="stat-counters"><span>{{result.date_from}} 至 {{result.date_to||'尚未开始'}}</span><strong>{{result.days.length}} 个工作日</strong><strong>缺报 {{result.people.reduce((sum,person)=>sum+person.missing_dates.length,0)}} 人次</strong></div>
       <h4>各部门汇总</h4>
       <el-table :data="result.departments||[]" border empty-text="当前筛选范围内暂无人员"><el-table-column prop="name" label="部门" min-width="150" /><el-table-column prop="people_count" label="人数" width="100" /><el-table-column prop="expected_count" label="应写人次" min-width="110" /><el-table-column prop="written_count" label="已写人次" min-width="110" /><el-table-column label="缺报人次" min-width="110"><template #default="{row}"><strong :class="{'missing-warning':row.missing_count>0}">{{row.missing_count}}</strong></template></el-table-column></el-table>
       <section v-for="group in result.departments||[]" :key="group.name" class="department-statistics">
@@ -15,6 +15,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {getReportStatistics} from '@/api/tasks'
 import {reportBusinessDate} from '@/utils/workReportForm'

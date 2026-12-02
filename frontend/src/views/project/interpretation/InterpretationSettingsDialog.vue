@@ -1,6 +1,6 @@
 <template>
  <DraggableFormDialog v-model="visible" title="口译设置" class="interpretation-settings-dialog" append-to-body width="min(680px, calc(100vw - 32px))" top="8vh" :close-on-click-modal="false" :before-close="beforeClose">
-  <el-alert title="所有口译项目共用此设置。编辑窗口保存后自动发送会话；邮件由发送按钮单独触发。" type="info" :closable="false" />
+  <CollapsibleHint><el-alert title="所有口译项目共用此设置。编辑窗口保存后自动发送会话；邮件由发送按钮单独触发。" type="info" :closable="false" /></CollapsibleHint>
   <AppForm v-loading="loading" :disabled="saving||!canWrite" label-position="top" :model="form" class="interpretation-settings-form">
    <el-form-item label="默认 @人员"><el-select v-model="form.ids" multiple filterable clearable collapse-tags collapse-tags-tooltip :max-collapse-tags="3" style="width:100%" placeholder="选择需要默认提醒的人员"><el-option v-for="user in users" :key="user.id" :value="user.id" :label="user.name" /></el-select></el-form-item>
    <el-button :disabled="loading||saving||!canWrite" @click="form.ids=[...defaultIds]">恢复紫霞、旷娇</el-button>
@@ -11,6 +11,8 @@
  </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'

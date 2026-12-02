@@ -5,10 +5,10 @@
       <span v-else class="el-dialog__title">对账单设置 · 笔译</span>
     </template>
     <div ref="body" v-loading="loading||saving">
-      <el-alert v-if="localEnvironment" title="请登录正式线上系统，在「财务管理 → 设置 → 对账单设置 · 笔译」维护公章和收款账户。" type="info" :closable="false" />
-      <el-alert v-else-if="!canWrite" title="当前账号没有编辑对账单设置的权限。" type="info" :closable="false" />
+      <CollapsibleHint v-if="localEnvironment"><el-alert  title="请登录正式线上系统，在「财务管理 → 设置 → 对账单设置 · 笔译」维护公章和收款账户。" type="info" :closable="false" /></CollapsibleHint>
+      <CollapsibleHint v-else-if="!canWrite"><el-alert  title="当前账号没有编辑对账单设置的权限。" type="info" :closable="false" /></CollapsibleHint>
       <template v-else>
-      <p>选择公司主体，分别维护该主体的收款账户和印章。已生成的对账单可通过「调整公司主体」应用所选资料。</p>
+      <CollapsibleHint><p>选择公司主体，分别维护该主体的收款账户和印章。已生成的对账单可通过「调整公司主体」应用所选资料。</p></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm v-if="ready" ref="form" :model="draft" :disabled="saving||loading||!canWrite" label-position="top">
         <el-form-item label="公司主体" prop="company"><el-select :model-value="draft.company" aria-label="公司主体" style="width:100%" @change="switchCompany"><el-option v-for="company in companies" :key="company" :label="company" :value="company" /></el-select></el-form-item>
@@ -25,6 +25,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {reactive,ref,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from '../DraggableFormDialog.vue'

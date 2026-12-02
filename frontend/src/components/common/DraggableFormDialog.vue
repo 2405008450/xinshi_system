@@ -38,7 +38,7 @@ const ModuleHelpEntry=defineAsyncComponent(()=>import('./ModuleHelpEntry.vue'))
 const InvoiceTaxGuidance=defineAsyncComponent(()=>import('./InvoiceTaxGuidance.vue'))
 import {ElMessage} from 'element-plus'
 import {INVOICE_PRIORITY_NOTICE,isInvoiceWindowTitle} from '@/utils/invoiceOpeningNotice'
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, useAttrs, watch } from 'vue'
 import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'
 import WindowUnsavedIndicator from './WindowUnsavedIndicator.vue'
@@ -64,6 +64,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'open','opened','close','closed'])
 const dialogRef = ref(null)
+provide(Symbol.for('xinshi-hint-dialog-visible'),computed(()=>props.modelValue))
 const contentElement=ref(null)
 const attrs=useAttrs(),minimized=ref(false),restoring=ref(false),minimizedTitle=ref('窗口')
 const showInvoiceGuidance=computed(()=>props.invoiceGuidance||isInvoiceWindowTitle(attrs.title))
@@ -125,7 +126,7 @@ const handleClose = () => {flushAutoDrafts();dialogRef.value?.handleClose?.()}
 // 无模态小窗允许焦点离开；普通业务弹窗继续使用 Element Plus 的焦点锁定。
 const handleFocusOut = (event) => {
   // 固定聊天小窗是表单旁的协作入口，允许焦点在它和当前表单之间切换。
-  if (props.nonModal || event.relatedTarget?.closest?.('.project-chat-window--pinned')) event.stopImmediatePropagation()
+  if (props.nonModal || event.relatedTarget?.closest?.('.project-chat-window--pinned, .project-chat-dock--immersive')) event.stopImmediatePropagation()
 }
 const handleKeydown = (event) => {
   if (props.nonModal && ['Tab', 'Escape'].includes(event.key)) event.stopImmediatePropagation()

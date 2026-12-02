@@ -1,7 +1,7 @@
 <template>
   <section class="issue-panel">
     <div class="issue-panel-heading">
-      <p class="issue-hint">保存聊天中的信息、需求、讨论、决策、任务、异常、风险及标准。仅显示你有权查看的总结。</p>
+      <CollapsibleHint><p class="issue-hint">保存聊天中的信息、需求、讨论、决策、任务、异常、风险及标准。仅显示你有权查看的总结。</p></CollapsibleHint>
       <div class="issue-panel-actions">
         <TableColumnSettings settings-key="resource-development-issues"
           v-model="columns"
@@ -14,7 +14,7 @@
         <el-button v-if="access.can_collect && !deleteMode" type="primary" @click="editorRef.open(null, null, 'arrangement')">新增总结</el-button>
       </div>
     </div>
-    <el-alert v-if="!access.summary_ready" title="总结功能尚未完成数据库初始化，请联系管理员。" type="info" :closable="false" />
+    <CollapsibleHint v-if="!access.summary_ready"><el-alert  title="总结功能尚未完成数据库初始化，请联系管理员。" type="info" :closable="false" /></CollapsibleHint>
     <template v-else>
       <div class="issue-filters search-bar">
         <el-input v-model="filters.keyword" placeholder="内容、具体分类、来源、提出人、进展、备注" clearable @input="keywordChanged" @keyup.enter="query" />
@@ -59,6 +59,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'

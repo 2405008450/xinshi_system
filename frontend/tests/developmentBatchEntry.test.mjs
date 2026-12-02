@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { newEntryRow, restoreEntryRow, entryPayload, entryNeedsEnrollment, saveEntryRow } from '../src/utils/developmentBatchEntry.js'
+import { newEntryRow, expandEntryContactKeys, restoreEntryRow, entryPayload, entryNeedsEnrollment, saveEntryRow } from '../src/utils/developmentBatchEntry.js'
 import { dateText } from '../src/utils/resourceDevelopment.js'
+
+test('旧联系方式列原位拆开，已保存的选择与顺序不重复、不丢失', () => {
+  assert.deepEqual(expandEntryContactKeys(['full_name','contacts','remarks']), ['full_name','phone','whatsapp','wechat','xiaohongshu','remarks'])
+  assert.deepEqual(expandEntryContactKeys(['wechat','contacts','phone','remarks']), ['wechat','phone','whatsapp','xiaohongshu','remarks'])
+  assert.deepEqual(expandEntryContactKeys(['remarks','phone']), ['remarks','phone'])
+  assert.deepEqual(expandEntryContactKeys([]), [])
+})
 
 test('新增默认香港当天，周一不回退周五，UTC 午夜前后不受浏览器时区影响', () => {
   assert.equal(newEntryRow({ user_id: 'u' }, {}, new Date('2026-10-26T03:00:00Z')).work_date, '2026-10-26')

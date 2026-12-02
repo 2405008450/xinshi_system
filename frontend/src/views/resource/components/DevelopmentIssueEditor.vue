@@ -3,7 +3,7 @@
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef" v-loading="loading">
       <el-alert v-if="conflict" title="记录已被其他人修改，当前草稿已保留。请复制需要保留的内容，或重新加载后编辑。" type="warning" :closable="false"><el-button text @click="reloadDraft">重新加载</el-button></el-alert>
-      <el-alert v-if="!access.summary_ready" title="总结字段尚未初始化，当前可预览表单，初始化后可保存。" type="info" :closable="false" />
+      <CollapsibleHint v-if="!access.summary_ready"><el-alert  title="总结字段尚未初始化，当前可预览表单，初始化后可保存。" type="info" :closable="false" /></CollapsibleHint>
       <el-descriptions :column="1" border size="small" class="issue-save-person" data-dialog-field-search-label="保存人">
         <el-descriptions-item label="保存人">{{ savePersonName }}</el-descriptions-item>
       </el-descriptions>
@@ -30,6 +30,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { issueApi } from '@/api/resourceIssues'

@@ -15,10 +15,10 @@
           <el-descriptions-item label="操作人">{{ item.actorName }}</el-descriptions-item>
           <el-descriptions-item label="操作时间" :span="2">{{ dateTime(item.occurredAt) }}</el-descriptions-item>
           <el-descriptions-item label="原节点时间" :span="2">{{ dateTime(item.before?.effectiveOn) }}</el-descriptions-item>
-          <el-descriptions-item label="原内容" :span="2"><div class="record-audit-note">{{ item.before?.changeNote || '-' }}</div></el-descriptions-item>
+          <el-descriptions-item label="原内容" :span="2"><CollapsibleHint><div class="record-audit-note">{{ item.before?.changeNote || '-' }}</div></CollapsibleHint></el-descriptions-item>
           <el-descriptions-item v-if="item.action === 'edit'" label="修改后时间" :span="2">{{ dateTime(item.after?.effectiveOn) }}</el-descriptions-item>
-          <el-descriptions-item v-if="item.action === 'edit'" label="修改后内容" :span="2"><div class="record-audit-note">{{ item.after?.changeNote || '-' }}</div></el-descriptions-item>
-          <el-descriptions-item label="原因" :span="2"><div class="record-audit-note">{{ item.reason || '-' }}</div></el-descriptions-item>
+          <el-descriptions-item v-if="item.action === 'edit'" label="修改后内容" :span="2"><CollapsibleHint><div class="record-audit-note">{{ item.after?.changeNote || '-' }}</div></CollapsibleHint></el-descriptions-item>
+          <el-descriptions-item label="原因" :span="2"><CollapsibleHint><div class="record-audit-note">{{ item.reason || '-' }}</div></CollapsibleHint></el-descriptions-item>
         </el-descriptions>
       </div>
     </el-popover>
@@ -38,6 +38,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'

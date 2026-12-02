@@ -9,7 +9,7 @@
       </div>
       <template v-if="context">
         <el-descriptions v-if="!projectCaptureId" :column="2" border size="small"><el-descriptions-item v-if="!projectCaptureId" label="咨询编号">{{context.consultation_code}}</el-descriptions-item><el-descriptions-item v-if="!projectCaptureId" label="客户名称">{{context.client_name}}</el-descriptions-item></el-descriptions>
-        <p class="report-tip">保存后加入 {{context.report_date}} 的工作报告；香港时间每天早上 07:00 换日。请完成全部字段后保存，才能关闭窗口。</p>
+        <CollapsibleHint><p class="report-tip">保存后加入 {{context.report_date}} 的工作报告；香港时间每天早上 07:00 换日。请完成全部字段后保存，才能关闭窗口。</p></CollapsibleHint>
         <AppForm ref="formRef" :model="form" :rules="rules" label-width="105px" @submit.prevent>
           <el-form-item label="工作类型"><ReadonlyField :model-value="projectCaptureId ? '项目工作 / '+projectTypeLabel : '项目工作 / 新咨询对接'" source="auto" /></el-form-item>
           <el-form-item label="订单号" prop="order_no"><ReadonlyField v-if="orderNoReadonly" :model-value="form.order_no" source="auto" /><el-input v-else v-model="form.order_no" maxlength="100" /></el-form-item>
@@ -26,6 +26,7 @@
 </template>
 <script setup>
 import {computed,ref,reactive,watch,onMounted,onBeforeUnmount} from 'vue'
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import api from '@/api'
 import {ElMessage} from 'element-plus'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'

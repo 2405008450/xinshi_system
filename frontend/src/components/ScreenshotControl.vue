@@ -4,15 +4,15 @@
     <el-popover title="截图快捷键" trigger="click" placement="bottom-end" :width="320" @show="draft = shortcut">
       <template #reference><el-button text aria-label="设置截图快捷键" title="设置截图快捷键"><el-icon><Setting /></el-icon></el-button></template>
       <strong>截图快捷键</strong>
-      <p class="capture-help">点击下方输入框，再按下快捷键组合。</p>
+      <CollapsibleHint><p class="capture-help">点击下方输入框，再按下快捷键组合。</p></CollapsibleHint>
       <el-input :model-value="shortcutLabel(draft)" readonly aria-label="录制截图快捷键" @keydown.stop="record" />
-      <p class="capture-help">默认 Alt+A；仅在系统窗口获得焦点时生效。{{ nativeCapture ? '桌面版直接截取鼠标所在屏幕。' : '浏览器版需选择窗口或屏幕；免询问截屏请使用 Windows 桌面入口。' }}</p>
+      <CollapsibleHint><p class="capture-help">默认 Alt+A；仅在系统窗口获得焦点时生效。{{ nativeCapture ? '桌面版直接截取鼠标所在屏幕。' : '浏览器版需选择窗口或屏幕；免询问截屏请使用 Windows 桌面入口。' }}</p></CollapsibleHint>
       <el-button size="small" @click="draft = DEFAULT_SCREENSHOT_SHORTCUT">恢复默认</el-button>
       <el-button size="small" type="primary" @click="save">保存</el-button>
     </el-popover>
   </div>
   <DraggableFormDialog v-model="preview" title="截图预览" width="min(1080px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close @closed="release">
-    <p class="capture-help">先框选截图区域，再选择下方工具标注；未框选时使用整张截图。完成后可复制或下载。</p>
+    <CollapsibleHint><p class="capture-help">先框选截图区域，再选择下方工具标注；未框选时使用整张截图。完成后可复制或下载。</p></CollapsibleHint>
     <div ref="surface" class="capture-surface" @pointerdown.prevent="beginSelection" @pointermove="moveSelection" @pointerup="finishSelection" @pointercancel="finishSelection">
       <img v-if="imageUrl" :src="imageUrl" alt="截图预览" draggable="false" />
       <ScreenshotAnnotator ref="annotator" :source="original" :tool="tool" :color="color" :size="strokeSize" :text="annotationText" :emoji="emoji" @history-change="annotationCount = $event" @need-text="ElMessage.info('请先在工具栏输入标注文字')" />
@@ -41,6 +41,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ScreenshotAnnotator from '@/components/common/ScreenshotAnnotator.vue'
 import { Camera, Setting } from '@element-plus/icons-vue'

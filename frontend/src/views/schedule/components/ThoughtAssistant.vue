@@ -4,7 +4,7 @@
       <strong>AI 思考助手</strong>
       <span>点击后发送当前文字，繁忙时自动排队</span>
     </div>
-    <p class="assistant-hint">每次最多 6000 字，暂不读取截图。结果保留 24 小时，追加到笔记后随笔记长期保存。</p>
+    <CollapsibleHint><p class="assistant-hint">每次最多 6000 字，暂不读取截图。结果保留 24 小时，追加到笔记后随笔记长期保存。</p></CollapsibleHint>
     <div class="assistant-actions">
       <el-button v-for="action in actions" :key="action.key" :disabled="!canSubmit" @click="submit(action.key)">{{ action.label }}</el-button>
       <el-button v-if="busy" :disabled="changing || job?.state === 'cancelling'" @click="cancel">取消任务</el-button>
@@ -33,6 +33,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getThoughtAiState, createThoughtAiJob, cancelThoughtAiJob } from '@/api/thoughtsAi'

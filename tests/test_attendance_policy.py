@@ -1,6 +1,6 @@
 """迟到折假、月度档位和可追溯补班/调休；只用隔离 SQLite。"""
 from datetime import date
-from uuid import uuid4
+from uuid import UUID,uuid4
 from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException,FastAPI
@@ -109,6 +109,7 @@ def test_comp_request_reserves_once_with_server_checks_and_private_scope(environ
     assert comp.submit(db,person,request)['record']['id']==value['record']['id']
     assert db.query(AttendanceCompTimeRequest).count()==1 and db.query(AttendanceLeave).count()==0
     assert comp.balances(db,[person],date(2026,10,29))[0]['available_minutes']==360
+    assert comp.balances(db,[person],date(2026,10,29),exclude_request_id=UUID(value['record']['id']))[0]['available_minutes']==480
     with pytest.raises(HTTPException) as overlap_error:attendance.create_leave(db,person,request.model_copy(update={'client_id':uuid4()}))
     assert overlap_error.value.status_code==409 and '调休' in overlap_error.value.detail
     with pytest.raises(HTTPException):comp.submit(db,other,request)

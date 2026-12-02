@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="true" title="开发笔记" width="min(1440px, calc(100vw - 32px))" top="4vh" append-to-body :close-on-click-modal="false" :before-close="close" @update:model-value="value=>{if(!value)close()}">
-    <p class="development-notes-hint">仅赵震锋、黄运坚可查看。各自编辑自己的区域；支持多个编辑框、截图和附件，每次保存保留历史版本与时间。</p>
+    <CollapsibleHint><p class="development-notes-hint">仅赵震锋、黄运坚可查看。各自编辑自己的区域；支持多个编辑框、截图和附件，每次保存保留历史版本与时间。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
     <div v-loading="loading" class="development-notes-columns">
       <section v-for="owner in owners" :key="owner.id" :aria-label="owner.name+'的开发笔记'">
@@ -13,6 +13,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'

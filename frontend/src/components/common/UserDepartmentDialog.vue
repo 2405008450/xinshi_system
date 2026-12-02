@@ -6,11 +6,13 @@
       <el-form-item label="所属部门" prop="department_ids"><el-select v-model="form.department_ids" multiple filterable clearable placeholder="可多选；清空表示未分部门" style="width:100%" :disabled="saving||loading" @change="syncPrimary"><el-option v-for="department in departments" :key="department.id" :value="department.id" :label="department.name" /></el-select></el-form-item>
       <el-form-item v-if="form.department_ids.length" label="主部门" prop="primary_department_id"><el-select v-model="form.primary_department_id" style="width:100%" :disabled="saving||loading" placeholder="请选择主部门"><el-option v-for="department in selectedDepartments" :key="department.id" :value="department.id" :label="department.name" /></el-select></el-form-item>
     </AppForm>
-    <p class="department-note">确认后同步更新部门名册；保留仍所属部门中的原职务。取消或关闭不保存。</p>
+    <CollapsibleHint><p class="department-note">确认后同步更新部门名册；保留仍所属部门中的原职务。取消或关闭不保存。</p></CollapsibleHint>
     <template #footer><el-button :disabled="saving" @click="visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="loading||!loaded||conflict" @click="confirm">确认</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {getUserDepartmentDirectory,updateUserDepartments} from '@/api/users'

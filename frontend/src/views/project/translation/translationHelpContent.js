@@ -1,9 +1,11 @@
 import { customerManagementAccess, customerManagementHelpSections } from '@/utils/customerManagementHelp'
 import {consultationTranslationHelp,translationMotherHelp} from '@/utils/dec01HelpContent'
+import {collapsibleHintsHelp} from '@/utils/collapsibleHintsHelp'
 
-export const translationHelpUpdatedAt = '2026-12-01'
+export const translationHelpUpdatedAt = '2026-12-02'
 
 export const translationHelpSections = [
+  collapsibleHintsHelp,
   consultationTranslationHelp,translationMotherHelp,
   ...customerManagementHelpSections.filter(section => ['customer-registration-source', 'customer-name-history'].includes(section.id)).map(section => ({ ...section, group: '先看这里：登记与补充' })),
   {

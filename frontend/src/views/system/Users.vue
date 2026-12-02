@@ -14,13 +14,13 @@
       </div>
     </template>
 
-    <el-alert
+    <CollapsibleHint><el-alert
       class="mail-account-guide"
       title="发件邮箱由管理员统一维护：先填写用户的企业邮箱地址，再点击列表中的“配置凭据”填写 SMTP 密码或授权码并验证。"
       type="info"
       :closable="false"
       show-icon
-    />
+    /></CollapsibleHint>
 
     <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form">
       <el-form-item label="用户名">
@@ -238,13 +238,13 @@
       @closed="resetMailProfileDialog"
     >
       <div v-loading="mailProfileLoading" class="mail-profile-dialog-body">
-    <el-alert
+    <CollapsibleHint><el-alert
           :title="`当前用户：${mailProfileTargetUser?.full_name || mailProfileTargetUser?.username || ''}`"
           description="邮件显示名用于收件人和抄送栏；启用签名后，系统会在邮件发送时自动追加并保存快照。"
           type="info"
           :closable="false"
           show-icon
-        />
+        /></CollapsibleHint>
         <AppForm :model="mailProfileForm" label-position="top" @submit.prevent>
           <el-form-item label="邮件显示名">
             <el-input
@@ -277,13 +277,13 @@
       width="min(560px, calc(100vw - 32px))"
       @closed="resetMailAccountDialog"
     >
-      <el-alert
+      <CollapsibleHint><el-alert
         :title="`当前用户：${mailTargetUser?.full_name || mailTargetUser?.username || ''}`"
         description="SMTP 密码或授权码将使用 AES-256-GCM 加密保存，保存后不会在页面或接口中回显。"
         type="info"
         :closable="false"
         show-icon
-      />
+      /></CollapsibleHint>
       <el-descriptions class="mail-account-summary" :column="1" border size="small">
         <el-descriptions-item label="企业邮箱">{{ mailTargetUser?.email || '未配置' }}</el-descriptions-item>
         <el-descriptions-item label="验证状态">
@@ -398,12 +398,12 @@
       width="520px"
       @closed="resetRoleForm"
     >
-      <el-alert
+      <CollapsibleHint><el-alert
         :title="`当前用户：${selectedUser?.full_name || selectedUser?.username || ''}`"
         type="info"
         :closable="false"
         show-icon
-      />
+      /></CollapsibleHint>
       <AppForm label-width="90px" class="role-form">
         <el-form-item label="角色">
           <el-select
@@ -436,6 +436,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import AttendanceRulesPopover from '@/components/common/AttendanceRulesPopover.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'

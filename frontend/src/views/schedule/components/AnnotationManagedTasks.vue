@@ -1,7 +1,7 @@
 <template>
   <section class="annotation-managed-tasks">
     <div class="annotation-status-toolbar"><h4>标注项目</h4><div><el-button type="primary" @click="openAnnotationWorkStatus({mode:'report'})">状态汇报</el-button></div></div>
-    <p class="task-hint">显示本人负责的标注项目。安排状态持续保留到人工调整，今日暂不进行的项目可在对应筛选中恢复。</p>
+    <CollapsibleHint><p class="task-hint">显示本人负责的标注项目。安排状态持续保留到人工调整，今日暂不进行的项目可在对应筛选中恢复。</p></CollapsibleHint>
     <el-radio-group v-model="arrangementScope" class="arrangement-scope" @change="refresh"><el-radio-button value="today">今日安排</el-radio-button><el-radio-button value="not_today">今日暂不进行</el-radio-button><el-radio-button value="all">全部项目</el-radio-button></el-radio-group>
     <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" />
     <el-table :data="rows" v-loading="loading" border row-key="id">
@@ -20,6 +20,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(10)
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getManagedAnnotationTasks } from '@/api/projectArrangements'

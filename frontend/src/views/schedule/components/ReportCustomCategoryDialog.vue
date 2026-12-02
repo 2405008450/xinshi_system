@@ -1,6 +1,6 @@
 <template>
  <DraggableFormDialog v-model="visible" title="新增自定义分类" width="min(640px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="done=>{if(!saving)done()}">
-  <p>一级只能从系统预设选择；二级必填，三级、四级可选。新增分类仅本人可用，赵震锋可查询新增记录。开发工作暂不设下级。</p>
+  <CollapsibleHint><p>一级只能从系统预设选择；二级必填，三级、四级可选。新增分类仅本人可用，赵震锋可查询新增记录。开发工作暂不设下级。</p></CollapsibleHint>
   <AppForm ref="formRef" :model="form" label-position="top" @keydown.enter="enter" @submit.prevent>
    <el-form-item label="一级分类名称" prop="parent" :rules="[{required:true,message:'请选择预设一级分类',trigger:'change'}]"><el-select v-model="form.parent" filterable aria-label="自定义分类一级" @change="resetChildren"><el-option v-for="root in roots" :key="root" :value="root" :label="root" :disabled="root==='开发工作'" /></el-select></el-form-item>
    <el-form-item label="二级分类名称" prop="secondary" :rules="[{required:true,whitespace:true,message:'请填写或选择二级分类名称',trigger:'change'}]"><el-select v-model="form.secondary" filterable :allow-create="form.parent!=='项目工作'||canAddProjectCategory" default-first-option :disabled="!form.parent" placeholder="填写或选择二级分类" aria-label="自定义分类二级"><el-option v-for="name in categories[form.parent]||[]" :key="name" :value="name" :label="name" /></el-select></el-form-item>
@@ -13,6 +13,8 @@
  </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {reactive,ref,watch} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import AppForm from '@/components/common/AppForm.vue'

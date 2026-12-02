@@ -25,6 +25,6 @@ const scheduleTitle = computed(() => [
 .chat-desktop-presence,.chat-work-presence,.chat-overtime-presence{white-space:nowrap;color:#64748b}
 .chat-desktop-presence.is-online,.chat-work-presence.is-working{color:#15803d}
 .chat-desktop-presence::before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;margin-right:4px;vertical-align:middle}
-.chat-work-presence.is-on-leave{color:#b45309}
-.chat-overtime-presence{color:#b45309;border:1px solid #fcd34d;border-radius:4px;padding:0 4px}
+.chat-work-presence.is-on-leave{color:#526781}
+.chat-overtime-presence{color:#526781;border:1px solid #bfd8ee;border-radius:4px;padding:0 4px}
 </style>

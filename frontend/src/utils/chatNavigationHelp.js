@@ -1,4 +1,5 @@
-import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp} from './dec02HelpContent.js'
+import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp} from './dec02HelpContent.js'
+import {morningProjectContextHelp} from './dec02MorningHelp.js'
 import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp} from './workflowNov30Help.js'
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
@@ -41,9 +42,11 @@ export const chatNavigationHelpSections=[
   '会话消息及系统侧栏会话数字统计未读提及，普通留言只在具体会话显示灰色未读点，灰点表示普通未读消息，不是在线状态；数字表示未读@提及。发送人区域默认折叠；展开后支持多选（所选人员之间为“或”），并与其他条件同时筛选。快速切换不会采用旧查询结果。',
   '提及箭头支持首尾循环：第一条向前到最后一条，最后一条向后到第一条。@我与@所有人按当前入口分别查看。',
   '普通群聊、私聊不额外弹Windows提醒；系统业务通知和实际@提及可主动提醒，仍受浏览器授权和系统通知设置限制。']},
- {id:'chat-history-search',group:'消息与检索',title:'聊天记录、图片和组合搜索',steps:[
+ {id:'chat-history-search',group:'消息与检索',title:'聊天记录、图片和组合搜索',images:[{src:'/help/20261202/chat-search-intersection.jpg',alt:'图片类型、发送人和日期同时筛选',caption:'同时满足全部条件：图片与视频、Bob、12月2日（当前组件，演示数据）'}],steps:[
   '点击聊天记录，按关键词、发送人、日期和内容类型查找，需要时勾选消息收藏。关键词按空白分词，各词都要命中，忽略大小写，顺序不限。',
   '图片页包含附件和正文中的截图；结果保留原会话权限，点击可定位原消息。',
+  '多个条件按“同时满足全部条件”组合。例如选择图片与视频、某发送人和日期范围，只显示该人员在该时间段内发送的图片或视频；关键词、收藏及文字格式也继续同时限制结果。没有交集时显示没有匹配的消息，不退回其他条件的结果。',
+  '修改条件会清除旧结果；文本停止输入400毫秒后查询，回车和查询按钮可立即执行。加载更早记录沿用全部条件，旧请求与普通消息轮询不会混入筛选结果；点击重置恢复全部记录。',
   '文字格式可多选，同时满足才命中。例如红字与加粗同时勾选，只找同时带这两种格式的内容。']},
  {id:'chat-text-format',group:'消息与检索',title:'红字、高亮、加粗与下划线',steps:[
   '先选中输入框中的文字，再点击文字格式。支持红字、蓝字、浅蓝高亮、黄色高亮、加粗，以及黑/红/蓝色下划线。',
@@ -84,5 +87,5 @@ chatNavigationHelpSections.push(translationDeadlineHelpSection)
 chatNavigationHelpSections.push(mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp)
 
 chatNavigationHelpSections.push(
- chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,
+ chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp,morningProjectContextHelp,
  {id:'chat-desktop-pin',group:'收藏与窗口',title:'图钉：跨软件的桌面置顶会话',images:[{src:'/help/20261201/chat-desktop-window.png',alt:'桌面置顶会话窗口',caption:'真实桌面置顶会话组件（演示数据）；已验证切换标签和最小化宿主浏览器后仍可见，点击放大'}],paragraphs:['点击会话标题栏图钉，使用支持此能力的桌面版Chrome或Edge打开独立置顶窗口。切换浏览器标签页、切到其他软件或最小化宿主浏览器时，置顶会话仍保持显示；不支持的浏览器会明确提示。','使用HTTPS或localhost访问。浏览器最多保留一个这种置顶窗口；再次固定不同会话会切换其内容。窗口继续沿用当前账号与会话权限，不会给其他人增加权限。','置顶窗口中的最小化可将会话收入原页面右下角；关闭置顶只关闭这个桌面窗口。关闭或刷新来源标签页、关闭浏览器或退出登录时，置顶窗口也会关闭。'],tip:'图钉与右上角还原按钮不同：图钉打开桌面置顶窗口；还原只是恢复网页内会话窗口大小。'})

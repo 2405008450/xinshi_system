@@ -7,7 +7,7 @@
     <el-popover title="阅读详情" v-if="own && (viewsAvailable === false || stats?.seenCount != null)" trigger="click" placement="top-end" :width="300" :z-index="readerZ" :disabled="viewsAvailable !== true || stats?.seenCount == null">
       <template #reference><button type="button" class="chat-message-actions__meta-btn chat-message-actions__seen" :title="seenTooltip" aria-label="查看已读人数和阅读时间" @click="readerZ = chatOverlayZIndex($event.currentTarget)">{{ viewsAvailable === false ? '已读统计待启用' : `已读 ${stats.seenCount}/${stats.recipientCount}` }}</button></template>
       <strong>阅读详情 · {{ stats?.seenCount || 0 }}/{{ stats?.recipientCount || 0 }} 人已读</strong>
-      <p class="chat-reader-hint">不含发送者，显示首次阅读时间（UTC+8）</p>
+      <CollapsibleHint><p class="chat-reader-hint">不含发送者，显示首次阅读时间（UTC+8）</p></CollapsibleHint>
       <el-tabs v-model="readerTab" class="chat-reader-tabs">
         <el-tab-pane :label="`已读（${stats?.seenCount ?? '-'}）`" name="seen">
           <div class="chat-reader-list"><div v-for="reader in stats?.seenUsers || []" :key="reader.id" class="chat-reader-row"><strong>{{ reader.name }}</strong><time>{{ formatBusinessDateTime(reader.seenAt) }}</time></div><p v-if="!stats?.seenUsers?.length" class="chat-reader-hint">暂无阅读记录</p></div>
@@ -20,6 +20,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, ref, watch } from 'vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 import { formatBusinessDateTime } from '@/utils/dateTime'

@@ -81,7 +81,7 @@
     <el-empty v-if="!currentProject" class="empty-stage">
       <template #description>
         <p>请在上方输入框选择项目，或从下方「待我处理」Tab 中点「进入」。</p>
-        <p class="empty-hint">若项目当前阶段为「客户专员」且尚未设定难度，选择后将显示难度评级与下一环节负责人。</p>
+        <CollapsibleHint><p class="empty-hint">若项目当前阶段为「客户专员」且尚未设定难度，选择后将显示难度评级与下一环节负责人。</p></CollapsibleHint>
       </template>
     </el-empty>
 
@@ -92,7 +92,7 @@
       :before-close="done => { if (!rollbackSubmitting) done() }"
       @close="handleRollbackDialogClose"
     >
-      <p class="rollback-hint">请填写打回原因，便于上一环节负责人知悉并重新处理。该记录将保留在操作日志中。</p>
+      <CollapsibleHint><p class="rollback-hint">请填写打回原因，便于上一环节负责人知悉并重新处理。该记录将保留在操作日志中。</p></CollapsibleHint>
       <AppForm ref="rollbackFormRef" :model="{ note: rollbackNote }">
       <el-form-item label="打回原因" prop="note" :rules="[{required:true,whitespace:true,message:'请填写打回原因',trigger:'blur'}]">
       <el-input
@@ -165,12 +165,12 @@
         <el-button @click="resetEntityPickerFilters">重置</el-button>
       </div>
 
-      <el-alert
+      <CollapsibleHint><el-alert
         type="info"
         :closable="false"
         class="entity-picker-tip"
         title="支持按订单号、项目名称快速搜索，也可以结合客户、项目状态和日期范围缩小范围。双击行可直接进入。"
-      />
+      /></CollapsibleHint>
 
       <el-table
         ref="entityPickerTableRef"
@@ -362,6 +362,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import { useRoute, useRouter } from 'vue-router'

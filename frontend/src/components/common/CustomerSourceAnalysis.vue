@@ -23,7 +23,7 @@
           <span>{{ confirmedOnly ? '成交客户' : '关联客户' }} <strong>{{ stats.client_count }}</strong></span>
           <span>{{ dimensionTitle }}种类 <strong>{{ stats.sources.length }}</strong></span>
         </div>
-        <el-alert v-if="stats.undated_count" :title="`${stats.undated_count} 条记录未填写咨询时间，已计入${confirmedOnly ? '成交汇总' : '分类汇总'}，未计入日期趋势。`" type="info" :closable="false" />
+        <CollapsibleHint v-if="stats.undated_count"><el-alert  :title="`${stats.undated_count} 条记录未填写咨询时间，已计入${confirmedOnly ? '成交汇总' : '分类汇总'}，未计入日期趋势。`" type="info" :closable="false" /></CollapsibleHint>
         <h4>{{ dimensionTitle }}{{ confirmedOnly ? '成交分布' : '分布' }} <small>点击分类查看{{ confirmedOnly ? '成交明细' : '咨询记录' }}</small></h4>
         <ProjectStatusPie :title="dimensionTitle+'分布'" unit="条咨询" :columns="pieColumns" :counts="pieCounts" @select="slice=>selectSource(stats.sources[Number(slice.key)].source)"/>
         <el-table :data="stats.sources" stripe max-height="360" empty-text="暂无咨询统计数据">
@@ -82,6 +82,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import ProjectStatusPie from './ProjectStatusPie.vue'

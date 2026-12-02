@@ -2,7 +2,7 @@
   <DraggableFormDialog ref="dialogRef" v-model="visible" width="min(800px, calc(100vw - 32px))" top="5vh" class="team-form-dialog team-contacts-dialog" append-to-body destroy-on-close :before-close="beforeClose">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="编辑团队对接人" placeholder="搜索字段，如昵称" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef">
-      <el-alert v-if="!canViewContacts" title="联系方式仅超级管理员可查看和修改；已有联系方式会保留。" type="info" :closable="false" show-icon />
+      <CollapsibleHint v-if="!canViewContacts"><el-alert  title="联系方式仅超级管理员可查看和修改；已有联系方式会保留。" type="info" :closable="false" show-icon /></CollapsibleHint>
       <AppForm ref="formRef" :model="form" label-position="top">
         <section v-for="(contact, index) in form.contacts" :key="contact.id || contact._draftKey" class="team-contact-section form-section" data-dialog-field-search-group>
           <div class="team-contact-section-heading"><h3 data-dialog-field-search-group-title>对接人{{ index + 1 }}</h3><el-button link type="danger" :disabled="!canViewContacts && Boolean(contact.contact_info)" @click="removeContact(index)">移除对接人{{ index + 1 }}</el-button></div>
@@ -23,6 +23,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { nextTick, reactive, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'

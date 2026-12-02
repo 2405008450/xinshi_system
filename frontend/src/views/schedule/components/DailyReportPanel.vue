@@ -30,8 +30,8 @@
       </div>
     </div>
 
-    <el-alert v-if="amending" title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" />
-    <el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
+    <CollapsibleHint v-if="amending"><el-alert  title="工作报告第一次保存后，仅可再修改、保存一次。请核对本次修改内容后再保存。" type="info" :closable="false" /></CollapsibleHint>
+    <div class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-button v-if="reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
     <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
@@ -46,7 +46,7 @@
     <section class="supplement-section unfinished-section">
       <button type="button" class="supplement-trigger" :aria-expanded="unfinishedExpanded" @click="unfinishedExpanded=!unfinishedExpanded"><span class="supplement-trigger__title">未完成任务</span><span class="supplement-trigger__status">{{unfinishedCount}} 项</span><span class="supplement-trigger__hint">{{unfinishedExpanded?'收起':'点击展开'}}</span></button>
       <el-collapse-transition><div v-show="unfinishedExpanded" class="unfinished-content">
-        <p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。</p>
+        <CollapsibleHint><p class="sheet-tip">可直接填写，或从上方工作任务复制后编辑。仅复制类型、订单号、项目名称、客户名和具体任务；预计耗时请重新选择。</p></CollapsibleHint>
         <DailyReportEditor ref="unfinishedRef" unfinished :rows="report.unfinished_tasks" :editable="editable&&!saving" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onUnfinishedChange" />
       </div></el-collapse-transition>
     </section>
@@ -86,7 +86,7 @@
     <ReportCopyConflictDialog ref="copyConflictRef" />
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <DraggableFormDialog v-model="copyPickerVisible" title="复制工作报告至今日" width="min(520px, calc(100vw - 32px))" append-to-body>
-      <p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p>
+      <CollapsibleHint><p>复制后将保留今日已填写的工作任务，并追加所选日期的任务，不会覆盖今日内容。复制内容仅供参考，必须按今日实际情况逐项修改、核对后再确认报告。</p></CollapsibleHint>
       <el-radio-group v-model="copySourceMode" aria-label="复制来源"><el-radio value="date">指定日期的工作报告</el-radio><el-radio value="current">当前界面的工作报告</el-radio></el-radio-group>
       <p v-if="copySourceMode==='current'">当前报告日期：{{reportDate}}。复制当前界面中的任务内容；今日报告不能重复复制到今日。</p>
       <el-date-picker v-else v-model="copySourceDate" type="date" value-format="YYYY-MM-DD" :clearable="false" aria-label="复制来源日期" />
@@ -96,6 +96,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

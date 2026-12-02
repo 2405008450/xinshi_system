@@ -3,7 +3,7 @@
     <el-button :disabled="!clientId" @click="open">{{buttonLabel}}</el-button><small v-if="!clientId">请先保存客户，再维护参考价</small>
     <DraggableFormDialog v-model="visible" append-to-body class="customer-reference-dialog" width="min(960px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="close">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="subClientId ? '子客户语种参考价' : '客户语种参考价'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-      <div ref="body" v-loading="loading||saving"><p class="rate-sync-help">参考价保存后自动更新匹配的订单。操作时间、来源和变更前后的单价可在下方查看。</p>
+      <div ref="body" v-loading="loading||saving"><CollapsibleHint><p class="rate-sync-help">参考价保存后自动更新匹配的订单。操作时间、来源和变更前后的单价可在下方查看。</p></CollapsibleHint>
         <el-alert v-if="loadError" :title="loadError" type="error" :closable="false">
           <el-button link type="primary" :disabled="loading" @click="loadRates">重新加载</el-button>
         </el-alert>
@@ -38,6 +38,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(10)
 import {taxPriceForm,taxPriceSummary} from '@/utils/taxPrices'
 import {ref,watch,onBeforeUnmount,onMounted} from 'vue'

@@ -130,6 +130,13 @@ def conversation_progress_context(kind: Literal['annotation','translation','disc
     return work_report_context(db,user,kind,conversation_id)
 
 
+@router.get('/conversations/{kind}/{conversation_id}/project-context')
+def conversation_project_context(kind: Literal['annotation','translation','discussion','direct'], conversation_id: UUID,
+                                 db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    from chat_project_views import work_report_context
+    return work_report_context(db, user, kind, conversation_id)
+
+
 @router.get('/conversations/{kind}/{conversation_id}/deadline-context')
 def conversation_deadline_context(kind:Literal['annotation','translation','discussion','direct'],conversation_id:UUID,
                                   db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):

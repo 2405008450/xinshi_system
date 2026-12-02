@@ -11,7 +11,7 @@
           <div class="request-scope-summary">
             <ReadonlyField :model-value="scopeSummary" source="auto" />
             <el-button :disabled="loading || saving || !!error" @click="scopeEditor.open(form)">编辑安排内容</el-button>
-            <p class="request-scope-note">安排备注：{{ form.arrangement_note || '-' }}</p>
+            <CollapsibleHint><p class="request-scope-note">安排备注：{{ form.arrangement_note || '-' }}</p></CollapsibleHint>
           </div>
         </el-form-item>
         <el-form-item label="安排日期" prop="work_date"><el-date-picker v-model="form.work_date" value-format="YYYY-MM-DD" :clearable="false" :disabled="saving" @change="loadDate(false)" /></el-form-item>
@@ -37,6 +37,8 @@
   <RequestArrangementScopeEditor ref="scopeEditor" :options="request?.scope_options || []" @confirm="applyScope" />
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'

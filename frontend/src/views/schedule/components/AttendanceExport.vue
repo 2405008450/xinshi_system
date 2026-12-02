@@ -2,7 +2,7 @@
   <WindowPopover v-model:visible="visible" title="导出考勤记录" trigger="click" placement="bottom-end" :width="760" popper-class="attendance-export-popover" @show="open">
     <template #reference><el-button :loading="exporting">导出考勤（汇总＋明细）</el-button></template>
     <div class="attendance-export-content">
-      <p>按所选日期导出全部匹配记录，不受列表分页限制。部门、人员留空表示全体；同时选择时取交集。</p>
+      <CollapsibleHint><p>按所选日期导出全部匹配记录，不受列表分页限制。部门、人员留空表示全体；同时选择时取交集。</p></CollapsibleHint>
       <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="日期范围" prop="dates"><el-date-picker :teleported="false" v-model="form.dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" /></el-form-item>
         <el-form-item label="部门" prop="department"><el-select :teleported="false" v-model="form.department" clearable filterable placeholder="全部部门" aria-label="导出考勤部门" @change="form.user_ids=[]"><el-option v-for="item in directory.departments" :key="item.id" :value="String(item.id)" :label="item.name" /></el-select></el-form-item>
@@ -14,6 +14,8 @@
   </WindowPopover>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,reactive,ref} from 'vue'
 import {ElMessage} from 'element-plus'
 import WindowPopover from '@/components/common/WindowPopover.vue'

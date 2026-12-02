@@ -561,9 +561,9 @@
       top="8vh"
       append-to-body
     >
-      <div class="language-manager-hint">
+      <CollapsibleHint><div class="language-manager-hint">
         系统预置语种只读；自定义语种可以重命名或停用。停用不会影响历史项目，但不会再出现在新项目的可选项中。
-      </div>
+      </div></CollapsibleHint>
       <el-table :data="languages" v-loading="languageManagerLoading" border max-height="480">
         <el-table-column prop="label" label="语种名称" min-width="220">
           <template #default="{ row }">
@@ -608,6 +608,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import InterpretationProgressDialog from '@/components/interpretation/InterpretationProgressDialog.vue'
 const interpretationProgressRef=ref()
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'

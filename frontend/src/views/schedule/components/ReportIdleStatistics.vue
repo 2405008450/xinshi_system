@@ -12,7 +12,7 @@
       <span v-if="result">{{ result.date_from }} 至 {{ result.date_to }}</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-table v-loading="loading" :data="result?.items || []" border empty-text="暂无有权查看的人员">
+    <DepartmentPagedList :items="result?.items || []" grouped server v-model:page="page" v-model:page-size="pageSize" :total="result?.total || 0" @change="load"><template #default="{ rows: departmentRows }"><el-table v-loading="loading" :data="departmentRows" border empty-text="暂无有权查看的人员">
       <el-table-column prop="name" label="姓名" min-width="120" />
       <el-table-column :label="period === 'day' ? '当日空闲时间' : period === 'week' ? '每周空闲合计' : '每月空闲合计'" min-width="160">
         <template #default="{ row }">
@@ -41,14 +41,14 @@
           </div>
         </template>
       </el-table-column>
-    </el-table>
-    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]"
-      :total="result?.total || 0" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
+    </el-table></template></DepartmentPagedList>
+
     <p v-if="result" class="idle-basis">{{ result.basis }}</p>
   </section>
 </template>
 
 <script setup>
+import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getReportIdleStatistics } from '@/api/tasks'
 import { reportBusinessDate } from '@/utils/workReportForm'

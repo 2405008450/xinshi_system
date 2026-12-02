@@ -471,13 +471,13 @@
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="claimVisible" title="继承他人任务" width="1080px" destroy-on-close>
-      <el-alert
+      <CollapsibleHint><el-alert
         title="仅展示你具备当前阶段角色、且由其他用户直接负责的未完成任务；继承无需原负责人审批。"
         type="info"
         :closable="false"
         show-icon
         class="dialog-alert"
-      />
+      /></CollapsibleHint>
       <AppForm :inline="true" class="claim-search" data-auto-draft="off">
         <el-form-item label="原负责人">
           <el-select v-model="claimFilters.ownerUserId" clearable filterable placeholder="全部" style="width: 180px" @change="loadTransferableTasks">
@@ -534,6 +534,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'

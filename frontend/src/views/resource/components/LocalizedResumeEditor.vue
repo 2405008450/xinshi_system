@@ -1,6 +1,6 @@
 <template>
   <div class="localized-resume" :class="{'resume-rtl':rtl}">
-    <p class="resume-shared-note">简历资料按语言独立保存；人才编号、联系方式、状态、项目、评价与结算共用，可在中文页签维护。</p>
+    <CollapsibleHint><p class="resume-shared-note">简历资料按语言独立保存；人才编号、联系方式、状态、项目、评价与结算共用，可在中文页签维护。</p></CollapsibleHint>
     <CollapsibleSections :reset-key="locale">
       <template #actions><TalentResumeYear v-model="modelValue.resumeYear" :field-path="`${propPrefix}.resumeYear`" :readonly="readonly" bilingual /></template>
       <el-collapse-item v-for="section in sections" :key="section.key" :name="`localized-${section.key}`" :data-section-key="`localized-${section.key}`" :title="section.label">
@@ -25,6 +25,8 @@
   </div>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed} from 'vue'
 import {ElInput as GridInput} from 'element-plus'
 import CollapsibleSections from '@/components/common/CollapsibleSections.vue'

@@ -10,11 +10,13 @@
         <el-button :loading="loading" @click="$emit('regenerate')">重新生成</el-button>
       </template>
     </el-input>
-    <div class="generated-project-name__hint">{{ hint }}</div>
+    <CollapsibleHint><div class="generated-project-name__hint">{{ hint }}</div></CollapsibleHint>
   </div>
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 defineProps({
   modelValue: { type: String, default: '' },
   placeholder: { type: String, default: '可手工填写，或根据项目信息自动生成' },

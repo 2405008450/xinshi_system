@@ -1,7 +1,7 @@
 <template>
   <section v-loading="loading" class="talent-original-data">
     <h4>合并前原始资料（冻结快照）</h4>
-    <el-alert title="此处读取本次操作留存的原始资料，原主档也包含在内；后续编辑、再次合并及撤销不会改写这些原值。" type="info" :closable="false" />
+    <CollapsibleHint><el-alert title="此处读取本次操作留存的原始资料，原主档也包含在内；后续编辑、再次合并及撤销不会改写这些原值。" type="info" :closable="false" /></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="overview">
       <p>留存时间：{{ formatBusinessDateTime(overview.frozen_at) }} · {{ overview.integrity_recorded ? '快照校验通过' : '旧审计快照（当时未保存校验值）' }}</p>
@@ -24,6 +24,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getDuplicateOriginalData, exportDuplicateOriginalData, getDuplicateOriginalAttachment } from '@/api/talentDuplicateReview'

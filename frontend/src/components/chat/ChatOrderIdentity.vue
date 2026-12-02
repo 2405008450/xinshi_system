@@ -34,8 +34,8 @@ const childOrder = computed(() => props.projectType === 'annotation' && orderDep
 .chat-order-identity__details{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11px;color:#64748b;line-height:1.5}
 .chat-order-identity__status{white-space:nowrap;user-select:text;cursor:text;padding:0 6px;border-left:1px solid #e2e8f0}
 .chat-order-identity__number{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.chat-order-identity__badge{flex:none;padding:1px 6px;border:1px solid #f59e0b;border-radius:4px;background:#fef3c7;color:#92400e;font-size:11px}
-.is-child .chat-order-identity__number{color:#92400e;font-weight:600}
+.chat-order-identity__badge{flex:none;padding:1px 6px;border:1px solid #91b9dd;border-radius:4px;background:#deeeff;color:#334155;font-size:11px}
+.is-child .chat-order-identity__number{color:#334155;font-weight:600}
 .has-title{gap:2px;min-width:0}
 .chat-order-identity__link{border:0;background:transparent;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer;user-select:text}
 .chat-order-identity__title.chat-order-identity__link{font-size:13px;font-weight:700;line-height:1.5}

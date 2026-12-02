@@ -321,13 +321,13 @@
             show-icon
           />
 
-          <el-alert
-            v-if="!dispatchForm.arrangements.length"
+          <CollapsibleHint v-if="!dispatchForm.arrangements.length"><el-alert
+
             title="请从左下方勾选至少一位译员"
             type="info"
             :closable="false"
             show-icon
-          />
+          /></CollapsibleHint>
           <template v-else>
             <el-alert
               v-if="!selectedProjectDispatch && selectedProjectCancelledDispatch"
@@ -349,7 +349,7 @@
                         :disabled="workbenchReadonly"
                         placeholder="填写当前订单对应的文件名称"
                       />
-                      <div class="muted-text order-file-name-field__hint">保存后同步到笔译项目中的对应订单</div>
+                      <CollapsibleHint><div class="muted-text order-file-name-field__hint">保存后同步到笔译项目中的对应订单</div></CollapsibleHint>
                     </div>
                   </div>
                   <el-tabs v-model="activeArrangementTranslatorId" class="assignment-translator-tabs">
@@ -399,13 +399,13 @@
                         :disabled="workbenchReadonly || !selectedProject.dispatch_path"
                         @update:model-value="updateSelectedFiles(activeWorkbenchAssignment, $event)"
                       />
-                      <el-alert
-                        v-else
+                      <CollapsibleHint v-else><el-alert
+
                         title="该历史安排按原有规则发送派稿文路径中的全部文件"
                         type="info"
                         :closable="false"
                         show-icon
-                      />
+                      /></CollapsibleHint>
                       <div
                         v-if="activeWorkbenchAssignment.file_selection_mode === 'legacy_all' && !workbenchReadonly"
                         class="muted-text"
@@ -507,12 +507,12 @@
                     </el-tabs>
 
                     <div v-loading="mailPreviewLoading" class="mail-stage">
-                      <el-alert
+                      <CollapsibleHint><el-alert
                         title="发送时会将当前译员已勾选的派稿文件与参考文件路径一中的文件合并打包为 ZIP 附件；每位译员只会收到分配给自己的派稿文件。"
                         type="info"
                         :closable="false"
                         show-icon
-                      />
+                      /></CollapsibleHint>
                       <el-alert
                         v-if="mailPreviewError"
                         :title="mailPreviewError"
@@ -1571,9 +1571,9 @@
           >
             <el-button :disabled="mailSendPreviewSending">选择文件</el-button>
             <template #tip>
-              <div class="el-upload__tip">
+              <CollapsibleHint><div class="el-upload__tip">
                 单个文件不超过 50MB；文件仅用于本次发送，不依赖局域网共享路径。批量发送时将附到每封邮件中。
-              </div>
+              </div></CollapsibleHint>
             </template>
           </el-upload>
         </div>
@@ -1643,12 +1643,12 @@
               @uploading-change="mailImageUploading = $event"
             />
             <template v-else>
-              <el-alert
+              <CollapsibleHint><el-alert
                 title="修改正文后，将把当前内容统一用于本批次所有待发送译员；不修改则仍按每位译员分别生成正文。"
                 type="info"
                 :closable="false"
                 show-icon
-              />
+              /></CollapsibleHint>
               <el-input
                 v-model="mailSendPreview.preview.body"
                 type="textarea"
@@ -1895,13 +1895,13 @@
       :show-close="!quickTranslatorSaving"
       @closed="resetQuickTranslatorForm"
     >
-      <el-alert
+      <CollapsibleHint><el-alert
         title="保存后会建立笔译人员档案，并自动加入当前译员列表；更多资料可稍后在人才资源库补充。"
         type="info"
         :closable="false"
         show-icon
         class="quick-translator-tip"
-      />
+      /></CollapsibleHint>
       <AppForm
         ref="quickTranslatorFormRef"
         :model="quickTranslatorForm"
@@ -1967,6 +1967,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { matchesSearchFields } from '@/utils/searchMatching'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'

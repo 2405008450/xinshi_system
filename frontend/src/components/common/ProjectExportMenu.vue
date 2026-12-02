@@ -38,7 +38,7 @@
           />
         </el-form-item>
       </template>
-      <el-alert :title="activeMode.hint" type="info" :closable="false" show-icon />
+      <CollapsibleHint><el-alert :title="activeMode.hint" type="info" :closable="false" show-icon /></CollapsibleHint>
     </AppForm>
     <template #footer>
       <el-button :disabled="locked" @click="visible = false">取消</el-button>
@@ -48,6 +48,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CaretBottom, Download } from '@element-plus/icons-vue'

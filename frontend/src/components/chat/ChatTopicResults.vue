@@ -7,7 +7,7 @@
         <el-select popper-class="chat-topic-select-popper" v-if="allAllowed" v-model="scope" aria-label="主题检索范围" @change="query"><el-option label="当前会话" value="current" :disabled="!projectId" /><el-option label="全部可访问会话" value="all" /></el-select>
         <el-button @click="query">查询</el-button>
       </div>
-      <p class="chat-topic-search-hint">{{ scope === 'all' ? '全部可访问会话' : '当前会话' }} · 共 {{ total }} 条消息</p>
+      <CollapsibleHint><p class="chat-topic-search-hint">{{ scope === 'all' ? '全部可访问会话' : '当前会话' }} · 共 {{ total }} 条消息</p></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button text @click="query">重试</el-button></el-alert>
       <div v-loading="loading" class="chat-topic-results">
         <el-empty v-if="!items.length && !loading && !error" description="暂无相关消息" :image-size="50" />
@@ -24,6 +24,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { topicApi } from '@/api/chatTopics'
 import { topicSearchParams } from '@/utils/chatTopics'

@@ -2,7 +2,7 @@
   <DraggableFormDialog v-model="visible" width="min(960px, calc(100vw - 32px))" top="5vh" class="development-dialog arrangement-editor" destroy-on-close :close-on-click-modal="false" :before-close="beforeClose">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="`${form.work_date} · 每日安排`" placeholder="搜索字段，如负责人、岗位目标" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef">
-      <el-alert v-if="form.carried_from" :title="`已沿用 ${form.carried_from} 的安排，保存后生效`" type="info" :closable="false" />
+      <CollapsibleHint v-if="form.carried_from"><el-alert  :title="`已沿用 ${form.carried_from} 的安排，保存后生效`" type="info" :closable="false" /></CollapsibleHint>
       <el-alert v-for="warning in warnings" :key="warning" :title="warning" type="warning" :closable="false" />
       <el-alert v-if="conflict" title="服务器记录已变化，当前草稿已保留。可重新加载后编辑，或先复制需要保留的内容。" type="warning" :closable="false"><el-button text @click="reloadDraft">重新加载</el-button></el-alert>
       <AppForm ref="formRef" :model="form" label-position="top">
@@ -82,6 +82,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { MagicStick } from '@element-plus/icons-vue'

@@ -18,8 +18,8 @@
     <section v-else class="translation-tasks" aria-label="笔译项目">
     <div class="project-section-header"><h4>笔译项目</h4><el-button v-if="!review" type="primary" @click="openPersonal()">自行填写笔译项目任务</el-button></div>
     <ArrangementDateFilter v-model="dateRange" />
-    <el-alert v-if="!ready" title="项目安排任务尚待数据库初始化" type="info" :closable="false" />
-    <p class="task-hint">{{dateRange?'按安排日期查看历史任务，含已完成任务。':'显示所选日期任务及此前未完成任务；也可自行填写。'}}用时与工作报告保持一致。</p>
+    <CollapsibleHint v-if="!ready"><el-alert  title="项目安排任务尚待数据库初始化" type="info" :closable="false" /></CollapsibleHint>
+    <CollapsibleHint><p class="task-hint">{{dateRange?'按安排日期查看历史任务，含已完成任务。':'显示所选日期任务及此前未完成任务；也可自行填写。'}}用时与工作报告保持一致。</p></CollapsibleHint>
     <el-table :data="rows" v-loading="loading" border row-key="id">
       <el-table-column type="index" label="序号" width="55" />
       <el-table-column v-if="review" prop="assignee_name" label="人员" width="105" />
@@ -50,7 +50,7 @@
     <DraggableFormDialog v-model="completionVisible" title="加入工作报告" width="min(1440px, calc(100vw - 32px))" top="5vh" class="task-report-dialog" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="done=>{if(!saving)done()}">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="加入工作报告" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editorBody">
-      <p>填写完整工作报告后，保存并将任务标记为已完成。订单号、项目名称、具体任务和实际用时已带入。</p>
+      <CollapsibleHint><p>填写完整工作报告后，保存并将任务标记为已完成。订单号、项目名称、具体任务和实际用时已带入。</p></CollapsibleHint>
       <DailyReportEditor ref="editor" single-task :rows="reportRows" :editable="!saving" :categories="context.work_categories" :common-types="context.common_types||[]" @common-change="context.common_types=$event" :layout-department="context.is_layout_department" :task-presets="context.layout_task_presets" :history="context.task_history||[]" :can-add-project-category="context.can_add_project_category" :category-storage-ready="context.category_storage_ready" @categories-change="Object.assign(context,$event)" />
       </div>
       <template #footer><el-button :disabled="saving" @click="completionVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="complete">保存报告并完成任务</el-button></template>
@@ -58,6 +58,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(10)
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'

@@ -44,7 +44,7 @@
         合计为原表各单元格相加，不代表去重后的人才人数；空白表示原表未填写，明确的零保留显示为 0。
         <template v-if="editing"> 当前为编辑模式，修改将在点击“保存”后统一生效。</template>
       </div>
-      <div class="overview-note">展开语种可管理多个企微项目大群。项目群人数单独汇总，未去重，各群统计日期可能不同；不计入原表合计或人才总库人数。</div>
+      <CollapsibleHint><div class="overview-note">展开语种可管理多个企微项目大群。项目群人数单独汇总，未去重，各群统计日期可能不同；不计入原表合计或人才总库人数。</div></CollapsibleHint>
 
       <div class="overview-note pool-statistics-note" v-loading="poolLoading">
         <strong>人才总库自动统计：</strong>
@@ -58,7 +58,7 @@
         英语母语者同时计入英语行；底部为当前筛选行的人次相加，不是去重人数。
         <el-popover title="人才筛选" v-if="poolStatistics?.unmatched?.length" trigger="click" placement="bottom-start" :width="360">
           <template #reference><el-button link type="warning">语种数据待核对（{{ poolStatistics.unmatched.length }}）</el-button></template>
-          <p>以下登记含历史占位名称或别名冲突，请先在共享语种目录核对，修正后刷新统计即可自动对应。</p>
+          <CollapsibleHint><p>以下登记含历史占位名称或别名冲突，请先在共享语种目录核对，修正后刷新统计即可自动对应。</p></CollapsibleHint>
           <el-table :data="poolStatistics.unmatched" max-height="320" size="small">
             <el-table-column prop="language" label="语种/方言" />
             <el-table-column prop="peopleCount" label="总库人数" width="100" />
@@ -267,7 +267,7 @@
           </el-select>
         </el-form-item>
       </AppForm>
-      <p class="overview-note">目录中没有所需语种时，请先在语种/方言设置中新增，再返回选择。</p>
+      <CollapsibleHint><p class="overview-note">目录中没有所需语种时，请先在语种/方言设置中新增，再返回选择。</p></CollapsibleHint>
       <template #footer>
         <el-button @click="addRowVisible = false">取消</el-button>
         <el-button type="primary" @click="confirmAddRow">确定</el-button>
@@ -302,6 +302,7 @@
 
 <script setup>
 import { listResultTicket } from '@/utils/listResultCache'
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { useTableColumnOrder } from '@/composables/useTableColumnOrder'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'

@@ -13,7 +13,7 @@
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-alert v-if="idleOverLimitCount" :title="`当前范围内有 ${idleOverLimitCount} 份报告的每日空闲时间超过 60 分钟`" type="error" show-icon :closable="false" class="report-idle-warning" />
       <div v-loading="loading" class="report-department-groups">
-      <p class="department-group-note">按主部门、人员排列，同一人的报告按日期倒序放在一起。</p>
+      <CollapsibleHint><p class="department-group-note">按主部门、人员排列，同一人的报告按日期倒序放在一起。</p></CollapsibleHint>
       <el-empty v-if="!rows.length&&!loading" description="当前范围内暂无有权查看的已确认报告" />
       <section v-for="group in departmentGroups" :key="group.name" class="report-department-group">
       <header class="department-group-heading"><strong>{{group.name}}</strong><span>本页 {{group.rows.length}} 份报告</span></header>
@@ -31,6 +31,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {getReceivedReports,getReportReviewDirectory} from '@/api/tasks'

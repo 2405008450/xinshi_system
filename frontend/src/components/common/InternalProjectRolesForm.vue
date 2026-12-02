@@ -1,7 +1,7 @@
 <template>
   <section class="internal-roles-section">
     <div class="internal-roles-section__title">内部协作角色</div>
-    <div class="internal-roles-section__hint">留空后，该角色任务将进入工作台认领池。</div>
+    <CollapsibleHint><div class="internal-roles-section__hint">留空后，该角色任务将进入工作台认领池。</div></CollapsibleHint>
     <el-row :gutter="16">
       <el-col v-for="role in roles" :key="role.code" :xs="24" :md="8">
         <el-form-item :label="role.label">
@@ -29,6 +29,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onMounted, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getProjectRoleCandidatesAPI } from '@/api/workflow'

@@ -101,6 +101,7 @@
           @dblclick="onHeaderDblClick($event, chatWindow)"
         >
           <div class="project-chat-window__heading">
+            <ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)" />
             <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)"/>
             <ChatOrderIdentity v-if="['annotation', 'translation'].includes(chatWindow.projectType)" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" show-managers>
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
@@ -174,7 +175,7 @@
       <ChatMultiWindowPicker ref="multiPicker" :sessions="sessions" />
 
       <div v-if="minimizedTaskRows.length || hasExtraTasks" class="project-chat-dock__taskbar" :style="{zIndex:taskbarZ}">
-        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @close-all="closeAllTaskbars"/>
+        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :appearance="state.taskbarAppearance" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @appearance="setTaskbarAppearance" @close-all="closeAllTaskbars"/>
         <slot name="tasks" />
       </div>
     </div>
@@ -199,6 +200,7 @@ import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import ChatProjectFields from './ChatProjectFields.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
 import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
@@ -231,7 +233,7 @@ useChatNotifications()
 
 const {
   state,
-  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,minimizeSingleChat,
+  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,setTaskbarAppearance,minimizeSingleChat,
   exitTiling,
   duplicateChat,
   openChat,

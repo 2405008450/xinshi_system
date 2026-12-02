@@ -1,5 +1,5 @@
 import {createEmptyWordCountMatrix,normalizeWordCountMatrix} from './wordCountMatrix.js'
-import {pendingChildRows} from './translationChildSubmission.js'
+import {pendingChildRows,initialChildDetails,inheritPendingField,reindexDirectionDetails,isDirectionOnlySplit} from './translationChildSubmission.js'
 export const temporaryTranslationNumber=code=>code?'EQ/TP-'+code.replace(/^EQ-/,''):'咨询编号生成后显示'
 // 接口对象和本地草稿键顺序可能不同；相同内容不重复回写响应式表单。
 export function translationDraftSignature(value){
@@ -7,6 +7,28 @@ export function translationDraftSignature(value){
     ?Object.fromEntries(Object.keys(item).sort().filter(key=>item[key]!==undefined).map(key=>[key,item[key]])):item)
 }
 export function syncTranslationDraftForm(target,source){
+  // 空方向表示继承上级，与确认建项时的后端规则一致。
+  source.pendingSubOrderDetails = Object.fromEntries(Object.entries(source.pendingSubOrderDetails || {}).map(([key, value]) => {
+    const detail = { ...value }
+    if (!detail.languagePair?.trim()) delete detail.languagePair
+    return [key, detail]
+  }))
+  if (target.languagePair !== source.languagePair && target.orderNo === source.orderNo && !source.conversion) {
+    const previousForm = { ...source, languagePair: target.languagePair }
+    const rows = pendingChildRows(previousForm)
+    const previousPairs = new Map(rows.map(row => [row.id, row.languagePair]))
+    inheritPendingField(rows, source.orderNo, 'languagePair', target.languagePair, source.languagePair)
+    const details = initialChildDetails(rows, source)
+    for (const row of rows) {
+      if (!row.folderInfo && previousPairs.get(row.id) !== row.languagePair) {
+        reindexDirectionDetails(details, row.id, previousPairs.get(row.id), row.languagePair)
+      }
+    }
+    if (isDirectionOnlySplit(previousForm)) {
+      reindexDirectionDetails(details, '', target.languagePair, source.languagePair)
+    }
+    source.pendingSubOrderDetails = details
+  }
   for(const [key,value] of Object.entries(source)){
     if(translationDraftSignature(target[key])!==translationDraftSignature(value))target[key]=value
   }

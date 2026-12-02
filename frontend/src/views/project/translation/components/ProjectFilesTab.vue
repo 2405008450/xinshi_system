@@ -11,20 +11,20 @@
       </div>
     </div>
 
-    <el-alert
-      v-if="entityType === 'suborder'"
+    <CollapsibleHint v-if="entityType === 'suborder'"><el-alert
+
       type="info"
       :closable="false"
       class="files-hint"
       title="当前查看的是子订单，路径组归属于所属母订单。"
-    />
-    <el-alert
-      v-else-if="!projectId"
+    /></CollapsibleHint>
+    <CollapsibleHint v-else-if="!projectId"><el-alert
+
       type="info"
       :closable="false"
       class="files-hint"
       title="可直接填写路径组，保存项目时会自动关联到新订单。"
-    />
+    /></CollapsibleHint>
 
     <el-alert v-if="fileLoadError" type="error" :closable="false" show-icon>
       <template #title>{{ fileLoadError }}</template>
@@ -223,6 +223,7 @@
 
 <script setup>
 import SourceFilePicker from './SourceFilePicker.vue'
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 

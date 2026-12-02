@@ -2,7 +2,7 @@
   <DraggableFormDialog :model-value="modelValue" title="笔译项目 · 会话发送设置" width="min(760px,calc(100vw - 32px))" top="6vh" append-to-body @update:model-value="$emit('update:modelValue',$event)" @open="load">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="笔译项目 · 会话发送设置" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <p>默认加入公司全体在用账号，归入当天日期文件夹。会话名称为“订单号 · 客户名称 · 项目名称”。仅选择会话渠道时发送会话。</p>
+    <CollapsibleHint><p>默认加入公司全体在用账号，归入当天日期文件夹。会话名称为“订单号 · 客户名称 · 项目名称”。仅选择会话渠道时发送会话。</p></CollapsibleHint>
     <div ref="editorBodyRef"><AppForm v-loading="loading" :model="form" :disabled="!data.can_manage" label-width="170px">
       <el-form-item label="自动加入会话"><el-select v-model="form.participant_audience" multiple filterable clearable><el-option v-for="item in data.audience" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
       <el-form-item label="周一至周六默认 @"><el-select v-model="form.weekday_user_id" filterable clearable><el-option v-for="person in data.users" :key="person.id" :value="person.id" :label="person.name" /></el-select></el-form-item>
@@ -14,6 +14,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {reactive,ref} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'

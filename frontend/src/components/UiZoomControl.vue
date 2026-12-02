@@ -46,13 +46,15 @@
             {{ Math.round(level * 100) }}%
           </el-button>
         </div>
-        <p class="ui-zoom-panel__hint">缩小可在小屏幕上看到更多内容，放大可提高可读性。</p>
+        <CollapsibleHint><p class="ui-zoom-panel__hint">缩小可在小屏幕上看到更多内容，放大可提高可读性。</p></CollapsibleHint>
       </div>
     </el-popover>
   </div>
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import { useUiZoom } from '../composables/useUiZoom'
 

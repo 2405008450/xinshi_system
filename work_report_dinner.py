@@ -76,7 +76,8 @@ def statistics(db,user,anchor,period,department_id=None,keyword=None,sender_id=N
     if sender_id:ids.intersection_update({sender_id})
     people=active_people(db).filter(AppUser.id.in_(ids))
     total=people.count()
-    people=people.order_by(AppUser.department,AppUser.full_name,AppUser.username,AppUser.id).offset((page-1)*page_size).limit(page_size).all()
+    from work_report_ordering import person_order
+    people=people.order_by(*person_order(db)).offset((page-1)*page_size).limit(page_size).all()
     records=db.query(DailyReport,DailyReportDinner).outerjoin(DailyReportDinner,DailyReportDinner.report_id==DailyReport.id).filter(
         DailyReport.user_id.in_([p.id for p in people]),DailyReport.status=='finalized',DailyReport.report_date.between(start,end)
     ).order_by(DailyReport.report_date).all()

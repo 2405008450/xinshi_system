@@ -11,7 +11,7 @@
         <p>来源：{{shiftWeekTitle(preview.source.week_start)}}，{{count(preview.source)}} 人</p>
         <p>目标：{{shiftWeekTitle(preview.target.week_start)}}，{{count(preview.target)}} 人</p>
         <el-alert :title="effect" type="warning" :closable="false" />
-        <p>固定人员按原配置生效，不参与复制、转移或互换。值班按周六对应周六、周日对应周日调整，支持跨月。</p>
+        <CollapsibleHint><p>固定人员按原配置生效，不参与复制、转移或互换。值班按周六对应周六、周日对应周日调整，支持跨月。</p></CollapsibleHint>
         <p>本操作仅保存草稿，不更新工作台；请回到对应周或月份点击“同步”。</p>
         <div v-for="plan in affectedPlans" :key="plan.week_start"><el-button v-if="plan.can_edit===false" :disabled="busy" @click="unlock(plan)">{{plan.week_start}} 所在周：开启修改</el-button></div>
         <div class="operation-comparison"><div v-for="(plan,index) in [preview.source,preview.target]" :key="index"><h4>{{index?'目标周原安排':'来源周安排'}}</h4><p v-for="person in plan.assignments.filter(row=>!row.fixed)" :key="`${person.user_id}:${person.date||''}`">{{person.name}} · {{plan.departments.find(row=>row.code===person.department)?.label}} · {{person.date||plan.shifts.find(row=>row.code===person.shift)?.label}}</p><p v-if="!count(plan)">暂无非固定安排</p></div></div>
@@ -20,6 +20,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {getWeeklyShiftPlan,transferWeeklyShiftPlan,enableWeeklyShiftEdit,getWeekendDutyWeek,transferWeekendDuty,enableWeekendDutyEdit} from '@/api/monthlyShifts'

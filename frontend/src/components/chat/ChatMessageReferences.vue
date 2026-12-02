@@ -2,7 +2,7 @@
   <DraggableFormDialog v-model="visible" title="消息引用关系" width="min(1180px, calc(100vw - 32px))" top="5vh" append-to-body class="chat-message-references" :z-index="dialogZ" @closed="cancel">
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load(true)">重试</el-button></el-alert>
     <p class="chat-message-references__count">共 {{ total }} 条引用 · 直接引用原消息 {{ directCount }} 条<span v-if="loading"> · 正在加载全部引用…</span></p>
-    <p class="chat-message-references__hint">从上向下显示完整引用链，同一节点的不同引用左右分支。可滚动查看全部引用；点击引用对象可突出显示对应节点。</p>
+    <CollapsibleHint><p class="chat-message-references__hint">从上向下显示完整引用链，同一节点的不同引用左右分支。可滚动查看全部引用；点击引用对象可突出显示对应节点。</p></CollapsibleHint>
     <div ref="listRef" class="chat-reference-graph" role="region" aria-label="完整引用链" tabindex="0">
       <ChatReferenceBranch v-if="graphRoot" :node="graphRoot" :project-type="projectType" :current-user-id="currentUserId" :selected-id="selectedId" :highlighted-id="highlightedId" @focus="showNode" @locate="locate" />
     </div>
@@ -11,6 +11,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import ChatReferenceBranch from './ChatReferenceBranch.vue'
 import { referenceGraphRoot } from '@/utils/chatReferenceTree'
 import { computed,onBeforeUnmount, ref, watch } from 'vue'

@@ -1,6 +1,6 @@
 <template>
   <section class="execution-channels">
-    <h4>填写处理回执</h4><p>勾选实际发布的平台／账号，填写具体处理内容、发布链接或结果。提交后自动标记为“已处理”，发送人可查看完整回执。</p>
+    <h4>填写处理回执</h4><CollapsibleHint><p>勾选实际发布的平台／账号，填写具体处理内容、发布链接或结果。提交后自动标记为“已处理”，发送人可查看完整回执。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">刷新平台</el-button></el-alert>
     <div class="execution-tools">
       <el-button :loading="loading" @click="load">刷新平台</el-button><el-button @click="audit.open()">我的渠道操作记录</el-button>
@@ -19,6 +19,8 @@
   </section>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import {onBeforeUnmount,ref,reactive,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {getDispatchChannels,sendDispatchExecution} from '@/api/resourceRequests'

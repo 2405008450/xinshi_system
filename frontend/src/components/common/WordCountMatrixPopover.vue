@@ -18,7 +18,7 @@
     </template>
 
     <div class="word-count-matrix" data-auto-draft="off">
-      <el-alert v-if="Object.keys(draft?.simpleRequirementWordCountMatrix||{}).length" type="info" :closable="false" :title="'本单统计已加入简单需求工作量：'+formatWordCountMatrix(draft.simpleRequirementWordCountMatrix)" />
+      <CollapsibleHint v-if="Object.keys(draft?.simpleRequirementWordCountMatrix||{}).length"><el-alert  type="info" :closable="false" :title="'本单统计已加入简单需求工作量：'+formatWordCountMatrix(draft.simpleRequirementWordCountMatrix)" /></CollapsibleHint>
       <div class="word-count-matrix__header">
         <div>
 
@@ -112,6 +112,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, nextTick, onBeforeUnmount, reactive, ref, toRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'

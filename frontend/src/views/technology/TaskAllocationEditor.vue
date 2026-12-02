@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog :model-value="true" title="执行人分工" width="min(1000px, calc(100vw - 32px))" top="5vh" class="task-allocation-dialog" append-to-body :close-on-click-modal="false" :before-close="cancel">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="执行人分工" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-    <div ref="body"><p>分别填写每人的具体分工和预定完成时间。完成日期、按时情况、奖励及抵消奖金将分别记录。</p>
+    <div ref="body"><CollapsibleHint><p>分别填写每人的具体分工和预定完成时间。完成日期、按时情况、奖励及抵消奖金将分别记录。</p></CollapsibleHint>
       <el-select v-model="ids" multiple filterable placeholder="选择执行人" aria-label="分工执行人" @change="sync"><el-option v-for="person in people" :key="person.id" :value="person.id" :label="person.name" /></el-select>
       <AppForm ref="form" :model="model" label-position="top">
         <section v-for="(item,index) in model.items" :key="item.executor_id" data-dialog-field-search-group class="allocation-person"><h4 data-dialog-field-search-group-title>{{ name(item.executor_id) }}</h4>
@@ -14,6 +14,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { reactive, ref } from 'vue'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'

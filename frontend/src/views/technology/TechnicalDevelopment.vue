@@ -19,9 +19,9 @@
       <el-input v-model="keyword" clearable placeholder="任务编号、任务名称、具体任务、安排人、执行人、调整、备注" aria-label="搜索技术开发任务" @keyup.enter="search" />
       <el-button @click="search">查询</el-button><el-button @click="keyword = ''; search()">重置</el-button>
     </div>
-    <div class="tree-help" :class="{ 'is-dragging': draggingId }" @dragover.prevent @drop.prevent="dropTask(null)">
+    <CollapsibleHint><div class="tree-help" :class="{ 'is-dragging': draggingId }" @dragover.prevent @drop.prevent="dropTask(null)">
       拖动任务名称前的 ⠿ 到另一任务名称上，成为其子任务；拖到此处恢复为一级任务。最多支持三级。
-    </div>
+    </div></CollapsibleHint>
     <el-table ref="tableRef" @selection-change="handleDeleteSelectionChange" v-loading="loading || moving || deleting" :key="appliedKeyword" :data="pagedTree" @sort-change="sortTasks" row-key="id" border default-expand-all :tree-props="{ children: 'children', checkStrictly: true }">
       <el-table-column label="上传文件" width="150"><template #default="{row}"><TechnicalTaskFiles :task-id="row.id" /></template></el-table-column>
       <el-table-column v-if="deleteMode" type="selection" width="48" />
@@ -149,6 +149,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { matchesSearchFields } from '@/utils/searchMatching'
 import ColumnHeaderFilter from '@/components/common/ColumnHeaderFilter.vue'
 import {filterAndSortRows} from '@/utils/mainTableTransforms'

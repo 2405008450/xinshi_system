@@ -8,7 +8,7 @@
     </div>
     <div v-else class="number-history-search" data-auto-draft="off"><span>关键词</span><el-input v-model="keyword" clearable placeholder="编号、原名称、删除人，可输入多个关键词" @input="queueSearch" @keyup.enter="search" /><el-button @click="search">查询</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <p class="number-history-help">同一编号重新使用后，每次删除的原记录仍分别保留。</p>
+    <CollapsibleHint><p class="number-history-help">同一编号重新使用后，每次删除的原记录仍分别保留。</p></CollapsibleHint>
     <el-table v-loading="loading" :data="rows" row-key="id" border empty-text="暂无删除记录" max-height="480">
       <el-table-column prop="number" label="原编号" min-width="180" />
       <el-table-column prop="entity_name" label="原名称" min-width="200" show-overflow-tooltip />
@@ -22,6 +22,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 const listPageSize = ref(20)
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'

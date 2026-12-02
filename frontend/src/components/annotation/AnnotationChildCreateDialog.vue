@@ -8,7 +8,7 @@
           <ReadonlyField v-if="parent" :model-value="`${parent.orderNo} · ${parent.projectName || ''}`" source="auto" />
           <el-select v-else v-model="form.parentId" remote filterable :remote-method="searchParents" :loading="parentLoading" style="width:100%" @change="selectParent"><el-option v-for="item in parents" :key="item.id" :value="item.id" :label="`${item.orderNo} · ${item.projectName || ''}`" /></el-select>
         </el-form-item>
-        <el-alert :title="inheritanceEnabled ? '上级业务信息自动带入，未独立修改的字段持续跟随上级更新；下级修改后保留自己的内容。资料只在创建时复制，聊天、进度历史和账号分配不复制。' : '创建时复制上级业务信息，保存后各子订单独立维护。资料只在创建时复制，聊天、进度历史和账号分配不复制。'" type="info" :closable="false" />
+        <CollapsibleHint><el-alert :title="inheritanceEnabled ? '上级业务信息自动带入，未独立修改的字段持续跟随上级更新；下级修改后保留自己的内容。资料只在创建时复制，聊天、进度历史和账号分配不复制。' : '创建时复制上级业务信息，保存后各子订单独立维护。资料只在创建时复制，聊天、进度历史和账号分配不复制。'" type="info" :closable="false" /></CollapsibleHint>
         <el-form-item v-if="!single && !isGrandchild" label="批量选择语种"><el-select v-model="selectedLanguages" multiple filterable style="width:100%"><el-option v-for="language in languages" :key="language.id" :value="language.id" :label="language.label" /></el-select><el-button @click="addSelected">添加到预览</el-button></el-form-item>
         <div v-for="(item,index) in form.items" :key="item.key" class="child-preview-row" data-dialog-field-search-group>
           <div class="child-preview-title"><strong data-dialog-field-search-group-title>{{ isGrandchild ? '三级订单' : '子订单' }} {{ index + 1 }}</strong><el-button v-if="!single" link type="danger" @click="form.items.splice(index,1)">移除</el-button></div>
@@ -44,6 +44,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { businessDateTimeInputValue } from '@/utils/dateTime'
 import { createIdempotencyKey } from '@/utils/idempotency'

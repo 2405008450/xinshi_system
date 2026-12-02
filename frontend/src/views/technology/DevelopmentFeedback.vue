@@ -4,7 +4,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-if="!enabled && !loading" title="开发反馈数据表尚未初始化" type="warning" :closable="false" />
     <div class="feedback-filters"><el-input v-model="keyword" clearable placeholder="任务、反馈编号、功能模块、反馈内容、人员、意见" aria-label="搜索开发反馈" @keyup.enter="search" /><el-button @click="search">查询</el-button><el-button @click="keyword = ''; search()">重置</el-button></div>
-    <p class="feedback-help">直接编辑单元格，离开输入框或选择选项后保存；多行文字可按 Ctrl+Enter 保存。意见保留填写账号、时间及修改记录。</p>
+    <CollapsibleHint><p class="feedback-help">直接编辑单元格，离开输入框或选择选项后保存；多行文字可按 Ctrl+Enter 保存。意见保留填写账号、时间及修改记录。</p></CollapsibleHint>
     <el-empty v-if="!groups.length && !loading" description="暂无开发反馈表，请从技术开发任务右侧生成" />
     <el-collapse v-model="expanded">
       <el-collapse-item v-for="group in visibleGroups" :key="group.task_id" :name="group.task_id">
@@ -31,6 +31,8 @@
   </el-card>
 </template>
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'

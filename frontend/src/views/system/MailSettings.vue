@@ -1,7 +1,7 @@
 <template>
   <el-card class="common-page-card compact-list-card mail-settings-card">
     <template #header>
-      <div class="card-header"><div><h2>邮件设置</h2><p>项目邮件和个人工作报告共用邮件组；成员来自启用且已绑定邮箱的系统用户。</p></div><div class="header-actions"><el-button v-if="canWrite" type="primary" @click="openGroup()">新增邮件组</el-button></div></div>
+      <div class="card-header"><div><h2>邮件设置</h2><CollapsibleHint><p>项目邮件和个人工作报告共用邮件组；成员来自启用且已绑定邮箱的系统用户。</p></CollapsibleHint></div><div class="header-actions"><el-button v-if="canWrite" type="primary" @click="openGroup()">新增邮件组</el-button></div></div>
     </template>
     <el-alert :title="mailStatus.detail || '正在读取 SMTP 状态'" :type="mailStatus.configured ? (mailStatus.mode === 'test' ? 'warning' : 'success') : 'error'" :closable="false" show-icon />
     <el-alert
@@ -22,13 +22,13 @@
         </el-table>
       </el-tab-pane>
       <el-tab-pane label="项目默认收件组" name="policies">
-        <el-alert
+        <CollapsibleHint><el-alert
           class="policy-tip"
           title="默认主送组可以留空；仅配置抄送组时，发送预览中需要手动选择至少一名主送人。"
           type="info"
           :closable="false"
           show-icon
-        />
+        /></CollapsibleHint>
         <div class="policy-form">
           <section v-for="item in projectTypes" :key="item.value" class="policy-section">
             <AppForm :ref="el => policyFormRefs[item.value] = el" :model="policies[item.value]" :rules="mailPolicyRules(policies[item.value])" label-width="110px">
@@ -41,7 +41,7 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="工作报告收件策略" name="daily-reports">
-        <el-alert title="为每位用户配置固定的工作报告主送组和抄送组；用户发送时只能查看收件人，不能临时修改。" type="info" :closable="false" show-icon class="policy-tip" />
+        <CollapsibleHint><el-alert title="为每位用户配置固定的工作报告主送组和抄送组；用户发送时只能查看收件人，不能临时修改。" type="info" :closable="false" show-icon class="policy-tip" /></CollapsibleHint>
         <el-table :data="dailyReportPolicies" v-loading="loading" border>
           <el-table-column prop="user_name" label="用户" min-width="130" fixed="left" />
           <el-table-column prop="email" label="发件邮箱" min-width="210" show-overflow-tooltip>
@@ -72,7 +72,7 @@
             :users="users"
             placeholder="请选择邮件组成员"
           />
-          <div class="el-form-item__help">停用或清空邮箱的用户会自动移出；成员可清空，空组不能作为有效收件人。</div>
+          <CollapsibleHint><div class="el-form-item__help">停用或清空邮箱的用户会自动移出；成员可清空，空组不能作为有效收件人。</div></CollapsibleHint>
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="groupForm.is_active" /></el-form-item>
       </AppForm>
@@ -82,6 +82,8 @@
 </template>
 
 <script setup>
+import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as mailApi from '@/api/businessMails'
