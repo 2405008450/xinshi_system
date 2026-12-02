@@ -3,6 +3,7 @@ from attendance_recalculation import calculation_scope,project
 from datetime import date,datetime,timedelta
 from uuid import UUID,uuid4
 from typing import Literal
+from types import SimpleNamespace
 from fastapi import APIRouter,Depends,HTTPException,Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel,Field,StrictBool,ConfigDict,field_validator,model_validator
@@ -58,6 +59,8 @@ class CorrectionWrite(BaseModel):
     day:date
     kind:Literal['in','out']
     record_id:UUID|None=None
+    check_in_correction_id:UUID|None=None
+    resubmitted_from_id:UUID|None=None
     segment:int=Field(default=0,ge=0)
     requested_at:datetime
     reason:str=Field(min_length=1,max_length=2000)
@@ -72,6 +75,7 @@ class CorrectionWrite(BaseModel):
     next_start:datetime|None=None
     @model_validator(mode='after')
     def require_next_start(self):
+        if self.check_in_correction_id and (self.kind!='out' or self.record_id):raise ValueError('关联补上班申请仅用于补下班，不能同时指定打卡记录')
         if self.kind=='out' and self.next_start is None:raise ValueError('补下班打卡须填写下次/第二天上班时间')
         if self.next_start is not None:
             if self.next_start.tzinfo is None:raise ValueError('后续上班时间须包含时区')
@@ -88,6 +92,17 @@ class CorrectionWrite(BaseModel):
     def local(cls,value):
         if value.tzinfo is None:raise ValueError('补卡时间须携带时区')
         return api_time(value)
+
+
+def require_evidence_screenshot(db,value):
+    from editor_screenshot_service import references,valid_references,ready,api_time,now as screenshot_now,promote_business_references
+    from editor_screenshot_models import EditorScreenshot,EditorScreenshotBlob
+    ids=references(value)
+    if not ids or ids!=valid_references(value):raise HTTPException(422,'补卡必须上传至少一张有效证据截图，不能只填写文字')
+    if not ready(db):raise HTTPException(503,'截图存储尚未初始化')
+    rows=db.query(EditorScreenshot,EditorScreenshotBlob.content_type).join(EditorScreenshotBlob,EditorScreenshotBlob.sha256==EditorScreenshot.blob_sha256).filter(EditorScreenshot.id.in_(ids)).all()
+    if len(rows)!=len(ids) or any(not mime.startswith('image/') or image.expires_at and api_time(image.expires_at)<=screenshot_now() for image,mime in rows):raise HTTPException(422,'证据截图不存在、已过期或不是图片，请重新上传')
+    promote_business_references(db,ids)
 
 
 def ready(db):return inspect(db.connection()).has_table(ClockCorrection.__tablename__)
@@ -119,7 +134,22 @@ def publish(events):
 
 def serialize(db,row):
     person=db.get(AppUser,row.user_id)
-    return api_time({**{key:getattr(row,key) for key in ('id','client_id','declarations','user_id','day','kind','record_id','segment','requested_at','reason','evidence','status','original','history','created_at','confirmed_at','confirmed_by')},'name':person.full_name or person.username})
+    return api_time({**{key:getattr(row,key) for key in ('id','client_id','user_id','day','kind','record_id','segment','requested_at','reason','evidence','status','original','history','declarations','created_at','confirmed_at','confirmed_by')},'check_in_correction_id':(row.declarations or {}).get('check_in_correction_id'),'name':person.full_name or person.username})
+
+
+def linked_check_in(db,user,uid,day):
+    source=db.query(ClockCorrection).filter_by(id=uid,user_id=user.id,day=day,kind='in').first()
+    if not source:raise HTTPException(422,'未找到本人所选日期的补上班申请，请刷新后重新选择')
+    if source.status not in ('pending','confirmed'):raise HTTPException(409,'关联的补上班申请已撤回或退回／驳回，请重新选择或重新申请')
+    return source
+
+
+def pending_check_in_clock(db,user,source):
+    import attendance_clock as clock
+    shift=source.original.get('planned_shift')
+    if source.record_id or not shift:raise HTTPException(422,'该上班记录正在修正，请先由行政确认后再补下班')
+    policy=clock.clock_shift({**shift,**clock.home_office_day(db,user,source.day)})
+    return SimpleNamespace(id=source.id,day=source.day,segment=source.segment,check_in=source.requested_at,check_out=None,shift_snapshot=clock.snapshot(policy,source.segment),confirmations={})
 
 
 @calculation_scope
@@ -129,12 +159,26 @@ def submit(db,user,payload,editing=None):
     require_ready(db);clock.require_ready(db);clock.lock(db,user)
     if payload.requested_at>now():raise HTTPException(422,'补卡时间不能晚于当前时间')
     if payload.kind=='in' and payload.requested_at.date()!=payload.day:raise HTTPException(422,'上班补卡时间须属于所选考勤日期')
-    if payload.segment==2 and not payload.record_id:raise HTTPException(422,'居家加班补卡请指定已有打卡记录')
-    values=payload.model_dump(mode='json');old=db.query(ClockCorrection).filter_by(client_id=payload.client_id).first()
+    if payload.segment==2 and not payload.record_id and not payload.check_in_correction_id:raise HTTPException(422,'居家加班补卡请指定已有打卡记录')
+    values=payload.model_dump(mode='json')
+    for key in ('check_in_correction_id','resubmitted_from_id'):
+        if values.get(key) is None:values.pop(key,None)
+    old=db.query(ClockCorrection).filter_by(client_id=payload.client_id).first()
     if old and editing is None:
         if old.user_id!=user.id or old.history[0].get('request')!=values:raise HTTPException(409,'申请标识已使用，请重新打开表单')
         return {'message':'补卡申请已提交','record':serialize(db,old)}
-    row=db.query(Clock).filter_by(id=payload.record_id,user_id=user.id).first() if payload.record_id else db.query(Clock).filter_by(user_id=user.id,day=payload.day,segment=payload.segment).first()
+    require_evidence_screenshot(db,payload.evidence)
+    returned=db.query(ClockCorrection).filter_by(id=payload.resubmitted_from_id,user_id=user.id,status='returned').first() if payload.resubmitted_from_id else None
+    if payload.resubmitted_from_id and not returned:raise HTTPException(409,'原申请不是本人待修改的退回申请，请刷新后核对')
+    source=linked_check_in(db,user,payload.check_in_correction_id,payload.day) if payload.check_in_correction_id else None
+    if source:
+        if payload.segment!=source.segment:raise HTTPException(422,'打卡组次与关联补上班申请不符')
+        row=db.query(Clock).filter_by(id=source.record_id,user_id=user.id).first() if source.record_id else None
+        if source.status=='pending':
+            if db.query(Clock.id).filter_by(user_id=user.id,day=source.day,segment=source.segment).first():raise HTTPException(409,'该组已产生上班记录，请刷新后选择实际记录')
+            row=pending_check_in_clock(db,user,source)
+        elif not row:raise HTTPException(409,'已确认的补上班申请缺少有效打卡记录，请重新核对')
+    else:row=db.query(Clock).filter_by(id=payload.record_id,user_id=user.id).first() if payload.record_id else db.query(Clock).filter_by(user_id=user.id,day=payload.day,segment=payload.segment).first()
     if payload.record_id and not row:
         from attendance_models import AttendanceDay
         old_clock=db.query(AttendanceDay).filter_by(id=payload.record_id,user_id=user.id).first()
@@ -156,10 +200,11 @@ def submit(db,user,payload,editing=None):
     if editing is not None:pending_query=pending_query.filter(ClockCorrection.id!=editing.id)
     pending=pending_query.first()
     if pending:raise HTTPException(409,'本组已有待行政确认的补卡申请')
-    declarations=payload.model_dump(mode='json',exclude={'client_id','day','kind','record_id','segment','requested_at','reason','evidence'})
+    declarations=payload.model_dump(mode='json',exclude={'client_id','day','kind','record_id','segment','requested_at','reason','evidence','check_in_correction_id','resubmitted_from_id'})
+    if source:declarations['check_in_correction_id']=str(source.id)
     if payload.kind=='out':declarations['cross_day_reason']=payload.reason
     if payload.kind=='out':clock.validate_checkout(db,user,row,clock.CheckOutWrite(record_id=row.id,**declarations),payload.requested_at)
-    record=ClockCorrection(id=uuid4(),client_id=payload.client_id,user_id=user.id,day=payload.day,kind=payload.kind,record_id=row.id if row else None,segment=row.segment if row else payload.segment,requested_at=payload.requested_at,reason=payload.reason,evidence=payload.evidence,declarations=declarations,original=clock_state(row) if row else {'planned_shift':jsonable_encoder(shift)},status='pending',history=[{'action':'submitted','actor_id':str(user.id),'actor_name':user.full_name or user.username,'at':now().isoformat(),'request':values}],created_at=now())
+    record=ClockCorrection(id=uuid4(),client_id=payload.client_id,user_id=user.id,day=payload.day,kind=payload.kind,record_id=None if source and source.status=='pending' else row.id if row else None,segment=row.segment if row else payload.segment,requested_at=payload.requested_at,reason=payload.reason,evidence=payload.evidence,declarations=declarations,original=clock_state(row) if row else {'planned_shift':jsonable_encoder(shift)},status='pending',history=[{'action':'submitted','actor_id':str(user.id),'actor_name':user.full_name or user.username,'at':now().isoformat(),'request':values}],created_at=now())
     if editing is not None:
         before=editing.history[-1].get('request',editing.history[0]['request'])
         for key in ('day','kind','record_id','segment','requested_at','reason','evidence','declarations','original'):
@@ -167,6 +212,9 @@ def submit(db,user,payload,editing=None):
         editing.history=[*editing.history,{'action':'updated','actor_id':str(user.id),'actor_name':user.full_name or user.username,'at':now().isoformat(),'before_request':before,'request':values}]
         record=editing
     else:db.add(record)
+    if returned:
+        returned.status='resubmitted'
+        returned.history=[*returned.history,{'action':'resubmitted','actor_id':str(user.id),'actor_name':user.full_name or user.username,'at':now().isoformat(),'new_request_id':str(record.id)}]
     try:
         events=notify(db,user,record.id,f'{"补卡申请已修改" if editing is not None else "待确认补卡"} · {user.full_name or user.username}',f'{payload.day} 补{"上班" if payload.kind=="in" else "下班"}打卡，申请时间：{payload.requested_at.isoformat()}。原因：{payload.reason}。请到人事管理－考勤管理－补卡与跨日记录确认。')
         db.commit()
@@ -190,8 +238,52 @@ def update(db,user,uid,payload):
     return submit(db,user,values,editing=row)
 
 
+def shift_policy(value):
+    value=value or {}
+    return {key:value.get(key,False if key in ('flexible','home_office_day','home_rotation','multiple_clock_sessions','clock_pairs_unrestricted') else None) for key in ('code','periods','effective_periods','flexible','home_office_day','home_rotation','multiple_clock_sessions','clock_pairs_unrestricted','night_duty')}
+
+
+class ConfirmationWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    expected_current_shift:dict|None=None
+
+
+def require_unchanged_clock(row,original,expected_shift):
+    current=clock_state(row) if row else {}
+    if not row or any(current.get(key)!=original.get(key) for key in ('id','check_in','check_out','confirmations')):raise HTTPException(409,'原打卡时间或确认信息已变化，请退回核对后重新申请，未覆盖现有记录')
+    if shift_policy(current.get('shift'))!=shift_policy(original.get('shift')):
+        if current['shift']!=expected_shift:raise HTTPException(409,{'code':'shift_changed','message':'打卡时间未变，但班次核算规则已变化，请核对当前班次或退回修改','current_shift':current['shift'],'original_shift':original.get('shift')})
+
+
+class DecisionWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    action:Literal['returned','rejected']
+    reason:str=Field(min_length=1,max_length=2000)
+    @field_validator('reason')
+    @classmethod
+    def nonempty(cls,value):
+        if not value.strip():raise ValueError('请填写退回／驳回原因')
+        return value.strip()
+
+
+def decide(db,user,uid,payload):
+    require_hr(db,user);require_ready(db)
+    row=db.query(ClockCorrection).filter_by(id=uid).with_for_update().populate_existing().first()
+    if not row:raise HTTPException(404,'补卡申请不存在')
+    if row.status!='pending':raise HTTPException(409,'只能处理待确认申请，请刷新记录')
+    row.status=payload.action
+    row.history=[*row.history,{'action':payload.action,'actor_id':str(user.id),'actor_name':user.full_name or user.username,'at':now().isoformat(),'before':{'status':'pending'},'after':{'status':payload.action},'reason':payload.reason}]
+    person=db.get(AppUser,row.user_id)
+    try:
+        events=notify(db,person,row.id,'补卡已退回修改' if payload.action=='returned' else '补卡已驳回',f'{row.day} 补卡处理结果：{payload.reason}。请到我的补卡与跨日记录查看。',True)
+        db.commit()
+    except Exception:db.rollback();raise
+    publish(events)
+    return {'message':'已退回修改' if payload.action=='returned' else '已驳回','record':serialize(db,row)}
+
+
 @calculation_scope
-def confirm(db,user,uid):
+def confirm(db,user,uid,expected_current_shift=None):
     import attendance_clock as clock
     import attendance_service as service
     require_hr(db,user);require_ready(db)
@@ -199,24 +291,40 @@ def confirm(db,user,uid):
     if not request:raise HTTPException(404,'补卡申请不存在')
     if request.status=='cancelled':raise HTTPException(409,'该申请已撤回')
     if request.status=='confirmed':return {'message':'已有行政人员确认，请勿重复确认','record':serialize(db,request)}
+    if request.status!='pending':raise HTTPException(409,'该申请已处理，不能再确认')
     person=db.get(AppUser,request.user_id);clock.lock(db,person)
-    row=db.query(Clock).filter_by(id=request.record_id).with_for_update().populate_existing().first() if request.record_id else None
-    if request.record_id and (not row or clock_state(row)!=request.original):raise HTTPException(409,'原打卡记录已变化，请重新核对并申请，未覆盖现有记录')
+    source_id=(request.declarations or {}).get('check_in_correction_id')
+    source=linked_check_in(db,person,UUID(source_id),request.day) if source_id else None
+    if source:
+        if source.status!='confirmed':raise HTTPException(409,'请先确认关联的补上班申请，再确认本次补下班申请')
+        if not source.record_id or source.segment!=request.segment:raise HTTPException(409,'关联上班记录已变化，请重新核对并申请')
+        row=db.query(Clock).filter_by(id=source.record_id,user_id=person.id).with_for_update().populate_existing().first()
+        expected=request.original if request.record_id else next((event['after'] for event in reversed(source.history) if event.get('action')=='confirmed'),None)
+        require_unchanged_clock(row,expected or {},expected_current_shift)
+    else:row=None
+    if not source:row=db.query(Clock).filter_by(id=request.record_id).with_for_update().populate_existing().first() if request.record_id else None
+    if request.record_id and not source:require_unchanged_clock(row,request.original,expected_current_shift)
     if not row:
         if db.query(Clock.id).filter_by(user_id=person.id,day=request.day,segment=request.segment).first():raise HTTPException(409,'该组已产生打卡，请重新核对并申请')
         shift=service.shift_for(db,person,request.day)
-        if not shift or jsonable_encoder(shift)!=request.original.get('planned_shift'):raise HTTPException(409,'原日期班次已变化，暂不能确认')
+        if not shift:raise HTTPException(409,'原日期已无有效班次，请退回申请并由行政核对排班')
+        if shift_policy(shift)!=shift_policy(request.original.get('planned_shift')):
+            if jsonable_encoder(shift)!=expected_current_shift:raise HTTPException(409,{'code':'shift_changed','message':'原日期班次已变化，请核对当前班次并明确确认按新班次计算，或退回修改','current_shift':jsonable_encoder(shift),'original_shift':request.original.get('planned_shift')})
+            request.history=[*request.history,{'action':'shift_reviewed','actor_id':str(user.id),'actor_name':user.full_name or user.username,'at':now().isoformat(),'before':request.original.get('planned_shift'),'after':jsonable_encoder(shift)}]
         completed=db.query(Clock).filter(Clock.user_id==person.id,Clock.day==request.day,Clock.check_out.isnot(None)).all()
         policy=clock.clock_shift({**shift,**clock.home_office_day(db,person,request.day),**start_override(db,person,request.day,request.segment),'dinner_already_deducted':any(clock.serialize(item).get('dinner_deduction_minutes',0)>0 for item in completed)})
         row=Clock(id=uuid4(),user_id=person.id,day=request.day,segment=request.segment,check_in=request.requested_at,shift_snapshot=clock.snapshot(policy,request.segment),confirmations={});db.add(row);db.flush()
     # 不允许补卡与本人的其他工作组重叠，避免重复累计加班。
     left=service.stamp(request.requested_at) if request.kind=='in' else service.stamp(row.check_in)
     right=service.stamp(row.check_out) if request.kind=='in' and row.check_out else service.stamp(request.requested_at) if request.kind=='out' else None
-    bound=right or left
-    for other in db.query(Clock).filter(Clock.user_id==person.id,Clock.id!=row.id,Clock.check_in<=bound,or_(Clock.check_out.is_(None),Clock.check_out>left)).all():
+    if request.kind=='in' and right is None:
+        linked=db.query(ClockCorrection).filter_by(user_id=person.id,day=request.day,kind='out',status='pending',segment=request.segment).all()
+        ends=[service.stamp(item.requested_at) for item in linked if (item.declarations or {}).get('check_in_correction_id')==str(request.id)]
+        if ends:right=min(ends)
+    for other in db.query(Clock).filter(Clock.user_id==person.id,Clock.id!=row.id,Clock.check_in<=(right or left),or_(Clock.check_out.is_(None),Clock.check_out>left)).all():
         a=service.stamp(other.check_in);b=service.stamp(other.check_out) if other.check_out else None
         overlap=(left<b and right>a if b is not None else left<=a<right) if right is not None else (a<=left<b if b is not None else a==left)
-        if overlap:raise HTTPException(409,'补卡时段与其他打卡组重叠，请核对后再申请')
+        if overlap:raise HTTPException(409,f'补卡时段与其他打卡组重叠：{other.day} 第{other.segment+1}组。请核对后退回修改；漏打上下班时请先提交关联的补下班申请。')
     extra_events=[]
     if request.kind=='in':row.check_in=request.requested_at;row.confirmations={**row.confirmations,**{key:value for key,value in request.declarations.items() if key in ('early_work_confirmed','breakfast_after_eating')},'correction_id':str(request.id),'breakfast_notice_accepted':True}
     else:
@@ -242,6 +350,9 @@ def listing(db,user,company=False):
     legacy=db.query(AttendanceDay).filter_by(user_id=user.id).order_by(AttendanceDay.day.desc()).limit(100).all() if not company else []
     occupied={row.day for row in clocks}
     record_values=[clock_state(row)|{'day':row.day,'segment':row.segment} for row in clocks]+[clock_state(row)|{'day':row.day,'segment':0} for row in legacy if row.day not in occupied]
+    if not company:
+        occupied_groups={(row.day,row.segment) for row in clocks}|{(row.day,0) for row in legacy}
+        record_values.extend({'id':f'correction:{row.id}','correction_id':row.id,'pending_correction':True,'day':row.day,'segment':row.segment,'check_in':row.requested_at,'check_out':None,'shift':pending_check_in_clock(db,user,row).shift_snapshot} for row in rows if row.kind=='in' and row.status=='pending' and not row.record_id and row.original.get('planned_shift') and (row.day,row.segment) not in occupied_groups)
     adjustments=db.query(AttendanceStartAdjustment,AppUser.full_name,AppUser.username,Clock.check_in,Clock.check_out).join(AppUser,AppUser.id==AttendanceStartAdjustment.user_id).join(Clock,Clock.id==AttendanceStartAdjustment.source_clock_id).order_by(AttendanceStartAdjustment.created_at.desc()) if adjustments_ready(db) else None
     if adjustments is not None and not company:adjustments=adjustments.filter(AttendanceStartAdjustment.user_id==user.id)
     return api_time({'items':[serialize(db,row) for row in rows],'clock_records':record_values,'adjustments':[{'id':row.id,'user_id':row.user_id,'name':name or username,'check_in':check_in,'check_out':check_out,'day':row.day,'next_start':row.next_start,'reason':row.reason,'history':row.history,'created_at':row.created_at} for row,name,username,check_in,check_out in adjustments.limit(500).all()] if adjustments is not None else []})
@@ -323,10 +434,16 @@ def request_correction(payload:CorrectionWrite,request:Request,db=Depends(get_db
     if not desktop_request(request):raise HTTPException(403,'补卡请使用电脑端')
     return submit(db,user,payload)
 @router.post('/{uid}/confirm')
-def confirm_correction(uid:UUID,request:Request,db=Depends(get_db),user=Depends(get_current_user)):
+def confirm_correction(uid:UUID,request:Request,payload:ConfirmationWrite|None=None,db=Depends(get_db),user=Depends(get_current_user)):
     from attendance_service import desktop_request
     if not desktop_request(request):raise HTTPException(403,'确认补卡请使用电脑端')
-    return confirm(db,user,uid)
+    return confirm(db,user,uid,payload.expected_current_shift if payload else None)
+
+@router.post('/{uid}/decision')
+def decide_correction(uid:UUID,payload:DecisionWrite,request:Request,db=Depends(get_db),user=Depends(get_current_user)):
+    from attendance_service import desktop_request
+    if not desktop_request(request):raise HTTPException(403,'处理补卡请使用电脑端')
+    return decide(db,user,uid,payload)
 
 @router.put('/{uid}')
 def update_correction(uid:UUID,payload:CorrectionUpdate,request:Request,db=Depends(get_db),user=Depends(get_current_user)):

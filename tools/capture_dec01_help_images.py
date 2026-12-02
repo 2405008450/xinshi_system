@@ -41,13 +41,16 @@ def capture_mother():
     ])
 
 
-def capture_finance():
+def capture_finance(capture_pending=False):
     compiled=urlopen(BASE+'/src/main.js').read().decode()
     vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',compiled).group(1)
     html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/theme.css"><div id="app" style="padding:20px;max-width:1250px"></div><script type="module">
     import {createApp,h} from VUE;import Workspace from '/src/components/common/CustomerStatementWorkspace.vue';import Tax from '/src/components/common/InvoiceTaxGuidance.vue';import AppForm from '/src/components/common/AppForm.vue';import Dialog from '/src/components/common/DraggableFormDialog.vue';
     const tax=location.search.includes('tax');createApp({render:()=>h('main',[h('h2',tax?'财务管理 · 发票':'财务管理 · 对账单'),h('p','帮助演示，非真实客户及账户资料'),tax?h(Tax):h(Workspace,{clientId:'demo-client',billingMonth:'2026-12',lockMonth:true})])}).component('AppForm',AppForm).component('DraggableFormDialog',Dialog).mount('#app')</script>'''.replace('VUE',json.dumps(vue))
     statement=dict(company='演示公司',subject_key='guangzhou',title='对账单',client_name='演示客户',month='2026-12',months=['2026-12'],rows=[],totals={},pending=[],settings={'bank_name':'演示银行（非真实账户）','account_name':'演示公司','account_number':'0000（演示）'},tax_included=False)
+    if capture_pending:
+        statement['rows']=[dict(order_no='TP-261201-001',line_id='demo-1',task_ids=[],project_name='演示翻译项目',received_date='2026-12-01',language_pair='中文→英语',quantity=None,unit_price='0.25',unit_size=1,currency='CNY',subtotal=None,basis='客户统计·字符数',remarks=''),dict(order_no='TP-261201-002',line_id='demo-2',task_ids=[],project_name='已补录项目（旧单据示例）',received_date='2026-12-01',language_pair='中文→英语',quantity='1000',unit_price='0.25',unit_size=1,currency='CNY',subtotal=None,basis='我司统计·字数',remarks='')]
+        statement['pending']=['TP-261201-001：金额待补录','TP-261201-002：金额待补录']
     board=dict(id='demo-board',name='12月演示对账单',month='2026-12',months=['2026-12'],status='draft',period_number=1,statement=statement,position={'x':0,'y':0,'width':1100,'height':650})
     state=dict(client_id='demo-client',revision=1,documents=[board],payload={'tasks':{},'boards':[board]},pending_tasks=[],capabilities={'edit_content':True},private_settings_available=True)
     def api(route):
@@ -63,6 +66,18 @@ def capture_finance():
         errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
         page.goto(BASE+'/dec01-finance-help')
         button=page.get_by_role('button',name='更新账户/印章',exact=True);expect(button).to_be_visible()
+        if capture_pending:
+            notice=page.get_by_label('对账单待补原因');expect(notice).to_contain_text('2 行金额待补')
+            expect(notice).to_contain_text('所选计价口径的工作量未登记')
+            expect(notice).to_contain_text('可能尚未更新单据快照')
+            notice.locator('summary').click();expect(notice).to_contain_text('母子结构变化')
+            page.screenshot(path=str(OUT/'statement-pending-reasons.png'),animations='disabled')
+            assert page.locator('.statement-print-source .statement-pending-notice').count()==0
+            page.get_by_role('button',name='最大化查看对账单：12月演示对账单').click()
+            expect(page.locator('.statement-maximized-view').get_by_label('对账单待补原因')).to_be_visible()
+            assert not errors,errors
+            browser.close()
+            return
         page.locator('#app').screenshot(path=str(OUT/'statement-materials-entry.png'),animations='disabled')
         page.get_by_role('button',name=re.compile('对账单主体')).click()
         expect(page.get_by_role('menuitem',name='上海分公司',exact=True)).to_be_visible()

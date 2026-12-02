@@ -37,7 +37,7 @@ def shift_for(db,user,day):
     return shifts_for(db,[user],day).get(str(user.id))
 
 
-def shifts_for(db,users,day,*,schedule=None):
+def shifts_for(db,users,day,*,schedule=None,include_temporary=True):
     """与单人考勤共用班次优先级，批量查询不随候选人数增加。"""
     # 自然工作日及显式安排周末值班的日期适用班次；不将报告 07:00 换日规则套到考勤。
     import weekend_duty
@@ -65,7 +65,7 @@ def shifts_for(db,users,day,*,schedule=None):
     fixed_entries={entry['user_id']:entry for entry in fixed_shift.effective(db,[],day-timedelta(days=day.weekday()),weekly=True,for_schedule=False,context=schedule)}
     shifts={row['code']:row for row in monthly.SHIFTS+fixed_shift.FIXED_ONLY_SHIFTS}
     from employee_identity import trainee_ids
-    trainees=schedule.trainee_ids if schedule is not None else trainee_ids(db,[person.id for person in users])
+    trainees=schedule.trainees([person.id for person in users], day) if schedule is not None else trainee_ids(db,[person.id for person in users],day)
     result={}
     for user in users:
         uid=str(user.id)
@@ -81,9 +81,18 @@ def shifts_for(db,users,day,*,schedule=None):
             result[uid]={'code':'weekend_duty','label':'周末值班','periods':['09:30–12:00','13:30–18:00'],
                          'department':duty['department'],'weekend_duty':True,'fixed':bool(duty.get('fixed')),
                          'home_office_day':bool(entry and entry.get('home_office_day')),
-                         'home_rotation':bool(entry and entry.get('home_rotation'))}
+                         'home_rotation':bool(entry and entry.get('home_rotation')),'dinner_exempt':False}
         if uid in result and user.id in trainees:
             result[uid]['dinner_exempt'] = True
+            if day.weekday() >= 5 and uid in duty_ids:
+                result[uid].update(code='trainee_weekend', label='管培生周末值班',
+                                   periods=['09:20–12:00', '13:30–19:00'])
+    from attendance_temporary_shift import effective_shifts as temporary_shifts
+    if include_temporary:
+        rows = schedule.temporary_shifts.get(day, {}).values() if schedule is not None else None
+        result = temporary_shifts(db, day, result, [person.id for person in users], rows=rows)
+    for person in users:
+        uid = str(person.id)
         if uid in night_entries:result[uid]=night.decorate(result.get(uid),night_entries[uid])
     from attendance_delay_start import apply_delay, effective_shifts
     if schedule is not None:
@@ -139,9 +148,14 @@ def metrics(row,leaves=()):
     result.update(overtime_minutes=round(max(0,actual-required)/60,2),lunch_deducted_minutes=round(overlap(check_in,check_out,*breaks[0])/60,2))
     return result
 
-def serialize_day(row,leaves=()):
+def serialize_day(row,leaves=(),*,lunch_credit=None):
     row=project(row)
-    return api_time({'id':str(row.id),'user_id':str(row.user_id),'day':row.day.isoformat(),'check_in':row.check_in,'check_out':row.check_out,'shift':row.shift_snapshot,**metrics(row,leaves)})
+    values=metrics(row,leaves)
+    if row.shift_snapshot.get('flexible') and row.check_out:
+        from attendance_flexible import overtime
+        result=overtime(row,leaves,[row],lunch_credit=lunch_credit)
+        values.update(overtime_minutes=result['net'],raw_overtime_minutes=result['raw'],overtime_net_minutes=result['net'],effective_work_minutes=result['effective_minutes'],work_minutes=result['effective_minutes'],daily_overtime_threshold_minutes=result['threshold_minutes'])
+    return api_time({'id':str(row.id),'user_id':str(row.user_id),'day':row.day.isoformat(),'check_in':row.check_in,'check_out':row.check_out,'shift':row.shift_snapshot,**values})
 
 def auto_check_in(db,user,request):
     # 登录和旧客户端 arrival 只返回提示，不再代替本人完成上班打卡。
@@ -178,9 +192,13 @@ def preview_leave(db,user,payload):
         shift=shift_for(db,user,day)
         periods=intervals(day,shift)
         minutes=round(sum(overlap(left,right,a,b) for a,b in periods)/60,2)
+        if shift and shift.get('flexible'):
+            a=max(left,midnight(day));b=min(right,midnight(day+timedelta(days=1)))
+            lunch=(midnight(day)+timedelta(hours=12),midnight(day)+timedelta(hours=13,minutes=30))
+            minutes=round(min(420 if day.weekday()>=5 else 480,max(0,((b-a).total_seconds()-overlap(a,b,*lunch))/60)),2)
         days.append({'day':day.isoformat(),'shift':shift,'minutes':minutes})
         day+=timedelta(days=1)
-    return {'days':days,'minutes':round(sum(row['minutes'] for row in days),2),'note':'请假时长仅计算班次内时段，已扣除午休及其他班间休息；休息日不计时长。'}
+    return {'days':days,'minutes':round(sum(row['minutes'] for row in days),2),'note':'固定班次按班内时段扣除休息；灵活班次按所选区间扣除午休，工作日每天最多8小时、周末最多7小时。未安排有效班次的休息日不计时长。'}
 
 def create_leave(db,user,payload):
     require_ready(db)
@@ -211,18 +229,22 @@ def create_leave(db,user,payload):
 
 
 @calculation_scope
-def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department='',page=1,limit=50):
+def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department='',page=1,limit=50,date_start=None,date_end=None,user_ids=None):
     require_ready(db)
     if admin:require_hr(db,user)
     if period not in ('week','month'):raise HTTPException(422,'请选择周或月统计')
-    start,end=period_bounds(anchor,period);end_exclusive=end+timedelta(days=1)
+    if (date_start is None)!=(date_end is None):raise HTTPException(422,'请选择完整的考勤日期范围')
+    start,end=(date_start,date_end) if date_start is not None else period_bounds(anchor,period)
+    if start>end or end.year>9998:raise HTTPException(422,'考勤日期范围无效')
+    end_exclusive=end+timedelta(days=1)
     from organization_service import directory
     # 名册及主部门、跨部门使用同一过滤范围；本人接口绝不接受其他人员选择。
     catalog=directory(db,user)
     candidates=catalog['people'] if admin else [person for person in catalog['people'] if person['id']==str(user.id)]
     terms=keyword.casefold().split()
     people={person['id']:person for person in candidates if all(term in f"{person['name']} {person['username']}".casefold() for term in terms)
-            and (not department or any(str(item['id'])==department for item in person['departments']))}
+            and (not department or any(str(item['id'])==department for item in person['departments']))
+            and (not user_ids or person['id'] in {str(value) for value in user_ids})}
     ids=[UUID(uid) for uid in people]
     punches=db.query(AttendanceDay).filter(AttendanceDay.user_id.in_(ids),AttendanceDay.day>=start,AttendanceDay.day<=end).all() if ids else []
     leaves=db.query(EmployeeLeave).filter(EmployeeLeave.employee_id.in_(ids),EmployeeLeave.start_date<midnight(end_exclusive).replace(tzinfo=None),EmployeeLeave.end_date>midnight(start).replace(tzinfo=None)).all() if ids else []
@@ -250,13 +272,21 @@ def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department=
     sessions=[row for row in projected if hasattr(row,'segment')]
     punches=[row for row in projected if not hasattr(row,'segment')]
     session_keys={(row.user_id,row.day) for row in sessions}
+    from work_report_lunch import reports as lunch_reports,credited as lunch_credited
+    groups={}
+    for row in sessions:groups.setdefault((row.user_id,row.day),[]).append(row)
+    for row in punches:
+        if (row.user_id,row.day) not in session_keys:groups[(row.user_id,row.day)]=[row]
+    lunch_values=lunch_reports(db,ids,start,end)
+    lunch_minutes={key:lunch_credited(value,key[1],groups.get(key,[])) for key,value in lunch_values.items()}
     for row in punches:
         if (row.user_id,row.day) in session_keys:continue
         current=item(row.user_id,row.day)
-        current.update(serialize_day(row,[leave for leave in leaves if leave.employee_id==row.user_id]))
+        current.update(serialize_day(row,[leave for leave in leaves if leave.employee_id==row.user_id],lunch_credit=lunch_minutes.get((row.user_id,row.day),(0,0))[1]))
     for row in sessions:
         current=item(row.user_id,row.day)
-        value=serialize_clock(row,[leave for leave in leaves if leave.employee_id==row.user_id])
+        day_key=(row.user_id,row.day)
+        value=serialize_clock(row,[leave for leave in leaves if leave.employee_id==row.user_id],groups[day_key],lunch_credit=lunch_minutes.get(day_key,(0,0))[1])
         entries=current.setdefault('sessions',[]);entries.append(value);entries.sort(key=lambda entry:entry['check_in'])
         current['check_in']=entries[0]['check_in'];current['check_out']=max(entry['check_out'] for entry in entries) if all(entry['check_out'] for entry in entries) else None
         regular=next((entry for entry in entries if not entry['shift'].get('overtime_only')),entries[0])
@@ -272,15 +302,13 @@ def attendance_report(db,user,anchor,period,*,admin=False,keyword='',department=
         for delay in delays:
             current=item(delay.user_id,stamp(delay.requested_start).date())
             current.setdefault('delay_start_requests',[]).append({'requested_start':stamp(delay.requested_start),'reason':delay.reason,'created_at':stamp(delay.created_at)})
-    from work_report_lunch import reports as lunch_reports,credited as lunch_credited
-    lunch_values=lunch_reports(db,ids,start,end)
-    clock_rows=[*sessions,*[row for row in punches if (row.user_id,row.day) not in session_keys]]
     for (uid,day),value in lunch_values.items():
         current=item(uid,day)
-        reported,credited=lunch_credited(value,day,[row for row in clock_rows if row.user_id==uid and row.day==day])
+        reported,credited=lunch_minutes[(uid,day)]
         original_lunch=current.get('lunch_deducted_minutes',0)
-        current['raw_overtime_minutes']=current.get('raw_overtime_minutes',current['overtime_minutes'])+credited
-        current['overtime_minutes']+=credited
+        if not current.get('shift',{}).get('flexible'):
+            current['raw_overtime_minutes']=current.get('raw_overtime_minutes',current['overtime_minutes'])+credited
+            current['overtime_minutes']+=credited
         current.update(lunch_reported_minutes=reported,lunch_overtime_minutes=credited,lunch_original_deducted_minutes=original_lunch,lunch_deducted_minutes=max(0,original_lunch-credited),lunch_projects=value['projects'])
     from attendance_clock import monthly_balances
     balances=[{**value,'name':people[value['user_id']]['name']} for value in monthly_balances(db,ids,start,end)]

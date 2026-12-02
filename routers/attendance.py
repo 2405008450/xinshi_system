@@ -9,8 +9,32 @@ import home_office_service as home
 import attendance_delay_start as delay
 import attendance_comp_time as comp_time
 import attendance_annual_leave as annual
+import attendance_temporary_shift as temporary_shift
 
 router=APIRouter(prefix='/attendance',tags=['attendance'])
+
+@router.get('/export')
+def export_attendance(anchor:date,period:str='month',company:bool=True,keyword:str='',department:str='',date_start:date|None=None,date_end:date|None=None,user_ids:list[UUID]|None=Query(default=None),db=Depends(get_db),user=Depends(get_current_user)):
+    from fastapi.responses import Response
+    from attendance_export import workbook
+    from hr_access import require_hr
+    require_hr(db,user)
+    return Response(workbook(db,user,anchor,period,True,keyword,department,date_start=date_start,date_end=date_end,user_ids=user_ids),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':f'attachment; filename="attendance-{date_start or anchor}-{date_end or period}.xlsx"'})
+
+@router.get('/export-directory')
+def export_directory(db=Depends(get_db),user=Depends(get_current_user)):
+    from hr_access import require_hr
+    from organization_service import directory
+    require_hr(db,user)
+    catalog=directory(db,user)
+    return {'departments':catalog['items'],'people':catalog['people']}
+
+@router.get('/temporary-shift')
+def temporary_shift_mine(day:date,db=Depends(get_db),user=Depends(get_current_user)):return temporary_shift.overview(db,user,day)
+
+@router.post('/temporary-shift')
+def temporary_shift_save(payload:temporary_shift.ShiftWrite,request:Request,db=Depends(get_db),user=Depends(get_current_user)):
+    return temporary_shift.submit(db,user,payload) if service.desktop_request(request) else reject_mobile()
 
 @router.get('/annual-leave')
 def annual_mine(year:int=Query(ge=2000,le=9998),db=Depends(get_db),user=Depends(get_current_user)):return annual.overview(db,user,year)

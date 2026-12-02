@@ -101,7 +101,9 @@ def import_legacy(db,user,day):
     return []
 
 
-def serialize(row,leaves=()):
+def serialize(row,leaves=(),day_sessions=None,*,lunch_credit=None):
+    from sqlalchemy.orm import object_session
+    db=object_session(row) if hasattr(row,'_sa_instance_state') else None
     row=project(row)
     import attendance_service as service
     if row.confirmations.get('legacy_completed'):return {**service.serialize_day(row,leaves),'segment':row.segment,'confirmations':row.confirmations}
@@ -128,6 +130,13 @@ def serialize(row,leaves=()):
         if breakfast:details.append({'reason':'早餐前打卡，早餐抵扣并记违纪一次','minutes':breakfast,'kind':'deduction'})
         if dinner:details.append({'reason':'本人确认已用晚餐','minutes':dinner,'kind':'deduction'})
         if invalid:details.append({'reason':row.confirmations.get('invalid_reason','无效工作时间'),'minutes':invalid,'kind':'deduction'})
+        if row.shift_snapshot.get('flexible') and not row.shift_snapshot.get('overtime_only'):
+            from attendance_flexible import overtime
+            value=overtime(row,leaves,day_sessions,db=db,lunch_credit=lunch_credit)
+            raw=value['raw'];net=value['net']
+            result.update(effective_work_minutes=value['effective_minutes'],daily_overtime_threshold_minutes=value['threshold_minutes'])
+            result['lunch_deducted_minutes']=round(service.overlap(left,right,service.midnight(row.day)+timedelta(hours=12),service.midnight(row.day)+timedelta(hours=13,minutes=30))/60,2)
+            details=[{'reason':f"灵活班次同日合并有效工时，超过{value['threshold_minutes']//60}小时的本组新增加班",'minutes':net,'kind':'credit'},*details[2:]]
         result.update(early_overtime_minutes=early_count,raw_overtime_minutes=raw,breakfast_deduction_minutes=breakfast,dinner_deduction_minutes=dinner,invalid_deduction_minutes=invalid,violation_count=int(breakfast>0),overtime_minutes=net,overtime_net_minutes=net,deduction_details=details)
     return api_time({'id':str(row.id),'user_id':str(row.user_id),'day':row.day.isoformat(),'segment':row.segment,'check_in':row.check_in,'check_out':row.check_out,'shift':row.shift_snapshot,'confirmations':row.confirmations,'requires_dinner_confirmation':bool(not row.check_out and dinner_confirmation_required(row.day,now())),**result})
 
@@ -275,20 +284,25 @@ def monthly_balances(db,ids,start,end):
     legacy=db.query(AttendanceDay).filter(AttendanceDay.user_id.in_(ids),AttendanceDay.day>=left,AttendanceDay.day<right).all()
     leaves=db.query(EmployeeLeave).filter(EmployeeLeave.employee_id.in_(ids),EmployeeLeave.start_date<service.midnight(right).replace(tzinfo=None),EmployeeLeave.end_date>service.midnight(left).replace(tzinfo=None)).all()
     clock_rows=project_rows(db,[*sessions,*[row for row in legacy if (row.user_id,row.day) not in occupied]])
+    from work_report_lunch import reports as lunch_reports,credited as lunch_credited
+    groups={}
+    for row in clock_rows:groups.setdefault((row.user_id,row.day),[]).append(row)
+    credits={key:lunch_credited(report,key[1],groups.get(key,[]))[1]
+             for key,report in lunch_reports(db,ids,left,right-timedelta(days=1)).items()}
     values={}
     for row in clock_rows:
         if not row.check_out:continue
         key=(str(row.user_id),row.day.strftime('%Y-%m'))
         value=values.setdefault(key,{'user_id':key[0],'month':key[1],'raw_minutes':0,'deduction_minutes':0,'net_minutes':0})
         own_leaves=[leave for leave in leaves if leave.employee_id==row.user_id]
-        result=serialize(row,own_leaves) if hasattr(row,'segment') else service.serialize_day(row,own_leaves)
+        day_key=(row.user_id,row.day)
+        result=serialize(row,own_leaves,groups[day_key],lunch_credit=credits.get(day_key,0)) if hasattr(row,'segment') else service.serialize_day(row,own_leaves,lunch_credit=credits.get(day_key,0))
         deductions=sum(result.get(field,0) for field in ('breakfast_deduction_minutes','dinner_deduction_minutes','invalid_deduction_minutes'))
         value['raw_minutes']+=result.get('raw_overtime_minutes',result['overtime_minutes']);value['deduction_minutes']+=deductions;value['net_minutes']+=result['overtime_minutes']
-    from work_report_lunch import reports as lunch_reports,credited as lunch_credited
-    for (uid,day),report in lunch_reports(db,ids,left,right-timedelta(days=1)).items():
-        _reported,credited=lunch_credited(report,day,[row for row in clock_rows if row.user_id==uid and row.day==day])
+    for (uid,day),credited in credits.items():
         key=(str(uid),day.strftime('%Y-%m'))
-        if credited and key in values:values[key]['raw_minutes']+=credited;values[key]['net_minutes']+=credited
+        flexible=any(row.shift_snapshot.get('flexible') for row in groups.get((uid,day),[]))
+        if credited and key in values and not flexible:values[key]['raw_minutes']+=credited;values[key]['net_minutes']+=credited
     return [{**value,'raw_minutes':round(value['raw_minutes'],2),'deduction_minutes':round(value['deduction_minutes'],2),'net_minutes':round(value['net_minutes'],2),'overtime_minutes':round(max(0,value['net_minutes']),2),'remaining_deduction_minutes':round(max(0,-value['net_minutes']),2)} for value in values.values()]
 
 

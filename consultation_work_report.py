@@ -82,11 +82,14 @@ def submit(db,user,consultation_id,payload):
     capture=dict(consultation.project_intake[CAPTURE_KEY])
     if capture['status']=='completed':return {'report_id':capture['report_id'],'report_date':capture['report_date'],'already_saved':True}
     instant=now();day=report_business_date(instant)
+    client=db.get(Client,consultation.client_id) if consultation.client_id else None
+    client_metadata={'client_id':str(client.id),'client_name':client.client_name or client.client_short_name or '', 'client_short_name':client.client_short_name or ''} if client else {}
     report=db.query(DailyReport).filter_by(user_id=user.id,report_date=day).with_for_update().first()
     if not report:
         report=DailyReport(id=uuid4(),user_id=user.id,report_date=day,status='draft',generated_at=instant.replace(tzinfo=None),created_at=instant.replace(tzinfo=None),updated_at=instant.replace(tzinfo=None))
         db.add(report);db.flush()
     item=DailyReportItem(id=uuid4(),report_id=report.id,source_type='manual',source_id=consultation.id,task_type='项目工作',task_name=payload.task_name,progress_content=payload.progress_content,duration_minutes=payload.duration_minutes,sort_order=max((item.sort_order for item in report.items),default=-1)+1,display_metadata={'report_types':['新咨询对接'],'order_no':payload.order_no,'quantity':payload.quantity,'quantity_unit':payload.quantity_unit,'source':'consultation_handoff','consultation_id':str(consultation.id),'consultation_code':consultation.consultation_code,'added_at':instant.isoformat(),'_feedback_key':capture['item_key']})
+    item.display_metadata={**item.display_metadata,**client_metadata}
     report.items.append(item)
     report.updated_at=instant.replace(tzinfo=None)
     # 追加与修订不同：既有工作项、确认状态和修订记录均不改写。

@@ -2319,3 +2319,5 @@ app.include_router(statement_reorganization_router)
 # 本项目内置文件统计，不依赖外部统计服务。
 from routers.document_word_counts import router as document_word_count_router
 app.include_router(document_word_count_router)
+from system_change_audit import router as system_change_audit_router
+app.include_router(system_change_audit_router)

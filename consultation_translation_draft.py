@@ -104,21 +104,18 @@ def rows(intake,number='临时订单'):
 def require_ready(intake):
     from translation_file_name_rules import normalize_single_file_name
     draft=normalize((intake or {}).get(KEY))
-    if not draft or not draft['source_path'].strip() or not draft['source_file_name'].strip() or not draft['extracted']:
-        raise ValueError(PREPARE_MESSAGE)
-    if draft['mode']=='folder' and not draft['folder_import']:raise ValueError(PREPARE_MESSAGE)
-    if draft['folder_import']:
+    if not draft:raise ValueError('请填写单文件临时订单项目名称，或读取文件夹提取至少两个文件名后再确认建项')
+    if draft['mode']=='single':
+        if not draft['source_file_name'].strip():raise ValueError('请填写单文件临时订单的项目名称，或提取文件名后再确认建项')
+        normalize_single_file_name(draft['source_file_name'],allow_missing_extension=True)
+    else:
+        if not draft['source_path'].strip():raise ValueError('请填写原文路径，并读取文件夹提取至少两个文件名后再确认建项')
+        plan=draft['folder_import']
+        if not draft['extracted'] or not plan or sum(len(entry['files']) for entry in plan['entries'])<2:
+            raise ValueError('请读取文件夹并提取至少两个文件名；只有一个文件时，请切换到单文件临时订单')
         from translation_folder_orders import folder_root_name
-        if draft['folder_import']['root_path'].rstrip('\\/')!=draft['source_path'].rstrip('\\/') or folder_root_name(draft['source_path'])!=draft['source_file_name']:
+        if plan['root_path'].rstrip('\\/')!=draft['source_path'].rstrip('\\/') or folder_root_name(draft['source_path'])!=draft['source_file_name']:
             raise ValueError('原文路径与已提取的根文件夹不一致，请重新读取路径')
-    if draft['mode']=='single':normalize_single_file_name(draft['source_file_name'])
-    if not draft['customer_type']:raise ValueError('请先在新咨询新增/编辑窗口选择客户类型')
-    matrix=WordCountCreateMatrix.model_validate(intake.get('word_count_matrix') or {}).model_dump()
-    children=rows({**intake,KEY:draft})
-    parents={row.sub_order_no.rsplit('.',1)[0] for row in children}
-    matrices=[row.word_count_matrix for row in children if row.sub_order_no not in parents] if children else [matrix]
-    if not matrices or any(not any(value is not None for values in metric.values() if isinstance(values,dict) for value in values.values()) for metric in matrices):
-        raise ValueError('请先在新咨询新增/编辑窗口补齐每个文件的工作量，自动提取失败的项目可人工填写后再建项')
     return draft
 
 
@@ -132,6 +129,7 @@ def project_values(intake):
     for key in ('service_content','language_pair','customer_deadline_time','file_type_secondary','priority','customer_requirement_professional','customer_requirement_special'):
         if key in intake:values[key]=intake[key]
     if draft['folder_import']:values['initial_folder_import']=draft['folder_import']
+    if draft['customer_type'] is None:values.pop('customer_type',None)
     return values
 
 
@@ -139,7 +137,7 @@ def attach_conversion(db,consultation,project,actor):
     from models import ProjectFile,TranslationSubOrder
     draft=(consultation.project_intake or {}).get(KEY)
     if not draft or draft.get('conversion'):return
-    if not db.query(ProjectFile.id).filter_by(translation_project_id=project.id).first():
+    if draft['source_path'].strip() and not db.query(ProjectFile.id).filter_by(translation_project_id=project.id).first():
         db.add(ProjectFile(translation_project_id=project.id,file_name=draft['source_file_name'],storage_path=draft['source_path'],uploaded_by=actor))
     db.flush()
     root_number=temporary_number(consultation.consultation_code)

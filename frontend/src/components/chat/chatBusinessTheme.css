@@ -1,9 +1,9 @@
-/* 会话区域专用配色：深黑灰正文、深蓝灰操作、蓝灰辅助文字；保留业务状态和自定义分组标识。 */
+/* 会话区域：保留简约蓝白方案的浅蓝背景，正文与操作使用深灰蓝；保留业务状态和分组标识。 */
 .project-chat-dock {
   --chat-navy: #111827;
   --chat-blue: #334155;
   --chat-teal: #475569;
-  --chat-line: #e2e8f0;
+  --chat-line: #c9ddeb;
   --color-text-primary: #111827;
   --color-text-secondary: #475569;
   --color-text-muted: #64748b;
@@ -14,74 +14,74 @@
   --color-primary: #334155;
   --color-primary-hover: #1e293b;
   --color-primary-active: #0f172a;
-  --color-primary-soft: #e2e8f0;
+  --color-primary-soft: #deeeff;
   --el-color-primary: #334155;
   --el-color-primary-light-3: #64748b;
   --el-color-primary-light-5: #94a3b8;
-  --el-color-primary-light-7: #cbd5e1;
-  --el-color-primary-light-8: #e2e8f0;
-  --el-color-primary-light-9: #f8fafc;
+  --el-color-primary-light-7: #c4dff4;
+  --el-color-primary-light-8: #d5e9fa;
+  --el-color-primary-light-9: #f4f9ff;
   --el-color-primary-dark-2: #1e293b;
 }
 
 body .project-chat-dock .chat-workspace__header,
 body .project-chat-dock .project-chat-window__header {
-  background: #f8fafc;
-  border-bottom-color: #e2e8f0;
-  box-shadow: inset 0 3px 0 var(--chat-group-accent,#94a3b8);
+  background: #f4f9ff;
+  border-bottom-color: #c9ddeb;
+  box-shadow: inset 0 3px 0 var(--chat-group-accent,#91b9dd);
   color: #111827;
 }
 body .project-chat-dock .chat-workspace__heading strong,
 body .project-chat-dock .project-chat-window__title-row strong { color: #111827; }
-body .project-chat-dock .chat-workspace__rail { background: #f1f5f9; border-right-color: #e2e8f0; }
+body .project-chat-dock .chat-workspace__rail { background: #e4f0fb; border-right-color: #c9ddeb; }
 body .project-chat-dock .chat-workspace__rail button { color: #475569; }
-body .project-chat-dock .chat-workspace__rail button:hover { background: #e2e8f0; color: #334155; }
-body .project-chat-dock .chat-workspace__rail button.is-active { background: #e2e8f0; color: #1e293b; box-shadow: inset 3px 0 0 #334155; }
-body .project-chat-dock .chat-workspace__user-avatar { background: #e2e8f0; color: #475569; border: 1px solid #cbd5e1; }
-body .project-chat-dock .chat-workspace__sessions { background: #ffffff; border-right-color: #e2e8f0; }
+body .project-chat-dock .chat-workspace__rail button:hover { background: #d8eafa; color: #334155; }
+body .project-chat-dock .chat-workspace__rail button.is-active { background: #e1f1ff; color: #1e293b; box-shadow: inset 3px 0 0 #49a5a6; }
+body .project-chat-dock .chat-workspace__user-avatar { background: #c9e0f4; color: #475569; border: 1px solid #cbd5e1; }
+body .project-chat-dock .chat-workspace__sessions { background: #ffffff; border-right-color: #c9ddeb; }
 body .project-chat-dock .chat-workspace__brand { color: #111827; }
-body .project-chat-dock .chat-workspace__annotation-mode { padding: 3px; border-radius: 8px; background: #f8fafc; }
+body .project-chat-dock .chat-workspace__annotation-mode { padding: 3px; border-radius: 8px; background: #f6faff; }
 body .project-chat-dock .chat-workspace__annotation-mode button { border-color: transparent; background: transparent; color: #64748b; }
 body .project-chat-dock .chat-workspace__annotation-mode button.is-active { background: var(--color-primary, #334155); border-color: var(--color-primary, #334155); color: #fff; box-shadow: 0 2px 4px #1c344d14; }
-body .project-chat-dock .chat-workspace__recent-closed { background: #f1f5f9; border-bottom-color: #e2e8f0; }
-body .project-chat-dock .chat-workspace__recent-closed .el-button[aria-pressed="true"] { background: #e2e8f0; color: #1e293b; }
+body .project-chat-dock .chat-workspace__recent-closed { background: #e6f2fd; border-bottom-color: #c9ddeb; }
+body .project-chat-dock .chat-workspace__recent-closed .el-button[aria-pressed="true"] { background: #d2eaff; color: #1e293b; }
 body .project-chat-dock .chat-workspace__session { border: 1px solid transparent; }
-body .project-chat-dock .chat-workspace__session:hover { background: #f1f5f9; border-color: #e2e8f0; }
-body .project-chat-dock .chat-workspace__session.is-pinned { background: #f1f5f9; }
-body .project-chat-dock .chat-workspace__session.is-active { background: var(--chat-group-soft,#f1f5f9); border-color: var(--chat-group-accent,#94a3b8); box-shadow: inset 3px 0 0 var(--chat-group-accent,#94a3b8); }
+body .project-chat-dock .chat-workspace__session:hover { background: #e9f5ff; border-color: #cee5f7; }
+body .project-chat-dock .chat-workspace__session.is-pinned { background: #eaf4fd; }
+body .project-chat-dock .chat-workspace__session.is-active { background: var(--chat-group-soft,#edf5fc); border-color: var(--chat-group-accent,#91b9dd); box-shadow: inset 3px 0 0 var(--chat-group-accent,#91b9dd); }
 body .project-chat-dock .chat-workspace__session.is-active .chat-workspace__session-title strong { color: #111827; }
 body .project-chat-dock .chat-workspace__session.has-unread-mention .chat-workspace__session-title strong { color: #b91c1c; }
-body .project-chat-dock .chat-workspace__avatar { background: #e2e8f0; color: #334155; }
-body .project-chat-dock .chat-workspace__avatar--annotation { background: #e2e8f0; color: #475569; }
-body .project-chat-dock .chat-workspace__avatar--direct { background: #e2e8f0; color: #475569; }
-body .project-chat-dock .chat-session-member-count { background: #f1f5f9; color: #64748b; }
+body .project-chat-dock .chat-workspace__avatar { background: var(--chat-avatar-bg,#d9ecff); color: #334155; }
+body .project-chat-dock .chat-workspace__avatar--annotation { background: var(--chat-avatar-bg,#e0f0ec); color: #475569; }
+body .project-chat-dock .chat-workspace__avatar--direct { background: var(--chat-avatar-bg,#e9e7f2); color: #475569; }
+body .project-chat-dock .chat-session-member-count { background: #e5f1fc; color: #64748b; }
 body .project-chat-dock .chat-folder-tree__heading { color: #64748b; }
-body .project-chat-dock .chat-folder-tree__row.is-active { background: var(--chat-folder-soft,#f1f5f9); border-color: var(--chat-folder-accent,#94a3b8); }
-body .project-chat-dock .chat-folder-tree__row:hover { background: #f1f5f9; }
+body .project-chat-dock .chat-folder-tree__row.is-active { background: var(--chat-folder-soft,#edf5fc); border-color: var(--chat-folder-accent,#91b9dd); }
+body .project-chat-dock .chat-folder-tree__row:hover { background: #eaf5ff; }
 body .project-chat-dock .chat-folder-tree__toggle { color: #475569; }
-body .project-chat-dock .chat-folder-tree__count { background: #f8fafc; color: #64748b; border-color: #e2e8f0; }
+body .project-chat-dock .chat-folder-tree__count { background: #f4f9ff; color: #64748b; border-color: #c9ddeb; }
 body .project-chat-dock .chat-workspace__stage,
 body .project-chat-dock .annotation-group,
-body .project-chat-dock .discussion-chat { background: #f8fafc; }
-body .project-chat-dock .chat-conversation-close-row { background: #f1f5f9; }
+body .project-chat-dock .discussion-chat { background: #f6faff; }
+body .project-chat-dock .chat-conversation-close-row { background: #e0effc; }
 body .project-chat-dock .group-composer,
 body .project-chat-dock .chat-composer--conversation,
 body .project-chat-dock .discussion-chat__composer {
   background: #fff;
-  border-color: #cbd5e1;
+  border-color: #bcd8ee;
   box-shadow: 0 3px 12px #1c344d08;
 }
 body .project-chat-dock .group-composer:focus-within,
 body .project-chat-dock .chat-composer--conversation:focus-within,
-body .project-chat-dock .discussion-chat__composer:focus-within { border-color: #64748b; box-shadow: 0 0 0 2px #e2e8f0; }
-body .project-chat-dock .discussion-chat__message.is-own .discussion-chat__bubble { background: #f8fafc; border-color: #cbd5e1; }
-body .project-chat-dock .chat-list-pagination { background: #f1f5f9; border-top-color: #e2e8f0; }
-body .project-chat-dock .project-chat-task { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
-body .project-chat-dock .project-chat-task:hover { background: #e2e8f0; }
+body .project-chat-dock .discussion-chat__composer:focus-within { border-color: #6b9ec7; box-shadow: 0 0 0 2px #e0f0ff; }
+body .project-chat-dock .discussion-chat__message.is-own .discussion-chat__bubble { background: #f4f9ff; border-color: #afd1ed; }
+body .project-chat-dock .chat-list-pagination { background: #edf6ff; border-top-color: #c9ddeb; }
+body .project-chat-dock .project-chat-task { background: #f0f8ff; border-color: #b5d5ef; color: #334155; }
+body .project-chat-dock .project-chat-task:hover { background: #deeeff; }
 body .project-chat-dock .chat-workspace__heading>.el-tag,
 body .project-chat-dock .project-chat-window__title-row>.el-tag {
-  --el-tag-bg-color: var(--chat-group-soft,#f1f5f9);
-  --el-tag-border-color: var(--chat-group-accent,#94a3b8);
+  --el-tag-bg-color: var(--chat-group-soft,#edf5fc);
+  --el-tag-border-color: var(--chat-group-accent,#91b9dd);
   --el-tag-text-color: #334155;
 }
 body .project-chat-dock .group-compose-footer .el-button--primary,

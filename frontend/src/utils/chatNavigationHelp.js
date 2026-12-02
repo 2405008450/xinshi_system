@@ -1,8 +1,11 @@
+import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp} from './dec02HelpContent.js'
 import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp} from './workflowNov30Help.js'
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
+import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-01'
+export const chatNavigationHelpUpdatedAt='2026-12-02'
 export const chatNavigationHelpSections=[
+ linkedClockCorrectionHelp,
  {id:'chat-start',group:'入口与目录',title:'帮助入口与四个区域',paragraphs:[
   '系统顶栏收藏夹旁，以及会话分组区收藏夹旁的问号，可打开本帮助；会话设置中也保留入口。支持关键词搜索和目录定位。',
   '从左到右为功能导航区、会话分组区、会话列表区、聊天内容区。拖动分隔线调整宽度，按账号记忆；恢复默认分区可还原宽度。',
@@ -81,5 +84,5 @@ chatNavigationHelpSections.push(translationDeadlineHelpSection)
 chatNavigationHelpSections.push(mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp)
 
 chatNavigationHelpSections.push(
- {id:'chat-window-modes',group:'收藏与窗口',title:'最小化条：全部铺开、完全折叠与部分折叠',steps:['会话处于普通、合并或最大化状态时，点击减号都会收至右下角；打开不同会话再次最小化，会依次从右向左增加小条。重复打开同一会话会恢复原有窗口。','多窗平铺、另开一窗作为一个整体收起，条上列出会话名称及窗口数。恢复时回到收起前的多窗布局。加载尚未完成也不阻止最小化或关闭。','小条旁点击“显示方式”：全部铺开显示所有小条；完全折叠显示数量，点击数量展开名单；部分折叠保留最近若干条，其余放入折叠名单。部分折叠默认保留3条，可改为1～5条。','点击名称恢复，点击×关闭对应会话或整个多窗组；聊天记录保留。显示方式按本浏览器、当前账号记忆。'],tip:'小窗平铺最多6个，中窗平铺最多3个。平铺高度按当前视口分配，消息在各窗口内部滚动。'},
- {id:'chat-desktop-pin',group:'收藏与窗口',title:'图钉：跨软件的桌面置顶会话',paragraphs:['点击会话标题栏图钉，使用支持此能力的桌面版Chrome或Edge打开独立置顶窗口。切换浏览器标签页、切到其他软件时，置顶会话仍可显示；不支持的浏览器会明确提示。','使用HTTPS或localhost访问。浏览器最多保留一个这种置顶窗口；再次固定不同会话会切换其内容。窗口继续沿用当前账号与会话权限，不会给其他人增加权限。','置顶窗口中的最小化可将会话收入原页面右下角；关闭置顶只关闭这个桌面窗口。关闭或刷新来源标签页、关闭浏览器或退出登录时，置顶窗口也会关闭。'],tip:'图钉与右上角还原按钮不同：图钉打开桌面置顶窗口；还原只是恢复网页内会话窗口大小。'})
+ chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,
+ {id:'chat-desktop-pin',group:'收藏与窗口',title:'图钉：跨软件的桌面置顶会话',images:[{src:'/help/20261201/chat-desktop-window.png',alt:'桌面置顶会话窗口',caption:'真实桌面置顶会话组件（演示数据）；已验证切换标签和最小化宿主浏览器后仍可见，点击放大'}],paragraphs:['点击会话标题栏图钉，使用支持此能力的桌面版Chrome或Edge打开独立置顶窗口。切换浏览器标签页、切到其他软件或最小化宿主浏览器时，置顶会话仍保持显示；不支持的浏览器会明确提示。','使用HTTPS或localhost访问。浏览器最多保留一个这种置顶窗口；再次固定不同会话会切换其内容。窗口继续沿用当前账号与会话权限，不会给其他人增加权限。','置顶窗口中的最小化可将会话收入原页面右下角；关闭置顶只关闭这个桌面窗口。关闭或刷新来源标签页、关闭浏览器或退出登录时，置顶窗口也会关闭。'],tip:'图钉与右上角还原按钮不同：图钉打开桌面置顶窗口；还原只是恢复网页内会话窗口大小。'})

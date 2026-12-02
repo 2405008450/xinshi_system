@@ -78,10 +78,12 @@ def test_duty_retains_existing_lateness_grace(start, late):
 
 def test_workbench_shift_reads_published_weekday_and_fixed_shifts(environment, monkeypatch):
     import fixed_shift
+    from tests.test_attendance import at
     db, users = environment
     admin, person, other = users
     setup(db, users)
     monkeypatch.setattr('notification_ws.broadcast_to_users', lambda *args: None)
+    monkeypatch.setattr(fixed_shift, 'now', lambda: at('2026-11-25T09:00'))
     # 1. 新版月/周排班安排早班后，工作台顶部接口应直接返回早班，而非未安排
     monthly_shift.save_plan(db, admin, '2026-11', payload(person, shift='early'))
     weekday = date(2026, 11, 25)

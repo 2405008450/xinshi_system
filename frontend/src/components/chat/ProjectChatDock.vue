@@ -28,6 +28,7 @@
           @retry-project-mentions="mentionPreview.refresh"
           :active-key="activeWindow?.conversationKey || state.activeKey"
           :error="followedError"
+          :catalog-loading="followedLoading"
           :narrow="workspaceNarrow"
           :sidebar-open="sidebarOpen"
           :size-mode="state.workspaceSize"
@@ -173,7 +174,7 @@
       <ChatMultiWindowPicker ref="multiPicker" :sessions="sessions" />
 
       <div v-if="minimizedTaskRows.length || hasExtraTasks" class="project-chat-dock__taskbar" :style="{zIndex:taskbarZ}">
-        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="restoreMinimizedTask" @close="closeMinimizedTask" @display="setTaskbarDisplay"/>
+        <ChatMinimizedTasks v-if="minimizedTaskRows.length" :tasks="minimizedTaskRows" :mode="state.taskbarMode" :keep-count="state.taskbarVisibleCount" :z-index="taskbarZ" @restore="activateTaskbar" @close="closeMinimizedTask" @display="setTaskbarDisplay" @close-all="closeAllTaskbars"/>
         <slot name="tasks" />
       </div>
     </div>
@@ -181,6 +182,7 @@
 </template>
 
 <script setup>
+import './chatBusinessTheme.css'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatMinimizedTasks from './ChatMinimizedTasks.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
@@ -229,7 +231,7 @@ useChatNotifications()
 
 const {
   state,
-  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,setTaskbarDisplay,minimizeSingleChat,
+  getMinimizedTasks,restoreMinimizedTask,closeMinimizedTask,closeAllTaskbars,setTaskbarDisplay,minimizeSingleChat,
   exitTiling,
   duplicateChat,
   openChat,
@@ -264,7 +266,7 @@ const {
   restoreWorkspace,
   ensurePreferences,
 } = useProjectChatDock()
-const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError,
+const { sessions: followed, mentionTotal, mentionHistoryTotal, annotationMentionCounts, error: followedError, loading: followedLoading,
   refresh: refreshFollowed, updatePreferences: updateSessionPreferences } = useAnnotationFollowed()
 watch(followed, syncClosedSessionCatalog, { immediate: true })
 
@@ -303,7 +305,7 @@ watch(tileToolbar,element=>{
 const tileWindows = computed(() => state.windows.filter(item => !item.minimized && item.accessConfirmed !== false))
 const tileGridStyle = computed(() => {
   const layout = chatTileLayout(tileWindows.value.length, state.tileMode, viewportSize.value.width, viewportSize.value.height)
-  return { top:`${tileToolbarHeight.value}px`,gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`, gridTemplateRows:`repeat(${layout.rows}, minmax(0, 1fr))` }
+  return { top:`${tileToolbarHeight.value}px`,gridTemplateColumns: `repeat(${layout.columns}, minmax(0, ${layout.maxWidth}px))`, gridTemplateRows:`repeat(${layout.rows}, minmax(0, 1fr))` }
 })
 function cycleComposer(event) {
   if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey || event.isComposing || state.layout !== 'float') return
@@ -321,6 +323,7 @@ function cycleComposer(event) {
 const draggingKey = ref('')
 const workspacePane = ref('messages')
 const sidebarOpen = ref(true)
+function activateTaskbar(id){workspacePane.value='messages';sidebarOpen.value=false;restoreMinimizedTask(id)}
 const annotationFilters = ref({ mine: false, statuses: [] })
 watch(() => !state.workspaceOpened && !state.windows.length, closed => {
   if (closed) annotationFilters.value = { mine: false, statuses: [] }
@@ -405,7 +408,7 @@ function onChatAccessDenied(event) {
   const key = `${event.detail.projectType}:${event.detail.projectId}`
   const matches = state.windows.filter(row => (row.conversationKey || row.key) === key)
   const deniedActive = matches.some(item => item.key === state.activeKey)
-  for (const item of matches) closeChat(item.key, { recordRecent: false })
+  for (const item of matches) closeChat(item.key, { recordRecent: false, removeBar:true })
   if (deniedActive) { state.activeKey = ''; ElMessage.error('该会话不可访问或已删除，请选择其他会话') }
   state.recentClosedSessions = state.recentClosedSessions.filter(item => !(item.sessionKeys || [item.key]).includes(key))
   refreshFollowed()
@@ -701,7 +704,8 @@ onBeforeUnmount(() => {
   stopDrag()
   window.removeEventListener('resize', syncViewportState)
   document.removeEventListener('app-dialog-opened', onBusinessDialogOpened)
-  closeAllChats()
+  closeAllTaskbars()
+  state.preferencesReady=false
 })
 </script>
 
@@ -1039,4 +1043,3 @@ onBeforeUnmount(() => {
 .project-chat-window__body>.chat-session-close-btn{position:absolute;top:8px;right:10px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--chat-border,#e2e8f0);border-radius:var(--chat-radius,6px);background:rgba(255,255,255,.92);color:var(--chat-text-muted,#64748b);cursor:pointer}
 .project-chat-window__body>.chat-session-close-btn:hover{background:var(--chat-danger-bg,#fee2e2);border-color:var(--chat-danger-border,#fecaca);color:var(--chat-danger,#dc2626)}
 </style>
-<style src="./chatBusinessTheme.css" />

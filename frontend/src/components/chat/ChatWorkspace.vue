@@ -158,7 +158,8 @@
               </button>
               <button v-if="scopedMentionSenders.items.value.length > 5" type="button" class="chat-mention-sender-pill chat-mention-sender-pill--more" @click="scopedSendersExpanded = !scopedSendersExpanded">{{ scopedSendersExpanded ? '收起' : `展开 (${scopedMentionSenders.items.value.length}人)` }}</button>
             </div>
-            <el-empty v-if="!visibleSessions.length" :description="annotationMode === 'group' && annotationFiltersActive ? '没有符合筛选条件的标注会话' : annotationMentionView ? '当前筛选中没有提及消息的会话' : tab === 'unread' ? '没有未读消息' : '暂无会话'" :image-size="48" />
+            <p v-if="catalogLoading && !sessions.length" role="status" class="chat-workspace__unread-explanation">正在加载会话目录…</p>
+            <el-empty v-else-if="!visibleSessions.length" :description="annotationMode === 'group' && annotationFiltersActive ? '没有符合筛选条件的标注会话' : annotationMentionView ? '当前筛选中没有提及消息的会话' : tab === 'unread' ? '没有未读消息' : '暂无会话'" :image-size="48" />
             <div v-for="session in pagedSessions" draggable="true" @dragstart="dragChatSession($event,session)" :key="session.key" :data-session-key="session.key" :style="chatGroupStyle(session,folderNodes)" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned, 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
               <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="`chat-workspace__avatar--${session.projectType}`" aria-hidden="true">{{ chatAvatarText(session.title) }}</span></span>
               <span class="chat-workspace__session-main">
@@ -254,7 +255,7 @@ import { canStartChatNameEditing } from '@/composables/useChatNameEditing'
 import ChatMentionSortMenu from './ChatMentionSortMenu.vue'
 import { compareMentionSessions, latestMentionAt } from '@/utils/chatMentionSort'
 import { groupSessionList, sessionListKey, mentionUnreadCount, sessionUnreadSignal, hasUnreadSession, firstUnreadMentionSession, compareSessionActivity } from '@/utils/chatSessionList'
-import {chatGroupStyle} from '@/utils/chatGroupColors'
+import {chatGroupStyle,chatAvatarStyle} from '@/utils/chatGroupColors'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -312,6 +313,7 @@ const props = defineProps({
   projectMentions: { type: Object, default: () => ({}) },
   activeKey: { type: String, default: '' },
   error: { type: String, default: '' },
+  catalogLoading: Boolean,
   narrow: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
   sidebarOpen: { type: Boolean, default: true },

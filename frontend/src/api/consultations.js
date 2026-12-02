@@ -53,9 +53,18 @@ export const previewConfirmation = (data, config = {}) => {
 }
 
 export const createConfirmedConsultation = (consultation, confirmation, config = {}) => {
-  return api.post('/consultations/confirm', { consultation, confirmation }, config)
+  // 文件夹建项包含多级子订单、工作量和会话落库，不能沿用普通查询的 10 秒超时。
+  return api.post('/consultations/confirm', { consultation, confirmation }, { timeout: 180000, ...config })
 }
 
 export const updateConfirmedConsultation = (id, consultation, confirmation, config = {}) => {
-  return api.post(`/consultations/${id}/confirm`, { consultation, confirmation }, config)
+  return api.post(`/consultations/${id}/confirm`, { consultation, confirmation }, { timeout: 180000, ...config })
+}
+
+// 网络中断不代表事务失败；只读核对已落库的项目，绝不自动重发建项或消息。
+export const findSavedConfirmation = async (id, code) => {
+  if (id) return getConsultation(id)
+  if (!code) return null
+  const page = await getConsultationPage({ keyword: code, skip: 0, limit: 10 })
+  return page?.items?.find(row => row.consultation_code === code) || null
 }

@@ -12,11 +12,16 @@ from models import AppNotification
 import attendance_clock as clock
 import attendance_corrections as correction
 import attendance_service as attendance
+from editor_screenshot_service import signed_reference
+from editor_screenshot_models import EditorScreenshot,EditorScreenshotBlob
+EVIDENCE_ID=uuid4()
 
 
 @pytest.fixture
 def prepared(environment,monkeypatch):
  db,users=environment;arrange(db,users)
+ db.add(EditorScreenshotBlob(sha256='test-proof',content=b'isolated screenshot bytes',content_type='image/png',byte_size=25));db.flush()
+ db.add(EditorScreenshot(id=EVIDENCE_ID,blob_sha256='test-proof',uploaded_by=users[1].id,retention_kind='business'));db.commit()
  monkeypatch.setattr(correction,'now',lambda:at('2026-10-28T10:00'))
  monkeypatch.setattr(clock,'now',lambda:at('2026-10-28T10:00'))
  monkeypatch.setattr(correction,'publish',lambda *args:None)
@@ -24,7 +29,7 @@ def prepared(environment,monkeypatch):
 
 
 def request(**values):
- return correction.CorrectionWrite(client_id=uuid4(),day='2026-10-28',kind='in',requested_at=at('2026-10-28T09:00'),reason='忘记打卡，需要补充',early_work_confirmed=False,breakfast_after_eating=True,**values)
+ return correction.CorrectionWrite(client_id=uuid4(),day='2026-10-28',kind='in',requested_at=at('2026-10-28T09:00'),reason='忘记打卡，需要补充',evidence=signed_reference(EVIDENCE_ID),early_work_confirmed=False,breakfast_after_eating=True,**values)
 
 
 def test_pending_checkin_no_clock_write_admin_confirmation_and_history(prepared):
@@ -41,6 +46,60 @@ def test_pending_checkin_no_clock_write_admin_confirmation_and_history(prepared)
  assert result['record']['history'][-1]['actor_id']==str(admin.id)
  count=db.query(AppNotification).count();correction.confirm(db,admin,uid);assert db.query(AppNotification).count()==count
  assert correction.listing(db,other)['items']==[]
+
+
+@pytest.mark.parametrize('evidence',['','只有文字说明','screenshot://00000000-0000-4000-8000-000000000000'])
+def test_new_correction_requires_real_uploaded_screenshot(prepared,evidence):
+ db,(_,person,_)=prepared
+ with pytest.raises(HTTPException) as missing:correction.submit(db,person,request().model_copy(update={'evidence':evidence}))
+ assert missing.value.status_code==422
+ assert db.query(correction.ClockCorrection).count()==0
+
+
+def test_missing_expired_and_nonimage_proofs_rejected(prepared):
+ from datetime import timedelta
+ from editor_screenshot_service import now
+ db,(_,person,_)=prepared
+ with pytest.raises(HTTPException):correction.submit(db,person,request().model_copy(update={'evidence':signed_reference(uuid4())}))
+ image=db.get(EditorScreenshot,EVIDENCE_ID);image.expires_at=now()-timedelta(days=1);db.flush()
+ with pytest.raises(HTTPException):correction.submit(db,person,request())
+ image.expires_at=None;db.get(EditorScreenshotBlob,'test-proof').content_type='application/pdf';db.flush()
+ with pytest.raises(HTTPException):correction.submit(db,person,request())
+
+
+def test_admin_return_reason_resubmission_and_rejection_preserve_history(prepared):
+ db,(admin,person,other)=prepared
+ result=correction.submit(db,person,request())['record']
+ with pytest.raises(HTTPException):correction.decide(db,other,result['id'],correction.DecisionWrite(action='returned',reason='补充证据'))
+ returned=correction.decide(db,admin,result['id'],correction.DecisionWrite(action='returned',reason='时间需重新核对'))['record']
+ assert returned['status']=='returned' and returned['history'][-1]['reason']=='时间需重新核对'
+ revised=correction.submit(db,person,request().model_copy(update={'resubmitted_from_id':result['id']}))['record']
+ assert db.get(correction.ClockCorrection,result['id']).status=='resubmitted'
+ correction.decide(db,admin,revised['id'],correction.DecisionWrite(action='rejected',reason='申请不符合实际记录'))
+ assert db.query(Clock).count()==0
+ with pytest.raises(HTTPException):correction.confirm(db,admin,revised['id'])
+
+
+def test_linked_end_prevents_false_overlap_with_following_day(prepared,monkeypatch):
+ db,(admin,person,_)=prepared
+ source,payload=linked_checkout(prepared,monkeypatch)
+ correction.submit(db,person,payload)
+ punch(db,person,monkeypatch,'2026-10-29T09:00')
+ correction.confirm(db,admin,source['id'])
+ assert db.query(Clock).filter_by(day=date(2026,10,28)).one().check_in is not None
+
+
+def test_changed_schedule_can_be_confirmed_only_after_admin_reviews_exact_current_shift(prepared,monkeypatch):
+ db,(admin,person,_)=prepared
+ source=correction.submit(db,person,request())['record']
+ original=attendance.shift_for(db,person,date(2026,10,28))
+ changed={**original,'code':'late','label':'晚班','periods':['10:30–12:00','13:30–20:00']}
+ monkeypatch.setattr(attendance,'shift_for',lambda *args:changed)
+ with pytest.raises(HTTPException) as review:correction.confirm(db,admin,source['id'])
+ assert review.value.detail['code']=='shift_changed'
+ correction.confirm(db,admin,source['id'],review.value.detail['current_shift'])
+ assert db.query(Clock).one().shift_snapshot['code']=='late'
+ assert any(event['action']=='shift_reviewed' for event in db.get(correction.ClockCorrection,source['id']).history)
 
 
 def test_correct_checkin_keeps_old_values_and_conflict_cannot_overwrite(prepared,monkeypatch):
@@ -136,7 +195,7 @@ def test_flexible_shift_does_not_invent_a_midnight_start_time(prepared):
 def test_update_pending_preserves_audit_and_confirms_latest_values(prepared):
  db,(admin,person,other)=prepared
  payload=request();uid=correction.submit(db,person,payload)['record']['id']
- changed=correction.CorrectionUpdate(**{**payload.model_dump(),'requested_at':at('2026-10-28T09:15'),'reason':'更正实际时间','evidence':'修改后的证据','expected_history_length':1})
+ changed=correction.CorrectionUpdate(**{**payload.model_dump(),'requested_at':at('2026-10-28T09:15'),'reason':'更正实际时间','evidence':f'修改后的证据\n{signed_reference(EVIDENCE_ID)}','expected_history_length':1})
  with pytest.raises(HTTPException) as denied:correction.update(db,other,uid,changed)
  assert denied.value.status_code==404
  result=correction.update(db,person,uid,changed)['record']
@@ -214,3 +273,59 @@ def test_confirm_still_rejects_real_interval_overlaps(prepared,monkeypatch):
  bad_in=correction.submit(db,person,correction.CorrectionWrite(**{**request().model_dump(),'day':'2026-10-28','record_id':third['id'],'requested_at':at('2026-10-28T10:00')}))['record']['id']
  with pytest.raises(HTTPException) as overlap_in:correction.confirm(db,admin,bad_in)
  assert overlap_in.value.status_code==409
+def linked_checkout(prepared,monkeypatch):
+ db,(admin,person,other)=prepared
+ source=correction.submit(db,person,request())['record']
+ monkeypatch.setattr(correction,'now',lambda:at('2026-10-29T11:00'))
+ payload=request().model_dump()
+ payload.update(client_id=uuid4(),kind='out',record_id=None,check_in_correction_id=source['id'],requested_at=at('2026-10-28T18:30'),next_start=at('2026-10-29T10:00'))
+ return source,correction.CorrectionWrite(**payload)
+
+
+def test_checkout_can_link_pending_checkin_but_must_confirm_in_order(prepared,monkeypatch):
+ db,(admin,person,other)=prepared
+ source,payload=linked_checkout(prepared,monkeypatch)
+ options=correction.listing(db,person)['clock_records']
+ assert len(options)==1 and options[0]['pending_correction'] is True
+ assert str(options[0]['correction_id'])==str(source['id'])
+ assert correction.listing(db,other)['clock_records']==[]
+ result=correction.submit(db,person,payload)['record']
+ assert db.query(Clock).count()==0
+ assert correction.submit(db,person,payload)['record']['id']==result['id']
+ with pytest.raises(HTTPException,match='') as waiting:correction.confirm(db,admin,result['id'])
+ assert waiting.value.status_code==409 and '先确认' in waiting.value.detail
+ correction.confirm(db,admin,source['id'])
+ confirmed=correction.confirm(db,admin,result['id'])['record']
+ row=db.query(Clock).one()
+ assert attendance.stamp(row.check_in)==at('2026-10-28T09:00')
+ assert attendance.stamp(row.check_out)==at('2026-10-28T18:30')
+ assert confirmed['status']=='confirmed' and confirmed['record_id']==row.id
+ assert str(confirmed['check_in_correction_id'])==str(source['id'])
+ assert correction.listing(db,person)['adjustments'][0]['next_start'].isoformat().startswith('2026-10-29T10:00')
+
+
+def test_linked_checkout_rejects_other_owner_day_segment_and_earlier_checkout(prepared,monkeypatch):
+ db,(admin,person,other)=prepared
+ source,payload=linked_checkout(prepared,monkeypatch)
+ for actor,changes in [(other,{}),(person,{'day':date(2026,10,27)}),(person,{'segment':1}),(person,{'requested_at':at('2026-10-28T08:00')})]:
+  with pytest.raises(HTTPException):correction.submit(db,actor,payload.model_copy(update=changes))
+ assert db.query(Clock).count()==0
+ assert db.query(correction.ClockCorrection).count()==1
+
+
+def test_cancelled_source_and_changed_confirmed_clock_block_linked_checkout(prepared,monkeypatch):
+ db,(admin,person,other)=prepared
+ source,payload=linked_checkout(prepared,monkeypatch)
+ result=correction.submit(db,person,payload)['record']
+ correction.cancel(db,person,source['id'])
+ with pytest.raises(HTTPException) as cancelled:correction.confirm(db,admin,result['id'])
+ assert cancelled.value.status_code==409 and '撤回' in cancelled.value.detail
+ correction.cancel(db,person,result['id'])
+ new_source=correction.submit(db,person,request())['record']
+ new_payload=payload.model_copy(update={'client_id':uuid4(),'check_in_correction_id':new_source['id']})
+ new_result=correction.submit(db,person,new_payload)['record']
+ correction.confirm(db,admin,new_source['id'])
+ row=db.query(Clock).one();row.check_in=at('2026-10-28T09:05');db.commit()
+ with pytest.raises(HTTPException) as changed:correction.confirm(db,admin,new_result['id'])
+ assert changed.value.status_code==409 and '已变化' in changed.value.detail
+ assert row.check_out is None

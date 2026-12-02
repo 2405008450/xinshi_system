@@ -2173,6 +2173,8 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 
 新增接口：GET/POST `/attendance/clock-corrections`；POST `/{id}/confirm`（行政）和`/{id}/cancel`（本人待确认）；现有check-out新增`cross_day_reason`、带时区`next_start`。补卡写入、确认仍只支持电脑端，手机继续仅支持请假和延迟上班。通知只发相关人员，确认后刷新本人工作台；行政通知可直达考勤管理的补卡与跨日记录区。所有时间按UTC+8，测试使用隔离SQLite及拦截API，不生成真实申请、打卡或通知。
 
+2026-12-01：补下班接口可传 `check_in_correction_id` 关联本人同日期同组的补上班申请，与 `record_id` 互斥；关联值存入既有 `declarations` JSON，不新增表或列。本人 `clock_records` 可返回 `pending_correction=true`、`correction_id` 的虚拟选项，不能当作正式打卡ID。两项申请独立待确认，行政须先确认上班，再按其确认后快照校验下班，源申请撤回或正式打卡变化均阻止覆盖；只有确认后才写实际打卡和顺延基准，时间继续明确为 `+08:00`。
+
 ### 技术开发任务（2026-10-30）
 
 仅新增 `technical_development_task`、`technical_development_progress`、`technical_development_feedback` 三表，由 `tools/apply_technical_development_migration.py` 显式幂等创建，启动不迁移，不改动既有表或业务数据。
@@ -3270,10 +3272,18 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - attendance_clock_session.confirmations 复用 JSON 保存 breakfast_revision 和 breakfast_adjustments（前后值、调整人、+08:00时间、原因）；旧打卡时刻保留。班次 JSON 的 effective_periods 保存顺延后的完整时间区间，保留申请来源和原上下班时间。延迟后提前下班派生请假，不复制真实请假单，并扣除与正式请假的重叠。
 - 维护脚本 `tools/repair_attendance_november_2026.py` 默认事务回滚预览；--apply 处理已授权11月范围。晚餐恢复须额外提供用户确认的 --dinner-users 账号，空值不处理晚餐，禁止从共用班次推断身份。
 
-- `employee_identity`：user_id UUID 主键和 app_user 外键，级联删除；is_management_trainee BOOLEAN 默认 false；updated_by UUID 用户外键；updated_at TIMESTAMPTZ。人员新增/编辑复用原事务写入并保存身份变更审计。用户列表返回身份字段；考勤批量查询身份后生成 dinner_exempt 快照。此次仅余钟毓被用户确认设为管培生，卢少妃不变。
+- `employee_identity`：user_id UUID 主键和 app_user 外键，级联删除；is_management_trainee BOOLEAN 默认 false；updated_by UUID 用户外键；updated_at TIMESTAMPTZ。人员新增/编辑复用原事务写入并保存身份变更审计。用户列表返回身份字段；考勤批量查询身份后生成 dinner_exempt 快照。身份与角色独立；历史生效区间由 employee_identity_period 记录，当前勾选与过去考勤分开处理。
 ## 咨询笔译临时订单（2026-12-01）
 
 - 复用 `consultation.project_intake` JSONB 的 `translation_draft`，不新增表，不在咨询阶段写入 `translation_project`。
 - `version=1`；`mode=single|folder`；`source_path` 原文路径；`source_file_name` 真实文件名或根目录名；`extracted` 已提取标记；`folder_import` 复用笔译 `FolderDraft`；`sub_order_details` 以层级后缀为键保存工作量和差异字段；`customer_type`、`statement_required`、`statement_explicit`、`quotation_draft`、`remarks` 保存客户类型、对账单、报价及补充说明。根工作量继续使用 `project_intake.word_count_matrix`。
 - 临时母订单号由咨询编号派生，例如 `EQ-261201-001` 对应 `EQ/TP-261201-001`，子订单追加 `.001` 等层级后缀；不占用笔译正式编号池。
 - `conversion` 仅服务器可写，包含 `project_id`、`order_no`、`converted_at`（明确 `+08:00`）、`orders`（每项 `temporary_order_no`、正式 `order_no`、`project_name`）。正式建项及子订单、文件路径、客户类型、对账单和报价在同一事务保存；已转换的临时资料保留为只读快照，后续编辑不得覆盖转换映射。
+
+## 单日临时调班、身份时段与统一修改记录（2026-12-01）
+
+- `attendance_temporary_shift`：id UUID主键；user_id 用户外键、day DATE联合唯一；shift_code目标班次，空字符串表示恢复正式排班；original_shift JSON首次调班前快照；revision UUID请求标识兼并发版本；history JSON记录每次原班、新班、原因、操作者、时间；updated_at TIMESTAMPTZ。本人仅可调整今天或未来日期，保留原始打卡，复用考勤和请假重算；不兼容既有多组时整体拒绝。
+- `employee_identity_period`：id UUID主键；user_id用户外键、start_date DATE含起日、end_date DATE不含结束日、is_management_trainee BOOLEAN；同人同起止范围唯一；created_by、created_at。按考勤日优先取有效时段，否则沿用当前身份。可保留历史身份的起止区间，当前身份变化不覆盖过去月份。管培生已安排周末值班采用09:20–12:00、13:30–19:00；不改他人时段。
+- `system_change_audit`：id UUID主键；resource表／模块、record_key业务主键、operation=create/update/delete、actor_id及actor_name快照、before／after JSON、changed_fields JSON、occurred_at TIMESTAMPTZ；模块时间和人员时间复合索引。应用SQLAlchemy ORM、批量和Core DML统一在原事务捕获前后数据；回滚同步撤销审计。后台任务单独标识，密码令牌密钥隐藏原值；附件只记引用和元信息；普通账号只查本人，系统管理员可查询全系统，联系方式仍按权限处理。既有专门审计继续保留，不补造启用前历史。启动自动迁移关闭；仅通过幂等脚本显式创建上述新表。
+- 补卡沿用既有表：declarations新增关联申请、重新提交来源；状态增加returned／rejected／resubmitted，history记录处理原因、操作者、时间及前后状态。新申请必须有签名有效、已存在且未过期的图片截图；只写文字或PDF不通过。真实重叠保留拦截；缺上班时以关联下班申请的实际终点校验；班次真正变化须行政核对当前快照后二次确认。
+- 灵活班次同一考勤日有效工时合并：工作日超过480分钟、周末超过420分钟的部分计加班，各组只分摊新增超额，避免重复门槛；扣除午休、请假及适用声明抵扣，已确认午间报告只计一次。灵活请假按所选区间扣午休，单日上限分别480／420分钟。导出复用报表权限、筛选及计量，含汇总和逐组明细两张表。

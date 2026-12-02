@@ -160,7 +160,7 @@ def test_multiple_to_single_to_flexible_preserves_groups_and_deductions(prepared
     assert value['records'][0]['sessions'][1]['shift']['recalculation_warning']
     fixed_shift.save_config(db, admin, fixed_shift.FixedWrite(revision=2, assignments=[{'user_id':person.id, 'department':'customer', 'shift':'flexible'}]))
     value = report(db, person)
-    assert value['totals']['late_minutes'] == value['totals']['raw_overtime_minutes'] == 0
+    assert value['totals']['late_minutes'] == 0 and value['totals']['raw_overtime_minutes'] == 60
     assert value['totals']['dinner_deduction_minutes'] == 20 and db.query(Clock).count() == 2
 
 
@@ -225,6 +225,7 @@ def test_shift_change_keeps_cross_day_start_adjustment(prepared, monkeypatch):
 
 def test_existing_clock_correction_uses_new_shift_without_false_conflict(prepared, monkeypatch):
     import attendance_corrections as correction
+    monkeypatch.setattr(correction, 'require_evidence_screenshot', lambda *_: None)
     db, users = prepared
     admin, person, _ = users
     record = punch(db, person, monkeypatch, '2026-11-02T09:30')

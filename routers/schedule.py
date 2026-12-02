@@ -682,6 +682,9 @@ def _resolve_employee_shift_rows(
     for row in template_rows:
         templates.setdefault((row.user_id, row.weekday), []).append(row)
     overrides = {(row.user_id, row.schedule_date): row for row in override_rows}
+    from attendance_temporary_shift import TemporaryShift,ready as temporary_ready,choices as temporary_choices
+    temporary={(row.user_id,row.day):row for row in db.query(TemporaryShift).filter(TemporaryShift.user_id.in_(user_ids),TemporaryShift.day>=date_from,TemporaryShift.day<=date_to) if row.shift_code} if temporary_ready(db) else {}
+    temporary_catalog={item['code']:item for item in temporary_choices()}
 
     dates = [date_from + timedelta(days=offset) for offset in range((date_to - date_from).days + 1)]
     # 工作台与员工班次列表统一复用新版排班与值班依据（每周排班、月排班、固定班次、周末值班），
@@ -733,6 +736,10 @@ def _resolve_employee_shift_rows(
                     'home_office_day': bool(published.get('home_office_day')),
                     'home_rotation': bool(published.get('home_rotation')),
                 }
+            adjusted=temporary.get((user.id,schedule_day))
+            if adjusted and adjusted.shift_code in temporary_catalog:
+                target=temporary_catalog[adjusted.shift_code];periods=target['periods']
+                value={'shift_code':target['code'],'shift_label':target['label'],'start_time':periods[0].split('–')[0] if periods else None,'end_time':periods[-1].split('–')[-1] if periods else None,'source':'override','note':adjusted.history[-1]['reason']}
             days.append({
                 "date": schedule_day.isoformat(),
                 **value,

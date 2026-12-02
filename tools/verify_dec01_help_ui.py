@@ -7,7 +7,8 @@ from playwright.sync_api import sync_playwright, expect
 BASE='http://localhost:3000'
 compiled=urlopen(BASE+'/src/main.js').read().decode()
 vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',compiled).group(1)
-cases=[('/consultations','新咨询管理','consultation-translation-orders',5),('/translation-details','笔译项目','translation-mother-entry-dec01',2),('/finance-management/translation','笔译财务','statement-materials-dec01',2)]
+cases=[('/consultations','新咨询管理','consultation-translation-orders',5),('/translation-details','笔译项目','translation-mother-entry-dec01',2),('/finance-management/translation','笔译财务','statement-materials-dec01',2),('/finance-management/translation','笔译财务','statement-pending-reasons',1),('/hr-management/attendance','考勤管理','attendance-linked-correction',2)]
+cases.extend([('/hr-management/attendance','考勤管理','attendance-temporary-shift',3),('/hr-management/attendance','考勤管理','attendance-correction-review',3),('/hr-management/attendance','考勤管理','attendance-flexible-rules',4),('/hr-management/attendance','考勤管理','attendance-export',1),('/consultations','新咨询管理','consultation-clear-fresh',4),('/change-history','修改记录','system-change-history',2)])
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel='msedge',headless=True)
     page=browser.new_page(viewport={'width':1440,'height':1000})

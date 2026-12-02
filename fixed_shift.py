@@ -15,7 +15,7 @@ from pydantic import Field,model_validator
 FIXED_ONLY_SHIFTS=[
     {'code':'fixed_early_early','label':'早早班（固定）','periods':['08:30–12:00','13:30–16:00'],'description':'08:30上班，16:00下班，午休12:00–13:30；每天可多组上下班打卡，不限定上午、下午；上一组签退后才能开始下一组。','multiple_clock_sessions':True},
     {'code':'management','label':'管理/管培生班次','periods':['08:50–12:00','13:30–20:00'],'description':'08:50上班，20:00下班；午休12:00–13:30。'},
-    {'code':'flexible','label':'灵活班次','periods':[],'description':'不设预定上下班时间；每天可多组打卡，须先下班打卡再开始下一组。不判迟到，不将全部打卡时长自动认定为加班。','flexible':True},
+    {'code':'flexible','label':'灵活班次','periods':[],'description':'不设预定上下班时间；每天可多组打卡，须先下班打卡再开始下一组。不判迟到；同日有效工时合并，工作日超过8小时、周末超过7小时的部分计加班。','flexible':True},
 ]
 HOME_ROTATION={'code':'home_rotation','label':'居家班次（轮班）','periods':[],'description':'按每周安排的早晚班时间轮班，同时标记为居家办公；保留在排班界面。'}
 FIXED_ONLY_CODES={item['code'] for item in FIXED_ONLY_SHIFTS}

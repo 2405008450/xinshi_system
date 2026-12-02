@@ -211,6 +211,8 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
     db.info['number_actor'] = user.id
     db.info['number_actor_name'] = user.full_name or user.username
+    from system_change_audit import bind_actor
+    bind_actor(db,user,request)
     from client_contact_privacy import can_view_client_contacts
     db.info['client_contacts_visible']=can_view_client_contacts(db,user)
     if request is not None:

@@ -13,7 +13,7 @@
       <el-button v-if="canAddToProgress" size="small" :disabled="!selected.length" @click="toProgress">转进度 {{ selected.length || '' }}</el-button>
     </div></Teleport>
     <div v-if="draggingFiles" class="chat-file-drop">松开鼠标，添加图片或文件</div>
-    <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="search">重新加载</el-button></div>
+    <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="retryLoad">重新加载</el-button></div>
     <div class="chat-timeline-area" :data-chat-first-screen="timelineReady ? '' : null" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
       <ChatTimeline />
       <div v-if="$slots['mention-navigation'] || unreadMentions.length" class="chat-timeline-corner">
@@ -158,6 +158,7 @@ const canSend = computed(() => !sending.value && (retryPayload.value || (!files.
 const detail = e => e?.detail || e?.message || '操作失败，请重试'
 const sizeLabel = bytes => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`
 let disposed = false, generation = 0, searchController, searchTimer, syncTimer, unwatch, observer, readTimer
+let groupController, startupController, startupPending
 let locateVersion = 0, locateController, initialized = false, resolveReady
 let syncedSequence = 0, refreshLoadedMessages = false
 const ready = new Promise(resolve => { resolveReady = resolve })
@@ -211,7 +212,9 @@ let groupVersion = 0
 async function loadGroup() {
   const version = ++groupVersion
   const markFresh = memberFreshness.begin()
+  groupController?.abort()
   const controller = new AbortController()
+  groupController = controller
   try {
     const data = await chatLoadDeadline(() => request(props.projectId, 'group', { signal: controller.signal }), controller)
     if (disposed || version !== groupVersion) return
@@ -716,14 +719,21 @@ watch(() => props.active, active => {
   if (active && initialized) foreground()
   else if (!active) { closeMention(); pruneMessageWindow() }
 })
-async function initializeConversation() {
+function retryLoad() { return initialized ? search() : initializeConversation() }
+function initializeConversation() {
   if (initialized) return search()
-  if (initializing.value || disposed) return
+  if (disposed) return
+  if (startupPending) return startupPending
+  startupPending = startConversation().finally(() => { startupPending = null })
+  return startupPending
+}
+async function startConversation() {
   initializing.value = true
   error.value = ''
   try {
     if (!isDirect.value) {
       const controller = new AbortController()
+      startupController = controller
       await chatLoadDeadline(() => annotationChatRequest(props.projectId, 'start', { method: 'post', signal: controller.signal }), controller)
     }
     if (disposed) return
@@ -818,7 +828,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('chat-topic-message-changed', topicChanged)
   files.value.forEach(row => row.controller?.abort())
   imageQueue.clear()
-  disposed = true; ++generation; searchController?.abort(); clearTimeout(searchTimer); clearTimeout(readTimer); clearInterval(syncTimer)
+  disposed = true; ++generation; startupController?.abort(); groupController?.abort(); searchController?.abort(); clearTimeout(searchTimer); clearTimeout(readTimer); clearInterval(syncTimer)
   messageRefresh.stop(); groupRefresh.stop()
   cancelLocate(); resolveReady()
   unwatch?.(); cleanup.forEach(fn => fn()); observer?.disconnect()

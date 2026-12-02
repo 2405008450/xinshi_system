@@ -16,6 +16,11 @@ from chat_time import now
 _context = ContextVar('attendance_calculation', default=None)
 
 
+def identity_periods_ready(db):
+    from employee_identity import EmployeeIdentityPeriod
+    return inspect(db.connection()).has_table(EmployeeIdentityPeriod.__tablename__)
+
+
 class ScheduleInputs:
     """一次核算批量读取涉及的周/月安排，复用原班次解析规则。"""
     def __init__(self, db):
@@ -24,6 +29,8 @@ class ScheduleInputs:
         self.availability = {}
         self.fixed_people = {}
         self.trainee_ids = set()
+        self.identity_periods = {}
+        self.temporary_shifts = {}
         self.delay_requests = {}
 
     def ready(self, checker):
@@ -60,13 +67,27 @@ class ScheduleInputs:
     def prefetch_adjustments(self, pairs):
         from attendance_delay_start import DelayStart, ready
         from attendance_service import midnight, stamp
-        from employee_identity import trainee_ids
+        from employee_identity import EmployeeIdentityPeriod, trainee_ids
+        from attendance_temporary_shift import TemporaryShift, ready as temporary_ready
 
         ids = {uid for uid, _ in pairs}
         self.trainee_ids.update(trainee_ids(self.db, list(ids)))
+        days = {day for _, day in pairs}
+        if self.ready(identity_periods_ready):
+            periods = self.db.query(EmployeeIdentityPeriod).filter(
+                EmployeeIdentityPeriod.user_id.in_(ids), EmployeeIdentityPeriod.start_date <= max(days),
+                EmployeeIdentityPeriod.end_date > min(days),
+            ).order_by(EmployeeIdentityPeriod.start_date, EmployeeIdentityPeriod.id)
+            by_uid = defaultdict(list)
+            for row in periods:
+                by_uid[row.user_id].append(row)
+            self.identity_periods.update({uid: by_uid[uid] for uid in ids})
+        if self.ready(temporary_ready):
+            rows = self.db.query(TemporaryShift).filter(TemporaryShift.user_id.in_(ids), TemporaryShift.day.in_(days))
+            for row in rows:
+                self.temporary_shifts.setdefault(row.day, {})[row.user_id] = row
         if not self.ready(ready):
             return
-        days = {day for _, day in pairs}
         delays = self.db.query(DelayStart).filter(
             DelayStart.user_id.in_(ids),
             DelayStart.requested_start >= midnight(min(days)),
@@ -74,6 +95,17 @@ class ScheduleInputs:
         ).order_by(DelayStart.created_at.desc(), DelayStart.id.desc())
         for row in delays:
             self.delay_requests.setdefault((str(row.user_id), stamp(row.requested_start).date()), row)
+
+    def trainees(self, ids, day):
+        result = self.trainee_ids.intersection(ids)
+        for uid in ids:
+            for period in self.identity_periods.get(uid, []):
+                if period.start_date <= day < period.end_date:
+                    if period.is_management_trainee:
+                        result.add(uid)
+                    else:
+                        result.discard(uid)
+        return result
 
     def fixed_entries(self, values, only_active):
         import json

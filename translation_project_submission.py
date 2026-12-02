@@ -103,6 +103,11 @@ def apply(db, root, mode, reviewed=False):
 
 
 def mail_policy(db, root):
+    if root.consultation_id:
+        from models import Consultation
+        consultation=db.get(Consultation,root.consultation_id)
+        converted=((consultation.project_intake or {}).get('translation_draft') or {}).get('conversion') if consultation else None
+        if converted and converted.get('project_id')==str(root.id):return False,''
     if not ready(db):
         return False, ''
     state=db.get(TranslationProjectSubmission,root.id)

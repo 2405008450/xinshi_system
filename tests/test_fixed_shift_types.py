@@ -21,13 +21,18 @@ def configure(db,users,code,monkeypatch):
 
 
 @pytest.mark.parametrize('code',['fixed_early_early','management','flexible'])
-def test_fixed_only_types_hidden_from_roster_and_both_plan_views(environment,monkeypatch,code):
+def test_fixed_only_types_selectable_for_adjustments_but_not_in_rotation_views(environment,monkeypatch,code):
     db,users=environment
     configure(db,users,code,monkeypatch)
-    assert str(users[1].id) not in {p['id'] for p in monthly.directory(db,users[0])['people']}
+    assert next(p for p in monthly.directory(db,users[0])['people'] if p['id']==str(users[1].id))['fixed_only'] is True
     plan=weekly.get_plan(db,users[0],'2026-10-26')
     assert plan['assignments']==[]
     assert monthly.get_plan(db,users[0],'2026-10')['assignments']==[]
+    overview=weekly.overview(db,users[1],'2026-10-26')
+    assert any(p['user_id']==str(users[1].id) for p in overview['searchable_assignments'])
+    from weekend_duty import save_plan as save_duty,DutyWrite
+    duty=save_duty(db,users[0],'2026-10',DutyWrite(revision=0,assignments=[{'user_id':users[1].id,'department':'customer','date':'2026-10-31'}]))
+    assert any(p['user_id']==str(users[1].id) for p in duty['assignments'])
     assert attendance.shift_for(db,users[1],date(2026,10,26))['code']==code
     with pytest.raises(ValidationError):monthly.Assignment(user_id=users[1].id,department='customer',shift=code)
 

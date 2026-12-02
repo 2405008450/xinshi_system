@@ -16,7 +16,7 @@
       <ChatPersonalFolders ref="personalFolders" :selected="selected === 'personal:root'" @open="emit('open-conversation',$event)" @count="personalCount=$event" @select="emit('personal-select',$event)" />
     </div>
   </section>
-  <section v-else ref="panel" class="chat-folder-tree" aria-label="会话分组" :style="{ height: `${panelHeight}px` }">
+  <section v-else ref="panel" class="chat-folder-tree" aria-label="会话分组" :style="{ height: `${groupsCollapsed ? 100 : panelHeight}px` }">
     <div class="chat-folder-tree__heading">
       <strong>会话分组</strong>
       <span class="chat-folder-tree__heading-actions">
@@ -29,8 +29,8 @@
     </div>
     <p v-if="categories.canManage && !categories.hierarchyReady" class="chat-folder-tree__hint">分类管理暂未就绪，请联系系统管理员</p>
     <div class="chat-folder-tree__scroll">
-      <div class="chat-folder-tree__all-tools"><button type="button" class="chat-folder-tree__all chat-folder-tree__all-toggle" :disabled="!!editing||saving" :aria-expanded="!!expanded.size" @click.stop="toggleAll">全部分组<small>（{{ expanded.size ? '折叠' : '展开' }}）</small></button></div>
-      <div v-for="root in roots" :key="root.id" class="chat-folder-tree__branch" :style="{'--folder-tint': folderTint(root)}">
+      <div class="chat-folder-tree__all-tools"><button type="button" class="chat-folder-tree__all chat-folder-tree__all-toggle" :disabled="!!editing||saving" :aria-expanded="!groupsCollapsed" @click.stop="toggleAll">全部分组<small>（{{ groupsCollapsed ? '展开' : '折叠' }}）</small></button><el-button link :disabled="!!editing||saving" @click.stop="collapseAll">折叠所有会话</el-button></div>
+      <div v-for="root in roots" v-show="!groupsCollapsed" :key="root.id" class="chat-folder-tree__branch" :style="{'--folder-tint': folderTint(root)}">
         <div class="chat-folder-tree__row" :data-folder-row="root.id" @click.stop="clickRow($event,root)" :class="{ 'is-active': selected === root.id, 'is-locate-flash': flashedFolderId === root.id, 'drop-before': dropTarget === root.id && dropSide === 'before', 'drop-after': dropTarget === root.id && dropSide === 'after' }" @dragstart.stop="beginDrag($event, root.id)" @dragover.prevent="dragOver($event, root.id)" @drop.stop.prevent="drop(root.id)" @dragend="endDrag" @contextmenu="openProjects($event, root)" @keydown.shift.f10="openProjects($event, root)">
           <button v-if="!root.isConversation" type="button" class="chat-folder-tree__toggle" :aria-label="`${expanded.has(root.id) ? '收起' : '展开'}${root.name}`" :aria-expanded="expanded.has(root.id)" @click.stop="toggle(root.id)"><el-icon><ArrowDown v-if="expanded.has(root.id)" /><ArrowRight v-else /></el-icon></button>
           <span v-else class="chat-folder-tree__toggle" aria-hidden="true"><el-icon v-if="root.isConversation"><ChatDotRound /></el-icon><template v-else>#</template></span>
@@ -145,7 +145,7 @@ const dropTarget = ref(''), dropSide = ref('before')
 const rankMap = computed(() => new Map(order.value.map((id, index) => [id, index])))
 const rank = id => rankMap.value.has(id) ? rankMap.value.get(id) : order.value.length
 const roots = computed(() => { const rows = nodes.value.filter(row => !row.parentKey).sort((a,b)=>rank(a.id)-rank(b.id)); return manualOrder.value ? rows : placeCompanyConversations(rows) })
-function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, expanded: [...expanded.value] })) } catch { /* 本次调整仍然生效。 */ } }
+function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, groupsCollapsed:groupsCollapsed.value, expanded: [...expanded.value] })) } catch { /* 本次调整仍然生效。 */ } }
 function folderTint(row) { const colors = ['#64748b','#0d9488','#334155','#7c3aed','#d97706','#0284c7']; const index = ['resource','annotation','translation','interpretation','recruitment','technical'].indexOf(row.ruleKey); return colors[index < 0 ? [...row.id].reduce((n,c)=>n+c.charCodeAt(0),0)%colors.length : index] }
 function beginDrag(event, id) {
   const row=nodes.value.find(item=>item.id===id)
@@ -239,21 +239,18 @@ function toggleArchived(rootId) {
   next.has(rootId) ? next.delete(rootId) : next.add(rootId)
   archivedExpanded.value = next
 }
+const groupsCollapsed=ref(saved.groupsCollapsed===true)
 function collapseAll() {
+  if (editing.value || saving.value) return
+  personalExpandAll.value = false
+  personalExpandRevision.value++
   expanded.value = new Set()
   archivedExpanded.value = new Set()
   persist()
 }
 function toggleAll() {
   if (editing.value || saving.value) return
-  emit('select', '')
-  const shouldExpand = !expanded.value.size
-  personalExpandRevision.value++
-  personalExpandAll.value = shouldExpand
-  expanded.value = shouldExpand
-    ? new Set(nodes.value.filter(row => !row.isConversation && !row.isTechnicalEntry).map(row => row.id))
-    : new Set()
-  if (!shouldExpand) archivedExpanded.value = new Set()
+  groupsCollapsed.value = !groupsCollapsed.value
   persist()
 }
 function partitionChildren(rootId) {
@@ -349,6 +346,7 @@ async function reveal(id = props.selected, { expand = false, flash = false } = {
 defineExpose({reveal})
 const mentionCount = id => folderStats.value.mentionUnreads.get(id) || 0
 function start(parentKey = null, row = null, conversation = false, directory = false) {
+  groupsCollapsed.value=false
   if (editing.value || !categories.canManage || !canStartChatNameEditing()) return
   if (parentKey && !categories.hierarchyReady) return
   editing.value = row ? { ...row } : { id: null, name: '', parentKey, conversation, directory }
@@ -501,3 +499,4 @@ async function save(name) {
 @media (hover: none){.chat-folder-tree__row-actions{position:static;padding:0 4px 0 0;background:none!important;opacity:1;pointer-events:auto}}
 </style>
 <style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>
+<style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>

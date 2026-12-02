@@ -102,10 +102,10 @@ def ensure_direction_children(db,owner,actor_id=None):
     direction_only = preserves_order_statistics(owner, direct)
     if direct and not direction_only:
         for row in sorted(direct,key=lambda item:item.sub_order_no):
-            name=normalize_single_file_name(row.sub_project_name)
+            name=normalize_single_file_name(row.sub_project_name,allow_missing_extension=bool(root.consultation_id))
             sources.setdefault(name.casefold(),(name,row))
     else:
-        name=normalize_single_file_name(owner.sub_project_name if isinstance(owner,TranslationSubOrder) else owner.source_file_name or owner.project_name)
+        name=normalize_single_file_name(owner.sub_project_name if isinstance(owner,TranslationSubOrder) else owner.source_file_name or owner.project_name,allow_missing_extension=bool(root.consultation_id))
         sources[name.casefold()]=(name,owner)
     from crud import _create_sub_order_in_transaction
     from schemas import TranslationSubOrderCreate

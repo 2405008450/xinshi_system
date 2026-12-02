@@ -161,20 +161,24 @@ def published_plan(db,user,week,mine=False):
     start=week_key(week);available=ready(db)
     row=db.get(WeeklyShiftPublication,start) if available else None
     values=[dict(entry) for entry in row.assignments] if row else []
-    from fixed_shift import effective
-    # 固定配置独立生效；工作台展示与考勤核算使用同一份有效配置。
-    values=effective(db,values,start,weekly=True)
+    from fixed_shift import effective,FIXED_ONLY_CODES,FIXED_ONLY_SHIFTS
+    fixed_entries=effective(db,[],start,weekly=True,for_schedule=False)
+    hidden={entry['user_id'] for entry in fixed_entries if entry['shift'] in FIXED_ONLY_CODES}
+    values=[entry for entry in effective(db,values,start,weekly=True) if entry['user_id'] not in hidden]
     if mine:values=[entry for entry in values if entry['user_id']==str(user.id)]
-    ids=[UUID(entry['user_id']) for entry in values]
+    searchable=[*values,*[entry for entry in fixed_entries if entry['user_id'] in hidden and (not mine or entry['user_id']==str(user.id))]]
+    ids=[UUID(entry['user_id']) for entry in searchable]
     people={str(person.id):person for person in db.query(AppUser).filter(AppUser.id.in_(ids)).all()} if ids else {}
     values=[{**entry,'name':people[entry['user_id']].full_name or people[entry['user_id']].username,
         'active':people[entry['user_id']].is_active and not people[entry['user_id']].is_deleted} for entry in values if entry['user_id'] in people]
+    searchable=[{**entry,'name':people[entry['user_id']].full_name or people[entry['user_id']].username,'username':people[entry['user_id']].username,'active':people[entry['user_id']].is_active and not people[entry['user_id']].is_deleted} for entry in searchable if entry['user_id'] in people]
+    if mine and not values:values=searchable
     if mine and values:
         from attendance_service import leave_badges
         values=leave_badges(db,values,start,weekly_period=True)
     result={'ready':available,'published':row is not None,'week_start':start.isoformat(),'week_end':(start+timedelta(days=6)).isoformat(),
         'publication_revision':row.revision if row else 0,'updated_at':row.published_at if row else None,'published_at':row.published_at if row else None,'shifts':SHIFTS,'departments':DEPARTMENTS}
-    return api_time({**result,**({'assignment':values[0] if values else None} if mine else {'assignments':values})})
+    return api_time({**result,'searchable_assignments':searchable,'searchable_shifts':[*SHIFTS,*FIXED_ONLY_SHIFTS],**({'assignment':values[0] if values else None} if mine else {'assignments':values})})
 
 
 def history(db,user,week,public=False,offset=0,limit=50):

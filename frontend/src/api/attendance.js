@@ -1,4 +1,7 @@
 import api from './index'
+export const getTemporaryShift=(day,config={})=>api.get('/attendance/temporary-shift',{...config,params:{day}})
+export const saveTemporaryShift=data=>api.post('/attendance/temporary-shift',data,{headers:{'X-Client-Type':chatClientType(navigator)}})
+export const exportAttendance=params=>api.get('/attendance/export',{params,paramsSerializer:{indexes:null},responseType:'blob',timeout:120000})
 import {chatClientType} from '@/utils/chatDevice'
 export const getTodayAttendance=(config={})=>api.get('/attendance/today',config)
 export const checkIn=data=>api.post('/attendance/check-in',data,{headers:{'X-Client-Type':chatClientType(navigator)}})
@@ -27,7 +30,8 @@ export const saveLeaveSettlement=data=>api.post('/attendance/annual-leave/settle
 
 export const getClockCorrections=(company=false,config={})=>api.get('/attendance/clock-corrections',{...config,params:{company}})
 export const requestClockCorrection=data=>api.post('/attendance/clock-corrections',data,{headers:{'X-Client-Type':chatClientType(navigator)}})
-export const confirmClockCorrection=id=>api.post(`/attendance/clock-corrections/${id}/confirm`,{},{headers:{'X-Client-Type':chatClientType(navigator)}})
+export const confirmClockCorrection=(id,payload={})=>api.post(`/attendance/clock-corrections/${id}/confirm`,payload,{headers:{'X-Client-Type':chatClientType(navigator)}})
+export const decideClockCorrection=(id,payload)=>api.post(`/attendance/clock-corrections/${id}/decision`,payload,{headers:{'X-Client-Type':chatClientType(navigator)}})
 export const cancelClockCorrection=id=>api.post(`/attendance/clock-corrections/${id}/cancel`,{},{headers:{'X-Client-Type':chatClientType(navigator)}})
 
 export const updateClockCorrection=(id,data)=>api.put(`/attendance/clock-corrections/${id}`,data,{headers:{'X-Client-Type':chatClientType(navigator)}})

@@ -187,6 +187,12 @@ const popperStyle = computed(() => ({
     : {}),
 }))
 
+// 下方的部门监听器会在 setup 时求值并触发用户排序，辅助函数必须先初始化。
+const displayName = (user) => user.mail_display_name || user.full_name || user.username || '未命名成员'
+const departmentLabel = (user) => normalizeDepartment(user.department) || '未设置部门'
+const userLabel = (user) => `${displayName(user)} · ${user.email}`
+const userInitial = (user) => Array.from(displayName(user))[0] || '员'
+
 const excludedSet = computed(() => new Set(props.excludedUserIds || []))
 const availableUsers = computed(() => (props.users || [])
   .filter((user) => user?.id && user.is_active && user.email && !excludedSet.value.has(user.id))
@@ -236,10 +242,6 @@ const allFilteredSelected = computed(() => filteredUsers.value.length > 0
   && filteredUsers.value.every((user) => selectedIdSet.value.has(user.id)))
 const hasFilteredSelection = computed(() => filteredUsers.value.some((user) => selectedIdSet.value.has(user.id)))
 
-const displayName = (user) => user.mail_display_name || user.full_name || user.username || '未命名成员'
-const departmentLabel = (user) => normalizeDepartment(user.department) || '未设置部门'
-const userLabel = (user) => `${displayName(user)} · ${user.email}`
-const userInitial = (user) => Array.from(displayName(user))[0] || '员'
 // watch 注册时会立即求值部门分组，必须先初始化排序依赖的 userLabel。
 watch(() => departmentGroups.value.map(row=>row.key).join('|'), () => { activeDepartment.value = normalizeDepartment(activeDepartment.value) })
 const updateSelected = (value) => emit('update:modelValue', [...new Set(value || [])].filter((id) => availableIdSet.value.has(id)))

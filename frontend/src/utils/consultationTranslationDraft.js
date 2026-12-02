@@ -1,7 +1,16 @@
 import {createEmptyWordCountMatrix,normalizeWordCountMatrix} from './wordCountMatrix.js'
 import {pendingChildRows} from './translationChildSubmission.js'
-import {translationFileNameError} from './translationFileName.js'
 export const temporaryTranslationNumber=code=>code?'EQ/TP-'+code.replace(/^EQ-/,''):'咨询编号生成后显示'
+// 接口对象和本地草稿键顺序可能不同；相同内容不重复回写响应式表单。
+export function translationDraftSignature(value){
+  return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)
+    ?Object.fromEntries(Object.keys(item).sort().filter(key=>item[key]!==undefined).map(key=>[key,item[key]])):item)
+}
+export function syncTranslationDraftForm(target,source){
+  for(const [key,value] of Object.entries(source)){
+    if(translationDraftSignature(target[key])!==translationDraftSignature(value))target[key]=value
+  }
+}
 export function mapDraftKeys(value,camel=false){
   if(Array.isArray(value))return value.map(item=>mapDraftKeys(item,camel))
   if(!value||typeof value!=='object')return value
@@ -33,14 +42,11 @@ export function formToDraft(form){
 export function consultationTranslationReady(intake={}){
   const data=intake.translation_draft
   if(data?.conversion)return ''
-  const message='请先在新咨询新增/编辑窗口填写原文路径，提取文件名和工作量；核对结果并人工补齐后，再确认建项。'
-  if(!data?.source_path?.trim()||!data?.source_file_name?.trim()||!data.extracted||(data.mode==='folder'&&!data.folder_import))return message
-  if(data.mode==='single'){const error=translationFileNameError(data.source_file_name);if(error)return error}
-  if(data.folder_import&&(data.folder_import.root_path.replace(/[\\/]$/,'')!==data.source_path.replace(/[\\/]$/,'')||data.source_path.replaceAll('/','\\').replace(/\\$/,'').split('\\').at(-1)!==data.source_file_name))return '原文路径与已提取的根文件夹不一致，请重新读取路径'
-  if(!data.customer_type)return '请先在新咨询新增/编辑窗口选择客户类型'
-  const form=draftToForm(data,{languagePair:intake.language_pair,matrix:intake.word_count_matrix})
-  const rows=pendingChildRows(form),parents=new Set(rows.map(row=>row.subOrderNo.slice(0,row.subOrderNo.lastIndexOf('.'))))
-  const matrices=rows.length?rows.filter(row=>!parents.has(row.subOrderNo)).map(row=>row.wordCountMatrix):[form.wordCountMatrix]
-  if(!matrices.length||matrices.some(matrix=>!Object.values(matrix||{}).some(values=>Object.values(values||{}).some(value=>value!==null&&value!==undefined&&value!==''))))return '请先补齐各文件工作量；未能自动提取的内容可在新咨询窗口人工填写'
+  if(data?.mode!=='folder')return data?.source_file_name?.trim()?'':'请在“新增（临时）母订单”中填写项目名称，或提取文件名后再确认建项'
+  if(!data.source_path?.trim())return '请填写原文路径，并读取文件夹提取至少两个文件名后再确认建项'
+  const entries=data.folder_import?.entries||[]
+  const count=entries.reduce((total,entry)=>total+(entry.files?.length||0),0)
+  if(!data.extracted||count<2)return '请读取文件夹并提取至少两个文件名；只有一个文件时，请切换到“新增（临时）母订单”'
+  if(data.folder_import.root_path.replace(/[\\/]$/,'')!==data.source_path.replace(/[\\/]$/,'')||data.source_path.replaceAll('/','\\').replace(/\\$/,'').split('\\').at(-1)!==data.source_file_name)return '原文路径与已提取的根文件夹不一致，请重新读取路径'
   return ''
 }

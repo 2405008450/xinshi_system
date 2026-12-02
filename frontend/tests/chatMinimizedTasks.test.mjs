@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createChatMinimizedTasks,minimizedTaskTitle} from '../src/utils/chatMinimizedTasks.js'
+import {createChatMinimizedTasks,minimizedTaskTitle,splitChatTasks} from '../src/utils/chatMinimizedTasks.js'
 function setup(){
  const state={windows:[],minimizedTasks:[],layout:'workspace',tileMode:'',activeKey:'',workspaceOpened:true,workspaceMinimized:false,workspaceSize:'medium',workspaceMaximized:true,maximizedFrom:'float',workspaceX:30,workspaceY:40,workspaceRect:{width:900,height:700},workspaceReady:true}
  const engine=createChatMinimizedTasks(state)
@@ -13,7 +13,7 @@ test('A、B、C依次最小化保留三个小条；同一会话恢复不重复',
  assert.deepEqual(state.minimizedTasks.map(row=>minimizedTaskTitle(row,state.windows)),['A','B','C'])
  assert.equal(state.activeKey,'')
  engine.restoreContaining('A')
- assert.equal(state.activeKey,'A');assert.equal(state.minimizedTasks.length,2)
+ assert.equal(state.activeKey,'A');assert.equal(state.minimizedTasks.length,3)
  assert.equal(state.workspaceMaximized,true);assert.deepEqual(state.workspaceRect,{width:900,height:700})
 })
 test('六窗平铺最小化为一个条，还原保留六窗和布局',()=>{
@@ -34,8 +34,8 @@ test('另开一窗：同名副本一起最小化，还原两个不同窗口',()=
 test('恢复整体模式前保留当前另一个会话；关闭成员不会遗留空条',()=>{
  const {state,engine,add}=setup();state.layout='float';state.tileMode='medium';add('A');add('B');const group=engine.minimize()
  state.layout='workspace';add('C');engine.restore(group)
- assert.equal(state.tileMode,'medium');assert.deepEqual(state.minimizedTasks[0].keys,['C'])
- engine.removeKey('C');assert.equal(state.minimizedTasks.length,0)
+ assert.equal(state.tileMode,'medium');assert.deepEqual(state.minimizedTasks.find(row=>row.keys.includes('C')).keys,['C'])
+ engine.removeKey('C');assert.equal(state.minimizedTasks.length,1)
 })
 test('空会话工作区也能最小化和恢复，名称回退为会话',()=>{
  const {state,engine}=setup();const id=engine.minimize()
@@ -45,4 +45,27 @@ test('空会话工作区也能最小化和恢复，名称回退为会话',()=>{
 test('项目名称异步补全后小条显示新名称',()=>{
  const {state,engine,add}=setup();const row=add('A');engine.minimize();row.title='真实会话名称'
  assert.equal(minimizedTaskTitle(state.minimizedTasks[0],state.windows),'真实会话名称')
+})
+
+test('会话条循环小窗、最大化、最小化，窗口关闭后仍保留同一条',()=>{
+ const {state,engine,add}=setup();add('A');const id=engine.minimize()
+ for(let i=0;i<2;i++){
+  engine.cycle(id);assert.equal(state.layout,'float');assert.equal(state.windows[0].sizeMode,'small');assert.equal(state.windows[0].minimized,false)
+  engine.cycle(id);assert.equal(state.workspaceMaximized,true);assert.equal(state.layout,'workspace')
+  engine.cycle(id);assert.equal(state.windows[0].minimized,true);assert.equal(state.workspaceOpened,false)
+  assert.equal(state.minimizedTasks.length,1);assert.equal(state.minimizedTasks[0].id,id)
+ }
+ engine.cycle(id);engine.hide(id);assert.equal(state.minimizedTasks.length,1)
+ engine.cycle(id);assert.equal(state.windows[0].minimized,false)
+})
+
+test('部分折叠始终收起至少一半，显示和隐藏无遗漏或重复',()=>{
+ for(let n=1;n<=10;n++){
+  const tasks=Array.from({length:n},(_,id)=>({id}))
+  const result=splitChatTasks(tasks,'partial')
+  assert.equal(result.shown.length,Math.floor(n/2));assert.equal(result.hidden.length,Math.ceil(n/2))
+  assert.deepEqual([...result.hidden,...result.shown],tasks)
+  assert.deepEqual(splitChatTasks(tasks,'collapsed').shown,[])
+  assert.deepEqual(splitChatTasks(tasks,'expanded').shown,tasks)
+ }
 })
