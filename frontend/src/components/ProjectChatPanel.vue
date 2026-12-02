@@ -218,7 +218,7 @@
                       <button type="button" class="chat-message-more" aria-label="消息操作" @click="messageMenuRef.open($event,item.message)">⋯</button>
                     </div>
                   </div>
-                  <ChatMessageActions v-if="item.message.messageType === 'user'" :message="item.message" :current-user-id="currentUserId" :stats="messageInteractions.stats[item.message.id]" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(item.message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
+                  <ChatMessageActions v-if="item.message.messageType === 'user'" :message="item.message" :current-user-id="currentUserId" :stats="messageInteractions.stats[item.message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(item.message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
                 </div>
               </div>
             </template>
@@ -354,7 +354,7 @@
                           </template>
                         </div>
               </div>
-              <ChatMessageActions v-if="message.messageType === 'user'" :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
+              <ChatMessageActions v-if="message.messageType === 'user'" :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
               </template>
             </div>
           </div>
@@ -663,7 +663,7 @@ const props = defineProps({
   historyPlacement: { type: String, default: 'overlay' }
 })
 
-const emit = defineEmits(['add-to-progress', 'unread'])
+const emit = defineEmits(['add-to-progress', 'unread', 'timeline-ready'])
 
 const settings = reactive({ enabled: false, canManage: false })
 const settingsLoading = ref(false)
@@ -671,6 +671,7 @@ const toggleLoading = ref(false)
 const messagesLoading = ref(false)
 const conversationLoadError = ref('')
 const timelineReady = ref(false)
+watch(() => timelineReady.value && !messagesLoading.value && !props.accessPending, ready => emit('timeline-ready', ready), { flush: 'post' })
 const chatListRef = ref(null)
 const composerInputRef = ref(null)
 const richComposerRef = ref(null)
