@@ -278,7 +278,6 @@ const ChatManagedProjects = defineAsyncComponent(() => import('./ChatManagedProj
 import ChatWindowControls from './ChatWindowControls.vue'
 import ChatRequestNotifications from './ChatRequestNotifications.vue'
 import { useChatRequestNotifications } from '@/composables/useChatRequestNotifications'
-const notificationFeed = useChatRequestNotifications()
 import {meetingAttentionCount} from '@/utils/meetingAttention'
 import ChatConversationParticipants from './ChatConversationParticipants.vue'
 import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
@@ -346,6 +345,10 @@ const currentUserName = localStorage.getItem('user_full_name') || localStorage.g
 let savedPane = 'messages'
 try { savedPane = localStorage.getItem(paneStorageKey) || 'messages' } catch { /* 存储不可用时仍允许切换面板。 */ }
 const pane = ref(panes.some(item => item.key === savedPane && item.key !== 'meetings') ? savedPane : 'messages')
+const notificationFeed = useChatRequestNotifications({
+  active: computed(() => props.active && pane.value === 'notifications'),
+  trackUnread: computed(() => props.active),
+})
 const sessionList = ref(null)
 const summaryIssueId=ref('')
 watch(pane, value => { try { localStorage.setItem(paneStorageKey, value) } catch { /* 本次选择仍然生效。 */ } })
@@ -373,7 +376,6 @@ function mobileSelectPane(key) {
   if (key === 'meetings') { selectPane(key); return }
   projectMine.value = false; projectMenuVisible.value = false
   if (key === 'summary') summaryIssueId.value = ''
-  if (key === 'notifications') notificationFeed.refresh()
   pane.value = key
   // 消息、通讯录、设置位于列表侧栏内，需要保证列表页处于打开状态。
   if (['messages', 'contacts', 'settings'].includes(key) && !props.sidebarOpen) emit('toggle-sidebar')
@@ -419,7 +421,6 @@ function selectPane(key) {
   if(key==='meetings'){window.dispatchEvent(new CustomEvent('meeting-open'));return}
   projectMine.value=false;projectMenuVisible.value=false
   if(key==='summary')summaryIssueId.value=''
-  if(key==='notifications')notificationFeed.refresh()
   if (key === 'messages' && mentionTotal.value > 0) openUnreadMentionConversations()
   else pane.value = key
 }

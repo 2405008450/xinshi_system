@@ -13,11 +13,11 @@ test('通知轮询补偿跨后端 WebSocket 并避免重复提醒', () => {
   assert.match(notificationBell, /notificationPollInFlight/)
   assert.match(notificationBell, /getNotifications\(\{ limit: NOTIFICATION_LIST_LIMIT, channel: 'system' \}\)/)
   // 列表未满一页时直接由列表得出未读数，满页才额外请求未读统计。
-  assert.match(notificationBell, /data\.length < NOTIFICATION_LIST_LIMIT[\s\S]*unreadCount\.value = latestNotifications\.filter[\s\S]*else \{\s*await loadUnreadCount\(\)/)
+  assert.match(notificationBell, /data\.length < NOTIFICATION_LIST_LIMIT[\s\S]*unreadCount\.value = latestNotifications\.filter[\s\S]*else \{\s*scheduleUnreadCount\(\)/)
   assert.match(notificationBell, /const seenNotificationIds = new Set\(\)/)
   assert.doesNotMatch(notificationBell, /SEEN_NOTIFICATION_TTL/)
   assert.match(notificationBell, /filter\(\(item\) => rememberNotification\(item\.id\)\)/)
-  assert.match(notificationBell, /await loadUnreadCount\(\)[\s\S]*if \(!incomingNotifications\.length\) return/)
+  assert.match(notificationBell, /scheduleUnreadCount\(\)[\s\S]*if \(!incomingNotifications\.length\) return/)
   assert.match(notificationBell, /subscribe\('connected'/)
   assert.match(notificationBell, /startNotificationPolling\(\)[\s\S]*onBeforeUnmount[\s\S]*stopNotificationPolling\(\)/)
 })

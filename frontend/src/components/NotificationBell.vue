@@ -101,7 +101,6 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import NotificationQueryFilters from './common/NotificationQueryFilters.vue'
 import {useChatRequestNotifications} from '@/composables/useChatRequestNotifications'
-const systemFeed=useChatRequestNotifications({channel:'system'})
 import { useDesktopHeartbeat } from '@/composables/useDesktopHeartbeat'
 useDesktopHeartbeat()
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -131,6 +130,7 @@ import {
 } from '../api/notifications'
 import { closeSocket, ensureConnected, subscribe } from '@/utils/realtimeSocket'
 import { createVisiblePolling } from '@/utils/visiblePolling'
+import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import {
   disableDesktopNotifications,
   enableDesktopNotifications,
@@ -145,11 +145,13 @@ const notifications = ref([])
 const unreadCount = ref(0)
 const badgeTotal = computed(() => unreadCount.value)
 const popoverVisible = ref(false)
+const systemFeed = useChatRequestNotifications({ channel: 'system', active: popoverVisible, trackUnread: ref(false) })
 const receivedVisible = ref(false)
 const permissionRequesting = ref(false)
 const desktopTestStatus = ref('')
 const desktopNotificationState = ref(getDesktopNotificationState())
 let notificationPollInFlight = false
+let unreadRevision = 0
 let unsubscribeNotification = null
 let unsubscribeSnapshot = null
 let unsubscribeConnected = null
@@ -211,13 +213,20 @@ const loadNotifications = async () => {
 }
 
 const loadUnreadCount = async () => {
+  const token = localStorage.getItem('token')
+  if (!token) return
+  const revision = unreadRevision
   try {
     const data = await getUnreadNotificationCount({ channel: 'system' })
-    unreadCount.value = Number(data?.count || 0)
+    if (disposed || token !== localStorage.getItem('token')) return
+    if (revision === unreadRevision) unreadCount.value = Number(data?.count || 0)
+    else scheduleUnreadCount()
   } catch (error) {
     console.error('加载未读数失败', error)
   }
 }
+const unreadRefresh = createCoalescedRefresh(loadUnreadCount)
+const scheduleUnreadCount = () => { void unreadRefresh.schedule() }
 
 const upsertNotification = (notification) => {
   const current = notifications.value.filter((item) => item.id !== notification.id)
@@ -235,7 +244,10 @@ const markItemRead = async (item, showError = false) => {
     window.dispatchEvent(new CustomEvent('business-notifications-changed'))
     const listItem = notifications.value.find((candidate) => String(candidate.id) === id)
     if (listItem) listItem.is_read = true
-    if (isSystemNotification(item)) unreadCount.value = Math.max(0, unreadCount.value - 1)
+    if (isSystemNotification(item)) {
+      ++unreadRevision
+      unreadCount.value = Math.max(0, unreadCount.value - 1)
+    }
     return true
   } catch (error) {
     console.error('标记通知已读失败', error)
@@ -343,20 +355,23 @@ const displayIncomingNotification = (notification) => {
 
 // WebSocket 连接只在当前后端进程内生效。轮询用于补偿局域网与云端后端之间的通知同步。
 const pollNotifications = async () => {
-  if (notificationPollInFlight || !localStorage.getItem('token')) return
+  const token = localStorage.getItem('token')
+  if (notificationPollInFlight || !token) return
 
   notificationPollInFlight = true
+  const revision = unreadRevision
   try {
     const data = await getNotifications({ limit: NOTIFICATION_LIST_LIMIT, channel: 'system' })
+    if (disposed || token !== localStorage.getItem('token')) return
     const latestNotifications = Array.isArray(data) ? data.filter(isSystemNotification) : []
     const incomingNotifications = latestNotifications.filter((item) => rememberNotification(item.id))
 
     notifications.value = latestNotifications
     // 列表未满一页时已包含全部系统通知（含已读），未读数可直接得出，省去一次数据库往返。
-    if (Array.isArray(data) && data.length < NOTIFICATION_LIST_LIMIT) {
+    if (revision === unreadRevision && Array.isArray(data) && data.length < NOTIFICATION_LIST_LIMIT) {
       unreadCount.value = latestNotifications.filter((item) => !item.is_read).length
     } else {
-      await loadUnreadCount()
+      scheduleUnreadCount()
     }
     if (!incomingNotifications.length) return
     // 接口按时间倒序返回；按正序弹出，避免多条提醒遮挡时顺序颠倒。
@@ -382,12 +397,13 @@ const startNotificationPolling = () => {
 const stopNotificationPolling = () => notificationPolling.stop()
 
 // 旧快照的 business 数量含会话业务通知，不能用于系统铃铛。
-const handleSocketSnapshot = () => { loadUnreadCount() }
+const handleSocketSnapshot = scheduleUnreadCount
 
 const handleSocketNotification = (payload) => {
   const notification = payload?.notification
   if (!notification || !isSystemNotification(notification) || !rememberNotification(notification.id)) return
   upsertNotification(notification)
+  ++unreadRevision
   unreadCount.value += notification.is_read ? 0 : 1
   if (notification.notification_type === 'workflow_handover_pending') {
     window.dispatchEvent(new CustomEvent('workflow-handover-pending'))
@@ -398,10 +414,9 @@ const handleSocketNotification = (payload) => {
   displayIncomingNotification(notification)
 }
 
-const handlePopoverShow = () => { systemFeed.pageChanged(); systemFeed.refreshOptions()
+const handlePopoverShow = () => {
   syncDesktopNotificationState()
-  loadNotifications()
-  loadUnreadCount()
+  scheduleUnreadCount()
 }
 
 const handleNotificationClick = (item) => activateNotification(item, true)
@@ -457,6 +472,7 @@ const handleMarkAllRead = async () => {
     await markAllNotificationsRead({ channel: 'system' })
     for (const id of notifications.value.map(item => item.id)) notificationAcknowledgements.acknowledge(id)
     notifications.value = notifications.value.map((item) => ({ ...item, is_read: true }))
+    ++unreadRevision
     unreadCount.value = 0
     window.dispatchEvent(new CustomEvent('business-notifications-changed'))
   } catch (error) {
@@ -467,7 +483,7 @@ const handleMarkAllRead = async () => {
 onMounted(() => {
   syncDesktopNotificationState()
   loadNotifications()
-  loadUnreadCount()
+  scheduleUnreadCount()
   unsubscribeSnapshot = subscribe('snapshot', handleSocketSnapshot)
   unsubscribeNotification = subscribe('notification', handleSocketNotification)
   // 推送重连期间可能漏掉通知；重连成功后补查一次（15 秒内已查过则合并）。
@@ -475,18 +491,19 @@ onMounted(() => {
   unsubscribeConnected = subscribe('connected', () => { if (Date.now() - mountedAt > 5000) void notificationPolling.trigger(false) })
   ensureConnected()
   startNotificationPolling()
-  window.addEventListener('business-notifications-changed', handlePopoverShow)
+  window.addEventListener('business-notifications-changed', scheduleUnreadCount)
   window.addEventListener('focus', syncDesktopNotificationState)
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  window.removeEventListener('business-notifications-changed', handlePopoverShow)
+  window.removeEventListener('business-notifications-changed', scheduleUnreadCount)
   unsubscribeSnapshot?.()
   unsubscribeNotification?.()
   unsubscribeConnected?.()
   closeSocket()
   stopNotificationPolling()
+  unreadRefresh.stop()
   window.removeEventListener('focus', syncDesktopNotificationState)
 })
 

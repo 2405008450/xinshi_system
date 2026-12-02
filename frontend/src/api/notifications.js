@@ -15,7 +15,16 @@ export const getNotificationPage = async (params = {}, config = {}) => {
   notificationAcknowledgements.rememberRead(result?.items || [], actor)
   return result
 }
-export const getUnreadNotificationCount = (params = {}, config = {}) => api.get('/notifications/unread-count', { ...config,params,paramsSerializer:{indexes:null} })
+const unreadRequests = new Map()
+export const getUnreadNotificationCount = (params = {}, config = {}) => {
+  const request = () => api.get('/notifications/unread-count', { ...config, params, paramsSerializer: { indexes: null } })
+  if (Object.keys(config).length) return request()
+  const key = JSON.stringify([notificationAcknowledgements.actor(), localStorage.getItem('token'), Object.entries(params).sort()])
+  if (!unreadRequests.has(key)) {
+    unreadRequests.set(key, request().finally(() => unreadRequests.delete(key)))
+  }
+  return unreadRequests.get(key)
+}
 export const markNotificationRead = async (notificationId) => {
   const actor = notificationAcknowledgements.actor()
   const result = await api.post(`/notifications/${notificationId}/read`)
