@@ -61,7 +61,8 @@ import DevelopmentArrangementDetail from './DevelopmentArrangementDetail.vue'
 import DevelopmentDemandPanel from './DevelopmentDemandPanel.vue'
 import DevelopmentArrangementProject from './DevelopmentArrangementProject.vue'
 const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['add-platform', 'language-created'])
-const tomorrow = arrangementTomorrow(), range = ref([tomorrow,tomorrow]), editDate = ref(tomorrow)
+const today = arrangementToday()
+const range = ref([today, today]), editDate = ref(arrangementTomorrow())
 const days = ref([]), total = ref(0), page = ref(1), pageSize=ref(20), loading = ref(false), completing = ref(false), editorRef = ref()
 const expandedDates = ref([]), demandRef = ref()
 let controller, sequence = 0
