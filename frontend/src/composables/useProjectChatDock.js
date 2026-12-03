@@ -674,7 +674,7 @@ const rememberClosedSession = (session, sessionKeys = [session.key]) => {
   state.recentClosedHistoryInitialized = true
 }
 
-const closeChat = (key, { session, recordRecent = true, removeBar = false } = {}) => {
+const closeChat = (key, { session, recordRecent = true, removeBar = false, hideSession = true } = {}) => {
   if (!key) return
   ensurePreferences()
   const task=state.minimizedTasks.find(row=>row.keys.includes(key))
@@ -682,7 +682,7 @@ const closeChat = (key, { session, recordRecent = true, removeBar = false } = {}
   const closing = state.windows.find(item => item.key === key)
   const conversationKey = closing?.conversationKey || key
   const hasAnother = state.windows.some(item => item.key !== key && (item.conversationKey || item.key) === conversationKey)
-  if ((!conversationKey.startsWith('discussion:') || session?.deletionProtected || closing?.deletionProtected || protectedDiscussionKeys.has(conversationKey)) && !hasAnother) {
+  if (hideSession && (!conversationKey.startsWith('discussion:') || session?.deletionProtected || closing?.deletionProtected || protectedDiscussionKeys.has(conversationKey)) && !hasAnother) {
     if(conversationKey.startsWith('discussion:'))protectedDiscussionKeys.add(conversationKey)
     if (recordRecent) rememberClosedSession({ ...(session || closing || { key }), key: conversationKey }, [conversationKey])
     if (!state.closedSessionKeys.includes(conversationKey)) state.closedSessionKeys.push(conversationKey)
@@ -775,7 +775,7 @@ const syncClosedSessionCatalog = (catalog) => {
 
 const closeAllChats = () => {
   for(const task of [...state.minimizedTasks])minimizedTasks.hide(task.id)
-  for(const chat of [...state.windows])if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))closeChat(chat.key)
+  for(const chat of [...state.windows])if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))closeChat(chat.key, { recordRecent: false, hideSession: false })
   state.workspaceOpened=false
 }
 

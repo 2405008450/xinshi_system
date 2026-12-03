@@ -1022,3 +1022,17 @@ test('独立小窗保存的尺寸在较小视口内仍保留可操作边界', ()
  assert.ok(d.state.windows.some(row=>row.minimized))
  d.closeAllChats();assert.equal(d.state.windows.length,0);assert.equal(d.getMinimizedTasks().length,0)
  })
+
+test('退出整个会话窗口不会将已打开会话移出近期会话列表', () => {
+  const storage = new Map()
+  const { dock } = createDockHarness(storage)
+  dock.openChat({ projectId: 'tp-room', projectType: 'discussion', title: 'TP-261202-001', deletionProtected: true })
+  dock.openChat({ projectId: 'ap-1', projectType: 'annotation', title: '测试标注', subtitle: 'AP-261202-002' })
+  dock.closeAllChats()
+  assert.equal(dock.state.windows.length, 0)
+  assert.deepEqual(Array.from(dock.state.closedSessionKeys), [])
+  assert.equal(dock.state.recentClosedSessions.length, 0)
+  const restored = createDockHarness(storage).dock
+  restored.ensurePreferences()
+  assert.deepEqual(Array.from(restored.state.closedSessionKeys), [])
+})

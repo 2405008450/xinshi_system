@@ -244,6 +244,7 @@ const {
   openChat,
   closeChat,
   closeSessionEntry,
+  revealSession,
   restoreClosedSession,
   removeClosedHistory,
   clearClosedHistory,
@@ -452,6 +453,7 @@ async function updatePreference({ session, data }) {
   try {
     const result = await chatRequest(session.projectType === 'discussion' ? `discussions/${session.projectId}/preferences` : `sessions/${session.projectType}/${session.projectId}/preferences`, { method: 'put', data })
     const key = session.key || `${session.projectType}:${session.projectId}`
+    if (result?.pinned === true || (result?.pinned === undefined && data?.pinned === true)) revealSession({ key })
     state.windows.filter(row => (row.conversationKey || row.key) === key).forEach(item => {
       if (typeof result?.pinned === 'boolean') item.pinned = result.pinned
       else if (typeof data?.pinned === 'boolean') item.pinned = data.pinned
