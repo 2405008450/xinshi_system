@@ -22,6 +22,14 @@ test('子订单预填错误显示订单后缀及业务字段，不暴露内部�
   assert.equal(formatValidationErrors([{type:'datetime_parsing',loc:['body','initial_sub_order_details','001.002','customer_deadline_time'],msg:'Input should be a valid datetime'}]),'子订单 001.002 · 客户交稿时间的日期时间格式不正确')
 })
 
+test('旧后台拒绝新的位数字段时提示更新后台，不误报输入格式',()=>{
+ const errors=['unit_price_decimals','subtotal_decimals','total_decimals'].map(field=>({type:'extra_forbidden',loc:['body',field],msg:'Extra inputs are not permitted',input:0}))
+ const text=formatValidationErrors(errors,'/translation-statement-workspaces/demo/generation-status')
+ assert.match(text,/后台版本尚未支持/)
+ assert.doesNotMatch(text,/内容格式不正确|unit_price_decimals/)
+ assert.equal(formatValidationErrors([{type:'int_parsing',loc:['query','unit_price_decimals'],msg:'Input should be a valid integer'}]),'单价小数位数应为有效数字')
+})
+
 test('未知接口字段不暴露字段路径', () => {
   const message = formatValidationErrors([
     { type: 'missing', loc: ['body', 'internal_field_name'], msg: 'Field required' },

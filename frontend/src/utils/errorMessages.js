@@ -2,6 +2,10 @@
 export const getRawErrorDetail = error => error?.rawDetail ?? error?.response?.data?.detail ?? error?.detail
 
 const FIELD_LABELS = {
+  unit_price_decimals: '单价小数位数',
+  subtotal_decimals: '小计小数位数',
+  total_decimals: '总价小数位数',
+  amount_decimals: '金额小数位数',
   username: '用户名',
   password: '密码',
   current_password: '当前密码',
@@ -133,6 +137,9 @@ const validationMessageByType = (item, label) => {
 
 export function formatValidationErrors(errors, url = '') {
   if (!Array.isArray(errors) || !errors.length) return STATUS_FALLBACKS[422]
+  if(errors.some(item=>item?.type==='extra_forbidden'&&['unit_price_decimals','subtotal_decimals','total_decimals'].includes(item?.loc?.at(-1)))){
+    return '当前后台版本尚未支持单价、小计、总价分开设置位数，请更新并重启后台服务后重试；已填写内容请保留。'
+  }
   const path = url.split('?')[0]
   const invoiceRequest = /(?:^|\/)invoice-workflow\/requests\/(?:preview|batch)\/?$/.test(path)
   return errors.map((item) => {

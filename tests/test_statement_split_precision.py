@@ -47,3 +47,14 @@ def test_generated_statement_remembers_all_three_precisions_and_query_validation
 def test_rounding_near_zero_matches_frontend_without_negative_zero():
     assert statement_money('-0.0004',3)=='0.000'
     assert statement_money('-0.0005',3)=='-0.001'
+
+
+def test_zero_digits_are_valid_for_all_three_fields_in_status_and_generation(setup):
+    http,_,clients,_,_,project,_=setup
+    body={'project_id':str(project.id),'months':['2026-10'],'revision':0,'confirmed':True,'unit_price_decimals':0,'subtotal_decimals':0,'total_decimals':0,'amount_decimals':0}
+    status=http.post(f'/translation-statement-workspaces/{clients[0].id}/generation-status',json=body)
+    assert status.status_code==200,status.text
+    generated=http.post('/translation-statement-workspaces/import',json=body)
+    assert generated.status_code==200,generated.text
+    statement=generated.json()['documents'][0]['statement']
+    assert all(statement[key]==0 for key in ['unit_price_decimals','subtotal_decimals','total_decimals'])
