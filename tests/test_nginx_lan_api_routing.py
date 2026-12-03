@@ -117,6 +117,23 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
     assert route("GET", "/api/projects/translation/page", split="off") == "lan"
 
 
+@pytest.mark.parametrize("path", [
+    "/api/translation-customer-finance/page",
+    "/api/translation-customer-finance/row-filter-options",
+    "/api/translation-customer-finance/statement-customer-groups",
+    "/api/translation-customer-finance/project/550e8400-e29b-41d4-a716-446655440000",
+    "/api/translation-customer-finance/project/550e8400-e29b-41d4-a716-446655440000/payment-summary",
+    "/api/translation-statements/preview",
+    "/api/translation-statement-workspaces/550e8400-e29b-41d4-a716-446655440000",
+    "/api/translation-statement-workspaces/period-options/2026-12",
+])
+def test_finance_database_reads_use_cloud_with_general_split_off(path):
+    assert route("GET", path, split="off") == "cloud"
+    assert route("GET", path + "/", split="off") == "cloud"
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        assert route(method, path, split="off") == "lan"
+
+
 def test_development_notice_attachments_use_cloud_without_lan_fallback():
     rule = re.search(r"location ~ (\^/api/project-notices/development/\S+) \{(.*?)\n        \}", TEXT, re.S)
     pattern, body = rule.groups()

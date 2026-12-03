@@ -100,3 +100,44 @@ def test_finance_page_skips_operational_details(environment):
     assert all(row['payment_status'] == 'unpaid' for row in result['items'])
     assert not any('FROM manuscript_arrangement' in sql or 'FROM project_role_assignment' in sql
                    for sql in statements)
+
+
+def test_expanded_finance_page_limits_payment_and_tax_work_to_visible_roots(environment, monkeypatch):
+    import inspect
+    from fastapi.params import Param
+    import translation_payment_filters
+
+    db, (owner, *_) = environment
+    orders(db, owner)
+    payment_batches = []
+    tax_batches = []
+    payment = translation_payment_filters.settlement_payment_states
+    tax = finance.preload_monthly_tax_projects
+
+    def track_payment(session, projects):
+        payment_batches.append([str(project.id) for project in projects])
+        return payment(session, projects)
+
+    def track_tax(session, projects):
+        tax_batches.append([str(project.id) for project in projects])
+        return tax(session, projects)
+
+    monkeypatch.setattr(translation_payment_filters, 'settlement_payment_states', track_payment)
+    monkeypatch.setattr(finance, 'preload_monthly_tax_projects', track_tax)
+    params = {key: (value.default.default if isinstance(value.default, Param) else value.default)
+              for key, value in inspect.signature(finance.page).parameters.items()}
+    params.update(db=db, user=owner, skip=0, limit=2, paginate_children=True,
+                  include_payment_status=True, count_parent_orders=True)
+    first = finance.page(**params)
+    visible = [row['id'] for row in first['items']]
+    assert first['total'] == 48
+    assert visible and payment_batches == tax_batches == [visible]
+    assert first['client_subtotals'][0]['project_count'] == 12
+
+    next_page = finance.page(**{**params, 'skip': 2})
+    assert next_page['total'] == first['total']
+    assert next_page['client_subtotals'] == first['client_subtotals']
+    assert payment_batches[-1] == tax_batches[-1] == [row['id'] for row in next_page['items']]
+
+    finance.page(**{**params, 'payment_status': 'unpaid'})
+    assert len(payment_batches[-1]) == len(tax_batches[-1]) == 12
