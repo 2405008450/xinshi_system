@@ -1834,7 +1834,7 @@ def apply_order_page(node,selection):
 
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
 def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
-         blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7)):
+         blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
     blanks = set(blank_fields) if isinstance(blank_fields, list) else set()
     filter_amount_mismatch = payment_amount_mismatch or payment_status == 'full_mismatch'
@@ -1880,6 +1880,8 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
     if client_id: fields['finance_client_id']={'value':str(client_id)}
     if isinstance(selected_client_ids,list):fields['finance_client_ids']={'value':[str(uid) for uid in selected_client_ids]}
     if isinstance(sub_client_id,UUID):fields['finance_sub_client_id']={'value':str(sub_client_id)}
+    if isinstance(filter_client_ids,list) and filter_client_ids:fields['finance_selected_client_ids']={'value':[str(uid) for uid in filter_client_ids]}
+    if isinstance(sub_client_ids,list) and sub_client_ids:fields['finance_sub_client_ids']={'value':[str(uid) for uid in sub_client_ids]}
     months=list(dict.fromkeys(billing_months)) if isinstance(billing_months,list) else []
     if months:
         fields['finance_billing_month']={'value':months}
@@ -1920,7 +1922,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
     filters=dict(keyword=keyword,project_status=None if statuses else project_status,field_filters=fields)
     missing_filters=missing_word_count or missing_unit_price or missing_total is not None
     statement_board_filter={str(uid) for uid in statement_board_ids} if isinstance(statement_board_ids,list) else set()
-    all_matches=bool(blanks) or ledger_view or ledger_audit or bool(word_count_state or unit_price_state or document_type) or bool(statement_board_filter) or statement_presence is not None or statement_period_state is not None or paginate_children or missing_filters or client_order_count is not None or filter_payment or pricing_mode is not None or filter_invoice or statement_required is not None or statement_client_filter is not None or settlement_project_id is not None or settlement_scope is not None or isinstance(period_number,int) or unassigned_period or quotation_required is not None or settlement_mode is not None or isinstance(language_direction,str)
+    all_matches=customer_options or bool(blanks) or ledger_view or ledger_audit or bool(word_count_state or unit_price_state or document_type) or bool(statement_board_filter) or statement_presence is not None or statement_period_state is not None or paginate_children or missing_filters or client_order_count is not None or filter_payment or pricing_mode is not None or filter_invoice or statement_required is not None or statement_client_filter is not None or settlement_project_id is not None or settlement_scope is not None or isinstance(period_number,int) or unassigned_period or quotation_required is not None or settlement_mode is not None or isinstance(language_direction,str)
     projects=crud.get_translation_projects(db,skip=0 if all_matches else skip,limit=None if all_matches else limit,sort=sort,finance_only=True,
                                           **({**filters,'keyword':None} if special_invoice_tracking or ledger_view else filters))
     if ledger_view:
@@ -2112,11 +2114,17 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
                 groups.setdefault(identity,[]).append(node)
             groups={key:values for key,values in groups.items() if (len(values)==1 if client_order_count=='single' else len(values)>1)}
             filtered=[node for values in groups.values() for node in values]
+            if customer_options:
+                from finance_customer_options import customer_options as build_options
+                return build_options(projects,filtered)
             if client_order_count=='multiple' and group_clients and not paginate_children:
                 ordered=list(groups.items()) if sort else sorted(groups.items(),key=lambda pair:((pair[1][0].get('client_short_name') or '').casefold(),pair[0]))
                 selected=ordered[skip:skip+limit]
                 return finish({'items':[node for _,values in selected for node in values],'total':len(ordered),'order_total':len(filtered),'pagination_unit':'clients','client_subtotals':subtotal_nodes(filtered),'client_groups':[{'key':key,'name':values[0].get('client_short_name') or '未关联客户','count':len(values)} for key,values in selected]})
             matched=filtered
+        if customer_options:
+            from finance_customer_options import customer_options as build_options
+            return build_options(projects,matched)
         if paginate_children:
             selected,total,display_offset=paginate_child_orders(matched,skip,limit,count_parent_orders=count_parent_orders,
                 expand_all_orders=expand_all_orders,order_expansion_ids=order_expansion_ids if isinstance(order_expansion_ids,list) else ())

@@ -357,7 +357,9 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
          month: str | None = None, pricing_mode: Literal['time', 'fixed'] | None = None,
          payment_method: Literal['individual', 'monthly', 'sub_client', 'special'] | None = None,
          payment_status: Literal['unrecorded', 'deposit', 'partial', 'full'] | None = None,
-         missing_amount: bool = False, field_filters: str | None = None):
+         missing_amount: bool = False, field_filters: str | None = None, customer_options: bool = False,
+         client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
+         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False):
     from interpretation_finance_filters import parse_filters, matches
     column_filters = parse_filters(field_filters)
     # 客户财务页只开放该客户的统计；项目财务页沿用项目权限。
@@ -367,6 +369,10 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
     if client_id:
         owner(db, 'client', client_id)
         query = query.filter(InterpretationProject.client_id == client_id)
+    if isinstance(client_ids,list) and client_ids:
+        query=query.filter(func.coalesce(InterpretationProject.client_id,SubClient.parent_client_id).in_(client_ids))
+    if isinstance(sub_client_ids,list) and sub_client_ids:
+        query=query.filter(InterpretationProject.sub_client_id.in_(sub_client_ids))
     from project_client_manager import manager_self_expression, manager_name_expression
     fallback = func.coalesce(SubClient.client_manager, Client.client_manager)
     if only_mine:
@@ -386,13 +392,18 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
              and (not payment_status or settlement(item['payload']).payment_status == payment_status)
              and (not missing_amount or not item['billing_totals'])
              and matches(item, column_filters)]
+    periods=sorted({settlement(item['payload']).period_number for item in items if settlement(item['payload']).period_number is not None})
+    items=[item for item in items if (not isinstance(period_number,int) or settlement(item['payload']).period_number==period_number) and (not unassigned_period or settlement(item['payload']).period_number is None)]
+    if customer_options:
+        from finance_customer_options import customer_options as build_options
+        return build_options(projects,items)
     totals, adjusted, excl, incl, billed = {}, {}, {}, {}, {}
     for item in items:
         for field, acc in [('totals', totals), ('adjusted_totals', adjusted), ('totals_excl_tax', excl),
                            ('totals_incl_tax', incl), ('billing_totals', billed)]:
             for currency, amount in item[field].items():
                 acc[currency] = acc.get(currency, Decimal(0)) + Decimal(amount)
-    return dict(items=items[skip:skip+limit], total=len(items), totals={k:str(v) for k,v in totals.items()},
+    return dict(items=items[skip:skip+limit], periods=periods, total=len(items), totals={k:str(v) for k,v in totals.items()},
                 adjusted_totals={k:str(v) for k,v in adjusted.items()}, totals_excl_tax={k:str(v) for k,v in excl.items()},
                 totals_incl_tax={k:str(v) for k,v in incl.items()}, billing_totals={k:str(v) for k,v in billed.items()},
                 incomplete=sum(not row['billing_totals'] for row in items))

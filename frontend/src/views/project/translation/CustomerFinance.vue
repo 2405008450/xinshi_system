@@ -46,10 +46,9 @@
     <AppForm data-auto-draft="off" v-if="!statementClientView" :inline="true" :disabled="editorLoading" :model="filters" class="finance-search" @submit.prevent="search">
       <slot name="project-type-filter" />
       <el-form-item label="关键词"><el-input class="finance-keyword" v-model="filters.keyword" clearable placeholder="订单号、项目名称、客户名称" @input="queueSearch" @keyup.enter="search" /></el-form-item>
-      <div class="finance-billing-filters">
-        <el-form-item label="账单月份"><el-date-picker class="finance-month" :model-value="filters.month" type="month" value-format="YYYY-MM" placeholder="全部月份" title="按订单号年月筛选，如 TP-261029-010 对应 2026-10" clearable @update:model-value="setBillingMonth" /></el-form-item>
-        <el-form-item label="账期"><StatementPeriodSelect :model-value="filters.billingPeriod" :month="filters.month" :client-id="clientId" allow-unassigned :title="filters.month ? undefined : '选择账单月份后可筛选编号期次'" @update:model-value="value=>{filters.billingPeriod=value;search()}" /></el-form-item>
-      </div>
+      <FinanceBillingFilters :month="filters.month" :period="filters.billingPeriod" @update:month="setBillingMonth" @update:period="filters.billingPeriod=$event" @change="search">
+        <StatementPeriodSelect :model-value="filters.billingPeriod" :month="filters.month" :client-id="clientId" allow-unassigned @update:model-value="value=>{filters.billingPeriod=value;search()}" />
+      </FinanceBillingFilters>
       <el-form-item label="客户经理"><el-button :class="{'manager-filter-active':managerScope!=='all'}" :title="managerLabel" @click="managerPickerVisible=true">{{managerLabel}}</el-button></el-form-item>
       <el-form-item label="订单客户"><el-select v-model="filters.clientOrderCount" style="width:150px" placeholder="全部客户" aria-label="订单客户" @change="search"><el-option label="全部客户" value="" /><el-option label="单订单客户" value="single" /><el-option label="多订单客户" value="multiple" /></el-select></el-form-item>
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="resetSearch">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="resetSearch"><el-form-item label="项目状态"><ListFilterSelect v-model="filters.projectStatus" collapse-tags collapse-tags-tooltip clearable placeholder="全部状态" @change="search"><el-option v-for="status in statuses" :key="status.value" :value="status.value" :label="status.label" /></ListFilterSelect></el-form-item>
@@ -62,6 +61,8 @@
             </label>
           </div>
         </el-form-item>
+        <el-form-item label="选择客户"><FinanceCustomerMultiSelect v-model="filters.selectedClientIds" :options="customerChoices.clients" :loading="customerChoicesLoading" @change="search" /></el-form-item>
+        <el-form-item label="选择子客户"><FinanceCustomerMultiSelect v-model="filters.selectedSubClientIds" :options="customerChoices.subClients" :loading="customerChoicesLoading" placeholder="选择当前筛选结果中的子客户（可多选）" @change="search" /></el-form-item>
         <el-form-item label="工作量统计"><el-checkbox v-model="filters.missingWordCount" @change="search">我司、客户统计均未填写</el-checkbox></el-form-item><el-form-item label="单价"><el-checkbox v-model="filters.missingUnitPrice" @change="search">未填写单价（固定收费除外）</el-checkbox></el-form-item><el-form-item label="总价"><el-select v-model="filters.missingTotal" clearable placeholder="全部" @change="search"><el-option label="不含税总价为空" value="excl" /><el-option label="含税总价为空" value="incl" /><el-option label="两种总价均为空" value="both" /><el-option label="任一种总价为空" value="either" /><el-option label="固定收费金额为空" value="fixed" /></el-select></el-form-item><CollapsibleHint><p class="finance-help">按母订单汇总结果筛选；零值视为已填写，预统计不视为我司或客户统计。</p></CollapsibleHint></AdvancedFilterPopover></el-form-item>
     </AppForm>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
@@ -596,6 +597,8 @@ import {connectInvoiceParties,invoicePartiesEvent,notifyInvoiceParties} from '@/
 import TranslationFinanceSubject from '@/components/common/TranslationFinanceSubject.vue'
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import CustomerStatementPaper from '@/components/common/CustomerStatementPaper.vue'
+import FinanceBillingFilters from '@/components/common/FinanceBillingFilters.vue'
+import FinanceCustomerMultiSelect from '@/components/common/FinanceCustomerMultiSelect.vue'
 import StatementPeriodSelect from '@/components/common/StatementPeriodSelect.vue'
 import WordCountDeadlineHint from './components/WordCountDeadlineHint.vue'
 import {previewStatementProjects,getStatementPreference} from '@/api/customerStatements'
@@ -827,7 +830,7 @@ function openInvoiceStatement(row){
   const board=samePeriod.length===1?samePeriod[0]:links.length===1?links[0]:null
   openStandardStatement({...context,period:board?.periodNumber??period,boardId:board?.boardId})
 }
-const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:[],paymentMethod:'',billingPeriod:undefined,pricingMode:'',client:'',subClient:'',month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
+const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:[],paymentMethod:'',billingPeriod:undefined,pricingMode:'',client:'',subClient:'',selectedClientIds:[],selectedSubClientIds:[],month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
 useFilterSession("views/project/translation/CustomerFinance.vue", { page })
 
 const statementBoardOptions=ref([])
@@ -845,6 +848,9 @@ const appliedBillingMonth=ref(filters.month)
 const clientFilterOptions=ref([]),directionFilterOptions=ref([])
 Object.assign(filters,{clientShortName:'',languagePair:''})
 useFilterSession("views/project/translation/CustomerFinance.vue", { filters })
+filters.selectedClientIds=Array.isArray(filters.selectedClientIds)?filters.selectedClientIds:[]
+filters.selectedSubClientIds=Array.isArray(filters.selectedSubClientIds)?filters.selectedSubClientIds:[]
+filters.billingPeriod=undefined
 
 const headerFilterDefinitions={
   ...(!props.statementClientView?{
@@ -1002,8 +1008,8 @@ watch(()=>[filters.month,activeManagerQuery.value,props.clientId,props.clientIds
     if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(e,'客户和翻译方向选项加载失败'))
   }
 },{immediate:true})
-const advancedCount=computed(()=>Number(isBlankFilter(filters.projectStatus)||filters.projectStatus.length>0)+Number(!!filters.client.trim())+Number(!!filters.subClient.trim())+Number(filters.missingWordCount)+Number(filters.missingUnitPrice)+Number(!!filters.missingTotal))
-function clearAdvanced(){filters.projectStatus=[];filters.client='';filters.subClient='';filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';search()}
+const advancedCount=computed(()=>Number(isBlankFilter(filters.projectStatus)||filters.projectStatus.length>0)+Number(!!filters.client.trim())+Number(!!filters.subClient.trim())+Number(filters.missingWordCount)+Number(filters.missingUnitPrice)+Number(!!filters.missingTotal)+Number(filters.selectedClientIds.length>0)+Number(filters.selectedSubClientIds.length>0))
+function clearAdvanced(){filters.selectedClientIds=[];filters.selectedSubClientIds=[];filters.projectStatus=[];filters.client='';filters.subClient='';filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';search()}
 let timer,controller,sequence=0,disposed=false
 const financeSort=ref()
 function documentFilterValue(required, notRequired){
@@ -1034,12 +1040,25 @@ function financeParams(){
     client_id:props.statementClientView?undefined:props.clientId||undefined,
     client_ids:props.statementClientView&&props.clientId?[props.clientId]:clientIds.length?clientIds:undefined,
     keyword:filters.keyword.trim()||undefined,project_statuses:filters.projectStatus.length?filters.projectStatus:undefined,
+    filter_client_ids:filters.selectedClientIds.length?filters.selectedClientIds:undefined,sub_client_ids:filters.selectedSubClientIds.length?filters.selectedSubClientIds:undefined,
     client:filters.client.trim()||undefined,sub_client:filters.subClient.trim()||undefined,language_direction:value('languagePair'),billing_month:filters.month||undefined,
     ...activeManagerQuery.value,...(props.statementClientView?props.managerQuery:{}),
     missing_word_count:filters.missingWordCount||undefined,missing_unit_price:filters.missingUnitPrice||undefined,
     missing_total:filters.missingTotal||undefined,
   }
 }
+const customerChoices=ref({clients:[],subClients:[]}),customerChoicesLoading=ref(false)
+let customerChoicesRequest,customerChoicesSequence=0
+watch(advancedVisible,async visible=>{
+  if(!visible)return
+  const sequence=++customerChoicesSequence
+  customerChoicesRequest?.abort();const request=new AbortController();customerChoicesRequest=request
+  customerChoicesLoading.value=true
+  try{const data=await getCustomerFinancePage({...loadedSelectionQuery||financeParams(),customer_options:true},{signal:request.signal});if(sequence===customerChoicesSequence)customerChoices.value=data}
+  catch(e){if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(e,'客户候选加载失败'))}
+  finally{if(sequence===customerChoicesSequence)customerChoicesLoading.value=false}
+})
+onBeforeUnmount(()=>{customerChoicesSequence++;customerChoicesRequest?.abort()})
 let financeLoadTask,loadedSelectionQuery=null
 async function load(options={}){
   const task=loadRows(options)
@@ -1093,11 +1112,10 @@ function setBillingMonth(month){
     clearRowFilters()
   }
   filters.month=month||''
-  search()
 }
 function queueSearch(){clearTimeout(timer);controller?.abort();sequence++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function queueFilterSearch(value){clearTimeout(timer);controller?.abort();sequence++;if(!String(value||'').trim())search();else timer=setTimeout(search,400)}
-function resetSearch(){clearRowFilters();filters.clientOrderCount='';collapsedClients.value=[];filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';filters.keyword='';filters.projectStatus=[];filters.paymentStatus='';filters.statementRequired=[];filters.paymentMethod='';filters.billingPeriod=undefined;filters.pricingMode='';filters.client='';filters.subClient='';filters.month=props.initialMonth||'';filters.manager='';managerIds.value=[];managerScope.value=defaultManagerScope();resetManagerDraft();search()}
+function resetSearch(){filters.selectedClientIds=[];filters.selectedSubClientIds=[];clearRowFilters();filters.clientOrderCount='';collapsedClients.value=[];filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';filters.keyword='';filters.projectStatus=[];filters.paymentStatus='';filters.statementRequired=[];filters.paymentMethod='';filters.billingPeriod=undefined;filters.pricingMode='';filters.client='';filters.subClient='';filters.month=props.initialMonth||'';filters.manager='';managerIds.value=[];managerScope.value=defaultManagerScope();resetManagerDraft();search()}
 const formatAmounts=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-'
 const languageDirections=value=>String(value||'').split('；').map(direction=>direction.trim()).filter(Boolean)
 function cell(row,key){

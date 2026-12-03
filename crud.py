@@ -2183,6 +2183,10 @@ def _apply_translation_project_filters(
                                      TranslationProject.sub_client_id.in_(ids)))
         elif field == 'finance_sub_client_id':
             query = query.filter(TranslationProject.sub_client_id == UUID(descriptor['value']))
+        elif field == 'finance_selected_client_ids':
+            query = query.filter(func.coalesce(TranslationProject.client_id,SubClient.parent_client_id).in_([UUID(str(value)) for value in descriptor['value']]))
+        elif field == 'finance_sub_client_ids':
+            query = query.filter(TranslationProject.sub_client_id.in_([UUID(str(value)) for value in descriptor['value']]))
         elif field == 'finance_sub_client':
             from search_matching import keyword_any
             query = query.filter(keyword_any(

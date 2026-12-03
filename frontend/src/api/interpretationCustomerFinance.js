@@ -1,6 +1,6 @@
 import api from './index'
 const base='/interpretation-customer-finance'
-export const getInterpretationFinancePage=(params,signal)=>api.get(`${base}/page`,{params,signal})
+export const getInterpretationFinancePage=(params,signal)=>api.get(`${base}/page`,{params,signal,paramsSerializer:{indexes:null}})
 export const getInterpretationFinance=(scope,id,signal)=>api.get(`${base}/${scope}/${id}`,{signal,savedSyncReplay:true})
 export const saveInterpretationFinance=(scope,id,data)=>api.put(`${base}/${scope}/${id}`,data)
 export const saveInterpretationSettlementMode=(id,data)=>api.patch(`${base}/settlement/project/${id}`,data)

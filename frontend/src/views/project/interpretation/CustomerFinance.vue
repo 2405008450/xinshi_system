@@ -21,11 +21,14 @@
     <InterpretationFinanceEditor ref="financeEditor" :target-id="editorTarget" :can-write="canWrite" hide-trigger @saved="saved" />
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
       <el-form-item label="关键词"><el-input v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
+      <FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="search" />
       <el-form-item label="客户经理"><el-select v-model="filters.manager" placeholder="选择或输入客户经理" @change="search"><el-option :label="`本人（${selfName}）`" value="self" /><el-option label="全部客户经理" value="all" /><el-option label="指定客户经理" value="name" /></el-select><FinanceManagerNameSelect v-if="filters.manager==='name'" v-model="filters.managerName" @change="search" /></el-form-item>
       <el-form-item>
         <el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button>
         <AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="reset">
           <div class="finance-advanced">
+            <el-form-item label="客户"><FinanceCustomerMultiSelect v-model="filters.selectedClientIds" :options="customerChoices.clients" :loading="customerChoicesLoading" @change="search" /></el-form-item>
+            <el-form-item label="子客户"><FinanceCustomerMultiSelect v-model="filters.selectedSubClientIds" :options="customerChoices.sub_clients" :loading="customerChoicesLoading" placeholder="选择当前筛选结果中的子客户（可多选）" @change="search" /></el-form-item>
             <el-form-item label="金额"><el-checkbox v-model="filters.missingAmount" @change="search">计费金额待填写</el-checkbox></el-form-item>
           </div>
         </AdvancedFilterPopover>
@@ -108,6 +111,8 @@ import InterpretationInvoiceDialog from '@/components/common/InterpretationInvoi
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import {createFilterModel,resetFilterModel,serializeFieldFilters} from '@/utils/listFieldFilters'
+import FinanceBillingFilters from '@/components/common/FinanceBillingFilters.vue'
+import FinanceCustomerMultiSelect from '@/components/common/FinanceCustomerMultiSelect.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 const emit=defineEmits(['saved'])
 function saved(){emit('saved');void load()}
@@ -150,11 +155,15 @@ const actionRow=ref(null),financeEditor=ref(null),editorTarget=ref('')
 const totalsExclTax=ref({}),totalsInclTax=ref({}),billingTotals=ref({})
 const pricingModes={time:'按时长计费',fixed:'固定收费'}
 const advancedVisible=ref(false),settlementSaving=reactive(new Set())
-const defaultAdvanced=()=>({missingAmount:false})
-const filters=reactive({keyword:'',manager:props.clientScope?'all':'self',managerName:'',...defaultAdvanced()}),rows=ref([]),incomplete=ref(0),page=ref(1),total=ref(0),loading=ref(false),error=ref('')
+const defaultAdvanced=()=>({missingAmount:false,selectedClientIds:[],selectedSubClientIds:[]})
+const periods=ref([]),customerChoices=ref({clients:[],sub_clients:[]}),customerChoicesLoading=ref(false)
+const filters=reactive({month:'',billingPeriod:undefined,keyword:'',manager:props.clientScope?'all':'self',managerName:'',...defaultAdvanced()}),rows=ref([]),incomplete=ref(0),page=ref(1),total=ref(0),loading=ref(false),error=ref('')
 useFilterSession("views/project/interpretation/CustomerFinance.vue", { filters, page })
+filters.selectedClientIds=Array.isArray(filters.selectedClientIds)?filters.selectedClientIds:[]
+filters.selectedSubClientIds=Array.isArray(filters.selectedSubClientIds)?filters.selectedSubClientIds:[]
+filters.billingPeriod=undefined
 
-const advancedCount=computed(()=>Number(filters.missingAmount))
+const advancedCount=computed(()=>Number(filters.missingAmount)+Number(filters.selectedClientIds.length>0)+Number(filters.selectedSubClientIds.length>0))
 const documentProjects=computed(()=>actionRow.value?[actionRow.value]:rows.value)
 function financeRowActions(row){
   const history={command:'history',label:'修改记录'}
@@ -192,13 +201,22 @@ function handleRowAction(row,command){
   }
   openDocument(command,row)
 }
+let customerChoicesRequest,customerChoicesSequence=0
+watch(advancedVisible,async visible=>{
+ if(!visible)return
+ const sequence=++customerChoicesSequence;customerChoicesRequest?.abort();const request=new AbortController();customerChoicesRequest=request;customerChoicesLoading.value=true
+ try{const data=await getInterpretationFinancePage({...queryParams(),keyword:filters.keyword,customer_options:true},request.signal);if(sequence===customerChoicesSequence)customerChoices.value=data}
+ catch(e){if(!request.signal.aborted)ElMessage.error(getLocalizedErrorMessage(e,'客户候选加载失败'))}
+ finally{if(sequence===customerChoicesSequence)customerChoicesLoading.value=false}
+})
+onBeforeUnmount(()=>{customerChoicesSequence++;customerChoicesRequest?.abort()})
 let sequence=0,controller,timer
-function queryParams(){return {field_filters:serializeFieldFilters(columnFilters,headerFields),client_id:props.clientId||undefined,missing_amount:filters.missingAmount||undefined,only_mine:filters.manager==='self',client_manager:filters.manager==='name'?filters.managerName:undefined}}
-async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getInterpretationFinancePage({...queryParams(),keyword:filters.keyword,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},controller.signal);if(seq===sequence){totalsExclTax.value=data.totals_excl_tax||{};totalsInclTax.value=data.totals_incl_tax||{};billingTotals.value=data.billing_totals||{};rows.value=data.items;total.value=data.total;incomplete.value=data.incomplete}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'口译财务加载失败')}finally{if(seq===sequence)loading.value=false}}
+function queryParams(){return {month:filters.month||undefined,period_number:typeof filters.billingPeriod==='number'?filters.billingPeriod:undefined,unassigned_period:filters.billingPeriod==='unassigned'||undefined,client_ids:filters.selectedClientIds.length?filters.selectedClientIds:undefined,sub_client_ids:filters.selectedSubClientIds.length?filters.selectedSubClientIds:undefined,field_filters:serializeFieldFilters(columnFilters,headerFields),client_id:props.clientId||undefined,missing_amount:filters.missingAmount||undefined,only_mine:filters.manager==='self',client_manager:filters.manager==='name'?filters.managerName:undefined}}
+async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getInterpretationFinancePage({...queryParams(),keyword:filters.keyword,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},controller.signal);if(seq===sequence){periods.value=data.periods||[];totalsExclTax.value=data.totals_excl_tax||{};totalsInclTax.value=data.totals_incl_tax||{};billingTotals.value=data.billing_totals||{};rows.value=data.items;total.value=data.total;incomplete.value=data.incomplete}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'口译财务加载失败')}finally{if(seq===sequence)loading.value=false}}
 function search(){clearTimeout(timer);page.value=1;void load()}
 function queueSearch(){clearTimeout(timer);controller?.abort();sequence++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function clearAdvanced(){Object.assign(filters,defaultAdvanced());search()}
-function reset(){resetFilterModel(columnFilters,headerFields);Object.assign(filters,defaultAdvanced());filters.keyword='';filters.manager=props.clientScope?'all':'self';filters.managerName='';search()}
+function reset(){resetFilterModel(columnFilters,headerFields);Object.assign(filters,defaultAdvanced());filters.month='';filters.billingPeriod=undefined;filters.keyword='';filters.manager=props.clientScope?'all':'self';filters.managerName='';search()}
 async function changeSettlement(row,mode){
   if(settlementSaving.has(row.id)||mode===row.settlement_mode)return
   settlementSaving.add(row.id)
