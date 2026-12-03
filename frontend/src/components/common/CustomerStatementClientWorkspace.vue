@@ -1,9 +1,5 @@
 <template>
   <div class="client-workspace">
-    <el-select v-if="!subClientId&&client.subClients?.length" v-model="selectedSubClient" aria-label="子客户" style="width:280px;max-width:100%;margin:8px 0">
-      <el-option v-if="!client.filterSubClients" value="" label="全部项目" />
-      <el-option v-for="child in client.subClients" :key="child.id" :value="child.id" :label="`${child.name} · ${child.code}`" />
-    </el-select>
     <CustomerStatementWorkspace :key="selectedSubClient" :client-id="client.id" :sub-client-id="selectedSubClient||undefined"
       :enforce-statement-requirement="!!subClientId&&settlementScope!=='special'" :settlement-scope="settlementScope" :manager-query="managerQuery" :period-number="periodNumber" :billing-month="month" :lock-month="!!periodNumber"
       :project-selection="options=>projectTable?.statementSelection(options)" :project-reload="()=>projectTable?.reloadProjects()">
@@ -24,7 +20,7 @@
 </template>
 
 <script setup>
-import {computed,defineAsyncComponent,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,ref} from 'vue'
 import CustomerStatementWorkspace from './CustomerStatementWorkspace.vue'
 import CustomerStatementActions from './CustomerStatementActions.vue'
 import {hasPermission} from '@/utils/permission'
@@ -32,14 +28,9 @@ const StatementClientFinance=defineAsyncComponent(()=>import('@/views/project/tr
 const props=defineProps({client:{type:Object,required:true},month:String,periodNumber:Number,settlementScope:String,
   subClientId:String,required:Boolean,moving:Boolean,managerQuery:{type:Object,default:()=>({})}})
 const emit=defineEmits(['move-client'])
-const canWrite=hasPermission('projects:write'),projectTable=ref(),selection=ref('')
-const selectedSubClient=computed({
-  get:()=>props.subClientId||(props.client.subClients?.some(child=>child.id===selection.value)?selection.value:
-    props.client.filterSubClients?props.client.subClients?.[0]?.id||'':''),
-  set:value=>{selection.value=value},
-})
+const canWrite=hasPermission('projects:write'),projectTable=ref()
+const selectedSubClient=computed(()=>props.subClientId||(props.client.filterSubClients?props.client.subClients?.[0]?.id||'':''))
 const workspaceClient=computed(()=>{const child=props.client.subClients?.find(item=>item.id===selectedSubClient.value);return child?{...props.client,subClientId:child.id,subClientName:child.name}:props.client})
-watch(()=>props.client.id,()=>{selection.value=''})
 </script>
 
 <style scoped>

@@ -118,5 +118,7 @@ class DatabaseRequestCapacityMiddleware:
     async def reject(send, status, retry_after, detail):
         body = json.dumps({'detail': detail}, ensure_ascii=False).encode('utf-8')
         await send({'type': 'http.response.start', 'status': status, 'headers': [
-            (b'content-type', b'application/json; charset=utf-8'), (b'retry-after', retry_after)]})
+            (b'content-type', b'application/json; charset=utf-8'), (b'retry-after', retry_after),
+            # 仅入口排队拒绝使用此标记；业务尚未执行，客户端可安全重新发送。
+            (b'x-request-not-started', b'1')]})
         await send({'type': 'http.response.body', 'body': body})

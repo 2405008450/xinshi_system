@@ -33,8 +33,10 @@
           <h3 data-dialog-field-search-group-title>客户结算设置</h3>
           <FinanceSubjectSelect v-model="model.settlement.statement_subject_key" :special="model.settlement.payment_method==='special'" />
           <el-form-item label="单据需求"><el-checkbox v-model="model.settlement.statement_required">需对账单</el-checkbox><el-checkbox v-model="model.settlement.invoice_required">需发票</el-checkbox><div class="document-actions"><el-button link type="primary" :disabled="documentDisabled" @click="emit('statement')">打开对账单窗口</el-button><el-button link type="primary" :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></div><small v-if="documentDisabled">保存后可查看最新单据。</small></el-form-item>
+          <ProjectBillingPeriods :value="project" :module="module"/>
           <div class="customer-setting-fields">
-            <el-form-item label="账单月份" prop="settlement.billing_month"><el-date-picker v-model="model.settlement.billing_month" type="month" value-format="YYYY-MM" /></el-form-item>
+            <el-form-item label="调整后的账单月份（第二）" prop="settlement.billing_month"><ReadonlyField v-if="project.billed_by_parent" :model-value="project.billing_month||'—'" source="auto"/><el-date-picker v-else v-model="model.settlement.billing_month" type="month" value-format="YYYY-MM" /></el-form-item>
+            <el-form-item v-if="model.settlement.payment_method!=='special'" label="调整后的账期（第二）" prop="settlement.period_number"><ReadonlyField v-if="project.billed_by_parent" :model-value="project.effective_period_number?'第'+project.effective_period_number+'期':'整月（不分期）'" source="auto"/><template v-else><el-input-number v-model="model.settlement.period_number" :min="1" :max="999" :precision="0" :controls="false" placeholder="留空为整月（不分期）"/><small>与财务主表、对账单项目及价格与付款共用同一账期。</small></template></el-form-item>
             <el-form-item label="项目状态"><ReadonlyField :model-value="getProjectStatusLabel(module,project.project_status)" source="auto" /></el-form-item>
           </div>
         </section>
@@ -87,6 +89,7 @@
 </template>
 
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'

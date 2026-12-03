@@ -9,4 +9,4 @@ export function financeCustomerOptions(rows){
   return {clients:sort(clients),subClients:sort(subClients)}
 }
 export function matchesFinanceCustomers(row,clients=[],children=[]){return (!clients.length||clients.includes(String(row.client_id)))&&(!children.length||children.includes(String(row.sub_client_id)))}
-export function matchesFinancePeriod(row,month,period){const number=row.payload?.settlement?.period_number;return (!month||row.billing_month===month)&&(period==null||period==='all'||(period==='unassigned'?number==null:Number(number)===Number(period)))}
+export function matchesFinancePeriod(row,month,period){const number=row.billed_by_parent?row.effective_period_number:row.payload?.settlement?.period_number;return (!month||row.billing_month===month)&&(period==null||period==='all'||(period==='unassigned'?number==null:Number(number)===Number(period)))}

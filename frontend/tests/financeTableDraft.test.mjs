@@ -2,10 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {financeDraft,financeFieldValue,sameFinanceField} from '../src/utils/financeTableDraft.js'
 
-test('账单月份按订单号生成，覆盖旧收费月份和空值',()=>{
+test('账单月份优先使用已指定账期，未指定时按订单号生成',()=>{
   assert.equal(financeDraft({orderNo:'TP-261025-003',billingMonth:'2026-11'}).billingMonth,'2026-10')
   assert.equal(financeDraft({orderNo:'TP-261025-002.001',billingMonth:null}).billingMonth,'2026-10')
   assert.equal(financeDraft({orderNo:'TP-20261025-001'}).billingMonth,'2026-10')
+  assert.equal(financeDraft({orderNo:'TP-261025-003',billingMonth:'2026-11',billingPeriod:{month:'2026-11',number:2}}).billingMonth,'2026-11')
 })
 
 test('空单价保持为空，零金额和空金额独立',()=>{

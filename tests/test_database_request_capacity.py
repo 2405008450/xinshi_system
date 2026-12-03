@@ -102,6 +102,7 @@ def test_queue_timeout_returns_retryable_error_without_running_endpoint(path):
         assert not called
         assert messages[0]['status']==503
         assert (b'retry-after',b'1') in messages[0]['headers']
+        assert (b'x-request-not-started',b'1') in messages[0]['headers']
         await middleware({'type':'http','path':path},unused,send)
         assert called==[True]
     anyio.run(check)

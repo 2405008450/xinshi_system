@@ -64,6 +64,7 @@ class StatementWorkspaceHistory(Base):
 
 
 class ImportRequest(BaseModel):
+    append_to_board:bool=False
     model_config=ConfigDict(extra='forbid')
     project_id:UUID|None=None
     client_id:UUID|None=None
@@ -80,6 +81,7 @@ class ImportRequest(BaseModel):
     client_name_mode:Literal['full','short']='full'
     sub_client_display:Literal['hidden','header','column']='header'
     amount_decimals:int=Field(default=2,ge=0,le=6)
+    hidden_columns:list[Literal['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks']]=Field(default_factory=list,max_length=8)
     unit_price_decimals:int=Field(default=4,ge=0,le=6)
     subtotal_decimals:int|None=Field(default=None,ge=0,le=6)
     total_decimals:int|None=Field(default=None,ge=0,le=6)
@@ -210,7 +212,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
         for line in task['rows']:
             if source.is_fixed_statement_row(line):
                 line = {**line, 'pricing_mode': 'fixed'}
-            ledger.append({**line,'billing_periods':task.get('billing_periods',board.get('billing_periods',[])),'periods_merged':task.get('periods_merged',board.get('periods_merged',False)),'origin_client_id':task.get('origin_client_id'),'origin_client_name':task.get('origin_client_name'),'billing_month':task['month'],'_row_id':line['line_id'],'task_ids':[task['id']]})
+            ledger.append({**line,'billing_periods':task.get('billing_periods',[]),'periods_merged':task.get('periods_merged',board.get('periods_merged',False)),'origin_client_id':task.get('origin_client_id'),'origin_client_name':task.get('origin_client_name'),'billing_month':task['month'],'_row_id':line['line_id'],'task_ids':[task['id']]})
     rendered=[]
     for root_id,root in payload['roots'].items():
         rows=[line for line in ledger if line['root_id']==root_id]
@@ -250,39 +252,45 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     if board.get('periods_merged'):
         from statement_periods import label as period_names,values as period_values
         period_label=period_names(period_values(payload,board))+'（合并账期）'
-        for line in rendered:line.update(billing_periods=period_values(payload,board),periods_merged=True)
+        for line in rendered:line['periods_merged']=True
     private_settings=source.private_statement_settings_available()
     subject_key=resolve_statement_subject(fields['company'],fields.get('subject_key'))
     company=statement_company_name(fields['company'],subject_key)
     return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
-                subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
+                hidden_columns=fields.get('hidden_columns',[]),subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
                 amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',4),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
-                month=period_label or fields.get('billing_label') or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
+                month=fields.get('billing_label') or period_label or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,
                 settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
                 stamp_image=(fields.get('stamp_image') or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included']))
 
 
-def board_issue_dates(db,row):
-    if not row or db is None:return {}
-    missing={board['id'] for board in row.payload['boards'] if not board['fields'].get('issue_date')}
-    if not missing:return {}
+def board_generated_times(db,row):
+    if not row:return {}
+    known={board['id']:board['generated_at'] for board in row.payload['boards'] if board.get('generated_at')}
+    if db is None:return known
+    missing={board['id'] for board in row.payload['boards'] if not board.get('generated_at')}
+    if not missing:return known
     if db.get_bind().dialect.name=='postgresql':
         from sqlalchemy import JSON,column,true,func
-        # 历史 boards 也含印章等大字段；在库内按账单 ID 求首次出现时间，只返回 ID 和日期。
+        # 历史 boards 也含印章等大字段；只返回账单 ID 和首次出现时间。
         boards=func.json_array_elements(StatementWorkspaceHistory.after['boards']).table_valued(column('value',JSON)).alias('history_boards')
         board_id=boards.c.value['id'].as_string()
         dates=db.query(board_id,func.min(StatementWorkspaceHistory.created_at)).select_from(
             StatementWorkspaceHistory).join(boards,true()).filter(
                 StatementWorkspaceHistory.client_id==row.client_id,board_id.in_(missing)).group_by(board_id)
-        return {key:business_datetime(created_at).date().isoformat() for key,created_at in dates}
-    result={}
-    # 只取开具日期所需的账单元数据，不能为此下载每个历史版本的全部订单快照。
+        return {**known,**{key:business_datetime(created_at).isoformat() for key,created_at in dates}}
+    result=dict(known)
+    # SQLite 测试环境只取账单元数据，不取整个版本对象。
     for boards,created_at in db.query(StatementWorkspaceHistory.after['boards'],StatementWorkspaceHistory.created_at).filter(StatementWorkspaceHistory.client_id==row.client_id).order_by(StatementWorkspaceHistory.revision):
         for board in boards or []:
-            if board['id'] in missing and board['id'] not in result:result[board['id']]=business_datetime(created_at).date().isoformat()
+            if board['id'] in missing and board['id'] not in result:result[board['id']]=business_datetime(created_at).isoformat()
         if missing<=result.keys():break
     return result
+
+
+def board_issue_dates(db,row):
+    return {key:value[:10] for key,value in board_generated_times(db,row).items()}
 
 
 def without_private_fields(value):
@@ -418,18 +426,42 @@ def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
     statement_notes.refresh(db or (object_session(row) if row else None),payload)
     private_settings=source.private_statement_settings_available()
     periods=pending_periods(db or object_session(row),payload) if row else {}
-    dates=board_issue_dates(db or (object_session(row) if row else None),row)
+    generated_times=board_generated_times(db or (object_session(row) if row else None),row)
+    dates={key:value[:10] for key,value in generated_times.items()}
     numbers=statement_number.numbers(db or object_session(row),row.client_id) if row else {}
     if not private_settings:payload=without_private_fields(payload)
-    return {'client_id':str(row.client_id) if row else None,'revision':row.revision if row else 0,'payload':payload,
+    from project_billing_periods import fields as period_fields,translation_state
+    from types import SimpleNamespace
+    assignments=project_billing_assignments(db or object_session(row),[UUID(uid) for uid in payload.get('roots',{})]) if row else {}
+    project_periods={uid:period_fields(translation_state(db or object_session(row),SimpleNamespace(order_no=root.get('order_no')),assignments.get(uid,{}))) for uid,root in payload.get('roots',{}).items()}
+    return {'client_id':str(row.client_id) if row else None,'revision':row.revision if row else 0,'payload':payload,'project_billing_periods':project_periods,
             'private_settings_available':private_settings,
             'capabilities':access.capabilities(db or object_session(row),user,row.client_id,payload) if row and user else {'edit_content':False,'cross_client':False},
             'pending_tasks':[{**task,'period_number':periods.get(task['id'])} for task in pending_tasks.summaries(payload)],
-            'documents':[{**board,'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**enrich(db or (object_session(row) if row else None),row.client_id,display_data(payload,board,mode,dates.get(board['id'],''))),
+            'documents':[{**board,'generated_at':board.get('generated_at') or generated_times.get(board['id']),'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**enrich(db or (object_session(row) if row else None),row.client_id,display_data(payload,board,mode,dates.get(board['id'],''))),
                                                 'statement_number':numbers.get(board['id'])}} for board in payload['boards']]}
 
 
 def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,generation=None):
+    previous_boards={item['id']:item for item in before['boards']}
+    if action.startswith('修改'):
+        for item in payload['boards']:
+            old=previous_boards.get(item['id'])
+            if old and old.get('fields',{}).get('billing_label')!=item.get('fields',{}).get('billing_label'):
+                item['fields']['billing_label_custom']=bool(item['fields'].get('billing_label'))
+    new_ids={item['id'] for item in payload['boards']}-previous_boards.keys()
+    replaced={before['tasks'][uid].get('board_id') for uid,task in payload['tasks'].items()
+              if uid in before['tasks'] and task.get('board_id') in new_ids
+              and before['tasks'][uid].get('board_id')!=task.get('board_id')}
+    replaced={uid for uid in replaced if uid in previous_boards and previous_boards[uid].get('status')!='void'}
+    if replaced:
+        for item in payload['boards']:
+            if item['id'] in replaced:item['status']='void'
+        changes={**changes,'superseded_boards':sorted(set(changes.get('superseded_boards',[]))|replaced)}
+    if generation is None and '合并' not in action and action not in ('调整订单账期','自动分配账期'):
+        from project_billing_periods import translation_statement_changes
+        period_changes=translation_statement_changes(db,user,before,payload)
+        if period_changes:changes={**(changes if isinstance(changes,dict) else {'items':changes}),'project_billing_period_changes':period_changes}
     history_uid=uuid4()
     status_changes=document_status.normalize(payload)
     from statement_project_uniqueness import validate as validate_project_membership
@@ -447,6 +479,8 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
             if archive_before is None:
                 archive_before=copy.deepcopy(before);statement_notes.refresh(db,archive_before)
             snapshot=archive_before
+        elif uid in set(changes.get('superseded_boards',[])):
+            snapshot=before
         else:
             if archive_payload is None:
                 archive_payload=copy.deepcopy(payload)
@@ -526,7 +560,7 @@ def new_board(payload,template,name):
     if len(payload['boards'])>=12:raise HTTPException(422,'同一客户最多保留12份对账单')
     index=len(payload['boards'])
     fields=template if source.private_statement_settings_available() else without_private_fields(template)
-    board={'id':str(uuid4()),'name':name,'fields':copy.deepcopy(fields),'overrides':{},'tax_included':False,'x':(index%3)*980,'y':(index//3)*900}
+    board={'id':str(uuid4()),'generated_at':business_now().isoformat(),'name':name,'fields':copy.deepcopy(fields),'overrides':{},'tax_included':False,'x':(index%3)*980,'y':(index//3)*900}
     document_status.activate(payload,board)
     board['fields']['issue_date']=business_now().date().isoformat()
     payload['boards'].append(board);return board
@@ -712,22 +746,26 @@ def place_unpaid_orders_after_paid_period(db,projects,user):
                       settlement_scope='standard')
         target['fields']['billing_label']=''
     assignment={'month':month,'number':number,'board_id':target['id']}
-    moment=business_now()
+    moment=business_now();period_changes=[]
     for order in projects:
         document=db.get(TranslationProjectDocuments,order.id)
         if document is None:
             document=TranslationProjectDocuments(project_id=order.id,quotation_revision=0)
             db.add(document)
-        document.quotation_data={**(document.quotation_data or {}),'_billing_period':assignment}
+        from project_billing_periods import assign,translation_state,order_month
+        previous=(document.quotation_data or {}).get('_billing_period') or {}
+        individual={**assignment,'billing_periods':assign(order.order_no,translation_state(db,order,previous),previous.get('month') or order_month(order.order_no),previous.get('number'),month,number,explicit=True)}
+        period_changes.append({'order_no':order.order_no,'before':previous,'after':individual})
+        document.quotation_data={**(document.quotation_data or {}),'_billing_period':individual}
         document.updated_at=moment
         document.updated_by=user.id
-        order.billing_period=assignment
+        order.billing_period=individual
     for task_id in order_ids & payload['tasks'].keys():
         task=payload['tasks'][task_id]
         if not pending_tasks.pending(task):
             task.update(month=month,board_id=target['id'])
             pending_tasks.invalidate_overrides(payload,task)
-    save(db,user,client_id,row,before,payload,'自动分配账期',{'orders':[order.order_no for order in projects],'after':assignment},commit=False)
+    save(db,user,client_id,row,before,payload,'自动分配账期',{'orders':[order.order_no for order in projects],'after':assignment,'project_billing_period_changes':period_changes},commit=False)
     db.info.pop('translation_monthly_tax_projects',None)
     db.info.pop('translation_monthly_tax_modes',None)
     return assignment
@@ -750,7 +788,7 @@ def assign_billing_period(project_id: UUID, data: BillingPeriodWrite, db=Depends
     if not project or source.finance.statement_client_id(project) != client_id:
         raise HTTPException(409, '项目或客户已变化，请重新打开价格与付款')
     project = source.crud.get_translation_project(db, project_id, refresh=True)
-    if source.finance.version(project) != data.version:
+    if source.finance.read(db,project_id)['version'] != data.version:
         raise HTTPException(409, '项目财务已变化，请重新打开价格与付款')
     before = copy.deepcopy(row.payload if row else empty_payload())
     payload = copy.deepcopy(before)
@@ -791,7 +829,7 @@ def assign_billing_period(project_id: UUID, data: BillingPeriodWrite, db=Depends
             board = board_by_id(payload, created['board_id'])
     else:
         board = next((board for board in candidates if board['id'] == data.board_id), None)
-        if not board and (data.board_id or candidates):
+        if not board and data.board_id:
             raise HTTPException(422, '请选择该月份的账期')
         if not board:
             statement = source.build_statement(db, project_id, None, data.month, 'project')
@@ -806,6 +844,8 @@ def assign_billing_period(project_id: UUID, data: BillingPeriodWrite, db=Depends
     from sub_client_finance import period_party
     party = period_party(payload, project.sub_client_id, data.month, assignment['number'])
     previous = getattr(project, 'billing_period', {})
+    from project_billing_periods import assign,order_month,translation_state
+    assignment['billing_periods']=assign(project.order_no,translation_state(db,project,previous),previous.get('month') or order_month(project.order_no),previous.get('number'),data.month,assignment['number'],explicit=True)
     document.quotation_data = {**(document.quotation_data or {}), '_billing_period': assignment}
     moment = business_now()
     document.updated_at = moment
@@ -860,6 +900,8 @@ def read_billing_period(project_id: UUID, month: str = Query(pattern=source.MONT
     ), None)
     current_board=next((board for board in payload['boards'] if current_task and board['id']==current_task['board_id']),{})
     return {
+        'billing_periods': __import__('project_billing_periods').translation_view(project),
+        'version': source.finance.read(db,project_id)['version'],
         'revision': row.revision if row else 0,
         'board_id': assignment.get('board_id') or next((board['id'] for board in boards
             if current_board.get('sub_client_id') and board.get('period_number')==current_board.get('period_number')),
@@ -1121,12 +1163,12 @@ def import_months(data:ImportRequest,mode:Literal['parents','all','children']='c
         if project_id is None:raise HTTPException(422,'该客户当前没有可导入的笔译项目')
     if project_id is None:raise HTTPException(422,'请选择客户')
     special=data.settlement_scope=='special'
-    statements=[source.build_statement(db,project_id,None,month,data.scope,'children',special=special,group_directions=False) for month in months]
+    statements=[source.build_statement(db,project_id,None,month,data.scope,'children',special=special,group_directions=False,first_periods=True) for month in months]
     if data.order_ids is not None:
         from statement_project_preview import build
         if data.client_id is None:raise HTTPException(422,'按所选项目生成时需指定客户')
         allowed={line['task_id'] for month in months for line in build(
-            db,data.client_id,month,data.order_ids,special=special,group_directions=False
+            db,data.client_id,month,data.order_ids,special=special,group_directions=False,first_periods=True
         )['rows']}
         for statement in statements:statement['rows']=[line for line in statement['rows'] if line['task_id'] in allowed]
     if data.settlement_scope:
@@ -1151,129 +1193,9 @@ def import_months(data:ImportRequest,mode:Literal['parents','all','children']='c
             statement['rows']=[line for line in statement['rows'] if line['root_id'] in root_ids]
     row=workspace(db,client.id,True);check_revision(row,data.revision)
     before=copy.deepcopy(row.payload if row else empty_payload());payload=copy.deepcopy(before)
-    if special:
-        from statement_special_documents import import_documents
-        return import_documents(db,user,client,row,before,payload,data,statements,mode)
-    document_status.normalize(payload)
-    scoped = scoped_payload(db,payload,data.settlement_scope)
-    ordinary_rows=any(not line.get('sub_client_id') for statement in statements for line in statement['rows']) or (
-        not data.sub_client_id and any(pending_tasks.pending(task) and task['month'] in months and
-        not task['rows'][0].get('sub_client_id') for task in scoped['tasks'].values())
-    )
-    if data.period_number:
-        period = period_payload(scoped,data.period_number,months)
-        targets = [item for item in period['boards'] if not item.get('sub_client_id')]
-        if len(months)!=1 or len(targets)>1 or not targets and ordinary_rows:
-            raise HTTPException(422,'未找到唯一对应账期，请在价格与付款中核对账期')
-        if not data.board_id and targets:
-            data=data.model_copy(update={'board_id':targets[0]['id']})
-        projects=source.crud.get_translation_projects(db,limit=None,field_filters={
-            'finance_client_ids':{'value':[str(client.id)]},'finance_billing_month':{'value':months[0]},
-        })
-        source.finance.attach_monthly_payment_peers(db,projects)
-        allowed={str(project.id) for project in projects if project.settlement_period_number==data.period_number}
-        for statement in statements:
-            statement['rows']=[line for line in statement['rows'] if line['root_id'] in allowed]
-    if data.board_id:board=board_by_id(payload,data.board_id)
-    else:
-        matches=import_board_matches(scoped,set(months))
-        board=matches[0] if len(matches)==1 else None
-        if not matches and ordinary_rows:
-            title='对账单'
-            fields={**imported_fields(statements[0]),'title':title}
-            board=new_board(payload,fields,'、'.join(months)+' '+title)
-            board['billing_months']=list(months)
-            if data.settlement_scope:board['settlement_scope']=data.settlement_scope
-    if board and board.get('period_month') and months != [board['period_month']]:
-        raise HTTPException(422,'只能将所属月份的订单导入该账期')
-    if data.board_id and board not in scoped['boards']:
-        raise HTTPException(422,'所选对账单属于另一种结算范围')
-    if board and not before['boards']:board['tax_included']=statements[0]['tax_included']
-    roots = {UUID(line['root_id']) for statement in statements for line in statement['rows']}
-    roots.update(UUID(line['root_id']) for task in payload['tasks'].values() if pending_tasks.pending(task)
-                 and task['month'] in months for line in task['rows'])
-    assignments=project_billing_assignments(db,roots)
-    if not board and ordinary_rows and not any(assignment.get('month') in months for assignment in assignments.values()):
-        waiting=[task for task in scoped['tasks'].values() if pending_tasks.pending(task) and task['month'] in months and not task['rows'][0].get('sub_client_id')]
-        new_unassigned=any(not line.get('sub_client_id') and line['task_id'] not in payload['tasks'] for statement in statements for line in statement['rows'])
-        if not waiting or any(not task.get('pending_target_board_id') for task in waiting) or new_unassigned:
-            raise HTTPException(422,'所选月份有多份有效对账单，请先选择具体账期')
+    from statement_generation import generate
+    return generate(db,user,client,row,before,payload,data,statements,mode,excluded)
 
-    def target_board(month, root_id, line):
-        assignment=assignments.get(root_id, {})
-        sub_id=line.get('sub_client_id')
-        if not sub_id and board and board.get('sub_client_id'):
-            raise HTTPException(422,'请选择该子客户同期的订单')
-        if sub_id:
-            number=data.period_number or line.get('settlement_period_number')
-            if board and board.get('sub_client_id') and (board['sub_client_id'],board.get('period_month'),board.get('period_number'))!=(sub_id,month,number):
-                raise HTTPException(422,'请选择该子客户同期的订单')
-            template=board['fields'] if board else imported_fields(statements[months.index(month)])
-            return sub_client_board(payload,line,month,number,template,settlement_scope=data.settlement_scope or 'standard')
-        if assignment.get('month') == month:
-            assigned=assigned_month_board(scoped,month,assignment)
-            if not assigned or assigned.get('status')=='void':
-                raise HTTPException(409,'订单选择的账期已变更，请在价格与付款中重新选择')
-            return assigned
-        if not board:
-            raise HTTPException(422,'所选月份有多份有效对账单，请先在价格与付款为订单选择账期')
-        board['billing_months']=sorted(set(board.get('billing_months',[]))|{month})
-        return board
-    added=0;existing=0;generated={}
-    for month,statement in zip(months,statements):
-        grouped={}
-        for line in statement['rows']:grouped.setdefault(line['task_id'],[]).append(line)
-        for task_id,lines in grouped.items():
-            if task_id in payload['tasks']:
-                existing+=1
-                task=payload['tasks'][task_id]
-                if task.get('board_id') and task_id in scoped['tasks']:
-                    current_board = board_by_id(payload, task['board_id'])
-                    if current_board.get('status')=='void' or current_board.get('sub_client_id') != lines[0].get('sub_client_id') and task['month'] == month:
-                        target = target_board(month, lines[0]['root_id'], lines[0])
-                        pending_tasks.invalidate_overrides(payload, task)
-                        task.update(board_id=target['id'], rows=lines,month=month)
-                    generated.setdefault(task_id,{**task,'rows':lines})
-                continue
-            if access.ready(db):
-                owner=db.get(access.StatementTaskOwner,task_id)
-                if owner and owner.client_id!=client.id:existing+=1;continue
-            root_id=lines[0]['root_id']
-            target=target_board(month,root_id,lines[0])
-            if root_id not in payload['roots']:payload['roots'][root_id]=outline(source.finance.read(db,UUID(root_id))['item'])
-            original={'rows':copy.deepcopy(lines),'month':month,'board_id':target['id']}
-            payload['tasks'][task_id]={'id':task_id,'board_id':target['id'],'month':month,'rows':lines,'original':original}
-            generated[task_id]=payload['tasks'][task_id]
-            added+=1
-    pending_scope = scoped
-    if data.period_number:
-        pending_scope = {**scoped,'tasks':{key:task for key,task in scoped['tasks'].items()
-                         if (task.get('pending_target_board_id') or assignments.get(task['rows'][0]['root_id'],{}).get('board_id'))==data.board_id}}
-    if data.sub_client_id:
-        pending_scope={**pending_scope,'tasks':{key:task for key,task in pending_scope['tasks'].items()
-            if task['rows'][0]['root_id'] in root_ids}}
-    def pending_target(task):
-        if task.get('pending_target_board_id'):
-            target=next((item for item in scoped['boards'] if item['id']==task['pending_target_board_id']),None)
-            if target is None or target.get('status')=='void':raise HTTPException(409,'待入账项目指定的账期已删除、废除或不在当前范围，请重新选择账期')
-            return target
-        return target_board(task['month'],task['rows'][0]['root_id'],task['rows'][0])
-    accepted=pending_tasks.accept(pending_scope,months,pending_target)
-    if data.order_ids is not None and not added and not existing and not accepted:raise HTTPException(422,'当前筛选没有可生成的项目或待入账项目')
-    if any(pending_tasks.pending(task) and task['month'] in months for task in pending_scope['tasks'].values()):raise HTTPException(409,'仍有待入账项目未纳入，本次生成已取消，请重新加载')
-    for task_id,task in pending_scope['tasks'].items():
-        if pending_tasks.pending(before['tasks'].get(task_id,{})) and not pending_tasks.pending(task):
-            generated[task_id]=task
-    requirement_changes=mark_generated_statement_required(db,user,generated)
-    for board in payload['boards']:
-        if board['id'] in {task.get('board_id') for task in generated.values()}:
-            board['fields'].update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display,client_short_name=client.client_short_name or '',amount_decimals=data.amount_decimals,unit_price_decimals=data.unit_price_decimals,subtotal_decimals=data.subtotal_decimals if data.subtotal_decimals is not None else data.amount_decimals,total_decimals=data.total_decimals if data.total_decimals is not None else data.amount_decimals)
-    from statement_subject_sync import fill_empty_materials
-    material_changes=fill_empty_materials(db,payload,{task['board_id'] for task in generated.values() if task.get('board_id')})
-    row=save(db,user,client.id,row,before,payload,'导入月份',{'months':months,'added_tasks':added,'existing_tasks_kept':existing,'excluded_tasks':excluded,'accepted_pending':accepted,
-             'statement_requirements':requirement_changes,'company_materials':material_changes},
-             generation=(generation_request,mode,generated) if generated else None)
-    return {**serialize(row,mode,user=user,db=db,settlement_scope=data.settlement_scope),'imported':added,'existing':existing,'excluded':excluded,'accepted_pending_count':len(accepted),'generation_saved':bool(generated)}
 
 
 def mark_generated_statement_required(db,user,tasks):
@@ -1870,6 +1792,8 @@ def historical_versions(client_id:UUID,settlement_scope:StatementScope|None=None
         for uid,revision,created_at,actor,action,archive_months,archive_orders,months,orders,period,scope in records.order_by(model.revision.desc()).offset(max(0,skip-len(items))).limit(remaining):
             available.append(dict(id=str(uid),revision=revision,created_at=business_datetime(created_at).isoformat(),actor_name=actor,
                 months=sorted(set((archive_months or [])+(months or []))),orders=sorted(set((archive_orders or [])+(orders or []))),period_number=period,status='active' if str(uid) in active_versions else 'void',action=action))
+    for item in available:
+        item['active_board_ids']=[board['id'] for board in payload['boards'] if board.get('status')!='void' and board.get('active_history_id')==item['id']]
     return {'items':available,'total':total}
 
 
@@ -1918,7 +1842,7 @@ def history_entry(client_id:UUID,history_id:UUID,db=Depends(get_db),user=Depends
 
 
 @router.get('/{client_id}/excel')
-def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6)):
+def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1936,6 +1860,9 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
+        if isinstance(hidden_columns,str):
+            from statement_columns import hidden_columns as parse_columns
+            statement['hidden_columns']=parse_columns(hidden_columns)
         if isinstance(amount_decimals,int):statement.update(amount_decimals=amount_decimals,subtotal_decimals=amount_decimals,total_decimals=amount_decimals)
         for key,value in [('unit_price_decimals',unit_price_decimals),('subtotal_decimals',subtotal_decimals),('total_decimals',total_decimals)]:
             if isinstance(value,int):statement[key]=value
@@ -1948,7 +1875,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
 
 
 @router.get('/{client_id}/pdf')
-def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6)):
+def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1961,6 +1888,9 @@ def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:L
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
+        if isinstance(hidden_columns,str):
+            from statement_columns import hidden_columns as parse_columns
+            statement['hidden_columns']=parse_columns(hidden_columns)
         if isinstance(amount_decimals,int):statement.update(amount_decimals=amount_decimals,subtotal_decimals=amount_decimals,total_decimals=amount_decimals)
         for key,value in [('unit_price_decimals',unit_price_decimals),('subtotal_decimals',subtotal_decimals),('total_decimals',total_decimals)]:
             if isinstance(value,int):statement[key]=value

@@ -104,6 +104,7 @@ export function financeSummary(data={},module='interpretation'){
     const labels={unissued:'未开票',partial:'部分开票',issued:'已开票'}
     rates.push(`发票状态：${labels[data.invoice.invoice_status]||'未开票'}`)
   }
+  if(data._billing_periods){const label=value=>`${value?.month||'未设置'} · ${value?.number?'第'+value.number+'期':'整月（不分期）'}`;rates.push('第一账期：'+label(data._billing_periods.first));if(data._billing_periods.second)rates.push('第二账期：'+label(data._billing_periods.second))}
   if(data.explanation)rates.push(`说明：${data.explanation}`)
   return rates.join('\n')||'未设置'
 }

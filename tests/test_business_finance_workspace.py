@@ -72,16 +72,15 @@ def test_saved_board_duplicate_rules_and_reversible_removal(environment,monkeypa
         result=workspace.write(annotation.id,workspace.Write(revision=1,mode='monthly',action='new_board',board_id=first['id']),db,actor)
         assert [row['period_number'] for row in result['documents']]==[1,2]
         second=result['documents'][1]
-        with pytest.raises(HTTPException) as conflict:
-            workspace.write(annotation.id,workspace.Write(revision=2,mode='monthly',action='add_projects',board_id=second['id'],months=['2026-11']),db,actor)
-        assert conflict.value.status_code==409
-        db.rollback()
-        removed=workspace.write(annotation.id,workspace.Write(revision=2,mode='monthly',action='remove_projects',board_id=first['id'],project_ids=[annotation.id]),db,actor)
-        board=removed['documents'][0]
+        moved=workspace.write(annotation.id,workspace.Write(revision=2,mode='monthly',action='add_projects',board_id=second['id'],months=['2026-11']),db,actor)
+        assert next(item for item in moved['documents'] if item['id']==first['id'])['status']=='void'
+        removed=workspace.write(annotation.id,workspace.Write(revision=3,mode='monthly',action='remove_projects',board_id=second['id'],project_ids=[annotation.id]),db,actor)
+        board=next(item for item in removed['documents'] if item['id']==second['id'])
         assert board['statement']['rows']==[]
-        restored=workspace.write(annotation.id,workspace.Write(revision=3,mode='monthly',action='restore_project',board_id=first['id'],data={'removed_id':board['removed_projects'][0]['id']}),db,actor)
-        assert restored['documents'][0]['statement']['totals']=={'CNY':'1.25'}
-        assert restored['documents'][0]['statement']['rows'][0]['root_id']==str(annotation.id)
+        restored=workspace.write(annotation.id,workspace.Write(revision=4,mode='monthly',action='restore_project',board_id=second['id'],data={'removed_id':board['removed_projects'][0]['id']}),db,actor)
+        current=next(item for item in restored['documents'] if item['id']==second['id'])
+        assert current['statement']['totals']=={'CNY':'1.25'}
+        assert current['statement']['rows'][0]['root_id']==str(annotation.id)
         assert annotation.price_items[0].amount==Decimal('.125')
     finally:sources.MODULE.reset(token)
 

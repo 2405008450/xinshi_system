@@ -317,7 +317,7 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
     def default_profile(item):
         return sub_profiles.get(item['sub_client_id']) if item.get('sub_client_id') else client_profile
 
-    rows=[{**{key:item.get(key) for key in ('id','root_id','order_no','project_name','invoice_status','invoice_required','billing_totals','effective_billing_tax_mode','sub_client_id')},
+    rows=[{**{key:item.get(key) for key in ('id','root_id','order_no','project_name','invoice_status','invoice_required','billing_totals','effective_billing_tax_mode','sub_client_id','first_billing_period','second_billing_period')},
            'invoice_buyer_name': (item.get('sub_client_short_name') or item.get('sub_client_code') or '子客户')
                if item.get('sub_client_id') else (client.client_short_name or client.client_name),
            'billing_month':item.get('billing_month') or order_billing_month(item['order_no']),

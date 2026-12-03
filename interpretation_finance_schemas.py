@@ -95,6 +95,7 @@ class SettlementAmountAdjustment(StrictInput):
 
 
 class FinanceWrite(StrictInput):
+    billing_periods_state: dict | None = Field(default=None,alias='_billing_periods',exclude=True)
     revision: int = Field(ge=0)
     rates: list[Rate] = Field(default_factory=list, max_length=100)
     has_overtime: bool = False

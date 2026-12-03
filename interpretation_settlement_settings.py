@@ -201,6 +201,9 @@ def get_period_projects(target:UUID,db=Depends(get_db),user=Depends(get_current_
 @router.get('/project/{target}/billing-period')
 def billing_period(target:UUID,month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),db=Depends(get_db),user=Depends(get_current_user)):
     authorize(db,user);finance=_finance();project=finance.owner(db,'project',target)
+    current=finance.record(db,'project',target)
+    from project_billing_periods import payload_view,legacy_payload
+    periods_value=payload_view(project.order_no,legacy_payload(db,'interpretation',project,current.payload if current else {},current.id if current else None))
     from interpretation_models import InterpretationProject
     query=db.query(InterpretationProject)
     projects=(query.filter_by(client_id=project.client_id) if project.client_id else query.filter_by(id=target)).all()
@@ -208,7 +211,7 @@ def billing_period(target:UUID,month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$
     from interpretation_statements import billing_month
     periods=sorted({finance.settlement(r.payload).period_number for r in records.values() if finance.settlement(r.payload).period_number and billing_month(next(p for p in projects if p.id==r.project_id),r.payload)==month})
     row=finance.record(db,'project',target);setting=finance.settlement(row.payload if row else {})
-    return dict(revision=row.revision if row else 0,board_id=f'{month}:{setting.period_number}' if setting.period_number and billing_month(project,row.payload if row else {})==month else None,
+    return dict(billing_periods=periods_value,revision=row.revision if row else 0,board_id=f'{month}:{setting.period_number}' if setting.period_number and billing_month(project,row.payload if row else {})==month else None,
         boards=[dict(id=f'{month}:{n}',number=n,name=f'第{n}期') for n in periods],can_create=True,can_create_custom=True)
 
 
@@ -240,5 +243,6 @@ def save_billing_period(target:UUID,data:BillingWrite,db=Depends(get_db),user=De
     setting=payload.get('settlement') or {}
     setting.update(billing_month=data.month,period_number=number)
     payload['settlement']=setting
+    db.info['explicit_billing_period']=True
     result=finance.save(db,user,'project',target,finance.FinanceWrite.model_validate({**payload,'revision':data.revision}))
     return result

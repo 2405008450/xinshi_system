@@ -95,7 +95,7 @@
           </div>
           <ChatSessionFolderTree ref="folderTreeRef" :compact="mobile" v-if="annotationMode !== 'direct'" :selected="privateFolder ? 'personal:root' : selectedFolder" @personal-select="selectPrivateFolder" :active="active" :sessions="allMentionSessions" :can-locate="canLocateActive" :locate-title="locateActiveTitle" @select="selectFolder" @unread="openFolderUnread" @changed="emit('categories-changed')" @browse-annotation="annotationPickerVisible = true" @open-conversation="emit('open', $event)" @locate-active="locateActiveConversation" />
           <div class="chat-session-bottom-target" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'bottom')">拖到这里，放回分组下方</div>
-          <Teleport :to="middleHost || 'body'" :disabled="!middleList || !middleHost">
+          <Teleport :to="middleHost || 'body'" :disabled="annotationMode==='direct' || !middleList || !middleHost">
           <section class="chat-session-panel" :class="{'chat-session-panel--direct':annotationMode==='direct'}" :aria-label="annotationMode==='direct'?'私聊列表区域':'群聊列表区域'">
           <div v-if="!narrow && !mobile && annotationMode!=='direct'" class="chat-session-panel__grip" draggable="true" @dragstart="startSessionPanelDrag" @dragend="panelDragging = false" title="拖到分组与聊天之间，或拖回分组下方">
             <span>⠿</span><button type="button" @click="setPanelPlacement(middleList ? 'bottom' : 'middle')">{{ middleList ? '移回下方' : '移至中间' }}</button>
@@ -203,7 +203,7 @@
         <ChatSettings v-if="pane === 'settings'" />
         <div v-if="!narrow" class="chat-workspace__split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整会话列表与聊天区域宽度" :aria-valuenow="sessionWidth" :aria-valuemin="220" :aria-valuemax="splitMaximum" title="左右拖动调整分区；双击恢复默认；左右方向键微调" @pointerdown.stop="emit('split-start', $event)" @keydown="emit('split-keydown', $event)" @dblclick.stop="emit('split-reset')" />
       </aside>
-      <div ref="middleHost" v-show="middleList || panelDragging" class="chat-session-middle-host" :style="{width:`${middleWidth}px`}" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'middle')"><span v-if="panelDragging && !middleList">放在分组与聊天之间</span><div v-if="middleList" class="chat-workspace__split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整中间会话列表与聊天区域宽度" :aria-valuenow="middleWidth" :aria-valuemin="220" :aria-valuemax="middleSplit.maximum.value" title="左右拖动调整宽度；双击复位；方向键微调" @pointerdown.stop="middleSplit.start" @keydown="middleSplit.keyboard" @dblclick.stop="middleSplit.reset" /></div>
+      <div ref="middleHost" v-show="middleList || panelDragging" class="chat-session-middle-host" :style="{width:`${middleWidth}px`}" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'middle')"><span v-if="panelDragging && !middleList">放在分组与聊天之间</span><ChatRecentGroups v-if="middleList && annotationMode==='direct'" :sessions="sessions" :active-key="activeKey" :error="error" @open="activateRecentGroup" @select="activateRecentGroup" @scope="setSessionScope" @menu="({event,session})=>openSessionMenu(event,session)" @retry="emit('retry')"/><div v-if="middleList" class="chat-workspace__split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整中间会话列表与聊天区域宽度" :aria-valuenow="middleWidth" :aria-valuemin="220" :aria-valuemax="middleSplit.maximum.value" title="左右拖动调整宽度；双击复位；方向键微调" @pointerdown.stop="middleSplit.start" @keydown="middleSplit.keyboard" @dblclick.stop="middleSplit.reset" /></div>
       <div class="chat-workspace__stage" @dragover="sessionPanelDragOver" @drop="dropSessionPanel($event, 'middle')"><template v-if="['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane)"><div v-if="!maximized||narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in panes" :key="item.key" :aria-label="item.label" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">{{ item.label }}<b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">@{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button></div><div class="chat-summary-content"><ChatRequestNotifications v-if="pane==='notifications'" :feed="notificationFeed" /><ChatAnnotationProjects v-else-if="pane==='annotation-projects'" :key="`annotation:${projectMine}`" :my-projects="projectMine" @navigate="emit('project-navigate')" @open-conversation="pane='messages'" /><ChatManagedProjects v-else-if="isProjectPane(pane)" :key="`${pane}:${projectMine}`" :module="projectModule(pane)" :my-projects="projectMine" /><DevelopmentIssuePanel v-else :open-issue-id="summaryIssueId" /></div></template><div v-else-if="!activeKey" class="chat-workspace__empty"><el-icon><ChatDotRound /></el-icon><strong>开始沟通</strong><span>选择会话，或从通讯录发起私聊</span></div></div>
       <el-popover v-model:visible="projectMenuVisible" :virtual-ref="projectMenuAnchor" virtual-triggering :trigger="[]" placement="right-start" :width="150" :z-index="100050"><el-button text @click="selectMyProjects">我的项目</el-button></el-popover>
       <el-popover v-model:visible="sessionMenuVisible" :virtual-ref="sessionMenuAnchor" virtual-triggering :trigger="[]" placement="bottom-start" :width="156" :z-index="sessionMenuZ" popper-class="chat-session-popover chat-session-context-popover">
@@ -274,6 +274,7 @@ const attendanceVisible=ref(false)
 const DevelopmentNotesDialog=defineAsyncComponent(()=>import('./DevelopmentNotesDialog.vue'))
 const developmentNotesAllowed=ref(false),developmentNotesVisible=ref(false)
 onMounted(async()=>{try{developmentNotesAllowed.value=(await api.get('/development-notes/access')).allowed===true}catch{/* 无授权或离线时不显示私有入口。 */}})
+const ChatRecentGroups=defineAsyncComponent(()=>import('./ChatRecentGroups.vue'))
 const ChatSettings=defineAsyncComponent(()=>import('./ChatSettings.vue'))
 import { hasPermission } from '@/utils/permission'
 import AnnotationChatInbox from './AnnotationChatInbox.vue'
@@ -465,8 +466,9 @@ watch(panelDragging, value => emit('session-panel-dragging', value))
 const panelStorageKey = `xinshi.chatSessionPanel.${localStorage.getItem('user_id') || 'anonymous'}`
 const panelPlacement = ref('bottom')
 try { if (localStorage.getItem(panelStorageKey) === 'middle') panelPlacement.value = 'middle' } catch { /* 使用默认位置。 */ }
-const annotationMode = ref('group')
-const middleList = computed(() => annotationMode.value !== 'direct' && panelPlacement.value === 'middle' && !props.narrow && !props.mobile && pane.value === 'messages')
+const annotationMode = ref('group'),persistentGroupSelection=ref('')
+function activateRecentGroup(session){persistentGroupSelection.value=`${session.projectType}:${session.projectId}`;emit(session.opened?'select':'open',session)}
+const middleList = computed(() => panelPlacement.value === 'middle' && !props.narrow && !props.mobile && pane.value === 'messages')
 watch([middleList,middleWidth], ([value,width]) => emit('session-panel-width', value ? width : 0), { immediate: true })
 function setPanelPlacement(value) {
   panelPlacement.value = value; panelDragging.value = false
@@ -710,6 +712,7 @@ const showMentions = computed(() => annotationMode.value === 'mention-all' || (a
 const annotationMentionView = computed(() => annotationMode.value === 'mention')
 const filteredMentionTotal = ref(0)
 watch(annotationMode, value => {
+  if(value!=='direct')persistentGroupSelection.value=''
   if(value==='direct' && searchMode.value!=='messages')searchMode.value='direct'
   else if(value!=='direct' && searchMode.value==='direct')searchMode.value='sessions'
   if (value !== 'mention' && value !== 'mention-all') selectedMentionSender.value = ''
@@ -808,6 +811,8 @@ const visibleSessions = computed(() => groupSessionList((privateFolder.value ? p
   .sort((a, b) => annotationMentionView.value ? compareMentionSessions(a, b, mentionSort.value) : compareSessionActivity(a, b)))
 function syncActiveConversation(context,external=false){
  if(!context.projectId)return
+ if(context.projectType==='direct')persistentGroupSelection.value=''
+ else if(annotationMode.value==='direct'&&persistentGroupSelection.value===`${context.projectType}:${context.projectId}`)return
  if(privateFolder.value){if(privateFolder.value.sessions.some(row=>row.projectType===context.projectType&&String(row.projectId)===String(context.projectId)))return;privateFolder.value=null}
  const session=props.sessions.find(row=>String(row.projectId)===String(context.projectId)&&row.projectType===context.projectType)||{...context,categoryIds:[]}
  if(!external&&pane.value!=='messages')return
@@ -1217,3 +1222,5 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 <style scoped>.chat-direct-unread-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;box-sizing:border-box;margin-left:4px;padding:0 4px;border-radius:9px;background:#dc2626;color:#fff;font-size:10px;font-weight:600;line-height:16px;vertical-align:middle;font-variant-numeric:tabular-nums}</style>
 
 <style scoped>.chat-direct-list-heading{flex:none;padding:10px 12px 6px;color:#64748b;font-size:12px}.chat-session-panel--direct{flex:1;min-height:0;border-top:0}.chat-session-panel--direct .chat-workspace__list{flex:1;min-height:0}</style>
+
+<style scoped>.chat-workspace__session:not(.is-active){background:#fff}</style>

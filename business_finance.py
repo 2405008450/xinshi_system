@@ -31,6 +31,7 @@ class Price(StrictInput):
 
 
 class Write(StrictInput):
+    billing_periods_state: dict | None = Field(default=None,alias='_billing_periods',exclude=True)
     revision: int = Field(ge=0)
     rates: list[Price] = Field(default_factory=list, max_length=100)
     settlement: InterpretationSettlement = Field(default_factory=InterpretationSettlement)
@@ -76,7 +77,9 @@ def initial(module, project):
 def record(db,module,uid):
     project=source.owner(db,module,uid)
     row=latest(db,module,uid)
-    return SimpleNamespace(payload=subject_defaults(db,project,deepcopy(row.after['_ledger'] if row else initial(module,project))),revision=row.after['_ledger']['revision'] if row else 0)
+    from project_billing_periods import legacy_payload
+    payload=legacy_payload(db,module,project,deepcopy(row.after['_ledger'] if row else initial(module,project))) if row else initial(module,project)
+    return SimpleNamespace(payload=subject_defaults(db,project,payload),revision=row.after['_ledger']['revision'] if row else 0)
 
 
 def subject_defaults(db,project,payload):
@@ -150,13 +153,17 @@ def records(db,module,projects):
     ranked=select(History.id,func.row_number().over(partition_by=History.project_id,order_by=(History.created_at.desc(),History.id.desc())).label('position')).where(
         History.module==module,History.project_id.in_([item.id for item in projects]),History.after['_ledger'].as_string().is_not(None)).subquery()
     values={row.project_id:row.after['_ledger'] for row in db.query(History).join(ranked,History.id==ranked.c.id).filter(ranked.c.position==1).all()}
-    return {item.id:SimpleNamespace(payload=subject_defaults(db,item,deepcopy(values.get(item.id) or initial(module,item))),revision=(values.get(item.id) or {}).get('revision',0)) for item in projects}
+    result={item.id:SimpleNamespace(payload=subject_defaults(db,item,deepcopy(values.get(item.id) or initial(module,item))),revision=(values.get(item.id) or {}).get('revision',0)) for item in projects}
+    from project_billing_periods import prime_legacy_periods
+    prime_legacy_periods(db,module,projects,result)
+    return result
 
 
 def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
     stored=stored or record(db,module,project.id)
     payload=payload or stored.payload
-    payload=deepcopy(payload)
+    from project_billing_periods import legacy_payload
+    payload=legacy_payload(db,module,project,payload)
     payload['payment_registration']=registration(payload)
     actual=normalized(module,project,payload)
     amounts=totals(actual)
@@ -176,6 +183,8 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
                 headcount_min=getattr(project,'headcount_min',None),headcount_max=getattr(project,'headcount_max',None),
                 received_totals={code:format(value,'.2f') for code,value in received.items()},
                 payment_difference={code:format(received.get(code,Decimal(0))-Decimal(value),'.2f') for code,value in billing.items()})
+    from project_billing_periods import fields,payload_view
+    value.update(fields(payload_view(project.order_no,payload)))
     if module=='annotation':
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
@@ -185,6 +194,8 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
 def append(db,module,project,payload,user):
     previous=record(db,module,project.id)
     payload=deepcopy(payload);payload['revision']=previous.revision+1
+    from project_billing_periods import update_payload
+    update_payload(project.order_no,previous.payload,payload,explicit=bool(db.info.pop('explicit_billing_period',False)))
     from finance_subject_sync import changed, align, project_changed
     subject = changed(previous.payload, payload)
     if subject:align(payload, subject)
@@ -250,6 +261,63 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
 class SettlementWrite(StrictInput):
     revision: int = Field(ge=0)
     payment_method: Literal['individual','monthly','sub_client','special']
+
+
+class BillingPeriodWrite(StrictInput):
+    month:str=Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
+    revision:int=Field(ge=0)
+    board_id:str|None=None
+    create_period:bool=False
+    period_number:int|None=Field(default=None,ge=1,le=999)
+    version:str|None=None
+
+
+@router.get('/{module}/project/{uid}/billing-period')
+def billing_period(module:Module,uid:UUID,billing_month:str=Query(alias='month',pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),db=Depends(get_db),user=Depends(source.access)):
+    project=source.owner(db,module,uid);current=record(db,module,uid)
+    special=False
+    client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
+    model=source.MODELS[module];query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id)
+    if client_id:
+        query=query.filter(func.coalesce(model.client_id,SubClient.parent_client_id)==client_id,model.sub_client_id==project.sub_client_id)
+    else:query=query.filter(model.id==uid)
+    numbers=set()
+    if not special:
+        for item in query.all():
+            if module=='annotation':
+                from business_finance_hierarchy import billing_root
+                if billing_root(db,item).id!=item.id:continue
+            payload=record(db,module,item.id).payload;setting=payload['settlement']
+            if month(item,payload)==billing_month and setting.get('period_number'):numbers.add(setting['period_number'])
+    setting=current.payload['settlement'];number=setting.get('period_number')
+    selected=f'{billing_month}:{number}' if not special and number and month(project,current.payload)==billing_month else None
+    from project_billing_periods import payload_view
+    return dict(billing_periods=payload_view(project.order_no,current.payload),revision=current.revision,board_id=selected,boards=[dict(id=f'{billing_month}:{number}',number=number,name=f'第{number}期') for number in sorted(numbers)],can_create=not special,can_create_custom=not special)
+
+
+@router.put('/{module}/project/{uid}/billing-period')
+def save_billing_period(module:Module,uid:UUID,data:BillingPeriodWrite,db=Depends(get_db),user=Depends(source.access)):
+    from permission_service import user_has_permission
+    if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
+    project=source.owner(db,module,uid,True)
+    if module=='annotation':
+        from business_finance_hierarchy import billing_root
+        if billing_root(db,project).id!=uid:raise HTTPException(422,'子订单随母订单结算，请在母订单调整账单月份与账期')
+    current=record(db,module,uid)
+    if current.revision!=data.revision:raise HTTPException(409,'财务账期已变化，请重新打开')
+    options=billing_period(module,uid,data.month,db,user);numbers=[item['number'] for item in options['boards']]
+    number=data.period_number
+    if data.board_id:
+        selected=next((item for item in options['boards'] if item['id']==data.board_id),None)
+        if not selected:raise HTTPException(422,'所选账期不存在，请重新选择')
+        number=selected['number']
+    elif data.create_period:number=max(numbers,default=0)+1
+    elif number in numbers:raise HTTPException(409,'该期次已存在，请直接选择')
+    if number and number>999:raise HTTPException(422,'账期编号不能超过999')
+    payload=deepcopy(current.payload);payload['settlement'].update(billing_month=data.month,period_number=number)
+    db.info['explicit_billing_period']=True
+    append(db,module,project,payload,user);db.commit()
+    return context(db,module,project)
 
 
 @router.patch('/{module}/project/{uid}/settlement')
@@ -331,7 +399,7 @@ def invoice_scope(db,module,uid):
     projects=query.order_by(model.order_no).all();saved=records(db,module,projects)
     rows=[context(db,module,item,stored=saved[item.id]) for item in projects]
     rows=[item for item in rows if not item.get('billed_by_parent') and (item['id']==str(uid) if mode in ('individual','special') else item['settlement_mode']==mode and item['billing_month']==anchor['billing_month'] and (mode!='sub_client' or item['sub_client_id']==anchor['sub_client_id']))]
-    items=[dict(id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],pricing=invoice_pricing(item),totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**invoice_values(item['payload'],item['settlement_mode'])) for item in rows]
+    items=[dict(first_billing_period=item.get('first_billing_period'),second_billing_period=item.get('second_billing_period'),id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],pricing=invoice_pricing(item),totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**invoice_values(item['payload'],item['settlement_mode'])) for item in rows]
     total={}
     for item in items:
         if item['required']:

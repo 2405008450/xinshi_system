@@ -83,7 +83,7 @@ def lines(project,payload,basis):
                 rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:{index}',order_no=entity.order_no,customer_order_no=getattr(entity,'customer_order_no','') or '',project_name=entity.project_name,received_date=None,language_pair=item['direction'],quantity=item.get('quantity'),basis=item['unit'],unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
         for row in rows:
             if row.get('source_project_id',str(entity.id))==str(entity.id):
-                row.update(project_status=entity.project_status,settlement_mode=value['settlement_mode'],customer_explanation=value['payload']['settlement'].get('customer_explanation',''),parent_project_id=str(getattr(entity,'parent_project_id',None) or '') or None)
+                row.update(first_billing_period=value.get('first_billing_period'),second_billing_period=value.get('second_billing_period'),project_status=entity.project_status,settlement_mode=value['settlement_mode'],customer_explanation=value['payload']['settlement'].get('customer_explanation',''),parent_project_id=str(getattr(entity,'parent_project_id',None) or '') or None)
         final=value['adjusted_totals' if basis=='legacy' else 'totals_'+basis]
         for code,total in final.items():
             matching=[row for row in rows if row['currency']==code and row.get('counted_in_total',True)]
@@ -112,5 +112,5 @@ def template(db,target,month):
     private=statements.private_statement_settings_available()
     settings=statements.settings_value(setting_row,company,db=db) if private else {}
     from statement_subjects import subject_key as resolve_subject
-    return dict(module=MODULE.get(),subject_key=subject_key or resolve_subject(company),company=company,title={'annotation':'标注','recruitment':'招聘'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',month=month,
+    return dict(module=MODULE.get(),subject_key=subject_key or resolve_subject(company),company=company,title={'annotation':'标注','recruitment':'招聘'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',month=month,
                 issue_date=business_now().date().isoformat(),tax_included=False,scope='settlement',rows=[],totals={},pending=[],private_settings_available=private,settings={key:settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},logo_image=settings.get('logo_image') if private else None,stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)

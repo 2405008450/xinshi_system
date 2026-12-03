@@ -40,7 +40,8 @@ def project_rows(project, payload, basis):
     rows = []
 
     def add(currency, workload, subtotal=None, *, quantity=None, unit=None, direction='-'):
-        rows.append(dict(order_no=project.order_no, root_id=str(project.id), task_id=str(project.id),
+        from project_billing_periods import fields,payload_view
+        rows.append(dict(**fields(payload_view(project.order_no,payload)),order_no=project.order_no, root_id=str(project.id), task_id=str(project.id),
                          line_id=f'{project.id}:{len(rows)}', customer_order_no=project.customer_order_no or '',
                          received_date=day.isoformat() if day else None, project_name=project.project_name or project.order_no,
                          language_pair=direction, quantity=quantity, basis=workload, unit_price=unit,
@@ -174,6 +175,7 @@ def build(db, target: UUID, month, scope, basis=None):
     result = dict(subject_key=subject_key or resolve_subject(subject.company if subject else statements.COMPANY),company=statements.SUBJECTS[subject_key][1] if subject_key else subject.company if subject else statements.COMPANY,
                   title='口译特殊结算对账单' if scope == 'settlement' and mode == 'special' else '口译对账单',
                   client_name=(billed_client.client_name or billed_client.client_short_name) if billed_client else (project.client_full_name or project.client_short_name or ''),
+                  client_short_name=billed_client.client_short_name if billed_client else project.client_short_name,
                   month=month, issue_date=business_now().date().isoformat(), scope=scope,
                   tax_included={row['unit_label'] for row in rows} == {'含税'},
                   rows=rows, totals={code: statements.money(amount) for code, amount in totals.items()},

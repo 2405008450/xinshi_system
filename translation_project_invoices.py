@@ -100,7 +100,7 @@ def read(db,project_id,order_id=None,*,special=False):
                'customer_sent':invoice.get('customer_sent')}
         required, tax_mode, totals = invoice_required(node), node.get('effective_billing_tax_mode'), node.get('billing_totals',{})
     version=hashlib.sha256(json.dumps(state,sort_keys=True).encode()).hexdigest()
-    return {**state,'version':version,'project_id':str(project_id),'order_id':node['id'],'order_no':node['order_no'],
+    return {**state,'first_billing_period':root.get('first_billing_period'),'second_billing_period':root.get('second_billing_period'),'version':version,'project_id':str(project_id),'order_id':node['id'],'order_no':node['order_no'],
             'history': [event for event in (doc.quotation_data or {}).get('_invoice_history', [])
                         if event.get('order_id') == (node['id'] if special else str(project_id))
                         and event.get('special', False) == special] if doc else [],

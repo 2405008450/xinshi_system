@@ -17,7 +17,7 @@
       <el-table ref="table" v-loading="loading" :data="pagedRows" row-key="id" border max-height="510" :expand-row-keys="expanded?expandedKeys:[]" @selection-change="selected=$event" @sort-change="sort=$event">
         <el-table-column v-if="canWrite" type="selection" width="46" :selectable="canSelectInvoiceRow"/>
         <el-table-column prop="order_no" label="订单号" min-width="180"/>
-        <el-table-column prop="project_name" label="项目名称" min-width="250" show-overflow-tooltip/>
+        <el-table-column label="账单月份／账期" min-width="220"><template #default="{row}"><ProjectBillingPeriods :value="row" :module="module" :editable="canWrite" @saved="load"/></template></el-table-column><el-table-column prop="project_name" label="项目名称" min-width="250" show-overflow-tooltip/>
         <el-table-column prop="client_name" label="客户简称" min-width="200" sortable="custom"><template #default="{row}"><ClientManagementLink :value="row.client_name||row.client_short_name" :row="row" show-sub-client/></template></el-table-column>
         <el-table-column prop="client_manager_name" label="客户经理" min-width="135" sortable="custom"><template #default="{row}">{{documentManager(row)||'未分配'}}</template></el-table-column>
         <el-table-column label="是否需发票" min-width="130"><template #default="{row}">{{invoiceRequired(row)==null?'待判断':invoiceRequired(row)?'需':'无需'}}<small v-if="row.billed_by_parent">随母订单结算</small></template></el-table-column>
@@ -34,6 +34,7 @@
 </template>
 
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'

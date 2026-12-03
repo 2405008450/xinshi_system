@@ -7,5 +7,5 @@ export function statementPeriods(board){
 export function statementPeriodLabel(board){return statementPeriods(board).map(item=>`${item.month} · ${item.periodNumber?`第 ${item.periodNumber} 期`:'未分账期'}`).join('、')||'未登记账期'}
 export function statementMergePrompt(boards){
  const label=statementPeriodLabel({billingPeriods:boards.flatMap(statementPeriods)})
- return `是否将 ${label} 的对账单合并为同一份对账单？合并后，单内每个项目均关联上述全部账期，并标注“合并账期”。原账单月份、项目金额及修改记录予以保留，金额不会因关联多个账期而重复计算。`
+ return `是否将 ${label} 的对账单合并为同一份对账单？合并后生成一份覆盖上述月份／账期的对账单，原单自动废除并保留历史。各项目的第一账期固定保留，第二账期也保持原值，金额只计算一次。`
 }

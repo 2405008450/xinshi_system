@@ -27,8 +27,12 @@ def merge(payload, boards, target):
     target['billing_periods']=[dict(month=month,period_number=number) for month,number in combined]
     target['periods_merged']=True
     target['billing_months']=sorted({month for month,_ in combined})
+    fields=target.get('fields') or target.get('statement')
+    if fields is not None and not fields.get('billing_label_custom'):
+        from statement_presentation import month_label
+        fields['billing_label']=month_label({'months':target['billing_months']})
     for task in payload.get('tasks',{}).values():
         if task.get('board_id')==target['id']:
-            task['billing_periods']=deepcopy(target['billing_periods'])
+            # 项目首／第二账期归属独立于合并单覆盖范围，不以整单并集覆盖。
             task['periods_merged']=True
     return deepcopy(target['billing_periods'])

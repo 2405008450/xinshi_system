@@ -9,7 +9,7 @@
     </el-popover>
     <small v-else-if="row.priceAggregate&&field==='unitPrice'">子订单单价待填写</small>
     <select v-else-if="field==='pricingMode'" :value="pricingMode" :disabled="readonly||state.saving||pricingModeSwitching" aria-label="计价方式" :title="row.fixedPricingFrom ? `随上级订单 ${row.fixedPricingFrom} 固定收费` : undefined" @change="changeTablePricingMode"><option v-if="hasChildren" value="aggregate">子订单汇总</option><option v-else value="metric">工作量</option><option value="fixed">固定收费</option></select>
-    <ReadonlyField v-else-if="field==='billingMonth'" :model-value="row.billingPeriod?.number ? `${draft.billingMonth} 第${row.billingPeriod.number}期` : draft.billingMonth||'—'" source="auto" title="在价格与付款窗口调整账期" />
+    <template v-else-if="field==='billingMonth'"><ProjectBillingPeriods :value="row"/><el-button v-if="billingEditable" link type="primary" :disabled="state.saving" :loading="billingLoading" :aria-label="`${row.orderNo} 调整账单月份与账期`" @click.stop="emit('billing-period')">调整账期</el-button></template>
     <template v-else-if="field==='unitPrice'">
       <select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
       <template v-else>
@@ -73,6 +73,7 @@
 </template>
 
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
@@ -92,9 +93,9 @@ import {sameFinanceField} from '@/utils/financeTableDraft'
 import {newCustomerRate,nextCustomerRateDirection} from '@/utils/customerTranslationRates'
 import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
-const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean})
+const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean,billingEditable:Boolean,billingLoading:Boolean})
 const noteKind=useFinanceNoteSelection('translation',()=>props.row.id||props.row.orderNo)
-const emit=defineEmits(['commit','saved','edit-order'])
+const emit=defineEmits(['commit','saved','edit-order','billing-period'])
 const aggregateVisible=ref(false)
 function openAggregateSource(id){aggregateVisible.value=false;emit('edit-order',id)}
 const draft=computed(()=>props.state.draft)

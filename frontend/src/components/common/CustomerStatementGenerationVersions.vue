@@ -8,7 +8,7 @@
         <p>第 {{selected.revision}} 版 · {{formatBusinessDateTime(selected.created_at)}}</p>
         <section v-for="board in selected.documents" :key="board.id" class="generation-version-paper">
           <h4>{{board.name}} <el-select :model-value="board.status||'void'" :aria-label="`历史账单状态：${board.name}`" :disabled="!canWrite||loading" style="width:100px" @change="status=>changeStatus(board,status)"><el-option value="active" label="有效" /><el-option value="void" label="废除" /></el-select></h4>
-          <CustomerStatementPaper :statement="board.statement" />
+          <el-button v-if="board.status==='active'" type="primary" @click="returnCurrent(board.id)">返回当前对账单</el-button><CustomerStatementPaper :statement="board.statement" />
         </section>
       </template>
       <template v-else>
@@ -26,8 +26,8 @@
           <el-table-column label="订单组合" min-width="260" show-overflow-tooltip>
             <template #default="{row}">{{row.orders.join('、')}}</template>
           </el-table-column>
-          <el-table-column label="操作" width="110">
-            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button></template>
+          <el-table-column label="操作" width="260" fixed="right">
+            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids[0])">返回当前对账单</el-button></template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
@@ -51,9 +51,10 @@ import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
 const props=defineProps({modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean})
-const emit=defineEmits(['update:modelValue','changed'])
+const emit=defineEmits(['update:modelValue','changed','return-current'])
 const items=ref([]),page=ref(1),total=ref(0),selected=ref(null),loading=ref(false),error=ref('')
 const selectedId=ref('')
+function returnCurrent(boardId){emit('return-current',boardId);emit('update:modelValue',false)}
 async function changeStatus(board,status){
   if(!props.canWrite||loading.value)return
   loading.value=true;error.value=''

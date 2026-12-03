@@ -65,7 +65,7 @@ api.interceptors.response.use(
     try{return rememberSavedRead(response)}catch{return response.data}
   },
   async error => {
-    // 服务繁忙（503）或网关瞬断时，幂等 GET 自动重试一次，用户无需手动刷新。
+    // 读取瞬时故障，以及明确尚未执行的已启用业务请求，可有限重试。
     const retryDelay = retryDelayMs(error)
     if (retryDelay != null) {
       return new Promise(resolve => setTimeout(resolve, retryDelay)).then(() => {

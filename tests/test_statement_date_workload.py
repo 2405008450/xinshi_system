@@ -67,9 +67,9 @@ def test_other_modules_date_and_workload_modes_persist_without_project_changes(e
         assert result['history'][0]['action']=='edit_header' and project.project_name==project_before
         exported=service.export(project.id,'b',format='excel',db=db,user=actor,unit_price_decimals=4,subtotal_decimals=0,total_decimals=3)
         sheet=load_workbook(BytesIO(exported.body)).active
-        assert sheet['E6'].value=='CNY 10.0000'
-        assert sheet['F6'].value=='CNY 10'
-        assert sheet['F7'].value=='CNY 10.000'
+        assert sheet['F6'].value=='CNY 10.0000'
+        assert sheet['G6'].value=='CNY 10'
+        assert sheet['G7'].value=='CNY 10.000'
     finally:sources.MODULE.reset(token)
 
 
@@ -79,8 +79,8 @@ def test_date_reason_and_workload_visibility_match_excel_and_pdf(mode,expected):
     data['rows'][0].update(received_date='2026-12-02',received_date_reason='客户确认收稿日期',quantity=98765,basis='演示统计方式')
     original=deepcopy(data)
     sheet=load_workbook(BytesIO(excel_bytes(data))).active
-    assert sheet['A6'].value=='2026-12-02\n调整事由：客户确认收稿日期'
-    assert (sheet['D6'].value or '')==expected
+    assert sheet['B6'].value=='2026-12-02\n调整事由：客户确认收稿日期'
+    assert (sheet['E6'].value or '')==expected
     text=''.join(page.extract_text() for page in PdfReader(BytesIO(pdf_bytes([data]))).pages)
     text=''.join(text.split())
     assert '客户确认收稿日期' in text

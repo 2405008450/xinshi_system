@@ -19,6 +19,7 @@
     <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="actionRow?.id" :query="queryParams()"
       :can-write="canWrite" @saved="saved" @statement="openDocument('statement',actionRow)" @price="openPrice(actionRow)" />
     <InterpretationFinanceEditor ref="financeEditor" :target-id="editorTarget" :can-write="canWrite" hide-trigger @saved="saved" />
+    <OrderBillingPeriodDialog v-if="billingTarget" module="interpretation" :project-id="String(billingTarget.id)" :month="billingTarget.billing_month" @close="billingTarget=null" @saved="billingTarget=null;saved()" />
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
       <el-form-item label="关键词"><el-input v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
       <FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="search" />
@@ -64,7 +65,7 @@
               <span class="finance-text">{{column.key==='rates'?interpretationUnitPrice(rate):interpretationWorkload(rate)}}</span>
             </div>
           </template>
-          <FinanceNoteCell v-else-if="column.key==='explanation'" :row="row" module="interpretation" /><span v-else class="finance-text">{{cell(row,column.key)}}</span>
+          <ProjectBillingPeriods v-else-if="column.key==='billing_month'" :value="row" :module="'interpretation'" :editable="canWrite" @saved="load"/><FinanceNoteCell v-else-if="column.key==='explanation'" :row="row" module="interpretation" /><span v-else class="finance-text">{{cell(row,column.key)}}</span>
         </template>
       </el-table-column>
       <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" title="口译客户财务详情"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="finance-detail"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label" :client-row="row" show-sub-client><span class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
@@ -85,6 +86,7 @@
   </el-card>
 </template>
 <script setup>
+import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -113,6 +115,9 @@ import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHe
 import {createFilterModel,resetFilterModel,serializeFieldFilters} from '@/utils/listFieldFilters'
 import FinanceBillingFilters from '@/components/common/FinanceBillingFilters.vue'
 import FinanceCustomerMultiSelect from '@/components/common/FinanceCustomerMultiSelect.vue'
+import {invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
+import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDialog.vue'
+const billingTarget=ref(null)
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 const emit=defineEmits(['saved'])
 function saved(){emit('saved');void load()}
@@ -274,6 +279,10 @@ function cell(row,key){
   if(key==='explanation')return [row.payload.explanation,row.payload.settlement?.customer_explanation].filter(Boolean).join('；')||'-'
   return row[key]||'-'
 }
+function billingPeriodChanged(event){if(event.detail?.kind==='billing-period'&&event.detail?.module==='interpretation')void load()}
+connectInvoiceParties()
+window.addEventListener(invoicePartiesEvent,billingPeriodChanged)
+onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,billingPeriodChanged))
 onMounted(()=>void load())
 watch(()=>props.clientId,search)
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer);controller?.abort()})

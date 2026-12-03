@@ -13,7 +13,6 @@ def memberships(payload):
     for task in payload['tasks'].values():
         if task.get('pending') or task.get('board_id') not in active:continue
         board=active[task['board_id']]
-        if board.get('settlement_scope')=='special':continue
         for line in task['rows']:result.setdefault(line['root_id'],{})[board['id']]=board.get('name','对账单')
     return result
 
@@ -26,7 +25,7 @@ def validate(db,client_id,payload):
     if not current:return
     projects=db.query(TranslationProject).filter(TranslationProject.id.in_([UUID(uid) for uid in current])).order_by(TranslationProject.id).with_for_update().all()
     attach(db,projects)
-    ordinary=set(current)-{str(project.id) for project in projects if payment_method(project)=='special'}
+    ordinary=set(current)
     if not ordinary:return
     related=db.query(StatementWorkspace.payload['boards'],StatementWorkspace.payload['tasks']).filter(StatementWorkspace.client_id!=client_id)
     dialect=db.get_bind().dialect.name
@@ -48,5 +47,5 @@ def validate(db,client_id,payload):
     if conflicts:
         by_id={str(project.id):project for project in projects}
         raise HTTPException(409,dict(code='project_multiple_active_statements',
-            message='同一项目不能同时在两份有效对账单内。如需分配到多份对账单，请在财务主表把“结款模式”调整为“特殊结算”。',
+            message='同一项目不能同时在两份有效对账单内，请先废除原对账单。',
             projects=[{'project_id':uid,'order_no':by_id[uid].order_no if uid in by_id else uid,'statements':list(current[uid].values())} for uid in sorted(conflicts)]))

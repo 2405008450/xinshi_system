@@ -4,6 +4,19 @@ import { retryDelayMs, withRetryMark } from '../src/utils/requestRetry.js'
 
 const get = { method: 'get', url: '/projects/translation/page' }
 
+test('生成写请求只在服务端明确未执行时有限重试，超时或已进入业务的错误不重发', () => {
+  const config = { method: 'post', retryUnprocessed: true }
+  const busy = { status: 503, headers: { 'retry-after': '1', 'x-request-not-started': '1' } }
+  assert.equal(retryDelayMs({ config, response: busy }), 1000)
+  assert.equal(retryDelayMs({ config: withRetryMark(config), response: busy }), 1000)
+  assert.equal(retryDelayMs({ config: withRetryMark(withRetryMark(config)), response: busy }), null)
+  assert.equal(retryDelayMs({ config, response: { status: 503, headers: { 'retry-after': '1' } } }), null)
+  assert.equal(retryDelayMs({ config, code: 'ECONNABORTED' }), null)
+  assert.equal(retryDelayMs({ config, code: 'ERR_NETWORK' }), null)
+  assert.equal(retryDelayMs({ config: { method: 'post' }, response: busy }), null)
+  assert.equal(retryDelayMs({ config: { ...config, signal: { aborted: true } }, response: busy }), null)
+})
+
 test('GET 遇到 503 按 Retry-After 重试一次，并限制等待范围', () => {
   assert.equal(retryDelayMs({ config: get, response: { status: 503, headers: { 'retry-after': '1' } } }), 1000)
   assert.equal(retryDelayMs({ config: get, response: { status: 503, headers: { 'retry-after': '60' } } }), 3000)

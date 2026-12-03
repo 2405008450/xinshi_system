@@ -1,5 +1,37 @@
 """对账单显示偏好：只改变输出，不改客户档案或项目金额。"""
 from copy import deepcopy
+import re
+
+
+def month_label(data):
+    """对外月份文案，不改变原始账期、月份关联或自定义说明。"""
+    raw=str(data.get('month') or '')
+    clean=re.sub(r'[（(]合并(?:账期|账单)[）)]|合并账单|未分账期','',raw).strip(' ·、')
+    matches=list(re.finditer(r'(\d{4})-(0[1-9]|1[0-2])',clean))
+    rest=re.sub(r'\d{4}-(?:0[1-9]|1[0-2])|第\s*\d+\s*期|[\s·、,，/]+','',clean)
+    if rest:return clean
+    months=sorted({match.group() for match in matches} or set(data.get('months') or []))
+    if not months:return clean
+    groups={}
+    for value in months:
+        if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',value):return clean
+        year,month=value.split('-');groups.setdefault(year,[]).append(int(month))
+    def compact():
+        labels=[]
+        for year,values in groups.items():
+            consecutive=len(values)>1 and values[-1]-values[0]+1==len(values)
+            text=f'{values[0]}-{values[-1]}' if consecutive else '、'.join(map(str,values))
+            labels.append(f'{year}年{text}'+('月份' if len(values)>=3 else '月'))
+        return '、'.join(labels)
+    periods=data.get('billing_periods') or []
+    if periods and any(item.get('period_number') for item in periods):
+        numbers={item.get('period_number') for item in periods}
+        if len(numbers)==1:return compact()+f' · 第{next(iter(numbers))}期'
+        return '、'.join(month_label({'month':item['month']})+(f" · 第{item['period_number']}期" if item.get('period_number') else '') for item in periods)
+    numbers=set(re.findall(r'第\s*(\d+)\s*期',clean))
+    if len(numbers)==1:return compact()+f' · 第{next(iter(numbers))}期'
+    if numbers:return clean
+    return compact()
 
 
 def display(data,client_name_mode=None,sub_client_display=None):

@@ -168,7 +168,7 @@
               <el-button v-if="row.clientId&&row.id===row.rootId" link type="primary" @click="openCustomerFinanceSettings('settings',row.clientId)">客户单据设置</el-button>
             </template>
           </div>
-          <CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
+          <CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
           <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
         </WordCountMatrixPopover>
           <div v-else-if="column.key==='languagePair'" class="finance-language-directions">
@@ -245,6 +245,7 @@
               </span>
               <span class="finance-editor-manager">客户经理：{{ editor.clientManager || '未分配' }}</span>
             </span>
+            <ProjectBillingPeriods v-if="editor" :value="editor"/>
             <SubClientPeriodProjects v-if="editorVisible && editor.subClientId && editor.rootId && !localTarget"
               :project-id="editor.rootId" :period-key="`${editor.billingMonth}:${editor.settlementPeriodNumber ?? editor.billingPeriod?.number ?? ''}`" />
           </template>
@@ -583,6 +584,7 @@
 </template>
 
 <script setup>
+import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import {formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -727,14 +729,7 @@ async function statementSelection({flush=true,signal}={}){
   const requiredFilter = {settlement_scope:props.settlementScope,statement_required:props.requireStatementForSelection?true:undefined}
   const ids=new Set()
   const months=props.previewMonths?.length?props.previewMonths:[filters.month]
-  if(props.statementClientView){
-    await financeLoadTask
-    if(signal?.aborted)return []
-    const loaded=loadedStatementOrderIds({rows:rows.value,total:total.value,loadedQuery:loadedSelectionQuery,
-      currentQuery:financeParams(),months,requireStatement:props.requireStatementForSelection})
-    if(loaded!==null)return loaded
-  }
-  for(const month of months){let skip=0;while(true){const data=await getCustomerFinancePage({...financeParams(),...requiredFilter,billing_month:month||undefined,skip,limit:100},{signal});for(const row of data.items||[])ids.add(row.id);skip+=100;if(skip>=data.total||!data.items?.length)break}}
+  for(const month of months){let skip=0;while(true){const data=await getCustomerFinancePage({...financeParams(),...requiredFilter,first_billing_months:true,period_number:undefined,billing_months:undefined,billing_month:month||undefined,skip,limit:100},{signal});for(const row of data.items||[])ids.add(row.id);skip+=100;if(skip>=data.total||!data.items?.length)break}}
   return [...ids]
 }
 async function previewProjects(){
@@ -1350,6 +1345,7 @@ async function openTableBillingPeriod(row){
   if(!canWrite||tableBillingPeriodLoading.value)return
   tableBillingPeriodLoading.value=row.id
   try{
+    if(!await tableEditing.flush())return
     const latest=await getCustomerFinanceProject(row.rootId)
     tableBillingPeriod.value={projectId:row.rootId,month:latest.item.billingMonth||props.initialMonth,version:latest.version}
   }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'账期读取失败'))}
@@ -2462,6 +2458,7 @@ function refreshWordCounts(event){
   refreshStatementStatus({detail:{projectId:entityType==='project'?entityId:undefined}})
 }
 function refreshSubClientFinance(event){
+  if(event.detail?.kind==='billing-period'&&event.detail?.module==='translation')refreshStatementStatus({detail:{...event.detail,syncScope:true}})
   if(event.detail?.kind==='translation-finance')refreshStatementStatus(event)
   if(event.detail?.kind==='customer-statement-settings')onCustomerStatementPreferenceSaved(event)
   if(event.detail?.kind==='sub-client-finance')refreshStatementStatus({detail:{

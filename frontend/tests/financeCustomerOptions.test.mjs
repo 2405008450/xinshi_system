@@ -24,4 +24,7 @@ test('月份、编号账期、未分账期与清空互相独立',()=>{
  assert.equal(matchesFinancePeriod(row,'',1),false)
  assert.equal(matchesFinancePeriod(row,'','unassigned'),false)
  assert.equal(matchesFinancePeriod({billing_month:'2026-11',payload:{}},'2026-11','unassigned'),true)
+ const child={billing_month:'2026-11',billed_by_parent:true,effective_period_number:null,payload:{settlement:{period_number:2}}}
+ assert.equal(matchesFinancePeriod(child,'2026-11','unassigned'),true)
+ assert.equal(matchesFinancePeriod(child,'2026-11',2),false)
 })

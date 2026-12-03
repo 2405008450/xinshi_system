@@ -144,16 +144,15 @@ def test_sub_client_settlement_shares_preferences_and_groups_by_period(setup):
     result=http.post('/translation-statement-workspaces/import',json={'client_id':str(client.id),
         'months':['2026-11'],'settlement_scope':'standard','revision':0,'confirmed':True})
     assert result.status_code==200,result.text
-    groups={(board['sub_client_id'],board['period_number']):board for board in result.json()['documents']}
-    assert len(groups)==3
-    assert groups[(str(a.id),None)]['statement']['totals']=={'CNY':'1060.00'}
-    assert groups[(str(a.id),2)]['statement']['totals']=={'CNY':'530.00'}
-    statement=groups[(str(a.id),2)]['statement']
+    active=[board for board in result.json()['documents'] if board['status']=='active']
+    assert len(active)==1  # 所选月份统一生成一份单据，不再按来源账期自动拆单。
+    statement=active[0]['statement']
+    assert len(statement['rows'])==4
     assert (statement['client_name'],statement['client_code'])==(client.client_name,client.client_code)
-    assert (statement['sub_client_name'],statement['sub_client_code'])==(a.client_name,a.sub_client_code)
+    assert a.client_name in statement['sub_client_name'] and b.client_name in statement['sub_client_name']
     from customer_statements import excel_bytes
     sheet=load_workbook(BytesIO(excel_bytes(statement))).active
-    assert sheet['A3'].value==f'客户：{client.client_name}\n子客户：{a.client_name}'
+    assert client.client_name in sheet['A3'].value and a.client_name in sheet['A3'].value
     matching=http.get('/translation-customer-finance/statement-customer-groups',params={
         'billing_month':'2026-11','keyword':'甲分部','settlement_scope':'standard',
     }).json()['items']
@@ -306,7 +305,8 @@ def test_generation_versions_keep_order_combinations_and_amount_snapshots(setup)
     repeated=http.post('/translation-statement-workspaces/import',json={**body,'revision':1})
     assert repeated.status_code==200,repeated.text
     assert repeated.json()['generation_saved']
-    assert repeated.json()['documents'][0]['statement']['totals']==before
+    repeated_active=next(board for board in repeated.json()['documents'] if board['status']=='active')
+    assert next(board for board in repeated.json()['documents'] if board['id']==original.json()['documents'][0]['id'])['status']=='void'
 
     other={**body,'months':['2026-11'],'order_ids':[str(second.id)],'revision':2}
     assert http.post(f'{path}/generation-status',json=other).json()=={'exists':False}
@@ -321,7 +321,7 @@ def test_generation_versions_keep_order_combinations_and_amount_snapshots(setup)
     snapshot=lambda row:http.get(f"{path}/generation-versions/{row['id']}").json()['documents'][0]['statement']
     assert snapshot(initial)['totals']==before
     assert snapshot(revised)['totals']=={'CNY':'246.80'}
-    assert snapshot(revised)['statement_number']==snapshot(initial)['statement_number']
+    assert snapshot(revised)['statement_number']!=snapshot(initial)['statement_number']
 
 
 def test_multimonth_import_move_uniqueness_and_original_project_untouched(setup):
@@ -338,10 +338,11 @@ def test_multimonth_import_move_uniqueness_and_original_project_untouched(setup)
     body={'project_id':str(first.id),'months':['2026-10','2026-11'],'revision':state['revision'],'confirmed':True,'board_id':board1}
     duplicate=http.post('/translation-statement-workspaces/import',json=body).json()
     assert duplicate['imported']==0 and duplicate['existing']==2
-    assert duplicate['payload']['tasks'][str(first.id)]['board_id']==board2
+    assert duplicate['payload']['tasks'][str(first.id)]['board_id']!=board2
+    assert next(board for board in duplicate['documents'] if board['id']==board2)['status']=='void'
     state=change(setup,duplicate,'restore_task',{'task_ids':[str(first.id)]})
     assert state['payload']['tasks'][str(first.id)]['month']=='2026-10'
-    assert state['payload']['tasks'][str(first.id)]['board_id']==board1
+    assert state['payload']['tasks'][str(first.id)]['board_id']==duplicate['payload']['tasks'][str(first.id)]['board_id']
 
 
 def test_statement_windows_separate_project_lists_and_existing_bill_rows(setup):
@@ -544,14 +545,17 @@ def test_add_periods_preserves_original_tasks_and_imports_into_selected_period(s
     assert state['documents'][0]['id']==first_id
     third_id=state['documents'][2]['id']
     body={'project_id':str(second.id),'months':['2026-11'],'revision':state['revision'],'confirmed':True}
-    assert http.post('/translation-statement-workspaces/import',json=body).status_code==422
+    initial=http.post('/translation-statement-workspaces/import',json=body)
+    assert initial.status_code==200,initial.text
+    state=initial.json()
     new_order=project(setup[1],setup[2][0],'003','2026-11',fixed=True)
-    response=http.post('/translation-statement-workspaces/import',json={**body,'board_id':third_id})
+    response=http.post('/translation-statement-workspaces/import',json={**body,'revision':state['revision'],'board_id':third_id})
     assert response.status_code==200,response.text
-    saved=response.json()
-    assert saved['payload']['tasks'][str(second.id)]['board_id']==first_id
-    assert saved['payload']['tasks'][str(new_order.id)]['board_id']==third_id
+    saved=response.json();target=next(board for board in saved['documents'] if board['status']=='active' and board['statement']['rows'])
+    assert saved['payload']['tasks'][str(second.id)]['board_id']==target['id']
+    assert saved['payload']['tasks'][str(new_order.id)]['board_id']==target['id']
     assert saved['payload']['tasks'][str(new_order.id)]['month']=='2026-11'
+
 
 
 def test_statement_number_retains_parent_base_across_split_and_new_child(setup):
@@ -701,18 +705,18 @@ def test_price_window_assigns_new_order_and_moves_existing_statement_task(setup)
     }).json()
     assert [item['id'] for item in result['items']] == [str(first.id)]
     response = http.post('/translation-statement-workspaces/import', json={
-        'project_id':str(first.id),'months':['2026-11'],'revision':original['revision']+1,'confirmed':True,
+        'project_id':str(first.id),'months':['2026-10'],'revision':original['revision']+1,'confirmed':True,
         'period_number':2,'settlement_scope':'standard',
     })
     assert response.status_code == 200, response.text
     state = response.json()
-    assert state['payload']['tasks'][str(first.id)]['board_id'] == period['board_id']
+    assert state['payload']['tasks'][str(first.id)]['board_id'] != period['board_id']
     preview = http.post('/translation-customer-finance/statement-preview', json={
-        'client_id':str(client.id),'month':'2026-11','order_ids':[str(first.id),str(second.id)],
+        'client_id':str(client.id),'month':'2026-10','order_ids':[str(first.id),str(second.id)],
         'period_number':2,'settlement_scope':'standard',
     })
     assert preview.status_code==200,preview.text
-    target=next(board for board in state['documents'] if board['id']==period['board_id'])
+    target=next(board for board in state['documents'] if board['status']=='active' and any(line['root_id']==str(first.id) for line in board['statement']['rows']))
     assert preview.json()['statement_number']==target['statement']['statement_number']
     assert state['payload']['tasks'][str(second.id)]['board_id'] == first_board
     assign(second, state['revision'], board_id=period['board_id'])
@@ -800,11 +804,12 @@ def test_regeneration_fills_materials_missing_from_local_snapshot(setup,monkeypa
     })
     assert result.status_code==200,result.text
     updated=result.json()
-    assert len(updated['documents'])==1
-    assert updated['documents'][0]['statement']['settings']['account_number']=='TEST-REGENERATED'
-    assert updated['documents'][0]['statement']['stamp_image']==stamp
+    active=next(board for board in updated['documents'] if board['status']=='active')
+    assert len(updated['documents'])==2
+    assert active['statement']['settings']['account_number']=='TEST-REGENERATED'
+    assert active['statement']['stamp_image']==stamp
     history=db.query(service.StatementWorkspaceHistory).order_by(service.StatementWorkspaceHistory.revision.desc()).first()
-    assert history.changes['company_materials'][0]['board_id']==board_id
+    assert history.changes['generation']['documents'][0]['statement']['settings']['account_number']=='TEST-REGENERATED'
 
 
 def test_local_workspace_excludes_private_fields_from_documents_and_history(setup,monkeypatch):
@@ -871,9 +876,10 @@ def test_header_layout_excel_multisheet_and_formula_escape(setup,monkeypatch):
     sheet=workbook.worksheets[0]
     assert sheet['A1'].data_type!='f'
     assert sheet['A2'].value=='合并月结对账单'
-    assert sheet['A5'].value=='来稿日期'
-    assert sheet['B5'].value=='项目名称'
-    assert sheet['B6'].value==state['documents'][0]['statement']['rows'][0]['project_name']
+    assert sheet['A5'].value=='序号'
+    assert sheet['B5'].value=='来稿日期'
+    assert sheet['C5'].value=='项目名称'
+    assert sheet['C6'].value==state['documents'][0]['statement']['rows'][0]['project_name']
     assert not any(cell.value in ('订单号','账单月份') for cell in sheet[5])
     assert any(cell.value=='开户行：编排开户行' for row in sheet for cell in row)
     assert http.get(f"/translation-statement-workspaces/{state['client_id']}/excel",params={'revision':1,'board_ids':first_board}).status_code==409

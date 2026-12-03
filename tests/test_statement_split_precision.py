@@ -20,9 +20,9 @@ def test_unit_subtotal_and_grand_total_use_independent_rounding_in_both_exports(
     data['rows'][0].update(unit_price='10.55555',subtotal='20.55555')
     data['totals']={'CNY':'30.55555'}
     sheet=load_workbook(BytesIO(excel_bytes(data))).active
-    assert sheet['E6'].value=='CNY '+expected[0]
-    assert sheet['F6'].value=='CNY '+expected[1]
-    assert sheet['F7'].value=='CNY '+expected[2]
+    assert sheet['F6'].value=='CNY '+expected[0]
+    assert sheet['G6'].value=='CNY '+expected[1]
+    assert sheet['G7'].value=='CNY '+expected[2]
     text=''.join(page.extract_text() for page in PdfReader(BytesIO(pdf_bytes([data]))).pages)
     for value in expected:assert 'CNY '+value in text
     assert data['rows'][0]['unit_price']=='10.55555' and data['totals']['CNY']=='30.55555'
@@ -38,9 +38,9 @@ def test_generated_statement_remembers_all_three_precisions_and_query_validation
     response=http.get(f'/translation-statement-workspaces/{clients[0].id}/excel',params=params)
     assert response.status_code==200,response.text
     sheet=load_workbook(BytesIO(response.content)).active
-    assert sheet['E6'].value=='CNY 100.00000'
-    assert sheet['F6'].value=='CNY 123'
-    assert sheet['F7'].value=='CNY 123.400'
+    assert sheet['F6'].value=='CNY 100.00000'
+    assert sheet['G6'].value=='CNY 123'
+    assert sheet['G7'].value=='CNY 123.400'
     assert http.get(f'/translation-statement-workspaces/{clients[0].id}/pdf',params={**params,'unit_price_decimals':7}).status_code==422
 
 

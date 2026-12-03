@@ -5,7 +5,7 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-03'
+export const chatNavigationHelpUpdatedAt='2026-12-04'
 export const chatNavigationHelpSections=[
  linkedClockCorrectionHelp,
  {id:'chat-start',group:'入口与目录',title:'帮助入口与四个区域',paragraphs:[
@@ -102,4 +102,4 @@ chatNavigationHelpSections.push(savedChatHelp,imageCopyHelp,headerHelp)
 
 chatNavigationHelpSections.push({id:'chat-direct-unread-badge',group:'消息与检索',title:'私聊标签旁的红色未读数字',images:[{src:'/help/20261203/chat-direct-unread.png',alt:'私聊标签旁的红色未读数字',caption:'实际会话组件，模拟新私聊及已读状态（演示数据）'}],paragraphs:['私聊标签旁的红色数字合计当前账号所有私聊的未读消息条数；新消息到达后更新，已读后减少，全部读完后隐藏，超过99条显示99+。鼠标悬停可查看实际条数。','切换到私聊标签不会直接清除未读；仍需查看对应会话。数字不受当前关键词、分组或分页限制，同一会话打开多个窗口不会重复计数。']})
 
-chatNavigationHelpSections.push({id:'chat-private-list-search-scope',group:'入口与目录',title:'群聊与私聊的列表位置、搜索范围',images:[{src:'/help/20261203/chat-private-left-list.png',alt:'私聊列表显示在左侧',caption:'私聊标签下显示联系人列表，红色未读数字保留（演示数据）'},{src:'/help/20261203/chat-private-search-scope.png',alt:'群聊私聊聊天记录的搜索范围',caption:'搜索下拉依次为群聊、私聊、聊天记录（演示数据）'}],paragraphs:['选择私聊后，私聊列表固定显示在左侧标签下，不移至中间；切回群聊恢复已保存的群聊列表位置。原近期会话改为近期群聊，只显示群聊。','搜索范围依次提供群聊、私聊、聊天记录；选择群聊或私聊时同步切换对应标签。群聊搜索不混入私聊，私聊搜索不混入群聊。关键词继续支持空格分词 AND 搜索，清空后恢复当前范围。']})
+chatNavigationHelpSections.push({id:'chat-private-list-search-scope',group:'入口与目录',title:'群聊与私聊的列表位置、搜索范围',images:[{src:'/help/20261204/chat-private-keeps-groups.png',alt:'私聊与中间近期群聊同时显示',caption:'选中私聊时，中间群聊保留且未选中的卡片为白底（演示数据）'},{src:'/help/20261204/chat-private-group-selected.png',alt:'仅选中的群聊显示底色',caption:'私聊列表仍在左侧，只有当前选中的群聊带选中底色（演示数据）'},{src:'/help/20261203/chat-private-search-scope.png',alt:'群聊私聊聊天记录的搜索范围',caption:'搜索下拉依次为群聊、私聊、聊天记录（演示数据）'}],paragraphs:['选择私聊后，私聊列表固定显示在左侧标签下；采用中间列表布局时，近期群聊仍保留在中间，不受私聊关键词筛选影响。选中私聊时，未选中的群聊为白底；只有当前选中的群聊显示选中底色，置顶、收藏或普通未读不会让其他群聊染色。中间可直接打开群聊，左侧私聊浏览仍保留。近期群聊只显示群聊。','搜索范围依次提供群聊、私聊、聊天记录；选择群聊或私聊时同步切换对应标签。群聊搜索不混入私聊，私聊搜索不混入群聊。关键词继续支持空格分词 AND 搜索，清空后恢复当前范围。']})

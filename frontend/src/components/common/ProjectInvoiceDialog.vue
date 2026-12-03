@@ -10,6 +10,7 @@
       </DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
+      <ProjectBillingPeriods v-if="!requestId&&context.projectId" :value="display" :project-id="String(context.projectId)" :editable="!readonly&&canWrite" :version="display.version" @saved="load"/>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <CustomerInvoiceProfile v-if="info.clientId && !requestId && !compactOrder"
         :client-id="info.clientId" :sub-client-id="info.subClientId" :can-write="canWriteClient" collapsible default-collapsed />
@@ -95,6 +96,7 @@
   </component>
 </template>
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {computed,defineComponent,h,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import api from '@/api'

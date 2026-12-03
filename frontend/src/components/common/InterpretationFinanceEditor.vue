@@ -19,7 +19,7 @@
         <el-button v-if="loadFailed" link type="primary" @click="open({history:historyOnly})">重新加载财务信息</el-button>
         <CustomerFinanceModuleTabs v-model="financeModule" module="interpretation" :enabled="scope==='project'" :client-id="context.client_id"><template #interpretation>
         <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready"><el-tabs model-value="order" aria-label="订单结算信息"><el-tab-pane :label="scope==='project'?'本订单情况':'客户参考价'" name="order">
-          <div v-if="scope==='project'" class="interpretation-order-config">
+          <div v-if="scope==='project'" class="interpretation-order-config"><ProjectBillingPeriods :value="context" module="interpretation"/>
             <section class="finance-region interpretation-settlement-region" data-dialog-field-search-group data-dialog-field-search-group-title="结算模式">
               <h3>结算模式</h3>
               <el-form-item prop="settlement.payment_method" data-dialog-field-search-label="结算模式" :rules="[{validator:validateSettlement,trigger:'change'}]">
@@ -103,6 +103,7 @@
   </span>
 </template>
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'
 import FinanceSubjectSelect from './FinanceSubjectSelect.vue'

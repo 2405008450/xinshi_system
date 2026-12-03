@@ -49,6 +49,13 @@ export function directUnreadCount(sessions) {
   return [...counts.values()].reduce((sum, count) => sum + count, 0)
 }
 
+export function isActiveChatSession(session,activeKey){
+  return !!activeKey&&(session.key===activeKey||!!session.variants?.some(row=>row.key===activeKey))
+}
+export function recentGroupSessions(sessions,activeKey){
+  return groupSessionList(sessions.filter(row=>(row.projectType||row.kind)!=='direct').sort(compareSessionActivity),activeKey).sort(compareSessionActivity)
+}
+
 export function sessionUnreadSignal(session) {
   const mentions = Math.max(0, Number(session.mentionUnread) || 0)
   return { mentions, ordinary: (Number(session.unread) || 0) > mentions || !!session.manualUnread }

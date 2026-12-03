@@ -92,6 +92,7 @@
         </div>
         <el-table ref="projectTable" v-loading="searching" :data="displayedOptions" border row-key="id" max-height="460" empty-text="暂无匹配项目" @selection-change="selectedProjects = $event" @sort-change="sortProjects">
           <el-table-column v-if="activeTab==='invoice' && canWrite && !scopeOrder" type="selection" width="46" reserve-selection :selectable="canSelectInvoice" />
+          <el-table-column label="账单月份／账期" min-width="220"><template #default="{row}"><ProjectBillingPeriods :value="row" :editable="canWrite" @saved="searchProjects(projectKeyword)"/></template></el-table-column>
           <el-table-column v-if="!ledgerOnly" prop="orderNo" label="订单号" min-width="160">
             <template #default="{row}"><TranslationOrderDetailPopover :order="row" /></template>
           </el-table-column>
@@ -195,6 +196,7 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 const projectPageSize=ref(20)

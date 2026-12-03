@@ -52,6 +52,9 @@ def attach(db,project,value,ancestors):
                  billing_root_id=str(root.id),billed_by_parent=root.id!=project.id,
                  children=values,has_children=bool(values),price_aggregate=bool(values) and value['payload'].get('aggregate_children') is not False)
     value['effective_settlement_mode']=finance.record(db,'annotation',root.id).payload['settlement']['payment_method'] if root.id!=project.id else value['settlement_mode']
+    root_payload=finance.record(db,'annotation',root.id).payload if root.id!=project.id else value['payload']
+    value['effective_period_number']=root_payload['settlement'].get('period_number')
+    if root.id!=project.id:value['billing_month']=finance.month(root,root_payload)
     signature=[(child['id'],child['revision'],child['aggregate_version'],child['price_lines'],child['billing_totals']) for child in values]
     value['aggregate_version']=sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
     if not value['price_aggregate']:return

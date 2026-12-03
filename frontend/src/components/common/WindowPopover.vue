@@ -35,11 +35,12 @@
 </template>
 
 <script setup>
+
 import { computed, normalizeClass, provide, ref, shallowReactive, useAttrs, watch } from 'vue'
 import { ElPopover } from 'element-plus'
 import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'
-import { useWindowGeometry } from '@/composables/useWindowGeometry'
+import { useWindowGeometry, windowGeometryStyle } from '@/composables/useWindowGeometry'
 import {isAdvancedFilterDockDragging} from '@/utils/advancedFilterDock'
 import SelectionPopoverSummary from './selectionPopoverSummary.js'
 import { multiSelectionContext } from './multiSelectionContext.js'
@@ -50,6 +51,7 @@ const props = defineProps({ title: { type: String, default: '' }, retainOnSelect
   hideSelectionSummary: Boolean,
   draftFilter: { type: Boolean, default: undefined } })
 const isFilter = computed(() => props.draftFilter ?? /筛选|排除项目状态|负责人变更|联系状态记录/.test(props.title))
+
 const draftScope = ref()
 function applyFilter(){draftScope.value?.apply();close()}
 function cancelFilter(){draftScope.value?.cancel();close()}
@@ -73,9 +75,9 @@ const edges = ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']
 const windowStyle = computed(() => {
   if (minimized.value) return { visibility: 'hidden', pointerEvents: 'none' }
   const rect = geometry.state.rect
+  const style=windowGeometryStyle(rect,content.value?.closest('.el-popper'))
   return rect ? {
-    position: 'fixed !important', left: `${rect.x}px !important`, top: `${rect.y}px !important`,
-    width: `${rect.width}px !important`, height: `${rect.height}px !important`,
+    ...Object.fromEntries(Object.entries(style).map(([key,value])=>[key,`${value} !important`])),
     maxWidth: geometry.state.maximized?'none !important':'calc(100vw - 16px) !important', maxHeight: geometry.state.maximized?'none !important':'calc(100vh - 16px) !important',
     transform: 'none !important', margin: '0 !important',
   } : {}

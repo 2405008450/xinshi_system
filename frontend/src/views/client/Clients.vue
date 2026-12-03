@@ -331,18 +331,20 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item label="客户类型" prop="customer_type"><el-select v-model="form.customer_type" clearable placeholder="请选择客户类型" @clear="form.customer_type=null"><el-option v-for="item in customerTypes" :key="item" :label="item" :value="item" /></el-select></el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
             <el-form-item label="客户简称" prop="client_short_name">
               <ClientShortNameInput v-model="form.client_short_name" v-model:full-name="form.client_name" :current-record-id="form.id || ''" />
             <ClientNameGuidance />
 </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="客户全称" prop="client_name">
               <el-input v-model="form.client_name" />
             </el-form-item>
-            <el-form-item label="客户类型" prop="customer_type"><el-select v-model="form.customer_type" clearable placeholder="请选择客户类型" @clear="form.customer_type=null"><el-option v-for="item in customerTypes" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           </el-col>
         </el-row>
         <ClientCohortSettings v-if="form.id" :client-id="form.id" :can-write="canWrite"/>
@@ -480,8 +482,8 @@
             <el-col :xs="24" :md="12"><el-form-item label="客户类型" prop="customer_type"><el-select v-model="subForm.customer_type" clearable style="width:100%" placeholder="请选择客户类型" @clear="subForm.customer_type=null"><el-option v-for="item in customerTypes" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
           </el-row>
         </div>
-        <div class="sub-client-section" data-dialog-field-search-group data-dialog-field-search-group-title="联系信息">
-          <h4>联系信息</h4><el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :model-value="peopleFor(subForm)" @update:model-value="rows=>setPeople(subForm,rows)" /></el-form-item>
+        <div class="sub-client-section">
+          <el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :model-value="peopleFor(subForm)" @update:model-value="rows=>setPeople(subForm,rows)" /></el-form-item>
         </div>
         <div class="sub-client-section" data-dialog-field-search-group data-dialog-field-search-group-title="业务与地区信息">
           <h4>业务与地区信息</h4><el-row :gutter="20">

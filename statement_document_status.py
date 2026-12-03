@@ -38,6 +38,7 @@ def set_period(payload, board, value):
     billing_months=months(payload,board)
     if not billing_months:raise HTTPException(422,'请先确定对账单月份')
     board.update(period_number=value,period_month=billing_months[0] if len(billing_months)==1 else None,billing_months=billing_months)
+    if not board.get('fields',{}).get('billing_label_custom'):board.get('fields',{}).pop('billing_label',None)
     board.pop('status_period_number',None)
     board.pop('status_period_month',None)
     if board.get('billing_periods'):
@@ -62,7 +63,7 @@ def normalize(payload):
         if status not in ('active','void'):raise HTTPException(422,'请选择有效或废除状态')
         from statement_periods import periods
         keys={(board.get('sub_client_id'),board.get('settlement_scope') or 'standard',month,period) for month,period in periods(payload,board)}
-        if board.get('settlement_scope')=='special':keys=set()
+        if board.get('settlement_scope')=='special' or board.get('first_period_selection'):keys=set()
         if status=='active' and keys & occupied:
             status='void'
             changes.append({'board_id':board['id'],'name':board.get('name',board['id']),'before':'active','after':'void','reason':'同月份同账期已有有效对账单'})

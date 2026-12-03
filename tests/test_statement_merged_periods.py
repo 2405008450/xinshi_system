@@ -20,7 +20,7 @@ def test_cross_period_merge_assigns_all_periods_without_cartesian_conflicts_or_d
     _,changes=reorganize(payload,'merge_boards',dict(board_ids=['a','b'],name='跨账期合并单'))
     expected=[dict(month='2026-10',period_number=1),dict(month='2026-11',period_number=2)]
     assert payload['boards'][0]['billing_periods']==expected
-    assert all(payload['tasks'][uid]['billing_periods']==expected for uid in ['p','q'])
+    assert all('billing_periods' not in payload['tasks'][uid] for uid in ['p','q'])
     assert all(payload['tasks'][uid]['periods_merged'] for uid in ['p','q'])
     assert changes['billing_periods']==expected
     assert sum(float(task['rows'][0]['subtotal']) for task in payload['tasks'].values())==30
@@ -29,7 +29,7 @@ def test_cross_period_merge_assigns_all_periods_without_cartesian_conflicts_or_d
     # 再合并时追加原有账期，不能只保留首单的单值账期。
     reorganize(payload,'merge_boards',dict(board_ids=['a','c'],name='再次合并'))
     assert len(payload['boards'][0]['billing_periods'])==3
-    assert all(len(task['billing_periods'])==3 for task in payload['tasks'].values())
+    assert all('billing_periods' not in task for task in payload['tasks'].values())
 
 
 def test_other_subclients_still_cannot_merge():
@@ -50,8 +50,8 @@ def test_merge_api_persists_project_periods_in_status_and_export_snapshot(setup)
     expected=[dict(month='2026-10',period_number=1),dict(month='2026-11',period_number=2)]
     state=change(setup,state,'merge_boards',dict(board_ids=[a['id'],b['id']],name='两期合并'))
     assert state['documents'][0]['statement']['billing_periods']==expected
-    assert '合并账期' in state['documents'][0]['statement']['month']
-    assert all(task['billing_periods']==expected for task in state['payload']['tasks'].values())
+    assert state['documents'][0]['statement']['month']=='2026年10-11月'
+    assert all('billing_periods' not in task for task in state['payload']['tasks'].values())
     from translation_statement_status import attach
     attach(db,[first,second])
     assert first.statement_status[0]['billing_periods']==second.statement_status[0]['billing_periods']==expected

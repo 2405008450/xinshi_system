@@ -1,3 +1,6 @@
+import { customerTypeHelp } from './customerTypeHelp'
+import { windowGeometryHelp } from './windowGeometryHelp'
+
 export const customerManagementAccess = [
   '在项目列表、详情或其他窗口点击已登记的客户简称。编辑表单中，点击「客户简称」标签可打开客户管理窗口，输入框仍用于选择或填写客户。',
   '在客户管理窗口点击「进入客户管理」，会在当前页面直接打开所选母客户或子客户的编辑窗口。同名客户先按全称和编号确认。仅有查看权限时，按界面提供的「查看客户列表」入口查询。',
@@ -5,6 +8,8 @@ export const customerManagementAccess = [
 ]
 
 export const customerManagementHelpSections = [
+  customerTypeHelp,
+  windowGeometryHelp,
   {
     id:'customer-registration-source',title:'登记来源与客户来源如何区分',paragraphs:[
       '列表“字段设置”可勾选“登记来源”，查看该客户首次由客户管理、新咨询、笔译、口译、标注或招聘哪个入口建立。后续关联其他项目不会改变首次登记来源。',
@@ -27,7 +32,7 @@ export const customerManagementHelpSections = [
     paragraphs: [
       '在「客户管理」按客户全称、简称或子客户名称搜索。通过「高级筛选」按编号、状态等条件缩小范围，通过「字段设置」选择列表显示的字段。',
       '点击「新增客户」，填写全称、简称和联系人，核对客户类型、地区与合作信息，点击「确定」保存。填写简称时可搜索已有档案，先核对全称和编号再决定是否新增。',
-      '编辑已有档案时，可用窗口标题栏的字段搜索定位资料。在「联系信息」中按联系人分别维护姓名、联系方式和说明。',
+      '编辑已有档案时，可用窗口标题栏的字段搜索定位资料。在独立的「客户联系人」区域按联系人分别维护姓名、职位、部门、联系方式和说明。姓名、职位和部门同一行排列；每位联系人右上角可添加所在公司。',
     ],
   },
   {
@@ -93,3 +98,13 @@ customerManagementHelpSections.push({id:'oral-finance-preferences',title:'口译
 customerManagementHelpSections.push({id:'customer-cohort',title:'新老客户、跨项目订单数及手动调整',paragraphs:['在客户档案的新老客户区域查看系统判断、跨四类项目的母订单数量和首次订单日期。至少2个母订单，或首次订单距今满3个月，通常归为老客户。','有编辑权限时可以手动设为新客户、老客户或恢复自动判断，必须填写调整原因，历史记录保留。','在项目统计限定日期时按统计范围临时判断，不受客户档案手动设置影响；所以统计中的新老客户可能与日常档案不同，应同时核对日期范围。']})
 
 customerManagementHelpSections.push({id:'customer-list-scroll-report',title:'客户列表滚动与工作报告选择客户',paragraphs:['客户列表在表格内部纵向滚动，分页留在表格下方。数据较多时可使用右侧垂直滚动条查看本页最后一行，再使用分页切换。','工作报告的独立客户框从客户管理已有客户中搜索全称和简称，不受订单号或项目名称搜索限制。四类项目选定时客户自动带入；新客户请先在新咨询或客户管理登记。']})
+
+customerManagementHelpSections.push({id:'customer-dec04-layout',title:'客户资料布局、联系人与地区搜索',images:[
+ {src:'/help/20261204/customer-contact-layout.png',alt:'客户联系人区域紧凑排布',caption:'姓名、职位、部门同一行，所在公司入口在联系人右上角（实际组件、演示数据）'},
+ {src:'/help/20261204/customer-contact-add.png',alt:'增加独立的第二位联系人',caption:'点击添加客户联系人，分别维护每位联系人资料（演示数据）'},
+ {src:'/help/20261204/customer-cohort-layout.png',alt:'新老客户判断方式与调整原因同行',caption:'左侧选择判断方式，右侧填写调整原因，保存后记录历史（演示数据）'},
+ {src:'/help/20261204/customer-region-search.png',alt:'地区按已填写的上级范围搜索',caption:'按国家、省份、地级市逐级缩小搜索范围，未填写上级时可直接搜索（演示数据）'}],paragraphs:[
+ '客户编辑的第一行是客户编号、客户类型，第二行是客户简称、客户全称。客户联系人独立成区，点击添加客户联系人增加联系人1、2等。联系人姓名、职位和部门同一行；添加所在公司在该联系人的右上角。',
+ '新老客户判断方式与调整原因放在同一行。手动设为新客户、老客户或恢复自动判断，均须填写原因并保存；调整记录可查看前后变化。',
+ '地区搜索采用已填上级范围：省份按国家，地级市按国家＋省份，区县按国家＋省份＋地级市搜索。上级尚未填写时仍可直接搜索；目录未覆盖的内容可手工填写。',
+]})

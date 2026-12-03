@@ -3,6 +3,7 @@ import { ElFormItem, formContextKey } from 'element-plus'
 // 通过包装组件加载时，按需解析器只引入表单容器样式；字段样式包含必填星号。
 import 'element-plus/es/components/form-item/style/css'
 import ClientManagementLink from './ClientManagementLink.vue'
+import CustomerTypeHint from './CustomerTypeHint.vue'
 import { formatClientWithSubClient, isClientShortName } from '@/utils/clientManagementWindow'
 
 export default defineComponent({
@@ -34,6 +35,11 @@ export default defineComponent({
             style: { flexBasis: '100%', lineHeight: '1.5', marginTop: '4px', color: 'var(--el-text-color-secondary)' },
           }, formatClientWithSubClient(row, value)),
         ]
+      }
+      // 覆盖新增、编辑及临时订单，后续新增同名字段也自动具有说明。
+      if (String(attrs.label || '').trim() === '客户类型') {
+        const content = fieldSlots.default
+        fieldSlots.default = () => [...(content?.() || []), h(CustomerTypeHint)]
       }
       return h(ElFormItem, { ...itemAttrs, ref: el => { item = el } }, fieldSlots)
     }

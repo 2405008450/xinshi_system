@@ -109,7 +109,7 @@ def test_company_settings_stamp_validation_export_and_permissions(context,monkey
     assert result.status_code==200,result.text
     workbook=load_workbook(BytesIO(result.content));sheet=workbook.active
     assert sheet['A1'].value==statements.COMPANY and sheet['A2'].value=='对账单'
-    assert sheet['A5'].value=='来稿日期' and sheet['E6'].value=='CNY 100.000'
+    assert sheet['A5'].value=='序号' and sheet['B5'].value=='来稿日期' and sheet['F6'].value=='CNY 100.0000'
     assert any(cell.value=='账号：001234567890' for row in sheet for cell in row)
     with ZipFile(BytesIO(result.content)) as zipfile:
         assert 'xl/media/image1.png' in zipfile.namelist()
@@ -195,8 +195,8 @@ def test_order_display_preview_and_excel_do_not_double_count(context):
         response=http.get('/translation-statements/excel',params={'project_id':str(root.id),'month':'2026-11','order_display':mode,'version':data['statement_version']})
         assert response.status_code==200,response.text
         sheet=load_workbook(BytesIO(response.content)).active
-        assert sheet.cell(6+len(data['rows']),5).value=='CNY 30.00'
-        if mode=='all':assert '汇总参考' in sheet['F6'].value
+        assert sheet.cell(6+len(data['rows']),6).value=='CNY 30.00'
+        if mode=='all':assert '汇总参考' in sheet['G6'].value
     assert preview(http,root,order_display='invalid').status_code==422
     assert http.get('/translation-statements/excel',params={'project_id':str(root.id),'month':'2026-11','order_display':'all','version':results['parents']['statement_version']}).status_code==409
 
@@ -219,16 +219,16 @@ def test_fixed_fee_displays_workload_and_no_unit_price_in_exports(context):
     assert row['subtotal'] == '500.00' and not data['pending']
     sheet = load_workbook(BytesIO(statements.excel_bytes(data))).active
     assert '单价' not in [cell.value for cell in sheet[5]]
-    assert sheet['E5'].value == '固定价格' and sheet['E6'].value == 'CNY 500.00'
-    assert '页数 5' in sheet['D6'].value
+    assert sheet['F5'].value == '固定价格' and sheet['F6'].value == 'CNY 500.00'
+    assert '页数 5' in sheet['E6'].value
     assert pdf_bytes([data]).startswith(b'%PDF-')
 
     project(db, clients[0], '011')
     mixed = preview(http, fixed, scope='customer').json()
     sheet = load_workbook(BytesIO(statements.excel_bytes(mixed))).active
-    assert sheet['E5'].value == '单价'
-    assert sheet['E6'].value is None and sheet['F6'].value == 'CNY 500.00'
-    assert sheet['E7'].value == 'CNY 100.000'
+    assert sheet['F5'].value == '单价'
+    assert sheet['F6'].value is None and sheet['G6'].value == 'CNY 500.00'
+    assert sheet['F7'].value == 'CNY 100.0000'
 
 
 def test_order_display_keeps_standalone_projects_and_currency_groups(context):
@@ -290,8 +290,8 @@ def test_customer_export_omits_client_code_and_defaults_to_three_price_decimals(
     data=preview(http,root).json()
     sheet=load_workbook(BytesIO(statements.excel_bytes(data))).active
     assert clients[0].client_code not in str(sheet['A3'].value)
-    assert sheet['E6'].value=='CNY 1.235'
-    assert '(' not in sheet['E6'].value and '（' not in sheet['E6'].value
+    assert sheet['F6'].value=='CNY 1.2345'
+    assert '(' not in sheet['F6'].value and '（' not in sheet['F6'].value
     assert Decimal(data['rows'][0]['unit_price'])==Decimal('1.2345')
 
 
@@ -323,6 +323,6 @@ def test_pdf_and_excel_keep_paper_content_titles_and_bold_styles(context,monkeyp
     sheet=load_workbook(BytesIO(statements.excel_bytes(data))).active
     assert sheet['A2'].value=='对账单' and sheet['A1'].font.sz==15 and sheet['A2'].font.sz==16.5
     assert sheet['A5'].value=='原客户' and sheet['A6'].value=='原客户示例'
-    assert sheet['A3'].value=='客户：'+data['client_name'] and '账单月份：' in sheet['F3'].value
-    assert sheet['B6'].value==data['rows'][0]['received_date'] and sheet.column_dimensions['B'].width>=20
+    assert sheet['A3'].value=='客户：'+data['client_name'] and '账单月份：' in sheet['G3'].value
+    assert sheet['C6'].value==data['rows'][0]['received_date'] and sheet.column_dimensions['C'].width>=20
     assert sheet['A5'].font.bold and sheet['A1'].font.bold

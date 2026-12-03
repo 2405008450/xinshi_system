@@ -199,6 +199,9 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
         result['payment_difference']={key:format(received.get(key,Decimal(0))-Decimal(str(result['billing_totals'].get(key,0))),'.2f') for key in received.keys()|result['billing_totals'].keys()}
 
         from interpretation_statements import billing_month
+        from project_billing_periods import fields,payload_view
+        from project_billing_periods import legacy_payload
+        result.update(fields(payload_view(entity.order_no,legacy_payload(session,'interpretation',entity,payload,row.id if row else None))))
         result.update(billing_month=billing_month(entity, payload), settlement_mode=settlement_mode(payload),
                       pricing_mode=settlement(payload).pricing_mode, sub_client_id=str(entity.sub_client_id) if entity.sub_client_id else None)
     return result
@@ -231,8 +234,10 @@ def finance_records(db, projects, available, include_references=False):
         InterpretationCustomerFinance.project_id.in_(project_ids),
         InterpretationCustomerFinance.client_id.in_(client_ids),
     )).all()
-    return ({row.project_id: row for row in rows if row.project_id},
-            {row.client_id: row for row in rows if row.client_id})
+    projects_saved={row.project_id: row for row in rows if row.project_id}
+    from project_billing_periods import prime_legacy_periods
+    prime_legacy_periods(db,'interpretation',projects,projects_saved)
+    return (projects_saved,{row.client_id: row for row in rows if row.client_id})
 
 
 def save(db, user, scope, target, data, *, commit=True):
@@ -257,6 +262,9 @@ def save(db, user, scope, target, data, *, commit=True):
         promote_payment_proofs(db,payload['payment_registration'])
     row = record(db, scope, target)
     before = row.payload if row else {}
+    if scope=='project' and row:
+        from project_billing_periods import legacy_payload
+        before=legacy_payload(db,'interpretation',entity,before,row.id)
     for key in ('_oral_workspace','_oral_invoice_requests','_oral_settlement_settings'):
         if key in before:payload[key]=before[key]
     if scope == 'project':
@@ -289,6 +297,9 @@ def save(db, user, scope, target, data, *, commit=True):
             payload['payment_registration'] = before['payment_registration']
             for key in ('payments','payment_status','payment_note'):
                 payload['settlement'][key] = before.get('settlement',{}).get(key, InterpretationSettlement().model_dump()[key])
+    if scope == 'project':
+        from project_billing_periods import update_payload
+        update_payload(entity.order_no,before,payload,explicit=bool(db.info.pop('explicit_billing_period',False)))
     if row:
         count = db.query(InterpretationCustomerFinance).filter_by(id=row.id, revision=data.revision).update(
             {'revision': data.revision + 1, 'payload': payload}, synchronize_session=False)
@@ -556,7 +567,8 @@ def invoice_context(project, row):
     from annotation_progress_time import business_datetime
     events=object_session(project).query(InterpretationCustomerFinanceHistory).filter_by(finance_id=row.id).order_by(InterpretationCustomerFinanceHistory.revision.desc()).limit(50).all() if row else []
     history=[dict(id=event.id,actor_name=event.actor_name,at=business_datetime(event.created_at).isoformat(),before=event.before.get('invoice') or {},after=event.after.get('invoice') or {}) for event in events if event.before.get('invoice')!=event.after.get('invoice')]
-    return dict(id=str(project.id), order_no=project.order_no, project_name=project.project_name,
+    from project_billing_periods import fields,payload_view
+    return dict(**fields(payload_view(project.order_no,payload)),id=str(project.id), order_no=project.order_no, project_name=project.project_name,
                 client_id=str(project.client_id) if project.client_id else None,
                 sub_client_id=str(sub_client_id) if sub_client_id else None,
                 revision=row.revision if row else 0, required=setting.invoice_required,

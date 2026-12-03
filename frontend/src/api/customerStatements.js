@@ -12,7 +12,7 @@ export const getOrderBillingPeriods=(projectId,month,signal)=>api.get(`/translat
 export const getStatementPeriodOptions=(month,clientId,settlementScope,signal)=>api.get(`/translation-statement-workspaces/period-options/${month}`,{params:{client_id:clientId||undefined,settlement_scope:settlementScope},signal})
 export const saveOrderBillingPeriod=(projectId,data)=>api.put(`/translation-statement-workspaces/project/${projectId}/billing-period`,data)
 export const getClientStatementWorkspace=(clientId,mode,config={})=>api.get(`/translation-statement-workspaces/${clientId}`,{timeout:30000,...config,params:{...config.params,mode}})
-export const importStatementMonths=(data,mode)=>api.post('/translation-statement-workspaces/import',data,{params:{mode}})
+export const importStatementMonths=(data,mode)=>api.post('/translation-statement-workspaces/import',data,{params:{mode},timeout:120000,retryUnprocessed:true})
 export const changeStatementWorkspace=(clientId,data,mode,settlementScope)=>api.post(`/translation-statement-workspaces/${clientId}/actions`,data,{params:{mode,settlement_scope:settlementScope}})
 export const getPendingStatementPeriods=(clientId,data,settlementScope,signal)=>api.post(
   `/translation-statement-workspaces/${clientId}/pending-period-preview`,data,

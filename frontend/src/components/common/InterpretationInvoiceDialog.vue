@@ -14,6 +14,7 @@
         <el-button :disabled="!current||dirty||busy" @click="requestVisible=true">发送开票需求／查看回执</el-button>
         <el-descriptions v-if="subject" :column="1" border size="small"><el-descriptions-item label="开票主体">{{subject.name}}</el-descriptions-item><el-descriptions-item label="税号">{{subject.party?.tax_number||'未填写'}}</el-descriptions-item></el-descriptions>
         <p>{{[scope.client_name,scope.month,settlementModeLabels[scope.mode]].filter(Boolean).join(' · ')}}</p>
+        <ProjectBillingPeriods v-if="current" :value="current" :module="module" :project-id="String(current.id)" :editable="canWrite&&!busy" @saved="load"/>
         <div v-if="scope.mode==='special'" class="invoice-actions">
           <el-button :disabled="!scope.month||busy" @click="navigate('statement')">特殊结算对账单</el-button>
           <el-button :disabled="busy" @click="navigate('price')">价格与付款</el-button>
@@ -67,6 +68,7 @@
 </template>
 
 <script setup>
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 const formatFinanceAmounts=values=>formatFinanceMoney(values,props.module)
 import api from '@/api'

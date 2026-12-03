@@ -16,6 +16,19 @@ export function statementUnitPrice(value){
 }
 
 export const statementColumnWeights={received_date:24,project_name:35.7,language_pair:17.6,workload:29.7,unit_price:30,subtotal:22,remarks:34}
+export function statementMonthLabel(data){
+ const raw=String(data.month||''),clean=raw.replace(/[（(]合并(?:账期|账单)[）)]|合并账单|未分账期/g,'').replace(/^[\s·、]+|[\s·、]+$/g,'')
+ if(clean.replace(/\d{4}-(?:0[1-9]|1[0-2])|第\s*\d+\s*期|[\s·、,，/]+/g,''))return clean
+ const matches=clean.match(/\d{4}-(?:0[1-9]|1[0-2])/g),months=[...new Set(matches||data.months||[])].sort()
+ if(!months.length)return clean
+ const groups=new Map()
+ for(const value of months){if(!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(value))return clean;const [year,month]=value.split('-');if(!groups.has(year))groups.set(year,[]);groups.get(year).push(Number(month))}
+ const compact=()=>[...groups].map(([year,values])=>`${year}年${values.length>1&&values.at(-1)-values[0]+1===values.length?`${values[0]}-${values.at(-1)}`:values.join('、')}${values.length>=3?'月份':'月'}`).join('、')
+ const periods=data.billing_periods||[]
+ if(periods.some(item=>item.period_number)){const numbers=new Set(periods.map(item=>item.period_number));if(numbers.size===1)return `${compact()} · 第${[...numbers][0]}期`;return periods.map(item=>statementMonthLabel({month:item.month})+(item.period_number?` · 第${item.period_number}期`:'')).join('、')}
+ const numbers=[...new Set([...clean.matchAll(/第\s*(\d+)\s*期/g)].map(match=>match[1]))]
+ return numbers.length===1?`${compact()} · 第${numbers[0]}期`:numbers.length?clean:compact()
+}
 export const statementBasis=value=>String(value||'').replace(/[（(]每1(?:\.0+)?计价[）)]/g,'')
 export const isFixedStatementRow=row=>row?.pricing_mode==='fixed'||(!row?.pricing_mode&&String(row?.basis||'').split('\n')[0]==='固定收费')
 

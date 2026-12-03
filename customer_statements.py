@@ -717,7 +717,7 @@ def statement_shared_cell_spans(rows):
         yield start,len(rows)-1
 
 
-def build_statement(db,project_id,order_id,month,scope,order_display='children',*,special=False,group_directions=True):
+def build_statement(db,project_id,order_id,month,scope,order_display='children',*,special=False,group_directions=True,first_periods=False):
     if order_display not in ('parents','all','children'):raise HTTPException(422,'请选择有效的订单显示方式')
     project=crud.get_translation_project(db,project_id)
     if not project or project.annotation_migrated_at is not None:raise HTTPException(404,'笔译项目不存在')
@@ -751,7 +751,7 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
             apply_settings(node,special_settings.get(root.id,{}))
         effective_default=finance.order_billing_month(root.order_no) or (business_datetime(root.customer_reception_time).strftime('%Y-%m') if root.customer_reception_time else None)
         def find(item,wanted,inherited_month):
-            current_month=item.get('billing_month') or inherited_month
+            current_month=(item.get('first_billing_period') or {}).get('month') if first_periods else item.get('billing_month') or inherited_month
             if item['id']==str(wanted):return item,current_month
             return next((found for child in item['children'] if (found:=find(child,wanted,current_month))),None)
         selected=find(node,order_id or root.id,effective_default) if scope=='project' else (node,effective_default)
@@ -773,6 +773,7 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 direction_parent_quantity=str(parent_quantity) if parent_quantity is not None else None,
                 direction_parent_workload=fixed_workload(parent.word_count_matrix or {}) if parent is not None and quantity_basis is None else None,
                 statement_required=item['statement_required'],
+                first_billing_period=item.get('first_billing_period'),second_billing_period=item.get('second_billing_period'),
                 sub_client_id=item.get('document_sub_client_id'),
                 sub_client_name=root.sub_client.client_name if root.sub_client else None,
                 sub_client_code=item.get('sub_client_code') if item.get('document_sub_client_id') else None,
@@ -781,7 +782,7 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 remarks=item.get('customer_explanation') or ''))
             if issue:pending.append(f"{item['order_no']}：{issue}")
         def visit(item,inherited_month):
-            current_month=item.get('billing_month') or inherited_month
+            current_month=(item.get('first_billing_period') or {}).get('month') if first_periods else item.get('billing_month') or inherited_month
             kind=item.get('special_tax_mode',item.get('effective_billing_tax_mode'))
             if kind not in ('incl_tax','excl_tax'):kind=billing_tax.effective(item,item.get('billing_tax_mode')) or ('incl_tax' if preference['tax_included'] else 'excl_tax')
             label='含税' if kind=='incl_tax' else '不含税'
@@ -915,6 +916,7 @@ def statement_unit_amount(row, mixed_tax=False,decimals=3):
 
 def write_excel_sheet(sheet,data):
     from statement_row_presentation import workload_heading,workload_text,received_date_text
+    from statement_presentation import month_label
     from openpyxl.styles import Font, Alignment, Border, Side
     from openpyxl.drawing.image import Image as ExcelImage
     from openpyxl.utils import get_column_letter
@@ -927,7 +929,7 @@ def write_excel_sheet(sheet,data):
     show_unit = statement_has_unit_column(data['rows'])
     mixed_tax = '按项目' in tax_label(data)
     show_sub=data.get('sub_client_display')=='column'
-    offset = int(has_customer_order) + int(has_origin)
+    offset = int(has_customer_order) + int(has_origin) + 1
     column_count = 6 + int(show_unit) + offset + int(show_sub)
     last_col = get_column_letter(column_count)
     amount_column = column_count - 1 - int(show_sub)
@@ -942,11 +944,13 @@ def write_excel_sheet(sheet,data):
     sheet.merge_cells(start_row=3,start_column=1,end_row=3,end_column=4+offset);sheet['A3']=_safe_text(statement_customer_label(data))
     if data.get('sub_client_name'):
         sheet.row_dimensions[3].height = 36
-    sheet.merge_cells(start_row=3,start_column=5+offset,end_row=3,end_column=column_count);sheet.cell(3,5+offset,_safe_text(f"账单月份：{data['month']}　{tax_label(data)}"))
-    headings = ['来稿日期','项目名称','翻译方向','工作量（计价方式）']
+    sheet.merge_cells(start_row=3,start_column=5+offset,end_row=3,end_column=column_count);sheet.cell(3,5+offset,_safe_text(f"账单月份：{month_label(data)}　{tax_label(data)}"))
+    headings = ['序号','来稿日期','项目名称','翻译方向','工作量（计价方式）']
     if data.get('module') == 'interpretation':
-        headings[:3] = ['订单日期', '项目名称', '口译方向']
-    headings[3]=workload_heading(data)
+        headings[1:4] = ['订单日期', '项目名称', '口译方向']
+    elif data.get('module') in ('annotation','recruitment'):
+        headings[3]={'annotation':'收费类型','recruitment':'职位／服务费类型'}[data['module']]
+    headings[4]=workload_heading(data)
     headings.extend(['单价','小计'] if show_unit else ['固定价格'])
     if data.get('statement_number'):
         sheet.merge_cells(f'A4:{last_col}4')
@@ -954,11 +958,11 @@ def write_excel_sheet(sheet,data):
     else:
         sheet.append([])
     sheet.append((['原客户'] if has_origin else [])+(['客户单号'] if has_customer_order else [])+headings+(['子客户名称'] if show_sub else [])+['备注'])
-    for row in data['rows']:
+    for row_number,row in enumerate(data['rows'],1):
         workload=workload_text(row,data)
         unit=statement_unit_amount(row,mixed_tax,unit_decimals)
         fixed = is_fixed_statement_row(row)
-        values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[received_date_text(row),row['project_name'],row['language_pair'],workload]
+        values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[row_number,received_date_text(row),row['project_name'],row['language_pair'],workload]
         if show_unit:
             values.append(None if fixed or row.get('direction_parent_summary') else unit)
         values.append(statement_amount(row,mixed_tax,subtotal_decimals))
@@ -988,6 +992,8 @@ def write_excel_sheet(sheet,data):
     sheet.cell(3,5+offset).alignment=Alignment(horizontal='right',vertical='center',wrap_text=True)
     sheet.cell(total_row,1).alignment=Alignment(horizontal='left',vertical='center')
     sheet.cell(total_row,1).font=Font(name='微软雅黑',size=9,color='64748B')
+    for column in range(1,amount_column):
+        sheet.cell(total_row,column).border=Border(top=Side(style='thin',color='777777'),right=Side(style='thin',color='777777') if column==amount_column-1 else Side())
     sheet.cell(total_row,4).alignment=Alignment(horizontal='right',vertical='center',wrap_text=True,indent=1)
     if data.get('private_settings_available',True):
         sheet.append([])
@@ -1001,10 +1007,14 @@ def write_excel_sheet(sheet,data):
     if data.get('stamp_image'):
         image=ExcelImage(BytesIO(base64.b64decode(data['stamp_image'].split(',',1)[1])));image.width=image.height=130
         sheet.add_image(image,f'D{max(5,total_row-1)}')
-    widths = [24,35.7,17.6,29.7] + ([30] if show_unit else []) + [22] + ([24] if show_sub else []) + [34]
+    widths = [8,24,35.7,17.6,29.7] + ([30] if show_unit else []) + [22] + ([24] if show_sub else []) + [34]
     for index,width in enumerate(([24] if has_origin else [])+([24] if has_customer_order else [])+widths,1):sheet.column_dimensions[get_column_letter(index)].width=width
     sheet.sheet_properties.pageSetUpPr.fitToPage=True;sheet.page_setup.orientation='landscape';sheet.page_setup.paperSize=sheet.PAPERSIZE_A4
     sheet.page_setup.fitToWidth=1;sheet.page_setup.fitToHeight=0;sheet.print_title_rows='1:5';sheet.print_options.horizontalCentered=True
+    from statement_columns import project_excel,table_keys
+    project_excel(sheet,data,table_keys(data,show_unit,has_origin,has_customer_order),total_row)
+    from statement_excel_layout import align_header
+    align_header(sheet.parent[sheet.title])
 
 
 def excel_bytes(data):

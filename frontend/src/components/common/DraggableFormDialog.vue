@@ -2,9 +2,10 @@
   <el-dialog
     ref="dialogRef"
     v-bind="$attrs"
+    :fullscreen="false"
     :append-to-body="$attrs.appendToBody ?? $attrs['append-to-body'] ?? true"
     :model-value="modelValue && !minimized && invoiceNoticeReady"
-    :class="['draggable-form-dialog', { 'is-draggable': draggable && !geometry.state.maximized, 'is-dragging': geometry.state.dragging, 'is-maximized': geometry.state.maximized }]"
+    :class="['draggable-form-dialog', { 'has-window-geometry': !!geometry.state.rect, 'is-draggable': draggable && !geometry.state.maximized, 'is-dragging': geometry.state.dragging, 'is-maximized': geometry.state.maximized }]"
     :draggable="false"
     :overflow="false"
     :show-close="false"
@@ -43,7 +44,7 @@ import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'
 import WindowUnsavedIndicator from './WindowUnsavedIndicator.vue'
 import {resetUnmanagedWindow} from '@/utils/windowUnsavedState'
-import { useWindowGeometry } from '@/composables/useWindowGeometry'
+import { useWindowGeometry, windowGeometryStyle } from '@/composables/useWindowGeometry'
 import { flushAutoDrafts } from '@/utils/autoDrafts'
 
 defineOptions({
@@ -104,7 +105,11 @@ function observeTarget(){
   targetObserver.observe(target)
   if(target.parentElement)targetObserver.observe(target.parentElement)
 }
-const geometryStyle=computed(()=>geometry.state.rect?{position:'fixed',left:`${geometry.state.rect.x}px`,top:`${geometry.state.rect.y}px`,width:`${geometry.state.rect.width}px`,height:`${geometry.state.rect.height}px`,margin:0,transform:'none',boxSizing:'border-box',maxWidth:geometry.state.maximized?'100vw':'calc(100vw - 16px)',maxHeight:geometry.state.maximized?'100vh':'calc(100vh - 16px)'}:{})
+const geometryStyle=computed(()=>{
+  const style=windowGeometryStyle(geometry.state.rect,dialogRef.value?.dialogContentRef?.$el)
+  if(!geometry.state.rect)return style
+  return {...style,'--app-window-left':style.left,'--app-window-top':style.top,'--app-window-width':style.width,'--app-window-height':style.height}
+})
 function headerDrag(event){
   if(!props.draggable||geometry.state.maximized||!event.target.closest('.el-dialog__header')||event.target.closest('button,a,input,textarea,select,[contenteditable],.is-copyable-title,.dialog-field-search-header__search'))return
   if(event.target.closest('.app-window-drag-strip'))return
@@ -114,7 +119,7 @@ function headerDrag(event){
 function minimize(){const el=dialogRef.value?.dialogContentRef?.$el;minimizedTitle.value=attrs.title||el?.querySelector('.el-dialog__header')?.innerText?.split('\n')[0]||'窗口';minimized.value=true}
 function restoreMinimized(){restoring.value=true;minimized.value=false}
 function closeMinimized(){const done=()=>{minimized.value=false;emit('update:modelValue',false);emit('close');emit('closed')};const before=attrs.beforeClose??attrs['before-close'];if(before)before(done);else done()}
-function handleOpened(){contentElement.value=dialogRef.value?.dialogContentRef?.$el;if(restoring.value){restoring.value=false;return}resetUnmanagedWindow(contentElement.value,true);emit('opened')}
+function handleOpened(){contentElement.value=dialogRef.value?.dialogContentRef?.$el;geometry.fit();if(restoring.value){restoring.value=false;return}resetUnmanagedWindow(contentElement.value,true);emit('opened')}
 function handleClosed(){if(!minimized.value){resetUnmanagedWindow(contentElement.value);emit('closed')}}
 watch(()=>props.modelValue,value=>{if(!value){resetUnmanagedWindow(contentElement.value);minimized.value=false;restoring.value=false;geometry.reset();contentElement.value=null}})
 onBeforeUnmount(()=>{flushAutoDrafts();minimized.value=false;targetObserver?.disconnect();window.removeEventListener('scroll',refreshTargetBounds,true)})
@@ -141,7 +146,7 @@ const handleOpen = async () => {
   if(restoring.value)return
   if (props.resetOnOpen) await resetPosition()
   else await nextTick()
-  if (props.defaultMaximized) geometry.maximize()
+  if (props.defaultMaximized || attrs.fullscreen === true || attrs.fullscreen === '') geometry.maximize()
   observeTarget()
   if (props.nonModal) {
     const content = dialogRef.value?.dialogContentRef?.$el
@@ -158,6 +163,13 @@ const handleOpen = async () => {
 onMounted(() => {
   window.addEventListener('scroll',refreshTargetBounds,true)
   if (props.modelValue) handleOpen()
+})
+
+watch(()=>attrs.fullscreen,async value=>{
+  if(!props.modelValue)return
+  await nextTick()
+  if(value===true||value==='')geometry.maximize()
+  else if(value===false)geometry.restore()
 })
 
 defineExpose({ resetPosition, handleClose, minimize, restore:restoreMinimized, maximize:geometry.maximize })
@@ -207,11 +219,7 @@ defineExpose({ resetPosition, handleClose, minimize, restore:restoreMinimized, m
 }
 
 .el-dialog.draggable-form-dialog.is-maximized {
-  width: calc(100vw - 32px);
-  max-width: calc(100vw - 32px);
-  height: calc(100dvh - 32px);
-  max-height: calc(100dvh - 32px);
-  margin: 16px auto;
+  border-radius: 0;
 }
 
 .draggable-form-dialog__heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -311,6 +319,13 @@ defineExpose({ resetPosition, handleClose, minimize, restore:restoreMinimized, m
     flex: 0 0 100%;
     max-width: 100%;
   }
+}
+/* 几何尺寸优先于业务窗口的默认宽高、移动端宽度和 fullscreen 样式。 */
+.el-dialog.draggable-form-dialog.has-window-geometry{
+  position:fixed!important;left:var(--app-window-left)!important;top:var(--app-window-top)!important;
+  width:var(--app-window-width)!important;height:var(--app-window-height)!important;
+  min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
+  margin:0!important;transform:none!important;box-sizing:border-box!important;
 }
 </style>
 

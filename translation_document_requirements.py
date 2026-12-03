@@ -102,6 +102,14 @@ def billing_period_month_expression(db):
     ).correlate(TranslationProject).scalar_subquery()
 
 
+def first_billing_period_month_expression(db):
+    from sqlalchemy import literal,select
+    from models import TranslationProject
+    if not ready(db):return literal(None)
+    return select(TranslationProjectDocuments.quotation_data['_billing_period']['billing_periods']['first']['month'].as_string()).where(
+        TranslationProjectDocuments.project_id==TranslationProject.id).correlate(TranslationProject).scalar_subquery()
+
+
 def required_expression(db):
     """SQL 筛选与表单默认值一致：显式值优先，个人客户默认不需。"""
     from sqlalchemy import select,func,and_,or_,literal,case

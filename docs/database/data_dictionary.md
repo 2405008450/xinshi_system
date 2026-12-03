@@ -3363,3 +3363,10 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 ### AI设计附件支持（2026-12-03）
 
 复用现有附件与编辑引用表，不新增表或列。`editor_screenshot_blob.content_type` 支持 `application/postscript` 保存 `.ai` 文件原始字节，最大20MB；AI附件不按位图解码、压缩或生成缩略图。PDF兼容AI采用包含MIME类型的去重键，避免与PDF发票混淆。编辑区继续使用原有签名引用与访问授权；AI内容以下载附件显示。会话、栏目、交接和开发笔记的AI附件沿用各自原有归属及访问权限。
+
+
+### 项目双账期与生成互斥（2026-12-04）
+
+不新增数据表或列。笔译复用 `translation_project_documents.quotation_data._billing_period.billing_periods`；口译复用项目财务 `payload._billing_periods`；标注、招聘复用项目财务审计 `after._ledger._billing_periods`。统一结构为 `{first:{month,number,locked},second:{month,number}|null}`。第一月份取订单号月份，首个保存的期次固定；第二组仅在流程赋予后出现，后续覆盖第二组并由原财务审计记录前后内容、操作人与UTC+8时间。客户端传入的元数据不作为修改第一组的依据。旧记录可按现有审计回溯最早已保存期次，只读展示不执行批量数据更新。
+
+对账单生成按第一月份／账期选项目，多月份生成单份单据，`first_period_selection=true` 标识该生成规则；`billing_label` 为可编辑的对外月份文字，不改项目账期。重新生成包含已有有效单据项目的新单时，原单整体 `status=void`，历史记录保存原单完整快照；四类项目与特殊结算共用互斥规则。历史列表 `active_board_ids` 为当前有效单据的只读定位信息，废除版本不提供返回当前单据操作。
