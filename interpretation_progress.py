@@ -11,7 +11,10 @@ from interpretation_partial_cancellation import CancellationDetails
 LABELS={'project':'项目进度','customer':'客户进度','interpreter':'译员情况'}
 PREFIXES={'customer':'【客户进度】\n','interpreter':'【译员情况】\n'}
 
+from chat_saved_sources import ChatSourceWrite
+
 class ProgressWrite(BaseModel):
+    chat_sources: list[ChatSourceWrite] = Field(default_factory=list,max_length=20)
     track:Literal['project','customer','interpreter']='project'
     project_status:str|None=None
     change_note:str=Field(min_length=1,max_length=9500)
@@ -60,7 +63,9 @@ def history(db,project_id,track):
     project(db,project_id)
     rows=db.query(InterpretationProjectStatusHistory).filter_by(project_id=project_id).order_by(InterpretationProjectStatusHistory.effective_on.desc()).all()
     names={row.id:row.full_name or row.username for row in db.query(AppUser).filter(AppUser.id.in_({row.changed_by for row in rows if row.changed_by}))}
-    return [dict(id=str(row.id),toStatus=row.to_status,effectiveOn=business_datetime(row.effective_on or row.changed_at or business_now()).isoformat(),changedAt=business_datetime(row.changed_at or row.effective_on or business_now()).isoformat(),changeNote=(row.change_note or '').removeprefix(PREFIXES.get(track,'\0')),changedByName=names.get(row.changed_by,'系统')) for row in rows if track_of(row.change_note)==track]
+    from chat_saved_sources import source_map
+    sources=source_map(db,'interpretation-progress',[row.id for row in rows])
+    return [dict(chatSources=sources.get(row.id,[]),id=str(row.id),toStatus=row.to_status,effectiveOn=business_datetime(row.effective_on or row.changed_at or business_now()).isoformat(),changedAt=business_datetime(row.changed_at or row.effective_on or business_now()).isoformat(),changeNote=(row.change_note or '').removeprefix(PREFIXES.get(track,'\0')),changedByName=names.get(row.changed_by,'系统')) for row in rows if track_of(row.change_note)==track]
 
 def save(db,project_id,payload,actor):
     item=db.query(InterpretationProject).filter_by(id=project_id).with_for_update().populate_existing().one_or_none()
@@ -88,6 +93,8 @@ def save(db,project_id,payload,actor):
         event=InterpretationProjectStatusHistory(id=identifier,project_id=project_id,from_status=item.project_status,to_status=item.project_status,effective_on=project_progress_datetime(payload.effective_on),changed_at=project_progress_datetime(business_now()),change_note=note,changed_by=actor.id)
         db.add(event);item.updated_at=project_progress_datetime(business_now())
     db.flush()
+    from chat_saved_sources import attach
+    attach(db,'interpretation-progress',identifier,payload.chat_sources,actor.id)
     if payload.send_to_chat:
         from project_delivery import send,ProjectChatDispatch
         permitted={row.id for row in audience(db,item,actor)}

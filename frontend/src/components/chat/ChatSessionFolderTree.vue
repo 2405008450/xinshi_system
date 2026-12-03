@@ -25,6 +25,7 @@
           <button type="button" class="chat-folder-tree__head-btn" :disabled="!!editing" title="新建一级会话" aria-label="新建一级会话" @click="start(null, null, true)"><el-icon><ChatDotRound /></el-icon></button>
           <button type="button" class="chat-folder-tree__head-btn" :disabled="!!editing" title="新建分组" aria-label="新建分组" @click="start()"><el-icon><FolderAdd /></el-icon></button>
         </template>
+        <WindowPopover title="会话分组设置" trigger="click" placement="bottom-end" :width="380" popper-class="chat-folder-preferences-popper"><div class="chat-folder-tree__settings-content"><strong>显示会话分组</strong><div class="chat-folder-tree__visibility-options"><el-checkbox v-for="group in allRoots" :key="group.id" :model-value="!hiddenRootIds.includes(group.id)" @change="value=>setGroupVisible(group.id,value)">{{group.name}}</el-checkbox></div><el-button link @click="hiddenRootIds=[];persist()">显示全部</el-button><div class="chat-folder-tree__date-settings"><strong>项目日期文件夹</strong><div v-for="group in allRoots.filter(row=>projectFolderModules.includes(row.ruleKey))" :key="group.id" class="chat-folder-tree__date-setting"><span>{{group.name}}</span><el-radio-group :aria-label="`${group.name}日期文件夹范围`" :model-value="normalizeFolderDays(dateFolderDays[group.id])" @change="value=>setDateDays(group.id,value)"><el-radio v-for="days in folderDayOptions" :key="days" :value="days">{{days}}天</el-radio></el-radio-group></div><p>默认最近3天，按UTC+8且含今天。其他日期收在“更早日期”，可点击展开；最新日期在最上方。</p></div></div><template #reference><el-button link aria-label="会话分组设置" title="会话分组设置" @click.stop><el-icon><Setting/></el-icon></el-button></template></WindowPopover>
       </span>
     </div>
     <p v-if="categories.canManage && !categories.hierarchyReady" class="chat-folder-tree__hint">分类管理暂未就绪，请联系系统管理员</p>
@@ -82,7 +83,8 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { Aim, ArrowDown, ArrowRight, FolderOpened, ChatDotRound, Close, Edit, FolderAdd, Plus, Loading, Clock, CircleClose, CircleCheck, Document, Folder, Grid, UserFilled, Promotion, School, MoreFilled } from '@element-plus/icons-vue'
+import { Aim, Setting, ArrowDown, ArrowRight, FolderOpened, ChatDotRound, Close, Edit, FolderAdd, Plus, Loading, Clock, CircleClose, CircleCheck, Document, Folder, Grid, UserFilled, Promotion, School, MoreFilled } from '@element-plus/icons-vue'
+import WindowPopover from '@/components/common/WindowPopover.vue'
 import { useChatSessionCategories } from '@/composables/useChatSessionCategories'
 import { annotationFolderEntries, annotationFolderId, annotationStatusGroupId, createSessionFolderIndex, resourceFolderId, sessionFolderNodes, placeCompanyConversations } from '@/utils/chatSessionFolders'
 import { partitionArchivedDateFolders } from '@/utils/chatDateFolderArchive'
@@ -90,6 +92,7 @@ import { hasPermission } from '@/utils/permission'
 import { canStartChatNameEditing } from '@/composables/useChatNameEditing'
 import ChatInlineNameEditor from './ChatInlineNameEditor.vue'
 import {chatGroupPalette} from '@/utils/chatGroupColors'
+import {projectFolderModules,folderDayOptions,normalizeFolderDays,projectDateFolders} from '@/utils/chatFolderPreferences'
 import TechnicalRequirementsPicker from './TechnicalRequirementsPicker.vue'
 import ChatPersonalFolders from './ChatPersonalFolders.vue'
 const personalFolders=ref(),personalCount=ref(0),personalExpandAll=ref(false),personalExpandRevision=ref(0)
@@ -144,8 +147,15 @@ const manualOrder = ref(saved.orderVersion === 2 && saved.manualOrder === true)
 const dropTarget = ref(''), dropSide = ref('before')
 const rankMap = computed(() => new Map(order.value.map((id, index) => [id, index])))
 const rank = id => rankMap.value.has(id) ? rankMap.value.get(id) : order.value.length
-const roots = computed(() => { const rows = nodes.value.filter(row => !row.parentKey).sort((a,b)=>rank(a.id)-rank(b.id)); return manualOrder.value ? rows : placeCompanyConversations(rows) })
-function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, groupsCollapsed:groupsCollapsed.value, expanded: [...expanded.value] })) } catch { /* 本次调整仍然生效。 */ } }
+const allRoots = computed(() => { const rows = nodes.value.filter(row => !row.parentKey).sort((a,b)=>rank(a.id)-rank(b.id)); return manualOrder.value ? rows : placeCompanyConversations(rows) })
+const hiddenRootIds=ref(Array.isArray(saved.hiddenRootIds)?saved.hiddenRootIds.filter(id=>typeof id==='string'):[])
+const dateFolderDays=ref(Object.fromEntries(Object.entries(saved.dateFolderDays&&typeof saved.dateFolderDays==='object'?saved.dateFolderDays:{}).map(([id,days])=>[id,normalizeFolderDays(days)])))
+const roots=computed(()=>allRoots.value.filter(row=>!hiddenRootIds.value.includes(row.id)))
+const folderClock=ref(Date.now()),folderClockTimer=setInterval(()=>{folderClock.value=Date.now()},60000)
+onBeforeUnmount(()=>clearInterval(folderClockTimer))
+function setGroupVisible(id,value){hiddenRootIds.value=value?hiddenRootIds.value.filter(key=>key!==id):[...new Set([...hiddenRootIds.value,id])];persist()}
+function setDateDays(id,value){dateFolderDays.value={...dateFolderDays.value,[id]:normalizeFolderDays(value)};expanded.value=new Set([...expanded.value].filter(key=>key!==`older-dates:${id}`));persist()}
+function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, groupsCollapsed:groupsCollapsed.value, expanded: [...expanded.value],hiddenRootIds:hiddenRootIds.value,dateFolderDays:dateFolderDays.value })) } catch { /* 本次调整仍然生效。 */ } }
 function folderTint(row) { const colors = ['#64748b','#0d9488','#334155','#7c3aed','#d97706','#0284c7']; const index = ['resource','annotation','translation','interpretation','recruitment','technical'].indexOf(row.ruleKey); return colors[index < 0 ? [...row.id].reduce((n,c)=>n+c.charCodeAt(0),0)%colors.length : index] }
 function beginDrag(event, id) {
   const row=nodes.value.find(item=>item.id===id)
@@ -232,7 +242,14 @@ const childrenMap = computed(() => {
   return grouped
 })
 const children = id => childrenMap.value.get(id) || []
-const visibleChildren = id => annotationFolderEntries(children(id), id).flatMap(row => [row, ...(expanded.value.has(row.id) ? children(row.id) : [])])
+const visibleChildren = id => {
+ let rows=annotationFolderEntries(children(id),id)
+ if(projectFolderModules.includes(nodes.value.find(row=>row.id===id)?.ruleKey)){
+  const {other,recent,older}=projectDateFolders(rows,dateFolderDays.value[id],folderClock.value),key=`older-dates:${id}`
+  rows=[...other,...recent,...(older.length?[{id:key,parentKey:id,isOlderDates:true,name:`更早日期（${older.length}）`},...(expanded.value.has(key)?older:[])]:[])]
+ }
+ return rows.flatMap(row=>[row,...(!row.isOlderDates&&expanded.value.has(row.id)?children(row.id):[])])
+}
 const archivedExpanded = ref(new Set())
 function toggleArchived(rootId) {
   const next = new Set(archivedExpanded.value)
@@ -254,7 +271,11 @@ function toggleAll() {
   persist()
 }
 function partitionChildren(rootId) {
-  return partitionArchivedDateFolders(visibleChildren(rootId), {
+  const rows = visibleChildren(rootId)
+  if (projectFolderModules.includes(nodes.value.find(row => row.id === rootId)?.ruleKey)) {
+    return { activeRows: rows, archivedRows: [] }
+  }
+  return partitionArchivedDateFolders(rows, {
     getCount: id => folderStats.value.counts.get(id) || 0,
     getMentionCount: id => folderStats.value.mentionUnreads.get(id) || 0,
     hasChildren: id => children(id).length > 0,
@@ -369,6 +390,7 @@ function clickRow(event,row) {
   openChild(row)
 }
 function openChild(row) {
+  if (row.isOlderDates) { toggle(row.id); return }
   if (row.isPersonal) {
     if (props.compact) {
       expanded.value = new Set([...expanded.value, row.id])
@@ -500,3 +522,8 @@ async function save(name) {
 </style>
 <style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>
 <style scoped>.chat-folder-tree__all-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:32px;text-align:left}.chat-folder-tree__all-toggle small{font-size:10px;font-weight:400;color:#111827}</style>
+
+<style scoped>.chat-folder-tree__root-count{display:flex;align-items:center;gap:4px;border:0;background:transparent;padding:0 2px}.chat-folder-tree__older{display:flex;align-items:center;gap:8px;width:100%;padding:8px 6px;text-align:left;background:transparent;border:0;color:#64748b}.chat-folder-tree__day-options,.chat-folder-tree__visibility-options{display:flex;flex-direction:column;align-items:flex-start;margin:10px 0}.chat-folder-tree__visibility-options{max-height:min(400px,calc(100vh - 180px));overflow-y:auto}.chat-folder-tree__visibility-options .el-checkbox,.chat-folder-tree__day-options .el-radio{margin-right:0}</style>
+<style>.chat-folder-preferences-popper{max-width:calc(100vw - 32px);box-sizing:border-box}.chat-folder-preferences-popper p{font-size:12px;color:#64748b;line-height:1.6}</style>
+
+<style scoped>.chat-folder-tree__settings-content{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.chat-folder-tree__settings-content .chat-folder-tree__visibility-options{max-height:180px}.chat-folder-tree__date-settings{border-top:1px solid #e2e8f0;margin-top:12px;padding-top:12px}.chat-folder-tree__date-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;flex-wrap:wrap}.chat-folder-tree__date-setting .el-radio{margin-right:12px}.chat-folder-tree__date-setting .el-radio:last-child{margin-right:0}</style>

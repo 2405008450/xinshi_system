@@ -56,12 +56,13 @@
       <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" @current-change="pageChanged" @size-change="sizeChanged" />
     </template>
     <DevelopmentIssueEditor ref="editorRef" @saved="saved" /><IssueProgressEditor ref="progressRef" @saved="saved" />
-  </section>
+  <ChatSourceReferences ref="sourceReferences"/></section>
 </template>
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
+import ChatSourceReferences from '@/components/chat/ChatSourceReferences.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { issueApi } from '@/api/resourceIssues'
@@ -102,7 +103,8 @@ function pageChanged(){exitDeleteMode();reload()}
 function sizeChanged(){pagination.page=1;pageChanged()}
 function saved(){detailVersion.value++;reload();refreshIssueAccess(true).catch(()=>{})}
 function cell(row,key){if(key==='category')return issueCategoryLabel(row.category);if(key.endsWith('_names'))return (row[key]||[]).join('、')||'-';if(key.endsWith('_at'))return formatBusinessDateTime(row[key]);return row[key]||'-'}
-async function locateSource(row){try{const source=await issueApi.locateSource(row.id);if(!source.available){ElMessage.warning(source.reason);return}openChat({projectId:source.source_conversation_id,projectType:source.source_type,title:source.source_title,subtitle:'来源对话',messageId:source.source_message_id})}catch(e){ElMessage.error(e.message)}}
+const sourceReferences=ref()
+async function locateSource(row){try{const source=await issueApi.locateSource(row.id);if(!source.available){ElMessage.warning(source.reason);return}sourceReferences.value.open({projectId:source.source_conversation_id,projectType:source.source_type,title:source.source_title,subtitle:'来源对话',messageId:source.source_message_id})}catch(e){ElMessage.error(e.message)}}
 onMounted(async()=>{
   window.addEventListener('resource-issue-saved',saved)
   try{

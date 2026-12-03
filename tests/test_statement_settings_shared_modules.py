@@ -49,3 +49,16 @@ def test_shared_statement_company_account_and_stamp(context,monkeypatch,module,s
     assert result['company']==statements.SUBJECTS[subject][1]
     assert result['settings']['account_number']==('SH-TEST' if subject=='shanghai' else 'SZ-TEST')
     assert result['stamp_image']==statements.default_stamp(result['company'])
+
+
+@pytest.mark.parametrize('alias',['广州公司','广州总公司','信实翻译公司'])
+def test_guangzhou_aliases_use_same_company_account_and_stamp(environment,monkeypatch,alias):
+    from finance_subject_sync import materials
+    db,_=environment
+    monkeypatch.setenv('APP_ENV','production')
+    db.add(statements.CustomerStatementCompany(key='company',company=alias))
+    db.add(statements.CustomerStatementSettings(key='company',revision=1,bank_name='广州测试银行',account_name='广州测试账户',account_number='GZ-TEST',stamp_image=None));db.commit()
+    value=materials(db,'guangzhou')
+    assert value['company']==statements.SUBJECTS['guangzhou'][1]
+    assert value['settings']['account_number']=='GZ-TEST'
+    assert value['stamp_image']==statements.default_stamp(statements.SUBJECTS['guangzhou'][1])

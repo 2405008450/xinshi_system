@@ -340,6 +340,8 @@ class DailyReportItemResponse(DailyReportItemInput):
 
 
 class DailyReportResponse(BaseModel):
+    submission_count: int = Field(default=0, ge=0, le=2)
+    submission_times: list[Optional[datetime]] = Field(default_factory=list)
     dinner: Optional[dict] = None
     unfinished_tasks: list[UnfinishedDailyReportTask] = Field(default_factory=list)
     edit_draft_revision: int = 0

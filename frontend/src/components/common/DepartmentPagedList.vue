@@ -5,7 +5,7 @@
       <slot :rows="group.rows" :department="group.name" />
     </section>
     <slot v-if="!result.groups.length" :rows="[]" :department="''" />
-    <el-pagination v-model:current-page="currentPage" v-model:page-size="currentSize" :page-sizes="[10,20,50]" :total="rowTotal" layout="total,sizes,prev,pager,next" @current-change="changed" @size-change="sizeChanged" />
+    <el-pagination v-model:current-page="currentPage" v-model:page-size="currentSize" :page-sizes="[10, 20, 50]" :total="rowTotal" layout="total,sizes,prev,pager,next" @current-change="changed" @size-change="sizeChanged" />
   </div>
 </template>
 <script setup>

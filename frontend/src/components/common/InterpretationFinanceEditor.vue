@@ -48,7 +48,7 @@
             </section>
             <section class="finance-region interpretation-document-region" data-dialog-field-search-group data-dialog-field-search-group-title="客户结算设置">
               <h3>客户结算设置</h3>
-              <TranslationDocumentRequirements module="interpretation" :model-value="documentModel" editable-invoice @update:model-value="updateDocuments" @customer-settings="customerSettingsVisible=true" @quotation="quotationVisible=true" @statement="statementVisible=true" @invoice="invoiceVisible=true" />
+              <FinanceSubjectSelect v-if="scope==='project'" v-model="draft.settlement.statement_subject_key" :special="draft.settlement.payment_method==='special'" /><TranslationDocumentRequirements module="interpretation" :model-value="documentModel" editable-invoice @update:model-value="updateDocuments" @customer-settings="customerSettingsVisible=true" @quotation="quotationVisible=true" @statement="statementVisible=true" @invoice="invoiceVisible=true" />
               <SubClientFinancePreferences v-if="context.sub_client_id&&targetId" module="interpretation" :sub-client-id="context.sub_client_id" :month="draft.settlement.billing_month||context.billing_month" :period="draft.settlement.period_number" :can-write="settingsWritable">
                 <template #document-action="{kind}"><el-button v-if="kind==='quotation'&&draft.settlement.quotation_required" link @click="quotationVisible=true">打开报价单</el-button><el-button v-if="kind==='statement'&&draft.settlement.statement_required" link @click="statementVisible=true">打开对账单</el-button><el-button v-if="kind==='invoice'&&documentModel.invoiceRequired" link @click="invoiceVisible=true">发票</el-button></template>
                 <template #settings-link><el-button link @click="customerSettingsVisible=true">客户管理 · 子客户结算设置</el-button><small>修改后自动同步</small></template>
@@ -99,12 +99,14 @@
     <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :defer-save="deferSave"
       :projects="documentProjects" :draft-project="quotationProject" :draft="quotationDraft||context.quotation||quotationDefaults"
       @update:draft="quotationDraft=$event" @saved="refreshQuotationRevision" />
-    <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="targetId" :projects="documentProjects" />
+    <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="targetId" :projects="documentProjects" @saved="refreshFinanceSubject" />
   </span>
 </template>
 <script setup>
 const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'
+import FinanceSubjectSelect from './FinanceSubjectSelect.vue'
+import {notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
 import CustomerQuotationDialog from './CustomerQuotationDialog.vue'
 import TranslationDocumentRequirements from './TranslationDocumentRequirements.vue'
 import SubClientFinancePreferences from './SubClientFinancePreferences.vue'
@@ -148,7 +150,10 @@ const documentModel=computed(()=>({id:String(props.targetId||''),rootId:String(p
   billingTaxMode:draft.value?.settlement.tax_basis,documentNotes:draft.value?.settlement.document_notes||{}}))
 function updateDocuments(value){Object.assign(draft.value.settlement,{quotation_required:value.quotationRequired,statement_required:value.statementRequired,
   invoice_requirement_override:value.invoiceRequirementOverride,invoice_required:value.invoiceRequirementOverride??draft.value.settlement.tax_basis==='incl_tax',document_notes:value.documentNotes})}
-function onSettingsChanged(event){if(event.detail?.clientId!==context.value.client_id||!visible.value)return;if(signature()===original.value)void open();else error.value='客户结算设置已更新，请先保留当前修改并重新加载，避免覆盖其他窗口的调整'}
+function onSettingsChanged(event){if(String(event.detail?.clientId)!==String(context.value.client_id)||!visible.value||saving.value)return;if(signature()===original.value)void open();else error.value='客户结算设置已更新，请先保留当前修改并重新加载，避免覆盖其他窗口的调整'}
+connectInvoiceParties()
+window.addEventListener(invoicePartiesEvent,onSettingsChanged)
+onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,onSettingsChanged))
 window.addEventListener('interpretation-settlement-settings-changed',onSettingsChanged)
 onBeforeUnmount(()=>window.removeEventListener('interpretation-settlement-settings-changed',onSettingsChanged))
 const pricingModeSwitching=ref(false)
@@ -308,6 +313,7 @@ async function save(syncToClient=false){
     context.value=data;draft.value=financeDraft(data.payload);original.value=signature();historyPage.value=1
     void loadHistory()
     emit('saved')
+    notifyInvoiceParties({kind:'statement-subject',clientId:data.client_id})
     ElMessage.success('财务调整已保存并记录')
   }catch(e){error.value=getLocalizedErrorMessage(e,'保存失败')}
   finally{saving.value=false}
@@ -321,6 +327,12 @@ async function confirmPayment(paymentId){
     ElMessage.success('付款已确认并记录')
   }catch(e){error.value=getLocalizedErrorMessage(e,'确认付款失败')}finally{saving.value=false}
 }
+async function refreshFinanceSubject(){
+  notifyInvoiceParties({kind:'statement-subject',clientId:context.value.client_id})
+  if(signature()===original.value)await open()
+  else error.value='主体已更新，请保留当前修改并重新加载财务表单。'
+  emit('saved')
+}
 async function refreshQuotationRevision(){
   const seq=sequence
   try{
@@ -332,6 +344,8 @@ async function refreshQuotationRevision(){
       context.value={...context.value,revision:data.revision,quotation:data.quotation}
       void loadHistory()
     }
+    if(signature()===original.value){context.value=data;draft.value=financeDraft(data.payload);original.value=signature()}
+    notifyInvoiceParties({kind:'statement-subject',clientId:data.client_id})
     emit('saved')
   }catch(e){if(seq===sequence)error.value=getLocalizedErrorMessage(e,'报价单已保存，刷新收费版本失败')}
 }

@@ -80,6 +80,9 @@ def write_preferences(db, sub_client_id, changes, user, revision):
         'sub_client_id': str(sub_client_id), 'before': previous, 'after': updated,
     }, commit=False)
     db.info.setdefault('settlement_workspace_payloads', {})[client_id] = payload
+    if extra.get('statement_subject_key'):
+        from finance_subject_sync import synchronize
+        synchronize(db,user,client_id,extra['statement_subject_key'],sub_client_id,translation_payload=payload)
     return {**result, **updated}
 
 

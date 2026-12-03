@@ -92,7 +92,7 @@ def test_generic_invoice_requests_keep_snapshot_and_recipient_access(environment
     monkeypatch.setattr(oral,'user_has_permission',lambda *_:True)
     monkeypatch.setattr(requests,'profile',lambda *_:{'party':{'title':'开票测试客户'},'parties':[{'title':'开票测试客户'}],'subject_key':'guangzhou','invoice_type':'electronic_normal'})
     monkeypatch.setattr(requests,'subject',lambda db,key:{'key':key,'name':'测试开票主体','party':{'title':'测试开票主体'}})
-    monkeypatch.setattr(requests,'batch_settings',lambda db:{'revision':2,'users':[{'id':str(other.id),'name':'开票人'}],'user_ids':[str(other.id)]})
+    monkeypatch.setattr(requests,'batch_settings',lambda db,subject_key=None:{'revision':2,'users':[{'id':str(other.id),'name':'开票人'}],'user_ids':[str(other.id)]})
     monkeypatch.setattr(requests,'commit_notices',lambda db,notices:db.commit())
     client,annotation,_=seed(db)
     payload=business.record(db,'annotation',annotation.id).payload
@@ -106,6 +106,7 @@ def test_generic_invoice_requests_keep_snapshot_and_recipient_access(environment
         assert sent['snapshot']['projects'][0]['totals']=={'CNY':'1.25'}
         assert requests.send(annotation.id,data,db,actor)['id']==sent['id']
         assert business.record(db,'annotation',annotation.id).revision==1
+        assert business.record(db,'annotation',annotation.id).payload['settlement']['statement_subject_key']=='guangzhou'
         receiver=requests.read(UUID(sent['id']),db,other)
         assert receiver['is_recipient'] and not receiver['is_sender']
         updated=requests.update(UUID(sent['id']),requests.Action(revision=1,action='receive'),db,other)

@@ -3058,15 +3058,22 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - 新默认名单配置键为 `v2_circle`、`v2_wechat_public`、`v2_xiaohongshu`（均不超过原 `kind` 的16字符），与旧配置隔离。NULL 使用动态初始规则：发圈为全体在用账号，公众号为王露和黄杰，小红书为舒婷；显式空列表表示管理员清空。口译、标注共用，设置入口为资源需求管理的“需求发送设置”。
 
 
+### chat_saved_source（聊天内容保存后的来源关联）
+- id UUID主键；target_kind VARCHAR(40)及target_id UUID为进度记录身份，分别索引；conversation_type VARCHAR(20)、conversation_id UUID、message_id VARCHAR(40)为原会话和消息身份。五个业务身份字段联合唯一，重复关联幂等。
+- 支持技术任务进度、标注三类进度、口译三类进度。与进度同事务写入，来源消息须属于保存人当前可访问会话且未撤回。表内不复制聊天正文；查看引用链时按当前会话权限实时读取，后续新引用自动可见。既有无来源身份的历史记录保持原样。
+- 幂等创建入口：tools/apply_chat_saved_source_migration.py；不修改既有表，不做历史回填，启动自动迁移关闭。
+
 ### meeting_arrangement / meeting_participant（会议安排与回执）
 - meeting_arrangement：number INTEGER 自增主键（“第N个会议”）；id UUID 唯一公共标识；client_id UUID 唯一提交幂等键；organizer_id UUID 召开人外键及索引；topic VARCHAR(500)；meeting_type VARCHAR(30)；location VARCHAR(80)；start_at/end_at TIMESTAMPTZ；selection JSON 人员/部门选择快照；association JSON 项目/客户/部门/技术任务关联快照；note TEXT；created_at TIMESTAMPTZ。结束晚于开始约束、开始时间索引。
 - meeting_participant：(meeting_id,user_id) UUID 复合主键及外键；name VARCHAR(200) 邀请时姓名；response VARCHAR(20) pending/attending/declined；reason TEXT 不能参加事由；responded_at TIMESTAMPTZ；response_version INTEGER 回执版本；organizer_seen_version INTEGER 召开人已读版本。user_id/response 索引、状态约束。
 - 全部业务时间接口以 +08:00 返回。读取仅召开人及参会人；不能参加事由仅召开人及本人可见；创建/回执与通知同事务，提交后推送。部门/全体按发送时快照，不追溯加入后续新成员。
-- 倒计时提前量：会议≤30分钟提前10分钟，30至60分钟提前15分钟，超过60分钟提前20分钟。
+- 倒计时提前量：会议≤30分钟提前10分钟，超过30至60分钟提前15分钟，超过60至120分钟提前20分钟，超过120分钟提前30分钟。召开人及未拒绝的参会人员在线时弹窗并逐秒计时。
+- location沿用VARCHAR(80)，新增总经理办公室、广州公司财务室及自定义地点；“其他会议”的自定义名称沿用topic。reason沿用TEXT，同时保存可以参加时的可选说明与不能参加时的必填事由，访问范围仍为召开人及本人。
 - 创建脚本：tools/apply_meeting_migration.py，仅创建新表及必要约束/索引，无启动自动迁移、无历史回填。
 
 #### 会议议程、实际确认及任务安排补充
 - meeting_arrangement.agendas JSON：多项议程的content、same_people、user_ids快照；实际确认actual_start_at/actual_end_at TIMESTAMPTZ、actual_user_ids JSON、confirmed_at TIMESTAMPTZ，单次原子写入报告，重复确认不重新插入。报告项source_type=manual，可删除；来源metadata.source=meeting。
+- association.actual_agenda_allocations复用JSON保存逐议程agenda_index、user_ids、统一minutes及个人user_minutes。实际人员自动包含召开人，每人须有议程且合计不超过实际时长；每人一条报告，duration_minutes为个人议程分钟数之和，display_metadata.meeting_agenda_minutes保留议程内容及分钟数。旧客户端不传分配时兼容原有整场时长。无需表结构迁移。
 - meeting_arrangement.record_content TEXT（最多30000字）、record_version INTEGER 并发版本：支持纯记录，或同事务创建多人任务。
 - meeting_action_task：id UUID主键；client_id UUID请求键；meeting_id/assignee_id/arranger_id UUID外键；category project/non_project；content TEXT；project JSON项目身份快照；due_at/assigned_at/completed_at TIMESTAMPTZ；status pending/in_progress/completed；revision INTEGER。client_id+assignee_id唯一，会议和执行人索引。每人独立任务、仅本人修改状态；召开人读取本会议任务。
 - 工作报告分类目录改为共享展示所有用户已保存的分类和二级内容；不公开创建人的报告正文，不共享个人排版固定任务，项目分类新增仍仅超级管理员。无需修改既有表结构或历史行。
@@ -3287,3 +3294,17 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - `system_change_audit`：id UUID主键；resource表／模块、record_key业务主键、operation=create/update/delete、actor_id及actor_name快照、before／after JSON、changed_fields JSON、occurred_at TIMESTAMPTZ；模块时间和人员时间复合索引。应用SQLAlchemy ORM、批量和Core DML统一在原事务捕获前后数据；回滚同步撤销审计。后台任务单独标识，密码令牌密钥隐藏原值；附件只记引用和元信息；普通账号只查本人，系统管理员可查询全系统，联系方式仍按权限处理。既有专门审计继续保留，不补造启用前历史。启动自动迁移关闭；仅通过幂等脚本显式创建上述新表。
 - 补卡沿用既有表：declarations新增关联申请、重新提交来源；状态增加returned／rejected／resubmitted，history记录处理原因、操作者、时间及前后状态。新申请必须有签名有效、已存在且未过期的图片截图；只写文字或PDF不通过。真实重叠保留拦截；缺上班时以关联下班申请的实际终点校验；班次真正变化须行政核对当前快照后二次确认。
 - 灵活班次同一考勤日有效工时合并：工作日超过480分钟、周末超过420分钟的部分计加班，各组只分摊新增超额，避免重复门槛；扣除午休、请假及适用声明抵扣，已确认午间报告只计一次。灵活请假按所选区间扣午休，单日上限分别480／420分钟。导出复用报表权限、筛选及计量，含汇总和逐组明细两张表。
+
+
+### interpretation_demand_release_settings（口译需求发布格式共享设置）
+
+仅新增表，不修改口译设置既有表。通过 `tools/apply_interpretation_release_format_migration.py` 幂等创建；启动不自动迁移。保存与口译设置共用 revision 乐观锁，在同一事务提交。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | integer PK | 固定为 1，单例约束 |
+| lines | JSON NOT NULL | 配置对象：lines 为有序行数组、notice 为生成前提示（text 文字、image 默认产品截图路径或带签名的长期截图引用）；兼容旧的顶层行数组。行结构：label 行名称、content 文案及白名单占位符、enabled 是否发布、blank_after 行后空行数（0～5）；空数组表示不生成内容 |
+| updated_by | UUID FK app_user.id | 最后保存人 |
+| updated_at | timestamptz NOT NULL | 最后保存时间，业务时钟 UTC+8 |
+
+生成时读取当前设置；未保存或未初始化时使用原默认格式。单方向与多方向人数行按项目数据自动省略无内容行；保存设置不改写项目已有 social_post_request。

@@ -1,3 +1,4 @@
+import {savedChatHelp,imageCopyHelp,headerHelp} from './dec02AfternoonHelp.js'
 import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp} from './dec02HelpContent.js'
 import {morningProjectContextHelp} from './dec02MorningHelp.js'
 import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHelp} from './workflowNov30Help.js'
@@ -11,9 +12,11 @@ export const chatNavigationHelpSections=[
   '系统顶栏收藏夹旁，以及会话分组区收藏夹旁的问号，可打开本帮助；会话设置中也保留入口。支持关键词搜索和目录定位。',
   '从左到右为功能导航区、会话分组区、会话列表区、聊天内容区。拖动分隔线调整宽度，按账号记忆；恢复默认分区可还原宽度。',
   '系统侧栏点击会话进入；旁边箭头可在新浏览器标签页打开。侧栏收起时，在会话图标的提示框中点击箭头。']},
- {id:'chat-folders',group:'入口与目录',title:'群目录与项目文件夹',paragraphs:[
+ {id:'chat-folders',group:'入口与目录',title:'群目录与项目文件夹',images:[{src:'/help/20261202/chat-folder-visibility.jpg',alt:'会话分组标题右侧设置显示的分组',caption:'标题右侧齿轮：勾选自己显示的分组（演示数据）'},{src:'/help/20261202/chat-folder-date-settings.jpg',alt:'四类项目日期文件夹设置',caption:'顶部齿轮内：分别设置四类项目最近3／7／30天，其余日期收起（演示数据）'}],paragraphs:[
   '左侧包括全体大群、内部管理群、资源开拓与讨论，以及标注、笔译、口译、招聘等项目文件夹。选择具体分组后，会话列表切回近期并限定该分组。',
   '项目目录的“我的”按本人项目归属筛选。项目状态目录进一步限定范围；展开目录、收藏或打开窗口均不会扩大查看权限。',
+  '“会话分组”标题右侧齿轮可勾选自己要显示的一级分组，点击“显示全部”可恢复。只改变当前账号的目录显示，隐藏分组不会删除会话。',
+  '同一顶部齿轮内的“项目日期文件夹”，可分别为笔译、标注、口译、招聘项目选择最近3、7或30天的日期文件夹，默认3天，按UTC+8且含今天。其他日期收在“更早日期”中，点击可展开；日期始终从新到旧排列，管理讨论和项目状态保留原有入口。设置按账号记忆，刷新后继续生效。',
   '技术需求按创建日期归入每日文件夹，并保留总目录。分组识别色用于辨别来源，选中项和发送按钮沿用深蓝色。']},
  {id:'chat-recent-all',group:'入口与目录',title:'近期会话与全部群聊的区别',headers:['范围','当前规则'],rows:[
   ['近期会话','日常列表，没有固定的7天或30天限制。置顶优先，其余按所有人的最新消息时间倒序。'],
@@ -88,4 +91,11 @@ chatNavigationHelpSections.push(mentionSenderWorkflowHelp,taskProgressWorkflowHe
 
 chatNavigationHelpSections.push(
  chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp,morningProjectContextHelp,
+ {id:'chat-file-drop',group:'消息与检索',title:'拖入图片和文件到聊天窗口',images:[{src:'/help/20261202/chat-file-drop-target.jpg',alt:'拖入文件时显示接收提示',caption:'拖到会话后松开鼠标，添加图片或文件（当前组件，演示数据）'},{src:'/help/20261202/chat-file-drop-ready.jpg',alt:'拖入文件上传后等待发送',caption:'附件上传后可移除；点击发送才发送到会话（当前组件，演示数据）'}],steps:[
+  '标注群、单聊、讨论群和笔译会话支持从电脑拖入图片及文件。可拖到聊天内容区、输入框或标题栏；小窗、最大化和桌面置顶窗口沿用相同入口。',
+  '松开鼠标后复用现有附件上传与校验；一次可拖入多个文件。上传完成后可继续填写文字，点击发送才会发布消息；待发送附件可移除。',
+  '发送中、发送失败等待重试或会话不可用时不接收新附件。普通文字、链接和会话条拖动不会被当作文件上传。',
+ ]},
  {id:'chat-desktop-pin',group:'收藏与窗口',title:'图钉：跨软件的桌面置顶会话',images:[{src:'/help/20261201/chat-desktop-window.png',alt:'桌面置顶会话窗口',caption:'真实桌面置顶会话组件（演示数据）；已验证切换标签和最小化宿主浏览器后仍可见，点击放大'}],paragraphs:['点击会话标题栏图钉，使用支持此能力的桌面版Chrome或Edge打开独立置顶窗口。切换浏览器标签页、切到其他软件或最小化宿主浏览器时，置顶会话仍保持显示；不支持的浏览器会明确提示。','使用HTTPS或localhost访问。浏览器最多保留一个这种置顶窗口；再次固定不同会话会切换其内容。窗口继续沿用当前账号与会话权限，不会给其他人增加权限。','置顶窗口中的最小化可将会话收入原页面右下角；关闭置顶只关闭这个桌面窗口。关闭或刷新来源标签页、关闭浏览器或退出登录时，置顶窗口也会关闭。'],tip:'图钉与右上角还原按钮不同：图钉打开桌面置顶窗口；还原只是恢复网页内会话窗口大小。'})
+
+chatNavigationHelpSections.push(savedChatHelp,imageCopyHelp,headerHelp)

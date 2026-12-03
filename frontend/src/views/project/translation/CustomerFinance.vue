@@ -288,6 +288,7 @@
             </section>
             <section class="finance-pricing-region" data-dialog-field-search-group>
               <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{regionTitle('客户结算设置')}}</h3>
+              <TranslationFinanceSubject v-if="editor.rootId&&!localTarget&&editor.paymentMethod!=='special'" :project-id="String(editor.rootId)" :disabled="!canWrite||saving" />
               <TranslationDocumentRequirements :model-value="editor" :editable-invoice="true" :persist-statement="localTarget?undefined:saveEditorStatementRequirement"
                 @customer-settings="usesSubClientDocumentSettings(editor)?openSubClientSettings(editor):openCustomerFinanceSettings('settings')"
                 @update:model-value="updateEditorDocuments" @quotation="linkedQuotationVisible=true" @statement="openEditorStatement" @invoice="openEditorInvoice" />
@@ -588,6 +589,7 @@ import BackupCustomerStatementDialog from '@/components/common/statementBackup/B
 import { translationSettlementModeLabels as settlementModeLabels, translationSettlementMode as paymentMethodFor, isGroupedSettlement, settlementModeDisabled } from '@/utils/settlementModes'
 import SubClientFinancePreferences from '@/components/common/SubClientFinancePreferences.vue'
 import {connectInvoiceParties,invoicePartiesEvent,notifyInvoiceParties} from '@/api/invoiceParties'
+import TranslationFinanceSubject from '@/components/common/TranslationFinanceSubject.vue'
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import CustomerStatementPaper from '@/components/common/CustomerStatementPaper.vue'
 import StatementPeriodSelect from '@/components/common/StatementPeriodSelect.vue'

@@ -155,6 +155,9 @@ def write(kind:Literal['client','sub-client'],target:UUID,data:SettingsWrite,db=
     if kind=='client':values['customer']=current
     else:values.setdefault('sub_clients',{})[str(target)]=current
     store(db,user,client_id,values,'修改客户结算设置');propagate(db,user,client_id)
+    if changes.get('statement_subject_key'):
+        from finance_subject_sync import synchronize
+        synchronize(db,user,client_id,changes['statement_subject_key'],target if kind=='sub-client' else None)
     db.commit();return read(kind,target,db,user)
 
 

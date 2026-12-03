@@ -118,6 +118,24 @@ def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=De
     return result(client,ws,group,mode,candidates(db,project,client,mode,months))
 
 
+@router.get('/project/{target}/preview')
+def preview(target:UUID,mode:Mode|None=None,months:list[str]=Query(...),project_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user)):
+    """生成前只读预览，不创建单据、不修改版本与项目财务。"""
+    finance.permission(db,user,'project')
+    import re
+    if not months or any(not re.fullmatch(MONTH,month) for month in months):raise HTTPException(422,'请选择有效账单月份')
+    project,client,_,_,_,_,mode=context(db,target,mode)
+    available=candidates(db,project,client,mode,months)
+    selected={str(uid) for uid in project_ids} if project_ids else {item['id'] for item in available}
+    if not selected or not selected<={item['id'] for item in available}:raise HTTPException(422,'当前范围没有可预览的项目')
+    statement=sources.template(db,target,months[0]);statement['rows']=[]
+    for item in available:
+        if item['id'] not in selected:continue
+        entity=db.get(sources.model(),UUID(item['id']));row=sources.record(db,entity.id)
+        statement['rows'].extend(sources.lines(entity,row.payload if row else {},item['payload'].get('settlement',{}).get('tax_basis','legacy')))
+    return rendered(dict(statement=statement,months=months,number='',name='对账单预览'))
+
+
 @router.post('/project/{target}')
 def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
@@ -228,12 +246,46 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                 elif not isinstance(value,str) or len(value)>5000:raise HTTPException(422,'文字内容无效')
                 line[key]=value
         elif action=='edit_header':
+            subject_key=details.get('subject_key')
+            from statement_subjects import subject_key as resolve_subject
+            if subject_key:
+                subject_key=resolve_subject(subject_key)
+                if not subject_key:raise HTTPException(422,'请选择有效的公司主体')
+            elif details.get('company')!=board['statement'].get('company'):
+                subject_key=resolve_subject(details.get('company'))
+            if subject_key:
+                from finance_subject_sync import materials, synchronize
+                from customer_statements import require_private_statement_settings
+                require_private_statement_settings()
+                values=materials(db,subject_key)
+                if mode=='special':board['statement'].update(values)
+                else:
+                    from finance_subject_sync import scope
+                    _,sub_id=scope(db,MODULE.get(),project,sources.record(db,target).payload if sources.record(db,target) else {})
+                    synchronize(db,user,client.id,subject_key,sub_id,oral_workspace=ws,oral_group=group)
+                    board['statement'].update(values)
+                    # 主体同步可能更新同一客户 JSON 的默认设置，合并后再保存当前工作区。
+                    storage=finance.record(db,'client',client.id)
+                    payload=deepcopy(storage.payload if storage else {})
             for key,value in details.items():
+                if key=='subject_key':continue
                 if key not in ('company','title','issue_date','bank_name','account_name','account_number'):raise HTTPException(422,'抬头字段无效')
                 if not isinstance(value,str) or len(value)>500:raise HTTPException(422,'抬头内容过长')
+                if subject_key and key in ('company','bank_name','account_name','account_number'):continue
+                if mode!='special' and key=='company' and value!=board['statement'].get('company'):
+                    raise HTTPException(422,'请通过对账单主体选项调整公司抬头')
                 if key in ('bank_name','account_name','account_number'):board['statement'].setdefault('settings',{})[key]=value
                 else:board['statement'][key]=value
     if len(ws['boards'])>100:raise HTTPException(422,'当前客户已达100份单据，请先核对历史记录')
+    if action=='restore_version' and mode!='special':
+        # 恢复项目明细不应撤销其他财务窗口已同步的主体设置。
+        from finance_subject_sync import materials
+        month=(data.months or [sources.billing_month(project,sources.record(db,target).payload if sources.record(db,target) else {})])[0]
+        current_subject=sources.template(db,target,month).get('subject_key')
+        if current_subject:
+            values=materials(db,current_subject)
+            for item in ws['boards']:
+                if item['group']==group and item['status']=='active':item['statement'].update(deepcopy(values))
     validate(ws,group,mode)
     store(db,user,client,storage,payload,ws,group,action,before)
     return result(client,ws,group,mode)

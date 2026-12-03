@@ -6,12 +6,13 @@
     <p v-if="error" role="alert">{{ error }} <el-button link @click="load">重试</el-button></p>
     <div class="results" v-loading="loading">
       <el-empty v-if="!loading && !error && !items.length" description="暂无匹配的消息收藏" :image-size="45"/>
-      <article v-for="item in items" :key="`${item.key}:${item.messageId}`"><button type="button" @click="$emit('locate',item)">
-        <strong>{{ item.title }}</strong><small>{{ item.subtitle }} · {{ item.senderName }} · {{ formatBusinessDateTime(item.createdAt) }}</small><span>{{ screenshotPreview(item.preview) }}</span><small>打开会话并定位此消息 →</small>
+      <article v-for="item in items" :key="`${item.key}:${item.messageId}`"><button type="button" @click="sourceReferences.open(item,$event)">
+        <strong>{{ item.title }}</strong><small>{{ item.subtitle }} · {{ item.senderName }} · {{ formatBusinessDateTime(item.createdAt) }}</small><span>{{ screenshotPreview(item.preview) }}</span><small>查看原消息及关联引用 →</small>
       </button><div class="message-tags"><ChatFavoriteTagLabel v-for="tag in item.tags||[]" :key="tag.id" :name="tag.name" :color="tag.color" removable :disabled="busy.has(item.key+':'+item.messageId)" @remove="removeTag(item,tag)"/><span class="message-tag-actions"><el-button link size="small" :disabled="busy.has(item.key+':'+item.messageId)" @click="tagEditor.open(item.projectType,item.projectId,item.messageId)">标签</el-button><el-button link size="small" type="danger" :loading="busy.has(item.key+':'+item.messageId)" @click="unfavorite(item)">取消收藏</el-button></span></div></article>
     </div>
     <ChatListPagination v-model:page="page" v-model:page-size="pageSize" :total="total" :teleported="false"/>
     <ChatFavoriteTagEditor ref="tagEditor"/>
+    <ChatSourceReferences ref="sourceReferences"/>
   </section>
 </template>
 <script setup>
@@ -23,6 +24,8 @@ import {screenshotPreview} from '@/utils/screenshotReferences'
 import ChatListPagination from './ChatListPagination.vue'
 import ChatFavoriteTagEditor from './ChatFavoriteTagEditor.vue'
 import ChatFavoriteTagLabel from './ChatFavoriteTagLabel.vue'
+import ChatSourceReferences from './ChatSourceReferences.vue'
+const sourceReferences=ref()
 const emit=defineEmits(['locate','total'])
 const keyword=ref(''),applied=ref(''),page=ref(1),pageSize=ref(20),items=ref([]),total=ref(0),loading=ref(false),error=ref('')
 const tagId=ref(''),tags=ref([]),tagEditor=ref()

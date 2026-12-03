@@ -6,6 +6,7 @@
         <ChatWorkspace
           :active="workspaceVisible"
           :mobile="workspaceMobile"
+          @add-files="files=>panelRefs.get(state.activeKey)?.addFiles?.(files)"
           @session-panel-width="sessionPanelWidth = $event"
           @session-panel-dragging="sessionPanelDragging = $event"
           :annotation-filters="annotationFilters"
@@ -97,6 +98,7 @@
         <header
           v-if="state.layout !== 'workspace'"
           class="project-chat-window__header"
+          @dragover="headerFiles($event,chatWindow.key)" @drop.capture="headerFiles($event,chatWindow.key)"
           :class="{ 'project-chat-window__header--dragging': draggingKey === chatWindow.key }"
           @mousedown="startDrag($event, chatWindow)"
           @dblclick="onHeaderDblClick($event, chatWindow)"
@@ -202,6 +204,7 @@ import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 import ChatProjectFields from './ChatProjectFields.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
@@ -539,6 +542,7 @@ const maximizeChat = (key) => {
   focusChat(key)
   openFullscreen()
 }
+const headerFiles=(event,key)=>handleChatHeaderFiles(event,files=>panelRefs.get(key)?.addFiles?.(files))
 
 const chatWindowsRoot = ref(null)
 const firstScreen = createChatFirstScreenTracker(() => chatWindowsRoot.value)

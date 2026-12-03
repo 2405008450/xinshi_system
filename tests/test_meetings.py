@@ -67,9 +67,52 @@ def test_agenda_people_validation_and_all_people_dedup(setup):
     assert db.query(Meeting).count()==1
 
 
-@pytest.mark.parametrize('minutes,expected',[(15,10),(30,10),(31,15),(60,15),(61,20),(180,20)])
+@pytest.mark.parametrize('minutes,expected',[(15,10),(30,10),(31,15),(60,15),(61,20),(120,20),(121,30),(180,30)])
 def test_reminder_boundaries(minutes,expected):
     start=now();assert service.lead_minutes(start,start+timedelta(minutes=minutes))==expected
+
+
+def test_custom_location_receipt_note_and_participant_reminder(setup):
+    db, users = setup
+    owner, member, outsider = users
+    values = payload(users).model_dump()
+    values.update(meeting_type='其他会议', topic='月度专题交流', location=' 自定义园区一号会议室 ')
+    row = service.create(db, owner, service.MeetingWrite(**values))
+    assert row['location'] == '自定义园区一号会议室'
+    assert row['topic'] == '月度专题交流'
+    assert service.location_conflicts(db, row['location'], values['start_at'], values['end_at'])
+    assert row['id'] in [item['id'] for item in service.summary(db, member)['upcoming']]
+    response = service.receipt(db, member, row['id'], service.ReceiptWrite(response='attending', reason=' 可以参加，将提前准备资料 ', version=0))
+    assert response['my_reason'] == '可以参加，将提前准备资料'
+    assert service.detail(db, owner, row['id'])['participants'][0]['reason'] == '可以参加，将提前准备资料'
+    assert not service.summary(db, outsider)['upcoming']
+    service.receipt(db, member, row['id'], service.ReceiptWrite(response='declined', reason='另有安排', version=1))
+    assert not service.summary(db, member)['upcoming']
+
+
+def test_agenda_personal_minutes_include_uninvited_organizer_and_are_atomic(setup, monkeypatch):
+    from task_models import DailyReportItem
+    db, users = setup
+    owner, member, outsider = users
+    result = service.create(db, owner, payload(users, agendas=[{'content':'议程一'}, {'content':'议程二'}]))
+    assert str(owner.id) not in [str(p['user_id']) for p in result['participants']]
+    start = now()-timedelta(hours=2)
+    import consultation_work_report
+    monkeypatch.setattr(consultation_work_report, 'publish_report_update', lambda *args:None)
+    allocations = [dict(agenda_index=0, user_ids=[owner.id,member.id], minutes=20, user_minutes={member.id:10}), dict(agenda_index=1,user_ids=[owner.id,member.id],minutes=30)]
+    invalid = ActualWrite(start_at=start,end_at=start+timedelta(minutes=60),user_ids=[member.id],agenda_allocations=[{**allocations[0],'user_ids':[outsider.id],'user_minutes':{}},allocations[1]])
+    with pytest.raises(HTTPException):confirm(db,owner,result['id'],invalid)
+    assert db.query(DailyReportItem).count() == 0
+    data = ActualWrite(start_at=start,end_at=start+timedelta(minutes=60),user_ids=[member.id],agenda_allocations=allocations)
+    saved = confirm(db,owner,result['id'],data)
+    assert saved['written_count'] == 2
+    items = {item.report.user_id:item for item in db.query(DailyReportItem)}
+    assert items[owner.id].duration_minutes == 50
+    assert items[member.id].duration_minutes == 40
+    assert '议程一（10分钟）' in items[member.id].progress_content
+    assert items[owner.id].display_metadata['meeting_agenda_minutes'][0]['minutes'] == 20
+    assert confirm(db,owner,result['id'],data)['already_confirmed']
+    assert db.query(DailyReportItem).count() == 2
 
 
 def test_actual_confirm_appends_to_finalized_report_once_and_can_delete(setup,monkeypatch):
@@ -107,18 +150,18 @@ def test_custom_categories_and_layout_presets_stay_private(environment,monkeypat
     db,(owner,member,_)=environment
     import work_report_categories as categories
     monkeypatch.setattr(categories,'can_add_project_category',lambda *a:False)
-    categories.add_category_group(db,owner,'客户研究','资料核对')
-    categories.add_category(db,owner,'非项目工作','跨部门整理')
+    with pytest.raises(ValueError):categories.add_category_group(db,owner,'客户研究','资料核对')
+    categories.add_category(db,owner,'沟通与协作','跨部门整理')
     db.add(categories.WorkReportCategory(scope=str(owner.id),parent=categories.LAYOUT_PRESET_PARENT,name='个人固定选项'));db.commit()
     owner_catalog=categories.category_catalog(db,owner)
-    assert owner_catalog['work_categories']['客户研究']==['资料核对']
-    assert '跨部门整理' in owner_catalog['work_categories']['非项目工作']
+    assert '客户研究' not in owner_catalog['work_categories']
+    assert '跨部门整理' in owner_catalog['work_categories']['沟通与协作']
     catalog=categories.category_catalog(db,member)
     assert '客户研究' not in catalog['work_categories']
-    assert '跨部门整理' not in catalog['work_categories']['非项目工作']
+    assert '跨部门整理' not in catalog['work_categories']['沟通与协作']
     assert '个人固定选项' not in catalog['layout_task_presets']
     assert '培训会议' not in catalog['work_categories']['会议']
-    assert '培训会议' in catalog['work_categories']['培训工作']
+    assert catalog['work_categories']['培训工作']==categories.DEFAULT_CATEGORIES['培训工作']
 
 
 def test_pure_minutes_and_multi_person_action_tasks_are_atomic_and_personal(setup):

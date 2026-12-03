@@ -728,6 +728,7 @@ def derive_daily_report_items(
 
 
 def _serialize_report(report: DailyReport) -> dict:
+    from work_report_submission import submission_status
     from editor_drafts import report_draft_revision
     from work_report_idle import declaration_data
     from sqlalchemy.orm import object_session
@@ -737,6 +738,7 @@ def _serialize_report(report: DailyReport) -> dict:
     from work_report_dinner import read_dinner
     available,used=revision_status(session,report.id) if session else (False,False)
     return {
+        **submission_status(session,report),
         'unfinished_tasks':read_tasks(session,report.id),
         'dinner':read_dinner(session,report.id),
         'edit_draft_revision':report_draft_revision(session,report),
@@ -791,6 +793,7 @@ def preview_daily_report(
             "user_name": display_user(user),
             "report_date": report.report_date,
             "status": "draft",
+            "submission_count": 0, "submission_times": [],
             "supplemental_note": report.supplemental_note,
             "unfinished_tasks":_serialize_report(report)["unfinished_tasks"],
             "generated_at": business_now(),
@@ -807,6 +810,7 @@ def preview_daily_report(
         "user_name": display_user(user),
         "report_date": report_date,
         "status": "draft",
+        "submission_count": 0, "submission_times": [],
         "supplemental_note": None,
         "generated_at": business_now(),
         "finalized_at": None,
@@ -924,7 +928,7 @@ def save_daily_report(
     clear_report_draft(db,report)
     if amend:
         after_data=jsonable_encoder(api_time(_serialize_report(report)))
-        after_data.update(amendment_used=True,can_amend=False)
+        after_data.update(amendment_used=True,can_amend=False,submission_count=2,submission_times=[before_data.get('finalized_at'),jsonable_encoder(api_time(report.finalized_at))])
         db.add(ReportRevision(report_id=report.id,before_data=before_data,after_data=after_data,created_by=user.id))
     db.commit()
     return (

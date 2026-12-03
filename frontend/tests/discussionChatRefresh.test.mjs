@@ -52,7 +52,7 @@ test('切回已打开的讨论群时复用消息，过期后补查而不重置',
       messageFreshness.begin()()
     },
     messageScroller:{stop:()=>{}}, pruneMessageWindow:()=>{},
-    messageRefresh: { schedule: () => { scheduled++ } },
+    scheduleMessageRefresh: () => { scheduled++ },
     atBottom: () => false,
     setInterval: () => 1,
     clearInterval: () => {},

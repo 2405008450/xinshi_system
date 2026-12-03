@@ -149,3 +149,79 @@ def test_multiple_directions_pair_each_count_and_list_multiple_locations():
     assert '语言与人数：中文 ↔ 日语方向，2人；中文 ↔ 英语方向，3人' in content
     assert '需求人数：' not in content and '项目语言：' not in content
     assert '项目地点：深圳市、上海市' in content
+
+
+def test_release_format_controls_lines_spacing_order_and_empty():
+    from interpretation_release_format import DEFAULT_ROWS
+    from copy import deepcopy
+    lines = deepcopy(DEFAULT_ROWS)
+    lines[0]['enabled'] = False
+    lines[4]['blank_after'] = 2
+    content = build_release(payload(), ['中文 ↔ 日语'], '深圳', lines)
+    assert content.startswith('需求人数：2人')
+    assert '18:00\n\n\n项目地点' in content
+    assert build_release(payload(), ['中文 ↔ 日语'], '深圳', []) == ''
+    lines = [dict(label='自定义', content='联系：{项目地点} {公司名称}', enabled=True, blank_after=0)]
+    assert build_release(payload(), ['中文 ↔ 日语'], '深圳', lines) == '联系：深圳市 信实深圳翻译公司'
+
+
+def test_release_format_settings_persist_conflict_and_generator(environment):
+    from interpretation_settings import catalog, save, SettingsWrite
+    from interpretation_release_format import InterpretationDemandReleaseSettings
+    from fastapi import HTTPException
+    import pytest
+    db, users = environment
+    lines = [dict(label='仅工作内容', content='{工作内容}', enabled=True, blank_after=0)]
+    result = save(db, users[0], SettingsWrite(mention_user_ids=[], revision=0, demand_release_lines=lines))
+    assert result['demand_release_lines'] == lines
+    assert catalog(db)['revision'] == 1
+    with pytest.raises(HTTPException) as conflict:
+        save(db, users[0], SettingsWrite(mention_user_ids=[], revision=0, demand_release_lines=[]))
+    assert conflict.value.status_code == 409
+    db.rollback()
+    assert db.get(InterpretationDemandReleaseSettings, 1).lines['lines'] == lines
+    # An older caller saving mentions must preserve the release template.
+    save(db, users[0], SettingsWrite(mention_user_ids=[], revision=1))
+    draft = payload()
+    for language, label in zip(draft.language_directions[0].language_ids, ['中文', '日语']):
+        db.add(InterpretationLanguage(id=language, label=label, code=str(language)))
+    db.commit()
+    assert generate(draft, db)['content'] == draft.task_description
+
+
+def test_release_format_validation_and_idempotent_migration(environment):
+    from pydantic import ValidationError
+    from interpretation_release_format import ReleaseLine, render_release
+    from tools.apply_interpretation_release_format_migration import apply_migration
+    import pytest
+    db, _ = environment
+    before = set(inspect(db.connection()).get_table_names())
+    apply_migration(db.connection()); apply_migration(db.connection())
+    assert set(inspect(db.connection()).get_table_names()) == before
+    for content, blank in [('{不存在}', 0), ('内容', -1), ('内容', 6)]:
+        with pytest.raises(ValidationError):
+            ReleaseLine(label='测试', content=content, blank_after=blank)
+    assert render_release([dict(label='文本', content='{{普通花括号}}', blank_after=0)], {}) == '{普通花括号}'
+
+
+def test_release_notice_defaults_custom_clear_and_legacy_compatibility(environment):
+    from interpretation_release_format import (DEFAULT_NOTICE, DEFAULT_ROWS, ReleaseNotice,
+        InterpretationDemandReleaseSettings, saved_notice, saved_lines)
+    from interpretation_settings import save, SettingsWrite
+    from pydantic import ValidationError
+    import pytest
+    db, users = environment
+    assert saved_notice(db) == DEFAULT_NOTICE
+    row = InterpretationDemandReleaseSettings(id=1, lines=[])
+    db.add(row); db.commit()
+    assert saved_lines(db) == []
+    assert saved_notice(db) == DEFAULT_NOTICE
+    result = save(db, users[0], SettingsWrite(mention_user_ids=[], revision=0,
+        demand_release_notice=ReleaseNotice(text='自定义生成提醒', image='')))
+    assert result['demand_release_lines'] == []
+    assert result['demand_release_notice'] == {'text':'自定义生成提醒','image':''}
+    save(db, users[0], SettingsWrite(mention_user_ids=[], revision=1, demand_release_lines=DEFAULT_ROWS))
+    assert saved_notice(db) == {'text':'自定义生成提醒','image':''}
+    for image in ['https://example.com/a.png','javascript:alert(1)','screenshot://invalid']:
+        with pytest.raises(ValidationError):
+            ReleaseNotice(image=image)

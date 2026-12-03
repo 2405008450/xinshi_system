@@ -166,10 +166,12 @@ def build(db, target: UUID, month, scope, basis=None):
             totals[code] = totals.get(code, Decimal(0)) + Decimal(row['subtotal'])
     subject = db.get(statements.CustomerStatementCompany, 'company')
     target_record=finance.record(db,'project',target)
-    subject_key=finance.settlement(target_record.payload if target_record else {}).statement_subject_key
+    from interpretation_settlement_settings import effective
+    subject_key=finance.settlement(effective(db,project,target_record.payload if target_record else {})).statement_subject_key
     private = statements.private_statement_settings_available()
     settings = statements.settings_value(*statements.statement_company_settings(db,subject_key)) if private else {}
-    result = dict(company=statements.SUBJECTS[subject_key][1] if subject_key else subject.company if subject else statements.COMPANY,
+    from statement_subjects import subject_key as resolve_subject
+    result = dict(subject_key=subject_key or resolve_subject(subject.company if subject else statements.COMPANY),company=statements.SUBJECTS[subject_key][1] if subject_key else subject.company if subject else statements.COMPANY,
                   title='口译特殊结算对账单' if scope == 'settlement' and mode == 'special' else '口译对账单',
                   client_name=(billed_client.client_name or billed_client.client_short_name) if billed_client else (project.client_full_name or project.client_short_name or ''),
                   month=month, issue_date=business_now().date().isoformat(), scope=scope,

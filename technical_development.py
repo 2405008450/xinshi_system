@@ -147,7 +147,10 @@ class TaskMove(WriteModel):
     revision: int = Field(ge=1)
 
 
+from chat_saved_sources import ChatSourceWrite
+
 class ProgressWrite(WriteModel):
+    chat_sources: list[ChatSourceWrite] = Field(default_factory=list,max_length=20)
     percentage: int = Field(ge=1, le=100, strict=True)
     content: str = Field(default='', max_length=30000)
     reason: str = Field(default='', max_length=3000)
@@ -317,6 +320,9 @@ def detail(db, user, task_id):
         result.update(incentives.snapshot(None, enabled=False))
     for key, model in [('progress_history', DevelopmentProgress), ('feedback', DevelopmentFeedback)]:
         result[key] = [api_time({column.name: getattr(item, column.name) for column in model.__table__.columns}) for item in db.query(model).filter_by(task_id=task_id).order_by(model.created_at.desc(), model.id).all()]
+    from chat_saved_sources import source_map
+    sources=source_map(db,'technical-progress',[item['id'] for item in result['progress_history']])
+    for item in result['progress_history']:item['chat_sources']=sources.get(item['id'],[])
     import technical_task_allocations as collaboration
     groups,_=collaboration.snapshot(db,names,incentives.snapshots(db))
     result.update(groups.get(task_id,{}))
@@ -371,7 +377,10 @@ def update_task(db, user, task_id, data):
         previous = row.progress
         row.progress = data.percentage
         row.progress_updated_at = now()
-        db.add(DevelopmentProgress(task_id=task_id, percentage=data.percentage, previous_percentage=previous, reason=data.reason.strip(), content=data.content.strip(), author_id=user.id, author_name=user.full_name or user.username, created_at=row.progress_updated_at))
+        progress_record=DevelopmentProgress(task_id=task_id, percentage=data.percentage, previous_percentage=previous, reason=data.reason.strip(), content=data.content.strip(), author_id=user.id, author_name=user.full_name or user.username, created_at=row.progress_updated_at)
+        db.add(progress_record);db.flush()
+        from chat_saved_sources import attach
+        attach(db,"technical-progress",progress_record.id,data.chat_sources,user.id)
     else:
         validate_people(db, data, row)
         import technical_requirement_tasks as sources

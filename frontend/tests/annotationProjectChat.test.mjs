@@ -94,7 +94,7 @@ test('标注聊天输入 @ 自动展开用户选择并保留原提醒链路', ()
 
 test('标注沟通消息支持多选后带入补充进度且不会影响笔译默认行为', () => {
   assert.match(chatPanel, /canAddToProgress:\s*\{ type: Boolean, default: false \}/)
-  assert.match(chatPanel, /defineEmits\(\['add-to-progress', 'unread'\]\)/)
+  assert.match(chatPanel, /defineEmits\(\['add-to-progress', 'unread', 'timeline-ready'\]\)/)
   assert.match(chatPanel, /progressSelectionMode/)
   assert.match(chatPanel, /批量选择/)
   assert.match(chatPanel, /class="chat-batch-action-bar"/)
@@ -137,5 +137,5 @@ test('笔译聊天接入公共消息菜单并保留进度、多选、私有收�
   assert.match(chatPanel, /emit\('add-to-progress', \[\{ \.\.\.message, content \}\]\)/)
   assert.match(chatPanel, /handleProgressMessageSelection\(message, true\)/)
   assert.match(chatPanel, /favorite: message => handleFavoriteToggle\(message\)/)
-  assert.match(chatPanel, /copyTextToClipboard\(excerpt \|\| message.content/)
+  assert.match(chatPanel, /copyChatContent\(message,excerpt,'project'\)/)
 })

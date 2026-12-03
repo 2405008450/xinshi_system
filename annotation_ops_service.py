@@ -1369,10 +1369,12 @@ def delete_annotation_workflow(db: Session, project_id: UUID, assignee_id: UUID)
 
 
 def list_status_history(db: Session, project_id: UUID):
+    from chat_saved_sources import source_map
     rows = db.query(AnnotationProjectStatusHistory).filter(AnnotationProjectStatusHistory.project_id == project_id).order_by(AnnotationProjectStatusHistory.effective_on.desc(), AnnotationProjectStatusHistory.changed_at.desc()).all()
     users = {row.changed_by: db.get(AppUser, row.changed_by) for row in rows if row.changed_by}
+    sources=source_map(db,'annotation-progress',[row.id for row in rows])
     records = [{
-        "id": row.id, "project_id": row.project_id, "from_status": row.from_status,
+        "id": row.id, "chat_sources": sources.get(row.id,[]), "project_id": row.project_id, "from_status": row.from_status,
         "to_status": row.to_status, "effective_on": row.effective_on, "changed_at": row.changed_at,
         "changed_by": row.changed_by, "changed_by_name": getattr(users.get(row.changed_by), "full_name", None) or getattr(users.get(row.changed_by), "username", None),
         "change_note": row.change_note,
@@ -2191,9 +2193,11 @@ def _status_history_search_query(db: Session):
     )
 
 
-def _status_history_search_items(rows):
+def _status_history_search_items(rows,db):
+    from chat_saved_sources import source_map
+    sources=source_map(db,'annotation-progress',[row.id for row in rows])
     return [{
-        "id": row.id,
+        "id": row.id, "chat_sources": sources.get(row.id,[]),
         "project_id": row.project_id,
         "from_status": row.from_status,
         "to_status": row.to_status,
@@ -2233,7 +2237,7 @@ def list_recent_status_history(db: Session, skip: int = 0, limit: int = 10):
         query.with_entities(func.count(AnnotationProjectStatusHistory.id)).order_by(None).scalar()
         if skip > 0 else 0
     )
-    return {"items": _status_history_search_items(rows), "total": int(total or 0)}
+    return {"items": _status_history_search_items(rows,db), "total": int(total or 0)}
 
 
 def search_status_history(
@@ -2269,4 +2273,4 @@ def search_status_history(
         query.with_entities(func.count(AnnotationProjectStatusHistory.id)).order_by(None).scalar()
         if skip > 0 else 0
     )
-    return {"items": _status_history_search_items(rows), "total": int(total or 0)}
+    return {"items": _status_history_search_items(rows,db), "total": int(total or 0)}

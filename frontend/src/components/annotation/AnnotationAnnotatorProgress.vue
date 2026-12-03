@@ -15,12 +15,13 @@
     <el-alert v-if="error" :title="error" type="warning" :closable="false"><el-button link @click="reload">重新加载</el-button></el-alert>
     <slot name="history-notice" />
     <div class="progress-history-header"><b>标注员情况记录</b></div>
-    <el-timeline><el-timeline-item v-for="row in rows" :key="row.id" :timestamp="formatBusinessDateTime(row.effectiveOn)" placement="top"><ScreenshotText :text="row.changeNote" /><p class="annotator-meta">{{ row.changedByName || '-' }} · 登记于 {{ formatBusinessDateTime(row.changedAt) }}</p></el-timeline-item></el-timeline>
+    <el-timeline><el-timeline-item v-for="row in rows" :key="row.id" :timestamp="formatBusinessDateTime(row.effectiveOn)" placement="top"><ChatSavedContent :text="row.changeNote" :sources="row.chatSources" /><p class="annotator-meta">{{ row.changedByName || '-' }} · 登记于 {{ formatBusinessDateTime(row.changedAt) }}</p></el-timeline-item></el-timeline>
     <el-empty v-if="!loading && !error && !rows.length" description="暂无标注员情况记录" :image-size="48" />
     <AnnotationProgressDeliveryDialog ref="deliveryRef" />
   </section>
 </template>
 <script setup>
+import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
 import { computed,onBeforeUnmount,reactive,ref,watch } from 'vue'
 import './annotationProgressHistory.css'
 import { ElMessage } from 'element-plus'

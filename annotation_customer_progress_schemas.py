@@ -10,7 +10,10 @@ from annotation_progress_time import business_datetime, business_now
 from annotation_progress_chat import ProgressChatDelivery
 
 
+from chat_saved_sources import ChatSourceWrite
+
 class CustomerProgressWrite(BaseModel):
+    chat_sources: list[ChatSourceWrite] = Field(default_factory=list,max_length=20)
     chat_delivery: ProgressChatDelivery | None = None
     change_note: str = Field(min_length=1, max_length=10000)
     effective_on: datetime = Field(default_factory=business_now)
@@ -57,6 +60,7 @@ class CustomerProgressDelete(BaseModel):
 
 
 class CustomerProgressResponse(BaseModel):
+    chat_sources: list[dict] = Field(default_factory=list)
     id: UUID
     project_id: UUID
     track: Literal["customer"] = "customer"

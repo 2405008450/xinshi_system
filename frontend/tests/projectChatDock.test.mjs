@@ -597,7 +597,7 @@ test('会话模式输入区支持 @ 多选标签、Enter 发送与发送禁用',
   assert.match(chatPanel, /event\.key !== 'Enter' \|\| event\.shiftKey \|\| event\.isComposing/)
   assert.match(chatPanel, /Enter 发送，Shift\+Enter 换行/)
   assert.match(chatPanel, /:disabled="sending \|\| imagesBlocked \|\| \(!composer\.content\.trim\(\) && !pendingImages\.length\)"/)
-  assert.match(chatPanel, /defineExpose\(\{ toggleFilters, openSearch, locateMessage, locate: locateMessage \}\)/)
+  assert.match(chatPanel, /defineExpose\(\{ toggleFilters, openSearch, locateMessage, locate: locateMessage, addFiles:/)
 })
 
 test('沟通窗口支持小中大三档、会话列表布局，并按用户记住选择', () => {
@@ -637,7 +637,7 @@ test('沟通窗口支持小中大三档、会话列表布局，并按用户记�
   assert.match(historyPanel, /allowFiles/)
   assert.match(annotationChat, /ChatHistorySearchPanel/)
   assert.match(annotationChat, /allow-files/)
-  assert.match(annotationChat, /defineExpose\(\{ openSearch, locate, cancelLocate, toggleFilters: openSearch \}\)/)
+  assert.match(annotationChat, /defineExpose\(\{ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:/)
   assert.match(chatPanel, /const locateMessage = async/)
   assert.match(chatPanel, /返回最新消息/)
   assert.match(chatPanel, /around: messageId/)

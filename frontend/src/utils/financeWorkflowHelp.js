@@ -1,3 +1,4 @@
+import {financeSubjectHelp} from './dec02AfternoonHelp.js'
 import {recruitmentSalaryHelpSection} from './nov30HelpContent.js'
 import {morningFinanceHelp} from './dec02MorningHelp.js'
 import {statementMaterialsHelp,statementPendingHelp} from './dec01HelpContent.js'
@@ -303,3 +304,5 @@ financeWorkflowSections.push({id:'full-payment-verification',title:'已付全款
 financeWorkflowSections.push(invoiceTaxHelpSection)
 
 financeWorkflowSections.push(recruitmentSalaryHelpSection)
+
+financeWorkflowSections.push(financeSubjectHelp)

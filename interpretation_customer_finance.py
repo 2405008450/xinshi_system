@@ -304,6 +304,12 @@ def save(db, user, scope, target, data, *, commit=True):
         except IntegrityError:
             db.rollback()
             raise HTTPException(409, '财务记录已创建，请重新打开后编辑')
+    from finance_subject_sync import changed, align, project_changed
+    from copy import deepcopy
+    subject = changed(before, payload) if scope == 'project' else None
+    if subject:
+        align(payload,subject)
+        row.payload = deepcopy(payload)
     db.add(InterpretationCustomerFinanceHistory(finance_id=row.id, revision=data.revision + 1,
         actor_id=user.id, actor_name=user.full_name or user.username, before=before, after=payload))
     db.flush()
@@ -336,6 +342,7 @@ def save(db, user, scope, target, data, *, commit=True):
     if scope=='project' and data.settlement is not None:
         from interpretation_settlement_settings import sync_project
         sync_project(db,user,entity,before,payload)
+        project_changed(db,user,'interpretation',entity,before,payload)
     if commit:
         db.commit()
         db.expire_all()
@@ -521,8 +528,13 @@ def put_quotation(target: UUID, data: InterpretationQuotationWrite, db=Depends(g
 
 def invoice_context(project, row):
     payload = row.payload if row else {}
+    from sqlalchemy.orm import object_session
+    from interpretation_settlement_settings import effective
+    payload=effective(object_session(project),project,payload)
     setting = settlement(payload)
     document = InterpretationInvoice.model_validate(payload.get('invoice') or {})
+    if not document.subject_key and setting.statement_subject_key:
+        document=document.model_copy(update={'subject_key':setting.statement_subject_key})
     sub_client_id=project.sub_client_id
     if sub_client_id:
         from sqlalchemy.orm import object_session

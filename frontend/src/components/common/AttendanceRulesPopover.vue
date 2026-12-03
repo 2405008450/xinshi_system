@@ -1,7 +1,7 @@
 <template>
-  <el-popover title="考勤与假期规则" trigger="click" placement="bottom-end" :width="760" popper-class="attendance-rules-popper">
+  <el-popover title="考勤与假期规则" trigger="click" placement="bottom-start" :width="760" :popper-options="popperOptions" popper-class="attendance-rules-popper">
     <template #reference><el-button link type="primary">{{annualOnly?'年假规则':'全部规则说明'}}</el-button></template>
-    <div class="attendance-rules-content">
+    <el-scrollbar class="attendance-rules-scrollbar" height="100%" always><div class="attendance-rules-content">
       <h4>年假额度</h4><ol><li>6月30日及之前入职，入职当年有1天年假；7月1日及之后入职，入职当年无年假，次年1月1日先获得1天（只发放一次）。</li><li>此后每满一个入职周年，再过3个月，额度增加1天；除下半年入职者次年1月1日首次获得1天外，不在每年1月1日重复增加。</li><li>额度最多10天。未填写入职时间时不推算额度。</li><li>周年或顺延日期遇目标月没有同一日期时，取该月最后一天；闰日先取周年日期，再顺延3个月。</li><li>例如2025年6月30日入职，首年1天，2026年9月30日起2天；2025年7月1日入职，首年0天，2026年1月1日起1天，2026年10月1日起2天；2024年9月9日入职，2025年1月1日起1天、2025年12月9日起2天、2026年12月9日起3天。</li><li>年假额度、已抵扣、未来预留及可用余额在“请假与年假”区域查看；人员管理显示额度。</li></ol>
       <template v-if="!annualOnly">
         <h4>班次与值班安排</h4><p>班次以周为单位独立安排，默认按周编辑，也可按月分周编辑；月度查看同时呈现每周不同安排，跨月周在两个月显示、共用一份记录。班次和值班均支持固定人员、复制/转移/互换，执行须确认。停止编辑400毫秒后自动保存，只有点击同步才发布到全体工作台；已同步后点击修改才能编辑。工作台默认看全部已同步安排，可切换仅自己；此处只读。左右人员区独立滚动，排班和考勤分区可折叠，个人工作台默认只展开打卡与请假。</p><h4>请假与年假抵扣</h4><p>申请请假和迟到折算请假均按自然年、实际发生日期先后，优先抵扣已生效年假，不预支次年1月1日或周年加3个月后尚未生效的额度；未来请假占用可用额度并单独显示预留。按当日本人完整班次（扣休息）分钟折算1天，跨年逐日归属，不重复扣整张申请。余额不足部分待补班；入职时间或班次缺失时待完善，不猜测额度。人事可将整次请假（同一申请全部日期）或某次迟到改为不扣年假、扣工资，也可恢复自动；必填原因，保留调整人、UTC+8时间、前后方式及分配快照。调整释放年假会按顺序重新分配给其他请假。已扣年假或明确扣工资的时间，不再重复补班；扣工资先记录时长，薪酬金额后续核算。个人只能查看自己的抵扣和调整记录，调整由人事在电脑端进行。</p><h4>上班与下班打卡</h4><ul><li>上下班均由本人在电脑端主动打卡，登录不会自动打卡；重复点击保留首次打卡时间。</li><li>上班打卡须在早餐后完成。不得在工位进食早餐，可在会议室进食；进食后须开窗通风，中雨、大雨等恶劣天气除外。</li><li>客户部居家晚班按白天、晚间两段分别上下班打卡；白天10:30–12:00、13:30–18:00，晚间21:00–23:00。</li></ul>
@@ -12,8 +12,19 @@
         <h4>周末夜间值班</h4><p>每月周六、周日19:00–23:00全部居家，独立安排，不消耗普通居家申请额度。客户/销售人员可单独或接续值班；两种夜间值班均不折算半天、不冲抵每月1天白天值班基数，已完成打卡的有效工作时长直接计入多值班，优先抵扣待补班的请假，保留每次来源与抵扣明细。已抵年假或明确扣工资的请假不重复抵扣；抵扣后剩余时长按原调休条件处理，未签退不计。接续值班须先同步当天白天值班，白天沿用原到岗时间、18:00结束，晚间19:00重新打卡、23:00签退，共两组；接续晚间单独记录时长，与白天记录分开核算，避免重复计时。夜间签退须确认真实、有效工作时间，可扣除无效时间并记录；不能同时保留未签退的白天记录。夜间安排400毫秒自动保存，点击同步才发布到工作台，同步后点击修改再编辑；修改记录同步可查。节假日补贴及调休规则仍待开发。</p>
         <h4>法定假居家/加班（待开发）</h4><p>已预留独立区域。法定假居家/加班安排、打卡、核算及批准流程待开发；不自动归入普通居家次数或生成加班、补贴。</p><h4>查看范围与诚信提示</h4><p>个人工作台仅统计本人的打卡、考勤、加班、请假和违纪；公司统一统计在人事管理，由有权限的人员查看。</p><p>请确认打卡期间均为真实、有效的工作时间。弄虚作假一经查实，公司有权视情节每次处以50—200元绩效扣款，并给予警告或通报批评等纪律处分。系统记录确认与违纪，不自动执行绩效扣款。</p>
       <h4>调班、早餐调整与管培生</h4><p>修改班次并同步后，同期打卡与请假按新班次重算，原始打卡时刻不变，调整留痕。每日明细→查看详情→调整早餐选项，可更正历史选择并保留调整记录。已设置管培生身份的人员免扣20分钟晚餐时间，共用班次的管理人员不自动免扣；请假按全部班次内时间计算，例如16:00至20:00为4小时，18:30至20:00仍是上班时间。</p></template>
-    </div>
+    </div></el-scrollbar>
   </el-popover>
 </template>
-<script setup>defineProps({annualOnly:Boolean})</script>
-<style>.attendance-rules-popper{max-width:calc(100vw - 32px)}.attendance-rules-content{max-height:min(560px,calc(100vh - 120px));overflow-y:auto;overscroll-behavior:contain;font-size:13px;line-height:1.8}.attendance-rules-content h4{margin:12px 0 6px}.attendance-rules-content h4:first-child{margin-top:0}.attendance-rules-content ul,.attendance-rules-content ol{padding-left:22px;margin:6px 0}.attendance-rules-content li{margin-bottom:5px}</style>
+<script setup>
+defineProps({annualOnly:Boolean})
+const popperOptions={strategy:'fixed',modifiers:[{name:'preventOverflow',options:{padding:16,altAxis:true,tether:false}},{name:'flip',options:{fallbackPlacements:['top-start','bottom-start']}}]}
+</script>
+<style>
+.el-popover.attendance-rules-popper.app-window-popover:not(.app-window-popover--maximized){max-width:calc(100vw - 32px)!important}
+/* 正文只使用一个滚动组件，滚动条与右侧缩放手柄错开。 */
+.attendance-rules-popper .app-window-popover__body{position:relative;flex:0 1 auto;height:min(560px,calc(100vh - 140px));max-height:min(560px,calc(100vh - 140px));min-height:0;overflow:hidden;margin-right:8px;padding-right:8px}
+.attendance-rules-popper.app-window-popover--maximized .app-window-popover__body{flex:1;height:auto;max-height:none}
+.attendance-rules-popper .attendance-rules-scrollbar{position:absolute;inset:0 8px 0 0;height:auto}.attendance-rules-scrollbar .el-scrollbar__wrap{overscroll-behavior:contain;overflow-x:hidden}
+.attendance-rules-content{overflow:visible;font-size:13px;line-height:1.8;overflow-wrap:anywhere}
+.attendance-rules-content h4{margin:12px 0 6px}.attendance-rules-content h4:first-child{margin-top:0}.attendance-rules-content ul,.attendance-rules-content ol{padding-left:22px;margin:6px 0}.attendance-rules-content li{margin-bottom:5px}
+</style>

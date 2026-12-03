@@ -1209,6 +1209,7 @@ def update_annotation_project_status(
     changed_by: Optional[UUID] = None,
     progress_only: bool = False,
     chat_delivery=None,
+    chat_sources=None,
 ) -> Optional[AnnotationProject]:
     _lock_annotation_order_numbers(db)
     db.query(AnnotationProject).filter_by(id=project_id).with_for_update().populate_existing().first()
@@ -1241,7 +1242,7 @@ def update_annotation_project_status(
         project.project_status = project_status
         project.status_effective_on = effective_on
     project.updated_at = business_now().replace(tzinfo=None)
-    db.add(AnnotationProjectStatusHistory(
+    history_record=AnnotationProjectStatusHistory(
         project_id=project.id,
         from_status=history_from_status,
         to_status=project_status,
@@ -1251,7 +1252,10 @@ def update_annotation_project_status(
         entry_kind="progress" if progress_only else "status",
         changed_at=business_now().replace(tzinfo=None),
         updated_at=business_now().replace(tzinfo=None),
-    ))
+    )
+    db.add(history_record);db.flush()
+    from chat_saved_sources import attach
+    attach(db,'annotation-progress',history_record.id,chat_sources,changed_by)
     if not progress_only:
         from project_workbench_service import ensure_active_project_responsibilities
         ensure_active_project_responsibilities(db, 'annotation', project.id, project_status)

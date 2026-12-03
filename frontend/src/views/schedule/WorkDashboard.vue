@@ -334,7 +334,7 @@ const dailyReportStatusTag = computed(() => {
   const status = dailyReportStatus.value
   if (!status || status.date !== dailyReportDate.value) return null
   return status.status === 'finalized'
-    ? { text: '已确认', type: 'success' }
+    ? { text: status.submission_count===2?'已提交两次':'已提交一次', type: 'success' }
     : { text: '草稿', type: 'info' }
 })
 

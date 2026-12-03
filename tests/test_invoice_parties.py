@@ -137,7 +137,7 @@ def test_customer_project_records_scope_filters_summary_pagination(context):
     assert http.get(f'/translation-customer-finance/project/{first.id}/invoice').json()['client_id']==str(clients[0].id)
 
 
-def test_invoice_selection_retains_order_override_and_inherits_latest_client_default(context):
+def test_invoice_subject_sync_preserves_order_invoice_type(context):
     http,db,clients,_,_=setup(context)
     order=project(db,clients[0],'INV-CHOICE',fixed=True)
     path=f'/invoice-parties/clients/{clients[0].id}'
@@ -149,15 +149,18 @@ def test_invoice_selection_retains_order_override_and_inherits_latest_client_def
     assert http.put(path,json={'revision':0,'party':{},'subject_key':'guangzhou',
                                'invoice_type':'electronic_special'}).status_code==200
     assert selection()['subject_key']=='guangzhou'
+    assert http.get(f'/invoice-parties/orders/{order.id}/subject').json()['subject_key']=='guangzhou'
     assert selection()['invoice_type']=='electronic_special'
     override={'project_id':str(order.id),'revision':0,'subject_key':'shenzhen','invoice_type':'paper_normal'}
     assert http.put('/invoice-parties/order-selections',json={'items':[override]}).status_code==200
-    assert http.put(path,json={'revision':1,'party':{},'subject_key':'shanghai',
+    revision=http.get(path).json()['revision']
+    assert http.put(path,json={'revision':revision,'party':{},'subject_key':'shanghai',
                                'invoice_type':'paper_special'}).status_code==200
-    assert selection()['subject_key']=='shenzhen'
+    assert selection()['subject_key']=='shanghai'
+    assert http.get(f'/invoice-parties/orders/{order.id}/subject').json()['subject_key']=='shanghai'
     assert selection()['invoice_type']=='paper_normal'
     assert http.put('/invoice-parties/order-selections',json={'items':[override]}).status_code==409
-    reset={**override,'revision':1,'subject_key':None,'invoice_type':None}
+    reset={**override,'revision':selection()['revision'],'subject_key':None,'invoice_type':None}
     assert http.put('/invoice-parties/order-selections',json={'items':[reset]}).status_code==200
     assert selection()['subject_key']=='shanghai'
     assert selection()['invoice_type']=='paper_special'

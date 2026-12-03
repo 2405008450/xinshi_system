@@ -1,5 +1,5 @@
 <template>
-  <section @dragenter.prevent="dragEnter" @dragover.prevent="dragOver" @dragleave="dragLeave" @drop.prevent="dropFiles" class="annotation-group" :class="{ 'annotation-group--embedded': !conversationMode, 'annotation-group--search-side': searchOpen && historyPlacement === 'side' }">
+  <section @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop" class="annotation-group" :class="{ 'annotation-group--embedded': !conversationMode, 'annotation-group--search-side': searchOpen && historyPlacement === 'side' }">
     <ChatInitialLoad v-if="accessPending || (conversationMode && !timelineReady)" :error="error" :loading="loading || initializing" @retry="initializeConversation" />
     <template v-else>
     <div class="annotation-group__main">
@@ -12,7 +12,7 @@
       <el-button v-if="!toolbarTarget" text size="small" :icon="Search" aria-label="聊天记录" title="聊天记录" @click="openSearch">聊天记录</el-button>
       <el-button v-if="canAddToProgress" size="small" :disabled="!selected.length" @click="toProgress">转进度 {{ selected.length || '' }}</el-button>
     </div></Teleport>
-    <div v-if="draggingFiles" class="chat-file-drop">松开鼠标，添加图片或文件</div>
+    <ChatFileDropOverlay :active="draggingFiles" />
     <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="retryLoad">重新加载</el-button></div>
     <div class="chat-timeline-area" :data-chat-first-screen="timelineReady ? '' : null" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
       <ChatTimeline />
@@ -57,6 +57,8 @@ import { annotationChatRequest, directChatRequest, chatRequest, createProjectCha
 import { useProjectChatDock } from '@/composables/useProjectChatDock'
 import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
 import ChatTimeline from './ChatTimeline.vue'
+import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
+import {createChatFileDrop} from '@/utils/chatFileDrop'
 import ChatComposer from './ChatComposer.vue'
 import ChatInitialLoad from './ChatInitialLoad.vue'
 import ChatHistorySearchPanel from '@/components/chat/ChatHistorySearchPanel.vue'
@@ -66,7 +68,7 @@ import { CHAT_MEMBERS_REFRESH_MS, CHAT_WINDOW_REFRESH_MS, createChatWindowFreshn
 import { createOptimisticMessage, isOptimisticMessage, mergeWithOptimistic } from '@/utils/chatOptimistic'
 import { loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
 import { trimMessageWindow } from '@/utils/chatMessageWindow'
-import { copyTextToClipboard } from '@/utils/clipboard'
+import { copyChatContent } from '@/utils/chatContentClipboard'
 import { formatBusinessDateTime as formatDateTime } from '@/utils/dateTime'
 import {useChatDraft} from '@/composables/useChatDraft'
 import {draftFiles, draftImages} from '@/utils/chatDrafts'
@@ -95,12 +97,8 @@ const props = defineProps({
   historyPlacement: { type: String, default: 'overlay' },
 })
 const draggingFiles = ref(false)
-let dragDepth = 0
-function dragEnter(event) { if ([...(event.dataTransfer?.types || [])].includes('Files')) { dragDepth++; draggingFiles.value = true } }
-function dragOver(event) { if (event.dataTransfer && draggingFiles.value) event.dataTransfer.dropEffect = sending.value || retryPayload.value ? 'none' : 'copy' }
-function dragLeave() { if (--dragDepth <= 0) { dragDepth = 0; draggingFiles.value = false } }
-function dropFiles(event) { dragDepth = 0; draggingFiles.value = false; addFiles([...(event.dataTransfer?.files || [])]) }
-watch(() => props.active, active => { if (!active) { dragDepth = 0; draggingFiles.value = false } })
+const fileDrop=createChatFileDrop({enabled:()=>props.active&&!sending.value&&!retryPayload.value,addFiles,setActive:value=>{draggingFiles.value=value}})
+watch(() => props.active, active => { if (!active) fileDrop.reset() })
 const isDirect = computed(() => props.projectType === 'direct')
 // 首次直接打开浮动会话时，等待外层标题栏插入 DOM 后再传送工具栏。
 const headerReady = ref(false)
@@ -421,7 +419,7 @@ async function invite() {
   try { const data = await request(props.projectId, 'invitations', { method: 'post', data: { userIds: inviteIds.value } }); inviteIds.value = []; await loadGroup(); ElMessage.success(`已邀请 ${data.invitedCount} 人；已关注或主动取消关注的用户保持原状态`) }
   catch (e) { ElMessage.error(detail(e)) } finally { inviting.value = false }
 }
-async function copy(message, excerpt = '') { const copied = await copyTextToClipboard(excerpt || message.content || (message.attachments || []).map(f => f.originalName).join('\n')); copied ? ElMessage.success('已复制') : ElMessage.error('复制失败，请使用 Ctrl+C') }
+async function copy(message, excerpt = '') { const copied = await copyChatContent(message,excerpt,'project'); copied ? ElMessage.success('已复制') : ElMessage.error('复制失败，请使用 Ctrl+C') }
 async function favorite(message) {
   try { const result = await (message.isFavorited ? unfavoriteProjectChatMessage : favoriteProjectChatMessage)(message.id); Object.assign(message, result);return result } catch (e) { ElMessage.error(detail(e)) }
 }
@@ -477,7 +475,7 @@ async function reeditMessage(message) {
 function toProgress(customRows) {
   const rows = Array.isArray(customRows) ? customRows : messages.value.filter(m => selected.value.includes(m.id) && !m.recalledAt && m.content)
   if (rows.reduce((sum, m) => sum + m.content.length + m.senderName.length + 6, 0) > 10000) return ElMessage.warning('所选消息超过具体进度10000字限制')
-  emit('add-to-progress', rows)
+  emit('add-to-progress', rows.map(row=>({...row,chatSources:[{projectType:props.projectType,projectId:props.projectId,messageId:String(row.id)}]})))
 }
 async function fileBlob(file, signal) {
   try { return await request(props.projectId, `files/${file.id}`, { responseType: 'blob', signal, timeout: 300000 }) }
@@ -840,7 +838,7 @@ onBeforeUnmount(() => {
 function openSearch() { searchOpen.value = !searchOpen.value }
 function onSearchLocate(messageId) { return locate(messageId) }
 provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
-defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch })
+defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:files=>{if(props.active)addFiles(files)} })
 </script>
 
 <style scoped src="./chatConversation.css" />

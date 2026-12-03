@@ -14,7 +14,7 @@
           <el-descriptions-item label="查看权限" :span="2">{{ detail.summary?.view_all === true ? '全体' : detail.summary?.view_all === false ? [...(detail.view_department_names || []),...(detail.view_user_names || [])].join('、') || '仅保存人与统筹管理人员' : '沿用原权限' }}</el-descriptions-item>
           <el-descriptions-item label="类别">{{ issueCategoryLabel(detail.category) }}</el-descriptions-item><el-descriptions-item label="提出人">{{ detail.proposer_name || '-' }}</el-descriptions-item>
           <el-descriptions-item label="来源" :span="2"><span v-if="detail.source_type==='manual'">手工新增</span><el-button v-else link type="primary" class="issue-source" @click="$emit('source', detail)">{{ detail.source_title }}</el-button></el-descriptions-item>
-          <el-descriptions-item label="原始消息" :span="2">{{ detail.source_content || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="原始消息" :span="2"><el-button v-if="detail.source_type!=='manual'" link type="primary" @click="$emit('source',detail)">{{ detail.source_content || '查看原消息及引用' }}</el-button><span v-else>{{detail.source_content||'-'}}</span></el-descriptions-item>
           <el-descriptions-item label="备注" :span="2">{{ detail.remarks || '-' }}</el-descriptions-item>
           <el-descriptions-item label="保存人">{{ detail.collected_by_name || '-' }}</el-descriptions-item><el-descriptions-item label="保存时间">{{ formatBusinessDateTime(detail.created_at) }}</el-descriptions-item>
           <el-descriptions-item label="更新时间" :span="2">{{ formatBusinessDateTime(detail.updated_at) }}</el-descriptions-item>

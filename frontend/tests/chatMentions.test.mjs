@@ -98,7 +98,7 @@ test('实时刷新保留已展开的历史范围，并移除撤回消息', async
   h.requests[0].resolve(data(first, true, 60)); await settle()
   const more = h.state.loadMore()
   h.requests[1].resolve(data(Array.from({ length: 10 }, (_, i) => message(50 - i)), false, 60)); await more
-  h.events.get('chat_message')(); h.fire()
+  h.events.get('chat_mention_changed')(); h.fire()
   // 撤回第 100 条后，新消息 101 补入第一页，旧的第二页仍需刷新。
   h.requests[2].resolve(data([message(101), ...first.slice(1)], true, 60)); await settle()
   assert.equal(h.requests[3].params.before, 51)

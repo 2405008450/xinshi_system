@@ -116,7 +116,7 @@ async function activate(item,event) {
   } catch(e) { ElMessage.error(e.detail || e.message || '操作失败，请重试') }
 }
 function collectIssue(category) { const id=message.value.id; close(); collect(id,category,props.projectType==='discussion'?props.projectId:null) }
-function addAnnotationProgress(track){const row=message.value,text=excerpt.value,id=props.progressProjectId||props.projectId;close();void (progressType.value==='interpretation'?interpretationProgressRef:annotationProgressRef).value.open(id,row,track,text)}
+function addAnnotationProgress(track){const row=message.value,text=excerpt.value,id=props.progressProjectId||props.projectId;close();void (progressType.value==='interpretation'?interpretationProgressRef:annotationProgressRef).value.open(id,{...row,chatSources:[{projectType:props.projectType,projectId:props.projectId,messageId:String(row.id)}]},track,text)}
 function onKeydown(event) {
   if (event.key==='Tab') { close(); return }
   const root=event.currentTarget, buttons=[...root.querySelectorAll('[role="menuitem"]')], index=buttons.indexOf(document.activeElement)

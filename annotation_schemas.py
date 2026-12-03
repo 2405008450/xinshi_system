@@ -440,7 +440,10 @@ class AnnotationProjectOrderNoUpdate(BaseModel):
         return normalized
 
 
+from chat_saved_sources import ChatSourceWrite
+
 class AnnotationProjectStatusUpdate(BaseModel):
+    chat_sources: list[ChatSourceWrite] = Field(default_factory=list,max_length=20)
     chat_delivery: ProgressChatDelivery | None = None
     project_status: str
     effective_on: datetime = Field(default_factory=lambda: project_progress_datetime(business_now()))

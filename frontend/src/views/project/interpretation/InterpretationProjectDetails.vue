@@ -387,7 +387,7 @@
               </div>
               <el-form-item class="demand-release-field" label="需求发布" prop="socialPostRequest" label-position="top" label-width="auto">
                 <div class="demand-release-editor">
-                  <el-input v-model="form.socialPostRequest" type="textarea" :rows="16" resize="vertical" placeholder="填齐项目名称、时间、地点、方向人数、领域和工作内容后自动生成，可继续编辑" @input="demandReleaseManuallyEdited=true" />
+                  <el-input v-model="form.socialPostRequest" type="textarea" :rows="16" resize="vertical" placeholder="填齐项目名称、时间、地点、方向人数、领域和工作内容，阅读提示后生成，可继续编辑" @input="demandReleaseManuallyEdited=true" />
                   <el-button type="primary" plain :loading="demandReleaseLoading" @click="generateDemandRelease(false)">{{form.socialPostRequest?'重新生成':'生成需求发布'}}</el-button>
                 </div>
               </el-form-item>
@@ -603,6 +603,7 @@
     <ConsultationWorkReportDialog v-if="pendingReportId && !submitLoading" :key="pendingReportId" :project-id="pendingReportId" project-type="interpretation" @saved="completeReport" />
   </el-card>
   <ResourceRequestEditor v-if="resourceRequestSource" editor-only :source-request="resourceRequestSource" @requests-changed="loadResourceRequestStatuses" @editor-closed="resourceRequestSource=null;loadResourceRequestStatuses()" />
+  <DemandReleaseNoticeDialog v-model="demandNoticeVisible" @confirm="generateDemandRelease(demandNoticeAutomatic,true)" />
   <InterpretationSettingsDialog v-model="interpretationSettingsVisible" :can-write="canWrite" />
   <ProjectStatisticsDialog v-model="statisticsVisible" module="interpretation" /><InterpretationProgressDialog ref="interpretationProgressRef" @saved="fetchData"/>
 </template>
@@ -613,6 +614,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import InterpretationProgressDialog from '@/components/interpretation/InterpretationProgressDialog.vue'
 const interpretationProgressRef=ref()
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
+import DemandReleaseNoticeDialog from './DemandReleaseNoticeDialog.vue'
 import InterpretationSettingsDialog from './InterpretationSettingsDialog.vue'
 const interpretationSettingsVisible=ref(false)
 
@@ -738,6 +740,8 @@ const selectedProgressStageKey = ref('')
 const statusForm = reactive({ projectStatus: '', effectiveOn: '', changeNote: '',cancellationDetails:null })
 const nameLoading = ref(false)
 const nameManuallyEdited = ref(false)
+const demandNoticeVisible=ref(false)
+let demandNoticeAutomatic=false,demandNoticeAutoShown=false
 const demandReleaseManuallyEdited=ref(false), demandReleaseLoading=ref(false)
 let demandReleaseTimer, demandReleaseController, demandReleaseSequence=0
 const dialogVisible = ref(false)
@@ -1391,13 +1395,19 @@ const demandReleasePayload = () => ({...projectNamePayload(),requestKey:form.id|
 const canGenerateDemandRelease = payload => hasCompleteProjectNameSource(payload)
   && payload.projectName && payload.interpretationDomain && payload.taskDescription
   && payload.timeRanges.every(item=>item.scheduledStart&&item.scheduledEnd&&item.languageDirections.every(direction=>direction.requiredCount>0))
-async function generateDemandRelease(automatic=false){
+async function generateDemandRelease(automatic=false,confirmed=false){
   if(automatic&&demandReleaseManuallyEdited.value)return
   const payload=demandReleasePayload()
   if(!canGenerateDemandRelease(payload)){
     if(!automatic){ElMessage.warning('请先填写项目名称、时间、地点、口译方向及人数、领域/行业/产品和工作内容');await locateDialogFieldByLabel(!payload.taskDescription?'工作内容':!payload.interpretationDomain?'领域/行业/产品':'项目名称')}
     return
   }
+  if(!confirmed){
+    if(automatic&&demandNoticeAutoShown)return
+    demandNoticeAutomatic=automatic;demandNoticeAutoShown=true;demandNoticeVisible.value=true
+    return
+  }
+  if(!dialogVisible.value)return
   demandReleaseController?.abort();const controller=demandReleaseController=new AbortController();const sequence=++demandReleaseSequence
   const signature=JSON.stringify(payload),initialContent=form.socialPostRequest;demandReleaseLoading.value=true
   try{
@@ -1734,7 +1744,7 @@ watch(
 )
 onBeforeUnmount(() => { clearTimeout(demandReleaseTimer);demandReleaseController?.abort();clearTimeout(searchTimer); clearTimeout(autoNameTimer); requestController?.abort() })
 useProjectStatusSync('interpretation',tableData,{onChanged:()=>{if(!loading.value&&!deleting.value&&!dialogVisible.value)void fetchData()}})
-watch(dialogVisible,visible=>{if(visible){chatAudience.value=[];if(additionalRequirementsRef.value)additionalRequirementsRef.value.open=false}})
+watch(dialogVisible,visible=>{if(!visible){demandNoticeVisible.value=false;demandNoticeAutoShown=false;clearTimeout(demandReleaseTimer);demandReleaseSequence++;demandReleaseController?.abort();demandReleaseLoading.value=false}if(visible){chatAudience.value=[];editorTab.value='project';if(additionalRequirementsRef.value)additionalRequirementsRef.value.open=false}})
 </script>
 
 <style scoped>

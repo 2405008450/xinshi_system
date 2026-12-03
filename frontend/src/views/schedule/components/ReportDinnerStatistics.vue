@@ -21,7 +21,7 @@
         </el-table>
       </section>
     </div>
-    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="result?.total||0" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
+    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="result?.total||0" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
     <p class="dinner-basis">{{result?.basis}} 加班仍沿用现有晚餐固定扣20分钟规则，不再按本表实际时长重复扣除。</p>
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
   </section>

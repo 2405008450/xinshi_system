@@ -1,7 +1,8 @@
 <template>
-  <div ref="interactionRoot" :class="['project-chat-panel', { 'project-chat-panel--drawer': drawerMode, 'project-chat-panel--compact': compact, 'project-chat-panel--conversation': conversationMode, 'project-chat-panel--search-side': searchOpen && historyPlacement === 'side' }]">
+  <div ref="interactionRoot" @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop" :class="['project-chat-panel', { 'project-chat-panel--drawer': drawerMode, 'project-chat-panel--compact': compact, 'project-chat-panel--conversation': conversationMode, 'project-chat-panel--search-side': searchOpen && historyPlacement === 'side' }]">
     <ChatInitialLoad v-if="accessPending || (conversationMode && projectId && !timelineReady)" :error="conversationLoadError" :loading="messagesLoading" @retry="loadMessages" />
     <template v-else>
+    <ChatFileDropOverlay :active="draggingFiles" />
     <el-empty v-if="!projectId" description="请先选择项目" :image-size="compact ? 56 : 72" />
     <div v-else class="project-chat-panel__main">
       <el-alert v-if="conversationLoadError && !messagesLoading" :title="conversationLoadError" type="error" :closable="false">
@@ -619,7 +620,7 @@ import { mentionedDocument } from '@/utils/chatMentions'
 import {useChatDraft} from '@/composables/useChatDraft'
 import {draftImages} from '@/utils/chatDrafts'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
-import { copyTextToClipboard } from '@/utils/clipboard'
+import { copyChatContent } from '@/utils/chatContentClipboard'
 import { ensureConnected, subscribe } from '@/utils/realtimeSocket'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import { CHAT_MEMBERS_REFRESH_MS, CHAT_WINDOW_REFRESH_MS, createChatWindowFreshness } from '@/utils/chatWindowFreshness'
@@ -640,6 +641,8 @@ import {
 import ChatImageAttachments from '@/components/chat/ChatImageAttachments.vue'
 import ChatHistorySearchPanel from '@/components/chat/ChatHistorySearchPanel.vue'
 import { createChatImageQueue } from '@/utils/chatImageQueue'
+import ChatFileDropOverlay from './chat/ChatFileDropOverlay.vue'
+import {createChatFileDrop} from '@/utils/chatFileDrop'
 import RichTextComposer from '@/components/RichTextComposer.vue'
 import RichTextContent from '@/components/RichTextContent.vue'
 import { richTextHasImages } from '@/utils/richTextImages'
@@ -689,6 +692,8 @@ const uploadTranslationFile = async file => {
   return annotationChatRequest(props.projectId,'files',{method:'post',data})
 }
 const attachmentsEnabled = computed(() => true)
+const draggingFiles=ref(false)
+const fileDrop=createChatFileDrop({enabled:()=>props.active&&!!props.projectId&&settings.enabled&&!sending.value,addFiles:files=>addComposerImages(files),setActive:value=>{draggingFiles.value=value}})
 const composerScreenshotUploading = ref(false)
 const imagesBlocked = computed(() => composerScreenshotUploading.value || pendingImages.some(item => item.status !== 'ready'))
 const imageQueue = createChatImageQueue(pendingImages, {
@@ -1000,7 +1005,7 @@ const messageMenuHandlers = {
   },
   reply: message=>startMessageReply(message),
   copy: async (message, excerpt) => {
-    const copied = await copyTextToClipboard(excerpt || message.content || (message.attachments || []).map(file => file.originalName).join('\n'))
+    const copied = await copyChatContent(message,excerpt,'project')
     copied ? ElMessage.success('已复制') : ElMessage.error('复制失败，请使用 Ctrl+C')
   },
   favorite: message => handleFavoriteToggle(message),
@@ -1442,7 +1447,7 @@ const headerReady = ref(false)
 onMounted(() => { headerReady.value = true })
 const { inputStyle: composerInputStyle, start: startComposerResize, resizeByKeyboard: resizeComposerByKeyboard } = useChatComposerHeight()
 
-defineExpose({ toggleFilters, openSearch, locateMessage, locate: locateMessage })
+defineExpose({ toggleFilters, openSearch, locateMessage, locate: locateMessage, addFiles:files=>{if(props.active&&settings.enabled)addComposerImages(files)} })
 
 const resetChatState = () => {
   ++conversationLoadVersion
@@ -1905,6 +1910,7 @@ watch(() => [props.projectId, props.projectType], async () => {
 }, { immediate: true })
 
 watch(() => props.active, () => {
+  if(!props.active)fileDrop.reset()
   if (!props.active) {
     messageScroller.stop()
     // 浮窗最小化保留草稿；真正关闭时由卸载清理。

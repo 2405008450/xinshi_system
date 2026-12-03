@@ -1,5 +1,5 @@
 <template>
-  <span ref="root" @click.capture="preparePreview" class="screenshot-text" :class="{ 'screenshot-text--with-images': ids.length }">
+  <span ref="root" @copy="copySelectedImage" @click.capture="preparePreview" class="screenshot-text" :class="{ 'screenshot-text--with-images': ids.length }">
     <template v-for="(part, position) in parts" :key="position">
       <span v-if="!part.id && showText && (!ids.length || part.text.trim())" class="screenshot-plain"><ChatTalentText :text="ids.length ? part.text.replace(/^\n|\n$/g, '') : part.text" /></span>
       <span v-else-if="part.id" class="screenshot-preview">
@@ -9,6 +9,7 @@
         <el-image v-else-if="files[id]" :src="files[id].url" :preview-src-list="imageUrls" :z-index="previewZIndex" :initial-index="imageUrls.indexOf(previewUrls[id] || files[id].url)" preview-teleported fit="contain" @click.stop />
         <span v-else-if="errors[id]" class="screenshot-error">{{ errors[id] }}</span>
         <span v-else :class="useThumbnail ? 'screenshot-placeholder' : ''">正在加载附件…</span>
+        <el-button v-if="files[id]&&!files[id].extension" class="screenshot-copy-image" link size="small" @click.stop="copyImage(id)">复制图片</el-button>
         <button v-if="removable" type="button" class="screenshot-remove-btn" :aria-label="files[id]?.extension ? '移除发票附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
         <el-button v-if="files[id]?.extension" link @click.stop="previewDocument(id)">查看</el-button>
         <template v-if="invoiceDrag && files[id]?.fileExtension">
@@ -28,6 +29,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useZIndex, ElMessage } from 'element-plus'
 import {openFilePreview} from '@/utils/filePreview'
+import {copyImageBlob} from '@/utils/imageClipboard'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
 import api from '@/api'
 import { invoiceDragType, screenshotIds, screenshotParts } from '@/utils/screenshotReferences'
@@ -98,6 +100,8 @@ function preparePreview(event) {
 }
 const imageExtensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 const desktopDrag = Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
+async function copyImage(id){try{await copyImageBlob(files.value[id].blob);ElMessage.success('图片已复制，可直接粘贴到Word')}catch(e){ElMessage.error(e.message||'图片复制失败，请先下载图片')}}
+function copySelectedImage(event){const selection=window.getSelection();if(!selection?.rangeCount)return;const selected=selection.getRangeAt(0).cloneContents();const images=[...selected.querySelectorAll('img')];if(images.length!==1)return;const entry=Object.entries(files.value).find(([,file])=>file.url===images[0].src&&!file.extension);if(!entry)return;event.preventDefault();event.stopPropagation();void copyImage(entry[0])}
 
 function invoiceStem(index) {
   const orderNo = props.invoiceOrderNo?.replace(/[^a-z0-9.-]/gi, '_')
@@ -227,4 +231,5 @@ onBeforeUnmount(() => {
 .invoice-drag-handle { cursor: grab; padding: 5px 8px; color: var(--el-color-primary); border: 1px solid var(--el-border-color); border-radius: 4px; }
 .invoice-drag-handle:active { cursor: grabbing; }
 </style>
+<style scoped>.screenshot-preview .screenshot-copy-image{position:static;width:auto;height:auto;border:0;background:transparent;align-self:flex-start;padding:3px 0;font-size:11px}</style>
 <style scoped>.screenshot-text--with-images{display:inline-flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:100%;white-space:normal;vertical-align:top}.screenshot-plain{white-space:pre-wrap;overflow-wrap:anywhere}.screenshot-preview{position:relative;display:inline-flex;flex-direction:column;align-self:flex-start;width:fit-content;max-width:280px;min-width:80px;font-size:11px;color:#94a3b8}.screenshot-preview .el-image{max-width:280px;height:130px;border:1px solid #e2e8f0;border-radius:6px}.screenshot-placeholder{display:inline-flex;align-items:center;justify-content:center;width:180px;max-width:100%;height:130px;box-sizing:border-box;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;color:#94a3b8;font-size:11px}.screenshot-error{font-size:11px;color:#94a3b8}.screenshot-preview .screenshot-remove-btn{position:absolute;right:4px;top:4px;z-index:1;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:1px solid #cbd5e1;border-radius:50%;background:rgba(255,255,255,.94);color:#475569;font-size:14px;line-height:1;box-shadow:0 1px 3px rgba(15,23,42,.12);cursor:pointer;transition:color .15s ease,border-color .15s ease,background-color .15s ease}.screenshot-preview .screenshot-remove-btn:hover{color:#ef4444;border-color:#fca5a5;background:#fef2f2}</style>
