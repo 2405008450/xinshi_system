@@ -41,7 +41,7 @@
         <summary>折扣</summary>
         <ReadonlyField v-if="readonly" :model-value="draft[discountKey]==null?'—':String(draft[discountKey]).padStart(2,'0')+' 折'" source="auto" />
         <OrderDiscountField v-else v-model="draft[discountKey]" :label="amountLabel+'折扣'" @commit="commit(discountKey)" />
-        <small v-if="discountedAmount!=null">折后 {{row.totalAdjustment?.currency||draft.currency}} {{discountedAmount}}</small>
+      <small v-if="discountedAmount!=null">折后 {{row.totalAdjustment?.currency||draft.currency}} {{formatFinanceAmount(discountedAmount,'translation')}}</small>
       </details>
       <component :is="pricingMode==='fixed'?'div':'details'" v-if="!row.priceAggregate && !row.fixedPricingFrom" class="sheet-disclosure">
         <small v-if="pricingMode==='fixed'">登记金额</small>

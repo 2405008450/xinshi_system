@@ -22,7 +22,7 @@
       </el-form-item>
       <el-form-item label="客户名称显示"><el-select v-model="displayOptions.clientNameMode" aria-label="客户名称显示" style="width:115px"><el-option label="全称" value="full"/><el-option label="简称" value="short"/></el-select></el-form-item>
       <el-form-item label="子客户显示"><el-select v-model="displayOptions.subClientDisplay" aria-label="子客户显示" style="width:180px"><el-option label="不显示" value="hidden"/><el-option label="在左上角显示" value="header"/><el-option label="在对账单中显示" value="column"/></el-select></el-form-item>
-      <el-form-item label="金额小数位数"><FinanceAmountPrecisionSelect module="translation" /></el-form-item>
+      <el-form-item v-for="(label,kind) in financeAmountKinds" :key="kind" :label="label+'小数位数'"><FinanceAmountPrecisionSelect module="translation" :kind="kind" :label="label+'小数位数'" /></el-form-item>
     </AppForm>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-if="visiblePendingTasks.length||coverage.items.length||coverage.pending.length||coverageLoading||coverageError" class="statement-project-queues">
@@ -202,7 +202,7 @@
 <script setup>
 import StatementWorkloadDisplaySelect from './StatementWorkloadDisplaySelect.vue'
 import FinanceAmountPrecisionSelect from './FinanceAmountPrecisionSelect.vue'
-import {financeAmountDigits} from '@/utils/financeAmountDisplay'
+import {financeAmountKinds,financePrecisionParams} from '@/utils/financeAmountDisplay'
 import {statementPresentation} from '@/utils/statementPresentation'
 const displayOptions=reactive({clientNameMode:'full',subClientDisplay:'header'})
 import {statementPeriods,statementPeriodLabel} from '@/utils/statementPeriods'
@@ -331,7 +331,7 @@ let generationTimer,generationRequest
 function generationPayload(orderIds){
   return {
     ...(props.clientId?{client_id:props.clientId}:{project_id:props.projectId}),
-    months:[...filters.months],period_number:effectivePeriodNumber.value,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,amount_decimals:financeAmountDigits('translation'),
+    months:[...filters.months],period_number:effectivePeriodNumber.value,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,...financePrecisionParams('translation'),
     order_ids:orderIds,required_only:props.enforceStatementRequirement||(orderIds===undefined&&filters.requiredOnly),
     scope:props.clientId?'customer':filters.scope,revision:state.value.revision,
     board_id:specialTarget.value||props.focusBoardId||(props.focusMonth?documents.value[0]?.id:null)||null,
@@ -601,7 +601,7 @@ async function download(ids,format='excel'){
   downloading.value=true;error.value=''
   try{
     const files=[]
-    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,amount_decimals:financeAmountDigits('translation'),expected_stamp:Boolean(board.statement.stamp_image)});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
+    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,...financePrecisionParams('translation'),expected_stamp:Boolean(board.statement.stamp_image)});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
     for(const file of files){const url=URL.createObjectURL(file.blob),link=document.createElement('a');link.href=url;link.download=file.name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),300000)}
   }catch(e){error.value=getLocalizedErrorMessage(e,format==='pdf'?'对账单PDF下载失败':'对账单Excel下载失败')}
   finally{downloading.value=false}
@@ -612,7 +612,7 @@ async function printBoards(ids) {
   downloading.value=true
   try {
     const blob=await exportStatementWorkspacePdf(state.value.client_id,{
-      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,amount_decimals:financeAmountDigits('translation'),
+      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,...financePrecisionParams('translation'),
     })
     if(disposed)return
     const url=URL.createObjectURL(blob)

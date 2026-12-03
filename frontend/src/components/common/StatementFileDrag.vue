@@ -13,6 +13,7 @@
 import {onBeforeUnmount,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {exportStatementWorkspace,exportStatementWorkspacePdf} from '@/api/customerStatements'
+import {financePrecisionParams,financeAmountDigits} from '@/utils/financeAmountDisplay'
 import {statementFileStem,statementFileName} from '@/utils/statementFormatting'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({clientId:String,boardId:String,revision:Number,mode:String,settlementScope:String,name:String,disabled:Boolean,stampPresent:Boolean,printHtml:Function})
@@ -24,7 +25,7 @@ async function prepare(){
   clear();const seq=generation;busy.value=true
   try{
     const name=statementFileStem(props.name)
-    const params={board_ids:[props.boardId],revision:props.revision,mode:props.mode,settlement_scope:props.settlementScope,expected_stamp:props.stampPresent}
+    const params={board_ids:[props.boardId],revision:props.revision,mode:props.mode,settlement_scope:props.settlementScope,expected_stamp:props.stampPresent,...financePrecisionParams('translation')}
     if(format.value==='pdf'){
       // 与“下载 PDF”使用同一文件，避免桌面端再次按 HTML 生成另一种排版。
       const blob=await exportStatementWorkspacePdf(props.clientId,params)
@@ -53,7 +54,7 @@ async function saveToFolder(){
   try{const handle=await window.showSaveFilePicker({suggestedName:file.value.name,types:[{description:file.value.mime==='application/pdf'?'PDF对账单':'Excel对账单',accept:{[file.value.mime]:[file.value.mime==='application/pdf'?'.pdf':'.xlsx']}}]});const stream=await handle.createWritable();await stream.write(file.value.blob);await stream.close();ElMessage.success('对账单文件已保存')}
   catch(e){if(e.name!=='AbortError')ElMessage.error('文件保存失败')}
 }
-watch(()=>[props.clientId,props.boardId,props.revision,props.mode,props.settlementScope,props.stampPresent],clear)
+watch(()=>[props.clientId,props.boardId,props.revision,props.mode,props.settlementScope,props.stampPresent,...['unit_price','subtotal','total'].map(kind=>financeAmountDigits('translation',kind))],clear)
 onBeforeUnmount(clear)
 </script>
 <style scoped>

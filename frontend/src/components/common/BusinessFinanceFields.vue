@@ -53,7 +53,7 @@
           </div>
           <TaxPriceFields v-model="price.taxPrices" :prefix="`rates.${index}.taxPrices`" />
           <div v-if="model.settlement.tax_basis==='legacy'" class="legacy-unit">
-            <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><ReadonlyField v-if="recruitment&&model.salary_pricing" :model-value="formatFinanceAmount(salaryUnit,module)" source="auto" /><el-input-number v-else v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
+            <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><ReadonlyField v-if="recruitment&&model.salary_pricing" :model-value="formatFinanceUnitPrice(salaryUnit,module)" source="auto" /><el-input-number v-else v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
           </div>
           <div class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
@@ -87,7 +87,7 @@
 </template>
 
 <script setup>
-import {formatFinanceMoney,formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
 import {interpretationCurrencies as currencies} from '@/utils/interpretationCustomerFinance'

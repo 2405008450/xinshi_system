@@ -15,7 +15,7 @@
                 <div class="price-heading"><strong>客户报价 {{index+1}}</strong><el-button v-if="canWrite" link type="danger" @click="draft.prices.splice(index,1)">移除此项</el-button></div>
                 <el-form-item label="标注类型" :prop="`prices.${index}.project_type`" :rules="row.id?[]:[{required:true,message:'请选择标注类型',trigger:'change'}]"><el-select v-model="row.project_type" clearable><el-option v-for="option in projectTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
                 <p v-if="row.language_display">语言范围：{{row.language_display}}</p>
-                <p v-if="!taxPriceSummary(row.taxPrices)&&row.amount!=null">原单价（税口径未确认）：{{row.currency}} {{row.amount}}/{{row.unit}}</p>
+                <p v-if="!taxPriceSummary(row.taxPrices)&&row.amount!=null">原单价（税口径未确认）：{{row.currency}} {{formatFinanceUnitPrice(row.amount,module)}}/{{row.unit}}</p>
                 <el-form-item label="客户报价" :prop="`prices.${index}.amount`" :rules="[{required:true,type:'number',min:0.000001,message:'请填写大于零的不含税或含税单价',trigger:'change'}]">
                   <TaxPriceFields v-model="row.taxPrices" :prefix="`prices.${index}.taxPrices`" @change="value=>row.amount=taxUnitAmount(value,row.amount)" />
                 </el-form-item>
@@ -54,7 +54,8 @@ import CustomerFinanceModuleTabs from './CustomerFinanceModuleTabs.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import {annotationProjectTypeOptions} from '@/utils/annotationCatalog'
 import {settlementCurrencyOptions,settlementUnitOptions,settlementLabel} from '@/utils/talentSettlement'
-import {taxPriceForm,taxPricePayload,taxUnitAmount,taxPriceSummary} from '@/utils/taxPrices'
+import {taxPriceForm,taxPricePayload,taxUnitAmount,taxPriceSummary as rawTaxPriceSummary} from '@/utils/taxPrices'
+import {formatFinanceTaxPrice,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {formatBusinessDateTime as formatTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
@@ -74,6 +75,7 @@ let sequence=0,controller,original='',target=''
 const signature=()=>JSON.stringify(draft)
 function apply(data){context.value=data;draft.prices=(data.prices||[]).map(row=>({...row,amount:Number(row.amount),taxPrices:taxPriceForm(row.tax_prices)}));draft.currency=data.currency||'CNY';draft.taxPrices=taxPriceForm(data.tax_prices);original=signature()}
 function addPrice(){draft.prices.push({_key:crypto.randomUUID(),project_type:projectTypes.value[0]?.value||'',amount:null,currency:'CNY',unit:'条',taxPrices:taxPriceForm(),remarks:''})}
+const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 function snapshotText(value){return props.module==='annotation'?(value.prices||[]).map(row=>`${settlementLabel(annotationProjectTypeOptions,row.project_type)}：${taxPriceSummary(row.tax_prices,row.currency,row.unit)||`原单价 ${row.currency} ${row.amount}/${row.unit}`}`).join('\n')||'无报价':taxPriceSummary(value.tax_prices,value.currency)||'税口径未填写'}
 async function loadHistory(){const seq=sequence,page=historyPage.value;try{const data=await getProjectCustomerFinanceHistory(props.module,target,page,listPageSize.value);if(seq===sequence&&page===historyPage.value){history.value=data.items||[];historyTotal.value=data.total||0}}catch(e){if(seq===sequence)error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}}
 async function open(id){controller?.abort();controller=new AbortController();const seq=++sequence;target=id;context.value={};history.value=[];historyTotal.value=0;historyPage.value=1;error.value='';activeModule.value=props.module;visible.value=true;loading.value=true;clearFieldSearch();try{const data=await getProjectCustomerFinance(props.module,id,{signal:controller.signal});if(seq!==sequence)return;apply(data);await nextTick();form.value?.clearValidate();await loadHistory()}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'项目财务加载失败')}finally{if(seq===sequence)loading.value=false}}

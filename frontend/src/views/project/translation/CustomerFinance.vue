@@ -180,7 +180,7 @@
               </el-popover>
             </template>
           </div>
-          <div v-else-if="column.key==='unitPrice'"><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{price.languagePair||row.languagePair||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false)||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
+          <div v-else-if="column.key==='unitPrice'"><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{price.languagePair||row.languagePair||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value))||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
           <div v-if="row.missingChildOrders?.[column.key]?.length" class="finance-missing-orders">
             <el-popover :title="`未填${column.label}的子订单`" trigger="click" placement="bottom-start" :width="260" :persistent="false">
               <template #reference>
@@ -582,7 +582,7 @@
 </template>
 
 <script setup>
-import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -1636,8 +1636,8 @@ const orderPricingReviewRows = computed(() => {
 function reviewUnitPrice(row) {
   return (row.prices || []).map(price => {
     const unit = `${price.unitSize || 1} ${basisLabel(price.metric)}`
-    const amount = taxPriceSummary(price.taxPrices,price.currency,unit,false) ||
-      (price.amount==null ? '待填写' : `${price.currency} ${price.amount} / ${unit}`)
+    const amount = taxPriceSummary(price.taxPrices,price.currency,unit,false,value=>formatFinanceUnitPrice(value)) ||
+      (price.amount==null ? '待填写' : `${price.currency} ${formatFinanceUnitPrice(price.amount)} / ${unit}`)
     return [price.languagePair,amount].filter(Boolean).join(' · ')
   }).join('\n') || '—'
 }

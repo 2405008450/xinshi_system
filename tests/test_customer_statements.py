@@ -109,7 +109,7 @@ def test_company_settings_stamp_validation_export_and_permissions(context,monkey
     assert result.status_code==200,result.text
     workbook=load_workbook(BytesIO(result.content));sheet=workbook.active
     assert sheet['A1'].value==statements.COMPANY and sheet['A2'].value=='对账单'
-    assert sheet['A5'].value=='来稿日期' and sheet['E6'].value=='CNY 100.00'
+    assert sheet['A5'].value=='来稿日期' and sheet['E6'].value=='CNY 100.000'
     assert any(cell.value=='账号：001234567890' for row in sheet for cell in row)
     with ZipFile(BytesIO(result.content)) as zipfile:
         assert 'xl/media/image1.png' in zipfile.namelist()
@@ -228,7 +228,7 @@ def test_fixed_fee_displays_workload_and_no_unit_price_in_exports(context):
     sheet = load_workbook(BytesIO(statements.excel_bytes(mixed))).active
     assert sheet['E5'].value == '单价'
     assert sheet['E6'].value is None and sheet['F6'].value == 'CNY 500.00'
-    assert sheet['E7'].value == 'CNY 100.00'
+    assert sheet['E7'].value == 'CNY 100.000'
 
 
 def test_order_display_keeps_standalone_projects_and_currency_groups(context):
@@ -283,14 +283,14 @@ def test_company_table_creation_is_repeatable(environment):
     assert inspect(db.connection()).has_table('customer_statement_company')
 
 
-def test_customer_export_omits_client_code_and_defaults_to_two_price_decimals(context):
+def test_customer_export_omits_client_code_and_defaults_to_three_price_decimals(context):
     http,db,clients,_,_=context
     root=project(db,clients[0])
     root.customer_charge_items[0].unit_price_excl_tax=Decimal('1.2345');db.commit()
     data=preview(http,root).json()
     sheet=load_workbook(BytesIO(statements.excel_bytes(data))).active
     assert clients[0].client_code not in str(sheet['A3'].value)
-    assert sheet['E6'].value=='CNY 1.23'
+    assert sheet['E6'].value=='CNY 1.235'
     assert '(' not in sheet['E6'].value and '（' not in sheet['E6'].value
     assert Decimal(data['rows'][0]['unit_price'])==Decimal('1.2345')
 

@@ -80,6 +80,9 @@ class ImportRequest(BaseModel):
     client_name_mode:Literal['full','short']='full'
     sub_client_display:Literal['hidden','header','column']='header'
     amount_decimals:int=Field(default=2,ge=0,le=6)
+    unit_price_decimals:int=Field(default=3,ge=0,le=6)
+    subtotal_decimals:int|None=Field(default=None,ge=0,le=6)
+    total_decimals:int|None=Field(default=None,ge=0,le=6)
 
 
 def generation_key(data):
@@ -94,6 +97,9 @@ def generation_key(data):
         selection['sub_client_id']=str(data.sub_client_id)
     if data.client_name_mode!='full' or data.sub_client_display!='header':selection.update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display)
     if data.amount_decimals!=2:selection['amount_decimals']=data.amount_decimals
+    for key,default in [('unit_price_decimals',3),('subtotal_decimals',2),('total_decimals',2)]:
+        value=getattr(data,key)
+        if value is not None and value!=default:selection[key]=value
     return hashlib.sha256(json.dumps(selection,sort_keys=True).encode()).hexdigest()
 
 
@@ -250,7 +256,7 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     company=statement_company_name(fields['company'],subject_key)
     return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
                 subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
-                amount_decimals=fields.get('amount_decimals',2),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
+                amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',3),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=period_label or fields.get('billing_label') or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,
                 settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
@@ -1261,7 +1267,7 @@ def import_months(data:ImportRequest,mode:Literal['parents','all','children']='c
     requirement_changes=mark_generated_statement_required(db,user,generated)
     for board in payload['boards']:
         if board['id'] in {task.get('board_id') for task in generated.values()}:
-            board['fields'].update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display,client_short_name=client.client_short_name or '',amount_decimals=data.amount_decimals)
+            board['fields'].update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display,client_short_name=client.client_short_name or '',amount_decimals=data.amount_decimals,unit_price_decimals=data.unit_price_decimals,subtotal_decimals=data.subtotal_decimals if data.subtotal_decimals is not None else data.amount_decimals,total_decimals=data.total_decimals if data.total_decimals is not None else data.amount_decimals)
     from statement_subject_sync import fill_empty_materials
     material_changes=fill_empty_materials(db,payload,{task['board_id'] for task in generated.values() if task.get('board_id')})
     row=save(db,user,client.id,row,before,payload,'导入月份',{'months':months,'added_tasks':added,'existing_tasks_kept':existing,'excluded_tasks':excluded,'accepted_pending':accepted,
@@ -1912,7 +1918,7 @@ def history_entry(client_id:UUID,history_id:UUID,db=Depends(get_db),user=Depends
 
 
 @router.get('/{client_id}/excel')
-def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False):
+def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1930,7 +1936,9 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
-        if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
+        if isinstance(amount_decimals,int):statement.update(amount_decimals=amount_decimals,subtotal_decimals=amount_decimals,total_decimals=amount_decimals)
+        for key,value in [('unit_price_decimals',unit_price_decimals),('subtotal_decimals',subtotal_decimals),('total_decimals',total_decimals)]:
+            if isinstance(value,int):statement[key]=value
         source.ensure_export_stamp(statement,expected_stamp)
         if not statement['rows']:raise HTTPException(422,f"{board['name']}没有项目")
         target=output.create_sheet(f'对账单{index+1}')
@@ -1940,7 +1948,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
 
 
 @router.get('/{client_id}/pdf')
-def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False):
+def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1953,7 +1961,9 @@ def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:L
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
-        if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
+        if isinstance(amount_decimals,int):statement.update(amount_decimals=amount_decimals,subtotal_decimals=amount_decimals,total_decimals=amount_decimals)
+        for key,value in [('unit_price_decimals',unit_price_decimals),('subtotal_decimals',subtotal_decimals),('total_decimals',total_decimals)]:
+            if isinstance(value,int):statement[key]=value
         source.ensure_export_stamp(statement,expected_stamp)
         if not statement['rows']:raise HTTPException(422,f"{board['name']}没有项目")
         statements.append(statement)

@@ -1,4 +1,4 @@
-import {formatFinanceMoney,formatFinanceAmount} from './financeAmountDisplay.js'
+import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice,formatFinanceTaxPrice} from './financeAmountDisplay.js'
 import {combinedRateTotals,meaningfulRates,hasOvertimeContent} from './interpretationRateGroups.js'
 import {taxPriceForm,taxPricePayload,taxPriceSummary} from './taxPrices.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
@@ -76,8 +76,8 @@ export function interpretationFinanceTotals(draft,basis=draft?.settlement.tax_ba
   return Object.fromEntries(Object.entries(result).map(([code,cents])=>[code,quotationMoney(cents)]))
 }
 export function interpretationUnitPrice(row,module='interpretation'){
-  return taxPriceSummary(row.taxPrices||row.tax_prices,row.currency,row.unit,false,value=>formatFinanceAmount(value,module))
-    || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${formatFinanceAmount(row.amount,module)}/${row.unit}` : '待填写单价')
+  return taxPriceSummary(row.taxPrices||row.tax_prices,row.currency,row.unit,false,value=>formatFinanceUnitPrice(value,module))
+    || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${formatFinanceUnitPrice(row.amount,module)}/${row.unit}` : '待填写单价')
 }
 
 export function interpretationWorkload(row){
@@ -87,7 +87,7 @@ export function interpretationWorkload(row){
 }
 
 export function financeSummary(data={},module='interpretation'){
-  const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,amount=>formatFinanceAmount(amount,module))
+  const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,module,key))
   const rates=(data.rates||[]).map(row=>{
     const totals=priceSummary(row.taxPrices||row.tax_prices,row.currency).split('\n').filter(line=>line.includes('总价：'))
     return [row.direction,interpretationUnitPrice(row,module),`工作量：${interpretationWorkload(row)}`,...totals].join('\n')

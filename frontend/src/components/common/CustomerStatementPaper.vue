@@ -39,13 +39,13 @@
             <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="showQuantity&&row.quantity!=null">{{row.quantity}}<br v-if="showBasis" /></template><template v-if="showBasis">{{statementBasis(row.basis)}}</template></td>
             <td v-if="showUnitPrice">
               <template v-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
-                {{row.unit_price==null?'-':`${row.currency} ${formatFinanceAmount(row.unit_price,statement.module||'translation',3)}`}}
+                {{row.unit_price==null?'-':`${row.currency} ${formatFinanceUnitPrice(row.unit_price,statement.module||'translation')}`}}
                 <small v-if="row.direction_detail&&row.unit_price!=null&&Number(row.unit_size)!==1">（每{{Number(row.unit_size)}}计价）</small>
                 <small v-if="mixedTax">（{{row.unit_label}}）</small>
               </template>
             </td>
             <td>
-              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${row.currency} ${formatFinanceAmount(row.subtotal,statement.module||'translation')}`}}
+              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${row.currency} ${formatFinanceSubtotal(row.subtotal,statement.module||'translation')}`}}
               <small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small>
               <div v-if="row.direction_count">{{row.direction_count}} 个方向合计</div>
               <div v-if="row.direction_parent_summary">不计入合计</div>
@@ -62,7 +62,7 @@
   </article>
 </template>
 <script setup>
-import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
+import {formatFinanceAmount,formatFinanceUnitPrice,formatFinanceSubtotal} from '@/utils/financeAmountDisplay'
 import {computed,reactive,watch} from 'vue'
 import {ElInput as PlainInput} from 'element-plus'
 import {statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'

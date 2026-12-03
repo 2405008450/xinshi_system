@@ -28,12 +28,14 @@ import ProjectCustomerFinanceEditor from '@/components/common/ProjectCustomerFin
 import {useTableColumns} from '@/composables/useTableColumns'
 import {getProjectCustomerFinancePage} from '@/api/projectCustomerFinance'
 import {getProjectStatusLabel} from '@/utils/projectStatus'
-import {taxPriceSummary} from '@/utils/taxPrices'
+import {taxPriceSummary as rawTaxPriceSummary} from '@/utils/taxPrices'
+import {formatFinanceTaxPrice,formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {annotationProjectTypeOptions} from '@/utils/annotationCatalog'
 import {settlementLabel} from '@/utils/talentSettlement'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 const props=defineProps({module:{type:String,required:true},clientId:{type:[String,Number],default:''},clientScope:Boolean})
+const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 const moduleLabel=computed(()=>props.module==='annotation'?'标注':'招聘')
 const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',label:'项目名称',width:220},{key:'client_name',label:'客户',width:150},{key:'project_status',label:'项目状态',width:150},{key:'unit_prices',label:'客户单价（按税口径）',width:300},{key:'totals_excl_tax',label:'不含税总价',width:170},{key:'totals_incl_tax',label:'含税总价',width:170}]
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(`${props.module}-customer-finance`,columns,columns.map(row=>row.key))
@@ -42,7 +44,7 @@ const canWrite=hasPermission('projects:write'),editor=ref(),filters=reactive({ke
 useFilterSession("views/project/ProjectCustomerFinance.vue", { filters, page })
 
 let controller,sequence=0,timer,activated=false
-const formatAmounts=value=>Object.entries(value||{}).map(([currency,amount])=>`${currency} ${amount}`).join('\n')||'-'
+const formatAmounts=value=>formatFinanceMoney(value,props.module,'-')
 function cell(row,key){if(key==='project_status')return getProjectStatusLabel(props.module,row[key]);if(key.startsWith('totals_'))return formatAmounts(row[key]);if(key==='unit_prices')return props.module==='annotation'?(row.prices||[]).map(price=>`${settlementLabel(annotationProjectTypeOptions,price.project_type)}：${taxPriceSummary(price.tax_prices,price.currency,price.unit,false)||`原单价（税口径未确认）${price.currency} ${price.amount}/${price.unit}`}`).join('\n')||'-':taxPriceSummary(row.tax_prices,row.currency,'',false)||(row.legacy_amount!=null?`原服务费用（税口径未确认）${row.currency} ${row.legacy_amount}`:'-');return row[key]||'-'}
 async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';try{const data=await getProjectCustomerFinancePage(props.module,{client_id:props.clientId||undefined,keyword:filters.keyword,skip:(page.value-1)*limit.value,limit:limit.value},{signal:controller.signal});if(seq!==sequence)return;rows.value=data.items||[];total.value=data.total||0;totalsExcl.value=data.totals_excl_tax||{};totalsIncl.value=data.totals_incl_tax||{};missingTotals.value=data.missing_totals||{};const last=Math.max(1,Math.ceil(total.value/limit.value));if(page.value>last){page.value=last;await load()}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'客户财务加载失败')}finally{if(seq===sequence)loading.value=false}}
 function search(){clearTimeout(timer);page.value=1;void load()}

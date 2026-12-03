@@ -3350,6 +3350,8 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 ### 单据来稿日期调整与工作量显示（2026-12-03）
 
+金额展示进一步拆分为 `unit_price_decimals`（单价，默认3）、`subtotal_decimals`（小计，默认2）、`total_decimals`（总价及其他金额，默认2），均允许0至6位并使用ROUND_HALF_UP；各项目类型分别保存浏览器偏好。旧数字型偏好迁移为小计和总价位数，单价取3；旧 `amount_decimals` 参数继续作为小计／总价的兼容默认。单据快照及Excel／PDF接口支持独立位数，保留原始单价、数量及金额，不回写业务计费数据；无需结构迁移。
+
 四类普通对账单及特殊结算沿用既有单据JSON：行字段 `received_date` 可局部调整，修改日期必须提供非空 `received_date_reason`（最多500字）。调整事由随日期显示在单据、Excel和PDF中；原项目信息不回写。直接编辑与单行编辑均在服务端验证日期、事由，并沿用原修订锁及修改前后审计记录。已保存的事由不能清空而失去调整依据。
 
 单据级 `workload_display` 为all（默认，数字及统计方式）、quantity（仅数字）、basis（仅统计方式）、hidden（均不显示）。笔译保存于board.fields，其他三类保存在board.statement；预览、打印、Excel和PDF统一使用该值，仅控制工作量单元格显示，不改变数量、计价方式、单价、小计或合计。无需结构迁移。

@@ -65,6 +65,11 @@ def test_other_modules_date_and_workload_modes_persist_without_project_changes(e
         result=write('edit_header',{'workload_display':'basis'},result['revision'])
         assert result['documents'][0]['statement']['workload_display']=='basis'
         assert result['history'][0]['action']=='edit_header' and project.project_name==project_before
+        exported=service.export(project.id,'b',format='excel',db=db,user=actor,unit_price_decimals=4,subtotal_decimals=0,total_decimals=3)
+        sheet=load_workbook(BytesIO(exported.body)).active
+        assert sheet['E6'].value=='CNY 10.0000'
+        assert sheet['F6'].value=='CNY 10'
+        assert sheet['F7'].value=='CNY 10.000'
     finally:sources.MODULE.reset(token)
 
 

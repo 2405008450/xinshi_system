@@ -8,6 +8,7 @@
 </template>
 <script setup>
 import {computed} from 'vue'
+import {formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import {settlementCurrencyOptions as currencies} from '@/utils/talentSettlement'
 import {WORD_COUNT_METRICS} from '@/utils/wordCountMatrix'
@@ -16,7 +17,7 @@ import CustomerQuantityBasisSelect from '@/components/common/CustomerQuantityBas
 const props=defineProps({amount:{type:[Number,String],default:null},currency:{type:String,default:'CNY'},unitSize:{type:[Number,String],default:1000},metricType:{type:String,default:'words'},taxLabel:{type:String,default:''},readonly:Boolean,disabled:Boolean,selectableMetric:Boolean,matrix:Object})
 const emit=defineEmits(['update:amount','update:currency','update:unitSize','update:metricType','change'])
 const metricLabel=computed(()=>WORD_COUNT_METRICS.find(item=>item.key===props.metricType)?.shortLabel||'字数')
-const amountText=computed(()=>props.amount==null?'-':Number(props.amount).toLocaleString('zh-CN',{maximumFractionDigits:4}))
+const amountText=computed(()=>formatFinanceUnitPrice(props.amount))
 const unitText=computed(()=>selectableMode(props.metricType)?basisLabel(props.metricType):`${props.unitSize||1}${metricLabel.value}（历史客户口径）`)
 const selectableMode=mode=>String(mode).startsWith('customer_auto')||String(mode).startsWith('company_')
 const sizes=computed(()=>[...new Set([1,1000,Number(props.unitSize)||1])].sort((a,b)=>a-b))

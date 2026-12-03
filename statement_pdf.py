@@ -126,7 +126,9 @@ def pdf_bytes(statements):
         meta.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'BOTTOM'),('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0)]));story.extend([meta,Spacer(1,3*mm)])
         customer_order=any(str(row.get('customer_order_no') or '').strip() for row in data['rows'])
         origin=any(row.get('origin_client_id') or row.get('origin_client_name') for row in data['rows'])
-        decimals=data.get('amount_decimals',2)
+        decimals=data.get('total_decimals',data.get('amount_decimals',2))
+        unit_decimals=data.get('unit_price_decimals',3)
+        subtotal_decimals=data.get('subtotal_decimals',data.get('amount_decimals',2))
         show_unit = statement_has_unit_column(data['rows'])
         mixed_tax = '按项目' in tax_label(data)
         show_sub=data.get('sub_client_display')=='column'
@@ -141,13 +143,13 @@ def pdf_bytes(statements):
         cells=[[paragraph(label,'heading') for label in headings]]
         for row in data['rows']:
             basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
-            unit=statement_unit_amount(row,mixed_tax,decimals)
+            unit=statement_unit_amount(row,mixed_tax,unit_decimals)
             fixed = is_fixed_statement_row(row)
             remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row.get('remarks') or '')
             values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[received_date_text(row),row['project_name'],row['language_pair'],workload_text(row,data)]
             if show_unit:
                 values.append('' if fixed or row.get('direction_parent_summary') else unit)
-            values.extend([statement_amount(row,mixed_tax,decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
+            values.extend([statement_amount(row,mixed_tax,subtotal_decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
             cells.append([paragraph(value,'date' if column==int(origin)+int(customer_order) else 'cell') for column,value in enumerate(values)])
         label_width=document.width*sum(weights[:-trailing_columns])/sum(weights)-12
         summary=LongTable([[paragraph('账单日期：'+(data.get('issue_date') or '—'),'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label')]],colWidths=[label_width*.6,label_width*.4])

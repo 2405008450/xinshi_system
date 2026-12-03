@@ -897,7 +897,8 @@ def statement_amount(row, mixed_tax=False,decimals=None):
 
 
 def statement_money(value,decimals=2):
-    return format(Decimal(str(value)).quantize(Decimal(1).scaleb(-decimals),rounding=ROUND_HALF_UP),f'.{decimals}f')
+    rounded=Decimal(str(value)).quantize(Decimal(1).scaleb(-decimals),rounding=ROUND_HALF_UP)
+    return format(abs(rounded) if rounded==0 else rounded,f'.{decimals}f')
 
 
 def statement_unit_amount(row, mixed_tax=False,decimals=3):
@@ -920,7 +921,9 @@ def write_excel_sheet(sheet,data):
     from project_export_excel import _safe_text
     has_customer_order=any(str(row.get('customer_order_no') or '').strip() for row in data['rows'])
     has_origin=any(row.get('origin_client_id') or row.get('origin_client_name') for row in data['rows'])
-    decimals=data.get('amount_decimals',2)
+    decimals=data.get('total_decimals',data.get('amount_decimals',2))
+    unit_decimals=data.get('unit_price_decimals',3)
+    subtotal_decimals=data.get('subtotal_decimals',data.get('amount_decimals',2))
     show_unit = statement_has_unit_column(data['rows'])
     mixed_tax = '按项目' in tax_label(data)
     show_sub=data.get('sub_client_display')=='column'
@@ -953,12 +956,12 @@ def write_excel_sheet(sheet,data):
     sheet.append((['原客户'] if has_origin else [])+(['客户单号'] if has_customer_order else [])+headings+(['子客户名称'] if show_sub else [])+['备注'])
     for row in data['rows']:
         workload=workload_text(row,data)
-        unit=statement_unit_amount(row,mixed_tax,decimals)
+        unit=statement_unit_amount(row,mixed_tax,unit_decimals)
         fixed = is_fixed_statement_row(row)
         values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[received_date_text(row),row['project_name'],row['language_pair'],workload]
         if show_unit:
             values.append(None if fixed or row.get('direction_parent_summary') else unit)
-        values.append(statement_amount(row,mixed_tax,decimals))
+        values.append(statement_amount(row,mixed_tax,subtotal_decimals))
         if show_sub:values.append(row.get('sub_client_name') or '')
         values.extend([ ('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row['remarks'] or '')])
         sheet.append(['-' if value=='-' else _safe_text(value) for value in values])

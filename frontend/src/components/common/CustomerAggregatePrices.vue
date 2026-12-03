@@ -6,8 +6,8 @@
         {{price.languagePair}} · {{price.pricingMode==='fixed'?'固定收费':metricName(price.quantityMetric)}}
       </component>
       <div class="aggregate-price-content">
-        <span v-if="price.pricingMode==='fixed'">不含税 {{price.fixedExclTotal??'待填写'}}／含税 {{price.fixedInclTotal??'待填写'}} {{price.currency}}</span>
-        <span v-else>{{taxPriceSummary(price.taxPrices,price.currency,`${price.unitSize||1}${metricName(price.quantityMetric)}`,false)||'单价待填写'}}</span>
+        <span v-if="price.pricingMode==='fixed'">不含税 {{formatFinanceAmount(price.fixedExclTotal,'translation',2,'待填写')}}／含税 {{formatFinanceAmount(price.fixedInclTotal,'translation',2,'待填写')}} {{price.currency}}</span>
+        <span v-else>{{taxPriceSummary(price.taxPrices,price.currency,`${price.unitSize||1}${metricName(price.quantityMetric)}`,false,value=>formatFinanceUnitPrice(value))||'单价待填写'}}</span>
         <small v-if="price.quantity!=null">累计数量：{{price.quantity}} {{metricName(price.quantityMetric)}}</small>
         <details v-if="compact && price.sourceOrders?.length" @toggle="openedSources[index]=$event.target.open">
           <summary>来源 {{price.sourceOrders.length}} 个订单</summary>
@@ -23,6 +23,7 @@
 </template>
 <script setup>
 import {ref} from 'vue'
+import {formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {metricName} from '@/utils/translationQuantityBasis'
 import {taxPriceSummary} from '@/utils/taxPrices'
 defineProps({prices:Array,compact:Boolean,canEdit:{type:Boolean,default:true}})
