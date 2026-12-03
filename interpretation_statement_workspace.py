@@ -251,8 +251,10 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
         elif action=='edit_row':
             line=next((line for line in board['statement']['rows'] if line['line_id']==details.get('row_id')),None)
             if line is None:raise HTTPException(404,'项目行不存在')
+            from statement_row_presentation import validate_date_change
+            validate_date_change(line,details.get('fields',{}))
             for key,value in details.get('fields',{}).items():
-                if key not in ('project_name','remarks','subtotal'):raise HTTPException(422,'不能修改该字段')
+                if key not in ('received_date','received_date_reason','project_name','remarks','subtotal'):raise HTTPException(422,'不能修改该字段')
                 if key=='subtotal':
                     if value is None:line[key]=None;continue
                     try:value=format(Decimal(str(value)).quantize(Decimal('.01')),'.2f')
@@ -284,7 +286,10 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                     payload=deepcopy(storage.payload if storage else {})
             for key,value in details.items():
                 if key=='subject_key':continue
-                if key not in ('company','title','issue_date','bank_name','account_name','account_number'):raise HTTPException(422,'抬头字段无效')
+                if key not in ('company','title','issue_date','bank_name','account_name','account_number','workload_display'):raise HTTPException(422,'抬头字段无效')
+                if key=='workload_display':
+                    from statement_row_presentation import WORKLOAD_MODES
+                    if not isinstance(value,str) or value not in WORKLOAD_MODES:raise HTTPException(422,'工作量显示方式无效')
                 if not isinstance(value,str) or len(value)>500:raise HTTPException(422,'抬头内容过长')
                 if subject_key and key in ('company','bank_name','account_name','account_number'):continue
                 if mode!='special' and key=='company' and value!=board['statement'].get('company'):

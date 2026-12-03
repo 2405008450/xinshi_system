@@ -131,7 +131,8 @@ def pdf_bytes(statements):
         mixed_tax = '按项目' in tax_label(data)
         show_sub=data.get('sub_client_display')=='column'
         trailing_columns=3 if show_sub else 2
-        headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['来稿日期','项目名称','翻译方向','工作量（计价方式）']
+        from statement_row_presentation import workload_heading,workload_text,received_date_text
+        headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['来稿日期','项目名称','翻译方向',workload_heading(data)]
         if data.get('module') == 'interpretation':
             offset = int(origin) + int(customer_order)
             headings[offset:offset + 3] = ['订单日期', '项目名称', '口译方向']
@@ -143,7 +144,7 @@ def pdf_bytes(statements):
             unit=statement_unit_amount(row,mixed_tax,decimals)
             fixed = is_fixed_statement_row(row)
             remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row.get('remarks') or '')
-            values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[str(row.get('received_date') or '-'),row['project_name'],row['language_pair'],str(row['quantity'])+'\n'+basis if row.get('quantity') is not None else basis]
+            values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[received_date_text(row),row['project_name'],row['language_pair'],workload_text(row,data)]
             if show_unit:
                 values.append('' if fixed or row.get('direction_parent_summary') else unit)
             values.extend([statement_amount(row,mixed_tax,decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])

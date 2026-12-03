@@ -1,6 +1,12 @@
 const image=(name,caption)=>({src:`/help/20261203/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 
 export const financeAlignedHelp=[
+ {id:'finance-statement-date-workload',group:'对账与结算',title:'调整来稿日期、填写事由与工作量显示',images:[image('statement-date-editor-0','笔译放大编辑中调整日期并填写事由'),image('statement-business-date-editor','口译、标注、招聘共用单内日期编辑结构'),image('statement-date-editor-1','特殊结算的单内日期编辑'),image('statement-date-reason-0','普通对账单：调整后的来稿日期及事由'),image('statement-date-reason-1','特殊结算：独立调整单内来稿日期并显示事由'),image('statement-workload-display-0','工作量仅显示统计方式，隐藏数字'),image('statement-workload-display-1','特殊结算同样可切换工作量显示')],steps:[
+  '普通对账单及特殊结算生成后，有内容修改权限时可在笔译账单点击放大／直接编辑。直接调整来稿日期，并在该日期下方填写来稿日期调整事由；口译、标注、招聘在项目明细／增删操作中点击编辑，调整日期并填写事由。',
+  '日期调整事由必填，最多500字。保存时核对确认信息；调整后的日期及事由显示在本份单据、打印、Excel和PDF中，修改记录保留前后内容。单内日期调整不回写源项目或其他独立单据。',
+  '每份账单工具栏的工作量显示可选数字及统计方式（默认）、仅数字（隐藏统计方式）、仅统计方式（隐藏数字）或均不显示。确认后保存到该单据，重新打开仍保留选择，预览与导出一致。',
+  '工作量显示开关只控制可见内容，原数量、统计方式及金额保留，单价、小计、合计不会随隐藏操作改变。',
+ ]},
  {id:'finance-settings-window',group:'财务设置',title:'设置大窗口与金额小数位数',images:[image('finance-settings-collapsed','点击财务设置打开大窗口，各类设置默认折叠'),image('finance-amount-four-defaults','金额设置：四类项目默认两位，统一四舍五入'),image('statement-amount-precision-sync','客户管理的对账单中调整金额位数，同步财务金额显示')],steps:[
   '点击财务管理右上角设置，打开财务设置大窗口。发票设置、对账单设置、收款账户管理、开票接收人、说明默认显示和金额小数点位数设置分别折叠，点击标题展开；权限管理仅向有管理权限的账号显示。重新打开时恢复全部折叠。',
   '直接在展开区域调整，使用该区域的保存按钮。收起区域会保留尚未保存的输入；关闭大窗口时，有未保存修改会提示放弃修改或继续编辑。各类设置仍按原有权限保存，打开窗口不会自动保存。',

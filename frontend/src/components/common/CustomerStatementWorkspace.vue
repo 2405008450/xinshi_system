@@ -79,10 +79,11 @@
             </details>
             <div v-if="!deleteMode" class="statement-board-actions">
               <el-button @click="previewBoard=board">对账单预览</el-button>
-              <template v-if="!standardStatement">
+              <div style="display:contents">
                 <el-button type="primary" plain @click="openInline(board)">{{canEditContent?'放大 / 直接编辑':'放大查看'}}</el-button>
                 <el-button :disabled="!canEditContent" @click="editHeader(board)">修改抬头 / 账户 / 印章</el-button>
-              </template>
+                <span>工作量显示</span><StatementWorkloadDisplaySelect :model-value="board.statement.workload_display" :disabled="!canEditContent" @update:model-value="value=>mutate('edit_board',{board_id:board.id,fields:{workload_display:value}},'保存本份对账单的工作量显示方式？预览及导出同步，金额不变。')" />
+              </div>
               <el-dropdown v-if="state.private_settings_available" trigger="click" :disabled="!canChangeCompany" @command="subject=>changeCompany(board,subject)">
                 <el-button :disabled="!canChangeCompany">对账单主体：{{statementCompanyLabel(board)}} ▾</el-button>
                 <template #dropdown>
@@ -109,7 +110,7 @@
             <div v-if="!deleteMode" class="statement-board-actions"><StatementFileDrag :client-id="state.client_id" :board-id="board.id" :revision="state.revision" :mode="mode" :settlement-scope="settlementScope" :name="`${board.statement.client_name}-${board.name}`" :disabled="saving||!board.statement.rows.length" :print-html="()=>filePrintHtml(board.id)" /></div>
             <p class="statement-system-meta">客户编号：{{board.statement.client_code||'—'}}（仅系统可见）</p>
             <StatementPendingNotice :statement="board.statement" />
-            <div class="statement-board-content" @click="clickBoard($event,board)"><CustomerStatementPaper :can-open-order="settlementScope!=='special'" :statement="board.statement" :interactive="!deleteMode" :can-write="canWrite&&!saving&&!deleteMode" :can-edit="canEditContent&&!standardStatement" :can-edit-notes="canEditContent&&!saving&&!deleteMode" :selected="selected" @customer-note="(row,value)=>saveCustomerNote(board,row,value)" @task-pointer="startTaskPointer" @task-drag="startNativeTaskDrag" @dragend="stopTaskPointer" @select="selectTasks" @edit="openInline(board)" @open-order="openOrder" /></div>
+            <div class="statement-board-content" @click="clickBoard($event,board)"><CustomerStatementPaper :can-open-order="settlementScope!=='special'" :statement="board.statement" :interactive="!deleteMode" :can-write="canWrite&&!saving&&!deleteMode" :can-edit="canEditContent" :can-edit-notes="canEditContent&&!saving&&!deleteMode" :selected="selected" @customer-note="(row,value)=>saveCustomerNote(board,row,value)" @task-pointer="startTaskPointer" @task-drag="startNativeTaskDrag" @dragend="stopTaskPointer" @select="selectTasks" @edit="openInline(board)" @open-order="openOrder" /></div>
           </section>
         </div>
       </div>
@@ -134,7 +135,7 @@
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editType==='row'?'修改对账单项目':'修改对账单内容'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editBody"><AppForm ref="editForm" :model="draft" label-position="top" :disabled="saving">
         <el-form-item v-if="editType==='row'" label="订单号"><ReadonlyField :model-value="editingRow?.order_no" source="auto" /></el-form-item>
-        <div class="statement-edit-grid"><el-form-item v-for="field in editingFields" :key="field.key" :label="field.label" :prop="field.key" :rules="field.required?[{required:true,message:`请填写${field.label}`,trigger:'change'}]:[]">
+        <div class="statement-edit-grid"><el-form-item v-for="field in editingFields" :key="field.key" :label="field.label" :prop="field.key" :rules="field.required?[{required:true,whitespace:true,message:`请填写${field.label}`,trigger:'change'}]:[]">
           <template v-if="field.key==='stamp_image'"><img :src="draft.stamp_image" class="statement-edit-stamp" alt="印章预览" /><input type="file" accept="image/png,image/jpeg,image/webp" @change="selectStamp" /></template>
           <el-switch v-else-if="field.key==='tax_included'" v-model="draft.tax_included" active-text="含税" inactive-text="不含税" />
           <el-date-picker v-else-if="field.key==='received_date'" v-model="draft[field.key]" type="date" value-format="YYYY-MM-DD" />
@@ -199,6 +200,7 @@
   </section>
 </template>
 <script setup>
+import StatementWorkloadDisplaySelect from './StatementWorkloadDisplaySelect.vue'
 import FinanceAmountPrecisionSelect from './FinanceAmountPrecisionSelect.vue'
 import {financeAmountDigits} from '@/utils/financeAmountDisplay'
 import {statementPresentation} from '@/utils/statementPresentation'
@@ -251,7 +253,7 @@ function closeGenerationProgress(){
   window.dispatchEvent(new CustomEvent('translation-statements-changed',{detail:{clientId:state.value?.client_id}}))
 }
 
-const standardStatement=computed(()=>props.settlementScope==='standard')
+
 function scrollBoard(event){
   if(event.ctrlKey||event.shiftKey||Math.abs(event.deltaX)>Math.abs(event.deltaY))return
   const target=event.currentTarget.querySelector('.statement-board-content')
@@ -540,7 +542,7 @@ function endBoard() {
 const previewBoard=ref(null)
 const inlineVisible=ref(false),inlineBoard=ref(null)
 let inlineRevision=0
-function openInline(board){if(standardStatement.value||deleteMode.value||saving.value||inlineVisible.value)return;inlineBoard.value=board;inlineRevision=state.value.revision;error.value='';inlineVisible.value=true}
+function openInline(board){if(deleteMode.value||saving.value||inlineVisible.value)return;inlineBoard.value=board;inlineRevision=state.value.revision;error.value='';inlineVisible.value=true}
 async function changeCompany(board,subject){
   if(!canChangeCompany.value)return
   const changed=await mutate('change_company_subject',{board_id:board.id,subject_key:subject},props.settlementScope==='special'?`用${companySubjects[subject]}的最新设置更新本份对账单的公司名称、收款账户和印章？`:`将对应客户或子客户的对账单主体同步为${companySubjects[subject]}，同步开票主体和财务表单，并按最新设置更新其对账单的公司名称、收款账户和印章？`)
@@ -553,13 +555,14 @@ async function saveInline(data){
 }
 const editVisible=ref(false),editType=ref('row'),editingBoard=ref(),editingRow=ref(),draft=reactive({}),editForm=ref(),editBody=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editBody)
-const rowFields=[{key:'received_date',label:'来稿日期'},{key:'project_name',label:'项目名称'},{key:'language_pair',label:'翻译方向'},{key:'quantity',label:'工作量'},{key:'basis',label:'计价方式'},{key:'unit_price',label:'单价'},{key:'unit_size',label:'单价对应数量（每多少单位）'},{key:'unit_label',label:'单价口径文案'},{key:'currency',label:'货币',required:true},{key:'subtotal',label:'小计'},{key:'remarks',label:'备注',multiline:true}]
+const rowFields=[{key:'received_date',label:'来稿日期'},{key:'received_date_reason',label:'来稿日期调整事由（显示在单据中）',multiline:true},{key:'project_name',label:'项目名称'},{key:'language_pair',label:'翻译方向'},{key:'quantity',label:'工作量'},{key:'basis',label:'计价方式'},{key:'unit_price',label:'单价'},{key:'unit_size',label:'单价对应数量（每多少单位）'},{key:'unit_label',label:'单价口径文案'},{key:'currency',label:'货币',required:true},{key:'subtotal',label:'小计'},{key:'remarks',label:'备注',multiline:true}]
 const headerFields=[{key:'name',label:'对账单名称',required:true},{key:'company',label:'公司抬头'},{key:'title',label:'对账单标题'},{key:'client_name',label:'客户名称'},{key:'client_code',label:'客户编号'},{key:'billing_label',label:'账单月份显示（留空按项目月份）'},{key:'issue_date',label:'账单日期'},{key:'tax_included',label:'金额口径标签（金额不自动换算）'},{key:'bank_name',label:'开户行'},{key:'account_name',label:'账户名'},{key:'account_number',label:'账号'},{key:'stamp_image',label:'印章图片'}]
 const fixedEditingRow=computed(()=>isFixedStatementRow(editingRow.value))
 const editingFields=computed(()=>{
   if(editType.value!=='row')return state.value?.private_settings_available?headerFields:headerFields.filter(field=>!['bank_name','account_name','account_number','stamp_image'].includes(field.key))
-  if(!fixedEditingRow.value)return rowFields
-  return rowFields.filter(field=>!['quantity','unit_price','unit_size'].includes(field.key)).map(field=>{
+  const fields=rowFields.map(field=>field.key==='received_date_reason'?{...field,required:(draft.received_date||'')!==(editingRow.value?.received_date||'')||Boolean(editingRow.value?.received_date_reason)}:field)
+  if(!fixedEditingRow.value)return fields
+  return fields.filter(field=>!['quantity','unit_price','unit_size'].includes(field.key)).map(field=>{
     if(field.key==='basis')return {...field,label:'工作量及计价方式',multiline:true}
     if(field.key==='subtotal')return {...field,label:'固定价格'}
     if(field.key==='unit_label')return {...field,label:'金额口径'}

@@ -908,6 +908,7 @@ def statement_unit_amount(row, mixed_tax=False,decimals=3):
 
 
 def write_excel_sheet(sheet,data):
+    from statement_row_presentation import workload_heading,workload_text,received_date_text
     from openpyxl.styles import Font, Alignment, Border, Side
     from openpyxl.drawing.image import Image as ExcelImage
     from openpyxl.utils import get_column_letter
@@ -937,6 +938,7 @@ def write_excel_sheet(sheet,data):
     headings = ['来稿日期','项目名称','翻译方向','工作量（计价方式）']
     if data.get('module') == 'interpretation':
         headings[:3] = ['订单日期', '项目名称', '口译方向']
+    headings[3]=workload_heading(data)
     headings.extend(['单价','小计'] if show_unit else ['固定价格'])
     if data.get('statement_number'):
         sheet.merge_cells(f'A4:{last_col}4')
@@ -945,17 +947,18 @@ def write_excel_sheet(sheet,data):
         sheet.append([])
     sheet.append((['原客户'] if has_origin else [])+(['客户单号'] if has_customer_order else [])+headings+(['子客户名称'] if show_sub else [])+['备注'])
     for row in data['rows']:
-        workload=(str(row['quantity'])+'\n' if row['quantity'] is not None else '')+re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row['basis'])
+        workload=workload_text(row,data)
         unit=statement_unit_amount(row,mixed_tax,decimals)
         fixed = is_fixed_statement_row(row)
-        values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[row['received_date'],row['project_name'],row['language_pair'],workload]
+        values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[received_date_text(row),row['project_name'],row['language_pair'],workload]
         if show_unit:
             values.append(None if fixed or row.get('direction_parent_summary') else unit)
         values.append(statement_amount(row,mixed_tax,decimals))
         if show_sub:values.append(row.get('sub_client_name') or '')
         values.extend([ ('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row['remarks'] or '')])
         sheet.append(['-' if value=='-' else _safe_text(value) for value in values])
-        sheet.row_dimensions[sheet.max_row].height = max(46, 16*(workload.count('\n')+1+len(workload)//24)) if fixed else 46
+        date_lines=received_date_text(row).count('\n')+len(row.get('received_date_reason',''))//12
+        sheet.row_dimensions[sheet.max_row].height = max(46,16*(date_lines+1),16*(workload.count('\n')+1+len(workload)//24))
         if row.get('direction_count'):
             sheet.row_dimensions[sheet.max_row].height = max(46,16*(1+len(row['language_pair'])//14))
     total_row=sheet.max_row+1;sheet.merge_cells(start_row=total_row,start_column=1,end_row=total_row,end_column=3)

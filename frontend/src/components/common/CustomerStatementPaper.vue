@@ -15,27 +15,27 @@
     </div>
     <div class="statement-table-wrap"><table class="statement-table">
       <colgroup><col v-if="interactive" style="width:48px" /><col v-if="hasOrigin" :style="{width:columnWidth(24)}" /><col v-if="hasCustomerOrder" :style="{width:columnWidth(24)}" /><col v-for="(weight,key) in visibleColumnWeights" :key="key" :style="{width:columnWidth(weight)}" /></colgroup>
-      <thead><tr><th v-if="interactive" class="statement-ui">选择</th><th v-if="hasOrigin">原客户</th><th v-if="hasCustomerOrder">客户单号</th><th class="statement-date">{{statement.module==='interpretation'?'订单日期':'来稿日期'}}</th><th>项目名称</th><th>{{{interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[statement.module]||'翻译方向'}}</th><th>工作量（计价方式）</th><th v-if="showUnitPrice">单价</th><th>{{showUnitPrice?'小计':'固定价格'}}</th><th v-if="showSubClient">子客户名称</th><th>备注</th></tr></thead>
+      <thead><tr><th v-if="interactive" class="statement-ui">选择</th><th v-if="hasOrigin">原客户</th><th v-if="hasCustomerOrder">客户单号</th><th class="statement-date">{{statement.module==='interpretation'?'订单日期':'来稿日期'}}</th><th>项目名称</th><th>{{{interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[statement.module]||'翻译方向'}}</th><th>{{workloadHeading}}</th><th v-if="showUnitPrice">单价</th><th>{{showUnitPrice?'小计':'固定价格'}}</th><th v-if="showSubClient">子客户名称</th><th>备注</th></tr></thead>
       <tbody>
         <tr v-for="(row,index) in statement.rows" :key="row._row_id||row.line_id" :draggable="interactive&&canWrite" :class="{'statement-reference':row.counted_in_total===false}" @dragstart="startTaskDrag($event,row)" @dblclick="interactive&&canEdit&&emit('edit',row)">
           <td v-if="interactive" class="statement-ui"><button v-if="canWrite" type="button" class="statement-task-handle" :aria-label="`拖动项目 ${row.order_no}`" title="拖到另一份对账单" @pointerdown.prevent.stop="emit('task-pointer',$event,row.task_ids)">⠿</button><el-checkbox :model-value="row.task_ids.every(id=>selected.includes(id))" :disabled="!canWrite" :aria-label="`选择项目 ${row.order_no}`" @change="emit('select',row.task_ids,$event)" /></td>
           <td v-if="hasOrigin">{{row.origin_client_name||statement.client_name}}</td>
           <template v-if="editable&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
             <td v-if="hasCustomerOrder"><StatementEditableCell v-model="row.customer_order_no" :label="`${row.order_no} 客户单号`" /></td>
-            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-model="row.received_date" :label="`${row.order_no} 来稿日期`" type="date" /></td>
+            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-model="row.received_date" :label="`${row.order_no} 来稿日期`" type="date" /><el-form-item :prop="`rows.${index}.received_date_reason`" label="来稿日期调整事由" label-position="top" class="statement-date-adjustment" :rules="dateReasonRules(row)"><PlainInput v-model="row.received_date_reason" type="textarea" :aria-label="`${row.order_no} 来稿日期调整事由`" :rows="2" maxlength="500" placeholder="调整日期时必填，并显示在对账单中" /></el-form-item></td>
             <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-if="!row.direction_detail" v-model="row.project_name" :label="`${row.order_no} 项目名称`" multiline /></td>
             <td><StatementEditableCell v-model="row.language_pair" :label="`${row.order_no} 翻译方向`" /></td>
-            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="!row.direction_detail"><StatementEditableCell v-if="!isFixedStatementRow(row)" v-model="row.quantity" :label="`${row.order_no} 工作量`" /><StatementEditableCell v-model="row.basis" :label="`${row.order_no} 工作量及计价方式`" multiline /></template></td>
+            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="!row.direction_detail"><StatementEditableCell v-if="showQuantity&&!isFixedStatementRow(row)" v-model="row.quantity" :label="`${row.order_no} 工作量`" /><StatementEditableCell v-if="showBasis" v-model="row.basis" :label="`${row.order_no} 工作量及计价方式`" multiline /></template></td>
             <td v-if="showUnitPrice"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
             <td><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
             <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td><span v-if="row.counted_in_total===false">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
           </template>
           <template v-else>
             <td v-if="hasCustomerOrder">{{row.customer_order_no||''}}</td>
-            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]" class="statement-date">{{row.received_date||'-'}}</td>
+            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]" class="statement-date">{{row.received_date||'-'}}<small v-if="row.received_date_reason" class="statement-date-reason">调整事由：{{row.received_date_reason}}</small></td>
             <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><button v-if="interactive&&canOpenOrder&&row.project_name" type="button" class="statement-order-link" :title="`编辑订单 ${row.order_no}`" @click.stop="emit('open-order',row)">{{row.project_name}}</button><template v-else>{{row.project_name}}</template></td>
             <td>{{row.language_pair}}</td>
-            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="row.quantity!=null">{{row.quantity}}<br /></template>{{statementBasis(row.basis)}}</td>
+            <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="showQuantity&&row.quantity!=null">{{row.quantity}}<br v-if="showBasis" /></template><template v-if="showBasis">{{statementBasis(row.basis)}}</template></td>
             <td v-if="showUnitPrice">
               <template v-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
                 {{row.unit_price==null?'-':`${row.currency} ${formatFinanceAmount(row.unit_price,statement.module||'translation',3)}`}}
@@ -63,9 +63,14 @@
 <script setup>
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed,reactive,watch} from 'vue'
+import {ElInput as PlainInput} from 'element-plus'
 import {statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './StatementEditableCell.vue'
 const showSubClient=computed(()=>props.statement.sub_client_display==='column')
+const showQuantity=computed(()=>!['basis','hidden'].includes(props.statement.workload_display))
+const showBasis=computed(()=>!['quantity','hidden'].includes(props.statement.workload_display))
+const workloadHeading=computed(()=>({quantity:'工作量',basis:'计价方式',hidden:'工作量'}[props.statement.workload_display]||'工作量（计价方式）'))
+const dateReasonRules=row=>[{required:Boolean((row.received_date||'')!==(row._original_received_date??row.received_date??'')||row._original_received_date_reason),validator:(_rule,value,callback)=>callback(((row.received_date||'')!==(row._original_received_date??row.received_date??'')||row._original_received_date_reason)&&!String(value||'').trim()?new Error('请填写来稿日期调整事由'):undefined),trigger:'blur'}]
 const hasCustomerOrder=computed(()=>props.statement.rows.some(row=>String(row.customer_order_no||'').trim()))
 const hasOrigin=computed(()=>props.statement.rows.some(row=>row.origin_client_id||row.origin_client_name))
 const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.rows.some(row=>!isFixedStatementRow(row)))
@@ -112,3 +117,7 @@ function startTaskDrag(event,row){if(!props.interactive||!props.canWrite){event.
 .statement-meta{align-items:flex-end}.statement-meta-billing{display:grid;justify-items:end;gap:5px;text-align:right}.statement-meta--editable .statement-meta-billing>span{display:flex;align-items:center;gap:6px}.statement-table td[rowspan]{vertical-align:middle}
 .statement-logo{position:absolute;top:20px;right:20px;max-width:128px;width:auto;max-height:54px;object-fit:contain}.statement-paper:has(.statement-logo) h2{padding-inline:140px;overflow-wrap:anywhere}
 </style>
+
+<style scoped>.statement-date-reason{display:block;white-space:normal;overflow-wrap:anywhere;font-size:11px;line-height:1.5;margin-top:4px}.statement-date :deep(.el-form-item){margin-bottom:0}</style>
+
+<style scoped>.statement-date-adjustment{display:block;margin:6px 0 0}.statement-date-adjustment :deep(.el-form-item__label){height:auto;line-height:1.4;white-space:normal;text-align:left;padding:0;margin:0 0 4px}.statement-date-adjustment :deep(.el-form-item__content){display:block;margin-left:0!important}.statement-date-adjustment :deep(textarea){font-size:12px;line-height:1.5}</style>

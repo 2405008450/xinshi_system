@@ -1,0 +1,35 @@
+"""单据局部日期调整及工作量显示；不修改源项目。"""
+from datetime import date
+import re
+from fastapi import HTTPException
+
+WORKLOAD_MODES={'all','quantity','basis','hidden'}
+
+
+def validate_date_change(row,fields):
+    if 'received_date' in fields and fields['received_date']:
+        value=fields['received_date']
+        try:
+            if not isinstance(value,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',value):raise ValueError()
+            date.fromisoformat(value)
+        except ValueError:raise HTTPException(422,'来稿日期格式应为YYYY-MM-DD，且为有效日期')
+    changed='received_date' in fields and (fields['received_date'] or '')!=(row.get('received_date') or '')
+    reason=fields.get('received_date_reason',row.get('received_date_reason',''))
+    if not isinstance(reason,str) or len(reason)>500:raise HTTPException(422,'来稿日期调整事由最多500字')
+    if (changed or row.get('received_date_reason')) and not reason.strip():raise HTTPException(422,'调整来稿日期必须填写事由，事由将显示在对账单中')
+    if 'received_date_reason' in fields:fields['received_date_reason']=reason.strip()
+
+
+def workload_heading(data):
+    return {'all':'工作量（计价方式）','quantity':'工作量','basis':'计价方式','hidden':'工作量'}.get(data.get('workload_display','all'),'工作量（计价方式）')
+
+
+def workload_text(row,data):
+    mode=data.get('workload_display','all')
+    quantity=str(row['quantity']) if row.get('quantity') is not None else ''
+    basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
+    return '\n'.join(value for value in [quantity if mode in ('all','quantity') else '',basis if mode in ('all','basis') else ''] if value)
+
+
+def received_date_text(row):
+    return (row.get('received_date') or '-')+ ('\n调整事由：'+row['received_date_reason'] if row.get('received_date_reason') else '')

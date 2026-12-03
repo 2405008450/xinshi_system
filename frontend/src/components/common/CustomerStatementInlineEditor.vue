@@ -3,12 +3,12 @@
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="`${canWrite?'对账单放大编辑':'对账单放大查看'} · ${board?.name||''}`" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div v-if="draft" ref="body">
       <CollapsibleHint><p class="inline-help">客户编号：{{draft.statement.client_code||'—'}}（仅系统可见）</p></CollapsibleHint>
-      <p v-if="canWrite" class="inline-help">点击账单内的文字或单元格直接修改。订单号不可修改；每项项目的“账单月份”可从 A 月改为 B 月，只改变对账单归属月份。保存时逐项记录修改前后内容，不改变项目数据。</p>
+      <p v-if="canWrite" class="inline-help">点击单元格修改。调整来稿日期时必须填写事由，事由显示在对账单及导出文件中。订单号不可修改；单内调整只影响本份对账单，保存时记录修改前后内容。</p>
       <p v-if="!canWrite" class="inline-help">当前未获该账单所涉及客户的内容修改授权，仅可查看。项目调配、合并与分拆请返回账单管理操作。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm ref="nameForm" :model="draft" label-position="top"><el-form-item label="对账单名称" prop="name" :rules="[{required:true,whitespace:true,message:'请填写对账单名称',trigger:'blur'}]"><el-input v-model="draft.name" :disabled="!canWrite||saving" maxlength="100" /></el-form-item></AppForm>
       <label v-if="canWrite && draft.statement.private_settings_available !== false" class="inline-stamp">更换印章<input type="file" accept="image/png,image/jpeg,image/webp" :disabled="saving" @change="selectStamp" /></label>
-      <fieldset :disabled="saving||!canWrite" class="inline-paper-fields"><CustomerStatementPaper :statement="draft.statement" :editable="canWrite" @open-order="emit('open-order',$event)" /></fieldset>
+      <AppForm ref="dateForm" :model="draft.statement"><fieldset :disabled="saving||!canWrite" class="inline-paper-fields"><CustomerStatementPaper :statement="draft.statement" :editable="canWrite" @open-order="emit('open-order',$event)" /></fieldset></AppForm>
       <CollapsibleHint><p class="inline-help">数量或单价与“小计”均可单独编辑，小计不会自动覆盖。改动后请核对合计。右上角的账单月份仅修改显示文案；跨月调整请返回对账单管理进行调配。</p></CollapsibleHint>
     </div>
     <template #footer><span class="inline-dirty">{{dirty?'有未保存修改':'当前无未保存修改'}}</span><el-button :disabled="saving" @click="close">关闭</el-button><el-button v-if="canWrite" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存修改并记录…</el-button></template>
@@ -26,7 +26,7 @@ import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 const props=defineProps({modelValue:Boolean,board:Object,canWrite:Boolean,saving:Boolean,error:String})
 const emit=defineEmits(['update:modelValue','save','open-order'])
-const body=ref(),nameForm=ref(),draft=ref(null)
+const body=ref(),nameForm=ref(),dateForm=ref(),draft=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 let baseline=null,signature=''
 const dirty=computed(()=>draft.value&&JSON.stringify(draft.value)!==signature)
@@ -34,6 +34,7 @@ watch(()=>props.modelValue,visible=>{
   if(!visible)return
   draft.value=JSON.parse(JSON.stringify(props.board))
   if(props.canWrite)draft.value.statement.rows=draft.value.statement.rows.flatMap(row=>row.direction_members||[row])
+  for(const row of draft.value.statement.rows){row._original_received_date=row.received_date||'';row._original_received_date_reason=row.received_date_reason||''}
   baseline=JSON.parse(JSON.stringify(draft.value))
   signature=JSON.stringify(draft.value)
   clearFieldSearch()
@@ -41,10 +42,11 @@ watch(()=>props.modelValue,visible=>{
 async function canClose(){if(props.saving)return false;if(!dirty.value)return true;try{await ElMessageBox.confirm('对账单有未保存修改，确定放弃？','关闭放大编辑',{type:'warning',confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'});return true}catch{return false}}
 async function close(){if(await canClose())emit('update:modelValue',false)}
 async function beforeClose(done){if(await canClose())done()}
-const rowKeys=['received_date','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks','billing_month']
+const rowKeys=['received_date','received_date_reason','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks','billing_month']
 const text=value=>String(value??'')
 async function save(){
   if(!await nameForm.value?.validate().catch(()=>false))return
+  if(!await dateForm.value?.validate().catch(()=>false))return
   const current=draft.value.statement,old=baseline.statement,fields={}
   if(draft.value.name!==baseline.name)fields.name=draft.value.name.trim()
   for(const key of ['company','title','client_name','client_code','stamp_image','tax_included','issue_date'])if(current[key]!==old[key])fields[key]=current[key]

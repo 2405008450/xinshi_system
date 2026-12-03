@@ -3347,3 +3347,13 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 既有工作区JSON扩展 `billing_periods: [{month, period_number}]` 与 `periods_merged`，无已有表结构变更。跨账期合并保留实际月份／期次配对，合并单及其每个项目关联原单账期的去重并集；项目金额不因多账期关联重复计算。子客户边界和已有付款保护继续生效。
 
 单据显示字段 `client_name_mode` 为full／short，默认full；`sub_client_display` 为hidden／header／column，默认header。输出保留原始名称副本，隐藏仅影响可见单据，不回写客户或项目。column模式在备注前加子客户名称列。`amount_decimals` 为0至6，默认2，导出按ROUND_HALF_UP显示单价、金额与合计，不改原始数值。四类项目显示位数按账号保存在浏览器偏好中，财务设置及客户管理对账单入口复用同一偏好；不新增金额字段或回填历史数据。
+
+### 单据来稿日期调整与工作量显示（2026-12-03）
+
+四类普通对账单及特殊结算沿用既有单据JSON：行字段 `received_date` 可局部调整，修改日期必须提供非空 `received_date_reason`（最多500字）。调整事由随日期显示在单据、Excel和PDF中；原项目信息不回写。直接编辑与单行编辑均在服务端验证日期、事由，并沿用原修订锁及修改前后审计记录。已保存的事由不能清空而失去调整依据。
+
+单据级 `workload_display` 为all（默认，数字及统计方式）、quantity（仅数字）、basis（仅统计方式）、hidden（均不显示）。笔译保存于board.fields，其他三类保存在board.statement；预览、打印、Excel和PDF统一使用该值，仅控制工作量单元格显示，不改变数量、计价方式、单价、小计或合计。无需结构迁移。
+
+### 项目日期调整（2026-12-03）
+
+复用 `project_operation_audit`，不新增表或列。`operation_type=order_no_change`、`operation_source=project_date_adjustment`；`previous_order_no`、`order_no` 保存前后订单号，`change_reason` 保存必填原因，操作人快照由登录账号带入，`occurred_at` 由服务端按 UTC+8 生成。`project_snapshot` 增加 `previous_project_date`、`project_date`（YYYY-MM-DD）、`root_project_id`，母订单调整时记录 `renamed_children` 的 ID 及前后编号；新增前调整使用 `adjusted_before_create=true`，随创建事务入库。项目日期取订单号日期，不改写实际 `created_at`。旧母订单号通过现有编号占用表保留，防止被后续项目重复使用。

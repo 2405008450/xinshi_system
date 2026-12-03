@@ -36,8 +36,8 @@ router=APIRouter(prefix='/translation-statement-workspaces',tags=['对账单编�
 read_access=require_permission('projects:read')
 write_access=require_permission('projects:write')
 MONTH=re.compile(source.MONTH)
-ROW_FIELDS={'customer_order_no','received_date','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks'}
-HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','logo_image','tax_included'}
+ROW_FIELDS={'customer_order_no','received_date','received_date_reason','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks'}
+HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','logo_image','tax_included','workload_display'}
 
 
 class StatementWorkspace(Base):
@@ -249,7 +249,7 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     subject_key=resolve_statement_subject(fields['company'],fields.get('subject_key'))
     company=statement_company_name(fields['company'],subject_key)
     return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
-                subject_key=subject_key,logo_image=fields.get('logo_image'),
+                subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
                 amount_decimals=fields.get('amount_decimals',2),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=period_label or fields.get('billing_label') or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,
@@ -1303,6 +1303,10 @@ def clean_fields(values,allowed):
             if not isinstance(value,bool):raise HTTPException(422,'税口径应为含税或不含税')
             result[key]=value
         elif key in ('stamp_image','logo_image'):result[key]=source.clean_stamp(value)
+        elif key=='workload_display':
+            from statement_row_presentation import WORKLOAD_MODES
+            if not isinstance(value,str) or value not in WORKLOAD_MODES:raise HTTPException(422,'工作量显示方式无效')
+            result[key]=value
         elif key=='currency':
             if not re.fullmatch(r'[A-Z]{3}',str(value)):raise HTTPException(422,'货币须为三位大写代码')
             result[key]=value
@@ -1344,6 +1348,8 @@ def edit_document(payload,data,mode):
                 if task_id in months and months[task_id]!=month:raise HTTPException(422,'同一项目的各行账单月份必须一致')
                 months[task_id]=month
         cleaned=clean_fields(values,ROW_FIELDS) if values else {}
+        from statement_row_presentation import validate_date_change
+        validate_date_change(line,cleaned)
         diff={key:{'before':line.get(key),'after':value} for key,value in cleaned.items()}
         if month is not None:diff['billing_month']={'before':line.get('billing_month'),'after':month}
         if cleaned:
@@ -1549,6 +1555,8 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
         visible=display_data(payload,board,mode,group_directions=False)['rows'];line=next((line for line in visible if line['_row_id']==row_id),None)
         if not line:raise HTTPException(409,'该项目已变化，请重新加载')
         values=clean_fields(data.get('fields',{}),ROW_FIELDS)
+        from statement_row_presentation import validate_date_change
+        validate_date_change(line,values)
         if 'remarks' in values:changes['customer_note_sync']=statement_notes.edit(db,user,payload,board['id'],row_id,values['remarks'],mode)
         for key,value in values.items():changes[key]={'before':line.get(key),'after':value}
         found=False
