@@ -39,6 +39,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,reactive,ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/api'
 import {notifyInvoiceParties} from '@/api/invoiceParties'
@@ -73,7 +74,7 @@ const blockedReason=computed(()=>{
 })
 const receivedRequest=computed(()=>Boolean(request.value?.has_received_request||request.value?.request_receipts?.[localStorage.getItem('user_id')]))
 const allInvoicesReady=computed(()=>Boolean(request.value?.snapshot.projects?.length)&&request.value.snapshot.projects.every(row=>request.value.invoices?.[row.id]?.invoice_status==='issued'&&request.value.invoices[row.id].proofs))
-const money=value=>Object.entries(value||{}).map(([code,total])=>code+' '+total).join(' / ')||'含税金额待补'
+const money=value=>formatFinanceMoney(value,props.module,'含税金额待补')
 const receiptText=values=>Object.values(values||{}).map(row=>row.name+' '+formatBusinessDateTime(row.at)).join('；')
 const path='/interpretation-customer-finance/invoice-requests'
 let loadController,sequence=0,submitKey='',submitSignature=''

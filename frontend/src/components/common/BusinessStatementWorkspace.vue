@@ -34,6 +34,7 @@
 </template>
 
 <script setup>
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -59,7 +60,7 @@ const manager=reactive({mode:props.query.client_manager?'name':props.query.only_
 const filters=reactive({months:[businessDateTimeInputValue().slice(0,7)],kind:'required',layout:'month',progress:'',client:''}),keyword=ref('')
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const visibleKinds=computed(()=>filters.kind==='both'?[true,false]:[filters.kind==='required'])
-const money=value=>Object.entries(value||{}).map(([code,total])=>code+' '+total).join(' / ')||'待填写'
+const money=value=>formatFinanceMoney(value,props.module)
 const progressLabel=value=>({not_started:'未开始',partial:'部分生成',generated:'已生成',unknown:'待核对'}[value])
 const groups=computed(()=>{
   const result=new Map()

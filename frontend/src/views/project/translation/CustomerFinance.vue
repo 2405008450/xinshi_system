@@ -582,6 +582,7 @@
 </template>
 
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -1097,7 +1098,7 @@ function setBillingMonth(month){
 function queueSearch(){clearTimeout(timer);controller?.abort();sequence++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function queueFilterSearch(value){clearTimeout(timer);controller?.abort();sequence++;if(!String(value||'').trim())search();else timer=setTimeout(search,400)}
 function resetSearch(){clearRowFilters();filters.clientOrderCount='';collapsedClients.value=[];filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';filters.keyword='';filters.projectStatus=[];filters.paymentStatus='';filters.statementRequired=[];filters.paymentMethod='';filters.billingPeriod=undefined;filters.pricingMode='';filters.client='';filters.subClient='';filters.month=props.initialMonth||'';filters.manager='';managerIds.value=[];managerScope.value=defaultManagerScope();resetManagerDraft();search()}
-const formatAmounts=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${Number(value).toFixed(2)}`).join('\n')||'-'
+const formatAmounts=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-'
 const languageDirections=value=>String(value||'').split('；').map(direction=>direction.trim()).filter(Boolean)
 function cell(row,key){
   if(key==='clientManager')return row.clientManager||'未分配'
@@ -1106,7 +1107,7 @@ function cell(row,key){
   if(key==='projectName')return row.sourceFileName||row.projectName||'-'
   if(key==='projectStatus')return getProjectStatusLabel('translation',row.projectStatus)
   if(key==='wordCount')return getWordCountSummary(row).primary
-  if(key==='totalInclTax')return formatAmounts(row.totalsInclTax);if(key==='totalPrice'||key==='adjustedTotal'){const values=key==='totalPrice'?row.totalsExclTax:row.adjustedTotals;return (Object.entries(values||{}).map(([currency,value])=>`${currency} ${Number(value).toFixed(2)}`).join('\n')||'-')+(row.incomplete?'\n待补录数量或单价':'')}
+  if(key==='totalInclTax')return formatAmounts(row.totalsInclTax);if(key==='totalPrice'||key==='adjustedTotal'){const values=key==='totalPrice'?row.totalsExclTax:row.adjustedTotals;return (Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-')+(row.incomplete?'\n待补录数量或单价':'')}
   return row[key]||'-'
 }
 const localTarget=ref(null),localPaymentParent=ref(null),linkedPaymentVisible=ref(false)

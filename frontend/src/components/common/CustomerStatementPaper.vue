@@ -37,13 +37,13 @@
             <td v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="row.quantity!=null">{{row.quantity}}<br /></template>{{statementBasis(row.basis)}}</td>
             <td v-if="showUnitPrice">
               <template v-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
-                {{row.unit_price==null?'-':`${row.currency} ${statementUnitPrice(row.unit_price)}`}}
+                {{row.unit_price==null?'-':`${row.currency} ${formatFinanceAmount(row.unit_price,statement.module||'translation',3)}`}}
                 <small v-if="row.direction_detail&&row.unit_price!=null&&Number(row.unit_size)!==1">（每{{Number(row.unit_size)}}计价）</small>
                 <small v-if="mixedTax">（{{row.unit_label}}）</small>
               </template>
             </td>
             <td>
-              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${row.currency} ${row.subtotal}`}}
+              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${row.currency} ${formatFinanceAmount(row.subtotal,statement.module||'translation')}`}}
               <small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small>
               <div v-if="row.direction_count">{{row.direction_count}} 个方向合计</div>
               <div v-if="row.direction_parent_summary">不计入合计</div>
@@ -53,15 +53,16 @@
         </tr>
         <tr v-if="!statement.rows.length"><td :colspan="(interactive?7:6)+Number(showUnitPrice)+Number(hasOrigin)+Number(hasCustomerOrder)">暂无项目，可从另一份对账单拖入</td></tr>
       </tbody>
-      <tfoot><tr><td class="statement-total-label" :colspan="(interactive?5:4)+Number(showUnitPrice)+Number(hasOrigin)+Number(hasCustomerOrder)"><div class="statement-total-summary"><span class="statement-issue-date">账单日期：<StatementEditableCell v-if="editable" v-model="statement.issue_date" label="账单日期" type="date" /><template v-else>{{statement.issue_date||'—'}}</template></span><span>{{statement.pending.length?'合计（已登记金额）':'合计'}}</span></div></td><td colspan="2"><div v-for="(amount,currency) in displayTotals" :key="currency">{{currency}} {{amount}}</div></td></tr></tfoot>
+      <tfoot><tr><td class="statement-total-label" :colspan="(interactive?5:4)+Number(showUnitPrice)+Number(hasOrigin)+Number(hasCustomerOrder)"><div class="statement-total-summary"><span class="statement-issue-date">账单日期：<StatementEditableCell v-if="editable" v-model="statement.issue_date" label="账单日期" type="date" /><template v-else>{{statement.issue_date||'—'}}</template></span><span>{{statement.pending.length?'合计（已登记金额）':'合计'}}</span></div></td><td colspan="2"><div v-for="(amount,currency) in displayTotals" :key="currency">{{currency}} {{formatFinanceAmount(amount,statement.module||'translation')}}</div></td></tr></tfoot>
     </table><img v-if="statement.rows.length && statement.stamp_image" class="statement-stamp" :src="statement.stamp_image" alt="对账单印章" /></div>
     <section v-if="statement.private_settings_available !== false" class="statement-account"><h4>收款账户信息</h4><p>开户行：<StatementEditableCell v-if="editable" v-model="statement.settings.bank_name" label="开户行" /><template v-else>{{statement.settings.bank_name}}</template></p><p>账户名：<StatementEditableCell v-if="editable" v-model="statement.settings.account_name" label="账户名" /><template v-else>{{statement.settings.account_name}}</template></p><p>账号：<StatementEditableCell v-if="editable" v-model="statement.settings.account_number" label="账号" /><template v-else>{{statement.settings.account_number}}</template></p></section>
     <p v-if="statement.pending.length" class="statement-incomplete">待补资料：{{statement.pending.join('；')}}</p>
   </article>
 </template>
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed,reactive,watch} from 'vue'
-import {statementUnitPrice,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
+import {statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './StatementEditableCell.vue'
 const hasCustomerOrder=computed(()=>props.statement.rows.some(row=>String(row.customer_order_no||'').trim()))
 const hasOrigin=computed(()=>props.statement.rows.some(row=>row.origin_client_id||row.origin_client_name))

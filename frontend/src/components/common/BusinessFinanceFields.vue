@@ -53,7 +53,7 @@
           </div>
           <TaxPriceFields v-model="price.taxPrices" :prefix="`rates.${index}.taxPrices`" />
           <div v-if="model.settlement.tax_basis==='legacy'" class="legacy-unit">
-            <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><ReadonlyField v-if="recruitment&&model.salary_pricing" :model-value="salaryUnit" source="auto" /><el-input-number v-else v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
+            <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><ReadonlyField v-if="recruitment&&model.salary_pricing" :model-value="formatFinanceAmount(salaryUnit,module)" source="auto" /><el-input-number v-else v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
           </div>
           <div class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
@@ -66,11 +66,11 @@
                 <div v-for="basis in taxBases" :key="basis.value" class="tax-total">
                   <h4 :class="{'total-filled':amounts(basis.value)[currency]!=null}">{{basis.label}}总价 <small>{{currency}}</small></h4>
                   <div class="total-inputs">
-                    <el-form-item label="自动计算" :data-dialog-field-search-label="basis.label+'自动计算总价'"><ReadonlyField :model-value="amounts(basis.value,false)[currency]??'待填写'" source="auto" /></el-form-item>
+                    <el-form-item label="自动计算" :data-dialog-field-search-label="basis.label+'自动计算总价'"><ReadonlyField :model-value="formatFinanceAmount(amounts(basis.value,false)[currency],module,2,'待填写')" source="auto" /></el-form-item>
                     <el-form-item label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="setAdjustment(currency,basis.key+'_discount',$event)" /></el-form-item>
                     <el-form-item label="调整后金额" :data-dialog-field-search-label="basis.label+'调整后总价'"><el-input-number :model-value="adjustmentNumber(currency,basis.key+'_amount')" :aria-label="currency+' '+basis.label+'调整后金额'" :min="0" :precision="2" :controls="false" placeholder="选填" @update:model-value="setAdjustment(currency,basis.key+'_amount',$event)" /></el-form-item>
                   </div>
-                  <small>结算总价：{{amounts(basis.value)[currency]??'待填写'}}</small>
+                  <small>结算总价：{{formatFinanceAmount(amounts(basis.value)[currency],module,2,'待填写')}}</small>
                 </div>
               </div>
             </div>
@@ -87,6 +87,7 @@
 </template>
 
 <script setup>
+import {formatFinanceMoney,formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
 import {interpretationCurrencies as currencies} from '@/utils/interpretationCustomerFinance'
@@ -109,7 +110,7 @@ watch(()=>props.project,()=>activeTab.value='order')
 const grouped=computed(()=>['monthly','sub_client','special'].includes(model.value.settlement.payment_method))
 const recruitment=computed(()=>props.module==='recruitment')
 const units=['个','条','份','页','字','次','人','秒','分钟','小时','天','月','周','项','其他']
-const money=value=>Object.entries(value||{}).map(([code,amount])=>code+' '+amount).join(' / ')||'待填写'
+const money=value=>formatFinanceMoney(value,props.module)
 const modeHints={individual:'每个项目单独结算。',monthly:'同客户、同月份项目合并制作对账单。',sub_client:'按当前子客户合并制作对账单。',special:'对账单保留独立设置，单内调整不回写项目收费。'}
 const salaryUnit=computed(()=>model.value.salary_basis==null||model.value.salary_multiplier==null?'待填写薪资及倍数':Number(model.value.salary_basis)*Number(model.value.salary_multiplier))
 const taxBases=computed(()=>[{key:'excl',value:'excl_tax',label:'不含税'},{key:'incl',value:'incl_tax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])

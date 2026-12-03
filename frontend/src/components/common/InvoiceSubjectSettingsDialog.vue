@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog
+  <FinanceSettingsPanel :embedded="embedded"
     :model-value="true"
     title="发票设置"
     width="min(720px, calc(100vw - 32px))"
@@ -19,15 +19,16 @@
       />
     </div>
     <template #footer><el-button @click="$emit('close')">关闭</el-button></template>
-  </DraggableFormDialog>
+  </FinanceSettingsPanel>
 </template>
 
 <script setup>
+import FinanceSettingsPanel from './FinanceSettingsPanel.vue'
+defineProps({embedded:Boolean})
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
 import {connectInvoiceParties, getInvoiceSubjects, invoicePartiesEvent} from '@/api/invoiceParties'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
-import DraggableFormDialog from './DraggableFormDialog.vue'
 import InvoiceSubjectEditor from './InvoiceSubjectEditor.vue'
 
 defineEmits(['close'])

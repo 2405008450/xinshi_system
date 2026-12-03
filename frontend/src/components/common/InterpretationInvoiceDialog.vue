@@ -67,6 +67,8 @@
 </template>
 
 <script setup>
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
+const formatFinanceAmounts=values=>formatFinanceMoney(values,props.module)
 import api from '@/api'
 import BusinessInvoiceWorkspace from './BusinessInvoiceWorkspace.vue'
 import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
@@ -78,7 +80,7 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 import {settlementModeLabels} from '@/utils/settlementModes'
 import {invoiceStatusOptions} from '@/utils/documentRequirements'
-import {financeSummary,formatFinanceAmounts} from '@/utils/interpretationCustomerFinance'
+import {financeSummary} from '@/utils/interpretationCustomerFinance'
 import CustomerInvoiceProfile from './CustomerInvoiceProfile.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import ReadonlyField from './ReadonlyField.vue'

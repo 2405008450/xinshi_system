@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog
+  <FinanceSettingsPanel :embedded="embedded"
     :model-value="true" class="collection-account-dialog" data-auto-draft="off"
     title="收款账户管理" width="min(760px, calc(100vw - 32px))" top="5vh"
     :before-close="close" :close-on-click-modal="false"
@@ -51,10 +51,12 @@
         保存收款账户
       </el-button>
     </template>
-  </DraggableFormDialog>
+  </FinanceSettingsPanel>
 </template>
 
 <script setup>
+import FinanceSettingsPanel from './FinanceSettingsPanel.vue'
+defineProps({embedded:Boolean})
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {openFilePreview} from '@/utils/filePreview'
@@ -66,7 +68,6 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 import AppForm from './AppForm.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
-import DraggableFormDialog from './DraggableFormDialog.vue'
 
 const emit = defineEmits(['close'])
 const endpoint = '/finance/collection-account'
@@ -171,18 +172,23 @@ async function save() {
   }
 }
 
-async function close(done) {
-  if (saving.value || reading.value) return
+async function canClose() {
+  if (saving.value || reading.value) return false
   if (dirty.value) {
     try {
       await ElMessageBox.confirm('收款账户有未保存的修改，是否放弃？', '关闭收款账户管理', {
         confirmButtonText:'放弃修改', cancelButtonText:'继续编辑',
       })
-    } catch { return }
+    } catch { return false }
   }
-  if (typeof done === 'function') done()
+  return true
+}
+async function close(done) {
+  if(!await canClose())return
+  if(typeof done==='function')done()
   emit('close')
 }
+defineExpose({canClose})
 </script>
 
 <style scoped>

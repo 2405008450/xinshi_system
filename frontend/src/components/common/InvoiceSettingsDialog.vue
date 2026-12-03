@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="true" title="财务设置 · 开票接收人" width="min(620px, calc(100vw - 32px))"
+  <FinanceSettingsPanel :embedded="embedded" :model-value="true" title="财务设置 · 开票接收人" width="min(620px, calc(100vw - 32px))"
     append-to-body :close-on-click-modal="false" :before-close="close">
     <div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -25,16 +25,17 @@
       <el-button :disabled="busy" @click="close()">关闭</el-button>
       <el-button v-if="canEdit" type="primary" :loading="busy" :disabled="loading || !settings || !form.userIds.length" @click="save">保存接收人</el-button>
     </template>
-  </DraggableFormDialog>
+  </FinanceSettingsPanel>
 </template>
 
 <script setup>
+import FinanceSettingsPanel from './FinanceSettingsPanel.vue'
+defineProps({embedded:Boolean})
 import {computed, onMounted, reactive, ref} from 'vue'
-import {ElMessage} from 'element-plus'
+import {ElMessage,ElMessageBox} from 'element-plus'
 import api from '@/api'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-import DraggableFormDialog from './DraggableFormDialog.vue'
 import AppForm from './AppForm.vue'
 
 const emit = defineEmits(['close'])
@@ -82,10 +83,13 @@ async function createTest() {
   } catch (e) { error.value = getLocalizedErrorMessage(e, '创建测试账号失败') }
   finally { busy.value = false }
 }
-function close(done) {
-  if (busy.value) return
-  if (typeof done === 'function') done()
-  emit('close')
+async function canClose(){
+ if(busy.value)return false
+ const changed=settings.value&&(JSON.stringify([...form.userIds].sort())!==JSON.stringify([...(settings.value.user_ids||[])].sort())||form.password)
+ if(!changed)return true
+ try{await ElMessageBox.confirm('开票接收人有未保存的修改，是否放弃？','关闭财务设置',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'});return true}catch{return false}
 }
+async function close(done){if(!await canClose())return;if(typeof done==='function')done();emit('close')}
+defineExpose({canClose})
 onMounted(load)
 </script>

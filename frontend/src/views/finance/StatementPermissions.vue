@@ -48,4 +48,5 @@ async function save(){
 }
 
 onMounted(load)
+defineExpose({canClose:()=>!saving.value})
 </script>

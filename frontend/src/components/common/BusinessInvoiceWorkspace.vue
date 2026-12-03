@@ -34,6 +34,7 @@
 </template>
 
 <script setup>
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -62,7 +63,7 @@ const pagedRows=computed(()=>filteredRows.value.slice((page.value-1)*pageSize.va
 const matchedCount=computed(()=>flattenDocumentRows(filteredRows.value).filter(row=>row._documentMatch).length)
 const expandedKeys=computed(()=>flattenDocumentRows(pagedRows.value).filter(row=>row.children?.length).map(row=>row.id))
 const hasChildren=computed(()=>rows.value.some(row=>row.children?.length))
-const money=value=>Object.entries(value||{}).map(([code,amount])=>code+' '+amount).join(' / ')||'待填写'
+const money=value=>formatFinanceMoney(value,props.module)
 let controller,timer,sequence=0
 function clearSelection(){selected.value=[];table.value?.clearSelection()}
 function apply(){clearTimeout(timer);applied.value=JSON.parse(JSON.stringify(filters));page.value=1;void nextTick(clearSelection)}

@@ -12,6 +12,7 @@
   <DraggableFormDialog :model-value="!!detail" title="客户／结算项目明细" width="min(1100px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="detail=null"><el-table :data="detail||[]" row-key="id" default-expand-all border max-height="500"><el-table-column prop="order_no" label="订单号" min-width="160" /><el-table-column prop="project_name" label="项目名称" min-width="250" /><el-table-column prop="billing_month" label="账单月份" width="120" /><el-table-column label="说明" min-width="260"><template #default="{row}"><FinanceNoteCell :row="row" :module="module" /></template></el-table-column><el-table-column v-if="module==='interpretation'" label="操作" width="230" fixed="right"><template #default="{row}"><el-button link @click="emit('price',row)">价格与付款</el-button><el-button link @click="emit('statement',row)">对账单</el-button><el-button link @click="emit('invoice',row)">发票</el-button></template></el-table-column><el-table-column label="项目金额" min-width="170"><template #default="{row}">{{money(row.billing_totals)}}</template></el-table-column></el-table><template #footer><el-button @click="detail=null">关闭</el-button></template></DraggableFormDialog>
 </template>
 <script setup>
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/BusinessFinanceLedgerDialog.vue")
 
@@ -43,7 +44,7 @@ const groups=computed(()=>{const ids=new Set(visible.value.map(row=>row.id));con
 const amounts=(group,key)=>group[key]||sum(group.items,key)
 const groupAmounts=computed(()=>groups.value.map(group=>Object.fromEntries(['billing_totals','received_totals','payment_difference'].map(key=>[key,amounts(group,key)]))))
 function sum(items,key){const result={};for(const row of items)for(const [currency,value] of Object.entries(row[key]||{})){const cents=quotationLineCents({quantity:1,unit_price:value},6);if(cents!=null)result[currency]=(result[currency]||0n)+cents}return Object.fromEntries(Object.entries(result).map(([key,value])=>[key,quotationMoney(value)]))}
-const money=value=>Object.entries(value||{}).map(([code,amount])=>code+' '+amount).join(' / ')||'待填写'
+const money=value=>formatFinanceMoney(value,props.module)
 let controller
 async function load(){controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const request=controller;const data=await api.get(`/business-finance/${props.module}/ledger`,{params:props.query,signal:request.signal});if(!request.signal.aborted){rows.value=data.items;units.value=data.units||[];covered.value=data.covered_project_ids||[]}}catch(e){if(e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'查账追账加载失败')}finally{loading.value=false}}
 watch(()=>props.modelValue,open=>{if(open){clearFieldSearch();void load()}},{immediate:true});onBeforeUnmount(()=>controller?.abort())

@@ -79,22 +79,8 @@
         <div class="header-right">
           <span id="page-header-actions" class="page-header-actions" />
           <FinanceWorkReportEntry v-if="showFinanceSettings" />
-          <el-dropdown v-if="showFinanceSettings" @command="openFinanceSetting" @visible-change="loadFinancePermissions">
-            <el-button text :icon="Setting" aria-label="财务设置">设置</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="invoice-subjects">发票设置</el-dropdown-item>
-                <el-dropdown-item command="statement-settings">对账单设置</el-dropdown-item>
-                <el-dropdown-item command="collection-account">收款账户管理</el-dropdown-item>
-                <el-dropdown-item command="invoice-recipients">开票接收人</el-dropdown-item><el-dropdown-item command="note-defaults">说明默认显示</el-dropdown-item>
-                <el-dropdown-item v-if="canManageStatementAccess" command="permissions">权限管理</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <InvoiceSubjectSettingsDialog v-if="invoiceSubjectsVisible" @close="invoiceSubjectsVisible = false" />
-          <CustomerStatementSettings v-if="statementSettingsVisible" @close="statementSettingsVisible = false" />
-          <CollectionAccountDialog v-if="collectionAccountVisible" @close="collectionAccountVisible = false" />
-          <InvoiceSettingsDialog v-if="invoiceSettingsVisible" @close="invoiceSettingsVisible = false" /><FinanceNoteSettingsDialog v-if="financeNoteSettingsVisible" @close="financeNoteSettingsVisible=false" />
+          <el-button v-if="showFinanceSettings" text :icon="Setting" aria-label="财务设置" @click="financeSettingsVisible=true">设置</el-button>
+          <FinanceSettingsDialog v-if="financeSettingsVisible" v-model="financeSettingsVisible" />
           <UiZoomControl />
           <AutoDraftCenter :show-entry="false" />
           <ScreenshotControl />
@@ -201,7 +187,6 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import { logout } from '@/api/auth'
 import { syncWebPushSubscription, stopWebPushSubscription } from '@/utils/webPushSubscription'
 import { clearAuthSession } from '@/utils/authSession'
-import { getStatementAccess } from '@/api/statementAccess'
 
 const route = useRoute()
 const router = useRouter()
@@ -209,30 +194,8 @@ onBeforeUnmount(installFilterSessions(router))
 onBeforeUnmount(installModuleNavigationMemory(router))
 const showFinanceSettings = computed(() => route.path.startsWith('/finance-management'))
 const FinanceWorkReportEntry=defineAsyncComponent(()=>import('@/components/common/FinanceWorkReportEntry.vue'))
-const InvoiceSettingsDialog = defineAsyncComponent(() => import('@/components/common/InvoiceSettingsDialog.vue'))
-const InvoiceSubjectSettingsDialog = defineAsyncComponent(() => import('@/components/common/InvoiceSubjectSettingsDialog.vue'))
-const CustomerStatementSettings = defineAsyncComponent(() => import('@/components/common/CustomerStatementSettings.vue'))
-const CollectionAccountDialog = defineAsyncComponent(() => import('@/components/common/CollectionAccountDialog.vue'))
-const invoiceSubjectsVisible = ref(false)
-const statementSettingsVisible = ref(false)
-const collectionAccountVisible = ref(false)
-const financeNoteSettingsVisible=ref(false)
-const FinanceNoteSettingsDialog=defineAsyncComponent(()=>import('@/components/common/FinanceNoteSettingsDialog.vue'))
-const invoiceSettingsVisible = ref(false)
-const canManageStatementAccess = ref(false)
-async function loadFinancePermissions(visible) {
-  if (!visible) return
-  try { canManageStatementAccess.value = Boolean((await getStatementAccess()).can_manage) }
-  catch { canManageStatementAccess.value = false }
-}
-function openFinanceSetting(command) {
-  if (command === 'permissions') void router.push('/finance-management/permissions')
-  else if (command === 'invoice-subjects') invoiceSubjectsVisible.value = true
-  else if (command === 'statement-settings') statementSettingsVisible.value = true
-  else if (command === 'collection-account') collectionAccountVisible.value = true
-  else if (command === 'invoice-recipients') invoiceSettingsVisible.value = true
-  else if(command==='note-defaults')financeNoteSettingsVisible.value=true
-}
+const FinanceSettingsDialog=defineAsyncComponent(()=>import('@/components/common/FinanceSettingsDialog.vue'))
+const financeSettingsVisible=ref(false)
 const { access: issueAccess, collector: issueCollector, refreshIssueAccess } = useResourceIssues()
 const issueCollectorLoaded = ref(false)
 const ChatIssueCollector = defineAsyncComponent(() => import('@/components/chat/ChatIssueCollector.vue'))

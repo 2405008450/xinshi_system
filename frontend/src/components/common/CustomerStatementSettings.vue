@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="true" class="statement-settings-dialog" data-auto-draft="off" append-to-body width="min(760px, calc(100vw - 32px))" top="5vh" :before-close="close" :close-on-click-modal="false">
+  <FinanceSettingsPanel :embedded="embedded" :model-value="true" class="statement-settings-dialog" data-auto-draft="off" append-to-body width="min(760px, calc(100vw - 32px))" top="5vh" :before-close="close" :close-on-click-modal="false">
     <template #header>
       <DialogFieldSearchHeader v-if="ready" ref="fieldSearchRef" v-model="fieldSearchKeyword" title="对账单设置" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" />
       <span v-else class="el-dialog__title">对账单设置</span>
@@ -23,14 +23,15 @@
       </template>
     </div>
     <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="ready&&canWrite" type="primary" :disabled="loading" :loading="saving" @click="save">保存设置</el-button></template>
-  </DraggableFormDialog>
+  </FinanceSettingsPanel>
 </template>
 <script setup>
+import FinanceSettingsPanel from './FinanceSettingsPanel.vue'
+defineProps({embedded:Boolean})
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {reactive,ref,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
-import DraggableFormDialog from './DraggableFormDialog.vue'
 import AppForm from './AppForm.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -84,17 +85,22 @@ async function save(){
     saving.value=false
   }
 }
-async function close(done){
-  if(saving.value)return
+async function canClose(){
+  if(saving.value)return false
   if(ready.value&&signature()!==original){
     try{
       await ElMessageBox.confirm('对账单设置有未保存的修改，确定放弃？','关闭设置',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})
-    }catch{return}
+    }catch{return false}
   }
+  return true
+}
+async function close(done){
+  if(!await canClose())return
   sequence++
   if(typeof done==='function')done()
   emit('close')
 }
+defineExpose({canClose})
 onMounted(load)
 onBeforeUnmount(()=>sequence++)
 </script>

@@ -1,3 +1,4 @@
+import {formatFinanceMoney} from './financeAmountDisplay.js'
 import {combinedRateTotals,meaningfulRates,hasOvertimeContent} from './interpretationRateGroups.js'
 import {taxPriceForm,taxPricePayload,taxPriceSummary} from './taxPrices.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
@@ -105,7 +106,7 @@ export function financeSummary(data={}){
   if(data.explanation)rates.push(`说明：${data.explanation}`)
   return rates.join('\n')||'未设置'
 }
-export const formatFinanceAmounts=data=>Object.entries(data||{}).map(([code,amount])=>`${code} ${amount}`).join('\n')||'待设置'
+export const formatFinanceAmounts=(data,module='interpretation')=>formatFinanceMoney(data,module,'待设置')
 export function financeDraft(data){
   const defaults=emptyInterpretationFinance()
   const draft=JSON.parse(JSON.stringify({...defaults,...data,settlement:{...defaults.settlement,...data?.settlement}}))
