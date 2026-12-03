@@ -22,7 +22,11 @@ export function createLocalRequestQueue({ locks, hostname, canceledError, slots 
           const headers = error.response?.headers
           const retryAfter = Number(headers?.get?.('retry-after') ?? headers?.['retry-after'])
           if (String(config.method || 'get').toLowerCase() !== 'get' || error.response?.status !== 503 ||
-              !(retryAfter > 0) || attempt >= 2 || config.signal?.aborted) throw error
+              config.retry === false || config.__retryCount || ['blob', 'arraybuffer', 'stream'].includes(config.responseType) ||
+              !(retryAfter > 0) || attempt >= 2 || config.signal?.aborted) {
+            if (attempt > 0 && error.config) error.config.__retryCount = 1
+            throw error
+          }
           await pause(Math.min(retryAfter, 2) * 1000, config.signal, canceledError, config)
         }
       }

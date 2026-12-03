@@ -74,6 +74,9 @@ function searchableControl(name, component, defaults) {
         const remote = attrs.remote !== undefined && attrs.remote !== false
         const local = attrs.filterable !== undefined && attrs.filterable !== false && !remote && !attrs.filterMethod && !attrs['filter-method']
         const extra = local ? defaults(attrs, keyword) : {}
+        // 多选后清空搜索词；显式配置保留行为时仍以业务调用方为准。
+        const selectionDefaults = component === ElSelect && !('reserveKeyword' in attrs) && !('reserve-keyword' in attrs)
+          ? { reserveKeyword: false } : {}
         // ElSelect 的选项收集 watcher 也会调用默认插槽；先在本组件渲染时
         // 求值，避免 watcher 在渲染之外执行父组件插槽而丢失依赖跟踪。
         let content = slots, optionCount = 0
@@ -102,7 +105,7 @@ function searchableControl(name, component, defaults) {
             return [slots.footer?.(), h(MultiSelectSummary, { labels, optionCount, onConfirm: confirm })]
           } }
         }
-        return h(component, { ...attrs, ...extra, ref: control }, content)
+        return h(component, { ...selectionDefaults, ...attrs, ...extra, ref: control }, content)
       }
     },
   })

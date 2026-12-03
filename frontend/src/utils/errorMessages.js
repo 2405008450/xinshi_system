@@ -51,6 +51,10 @@ const FIELD_LABELS = {
   status: '状态',
   name: '名称',
   phone: '联系电话',
+  start_at: '开始时间',
+  end_at: '结束时间',
+  requested_start: '预计上班时间',
+  reason: '申请原因',
   start_date: '开始日期',
   end_date: '结束日期',
   start_time: '开始时间',
@@ -71,12 +75,35 @@ const STATUS_FALLBACKS = {
   503: '服务暂时不可用，请稍后重试'
 }
 
+const INVOICE_REQUEST_FIELD_LABELS = {
+  project_ids: '待开票订单',
+  settlement_scope: '结算范围',
+  subject_key: '开票主体',
+  invoice_type: '发票类型',
+  tax_rate: '专票税率',
+  note: '说明'
+}
+
+const INVOICE_REQUEST_RELOAD_MESSAGES = {
+  idempotency_key: '系统未能生成有效的开票发送标识，请保留说明内容，刷新页面后重试',
+  settings_revision: '开票接收人设置无法校验，请重新打开开票需求后核对接收人',
+  expected_user_ids: '开票接收人信息无效，请重新打开开票需求后核对接收人',
+  selection_revisions: '订单开票选择无法校验，请重新打开开票需求后核对订单'
+}
+
 const hasChinese = (value) => /[\u3400-\u9fff]/.test(value)
 const hasEnglishWord = (value) => /[A-Za-z]{2,}/.test(value)
 const hasTechnicalDetail = (value) => /(?:axios|pydantic|sqlalchemy|integrityerror|operationalerror|traceback|validationerror|field required|network error|request failed with status code|timeout of \d+ms exceeded|\b(?:select|insert|update|delete)\b[^\n]*(?:from|into|set|where))/i.test(value)
 
 export function fieldLabelFromLocation(location) {
   if (!Array.isArray(location)) return '相关字段'
+  const parts = location.filter(part => !['body', 'query', 'path', 'header'].includes(part))
+  const resumeIndex = parts.indexOf('resume_profile')
+  if (resumeIndex >= 0 && parts.includes('professional_domains')) {
+    const domainIndex = parts.indexOf('professional_domains')
+    const row = parts[domainIndex + 1]
+    return `专业领域（本人自述）${typeof row === 'number' ? `第${row + 1}项` : ''}`
+  }
   const field = [...location]
     .reverse()
     .find((part) => typeof part === 'string' && !['body', 'query', 'path', 'header'].includes(part))
@@ -100,17 +127,28 @@ const validationMessageByType = (item, label) => {
   if (type.includes('int') || type.includes('float') || type.includes('decimal') || type.includes('number')) return `${label}应为有效数字`
   if (type.includes('bool')) return `${label}应为有效状态值`
   if (type.includes('literal') || type.includes('enum')) return `${label}的选项无效`
+  if (type === 'string_type') return `${label}应为文字`
   return `${label}内容格式不正确`
 }
 
-export function formatValidationErrors(errors) {
+export function formatValidationErrors(errors, url = '') {
   if (!Array.isArray(errors) || !errors.length) return STATUS_FALLBACKS[422]
+  const path = url.split('?')[0]
+  const invoiceRequest = /(?:^|\/)invoice-workflow\/requests\/(?:preview|batch)\/?$/.test(path)
   return errors.map((item) => {
     const location = item?.loc || []
+    // 考勤的 client_id 是去重标识，与客户档案无关，也不是用户填写项。
+    if (/(?:^|\/)attendance(?:\/|$)/.test(path) && location[0] === 'body' && location[1] === 'client_id') {
+      return '申请提交校验失败，请保留填写内容并刷新页面后重试'
+    }
+    const invoiceField = invoiceRequest && location[0] === 'body' ? location[1] : undefined
+    if (Object.hasOwn(INVOICE_REQUEST_RELOAD_MESSAGES, invoiceField)) return INVOICE_REQUEST_RELOAD_MESSAGES[invoiceField]
     const index = location.indexOf('initial_sub_order_details')
     const suffix = index >= 0 ? String(location[index + 1] || '') : ''
     const prefix = /^\d{3}(\.\d{3}){0,3}$/.test(suffix) ? `子订单 ${suffix} · ` : ''
-    const label = prefix + fieldLabelFromLocation(location)
+    const label = Object.hasOwn(INVOICE_REQUEST_FIELD_LABELS, invoiceField)
+      ? INVOICE_REQUEST_FIELD_LABELS[invoiceField]
+      : prefix + fieldLabelFromLocation(location)
     const message = String(item?.msg || '').trim()
     return hasChinese(message) ? `${label}：${message}` : validationMessageByType(item, label)
   }).join('；')
@@ -133,7 +171,7 @@ export function getLocalizedErrorMessage(error, fallback = '操作失败，请�
   const status = error?.response?.status
   const resolvedFallback = statusFallback(status, fallback)
   const rawDetail = error?.rawDetail ?? error?.response?.data?.detail ?? error?.detail
-  if (Array.isArray(rawDetail)) return formatValidationErrors(rawDetail)
+  if (Array.isArray(rawDetail)) return formatValidationErrors(rawDetail, error?.config?.url || error?.response?.config?.url || '')
   if (rawDetail && typeof rawDetail === 'object') {
     return safeUserMessage(rawDetail.message, resolvedFallback)
   }
@@ -154,7 +192,7 @@ export function normalizeApiError(error) {
       ? '网络异常，请检查网络后重试'
       : statusFallback(error?.response?.status, '请求失败，请稍后重试')
   const detail = Array.isArray(rawDetail)
-    ? formatValidationErrors(rawDetail)
+    ? formatValidationErrors(rawDetail, error?.config?.url || error?.response?.config?.url || '')
     : getLocalizedErrorMessage({ ...error, rawDetail }, fallback)
 
   error.rawDetail = rawDetail

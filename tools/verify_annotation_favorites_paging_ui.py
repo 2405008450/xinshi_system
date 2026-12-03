@@ -36,28 +36,32 @@ with sync_playwright() as pw:
         page.goto(base + '/favorites-paging-check')
         page.get_by_role('button', name='收藏夹', exact=True).click()
         panel = page.locator('.annotation-favorites-popover:visible')
-        expect(panel.locator('.annotation-favorite-row')).to_have_count(20)
-        expect(panel.get_by_role('status')).to_contain_text('1–20 条，共 101 条')
+        panel.get_by_role('tab', name='各类项目', exact=False).click()
+        rows = panel.locator('.favorite-row')
+        expect(rows).to_have_count(20)
         paging = panel.locator('.annotation-favorites-paging')
+        status = paging.get_by_role('status')
+        expect(status).to_contain_text('1–20 条，共 101 条')
         box = paging.bounding_box()
         assert box['y'] >= 0 and box['y'] + box['height'] <= height, box
         seen = []
+        panel.locator('.favorite-group > summary').first.click()
         for index in range(6):
-            seen.extend(panel.locator('.annotation-favorite-project small').all_text_contents())
+            seen.extend(rows.locator('.favorite-row__open small').all_text_contents())
             if index < 5:
                 panel.get_by_role('button', name='Go to next page').click()
         assert len(seen) == len(set(seen)) == 101
-        expect(panel.get_by_role('status')).to_contain_text('101–101 条，共 101 条')
+        expect(status).to_contain_text('101–101 条，共 101 条')
         paging.locator('.el-select__wrapper').click()
         page.get_by_role('option', name='50 条/页', exact=True).click()
-        expect(panel.locator('.annotation-favorite-row')).to_have_count(50)
+        expect(rows).to_have_count(50)
         panel.get_by_role('textbox', name='搜索收藏项目').fill('AP-101')
         try:
-            expect(panel.locator('.annotation-favorite-row')).to_have_count(1)
+            expect(rows).to_have_count(1)
         except Exception:
             print(panel.inner_text(), errors, flush=True)
             raise
-        expect(panel.get_by_role('status')).to_contain_text('1–1 条，共 1 条')
+        expect(status).to_contain_text('1–1 条，共 1 条')
         assert not errors, errors
         context.close()
     browser.close()

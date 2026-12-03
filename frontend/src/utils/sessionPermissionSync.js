@@ -1,30 +1,41 @@
-// 会话失效和服务暂时不可用必须分开处理；权限未确认时取消导航。
-export function createSessionPermissionSync({ getToken, fetchSession, applySession, now = Date.now }) {
-  let syncedToken = null
-  let syncedAt = 0
-  let pending = null
-  let pendingToken = null
-  return async function sync(force = false) {
+// 已有会话遇到临时故障时沿用同一令牌的本地权限，换号后重新确认。
+export function createSessionPermissionSync({
+  getToken, fetchSession, apply, hasCachedSession,
+  now = Date.now, ttlMs = 60_000, retryMs = 10_000,
+}) {
+  let cachedToken = getToken()
+  let syncedToken = null, syncedAt = 0
+  let pending = null, pendingToken = null
+
+  return function sync(force = false) {
     const token = getToken()
-    if (!token) return false
-    if (!force && syncedToken === token && now() - syncedAt < 60_000) return true
+    if (!token) return Promise.resolve(false)
+    if (!force && syncedToken === token && now() - syncedAt < ttlMs) return Promise.resolve(true)
     if (pending && pendingToken === token) return pending
     const request = (async () => {
       try {
         const session = await fetchSession()
         if (getToken() !== token) return null
-        applySession(session)
-        syncedToken = token
+        apply(session)
+        cachedToken = syncedToken = token
         syncedAt = now()
         return true
       } catch (error) {
-        if (getToken() !== token) return null
-        return error.response?.status === 401 ? false : null
+        const status = error?.response?.status
+        const currentToken = getToken()
+        if (currentToken !== token) return status === 401 && !currentToken ? false : null
+        if (status === 401 || status === 403) {
+          cachedToken = syncedToken = null
+          return false
+        }
+        if (cachedToken !== token || !hasCachedSession()) return null
+        syncedToken = token
+        syncedAt = now() - ttlMs + retryMs
+        return true
       }
-    })()
+    })().finally(() => { if (pending === request) pending = null })
     pending = request
     pendingToken = token
-    try { return await request }
-    finally { if (pending === request) pending = null }
+    return request
   }
 }

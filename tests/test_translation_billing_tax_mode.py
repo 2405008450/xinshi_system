@@ -141,8 +141,9 @@ def test_child_tax_change_unifies_monthly_orders_and_both_document_requirements(
     filtered=http.get('/translation-customer-finance/page',params={'statement_required':True}).json()
     assert {row['id'] for row in filtered['items']}=={str(root.id),str(peer.id),str(special.id)}
 
-    db.add(WordCountMetric(id=uuid4(),sub_order_id=child.id,dimension='customer',
-                           metric_type='words',count_value=1000))
+    # 特殊结算要求每个计费订单先有可用总价；母订单有下级时使用下级独立数量。
+    from word_count_models import WordCountMetric
+    db.add(WordCountMetric(id=uuid4(),sub_order_id=child.id,dimension='customer',metric_type='words',count_value=100))
     db.commit()
     current=http.get(url).json()
     response=http.put(url,json={

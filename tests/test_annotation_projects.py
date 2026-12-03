@@ -591,6 +591,13 @@ class DeleteDb:
 
 
 def _patch_annotation_delete_side_effects(monkeypatch, cleaned_images):
+    import sqlalchemy
+    original_inspect = sqlalchemy.inspect
+    monkeypatch.setattr(DeleteDb, 'connection', lambda self: self, raising=False)
+    # 这些用例仅验证账号和资源需求阻止删除；模拟未启用采标工作区的旧库。
+    monkeypatch.setattr(sqlalchemy, 'inspect', lambda value: (
+        SimpleNamespace(has_table=lambda _table: False) if isinstance(value, DeleteDb) else original_inspect(value)
+    ))
     monkeypatch.setattr(annotation_service, "record_project_operation", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "project_workbench_service.cancel_pending_project_handovers",

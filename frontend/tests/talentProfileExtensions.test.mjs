@@ -31,9 +31,10 @@ test('人才编辑表单包含结构化姓名、职业、学历、语言、证�
   ]) {
     assert.match(source, new RegExp(`form\\.${field}`))
   }
-  assert.match(source, /queueAttachment\('photo'/)
+  assert.match(source, /queueAttachment\(category\.value,file\)/)
+  assert.match(source, /v-for="category in talentPhotoCategories"/)
   assert.match(source, /queueAttachment\('audio'/)
-  assert.match(detailSource, /label="其他经验"/)
+  assert.match(detailSource, /key:'other',label:'其他经验'/)
 })
 
 test('人才总库支持维护、展示和筛选低中高标注意愿', () => {
@@ -110,7 +111,8 @@ test('人才综合表现支持结构化录入、详情弹窗和高级评分筛�
 })
 
 test('新增工作经验和综合表现字段进入表单字段搜索索引', () => {
-  assert.match(source, /label="其他经验"/)
+  assert.match(source, /key:'other',label:'其他经验'/)
+  assert.match(source, /:group-title="group\.label"/)
   assert.match(source, /data-dialog-field-search-group/)
   assert.match(source, /data-dialog-field-search-group-title>总体评价/)
   assert.match(source, /data-dialog-field-search-group-title>配合度/)

@@ -72,7 +72,15 @@ export function createChatMinimizedTasks(state,{changed=()=>{},captureExtra=()=>
    changed();return state.activeKey||'__workspace__'
  }
  function removeTask(id){state.minimizedTasks=state.minimizedTasks.filter(row=>row.id!==id);changed()}
- function removeKey(key){state.minimizedTasks=state.minimizedTasks.map(task=>({...task,keys:task.keys.filter(value=>value!==key)})).filter(task=>task.keys.length);changed()}
+ function removeKey(key){
+   if (!state.minimizedTasks.some(task => task.keys.includes(key))) return
+   state.minimizedTasks = state.minimizedTasks.flatMap(task => {
+     if (!task.keys.includes(key)) return [task]
+     const keys = task.keys.filter(value => value !== key)
+     return keys.length ? [{ ...task, keys }] : []
+   })
+   changed()
+ }
  return {minimize,restore,restoreContaining,removeTask,removeKey,hide,cycle}
 }
 

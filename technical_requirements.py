@@ -1,4 +1,5 @@
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
+from chat_catalog_read import catalog_cached
 import re
 from fastapi import HTTPException
 from sqlalchemy import inspect, func
@@ -12,23 +13,28 @@ DEFAULT_PEOPLE = [('黎涛',{'litao'}),('黄萌',{'huangmeng'}),('伟豪',{'weih
 IT_NAMES = {'it','it部','技术部','信息技术部'}
 
 
+@catalog_cached
 def ready(db):
     return inspect(db.connection()).has_table(TechnicalRoom.__tablename__)
 
 
-def specs(db):
+@catalog_cached
+def specs(db, room_ids=None):
     if not ready(db): return []
     from discussion_chat_service import ANNOTATION_ROOT
+    query = db.query(TechnicalRoom, AnnotationProject).join(AnnotationProject, AnnotationProject.id == TechnicalRoom.project_id)
+    if room_ids is not None:
+        query = query.filter(TechnicalRoom.room_id.in_(room_ids))
     return [dict(id=str(room.room_id),name=f'技术需求 · {project.project_name or project.order_no}',parent_key=ANNOTATION_ROOT,
         technical_project_id=str(project.id),technical_order_no=project.order_no,
-        technical_folder_day=api_time(room.created_at).date().isoformat()) for room,project in db.query(TechnicalRoom,AnnotationProject).join(AnnotationProject,AnnotationProject.id==TechnicalRoom.project_id)]
+        technical_folder_day=api_time(room.created_at).date().isoformat()) for room,project in query]
 
 
 def folder_catalog(db, user, active_category_ids):
     """展示时归入创建当天的每日文件夹，复用项目发送的日期目录 ID。"""
-    from discussion_chat_service import ANNOTATION_ROOT
+    from discussion_chat_service import ANNOTATION_ROOT, user_member_map
     rows = specs(db)
-    member_rooms = {str(room_id) for room_id, in db.query(DiscussionMember.room_id).filter_by(user_id=user.id)} if rows else set()
+    member_rooms = set(user_member_map(db, user.id)) if rows else set()
     overrides, folders, hidden = {}, {}, set()
     for row in rows:
         if row['id'] not in member_rooms:

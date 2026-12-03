@@ -27,7 +27,7 @@ from resource_models import (
     WrittenTranslationProfile,
 )
 from resource_schemas import ResourcePersonCreate, ResourcePersonUpdate
-from field_filtering import apply_scalar_specs
+from field_filtering import apply_scalar_specs, blank_condition
 from talent_wechat_accounts import ACCOUNT_FIELDS, lock_account_writes, write_talent_accounts
 from talent_duplicate_service import (
     active_query, archive_options, assert_writable, canonical_id, family_ids,
@@ -35,6 +35,7 @@ from talent_duplicate_service import (
 )
 from business_time import business_now
 from talent_evaluation_audit import evaluation_snapshot, record_evaluation_changes
+from talent_edit_audit import begin_edit, finish_edit
 from talent_settlement import save_settlement
 from talent_resume_profile import save_resume_profile
 
@@ -335,12 +336,17 @@ def _apply_talent_detail_filters(query, field_filters):
         (ResourceCertificate, ResourcePerson.certificates, certificate_specs, "certificate_language"),
     ):
         conditions = apply_scalar_specs(select(model.id), field_filters, specs)
-        if language_field in field_filters:
-            value = str(field_filters[language_field].get("value") or "").strip()
+        language_descriptor = field_filters.get(language_field, {})
+        if language_descriptor:
+            value = str(language_descriptor.get("value") or "").strip()
             if value:
                 conditions = conditions.where(model.language.has(keyword_ilike(InterpretationLanguage.label, f"%{value}%")))
+            elif language_descriptor.get("op") == "is_empty":
+                conditions = conditions.where(~model.language.has(~blank_condition(InterpretationLanguage.label)))
         if conditions.whereclause is not None:
-            query = query.filter(relationship.any(conditions.whereclause))
+            relevant = [descriptor for field, descriptor in field_filters.items() if field in specs or field == language_field]
+            match = relationship.any(conditions.whereclause)
+            query = query.filter(or_(match, ~relationship.any()) if all(item.get("op") == "is_empty" for item in relevant) else match)
     return query
 
 
@@ -453,19 +459,28 @@ def _talent_query(
         "resume_path_registered": (func.length(func.trim(func.coalesce(ResourcePerson.resume_path, ""), " \t\r\n\u3000")) > 0, "boolean"),
     })
     for field, descriptor in field_filters.items():
+        empty = descriptor.get("op") == "is_empty"
         if field == "capability_types":
             values = descriptor.get("value") or []
-            query = query.filter(ResourcePerson.capabilities.any(and_(
-                ResourceCapability.capability_type.in_(values),
+            match = ResourcePerson.capabilities.any(and_(
+                ~blank_condition(ResourceCapability.capability_type) if empty else ResourceCapability.capability_type.in_(values),
                 ResourceCapability.status != "inactive",
-            )))
+            ))
+            query = query.filter(~match if empty else match)
         elif field == "language_directions":
+            if empty:
+                query = query.filter(~ResourcePerson.written_profile.has(~blank_condition(WrittenTranslationProfile.languages)),
+                                     ~ResourcePerson.interpretation_profile.has(~blank_condition(InterpretationProfile.languages)))
+                continue
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(keyword_or(lambda _search_part: or_(
                 ResourcePerson.written_profile.has(keyword_ilike(WrittenTranslationProfile.languages, _search_part)),
                 ResourcePerson.interpretation_profile.has(keyword_ilike(InterpretationProfile.languages, _search_part)),
             ), pattern))
         elif field == "annotation_language_directions":
+            if empty:
+                query = query.filter(~ResourcePerson.annotation_language_skills.any())
+                continue
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(ResourcePerson.annotation_language_skills.any(keyword_or(lambda _search_part: or_(
                 ResourceAnnotationLanguageSkill.source_language.has(keyword_ilike(InterpretationLanguage.label, _search_part)),
@@ -474,8 +489,12 @@ def _talent_query(
         elif field in {"industries", "job_titles"}:
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             column = ResourceCareerProfile.industries if field == "industries" else ResourceCareerProfile.job_titles
-            query = query.filter(ResourcePerson.career_profile.has(keyword_ilike(cast(column, String), pattern)))
+            query = query.filter(~ResourcePerson.career_profile.has(~blank_condition(column, "collection")) if empty else
+                                 ResourcePerson.career_profile.has(keyword_ilike(cast(column, String), pattern)))
         elif field == "years_experience":
+            if empty:
+                query = query.filter(~ResourcePerson.career_profile.has(ResourceCareerProfile.years_experience.is_not(None)))
+                continue
             conditions = []
             if descriptor.get("min") not in (None, ""):
                 conditions.append(ResourceCareerProfile.years_experience >= float(descriptor["min"]))
@@ -484,6 +503,9 @@ def _talent_query(
             if conditions:
                 query = query.filter(ResourcePerson.career_profile.has(and_(*conditions)))
         elif field == "age":
+            if empty:
+                query = query.filter(blank_condition(ResourcePerson.birth_year_month), ResourcePerson.birth_date.is_(None), ResourcePerson.reported_age.is_(None))
+                continue
             today = date.today()
             minimum, maximum = descriptor.get("min"), descriptor.get("max")
             if minimum not in (None, ""):
@@ -504,8 +526,11 @@ def _talent_query(
                 ))
         elif field in {"dialects", "dialect_regions"}:
             column = ResourcePerson.dialects if field == "dialects" else ResourcePerson.dialect_regions
-            query = query.filter(keyword_ilike(cast(column, String), f"%{str(descriptor.get('value') or '').strip()}%"))
+            query = query.filter(blank_condition(column, "collection") if empty else keyword_ilike(cast(column, String), f"%{str(descriptor.get('value') or '').strip()}%"))
         elif field == "region_summary":
+            if empty:
+                query = query.filter(*(blank_condition(column) for column in (ResourcePerson.ancestral_home, ResourcePerson.native_place, ResourcePerson.residence_address)))
+                continue
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(keyword_or(lambda _search_part: or_(
                 keyword_ilike(ResourcePerson.ancestral_home, _search_part),
@@ -513,9 +538,16 @@ def _talent_query(
                 keyword_ilike(ResourcePerson.residence_address, _search_part),
             ), pattern))
         elif field == "education_summary":
+            if empty:
+                query = query.filter(blank_condition(ResourcePerson.highest_education), ~ResourcePerson.education_experiences.any(or_(
+                    *(~blank_condition(column) for column in (ResourceEducationExperience.institution, ResourceEducationExperience.major, ResourceEducationExperience.minor_major)))))
+                continue
             value = str(descriptor.get("value") or "").strip()
             query = query.filter(_education_summary_condition(value))
         elif field == "language_summary":
+            if empty:
+                query = query.filter(~ResourcePerson.language_skills.any(), ~ResourcePerson.certificates.any())
+                continue
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(keyword_or(lambda _search_part: or_(
                 ResourcePerson.language_skills.any(
@@ -529,7 +561,8 @@ def _talent_query(
             ), pattern))
         elif field == "project_situation":
             value = str(descriptor.get("value") or "").strip()
-            query = query.filter(_project_situation_condition(value, include_archived=review_ready(db)))
+            match = _project_situation_condition(value, include_archived=review_ready(db))
+            query = query.filter(match.is_not(True) if empty else match)
     # 关联筛选使用 EXISTS，人员主表不会产生重复行；避免对 JSON 字段做 DISTINCT。
     return query
 
@@ -553,7 +586,8 @@ def _talent_ordering(sort: str):
 
 def get_talents(
     db: Session, *, skip: int = 0, limit: int = 100,
-    sort: str = "updated_desc", person_ids: Optional[list[UUID]] = None, **filters,
+    sort: str = "updated_desc", person_ids: Optional[list[UUID]] = None,
+    annotate_reviews: bool = True, **filters,
 ) -> list[ResourcePerson]:
     query = _talent_query(db, **filters)
     if person_ids is not None:
@@ -572,8 +606,10 @@ def get_talents(
         prepare_person(db, person)
         person.__dict__["_page_total"] = int(page_total or 0)
         people.append(person)
-    from talent_duplicate_service import annotate_review_states
-    annotate_review_states(db, people)
+    if annotate_reviews:
+        # 同名核重结论需为整组成员计算比对指纹，开销大；不展示该状态的调用方应关闭。
+        from talent_duplicate_service import annotate_review_states
+        annotate_review_states(db, people)
     return people
 
 
@@ -653,8 +689,16 @@ def get_talent_project_histories(
     from recruitment_models import RecruitmentCandidate, RecruitmentProject
 
     requested_ids = list(dict.fromkeys(person_ids))
-    if review_ready(db) and requested_ids:
-        source_map = {source: target for target in requested_ids for source in family_ids(db, target)}
+    if review_ready(db) and requested_ids and not db.info.get("talent_history_direct", False):
+        # 一次取得当前页主档及其归档来源，避免每行重复查询主档与来源。
+        family_rows = db.query(ResourcePerson.id, ResourcePerson.archived_into_id).filter(or_(
+            ResourcePerson.id.in_(requested_ids), ResourcePerson.archived_into_id.in_(requested_ids),
+        )).all()
+        active_ids = {identifier for identifier, parent in family_rows
+                      if identifier in requested_ids and parent is None}
+        source_map = {identifier: identifier for identifier in requested_ids}
+        source_map.update({identifier: parent for identifier, parent in family_rows
+                           if parent in active_ids and identifier not in requested_ids})
         # 递归调用只负责旧的真实业务关联读取，最后按业务键归并到有效主档。
         db.info["talent_history_direct"] = db.info.get("talent_history_direct", False)
         if not db.info["talent_history_direct"] and set(source_map) != set(requested_ids):
@@ -786,6 +830,11 @@ def get_talent_project_histories(
             role="试标/试采", source="trial", status=project.project_status,
             participated_at=trial.created_at, trial_increment=1,
         )
+    from annotation_paired_service import talent_participations
+    for participant_id, project, stage, moment in talent_participations(db, requested_ids):
+        add(participant_id, ("annotation", project.id), project_type="annotation", project_id=project.id,
+            project_name=project.project_name, order_no=project.order_no, role="采集" if stage == "collection" else "标注",
+            source="paired_workspace", status=project.project_status, participated_at=moment)
     for candidate, project in db.query(
         RecruitmentCandidate, RecruitmentProject,
     ).join(
@@ -869,7 +918,9 @@ def get_talent_annotation_project_performance(
         AnnotationProjectAssignee.project_id == project_id,
         AnnotationProjectAssignee.person_id.in_(related_person_ids),
     ).order_by(AnnotationProjectAssignee.sequence_no).all()
-    if not trials and not assignments:
+    from annotation_paired_service import talent_records
+    paired_records = talent_records(db, related_person_ids, project_id)
+    if not trials and not assignments and not paired_records:
         return None
     definitions = db.query(AnnotationCustomFieldDefinition).filter(
         AnnotationCustomFieldDefinition.project_id == project_id,
@@ -887,6 +938,9 @@ def get_talent_annotation_project_performance(
         sources.append("formal_assignment")
     if trials:
         sources.append("trial")
+    if paired_records:
+        sources.append("paired_workspace")
+        roles.extend(dict.fromkeys("采集" if item["stage"] == "collection" else "标注" for item in paired_records))
     timestamps = [
         item.created_at for item in [*trials, *assignments] if item.created_at is not None
     ]
@@ -907,6 +961,7 @@ def get_talent_annotation_project_performance(
     ]
     return {
         "person_id": person_id,
+        "paired_records": paired_records,
         "project": project_summary,
         "trial_fields": field_rows("trial"),
         "assignment_fields": field_rows("assignment"),
@@ -1108,10 +1163,14 @@ def _sync_owned_collections(db: Session, person: ResourcePerson, payload) -> Non
                 items.remove(row)
         for value in incoming:
             data = value.model_dump(exclude={"id", "period"})
+            if model is ResourceLanguageSkill and "accent" not in value.model_fields_set:
+                data.pop("accent", None)
             if value.id is None:
                 items.append(model(**data))
             else:
                 row = existing[value.id]
+                if model is ResourceLanguageSkill and "expected_accent" in value.model_fields_set and (row.accent or "") != (value.expected_accent or ""):
+                    raise ValueError("语言口音已被其他人修改，请保留草稿并重新加载人才资料")
                 for key, field_value in data.items():
                     setattr(row, key, field_value)
 
@@ -1251,12 +1310,14 @@ def update_talent_name(
     assert_writable(db, person)
     if not person:
         return None
+    edit_before = begin_edit(db, person, None)
     if person.full_name != full_name:
         _record_talent_operation(person, actor)
         person.full_name = full_name
         person.updated_at = business_now()
         db.flush()
         _sync_legacy_translator(db, person)
+        finish_edit(db, person, edit_before, actor, 'quick_name')
         db.commit()
         return get_talent(db, person.id)
     return person
@@ -1270,12 +1331,14 @@ def update_talent_status(
     assert_writable(db, person)
     if not person:
         return None
+    edit_before = begin_edit(db, person, None)
     if person.status != status:
         _record_talent_operation(person, actor)
         person.status = status
         person.updated_at = business_now()
         db.flush()
         _sync_legacy_translator(db, person)
+        finish_edit(db, person, edit_before, actor, 'quick_status')
         db.commit()
         return get_talent(db, person.id)
     return person
@@ -1288,12 +1351,14 @@ def update_talent(
     *,
     check_contact_duplicates: bool = True,
     actor=None,
+    audit_source: str = 'manual',
 ) -> Optional[ResourcePerson]:
     lock_account_writes(db)
     person = get_talent(db, person_id)
     assert_writable(db, person)
     if not person:
         return None
+    edit_before = begin_edit(db, person, getattr(payload, 'expected_updated_at', None))
     evaluation_before = evaluation_snapshot(person)
     db.refresh(person, attribute_names=["wechat_account", "wechat_accounts", "wechat_accounts_revision", "wechat_contact_state"])
     write_talent_accounts(db, person, payload, actor=actor)
@@ -1303,7 +1368,7 @@ def update_talent(
     if duplicates and not payload.allow_duplicate:
         raise TalentDuplicateError(duplicates)
     data = payload.model_dump(exclude={
-        "resume_profile", "settlement", "capabilities", "written_profile", "interpretation_profile",
+        "expected_updated_at", "resume_profile", "settlement", "capabilities", "written_profile", "interpretation_profile",
         "annotation_profile", "annotation_language_skills", "career_profile",
         "education_experiences", "language_skills", "certificates", "allow_duplicate",
         *ACCOUNT_FIELDS,
@@ -1329,6 +1394,7 @@ def update_talent(
     person.updated_at = business_now()
     db.flush()
     _sync_legacy_translator(db, person)
+    finish_edit(db, person, edit_before, actor, audit_source)
     db.commit()
     return get_talent(db, person.id)
 
@@ -1347,6 +1413,7 @@ def update_recruitment_talent(
     assert_writable(db, person)
     if not person:
         return None
+    edit_before = begin_edit(db, person, getattr(payload, 'expected_updated_at', None))
     db.refresh(person, attribute_names=["wechat_account", "wechat_accounts", "wechat_accounts_revision", "wechat_contact_state"])
     write_talent_accounts(db, person, payload, actor=actor)
     duplicates = find_duplicate_talents(
@@ -1355,7 +1422,7 @@ def update_recruitment_talent(
     if duplicates and not payload.allow_duplicate:
         raise TalentDuplicateError(duplicates)
     data = payload.model_dump(exclude={
-        "resume_profile", "settlement", "capabilities", "written_profile", "interpretation_profile",
+        "expected_updated_at", "resume_profile", "settlement", "capabilities", "written_profile", "interpretation_profile",
         "annotation_profile", "annotation_language_skills", "career_profile",
         "education_experiences", "language_skills", "certificates", "allow_duplicate",
         *TALENT_MANAGED_FIELDS,
@@ -1383,6 +1450,7 @@ def update_recruitment_talent(
     person.updated_at = business_now()
     db.flush()
     _sync_legacy_translator(db, person)
+    finish_edit(db, person, edit_before, actor, 'recruitment')
     db.commit()
     return get_talent(db, person.id)
 

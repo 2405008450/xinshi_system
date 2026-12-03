@@ -2,7 +2,7 @@ import {ref} from 'vue'
 import {annotationChatRequest,chatRequest} from '@/api/projectChat'
 import {useAnnotationFollowed} from './useAnnotationFollowed'
 export function useChatFavorites(){
- const {sessions,refresh}=useAnnotationFollowed(),busy=ref(new Set())
+ const {sessions,refresh,updatePreferences}=useAnnotationFollowed(),busy=ref(new Set())
  async function setFavorite(row,enabled){
   const kind=row.projectType||row.kind,id=row.projectId,key=`${kind}:${id}`
   if(!id||busy.value.has(key))return
@@ -13,7 +13,7 @@ export function useChatFavorites(){
    if(kind==='annotation'){await annotationChatRequest(id,'following',{method:'put',data:{following:enabled}});update({following:enabled})}
    await chatRequest(kind==='discussion'?`discussions/${id}/preferences`:`sessions/${kind}/${id}/preferences`,{method:'put',data:{starred:enabled}})
    update({starred:enabled})
-  }finally{busy.value=new Set([...busy.value].filter(item=>item!==key));await refresh()}
+  }finally{busy.value=new Set([...busy.value].filter(item=>item!==key));void refresh({projectType:kind,projectId:id})}
  }
- return {sessions,refresh,busy,setFavorite}
+ return {sessions,refresh,updatePreferences,busy,setFavorite}
 }

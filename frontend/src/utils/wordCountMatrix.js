@@ -116,8 +116,8 @@ export function getWordCountMatrixListSummary(matrix = {}, { empty = '—', tran
   return {
     primary: numberText,
     extraCount: Math.max(0, filled.length - 1),
-    title: (source==='suborder_aggregate'?'子订单累计 · ':'')+formatWordCountMatrix(matrix, { translators }),
-    sourceLabel: source==='suborder_aggregate'?'子订单累计':''
+    title: formatWordCountMatrix(matrix, { translators }),
+    sourceLabel: ''
   }
 }
 
@@ -132,4 +132,18 @@ export function sumWordCountValues(items = []) {
     totals[key] = values.length ? values.reduce((sum, value) => sum + Number(value), 0) : null
   })
   return totals
+}
+
+
+export const FILE_WORD_COUNT_METRICS = WORD_COUNT_METRICS.filter(item =>
+  ['words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words'].includes(item.key))
+
+export function applyFileWordCountValue(values, dimension, metric, value) {
+  if (!FILE_WORD_COUNT_METRICS.some(item => item.key === metric) || !Number.isSafeInteger(value) || value < 0) return normalizeWordCountValues(values)
+  const next = normalizeWordCountValues(values)
+  if (dimension === 'company' || dimension === 'customer') {
+    for (const key of ['documents', 'pages', 'minutes', 'hours']) next[key] = null
+  }
+  next[metric] = value
+  return next
 }

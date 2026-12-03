@@ -18,6 +18,7 @@ const SIZE_MODES = ['small', 'medium', 'large']
 
 let sequence = 0
 let duplicateSequence = 0
+let targetMessageSequence = 0
 let openingTiledSessions=false
 let zSequence = DOCK_Z_BASE
 
@@ -29,6 +30,7 @@ const state = reactive({
   taskbarAppearance:'manual',
   workspaceRect:null,
   closedSessionKeys: [],
+  manualUnreadKeys: [],
   recentClosedSessions: [],
   recentClosedHistoryInitialized: false,
   layout: 'float',
@@ -89,6 +91,7 @@ const persistPreferences = () => {
       taskbarLimit:state.taskbarVisibleCount,
       taskbarAppearance:state.taskbarAppearance,
       closedSessionKeys: [...state.closedSessionKeys],
+      manualUnreadKeys: [...state.manualUnreadKeys],
       protectedDiscussionKeys: [...protectedDiscussionKeys],
       recentClosedSessions: state.recentClosedSessions,
       recentClosedHistoryInitialized: state.recentClosedHistoryInitialized,
@@ -112,6 +115,8 @@ const ensurePreferences = () => {
     protectedDiscussionKeys = new Set((saved.protectedDiscussionKeys || []).filter(key => typeof key === 'string' && key.startsWith('discussion:')))
     state.closedSessionKeys = Array.isArray(saved.closedSessionKeys)
       ? [...new Set(saved.closedSessionKeys.filter(key => typeof key === 'string' && (/^(annotation|translation|direct):.+$/.test(key) || protectedDiscussionKeys.has(key))))] : []
+    state.manualUnreadKeys = Array.isArray(saved.manualUnreadKeys)
+      ? [...new Set(saved.manualUnreadKeys.filter(key => typeof key === 'string' && /^(annotation|translation|direct|discussion):.+$/.test(key)))] : []
     state.recentClosedSessions = Array.isArray(saved.recentClosedSessions) ? saved.recentClosedSessions.filter(item =>
       item && typeof item.key === 'string' && (/^(annotation|translation|direct):.+$/.test(item.key) || protectedDiscussionKeys.has(item.key)) && typeof item.projectId === 'string') : []
     state.recentClosedHistoryInitialized = saved.recentClosedHistoryInitialized ?? Array.isArray(saved.recentClosedSessions)
@@ -303,7 +308,7 @@ const fillChatWindowMeta = async (chatWindow, refresh = false) => {
 
 // 未关注但临时打开的项目不会进入会话接口，随已有刷新周期补齐其当前状态。
 export const refreshOpenAnnotationStatuses = sessions => Promise.all(state.windows
-  .filter(item => item.projectType === 'annotation' && !sessions.some(session => session.key === item.key))
+  .filter(item => item.projectType === 'annotation' && !sessions.some(session => session.key === (item.conversationKey || item.key)))
   .map(item => fillChatWindowMeta(item, true)))
 
 const focusWorkspace = () => {
@@ -333,6 +338,8 @@ function registerOpenedChat(key){if(state.taskbarAppearance==='open'&&!hasTaskba
 
 const openChat = ({ projectId, projectType = 'translation', title = '', subtitle = '', messageId = '', projectStatus = '', allowDuplicate = false, syncSidebar = false, deletionProtected = false }) => {
   if (!projectId) return null
+  // 在响应式目录刷新之前取消等待中的默认会话跳转。
+  window.dispatchEvent(new CustomEvent('chat-conversation-opening', { detail: { projectType, projectId: String(projectId) } }))
   ensurePreferences()
   const announce=()=>syncSidebar&&nextTick(()=>{const active=state.windows.find(row=>row.key===state.activeKey);if(active?.projectType===projectType&&active?.projectId===String(projectId))window.dispatchEvent(new CustomEvent('chat-conversation-activated',{detail:{projectType,projectId:String(projectId)}}))})
   const conversationKey = `${projectType}:${projectId}`
@@ -340,6 +347,9 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
   if(!openingTiledSessions&&!canRegisterOpenedChat(existing?.key))return null
   const key = allowDuplicate ? `${conversationKey}:copy-${++duplicateSequence}` : conversationKey
   state.recentClosedSessions = state.recentClosedSessions.filter(item => !(item.sessionKeys || [item.key]).includes(conversationKey))
+  if (state.manualUnreadKeys.includes(conversationKey)) {
+    state.manualUnreadKeys = state.manualUnreadKeys.filter(item => item !== conversationKey)
+  }
   if (state.closedSessionKeys.includes(conversationKey)) {
     state.closedSessionKeys = state.closedSessionKeys.filter(item => item !== conversationKey)
     persistPreferences()
@@ -348,7 +358,10 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
   if (existing) {
     const restoredTask=openingTiledSessions?null:minimizedTasks.restoreContaining(existing.key)
     if(deletionProtected)existing.deletionProtected=true
-    if (messageId) existing.targetMessageId = messageId
+    if (messageId) {
+      existing.targetMessageId = messageId
+      existing.targetMessageSeq = ++targetMessageSequence
+    }
     if (title) existing.title = title
     if (subtitle) existing.subtitle = subtitle
     if (projectStatus) existing.projectStatus = projectStatus
@@ -362,7 +375,7 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
     activateWorkspace(existing.key)
     enforceExpandedLimit(existing.key)
     registerOpenedChat(existing.key)
-    if (projectType === 'translation' || !title || !subtitle || (projectType === 'annotation' && !existing.projectStatus)) fillChatWindowMeta(existing, true)
+    if (!existing.metaLoaded || projectType === 'translation' || !title || !subtitle || (projectType === 'annotation' && !existing.projectStatus)) fillChatWindowMeta(existing, true)
     announce()
     return existing.key
   }
@@ -378,6 +391,7 @@ const openChat = ({ projectId, projectType = 'translation', title = '', subtitle
     accessConfirmed: false,
     projectStatus,
     targetMessageId: messageId,
+    targetMessageSeq: messageId ? ++targetMessageSequence : 0,
     title: title || (needsMeta ? '正在加载项目信息…' : '项目沟通'),
     subtitle,
     minimized: false,
@@ -660,7 +674,7 @@ const rememberClosedSession = (session, sessionKeys = [session.key]) => {
   state.recentClosedHistoryInitialized = true
 }
 
-const closeChat = (key, { session, recordRecent = true, removeBar = false } = {}) => {
+const closeChat = (key, { session, recordRecent = true, removeBar = false, hideSession = true } = {}) => {
   if (!key) return
   ensurePreferences()
   const task=state.minimizedTasks.find(row=>row.keys.includes(key))
@@ -668,7 +682,7 @@ const closeChat = (key, { session, recordRecent = true, removeBar = false } = {}
   const closing = state.windows.find(item => item.key === key)
   const conversationKey = closing?.conversationKey || key
   const hasAnother = state.windows.some(item => item.key !== key && (item.conversationKey || item.key) === conversationKey)
-  if ((!conversationKey.startsWith('discussion:') || session?.deletionProtected || closing?.deletionProtected || protectedDiscussionKeys.has(conversationKey)) && !hasAnother) {
+  if (hideSession && (!conversationKey.startsWith('discussion:') || session?.deletionProtected || closing?.deletionProtected || protectedDiscussionKeys.has(conversationKey)) && !hasAnother) {
     if(conversationKey.startsWith('discussion:'))protectedDiscussionKeys.add(conversationKey)
     if (recordRecent) rememberClosedSession({ ...(session || closing || { key }), key: conversationKey }, [conversationKey])
     if (!state.closedSessionKeys.includes(conversationKey)) state.closedSessionKeys.push(conversationKey)
@@ -684,10 +698,32 @@ const closeChat = (key, { session, recordRecent = true, removeBar = false } = {}
   }
 }
 
+const setManualUnread = (sessionOrKey, unread) => {
+  ensurePreferences()
+  const primaryKey = typeof sessionOrKey === 'string'
+    ? sessionOrKey
+    : (sessionOrKey?.conversationKey || sessionOrKey?.key || (sessionOrKey?.projectType && sessionOrKey?.projectId ? `${sessionOrKey.projectType}:${sessionOrKey.projectId}` : ''))
+  if (!primaryKey || !/^(annotation|translation|direct|discussion):.+$/.test(primaryKey)) return
+  if (unread) {
+    if (!state.manualUnreadKeys.includes(primaryKey)) {
+      state.manualUnreadKeys = [...state.manualUnreadKeys, primaryKey]
+      persistPreferences()
+    }
+    return
+  }
+  const removeKeys = new Set(typeof sessionOrKey === 'object' && Array.isArray(sessionOrKey?.catalogKeys) ? [...sessionOrKey.catalogKeys, primaryKey] : [primaryKey])
+  const next = state.manualUnreadKeys.filter(key => !removeKeys.has(key))
+  if (next.length !== state.manualUnreadKeys.length) {
+    state.manualUnreadKeys = next
+    persistPreferences()
+  }
+}
+
 const closeSessionEntry = (session) => {
   ensurePreferences()
   if (session.projectType === 'discussion' && !session.deletionProtected) return
   const keys = session.catalogKeys || [session.key]
+  setManualUnread(session, false)
   rememberClosedSession(session, keys)
   for (const key of keys) {
     const windows = state.windows.filter(item => (item.conversationKey || item.key) === key)
@@ -739,7 +775,7 @@ const syncClosedSessionCatalog = (catalog) => {
 
 const closeAllChats = () => {
   for(const task of [...state.minimizedTasks])minimizedTasks.hide(task.id)
-  for(const chat of [...state.windows])if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))closeChat(chat.key)
+  for(const chat of [...state.windows])if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))closeChat(chat.key, { recordRecent: false, hideSession: false })
   state.workspaceOpened=false
 }
 
@@ -784,7 +820,9 @@ const selectSession = (key) => {
   const chatWindow = state.windows.find(item => item.key === key) || state.windows.find(item => item.conversationKey === key)
   if (!chatWindow) return
   if(!canRegisterOpenedChat(chatWindow.key))return
-  minimizedTasks.restoreContaining(chatWindow.key)
+  setManualUnread(chatWindow.conversationKey || chatWindow.key, false)
+  if (state.layout === 'workspace') minimizedTasks.removeKey(chatWindow.key)
+  else minimizedTasks.restoreContaining(chatWindow.key)
   chatWindow.minimized = false
   chatWindow.unread = 0
   state.workspaceMinimized = false
@@ -863,6 +901,7 @@ export const useProjectChatDock = () => ({
   openChat,
   closeChat,
   closeSessionEntry,
+  setManualUnread,
   restoreClosedSession,
   syncClosedSessionCatalog,
   removeClosedHistory,

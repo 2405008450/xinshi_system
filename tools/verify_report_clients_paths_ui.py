@@ -81,7 +81,7 @@ with sync_playwright() as pw:
  panel.get_by_role('button',name='查看工作量统计表单',exact=True).click()
  matrix=page.locator('.word-count-matrix-popper:visible')
  expect(matrix).to_contain_text('只读查看')
- expect(matrix.locator('input').first).to_be_disabled()
+ expect(matrix.locator('input').first).not_to_be_editable()
  expect(matrix.get_by_role('button',name='保存',exact=True)).to_have_count(0)
  assert not [method for method,path,_ in requests if method not in ('GET','OPTIONS')],requests
  assert not errors,errors

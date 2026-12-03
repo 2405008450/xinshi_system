@@ -11,9 +11,17 @@ test('未读筛选兼容字符串计数并包含仅有提及未读的会话',()=
 
 const row = (id, order, extra = {}) => ({ key: `annotation:${id}`, projectId: id, projectType: 'annotation', title: '同名项目', subtitle: order, ...extra })
 
-test('笔译自动讨论关闭后移出个人列表，普通固定讨论仍保留',()=>{
- const sessions=[{key:'discussion:translation',projectType:'discussion',deletionProtected:true},{key:'discussion:resource',projectType:'discussion'}]
- assert.deepEqual(filterClosedSessions(sessions,sessions.map(row=>row.key)).map(row=>row.key),['discussion:resource'])
+test('笔译自动讨论关闭后移出个人列表，普通固定讨论仍保留；置顶会话始终保留在近期会话中',()=>{
+ const sessions=[
+   {key:'discussion:translation',projectType:'discussion',deletionProtected:true},
+   {key:'discussion:pinned-translation',projectType:'discussion',deletionProtected:true,pinned:true},
+   {key:'annotation:pinned-project',projectType:'annotation',subtitle:'AP-261202-001',pinned:true},
+   {key:'discussion:resource',projectType:'discussion'},
+ ]
+ assert.deepEqual(
+   filterClosedSessions(sessions,sessions.map(row=>row.key)).map(row=>row.key),
+   ['discussion:pinned-translation','annotation:pinned-project','discussion:resource'],
+ )
 })
 
 test('群聊与单聊均按最新消息倒序，未读提及及发送人不改变普通会话排序', () => {

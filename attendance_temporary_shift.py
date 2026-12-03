@@ -46,10 +46,12 @@ def choices():
     return [*SHIFTS,*FIXED_ONLY_SHIFTS]
 
 
-def effective_shifts(db,day,shifts,user_ids):
-    if not ready(db):return shifts
+def effective_shifts(db,day,shifts,user_ids,*,rows=None):
+    if rows is None:
+        if not ready(db):return shifts
+        rows = db.query(TemporaryShift).filter(TemporaryShift.user_id.in_(user_ids), TemporaryShift.day == day)
     values=dict(shifts);catalog={item['code']:item for item in choices()}
-    for row in db.query(TemporaryShift).filter(TemporaryShift.user_id.in_(user_ids),TemporaryShift.day==day).all():
+    for row in rows:
         target=catalog.get(row.shift_code)
         if not target:continue
         old=values.get(str(row.user_id)) or row.original_shift

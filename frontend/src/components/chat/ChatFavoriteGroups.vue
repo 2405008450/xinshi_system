@@ -3,9 +3,9 @@
     <details v-for="group in groups" :key="group.id" class="favorite-group" :open="searching || group.total <= 5" @dragover.prevent @drop.prevent="drop(group.id)">
       <summary><span v-if="sortable" class="favorite-group__grip" draggable="true" title="拖动调整项目类型顺序" @dragstart.stop="dragType=group.id; $event.dataTransfer.setData('text/plain',group.id)" @dragend="dragType=''">⠿</span><span>{{ group.label }}</span><small>{{ group.total }}</small><button v-if="sortable" type="button" class="favorite-group__front" :aria-label="`${group.label}放在前面`" @click.stop.prevent="$emit('move-type',group.id,null)">置前</button></summary>
       <template v-if="group.dates.length">
-        <details v-for="date in group.dates" :key="date.label" class="favorite-date" :open="searching || date.items.length <= 5"><summary><el-icon><Folder /></el-icon>{{ date.label }}<small>{{ date.items.length }}</small></summary><FavoriteRows :items="date.items" @open="$emit('open',$event)" @remove="$emit('remove',$event)" /></details>
+        <details v-for="date in group.dates" :key="date.label" class="favorite-date" :open="searching || date.items.length <= 5"><summary><el-icon><Folder /></el-icon>{{ date.label }}<small>{{ date.items.length }}</small></summary><FavoriteRows :items="date.items" @open="$emit('open',$event)" @remove="$emit('remove',$event)" @navigate="$emit('navigate',$event)" /></details>
       </template>
-      <FavoriteRows v-else :items="group.items" @open="$emit('open',$event)" @remove="$emit('remove',$event)" />
+      <FavoriteRows v-else :items="group.items" @open="$emit('open',$event)" @remove="$emit('remove',$event)" @navigate="$emit('navigate',$event)" />
     </details>
   </div>
 </template>
@@ -14,10 +14,11 @@ import {defineComponent,h,ref} from 'vue'
 import {ElButton,ElIcon} from 'element-plus'
 import {Folder,StarFilled} from '@element-plus/icons-vue'
 defineProps({groups:{type:Array,default:()=>[]},sortable:Boolean,searching:Boolean})
-const emit=defineEmits(['open','remove','move-type']),dragType=ref('')
+const emit=defineEmits(['open','remove','move-type','navigate']),dragType=ref('')
 function drop(target){if(dragType.value&&dragType.value!==target)emit('move-type',dragType.value,target);dragType.value=''}
-const FavoriteRows=defineComponent({props:{items:Array},emits:['open','remove'],setup(props,{emit}){return()=>h('div',props.items.map(item=>h('div',{class:'favorite-row',key:item.key},[
+const FavoriteRows=defineComponent({props:{items:Array},emits:['open','remove','navigate'],setup(props,{emit}){return()=>h('div',props.items.map(item=>h('div',{class:'favorite-row',key:item.key},[
  h('button',{type:'button',class:'favorite-row__open',onClick:()=>emit('open',item)},[h('span',item.title||'未命名会话'),h('small',item.subtitle||'会话')]),
+ item.projectType==='annotation' && h(ElButton,{link:true,onClick:()=>emit('navigate',item)},()=> '项目详情'),
  h(ElButton,{link:true,title:'取消收藏','aria-label':`取消收藏 ${item.title}`,onClick:()=>emit('remove',item)},()=>h(ElIcon,null,()=>h(StarFilled))),
 ])))}})
 </script>

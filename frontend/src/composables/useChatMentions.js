@@ -1,11 +1,12 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { chatRequest } from '@/api/projectChat'
 import { subscribe } from '@/utils/realtimeSocket'
+import { isChatMentionNotification } from '@/utils/notificationChannels'
 
 export function useChatMentions(keyword, active, filters = ref({}), anchor = ref('')) {
   const items = ref([])
-  const total = ref(0)
   const senders = ref([])
+  const total = ref(0)
   const loading = ref(false)
   const error = ref('')
   const hasMore = ref(false)
@@ -14,10 +15,12 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
   let controller
   let timer
   let eventTimer
+  let refreshPending = false
   let cleanup = []
 
   async function load({ append = false, background = false } = {}) {
-    if (!active.value || (background && loading.value) || (append && (!hasMore.value || loading.value))) return
+    if (!active.value || (append && (!hasMore.value || loading.value))) return
+    if (background && loading.value) { refreshPending = true; return }
     controller?.abort()
     const current = new AbortController()
     controller = current
@@ -25,7 +28,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
     const userId = localStorage.getItem('user_id')
     const params = { keyword: keyword.value, project_type: filters.value.projectType || undefined,
       project_status: filters.value.projectStatus || undefined, project_id: filters.value.projectId || undefined, sort: filters.value.sort || undefined,
-      mention_kind: filters.value.mentionKind || undefined, sender_name: filters.value.senderName || undefined, sender_names: filters.value.senderNames?.length ? JSON.stringify(filters.value.senderNames) : undefined, include_senders: filters.value.includeSenders || undefined }
+      mention_kind: filters.value.mentionKind || undefined, sender_id: filters.value.senderId || undefined, sender_name: filters.value.senderName || undefined, sender_names: filters.value.senderNames?.length ? JSON.stringify(filters.value.senderNames) : undefined, include_senders: filters.value.includeSenders || undefined }
     const target = background ? Math.max(50, items.value.length) : 50
     const collected = []
     let before = append ? nextBefore : null
@@ -44,14 +47,17 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
         (!append && anchor.value && !collected.some(row => row.messageId === anchor.value))))
       const rows = append ? [...items.value, ...collected] : collected
       items.value = [...new Map(rows.map(row => [row.messageId, row])).values()]
+      if (Array.isArray(data.senders)) senders.value = data.senders
       total.value = data.total || 0
-      senders.value = data.senders || []
       hasMore.value = !!data.hasMore
       nextBefore = data.nextBefore
     } catch (e) {
       if (version === generation && !current.signal.aborted) error.value = e.detail || e.message || '提及消息加载失败'
     } finally {
-      if (version === generation) loading.value = false
+      if (version === generation) {
+        loading.value = false
+        if (refreshPending) { refreshPending = false; refresh() }
+      }
     }
   }
 
@@ -59,15 +65,22 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
     clearTimeout(eventTimer)
     if (active.value) eventTimer = setTimeout(() => load({ background: true }), 100)
   }
-  function cancel() { ++generation; controller?.abort(); clearTimeout(eventTimer); loading.value = false }
+  function cancel() { ++generation; controller?.abort(); clearTimeout(eventTimer); refreshPending = false; loading.value = false }
   watch(keyword, () => load())
   watch(filters, () => load(), { deep: true })
   watch(active, value => { if (value) load(); else cancel() })
   onMounted(() => {
     if (active.value) load()
-    cleanup = ['annotation_chat_changed', 'chat_sessions_changed', 'chat_message', 'notification', 'connected'].map(event => subscribe(event, refresh))
+    cleanup = [
+      ...['chat_mention_notification', 'chat_mention_changed', 'chat_message_acknowledgement', 'chat_realtime_recovered', 'connected']
+        .map(event => subscribe(event, refresh)),
+      ...['annotation_chat_changed', 'direct_chat_changed', 'chat_sessions_changed'].map(event => subscribe(event, payload => {
+        if (payload?.kind !== 'message') refresh()
+      })),
+      subscribe('notification', payload => { if (isChatMentionNotification(payload?.notification)) refresh() }),
+    ]
     timer = setInterval(refresh, 15000)
   })
   onBeforeUnmount(() => { cancel(); clearInterval(timer); cleanup.forEach(fn => fn()) })
-  return { items, total, senders, loading, error, hasMore, reload: () => load(), refresh: () => load({ background: true }), loadMore: () => load({ append: true }) }
+  return { items, senders, total, loading, error, hasMore, reload: () => load(), refresh: () => load({ background: true }), loadMore: () => load({ append: true }) }
 }

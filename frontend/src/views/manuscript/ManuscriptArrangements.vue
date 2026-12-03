@@ -263,7 +263,7 @@
         </el-card>
       </div>
 
-      <el-card class="legacy-assignment-panel" shadow="never">
+      <el-card v-loading="recordsLoading" class="legacy-assignment-panel" shadow="never">
         <template #header>
           <div class="legacy-assignment-panel__header">
             <div>
@@ -1123,7 +1123,7 @@
           </template>
         </el-table-column>
         <el-table-column label="订单号" width="145" show-overflow-tooltip>
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('orderNo')" :model-value="dispatchFilterModel.orderNo" @update:model-value="updateDispatchFilter('orderNo', $event)" @text-input="onDispatchKeywordInput" @change="loadDispatches" @enter="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('orderNo')" :model-value="dispatchFilterModel.orderNo" @update:model-value="updateDispatchFilter('orderNo', $event)" @text-input="onDispatchKeywordInput" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">
             <div class="dispatch-order-cell">
               <TableExpandButton
@@ -1138,7 +1138,7 @@
           </template>
         </el-table-column>
         <el-table-column label="批次状态" width="88">
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('status')" :model-value="dispatchFilterModel.status" @update:model-value="updateDispatchFilter('status', $event)" @change="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('status')" :model-value="dispatchFilterModel.status" @update:model-value="updateDispatchFilter('status', $event)" @change="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">
             <el-tag :type="dispatchStatusMeta(row.status).type" size="small">
               {{ dispatchStatusMeta(row.status).label }}
@@ -1146,14 +1146,14 @@
           </template>
         </el-table-column>
         <el-table-column prop="project_name_snapshot" label="项目" min-width="230" show-overflow-tooltip>
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('projectName')" :model-value="dispatchFilterModel.projectName" @update:model-value="updateDispatchFilter('projectName', $event)" @text-input="onDispatchKeywordInput" @change="loadDispatches" @enter="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('projectName')" :model-value="dispatchFilterModel.projectName" @update:model-value="updateDispatchFilter('projectName', $event)" @text-input="onDispatchKeywordInput" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
         </el-table-column>
         <el-table-column label="译员" width="105" show-overflow-tooltip>
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('translatorName')" :model-value="dispatchFilterModel.translatorName" @update:model-value="updateDispatchFilter('translatorName', $event)" @text-input="onDispatchKeywordInput" @change="loadDispatches" @enter="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('translatorName')" :model-value="dispatchFilterModel.translatorName" @update:model-value="updateDispatchFilter('translatorName', $event)" @text-input="onDispatchKeywordInput" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">{{ translatorSummary(row) }}</template>
         </el-table-column>
         <el-table-column label="邮件投递" width="110" show-overflow-tooltip>
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('deliveryStatus')" :model-value="dispatchFilterModel.deliveryStatus" @update:model-value="updateDispatchFilter('deliveryStatus', $event)" @change="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('deliveryStatus')" :model-value="dispatchFilterModel.deliveryStatus" @update:model-value="updateDispatchFilter('deliveryStatus', $event)" @change="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">{{ dispatchDeliverySummary(row) }}</template>
         </el-table-column>
         <el-table-column label="人数" width="55" align="center">
@@ -1175,7 +1175,7 @@
           </template>
         </el-table-column>
         <el-table-column label="任务完成情况" width="240">
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('completionStatus')" :model-value="dispatchFilterModel.completionStatus" @update:model-value="updateDispatchFilter('completionStatus', $event)" @change="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('completionStatus')" :model="dispatchFilterModel" @update-field="updateDispatchFilter" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">
             <div class="dispatch-completion-cell">
               <div
@@ -1212,10 +1212,10 @@
           </template>
         </el-table-column>
         <el-table-column prop="created_by_name" label="实际安排人" width="100" show-overflow-tooltip>
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('createdBy')" :model-value="dispatchFilterModel.createdBy" @update:model-value="updateDispatchFilter('createdBy', $event)" @change="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('createdBy')" :model-value="dispatchFilterModel.createdBy" @update:model-value="updateDispatchFilter('createdBy', $event)" @change="runDispatchSearch" @clear="runDispatchSearch" /></template>
         </el-table-column>
         <el-table-column label="创建时间" width="140">
-          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('createdAt')" :model-value="dispatchFilterModel.createdAt" @update:model-value="updateDispatchFilter('createdAt', $event)" @change="loadDispatches" @clear="loadDispatches" /></template>
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('createdAt')" :model-value="dispatchFilterModel.createdAt" @update:model-value="updateDispatchFilter('createdAt', $event)" @change="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
         <el-table-column v-if="canWrite" label="操作" width="200" fixed="right">
@@ -1271,12 +1271,13 @@
         </el-table-column>
       </el-table>
       <el-pagination
-        v-model:current-page="dispatchPage"
+        :current-page="dispatchPage"
         class="dispatch-records-pagination"
-        v-model:page-size="dispatchPageSize" :page-sizes="[10, 20, 50]" @size-change="dispatchPage=1"
-        :total="dispatches.length"
+        v-model:page-size="dispatchPageSize" :page-sizes="[10, 20, 50]" @size-change="loadDispatches({resetPage:true})"
+        :total="dispatchTotal"
         layout="total, sizes, prev, pager, next, jumper"
         small
+        @current-change="changeDispatchPage"
       />
     </el-card>
 
@@ -1600,7 +1601,7 @@
           <div>
             <ManuscriptFileSelector
               :project-id="mailSendPreview.dispatch.translation_project_id"
-              :file-name="dispatchForm.file_name || selectedProject.file_name || ''"
+              :file-name="dispatchForm.file_name || selectedProject?.file_name || ''"
               :model-value="mailSendPreview.assignment.selected_files || []"
               :disabled="mailSendPreviewSending || selectedFilesSavingId === mailSendPreview.assignment.id"
               @update:model-value="updatePreviewSelectedFiles"
@@ -1627,11 +1628,13 @@
             show-word-limit
             :disabled="mailSendPreviewSending"
           />
+          <MailDraftRestoredAlert :saved-at="manuscriptMailDraft.restoredAt.value" :disabled="mailSendPreviewLoading || mailSendPreviewSending" @reset="resetManuscriptMailContent" />
           <label>邮件正文</label>
           <div class="mail-send-preview-editor">
             <MailBodyEditor
               v-if="mailSendPreviewMode === 'single'"
               ref="mailBodyEditorRef"
+              retain-draft-images
               v-model="mailSendPreview.preview.body"
               v-model:html-value="mailSendPreview.preview.body_html"
               :images="mailSendPreview.preview.inline_images"
@@ -1657,6 +1660,7 @@
               <label>批量正文图片（统一追加到每封邮件末尾）</label>
               <MailBodyEditor
                 ref="mailBodyEditorRef"
+                retain-draft-images
                 v-model:html-value="mailSendPreview.batch_image_html"
                 :images="mailSendPreview.batch_inline_images"
                 image-only
@@ -1972,6 +1976,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { matchesSearchFields } from '@/utils/searchMatching'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { businessDateTimeInputValue, formatBusinessDateTimeMinute } from '@/utils/dateTime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import {
@@ -1979,7 +1984,7 @@ import {
   confirmManuscriptDispatch,
   createManuscriptDispatch,
   getManuscriptContext,
-  getManuscriptDispatches,
+  getManuscriptDispatchPage,
   getManuscriptMailPreview,
   getManuscriptMailStatus,
   quickCreateManuscriptTranslator,
@@ -1998,6 +2003,8 @@ import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import TableExpandButton from '@/components/common/TableExpandButton.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
+import MailDraftRestoredAlert from '@/components/common/MailDraftRestoredAlert.vue'
+import { useMailDraftCache } from '@/composables/useMailDraftCache'
 import MailBodyEditor from '@/components/common/MailBodyEditor.vue'
 import ManuscriptFileSelector from './components/ManuscriptFileSelector.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
@@ -2010,7 +2017,7 @@ import {
   normalizeWordCountValues,
   sumWordCountValues
 } from '@/utils/wordCountMatrix'
-import { createFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
+import { createFilterModel, isBlankFilter, isBlankValue, serializeFieldFilters } from '@/utils/listFieldFilters'
 
 const route = useRoute()
 const loading = ref(false)
@@ -2036,16 +2043,19 @@ const projectRowIndex = (index) => (projectPage.value - 1) * workbenchPageSize.v
 watch(activeProjects, () => { projectPage.value = 1 })
 const translators = ref([])
 const dispatches = ref([])
+const workbenchDispatches = ref([])
+const knownDispatches = computed(() => [...new Map(
+  [...workbenchDispatches.value, ...dispatches.value].map(item => [item.id, item])
+).values()])
 const dispatchPage = ref(1)
+const dispatchTotal = ref(0)
 const dispatchPageSize = ref(10)
-const pagedDispatches = computed(() => {
-  const start = (dispatchPage.value - 1) * dispatchPageSize.value
-  return dispatches.value.slice(start, start + dispatchPageSize.value)
-})
+const pagedDispatches = computed(() => dispatches.value)
 const dispatchTableRef = ref(null)
 const expandedDispatchIds = ref(new Set())
 const expandedDispatchRowKeys = computed(() => [...expandedDispatchIds.value])
 const selectedDispatchId = ref('')
+let projectSelectionRequestId = 0
 const selectedProject = ref(null)
 const projectKeyword = ref('')
 useFilterSession("views/manuscript/ManuscriptArrangements.vue", { projectKeyword })
@@ -2111,13 +2121,26 @@ const dispatchFilterFields = [
   { key: 'translatorName', apiKey: 'translator_name', label: '译员', type: 'text' },
   { key: 'deliveryStatus', apiKey: 'delivery_status', label: '邮件投递', type: 'select', options: [{ value: 'draft', label: '草稿' }, { value: 'ready', label: '待发送' }, { value: 'sent', label: '已发送' }, { value: 'failed', label: '发送失败' }, { value: 'cancelled', label: '已取消' }] },
   { key: 'completionStatus', apiKey: 'completion_status', label: '任务完成情况', type: 'select', options: [{ value: 'completed', label: '已填写' }, { value: 'pending', label: '未填写' }] },
+  { key: 'completionRemarks', apiKey: 'completion_remarks', label: '任务完成情况关键词', type: 'text', allowEmpty: false },
   { key: 'createdBy', apiKey: 'created_by', label: '实际安排人', type: 'select', options: () => dispatchCreatorOptions.value },
   { key: 'createdAt', apiKey: 'created_at', label: '创建时间', type: 'date-range', wide: true },
 ]
 const dispatchFilterModel = reactive(createFilterModel(dispatchFilterFields))
 useFilterSession("views/manuscript/ManuscriptArrangements.vue", { dispatchFilterModel })
 
-const dispatchHeaderFilter = (key) => dispatchFilterFields.find((item) => item.key === key)
+const dispatchCompletionGroupFilter = {
+  key: 'completionStatusGroup',
+  label: '任务完成情况',
+  type: 'group',
+  headerWidth: 340,
+  fields: [
+    { ...dispatchFilterFields.find((item) => item.key === 'completionStatus'), groupLabel: '填写状态' },
+    { ...dispatchFilterFields.find((item) => item.key === 'completionRemarks'), groupLabel: '关键词筛选', placeholder: '输入任务完成情况关键词' },
+  ],
+}
+const dispatchHeaderFilter = (key) => key === 'completionStatus'
+  ? dispatchCompletionGroupFilter
+  : dispatchFilterFields.find((item) => item.key === key)
 const updateProjectFilter = (key, value) => { projectFilterModel[key] = value }
 const updateTranslatorFilter = (key, value) => { translatorFilterModel[key] = value }
 const updateDispatchFilter = (key, value) => { dispatchFilterModel[key] = value }
@@ -2204,7 +2227,7 @@ function ensureCanManage(target = selectedProject.value) {
 
 function activeDispatchFor(project) {
   const target = projectIdentity(project)
-  const items = dispatches.value.filter(
+  const items = knownDispatches.value.filter(
     (item) => projectIdentity(item) === target && item.status !== 'cancelled'
   )
   return items.find((item) => item.status === 'draft') || items[0] || null
@@ -2215,7 +2238,7 @@ const selectedProjectDispatch = computed(() => {
   if (!selectedProject.value) return null
   const selectedIdentity = projectIdentity(selectedProject.value)
   const selectedDispatch = selectedDispatchId.value
-    ? dispatches.value.find(
+    ? knownDispatches.value.find(
         (item) => item.id === selectedDispatchId.value
           && projectIdentity(item) === selectedIdentity
       )
@@ -2227,7 +2250,7 @@ const selectedProjectCancelledDispatch = computed(() => {
   if (!selectedProject.value) return null
   const target = projectIdentity(selectedProject.value)
   return (
-    dispatches.value.find(
+    knownDispatches.value.find(
       (item) => projectIdentity(item) === target && item.status === 'cancelled'
     ) || null
   )
@@ -2374,8 +2397,31 @@ function resetMailPathForm() {
   mailPathsDirty.value = false
 }
 
+const manuscriptMailDraft = useMailDraftCache()
+const manuscriptMailFields = () => mailSendPreviewMode.value === 'batch'
+  ? { subject: mailSendPreview.preview.subject, body: mailSendPreview.preview.body,
+      batch_image_html: mailSendPreview.batch_image_html, batch_inline_images: mailSendPreview.batch_inline_images }
+  : { subject: mailSendPreview.preview.subject, body: mailSendPreview.preview.body,
+      body_html: mailSendPreview.preview.body_html, inline_images: mailSendPreview.preview.inline_images }
+const applyManuscriptMailFields = fields => {
+  const allowed = Object.fromEntries(Object.entries(fields).filter(([key]) => key in manuscriptMailFields()))
+  const { batch_image_html, batch_inline_images, ...previewFields } = allowed
+  Object.assign(mailSendPreview.preview, previewFields)
+  if (mailSendPreviewMode.value === 'batch') {
+    mailSendPreview.batch_image_html = batch_image_html || ''
+    mailSendPreview.batch_inline_images = batch_inline_images || []
+  }
+}
+const resetManuscriptMailContent = async () => {
+  manuscriptMailDraft.clear()
+  mailSendPreview.batch_image_html = ''
+  mailSendPreview.batch_inline_images = []
+  await openMailPreviewDialog(mailSendPreview.dispatch, mailSendPreview.assignment, mailSendPreviewMode.value)
+}
+watch(mailSendPreviewDialogVisible, value => { if (!value) manuscriptMailDraft.pause() }, { flush: 'sync' })
+
 function clearMailSendPreview() {
-  mailBodyEditorRef.value?.cleanupDraftImages()
+  manuscriptMailDraft.pause()
   mailSendPreviewRequestId += 1
   mailSendPreviewLoading.value = false
   mailSendPreviewError.value = ''
@@ -2448,6 +2494,7 @@ async function openMailPreviewDialog(dispatch, assignment, mode = 'single') {
     return
   }
 
+  manuscriptMailDraft.pause()
   const requestId = ++mailSendPreviewRequestId
   mailSendPreviewMode.value = mode
   mailSendPreview.dispatch = dispatch
@@ -2467,6 +2514,9 @@ async function openMailPreviewDialog(dispatch, assignment, mode = 'single') {
     Object.assign(mailSendPreview.preview, preview || {})
     mailBatchOriginalSubject.value = mode === 'batch' ? (preview?.subject || '') : ''
     mailBatchOriginalBody.value = mode === 'batch' ? (preview?.body || '') : ''
+    const draftKey = mode === 'batch' ? `manuscript:batch:${dispatch.id}` : `manuscript:assignment:${assignment.id}`
+    const draft = manuscriptMailDraft.track(draftKey, manuscriptMailFields, manuscriptMailFields())
+    if (draft) applyManuscriptMailFields(draft.fields)
   } catch (error) {
     if (requestId !== mailSendPreviewRequestId) return
     mailSendPreviewError.value = error.detail || '加载邮件预览失败'
@@ -2684,7 +2734,7 @@ const reassignRules = {
   ]
 }
 const reassignDispatch = computed(() => (
-  dispatches.value.find((item) => item.id === reassignForm.dispatch_id) || null
+  knownDispatches.value.find((item) => item.id === reassignForm.dispatch_id) || null
 ))
 const reassignProject = computed(() => (
   activeProjects.value.find(
@@ -2794,16 +2844,20 @@ const filteredTranslators = computed(() => {
       row.translation_type
     ], keyword)) return false
     const textMatches = (key, values) => {
+      if (isBlankFilter(translatorFilterModel[key])) return values.every(isBlankValue)
       const filterValue = String(translatorFilterModel[key] || '').trim().toLowerCase()
       return !filterValue || matchesSearchFields(values, filterValue)
     }
     if (!textMatches('translatorCode', [row.translator_code])) return false
     if (!textMatches('translatorName', [row.translator_name])) return false
     if (!textMatches('availableTimeSlot', [row.available_time_slot])) return false
-    if (!textMatches('languageCapability', [row.languages, row.direction, row.translation_type, formatDomains(row.domain_skills)])) return false
+    const domains = isBlankFilter(translatorFilterModel.languageCapability) ? row.domain_skills : formatDomains(row.domain_skills)
+    if (!textMatches('languageCapability', [row.languages, row.direction, row.translation_type, domains])) return false
     if (!textMatches('remarks', [row.remarks, row.schedule_remarks])) return false
-    if (translatorFilterModel.cooperationType.length && !translatorFilterModel.cooperationType.includes(cooperationGroup(row))) return false
-    if (translatorFilterModel.status.length && !translatorFilterModel.status.includes(String(row.status || 'standby'))) return false
+    if (isBlankFilter(translatorFilterModel.cooperationType) ? !isBlankValue(row.cooperation_type)
+      : translatorFilterModel.cooperationType.length && !translatorFilterModel.cooperationType.includes(cooperationGroup(row))) return false
+    if (isBlankFilter(translatorFilterModel.status) ? !isBlankValue(row.status)
+      : translatorFilterModel.status.length && !translatorFilterModel.status.includes(String(row.status || 'standby'))) return false
     return true
   })
 })
@@ -3001,17 +3055,7 @@ function projectStatusType(status) {
 }
 
 function formatDateTime(value) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).format(date)
+  return formatBusinessDateTimeMinute(value)
 }
 
 function formatInteger(value) {
@@ -3026,7 +3070,8 @@ function formatMoney(value) {
 
 function isOverdue(value) {
   if (!value) return false
-  const time = new Date(value).getTime()
+  const normalized = businessDateTimeInputValue(value)
+  const time = normalized ? new Date(normalized.replace(' ', 'T') + '+08:00').getTime() : NaN
   return Number.isFinite(time) && time < Date.now()
 }
 
@@ -3099,11 +3144,15 @@ function projectRowClassName({ row }) {
   return classes.join(' ')
 }
 
-function selectProject(row) {
+async function selectProject(row) {
   if (!row) return
+  const selectionId = ++projectSelectionRequestId
   selectedDispatchId.value = ''
   selectedProject.value = row
-  prepareWorkbenchForProject()
+  const loaded = await loadDispatches()
+  if (selectionId !== projectSelectionRequestId || projectIdentity(selectedProject.value) !== projectIdentity(row)) return
+  if (loaded) prepareWorkbenchForProject()
+  else selectedProject.value = null
 }
 
 function dispatchRowClassName({ row }) {
@@ -3115,6 +3164,7 @@ function selectDispatchRecord(row, _column, event) {
   if (event?.target?.closest?.('button, a, input, textarea, select, [role="button"], .assignment-detail-wrap')) {
     return
   }
+  ++projectSelectionRequestId
   const matchedProject = activeProjects.value.find(
     (item) => projectIdentity(item) === projectIdentity(row)
   )
@@ -3293,7 +3343,7 @@ function applySavedSelectedFiles(saved) {
   const selectedFiles = (saved.selected_files || []).map((file) => ({
     relative_path: file.relative_path
   }))
-  for (const dispatch of dispatches.value) {
+  for (const dispatch of knownDispatches.value) {
     const arrangement = dispatch.arrangements?.find((item) => item.id === saved.id)
     if (arrangement) Object.assign(arrangement, saved)
   }
@@ -3626,6 +3676,7 @@ function openCreateDialog() {
 
 function editDraft(row) {
   if (!ensureCanManage(row)) return
+  ++projectSelectionRequestId
   const matchedProject = activeProjects.value.find(
     (item) => projectIdentity(item) === projectIdentity(row)
   )
@@ -3643,6 +3694,7 @@ function editDraft(row) {
 
 function reEditCancelled(row, translatorId = '') {
   if (!ensureCanManage(row)) return
+  ++projectSelectionRequestId
   const matchedProject = activeProjects.value.find(
     (item) => projectIdentity(item) === projectIdentity(row)
   )
@@ -3871,6 +3923,7 @@ async function sendBatch(row) {
       inlineImageIds: mailSendPreview.batch_inline_images.map(item => item.id)
     })
     mailBodyEditorRef.value?.markImagesSaved()
+    if (!result.failed_count && result.sent_count > 0) manuscriptMailDraft.clear()
     if (result.failed_count) {
       ElMessage.warning(`发送完成：成功 ${result.sent_count}，失败 ${result.failed_count}，跳过 ${result.skipped_count}`)
     } else {
@@ -3906,6 +3959,7 @@ async function sendAssignment(dispatch, assignment) {
       }
     )
     mailBodyEditorRef.value?.markImagesSaved()
+    manuscriptMailDraft.clear()
     ElMessage.success('邮件发送成功')
     await Promise.all([loadContext(), loadDispatches()])
     return true
@@ -3968,7 +4022,7 @@ async function withdrawAndEdit(row) {
     withdrawingBatchId.value = row.id
     const cancelled = await cancelManuscriptDispatch(row.id)
     await Promise.all([loadContext(), loadDispatches()])
-    const refreshedCancelled = dispatches.value.find((item) => item.id === row.id)
+    const refreshedCancelled = knownDispatches.value.find((item) => item.id === row.id)
     editCancelledInWorkbench(refreshedCancelled || cancelled || row)
     ElMessage.success('安排已撤回，原字段已带入新草稿，可修改后重新确认')
   } catch (error) {
@@ -4121,7 +4175,7 @@ async function saveReassignment() {
     )
     reassignDialogVisible.value = false
     await Promise.all([loadContext(), loadDispatches()])
-    const dispatch = dispatches.value.find((item) => item.id === reassignForm.dispatch_id)
+    const dispatch = knownDispatches.value.find((item) => item.id === reassignForm.dispatch_id)
       || response.dispatch
     const replacementId = response.replacement_arrangement_id
     const replacement = dispatch?.arrangements?.find((item) => item.id === replacementId)
@@ -4199,7 +4253,7 @@ async function saveCompletionRemark(dispatch, assignment) {
 }
 
 async function saveSettlement() {
-  const dispatch = dispatches.value.find(
+  const dispatch = knownDispatches.value.find(
     (item) => item.id === settlementForm.dispatch_id
   )
   if (!ensureCanManage(dispatch)) return
@@ -4255,19 +4309,19 @@ function onDispatchKeywordInput(value) {
   clearTimeout(dispatchSearchTimer)
   dispatchSearchTimer = null
   if (!String(value || '').trim()) {
-    loadDispatches()
+    loadDispatches({ resetPage: true })
     return
   }
   dispatchSearchTimer = setTimeout(() => {
     dispatchSearchTimer = null
-    loadDispatches()
+    loadDispatches({ resetPage: true })
   }, SEARCH_DEBOUNCE_MS)
 }
 
 function runDispatchSearch() {
   clearTimeout(dispatchSearchTimer)
   dispatchSearchTimer = null
-  loadDispatches()
+  loadDispatches({ resetPage: true })
 }
 
 async function loadContext() {
@@ -4306,36 +4360,53 @@ async function loadContext() {
   }
 }
 
-async function loadDispatches() {
-  dispatchPage.value = 1
+async function loadDispatches({ resetPage = false } = {}) {
+  if (resetPage) dispatchPage.value = 1
   dispatchController?.abort()
   dispatchController = new AbortController()
   const requestId = ++dispatchRequestId
+  const requestedPageSize = dispatchPageSize.value
   recordsLoading.value = true
   try {
-    const response = await getManuscriptDispatches({
-      limit: 500,
+    const response = await getManuscriptDispatchPage({
+      skip: (dispatchPage.value - 1) * requestedPageSize,
+      limit: requestedPageSize,
       keyword: dispatchKeyword.value.trim() || undefined,
       field_filters: serializeFieldFilters(dispatchFilterModel, dispatchFilterFields),
+      project_id: selectedProject.value?.translation_project_id || undefined,
+      sub_order_id: selectedProject.value?.entity_type === 'suborder' ? selectedProject.value.sub_order_id : undefined,
+      selected_dispatch_id: selectedDispatchId.value || undefined,
     }, { signal: dispatchController.signal })
-    if (requestId !== dispatchRequestId) return
-    dispatches.value = Array.isArray(response) ? response : []
-    const creatorOptions = new Map(dispatchCreatorOptionMap.value)
+    if (requestId !== dispatchRequestId) return false
+    dispatches.value = Array.isArray(response?.items) ? response.items : []
+    workbenchDispatches.value = Array.isArray(response?.workbench_items) ? response.workbench_items : []
+    dispatchTotal.value = response?.total || 0
+    dispatchPage.value = Math.floor((response?.skip || 0) / requestedPageSize) + 1
+    const creatorOptions = new Map((response?.creator_options || []).map(item => [item.value, item]))
     for (const item of dispatches.value) {
       if (item.created_by) creatorOptions.set(item.created_by, { value: item.created_by, label: item.created_by_name || '未命名用户' })
     }
     dispatchCreatorOptionMap.value = creatorOptions
-    for (const dispatch of dispatches.value) {
+    for (const dispatch of knownDispatches.value) {
       for (const assignment of dispatch.arrangements || []) {
         completionRemarkDrafts[assignment.id] = assignment.completion_remarks || ''
       }
     }
+    return true
   } catch (error) {
     if (requestId !== dispatchRequestId || isAbortError(error)) return
     ElMessage.error(error.detail || '加载稿件安排记录失败，请检查网络后重试')
+    return false
   } finally {
     if (requestId === dispatchRequestId) recordsLoading.value = false
   }
+}
+
+function changeDispatchPage(page) {
+  if (page === dispatchPage.value) return
+  dispatchPage.value = page
+  clearTimeout(dispatchSearchTimer)
+  void loadDispatches()
 }
 
 async function loadMailStatus() {
@@ -4379,7 +4450,7 @@ async function selectRouteProject() {
     ElMessage.warning('未在当前可操作的稿件安排中找到目标订单')
     return
   }
-  selectProject(target)
+  await selectProject(target)
   await loadActiveMailPreview()
 }
 

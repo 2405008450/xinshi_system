@@ -27,6 +27,9 @@ def setup(db,owner):
     finance.primary(child).total_excl_tax=Decimal('3.33')  # 历史记录仍应保留
     db.commit()
     write(db,owner,target,other_month,[item(amount='.9',metric='customer_auto')],billing_month='2026-10')
+    # 当前保存入口统一账期；这里直接构造旧账期记录，验证同步不会修改历史跨月数据。
+    finance.primary(other_month).billing_month='2026-10'
+    db.commit()
     return source,target,child,third,other_month
 
 

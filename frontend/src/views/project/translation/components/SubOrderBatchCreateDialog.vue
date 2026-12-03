@@ -14,6 +14,28 @@
     <el-form-item :label="!project.id?'母订单号':'本窗口预留的首个子订单号'"><ReadonlyField :model-value="!project.id?project.orderNo:numberForm.orderNo" source="auto" placeholder="正在占用编号" /></el-form-item>
     <el-alert v-if="numbering.error.value" :title="numbering.error.value" type="error" :closable="false" />
     <el-tabs v-if="workflow==='paths'" v-model="mode">
+      <el-tab-pane v-if="!folderOnly" label="从文件夹选择" name="directory">
+        <AppForm label-position="top">
+          <el-form-item label="共享文件夹路径">
+            <el-input v-model="directoryPath" placeholder="请输入企业 UNC 共享文件夹路径" clearable :disabled="submitting" @keyup.enter="readDirectory">
+              <template #append><el-button :loading="directoryLoading" :disabled="submitting || !directoryPath.trim()" @click="readDirectory">读取文件</el-button></template>
+            </el-input>
+          </el-form-item>
+        </AppForm>
+        <el-alert title="仅读取当前文件夹第一层。每个所选文件创建一条子订单，并保存完整网络路径。" type="info" :closable="false" />
+        <el-alert v-if="directoryError" :title="directoryError" type="error" :closable="false" />
+        <div class="import-summary">
+          <el-button :disabled="submitting || !directoryRows.length" @click="selectAllFiles">全选可用文件</el-button>
+          <el-button :disabled="submitting" @click="directoryTable?.clearSelection()">清空</el-button>
+          <span>共 {{ directoryRows.length }} 个文件，已选 {{ selectedFiles.length }} 个</span>
+        </div>
+        <el-table ref="directoryTable" v-loading="directoryLoading" :data="directoryRows" row-key="path" border max-height="320" @selection-change="selectedFiles = $event">
+          <el-table-column type="selection" :selectable="row => row.selectable && !submitting" width="48" />
+          <el-table-column prop="name" label="文件名称" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="path" label="完整路径" min-width="260" show-overflow-tooltip />
+          <el-table-column prop="reason" label="不可选原因" min-width="200" />
+        </el-table>
+      </el-tab-pane>
 <el-tab-pane label="UNC" name="unc">
         <el-form-item label="UNC 根文件夹完整路径">
           <el-input v-model="uncPath" placeholder="请输入企业 UNC 共享文件夹路径" clearable @keyup.enter="readUncFolder" />
@@ -103,7 +125,7 @@
       </el-row>
       <el-row :gutter="16">
         <el-col :xs="24" :md="12"><el-form-item label="文本类型"><el-input v-model="form.fileTypeSecondary" /></el-form-item></el-col>
-        <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect v-model="form.languagePair" :show-hint="false" /></el-form-item></el-col>
+        <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect v-model="form.languagePair" allow-proofreading :show-hint="false" /></el-form-item></el-col>
       </el-row>
       <el-row :gutter="16">
         <el-col :xs="24" :md="12"><el-form-item label="客户交稿时间"><el-date-picker v-model="form.customerDeadlineTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col>
@@ -120,7 +142,7 @@
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
       <el-button type="primary" :loading="submitting" :disabled="!canSubmit || activeCountBusy" @click="submit">
-        {{ !project.id && (treeEntries.length || importPlan?.kind==='tree') ? '应用到新增表单' : workflow==='copy' ? `确认导入 ${importPlan?.orderCount || 0} 单` : treeEntries.length ? `按目录导入 ${treeOrderCount} 单` : mode !== 'quantity' ? `确认导入 ${previewSummary.create} 条` : `批量创建 ${quantityNames.length} 条` }}
+        {{ mode === 'directory' ? `创建所选子订单 ${selectedFiles.length} 条` : !project.id && (treeEntries.length || importPlan?.kind==='tree') ? '应用到新增表单' : workflow==='copy' ? `确认导入 ${importPlan?.orderCount || 0} 单` : treeEntries.length ? `按目录导入 ${treeOrderCount} 单` : mode !== 'quantity' ? `确认导入 ${previewSummary.create} 条` : `批量创建 ${quantityNames.length} 条` }}
       </el-button>
     </template>
   </DraggableFormDialog>
@@ -130,14 +152,14 @@
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import SubOrderListImport from './SubOrderListImport.vue'
-import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import OrderInheritedExtras from './OrderInheritedExtras.vue'
 import { localSubOrderFiles,localFolderEntries,folderOrderPreview,enumerateFolderHandle } from '@/utils/localSubOrderFiles'
 import { translationFileNameError, translationFileExtension } from '@/utils/translationFileName'
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createSubOrdersBulk, inspectSharedSubOrderTree, importSubOrderFolders } from '@/api/subOrders'
+import { createSubOrdersBulk, readSubOrderSourceFiles, getSubOrdersByProject, inspectSharedSubOrderFolder, inspectSharedSubOrderTree, importSubOrderFolders } from '@/api/subOrders'
+import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { createEmptyWordCountMatrix } from '@/utils/wordCountMatrix'
@@ -160,7 +182,7 @@ const props = defineProps({
   initialMode: { type: String, default: 'quantity' },
 })
 const emit = defineEmits(['update:modelValue', 'created'])
-const workflow=computed(()=>['unc','localfiles','paths'].includes(props.initialMode)||props.folderOnly?'paths':props.initialMode==='filenames'?'copy':'quantity')
+const workflow=computed(()=>['unc','localfiles','paths','directory'].includes(props.initialMode)||props.folderOnly?'paths':props.initialMode==='filenames'?'copy':'quantity')
 const dialogTitle=computed(()=>({quantity:'按数量批量新增',paths:'读取路径',copy:'复制/文件导入'})[workflow.value])
 const importPlan=ref(null),editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
@@ -179,6 +201,61 @@ const statusOptions = [
 const priorityOptions = ['低', '中', '高', '紧急']
 const mode = ref('quantity')
 const submitting = ref(false)
+const directoryPath = ref('')
+const directoryFiles = ref([])
+const directoryTable = ref(null)
+const selectedFiles = ref([])
+const directoryLoading = ref(false)
+const directoryError = ref('')
+const loadedDirectory = ref('')
+const loadedExistingNames = ref([])
+let directoryController = null
+let directoryRequest = 0
+const directoryRows = computed(() => {
+  const existing = new Set([...props.existingNames, ...loadedExistingNames.value].map(normalizeName))
+  return directoryFiles.value.map(row => ({ ...row,
+    selectable: row.selectable && !existing.has(normalizeName(row.name)),
+    reason: existing.has(normalizeName(row.name)) ? '当前母订单已存在同名子订单' : row.reason,
+  }))
+})
+const clearDirectory = () => {
+  directoryRequest += 1
+  directoryController?.abort()
+  directoryController = null
+  directoryLoading.value = false
+  directoryFiles.value = []
+  selectedFiles.value = []
+  loadedDirectory.value = ''
+  directoryError.value = ''
+  loadedExistingNames.value = []
+}
+const readDirectory = async () => {
+  if (!directoryPath.value.trim() || submitting.value) return
+  clearDirectory()
+  const request = directoryRequest
+  directoryController = new AbortController()
+  directoryLoading.value = true
+  try {
+    const [result, existing] = await Promise.all([
+      readSubOrderSourceFiles(directoryPath.value.trim(), directoryController.signal),
+      getSubOrdersByProject(props.project.id, directoryController.signal),
+    ])
+    if (request !== directoryRequest) return
+    loadedExistingNames.value = existing.map(row => row.subProjectName)
+    loadedDirectory.value = result.storage_path
+    directoryFiles.value = result.files
+  } catch (error) {
+    if (request === directoryRequest) directoryError.value = getLocalizedErrorMessage(error, '读取共享文件夹失败')
+  } finally {
+    if (request === directoryRequest) directoryLoading.value = false
+  }
+}
+const selectAllFiles = () => {
+  directoryTable.value?.clearSelection()
+  directoryRows.value.filter(row => row.selectable).forEach(row => directoryTable.value?.toggleRowSelection(row, true))
+}
+watch(directoryPath, clearDirectory, { flush: 'sync' })
+onBeforeUnmount(clearDirectory)
 const uncPath = ref('')
 const inspectedUncPath = ref('')
 const uncRows = ref([])
@@ -437,6 +514,8 @@ const previewSummary = computed(() => previewRows.value.reduce((summary, row) =>
 const canSubmit = computed(() => {
   if(workflow.value==='copy')return !submitting.value&&!!(props.project.id||props.project.orderNo)&&!!importPlan.value&&(importPlan.value.kind==='tree'?!!importPlan.value.entries?.length:!!importPlan.value.fileNames?.length)
   if (submitting.value || (!props.project.id && !props.project.orderNo)) return false
+  if (directoryLoading.value) return false
+  if (mode.value === 'directory') return Boolean(loadedDirectory.value && selectedFiles.value.length)
   if(props.folderOnly && !treeEntries.value.length)return false
   if (treeEntries.value.length) {
     if (!treeRows.value.length) return false
@@ -505,11 +584,11 @@ const submit = async () => {
       ElMessage.success(`按目录导入完成：新增${result.createdCount}单，跳过${result.skippedCount}项；空文件夹已记录`)
       emit('created',{...result,rootPath});emit('update:modelValue',false);return
     }
-    const names = workflow.value==='copy'?importPlan.value.fileNames:mode.value === 'quantity'
+    const names = workflow.value==='copy'?importPlan.value.fileNames:mode.value === 'directory' ? selectedFiles.value.map(row => row.name) : mode.value === 'quantity'
       ? quantityNames.value
       : previewRows.value.filter((row) => row.status !== 'error').map((row) => row.name)
     if(!props.project.id){emit('created',{draftNames:names,defaults:buildDefaults()});emit('update:modelValue',false);return}
-    const result = await createSubOrdersBulk({ parentProjectId: props.project.id, preserveOriginalFile:['quantity','filenames'].includes(mode.value), sourceFolderPath: mode.value === 'unc' ? inspectedUncPath.value : null, subProjectNames: names, defaults: buildDefaults() },{headers:numbering.headers()})
+    const result = await createSubOrdersBulk({ parentProjectId: props.project.id, sourceDirectory: mode.value === 'directory' ? loadedDirectory.value : undefined, preserveOriginalFile:['quantity','filenames'].includes(mode.value), sourceFolderPath: mode.value === 'unc' ? inspectedUncPath.value : null, subProjectNames: names, defaults: buildDefaults() },{headers:numbering.headers()})
     ElMessage.success(`批量创建完成：新增 ${result.createdCount} 条，跳过 ${result.skippedCount} 条`)
     if (result.skippedCount) {
       const reasons = result.skipped.slice(0, 3).map((item) => `${item.name}：${item.reason}`).join('；')
@@ -525,10 +604,12 @@ const submit = async () => {
 }
 const reset = () => {
   importPlan.value=null
+  clearDirectory()
+  directoryPath.value = ''
   delete fileCountStates.localfiles
   delete fileCountStates.unc
   clearFieldSearch()
-  mode.value = props.folderOnly ? (props.initialMode==='unc'?'unc':'localfiles') : ['filenames', 'localfiles', 'unc'].includes(props.initialMode) ? props.initialMode : 'quantity'
+  mode.value = props.folderOnly ? (props.initialMode==='unc'?'unc':'localfiles') : ['filenames', 'localfiles', 'unc', 'directory'].includes(props.initialMode) ? props.initialMode : 'quantity'
   localRows.value = []
   localFolders.value=[]
   localFolderFiles = new Map()
@@ -545,7 +626,8 @@ const reset = () => {
   ].find(isUncPath))
   Object.assign(form, createForm())
 }
-watch(() => props.modelValue, (visible) => { if (visible) reset() })
+watch(() => props.modelValue, (visible) => { if (visible) reset(); else clearDirectory() }, { immediate: true })
+watch(() => props.project.id, reset)
 </script>
 
 <style scoped>
@@ -555,4 +637,15 @@ watch(() => props.modelValue, (visible) => { if (visible) reset() })
 .import-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
 .import-summary span { color: var(--el-text-color-secondary); font-size: 12px; }
 .word-count-summary { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; gap: 8px; padding: 0 10px; border: 1px solid var(--el-border-color); border-radius: 4px; background: var(--el-fill-color-lighter); }
+</style>
+
+<style>
+.el-dialog.suborder-batch-create-dialog { display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; max-width: calc(100vw - 32px); }
+.suborder-batch-create-dialog > .el-dialog__body { flex: 1; min-height: 0; overflow-y: auto; }
+.suborder-batch-create-dialog > .el-dialog__header,
+.suborder-batch-create-dialog > .el-dialog__footer { flex-shrink: 0; }
+.suborder-batch-create-dialog > .el-dialog__footer { border-top: 1px solid var(--el-border-color); background: var(--el-fill-color-light); }
+@media (max-width: 768px) {
+  .el-dialog.draggable-form-dialog.suborder-batch-create-dialog { width: calc(100vw - 32px) !important; max-width: calc(100vw - 32px); }
+}
 </style>

@@ -2,10 +2,12 @@
 from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import inspect
+from chat_catalog_read import catalog_cached
 from models import AppUser
 from discussion_chat_models import DiscussionMention as Mention, DiscussionMember as Member, DiscussionMessage as Message
 
 
+@catalog_cached
 def ready(db):
     return inspect(db.connection()).has_table(Mention.__tablename__)
 
@@ -29,14 +31,18 @@ def group(db, user, room_id):
     room = service.require_room(db,user,room_id)
     member_ids = {uid for uid, in db.query(Member.user_id).filter_by(room_id=room_id)}
     users = eligible_users(db,room)
-    serialize = lambda person:dict(id=str(person.id),name=person.full_name or person.username)
+    serialize = lambda person:dict(id=str(person.id),name=person.full_name or person.username,username=person.username)
     return dict(members=[serialize(person) for person in users if person.id in member_ids],eligible_users=[serialize(person) for person in users if person.id in member_ids],invitable_users=[serialize(person) for person in users if person.id not in member_ids])
 
 
-def recipients(db,user,room_id,payload):
-    import discussion_chat_service as service
-    room=service.require_room(db,user,room_id)
+def recipients(db,user,room_id,payload,*,room=None):
+    if room is None:
+        from discussion_chat_service import require_room
+        room = require_room(db, user, room_id)
     explicit=set(getattr(payload,'mentioned_user_ids',[]) or [])-{user.id}
+    mention_all = bool(getattr(payload, 'mention_all', False))
+    if not explicit and not mention_all and not getattr(payload, 'mention_managers', False):
+        return [], set()
     members={uid for uid, in db.query(Member.user_id).filter_by(room_id=room_id)}
     from chat_mention_recipients import manager_role_user_ids
     managers=(members & manager_role_user_ids(db))-{user.id} if getattr(payload,'mention_managers',False) else set()
@@ -51,13 +57,19 @@ def create(db,user,message,payload,people,members):
     if not ready(db):raise HTTPException(503,'讨论提及表尚未初始化')
     from crud import create_notifications_for_users
     from chat_time import now
-    notifications=create_notifications_for_users(db,[person.id for person in people],title='讨论提及提醒',content=f'{message.sender_name} 在讨论中 @了你，点击查看消息',notification_type='discussion_chat_mention',related_project_type='discussion',related_entity_id=message.room_id,commit=False)
+    notifications=create_notifications_for_users(db,[person.id for person in people],title='讨论提及提醒',content=f'{message.sender_name} 在讨论中 @了你，点击查看消息',notification_type='discussion_chat_mention',related_project_type='discussion',related_entity_id=message.room_id,commit=False,created_at=now().replace(tzinfo=None),batch=True)
     by_user={notice.recipient_user_id:notice for notice in notifications}
+    new_members = sorted({person.id for person in people} - members)
+    if new_members:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+        insert_member = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
+        rows = [dict(room_id=message.room_id, user_id=uid, last_read_id=max(0, message.id - 1),
+                     pinned=False, starred=False) for uid in new_members]
+        db.execute(insert_member(Member).values(rows).on_conflict_do_nothing())
     for person in people:
-        if person.id not in members:db.add(Member(room_id=message.room_id,user_id=person.id,last_read_id=max(0,message.id-1),pinned=False,starred=False))
         notice=by_user.get(person.id)
-        if notice:notice.created_at=now().replace(tzinfo=None)
-        db.add(Mention(message_id=message.id,user_id=person.id,user_name=person.full_name or person.username,is_all=getattr(payload,'mention_all',False),notification_id=notice.id if notice else None))
+        db.add(Mention(message_id=message.id,user_id=person.id,user_name=person.full_name or person.username,is_all=bool(getattr(payload,'mention_all',False) and person.id in members),notification_id=notice.id if notice else None))
     return notifications
 
 

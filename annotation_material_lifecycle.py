@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from sqlalchemy.orm import Session
 from database import engine
 from annotation_material_service import cleanup, storage_mode
+from performance_monitoring import monitor_event_loop
 
 
 def cleanup_once():
@@ -18,6 +19,8 @@ def cleanup_once():
 @asynccontextmanager
 async def material_lifespan(app):
     from annotation_chat_ai_lifecycle import chat_ai_lifespan
+    from notification_ws import notification_realtime_lifespan
+    from discussion_chat_delivery import discussion_delivery_lifespan
     stop = asyncio.Event()
 
     async def worker():
@@ -37,10 +40,12 @@ async def material_lifespan(app):
                 pass
 
     task = asyncio.create_task(worker())
+    monitor = asyncio.create_task(monitor_event_loop(stop))
     try:
-        async with chat_ai_lifespan():
+        async with chat_ai_lifespan(), notification_realtime_lifespan(), discussion_delivery_lifespan():
             yield
     finally:
         stop.set()
         if task:
             await task
+        await monitor

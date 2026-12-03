@@ -242,6 +242,7 @@ const allFilteredSelected = computed(() => filteredUsers.value.length > 0
   && filteredUsers.value.every((user) => selectedIdSet.value.has(user.id)))
 const hasFilteredSelection = computed(() => filteredUsers.value.some((user) => selectedIdSet.value.has(user.id)))
 
+// watch 注册时会立即求值部门分组，必须先初始化排序依赖的 userLabel。
 watch(() => departmentGroups.value.map(row=>row.key).join('|'), () => { activeDepartment.value = normalizeDepartment(activeDepartment.value) })
 const updateSelected = (value) => emit('update:modelValue', [...new Set(value || [])].filter((id) => availableIdSet.value.has(id)))
 const setUserSelected = (userId, checked) => {

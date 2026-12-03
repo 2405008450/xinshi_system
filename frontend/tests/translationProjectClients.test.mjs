@@ -8,12 +8,12 @@ const pagePath = fileURLToPath(new URL('../src/views/project/translation/Project
 const page = readFileSync(pagePath, 'utf8')
 
 test('笔译项目表单分别绑定母客户和可选子客户', () => {
-  assert.match(page, /label="母客户简称"[\s\S]*v-model="form\.clientShortName"/)
+  assert.match(page, /label="客户简称"[\s\S]*v-model="form\.clientShortName"/)
   assert.match(page, /label="子客户"[\s\S]*v-model="form\.subClientShortName"/)
   assert.match(page, /:disabled="!form\.clientShortName"/)
   assert.match(page, /@select="handleSubClientSelect"/)
   assert.match(page, /@input="handleSubClientInput"/)
-  assert.match(page, /保存项目会在当前母客户下自动新增/)
+  assert.match(page, /保存项目会在当前客户下自动新增/)
   assert.match(page, /const clearSubClientSelection = \(\) =>/)
   assert.match(page, /const requestId = \+\+subClientRequestId/)
 })
@@ -32,7 +32,7 @@ test('列表详情和筛选均提供独立母子客户字段', () => {
   assert.match(detailFields, /label: '子客户全称', key: 'subClientName'/)
   assert.match(page, /key: 'subClientShortName', label: '子客户简称', type: 'text'/)
   assert.match(page, /key: 'subClientCode', label: '子客户编号', type: 'text'/)
-  assert.match(page, /:items="getTranslationClientDetailItems\(projectDetailItems, row\)"/)
+  assert.match(readFileSync(new URL('../src/views/project/translation/components/TranslationProjectFieldCell.vue', import.meta.url), 'utf8'), /:items="context\.getTranslationClientDetailItems\(context\.projectDetailItems, row\)"/)
   const filters = page.slice(page.indexOf('const translationFilterFields = ['), page.indexOf('Object.assign(searchForm'))
   assert.doesNotMatch(filters, /母客户/)
 })

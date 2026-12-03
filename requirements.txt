@@ -5,7 +5,7 @@ psycopg2-binary>=2.9.9
 pydantic>=2.5.0
 pydantic[email]>=2.5.0
 python-jose[cryptography]>=3.3.0
-cryptography>=42.0.0
+cryptography>=42.0.0,<49
 python-multipart>=0.0.6
 passlib[bcrypt]>=1.7.4
 bcrypt>=4.0,<5.0
@@ -13,3 +13,27 @@ python-dotenv>=1.0.0
 openpyxl
 Pillow>=10.0.0
 httpx>=0.27,<1.0
+redis>=7.2,<8.0
+defusedxml>=0.7.1,<1.0
+pypinyin>=0.55.0,<1.0
+
+pywebpush>=2.0,<3.0
+
+reportlab>=4.5.1,<5
+
+# 本地文件字数统计
+python-docx>=1.1,<2
+python-pptx>=1.0,<2
+pypdf>=5,<7
+lxml>=5,<7
+beautifulsoup4>=4.12,<5
+chardet>=5,<6
+
+# 本机 CPU OCR 与扫描 PDF 渲染，模型随包提供，无需跨项目调用
+rapidocr_onnxruntime==1.4.4; python_version < "3.13"
+rapidocr>=3.10,<4; python_version >= "3.13"
+onnxruntime>=1.20,<2
+PyMuPDF>=1.25,<2
+
+# 当前字数统计默认使用已验收的 PaddleOCR v5 mobile
+-r requirements-paddleocr.txt

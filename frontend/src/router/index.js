@@ -15,6 +15,12 @@ import { resourceRequestsLocation, resolveDevelopmentSection } from '@/utils/res
 
 const routes = [
   {
+    path: '/annotation-office',
+    name: 'AnnotationOfficePage',
+    component: () => import('../views/project/AnnotationOfficePage.vue'),
+    meta: { title: '文档在线编辑', permissions: ['projects:read', 'projects:write'] }
+  },
+  {
     path:'/chat-desktop/:kind(annotation|translation|discussion|direct)/:id',
     name:'ChatDesktopWindow',
     component:()=>import('../views/chat/ChatDesktopWindow.vue'),
@@ -214,7 +220,7 @@ const routes = [
         path: 'workbench',
         name: 'WorkDashboard',
         component: () => import('../views/schedule/WorkDashboard.vue'),
-        meta: { title: '工作台', permissions: ['projects:read', 'tasks:read'] }
+        meta: { title: '工作台', roles: ['*'] }
       },
       {
         path: 'admin/schedule',
@@ -262,7 +268,7 @@ const routes = [
             path: 'resource-development',
             name: 'ResourceDevelopment',
             component: () => import('../views/resource/ResourceDevelopment.vue'),
-            meta: { title: '资源开拓', roles: ['*'], permissions: ['projects:read', 'talents:read', 'talents:write', 'translators:read', 'translators:write', 'resource_development:delegate'] }
+            meta: { title: '资源开拓', roles: ['*'] }
           },
           {
             path: 'resource-channels',
@@ -474,13 +480,14 @@ const router = createRouter({
 const syncSessionPermissions = createSessionPermissionSync({
   getToken: () => localStorage.getItem('token'),
   fetchSession: getCurrentSession,
-  applySession: (session) => {
+  apply: (session) => {
     localStorage.setItem('user_id', session.user_id || '')
     localStorage.setItem('user_name', session.username || '')
     localStorage.setItem('user_full_name', session.full_name || session.username || '')
     setStoredAccess(session.roles, session.permissions)
     setStoredHrAccess(session.can_manage_hr)
-  }
+  },
+  hasCachedSession: () => Boolean(localStorage.getItem('token') && localStorage.getItem('user_id')),
 })
 
 const notifySessionUnavailable = () => ElMessage.warning('服务暂时繁忙，已保留登录状态，请稍后重试')
@@ -520,12 +527,12 @@ router.beforeEach(async (to, from, next) => {
     try {
       access = await refreshIssueAccess(true)
     } catch {
-      // 开拓权限接口不可用时，需求入口仍可按自身读取权限访问。
+      // 问题权限接口不可用时，日常开拓仍对已登录用户开放。
       access = { can_resource: false, can_enter: false }
     }
     const section = resolveDevelopmentSection(to.query.section, {
       canRequests: hasPermission('projects:read'),
-      canResource: access.can_resource,
+      canResource: true,
       canIssues: access.can_enter,
     })
     if (!section) { next(getDefaultRoute()); return }

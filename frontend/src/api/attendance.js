@@ -34,5 +34,6 @@ export const confirmClockCorrection=(id,payload={})=>api.post(`/attendance/clock
 export const decideClockCorrection=(id,payload)=>api.post(`/attendance/clock-corrections/${id}/decision`,payload,{headers:{'X-Client-Type':chatClientType(navigator)}})
 export const cancelClockCorrection=id=>api.post(`/attendance/clock-corrections/${id}/cancel`,{},{headers:{'X-Client-Type':chatClientType(navigator)}})
 
+export const updateClockCorrection=(id,data)=>api.put(`/attendance/clock-corrections/${id}`,data,{headers:{'X-Client-Type':chatClientType(navigator)}})
 export const getAttendanceApplicationRecords=(kind,company=false,config={})=>api.get(`/attendance/application-records/${kind}`,{...config,params:{company}})
 export const amendAttendanceApplication=(kind,id,data)=>api.put(`/attendance/application-records/${kind}/${id}`,data,{headers:{'X-Client-Type':chatClientType(navigator)},timeout:90000})

@@ -149,6 +149,8 @@ def publish(db,user,week,payload:SyncWrite):
     from notification_ws import broadcast_to_users
     recipients=[str(uid) for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).all()]
     broadcast_to_users(recipients,{'type':'weekly_shift_published','week_start':start.isoformat(),'publication_revision':publication.revision})
+    from attendance_recalculation import publish_change
+    publish_change(db)
     return get_plan(db,user,start.isoformat())
 
 
@@ -162,7 +164,7 @@ def published_plan(db,user,week,mine=False):
     from fixed_shift import effective,FIXED_ONLY_CODES,FIXED_ONLY_SHIFTS
     fixed_entries=effective(db,[],start,weekly=True,for_schedule=False)
     hidden={entry['user_id'] for entry in fixed_entries if entry['shift'] in FIXED_ONLY_CODES}
-    values=[entry for entry in values if entry['user_id'] not in hidden]
+    values=[entry for entry in effective(db,values,start,weekly=True) if entry['user_id'] not in hidden]
     if mine:values=[entry for entry in values if entry['user_id']==str(user.id)]
     searchable=[*values,*[entry for entry in fixed_entries if entry['user_id'] in hidden and (not mine or entry['user_id']==str(user.id))]]
     ids=[UUID(entry['user_id']) for entry in searchable]

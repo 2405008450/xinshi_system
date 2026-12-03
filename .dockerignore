@@ -18,6 +18,8 @@ __pycache__
 
 # 环境文件
 .env
+.env.*
+!.env.example
 *.log
 
 # 部署备份与测试产物（不得打入生产镜像）
@@ -29,3 +31,5 @@ test-results/
 .tmp/
 .tmp-company-pg-*/
 data/company_management_uploads/
+data/talent_uploads/
+data/thoughts_ai/

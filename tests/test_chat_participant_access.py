@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 @pytest.fixture
 def environment(monkeypatch):
     import main  # noqa: F401 只注册模型，不执行服务启动钩子。
-    from models import Base, AppUser
+    from models import Base, AppUser, Role, RolePermission, UserRole
     import annotation_chat_service as annotation
     import chat_session_category_service as categories
     import discussion_chat_service as discussions
@@ -35,7 +35,11 @@ def environment(monkeypatch):
             connection.execute(text(f'CREATE TABLE "{table.name}" (' + ','.join(columns) + ')'))
     db = Session(engine, expire_on_commit=False)
     users = [AppUser(id=uuid4(), username=name, full_name=name, password_hash='disabled', is_active=True) for name in ['owner', 'member', 'outsider']]
-    db.add_all(users); db.commit()
+    role = Role(id=uuid4(), role_name='验收项目人员')
+    db.add_all([*users, role])
+    db.add(RolePermission(id=uuid4(), role_id=role.id, permission_code='projects:read'))
+    db.add_all(UserRole(id=uuid4(), user_id=user.id, role_id=role.id) for user in users)
+    db.commit()
     monkeypatch.setattr(annotation, 'can_view', lambda db, user: bool(user and user.is_active))
     monkeypatch.setattr(annotation, 'eligible_users', lambda db, ids=None: db.query(AppUser).filter(AppUser.is_active.is_(True), AppUser.id.in_(ids) if ids is not None else True).all())
     monkeypatch.setattr(annotation, 'publish', lambda *a, **kw: None)
@@ -43,7 +47,7 @@ def environment(monkeypatch):
     monkeypatch.setattr(categories, 'can_manage_folders', lambda db, user: user.username == 'owner')
     monkeypatch.setattr(categories, 'changed', lambda *a: None)
     monkeypatch.setattr(discussions, 'can_view', lambda db, user: bool(user and user.is_active))
-    monkeypatch.setattr(discussions, 'publish', lambda *a: None)
+    monkeypatch.setattr(discussions, 'publish', lambda *args, **kwargs: None)
     yield db, users
     db.close(); engine.dispose()
 
@@ -55,7 +59,7 @@ def project(db, owner, number='AP-261021-001'):
     return row
 
 
-def test_defaults_shared_new_chat_only_and_nonparticipant_cannot_join_existing(environment):
+def test_defaults_shared_new_chat_only_and_viewer_can_self_join_existing(environment):
     db, (owner, member, outsider) = environment
     import chat_default_participant_service as defaults
     import annotation_chat_service as service
@@ -67,13 +71,13 @@ def test_defaults_shared_new_chat_only_and_nonparticipant_cannot_join_existing(e
     start(row.id, db, owner)
     assert {uid for uid, in db.query(AnnotationChatMember.user_id).filter_by(project_id=row.id)} == {owner.id, member.id}
     assert {user['id'] for user in group(row.id, db, owner)['members']} == {owner.id, member.id}
-    with pytest.raises(HTTPException) as denied:
-        start(row.id, db, outsider)
-    assert denied.value.status_code == 404
     with pytest.raises(HTTPException):
         service.require_project(db, row.id, outsider)
     defaults.save(db, owner, [outsider.id])
     assert db.get(AnnotationChatMember, (row.id, outsider.id)) is None
+    assert start(row.id, db, outsider)['joined'] is True
+    assert db.get(AnnotationChatMember, (row.id, outsider.id)) is not None
+    service.require_project(db, row.id, outsider)
     other = project(db, owner, 'AP-261021-002')
     start(other.id, db, owner)
     assert db.get(AnnotationChatMember, (other.id, outsider.id)) is not None
@@ -106,6 +110,30 @@ def test_all_conversation_memberships_are_independent_and_admin_has_no_implicit_
             with pytest.raises(HTTPException) as failure:
                 require_member(db, kind, cid, denied)
             assert failure.value.status_code == 404
+
+
+def test_translation_participants_batch_candidate_permissions(environment, monkeypatch):
+    from annotation_chat_service import can_view
+    from models import ChatProjectMemberPref, TranslationProject, UserRole
+    from routers.chat_sessions import conversation_participants
+
+    db, (owner, member, outsider) = environment
+    project = TranslationProject(id=uuid4(), order_no='TP-PARTICIPANTS', project_name='隔离名单')
+    db.add(project)
+    db.add(ChatProjectMemberPref(project_id=project.id, user_id=owner.id))
+    db.query(UserRole).filter_by(user_id=outsider.id).delete()
+    db.commit()
+    calls = []
+
+    def checked(session, user):
+        calls.append(user.id)
+        return can_view(session, user)
+
+    monkeypatch.setattr('annotation_chat_service.can_view', checked)
+    result = conversation_participants('translation', project.id, db, owner)
+    assert [row['id'] for row in result['members']] == [owner.id]
+    assert [row['id'] for row in result['eligible_users']] == [member.id]
+    assert calls == [owner.id]
 
 
 def test_legacy_annotation_message_and_attachment_routes_do_not_bypass_membership(environment, monkeypatch):
@@ -214,22 +242,24 @@ def test_migration_is_repeatable_preserves_existing_members_and_does_not_readmit
 
 
 @pytest.mark.parametrize('kind', ['annotation', 'translation'])
-def test_explicit_mention_invites_nonmember_atomically_and_retains_unread(kind, environment):
+def test_explicit_mention_invites_valid_nonmember_and_rolls_back(kind, environment):
     db, (owner, member, outsider) = environment
-    from chat_access_service import MEMBERS, invite_mentioned_users, require_member
+    from chat_access_service import MEMBERS, invite_mentioned_users
     from models import TranslationProject
     row = project(db, owner) if kind == 'annotation' else TranslationProject(id=uuid4(), order_no='T-MENTION', project_name='隔离测试', created_by=owner.id)
     if kind == 'translation': db.add(row); db.flush()
     model, column = MEMBERS[kind]
-    db.add(model(**{column.key: row.id, 'user_id': owner.id})); db.commit()
+    db.add_all([model(**{column.key: row.id, 'user_id': person.id}) for person in [owner, member]])
+    db.commit()
     invite_mentioned_users(db, kind, row.id, owner, [member], baseline=7)
-    assert db.get(model, (row.id, member.id)).last_read_sequence == 7
-    require_member(db, kind, row.id, member)
+    invite_mentioned_users(db, kind, row.id, owner, [member, outsider], baseline=7)
+    assert db.get(model, (row.id, outsider.id)).last_read_sequence == 7
     db.rollback()
-    assert db.get(model, (row.id, member.id)) is None
+    assert db.get(model, (row.id, outsider.id)) is None
+    assert db.query(model).filter(column == row.id).count() == 2
     outsider.is_active = False; db.commit()
-    with pytest.raises(ValueError): invite_mentioned_users(db, kind, row.id, owner, [member, outsider], baseline=7)
-    assert db.get(model, (row.id, member.id)) is None
+    with pytest.raises(ValueError):
+        invite_mentioned_users(db, kind, row.id, owner, [outsider], baseline=7)
 
 
 @pytest.mark.parametrize('kind', ['annotation', 'translation', 'discussion'])
@@ -258,22 +288,43 @@ def test_remove_and_leave_revoke_access_and_cannot_remove_self(kind, environment
     with pytest.raises(HTTPException): routes.conversation_leave(kind, cid, db, owner)
 
 
-def test_message_mention_itself_joins_target_and_is_unread(environment, monkeypatch):
+def test_message_mention_only_notifies_existing_member_and_is_unread(environment, monkeypatch):
     db, (owner, member, outsider) = environment
     from models import AnnotationChatMember, ChatProjectMessage, ChatProjectMention
     import project_chat_crud as crud
     from routers.chat_sessions import summaries
     row = project(db, owner)
-    db.add(AnnotationChatMember(project_id=row.id, user_id=owner.id, last_read_sequence=0)); db.commit()
+    db.add_all([AnnotationChatMember(project_id=row.id, user_id=person.id, last_read_sequence=0) for person in [owner, member]]); db.commit()
     message = ChatProjectMessage(id=uuid4(), annotation_project_id=row.id, sender_user_id=owner.id, sender_name='owner', content='@member 测试', message_type='user', sequence_no=8)
     db.add(message); db.flush()
     # 内存表不带生产 PG 的 UUID 默认值。
-    monkeypatch.setattr(crud, 'ChatProjectMention', lambda **kw: ChatProjectMention(id=uuid4(), **kw))
     users = crud._create_chat_mentions(db, message, owner, mentioned_user_ids=[member.id])
     db.flush()
     assert [target.id for target in users] == [member.id]
     membership = db.get(AnnotationChatMember, (row.id, member.id))
-    assert membership.last_read_sequence == 7
+    assert membership.last_read_sequence == 0
     stats = summaries(db, ChatProjectMessage.annotation_project_id, [row.id], {row.id: membership.last_read_sequence}, member.id)
     assert stats[row.id]['mention_unread'] == 1
     assert db.get(AnnotationChatMember, (row.id, outsider.id)) is None
+
+    crud._create_chat_mentions(db, message, owner, mentioned_user_ids=[outsider.id])
+    db.flush()
+    assert db.get(AnnotationChatMember, (row.id, outsider.id)).last_read_sequence == 7
+    db.rollback()
+    assert db.get(AnnotationChatMember, (row.id, outsider.id)) is None
+
+
+def test_category_catalog_hides_rooms_of_other_participants(environment, monkeypatch):
+    db, (owner, member, outsider) = environment
+    from chat_session_category_models import ChatSessionCategory, ChatSessionCategoryFolder
+    from discussion_chat_models import DiscussionMember
+    import chat_session_category_service as service
+    from discussion_chat_service import ANNOTATION_ROOT
+    room = ChatSessionCategory(id=uuid4(), name='目录权限测试', active=True, revision=1, updated_by=owner.id)
+    db.add(room); db.flush()
+    db.add(ChatSessionCategoryFolder(category_id=room.id, parent_key=ANNOTATION_ROOT))
+    db.add(DiscussionMember(room_id=room.id, user_id=member.id, last_read_id=0, pinned=False, starred=False))
+    db.commit()
+    assert str(room.id) in {row['id'] for row in service.catalog(db, member)['items']}
+    assert str(room.id) not in {row['id'] for row in service.catalog(db, outsider)['items']}
+    assert str(room.id) not in {row['id'] for row in service.catalog(db, owner)['items']}

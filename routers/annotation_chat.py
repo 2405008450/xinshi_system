@@ -1,6 +1,8 @@
 """标注群聊增量接口；由 project_chat 路由注册，不改变笔译接口。"""
 import uuid
 import os
+from starlette.concurrency import run_in_threadpool
+
 from pathlib import Path
 from uuid import UUID
 
@@ -17,6 +19,7 @@ from models import AnnotationChatMember, AppUser, ChatProjectMessage, ChatProjec
 from annotation_models import AnnotationProject
 from annotation_chat_conversation import AnnotationChatConversation, created_ids, ready as conversation_registry_ready
 from routers.auth import get_current_user
+from schemas import ProjectChatMessageEditRequest
 
 router = APIRouter(prefix='/annotation')
 
@@ -119,7 +122,8 @@ class ConversationStatusRequest(BaseModel):
 
 @router.get('/conversation-capabilities')
 def conversation_capabilities(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    return {'can_create': service.can_view(db, user), 'can_join_existing': service.annotation_department_member(db, user)}
+    can_access = service.can_view(db, user)
+    return {'can_create': can_access, 'can_join_existing': can_access}
 
 
 @router.post('/conversation-status')
@@ -130,9 +134,8 @@ def conversation_status(payload: ConversationStatusRequest, db: Session = Depend
     projects = db.query(AnnotationProject.id).filter(AnnotationProject.id.in_(ids)).all()
     created = created_ids(db,ids)
     joined = created & {pid for pid, in db.query(AnnotationChatMember.project_id).filter(AnnotationChatMember.project_id.in_(ids), AnnotationChatMember.user_id == user.id)}
-    can_join = service.annotation_department_member(db, user)
     return {'items': [dict(project_id=pid, created=pid in created, joined=pid in joined,
-        can_join=pid in joined or can_join or pid not in created) for pid, in projects]}
+        can_join=True) for pid, in projects]}
 
 
 @router.post('/{project_id}/start')
@@ -141,11 +144,10 @@ def start(project_id: UUID, db: Session = Depends(get_db), user: AppUser = Depen
     if project_id in created_ids(db,[project_id]) and db.query(AnnotationChatMember).filter_by(project_id=project_id).first():
         from chat_access_service import is_member
         if not is_member(db, 'annotation', project_id, user):
-            if not service.annotation_department_member(db, user):
-                service.require_project(db, project_id, user)
             service.add_member(db, project_id, user.id, baseline=0)
             db.commit()
             service.publish(db, project_id, 'members')
+            service.notify_state(user.id, project_id)
         return {'project_id': project.id, 'created': True, 'joined': True}
     if db.query(ChatProjectMessage.id).filter_by(annotation_project_id=project_id).first():
         raise HTTPException(404, '历史会话尚未配置参与人，请联系管理员')
@@ -181,18 +183,16 @@ def unread(db: Session = Depends(get_db), user: AppUser = Depends(get_current_us
 
 @router.get('/{project_id}/group')
 def group(project_id: UUID, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    project = service.require_project(db, project_id, user, lock=True)
-    service.ensure_default_members(db, project_id)
-    db.commit()
+    project = service.require_project(db, project_id, user)
     users = service.eligible_users(db)
     members = {m.user_id for m in db.query(AnnotationChatMember).filter_by(project_id=project_id).all()}
     me = db.get(AnnotationChatMember, (project_id, user.id))
     return {'project_name': project.project_name, 'order_no': project.order_no,
             'following': bool(me and me.following),
             'last_read_sequence': me.last_read_sequence if me else 0,
-            'members': [{'id': u.id, 'name': u.full_name or u.username} for u in users if u.id in members],
-            'eligible_users': [{'id': u.id, 'name': u.full_name or u.username} for u in users if u.id in members],
-            'invitable_users': [{'id': u.id, 'name': u.full_name or u.username} for u in users if u.id not in members]}
+            'members': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username} for u in users if u.id in members],
+            'eligible_users': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username} for u in users if u.id in members],
+            'invitable_users': [{'id': u.id, 'name': u.full_name or u.username, 'username': u.username} for u in users if u.id not in members]}
 
 
 @router.put('/{project_id}/following')
@@ -236,12 +236,16 @@ def invite(project_id: UUID, payload: InviteRequest, db: Session = Depends(get_d
 
 @router.put('/{project_id}/read')
 def read(project_id: UUID, payload: ReadRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    service.require_project(db, project_id, user, lock=True)
+    service.require_project(db, project_id, user)
     message = service.message_query(db, project_id).filter(ChatProjectMessage.id == payload.message_id).first()
     if not message:
         raise HTTPException(404, '消息不存在')
-    member = service.add_member(db, project_id, user.id, following=False, baseline=0)
-    member.last_read_sequence = max(member.last_read_sequence, message.sequence_no)
+    member = db.get(AnnotationChatMember, (project_id, user.id), with_for_update=True, populate_existing=True)
+    if member is None:
+        raise HTTPException(404, '会话不存在或你不是该会话参与人')
+    member.last_read_sequence = max(member.last_read_sequence or 0, message.sequence_no or 0)
+    from chat_message_notifications import settle_notifications
+    settle_notifications(db, 'annotation', project_id, user_id=user.id, sequence=member.last_read_sequence)
     db.commit()
     service.notify_state(user.id, project_id)
     return {'last_read_sequence': member.last_read_sequence}
@@ -289,7 +293,7 @@ def refresh(project_id: UUID, payload: RefreshRequest, db: Session = Depends(get
 
 @router.get('/{project_id}/sent/{client_message_id}')
 def sent(project_id: UUID, client_message_id: UUID, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    service.require_project(db, project_id, user, lock=True)
+    service.require_project(db, project_id, user)
     row = service.message_query(db, project_id).filter(ChatProjectMessage.sender_user_id == user.id,
         ChatProjectMessage.client_message_id == client_message_id).first()
     return {'message': service.serialize_many(db, [row], user)[0] if row else None}
@@ -301,11 +305,13 @@ def recall(project_id: UUID, message_id: UUID, db: Session = Depends(get_db), us
     return service.serialize_many(db, [row], user)[0]
 
 
-FILE_TYPES = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.csv': 'text/csv', '.zip': 'application/zip',
-    '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.ppt': 'application/vnd.ms-powerpoint',
-    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
+@router.patch('/{project_id}/messages/{message_id}')
+def edit(project_id: UUID, message_id: UUID, payload: ProjectChatMessageEditRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    row = service.edit_message(db, project_id, message_id, user, payload)
+    return service.serialize_many(db, [row], user)[0]
+
+
+from chat_file_types import FILE_TYPES
 
 
 @router.post('/{project_id}/files', status_code=201)
@@ -316,30 +322,40 @@ async def upload(project_id: UUID, request: Request, file: UploadFile = File(...
 
 @router.get('/{project_id}/files/{attachment_id}')
 async def download(project_id: UUID, attachment_id: UUID, request: Request, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    from fastapi.responses import FileResponse
-    from routers.project_chat import get_chat_upload_dir
-    from models import ChatProjectMessageAttachment
-    service.require_project(db, project_id, user)
-    attachment = service.authorize_attachment(db, attachment_id, user)
-    from chat_screenshot_storage import read_attachment
-    stored=read_attachment(db,attachment)
-    if stored is not None:return stored
-    if attachment.storage_name.startswith('material:'):
+    def prepare():
+        from fastapi.responses import FileResponse
+        from routers.project_chat import get_chat_upload_dir
+        from models import ChatProjectMessageAttachment
+        service.require_project(db, project_id, user)
+        attachment = service.authorize_attachment(db, attachment_id, user)
+        from chat_screenshot_storage import read_attachment
+        stored=read_attachment(db,attachment)
+        if stored is not None:return stored
+        if attachment.storage_name.startswith('material:'):
+            from annotation_task_images import download_chat_image
+            return ('material', attachment.storage_name)
+        if attachment.annotation_project_id and attachment.annotation_project_id != project_id:
+            raise HTTPException(404, '附件不属于当前项目')
+        links = db.query(ChatProjectMessage).join(ChatProjectMessageAttachment,
+            ChatProjectMessageAttachment.message_id == ChatProjectMessage.id).filter(ChatProjectMessageAttachment.attachment_id == attachment_id).all()
+        if links and not any(row.annotation_project_id == project_id and not row.recalled_at for row in links):
+            raise HTTPException(404, '附件不属于当前项目')
+        from chat_attachment_storage import read_attachment_url
+        remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
+        if remote_url:
+            return ('remote', remote_url)
+        path = get_chat_upload_dir() / attachment.storage_name
+        if not path.is_file():
+            raise HTTPException(404, '文件不存在')
+        return FileResponse(path, filename=attachment.original_name, media_type=attachment.content_type,
+                            headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    result = await run_in_threadpool(prepare)
+    if isinstance(result, tuple) and result[0] == 'material':
         from annotation_task_images import download_chat_image
-        return await download_chat_image(db,project_id,attachment.storage_name,request)
-    if attachment.annotation_project_id and attachment.annotation_project_id != project_id:
-        raise HTTPException(404, '附件不属于当前项目')
-    links = db.query(ChatProjectMessage).join(ChatProjectMessageAttachment,
-        ChatProjectMessageAttachment.message_id == ChatProjectMessage.id).filter(ChatProjectMessageAttachment.attachment_id == attachment_id).all()
-    if links and not any(row.annotation_project_id == project_id and not row.recalled_at for row in links):
-        raise HTTPException(404, '附件不属于当前项目')
-    from chat_attachment_storage import read_attachment_url, read_remote_attachment
-    remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
-    if remote_url:
+        return await download_chat_image(db, project_id, result[1], request)
+    if isinstance(result, tuple) and result[0] == 'remote':
+        from chat_attachment_storage import read_remote_attachment
+        remote_url = result[1]
         return await read_remote_attachment(remote_url, attachment_id, request.headers.get('authorization'),
             request.headers.get('x-chat-attachment-forwarded'), allow_files=True)
-    path = get_chat_upload_dir() / attachment.storage_name
-    if not path.is_file():
-        raise HTTPException(404, '文件不存在')
-    return FileResponse(path, filename=attachment.original_name, media_type=attachment.content_type,
-                        headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    return result

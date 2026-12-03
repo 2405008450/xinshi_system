@@ -1,17 +1,27 @@
 <template>
+  <template v-if="!emptySelected">
   <ClientFilterInput v-if="definition.autocomplete === 'client'" :model-value="modelValue"
-    @update:model-value="update" @text-input="$emit('text-input',$event)"
-    @change="$emit('change',$event)" @enter="$emit('enter')" />
-  <el-input
-    v-else-if="definition.type === 'text'"
-    :model-value="modelValue"
-    :placeholder="definition.placeholder || `筛选${definition.label}`"
-    clearable
-    size="small"
-    @update:model-value="update"
-    @input="$emit('text-input', $event)"
-    @keyup.enter="$emit('enter')"
-  />
+    @update:model-value="update" @text-input="$emit('text-input', $event)"
+    @change="$emit('change', $event)" @enter="$emit('enter')" />
+  <template v-else-if="definition.type === 'text'">
+    <el-input
+      :model-value="modelValue"
+      :placeholder="definition.placeholder || `筛选${definition.label}`"
+      clearable
+      size="small"
+      @update:model-value="update"
+      @input="$emit('text-input', $event)"
+      @keyup.enter="$emit('enter')"
+    />
+    <el-button
+      v-for="option in definition.quickOptions || []"
+      :key="option.value"
+      size="small"
+      link
+      type="primary"
+      @click="update(option.value); $emit('change', option.value)"
+    >{{ option.label }}</el-button>
+  </template>
   <el-select
     v-else-if="definition.type === 'select' || definition.type === 'boolean'"
     :model-value="modelValue"
@@ -34,20 +44,23 @@
       :value="option.value"
     />
   </el-select>
-  <el-date-picker
-    v-else-if="definition.type === 'date-range'"
-    :model-value="modelValue"
-    type="daterange"
-    value-format="YYYY-MM-DD"
-    range-separator="至"
-    start-placeholder="开始"
-    end-placeholder="结束"
-    unlink-panels
-    clearable
-    size="small"
-    @update:model-value="update"
-    @change="$emit('change', $event)"
-  />
+  <div v-else-if="definition.type === 'date-range'" ref="dateRangeRef" class="list-filter-date-range">
+    <el-date-picker
+      :append-to="datePickerTarget"
+      :popper-options="datePickerTarget ? datePickerPopperOptions : undefined"
+      :model-value="modelValue"
+      type="daterange"
+      value-format="YYYY-MM-DD"
+      range-separator="至"
+      start-placeholder="开始"
+      end-placeholder="结束"
+      unlink-panels
+      clearable
+      size="small"
+      @update:model-value="update"
+      @change="$emit('change', $event)"
+    />
+  </div>
   <div v-else-if="definition.type === 'number-range'" class="list-filter-number-range">
     <el-input-number
       :model-value="rangeValue[0]"
@@ -73,11 +86,17 @@
       @change="changeRange(1, $event)"
     />
   </div>
+  </template>
+  <div v-if="supportsBlankFilter(definition)" class="list-filter-blank" :class="{ 'is-active': emptySelected }">
+    <el-checkbox :model-value="emptySelected" @change="changeEmpty">(空白)</el-checkbox>
+    <span class="list-filter-blank__hint">仅匹配未填写项</span>
+  </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import ClientFilterInput from './ClientFilterInput.vue'
+import { BLANK_FILTER_VALUE, emptyFilterValue, isBlankFilter, supportsBlankFilter } from '@/utils/listFieldFilters'
 
 const props = defineProps({
   modelValue: { type: [String, Number, Boolean, Array, Object], default: '' },
@@ -85,6 +104,25 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue', 'text-input', 'change', 'enter'])
+const emptySelected = computed(() => isBlankFilter(props.modelValue))
+const changeEmpty = (checked) => {
+  const value = checked ? BLANK_FILTER_VALUE : emptyFilterValue(props.definition)
+  emit('update:modelValue', value)
+  emit('change', value)
+}
+
+const dateRangeRef = ref()
+// 保留面板的传送与定位能力，但挂载到所属浮窗根节点，避免翻月被判定为外部点击。
+// 不挂到内部滚动区，防止日期面板被裁切；非浮窗场景沿用默认挂载位置。
+const datePickerTarget = computed(() => dateRangeRef.value?.closest('.el-popover') || undefined)
+// 以视口为边界翻转和避让，固定定位避免被所属浮窗的 overflow 裁切。
+const datePickerPopperOptions = {
+  strategy: 'fixed',
+  modifiers: [
+    { name: 'flip', options: { boundary: 'viewport' } },
+    { name: 'preventOverflow', options: { boundary: 'viewport' } },
+  ],
+}
 
 const resolvedOptions = computed(() => {
   if (props.definition.type === 'boolean') {
@@ -118,9 +156,24 @@ const changeRange = (index, value) => {
 </script>
 
 <style scoped>
+.list-filter-date-range {
+  width: 100%;
+  min-width: 0;
+}
+
 .el-select,
-.el-date-editor {
+.el-date-editor,
+.list-filter-date-range :deep(.el-date-editor),
+.list-filter-date-range :deep(.el-date-editor.el-input__wrapper) {
   width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+.list-filter-date-range :deep(.el-range-input) {
+  min-width: 0;
+  width: 100%;
 }
 
 .list-filter-number-range {
@@ -132,5 +185,48 @@ const changeRange = (index, value) => {
 
 .list-filter-number-range .el-input-number {
   width: 100%;
+}
+
+.list-filter-blank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-page-bg, #f8fafc);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.list-filter-blank:hover {
+  border-color: #cbd5e1;
+}
+
+.list-filter-blank.is-active {
+  border-color: #94a3b8;
+  background: var(--color-surface-muted, #f1f5f9);
+}
+
+.list-filter-blank :deep(.el-checkbox) {
+  height: 22px;
+  margin-right: 0;
+}
+
+.list-filter-blank__hint {
+  color: var(--color-text-muted, #64748b);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 在紧凑高级筛选网格中隐藏辅助说明，保持单元格简洁单行。 */
+:global(.compact-filter-grid .list-filter-blank) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+:global(.compact-filter-grid .list-filter-blank__hint) {
+  display: none;
 }
 </style>

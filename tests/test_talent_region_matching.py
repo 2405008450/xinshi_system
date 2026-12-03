@@ -102,6 +102,9 @@ def test_summary_and_expanded_pages_use_real_pool_mask_contacts_and_deduplicate(
     app.dependency_overrides[get_db]=lambda:db
     app.dependency_overrides[get_current_user]=lambda:users[0]
     monkeypatch.setattr(talents,'can_view_talent_contacts',lambda *_:False)
+    # 区域匹配测试不涉及配对任务历史；隔离 PostgreSQL 专用 JSONB 查询。
+    import annotation_paired_service
+    monkeypatch.setattr(annotation_paired_service, 'talent_participations', lambda *_: [])
     client=TestClient(app)
     request=payload([['广东深圳'],['广东深圳'],['']]).model_dump()
     summary=client.post('/talents/region-match',json=request)

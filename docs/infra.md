@@ -1,5 +1,14 @@
 # 项目环境与操作边界
 
+## 编辑截图的多环境共享
+
+- 标注、笔译、口译、招聘等业务输入框通过 `/editor-screenshots` 上传的截图，实际图片二进制保存在共享数据库 `editor_screenshot_blob.content` 中；`editor_screenshot` 保存引用及保留策略，`editor_screenshot_grant` 保存按账号隔离的短期读取授权。它们不依赖各部署机器的本地上传目录。
+- 当前日常服务连接 `43.132.156.72:15432/xinshi_system`，因此这类截图实际存储在云服务器数据库中。前端保存 `screenshot://...` 引用，通过当前环境的后端读取图片；浏览器的临时 `blob:` 预览地址不是持久化存储地址，不应写入业务记录。
+- 多套后端共享截图时，必须连接同一个数据库及相同 schema，使用兼容的截图服务代码，并配置一致、稳定的 `SECRET_KEY`（当前用于 JWT 及截图引用签名）。仅共享数据库而签名密钥不同，会导致另一实例无法为历史引用生成读取授权；不得通过取消签名校验或公开图片接口来规避。
+- 日常服务继续关闭 `LOCAL_SCHEMA_MIGRATIONS_ENABLED`。已有截图表时不需要新增迁移或同步本地文件；本轮核查不授权创建表、修改密钥、重签历史引用或生产发布。密钥通过现有受保护的环境配置传递，不写入文档、仓库或测试记录。
+- 业务截图长期保留，聊天截图按现有 30 天策略保留；业务引用提升和清理继续由现有截图服务处理。数据库备份需要覆盖上述三张表。其他附件类型应分别检查其存储实现，不能将此规则推断为所有附件均已云端化。
+- 隔离回归使用 `tests/test_editor_screenshots.py`，覆盖实例 A 上传、实例 B 授权读取、B 生成的授权在 A 使用、不同账号拒绝访问和不同签名密钥拒绝授权。测试只使用内存数据库，不向云端写测试数据。
+
 ## 环境清单
 
 | 环境 | 地址 | SSH 端口 | 登录用户 | 用途 |
@@ -33,6 +42,55 @@
 - 生产构建验收使用本机构建后的静态资源及同源 `/api` 代理；HTTPS、证书、安全响应头、Cookie 和 `wss` 的部署验收仍需本机 HTTPS 入口，Vite 开发页面不能替代这些检查。
 - 旧服务器的员工入口、DNS、证书、计划任务和业务数据库不会因默认执行机调整而自动迁移；仅在明确维护旧服务器时使用下方保留的远程步骤。
 - 云端 `43.132.156.72` 是生产环境。除非用户明确要求发布或运维，否则只能进行必要的只读核查，不得部署、迁移、重启或修改数据。
+
+## 个人思考 AI 算力接入
+
+- 本机工作台“我的思考与发散”通过受限 SSH 连接 `106.75.1.149:23`，复用算力机回环地址上的 `Qwen/Qwen3-8B`。模型端口不向公网开放；生产应用服务器不在本次部署范围。
+- 算力机入口为 `/root/xinshi_thoughts/gateway.py`，源码为 `deploy/thoughts_compute_gateway.py`。PC 用户目录现有 SSH 密钥的公钥在算力机 `authorized_keys` 中设置 `restrict` 与固定 `command`，只能调用该入口；主机公钥固定在 `deploy/compute_known_hosts`。私钥和密码不进入仓库。
+- 本机 `.env` 设置 `THOUGHTS_AI_ENABLED=true` 后，按统一入口重新加载后端；可用 `THOUGHTS_AI_SSH_KEY` 指定用户目录内的密钥。其他环境默认关闭，缺失密钥时直接报错，不回退到密码或其他模型。
+- 原简历任务保持四路并发及冻结代码，未重启 vLLM。新增交互在远端以 `flock` 限制为一路，短时可能形成四路批处理加一路交互，不能视为预留了独立 GPU。出现等待请求、运行请求超过四路或 KV 缓存达到 65% 时，新交互暂缓提交；允许提交时关闭 thinking，最多输出 768 tokens，用户文字最多 6000 字，模板化输入最多 6500 tokens。
+- 任务与结果保存在本机 `data/thoughts_ai/jobs.sqlite3`，按用户隔离，与业务数据库结构无关。最多 20 条活动任务、每人一条、每分钟最多六次；总任务期限五分钟，SSH 单次期限 110 秒。任务完成后清除输入，结果在完成 24 小时后清理；需要长期保留的结果由用户追加到笔记，再沿用原笔记云端保存链路。运行中取消会等待当前有界短请求结束，丢弃结果，不强行中断原批处理。
+- 后端重启不自动重发已领取的请求，原任务在期限到达后显示失败；排队任务可由后续请求唤起处理。队列是本机数据，部署到其他机器不会自动同步；需要保留最近结果时应备份队列文件及 SQLite WAL，或先追加到笔记。
+- 验收：`.venv\\Scripts\\python.exe -m pytest tests/test_thoughts_ai.py -q` 使用临时 SQLite 和模拟算力；`tools/verify_thoughts_ai_ui.py` 在 `http://localhost:3000/` 中挂载实际组件，隔离所有笔记 API，只向算力机提交合成测试文字，不写业务数据库。前端执行 `npm.cmd --prefix frontend run build`。
+- 回退时关闭 `THOUGHTS_AI_ENABLED` 并按统一入口重新加载本机后端，普通笔记自动保存仍可用。远端入口没有常驻进程，不需要重启模型；如需撤销接入，仅移除 `authorized_keys` 中标记 `xinshi-thoughts-PC` 的那条受限公钥。
+
+### 后续同步到云端和局域网
+
+2026-11-11 云端曾因常规更新遗漏 `docker-compose.thoughts-ai.yml` 而丢失 AI 开关、密钥与队列挂载，页面显示“AI 服务尚未启用”。现已将这三项配置并入部署机未入库的 `deploy/docker-compose.cloud.local.yml`，常规两文件发布即可保留 AI 配置。后续发布不得覆盖或重新生成该本地文件而丢弃这些设置；发布前应校验合并后的配置，发布后核对运行容器的开关与两个挂载，并执行一次有界推理验收。新环境仍可用下述独立 AI 覆盖文件启用。
+
+以下为发布准备，不代表已发布。各环境使用相同代码、各自的受限 SSH 密钥和持久化队列；算力机 `flock` 对所有环境统一限制为最多一路交互。笔记仍沿用共享业务数据库保存；尚未追加到笔记的 AI 结果只保留在生成它的环境，不能跨环境查看或取消。
+
+- 云端 `43.132.156.72`：镜像通过 `Dockerfile` 安装 `openssh-client`。在宿主机仓库外生成专用密钥 `/etc/xinshi/thoughts-ai/id_ed25519`，私钥权限 `600`；仅把公钥加入算力机 `authorized_keys`，沿用 `restrict,command="/usr/bin/python3 /root/xinshi_thoughts/gateway.py"`，以 `xinshi-thoughts-cloud` 标识。不复制 PC、生产运维或局域网私钥。
+- 云端启用时，在现有 Compose 文件组合后叠加 `-f docker-compose.thoughts-ai.yml`。该文件只读挂载上述专用密钥并使用独立命名卷持久化队列；缺失密钥文件时报错，不创建空目录代替密钥。先执行 `config --quiet`，再按发布流程更新前后端及 HTTPS 网关；不得单独遗漏已有 `docker-compose.cloud.local.yml` 等环境覆盖文件，不重建 PostgreSQL。数据库备份、旧镜像保留及生产发布授权继续遵循本规范。
+- 局域网 `192.168.31.144`：在实际运行后端的 Administrator 用户目录生成另一把专用密钥，例如 `C:/Users/Administrator/.ssh/xinshi_thoughts_ed25519`，公钥以 `xinshi-thoughts-lan` 加入同一算力机受限入口。局域网受保护 `.env` 设置 `THOUGHTS_AI_ENABLED=true` 和 `THOUGHTS_AI_SSH_KEY` 的该绝对路径；不能照搬云端容器路径。
+- 局域网后端依照 Interactive 任务、活动桌面会话和实际 UNC 只读枚举规则重新加载；前端使用 `frontend/tools/publish-lan-frontend.ps1` 两阶段发布。同步 `deploy/nginx-lan.conf` 时必须保留部署机器已确认的只读分流开关与环境配置，并添加 `/api/thoughts-ai` 本地路由例外，防止 AI 提交到局域网而轮询到云端。修改 Nginx 后按既有计划任务方式校验并加载。
+- 两处均验证未登录请求拒绝访问、登录后手动生成/取消/追加、刷新恢复和队列持久化；同时从两处提交时，应观察到算力机交互锁生效，其他请求等待。确认 vLLM 原四路任务正常、无额外模型实例或公网模型端口。生产验收只使用获准账号及可清理的合成文字，不覆盖原笔记。
+
+## 数据库连接预算
+
+- 云端 PostgreSQL 的 `max_connections` 配置为 `150`，通过云端 `.env` 的 `POSTGRES_MAX_CONNECTIONS` 与 `deploy/docker-compose.cloud.yml` 中的启动参数持久化；修改后需要重新创建数据库容器使其生效。
+- 云端正式后端保持 `DB_POOL_SIZE=20`、`DB_MAX_OVERFLOW=10`，单进程最多 30 个连接；开发机使用 `DB_POOL_SIZE=10`、`DB_MAX_OVERFLOW=10`，单进程最多 20 个连接。等待连接超时继续为 10 秒。
+- 一套云端后端与三台各运行一个后端进程的开发机，应用连接上限合计为 90；局域网后端另配置 `DB_POOL_SIZE=30`、`DB_MAX_OVERFLOW=10`、`DB_POOL_TIMEOUT_SECONDS=10`，最多 40 个连接。五套后端的总峰值为 130，剩余 20 个槽位供脚本、管理工具及突发使用（含数据库保留槽）。每增加进程、实例或独立 Engine 都必须重新核算，不能只按机器数量计算。
+- 开发机拉取代码后检查本机受保护 `.env` 的覆盖值，并按统一入口重启后端；旧进程不会自动采用新参数。不要把开发机 `.env` 复制到云端，云端池大小单独保持为 20 + 10。
+- 2026-10-27 已备份云端数据库及原配置、仅重建 PostgreSQL 容器，验证 `max_connections=150` 与公网数据库健康接口正常；PC 后端同步采用 10 + 10。其他开发机仍需分别核实配置与重启状态。
+- 2026-10-27 局域网服务器另已备份原环境配置，通过 Administrator 的 Interactive 计划任务重启后端；在同一桌面任务上下文核对连接池为 30 + 10、等待 10 秒，并只读枚举实际配置的两个 UNC 共享目录，后端进程属于 Session 1。
+- 扩容效果须结合连接池等待、连接来源、长事务和锁等待判断，不能通过放大连接池掩盖连接泄漏或事务占用。
+
+## 2026-11-18 云端聊天目录拥堵修复
+
+- 18:27（UTC+8）在基础提交 `7eb14bb` 上发布聊天目录查询热修复：未读统计以 `VALUES` 基线表关联各会话的已读序号，替代数百个 `OR` 条件；不修改表结构、业务数据或连接池大小，保持 `LOCAL_SCHEMA_MIGRATIONS_ENABLED=false`。
+- 同一只读、可重复读事务对比 465 个会话，完整返回结果一致，目录耗时从约 6368ms 降至 684ms。隔离回归 49 项通过，另有 11 项环境条件不满足而跳过。
+- 云端实际网关配置 `deploy/nginx-gateway.cloud.local.conf` 对 `/api/chat/sessions` 及其尾斜杠形式单独限制最多 4 个并发，超额返回 429 与 `Retry-After: 3`，不限制消息发送。调整或撤销前先观察真实排队、429 和 503，不能直接取消全局请求保护。
+- 发布目录为云端 `backups/releases/chat-recovery-20261118-182640`，含原代码、候选代码和 `manifest.json`；旧后端镜像保留为 `xinshi_prod-backend:before-chat-20261118-182640`，新镜像为 `xinshi_prod-backend:chat-recovery-20261118-182640`。网关原配置保存在 `backups/config/chat-load-20261118-182133+0800`。
+- 回滚时先核对当前主机、提交、数据库及镜像，再恢复目录内原代码和原镜像标签，使用现有两个 Compose 配置仅重建后端；后端健康后校验并平滑加载前端 Nginx，更新其后端地址解析。无需重建 PostgreSQL，也不要覆盖云端本地 Compose 配置或清理其他服务。
+- 18:55（UTC+8）继续发布目录按需加载：`GET /chat/sessions` 默认只返回最近 30 天有消息或仍有未读、置顶、特别关注的会话；未读判断保留原权限与已读口径。历史目录由 `GET /chat/sessions/history` 搜索及分页加载，每页默认 30 条，只为当前页补充人数与分类，不读取历史消息正文。
+- 大目录账号只读对比从 465 条收敛至 163 条，未读及提及未读总数一致，历史目录仍可检索全部 465 条。隔离回归 52 项通过、11 项跳过，相关前端测试 95 项通过；真实组件使用合成 API 完成历史分页、搜索防抖、清空返回、打开聊天和手机视口验收，未向业务后端发送测试写请求。
+- 此轮前后端回滚镜像、代码及清单保存在云端 `backups/releases/chat-window-20261118-185504`；前端基于原镜像叠加新资源，保留旧哈希资源与云端自定义文件。发布使用隔离工作区，未包含开发目录中其他未提交的业务改动。
+- 后续目录提速使用 `chat_catalog_read.py`，仅在一次目录/历史目录读取中复用表能力探测、部门权限、会话目录及标题映射；退出调用时清理，不跨请求或账号保留结果，权限撤销在下次读取重新生效。未读统计改为按账号关联确认记录与已读通知，避免相关子查询组合触发 JIT，不修改数据库参数或表结构。
+- 两个真实账号只读、可重复读对比的完整结果一致，SQL 从 169/159 条降至 60/64 条，耗时从约 637/532ms 降至 151/160ms；未读统计执行计划从约 295ms（含约 266ms JIT）降至约 35ms，不再触发 JIT。
+- 前端目录兜底轮询改为 30～35 秒，最近 25 秒刚刷新成功则跳过；隐藏页面不轮询，恢复前台补查，实时聊天事件仍沿用 400ms 合并与至少 3 秒间隔。普通业务通知不再刷新聊天目录，主题目录不随每次消息刷新重复请求；副本窗口按真实会话键复用项目状态。
+- 聊天相关隔离测试 57 项通过、相关前端测试 88 项通过；浏览器时钟验收覆盖低频轮询、近期更新跳过、隐藏暂停及前台恢复。扩大回归为 114 项通过、11 项跳过，另有笔译财务多币种通知断言在优化前版本同样失败（`tests/test_translation_chat_delivery.py::test_notification_uses_child_rollup_and_separates_currencies`），本轮不修改该财务逻辑。
+- 本轮回滚镜像、原代码及发布清单保存在云端 `backups/releases/chat-refine-20261118-202833`，继续保留前端旧哈希资源与云端自定义配置。
 
 ## 本机启动与验收
 
@@ -134,6 +192,8 @@ Get-Process explorer | Select-Object Id,SessionId
 启动后确认本机页面和接口可访问、8000 端口进程使用项目 Python，且其 SessionId 与启动所在桌面会话的 explorer.exe 一致。共享目录须在后端相同交互式上下文中只读枚举；其他登录上下文里的 `Test-Path` 不能代替该验证。自动化测试继续使用隔离数据库、专用端口及测试目录。
 
 本机 HTTPS 未配置时先通过 localhost 完成普通功能联调；部署验收需先配置本机静态资源、HTTPS 和同源代理，并核对域名解析指向本机，不得将旧服务器页面记为本机验收结果。
+
+云端 PostgreSQL 自动备份的运行和恢复步骤见 [云端数据库自动备份](云端数据库自动备份.md)。
 
 ## SSH 建议配置
 
@@ -261,6 +321,66 @@ Start-ScheduledTask -TaskName 'XinshiLanProductionFrontend'
 
 Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -s reload` 会因为无权访问
 该进程的全局 reload 事件而失败，因此远程更新统一通过上述计划任务重启，不直接热重载。
+
+## 局域网只读查询分流
+
+**原因**：局域网后端经公网连接云端数据库，每条 SQL 都要付一次公网往返；一个列表接口常有几十条顺序 SQL，云端几毫秒的请求在局域网变成数秒，并因线程池和连接预算被占满而排队超时。云端后端与数据库同机，因此把“纯数据库的只读查询”交给云端后端执行，局域网后端专注共享目录与本机文件。
+
+**规则**（`deploy/nginx-lan.conf` 中的 `$xinshi_api_target` map，首个命中的正则生效）：
+
+| 请求 | 去向 |
+| --- | --- |
+| 开拓须知的 `/api/project-notices/development/sections/{id}/attachments` 及其附件详情路径 | 云端 HTTPS，独立于只读分流开关 |
+| 其余 POST/PUT/PATCH/DELETE 等写操作、HEAD/OPTIONS | 本机 8000 |
+| `/api/notifications/ws`（通知推送随写操作所在进程） | 本机 8000 |
+| GET `/api/auth`、`/push`、`/health`、`/mail-settings`、`/project-mails`、`/mail-inline-images`、`/editor-screenshots` | 本机 8000 |
+| GET `/api/projects/annotation/office/*` | 本机 8000 |
+| GET 稿件安排的 `projects/{id}/dispatch-files`（读共享目录）、`mail-status`、`mail-preview` | 本机 8000 |
+| GET `/api/talents/duplicate-review/*`（读本机 `outputs` 文件） | 本机 8000 |
+| GET 路径中含 `attachments`、`files`、`images`、`materials`、`task-images`、`custom-field-images`、`content`、`download`、`original-data` 段 | 本机 8000 |
+| GET 路径段含 `export`、`template`、`excel`、`xlsx`、`pdf`（耗时长、依赖本机字体） | 本机 8000 |
+| 其余 GET 查询（列表、详情、统计、选项等） | 云端 `https://www.oa.xinshify.com.cn/api/` |
+
+共享目录读取（`/project-files/source-path/inspect`、`/sub-orders/source-files`）以及稿件安排的新建、修改、确认、改派、选择文件、发送均为写请求，天然留在本机；稿件安排的列表与上下文查询走云端。响应头 `X-Xinshi-Api-Route` 显示 `lan`、`cloud` 或 `lan-fallback`，访问日志的 `upstream=` 记录实际上游。
+
+**维护约定**：新增读取共享目录、本机磁盘文件、本机环境配置（SMTP、密钥、字体等）或依赖进程内状态的 **GET** 接口时，必须在 map 中补充例外，并在 `tests/test_nginx_lan_api_routing.py` 增加用例；写接口无需处理。
+
+**启用前置条件**（任一不满足都不得启用）。仓库中开关默认为 `off`：Nginx 直接读取仓库内的配置文件，拉取代码并重启 Nginx 不会自动切换，需由运维在局域网服务器把 `$xinshi_cloud_read_split` 改为 `on`：
+
+1. 局域网与云端运行同一 Git 提交，避免前端拿到不同版本的接口结构。
+2. 局域网签发的令牌能通过云端鉴权：在局域网服务器设置当前进程环境变量 `LAN_PERFORMANCE_TOKEN` 后执行 `tools/probe_lan_performance.py --with-lists`，两个 origin 的 `session` 用例均须返回 200。`SECRET_KEY` 不一致时云端会返回 401，前端会把用户登出。密钥只通过受保护渠道统一，不写入文档或仓库。
+3. 上游证书信任文件 `E:\xinshi_system\.conda_env\Lib\site-packages\certifi\cacert.pem` 存在（httpx 依赖的 certifi 公共 CA 包）。该文件在配置加载时读取，**开关为 `off` 时也必须存在**，否则 `nginx -t` 失败；因此更新本配置后务必先执行 `nginx -t`，通过后才能重启 Nginx。
+4. 局域网服务器能直连 `43.132.156.72:443`。
+
+**切换与回退**：备份当前 `nginx-lan.conf`，把开关改为 `on` 后，按上一节方式执行 `nginx -t` 并通过 `XinshiLanProductionFrontend` 计划任务重启 Nginx；局域网后端与云端均无需重启。回退时把开关改回 `default off;`，普通 GET 查询恢复到本机 8000，校验后同样重启 Nginx。云端网关不可连接或超时时，已分流的普通 GET 查询会自动回退本机（`lan-fallback`），但这不能替代上述回退步骤。
+
+**实时同步**：每个后端各自维护 WebSocket。两端都启用下文的聊天 Redis 转发后，远端变更可走现有 WebSocket 送达；未配置 Redis 时，跨入口继续依赖补拉。云端 `/api/` 读取超时为 30 秒，超长查询应优先优化 SQL。
+
+### 会话功能双端发布与验收
+
+2026-11-25（香港时间）从 PC 固定两个入口的目标地址进行无登录凭证探测。局域网入口的会话目录和历史目录返回 `X-Xinshi-Api-Route: cloud`。私聊的时间线、群组信息、消息历史及发送路径，以及讨论群消息与群组信息、标注群时间线、笔译群消息、主题和提及列表，实测均返回 `lan`。私聊发送路径的探测未携带登录凭证和消息正文，返回 401。现场网关存在与仓库通用分流模板不同的路由规则，发布时应保留现场配置并以实际响应头复核。
+
+| 使用入口 | 会话请求执行位置 | 发布验收 |
+| --- | --- | --- |
+| 云端 HTTPS | 云端后端 | 发布云端后端和前端，验证目录限流、消息发送、WebSocket 推送。 |
+| 局域网 HTTPS | 目录查询走云端，已核实的消息读取和私聊发送走局域网后端，两个后端连接同一云端数据库 | 同步发布局域网后端和前端，分别核对目录与聊天请求的路由头，并验证共享目录和附件。 |
+
+- 会话发送预留名额和目录并发限制按后端进程生效，两个后端都需要加载新代码。云端网关现有的目录并发限制适用于两个入口汇入云端的目录请求。超额目录请求应返回 429 和 `Retry-After`。局域网本地执行的发送请求依赖局域网后端的发送名额。
+- 发布后使用授权测试会话分别验证同入口实时收发和跨入口可见性，检查发送、编辑、撤回、已读以及断线恢复。跨入口补拉通过共享数据库进行，应单独记录接收延迟。测试附件应使用已授权的测试文件。
+- 分别采集两个入口的目录 429、发送 503、发送耗时和接收延迟。按局域网响应的 `X-Xinshi-Api-Route` 区分上游；本机隔离压测的发送耗时只作为应用回归基线。
+
+### 跨端聊天 Redis Pub/Sub
+
+- 云端和局域网后端使用同一受控 Redis 地址及同一 `CHAT_REALTIME_CHANNEL`。在各端受保护的运行时环境配置 `CHAT_REALTIME_REDIS_URL`，跨主机使用受控网络和证书校验的 TLS（`rediss://`）。云端 Compose 从环境注入配置，局域网后端从自身运行环境读取。不同环境使用独立频道，凭据只写入受保护配置。
+- PostgreSQL 事务提交成功后，应用通过有界后台队列发布会话类型、记录 ID 和目标用户等实时提示。浏览器通过原鉴权 API 读取消息正文和历史。站内一般业务通知仍使用各自的推送流程。
+- Redis 异常时，消息接口继续保存和返回。浏览器重连或 Redis 重新订阅后主动补拉，周期兜底仍可工作。需要停用时在两端留空 `CHAT_REALTIME_REDIS_URL`。该功能无需数据库结构迁移。
+- 本机集成测试使用独立、仅监听回环地址的 Redis，设置 `CHAT_TEST_REDIS_URL` 后用项目虚拟环境运行 `tools/run_chat_phase_one_tests.py tests/test_chat_realtime_bus.py -k chat_relay`。测试启动临时 PostgreSQL 和两个本机后端实例，覆盖两向推送、目标用户隔离与游标补拉。
+
+## 开拓须知附件存储
+
+局域网入口将开拓须知附件的列表、上传、下载和删除统一转发至云端，由云端校验用户凭证及业务权限，并读写 `PROJECT_NOTICE_UPLOAD_DIR/development` 持久化卷。云端不可用时请求直接失败，以免文件重新分散。公告正文和其他板块附件继续走原有路由。
+
+云端网关和前端代理需同时为上传接口保留 `22m` 请求体上限，后端继续执行 20 MB 文件上限。迁移局域网历史附件时按数据库 `storage_name` 和 `file_size` 核对，保留记录 ID，复制前后验证 SHA-256，同名内容不一致时停止覆盖并核查。局域网原件保留为迁移备份。
 
 ## 公网生产 HTTPS 入口
 

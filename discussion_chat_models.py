@@ -38,6 +38,7 @@ class DiscussionMessage(Base):
     reply_to_id = mapped_column(BigInteger, ForeignKey('chat_discussion_message.id'))
     created_at = mapped_column(DateTime(timezone=True), nullable=False, default=category_now)
     recalled_at = mapped_column(DateTime(timezone=True))
+    edited_at = mapped_column(DateTime(timezone=True))
 
 
 class DiscussionMember(Base):
@@ -47,6 +48,16 @@ class DiscussionMember(Base):
     last_read_id = mapped_column(BigInteger, nullable=False, default=0)
     pinned = mapped_column(Boolean, nullable=False, default=False)
     starred = mapped_column(Boolean, nullable=False, default=False)
+
+
+class DiscussionDelivery(Base):
+    """与讨论消息同事务写入的普通通知任务。"""
+    __tablename__ = 'chat_discussion_delivery'
+    __table_args__ = (Index('ix_discussion_delivery_due', 'available_at', 'message_id'),)
+    message_id = mapped_column(BigInteger, ForeignKey('chat_discussion_message.id', ondelete='CASCADE'), primary_key=True)
+    from sqlalchemy import JSON
+    recipient_ids = mapped_column(JSON, nullable=False)
+    available_at = mapped_column(DateTime(timezone=True), nullable=False, default=category_now)
 
 
 class DiscussionMention(Base):

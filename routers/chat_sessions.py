@@ -5,9 +5,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from pydantic import Field
-from sqlalchemy import func, or_, and_
+from sqlalchemy import BigInteger, column as sql_column, func, or_, and_, values
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, selectinload, undefer
+from sqlalchemy.orm import Session, undefer, selectinload
 from database import get_db
 from routers.auth import get_current_user
 from models import (AppUser, AnnotationChatMember, ChatDirectConversation, ChatDirectMember,
@@ -15,6 +15,7 @@ from models import (AppUser, AnnotationChatMember, ChatDirectConversation, ChatD
 from annotation_models import AnnotationProject
 from annotation_schemas import ANNOTATION_PROJECT_STATUSES
 from chat_time import api_time, now
+from chat_catalog_read import catalog_read
 from permission_service import user_has_permission
 from notification_ws import broadcast_to_users
 import annotation_chat_service as annotation
@@ -84,27 +85,31 @@ class ConversationInviteWrite(BaseModel):
 
 
 def _require_participant_scope(db, user, kind, conversation_id):
-    from chat_access_service import require_member
-    require_member(db, kind, conversation_id, user)
     if kind == 'discussion':
         import discussion_chat_service
-        discussion_chat_service.require_room(db, user, conversation_id)
-    elif not annotation.can_view(db, user):
+        return discussion_chat_service.require_room(db, user, conversation_id)
+    from chat_access_service import require_member
+    require_member(db, kind, conversation_id, user)
+    if not annotation.can_view(db, user):
         raise HTTPException(403, '没有项目沟通权限')
 
 
 @router.get('/conversations/{kind}/{conversation_id}/participants')
 def conversation_participants(kind: Literal['annotation', 'translation', 'discussion'], conversation_id: UUID,
                               db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    _require_participant_scope(db, user, kind, conversation_id)
+    room = _require_participant_scope(db, user, kind, conversation_id)
     from chat_access_service import member_ids
     ids = member_ids(db, kind, conversation_id)
     users = db.query(AppUser).order_by(AppUser.full_name, AppUser.username).all()
     import discussion_chat_service
-    room = discussion_chat_service.require_room(db, user, conversation_id) if kind == 'discussion' else None
-    eligible = [row for row in users if row.is_active and (discussion_chat_service.can_view_room(db, row, room) if kind == 'discussion' else annotation.can_view(db, row))]
-    item = lambda row: dict(id=row.id, name=row.full_name or row.username)
-    return dict(members=[item(row) for row in users if row.id in ids], eligible_users=[item(row) for row in eligible if row.id not in ids])
+    candidates = [row for row in users if row.is_active and row.id not in ids]
+    if room is None:
+        allowed = annotation.project_chat_eligible_ids(db, {row.id for row in candidates}, allow_annotation_department=True)
+        eligible = [row for row in candidates if row.id in allowed]
+    else:
+        eligible = [row for row in candidates if discussion_chat_service.can_view_room(db, row, room)]
+    item = lambda row: dict(id=row.id, name=row.full_name or row.username, username=row.username)
+    return dict(members=[item(row) for row in users if row.id in ids], eligible_users=[item(row) for row in eligible])
 
 
 @router.get('/conversations/{kind}/{conversation_id}/work-report-context')
@@ -147,12 +152,11 @@ def conversation_deadline_context(kind:Literal['annotation','translation','discu
 @router.post('/conversations/{kind}/{conversation_id}/invitations')
 def conversation_invite(kind: Literal['translation', 'discussion'], conversation_id: UUID, payload: ConversationInviteWrite,
                         db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    _require_participant_scope(db, user, kind, conversation_id)
+    room = _require_participant_scope(db, user, kind, conversation_id)
     if not payload.user_ids or len(payload.user_ids) > 1000:
         raise HTTPException(422, '每次请选择1至1000位人员')
     targets = db.query(AppUser).filter(AppUser.id.in_(set(payload.user_ids)), AppUser.is_active.is_(True)).all()
     import discussion_chat_service
-    room = discussion_chat_service.require_room(db, user, conversation_id) if kind == 'discussion' else None
     if len(targets) != len(set(payload.user_ids)) or any(not (discussion_chat_service.can_view_room(db, target, room) if kind == 'discussion' else annotation.can_view(db, target)) for target in targets):
         raise HTTPException(422, '邀请对象已停用或没有相应模块权限')
     from chat_access_service import MEMBERS
@@ -290,19 +294,45 @@ def users(keyword: str = '', limit: int = Query(50, ge=1, le=100), scope: str = 
 
 
 def summaries(db, column, ids, baselines, user_id):
+    from models import AppNotification, ChatProjectMessageAcknowledgement as Ack, ChatMentionNotificationTarget as Target
     if not ids:
         return {}
     latest = db.query(column.label('scope_id'), func.max(ChatProjectMessage.sequence_no).label('seq')).filter(column.in_(ids), ChatProjectMessage.message_type == 'user').group_by(column).subquery()
-    last = db.query(ChatProjectMessage).join(latest, and_(column == latest.c.scope_id, ChatProjectMessage.sequence_no == latest.c.seq)).all()
+    # direct_conversation_id 为延迟列，下方按会话归组时需要读取，随最新消息一次取回。
+    last = db.query(ChatProjectMessage).options(undefer(column)).join(latest, and_(column == latest.c.scope_id, ChatProjectMessage.sequence_no == latest.c.seq)).all()
     last_mentions = {mid for (mid,) in db.query(ChatProjectMention.message_id).filter(
         ChatProjectMention.message_id.in_([row.id for row in last]),
         ChatProjectMention.mentioned_user_id == user_id)} if last else set()
-    # 单次扫描各会话未读序号；不拉取历史正文。
-    unread_rows = db.query(column, ChatProjectMessage.sequence_no, ChatProjectMessage.id,
-        ChatProjectMention.mentioned_user_id, ChatProjectMessage.event_data['mention_all'].as_boolean()).outerjoin(ChatProjectMention,
-        and_(ChatProjectMention.message_id == ChatProjectMessage.id, ChatProjectMention.mentioned_user_id == user_id)).filter(
-        column.in_(ids), ChatProjectMessage.message_type == 'user', ChatProjectMessage.recalled_at.is_(None), ChatProjectMessage.sender_user_id != user_id,
-        or_(*[and_(column == uid, ChatProjectMessage.sequence_no > baseline) for uid, baseline in baselines.items()])).order_by(ChatProjectMessage.sequence_no).all()
+    # 通过基线表关联未读序号，避免数百个 OR 分支触发昂贵的查询规划与 JIT。
+    read_baselines = values(
+        sql_column('scope_id', column.type),
+        sql_column('last_read_sequence', BigInteger),
+    ).data(list(baselines.items())).cte('session_read_baselines')
+    unread_query = db.query(column, ChatProjectMessage.sequence_no, ChatProjectMessage.id,
+        ChatProjectMention.mentioned_user_id, ChatProjectMessage.event_data['mention_all'].as_boolean()).join(
+        read_baselines, column == read_baselines.c.scope_id).outerjoin(ChatProjectMention,
+        and_(ChatProjectMention.message_id == ChatProjectMessage.id, ChatProjectMention.mentioned_user_id == user_id)).outerjoin(
+        Ack, and_(Ack.message_id == ChatProjectMessage.id, Ack.user_id == user_id)).filter(
+        column.in_(ids), Ack.message_id.is_(None), ChatProjectMessage.message_type == 'user',
+        ChatProjectMessage.recalled_at.is_(None), ChatProjectMessage.sender_user_id != user_id,
+        ChatProjectMessage.sequence_no > read_baselines.c.last_read_sequence)
+    replied_messages = db.query(ChatProjectMessage.reply_to_message_id.label('message_id')).filter(
+        column.in_(ids),
+        ChatProjectMessage.sender_user_id == user_id,
+        ChatProjectMessage.reply_to_message_id.is_not(None),
+        ChatProjectMessage.recalled_at.is_(None),
+    ).distinct().subquery()
+    unread_query = unread_query.outerjoin(
+        replied_messages, replied_messages.c.message_id == ChatProjectMessage.id,
+    ).filter(replied_messages.c.message_id.is_(None))
+    if phase_one_ready(db):
+        # 批量关联本人的已读通知，避免 OR 内相关子查询产生昂贵的 JIT 编译。
+        read_notifications = db.query(Target.message_id).join(AppNotification,
+            AppNotification.id == Target.notification_id).filter(
+            AppNotification.recipient_user_id == user_id, AppNotification.is_read.is_(True)).distinct().subquery()
+        unread_query = unread_query.outerjoin(read_notifications,
+            read_notifications.c.message_id == ChatProjectMessage.id).filter(read_notifications.c.message_id.is_(None))
+    unread_rows = unread_query.order_by(ChatProjectMessage.sequence_no).all()
     result = {uid: {'unread': 0, 'mention_unread': 0, 'mention_all_unread': 0, 'mention_message_ids': [], 'last_message': None} for uid in ids}
     for uid, seq, mid, mentioned, mention_all in unread_rows:
         result[uid]['unread'] += 1
@@ -333,67 +363,130 @@ def decorate_member_counts(db, rows):
                 row['member_count'] = counts.get(str(row['project_id']), 0)
 
 
-@router.get('/sessions/history')
-def session_history(keyword: str = Query('', max_length=200), offset: int = Query(0, ge=0),
-                    limit: int = Query(30, ge=1, le=100), mine: bool = False, groups_only: bool = False, db: Session = Depends(get_db),
-                    user: AppUser = Depends(get_current_user)):
-    from chat_session_history import list_sessions
-    return list_sessions(db, user, keyword, offset, limit, mine, groups_only)
+def annotation_sessions_query(db, user, ready):
+    from workflow_models import ProjectWorkbenchResponsibility as Responsibility
+    manages_project = AnnotationProject.workbench_responsibilities.any(and_(
+        Responsibility.role_code == 'project_manager', Responsibility.assignee_id == user.id))
+    mentioned_projects = db.query(ChatProjectMessage.annotation_project_id).join(ChatProjectMention,
+        ChatProjectMention.message_id == ChatProjectMessage.id).outerjoin(AnnotationChatMember,
+        and_(AnnotationChatMember.project_id == ChatProjectMessage.annotation_project_id,
+             AnnotationChatMember.user_id == user.id)).filter(
+        ChatProjectMention.mentioned_user_id == user.id, ChatProjectMessage.recalled_at.is_(None),
+        ChatProjectMessage.sequence_no > func.coalesce(AnnotationChatMember.last_read_sequence, 0))
+    conditions = [AnnotationChatMember.following.is_(True), AnnotationProject.id.in_(mentioned_projects)]
+    if ready:
+        conditions.extend([AnnotationChatMember.pinned.is_(True), AnnotationChatMember.starred.is_(True)])
+    query = db.query(AnnotationProject, AnnotationChatMember, manages_project.label('is_project_manager')).join(
+        AnnotationChatMember, and_(AnnotationChatMember.project_id == AnnotationProject.id,
+                                  AnnotationChatMember.user_id == user.id)).filter(or_(*conditions))
+    if ready:
+        query = query.options(undefer(AnnotationChatMember.pinned), undefer(AnnotationChatMember.starred))
+    return query
+
+
+def translation_sessions_query(db, user):
+    from chat_access_service import visible_ids
+    prefs = db.query(ChatProjectMemberPref.project_id).filter_by(user_id=user.id)
+    return db.query(TranslationProject).filter(TranslationProject.id.in_(visible_ids(db, 'translation', user))).outerjoin(
+        ChatProjectEnabled, ChatProjectEnabled.project_id == TranslationProject.id).filter(or_(
+        ChatProjectEnabled.enabled.is_(True), TranslationProject.id.in_(prefs),
+        TranslationProject.created_by == user.id, TranslationProject.id.in_(db.query(
+            ChatProjectMessage.project_id).filter(ChatProjectMessage.project_id.is_not(None),
+                                                 ChatProjectMessage.message_type == 'user'))))
+
+
+def direct_sessions_query(db, user):
+    return db.query(ChatDirectConversation, ChatDirectMember).join(ChatDirectMember,
+        ChatDirectMember.conversation_id == ChatDirectConversation.id).filter(
+        ChatDirectMember.user_id == user.id, ChatDirectMember.hidden_at.is_(None),
+        or_(ChatDirectConversation.user_low_id == user.id, ChatDirectConversation.user_high_id == user.id))
 
 
 @router.get('/sessions')
-def sessions(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+def session_catalog(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    return sessions(db, user, recent_only=True)
+
+
+@router.get('/sessions/updates')
+@catalog_read
+def session_updates(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), *,
+                    keys: str = Query(min_length=1, max_length=587)):
+    parts = keys.split(',')
+    if len(parts) > 12:
+        raise HTTPException(422, '一次最多刷新 12 个会话')
+    scope = {}
+    try:
+        for key in parts:
+            kind, project_id = key.split(':', 1)
+            if kind not in {'annotation', 'translation', 'direct', 'discussion'}:
+                raise ValueError(kind)
+            scope.setdefault(kind, set()).add(UUID(project_id))
+    except ValueError:
+        raise HTTPException(422, '会话标识无效') from None
+
+    ready = phase_one_ready(db)
+    rows = session_rows(db, user, ready, recent_only=True, scope=scope)
+    mention_stats = mention_session_statistics(db, user, scope=scope)
+    if rows:
+        decorate_mention_sessions(db, user, rows, mention_stats)
+    return {'items': rows, 'mention_session_counts': mention_session_counts(mention_stats), 'phase_one_enabled': ready}
+
+
+@catalog_read
+def sessions(db, user, *, recent_only=False):
     ready = phase_one_ready(db)
     mention_stats = mention_session_statistics(db, user)
     history_total = sum(count for count, _stamp in mention_stats.values())
     annotation_counts = [dict(project_id=UUID(pid), count=count) for (kind, pid), (count, _stamp) in mention_stats.items() if kind == 'annotation']
-    rows = []
-    if annotation.can_view(db, user):
-        from workflow_models import ProjectWorkbenchResponsibility as Responsibility
+    rows = session_rows(db, user, ready, recent_only=recent_only)
+    decorate_mention_sessions(db, user, rows, mention_stats)
+    return {'phase_one_enabled': ready, 'items': rows, 'session_categories': session_categories.catalog(db, user),
+            'total': sum(row['unread'] for row in rows), 'mention_history_total': history_total,
+            'annotation_mention_counts': annotation_counts, 'mention_session_counts': mention_session_counts(mention_stats),
+            'mention_total': sum(row['mention_unread'] for row in rows)}
 
-        manages_project = AnnotationProject.workbench_responsibilities.any(
-            and_(Responsibility.role_code == 'project_manager', Responsibility.assignee_id == user.id)
-        )
-        # 直接沿用关注与退订条件，不重复执行结果未使用的未读查询。
-        mentioned_projects = db.query(ChatProjectMessage.annotation_project_id).join(ChatProjectMention,
-            ChatProjectMention.message_id == ChatProjectMessage.id).outerjoin(AnnotationChatMember,
-            and_(AnnotationChatMember.project_id == ChatProjectMessage.annotation_project_id, AnnotationChatMember.user_id == user.id)).filter(
-            ChatProjectMention.mentioned_user_id == user.id, ChatProjectMessage.recalled_at.is_(None),
-            ChatProjectMessage.sequence_no > func.coalesce(AnnotationChatMember.last_read_sequence, 0))
-        # 未迁移时仅查询已有列，消息预览与提及统计仍复用完整逻辑。
-        conditions = [AnnotationChatMember.following.is_(True), AnnotationProject.id.in_(mentioned_projects)]
-        if ready:
-            conditions.extend([AnnotationChatMember.pinned.is_(True), AnnotationChatMember.starred.is_(True)])
-        project_query = db.query(AnnotationProject, AnnotationChatMember, manages_project.label('is_project_manager')).outerjoin(AnnotationChatMember,
-            and_(AnnotationChatMember.project_id == AnnotationProject.id, AnnotationChatMember.user_id == user.id)).filter(AnnotationChatMember.user_id == user.id, or_(*conditions))
-        if ready:
-            # 置顶、特别关注默认延迟加载；目录批量取出，避免每个会话再查两次成员表。
-            project_query = project_query.options(undefer(AnnotationChatMember.pinned), undefer(AnnotationChatMember.starred))
-        projects = project_query.all()
-        stats = summaries(db, ChatProjectMessage.annotation_project_id, [p.id for p, _, _ in projects], {p.id: m.last_read_sequence for p, m, _ in projects}, user.id)
+
+def mention_session_counts(stats):
+    return [{'key': f'{kind}:{project_id}', 'count': count}
+            for (kind, project_id), (count, _stamp) in stats.items()]
+
+
+def session_rows(db, user, ready, *, recent_only, scope=None):
+    from chat_session_activity import active_project_scope
+    import discussion_chat_service
+
+    rows = []
+    if (scope is None or 'annotation' in scope) and annotation.can_view(db, user):
+        projects_query = annotation_sessions_query(db, user, ready)
+        if scope is not None:
+            projects_query = projects_query.filter(AnnotationProject.id.in_(scope['annotation']))
+        if recent_only:
+            projects_query = projects_query.filter(active_project_scope(db,
+                ChatProjectMessage.annotation_project_id, AnnotationProject.id,
+                AnnotationChatMember.last_read_sequence, user.id,
+                pinned=AnnotationChatMember.pinned if ready else None,
+                starred=AnnotationChatMember.starred if ready else None))
+        projects = projects_query.all()
+        stats = summaries(db, ChatProjectMessage.annotation_project_id, [p.id for p, m, _ in projects], {p.id: m.last_read_sequence if m else 0 for p, m, _ in projects}, user.id)
         for p, m, is_project_manager in projects:
             rows.append(dict(key=f'annotation:{p.id}', kind='annotation', project_id=p.id, title=p.project_name or '未命名项目',
                 subtitle=p.order_no, project_status=p.project_status, is_project_manager=is_project_manager,
                 following=bool(m and m.following), pinned=bool(ready and m and m.pinned), starred=bool(ready and m and m.starred), is_creator=user.id in (p.created_by, p.client_manager_id), **stats[p.id]))
-    if not ready:
-        import discussion_chat_service
-        rows.extend(discussion_chat_service.catalog(db, user))
-        from chat_project_views import decorate_sessions as decorate_project_views
-        decorate_project_views(db, user, rows)
-        decorate_member_counts(db, rows)
-        session_categories.decorate_sessions(db, rows)
-        decorate_mention_sessions(db, user, rows, mention_stats)
-        return {'phase_one_enabled': False, 'items': rows, 'total': sum(r['unread'] for r in rows), 'mention_history_total': history_total,
-            'session_categories': session_categories.catalog(db, user),
-            'annotation_mention_counts': annotation_counts,
-            'mention_total': sum(r['mention_unread'] for r in rows)}
-    if annotation.can_view(db, user):
-        prefs = {m.project_id: m for m in db.query(ChatProjectMemberPref).filter_by(user_id=user.id)}
-        from chat_access_service import visible_ids
-        projects = db.query(TranslationProject).options(selectinload(TranslationProject.client)).filter(TranslationProject.id.in_(visible_ids(db, 'translation', user))).outerjoin(ChatProjectEnabled,
-            ChatProjectEnabled.project_id == TranslationProject.id).filter(or_(ChatProjectEnabled.enabled.is_(True),
-            TranslationProject.id.in_(prefs), TranslationProject.created_by == user.id,
-            TranslationProject.id.in_(db.query(ChatProjectMessage.project_id).filter(ChatProjectMessage.project_id.is_not(None), ChatProjectMessage.message_type == 'user')))).all()
+    if ready and (scope is None or 'translation' in scope) and annotation.can_view(db, user):
+        prefs_query = db.query(ChatProjectMemberPref).filter_by(user_id=user.id)
+        projects_query = translation_sessions_query(db, user).options(selectinload(TranslationProject.client))
+        if scope is not None:
+            prefs_query = prefs_query.filter(ChatProjectMemberPref.project_id.in_(scope['translation']))
+            projects_query = projects_query.filter(TranslationProject.id.in_(scope['translation']))
+        prefs = {m.project_id: m for m in prefs_query}
+        if recent_only:
+            projects_query = projects_query.outerjoin(ChatProjectMemberPref, and_(
+                ChatProjectMemberPref.project_id == TranslationProject.id,
+                ChatProjectMemberPref.user_id == user.id)).filter(active_project_scope(db,
+                    ChatProjectMessage.project_id, TranslationProject.id,
+                    ChatProjectMemberPref.last_read_sequence, user.id,
+                    pinned=ChatProjectMemberPref.pinned, starred=ChatProjectMemberPref.starred))
+        projects = projects_query.all()
         stats = summaries(db, ChatProjectMessage.project_id, [p.id for p in projects], {p.id: prefs[p.id].last_read_sequence if p.id in prefs else 0 for p in projects}, user.id)
         for p in projects:
             m = prefs.get(p.id)
@@ -402,24 +495,39 @@ def sessions(db: Session = Depends(get_db), user: AppUser = Depends(get_current_
             rows.append(dict(key=f'translation:{p.id}', kind='translation', project_id=p.id, title=title,
                 subtitle=p.order_no, pinned=bool(m and m.pinned), starred=bool(m and m.starred),
                 is_creator=user.id in (p.created_by, p.project_manager_id), **stats[p.id]))
-    conversations = db.query(ChatDirectConversation, ChatDirectMember).join(ChatDirectMember,
-        ChatDirectMember.conversation_id == ChatDirectConversation.id).filter(ChatDirectMember.user_id == user.id,
-        ChatDirectMember.hidden_at.is_(None), or_(ChatDirectConversation.user_low_id == user.id, ChatDirectConversation.user_high_id == user.id)).all()
-    target_ids = [p.user_high_id if p.user_low_id == user.id else p.user_low_id for p, m in conversations]
-    targets = {u.id: u for u in db.query(AppUser).filter(AppUser.id.in_(target_ids))} if target_ids else {}
-    stats = summaries(db, ChatProjectMessage.direct_conversation_id, [p.id for p, m in conversations], {p.id: m.last_read_sequence for p, m in conversations}, user.id)
-    for p, m in conversations:
-        target = targets[p.user_high_id if p.user_low_id == user.id else p.user_low_id]
-        rows.append(dict(key=f'direct:{p.id}', kind='direct', project_id=p.id, title=target.full_name or target.username,
-            subtitle=((target.department or '').strip() + ('' if target.is_active else '（账号已停用）')), department=_department(target.department), pinned=m.pinned, starred=m.starred, is_creator=False, **stats[p.id]))
-    import discussion_chat_service
-    rows.extend(discussion_chat_service.catalog(db, user))
+    if ready and (scope is None or 'direct' in scope):
+        conversations_query = direct_sessions_query(db, user)
+        if scope is not None:
+            conversations_query = conversations_query.filter(ChatDirectConversation.id.in_(scope['direct']))
+        if recent_only:
+            conversations_query = conversations_query.filter(active_project_scope(db,
+                ChatProjectMessage.direct_conversation_id, ChatDirectConversation.id,
+                ChatDirectMember.last_read_sequence, user.id, pinned=ChatDirectMember.pinned,
+                starred=ChatDirectMember.starred))
+        conversations = conversations_query.all()
+        target_ids = [p.user_high_id if p.user_low_id == user.id else p.user_low_id for p, m in conversations]
+        targets = {u.id: u for u in db.query(AppUser).filter(AppUser.id.in_(target_ids))} if target_ids else {}
+        stats = summaries(db, ChatProjectMessage.direct_conversation_id, [p.id for p, m in conversations], {p.id: m.last_read_sequence for p, m in conversations}, user.id)
+        for p, m in conversations:
+            target = targets[p.user_high_id if p.user_low_id == user.id else p.user_low_id]
+            rows.append(dict(key=f'direct:{p.id}', kind='direct', project_id=p.id, title=target.full_name or target.username,
+                subtitle=((target.department or '').strip() + ('' if target.is_active else '（账号已停用）')), department=_department(target.department), pinned=m.pinned, starred=m.starred, is_creator=False, **stats[p.id]))
+    if scope is None or 'discussion' in scope:
+        rows.extend(discussion_chat_service.catalog(db, user, recent_only=recent_only,
+                                                  room_ids=scope['discussion'] if scope is not None else None))
     from chat_project_views import decorate_sessions as decorate_project_views
     decorate_project_views(db, user, rows)
     decorate_member_counts(db, rows)
     session_categories.decorate_sessions(db, rows)
-    decorate_mention_sessions(db, user, rows, mention_stats)
-    return {'phase_one_enabled': True, 'items': rows, 'session_categories': session_categories.catalog(db, user), 'total': sum(r['unread'] for r in rows), 'mention_history_total': history_total, 'mention_total': sum(r['mention_unread'] for r in rows), 'annotation_mention_counts': annotation_counts}
+    return rows
+
+
+@router.get('/sessions/history')
+def session_history(keyword: str = Query('', max_length=200), offset: int = Query(0, ge=0),
+                    limit: int = Query(30, ge=1, le=100), mine: bool = False, groups_only: bool = False, db: Session = Depends(get_db),
+                    user: AppUser = Depends(get_current_user)):
+    from chat_session_history import history_page
+    return history_page(db, user, keyword=keyword, offset=offset, limit=limit, mine=mine, groups_only=groups_only)
 
 
 @router.get('/mentions')
@@ -428,6 +536,7 @@ def mentions(keyword: str = Query('', max_length=200), before: str | None = Quer
              project_status: str | None = None, project_id: UUID | None = None,
              sort: Literal['time_desc', 'time_asc', 'customer_asc', 'customer_desc'] = 'time_desc',
              mention_kind: Literal['personal', 'all'] | None = None,
+             sender_id: UUID | None = None,
              sender_name: str | None = Query(None,max_length=255), sender_names: str | None = Query(None,max_length=20000), include_senders: bool = False,
              db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     selected_senders = None
@@ -446,7 +555,26 @@ def mentions(keyword: str = Query('', max_length=200), before: str | None = Quer
     if project_status and project_type == 'translation':
         raise HTTPException(422, '标注项目状态不能用于笔译项目')
     return list_mentions(db, user, keyword=keyword, before=before, limit=limit,
-                         project_type=project_type, project_status=project_status, project_id=project_id, sort=sort, mention_kind=mention_kind, sender_name=sender_name, sender_names=selected_senders, include_senders=include_senders)
+                         project_type=project_type, project_status=project_status, project_id=project_id,
+                         sort=sort, mention_kind=mention_kind, sender_id=sender_id,
+                         sender_name=sender_name, sender_names=selected_senders, include_senders=include_senders)
+
+
+@router.get('/mentions/senders')
+def mention_senders(keyword: str = Query('', max_length=200),
+                    project_type: Literal['annotation', 'translation', 'discussion', 'direct'] | None = None,
+                    project_status: str | None = None, project_id: UUID | None = None,
+                    mention_kind: Literal['personal', 'all'] | None = None,
+                    db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    if project_id is not None and project_type is None:
+        raise HTTPException(422, '指定项目时必须同时指定项目类型')
+    if project_status is not None and project_status not in ANNOTATION_PROJECT_STATUSES:
+        raise HTTPException(422, '无效的标注项目状态')
+    if project_status and project_type == 'translation':
+        raise HTTPException(422, '标注项目状态不能用于笔译项目')
+    from chat_mention_history import list_mention_senders
+    return list_mention_senders(db, user, keyword=keyword, project_type=project_type,
+                                project_status=project_status, project_id=project_id, mention_kind=mention_kind)
 
 
 class PreferenceRequest(BaseModel):
@@ -459,28 +587,33 @@ class PreferenceRequest(BaseModel):
 @router.put('/sessions/{kind}/{project_id}/preferences')
 def preferences(kind: str, project_id: UUID, payload: PreferenceRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     ready = phase_one_ready(db)
+    updates_read = payload.mark_read or payload.read_message_id is not None
     if not ready and (kind != 'annotation' or payload.pinned is not None or payload.starred is not None):
         require_phase_one(db)
     if kind == 'direct':
-        direct.require_project(db, project_id, user, lock=True)
-        member = db.get(ChatDirectMember, (project_id, user.id))
+        direct.require_project(db, project_id, user)
+        member_model = ChatDirectMember
         column = ChatProjectMessage.direct_conversation_id
     elif kind == 'annotation':
-        annotation.require_project(db, project_id, user, lock=True)
-        member = annotation.add_member(db, project_id, user.id)
+        annotation.require_project(db, project_id, user)
+        member_model = AnnotationChatMember
         column = ChatProjectMessage.annotation_project_id
     elif kind == 'translation':
         from chat_access_service import require_member
         require_member(db, 'translation', project_id, user)
         if not user_has_permission(db, user.id, 'projects:read'):
             raise HTTPException(403, '没有项目查看权限')
-        if not db.query(TranslationProject).filter_by(id=project_id).with_for_update().first():
+        project_query = db.query(TranslationProject).filter_by(id=project_id)
+        if not project_query.first():
             raise HTTPException(404, '项目不存在')
-        db.execute(insert(ChatProjectMemberPref).values(project_id=project_id, user_id=user.id).on_conflict_do_nothing())
-        member = db.get(ChatProjectMemberPref, (project_id, user.id), populate_existing=True)
+        member_model = ChatProjectMemberPref
         column = ChatProjectMessage.project_id
     else:
         raise HTTPException(400, '不支持的会话类型')
+    user_id = user.id
+    member = db.get(member_model, (project_id, user_id), with_for_update=True, populate_existing=True)
+    if member is None:
+        raise HTTPException(404, '会话不存在或你不是该会话参与人')
     for field in ('pinned', 'starred'):
         value = getattr(payload, field)
         if value is not None:
@@ -492,9 +625,16 @@ def preferences(kind: str, project_id: UUID, payload: PreferenceRequest, db: Ses
         if not message:
             raise HTTPException(404, '消息不属于当前会话')
         member.last_read_sequence = max(member.last_read_sequence, message.sequence_no)
+    if updates_read:
+        from chat_message_notifications import settle_notifications
+        settle_notifications(db, kind, project_id, user_id=user_id, sequence=member.last_read_sequence)
+    result = {'pinned': bool(ready and member.pinned), 'starred': bool(ready and member.starred),
+              'last_read_sequence': member.last_read_sequence}
     db.commit()
-    broadcast_to_users([user.id], {'type': 'chat_sessions_changed'})
-    return {'pinned': bool(ready and member.pinned), 'starred': bool(ready and member.starred), 'last_read_sequence': member.last_read_sequence}
+    event = {'type': 'chat_sessions_changed', 'projectType': kind, 'projectId': str(project_id),
+             'kind': 'read' if updates_read and payload.pinned is None and payload.starred is None else 'state'}
+    broadcast_to_users([user_id], event)
+    return result
 
 
 @router.get('/mentions/{notification_id}/target')
@@ -505,6 +645,8 @@ def mention_target(notification_id: UUID, db: Session = Depends(get_db), user: A
         raise HTTPException(404, '通知不存在')
     from chat_access_service import require_member
     kind = notification.related_project_type
+    if kind == 'direct':
+        direct.require_project(db, notification.related_entity_id, user)
     if kind in {'annotation', 'translation'}:
         require_member(db, kind, notification.related_entity_id or notification.related_project_id, user)
     if kind == 'discussion':
@@ -518,7 +660,8 @@ def mention_target(notification_id: UUID, db: Session = Depends(get_db), user: A
         from models import ChatMentionNotificationTarget
         target = db.get(ChatMentionNotificationTarget, notification_id)
         if target:
-            return {'message_id': target.message_id}
+            message = db.get(ChatProjectMessage, target.message_id)
+            return {'message_id': message.id if message and not message.recalled_at else None}
     column = ChatProjectMessage.annotation_project_id if notification.related_project_type == 'annotation' else ChatProjectMessage.project_id
     query = db.query(ChatProjectMessage).join(ChatProjectMention).filter(column == (notification.related_entity_id or notification.related_project_id),
         ChatProjectMention.mentioned_user_id == user.id)

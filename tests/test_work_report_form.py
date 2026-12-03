@@ -181,6 +181,15 @@ def test_layout_task_presets_persist_without_polluting_work_categories(environme
     with pytest.raises(ValueError): categories.validate_categories(db,other,[row(report_types=['项目工作::伪造分类'])])
     with pytest.raises(PermissionError):categories.validate_categories(db,other,[row(report_types=['其他项目'],custom_project_type='绕过权限')])
 
+
+def test_fieldwork_can_omit_project_identity():
+    item = row(report_types=["外勤工作::拜访客户"], order_no="")
+    assert item.display_metadata["order_no"] == ""
+    item = item.model_dump()
+    item["task_name"] = ""
+    assert DailyReportItemInput(**item).task_name == ""
+
+
 @pytest.mark.parametrize('kind',['管理工作::分析数据','培训工作::AI知识培训','开发工作','配音项目','字幕项目','公证项目','认证项目','新咨询对接','开发任务','其他项目'])
 def test_other_types_can_omit_order_and_project(kind):
     value=DailyReportItemInput(source_type='manual',task_type=kind,task_name='',progress_content='工作内容',duration_minutes=5,display_metadata={'report_types':[kind],'custom_project_type':'其他业务' if kind=='其他项目' else None,'quantity':1,'quantity_unit':'次'})

@@ -5,6 +5,8 @@ import { subscribe, ensureConnected } from '@/utils/realtimeSocket'
 import { useProjectChatDock, refreshOpenAnnotationStatuses } from '@/composables/useProjectChatDock'
 import { applySessionCategories } from '@/composables/useChatSessionCategories'
 import { useChatTopics } from '@/composables/useChatTopics'
+import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
+import { isChatNotification } from '@/utils/notificationChannels'
 const { refresh: refreshTopics } = useChatTopics()
 
 const sessions = ref([])
@@ -18,21 +20,71 @@ const error = ref('')
 const loading = ref(false)
 let users = 0
 let timer = 0
+let refreshScheduler
+let updateScheduler
+let initialTimer
 let retryTimer
-let eventRefreshTimer
-let pending = false
-let rerun = false
+let retryPending = false
 let cleanup = []
 let generation = 0
 let controller
+let updateController
+let catalogUserId
+let mentionCounts
+const pendingSessions = new Set()
+let lastSuccessfulRefresh = 0
+const RATE_LIMIT_STALE_MS = 60000
+const SESSION_INITIAL_DELAY_MS = 200
+const SESSION_INITIAL_JITTER_MS = 4000
+const SESSION_UPDATE_BATCH_SIZE = 12
+const SESSION_UPDATE_MIN_INTERVAL_MS = 8000
+const SESSION_UPDATE_DELAY_MS = 1000
+const SESSION_UPDATE_JITTER_MS = 2000
+const SESSION_FULL_CALIBRATION_MS = 180000
 
-function scheduleRefresh() {
-  if (!users || eventRefreshTimer !== undefined) return
-  eventRefreshTimer = window.setTimeout(() => {
-    eventRefreshTimer = undefined
-    void refresh()
-  }, 1000)
+function refresh(options = {}) {
+  if (!refreshScheduler) return Promise.resolve()
+  if (queueSessionUpdate(options)) {
+    return Promise.resolve()
+  }
+  window.clearTimeout(initialTimer)
+  initialTimer = undefined
+  if (options?.force === true) {
+    // 前台恢复时旧连接可能已挂起；废弃旧响应，恢复请求与随后的连接事件仍合并。
+    ++generation
+    cancelRetry()
+    retryPending = false
+    controller?.abort()
+    updateController?.abort()
+    refreshScheduler.stop()
+    refreshScheduler = createScheduler()
+  }
+  return refreshScheduler.schedule({ immediate: options?.immediate === true })
 }
+
+function queueSessionUpdate(event) {
+  const kind = event?.projectType ?? ({
+    annotation_chat_changed: 'annotation',
+    direct_chat_changed: 'direct',
+  })[event?.type]
+  if (!['annotation', 'translation', 'direct', 'discussion'].includes(kind) ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event?.projectId)) return false
+  pendingSessions.add(`${kind}:${event.projectId.toLowerCase()}`)
+  if (!controller) void updateScheduler?.schedule()
+  return true
+}
+
+function refreshForStateEvent(event) {
+  if (!event?.membersChanged && queueSessionUpdate(event)) return
+  void refresh()
+}
+function createScheduler() {
+  return createCoalescedRefresh(fetchSessions, {
+    debounceMs: 800 + Math.floor(Math.random() * 1200),
+    visible: () => document.visibilityState !== 'hidden',
+  })
+}
+
 
 function cancelRetry() {
   if (retryTimer !== undefined) window.clearTimeout(retryTimer)
@@ -40,101 +92,213 @@ function cancelRetry() {
 }
 
 function transientFailure(cause) {
-  return [502, 503, 504].includes(cause.response?.status) ||
+  return [429, 502, 503, 504].includes(cause.response?.status) ||
     ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(cause.code)
 }
 
-async function refresh(options = {}) {
-  if (!localStorage.getItem('user_id')) return
-  if (!options?.force && typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-  if (options?.force) { controller?.abort(); pending = false; rerun = false }
-  if (pending) {
-    rerun = true
-    return
+function applySessions(rows, updatedKeys) {
+  sessions.value = rows
+  mentionTotal.value = rows.reduce((sum, item) => sum + (item.mentionUnread || 0), 0)
+  total.value = followed.value.reduce((sum, item) => sum + (item.unread || 0), 0)
+  const byKey = new Map(rows.map(row => [row.key, row]))
+  const { state } = useProjectChatDock()
+  state.windows.forEach(item => {
+    const key = item.conversationKey || item.key
+    if (updatedKeys && !updatedKeys.has(key)) return
+    const session = byKey.get(key)
+    item.unread = session?.unread ?? 0
+    item.mentionUnread = session?.mentionUnread ?? 0
+    item.projectStatus = session?.projectStatus || ''
+    if (session && item.projectType === 'discussion') item.title = session.title
+  })
+}
+
+function applyMentionCounts(rows, keys) {
+  if (!Array.isArray(rows) || (keys && !mentionCounts)) return
+  if (keys) keys.forEach(key => mentionCounts.delete(key))
+  else mentionCounts = new Map()
+  for (const { key, count } of rows) mentionCounts.set(key, count)
+  mentionHistoryTotal.value = [...mentionCounts.values()].reduce((sum, count) => sum + count, 0)
+  annotationMentionCounts.value = [...mentionCounts].filter(([key]) => key.startsWith('annotation:'))
+    .map(([key, count]) => ({ projectId: key.slice('annotation:'.length), count }))
+}
+
+function updatePreferences({ projectType, projectId }, result) {
+  const key = `${projectType}:${projectId}`
+  if (catalogUserId === localStorage.getItem('user_id')) {
+    const preferences = Object.fromEntries(['pinned', 'starred'].filter(field => typeof result?.[field] === 'boolean')
+      .map(field => [field, result[field]]))
+    if (Object.keys(preferences).length) {
+      sessions.value = sessions.value.map(row => row.key === key ? { ...row, ...preferences } : row)
+    }
   }
+  return refresh({ projectType, projectId })
+}
+
+async function fetchSessionUpdates() {
+  const userId = localStorage.getItem('user_id')
+  if (controller || !userId || (catalogUserId && userId !== catalogUserId) || !pendingSessions.size) return
+  const version = generation
+  const keys = new Set([...pendingSessions].slice(0, SESSION_UPDATE_BATCH_SIZE))
+  keys.forEach(key => pendingSessions.delete(key))
+  const current = new AbortController()
+  updateController = current
+  try {
+    const data = await chatRequest('sessions/updates', { params: { keys: [...keys].join(',') }, signal: current.signal })
+    if (current.signal.aborted || version !== generation || userId !== localStorage.getItem('user_id')) return
+    if (!catalogUserId) {
+      catalogUserId = userId
+      mentionCounts = new Map()
+      phaseOneEnabled.value = !!data.phaseOneEnabled
+    }
+    const merged = new Map(sessions.value.map(row => [row.key, row]))
+    const returned = new Map(data.items.map(row => [row.key, row]))
+    for (const key of keys) {
+      if (returned.has(key)) merged.set(key, returned.get(key))
+      else merged.delete(key)
+    }
+    applySessions([...merged.values()], keys)
+    applyMentionCounts(data.mentionSessionCounts, keys)
+  } catch (cause) {
+    if (!current.signal.aborted && transientFailure(cause) && userId === localStorage.getItem('user_id')) {
+      keys.forEach(key => pendingSessions.add(key))
+    }
+  } finally {
+    if (updateController === current) updateController = undefined
+    if (users && (!catalogUserId || userId === catalogUserId) && userId === localStorage.getItem('user_id')) {
+      if (version !== generation) keys.forEach(key => pendingSessions.add(key))
+      if (!controller && pendingSessions.size) void updateScheduler?.schedule()
+    }
+  }
+}
+
+async function fetchSessions() {
+  if (!localStorage.getItem('user_id')) return
+  const retry = retryPending
+  retryPending = false
   cancelRetry()
-  pending = true
   loading.value = true
   const version = ++generation
   const userId = localStorage.getItem('user_id')
   const current = new AbortController()
   controller = current
+  updateController?.abort()
   try {
     const data = await chatLoadDeadline(() => chatRequest('sessions', { signal: current.signal, timeout: 20000 }), current)
     if (version !== generation || userId !== localStorage.getItem('user_id')) return
-    sessions.value = data.items || []
+    lastSuccessfulRefresh = Date.now()
+    if (catalogUserId && catalogUserId !== userId) pendingSessions.clear()
+    catalogUserId = userId
+    applySessions(data.items || [])
+    mentionTotal.value = data.mentionTotal || 0
     applySessionCategories(data.sessionCategories)
     phaseOneEnabled.value = !!data.phaseOneEnabled
-    mentionTotal.value = data.mentionTotal || 0
     mentionHistoryTotal.value = data.mentionHistoryTotal || 0
     annotationMentionCounts.value = data.annotationMentionCounts || []
-    total.value = followed.value.reduce((sum, item) => sum + (item.unread || 0), 0)
+    mentionCounts = undefined
+    applyMentionCounts(data.mentionSessionCounts)
     error.value = ''
-    const { state } = useProjectChatDock()
-    state.windows.forEach((item) => {
-      const session = sessions.value.find(row => row.key === (item.conversationKey || item.key))
-      if (session) { item.unread = session.unread; item.mentionUnread = session.mentionUnread; item.projectStatus = session.projectStatus || ''; if (item.projectType === 'discussion') item.title = session.title }
-    })
     void refreshOpenAnnotationStatuses(sessions.value).catch(() => {})
   } catch (cause) {
     if (version === generation && (!current.signal.aborted || cause.code === 'CHAT_LOAD_TIMEOUT')) {
-      error.value = sessions.value.length ? '会话目录刷新失败，已保留当前列表' : '会话目录加载超时或失败，请重试'
-      if (!options?.retry && transientFailure(cause)) {
+      const rateLimited = cause.response?.status === 429
+      if (!retry && transientFailure(cause)) {
         const retryAfter = Number(cause.response?.headers?.['retry-after'])
         const delay = Math.max(1000, Math.min(10000, (retryAfter || 1) * 1000))
+          + (rateLimited ? Math.floor(Math.random() * 3000) : 0)
         retryTimer = window.setTimeout(() => {
           retryTimer = undefined
           if (version === generation && userId === localStorage.getItem('user_id')) {
-            void refresh({ retry: true })
+            retryPending = true
+            void refresh()
           }
         }, delay)
-      } else {
+      } else if (!rateLimited || !lastSuccessfulRefresh || Date.now() - lastSuccessfulRefresh >= RATE_LIMIT_STALE_MS) {
         console.warn('会话目录刷新失败', JSON.stringify({ code: cause.code, status: cause.response?.status, message: cause.message }))
         error.value = sessions.value.length ? '会话目录刷新失败，已保留当前列表' : '会话目录加载失败，请重试'
       }
     }
   } finally {
-    if (version === generation) {
-      pending = false
+    if (controller === current) {
+      controller = undefined
       loading.value = false
-      if (rerun) {
-        rerun = false
-        scheduleRefresh()
-      }
+      if (pendingSessions.size) void updateScheduler?.schedule()
     }
   }
 }
 
 function start() {
   if (users !== 1) return
-  refresh()
+  refreshScheduler = createScheduler()
+  updateScheduler = createCoalescedRefresh(fetchSessionUpdates, {
+    debounceMs: SESSION_UPDATE_DELAY_MS + Math.floor(Math.random() * SESSION_UPDATE_JITTER_MS),
+    minIntervalMs: SESSION_UPDATE_MIN_INTERVAL_MS,
+    visible: () => document.visibilityState !== 'hidden',
+  })
+  // 后台预取分散到不同时间，用户主动打开会话时可以立即读取。
+  initialTimer = window.setTimeout(() => {
+    initialTimer = undefined
+    void refreshScheduler.schedule({ immediate: true })
+  }, SESSION_INITIAL_DELAY_MS + Math.floor(Math.random() * SESSION_INITIAL_JITTER_MS))
   refreshTopics().catch(() => {})
   ensureConnected()
   cleanup = [
-    subscribe('annotation_chat_changed', scheduleRefresh),
-    subscribe('direct_chat_changed', scheduleRefresh),
-    subscribe('chat_sessions_changed', scheduleRefresh),
+    subscribe('annotation_chat_changed', refreshForStateEvent),
+    subscribe('direct_chat_changed', refreshForStateEvent),
+    subscribe('chat_sessions_changed', refreshForStateEvent),
     subscribe('chat_conversation_removed', event => {
       window.dispatchEvent(new CustomEvent('chat-conversation-access-denied', { detail: { projectType: event.projectType, projectId: event.projectId } }))
-      scheduleRefresh()
+      refresh()
     }),
     subscribe('chat_topics_changed', () => refreshTopics(true).catch(() => {})),
-    subscribe('chat_message', scheduleRefresh),
-    subscribe('notification', scheduleRefresh),
-    subscribe('connected', scheduleRefresh),
-    subscribe('foreground', () => refresh()),
+    subscribe('chat_message', event => queueSessionUpdate(event)),
+    subscribe('chat_remote_message_changed', refreshForStateEvent),
+    subscribe('chat_mention_changed', refreshForStateEvent),
+    subscribe('chat_mention_notification', event => queueSessionUpdate(event)),
+    subscribe('chat_realtime_recovered', refresh),
+    subscribe('notification', payload => {
+      const item = payload?.notification
+      if (!isChatNotification(item)) return
+      if (String(item.notification_type || '').toLowerCase().endsWith('_invite')) void refresh()
+      else queueSessionUpdate({ projectType: item.related_project_type, projectId: item.related_entity_id || item.related_project_id })
+    }),
+    subscribe('connected', () => {
+      if (initialTimer === undefined && !controller) void refresh()
+    }),
+    subscribe('foreground', () => {
+      if (initialTimer !== undefined) return
+      if (Date.now() - lastSuccessfulRefresh >= SESSION_FULL_CALIBRATION_MS) void refresh()
+      else if (pendingSessions.size) void updateScheduler.schedule()
+    }),
   ]
-  timer = window.setInterval(refresh, 15000)
+  // 实时事件继续合并刷新；跨环境仍以较低频率兜底，避免所有客户端同时请求。
+  timer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden' || Date.now() - lastSuccessfulRefresh < SESSION_FULL_CALIBRATION_MS) return
+    void refresh()
+    refreshTopics().catch(() => {})
+  }, SESSION_FULL_CALIBRATION_MS + Math.floor(Math.random() * 15000))
 }
 
 function stop() {
   if (users !== 0) return
   ++generation
+  refreshScheduler?.stop()
+  refreshScheduler = null
+  updateScheduler?.stop()
+  updateScheduler = null
   controller?.abort()
+  controller = undefined
+  updateController?.abort()
+  updateController = undefined
   cancelRetry()
-  window.clearTimeout(eventRefreshTimer)
-  eventRefreshTimer = undefined
-  pending = false; rerun = false; loading.value = false
+  window.clearTimeout(initialTimer)
+  initialTimer = undefined
+  pendingSessions.clear()
+  catalogUserId = undefined
+  mentionCounts = undefined
+  retryPending = false
+  lastSuccessfulRefresh = 0
+  loading.value = false
   sessions.value = []
   applySessionCategories(null)
   total.value = 0
@@ -157,5 +321,5 @@ export function useAnnotationFollowed() {
     users -= 1
     stop()
   })
-  return { followed, sessions, total, mentionTotal, mentionHistoryTotal, annotationMentionCounts, phaseOneEnabled, error, loading, refresh }
+  return { followed, sessions, total, mentionTotal, mentionHistoryTotal, annotationMentionCounts, phaseOneEnabled, error, loading, refresh, updatePreferences }
 }

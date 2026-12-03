@@ -45,7 +45,7 @@ from language_catalog import (
     normalize_language_search_text,
 )
 from models import AppUser, Client, Consultation, SubClient, TranslationProject, Translator
-from field_filtering import apply_scalar_specs
+from field_filtering import apply_scalar_filter, apply_scalar_specs, blank_condition
 
 
 INTERPRETATION_TYPE_VALUES = {"口译项目", "interpretation", "口译"}
@@ -397,35 +397,48 @@ def _apply_filters(
         "updated_at": (InterpretationProject.updated_at, "datetime"),
     })
     for field, descriptor in field_filters.items():
+        empty = descriptor.get("op") == "is_empty"
         if field == "current_client_manager":
             from project_client_manager import manager_name_expression
             expression = manager_name_expression("interpretation", InterpretationProject.id, func.coalesce(SubClient.client_manager, Client.client_manager))
-            query = query.filter(keyword_ilike(expression, f"%{str(descriptor.get('value') or '').strip()}%"))
+            query = apply_scalar_filter(query, expression, descriptor)
         elif field == "project_types":
             values = descriptor.get("value") or []
-            query = query.filter(or_(*(InterpretationProject.project_types.contains([value]) for value in values)))
+            query = query.filter(blank_condition(InterpretationProject.project_types, "collection") if empty else or_(*(InterpretationProject.project_types.contains([value]) for value in values)))
         elif field in {"client_short_name", "client_code", "client_full_name", "client_domain", "current_client_manager", "manager_contact"}:
             parent_column, sub_column = {
                 "client_short_name": (Client.client_short_name, SubClient.client_short_name),
                 "client_code": (Client.client_code, SubClient.sub_client_code),
                 "client_full_name": (Client.client_name, SubClient.client_name),
-                "client_domain": (func.concat_ws(" / ", Client.field_level1, Client.field_level2), func.concat_ws(" / ", SubClient.field_level1, SubClient.field_level2)),
+                "client_domain": (func.concat_ws(" / ", func.nullif(Client.field_level1, ''), func.nullif(Client.field_level2, '')), func.concat_ws(" / ", func.nullif(SubClient.field_level1, ''), func.nullif(SubClient.field_level2, ''))),
                 "current_client_manager": (Client.client_manager, SubClient.client_manager),
                 "manager_contact": (Client.manager_contact, SubClient.manager_contact),
             }[field]
+            if empty:
+                query = query.filter(blank_condition(func.coalesce(func.nullif(sub_column, ''), parent_column)))
+                continue
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(keyword_or(lambda _search_part: or_(keyword_ilike(parent_column, _search_part), keyword_ilike(sub_column, _search_part)), pattern))
         elif field == "locations":
-            query = query.filter(keyword_ilike(cast(InterpretationProject.locations, String), f"%{str(descriptor.get('value') or '').strip()}%"))
+            query = query.filter(blank_condition(InterpretationProject.locations, "collection") if empty else keyword_ilike(cast(InterpretationProject.locations, String), f"%{str(descriptor.get('value') or '').strip()}%"))
         elif field == "translator_codes":
             keyword = str(descriptor.get("value") or "").strip()
-            if keyword:
+            if empty:
+                query = query.filter(~InterpretationProject.interpreter_assignments.any(
+                    InterpretationProjectInterpreter.translator.has(~blank_condition(Translator.translator_code))))
+            elif keyword:
                 query = query.filter(InterpretationProject.interpreter_assignments.any(
                     InterpretationProjectInterpreter.translator.has(
                         keyword_ilike(Translator.translator_code, f"%{keyword}%")
                     )
                 ))
         elif field in {"scheduled_date", "language_id", "translator_id"}:
+            if empty:
+                relationship = {"scheduled_date": InterpretationProject.time_ranges,
+                                "language_id": InterpretationProject.language_directions,
+                                "translator_id": InterpretationProject.interpreter_assignments}[field]
+                query = query.filter(~relationship.any())
+                continue
             if field == "scheduled_date":
                 start, end = descriptor.get("from"), descriptor.get("to")
                 query = query.join(InterpretationProjectTimeRange, InterpretationProjectTimeRange.project_id == InterpretationProject.id)
@@ -474,7 +487,7 @@ def _resolve_client(db: Session, data: dict) -> None:
         data["sub_client_id"] = sub_client_id
 
 
-WRITE_ONLY_CLIENT_FIELDS = {"client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version"}
+WRITE_ONLY_CLIENT_FIELDS = {"client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version", "current_client_manager"}
 NESTED_FIELDS = {"cancellation_details","status_change_reason", "client_manager_id", "client_manager_change_reason", "time_ranges", "language_directions", "interpreter_assignments", "interpreter_requirements", "role_assignments", "finance_draft"}
 
 
@@ -490,6 +503,29 @@ def _save_finance_draft(db, project, draft, actor_id):
     # Rebuilt directions use foreign keys and are loaded after the flush.
     db.expire(project, ['language_directions'])
     save(db, actor, 'project', project.id, draft, commit=False)
+
+
+def update_interpretation_client_manager(db: Session, client_id, sub_client_id, value) -> bool:
+    """沿用客户档案语义，子客户优先；历史人员可保留，新选择限启用客户专员。"""
+    from business_time import business_now
+    from workflow_crud import get_client_manager_candidates
+
+    model, selected_id = (SubClient, sub_client_id) if sub_client_id else (Client, client_id)
+    selected = db.query(model).filter(model.id == selected_id).with_for_update().first() if selected_id else None
+    if selected is None:
+        if value:
+            raise ValueError("请先选择或填写客户，再设置现客户经理")
+        return False
+    value = value.strip() or None if isinstance(value, str) else value
+    if (selected.client_manager or None) == value:
+        return False
+    if value is not None and not any(
+        (user.full_name or user.username) == value for user in get_client_manager_candidates(db)
+    ):
+        raise ValueError("现客户经理请选择系统中启用的客户专员")
+    selected.client_manager = value
+    selected.updated_at = business_now()
+    return True
 
 
 def _direction_required_total(payload) -> Optional[int]:
@@ -570,6 +606,8 @@ def create_interpretation_project(
     data = payload.model_dump(exclude=NESTED_FIELDS)
     data["required_interpreter_count"] = _direction_required_total(payload)
     _resolve_client(db, data)
+    if "current_client_manager" in payload.model_fields_set:
+        update_interpretation_client_manager(db, data.get("client_id"), data.get("sub_client_id"), data.get("current_client_manager"))
     from project_client_contact_details import save_project_contact_details
     save_project_contact_details(db,data)
     for key in WRITE_ONLY_CLIENT_FIELDS:
@@ -648,6 +686,11 @@ def update_interpretation_project(
     data["required_interpreter_count"] = _direction_required_total(payload)
     if payload.finance_draft is None:
         _resolve_client(db, data)
+    if "current_client_manager" in payload.model_fields_set:
+        target_client_id = data.get("client_id") or project.client_id
+        target_sub_client_id = data.get("sub_client_id") if data.get("client_id") else project.sub_client_id
+        if target_client_id:
+            update_interpretation_client_manager(db, target_client_id, target_sub_client_id, data.get("current_client_manager"))
     from project_client_contact_details import save_project_contact_details
     save_project_contact_details(db,data)
     for key in WRITE_ONLY_CLIENT_FIELDS:

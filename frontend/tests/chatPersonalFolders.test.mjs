@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import {dragChatSession} from '../src/utils/chatPersonalFolders.js'
 const source=readFileSync(new URL('../src/components/chat/ChatWorkspace.vue',import.meta.url),'utf8')
-const listCode=source.slice(source.indexOf('const visibleSessions = computed('),source.indexOf('watch(()=>recentInFolder.value.length'))+';visibleSessions.value'
+const listCode=source.slice(source.indexOf('const visibleSessions = computed('),source.indexOf('\nfunction syncActiveConversation'))+';visibleSessions.value'
 const ref=value=>({value})
 function view(folder,keyword=''){
  const sessions=[{key:'discussion:a',projectType:'discussion',projectId:'a',title:'需求讨论'},{key:'direct:b',projectType:'direct',projectId:'b',title:'单聊'},{key:'discussion:c',projectType:'discussion',projectId:'c',title:'其他群'}]

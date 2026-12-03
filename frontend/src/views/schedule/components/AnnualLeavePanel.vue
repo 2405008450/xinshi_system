@@ -24,8 +24,9 @@
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
+import {createRequestId} from '@/utils/requestId'
+import {useAttendanceScheduleRefresh} from '@/composables/useAttendanceScheduleRefresh'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
-
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import {computed,onMounted,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
@@ -51,12 +52,13 @@ let controller,sequence=0,alive=true,timer,unsubscribe
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence;loading.value=true;error.value='';try{const value=await getAnnualLeave(year.value,props.admin,{signal:controller.signal});if(alive&&id===sequence)data.value=value}catch(e){if(alive&&id===sequence&&e.code!=='ERR_CANCELED')error.value=typeof e.detail==='string'?e.detail:'读取年假抵扣失败'}finally{if(alive&&id===sequence)loading.value=false}}
 function search(){clearTimeout(timer);effectiveKeyword.value=keyword.value}
 function reset(){keyword.value='';search()}
-function edit(row){target.value=row;Object.assign(form,{id:`leave-settlement:${row.source_key}`,client_id:crypto.randomUUID(),mode:row.mode==='wage'?'auto':'wage',reason:''});submitError.value='';visible.value=true}
+function edit(row){target.value=row;Object.assign(form,{id:`leave-settlement:${row.source_key}`,client_id:createRequestId(),mode:row.mode==='wage'?'auto':'wage',reason:''});submitError.value='';visible.value=true}
 function close(done){if(!saving.value)done()}
 async function save(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;saving.value=true;submitError.value='';try{const result=await saveLeaveSettlement({client_id:form.client_id,source_kind:target.value.source_kind,source_id:target.value.source_id,mode:form.mode,revision:target.value.revision,reason:form.reason});ElMessage.success(result.message);visible.value=false;window.dispatchEvent(new Event('annual-leave-changed'));load()}catch(e){submitError.value=typeof e.detail==='string'?e.detail:'调整未确认保存，请重试'}finally{saving.value=false}}
 watch(keyword,value=>{clearTimeout(timer);if(!value)search();else timer=setTimeout(search,400)})
 onMounted(()=>{load();unsubscribe=subscribe('annual_leave_changed',load);window.addEventListener('focus',load);window.addEventListener('attendance-leave-changed',load);window.addEventListener('attendance-clock-changed',load)})
 onBeforeUnmount(()=>{alive=false;sequence++;controller?.abort();clearTimeout(timer);unsubscribe?.();window.removeEventListener('focus',load);window.removeEventListener('attendance-leave-changed',load);window.removeEventListener('attendance-clock-changed',load)})
+useAttendanceScheduleRefresh(load)
 </script>
 <style scoped>.annual-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.annual-toolbar>.el-input{width:240px}.annual-note{font-size:13px;line-height:1.8;color:#64748b}.annual-detail{max-height:560px;overflow-y:auto;overflow-wrap:anywhere}.annual-detail article{border-bottom:1px solid #e2e8f0;padding:10px 0}.el-table{margin:12px 0}</style>
 <style>.leave-settlement-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.leave-settlement-dialog>.el-dialog__header,.leave-settlement-dialog>.el-dialog__footer{flex-shrink:0}.leave-settlement-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.leave-settlement-dialog>.el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}</style>

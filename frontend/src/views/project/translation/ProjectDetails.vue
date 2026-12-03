@@ -1,9 +1,16 @@
 <template>
-  <el-card class="common-page-card compact-list-card" :class="{'translation-editor-only':props.editorOnly}">
+  <el-card class="common-page-card compact-list-card" :class="{'translation-editor-only':props.editorOnly, 'viewport-list-card':!props.editorOnly && !props.embedded}">
     <template v-if="!arrangementMode && !props.editorOnly" #header>
       <div class="card-header">
         <span>{{ arrangementMode ? '项目安排' : '笔译项目管理' }}</span>
         <div v-if="!arrangementMode" class="header-actions">
+          <el-button
+            :type="defaultExpandSubOrders ? 'primary' : 'default'"
+            :plain="defaultExpandSubOrders"
+            :aria-pressed="defaultExpandSubOrders"
+            title="切换子订单默认展开模式，自动记住当前用户的选择"
+            @click="toggleDefaultSubOrderExpansion"
+          >子订单：{{ defaultExpandSubOrders ? '展开' : '收起' }}</el-button>
           <el-button v-if="!deleteMode" @click="subClientQueryVisible = true">子客户查询</el-button>
           <el-button v-if="!deleteMode" @click="statisticsVisible=true">数据统计</el-button>
           <ProjectExportMenu v-if="!deleteMode" module="translation" :build-filters="buildFilterParams" :sort="sortMode" />
@@ -29,7 +36,7 @@
             @exit="exitDeleteMode"
             @confirm="confirmBatchDelete"
           ><template #management-actions><el-button :disabled="deleting" @click="orderDeletionHistoryVisible=true">订单删除记录</el-button></template></BatchDeleteToolbar>
-          <el-button v-if="canWriteProjects && !deleteMode" type="primary" @click="handleAdd">新增项目</el-button>
+          <el-button v-if="canWriteProjects && !deleteMode" type="primary" :loading="preparingNewProject" @click="handleAdd">新增项目</el-button>
         </div>
       </div>
     </template>
@@ -42,9 +49,9 @@
           <el-input v-model="searchForm.keyword" placeholder="母/子订单号、项目名称、文件名称、客户名称或客户单号" clearable @input="handleTextSearch" @keyup.enter="handleSearch" />
         </el-form-item>
         <el-form-item label="项目状态" class="project-list-status-filter">
-          <el-select v-model="searchForm.projectStatus" multiple collapse-tags :max-collapse-tags="1" placeholder="请选择状态" clearable @change="handleSearch">
+          <ListFilterSelect v-model="searchForm.projectStatus" collapse-tags :max-collapse-tags="1" placeholder="全部" clearable @change="handleSearch">
             <el-option v-for="item in projectStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
+          </ListFilterSelect>
         </el-form-item>
       </div>
       <el-form-item class="project-list-search-actions">
@@ -64,11 +71,13 @@
       </el-form-item>
     </AppForm>
 
+    <div class="list-table-region" :class="{'viewport-list-table':!props.embedded}">
+    <span v-if="listRefreshing" role="status">更新中…</span>
     <ProjectArrangementTable v-if="arrangementMode" :projects="tableData" :columns="visibleArrangementColumns" :people="arrangementPeople" :can-write="canWriteProjects && !deleteMode" :loading="loading" :offset="(pagination.page-1)*pagination.limit" :format-returns="formatTranslatorReturnTimes" :status-label="getStatusLabel" @changed="fetchData()">
       <template #header="{column}"><TranslationProjectColumnHeader :column="column" :context="projectFieldContext" /></template>
       <template #field="{row,column}"><TranslationProjectFieldCell :row="row" :column="column" :context="projectFieldContext" /></template>
     </ProjectArrangementTable>
-    <el-table v-else
+    <el-table v-else :height="props.embedded ? undefined : '100%'"
       ref="projectTableRef"
       class="project-table project-detail-list-table"
       :data="tableData"
@@ -104,7 +113,7 @@
                 <el-button v-if="canWriteProjects" type="primary" plain @click="openBatchDialog(row)">
                   按数量批量新增<span class="sub-order-action-note">（暂不用）</span>
                 </el-button>
-                <el-button v-if="canWriteProjects" type="primary" plain @click="openBatchDialog(row, 'localfiles')">
+                <el-button v-if="canWriteProjects" type="primary" plain @click="openBatchDialog(row, 'directory')">
                   从文件夹选择<span class="sub-order-action-note">（暂不用）</span>
                 </el-button>
                 <el-button v-if="getTotalSubOrderCount(row) > 0" type="primary" plain @click="goToSubOrderManagement(row)">进入子订单管理页</el-button>
@@ -207,13 +216,14 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.index" align="center">
+      <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.indexExpandable" align="center">
         <template #default="{ row, $index }">
           <div class="index-cell">
-            <span>{{ $index + 1 }}</span>
+            <span>{{ (pagination.page - 1) * pagination.limit + $index + 1 }}</span>
             <TableExpandButton
               v-if="getSubOrderCount(row)"
               :expanded="isProjectExpanded(row)"
+              :count="getSubOrderCount(row)"
               expand-label="展开子订单"
               collapse-label="收起子订单"
               @click="toggleProjectExpansion(row)"
@@ -249,15 +259,16 @@
     </OrderedTableColumns>
 </el-table>
 
+    </div>
+
     <el-pagination
       v-model:current-page="pagination.page"
       v-model:page-size="pagination.limit"
       :total="pagination.total"
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next, jumper"
-      style="margin-top: 20px"
-      @size-change="applyPagination"
-      @current-change="applyPagination"
+      @size-change="handlePageSizeChange"
+      @current-change="handlePageChange"
     />
     </ProjectArrangementLayout>
 
@@ -314,8 +325,8 @@
               </template>
               <CollapsibleHint v-if="!form.id && motherTab.name === 'basic'"><el-alert  title="本选项卡仅用于新增母订单和母订单有多个翻译方向、自动生成子订单的情况。如在新增母订单的过程中需要补充子订单，请填写完本选项卡内容后，再到“补充子订单”选项卡补充。" type="info" :closable="false" show-icon class="sub-order-alert" /></CollapsibleHint>
               <div class="form-section">
-                <div class="project-key-fields">
-                  <div class="project-key-fields__header">
+                <div class="project-key-fields unified-form-section unified-key-fields">
+                  <div class="project-key-fields__header unified-section-header">
                     <div>
                       <h3>关键必填信息</h3>
                       <p>请优先完成以下内容，再补充其余项目资料。</p>
@@ -534,7 +545,7 @@
                   <el-col :xs="24" :md="12"><el-form-item label="状态" prop="projectStatus" data-field-key="projectStatus"><el-select v-model="form.projectStatus" clearable style="width: 100%"><el-option v-for="item in projectStatusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select><OrderFieldHint :order="form" field="status" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
-                  <el-col :xs="24">
+                  <el-col :xs="24" :md="12">
                     <el-form-item label="标题前缀">
                       <el-select
                         v-model="form.subjectPrefix"
@@ -549,19 +560,6 @@
                       </el-select>
                     </el-form-item>
                   </el-col>
-                  <el-col :xs="24">
-                    <el-form-item label="邮件主题预览" data-field-key="emailSubjectPreview">
-                      <div class="subject-preview-field">
-                        <el-input v-model="form.emailSubjectPreview" type="textarea" :rows="2" />
-                        <div class="subject-preview-toolbar">
-                          <span>按“标题前缀、订单号、客户简称、翻译方向、交稿时间、批次”顺序生成，不使用文件名或客户单号。</span>
-                          <el-button class="soft-action-button" :icon="MagicStick" @click="generateEmailSubject">生成邮件主题</el-button>
-                        </div>
-                      </div>
-                    </el-form-item>
-                  </el-col>
-                </el-row>
-                <el-row :gutter="16">
                   <el-col :xs="24" :md="12">
                     <el-form-item label="任务类型" data-field-key="taskType">
                       <el-select
@@ -578,17 +576,29 @@
                   </el-col>
                 </el-row>
                 <el-row :gutter="16">
+                  <el-col :xs="24">
+                    <el-form-item label="邮件主题预览" data-field-key="emailSubjectPreview">
+                      <div class="subject-preview-field">
+                        <el-input v-model="form.emailSubjectPreview" type="textarea" :rows="2" />
+                        <div class="subject-preview-toolbar">
+                          <span>按“标题前缀、订单号、客户简称、翻译方向、交稿时间、批次”顺序生成，不使用文件名或客户单号。</span>
+                          <el-button class="soft-action-button" :icon="MagicStick" @click="generateEmailSubject">生成邮件主题</el-button>
+                        </div>
+                      </div>
+                    </el-form-item>
+                  </el-col>
+                </el-row>
+                <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="客户编号" data-field-key="clientCode"><ReadonlyField :model-value="form.clientCode" source="auto" :placeholder="form.clientId ? '选择客户后自动带出' : '保存后自动生成'" /></el-form-item></el-col>
                   <el-col :xs="24" :md="12"><el-form-item label="子客户编号" data-field-key="subClientCode"><ReadonlyField :model-value="form.subClientCode" source="auto" placeholder="选择子客户后自动带出" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="客户单号" data-field-key="customerOrderNo"><el-input v-model="form.customerOrderNo" placeholder="客户公司内部用于记录该外包项目的单号" /></el-form-item></el-col>
+                  <el-col :xs="24" :md="12"><el-form-item label="文本类型" data-field-key="fileTypeSecondary"><el-input v-model="form.fileTypeSecondary" /><OrderFieldHint :order="form" field="fileTypeSecondary" /></el-form-item></el-col>
+                </el-row>
+                <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.clientManager" :project-id="form.id" project-type="translation" /></el-col>
                 </el-row>
-
-                      <el-row :gutter="16">
-                  <el-col :xs="24" :md="12"><el-form-item label="文本类型" data-field-key="fileTypeSecondary"><el-input v-model="form.fileTypeSecondary" /><OrderFieldHint :order="form" field="fileTypeSecondary" /></el-form-item></el-col>
-                      </el-row>
                     </div>
                   </el-collapse-item>
 
@@ -808,6 +818,10 @@
                 v-model:source-path="form.originalStoragePath"
                 v-model:draft="form.filePathDraft"
                 :source-file-name-editable="canWriteProjects"
+                :allow-multiple-files="canWriteProjects"
+                :existing-sub-orders="currentProjectSubOrders"
+                :selected-files="form.selectedSourceFiles"
+                @files-selected="form.selectedSourceFiles = $event"
                 :manual-source-extraction="!form.id"
                 entity-type="project"
                 :active="projectDialogTab === 'files'"
@@ -848,6 +862,7 @@
         <el-alert v-if="conversationError" :title="conversationError" type="error" :closable="false" show-icon />
         <el-button v-if="conversationError" type="primary" :loading="submitLoading" @click="retrySavedConversation">重试发送会话（无需再次保存）</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button v-if="canWriteProjects && form.id" @click="openSavedProjectMail">预览已保存项目邮件</el-button>
         <el-button v-if="canWriteProjects" type="primary" :loading="submitLoading && submitAction === 'save'" :disabled="submitLoading" @click="handleSubmit(false)">保存</el-button>
         <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'mail'" :disabled="submitLoading" @click="handleSubmit(true)">保存并发送邮件{{ deliveryMailCount ? `（${deliveryMailCount}次）` : '' }}</el-button>
         <el-tooltip v-if="projectDialogTab === 'parentchildren'" content="须完成本页其余必填项：项目名称、客户全称与简称、联系人、服务内容、翻译方向、客户类型、对账单选项、接单与交稿时间、原文路径、专业及特殊要求（无要求填“无”）。仅可跳过子订单工作量统计与汇总。" placement="top">
@@ -891,7 +906,7 @@
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="文本类型"><el-input v-model="subOrderForm.fileTypeSecondary" /><OrderFieldHint :order="subOrderForm" field="fileTypeSecondary" /></el-form-item></el-col>
-                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
+                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="优先级"><el-select v-model="subOrderForm.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
@@ -1003,6 +1018,8 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
 import TranslationProjectProgressDialog from '@/components/common/TranslationProjectProgressDialog.vue'
+import { listResultTicket } from '@/utils/listResultCache'
+const listRefreshing = ref(false)
 import {applyFolderRootPath,restoreFolderRootPath,compareFolderRoot} from '@/utils/translationFolderPaths'
 import FolderRootComparison from './components/FolderRootComparison.vue'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
@@ -1084,6 +1101,7 @@ import { getClient, getClients } from '@/api/clients'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
+import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import BusinessMailComposer from '@/components/common/BusinessMailComposer.vue'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
@@ -1119,7 +1137,7 @@ import {
   formatBusinessDateTime as formatDateTime,
 } from '@/utils/deadlineDisplay'
 
-import { countActiveFilters, createFilterModel, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
+import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 import {
   DEFAULT_TRANSLATION_PROJECT_SORT,
   TRANSLATION_PROJECT_TIME_SORT_MODES,
@@ -1146,6 +1164,12 @@ const canReadClients = hasPermission('clients:read')
 const canReadProjectFiles = hasPermission('project_files:read')
 const canWriteProjectFiles = hasPermission('project_files:write')
 const mailComposerVisible = ref(false)
+function openSavedProjectMail() {
+  mailProjectId.value = form.id
+  mailConsultationId.value = form.consultationId || ''
+  mailComposerVisible.value = true
+}
+
 const pendingProjectReportId = ref('')
 const mailAfterProjectReport = ref(false)
 async function restorePendingProjectReports() {
@@ -1154,8 +1178,13 @@ async function restorePendingProjectReports() {
     pendingProjectReportId.value = rows[0]?.id || ''
   } catch (error) { ElMessage.error(getLocalizedErrorMessage(error, '待填写工作报告加载失败，请刷新页面重试')) }
 }
-async function onProjectReportSaved() {
+async function onProjectReportSaved(payload = {}) {
   pendingProjectReportId.value = ''
+  if (payload?.deferred) {
+    mailAfterProjectReport.value = false
+    if (props.editorOnly && !dialogVisible.value && !mailComposerVisible.value) emit('editor-closed')
+    return
+  }
   if (mailAfterProjectReport.value) { mailAfterProjectReport.value = false; mailComposerVisible.value = true }
   if (!props.editorOnly) await restorePendingProjectReports()
   if (props.editorOnly && !dialogVisible.value && !mailComposerVisible.value) emit('editor-closed')
@@ -1277,7 +1306,7 @@ async function applyDocumentDefaults(){
 }
 function applyQuotationDraft(value){form.quotationDraft=value;quotationDraftDirty.value=true}
 const customerTypes = CUSTOMER_TYPES
-const createEmptyProjectForm = () => ({...emptyProjectContactDetails(), motherSplitReviewed:false, motherSplitReview:null, pendingFolderImport:null, folderRootPathVersion:0, folderRoot:false, simpleRequirementWordCountMatrix:{}, pendingSubOrderDetails:{}, pendingSubOrderDefaults:{}, childFieldDifferences:{}, createWithSubOrders: false, filePathDraft: null, wordCountPendingDraft: null, paymentConfirmation: null, statementRequired: true, statementRequiredExplicit: false, quotationDraft: null, documentNotes:{quotation:'',statement:'',invoice:''}, originalStoragePath: '', customerType: null, id: '', orderNo: '', projectName: '', sourceFileName: '', initialSubOrderNamesText: '', subjectPrefix: '', emailSubjectPreview: '', serviceContent: '', taskType: '笔译项目', consultationId: '', clientId: '', subClientId: '', contactName: '', clientName: '', clientShortName: '', clientCode: '', subClientName: '', subClientShortName: '', subClientCode: '', customerOrderNo: '', clientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', fileTypeSecondary: '', projectContractType: '', projectContractStatus: '', quotationRequired: false, quotationStatus: '', quotationPath: '', customerRequirementProfessional: '', customerRequirementSpecial: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], wordCountMatrixSource: 'project', wordCountByDirection: [], wordCountSubOrderCount: 0, projectStatus: 'confirmed', projectManagerId: '', projectManagerName: '', projectSpecialistId: '', projectAssistantId: '', layoutSpecialistId: '', customerReceptionTime: '', customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', remarks: '', pmConfirmedBy: '', majorProjectManagerConfirmation: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', translatorDeliveryProgress: 0, preReviewQcProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, referenceFilePathOne: '' })
+const createEmptyProjectForm = () => ({...emptyProjectContactDetails(),selectedSourceFiles: [], motherSplitReviewed:false, motherSplitReview:null, pendingFolderImport:null, folderRootPathVersion:0, folderRoot:false, simpleRequirementWordCountMatrix:{}, pendingSubOrderDetails:{}, pendingSubOrderDefaults:{}, childFieldDifferences:{}, createWithSubOrders: false, filePathDraft: null, wordCountPendingDraft: null, paymentConfirmation: null, statementRequired: true, statementRequiredExplicit: false, quotationDraft: null, documentNotes:{quotation:'',statement:'',invoice:''}, originalStoragePath: '', customerType: null, id: '', orderNo: '', projectName: '', sourceFileName: '', initialSubOrderNamesText: '', subjectPrefix: '', emailSubjectPreview: '', serviceContent: '', taskType: '笔译项目', consultationId: '', clientId: '', subClientId: '', contactName: '', clientName: '', clientShortName: '', clientCode: '', subClientName: '', subClientShortName: '', subClientCode: '', customerOrderNo: '', clientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', fileTypeSecondary: '', projectContractType: '', projectContractStatus: '', quotationRequired: false, quotationStatus: '', quotationPath: '', customerRequirementProfessional: '', customerRequirementSpecial: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], wordCountMatrixSource: 'project', wordCountByDirection: [], wordCountSubOrderCount: 0, projectStatus: 'confirmed', projectManagerId: '', projectManagerName: '', projectSpecialistId: '', projectAssistantId: '', layoutSpecialistId: '', customerReceptionTime: '', customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', remarks: '', pmConfirmedBy: '', majorProjectManagerConfirmation: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', translatorDeliveryProgress: 0, preReviewQcProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, referenceFilePathOne: '' })
 const createEmptySubOrderForm = () => ({ serviceContent:'', customerRequirementProfessional:'', customerRequirementSpecial:'', inheritedFields:[], childFieldDifferences:{}, id: '', parentProjectId: '', subOrderNo: '', subProjectName: '', fileTypeSecondary: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), wordCountMatrixSource: 'suborder', wordCountByDirection: [], wordCountParentOrderNo: null, wordCountMatchesParent: false, customerChargeItems: [], customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', status: 'pending_confirmation', translatorDeliveryProgress: 0, preReviewQcProgress: 0, reviewProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, networkFilePath: '', remarks: '' })
 const loading = ref(false)
 const directionHistoryVisible=ref(false)
@@ -1335,6 +1364,15 @@ const tableData = ref([])
 const projectStatusSavingIds = ref(new Set())
 const expandedProjectIds = ref([])
 const expandedProjectRowKeys = computed(() => expandedProjectIds.value)
+const subOrderExpansionStorageKey = `translation-details:default-expand-sub-orders:${localStorage.getItem('user_id') || localStorage.getItem('user_name') || 'anonymous'}`
+const readDefaultSubOrderExpansion = () => {
+  try {
+    return localStorage.getItem(subOrderExpansionStorageKey) === 'true'
+  } catch {
+    return false
+  }
+}
+const defaultExpandSubOrders = ref(readDefaultSubOrderExpansion())
 const currentProjectSubOrders = ref([])
 const createWithSubOrders = computed({ get: () => form.createWithSubOrders, set: value => { form.createWithSubOrders = value } })
 const parentOrderNameAllowed = computed(() => !form.id && !['parentchildren','suborders'].includes(projectDialogTab.value) ? false : form.folderRoot || createWithSubOrders.value || currentProjectSubOrders.value.length > 0 || Number(form.wordCountSubOrderCount || 0) > 0)
@@ -1411,8 +1449,8 @@ const translationFilterFields = [
   { key: 'quotationStatus', label: '报价单状态', type: 'text' },
   { key: 'customerRequirementProfessional', label: '客户专业要求', type: 'text' },
   { key: 'customerRequirementSpecial', label: '客户特殊要求', type: 'text' },
-  { key: 'remarks', label: '补充说明', type: 'text' },
-  { key: 'languagePair', label: '翻译方向', type: 'text' },
+  { key: 'remarks', label: '备注', type: 'text' },
+  { key: 'languagePair', label: '翻译方向', type: 'text', placeholder: '输入翻译方向或校对', quickOptions: [{ label: '校对', value: '校对' }] },
   { key: 'priority', label: '优先级', type: 'select', options: priorityOptions },
   { key: 'wordCountDimension', apiKey: 'word_count_dimension', label: '工作量统计口径', type: 'select', options: [{value:'company',label:'我司统计'},{value:'customer',label:'客户统计'},{value:'preliminary',label:'预统计（不用以计算费用）'},{value:'translator_estimate',label:'译员预估'}] },
   { key: 'wordCountMetricType', apiKey: 'word_count_metric_type', label: '工作量统计指标', type: 'select', options: [{value:'words',label:'字数'},{value:'characters_no_spaces',label:'字符数（不计空格）'},{value:'cjk_chars_korean_words',label:'中文字符和朝鲜语单词'},{value:'foreign_words',label:'外文字数'},{value:'documents',label:'份数'},{value:'pages',label:'页数'}] },
@@ -1448,65 +1486,69 @@ const headerFilterDefinition = (columnKey) => {
   return translationFilterFields.find((item) => item.key === fieldKey) || null
 }
 const tableColumnOverrides = {
-  orderNo: { width: PROJECT_LIST_COLUMN_WIDTHS.orderNo, minWidth: PROJECT_LIST_COLUMN_WIDTHS.orderNo, showOverflowTooltip: false, clickHint: '点击订单号查看笔译项目管理' },
-  sourceFileName: { minWidth: PROJECT_LIST_COLUMN_WIDTHS.projectName },
-  serviceContent: { minWidth: 96 },
-  taskType: { minWidth: 110 },
-  clientShortName: { minWidth: 180 },
-  subClientShortName: { minWidth: PROJECT_LIST_COLUMN_WIDTHS.clientShortName },
-  clientCode: { minWidth: 100 },
-  subClientCode: { minWidth: 120 },
-  customerOrderNo: { minWidth: 120 },
-  projectManagerName: { minWidth: 90 },
-  clientManager: { minWidth: 110 },
-  contactName: { minWidth: 150 },
-  projectStatus: { label: '项目状态', minWidth: PROJECT_LIST_COLUMN_WIDTHS.projectStatus, showOverflowTooltip: false },
-  fileTypeSecondary: { minWidth: 110 },
-  projectFileTranslationDomainLevel1: { minWidth: 180 },
-  projectFileTranslationDomainLevel2: { minWidth: 180 },
-  projectFileTypeLevel1: { minWidth: 180 },
-  projectFileTypeLevel2: { minWidth: 180 },
-  projectFileFormat: { minWidth: 100 },
-  projectFileAttributeLevel1: { minWidth: 200 },
-  projectFileAttributeLevel2: { minWidth: 200 },
-  projectFileAttributeLevel3: { minWidth: 200 },
-  projectFileDifficulty: { minWidth: 96 },
-  projectContractType: { minWidth: 180 },
-  projectContractStatus: { minWidth: 140 },
-  quotationRequired: { minWidth: 200 },
-  quotationStatus: { minWidth: 140 },
-  quotationPath: { minWidth: 240 },
-  customerRequirementProfessional: { minWidth: 240 },
-  customerRequirementSpecial: { minWidth: 240 },
-  remarks: { minWidth: 240 },
-  languagePair: { width: 110, minWidth: 100, showOverflowTooltip: false },
-  priority: { minWidth: 80 },
-  wordCountMatrix: { label: '工作量统计', width: 110, minWidth: 100, showOverflowTooltip: false, clickHint: '点击查看项目工作量统计' },
-  customerReceptionTime: { minWidth: 150 },
-  customerDeadlineTime: { width: 170, minWidth: 160, showOverflowTooltip: false },
-  sentToClientTime: { minWidth: 150 },
-  clientFeedback: { minWidth: 240 },
-  majorProjectManagerConfirmation: { minWidth: 160 },
-  assignedTranslators: { width: 100, minWidth: 96, showOverflowTooltip: false },
-  translatorReturnTime: { minWidth: 190 },
-  translatorAssignmentTime: { minWidth: 150 },
-  translatorDeliveryProgress: { minWidth: 110 },
-  preReviewQcProgress: { minWidth: 96 },
-  review1Progress: { minWidth: 84 },
-  review2Progress: { minWidth: 84 },
-  postReviewQcProgress: { minWidth: 96 },
-  layoutProgress: { minWidth: 90 },
-  consolidationProgress: { minWidth: 90 },
-  createdBy: { minWidth: 280 },
-  createdAt: { minWidth: 150 },
-  updatedAt: { minWidth: 150 },
+  orderNo: { width: PROJECT_LIST_COLUMN_WIDTHS.orderNo, showOverflowTooltip: false, clickHint: '点击订单号查看笔译项目管理' },
+  sourceFileName: { minWidth: 180 },
+  serviceContent: { width: 100 },
+  taskType: { width: 108 },
+  clientShortName: { width: PROJECT_LIST_COLUMN_WIDTHS.clientShortName },
+  subClientShortName: { width: 104 },
+  clientCode: { width: 96 },
+  subClientCode: { width: 112 },
+  customerOrderNo: { width: 120 },
+  projectManagerName: { width: PROJECT_LIST_COLUMN_WIDTHS.personName },
+  clientManager: { width: PROJECT_LIST_COLUMN_WIDTHS.personName },
+  contactName: { width: 120 },
+  projectStatus: { label: '项目状态', width: PROJECT_LIST_COLUMN_WIDTHS.projectStatus, showOverflowTooltip: false },
+  fileTypeSecondary: { width: 108 },
+  projectFileTranslationDomainLevel1: { minWidth: 150 },
+  projectFileTranslationDomainLevel2: { minWidth: 150 },
+  projectFileTypeLevel1: { minWidth: 140 },
+  projectFileTypeLevel2: { minWidth: 140 },
+  projectFileFormat: { width: 96 },
+  projectFileAttributeLevel1: { minWidth: 150 },
+  projectFileAttributeLevel2: { minWidth: 150 },
+  projectFileAttributeLevel3: { minWidth: 150 },
+  projectFileDifficulty: { width: 90 },
+  projectContractType: { width: 130 },
+  projectContractStatus: { width: 110 },
+  quotationRequired: { width: 108 },
+  statementRequired: { width: PROJECT_LIST_COLUMN_WIDTHS.booleanFlag },
+  quotationStatus: { width: 110 },
+  quotationPath: { minWidth: 200 },
+  customerRequirementProfessional: { minWidth: 200 },
+  customerRequirementSpecial: { minWidth: 200 },
+  remarks: { minWidth: 180 },
+  languagePair: { width: 104, showOverflowTooltip: false },
+  priority: { width: 80 },
+  wordCountMatrix: { label: '工作量统计', width: PROJECT_LIST_COLUMN_WIDTHS.workload, showOverflowTooltip: false, clickHint: '点击查看项目工作量统计' },
+  customerReceptionTime: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
+  customerDeadlineTime: { width: PROJECT_LIST_COLUMN_WIDTHS.deadlineTime, showOverflowTooltip: false },
+  sentToClientTime: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
+  clientFeedback: { minWidth: 180 },
+  majorProjectManagerConfirmation: { width: 140 },
+  assignedTranslators: { width: 112, showOverflowTooltip: false },
+  translatorReturnTime: { width: PROJECT_LIST_COLUMN_WIDTHS.deadlineTime },
+  translatorAssignmentTime: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
+  translatorDeliveryProgress: { width: 104 },
+  preReviewQcProgress: { width: 96 },
+  review1Progress: { width: 84 },
+  review2Progress: { width: 84 },
+  postReviewQcProgress: { width: 96 },
+  layoutProgress: { width: 90 },
+  consolidationProgress: { width: 90 },
+  createdBy: { width: 100 },
+  createdAt: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
+  updatedAt: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
 }
-const tableColumns = projectDetailItems.filter((item) => item.key !== 'translatorCompletionRemarks').map((item) => ({
-  ...item,
-  minWidth: 140,
-  showOverflowTooltip: true,
-  ...(tableColumnOverrides[item.key] || {}),
-}))
+const tableColumns = projectDetailItems.filter((item) => item.key !== 'translatorCompletionRemarks').map((item) => {
+  const override = tableColumnOverrides[item.key] || {}
+  return {
+    ...item,
+    ...(override.width ? {} : { minWidth: 140 }),
+    showOverflowTooltip: true,
+    ...override,
+  }
+})
 const subOrderTableColumns = [
   { key: 'subProjectName', label: '文件名称' },
   { key: 'languagePair', label: '翻译方向' },
@@ -1613,7 +1655,12 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
       quotationDraftDirty.value = Boolean(draft.quotationDraft)
       documentNotesDirty.value = Boolean(draft.documentNotes)
     }
+    const orderNo = form.orderNo
     assignReactive(form, createEmptyProjectForm, draft)
+    if (!form.id) {
+      form.orderNo = orderNo
+      quotationDraftDirty.value = Boolean(draft.quotationDraft)
+    }
     if (key === 'create' && !pendingFileOrderTab(form)) prepareMotherOrderCreation(form)
     restoreFolderRootPath(form)
     availableSubClients.value = []
@@ -1682,7 +1729,9 @@ const rules = {
   customerDeadlineTime: [{ required: true, message: '请选择客户交稿时间', trigger: 'change' }],
   projectStatus: [{ required: true, message: '请选择状态', trigger: 'change' }],
 }
-watch(createWithSubOrders,()=>formRef.value?.clearValidate(['sourceFileName']))
+watch(createWithSubOrders,()=>formRef.value?.clearValidate(['sourceFileName','initialSubOrderNamesText']))
+watch(()=>form.initialSubOrderNamesText,value=>{if(!form.id&&String(value||'').trim())createWithSubOrders.value=true})
+rules.initialSubOrderNamesText = [{required:true,validator:(_rule,value,done)=>{if(form.selectedSourceFiles.length||!createWithSubOrders.value||form.id||form.pendingFolderImport)return done();const names=String(value||'').split(/\r?\n/).map(name=>name.trim()).filter(Boolean);if(!names.length)return done(new Error('请至少填写一个子订单文件名称'));if(names.length>500)return done(new Error('每次最多创建500个子订单'));for(const name of names){const error=translationFileNameError(name);if(error)return done(new Error(error))}if(new Set(names.map(name=>name.toLowerCase())).size!==names.length)return done(new Error('子订单文件名称不能重复'));done()},trigger:'blur'}]
 const subOrderRules = { subProjectName: [{ required: true, validator: (rule,value,callback)=>subOrderForm.folderInfo?callback(value?.trim()?undefined:new Error('请填写文件夹名称')):validateTranslationFileName(rule,value,callback), trigger: ['blur','change'] }] }
 const NULLABLE_FIELDS = ['sourceFileName', 'emailSubjectPreview', 'serviceContent', 'taskType', 'consultationId', 'clientId', 'subClientId', 'projectManagerId', 'customerOrderNo', 'customerReceptionTime', 'customerDeadlineTime', 'sentToClientTime', 'pmConfirmedBy', 'translatorId', 'translatorAssignmentTime', 'clientFeedback', 'referenceFilePathOne', 'fileTypeSecondary', 'projectContractType', 'projectContractStatus', 'quotationStatus', 'quotationPath', 'customerRequirementProfessional', 'customerRequirementSpecial', 'languagePair', 'priority', 'remarks', 'subProjectName']
 const normalizeStatus = (status) => normalizeProjectStatus('translation',status)
@@ -1829,6 +1878,19 @@ const clearProjectExpansion = () => {
   expandedProjectIds.value = []
   expandedInlineChanges.value = new Map()
 }
+const toggleDefaultSubOrderExpansion = () => {
+  defaultExpandSubOrders.value = !defaultExpandSubOrders.value
+  try {
+    localStorage.setItem(subOrderExpansionStorageKey, String(defaultExpandSubOrders.value))
+  } catch {
+    // 浏览器存储不可用时，本次页面中的模式切换仍然生效。
+  }
+  if (defaultExpandSubOrders.value) {
+    expandedProjectIds.value = tableData.value.filter((item) => getSubOrderCount(item)).map((item) => item.id)
+  } else {
+    clearProjectExpansion()
+  }
+}
 const isProjectExpanded = (row) => expandedProjectIds.value.some((id) => String(id) === String(row.id))
 const handleProjectExpandChange = (row, expandedRows) => {
   const isExpanded = expandedRows.some((item) => String(item.id) === String(row.id))
@@ -1862,6 +1924,15 @@ const getVisibleSubOrders = (row) => [...getFilteredSubOrders(row)].sort(compare
 const applyPagination = () => {
   clearProjectExpansion()
   fetchData({ expandSubOrders: hasSubOrderListFilter() })
+}
+const handlePageChange = () => {
+  exitDeleteMode()
+  applyPagination()
+}
+const handlePageSizeChange = () => {
+  exitDeleteMode()
+  pagination.page = 1
+  applyPagination()
 }
 const cleanPayload = (payload) => {
   const result = { ...payload, ...projectContactPayload(payload) }
@@ -1945,6 +2016,7 @@ const fetchData = async (options = {}) => {
   requestController = new AbortController()
   const sequence = ++requestSequence
   loading.value = true
+  listRefreshing.value = true
   try {
     const params = {
       ...buildFilterParams(),
@@ -1952,13 +2024,17 @@ const fetchData = async (options = {}) => {
       skip: (pagination.page - 1) * pagination.limit,
       limit: pagination.limit
     }
+    const ticket = listResultTicket('translation-projects', params)
+    const cached = ticket.read()
+    if (cached) { tableData.value = cached.items.map(normalizeProject); pagination.total = cached.total; loading.value = false }
     const response = await getProjectPage(params, { signal: requestController.signal })
     if (sequence !== requestSequence) return
+    ticket.write(response)
     tableData.value = linkSavedCollection(response?.items,(Array.isArray(response?.items) ? response.items : []).map(normalizeProject),normalizeProject)
     const expandableProjectIds = tableData.value
       .filter((item) => getSubOrderCount(item))
       .map((item) => item.id)
-    if (expandSubOrders) {
+    if (defaultExpandSubOrders.value || expandSubOrders) {
       expandedProjectIds.value = expandableProjectIds
     } else {
       const validProjectIds = new Set(expandableProjectIds.map(String))
@@ -1967,9 +2043,10 @@ const fetchData = async (options = {}) => {
     pagination.total = response?.total || 0
   } catch (error) {
     if (error?.code === 'ERR_CANCELED' || sequence !== requestSequence) return
+    if ([401, 403].includes(error.response?.status)) { tableData.value = []; pagination.total = 0 }
     ElMessage.error(getLocalizedErrorMessage(error, '网络异常，项目列表未刷新，请检查网络后重试'))
   } finally {
-    if (sequence === requestSequence) loading.value = false
+    if (sequence === requestSequence) { loading.value = false; listRefreshing.value = false }
   }
 }
 const hasActiveListFilters = () => Object.values(searchForm).some((value) => (
@@ -2435,7 +2512,7 @@ const changeProjectStatus = async (row, value) => {
     const updated = normalizeProject(await updateProject(row.id, { projectStatus: nextStatus }))
     Object.assign(row, updated)
     ElMessage.success('项目状态已更新')
-    if (searchForm.projectStatus?.length && !searchForm.projectStatus.includes(updated.projectStatus)) {
+    if ((isBlankFilter(searchForm.projectStatus) || (searchForm.projectStatus?.length && !searchForm.projectStatus.includes(updated.projectStatus)))) {
       await fetchData()
     }
   } catch (error) {
@@ -2554,7 +2631,8 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     delete payloadSource.pendingDirectionWordCountMatrix
     if(!form.statementRequiredExplicit)delete payloadSource.statementRequired
     delete payloadSource.statementRequiredExplicit
-    if(!form.id && createWithSubOrders.value) payloadSource.initialSubOrderNames=String(form.initialSubOrderNamesText||'').split(/\r?\n/).map(name=>name.trim()).filter(Boolean)
+    if(!form.id && createWithSubOrders.value && !form.selectedSourceFiles.length) payloadSource.initialSubOrderNames=String(form.initialSubOrderNamesText||'').split(/\r?\n/).map(name=>name.trim()).filter(Boolean)
+    delete payloadSource.createWithSubOrders
     delete payloadSource.initialSubOrderNamesText
     delete payloadSource.createWithSubOrders
     delete payloadSource.wordCountPendingDraft
@@ -2905,19 +2983,6 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
 .translation-editor-only{border:0;box-shadow:none;background:transparent}
 .translation-editor-only :deep(.el-card__body){padding:0}
 :deep(.workbench-target-row > td.el-table__cell) { background: var(--el-color-primary-light-9) !important; }
-.search-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 6px 10px;
-  margin-bottom: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-fill-color-extra-light);
-}
-.search-form :deep(.el-form-item) { margin: 0; }
-.header-actions { display: flex; align-items: center; gap: 12px; }
 .advanced-filter-content { max-height: min(560px, calc(100vh - 120px)); overflow-y: auto; }
 .advanced-filter-footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); }
 :global(.advanced-filter-popover) { max-width: calc(100vw - 32px) !important; }
@@ -3040,7 +3105,7 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
   box-shadow: 0 0 0 2px var(--color-primary-soft);
 }
 .time-column-sort-trigger.is-active:hover { background: var(--color-primary-hover); color: #fff; }
-.index-cell { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-height: 40px; line-height: 20px; }
+.index-cell { display: inline-flex; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 4px; min-height: 20px; line-height: 20px; white-space: nowrap; }
 
 @media (max-width: 768px) {
   .service-content-field { flex-direction: column; }

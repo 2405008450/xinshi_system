@@ -1,24 +1,20 @@
 <template>
   <section @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop" class="annotation-group" :class="{ 'annotation-group--embedded': !conversationMode, 'annotation-group--search-side': searchOpen && historyPlacement === 'side' }">
+    <ChatInitialLoad v-if="accessPending || (conversationMode && !timelineReady)" :error="error" :loading="loading || initializing" @retry="initializeConversation" />
+    <template v-else>
     <div class="annotation-group__main">
     <Teleport :to="headerReady && toolbarTarget ? toolbarTarget : 'body'" :disabled="!toolbarTarget || !headerReady"><div v-show="!toolbarTarget || active" class="group-toolbar" :class="{ 'group-toolbar--header': toolbarTarget, 'group-toolbar--menu':toolbarMenu }">
-      <el-popover title="会话信息" v-if="!isDirect" :z-index="participantsZ" trigger="click" placement="bottom-end" :width="340" popper-class="annotation-members-popover annotation-participants-popover">
+      <ChatParticipantsPopover v-if="!isDirect" v-model="inviteIds" :members="group.members" :invitable-users="group.invitableUsers" :current-user-id="currentUserId" :z-index="participantsZ" :inviting="inviting" show-follow-note @invite="invite" @member-click="startDirect">
         <template #reference><el-button text size="small" class="group-participants" :icon="User" aria-label="参与人" title="参与人" @click="participantsZ = chatOverlayZIndex($event.currentTarget)"><template v-if="!toolbarTarget || toolbarMenu">参与人</template> <span class="group-member-count">{{ group.members.length }}</span></el-button></template>
-        <CollapsibleHint><p class="group-hint">仅会话参与人可以查看和发言；取消关注只停止未读提醒。</p></CollapsibleHint>
-        <div class="group-members"><el-button v-for="member in group.members" :key="member.id" link :disabled="member.id === currentUserId" @click="startDirect(member)">{{ member.name }}</el-button></div>
-        <el-select v-if="!isDirect" v-model="inviteIds" multiple filterable :teleported="false" placeholder="选择邀请用户" style="width:100%">
-          <el-option v-for="user in group.invitableUsers" :key="user.id" :value="user.id" :label="user.name" />
-        </el-select>
-        <el-button type="primary" size="small" v-if="!isDirect" :loading="inviting" :disabled="!inviteIds.length" @click="invite">邀请参与</el-button>
-        <ChatParticipantActions :project-type="projectType" :project-id="projectId" :members="group.members" @changed="loadGroup" />
-      </el-popover>
+        <template #management><ChatParticipantActions :project-type="projectType" :project-id="projectId" :members="group.members" @changed="loadGroup" /></template>
+      </ChatParticipantsPopover>
       <span v-if="!toolbarTarget" class="group-toolbar-spacer" />
       <el-button v-if="!toolbarTarget" text size="small" :icon="Search" aria-label="聊天记录" title="聊天记录" @click="openSearch">聊天记录</el-button>
       <el-button v-if="canAddToProgress" size="small" :disabled="!selected.length" @click="toProgress">转进度 {{ selected.length || '' }}</el-button>
     </div></Teleport>
     <ChatFileDropOverlay :active="draggingFiles" />
     <div v-if="error" class="group-error" role="alert">{{ error }} <el-button link @click="retryLoad">重新加载</el-button></div>
-    <div class="chat-timeline-area" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
+    <div class="chat-timeline-area" :data-chat-first-screen="timelineReady ? '' : null" :class="{ 'has-mention-tools': !!$slots['mention-navigation'] || unreadMentions.length, 'has-both-mention-tools': !!$slots['mention-navigation'] && unreadMentions.length }">
       <ChatTimeline />
       <div v-if="$slots['mention-navigation'] || unreadMentions.length" class="chat-timeline-corner">
         <slot name="mention-navigation" />
@@ -37,19 +33,22 @@
       :placement="historyPlacement"
       @locate="onSearchLocate"
     />
+    </template>
   </section>
 </template>
 
 <script setup>
-import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
-
+import { chatFileCategory, chatFileMaxBytes, chatFileHint, chatFileSupported, chatClipboardFiles } from '@/utils/chatFileTypes'
+import { mentionAudience } from '@/utils/mentionAudience'
 import {openFilePreview} from '@/utils/filePreview'
 import {chatLoadDeadline} from '@/utils/chatLoadDeadline'
 import { matchesSearch } from '@/utils/searchMatching'
 import ChatParticipantActions from './ChatParticipantActions.vue'
+import ChatParticipantsPopover from './ChatParticipantsPopover.vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 import { useChatMessageInteractions } from '@/composables/useChatMessageInteractions'
 
+import { useChatAutoScroll } from '@/composables/useChatAutoScroll'
 import { provide, computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Paperclip, User, Star, StarFilled, Search } from '@element-plus/icons-vue'
@@ -61,25 +60,36 @@ import ChatTimeline from './ChatTimeline.vue'
 import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
 import {createChatFileDrop} from '@/utils/chatFileDrop'
 import ChatComposer from './ChatComposer.vue'
+import ChatInitialLoad from './ChatInitialLoad.vue'
 import ChatHistorySearchPanel from '@/components/chat/ChatHistorySearchPanel.vue'
 import { subscribe, watchAnnotationChat } from '@/utils/realtimeSocket'
+import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
+import { CHAT_MEMBERS_REFRESH_MS, CHAT_WINDOW_REFRESH_MS, createChatWindowFreshness } from '@/utils/chatWindowFreshness'
+import { createOptimisticMessage, isOptimisticMessage, mergeWithOptimistic } from '@/utils/chatOptimistic'
+import { loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
+import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { copyChatContent } from '@/utils/chatContentClipboard'
 import { formatBusinessDateTime as formatDateTime } from '@/utils/dateTime'
 import {useChatDraft} from '@/composables/useChatDraft'
-import {draftFiles} from '@/utils/chatDrafts'
-import { editScreenshotText } from '@/utils/screenshotReferences'
+import {draftFiles, draftImages} from '@/utils/chatDrafts'
+import { createChatImageQueue } from '@/utils/chatImageQueue'
+import { uploadEditorScreenshot } from '@/utils/uploadEditorScreenshot'
+import { screenshotIds, screenshotText, screenshotValue } from '@/utils/screenshotReferences'
 import { mentionParts as splitMentionParts } from '@/utils/chatMentions'
 import { quoteSpeakerMention,clearAutomaticQuoteMention } from '@/utils/quoteSpeakerMention'
 import { projectMentionOrder } from '@/utils/projectMentionOrder'
 import { useAnnotationMentionManagers } from '@/composables/useAnnotationMentionManagers'
 import { useRecalledMessageDrafts } from '@/composables/useRecalledMessageDrafts'
 import { combineRecallDraft } from '@/utils/recallDrafts'
+import { createChatMessageScroller } from '@/utils/chatMessageScroll'
 
 const props = defineProps({
   projectType: { type: String, default: 'annotation' },
   targetMessageId: { type: String, default: '' },
+  targetMessageSeq: { type: Number, default: 0 },
   projectId: [String, Number],
   active: Boolean,
+  accessPending: Boolean,
   conversationMode: Boolean,
   toolbarTarget: { type: String, default: '' },
   toolbarMenu: Boolean,
@@ -94,8 +104,10 @@ const isDirect = computed(() => props.projectType === 'direct')
 const headerReady = ref(false)
 onMounted(() => { headerReady.value = true })
 const request = (...args) => (isDirect.value ? directChatRequest : annotationChatRequest)(...args)
-const emit = defineEmits(['add-to-progress', 'unread'])
+const emit = defineEmits(['add-to-progress', 'unread', 'timeline-ready'])
 const currentUserId = localStorage.getItem('user_id') || ''
+const currentUserName = localStorage.getItem('user_name') || localStorage.getItem('username') || '我'
+const outboxScope = () => ({ userId: currentUserId, projectType: props.projectType, projectId: String(props.projectId || '') })
 const recallDrafts = useRecalledMessageDrafts(computed(() => [props.projectType, props.projectId]))
 // 局域网 HTTP 下 randomUUID 可能不可用，getRandomValues 仍可生成标准 UUID。
 const newMessageId = () => {
@@ -110,39 +122,58 @@ const interactions = useChatMessageInteractions({ projectId: computed(() => prop
 const composer = ref(null), mentionMenu = ref(null), mentionOpen = ref(false), mentionQuery = ref(''), mentionIndex = ref(0), mentionStyle = ref({})
 const mentionListId = `mention-${newMessageId()}`
 const mentionProject = useAnnotationMentionManagers(computed(() => props.projectId), computed(() => props.projectType === 'annotation' && props.active && mentionOpen.value))
+const showExternalMentions = ref(false)
+const mentionExternalAvailable = computed(() => group.invitableUsers.length > 0)
+watch(mentionOpen, value => { if (!value) showExternalMentions.value = false })
 const mentionCandidates = computed(() => projectMentionOrder([
-  {id:'__all__',name:'所有人',all:true,outside:false},
-  {id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true,outside:false},
-  ...group.eligibleUsers.map(u => ({ ...u, outside: false })),
-  ...group.invitableUsers.filter(u => !group.members.some(member => member.id === u.id)).map(u => ({ ...u, outside: true })),
-].filter(u => String(u.id) !== String(currentUserId) && matchesSearch(u.name, mentionQuery.value)), props.projectType === 'annotation' ? mentionProject.value : null))
+  ...((!isDirect.value && matchesSearch('所有项目经理+客户经理', mentionQuery.value)) ? [{id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true,outside:false}] : []),
+  ...mentionAudience(group.eligibleUsers, group.invitableUsers, {
+  query: mentionQuery.value, expanded: showExternalMentions.value, currentUserId,
+})], props.projectType === 'annotation' ? mentionProject.value : null))
 let mentionTrigger = -1
 const selected = ref([]), selectionMessage = ref(null), inviteIds = ref([]), mentionIds = ref([])
 const files = ref([]), sending = ref(false), retryPayload = ref(null), sendError = ref(''), composing = ref(false)
 const automaticQuoteMention = ref(null)
+const pendingImages = reactive([])
+const imageQueue = createChatImageQueue(pendingImages, {
+  upload: (file, options) => uploadEditorScreenshot(file, 'chat', options),
+  createUrl: file => URL.createObjectURL(file), revokeUrl: url => URL.revokeObjectURL(url),
+  warn: text => ElMessage.warning(text), limit: () => 9 - screenshotIds(content.value).length,
+})
+const outgoingContent = () => screenshotValue(screenshotText(content.value), [
+  ...screenshotIds(content.value),
+  ...pendingImages.filter(row => row.status === 'ready').map(row => row.attachment.reference || row.attachment.id),
+])
+const contentTooLong = computed(() => outgoingContent().length > 10000)
+
 const inviting = ref(false), followingBusy = ref(false), searchOpen = ref(false)
 const loading = ref(false), loadingEarlier = ref(false), hasEarlier = ref(false), error = ref('')
+const timelineReady = ref(false), initializing = ref(false)
+watch(() => timelineReady.value && !props.accessPending, ready => emit('timeline-ready', ready), { flush: 'post' })
 const pendingNew = ref(0), viewingHistory = ref(false), highlighted = ref('')
 const imageUrls = reactive({}), imageErrors = reactive({}), imageRequests = new Set()
 const historySenders = computed(() => group.eligibleUsers.map(user => ({ id: user.id, name: user.name })))
-const screenshotUploading=ref(false)
-const canSend = computed(() => !screenshotUploading.value && !sending.value && (retryPayload.value || (!files.value.some(f => f.status !== 'ready') && (!!content.value.trim() || files.value.length > 0))))
+const canSend = computed(() => !sending.value && (retryPayload.value || (!files.value.some(f => f.status !== 'ready') && !pendingImages.some(f => f.status !== 'ready') && !contentTooLong.value && (!!content.value.trim() || files.value.length > 0 || pendingImages.length > 0))))
 const detail = e => e?.detail || e?.message || '操作失败，请重试'
 const sizeLabel = bytes => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`
-let disposed = false, generation = 0, searchController, searchTimer, syncTimer, syncing = false, syncAgain = false, unwatch, observer, readTimer
-let groupPending, groupController, startupController, startupPending
+let disposed = false, generation = 0, searchController, searchTimer, syncTimer, unwatch, observer, readTimer
+let groupController, startupController, startupPending
 let locateVersion = 0, locateController, initialized = false, resolveReady
+let syncedSequence = 0, refreshLoadedMessages = false
 const ready = new Promise(resolve => { resolveReady = resolve })
 function cancelLocate() {
   ++locateVersion
   highlighted.value = ''
+  messageScroller.stop()
   if (locateController) { ++generation; locateController.abort(); locateController = null }
 }
 watch(() => props.active, active => { if (!active) cancelLocate() })
 let lastRead = 0, readBusy = false
 const visibleMessages = new Map(), observedElements = new WeakSet(), cleanup = []
 const atBottom = () => !!list.value && list.value.scrollHeight - list.value.scrollTop - list.value.clientHeight < 45
-const bottom = async () => { await nextTick(); if (list.value) list.value.scrollTop = list.value.scrollHeight; pendingNew.value = 0 }
+const autoScroll = useChatAutoScroll(() => list.value, () => props.active)
+const messageScroller = createChatMessageScroller({ onLockChange: locked => autoScroll.setLocateLock(locked) })
+const bottom = async () => { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = 0 }
 
 
 const { sessions: followed, refresh: refreshSessions } = useAnnotationFollowed()
@@ -161,7 +192,8 @@ async function nextMention() {
   if (!message || !props.active || !document.hasFocus()) return
   try {
     await request(props.projectId, 'read', { method: 'put', data: { messageId: id } })
-    seenMentions.value.push(id); lastRead = Math.max(lastRead, message.sequenceNo); await refreshSessions()
+    seenMentions.value.push(id); lastRead = Math.max(lastRead, message.sequenceNo)
+    void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
   } catch (e) { ElMessage.error(detail(e)) }
 }
 async function startDirect(member) {
@@ -171,65 +203,116 @@ async function startDirect(member) {
     await refreshSessions()
   } catch (e) { ElMessage.error(detail(e)) }
 }
-watch(() => props.targetMessageId, id => { if (id) locate(id) })
+watch(() => [props.targetMessageId, props.targetMessageSeq], ([id]) => { if (id) locate(id) })
 
-function loadGroup() {
-  if (disposed) return Promise.resolve()
-  if (groupPending) return groupPending
-  const controller=new AbortController();groupController=controller
-  groupPending=(async()=>{
-    try { const data = await chatLoadDeadline(()=>request(props.projectId, 'group',{signal:controller.signal}),controller); if (!disposed) { Object.assign(group, data); lastRead = Math.max(lastRead, data.lastReadSequence || 0) } }
-    catch (e) { if(!disposed && (!controller.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT'))error.value = detail(e) }
-    finally {groupPending=null}
-  })()
-  return groupPending
+const messageFreshness = createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS)
+const memberFreshness = createChatWindowFreshness(CHAT_MEMBERS_REFRESH_MS)
+let groupVersion = 0
+async function loadGroup() {
+  const version = ++groupVersion
+  const markFresh = memberFreshness.begin()
+  groupController?.abort()
+  const controller = new AbortController()
+  groupController = controller
+  try {
+    const data = await chatLoadDeadline(() => request(props.projectId, 'group', { signal: controller.signal }), controller)
+    if (disposed || version !== groupVersion) return
+    Object.assign(group, data)
+    lastRead = Math.max(lastRead, data.lastReadSequence || 0)
+    markFresh()
+  } catch (e) { if (!disposed && version === groupVersion) error.value = detail(e) }
 }
+const canRefresh = () => !disposed && props.active && document.visibilityState === 'visible'
+const groupRefresh = createCoalescedRefresh(() => {
+  if (memberFreshness.isStale()) return loadGroup()
+}, { visible: canRefresh, minIntervalMs: 8000 })
+const messageRefresh = createCoalescedRefresh(sync, { visible: canRefresh })
+function scheduleFullSync() {
+  refreshLoadedMessages = true
+  return messageRefresh.schedule()
+}
+function compareChatMessages(a, b) {
+  const seqA = a.sequenceNo ?? a.sequence_no ?? 0
+  const seqB = b.sequenceNo ?? b.sequence_no ?? 0
+  if (seqA !== seqB) return seqA - seqB
 
-function merge(rows) {
+  const timeA = new Date(a.createdAt || a.created_at || 0).getTime()
+  const timeB = new Date(b.createdAt || b.created_at || 0).getTime()
+  if (timeA !== timeB) return timeA - timeB
+
+  return String(a.id).localeCompare(String(b.id))
+}
+function merge(rows, options = {}) {
+  const scope = outboxScope()
+  for (const row of rows) {
+    const cid = row?.clientMessageId || row?.client_message_id
+    if (cid && !isOptimisticMessage(row)) removeOutboxMessage(scope, cid)
+  }
+  messages.value = mergeWithOptimistic(messages.value, rows, {
+    replaceTempId: options.replaceTempId || '',
+    compareReal: compareChatMessages,
+  })
   const merged = new Map(messages.value.map(m => [m.id, m]))
-  rows.forEach(m => merged.set(m.id, m))
-    messages.value = [...merged.values()].sort((a, b) => a.sequenceNo - b.sequenceNo)
+
   selected.value = selected.value.filter(id => merged.has(id) && !merged.get(id).recalledAt)
   if (replyTo.value && merged.get(replyTo.value.id)?.recalledAt) replyTo.value = null
+  if (editingMessageId.value && merged.get(editingMessageId.value)?.recalledAt) { editingMessageId.value = ''; editingError.value = '' }
   const validImages = new Set(messages.value.flatMap(m => m.attachments || []).map(f => f.id))
-  Object.keys(imageUrls).forEach(id => { if (!validImages.has(id)) { URL.revokeObjectURL(imageUrls[id]); delete imageUrls[id] } })
-  rows.filter(m => !m.recalledAt).forEach(m => m.attachments?.filter(f => f.contentType.startsWith('image/')).forEach(loadImage))
+  Object.keys(imageUrls).forEach(id => {
+    if (!validImages.has(id)) {
+      URL.revokeObjectURL(imageUrls[id]); delete imageUrls[id]
+    }
+  })
+
+  rows.filter(m => !m.recalledAt).forEach(m => {
+    if (m.attachments && Array.isArray(m.attachments)) {
+      m.attachments.filter(f => f.contentType && f.contentType.startsWith('image/')).forEach(loadImage)
+    }
+  })
 }
-async function search() {
+async function search({ scrollToBottom = true } = {}) {
   if (initialized) cancelLocate()
   clearTimeout(searchTimer)
   searchController?.abort()
   const controller = new AbortController()
   searchController = controller
   const version = ++generation
+  const markFresh = messageFreshness.begin()
   loading.value = true; error.value = ''; viewingHistory.value = false
   try {
     const data = await chatLoadDeadline(()=>request(props.projectId, 'timeline', { signal: controller.signal }),controller)
     if (version !== generation || disposed) return
-    messages.value = []; visibleMessages.clear(); merge(data.items); hasEarlier.value = data.hasMore
-    await bottom()
+    const pendingOutbox = loadOutboxMessages(outboxScope())
+    messages.value = []; visibleMessages.clear(); merge([...pendingOutbox, ...data.items]); hasEarlier.value = data.hasMore
+    syncedSequence = data.items.at(-1)?.sequenceNo || 0
+    timelineReady.value = true
+    markFresh()
+    if (scrollToBottom) await bottom()
   } catch (e) { if (version === generation && (!controller.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = detail(e) }
   finally { if (version === generation) loading.value = false }
 }
 async function loadEarlier() {
-  if (loadingEarlier.value || !messages.value.length) return
+  const firstReal = messages.value.find(m => !isOptimisticMessage(m))
+  if (loadingEarlier.value || !firstReal) return
+  autoScroll.pause()
   const version = generation, height = list.value.scrollHeight, top = list.value.scrollTop
   loadingEarlier.value = true
   try {
-    const data = await request(props.projectId, 'timeline', { params: { before: messages.value[0].sequenceNo } })
+    const data = await request(props.projectId, 'timeline', { params: { before: firstReal.sequenceNo } })
     if (version !== generation || disposed) return
     merge(data.items); hasEarlier.value = data.hasMore
     await nextTick(); if (list.value) list.value.scrollTop = top + list.value.scrollHeight - height
   } catch (e) { error.value = detail(e) } finally { loadingEarlier.value = false }
 }
 async function sync() {
-  if (disposed || !initialized || !props.projectId || loading.value) return
-  if (syncing) { syncAgain = true; return }
-  syncing = true
+  if (!canRefresh() || !initialized || !props.projectId || loading.value) return
   const version = generation, wasBottom = atBottom()
+  const markFresh = messageFreshness.begin()
+  const refreshLoaded = refreshLoadedMessages || viewingHistory.value
+  refreshLoadedMessages = false
   try {
-    // 更新全部已加载消息，补偿历史消息撤回、引用摘要和收到状态的变化。
-    const ids = messages.value.map(m => m.id)
+    // 重连、定时兜底和消息操作会补查已加载历史。跨端新消息只读取增量。
+    const ids = refreshLoaded ? messages.value.filter(m => !isOptimisticMessage(m)).map(m => m.id) : []
     for (let i = 0; i < ids.length; i += 200) {
       const data = await request(props.projectId, 'refresh', { method: 'post', data: { messageIds: ids.slice(i, i + 200) } })
       if (version !== generation || disposed) return
@@ -238,28 +321,36 @@ async function sync() {
     if (!viewingHistory.value) {
       let more = true
       while (more) {
-        const after = messages.value.at(-1)?.sequenceNo || 0
-        const data = await request(props.projectId, 'timeline', { params: { after, limit: 100 } })
+        // WebSocket 可能先收到后写入的消息，补拉的起点必须以 HTTP 确认的游标为准。
+        const data = await request(props.projectId, 'timeline', { params: { after: syncedSequence, limit: 100 } })
         if (version !== generation || disposed) return
         const incoming = data.items.filter(m => !messages.value.some(existing => existing.id === m.id))
         if (!props.active) incoming.filter(m => !m.recalledAt && m.senderUserId !== currentUserId).forEach(() => emit('unread'))
+        const next = Number(data.items.at(-1)?.sequenceNo || 0)
         merge(data.items)
-        // 同会话双窗收到重叠分页时，游标未前进就停止本轮补拉，避免无限请求同一页。
-        more = data.hasMore && Number(messages.value.at(-1)?.sequenceNo || 0) > after
+        more = data.hasMore && next > syncedSequence
+        if (next > syncedSequence) syncedSequence = next
         if (!wasBottom || !props.active) pendingNew.value += incoming.length
       }
     }
     if (wasBottom && !viewingHistory.value && props.active) await bottom()
     error.value = ''
-  } catch (e) { error.value = detail(e) }
-  finally { syncing = false; if (syncAgain) { syncAgain = false; sync() } }
+    markFresh()
+  } catch (e) {
+    refreshLoadedMessages ||= refreshLoaded
+    if (!disposed && version === generation) error.value = detail(e)
+  }
 }
 async function returnLatest() { await search(); await bottom() }
 async function locate(id) {
+  autoScroll.pause()
+  autoScroll.setLocateLock(true)
   const requestVersion = ++locateVersion
   locateController?.abort()
   await ready
-  if (disposed || requestVersion !== locateVersion) return false
+  if (disposed || requestVersion !== locateVersion) { autoScroll.setLocateLock(false); return false }
+  autoScroll.pause()
+  autoScroll.setLocateLock(true)
   const version = ++generation
   searchController?.abort()
   loading.value = false
@@ -268,24 +359,44 @@ async function locate(id) {
     try {
       const data = await request(props.projectId, 'timeline', { params: { around: id }, signal: controller.signal })
       if (version !== generation || disposed || requestVersion !== locateVersion) return false
-      if (!data.items?.some(m => m.id === id && !m.recalledAt)) return false
+      if (!data.items?.some(m => m.id === id && !m.recalledAt)) { autoScroll.setLocateLock(false); return false }
       messages.value = []; visibleMessages.clear(); merge(data.items); hasEarlier.value = true; viewingHistory.value = true
-    } catch (e) { if (!controller.signal.aborted && requestVersion === locateVersion) ElMessage.error(detail(e)); return false }
+    } catch (e) { autoScroll.setLocateLock(false); if (!controller.signal.aborted && requestVersion === locateVersion) ElMessage.error(detail(e)); return false }
     finally { if (locateController === controller) locateController = null }
   }
   await nextTick()
   if (disposed || requestVersion !== locateVersion || version !== generation) return false
-  const target = list.value?.querySelector(`[data-message-id="${id}"]`)
-  if (!target || messages.value.find(m => m.id === id)?.recalledAt) return false
-  target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  const findTarget = () => list.value?.querySelector(`[data-message-id="${id}"]`)
+  const target = findTarget()
+  if (!target || messages.value.find(m => m.id === id)?.recalledAt) { autoScroll.setLocateLock(false); return false }
+  messageScroller.scrollTo(() => list.value, findTarget)
   highlighted.value = id
   setTimeout(() => { if (requestVersion === locateVersion) highlighted.value = '' }, 1800)
   return true
 }
 function observeMessage(el, message) {
+  if (isOptimisticMessage(message)) return
   interactions.observe(el, message)
   if (el && observer && !observedElements.has(el)) { observedElements.add(el); observer.observe(el) }
 }
+watch(list, root => {
+  observer?.disconnect()
+  observer = undefined
+  visibleMessages.clear()
+  if (!root) return
+  observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      const id = entry.target.dataset.messageId
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.5) visibleMessages.set(id, Number(entry.target.dataset.sequence))
+      else visibleMessages.delete(id)
+    })
+    scheduleRead()
+  }, { root, threshold: [0, 0.5, 1] })
+  for (const el of root.querySelectorAll('[data-message-id][data-sequence]')) {
+    observedElements.add(el)
+    observer.observe(el)
+  }
+}, { flush: 'post' })
 function scheduleRead() { clearTimeout(readTimer); readTimer = setTimeout(markRead, 350) }
 async function markRead() {
   if (document.querySelector('.chat-topic-results-dialog')) return
@@ -293,7 +404,7 @@ async function markRead() {
   const visible = [...visibleMessages.entries()].filter(([id]) => messages.value.some(m => m.id === id)).sort((a, b) => b[1] - a[1])[0]
   if (!visible || visible[1] <= lastRead) return
   readBusy = true
-  try { await request(props.projectId, 'read', { method: 'put', data: { messageId: visible[0] } }); lastRead = visible[1] }
+  try { await request(props.projectId, 'read', { method: 'put', data: { messageId: visible[0] } }); lastRead = Math.max(lastRead, visible[1]) }
   catch { /* 下次进入前台或轮询时重试，不提前清除未读。 */ }
   finally { readBusy = false }
 }
@@ -313,13 +424,40 @@ async function favorite(message) {
   try { const result = await (message.isFavorited ? unfavoriteProjectChatMessage : favoriteProjectChatMessage)(message.id); Object.assign(message, result);return result } catch (e) { ElMessage.error(detail(e)) }
 }
 async function acknowledge(message) {
-  try { const result = await (message.isAcknowledged ? unacknowledgeProjectChatMessage : acknowledgeProjectChatMessage)(message.id); Object.assign(message, result) } catch (e) { ElMessage.error(detail(e)) }
+  try { const result = await (message.isAcknowledged ? unacknowledgeProjectChatMessage : acknowledgeProjectChatMessage)(message.id); Object.assign(message, result); if (message.isAcknowledged) { seenMentions.value = [...new Set([...seenMentions.value, message.id])] }; void refreshSessions({ projectType: props.projectType, projectId: props.projectId }) } catch (e) { ElMessage.error(detail(e)) }
 }
 async function recall(message) {
   try {
     await recallDrafts.remember(message, fileBlob)
     const data = await request(props.projectId, `messages/${message.id}/recall`, { method: 'post' }); merge([data]); await sync()
   } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(detail(e)) }
+}
+const editingMessageId = ref(''), editingSaving = ref(false), editingError = ref('')
+function startEdit(message) {
+  if (!message || message.recalledAt || !message.canEdit) return
+  editingMessageId.value = message.id
+  editingError.value = ''
+}
+function cancelEdit() {
+  if (editingSaving.value) return
+  editingMessageId.value = ''
+  editingError.value = ''
+}
+async function saveEdit(message, payload) {
+  if (editingSaving.value || !message) return
+  editingSaving.value = true
+  editingError.value = ''
+  try {
+    const data = await request(props.projectId, `messages/${message.id}`, { method: 'patch', data: payload })
+    if (disposed) return
+    merge([data])
+    editingMessageId.value = ''
+    await sync()
+  } catch (e) {
+    if (!disposed) editingError.value = detail(e)
+  } finally {
+    editingSaving.value = false
+  }
 }
 async function reeditMessage(message) {
   if (sending.value || retryPayload.value) return ElMessage.warning('请先处理当前正在发送或发送失败的消息')
@@ -339,8 +477,8 @@ function toProgress(customRows) {
   if (rows.reduce((sum, m) => sum + m.content.length + m.senderName.length + 6, 0) > 10000) return ElMessage.warning('所选消息超过具体进度10000字限制')
   emit('add-to-progress', rows.map(row=>({...row,chatSources:[{projectType:props.projectType,projectId:props.projectId,messageId:String(row.id)}]})))
 }
-async function fileBlob(file) {
-  try { return await request(props.projectId, `files/${file.id}`, { responseType: 'blob' }) }
+async function fileBlob(file, signal) {
+  try { return await request(props.projectId, `files/${file.id}`, { responseType: 'blob', signal, timeout: 300000 }) }
   catch (e) { if (file.contentType.startsWith('image/')) return getProjectChatAttachmentBlob(file.id); throw e }
 }
 async function loadImage(file) {
@@ -356,24 +494,39 @@ async function download(file,downloadOnly=false) {
 function chooseFile(file, uploadFiles) { addFiles([file.raw]); uploadFiles.splice(0) }
 function addFiles(chosen) {
   if (sending.value || retryPayload.value) return
-  const images = chosen.filter(file => file.type.startsWith('image/'))
-  if (images.length) input.value?.addScreenshots(images)
-  for (const file of chosen.filter(file => !file.type.startsWith('image/'))) {
+  for (const file of chosen) {
+    if (chatFileCategory(file.name) === 'image') { imageQueue.add([file]); continue }
     if (files.value.length >= 9) { ElMessage.warning('每条消息最多9个附件'); break }
-    const max = file.type.startsWith('image/') ? 10 : 20
-    if (!file.size || file.size > max * 1024 * 1024) { ElMessage.warning(`文件不能为空，图片最多10MB，其他文件最多20MB：${file.name}`); continue }
-    const row = reactive({ key: newMessageId(), file, status: 'uploading', data: null, error: '' }); files.value.push(row); uploadFile(row)
+    if (!chatFileSupported(file.name)) { ElMessage.warning(`不支持此文件格式：${file.name}；${chatFileHint}`); continue }
+    if (!file.size || file.size > chatFileMaxBytes(file.name)) { ElMessage.warning(`文件不能为空；${chatFileHint}：${file.name}`); continue }
+    const row = reactive({ key: newMessageId(), file, status: 'uploading', progress: 0, data: null, error: '' }); files.value.push(row); uploadFile(row)
   }
 }
 async function uploadFile(row) {
-  row.status = 'uploading'; row.error = ''
+  row.controller?.abort()
+  const controller = new AbortController(); row.controller = controller
+  row.status = 'uploading'; row.progress = 0; row.error = ''
   const data = new FormData(); data.append('file', row.file)
   try {
-    row.data = await request(props.projectId, 'files', { method: 'post', data }); row.status = 'ready'
+    const result = await request(props.projectId, 'files', {
+      method: 'post', data, signal: controller.signal,
+      onUploadProgress: event => {
+        if (!controller.signal.aborted) row.progress = Math.min(100, Math.round(event.loaded / (event.total || row.file.size) * 100))
+      },
+    })
+    if (!controller.signal.aborted && !disposed) { row.data = result; row.status = 'ready' }
   }
-  catch (e) { row.status = 'failed'; row.error = detail(e) }
+  catch (e) { if (!controller.signal.aborted) { row.status = 'failed'; row.error = detail(e) } }
 }
-function removeFile(file) { files.value = files.value.filter(f => f.key !== file.key) }
+function removeFile(file) { file.controller?.abort(); files.value = files.value.filter(f => f.key !== file.key) }
+function paste(event) {
+  const pastedFiles = chatClipboardFiles(event.clipboardData)
+  if (!pastedFiles.length) return
+  // 在输入组件之前接管文件，避免截图捕获逻辑吞掉文件或重复上传。
+  event.stopPropagation()
+  if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+  addFiles(pastedFiles)
+}
 function onKeydown(event) {
   if (event.isComposing || composing.value || event.keyCode === 229) return
   if (mentionOpen.value) {
@@ -422,7 +575,7 @@ async function selectMention(user) {
   if (mentionTrigger < 0) return
   if (!['__all__','__managers__'].includes(user.id) && !mentionIds.value.includes(user.id) && mentionIds.value.filter(id=>!['__all__','__managers__'].includes(id)).length >= 20) { ElMessage.warning('每条消息最多提及20人'); return }
   const cursor = input.value.textarea.selectionStart, text = `@${user.name} `, end = mentionTrigger + text.length
-  content.value = editScreenshotText(content.value, mentionTrigger, cursor, text)
+  content.value = screenshotValue(screenshotText(content.value).slice(0, mentionTrigger) + text + screenshotText(content.value).slice(cursor), screenshotIds(content.value))
   if (!mentionIds.value.includes(user.id)) mentionIds.value.push(user.id)
   closeMention(); await nextTick(); input.value.focus(); input.value.textarea.setSelectionRange(end, end)
 }
@@ -435,18 +588,98 @@ async function quoteMessage(message){
 }
 function cancelQuote(){if(sending.value||retryPayload.value)return;applyQuoteMention(clearAutomaticQuoteMention(content.value,selectedMentionPeople(),automaticQuoteMention.value));replyTo.value=null}
 watch(replyTo,value=>{if(!value&&automaticQuoteMention.value){applyQuoteMention(clearAutomaticQuoteMention(content.value,selectedMentionPeople(),automaticQuoteMention.value))}})
+function updateOptimisticMessage(tempId, patch) {
+  const index = messages.value.findIndex(item => item.id === tempId)
+  if (index < 0) return
+  const next = [...messages.value]
+  next[index] = { ...next[index], ...patch }
+  messages.value = next
+}
+async function deliverOptimisticMessage(tempMessage) {
+  const payload = tempMessage.optimisticPayload
+  if (!payload) return
+  const scope = outboxScope()
+  const sessionTitle = session.value?.title || ''
+  const sendingCopy = { ...tempMessage, optimisticStatus: 'sending', optimisticError: '' }
+  updateOptimisticMessage(tempMessage.id, { optimisticStatus: 'sending', optimisticError: '' })
+  upsertOutboxMessage(scope, sendingCopy)
+  markOutboxInFlight(tempMessage.clientMessageId)
+  try {
+    const message = await sendWithAutoRetry(() => createProjectChatMessage(scope.projectId, payload, scope.projectType))
+    removeOutboxMessage(scope, tempMessage.id)
+    if (disposed) {
+      void refreshSessions({ projectType: scope.projectType, projectId: scope.projectId })
+      return
+    }
+    if (payload.replyToMessageId) {
+      seenMentions.value = [...new Set([...seenMentions.value, payload.replyToMessageId])]
+    }
+    void refreshSessions({ projectType: scope.projectType, projectId: scope.projectId })
+    if (viewingHistory.value) {
+      await search()
+    } else {
+      const follow = atBottom()
+      merge(message ? [message] : [], { replaceTempId: tempMessage.id })
+      if (follow) await bottom()
+    }
+    if (!isDirect.value && payload.mentionedUserIds?.length) {
+      memberFreshness.invalidate()
+      void groupRefresh.schedule()
+    }
+  } catch (e) {
+    const errText = detail(e) || '请稍后重试'
+    upsertOutboxMessage(scope, { ...tempMessage, optimisticStatus: 'failed', optimisticError: errText })
+    if (!disposed) {
+      updateOptimisticMessage(tempMessage.id, { optimisticStatus: 'failed', optimisticError: errText })
+    }
+    ElMessage.error(sessionTitle ? `「${sessionTitle}」有消息发送失败：${errText}` : `消息发送失败：${errText}`)
+  } finally {
+    unmarkOutboxInFlight(tempMessage.clientMessageId)
+  }
+}
+function retryOptimisticMessage(message) {
+  if (!message || message.optimisticStatus !== 'failed') return
+  void deliverOptimisticMessage(message)
+}
+function removeOptimisticMessage(message) {
+  if (!message || !isOptimisticMessage(message)) return
+  removeOutboxMessage(outboxScope(), message.id)
+  messages.value = messages.value.filter(item => item.id !== message.id)
+}
 async function send() {
   if (!canSend.value) return
-  sending.value = true; sendError.value = ''
+  sendError.value = ''
   closeMention()
-  const payload = retryPayload.value || { content: content.value, contentJson:contentJson.value, mentionManagers:mentionIds.value.includes('__managers__')&&content.value.includes('@所有项目经理+客户经理 '), mentionAll:mentionIds.value.includes('__all__') && content.value.includes('@所有人 '), mentionedUserIds: mentionIds.value.filter(id => [...group.eligibleUsers, ...group.invitableUsers].some(u => u.id === id && content.value.includes(`@${u.name} `))), attachmentIds: files.value.map(f => f.data.id), replyToMessageId: replyTo.value?.id || null, clientMessageId: newMessageId() }
-  try {
-    const message = await createProjectChatMessage(props.projectId, payload, props.projectType)
-    retryPayload.value = null; content.value = ''; contentJson.value=null; files.value = []; replyTo.value = null; mentionIds.value = []
-    if (viewingHistory.value) await search()
-    merge([message]); await bottom(); await loadGroup()
-  } catch (e) { retryPayload.value = payload; sendError.value = detail(e) }
-  finally { sending.value = false; nextTick(() => input.value?.focus()) }
+  const payload = retryPayload.value || {
+    content: outgoingContent(),
+    contentJson:contentJson.value, mentionManagers:mentionIds.value.includes('__managers__')&&content.value.includes('@所有项目经理+客户经理 '),
+    mentionAll: mentionIds.value.includes('__all__') && content.value.includes('@所有人 '),
+    mentionedUserIds: mentionIds.value.filter(id => [...group.eligibleUsers, ...group.invitableUsers].some(u => u.id === id && content.value.includes(`@${u.name} `))),
+    attachmentIds: files.value.map(f => f.data.id),
+    replyToMessageId: replyTo.value?.id || null,
+    clientMessageId: newMessageId(),
+  }
+  const optimisticAttachments = files.value.map(f => f.data).filter(Boolean)
+  const tempMessage = createOptimisticMessage({
+    clientMessageId: payload.clientMessageId,
+    senderUserId: currentUserId,
+    senderName: currentUserName,
+    content: payload.content,
+    reply: replyTo.value,
+    attachments: optimisticAttachments,
+    payload,
+  })
+  retryPayload.value = null
+  content.value = ''
+  contentJson.value = null
+  files.value = []
+  imageQueue.clear()
+  replyTo.value = null
+  mentionIds.value = []
+  merge([tempMessage])
+  await bottom()
+  nextTick(() => input.value?.focus())
+  void deliverOptimisticMessage(tempMessage)
 }
 async function cancelRetry() {
   if (!retryPayload.value || sending.value) return
@@ -454,52 +687,148 @@ async function cancelRetry() {
   try {
     const result = await request(props.projectId, `sent/${retryPayload.value.clientMessageId}`)
     if (result.message) {
-      merge([result.message]); content.value = ''; contentJson.value=null; files.value = []; replyTo.value = null; mentionIds.value = []
+      merge([result.message]); content.value = ''; contentJson.value = null; files.value = []; imageQueue.clear(); replyTo.value = null; mentionIds.value = []
       ElMessage.success('已确认上一条消息发送成功')
     }
     retryPayload.value = null; sendError.value = ''
   } catch (e) { sendError.value = `暂时无法确认发送结果，请重试：${detail(e)}` }
   finally { sending.value = false }
 }
-function foreground() { scheduleRead(); sync() }
+function foreground(force = false) {
+  if (document.visibilityState !== 'visible' || !props.active) return
+  scheduleRead()
+  if (force === true || messageFreshness.isStale()) void scheduleFullSync()
+  if (memberFreshness.isStale()) void groupRefresh.schedule()
+}
 function topicChanged(event) { const row = messages.value.find(value => value.id === event.detail.id); if (row) Object.assign(row, event.detail) }
-watch(() => props.active, active => { if (active) { sync(); scheduleRead() } else closeMention() })
+function pruneMessageWindow() {
+  if (viewingHistory.value || editingMessageId.value || selected.value.length) return
+  const result = trimMessageWindow(messages.value)
+  if (!result.trimmed) return
+  messages.value = result.messages
+  hasEarlier.value = true
+  const validImages = new Set(messages.value.flatMap(m => m.attachments || []).map(f => f.id))
+  Object.keys(imageUrls).forEach(id => {
+    if (!validImages.has(id)) {
+      URL.revokeObjectURL(imageUrls[id]); delete imageUrls[id]
+    }
+  })
+}
+watch(() => props.active, active => {
+  if (active && initialized) foreground()
+  else if (!active) { closeMention(); pruneMessageWindow() }
+})
+function retryLoad() { return initialized ? search() : initializeConversation() }
+function initializeConversation() {
+  if (initialized) return search()
+  if (disposed) return
+  if (startupPending) return startupPending
+  startupPending = startConversation().finally(() => { startupPending = null })
+  return startupPending
+}
+async function startConversation() {
+  initializing.value = true
+  error.value = ''
+  try {
+    if (!isDirect.value) {
+      const controller = new AbortController()
+      startupController = controller
+      await chatLoadDeadline(() => annotationChatRequest(props.projectId, 'start', { method: 'post', signal: controller.signal }), controller)
+    }
+    if (disposed) return
+    await Promise.all([loadGroup(), search({ scrollToBottom: !props.targetMessageId })])
+    if (disposed) return
+    initialized = true; resolveReady()
+    if (props.targetMessageId) {
+      const located = await locate(props.targetMessageId)
+      if (!located && !disposed) await bottom()
+    }
+    // 实时事件即时同步，低频轮询覆盖连接恢复前的断线间隔。
+    let pollCount = 0
+    if (!disposed) syncTimer = setInterval(() => {
+      if (!props.active || document.visibilityState !== 'visible') return
+      void scheduleFullSync(); scheduleRead()
+      if (++pollCount % 2 === 0) void groupRefresh.schedule()
+    }, 30000 + Math.floor(Math.random() * 5000))
+  } catch (e) {
+    if (!disposed) error.value = detail(e)
+  } finally {
+    initializing.value = false
+  }
+}
 onMounted(async () => {
   window.addEventListener('chat-topic-message-changed', topicChanged)
-  observer = new IntersectionObserver(entries => { entries.forEach(entry => { const id = entry.target.dataset.messageId; if (entry.isIntersecting && entry.intersectionRatio >= 0.5) visibleMessages.set(id, Number(entry.target.dataset.sequence)); else visibleMessages.delete(id) }); scheduleRead() }, { root: list.value, threshold: [0, 0.5, 1] })
   if (!isDirect.value) unwatch = watchAnnotationChat(props.projectId)
-  cleanup.push(subscribe(isDirect.value ? 'direct_chat_changed' : 'annotation_chat_changed', event => { if (!initialized || event.projectId !== String(props.projectId)) return; if (event.kind === 'members') loadGroup(); if (event.kind !== 'state') sync() }))
-  cleanup.push(subscribe('connected', () => { if (initialized) { sync(); loadGroup() } }))
-  cleanup.push(subscribe('chat_message_acknowledgement', event => { if (event.projectId === String(props.projectId)) sync() }))
+
+  // 监听通用的状态变更
+  cleanup.push(subscribe(isDirect.value ? 'direct_chat_changed' : 'annotation_chat_changed', event => {
+    if (!initialized || event.projectId !== String(props.projectId)) return
+    if (event.kind === 'members') {
+      memberFreshness.invalidate()
+      void groupRefresh.schedule()
+    }
+    if (event.kind === 'message' && event.relayed) void messageRefresh.schedule()
+    else if (event.kind !== 'message' && event.kind !== 'state') {
+      messageFreshness.invalidate()
+      void scheduleFullSync()
+    }
+  }))
+
+  // 完整消息广播先更新当前会话，状态事件和轮询继续补偿断线。
+  cleanup.push(subscribe('chat_message', event => {
+    if (!initialized || !event.message?.id || event.projectType !== props.projectType || event.projectId !== String(props.projectId)) return
+    const isNew = !messages.value.some(row => row.id === event.message.id)
+    const follow = atBottom() && props.active
+    merge([event.message])
+    if (!isDirect.value && event.message.mentions?.some(mention => !group.members.some(member => member.id === mention.mentionedUserId))) {
+      memberFreshness.invalidate()
+      void groupRefresh.schedule()
+    }
+    if (follow) nextTick(() => bottom())
+    else if (isNew) pendingNew.value += 1
+    if (props.active && document.hasFocus()) scheduleRead()
+  }))
+  const recoverRealtime = () => {
+    messageFreshness.invalidate(); memberFreshness.invalidate()
+    if (initialized) foreground(true)
+  }
+  cleanup.push(subscribe('connected', recoverRealtime), subscribe('chat_realtime_recovered', recoverRealtime))
+  cleanup.push(subscribe('chat_remote_message_changed', event => {
+    if (event.projectType === props.projectType && event.projectId === String(props.projectId)) void messageRefresh.schedule()
+  }))
+  cleanup.push(subscribe('chat_message_acknowledgement', event => {
+    if (event.projectType === props.projectType && event.projectId === String(props.projectId)) {
+      messageFreshness.invalidate()
+      void scheduleFullSync()
+    }
+  }))
   document.addEventListener('visibilitychange', foreground); window.addEventListener('focus', foreground)
   window.addEventListener('resize', closeMention)
   await initializeConversation()
 })
-function retryLoad(){ return initialized ? search() : initializeConversation() }
-function initializeConversation(){
-  if(startupPending)return startupPending
-  startupPending=(async()=>{
-    loading.value=true;error.value=''
-    try{
-      if(!isDirect.value){
-        const controller=new AbortController();startupController=controller
-        await chatLoadDeadline(()=>annotationChatRequest(props.projectId,'start',{method:'post',signal:controller.signal}),controller)
-      }
-      if(disposed)return
-      await Promise.all([loadGroup(),search()])
-      if(disposed)return
-      initialized=true;resolveReady()
-      if(props.targetMessageId)await locate(props.targetMessageId)
-      if(!disposed && !syncTimer)syncTimer=setInterval(()=>{sync();scheduleRead()},12000)
-    }catch(e){if(!disposed)error.value=detail(e);resolveReady()}
-    finally{if(!disposed)loading.value=false;startupPending=null}
-  })()
-  return startupPending
-}
-const draft=useChatDraft(computed(()=>[props.projectType,props.projectId]),()=>({content:content.value,contentJson:contentJson.value,mentionIds:mentionIds.value,replyTo:replyTo.value,automaticQuoteMention:automaticQuoteMention.value,files:draftFiles(files.value),retryPayload:retryPayload.value}),data=>{content.value=data.content;contentJson.value=data.contentJson||null;mentionIds.value=data.mentionIds||[];replyTo.value=data.replyTo||null;automaticQuoteMention.value=data.automaticQuoteMention||null;files.value=data.files||[];retryPayload.value=data.retryPayload||null})
+const draft = useChatDraft(
+  computed(() => [props.projectType, props.projectId]),
+  () => ({ content: content.value, contentJson: contentJson.value, mentionIds: mentionIds.value, replyTo: replyTo.value, automaticQuoteMention: automaticQuoteMention.value,
+    files: draftFiles(files.value), images: draftImages(pendingImages), retryPayload: retryPayload.value }),
+  data => {
+    imageQueue.clear()
+    files.value.forEach(row => row.controller?.abort())
+    content.value = data.content
+    contentJson.value = data.contentJson || null
+    mentionIds.value = data.mentionIds || []
+    replyTo.value = data.replyTo || null
+    automaticQuoteMention.value = data.automaticQuoteMention || null
+    files.value = data.files || []
+    pendingImages.push(...(data.images || []))
+    retryPayload.value = data.retryPayload || null
+  },
+)
 onBeforeUnmount(() => {
   window.removeEventListener('chat-topic-message-changed', topicChanged)
+  files.value.forEach(row => row.controller?.abort())
+  imageQueue.clear()
   disposed = true; ++generation; startupController?.abort(); groupController?.abort(); searchController?.abort(); clearTimeout(searchTimer); clearTimeout(readTimer); clearInterval(syncTimer)
+  messageRefresh.stop(); groupRefresh.stop()
   cancelLocate(); resolveReady()
   unwatch?.(); cleanup.forEach(fn => fn()); observer?.disconnect()
   document.removeEventListener('visibilitychange', foreground); window.removeEventListener('focus', foreground)
@@ -508,7 +837,7 @@ onBeforeUnmount(() => {
 })
 function openSearch() { searchOpen.value = !searchOpen.value }
 function onSearchLocate(messageId) { return locate(messageId) }
-provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, draft, props, interactions, messages, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, screenshotUploading, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError, isDirect })
+provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
 defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:files=>{if(props.active)addFiles(files)} })
 </script>
 
@@ -516,8 +845,7 @@ defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addF
 <style>
 .el-overlay:has(.chat-confirm-message-box){z-index:100001!important}
 .annotation-members-popover{max-width:calc(100vw - 32px)!important;max-height:min(560px,calc(100vh - 120px));overflow-y:auto}
-/* 邀请用户的下拉层留在参与人弹窗内，弹窗不能裁切下拉选项。 */
-.annotation-members-popover.annotation-participants-popover{overflow:visible}
+
 </style>
 <style scoped>
 .chat-timeline-area{position:relative;display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
@@ -529,7 +857,7 @@ defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addF
 </style>
 
 <style scoped>
-.group-toolbar--header{padding:0;border:0;flex-wrap:nowrap;gap:2px;align-items:center;background:transparent}.group-toolbar--header .el-button{width:28px;height:28px;padding:4px;margin:0}.group-toolbar--header .group-participants{width:auto;gap:2px}.group-toolbar--header .group-member-count{margin:0;font-size:10px;padding:0 3px}.chat-file-drop{position:absolute;inset:8px;z-index:30;display:grid;place-items:center;pointer-events:none;border:2px dashed var(--color-primary);border-radius:12px;background:rgb(241 245 249 / 95%);color:var(--color-primary);font-size:15px}.group-mention-jump{top:8px}
+.group-toolbar--header{padding:0;border:0;flex-wrap:nowrap;gap:2px;align-items:center;background:transparent}.group-toolbar--header .el-button{width:var(--chat-control-h,32px);height:var(--chat-control-h,32px);padding:0;margin:0}.group-toolbar--header .group-participants{width:auto;gap:2px}.group-toolbar--header .group-member-count{margin:0;font-size:10px;padding:0 3px}.chat-file-drop{position:absolute;inset:8px;z-index:30;display:grid;place-items:center;pointer-events:none;border:2px dashed var(--color-primary);border-radius:12px;background:rgb(241 245 249 / 95%);color:var(--color-primary);font-size:15px}.group-mention-jump{top:8px}
 </style>
 
 <style scoped>.group-toolbar--menu .el-button{width:100%;height:34px;min-height:34px;padding:8px 10px;justify-content:flex-start}.group-toolbar--menu .group-participants{width:100%;gap:10px}.group-toolbar--menu .group-member-count{margin-left:auto}.group-toolbar--menu .group-follow.is-following{color:#526781}</style>

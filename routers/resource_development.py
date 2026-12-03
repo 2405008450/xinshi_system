@@ -1,5 +1,6 @@
 """资源开拓 API；联系方式、截图和写入权限均由服务端控制。"""
 from datetime import date
+from functools import lru_cache
 import json
 from io import BytesIO
 from uuid import UUID, uuid4
@@ -16,20 +17,31 @@ from routers.auth import get_current_user, require_any_permission
 from resource_development_models import DevelopmentAction as Action, DevelopmentOption as Option, DevelopmentRecord as Record, DevelopmentScreenshot as Screenshot, DevelopmentWork as Work
 from resource_development_schemas import CustomFieldWrite, GroupActionWrite, LanguageWrite, OptionWrite, RecordWrite, WorkWrite
 from resource_development_custom_fields import account_columns
-from resource_development_service import active_user, audit, check_revision, duplicates, filtered_records, is_admin, lock_writes, owns, previous_workday, refresh_draft, require_owner, save_record, save_work, serialize_record, snapshot, work_result
+from resource_development_service import active_user, audit, check_revision, duplicates, filtered_records, is_admin, lock_writes, option, owns, previous_workday, refresh_draft, require_owner, save_record, save_work, serialize_record, snapshot, user_name, work_result, require_daily_editor, protect_restricted_record
 from permission_service import user_has_permission
 from resource_development_service import can_delegate, can_delete_record
 from routers.resource_arrangements import router as arrangement_router
 from routers.resource_channels import router as channel_router
 from resource_channel_schemas import ChannelWrite
 from resource_channel_service import arrangement_platforms, save_channel, save_description
+from resource_development_import_preview import preview_workbook
 
 
 router = APIRouter(prefix="/resource-development", tags=["resource_development"],
-                   dependencies=[Depends(require_any_permission("talents:read", "talents:write", "translators:read", "translators:write", "resource_development:delegate"))])
+                   dependencies=[Depends(get_current_user)])
 write = Depends(require_any_permission("talents:write", "translators:write", "resource_development:delegate"))
 router.include_router(arrangement_router)
 router.include_router(channel_router)
+
+
+@router.post("/import-preview", dependencies=[write])
+async def import_preview(file: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(get_current_user)):
+    if not can_delegate(db, user):
+        raise HTTPException(403, "仅资源开拓代录人员可预览批量导入")
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(422, "请选择 .xlsx 文件")
+    content = await file.read(10 * 1024 * 1024 + 1)
+    return preview_workbook(content, db)
 
 
 @router.get("/options")
@@ -42,7 +54,8 @@ def options(db: Session = Depends(get_db), user=Depends(get_current_user)):
             "user_id": str(user.id), "is_admin": is_admin(db, user),
             "custom_account_fields": account_columns(db),
             "can_delegate": can_delegate(db, user),
-            "can_write": can_delegate(db, user) or user_has_permission(db, user.id, "talents:write") or user_has_permission(db, user.id, "translators:write"),
+            "can_write": bool(user.is_active),
+            "can_configure": can_delegate(db, user) or user_has_permission(db, user.id, "talents:write") or user_has_permission(db, user.id, "translators:write"),
             "default_date": business_now().date().isoformat()}
 
 
@@ -153,13 +166,15 @@ def days(params=Depends(filters), skip: int = Query(0, ge=0), limit: int = Query
     total = db.query(func.count()).select_from(dates).scalar()
     selected = db.query(dates.c.work_date).order_by(dates.c.work_date.desc()).offset(skip).limit(limit).all()
     result = []
+    delegate = can_delegate(db, user)
+    name_lookup = lru_cache(maxsize=None)(lambda user_id: user_name(db, user_id))
     for (day,) in selected:
         counts = dict(q.filter(Record.work_date == day).with_entities(Record.owner_id, func.count(Record.id)).group_by(Record.owner_id).all())
         if include_work:
             for (owner,) in works.filter(Work.work_date == day).with_entities(Work.owner_id):
                 counts.setdefault(owner, 0)
         result.append({"date": day, "count": sum(counts.values()), "people": [
-            {**work_result(db, user, day, owner), "count": count} for owner, count in counts.items()]})
+            {**work_result(db, user, day, owner, delegate=delegate, name_lookup=name_lookup), "count": count} for owner, count in counts.items()]})
     return {"items": result, "total": total}
 
 
@@ -167,11 +182,15 @@ def days(params=Depends(filters), skip: int = Query(0, ge=0), limit: int = Query
 def records(params=Depends(filters), skip: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
             db: Session = Depends(get_db), user=Depends(get_current_user)):
     q = filtered_records(db, user, **params)
-    return {"items": [serialize_record(db, user, row) for row in q.order_by(Record.work_date.desc(), Record.updated_at.desc(), Record.id.desc()).offset(skip).limit(limit)],
+    delegate, admin = can_delegate(db, user), is_admin(db, user)
+    name_lookup = lru_cache(maxsize=None)(lambda user_id: user_name(db, user_id))
+    option_lookup = lru_cache(maxsize=None)(lambda option_id, kind: option(db, option_id, kind))
+    return {"items": [serialize_record(db, user, row, delegate=delegate, admin=admin, name_lookup=name_lookup, option_lookup=option_lookup)
+                     for row in q.order_by(Record.work_date.desc(), Record.updated_at.desc(), Record.id.desc()).offset(skip).limit(limit)],
             "total": q.count()}
 
 
-@router.get("/record-duplicates", dependencies=[write])
+@router.get("/record-duplicates")
 def check_record_name_duplicates(full_name: str = Query(..., min_length=1, max_length=255),
                                  skip: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
                                  db: Session = Depends(get_db), user=Depends(get_current_user)):
@@ -179,16 +198,16 @@ def check_record_name_duplicates(full_name: str = Query(..., min_length=1, max_l
     return record_name_duplicates(db, user, full_name, skip, limit)
 
 
-@router.post("/duplicates", dependencies=[write])
+@router.post("/duplicates")
 def check_duplicates(payload: RecordWrite, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    require_owner(db, user, payload.owner_id)
+    require_daily_editor(user)
     row = db.get(Record, payload.id)
-    if row:
-        require_owner(db, user, row.owner_id)
+    payload = protect_restricted_record(db, user, payload, row)
+    # 查重结果只含档案名称、编号和匹配字段，不返回任何联系方式。
     return {"items": duplicates(db, payload.full_name, payload.phone, payload.wechat)}
 
 
-@router.post("/records", dependencies=[write])
+@router.post("/records")
 def write_record(payload: RecordWrite, db: Session = Depends(get_db), user=Depends(get_current_user)):
     row = save_record(db, user, payload)
     db.commit()
@@ -203,7 +222,7 @@ def read_record(record_id: UUID, db: Session = Depends(get_db), user=Depends(get
     return serialize_record(db, user, row, True)
 
 
-@router.post("/records/{record_id}/group-actions", dependencies=[write])
+@router.post("/records/{record_id}/group-actions")
 def write_group_action(record_id: UUID, payload: GroupActionWrite, db: Session = Depends(get_db), user=Depends(get_current_user)):
     from resource_development_service import GROUP_STATUSES, group_action_date, progress_status
     from resource_development_models import DevelopmentLanguage
@@ -211,7 +230,7 @@ def write_group_action(record_id: UUID, payload: GroupActionWrite, db: Session =
     row = db.get(Record, record_id)
     if not row:
         raise HTTPException(404, "开拓记录不存在")
-    require_owner(db, user, row.owner_id)
+    require_daily_editor(user)
     if payload.status not in GROUP_STATUSES[payload.channel]:
         raise HTTPException(422, "请选择该群类型支持的状态")
     existing = db.get(Action, payload.id)
@@ -256,7 +275,7 @@ def read_work(work_date: date, owner_id: UUID, db: Session = Depends(get_db), us
     return work_result(db, user, work_date, owner_id)
 
 
-@router.put("/work", dependencies=[write])
+@router.put("/work")
 def write_work(payload: WorkWrite, db: Session = Depends(get_db), user=Depends(get_current_user)):
     row = save_work(db, user, payload)
     db.commit()

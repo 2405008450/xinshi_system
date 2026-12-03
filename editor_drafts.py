@@ -3,7 +3,7 @@ import json
 import re
 from typing import Any
 from uuid import UUID
-from sqlalchemy import DateTime,ForeignKey,Integer,String
+from sqlalchemy import JSON, DateTime,ForeignKey,Integer,String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped,mapped_column
 from pydantic import BaseModel,Field,model_validator
@@ -24,7 +24,7 @@ class EditorDraft(Base):
     user_id: Mapped[UUID]=mapped_column(ForeignKey('app_user.id',ondelete='CASCADE'),primary_key=True)
     namespace: Mapped[str]=mapped_column(String(80),primary_key=True)
     draft_key: Mapped[str]=mapped_column(String(220),primary_key=True)
-    payload: Mapped[Any]=mapped_column(JSONB,nullable=True)
+    payload: Mapped[Any]=mapped_column(JSONB().with_variant(JSON(), 'sqlite'),nullable=True)
     revision: Mapped[int]=mapped_column(Integer,nullable=False)
     updated_at: Mapped[Any]=mapped_column(DateTime(timezone=True),nullable=False)
 

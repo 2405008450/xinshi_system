@@ -8,8 +8,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import ForeignKey
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from chat_time import now as push_subscription_now
 from project_roles import PROJECT_ROLE_DEFINITIONS
-
+from sqlalchemy import Column, ForeignKey
 class Base(DeclarativeBase):
     pass
 
@@ -368,25 +369,25 @@ class Translator(Base):
     translator_code: Mapped[Optional[str]] = mapped_column(String(50))
     translator_name: Mapped[str] = mapped_column(String(255), nullable=False)
     cooperation_type: Mapped[Optional[str]] = mapped_column(String(50))
-    contact_info: Mapped[Optional[str]] = mapped_column(String(255))
+    contact_info: Mapped[Optional[str]] = mapped_column(String(500))
     translation_type: Mapped[Optional[str]] = mapped_column(String(255))
     interpretation_level: Mapped[Optional[str]] = mapped_column(String(20))
-    quality_score: Mapped[Optional[str]] = mapped_column(String(10))
-    direction: Mapped[Optional[str]] = mapped_column(String(20))
+    quality_score: Mapped[Optional[str]] = mapped_column(String(50))
+    direction: Mapped[Optional[str]] = mapped_column(String(50))
     default_priority: Mapped[Optional[int]] = mapped_column(server_default=text('0'))
     schedule_remarks: Mapped[Optional[str]] = mapped_column(Text)
     # 扩展字段
-    languages: Mapped[Optional[str]] = mapped_column(String(255))
-    gender: Mapped[Optional[str]] = mapped_column(String(10))
-    height: Mapped[Optional[str]] = mapped_column(String(20))
-    appearance: Mapped[Optional[str]] = mapped_column(String(100))
-    nationality: Mapped[Optional[str]] = mapped_column(String(50))
-    ethnicity: Mapped[Optional[str]] = mapped_column(String(50))
+    languages: Mapped[Optional[str]] = mapped_column(String(500))
+    gender: Mapped[Optional[str]] = mapped_column(String(20))
+    height: Mapped[Optional[str]] = mapped_column(String(50))
+    appearance: Mapped[Optional[str]] = mapped_column(String(255))
+    nationality: Mapped[Optional[str]] = mapped_column(String(100))
+    ethnicity: Mapped[Optional[str]] = mapped_column(String(100))
     phone: Mapped[Optional[str]] = mapped_column(String(50))
     phone2: Mapped[Optional[str]] = mapped_column(String(50))
-    email1: Mapped[Optional[str]] = mapped_column(String(100))
-    email2: Mapped[Optional[str]] = mapped_column(String(100))
-    resume_path: Mapped[Optional[str]] = mapped_column(String(500))
+    email1: Mapped[Optional[str]] = mapped_column(String(255))
+    email2: Mapped[Optional[str]] = mapped_column(String(255))
+    resume_path: Mapped[Optional[str]] = mapped_column(Text)
     other_contact: Mapped[Optional[str]] = mapped_column(String(255))
     overdue_count: Mapped[Optional[int]] = mapped_column(server_default=text('0'))
     overall_rating: Mapped[Optional[str]] = mapped_column(Text)
@@ -1020,6 +1021,7 @@ class ChatProjectMessage(Base):
     recalled_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime)
     recalled_by: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     recall_label: Mapped[Optional[str]] = mapped_column(String(500))
+    edited_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime)
     annotation_project: Mapped[Optional['AnnotationProject']] = relationship('AnnotationProject', back_populates='chat_messages')
     sender: Mapped[Optional['AppUser']] = relationship('AppUser', back_populates='chat_sent_messages')
     mentions: Mapped[list['ChatProjectMention']] = relationship('ChatProjectMention', back_populates='message', cascade='all, delete-orphan')
@@ -1386,3 +1388,14 @@ class FinancePayment(Base):
     # Relationships
     finance_record: Mapped['FinanceRecord'] = relationship('FinanceRecord', back_populates='payments')
     confirmer: Mapped[Optional['AppUser']] = relationship('AppUser', foreign_keys=[confirmed_by])
+
+# 浏览器推送订阅按账号隔离。
+class PushSubscription(Base):
+    __tablename__ = "push_subscription"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False, index=True)
+    endpoint = Column(Text, nullable=False)
+    p256dh = Column(String(255), nullable=False)
+    auth = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=push_subscription_now)

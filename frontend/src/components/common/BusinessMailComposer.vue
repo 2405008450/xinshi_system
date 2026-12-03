@@ -5,9 +5,11 @@
     width="min(820px, calc(100vw - 32px))"
     top="5vh"
     class="business-mail-dialog"
+    :before-close="done => { if (!sending && !imageUploading) done() }"
     :close-on-click-modal="false"
   >
-    <div v-loading="loading" class="mail-composer-body">
+    <div v-if="!loading && !latestPreviewReady"><el-button @click="loadPreview">重新加载邮件预览</el-button></div>
+    <div v-show="loading || latestPreviewReady" v-loading="loading" class="mail-composer-body" data-auto-draft="off" :inert="sending">
       <el-alert v-if="linkedChatMailId" title="邮件已发送成功，会话尚未完成；可重试会话，无需再次发送邮件。" type="warning" :closable="false" />
       <el-alert
         v-if="preview.blocking_reasons?.length"
@@ -86,9 +88,11 @@
           :closable="false"
           show-icon
         />
+        <MailDraftRestoredAlert :saved-at="mailDraft.restoredAt.value" :written-at="mailDraft.savedAt.value || ''" :disabled="loading || sending" @reset="resetMailDraft" />
         <el-form-item label="邮件正文" required>
           <MailBodyEditor
             ref="bodyEditorRef"
+            retain-draft-images
             v-model="form.body"
             v-model:html-value="form.bodyHtml"
             :images="form.inlineImages"
@@ -107,7 +111,7 @@
       </div>
     </div>
     <template #footer>
-      <el-button :disabled="sending" @click="visible = false">取消</el-button>
+      <el-button :disabled="sending || imageUploading" @click="visible = false">取消</el-button>
       <el-button v-if="linkedChatMailId" type="primary" :loading="sending" @click="retryLinkedChat">重试会话</el-button>
       <el-button
         v-if="latestFailedMail"
@@ -130,6 +134,8 @@ import * as mailApi from '@/api/businessMails'
 import * as userApi from '@/api/users'
 import { formatDateTimeMinute as formatDateTime } from '@/utils/dateTime'
 import InternalMailRecipientSelector from '@/components/common/InternalMailRecipientSelector.vue'
+import MailDraftRestoredAlert from '@/components/common/MailDraftRestoredAlert.vue'
+import { useMailDraftCache, projectMailDraftKey, validDraftRecipients } from '@/composables/useMailDraftCache'
 import MailBodyEditor from '@/components/common/MailBodyEditor.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 
@@ -150,6 +156,7 @@ const emit = defineEmits(['update:modelValue', 'sent'])
 const router = useRouter()
 const visible = computed({ get: () => props.modelValue, set: (value) => emit('update:modelValue', value) })
 const loading = ref(false)
+const latestPreviewReady = ref(false)
 const sending = ref(false)
 const linkedChatMailId=ref('')
 const preview = reactive({
@@ -178,9 +185,20 @@ const statusLabel = (value) => ({ sent: '已发送', failed: '发送失败', pen
 const makeIdempotencyKey = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
 const openProfile = () => { visible.value = false; router.push('/profile') }
 
+const mailDraft = useMailDraftCache(() => ElMessage.warning('本机邮件草稿保存失败，请保留当前窗口并复制正文'))
+const mailFields = () => ({ toUserIds: form.toUserIds, ccUserIds: form.ccUserIds, subject: form.subject, body: form.body, bodyHtml: form.bodyHtml, inlineImages: form.inlineImages })
+let mailPreviewRequestId = 0
+const resetMailDraft = async () => {
+  mailDraft.clear()
+  await loadPreview()
+}
 const loadPreview = async () => {
   if (!props.projectId) return
+  const requestId = ++mailPreviewRequestId
+  mailDraft.pause()
   loading.value = true
+  preview.can_send = false
+  latestPreviewReady.value = false
   try {
     const [mailPreview, users, groups, rows] = await Promise.all([
       mailApi.previewProjectMail({ project_type: props.projectType, project_id: props.projectId, emergency_notice:props.emergencyNotice,source:props.statusChangeId?{status_change_id:props.statusChangeId}:{} }),
@@ -188,6 +206,7 @@ const loadPreview = async () => {
       mailApi.getAvailableMailGroups(),
       mailApi.getProjectMailHistory({ project_type: props.projectType, project_id: props.projectId }),
     ])
+    if (requestId !== mailPreviewRequestId || !visible.value) return
     Object.assign(preview, mailPreview)
     form.toUserIds = mailPreview.to_users.map((item) => item.user_id)
     form.ccUserIds = mailPreview.cc_users.map((item) => item.user_id)
@@ -195,14 +214,17 @@ const loadPreview = async () => {
     form.body = mailPreview.body || ''
     form.bodyHtml = mailPreview.body_html || ''
     form.inlineImages = mailPreview.inline_images || []
+    const draft = mailDraft.track(projectMailDraftKey(props.projectType, props.projectId), mailFields, mailFields())
     availableUsers.value = (users || []).filter((item) => item.is_active && item.email)
+    if (draft) Object.assign(form, draft.fields, validDraftRecipients(draft.fields, availableUsers.value))
     recipientGroups.value = groups || []
     history.value = rows || []
+    latestPreviewReady.value = true
     linkedChatMailId.value=history.value.find(item=>item.status==='sent'&&item.project_chat_error)?.id||''
   } catch (error) {
-    ElMessage.error(error.detail || '加载邮件预览失败')
+    if (requestId === mailPreviewRequestId) ElMessage.error(error.detail || '加载邮件预览失败')
   } finally {
-    loading.value = false
+    if (requestId === mailPreviewRequestId) loading.value = false
   }
 }
 
@@ -241,6 +263,7 @@ const submitMail = async () => {
       translation_chat_audience:props.translationChatAudience,
     })
     if (result.status === 'sent') {
+      mailDraft.clear()
       bodyEditorRef.value?.markImagesSaved()
       if(result.project_chat_error||result.translation_chat_error)ElMessage.warning('邮件已发送，会话发送未完成：'+(result.project_chat_error||result.translation_chat_error))
       else ElMessage.success(props.sendTranslationChat||props.sendProjectChat?'内部项目邮件及会话已发送':'内部项目邮件已发送')
@@ -258,7 +281,10 @@ const submitMail = async () => {
 }
 
 watch(visible, (isVisible, wasVisible) => {
-  if (!isVisible && wasVisible) bodyEditorRef.value?.cleanupDraftImages()
+  if (!isVisible && wasVisible) {
+    mailPreviewRequestId += 1
+    mailDraft.pause()
+  }
 })
 
 const retryFailedMail = async () => {

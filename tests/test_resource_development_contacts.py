@@ -1,3 +1,43 @@
+"""联系方式拆分防止渠道串列、占位词和第三方 ID 误入本人字段。"""
+from types import SimpleNamespace
+
+from resource_development_contacts import classify_contact
+from tools.reconcile_resource_development_contacts_20261026 import proposed_changes
+
+
+def test_labeled_xiaohongshu_stays_out_of_phone_and_wechat():
+    parsed = classify_contact("18724142714（小红书号）")
+    assert parsed["xiaohongshu"] == "18724142714"
+    assert parsed["phone"] == parsed["wechat"] == ""
+    old = SimpleNamespace(phone="18724142714", wechat="18724142714（小红书号）", xiaohongshu="")
+    changes, conflicts = proposed_changes(old, "18724142714（小红书号）", parsed)
+    assert not conflicts
+    assert changes["phone"]["after"] == ""
+    assert changes["wechat"]["after"] == ""
+    assert changes["xiaohongshu"]["after"] == "18724142714"
+
+
+def test_missing_and_third_party_are_not_person_contacts():
+    for raw in ("未提供", "他推的朋友id：dionvdam（陈大伟）"):
+        parsed = classify_contact(raw)
+        assert not any(parsed[field] for field in ("phone", "wechat", "xiaohongshu"))
+        assert parsed["other"] == raw
+
+
+def test_explicit_phone_and_wechat_split():
+    parsed = classify_contact("电话：15858725540微信：Ix0814xI")
+    assert parsed["phone"] == "15858725540"
+    assert parsed["wechat"] == "Ix0814xI"
+
+
+def test_existing_distinct_contact_is_kept():
+    parsed = classify_contact("JamieFromTheUK（小红书号）")
+    old = SimpleNamespace(phone="", wechat="existing_wechat", xiaohongshu="")
+    changes, conflicts = proposed_changes(old, "JamieFromTheUK（小红书号）", parsed)
+    assert not conflicts
+    assert "wechat" not in changes
+    assert changes["xiaohongshu"]["after"] == "JamieFromTheUK"
+
 """只使用隔离内存库验证扩展账号；不访问业务数据库。"""
 from datetime import date
 from types import SimpleNamespace
@@ -75,7 +115,7 @@ def test_options_default_is_current_hong_kong_date(monkeypatch):
     monkeypatch.setattr(router, 'user_has_permission', lambda *args: False)
     db = MagicMock()
     db.query.return_value.filter.return_value.order_by.return_value = []
-    result = router.options(db, SimpleNamespace(id=uuid4()))
+    result = router.options(db, SimpleNamespace(id=uuid4(), is_active=True))
     assert result['default_date'] == '2026-10-26'
 
 

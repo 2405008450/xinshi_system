@@ -1,8 +1,7 @@
 <template>
-  <el-popover v-model:visible="visible" trigger="click" placement="bottom-end" :width="760" popper-class="attendance-export-popover" @show="open">
+  <WindowPopover v-model:visible="visible" title="导出考勤记录" trigger="click" placement="bottom-end" :width="760" popper-class="attendance-export-popover" @show="open">
     <template #reference><el-button :loading="exporting">导出考勤（汇总＋明细）</el-button></template>
     <div class="attendance-export-content">
-      <h3>导出考勤记录</h3>
       <CollapsibleHint><p>按所选日期导出全部匹配记录，不受列表分页限制。部门、人员留空表示全体；同时选择时取交集。</p></CollapsibleHint>
       <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="日期范围" prop="dates"><el-date-picker :teleported="false" v-model="form.dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" /></el-form-item>
@@ -12,13 +11,14 @@
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <div class="attendance-export-actions"><el-button :disabled="exporting" @click="reset">清空部门及人员</el-button><el-button @click="visible=false">关闭</el-button><el-button type="primary" :loading="exporting" :disabled="loading||!!directoryError" @click="download">导出 Excel</el-button></div>
     </div>
-  </el-popover>
+  </WindowPopover>
 </template>
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,reactive,ref} from 'vue'
 import {ElMessage} from 'element-plus'
+import WindowPopover from '@/components/common/WindowPopover.vue'
 import api from '@/api/index'
 import {exportAttendance} from '@/api/attendance'
 import {downloadBlob} from '@/utils/filePreview'
@@ -48,5 +48,5 @@ async function download(){
 }
 </script>
 <style>
-.attendance-export-popover{max-width:calc(100vw - 32px);box-sizing:border-box}.attendance-export-content{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.attendance-export-content h3{margin:0 0 8px}.attendance-export-content p{color:#64748b;line-height:1.6}.attendance-export-content .el-select,.attendance-export-content .el-date-editor{width:100%;box-sizing:border-box}.attendance-export-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.attendance-export-popover{max-width:calc(100vw - 32px);box-sizing:border-box}.attendance-export-content{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.attendance-export-content p{color:#64748b;line-height:1.6}.attendance-export-content .el-select,.attendance-export-content .el-date-editor{width:100%;box-sizing:border-box}.attendance-export-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 </style>

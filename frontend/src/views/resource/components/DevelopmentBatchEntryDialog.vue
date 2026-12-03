@@ -1,8 +1,7 @@
 <template>
   <DraggableFormDialog v-model="visible" width="min(1600px, calc(100vw - 32px))" top="5vh" append-to-body class="development-dialog development-batch-dialog" destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="beforeClose">
-    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" class="batch-entry-header" title="新增资源开拓 · 表格录入" placeholder="搜索字段或行号" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><el-button :disabled="saving" @click="languageDialogRef.open()">增加语言/方言</el-button><TableColumnSettings v-model="selectedFields" :settings-key="fieldSettingsKey" :columns="batchFields" :column-count="2" title="录入字段" hint="勾选显示字段；隐藏不会清空已填内容。保存时自动展开缺失的必填项。" @reset="resetFields" /></template></DialogFieldSearchHeader></template>
+    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" class="batch-entry-header" title="新增资源开拓 · 表格录入" placeholder="搜索字段或行号" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><el-button v-if="options.can_configure" :disabled="saving" @click="languageDialogRef.open()">增加语言/方言</el-button><TableColumnSettings v-model="selectedFields" :settings-key="fieldSettingsKey" :columns="batchFields" :column-count="2" title="录入字段" hint="勾选显示字段；隐藏不会清空已填内容。保存时自动展开缺失的必填项。" @reset="resetFields" /></template></DialogFieldSearchHeader></template>
     <div ref="bodyRef">
-      <p class="muted">每行一位资源；拖动表头左右调整字段顺序，拖动列边界拉宽或拉窄。方向键或 Tab 切换单元格，下拉框保留原有按键操作。点击该行右侧“复制”可选择新增行数；可删除任意未保存行。</p>
       <AppForm ref="formRef" :model="model" :disabled="saving" label-position="top" @submit.prevent>
         <div class="batch-grid-scroll">
           <table class="batch-grid" @keydown="handleTableArrowNavigation"><thead ref="columnHeaderRef"><tr><th class="batch-index">序号</th><th v-for="field in visibleFields" :key="field.key" :data-column-key="field.key" class="batch-field-header" title="拖动表头调整字段顺序" :style="{ minWidth: `${field.width}px` }">{{ field.label }}</th><th class="batch-row-actions">操作</th></tr></thead>
@@ -31,7 +30,7 @@
                 <el-form-item v-else :label="field.label" :prop="`rows.${index}.${field.key}`" :rules="field.required ? [{ required: true, whitespace: true, message: `请填写${field.label}`, trigger: 'change' }] : []">
                   <el-select v-if="field.type === 'platform'" v-model="row.platform_id" filterable><el-option-group v-for="group in categoryOptions" :key="group.value" :label="group.label"><el-option v-for="platform in platforms.filter(item => item.category === group.value)" :key="platform.id" :label="platform.name" :value="platform.id" /></el-option-group></el-select>
                   <el-date-picker v-else-if="field.type === 'date'" v-model="row.work_date" value-format="YYYY-MM-DD" :clearable="false" />
-                  <el-select v-else-if="field.type === 'owner'" v-model="row.owner_id" filterable :disabled="saving || !options.can_delegate"><el-option v-for="user in options.users" :key="user.id" :label="user.name" :value="user.id" /></el-select>
+                  <el-select v-else-if="field.type === 'owner'" v-model="row.owner_id" filterable :disabled="saving || !options.can_write"><el-option v-for="user in options.users" :key="user.id" :label="user.name" :value="user.id" /></el-select>
                   <el-select v-else-if="field.type === 'account'" v-model="row.account_id" clearable filterable @clear="row.account_id = null"><el-option v-for="account in accounts" :key="account.id" :label="account.name" :value="account.id" /></el-select>
                   <CompanyWechatAccountSelect v-else-if="field.type === 'friends'" v-model="row.friend_accounts" />
                   <el-select v-else-if="field.type === 'languages'" v-model="row.language_ids" multiple filterable><el-option v-for="language in options.languages" :key="language.id" :label="`${language.label}${language.language_type === 'dialect' ? '（方言）' : ''}`" :value="language.id" /></el-select>
@@ -43,8 +42,9 @@
           </table>
         </div>
       </AppForm>
+      <p class="muted batch-entry-help">每行一位资源。方向键或 Tab 切换单元格，下拉框保留原有按键操作。可复制或删除未保存行。保存后成功行移出，失败行保留供修改。</p>
     </div>
-    <template #footer><span class="muted">逐行保存；成功行移出，失败行保留内容供修改。</span><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :disabled="!model.rows.length" :loading="saving" @click="save">保存全部</el-button></template>
+    <template #footer><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :disabled="!model.rows.length" :loading="saving" @click="save">保存全部</el-button></template>
   </DraggableFormDialog>
   <DraggableFormDialog v-model="copyVisible" :title="`复制第 ${copySourceIndex + 1} 行`" width="min(420px, calc(100vw - 32px))" append-to-body destroy-on-close :close-on-click-modal="false">
     <AppForm ref="copyFormRef" :model="copyForm" label-position="top" @submit.prevent="confirmCopy">
@@ -65,7 +65,7 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { handleTableArrowNavigation } from '@/utils/tableArrowNavigation'
 import { developmentApi as api } from '@/api/resourceDevelopment'
 import { categoryOptions, progressChannels, progressStatuses, isGroupChannel, restoreDevelopmentBatch } from '@/utils/resourceDevelopment'
-import { entryFields, expandEntryContactKeys, newEntryRow, entryPayload, entryNeedsEnrollment, capabilityOptions } from '@/utils/developmentBatchEntry'
+import { entryFields, expandEntryContactKeys, newEntryRow, restoreEntryRow, entryPayload, entryNeedsEnrollment, capabilityOptions, saveEntryRow } from '@/utils/developmentBatchEntry'
 import DevelopmentResourceAccounts from './DevelopmentResourceAccounts.vue'
 import DevelopmentLanguageDialog from './DevelopmentLanguageDialog.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -111,6 +111,17 @@ watch(selectedFields, keys => {
 }, { deep: true })
 const visible = ref(false), saving = ref(false), bodyRef = ref(null), formRef = ref(null), languageDialogRef = ref(null)
 const model = reactive({ rows: [] })
+// 公共草稿恢复会直接替换整组行，渲染前先补齐旧草稿的行结构。
+watch(() => model.rows, rows => {
+  if (!Array.isArray(rows)) {
+    model.rows = [newEntryRow(props.options)]
+    return
+  }
+  rows.forEach((row, index) => {
+    const restored = restoreEntryRow(props.options, row)
+    if (restored !== row) rows[index] = restored
+  })
+}, { flush: 'sync' })
 const copyVisible = ref(false), copying = ref(false), copySourceId = ref(null), copyFormRef = ref(null), copyForm = reactive({ count: 1 })
 const copySourceIndex = computed(() => model.rows.findIndex(row => row.id === copySourceId.value))
 const copyLimit = computed(() => Math.max(0, 100 - model.rows.length))
@@ -165,6 +176,7 @@ async function save() {
   if (saving.value || !model.rows.length) return
   saving.value = true
   const savedIds = new Set()
+  const savedDates = new Map()
   try {
     // 隐藏不清空填写内容；保存时展开缺失的必填字段再统一校验、定位。
     const needed = batchFields.value.filter(field => field.required && model.rows.some(row => !String(row[field.key] || '').trim())).map(field => field.key)
@@ -180,15 +192,16 @@ async function save() {
           row._candidates = (await api.duplicates(payload)).items
           if (row._candidates.length && !row.link_person_id && (row._candidates.some(person => person.match_fields.some(field => ['phone', 'wechat'].includes(field))) || !row.duplicate_note.trim())) throw new Error('发现疑似重复人才，请关联已有档案或填写不是同一人的说明')
         }
-        await api.save(payload)
+        await saveEntryRow(api, row, props.options)
         savedIds.add(row.id)
+        savedDates.set(row.id, payload.work_date)
       } catch (error) {
         row._error = error.message || '保存失败，请修改后重试'
         if (error.rawDetail?.duplicates) row._candidates = error.rawDetail.duplicates
       }
     }
     model.rows = model.rows.filter(row => !savedIds.has(row.id))
-    if (savedIds.size) emit('saved')
+    if (savedIds.size) emit('saved', [...savedIds].map(id => ({ id, work_date: savedDates.get(id) })))
     if (model.rows.length) {
       ElMessage.warning(`成功 ${savedIds.size} 行，失败 ${model.rows.length} 行，请查看各行提示`)
       await nextTick(); await locateDialogFieldByLabel('资源姓名')
@@ -205,7 +218,13 @@ defineExpose({ open })
 .batch-field-header:active { cursor: grabbing; }
 .batch-entry-header :deep(.dialog-field-search-header__heading){flex:1 1 auto;min-width:0}
 .batch-entry-header :deep(.dialog-field-search-header__extra){margin-left:auto;margin-right:auto}
-@media(max-width:768px){.batch-entry-header :deep(.dialog-field-search-header__extra){margin-left:0;margin-right:0}}
+.batch-entry-help{margin:10px 0 0}
+:global(.el-dialog.development-batch-dialog > .el-dialog__body){padding-block:12px}
+@media(max-width:768px){
+  :global(.el-dialog.development-batch-dialog > .el-dialog__header){padding:32px 12px 8px}
+  .batch-entry-header{gap:8px;padding-right:0}
+  .batch-entry-header :deep(.dialog-field-search-header__extra){margin-left:0;margin-right:0}
+}
 .batch-grid-scroll{overflow:auto;max-height:60vh;border:1px solid var(--el-border-color)}
 .batch-grid{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:13px}
 .batch-grid th,.batch-grid td{padding:6px 8px;vertical-align:top;border-right:1px solid var(--el-border-color-lighter);border-bottom:1px solid var(--el-border-color-lighter);background:var(--el-bg-color)}

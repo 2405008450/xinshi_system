@@ -14,7 +14,7 @@
         <div class="annotation-favorites-search" data-auto-draft="off"><el-input v-model="favoritesKeyword" clearable placeholder="搜索收藏的项目名称、订单号或会话" aria-label="搜索收藏项目" @keyup.enter="searchFavorites" /><el-button @click="searchFavorites">查询</el-button><el-button @click="resetRememberedFilters(); searchFavorites()">重置</el-button></div>
         <div class="favorite-list-tools"><small v-if="favoriteTab==='projects'">拖动类型调整顺序，或点击“置前”</small><el-button v-if="favoriteTab==='projects' && canReadProjects" link @click="favoritesVisible=false; recoveryVisible=true">恢复已移除的项目</el-button></div>
         <p v-if="error" role="alert">{{ error }} <el-button link @click="refresh">重试</el-button></p>
-        <div class="annotation-favorites-list"><el-empty v-if="!error && !filteredFavorites.length" :description="appliedKeyword ? '没有匹配的收藏' : '点击「加入收藏」选择项目或会话'" :image-size="45" /><ChatFavoriteGroups :groups="groups" :sortable="favoriteTab==='projects'" :searching="!!appliedKeyword" @open="open" @remove="removeFavorite" @move-type="moveType" /></div>
+        <div class="annotation-favorites-list"><el-empty v-if="!error && !filteredFavorites.length" :description="appliedKeyword ? '没有匹配的收藏' : '点击「加入收藏」选择项目或会话'" :image-size="45" /><ChatFavoriteGroups :groups="groups" :sortable="favoriteTab==='projects'" :searching="!!appliedKeyword" @open="open" @remove="removeFavorite" @navigate="locateProject" @move-type="moveType" /></div>
         <div class="annotation-favorites-paging"><ChatListPagination v-model:page="favoritesPage" v-model:page-size="favoritesPageSize" :total="filteredFavorites.length" :teleported="false" /><p role="status">{{ filteredFavorites.length ? `当前显示第 ${(favoritesPage-1)*favoritesPageSize+1}–${Math.min(favoritesPage*favoritesPageSize,filteredFavorites.length)} 条，共 ${filteredFavorites.length} 条` : '共 0 条' }}</p></div>
       </template></div>
     </el-popover>
@@ -28,6 +28,7 @@ const resetRememberedFilters = useFilterSessionReset("components/chat/Annotation
 
 
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import {Star} from '@element-plus/icons-vue'
 import ChatAnnotationProjectPicker from './ChatAnnotationProjectPicker.vue'
@@ -46,6 +47,7 @@ import {sessionFolderNodes} from '@/utils/chatSessionFolders'
 import {favoriteTabs,favoriteClassification,favoriteProjectDate,favoriteGroups,normalizeFavoriteTypeOrder,isSessionFavorite} from '@/utils/chatFavorites'
 defineProps({menuLayout:Boolean})
 const emit=defineEmits(['conversation-opened','navigate'])
+const router=useRouter()
 const {openChat}=useProjectChatDock(),{sessions,refresh,setFavorite,busy:favoriteBusy}=useChatFavorites()
 const {mentionTotal,error}=useAnnotationFollowed(),{categories}=useChatSessionCategories()
 const nodes=computed(()=>sessionFolderNodes(categories.items,{technicalAccess:categories.technicalAccess}))
@@ -81,7 +83,8 @@ watch(()=>candidateItems.value.length,total=>candidatePage.value=Math.min(candid
 watch(favoriteTab,()=>{favoritesKeyword.value='';searchFavorites();candidateKeyword.value='';searchCandidates();candidateVisible.value=false})
 function moveType(type,before){const values=typeOrder.value.filter(id=>id!==type);values.splice(before?Math.max(0,values.indexOf(before)):0,0,type);typeOrder.value=values;favoritesPage.value=1;try{localStorage.setItem(orderKey,JSON.stringify(values))}catch{}}
 function toggleFavorites(event){favoritesZ.value=chatOverlayZIndex(event.currentTarget);favoritesVisible.value=!favoritesVisible.value}
-function open(row){openChat({projectId:row.projectId,projectType:row.projectType,title:row.title,subtitle:row.subtitle});favoritesVisible.value=false;emit('conversation-opened')}
+function open(item){openChat({projectId:item.projectId,projectType:item.projectType || 'annotation',title:item.title,subtitle:item.subtitle || item.orderNo});favoritesVisible.value=false;emit('conversation-opened')}
+function locateProject(item){favoritesVisible.value=false;emit('navigate');return router.push({path:'/annotation-details',query:{projectId:item.projectId,tab:'chat'}})}
 function openMessage(row){openChat({projectId:row.projectId,projectType:row.projectType,title:row.title,subtitle:row.subtitle,messageId:row.messageId});favoritesVisible.value=false;emit('conversation-opened')}
 function openProjectPicker(){candidateVisible.value=false;favoritesVisible.value=false;projectPickerVisible.value=true}
 async function addFavorite(row){try{await setFavorite(row,true);ElMessage.success('已加入收藏')}catch(e){ElMessage.error(e.detail||e.message||'加入收藏失败，请重试')}}

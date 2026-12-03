@@ -1,5 +1,6 @@
 """技术任务会话复用讨论消息，部门权限覆盖目录、成员和历史检索。"""
 from uuid import UUID, uuid4
+from chat_catalog_read import catalog_cached
 from fastapi import HTTPException
 from sqlalchemy import DateTime, ForeignKey, Uuid, inspect
 from sqlalchemy.orm import mapped_column
@@ -19,6 +20,7 @@ class TaskConversation(Base):
     created_by = mapped_column(Uuid, ForeignKey('app_user.id'), nullable=False)
     created_at = mapped_column(DateTime(timezone=True), nullable=False, default=now)
 
+@catalog_cached
 def ready(db): return inspect(db.connection()).has_table(TaskConversation.__tablename__)
 
 def can_access(db,user): return isinstance(user,AppUser) and tasks.can_enter(db,user)
@@ -27,12 +29,16 @@ def require_category_access(db,user,category_id):
     if category_id is not None and UUID(str(category_id)) in restricted_ids(db) and not can_access(db,user):
         raise HTTPException(403,'技术/开发项目仅开发/IT部可访问')
 
+@catalog_cached
 def restricted_ids(db):
+    from chat_session_category_service import all_categories, all_folders
     ids={UUID(ROOT_ID)}
-    if inspect(db.connection()).has_table(Folder.__tablename__):
-        locations=db.query(Folder).all()
-        for _ in range(3): ids.update(row.category_id for row in locations if row.parent_key in {str(uid) for uid in ids})
-    if inspect(db.connection()).has_table(Category.__tablename__): ids.update(uid for uid, in db.query(Category.id).filter(Category.name==GENERAL_NAME))
+    locations=all_folders(db)
+    if locations:
+        for _ in range(3):
+            id_strs={str(uid) for uid in ids}
+            ids.update(UUID(cid) for cid, parent_key in locations.items() if parent_key in id_strs)
+    ids.update(row.id for row in all_categories(db) if row.name==GENERAL_NAME)
     if ready(db): ids.update(uid for uid, in db.query(TaskConversation.room_id))
     return ids
 
@@ -40,11 +46,18 @@ def eligible(db):
     from organization_service import department_condition
     return db.query(AppUser).filter(AppUser.is_active.is_(True), AppUser.is_deleted.is_(False),department_condition(db,tasks.TECHNICAL_DEPARTMENTS))
 
-def specs(db):
+@catalog_cached
+def specs(db, room_ids=None):
     if not ready(db): return {}
+    query = db.query(TaskConversation, tasks.DevelopmentTask).join(tasks.DevelopmentTask, tasks.DevelopmentTask.id == TaskConversation.task_id)
+    if room_ids is not None:
+        query = query.filter(TaskConversation.room_id.in_(room_ids))
+    rows = query.all()
+    if not rows:
+        return {}
     from technical_task_management import numbers
     task_numbers=numbers(db)
-    return {str(link.room_id):dict(id=str(link.room_id),name=f"{task_numbers.get(task.id,'')} · {task.name}"[:80],parent_key=ROOT_ID,technical_task_id=str(task.id)) for link,task in db.query(TaskConversation,tasks.DevelopmentTask).join(tasks.DevelopmentTask,tasks.DevelopmentTask.id==TaskConversation.task_id)}
+    return {str(link.room_id):dict(id=str(link.room_id),name=f"{task_numbers.get(task.id,'')} · {task.name}"[:80],parent_key=ROOT_ID,technical_task_id=str(task.id)) for link,task in rows}
 
 def snapshots(db):
     if not ready(db): return {}

@@ -55,16 +55,16 @@ def test_parent_counts_include_direct_simple_requirements_without_overwriting_ch
   db.add(WordCountMetric(id=uuid4(),sub_order_id=child.id,dimension='company',metric_type='words',count_value=count))
  db.commit()
  result=service.create_requirement(db,root.id,payload(root,member,word_count_matrix={'company':{'words':5}}),actor)
- assert result['word_count_matrix']['company']['words']==35
+ assert result['word_count_matrix']['company']['words']==9005
  from translation_finance_audit import history
  audit=history(db,root.id)['items'][0]
- assert audit['before']['word_count_cells'][0]['value']==30
- assert audit['after']['word_count_cells'][0]['value']==35
+ assert audit['before']['word_count_cells'][0]['value']==9000
+ assert audit['after']['word_count_cells'][0]['value']==9005
  import crud
- crud._attach_word_count_matrices(db,projects=[root]);assert root.word_count_matrix['company']['words']==35
- assert get_word_count_matrix(db,'project',root.id)['company']['words']==35
+ crud._attach_word_count_matrices(db,projects=[root]);assert root.word_count_matrix['company']['words']==9005
+ assert get_word_count_matrix(db,'project',root.id)['company']['words']==9005
  patch_word_count_matrix(db,'suborder',children[0].id,WordCountMatrixPatch(changes=[{'scope':'entity','dimension':'company','metric_type':'words','value':100}]),updated_by=actor.id)
- assert get_word_count_matrix(db,'project',root.id)['company']['words']==125
+ assert get_word_count_matrix(db,'project',root.id)['company']['words']==9005
 
 
 def test_failure_rolls_back_statistics_requirement_status_and_notifications(context,monkeypatch):
@@ -122,4 +122,4 @@ def test_preserving_original_file_does_not_copy_simple_requirement_twice(context
  from schemas import TranslationSubOrderCreate
  import crud
  crud.create_sub_order(db,TranslationSubOrderCreate(parent_project_id=root.id,sub_project_name='新文件.pdf',preserve_original_file=True,created_by=actor.id,word_count_matrix={'company':{'words':10}}))
- assert get_word_count_matrix(db,'project',root.id)['company']['words']==130
+ assert get_word_count_matrix(db,'project',root.id)['company']['words']==120

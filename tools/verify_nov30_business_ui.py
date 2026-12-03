@@ -9,7 +9,7 @@ BASE='http://localhost:3000'
 shots=Path('frontend/public/help/20261130');shots.mkdir(parents=True,exist_ok=True)
 vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',urlopen(BASE+'/src/components/common/AppForm.vue').read().decode()).group(1)
 element=re.search(r'from [\"\']([^\"\']*/element-plus\.js[^\"\']*)',urlopen(BASE+'/src/components/common/AppForm.vue').read().decode()).group(1)
-html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/theme.css"><link rel="stylesheet" href="/src/styles/common.css"><div id="app" style="padding:16px"></div><script type="module">
+html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/theme.css"><link rel="stylesheet" href="/src/styles/common.css"><div id="app" style="box-sizing:border-box;height:calc(100vh - 16px);display:flex;flex-direction:column;padding:16px"></div><script type="module">
 import {createApp,h,ref} from VUE;import {ElConfigProvider} from ELEMENT;import zhCn from "/node_modules/element-plus/dist/locale/zh-cn.mjs";
 import MentionInput from '/src/components/chat/DiscussionMentionInput.vue';
 import Actions from '/src/components/chat/ChatMessageActions.vue';
@@ -96,7 +96,7 @@ with sync_playwright() as p:
     details=page.locator('.invoice-tax-guidance');assert not details.evaluate('(el)=>el.open')
     shot('invoice-tax-entry',page.locator('.el-dialog'));details.locator('summary').click();expect(details).to_contain_text('企业所得税')
     shot('invoice-tax-guidance',details)
-    initial=page.locator('.el-dialog').bounding_box();header=page.locator('.el-dialog__header').bounding_box();page.mouse.move(header['x']+header['width']/2,header['y']+15);page.mouse.down();page.mouse.move(header['x']+header['width']/2+100,header['y']+70,steps=5);page.mouse.up();moved=page.locator('.el-dialog').bounding_box();assert abs(moved['x']-initial['x'])>10
+    initial=page.locator('.el-dialog').bounding_box();header=page.locator('.app-window-drag-strip').bounding_box();page.mouse.move(header['x']+header['width']/2,header['y']+12);page.mouse.down();page.mouse.move(header['x']+header['width']/2+100,header['y']+70,steps=5);page.mouse.up();moved=page.locator('.el-dialog').bounding_box();assert abs(moved['x']-initial['x'])>10
     page.get_by_role('button',name='关闭',exact=True).click();page.get_by_role('button',name='打开发票窗口',exact=True).click();expect(page.locator('.el-dialog')).to_be_visible(timeout=6000);assert not page.locator('.invoice-tax-guidance').evaluate('(el)=>el.open')
     assert not errors,errors
     browser.close()

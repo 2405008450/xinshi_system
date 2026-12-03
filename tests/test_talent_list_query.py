@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 import main  # noqa: F401
 from resource_models import ResourceCapability, ResourceCareerProfile, ResourcePerson
 import resource_service
+from routers.talents import _field_filters
 
 
 @pytest.fixture
@@ -69,6 +70,56 @@ def test_json_fields_and_page_totals_survive_pagination(talent_db):
     assert first[0].wechat_contact_state == {"状态": "已联系"}
     assert resource_service.count_talents(db) == 3
     assert resource_service.get_talents(db, skip=3, limit=2) == []
+
+
+@pytest.mark.parametrize("blank_name", [None, "", "   ", "\t\r\n\u3000 "])
+def test_blank_operator_filter_shares_list_and_count(talent_db, blank_name):
+    db, ids = talent_db
+    db.query(ResourcePerson).filter(ResourcePerson.id == ids[0]).update({"operator_name": blank_name})
+    db.query(ResourcePerson).filter(ResourcePerson.id == ids[1]).update({"operator_name": "操作员甲"})
+    db.query(ResourcePerson).filter(ResourcePerson.id == ids[2]).update({"operator_name": " 操作员乙 "})
+    filters = _field_filters(json.dumps({"operator_name": {"op": "is_empty"}}))
+    people = resource_service.get_talents(db, field_filters=filters, limit=1)
+    assert [person.id for person in people] == [ids[0]]
+    assert people[0]._page_total == 1
+    assert resource_service.count_talents(db, field_filters=filters) == 1
+    assert resource_service.get_talents(db, field_filters=filters, skip=1) == []
+    named = _field_filters(json.dumps({"operator_name": {"op": "contains", "value": "操作员"}}))
+    assert {person.id for person in resource_service.get_talents(db, field_filters=named)} == {ids[1], ids[2]}
+    assert resource_service.count_talents(db) == 3
+
+
+def test_blank_operator_filter_combines_with_other_fields(talent_db):
+    db, ids = talent_db
+    filters = _field_filters(json.dumps({
+        "operator_name": {"op": "is_empty"},
+        "full_name": {"op": "contains", "value": "人才1"},
+    }))
+    assert [person.id for person in resource_service.get_talents(db, field_filters=filters)] == [ids[1]]
+    assert resource_service.count_talents(db, field_filters=filters) == 1
+
+
+@pytest.mark.parametrize(("field", "filled_value"), [
+    ("eyesight", "正常"), ("overall_score", 0), ("duplicate_review_required", False),
+    ("operated_at", datetime(2026, 10, 9, 10, 0)), ("dialects", ["粤语"]),
+])
+def test_blank_filter_uses_field_type_and_preserves_zero_and_false(talent_db, field, filled_value):
+    db, ids = talent_db
+    query = db.query(ResourcePerson)
+    query.filter(ResourcePerson.id == ids[0]).update({field: [] if field == "dialects" else None})
+    query.filter(ResourcePerson.id.in_(ids[1:])).update({field: filled_value})
+    filters = _field_filters(json.dumps({field: {"op": "is_empty"}}))
+    assert [person.id for person in resource_service.get_talents(db, field_filters=filters)] == [ids[0]]
+    assert resource_service.count_talents(db, field_filters=filters) == 1
+
+
+def test_blank_experience_matches_absent_relationship_but_keeps_zero(talent_db):
+    db, ids = talent_db
+    db.query(ResourceCareerProfile).filter(ResourceCareerProfile.person_id == ids[0]).delete()
+    db.query(ResourceCareerProfile).filter(ResourceCareerProfile.person_id == ids[1]).update({"years_experience": 0})
+    filters = _field_filters(json.dumps({"years_experience": {"op": "is_empty"}}))
+    assert [person.id for person in resource_service.get_talents(db, field_filters=filters)] == [ids[0]]
+    assert resource_service.count_talents(db, field_filters=filters) == 1
 
 
 def test_capability_type_and_status_match_the_same_record(talent_db):

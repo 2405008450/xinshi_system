@@ -24,8 +24,10 @@ test('受限联系方式固定显示遮罩并阻止常规复制', () => {
   assert.match(component, /user-select:\s*none/)
 })
 
-test('普通用户不显示联系方式表单和筛选，也不提交联系方式', () => {
-  assert.match(pool, /v-if="canViewContacts" class="form-section"><h3>联系方式/)
+test('普通用户可录入联系方式，已有值不回填，空值不提交，筛选仍受限', () => {
+  assert.match(pool, /<div class="form-section"><h3>联系方式/ )
+  assert.match(pool, /if\(d.contactRestricted\)d=/)
+  assert.match(pool, /if\(!String\(result\[key\]\|\|''\).trim\(\)\)delete result\[key\]/)
   assert.match(pool, /filter\(item=>canViewContacts\.value\|\|!contactColumnKeys\.has\(item\.key\)\)/)
   assert.match(pool, /if\(!canViewContacts\.value\)contactPayloadKeys\.forEach/)
   assert.match(pool, /SensitiveContactValue/)
@@ -38,7 +40,7 @@ test('人才详情的全部联系方式均经过敏感值组件展示', () => {
     'wechat', 'whatsapp', 'skype', 'line', 'otherContact', 'contactInfo',
   ]
   protectedFields.forEach(field => assert.match(detail, new RegExp(`detail\\.${field}`)))
-  assert.equal((detail.match(/<SensitiveContactValue/g) || []).length, 11)
+  assert.equal((detail.match(/<SensitiveContactValue/g) || []).length, 12)
   assert.match(detail, /!contactRestricted && detail\.inheritedContacts\?\.length/)
   assert.match(detail, /<SensitiveContactValue :value="contact\.value"/)
 })

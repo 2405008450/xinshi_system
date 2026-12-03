@@ -20,7 +20,8 @@
     @keydown.capture="handleKeydown"
   >
     <template #header="slotProps">
-      <div class="app-window-header-main"><slot name="header" v-bind="slotProps"><span :id="slotProps.titleId" class="el-dialog__title">{{ $attrs.title }}</span></slot></div>
+      <div class="app-window-drag-strip" aria-label="拖动窗口" @mousedown="geometry.start($event)" />
+      <div class="app-window-header-main draggable-form-dialog__heading-content"><slot name="header" v-bind="slotProps"><span :id="slotProps.titleId" class="el-dialog__title">{{ $attrs.title }}</span></slot></div>
       <div class="app-window-header-meta"><ModuleHelpEntry v-if="modelValue&&!String($attrs.title||'').includes('帮助')" compact :context-title="String($attrs.title||'当前窗口')" :context-root="contentElement" /><WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" /><span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span></div>
       <WindowControls :maximized="geometry.state.maximized" @minimize="minimize" @maximize="geometry.maximize" @restore="geometry.restore" @close="handleClose" />
     </template>
@@ -55,6 +56,7 @@ const props = defineProps({
   draggable: { type: Boolean, default: true },
   nonModal: { type: Boolean, default: false },
   resetOnOpen: { type: Boolean, default: true },
+  maximizable: { type: Boolean, default: false },
   defaultMaximized: { type: Boolean, default: false },
   maximizeTarget: { type: String, default: '' },
   invoiceGuidance: { type: Boolean, default: false },
@@ -204,6 +206,21 @@ defineExpose({ resetPosition, handleClose, minimize, restore:restoreMinimized, m
   background: var(--el-bg-color);
 }
 
+.el-dialog.draggable-form-dialog.is-maximized {
+  width: calc(100vw - 32px);
+  max-width: calc(100vw - 32px);
+  height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: 16px auto;
+}
+
+.draggable-form-dialog__heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.draggable-form-dialog__heading-content { position: relative; z-index: 4; flex: 1; min-width: 0; }
+.draggable-form-dialog__maximize { flex-shrink: 0; margin-right: 28px; gap: 6px; }
+.dialog-maximize-icon { position: relative; display: inline-block; width: 13px; height: 11px; border: 1px solid currentColor; box-sizing: border-box; margin-right: 6px; }
+.dialog-maximize-icon--restore { width: 10px; height: 9px; margin-top: 3px; margin-right: 9px; }
+.dialog-maximize-icon--restore::before { content: ''; position: absolute; width: 10px; height: 9px; box-sizing: border-box; border-top: 1px solid currentColor; border-right: 1px solid currentColor; top: -4px; left: 2px; }
+
 .el-dialog.draggable-form-dialog.is-draggable .el-dialog__header {
   cursor: grab;
   user-select: none;
@@ -232,6 +249,67 @@ defineExpose({ resetPosition, handleClose, minimize, restore:restoreMinimized, m
 @media (pointer: coarse) {
   .el-dialog.draggable-form-dialog.is-draggable .el-dialog__header {
     cursor: default;
+  }
+}
+
+@media (max-width: 768px) {
+  .el-dialog.draggable-form-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .el-dialog.draggable-form-dialog > .el-dialog__header,
+  .el-dialog.draggable-form-dialog > .el-dialog__body,
+  .el-dialog.draggable-form-dialog > .el-dialog__footer {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .el-dialog.draggable-form-dialog > .el-dialog__header {
+    padding-right: 96px;
+  }
+
+  .el-dialog.draggable-form-dialog > .el-dialog__footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .el-dialog.draggable-form-dialog > .el-dialog__footer .el-button {
+    margin-left: 0;
+  }
+
+  .el-dialog.draggable-form-dialog .app-window-resize {
+    display: none;
+  }
+
+  /* 表单标签改为置顶，避免窄屏下标签与控件左右挤压。 */
+  .el-dialog.draggable-form-dialog .el-form:not(.el-form--inline) .el-form-item {
+    display: block;
+  }
+
+  .el-dialog.draggable-form-dialog .el-form:not(.el-form--inline) .el-form-item__label {
+    display: block;
+    width: auto !important;
+    height: auto;
+    padding: 0 0 4px;
+    line-height: 1.5;
+    text-align: left;
+  }
+
+  .el-dialog.draggable-form-dialog .el-form:not(.el-form--inline) .el-form-item__content {
+    margin-left: 0 !important;
+  }
+
+  .el-dialog.draggable-form-dialog .el-row {
+    flex-wrap: wrap;
+  }
+
+  .el-dialog.draggable-form-dialog .el-row > [class*='el-col-'] {
+    flex: 0 0 100%;
+    max-width: 100%;
   }
 }
 </style>

@@ -1,5 +1,7 @@
 """资源讨论权限、独立消息、稳定分页及幂等发送。"""
 from datetime import timedelta
+from time import perf_counter
+from chat_catalog_read import catalog_cached, catalog_read
 from uuid import UUID
 from search_matching import keyword_contains
 from fastapi import HTTPException
@@ -28,42 +30,98 @@ def can_view(db, user):
 
 
 def can_view_room(db, user, room):
-    from technical_task_conversations import ROOT_ID, GENERAL_NAME, can_access
-    if room.get('parent_key')==ROOT_ID or room.get('technical_task_id') or room.get('name')==GENERAL_NAME: return can_access(db,user)
-    if room.get('parent_key', RESOURCE_ROOT) == RESOURCE_ROOT:
+    from technical_task_conversations import can_access
+    scope = _room_permission_scope(room)
+    if scope == 'technical':
+        return can_access(db, user)
+    if scope == 'resource':
         return can_view(db, user)
     return bool(user and user.is_active)
 
 
+def _room_permission_scope(room):
+    from technical_task_conversations import ROOT_ID, GENERAL_NAME
+    if room.get('parent_key') == ROOT_ID or room.get('technical_task_id') or room.get('name') == GENERAL_NAME:
+        return 'technical'
+    return 'resource' if room.get('parent_key', RESOURCE_ROOT) == RESOURCE_ROOT else 'general'
+
+
+def visible_room_specs(db, user, rooms=None):
+    """同一次目录读取只计算一次各类权限，不按会话重复查询角色和部门。"""
+    from technical_task_conversations import can_access
+    if not user or not user.is_active:
+        return []
+    rooms = room_specs(db) if rooms is None else rooms
+    permissions = {}
+    result = []
+    for room in rooms:
+        scope = _room_permission_scope(room)
+        if scope not in permissions:
+            permissions[scope] = can_access(db, user) if scope == 'technical' else can_view(db, user) if scope == 'resource' else True
+        if permissions[scope]:
+            result.append(room)
+    return result
+
+
+@catalog_cached
 def schema_ready(db):
     inspector = inspect(db.connection())
     return all(inspector.has_table(table.__tablename__) for table in (Member, Message))
 
 
-def room_specs(db):
+@catalog_cached
+def all_member_room_ids(db):
+    return {str(room) for room, in db.query(Member.room_id).distinct()} if schema_ready(db) else set()
+
+
+@catalog_cached
+def user_member_map(db, user_id):
+    return {str(row.room_id): row for row in db.query(Member).filter_by(user_id=user_id)} if schema_ready(db) else {}
+
+
+@catalog_cached
+def room_specs(db, room_ids=None):
+    from chat_session_category_service import all_categories, all_folders
+    categories = all_categories(db)
+    locations = all_folders(db)
     rows = [dict(id=row['id'], name=row['name']) for row in BUILTIN_FOLDERS if row['parentKey'] == RESOURCE_ROOT]
+    wanted = {str(room_id) for room_id in room_ids} if room_ids is not None else None
+    if wanted is not None:
+        rows = [row for row in rows if row['id'] in wanted]
     if folder_schema_ready(db):
-        overrides = {str(row.id): row.name for row in db.query(Category).filter(Category.id.in_([UUID(row['id']) for row in rows]))}
+        by_id = {str(row.id): row for row in categories}
         for row in rows:
-            row['name'] = overrides.get(row['id'], row['name'])
+            override = by_id.get(row['id'])
+            if override is not None:
+                row['name'] = override.name
         existing = {row['id'] for row in rows}
-        rows.extend(dict(id=str(row.id), name=row.name, parent_key=location.parent_key if location else None) for row, location in db.query(Category, Folder).outerjoin(Folder).filter(
-            Category.active.is_(True),
-            db.query(Member.room_id).filter(Member.room_id == Category.id).exists()).order_by(Category.created_at, Category.id)
-                    if str(row.id) not in existing)
+        if wanted is None:
+            member_rooms = all_member_room_ids(db)
+        elif schema_ready(db):
+            member_rooms = {str(room_id) for room_id, in db.query(Member.room_id)
+                            .filter(Member.room_id.in_(room_ids)).distinct()}
+        else:
+            member_rooms = set()
+        rows.extend(
+            dict(id=str(row.id), name=row.name, parent_key=locations.get(str(row.id)))
+            for row in categories
+            if row.active and str(row.id) in member_rooms and str(row.id) not in existing
+        )
     root_ids = {row['id'] for row in BUILTIN_FOLDERS if not row['parentKey']}
-    active_categories = {str(row.id) for row in db.query(Category).filter(Category.active.is_(True))}
-    locations = {str(row.category_id): str(row.parent_key) if row.parent_key else None for row in db.query(Folder)} if folder_schema_ready(db) else {}
+    active_categories = {str(row.id) for row in categories if row.active}
     visible = root_ids | {key for key in active_categories if not locations.get(key)}
     for _ in range(2):
         visible |= {key for key in active_categories if locations.get(key) in visible}
     from technical_requirements import specs
-    technical={row['id']:row for row in specs(db)}
+    ids = tuple(UUID(row['id']) for row in rows) if wanted is not None else None
+    if ids == ():
+        return []
+    technical={row['id']:row for row in specs(db, ids)}
     from technical_task_conversations import specs as development_specs
-    technical.update(development_specs(db))
+    technical.update(development_specs(db, ids))
     rows=[{**row,**technical.get(row['id'],{})} for row in rows]
     from translation_chat_delivery import aliases as translation_aliases
-    titles=translation_aliases(db)
+    titles=translation_aliases(db, ids)
     for row in rows:
         row['name']=titles.get(row['id'],row['name'])
         row['deletion_protected']=row['id'] in titles
@@ -71,7 +129,11 @@ def room_specs(db):
 
 
 def require_room(db, user, room_id, *, storage=True):
-    row = next((row for row in room_specs(db) if row['id'] == str(room_id)), None)
+    try:
+        room_uuid = UUID(str(room_id))
+    except ValueError:
+        raise HTTPException(404, '讨论会话不存在或已停用') from None
+    row = next(iter(room_specs(db, (room_uuid,))), None)
     if row is None:
         raise HTTPException(404, '讨论会话不存在或已停用')
     if not can_view_room(db, user, row):
@@ -83,22 +145,46 @@ def require_room(db, user, room_id, *, storage=True):
     return row
 
 
-def publish(db):
-    # 事件不携带消息内容；每个账号重新按自己的参与人权限读取目录。
-    ids = [uid for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True))]
-    broadcast_to_users(ids, {'type': 'chat_sessions_changed'})
+def publish(db, room=None, recipients=None, *, members_changed=False, kind=None, message_id=None):
+    event = {'type': 'chat_sessions_changed'}
+    if room is None:
+        if recipients is None:
+            recipients = [uid for uid, in db.query(AppUser.id).filter(AppUser.is_active.is_(True))]
+    else:
+        event.update(projectType='discussion', projectId=str(room['id']), membersChanged=members_changed)
+        if kind:
+            event['kind'] = kind
+        if message_id is not None:
+            event['messageId'] = str(message_id)
+        if recipients is None:
+            from chat_access_service import member_ids
+            from discussion_mentions import eligible_users
+            ids = member_ids(db, 'discussion', UUID(str(room['id'])))
+            recipients = [user.id for user in eligible_users(db, room, ids)] if ids else []
+    broadcast_to_users(recipients, event)
 
 
-def catalog(db, user):
+def catalog(db, user, *, recent_only=False, room_ids=None):
     if not user or not user.is_active:
         return []
-    resource_visible=can_view(db,user)
-    rooms = [room for room in room_specs(db) if can_view_room(db,user,room)]
     ready = schema_ready(db)
     if not ready:
         return []
-    members = {str(row.room_id): row for row in db.query(Member).filter_by(user_id=user.id)} if ready else {}
-    rooms = [row for row in rooms if row['id'] in members]
+    if room_ids is None:
+        members = user_member_map(db, user.id)
+        specs = room_specs(db) if members else []
+    else:
+        members = {str(row.room_id): row for row in db.query(Member).filter(
+            Member.user_id == user.id, Member.room_id.in_(room_ids))}
+        specs = room_specs(db, tuple(sorted(room_ids))) if members else []
+    if not members:
+        return []
+    rooms = visible_room_specs(db, user, [row for row in specs if row['id'] in members])
+    if recent_only:
+        from chat_session_activity import active_discussion_ids
+        active = active_discussion_ids(db, user.id, room_ids=room_ids)
+        rooms = [row for row in rooms if row['id'] in active or
+                 members[row['id']].pinned or members[row['id']].starred]
     if not rooms:
         return []
     latest = {}
@@ -108,15 +194,17 @@ def catalog(db, user):
         maxima = db.query(Message.room_id, func.max(Message.id).label('last_id')).filter(Message.room_id.in_(ids)).group_by(Message.room_id).subquery()
         latest = {str(row.room_id): row for row in db.query(Message).join(maxima, Message.id == maxima.c.last_id)}
         baselines = [and_(Message.room_id == UUID(row['id']), Message.id > (members[row['id']].last_read_id if row['id'] in members else 0)) for row in rooms]
+        from chat_receipt_read import received as is_received
         unread = {str(room): count for room, count in db.query(Message.room_id, func.count(Message.id)).filter(
-            or_(*baselines), Message.sender_id != user.id, Message.recalled_at.is_(None)).group_by(Message.room_id)} if baselines else {}
+            or_(*baselines), Message.sender_id != user.id, Message.recalled_at.is_(None), ~is_received(db, Message, user.id, discussion=True)).group_by(Message.room_id)} if baselines else {}
+    from chat_receipt_read import received
     from discussion_mentions import ready as mentions_ready
     from discussion_chat_models import DiscussionMention
     mentioned = {}
     broadcast_unread = {}
     latest_mentions = {}
     if mentions_ready(db):
-        for mid,room_id,is_all in db.query(DiscussionMention.message_id,Message.room_id,DiscussionMention.is_all).join(Message,Message.id==DiscussionMention.message_id).filter(DiscussionMention.user_id==user.id,Message.room_id.in_([UUID(room['id']) for room in rooms]),Message.recalled_at.is_(None)):
+        for mid,room_id,is_all in db.query(DiscussionMention.message_id,Message.room_id,DiscussionMention.is_all).join(Message,Message.id==DiscussionMention.message_id).filter(DiscussionMention.user_id==user.id,~received(db,Message,user.id,discussion=True),Message.room_id.in_([UUID(room['id']) for room in rooms]),Message.recalled_at.is_(None)):
             room_key = str(room_id)
             if latest.get(room_key) and latest[room_key].id == mid:
                 latest_mentions[room_key] = bool(is_all)
@@ -149,18 +237,21 @@ def serialize(db, row, user, *, admin=None, replies=None, mention_cache=None, ac
         created = created.replace(tzinfo=BUSINESS_TIMEZONE)
     from discussion_mentions import serialize as mentions
     mention_rows = [] if row.recalled_at else mention_cache.get(row.id,[]) if mention_cache is not None else mentions(db,row.id)
-    from chat_recall_policy import can_recall_own
+    from chat_recall_policy import can_recall_own, can_edit_own
     from discussion_message_actions import load
     actions = {} if row.recalled_at else (action_cache if action_cache is not None else load(db,[row.id],user.id)).get(row.id,{})
     from chat_text_format import load_formats
     formatted=None if row.recalled_at else (format_cache if format_cache is not None else load_formats(db,[row.id])).get(row.id)
-    return dict(content_json=formatted,**actions,mentions=mention_rows,metadata={'mention_all':any(item['is_all'] for item in mention_rows)},id=str(row.id), sequence_no=str(row.id), sender_user_id=str(row.sender_id), sender_name=row.sender_name,
+    return dict(content_json=formatted,**actions,mentions=mention_rows,metadata={'mention_all':any(item['is_all'] for item in mention_rows)},id=str(row.id), sequence_no=str(row.id), client_message_id=str(row.client_message_id) if row.client_message_id else None, sender_user_id=str(row.sender_id), sender_name=row.sender_name,
         content='' if row.recalled_at else row.content, created_at=business_iso(row.created_at),
         recalled_at=business_iso(row.recalled_at), can_recall=can_recall_own(row.sender_id,user.id,row.created_at,row.recalled_at),
+        edited_at=None if row.recalled_at else business_iso(row.edited_at),
+        can_edit=can_edit_own(row.sender_id,user.id,row.created_at,row.recalled_at),
         reply=dict(id=str(reply.id), sender_name=reply.sender_name, content='消息已撤回' if reply.recalled_at else reply.content[:200])
               if reply and not row.recalled_at and reply.room_id == row.room_id else None)
 
 
+@catalog_read
 def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', favorites_only=False,
              kind='all', sender_user_id=None, start_date=None, end_date=None, format_filters=''):
     require_room(db, user, room_id)
@@ -181,6 +272,8 @@ def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', f
     rows = query.order_by(Message.id.asc() if after is not None else Message.id.desc()).limit(limit + 1).all()
     more = len(rows) > limit
     rows = rows[:limit]
+    if not rows:
+        return dict(items=[], has_more=more)
     if after is None:
         rows.reverse()
     reply_ids = {row.reply_to_id for row in rows if row.reply_to_id}
@@ -200,51 +293,145 @@ def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', f
 
 
 def send(db, user, room_id, payload):
-    require_room(db, user, room_id)
-    if db.get_bind().dialect.name == 'postgresql':
-        db.execute(text('SELECT pg_advisory_xact_lock(:room)'), {'room': room_id.int & ((1 << 63) - 1)})
-    row = db.query(Message).filter_by(room_id=room_id, sender_id=user.id, client_message_id=payload.client_message_id).first()
+    from discussion_chat_delivery import lock_read_delivery, ready as async_delivery_ready
+    from discussion_chat_models import DiscussionDelivery
+    from discussion_mentions import create as create_mentions, eligible_users, recipients
+    from performance_monitoring import current_metrics
+    from chat_text_format import validate_format, save_format
+
+    metrics = current_metrics()
+    room = require_room(db, user, room_id)
+    existing = db.query(Message).filter_by(room_id=room_id, sender_id=user.id, client_message_id=payload.client_message_id)
+    row = existing.first()
     if row:
         return serialize(db, row, user)
+    from discussion_chat_files import validate_files
+    validate_files(db, user, room_id, payload.content)
+    formatted = validate_format(payload.content, getattr(payload, 'content_json', None))
+    async_delivery = async_delivery_ready(db)
+    ordinary_recipients = set()
+    if async_delivery:
+        from chat_access_service import member_ids
+        members = member_ids(db, 'discussion', room_id) - {user.id}
+        ordinary_recipients = {person.id for person in eligible_users(db, room, members)} if members else set()
+        people, members = recipients(db, user, room_id, payload, room=room)
+        ordinary_recipients.difference_update(person.id for person in people)
+        if payload.reply_to_id is not None:
+            lock_read_delivery(db, room_id, user.id)
+    if db.get_bind().dialect.name == 'postgresql':
+        # 热门群有竞争时尽早归还连接。重试仍需在会话锁内判断幂等。
+        db.execute(text("SET LOCAL lock_timeout = '1500ms'"))
+        lock_started = perf_counter()
+        try:
+            db.execute(text('SELECT pg_advisory_xact_lock(:room)'), {'room': room_id.int & ((1 << 63) - 1)})
+        finally:
+            if metrics is not None:
+                metrics.chat_timings['chat_lock'] = (perf_counter() - lock_started) * 1000
+        row = existing.first()
+        if row:
+            return serialize(db, row, user)
+    reply = None
     if payload.reply_to_id is not None:
         reply = db.get(Message, payload.reply_to_id)
         if not reply or reply.room_id != room_id or reply.recalled_at:
             raise HTTPException(422, '引用消息不属于当前讨论或已撤回')
-    from discussion_mentions import recipients,create as create_mentions
-    from discussion_chat_files import validate_files
-    validate_files(db, user, room_id, payload.content)
-    people,members=recipients(db,user,room_id,payload)
+    if not async_delivery:
+        people, members = recipients(db, user, room_id, payload, room=room)
     row = Message(room_id=room_id, sender_id=user.id, sender_name=user.full_name or user.username,
         client_message_id=payload.client_message_id, content=payload.content, reply_to_id=payload.reply_to_id)
-    from chat_text_format import validate_format,save_format
-    formatted=validate_format(payload.content,getattr(payload,'content_json',None))
     db.add(row); db.flush()
     save_format(db,row.id,formatted)
     notifications=create_mentions(db,user,row,payload,people,members)
-    db.commit(); db.refresh(row)
-    from project_chat_crud import _push_notifications
-    _push_notifications(notifications)
-    publish(db)
+    if async_delivery:
+        if ordinary_recipients:
+            db.add(DiscussionDelivery(message_id=row.id, recipient_ids=sorted(map(str, ordinary_recipients))))
+    else:
+        from chat_message_notifications import ordinary_notifications
+        notifications.extend(ordinary_notifications(
+            db, 'discussion', room_id, user, [person.id for person in people], row, discussion_room=room,
+        ))
+    notified = {notification.recipient_user_id for notification in notifications} | ordinary_recipients | {user.id}
+    message_id = row.id
+    members_changed = any(person.id not in members for person in people)
+    reply_settled = False
+    if reply is not None and reply.sender_id != user.id:
+        from chat_receipt_read import settle_received
+        settle_received(db, reply, user.id, discussion=True)
+        reply_settled = True
+    from project_chat_crud import commit_chat_notifications
+    try:
+        commit_chat_notifications(db, notifications)
+    finally:
+        if metrics is not None:
+            metrics.chat_timings['chat_pre_ack'] = (perf_counter() - metrics.started_at) * 1000
+    publish(db, room, notified, members_changed=members_changed, kind='message', message_id=message_id)
+    if reply_settled:
+        from chat_receipt_read import notify_settled
+        notify_settled(user.id, 'discussion', room_id)
+    try:
+        return serialize(db, row, user)
+    finally:
+        if metrics is not None:
+            metrics.chat_timings['chat_after_commit'] = (perf_counter() - metrics.started_at) * 1000 - metrics.chat_timings['chat_pre_ack']
+
+
+def edit(db, user, room_id, message_id, payload):
+    room = require_room(db, user, room_id)
+    row = db.query(Message).filter_by(id=message_id, room_id=room_id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, '消息不存在')
+    if row.sender_id != user.id:
+        raise HTTPException(403, '不能编辑他人的消息')
+    if row.recalled_at:
+        raise HTTPException(409, '已撤回的消息不能编辑')
+    from chat_recall_policy import can_edit_own
+    if not can_edit_own(row.sender_id, user.id, row.created_at, row.recalled_at):
+        raise HTTPException(403, '只能编辑本人一小时内发送的普通消息')
+    next_content = (payload.content or '').strip()
+    if not next_content:
+        raise HTTPException(422, '消息内容不能为空')
+    from discussion_chat_files import validate_files
+    validate_files(db, user, room_id, next_content)
+    if next_content != row.content:
+        row.content = next_content
+        row.edited_at = category_now()
+        db.commit()
+        db.refresh(row)
+        publish(db, room)
     return serialize(db, row, user)
 
 
 def preferences(db, user, room_id, payload):
-    require_room(db, user, room_id)
-    if db.get_bind().dialect.name == 'postgresql':
-        from sqlalchemy.dialects.postgresql import insert
-    else:
-        from sqlalchemy.dialects.sqlite import insert
-    db.execute(insert(Member).values(room_id=room_id, user_id=user.id, last_read_id=0, pinned=False, starred=False).on_conflict_do_nothing())
-    row = db.query(Member).filter_by(room_id=room_id, user_id=user.id).with_for_update().first()
-    for field in ('pinned', 'starred'):
-        if getattr(payload, field) is not None:
-            setattr(row, field, getattr(payload, field))
+    from discussion_chat_delivery import lock_read_delivery, ready as async_delivery_ready
+
+    room = require_room(db, user, room_id)
+    user_id = user.id
+    member = db.query(Member).filter_by(room_id=room_id, user_id=user_id)
+    read_to = None
     if payload.read_message_id is not None:
         message = db.get(Message, payload.read_message_id)
         if not message or message.room_id != room_id:
             raise HTTPException(422, '阅读消息不属于当前讨论')
-        row.last_read_id = max(row.last_read_id, message.id)
+        read_to = message.id
     elif payload.mark_read:
-        row.last_read_id = max(row.last_read_id, db.query(func.max(Message.id)).filter_by(room_id=room_id).scalar() or 0)
-    db.commit(); publish(db)
-    return dict(last_read_id=str(row.last_read_id), pinned=row.pinned, starred=row.starred)
+        read_to = db.query(func.max(Message.id)).filter_by(room_id=room_id).scalar() or 0
+    if read_to is not None:
+        if async_delivery_ready(db):
+            lock_read_delivery(db, room_id, user_id)
+        previous = member.with_entities(Member.last_read_id).scalar() or 0
+        from chat_message_notifications import settle_notifications
+        settle_notifications(db, 'discussion', room_id, user_id=user_id, sequence=max(previous, read_to))
+
+    row = member.populate_existing().with_for_update().first()
+    if not row:
+        raise HTTPException(404, '会话不存在或你不是该会话参与人')
+    for field in ('pinned', 'starred'):
+        if getattr(payload, field) is not None:
+            setattr(row, field, getattr(payload, field))
+    if read_to is not None:
+        row.last_read_id = max(row.last_read_id, read_to)
+    result = dict(last_read_id=str(row.last_read_id), pinned=row.pinned, starred=row.starred)
+    db.commit()
+    kind = 'read' if payload.pinned is None and payload.starred is None else 'state'
+    publish(db, room, {user_id}, kind=kind)
+    return result

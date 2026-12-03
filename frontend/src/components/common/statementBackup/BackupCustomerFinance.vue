@@ -298,7 +298,7 @@
                   <template #default="{row}">
                     <span v-if="row.fixedPricingFrom">随上级收费</span>
                     <span v-else-if="row.pricingMode==='fixed'">固定收费</span>
-                    <el-popover v-else-if="row.priceAggregate && row.prices?.length" trigger="click" :width="320">
+                    <el-popover v-else-if="row.priceAggregate && row.prices?.length" title="汇总单价" trigger="click" :width="320">
                       <template #reference><el-button link type="primary">查看汇总单价</el-button></template>
                       <CustomerAggregatePrices :prices="row.prices" :can-edit="canWrite"
                         @edit-order="openAggregateOrder(editor.rootId,$event)" />

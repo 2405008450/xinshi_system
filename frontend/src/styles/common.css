@@ -1,4 +1,113 @@
 /* 通用页面样式 */
+/* 导航页签不承载滚动正文，抵消 Tabs 的负下边距，避免 Card 出现一像素滚动。 */
+:is(.workspace-navigation, .route-section-navigation) > .el-card__body {
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+:is(.workspace-navigation, .route-section-navigation) .el-tabs__nav-wrap {
+  margin-bottom: 0;
+}
+
+/* 显式接入的列表共享可视高度；标题、筛选和分页不参与表格滚动。 */
+.viewport-list-card.el-card,
+.viewport-list-panel,
+.viewport-list-host {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewport-list-card.el-card > .el-card__header {
+  flex: none;
+}
+
+.viewport-list-card.el-card > .el-card__body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewport-list-card > .el-card__body > *,
+.viewport-list-panel > * {
+  flex-shrink: 0;
+}
+
+.viewport-list-table,
+.viewport-list-card > .el-card__body > .viewport-list-table {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewport-list-table > .el-table {
+  width: 100%;
+  height: 100%;
+}
+
+/* 标注移动端使用卡片；自定义项目安排保留自身的列表滚动。 */
+.viewport-list-table > :is(.order-cards, .arrangement-projects) {
+  height: 100%;
+  overflow: auto;
+}
+
+.viewport-list-card > .el-card__body > :is(.viewport-list-host, .project-arrangement-layout) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.viewport-list-card.el-card .project-arrangement-layout {
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.viewport-list-card .project-arrangement-layout > .arrangement-personnel {
+  min-height: 0;
+  max-height: 100%;
+}
+
+.viewport-list-card .project-arrangement-layout .project-arrangement-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: none;
+  overflow: hidden;
+}
+
+.viewport-list-table .project-summary--header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+@media (max-width: 960px) {
+  .viewport-list-card.el-card .project-arrangement-layout {
+    grid-template-rows: minmax(0, 160px) minmax(0, 1fr);
+  }
+}
+
+.viewport-list-card > .el-card__body > .el-pagination,
+.viewport-list-card .project-arrangement-main > .el-pagination,
+.viewport-list-panel > .el-pagination {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
 /* 导航常用页面显式接入，避免影响弹窗、嵌套卡片及工作台专用布局。 */
 .common-page-card.el-card {
   border-color: var(--color-border);
@@ -104,7 +213,8 @@
   margin-left: 0;
 }
 
-.common-page-card > .el-card__body > .el-table {
+.common-page-card > .el-card__body > .el-table,
+.common-page-card > .el-card__body > :is(.viewport-list-table, .list-table-region) > .el-table {
   --el-table-header-bg-color: var(--color-surface-muted);
   --el-table-header-text-color: var(--color-text-secondary);
   --el-table-row-hover-bg-color: var(--color-page-bg);
@@ -149,6 +259,33 @@
   .common-page-card > .el-card__body > .el-pagination {
     justify-content: flex-start;
   }
+
+  .common-page-card .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* iOS 在输入控件字号小于 16px 时聚焦会自动放大页面，窄屏统一抬高。 */
+  .el-input__inner,
+  .el-textarea__inner,
+  .el-select__input,
+  .el-input-number .el-input__inner {
+    font-size: 16px;
+  }
+
+  .el-button:not(.is-link):not(.is-text) {
+    min-height: 32px;
+  }
+
+  .el-message-box {
+    width: calc(100vw - 32px);
+  }
+
+  .el-popper.el-popover,
+  .el-select__popper,
+  .el-picker__popper {
+    max-width: calc(100vw - 16px);
+  }
 }
 
 .page-card {
@@ -186,7 +323,7 @@
 .compact-list-card .header-actions .el-button {
   min-height: 30px;
   height: 30px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   font-size: 13px;
 }
 
@@ -225,37 +362,44 @@
 .compact-list-card > .el-card__body :is(.search-form, .search-bar, .filter-bar) .el-button {
   min-height: 30px;
   height: 30px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   font-size: 13px;
 }
 
-/* 项目列表的两个常用条件保持同行，避免“项目状态”单独换行压缩表格高度。 */
+/* 项目列表常用条件保持同行并约束合理宽度，避免 1080p 宽屏下搜索框无限拉长、按钮远离输入区。 */
 .project-list-primary-filters {
   display: inline-flex;
-  width: min(640px, 100%);
+  flex: 0 1 auto;
+  width: auto;
   max-width: 100%;
-  align-items: flex-start;
-  gap: 24px;
+  align-items: center;
+  gap: 10px 14px;
   vertical-align: middle;
 }
 
-/* 项目列表查询栏在常规视口中保持单行：条件区按剩余空间收缩，操作按钮不换行。 */
+/* 项目列表查询栏在常规视口中紧凑单行左对齐：输入区受最大宽度约束，操作按钮紧随其右不换行。 */
 .project-list-search-form.el-form--inline {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 8px 12px;
   flex-wrap: nowrap;
 }
 
 .project-list-search-form > .project-list-primary-filters {
   width: auto;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .project-list-search-form > .project-list-search-actions {
   flex: 0 0 auto;
   margin-right: 0;
+  margin-left: 0;
   white-space: nowrap;
+}
+
+.project-list-search-form > .project-list-search-actions .el-form-item__content {
+  gap: 6px;
 }
 
 .el-form--inline .project-list-primary-filters .el-form-item {
@@ -263,13 +407,24 @@
 }
 
 .project-list-primary-filters .project-list-keyword-filter {
-  flex: 1 1 384px;
-  min-width: 0;
+  flex: 0 0 300px;
+  width: 300px;
+  max-width: 340px;
+  min-width: 180px;
 }
 
 .project-list-primary-filters .project-list-status-filter {
-  flex: 0 1 232px;
-  min-width: 0;
+  flex: 0 0 196px;
+  width: 196px;
+  max-width: 210px;
+  min-width: 148px;
+}
+
+.project-list-primary-filters .project-list-parent-filter {
+  flex: 0 0 220px;
+  width: 220px;
+  max-width: 240px;
+  min-width: 150px;
 }
 
 .project-list-primary-filters .el-form-item__content {
@@ -283,36 +438,96 @@
   min-width: 0;
 }
 
+@media (max-width: 1120px) {
+  .project-list-search-form.el-form--inline {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 768px) {
   .project-list-primary-filters {
     display: flex;
+    flex-wrap: wrap;
     width: 100%;
-    gap: 12px;
+    gap: 8px 12px;
+  }
+
+  .project-list-primary-filters .project-list-keyword-filter,
+  .project-list-primary-filters .project-list-status-filter,
+  .project-list-primary-filters .project-list-parent-filter {
+    flex: 1 1 200px;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
   }
 }
 
 @media (max-width: 640px) {
-  .project-list-search-form.el-form--inline {
-    flex-wrap: wrap;
-  }
-
   .project-list-search-form > .project-list-primary-filters {
     flex-basis: 100%;
   }
-}
 
-@media (max-width: 420px) {
-  .project-list-primary-filters {
-    gap: 8px;
+  .project-list-search-form > .project-list-search-actions {
+    white-space: normal;
   }
 
-  .project-list-primary-filters .project-list-status-filter {
-    flex-basis: 160px;
+  .project-list-search-form > .project-list-search-actions .el-form-item__content {
+    flex-wrap: wrap;
   }
 }
 
 .compact-list-card .el-pagination {
   margin-top: 12px;
+}
+
+/* 独立业务列表优先把高度留给数据；只压缩留白，保留原有字号。 */
+.viewport-list-card.compact-list-card.el-card > .el-card__header {
+  padding: 6px 12px;
+}
+
+.viewport-list-card.compact-list-card.el-card > .el-card__body {
+  padding: 6px 12px 8px;
+}
+
+.viewport-list-card.compact-list-card > .el-card__body > :is(.search-form, .search-bar, .filter-bar, .search-area),
+.viewport-list-card .project-arrangement-main > .search-form,
+.viewport-list-card .viewport-list-panel > .search-form,
+.viewport-list-panel > .search-form {
+  margin-bottom: 6px;
+  padding: 6px 10px;
+}
+
+.viewport-list-card.compact-list-card .resource-nav {
+  margin: 0 0 6px;
+  padding-bottom: 4px;
+}
+
+.viewport-list-card.compact-list-card .resource-nav__item {
+  min-height: 28px;
+  height: 28px;
+}
+
+.viewport-list-card .viewport-list-panel .resource-request-toolbar {
+  margin-bottom: 6px;
+}
+
+.viewport-list-card.compact-list-card > .el-card__body > :is(.search-form, .search-bar, .filter-bar, .search-area) .el-form-item,
+.viewport-list-panel > .search-form .el-form-item {
+  margin-bottom: 0;
+}
+
+.viewport-list-card > .el-card__body > .el-pagination,
+.viewport-list-card .project-arrangement-main > .el-pagination,
+.viewport-list-panel > .el-pagination {
+  margin-top: 8px;
+  padding-top: 6px;
+}
+
+@media (max-width: 768px) {
+  .viewport-list-card.compact-list-card .resource-nav__item {
+    min-height: 32px;
+    height: 32px;
+  }
 }
 
 .header-left {
@@ -428,6 +643,79 @@
 .field-readonly .el-input__suffix,
 .field-locked .el-input__suffix {
   color: var(--field-icon);
+}
+
+/* 五大业务板块新增/编辑长表单弹窗统一分区样式（沿用既有主题变量与字号）。 */
+.unified-editor-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+  scroll-behavior: smooth;
+}
+
+.unified-form-section {
+  margin-bottom: 16px;
+  padding: 16px 18px 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.unified-form-section:last-child {
+  margin-bottom: 0;
+}
+
+.unified-form-section > h3,
+.unified-form-section > .section-title-row > h3,
+.unified-form-section > .section-heading > h3,
+.unified-form-section > .unified-section-header h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  color: var(--color-text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.unified-form-section > .section-title-row > h3,
+.unified-form-section > .unified-section-header h3 {
+  margin-bottom: 0;
+}
+
+.unified-form-section > h3::before,
+.unified-form-section > .section-title-row > h3::before,
+.unified-form-section > .section-heading > h3::before,
+.unified-form-section > .unified-section-header h3::before {
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--color-primary);
+  content: '';
+}
+
+.unified-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+.unified-section-header p,
+.unified-section-header > span {
+  margin: 3px 0 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.unified-key-fields {
+  border-color: var(--el-color-primary-light-7);
+  background: var(--el-color-primary-light-9);
 }
 
 @keyframes fadeIn {

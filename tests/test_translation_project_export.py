@@ -32,7 +32,7 @@ def sample_project(*, project_name="示例项目", with_sub_order=True):
         status="translator_assigned",
         word_count_matrix={
             "company": {"words": 500},
-            "customer": {},
+            "customer": {"words": 800},
             "translator_estimate": {},
         },
         customer_deadline_time=datetime(2026, 9, 6, 17, 0),
@@ -189,7 +189,7 @@ def test_reconciliation_flattens_children_and_parent_only_without_duplicates():
 
     assert formal_headers[:14] == (
         "订单号", "项目名称", "客户全称", "客户编号", "客户接单时间", "客户交稿时间",
-        "翻译方向", "工作量", "含税单价", "不含税单价", "含税总价", "不含税总价",
+        "翻译方向", "字数", "含税单价", "不含税单价", "含税总价", "不含税总价",
         "账单月份", "备注",
     )
     assert len(formal_records) == 1
@@ -198,7 +198,7 @@ def test_reconciliation_flattens_children_and_parent_only_without_duplicates():
     assert first_child_row["项目名称"] == "第一份文件.docx"
     assert first_child_row["客户全称"] == "子客户全称"
     assert first_child_row["客户编号"] == "CL-001.001"
-    assert first_child_row["工作量"] == 800
+    assert first_child_row["字数"] == 800
     assert first_child_row["含税单价"] == 127.2
     assert first_child_row["不含税总价"] == 88
     assert first_child_row["账单月份"] == "2026-09"
@@ -290,12 +290,71 @@ def test_reconciliation_charge_detail_keeps_each_currency_and_numeric_values():
 
     assert len(records) == 2
     assert [record["币种"] for record in records] == ["CNY", "USD"]
-    assert records[0]["工作量"] == 800
+    assert records[0]["字数"] == 800
     assert records[0]["不含税单价"] == 120
     assert records[0]["不含税总价"] == 88
     assert records[1]["不含税总价"] == 50
     assert records[1]["含税总价"] == 53
-    assert records[1]["工作量"] is None
+    assert records[1]["字数"] == 800
+    assert records[1]["计费数量"] is None
+    assert records[1]["计价模式"] == "固定收费"
+
+
+@pytest.mark.parametrize("with_sub_order", [False, True])
+@pytest.mark.parametrize("pricing_mode", ["metric", "fixed", None])
+def test_reconciliation_keeps_order_counts_independent_of_billing(with_sub_order, pricing_mode):
+    project = sample_project(with_sub_order=with_sub_order)
+    detail = project.sub_orders[0] if with_sub_order else project
+    detail.word_count_matrix = {
+        "company": {metric: index for index, (metric, _label) in enumerate(export_service.WORD_COUNT_METRICS)},
+        "customer": {metric: 100 + index for index, (metric, _label) in enumerate(export_service.WORD_COUNT_METRICS)},
+    }
+    detail.remarks = "订单备注"
+    charge = sample_project().sub_orders[0].customer_charge_items[0]
+    charge.pricing_mode = pricing_mode
+    charge.metric_type = "pages" if pricing_mode == "metric" else None
+    charge.quantity = 105 if pricing_mode == "metric" else None
+    detail.customer_charge_items = [charge] if pricing_mode else []
+    workbook = load_workbook(BytesIO(export_service.translation_reconciliation_to_xlsx([[project]])))
+    sheet = workbook["对账单" if pricing_mode else "待补数据"]
+    headers, row = row_by_headers(sheet)
+
+    assert len(headers) == len(set(headers))
+    assert row["字数"] == 100
+    assert row["计费数量"] == (105 if pricing_mode == "metric" else None)
+    assert row["计价模式"] == {"metric": "按数量", "fixed": "固定收费"}.get(pricing_mode)
+    assert row["工作量口径"] == ("页数" if pricing_mode == "metric" else None)
+    for dimension, label in export_service.WORD_COUNT_DIMENSIONS[:2]:
+        for metric, metric_label in export_service.WORD_COUNT_METRICS:
+            assert row[f"{label}-{metric_label}"] == detail.word_count_matrix[dimension][metric]
+            cell = sheet.cell(2, headers.index(f"{label}-{metric_label}") + 1)
+            assert cell.data_type == "n"
+            assert cell.number_format == "#,##0"
+    assert row["母订单号"] == project.order_no
+    assert row["客户单号"] == "PO-20260901"
+    assert row["客户简称"] == "子客户"
+    assert row["项目经理"] == "王经理"
+    assert row["状态"] == ("已排译员" if with_sub_order else "已确认")
+    assert row["订单备注"] == "订单备注"
+
+
+def test_reconciliation_does_not_replace_missing_child_counts_with_parent_or_billing_quantity():
+    project = sample_project()
+    project.word_count_matrix["customer"]["words"] = 9999
+    child = project.sub_orders[0]
+    child.word_count_matrix = {"customer": {"pages": 8}}
+    charge = child.customer_charge_items[0]
+    charge.metric_type = "pages"
+    charge.quantity = None
+    workbook = load_workbook(BytesIO(export_service.translation_reconciliation_to_xlsx([[project]])))
+    row = row_by_headers(workbook["待补数据"])[1]
+
+    assert row["字数"] is None
+    assert row["客户统计-字数"] is None
+    assert row["我司统计-字数"] is None
+    assert row["客户统计-页数"] == 8
+    assert row["计费数量"] is None
+    assert row["缺失原因"] == "缺少计费数量"
 
 
 def test_reconciliation_exports_parent_charge_and_uses_snapshot_file_fallback():

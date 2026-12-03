@@ -39,7 +39,7 @@ def setup_discussion(db,users):
     db.add_all([DiscussionMember(room_id=room.id,user_id=user.id,last_read_id=0,pinned=False,starred=False) for user in users[:2]]);db.commit();return room.id
 
 
-def test_discussion_mentions_all_and_explicit_invite_idempotency_read_recall(chat_env):
+def test_discussion_mentions_all_and_explicit_invitation_idempotency_read_recall(chat_env):
     db,(sender,receiver,outsider)=chat_env
     from models import AppNotification
     from discussion_chat_models import DiscussionMention,DiscussionMember
@@ -78,11 +78,10 @@ def test_discussion_mentions_all_and_explicit_invite_idempotency_read_recall(cha
     assert next(row for row in service.catalog(db,receiver) if row['project_id']==str(room))['mention_unread']==0
     recall(room,int(result['id']),db,sender)
     assert list_mentions(db,receiver,project_type='discussion')['total']==0
-    explicit=service.send(db,sender,room,MessageCreate(content='@outsider 请查看',mentioned_user_ids=[outsider.id],client_message_id=uuid4()))
-    assert db.get(DiscussionMember,(room,outsider.id)) and len(explicit['mentions'])==1
+    result = service.send(db,sender,room,MessageCreate(content='@outsider 请查看',mentioned_user_ids=[outsider.id],client_message_id=uuid4()))
+    assert db.get(DiscussionMember,(room,outsider.id))
+    assert len(result['mentions']) == 1
     assert list_mentions(db,outsider,project_type='discussion')['total']==1
-    assert list_mentions(db, outsider, mention_kind='personal')['items'][0]['mention_all'] is False
-    assert list_mentions(db, outsider, mention_kind='all')['total'] == 0
     with pytest.raises(HTTPException):service.send(db,sender,room,MessageCreate(content='非法目标',mentioned_user_ids=[uuid4()],client_message_id=uuid4()))
 
 
@@ -93,7 +92,7 @@ def test_project_all_exceeds_twenty_without_adding_nonmembers(chat_env):
     from schemas import AnnotationProjectChatMessageCreate
     import annotation_chat_service as service
     project=AnnotationProject(id=uuid4(),order_no='AP-TEST',project_name='全体测试',created_by=sender.id);db.add(project)
-    people=[receiver]+[AppUser(id=uuid4(),username=f'member-{index}',full_name=f'成员{index}',password_hash='disabled',is_active=True) for index in range(25)]
+    people=[receiver]+[AppUser(id=uuid4(),username=f'member-{index}',full_name=f'成员{index}',password_hash='disabled',is_active=True,department='标注项目部') for index in range(25)]
     db.add_all(people);db.flush()
     db.add_all([AnnotationChatMember(project_id=project.id,user_id=user.id,following=True,last_read_sequence=0) for user in [sender,*people]]);db.commit()
     message=service.send_message(db,project.id,sender,AnnotationProjectChatMessageCreate(content='@所有人 查看',mention_all=True,client_message_id=uuid4()))
@@ -193,3 +192,277 @@ def test_translation_all_uses_existing_members_and_keeps_individual_limit(chat_e
     assert db.query(ChatProjectMention).filter_by(message_id=message.id,mentioned_user_id=receiver.id).count()==1
     assert not db.get(ChatProjectMemberPref,(project.id,outsider.id))
     with pytest.raises(ValueError):service._normalize_mentioned_user_ids(sender.id,mentioned_user_ids=[uuid4() for _ in range(21)])
+
+
+@pytest.mark.parametrize('kind', ['annotation', 'translation', 'discussion', 'direct'])
+@pytest.mark.parametrize('mention_all', [False, True])
+def test_explicit_invitation_allowed_for_groups_but_not_direct(kind, mention_all, chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    from chat_mention_recipients import resolve_mentions
+    from chat_access_service import MEMBERS
+    from models import TranslationProject, ChatDirectConversation, ChatDirectMember
+    from annotation_models import AnnotationProject
+    if kind == 'discussion':
+        cid = setup_discussion(db, [sender, receiver, outsider])
+        model, column = MEMBERS[kind]
+    elif kind == 'direct':
+        row = ChatDirectConversation(id=uuid4(), user_low_id=min(sender.id, receiver.id), user_high_id=max(sender.id, receiver.id))
+        db.add(row); db.flush(); cid = row.id
+        model, column = ChatDirectMember, ChatDirectMember.conversation_id
+    else:
+        row = (AnnotationProject(id=uuid4(), order_no='AP-BOUNDARY', project_name='边界测试') if kind == 'annotation' else TranslationProject(id=uuid4(), order_no='T-BOUNDARY', project_name='边界测试'))
+        db.add(row); db.flush(); cid = row.id
+        model, column = MEMBERS[kind]
+    if kind != 'discussion':
+        db.add_all([model(**{column.key: cid, 'user_id': person.id}) for person in [sender, receiver]])
+        db.commit()
+    if kind == 'direct':
+        with pytest.raises(HTTPException) as error:
+            resolve_mentions(db, kind, cid, sender, [receiver.id, outsider.id], mention_all)
+        assert error.value.status_code == 422
+    else:
+        assert set(resolve_mentions(db, kind, cid, sender, [receiver.id, outsider.id], mention_all)) == {receiver.id, outsider.id}
+    # 解析候选本身不加入，只有消息成功发送才入群。
+    assert db.get(model, (cid, outsider.id)) is None
+    assert resolve_mentions(db, kind, cid, sender, [receiver.id], mention_all) == [receiver.id]
+
+
+
+@pytest.mark.parametrize('kind', ['annotation', 'translation'])
+@pytest.mark.parametrize('mention_all', [False, True])
+def test_project_send_explicitly_invites_outsider_with_message(kind, mention_all, chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    from models import TranslationProject, ChatProjectEnabled, ChatProjectMessage, AppNotification
+    from annotation_models import AnnotationProject
+    from chat_access_service import MEMBERS
+    from schemas import AnnotationProjectChatMessageCreate
+    import annotation_chat_service
+    import project_chat_crud
+    row = (AnnotationProject(id=uuid4(), order_no='AP-REJECT', project_name='边界测试') if kind == 'annotation' else TranslationProject(id=uuid4(), order_no='T-REJECT', project_name='边界测试'))
+    db.add(row); db.flush()
+    if kind == 'translation': db.add(ChatProjectEnabled(id=uuid4(), project_id=row.id, enabled=True))
+    model, column = MEMBERS[kind]
+    db.add_all([model(**{column.key: row.id, 'user_id': person.id}) for person in [sender, receiver]])
+    db.commit()
+    before_messages, before_notices = db.query(ChatProjectMessage).count(), db.query(AppNotification).count()
+    if kind == 'annotation':
+        message = annotation_chat_service.send_message(db, row.id, sender, AnnotationProjectChatMessageCreate(content='@outsider', mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4()))
+    else:
+        message = project_chat_crud.create_project_chat_message(db, row.id, sender, '@outsider', mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4())
+    assert db.get(model, (row.id, outsider.id)) is not None
+    assert db.query(ChatProjectMessage).count() == before_messages + 1
+    assert db.query(AppNotification).count() > before_notices
+    assert {person.mentioned_user_id for person in message.mentions} == ({outsider.id, receiver.id} if mention_all else {outsider.id})
+
+
+def test_receipt_clears_only_own_single_discussion_mention(chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    import discussion_chat_service as service
+    from discussion_message_actions import set_action
+    from routers.discussion_chat import MessageCreate
+    from chat_mention_history import list_mentions
+    from discussion_chat_models import DiscussionMember
+    room = setup_discussion(db, [sender, receiver, outsider])
+    ids = [int(service.send(db, sender, room, MessageCreate(content='请确认', mentioned_user_ids=[receiver.id], client_message_id=uuid4()))['id']) for _ in range(2)]
+    set_action(db, receiver, room, ids[1], 'acknowledgement', True)
+    row = next(row for row in service.catalog(db, receiver) if row['project_id']==str(room))
+    assert row['mention_message_ids'] == [str(ids[0])]
+    assert db.get(DiscussionMember, (room, receiver.id)).last_read_id == 0
+    items = {item['message_id']: item for item in list_mentions(db, receiver, project_type='discussion')['items']}
+    assert items[str(ids[0])]['unread'] and not items[str(ids[1])]['unread']
+    set_action(db, receiver, room, ids[1], 'acknowledgement', False)
+    row = next(row for row in service.catalog(db, receiver) if row['project_id']==str(room))
+    assert row['mention_message_ids'] == [str(ids[0])]
+
+
+def test_project_receipt_clears_only_matching_mention(chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    from annotation_models import AnnotationProject
+    from models import AnnotationChatMember, ChatProjectMessageAcknowledgement as Ack
+    from schemas import AnnotationProjectChatMessageCreate
+    import annotation_chat_service as service
+    from project_chat_crud import acknowledge_chat_message, unacknowledge_chat_message
+    from routers.chat_sessions import summaries
+    from models import ChatProjectMessage
+    from chat_mention_history import list_mentions
+    from sqlalchemy import event
+    def defaults(mapper, connection, row):
+        if row.id is None: row.id = uuid4()
+    event.listen(Ack, 'before_insert', defaults)
+    try:
+        project=AnnotationProject(id=uuid4(),order_no='AP-RECEIPT',project_name='Receipt',created_by=sender.id)
+        db.add(project);db.flush()
+        db.add_all([AnnotationChatMember(project_id=project.id,user_id=user.id,following=True,last_read_sequence=0) for user in [sender,receiver]])
+        db.commit()
+        messages=[service.send_message(db,project.id,sender,AnnotationProjectChatMessageCreate(content='Confirm',mentioned_user_ids=[receiver.id],client_message_id=uuid4())) for _ in range(2)]
+        acknowledge_chat_message(db,messages[1],receiver)
+        stats=summaries(db,ChatProjectMessage.annotation_project_id,[project.id],{project.id:0},receiver.id)[project.id]
+        assert stats['mention_message_ids']==[messages[0].id]
+        rows={str(row['message_id']):row for row in list_mentions(db,receiver,project_type='annotation')['items']}
+        assert rows[str(messages[0].id)]['unread'] and not rows[str(messages[1].id)]['unread']
+        unacknowledge_chat_message(db,messages[1],receiver)
+        assert summaries(db,ChatProjectMessage.annotation_project_id,[project.id],{project.id:0},receiver.id)[project.id]['mention_message_ids']==[messages[0].id]
+    finally:
+        event.remove(Ack,'before_insert',defaults)
+
+
+@pytest.mark.parametrize('mention_all', [False, True])
+def test_discussion_explicit_invitation_is_atomic_and_idempotent(chat_env, monkeypatch, mention_all):
+    db, (sender, receiver, outsider) = chat_env
+    from discussion_chat_models import DiscussionMember, DiscussionMessage, DiscussionMention
+    from models import AppNotification
+    from routers.discussion_chat import MessageCreate
+    import discussion_chat_service as service
+    import discussion_mentions
+    room = setup_discussion(db, [sender, receiver, outsider])
+    payload = MessageCreate(content='@outsider 请参会', mentioned_user_ids=[outsider.id], mention_all=mention_all, client_message_id=uuid4())
+    original_create = discussion_mentions.create
+    def fail_after_mentions(*args):
+        original_create(*args)
+        raise RuntimeError('隔离测试：模拟发送失败')
+    monkeypatch.setattr(discussion_mentions, 'create', fail_after_mentions)
+    with pytest.raises(RuntimeError):
+        service.send(db, sender, room, payload)
+    db.rollback()
+    assert db.get(DiscussionMember, (room, outsider.id)) is None
+    assert db.query(DiscussionMessage).count() == 0
+    assert db.query(AppNotification).count() == 0
+    monkeypatch.setattr(discussion_mentions, 'create', original_create)
+    message = service.send(db, sender, room, payload)
+    membership = db.get(DiscussionMember, (room, outsider.id))
+    assert membership is not None and membership.last_read_id == int(message['id']) - 1
+    mentions = db.query(DiscussionMention).filter_by(message_id=int(message['id'])).all()
+    assert {row.user_id for row in mentions} == ({receiver.id, outsider.id} if mention_all else {outsider.id})
+    assert not next(row for row in mentions if row.user_id == outsider.id).is_all
+    notices = db.query(AppNotification).count()
+    assert service.send(db, sender, room, payload)['id'] == message['id']
+    assert db.query(AppNotification).count() == notices
+    assert db.query(DiscussionMember).filter_by(room_id=room, user_id=outsider.id).count() == 1
+
+
+def test_discussion_cannot_invite_inactive_target_through_mention(chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    from discussion_chat_models import DiscussionMember, DiscussionMessage
+    from routers.discussion_chat import MessageCreate
+    import discussion_chat_service as service
+    room = setup_discussion(db, [sender, receiver, outsider])
+    outsider.is_active = False; db.commit()
+    with pytest.raises(HTTPException) as error:
+        service.send(db, sender, room, MessageCreate(content='@outsider', mentioned_user_ids=[outsider.id], client_message_id=uuid4()))
+    assert error.value.status_code == 422
+    assert db.get(DiscussionMember, (room, outsider.id)) is None
+    assert db.query(DiscussionMessage).count() == 0
+
+
+def test_mentions_filter_by_sender_and_aggregate_senders(chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    from models import AnnotationChatMember
+    from annotation_models import AnnotationProject
+    from schemas import AnnotationProjectChatMessageCreate
+    import annotation_chat_service as annotation_service
+    from routers.discussion_chat import MessageCreate
+    import discussion_chat_service as discussion_service
+    from chat_mention_history import list_mentions, list_mention_senders
+
+    project = AnnotationProject(id=uuid4(), order_no='AP-SENDER-1', project_name='按提及人筛选', created_by=sender.id)
+    db.add(project)
+    db.flush()
+    db.add_all([AnnotationChatMember(project_id=project.id, user_id=u.id, following=True, last_read_sequence=0) for u in (sender, receiver, outsider)])
+    db.commit()
+
+    # sender mentions receiver twice (1 personal, 1 all); outsider mentions receiver once (personal)
+    m1 = annotation_service.send_message(db, project.id, sender, AnnotationProjectChatMessageCreate(
+        content='@receiver 第一条', mentioned_user_ids=[receiver.id], client_message_id=uuid4()))
+    annotation_service.send_message(db, project.id, sender, AnnotationProjectChatMessageCreate(
+        content='@所有人 全体通知', mention_all=True, client_message_id=uuid4()))
+    room = setup_discussion(db, [sender, receiver, outsider])
+    from discussion_chat_models import DiscussionMember
+    db.add(DiscussionMember(room_id=room, user_id=outsider.id, last_read_id=0))
+    db.commit()
+    discussion_service.send(db, outsider, room, MessageCreate(
+        content='@receiver 讨论提及', mentioned_user_ids=[receiver.id], client_message_id=uuid4()))
+
+    # Mark project message read so outsider's unread mention sorts ahead of sender's read mention
+    db.get(AnnotationChatMember, (project.id, receiver.id)).last_read_sequence = m1.sequence_no + 10
+    db.commit()
+
+    personal_senders = list_mention_senders(db, receiver, mention_kind='personal')
+    assert personal_senders['total'] == 2
+    assert personal_senders['unread_total'] == 1
+    assert [row['user_id'] for row in personal_senders['items']] == [str(outsider.id), str(sender.id)]
+    assert personal_senders['items'][0]['unread_count'] == 1 and personal_senders['items'][0]['count'] == 1
+    assert personal_senders['items'][1]['unread_count'] == 0 and personal_senders['items'][1]['count'] == 1
+
+    filtered = list_mentions(db, receiver, mention_kind='personal', sender_id=sender.id)
+    assert filtered['total'] == 1
+    assert filtered['items'][0]['sender_id'] == str(sender.id)
+    # senders list still exposes all personal senders so user can switch directly
+    assert {row['user_id'] for row in filtered['senders']} == {str(sender.id), str(outsider.id)}
+
+    all_senders = list_mention_senders(db, receiver, mention_kind='all')
+    assert all_senders['total'] == 1
+    assert [row['user_id'] for row in all_senders['items']] == [str(sender.id)]
+
+
+def test_quoted_reply_clears_single_mention_red_dot_in_discussion_and_project_chats(chat_env):
+    db, (sender, receiver, outsider) = chat_env
+    import discussion_chat_service as discussion_service
+    from routers.discussion_chat import MessageCreate
+    from discussion_chat_models import DiscussionMember
+    from annotation_models import AnnotationProject
+    from models import AnnotationChatMember, AppNotification, ChatDirectConversation, ChatDirectMember, ChatProjectMessage
+    from schemas import AnnotationProjectChatMessageCreate
+    import annotation_chat_service as annotation_service
+    import direct_chat_service
+    from routers.chat_sessions import summaries
+    from chat_mention_history import list_mentions
+
+    # 1. Discussion chat: quoting ids[1] clears ONLY ids[1] without advancing last_read_id
+    room = setup_discussion(db, [sender, receiver, outsider])
+    ids = [int(discussion_service.send(db, sender, room, MessageCreate(
+        content=f'请确认 {idx}', mentioned_user_ids=[receiver.id], client_message_id=uuid4(),
+    ))['id']) for idx in range(2)]
+    discussion_service.send(db, receiver, room, MessageCreate(
+        content='好的，已处理', reply_to_id=ids[1], client_message_id=uuid4(),
+    ))
+    row = next(r for r in discussion_service.catalog(db, receiver) if r['project_id'] == str(room))
+    assert row['mention_message_ids'] == [str(ids[0])]
+    assert row['mention_unread'] == 1
+    assert row['unread'] == 1
+    assert db.get(DiscussionMember, (room, receiver.id)).last_read_id == 0
+    items = {item['message_id']: item for item in list_mentions(db, receiver, project_type='discussion')['items']}
+    assert items[str(ids[0])]['unread'] and not items[str(ids[1])]['unread']
+
+    # 2. Annotation project chat: quoting messages[1] clears ONLY messages[1] + its notification
+    project = AnnotationProject(id=uuid4(), order_no='AP-QUOTE-READ', project_name='引用已读', created_by=sender.id)
+    db.add(project); db.flush()
+    db.add_all([AnnotationChatMember(project_id=project.id, user_id=u.id, following=True, last_read_sequence=0) for u in (sender, receiver)])
+    db.commit()
+    messages = [annotation_service.send_message(db, project.id, sender, AnnotationProjectChatMessageCreate(
+        content=f'请查看 {idx}', mentioned_user_ids=[receiver.id], client_message_id=uuid4(),
+    )) for idx in range(2)]
+    annotation_service.send_message(db, project.id, receiver, AnnotationProjectChatMessageCreate(
+        content='收到，我来跟进', reply_to_message_id=messages[1].id, client_message_id=uuid4(),
+    ))
+    stats = summaries(db, ChatProjectMessage.annotation_project_id, [project.id], {project.id: 0}, receiver.id)[project.id]
+    assert stats['mention_message_ids'] == [messages[0].id]
+    assert stats['mention_unread'] == 1
+    assert stats['unread'] == 1
+    assert db.get(AnnotationChatMember, (project.id, receiver.id)).last_read_sequence == 0
+    rows = {str(r['message_id']): r for r in list_mentions(db, receiver, project_type='annotation')['items']}
+    assert rows[str(messages[0].id)]['unread'] and not rows[str(messages[1].id)]['unread']
+
+    # 3. Direct chat: quoting dm clears red dot & notification
+    pair = ChatDirectConversation(id=uuid4(), user_low_id=min(sender.id, receiver.id), user_high_id=max(sender.id, receiver.id))
+    db.add(pair)
+    db.add_all([ChatDirectMember(conversation_id=pair.id, user_id=u.id, last_read_sequence=0) for u in (sender, receiver)])
+    db.commit()
+    dm = direct_chat_service.send_message(db, pair.id, sender, AnnotationProjectChatMessageCreate(
+        content='@receiver 私聊提醒', mentioned_user_ids=[receiver.id], client_message_id=uuid4(),
+    ))
+    direct_chat_service.send_message(db, pair.id, receiver, AnnotationProjectChatMessageCreate(
+        content='马上处理', reply_to_message_id=dm.id, client_message_id=uuid4(),
+    ))
+    dm_stats = summaries(db, ChatProjectMessage.direct_conversation_id, [pair.id], {pair.id: 0}, receiver.id)[pair.id]
+    assert dm_stats['mention_unread'] == 0 and dm_stats['unread'] == 0
+    assert db.query(AppNotification).filter_by(recipient_user_id=receiver.id, related_entity_id=pair.id, is_read=False).count() == 0

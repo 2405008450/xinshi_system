@@ -1,8 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {pathToFileURL} from 'node:url'
-import {resolve} from 'node:path'
 import {reconcileReportDrafts} from '../src/utils/workReportDraftSync.js'
 
 test('云端版本冲突可安全恢复：共同版本合并、取消不丢、期间再编辑阻止旧结果写入',async()=>{
@@ -100,7 +98,7 @@ test('云端合并队列去重、限制批次，慢请求中继续编辑不丢�
  let source=await readFile(new URL('../src/utils/cloudDrafts.js',import.meta.url),'utf8')
  source=source.replace("import {reactive} from 'vue'",'const reactive=value=>value')
  source=source.replace("import api from '@/api/index'",'const {api,setTimeout,clearTimeout}=globalThis.__draftHarness')
- source=source.replace("'./autoDraftStore.js'",JSON.stringify(pathToFileURL(resolve('frontend/src/utils/autoDraftStore.js')).href))
+ source=source.replace("'./autoDraftStore.js'",JSON.stringify(new URL('../src/utils/autoDraftStore.js',import.meta.url).href))
  try{
   const queue=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
   await queue.readCloudDraft('work-report','day')

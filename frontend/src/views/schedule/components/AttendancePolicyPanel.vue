@@ -37,9 +37,10 @@
 <script setup>
 import { useFilterSession } from '@/composables/useFilterSession'
 
+import {createRequestId} from '@/utils/requestId'
+import {useAttendanceScheduleRefresh} from '@/composables/useAttendanceScheduleRefresh'
 import AttendanceApplicationRecords from './AttendanceApplicationRecords.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
-
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import {ref,reactive,computed,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -58,11 +59,12 @@ const mine=computed(()=>data.value.balances?.[0]),monthlyRows=computed(()=>(data
 const rules={start_at:[{required:true,message:'请选择开始时间',trigger:'change'}],end_at:[{required:true,message:'请选择结束时间',trigger:'change'}],reason:[{required:true,whitespace:true,message:'请填写调休事由',trigger:'blur'}]}
 let controller,sequence=0,alive=true,unsubscribe
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence;loading.value=true;error.value='';try{const value=await getAttendancePolicy(year.value,props.admin,{signal:controller.signal});if(alive&&id===sequence){data.value=value;compRecordsRef.value?.reload()}}catch(e){if(alive&&id===sequence&&e.code!=='ERR_CANCELED')error.value=typeof e.detail==='string'?e.detail:'读取规则记录失败'}finally{if(alive&&id===sequence)loading.value=false}}
-function open(){Object.assign(form,{client_id:crypto.randomUUID(),start_at:'',end_at:'',reason:''});submitError.value='';visible.value=true}
+function open(){Object.assign(form,{client_id:createRequestId(),start_at:'',end_at:'',reason:''});submitError.value='';visible.value=true}
 function close(done){if(!saving.value)done()}
 async function submit(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;saving.value=true;submitError.value='';try{const value=await applyCompTime({client_id:form.client_id,start_at:`${form.start_at}+08:00`,end_at:`${form.end_at}+08:00`,reason:form.reason});ElMessage.success(value.message);visible.value=false;load()}catch(e){submitError.value=typeof e.detail==='string'?e.detail:'调休申请未保存，请重试'}finally{saving.value=false}}
 async function cancelRequest(id){try{await ElMessageBox.confirm('撤回后释放本次调休预留额度，确定撤回？','撤回调休申请',{type:'warning'});const value=await cancelCompTime(id);ElMessage.success(value.message);load()}catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(typeof e.detail==='string'?e.detail:'撤回失败，请重试')}}
 onMounted(()=>{load();unsubscribe=subscribe('annual_leave_changed',load);window.addEventListener('annual-leave-changed',load);window.addEventListener('attendance-leave-changed',load)});onBeforeUnmount(()=>{alive=false;sequence++;controller?.abort();unsubscribe?.();window.removeEventListener('annual-leave-changed',load);window.removeEventListener('attendance-leave-changed',load)})
+useAttendanceScheduleRefresh(load)
 </script>
 <style scoped>.policy-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}.policy-note{font-size:13px;line-height:1.8;color:#64748b}.policy-detail{max-height:560px;overflow-y:auto;overflow-wrap:anywhere}.policy-detail article{border-bottom:1px solid #e2e8f0;padding:6px 0}.el-table{margin:12px 0}</style>
 <style>.comp-time-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.comp-time-dialog>.el-dialog__header,.comp-time-dialog>.el-dialog__footer{flex-shrink:0}.comp-time-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.comp-time-dialog>.el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}</style>

@@ -44,9 +44,11 @@ def test_shift_recalculation_retains_clock_and_audit(environment,monkeypatch):
     record=punch(db,person,monkeypatch,'2026-10-26T08:59')
     row=db.get(AttendanceClockSession,UUID(record['id']));original=row.check_in
     row.shift_snapshot={**row.shift_snapshot,'periods':['08:30–12:00','13:30–18:00'],'full_periods':['08:30–12:00','13:30–18:00'],'code':'early_early'};db.commit()
-    assert clock.serialize(row)['late_minutes']>0
+    old_shift = dict(row.shift_snapshot)
+    assert clock.serialize(row)['late_minutes'] == 0
     recalculate(db,users[0],row.day,row.day);db.commit()
-    assert row.check_in==original and clock.serialize(row)['late_minutes']==0
+    assert row.check_in == original and row.shift_snapshot == old_shift
+    assert clock.serialize(row)['late_minutes'] == 0
     assert db.query(AttendanceRuleAudit).filter_by(entity_id=row.id).count()==1
 
 

@@ -44,7 +44,8 @@ def test_owner_grants_expire_and_are_account_scoped(environment):
 def test_dedup_retention_promote_and_purge_do_not_delete_business_copy(environment):
     db,(owner,*_)=environment
     chat=service.save_image(db,owner.id,png(),'image/png','chat')
-    business=service.save_image(db,owner.id,png(),'image/png')
+    business=service.save_image(db,owner.id,png(),'image/png','chat')
+    service.promote_business_references(db,{UUID(business['id'])});db.commit()
     assert db.query(Blob).count()==1
     chatrow=db.get(Image,UUID(chat['id']));chatrow.expires_at=service.now()-timedelta(seconds=1);db.commit()
     service.cleanup(db)
@@ -115,13 +116,57 @@ def test_upload_and_download_endpoints_and_expired_placeholder(environment):
     response=client.post('/editor-screenshots',files={'file':('screen.png',png(),'image/png')},data={'retention':'chat'})
     assert response.status_code==201
     uid=response.json()['id'];path=f'/editor-screenshots/{uid}'
-    assert client.get(path).headers['content-type'].startswith('image/')
+    assert client.get(path).headers['content-type'].startswith('image/png')
+    assert client.get(path).content == png()
     app.dependency_overrides[get_current_user]=lambda:member
     assert client.get(path).status_code==403
     token,_=service.grant(db,member.id,{UUID(uid)})
     assert client.get(path,headers={'X-Screenshot-Grants':token}).status_code==200
     db.get(Image,UUID(uid)).expires_at=service.now()-timedelta(seconds=1);db.commit()
     assert client.get(path,headers={'X-Screenshot-Grants':token}).status_code==410
+
+
+def test_chat_upload_limits_capabilities_and_business_policy(environment):
+    db, (owner, *_) = environment
+    from routers.editor_screenshots import router
+    from routers.auth import get_current_user
+    from database import get_db
+    from chat_image_policy import ORIGINAL_MAX_BYTES, UPLOAD_MAX_BYTES
+    app = FastAPI(); app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    client = TestClient(app)
+    caps = client.get('/editor-screenshots/capabilities').json()
+    assert caps['maxBytes'] == 2 * 1024 * 1024
+    assert caps['chatMaxUploadBytes'] == UPLOAD_MAX_BYTES
+    assert caps['chatOriginalMaxBytes'] == ORIGINAL_MAX_BYTES
+    original = png()
+    large = original + b'\0' * (ORIGINAL_MAX_BYTES + 1 - len(original))
+    response = client.post('/editor-screenshots', files={'file': ('large.png', large, 'image/png')}, data={'retention': 'chat'})
+    assert response.status_code == 201
+    assert response.json()['contentType'] == 'image/webp'
+    assert response.json()['size'] <= ORIGINAL_MAX_BYTES
+    assert client.post('/editor-screenshots', files={'file': ('large.png', large, 'image/png')}).status_code == 413
+    assert client.post('/editor-screenshots', files={'file': ('large.png', b'x' * (UPLOAD_MAX_BYTES + 1), 'image/png')}, data={'retention': 'chat'}).status_code == 413
+    business = service.save_image(db, owner.id, original, 'image/png')
+    assert business['contentType'] == 'image/jpeg'  # 非聊天仍沿用邮件图片归一化。
+
+
+@pytest.mark.parametrize('scope', ['annotation', 'direct', 'translation', 'discussion'])
+def test_chat_file_entries_preserve_original_bytes(environment, scope):
+    import asyncio
+    from types import SimpleNamespace
+    from starlette.datastructures import UploadFile
+    from starlette.requests import Request
+    from chat_common_handlers import upload_chat_file
+    from chat_screenshot_storage import read_attachment
+    from models import ChatProjectAttachment
+    db, (owner, *_) = environment
+    data = png()
+    result = asyncio.run(upload_chat_file(SimpleNamespace(require_project=lambda *args: None), scope, uuid4(),
+        Request({'type': 'http', 'headers': []}), UploadFile(BytesIO(data), filename='original.png'), db, owner))
+    assert result['content_type'] == 'image/png' and result['file_size'] == len(data)
+    assert read_attachment(db, db.get(ChatProjectAttachment, result['id'])).body == data
 
 
 def test_chat_attachments_use_shared_blob_and_workflow_images_are_not_expired(environment):
@@ -161,3 +206,126 @@ def test_expired_chat_image_cannot_be_promoted_back_to_permanent(environment):
     row=db.get(Image,uid);row.expires_at=service.now()-timedelta(seconds=1);db.commit()
     service.promote_business_references(db,{uid});db.commit();db.expire_all()
     assert db.get(Image,uid).retention_kind=='chat'
+
+
+def test_separate_backend_instances_share_image_bytes_and_grants(environment, monkeypatch, tmp_path):
+    """不同工作目录、独立请求会话共享数据库，无需复制各实例的 uploads 目录。"""
+    from fastapi import Depends, Request
+    from sqlalchemy.orm import Session
+    from database import get_db
+    from routers.auth import get_current_user
+    from routers.editor_screenshots import router
+    import editor_screenshot_middleware as middleware
+
+    db, (owner, member, outsider) = environment
+    engine = db.get_bind()
+    user_ids = {'owner': owner.id, 'member': member.id, 'outsider': outsider.id}
+    monkeypatch.setattr(middleware, 'engine', engine)
+    monkeypatch.setattr('routers.auth.get_user_from_token_value',
+                        lambda session, token: session.get(type(owner), user_ids.get(token)))
+    reference = ''
+
+    def make_instance():
+        app = FastAPI()
+        app.add_middleware(middleware.EditorScreenshotMiddleware)
+        app.include_router(router)
+
+        def session():
+            with Session(engine) as connection:
+                yield connection
+
+        def user(request: Request, connection=Depends(get_db)):
+            return connection.get(type(owner), user_ids[request.headers['authorization'].removeprefix('Bearer ')])
+
+        app.dependency_overrides[get_db] = session
+        app.dependency_overrides[get_current_user] = user
+
+        @app.get('/business-record')
+        def record(current=Depends(get_current_user)):
+            if current.id not in {owner.id, member.id}:
+                raise HTTPException(403, '无权查看记录')
+            return {'note': reference}
+
+        return TestClient(app)
+
+    first, second = make_instance(), make_instance()
+    local_a, local_b = tmp_path / 'backend-a', tmp_path / 'backend-b'
+    local_a.mkdir(); local_b.mkdir()
+    monkeypatch.chdir(local_a)
+    uploaded = first.post('/editor-screenshots', headers={'Authorization': 'Bearer owner'},
+                          files={'file': ('screen.png', png(), 'image/png')})
+    assert uploaded.status_code == 201
+    reference = uploaded.json()['reference']
+    image_id = uploaded.json()['id']
+    path = f'/editor-screenshots/{image_id}'
+    monkeypatch.chdir(local_b)
+    assert second.get(path, headers={'Authorization': 'Bearer member'}).status_code == 403
+    record = second.get('/business-record', headers={'Authorization': 'Bearer member'})
+    grant = record.headers['x-screenshot-grant']
+    headers = {'Authorization': 'Bearer member', 'X-Screenshot-Grants': grant}
+    read_on_b = second.get(path, headers=headers)
+    assert read_on_b.status_code == 200
+    monkeypatch.chdir(local_a)
+    read_on_a = first.get(path, headers=headers)
+    assert read_on_a.status_code == 200 and read_on_a.content == read_on_b.content
+    assert read_on_a.headers['cache-control'] == 'private, no-store'
+    assert not list(local_a.iterdir()) and not list(local_b.iterdir())
+    assert second.get('/business-record', headers={'Authorization': 'Bearer outsider'}).status_code == 403
+    assert second.get(path, headers={'Authorization': 'Bearer outsider', 'X-Screenshot-Grants': grant}).status_code == 403
+
+    # 密钥不一致时保持拒绝授权，不能为兼容多部署而绕过签名检查。
+    monkeypatch.setattr('routers.auth.SECRET_KEY', 'isolated-test-different-instance-secret')
+    assert 'x-screenshot-grant' not in second.get('/business-record', headers={'Authorization': 'Bearer member'}).headers
+
+
+def test_download_thumbnail_variant_and_etag_304(environment):
+    db, (owner, *_) = environment
+    from routers.editor_screenshots import router
+    from routers.auth import get_current_user
+    from database import get_db
+    from PIL import Image as PilImage
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    client = TestClient(app)
+
+    # 构造一张 1200x900 且体积大于 32KB 的 PNG，验证缩略图尺寸与体积显著下降。
+    import random
+    rng = random.Random(42)
+    raw_rgb = rng.randbytes(1200 * 900 * 3)
+    large_img = PilImage.frombytes('RGB', (1200, 900), raw_rgb)
+    buf = BytesIO()
+    large_img.save(buf, format='PNG')
+    original_bytes = buf.getvalue()
+    assert len(original_bytes) > 64 * 1024
+
+    uploaded = client.post('/editor-screenshots', files={'file': ('big.png', original_bytes, 'image/png')}, data={'retention': 'chat'})
+    assert uploaded.status_code == 201
+    uid = uploaded.json()['id']
+
+    thumb = client.get(f'/editor-screenshots/{uid}', params={'variant': 'thumb'})
+    assert thumb.status_code == 200
+    assert thumb.headers['content-type'] == 'image/webp'
+    assert thumb.headers['cache-control'] == 'private, no-store'
+    assert thumb.headers['vary'] == 'Authorization'
+    assert thumb.headers.get('etag')
+    assert len(thumb.content) < len(original_bytes) // 4
+    with PilImage.open(BytesIO(thumb.content)) as parsed:
+        assert max(parsed.width, parsed.height) <= 480
+
+    # 带 ETag 再次请求时返回 304，零图片流量。
+    not_modified = client.get(
+        f'/editor-screenshots/{uid}',
+        params={'variant': 'thumb'},
+        headers={'If-None-Match': thumb.headers['etag']},
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.content == b''
+
+    # 请求原图时 ETag 与缩略图不同且返回完整原字节。
+    full = client.get(f'/editor-screenshots/{uid}')
+    assert full.status_code == 200
+    assert full.headers['etag'] != thumb.headers['etag']
+    assert full.content == original_bytes

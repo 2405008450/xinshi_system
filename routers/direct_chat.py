@@ -1,4 +1,6 @@
 """内部双方私聊接口。"""
+from starlette.concurrency import run_in_threadpool
+
 from uuid import UUID
 from datetime import datetime
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
@@ -9,7 +11,7 @@ from database import get_db
 from models import AppUser, ChatDirectMember, ChatProjectMessage
 from routers.auth import get_current_user
 from routers.annotation_chat import ReadRequest, RefreshRequest
-from schemas import AnnotationProjectChatMessageCreate
+from schemas import AnnotationProjectChatMessageCreate, ProjectChatMessageEditRequest
 from chat_common_handlers import chat_timeline, upload_chat_file
 from chat_history_search import search_chat_history
 from chat_time import api_time
@@ -64,19 +66,29 @@ def sent(project_id: UUID, client_message_id: UUID, db: Session = Depends(get_db
 
 @router.put('/{project_id}/read')
 def read(project_id: UUID, payload: ReadRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    service.require_project(db, project_id, user, lock=True)
+    service.require_project(db, project_id, user)
     message = service.message_query(db, project_id).filter_by(id=payload.message_id).first()
     if not message:
         raise HTTPException(404, '消息不存在')
-    member = db.get(ChatDirectMember, (project_id, user.id))
-    member.last_read_sequence = max(member.last_read_sequence, message.sequence_no)
-    db.commit(); service.publish(db, project_id, 'state')
+    member = db.get(ChatDirectMember, (project_id, user.id), with_for_update=True, populate_existing=True)
+    if member is None:
+        raise HTTPException(404, '会话不存在或你不是该会话参与人')
+    member.last_read_sequence = max(member.last_read_sequence or 0, message.sequence_no or 0)
+    from chat_message_notifications import settle_notifications
+    settle_notifications(db, 'direct', project_id, user_id=user.id, sequence=member.last_read_sequence)
+    db.commit()
+    service.publish(db, project_id, 'read', recipients=[user.id])
     return {'last_read_sequence': member.last_read_sequence}
 
 
 @router.post('/{project_id}/messages/{message_id}/recall')
 def recall(project_id: UUID, message_id: UUID, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     return service.serialize_many(db, [service.recall_message(db, project_id, message_id, user)], user)[0]
+
+
+@router.patch('/{project_id}/messages/{message_id}')
+def edit(project_id: UUID, message_id: UUID, payload: ProjectChatMessageEditRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    return service.serialize_many(db, [service.edit_message(db, project_id, message_id, user, payload)], user)[0]
 
 
 @router.get('/{project_id}/history')
@@ -102,20 +114,27 @@ async def upload(project_id: UUID, request: Request, file: UploadFile = File(...
 
 @router.get('/{project_id}/files/{attachment_id}')
 async def download(project_id: UUID, attachment_id: UUID, request: Request, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    service.require_project(db, project_id, user)
-    attachment = service.authorize_attachment(db, attachment_id, user)
-    from chat_screenshot_storage import read_attachment
-    stored=read_attachment(db,attachment)
-    if stored is not None:return stored
-    if attachment.direct_conversation_id != project_id:
-        raise HTTPException(404, '附件不属于当前会话')
-    from chat_attachment_storage import read_attachment_url, read_remote_attachment
-    from routers.project_chat import get_chat_upload_dir
-    remote = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
-    if remote:
+    def prepare():
+        service.require_project(db, project_id, user)
+        attachment = service.authorize_attachment(db, attachment_id, user)
+        from chat_screenshot_storage import read_attachment
+        stored=read_attachment(db,attachment)
+        if stored is not None:return stored
+        if attachment.direct_conversation_id != project_id:
+            raise HTTPException(404, '附件不属于当前会话')
+        from chat_attachment_storage import read_attachment_url
+        from routers.project_chat import get_chat_upload_dir
+        remote = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
+        if remote:
+            return ('remote', remote)
+        path = get_chat_upload_dir() / attachment.storage_name
+        if not path.is_file():
+            raise HTTPException(404, '文件不存在')
+        return FileResponse(path, filename=attachment.original_name, media_type=attachment.content_type,
+            headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    result = await run_in_threadpool(prepare)
+    if isinstance(result, tuple) and result[0] == 'remote':
+        from chat_attachment_storage import read_remote_attachment
+        remote = result[1]
         return await read_remote_attachment(remote, attachment_id, request.headers.get('authorization'), request.headers.get('x-chat-attachment-forwarded'), allow_files=True)
-    path = get_chat_upload_dir() / attachment.storage_name
-    if not path.is_file():
-        raise HTTPException(404, '文件不存在')
-    return FileResponse(path, filename=attachment.original_name, media_type=attachment.content_type,
-        headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    return result

@@ -1,8 +1,13 @@
 <template>
   <div ref="interactionRoot" @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop" :class="['project-chat-panel', { 'project-chat-panel--drawer': drawerMode, 'project-chat-panel--compact': compact, 'project-chat-panel--conversation': conversationMode, 'project-chat-panel--search-side': searchOpen && historyPlacement === 'side' }]">
+    <ChatInitialLoad v-if="accessPending || (conversationMode && projectId && !timelineReady)" :error="conversationLoadError" :loading="messagesLoading" @retry="loadMessages" />
+    <template v-else>
     <ChatFileDropOverlay :active="draggingFiles" />
     <el-empty v-if="!projectId" description="请先选择项目" :image-size="compact ? 56 : 72" />
     <div v-else class="project-chat-panel__main">
+      <el-alert v-if="conversationLoadError && !messagesLoading" :title="conversationLoadError" type="error" :closable="false">
+        <el-button link @click="loadMessages">重试</el-button>
+      </el-alert>
       <Teleport :to="headerReady && toolbarTarget ? toolbarTarget : 'body'" :disabled="!toolbarTarget || !headerReady"><div v-show="!toolbarTarget || active" class="chat-toolbar" :class="{ 'chat-toolbar--header': toolbarTarget }">
         <div class="chat-toolbar__title"><ChatCustomerDeadline v-if="!conversationMode" :project-id="projectId" :project-type="projectType" :active="active"/>
           <span v-if="!conversationMode">项目沟通</span>
@@ -24,6 +29,7 @@
           <el-popover title="项目筛选"
             v-if="collapsibleFilters"
             v-model:visible="filterPopoverVisible"
+            @show="ensureUsersLoaded"
             trigger="click"
             placement="bottom-end"
             width="min(560px, calc(100vw - 32px))"
@@ -123,7 +129,7 @@
 
       <div v-if="conversationMode" class="chat-conversation-wrap">
         <el-button v-if="unreadMentions.length" class="chat-mention-jump" size="small" type="warning" @click="nextUnreadMention">{{ unreadMentions.length }} 条消息@了你</el-button>
-        <el-scrollbar ref="chatListRef" v-loading="messagesLoading" class="chat-list chat-list--conversation" @scroll="handleConversationScroll">
+        <el-scrollbar ref="chatListRef" v-loading="messagesLoading" class="chat-list chat-list--conversation" :data-chat-first-screen="timelineReady && !messagesLoading ? '' : null" @scroll="handleConversationScroll">
           <div v-if="messages.length" class="chat-conversation">
             <div v-if="loadingEarlier" class="chat-conversation__notice">正在加载更早的消息…</div>
             <div v-else-if="!hasEarlierMessages && messages.length > conversationPageSize" class="chat-conversation__notice">已经到最早的消息了</div>
@@ -178,9 +184,21 @@
                   </div>
                   <div class="chat-conversation-item__bubble-row">
                     <div class="chat-bubble" :class="{ 'chat-bubble--own': item.isOwn }" tabindex="0" data-message-menu-anchor @contextmenu="messageMenuRef.open($event,item.message)" @keydown="messageMenuRef.openKeyboard($event,item.message)">
-                      <button v-if="item.message.reply" class="group-reply" @click="references.open(item.message.reply.id,$event)">{{ item.message.reply.senderName }}：{{ item.message.reply.content }}</button>
-                      <div @click="openMessageReferences(item.message,$event)"><div v-if="textOnly" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
-                      <ScreenshotText v-else-if="screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" :text="item.message.content" :chat-message-id="item.message.id" /><RichTextContent v-else :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" /></div>
+                      <blockquote v-if="item.message.reply" class="group-reply"><span class="chat-quote-clamp">{{ item.message.reply.senderName }}：{{ item.message.reply.content }}</span></blockquote>
+                      <ChatMessageInlineEditor
+                        v-if="editingMessageId === String(item.message.id)"
+                        :message="item.message"
+                        :saving="editingSaving"
+                        :error="editingError"
+                        :rich-text="!textOnly && Boolean(item.message.contentJson)"
+                        @save="payload => saveEditMessage(item.message, payload)"
+                        @cancel="cancelEditMessage"
+                      />
+                      <template v-else>
+                      <div><div v-if="textOnly" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
+                        <ScreenshotText v-else-if="screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" :text="item.message.content" :chat-message-id="item.message.id" /><RichTextContent v-else :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" /></div>
+                        <span v-if="item.message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(item.message.editedAt)}`">已编辑</span>
+                      </template>
                       <el-tag v-if="item.message.topicPath" size="small" effect="plain" class="chat-visible-topic">{{ item.message.topicPath }}</el-tag>
                       <div v-if="item.message.attachments?.length" class="message-attachments">
                         <div v-for="attachment in item.message.attachments" :key="attachment.id" class="message-attachment">
@@ -201,7 +219,7 @@
                       <button type="button" class="chat-message-more" aria-label="消息操作" @click="messageMenuRef.open($event,item.message)">⋯</button>
                     </div>
                   </div>
-                  <ChatMessageActions v-if="item.message.messageType === 'user'" :message="item.message" :current-user-id="currentUserId" :stats="messageInteractions.stats[item.message.id]" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(item.message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
+                  <ChatMessageActions v-if="item.message.messageType === 'user'" :message="item.message" :current-user-id="currentUserId" :stats="messageInteractions.stats[item.message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(item.message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
                 </div>
               </div>
             </template>
@@ -299,11 +317,23 @@
                   <button type="button" class="chat-message-more" aria-label="消息操作" @click.stop="messageMenuRef.open($event,message)">⋯</button>
                 </div>
               </div>
-              <div
-                v-if="textOnly"
-                class="chat-message-card__content"
-              ><ChatFormattedText :message="message" /></div>
-              <ScreenshotText v-else-if="screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" :text="message.content" :chat-message-id="message.id" /><RichTextContent v-else :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
+              <ChatMessageInlineEditor
+                v-if="editingMessageId === String(message.id)"
+                :message="message"
+                :saving="editingSaving"
+                :error="editingError"
+                :rich-text="!textOnly && Boolean(message.contentJson)"
+                @save="payload => saveEditMessage(message, payload)"
+                @cancel="cancelEditMessage"
+              />
+              <template v-else>
+                <div
+                  v-if="textOnly"
+                  class="chat-message-card__content"
+                ><ChatFormattedText :message="message" /></div>
+                <ScreenshotText v-else-if="screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" :text="message.content" :chat-message-id="message.id" /><RichTextContent v-else :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
+                <span v-if="message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(message.editedAt)}`">已编辑</span>
+              </template>
               <div v-if="message.metadata?.tasks?.length" class="handover-task-list">
                 <div v-for="task in message.metadata.tasks" :key="task.workflowInstanceId">
                   <strong>{{ task.orderNo }}</strong>
@@ -325,7 +355,7 @@
                           </template>
                         </div>
               </div>
-              <ChatMessageActions v-if="message.messageType === 'user'" :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
+              <ChatMessageActions v-if="message.messageType === 'user'" :message="message" :current-user-id="currentUserId" :stats="messageInteractions.stats[message.id]" :load-readers="messageInteractions.loadReaders" :views-available="messageInteractions.viewsAvailable.value" :acknowledging="acknowledgementSavingIds.has(message.id)" @reply="startMessageReply" @acknowledge="handleAcknowledgementToggle" @references="(id,event)=>references.open(id,event)" />
               </template>
             </div>
           </div>
@@ -369,13 +399,14 @@
         </div>
 
         <div v-if="settings.enabled && !conversationMode" class="chat-composer">
-          <div v-if="replyToMessage" class="group-compose-reply">回复 {{ replyToMessage.senderName }}：{{ replyToMessage.content }}<el-button link @click="replyToMessage=null">取消引用</el-button></div>
+          <div v-if="replyToMessage" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyToMessage.senderName }}：{{ replyToMessage.content }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" @click="replyToMessage=null"><el-icon><Close /></el-icon></button></div>
           <div class="chat-composer__header">
             <span>发送消息</span>
             <div class="chat-composer__mention-wrap">
               <el-select
                 v-model="composer.mentionedUserIds"
-                @visible-change="desktopPresenceOpen = $event"
+                @visible-change="handleMentionVisible"
+                :filter-method="value => mentionSearchQuery = value"
                 popper-class="chat-mention-user-options"
                 multiple
                 clearable
@@ -387,7 +418,8 @@
                 placeholder="@提醒用户（可多选）"
                 class="chat-composer__mention"
               >
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><ChatDesktopPresence v-if="!['__all__','__managers__'].includes(user.id)" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
+                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="user.id!=='__all__'" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
               </el-select>
               <span class="chat-composer__mention-count">{{ composer.mentionedUserIds.length }}/20</span>
             </div>
@@ -433,7 +465,7 @@
         </div>
 
         <div v-if="settings.enabled && conversationMode" class="chat-composer chat-composer--conversation">
-          <div v-if="replyToMessage" class="group-compose-reply">回复 {{ replyToMessage.senderName }}：{{ replyToMessage.content }}<el-button link @click="replyToMessage=null">取消引用</el-button></div>
+          <div v-if="replyToMessage" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyToMessage.senderName }}：{{ replyToMessage.content }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" @click="replyToMessage=null"><el-icon><Close /></el-icon></button></div>
           <button type="button" class="chat-composer-resize" aria-label="调整输入区高度" title="拖动调整输入区高度" @pointerdown="startComposerResize" @keydown="resizeComposerByKeyboard" />
           <div v-if="composer.mentionedUserIds.length" class="chat-composer__mention-tags">
             <el-tag
@@ -451,6 +483,7 @@
           <div class="chat-composer__tools">
             <el-button text size="small" aria-label="提及用户" title="提及用户" :disabled="sending" @click="ensureUsersLoaded(); mentionPopoverVisible = true">@</el-button>
             <ChatImageAttachments :items="[]" :disabled="sending" tools-only @add="addComposerImages" />
+            <el-button v-if="!textOnly" text size="small" :class="{ 'is-active': richFormatToolbarVisible }" aria-label="富文本格式工具栏" title="展开或收起富文本格式工具栏" :disabled="sending" @click="richFormatToolbarVisible = !richFormatToolbarVisible">Aa</el-button>
             <ChatFormattingToolbar v-if="textOnly" v-model="composer.contentJson" :text="composer.content" :input="composerInputRef" :disabled="sending" />
           </div>
           <div class="chat-composer__input-row">
@@ -468,7 +501,8 @@
                 <el-select
                   ref="mentionSelectRef"
                   v-model="composer.mentionedUserIds"
-                @visible-change="desktopPresenceOpen = $event"
+                @visible-change="handleMentionVisible"
+                :filter-method="value => mentionSearchQuery = value"
                 popper-class="chat-mention-user-options"
                   multiple
                   filterable
@@ -480,7 +514,8 @@
                   style="width: 100%"
                   @change="handleMentionSelectionChange"
                 >
-                  <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><ChatDesktopPresence v-if="!['__all__','__managers__'].includes(user.id)" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                  <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
+                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="user.id!=='__all__'" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
                 </el-select>
               </div>
             </el-popover>
@@ -502,8 +537,10 @@
             />
             <RichTextComposer ref="richComposerRef" chat-screenshots format-colors
               v-else
+              :class="{ 'rich-editor--compact-chat': !richFormatToolbarVisible }"
               v-model="composer.contentJson"
               :disabled="sending"
+              min-height="64px"
               placeholder="输入项目沟通内容…"
               @update:plain-text="composer.content = $event"
               @uploading-change="composerScreenshotUploading = $event"
@@ -536,6 +573,7 @@
     <small v-if="draft.error.value" role="alert">{{draft.error.value}}</small>
     <ChatMessageReferences ref="references" :project-id="projectId" :project-type="projectType" @locate="locateMessage" />
     <ChatMessageContextMenu ref="messageMenuRef" :project-type="projectType" :project-id="projectId" :messages="messages" :current-user-id="currentUserId" :handlers="messageMenuHandlers" :can-progress="canAddToProgress" :selecting="progressSelectionMode" :active="active" />
+    </template>
   </div>
 </template>
 
@@ -546,10 +584,14 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import SelectedMentionStatus from '@/components/chat/SelectedMentionStatus.vue'
 import ChatDesktopPresence from '@/components/chat/ChatDesktopPresence.vue'
+import { Close } from '@element-plus/icons-vue'
 import { useDesktopPresence } from '@/composables/useDesktopPresence'
 import ChatRecalledMessage from './chat/ChatRecalledMessage.vue'
+import ChatMessageInlineEditor from './chat/ChatMessageInlineEditor.vue'
+import ChatInitialLoad from './chat/ChatInitialLoad.vue'
 import { useRecalledMessageDrafts } from '@/composables/useRecalledMessageDrafts'
 import { combineRecallDraft } from '@/utils/recallDrafts'
+import { mentionAudience } from '@/utils/mentionAudience'
 import { projectMentionOrder } from '@/utils/projectMentionOrder'
 import { useAnnotationMentionManagers } from '@/composables/useAnnotationMentionManagers'
 import ChatFormattingToolbar from '@/components/chat/ChatFormattingToolbar.vue'
@@ -568,6 +610,8 @@ const { formatMessageTime: chatMessageTime, formatMessageDay, showMessageTime, s
 import { topicApi } from '@/api/chatTopics'
 import { useChatTopics } from '@/composables/useChatTopics'
 import { messageTopicPatch, newChatRequestId } from '@/utils/chatTopics'
+import { sendWithAutoRetry } from '@/utils/chatOutbox'
+import { useChatAutoScroll } from '@/composables/useChatAutoScroll'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useChatComposerHeight } from '@/composables/useChatComposerHeight'
@@ -580,9 +624,12 @@ import {draftImages} from '@/utils/chatDrafts'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { copyChatContent } from '@/utils/chatContentClipboard'
 import { ensureConnected, subscribe } from '@/utils/realtimeSocket'
+import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
+import { CHAT_MEMBERS_REFRESH_MS, CHAT_WINDOW_REFRESH_MS, createChatWindowFreshness } from '@/utils/chatWindowFreshness'
 import {
   acknowledgeProjectChatMessage,
   createProjectChatMessage,
+  editProjectChatMessage,
   recallProjectChatMessage,
   favoriteProjectChatMessage,
   getProjectChatAttachmentBlob,
@@ -601,12 +648,15 @@ import {createChatFileDrop} from '@/utils/chatFileDrop'
 import RichTextComposer from '@/components/RichTextComposer.vue'
 import RichTextContent from '@/components/RichTextContent.vue'
 import { richTextHasImages } from '@/utils/richTextImages'
+import { createChatMessageScroller } from '@/utils/chatMessageScroll'
 
 const props = defineProps({
   targetMessageId: { type: String, default: '' },
+  targetMessageSeq: { type: Number, default: 0 },
   projectId: { type: [String, Number], default: '' },
   projectType: { type: String, default: 'translation' },
   active: { type: Boolean, default: false },
+  accessPending: Boolean,
   drawerMode: { type: Boolean, default: false },
   textOnly: { type: Boolean, default: false },
   alwaysEnabled: { type: Boolean, default: false },
@@ -618,16 +668,20 @@ const props = defineProps({
   historyPlacement: { type: String, default: 'overlay' }
 })
 
-const emit = defineEmits(['add-to-progress', 'unread'])
+const emit = defineEmits(['add-to-progress', 'unread', 'timeline-ready'])
 
 const settings = reactive({ enabled: false, canManage: false })
 
 const settingsLoading = ref(false)
 const toggleLoading = ref(false)
 const messagesLoading = ref(false)
+const conversationLoadError = ref('')
+const timelineReady = ref(false)
+watch(() => timelineReady.value && !messagesLoading.value && !props.accessPending, ready => emit('timeline-ready', ready), { flush: 'post' })
 const chatListRef = ref(null)
 const composerInputRef = ref(null)
 const richComposerRef = ref(null)
+const richFormatToolbarVisible = ref(false)
 const mentionSelectRef = ref(null)
 const sending = ref(false)
 const { topics, refresh: refreshTopics } = useChatTopics()
@@ -678,18 +732,32 @@ const addComposerImages = files => {
 }
 const userOptions = ref([])
 const memberUserIds = ref([])
+const memberFreshness = createChatWindowFreshness(CHAT_MEMBERS_REFRESH_MS)
+const messageFreshness = createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS)
 const desktopPresenceOpen = ref(false)
 const { statuses: desktopPresence, workStatuses, loading: desktopPresenceLoading } = useDesktopPresence(computed(() => userOptions.value.map(user => user.id)), computed(() => props.active && desktopPresenceOpen.value))
 const mentionProject = useAnnotationMentionManagers(computed(() => props.projectId), computed(() => props.projectType === 'annotation' && props.active && desktopPresenceOpen.value))
+const mentionSearchQuery = ref(''), showExternalMentions = ref(false)
+function handleMentionVisible(visible) {
+  desktopPresenceOpen.value = visible
+  if (visible) void ensureUsersLoaded()
+  else { mentionSearchQuery.value = ''; showExternalMentions.value = false }
+}
 const mentionUserGroups = computed(() => {
-  const users = [{ id:'__all__',full_name:'所有人',all:true },{id:'__managers__',full_name:'所有项目经理+客户经理',managerGroup:true},
-    ...userOptions.value.filter(user => String(user.id) !== currentUserId && memberUserIds.value.includes(String(user.id))).map(user => ({ ...user, outside: false })),
-    ...userOptions.value.filter(user => String(user.id) !== currentUserId && !memberUserIds.value.includes(String(user.id))).map(user => ({ ...user, outside: true })),
-  ]
+  const users = mentionAudience(
+    userOptions.value.filter(user => memberUserIds.value.includes(String(user.id))),
+    userOptions.value.filter(user => !memberUserIds.value.includes(String(user.id))),
+    { query: mentionSearchQuery.value, expanded: showExternalMentions.value, currentUserId, selected: composer.mentionedUserIds },
+  )
+  const managerGroup = { id: '__managers__', full_name: '所有项目经理+客户经理', managerGroup: true }
+  if (managerGroup.full_name.includes(mentionSearchQuery.value.trim()) || composer.mentionedUserIds.includes(managerGroup.id)) {
+    const allIndex = users.findIndex(user => user.all)
+    users.splice(allIndex + 1, 0, managerGroup)
+  }
   const ordered = projectMentionOrder(users, props.projectType === 'annotation' ? mentionProject.value : null)
   const groups = new Map()
   for (const user of ordered) {
-    const label = user.mentionSection || (user.all ? '群组提醒' : user.outside ? '未参与人员 · 发送后自动加入' : '群组参与人')
+    const label = user.mentionSection || (user.all || user.managerGroup ? '群组提醒' : user.outside ? '群外人员 · 发送后邀请入群' : '本群成员')
     if (!groups.has(label)) groups.set(label, { label, users: [] })
     groups.get(label).users.push(user)
   }
@@ -699,7 +767,6 @@ const messages = ref([])
 const interactionRoot = ref(), references = ref(), replyToMessage = ref(null)
 const messageInteractions = useChatMessageInteractions({projectId:computed(()=>String(props.projectId)),projectType:computed(()=>props.projectType),messages,active:computed(()=>props.active)})
 async function startMessageReply(message) { replyToMessage.value=message;await nextTick();interactionRoot.value?.querySelector('.chat-composer textarea, .chat-composer [contenteditable="true"]')?.focus() }
-function openMessageReferences(message,event) { if(message.reply || messageInteractions.stats[message.id]?.replyCount)references.value.open(message.reply?.id||message.id,event) }
 
 const favoriteSavingIds = ref(new Set())
 const acknowledgementSavingIds = ref(new Set())
@@ -727,7 +794,7 @@ async function nextUnreadMention() {
   if (!props.active || !document.hasFocus()) return
   try {
     await chatRequest(`sessions/${props.projectType}/${props.projectId}/preferences`, { method: 'put', data: { readMessageId: id } })
-    seenMentions.value.push(id); await refreshSessions()
+    seenMentions.value.push(id); void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
   } catch (e) { ElMessage.error(getLocalizedErrorMessage(e, '更新已读失败')) }
 }
 function scheduleRead() { window.clearTimeout(readTimer); readTimer = window.setTimeout(markVisibleRead, 350) }
@@ -746,11 +813,11 @@ async function markVisibleRead() {
   readBusy = true
   try {
     await chatRequest(`sessions/${props.projectType}/${props.projectId}/preferences`, { method: 'put', data: { readMessageId: message.id } })
-    lastReadSequence = message.sequenceNo; await refreshSessions()
+    lastReadSequence = message.sequenceNo; void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
   } catch { /* 下次回到前台时重试，不提前消除未读。 */ }
   finally { readBusy = false }
 }
-watch(() => props.targetMessageId, id => { if (id) locateMessage(id) })
+watch(() => [props.targetMessageId, props.targetMessageSeq], ([id]) => { if (id) locateMessage(id) })
 const conversationFiltersVisible = ref(false)
 const mentionPopoverVisible = ref(false)
 const automaticMentionActive = ref(false)
@@ -814,8 +881,13 @@ const selectedProgressCharacterCount = computed(() => selectedProgressMessages.v
 const allProgressMessagesSelected = computed(() => eligibleProgressMessages.value.length > 0 && selectedProgressMessages.value.length === eligibleProgressMessages.value.length)
 let pollTimer = null
 let unsubscribeChatMessage = null
+let unsubscribeChatMessageEdited = null
 let unsubscribeChatAcknowledgement = null
 let unsubscribeSocketConnected = null
+let unsubscribeRelayRecovered = null
+let unsubscribeRemoteMessage = null
+let unsubscribeMembersChanged = null
+let conversationLoadVersion = 0
 let newerMessageNoticeShown = false
 
 const clearProgressSelection = (exitMode = false) => {
@@ -878,7 +950,62 @@ const handleAddSelectedToProgress = () => {
 }
 
 const closeProgressTextMenu = () => messageMenuRef.value?.close()
+const editingMessageId = ref('')
+const editingSaving = ref(false)
+const editingError = ref('')
+
+const startEditMessage = (message) => {
+  if (!message || message.recalledAt || !message.canEdit) return
+  editingMessageId.value = String(message.id)
+  editingError.value = ''
+}
+
+const cancelEditMessage = () => {
+  if (editingSaving.value) return
+  editingMessageId.value = ''
+  editingError.value = ''
+}
+
+const applyEditedMessageLocally = (messageId, patch) => {
+  const targetId = String(messageId)
+  const target = messages.value.find(item => String(item.id) === targetId)
+  if (target) Object.assign(target, patch)
+  const preview = String(patch.content || '').slice(0, 200) || '[附件]'
+  for (const item of messages.value) {
+    if (item.reply && String(item.reply.id) === targetId) {
+      item.reply = { ...item.reply, content: preview }
+    }
+  }
+}
+
+const saveEditMessage = async (message, payload) => {
+  if (editingSaving.value || !message) return
+  editingSaving.value = true
+  editingError.value = ''
+  try {
+    const updated = await editProjectChatMessage(props.projectId, message.id, payload)
+    applyEditedMessageLocally(message.id, updated)
+    editingMessageId.value = ''
+  } catch (e) {
+    editingError.value = getLocalizedErrorMessage(e, '编辑失败，请重试')
+  } finally {
+    editingSaving.value = false
+  }
+}
+
+const handleRealtimeChatMessageEdited = (event) => {
+  if (!event || String(event.projectId) !== String(props.projectId)) return
+  if (event.projectType && event.projectType !== props.projectType) return
+  applyEditedMessageLocally(event.messageId, {
+    content: event.content,
+    contentJson: event.contentJson,
+    editedAt: event.editedAt,
+    updatedAt: event.updatedAt,
+  })
+}
+
 const messageMenuHandlers = {
+  edit: startEditMessage,
   recall: async message=>{
     try{await recallDrafts.remember(message, file=>getProjectChatAttachmentBlob(file.id));Object.assign(message,await recallProjectChatMessage(props.projectId,message.id))}
     catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(e.message||'撤回失败')}
@@ -966,10 +1093,9 @@ const isConversationAtBottom = () => {
   return wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40
 }
 
-const scrollConversationToBottom = () => {
-  const wrap = getScrollWrap()
-  if (wrap) wrap.scrollTop = wrap.scrollHeight
-}
+const autoScroll = useChatAutoScroll(getScrollWrap, () => props.active && props.conversationMode)
+const messageScroller = createChatMessageScroller({ onLockChange: locked => autoScroll.setLocateLock(locked) })
+const scrollConversationToBottom = () => { messageScroller.stop(); return autoScroll.bottom() }
 
 const conversationLoadLatest = async ({ scrollToEnd = true } = {}) => {
   if (!props.projectId) {
@@ -977,29 +1103,35 @@ const conversationLoadLatest = async ({ scrollToEnd = true } = {}) => {
     pagination.total = 0
     return
   }
+  const version = ++conversationLoadVersion
   messagesLoading.value = true
+  conversationLoadError.value = ''
+  const markFresh = messageFreshness.begin()
   try {
     const res = await getProjectChatMessages(props.projectId, buildMessageParams(0, conversationPageSize), props.projectType)
+    if (version !== conversationLoadVersion) return
     settings.enabled = !!res?.enabled
     if (typeof res?.canManage === 'boolean') settings.canManage = res.canManage
     // 后端按时间倒序返回，会话视图反转为正序展示。
     messages.value = (Array.isArray(res?.items) ? res.items : []).slice().reverse()
+    timelineReady.value = true
     pagination.total = Number(res?.total || 0)
     viewingHistory.value = false
     historyHasOlder.value = false
     pendingNewCount.value = 0
+    markFresh()
     await ensureAttachmentUrls(messages.value)
     if (scrollToEnd) {
       await nextTick()
-      scrollConversationToBottom()
+      if (version === conversationLoadVersion) scrollConversationToBottom()
     }
   } catch (error) {
+    if (version !== conversationLoadVersion) return
     messages.value = []
     pagination.total = 0
-    ElMessage.error(getLocalizedErrorMessage(error, '加载沟通记录失败'))
+    conversationLoadError.value = getLocalizedErrorMessage(error, '加载沟通记录失败')
   } finally {
-    messagesLoading.value = false
-    scheduleRead()
+    if (version === conversationLoadVersion) { messagesLoading.value = false; scheduleRead() }
   }
 }
 
@@ -1017,6 +1149,7 @@ const loadMessagesBeforeAnchor = async () => {
   if (!oldest?.createdAt || !oldest?.id) return
   loadingEarlier.value = true
   const wrap = getScrollWrap()
+  autoScroll.pause()
   const prevHeight = wrap?.scrollHeight || 0
   const prevTop = wrap?.scrollTop || 0
   try {
@@ -1046,6 +1179,7 @@ const loadEarlierMessages = async () => {
   if (viewingHistory.value) return loadMessagesBeforeAnchor()
   loadingEarlier.value = true
   const wrap = getScrollWrap()
+  autoScroll.pause()
   const prevHeight = wrap?.scrollHeight || 0
   const prevTop = wrap?.scrollTop || 0
   try {
@@ -1074,38 +1208,67 @@ const loadEarlierMessages = async () => {
 }
 
 // 轮询与重连时静默合并最新消息，避免打断用户阅读历史消息。
+let refreshingLatest = false
 const mergeLatestConversationMessages = async () => {
-  if (!props.projectId || activeFilterCount.value || viewingHistory.value || messagesLoading.value || loadingEarlier.value) return
+  if (!props.projectId || activeFilterCount.value || viewingHistory.value || messagesLoading.value || loadingEarlier.value || refreshingLatest) return
+  const { projectId, projectType } = props
+  const version = conversationLoadVersion
+  const markFresh = messageFreshness.begin()
+  refreshingLatest = true
   try {
-    const res = await getProjectChatMessages(props.projectId, buildMessageParams(0, conversationPageSize), props.projectType)
+    const res = await getProjectChatMessages(projectId, buildMessageParams(0, conversationPageSize), projectType)
+    if (version !== conversationLoadVersion || viewingHistory.value || activeFilterCount.value) return
+    const wasEnabled = settings.enabled
     settings.enabled = !!res?.enabled
+    if (typeof res?.canManage === 'boolean') settings.canManage = res.canManage
     const latestItems = Array.isArray(res?.items) ? res.items : []
     const existingById = new Map(messages.value.map(item => [String(item.id), item]))
+    const wasDetached = existingById.size > 0 && latestItems.length > 0
+      && latestItems.every(item => !existingById.has(String(item.id)))
+    let reachedExisting = !wasDetached
+    // 最新页与已有记录完全错开时按锚点补齐断线期间的消息。
+    if (wasDetached && settings.enabled) {
+      for (let page = 0; page < 3 && !reachedExisting; page++) {
+        const oldest = latestItems.at(-1)
+        const gap = await getProjectChatMessages(projectId, {
+          before_created_at: oldest.createdAt, before_id: oldest.id, limit: 100,
+        }, projectType)
+        if (version !== conversationLoadVersion || viewingHistory.value || activeFilterCount.value) return
+        const older = gap?.items || []
+        reachedExisting = older.some(item => existingById.has(String(item.id)))
+        const lastIndex = older.findLastIndex(item => existingById.has(String(item.id)))
+        latestItems.push(...older.slice(Math.max(0, lastIndex)).reverse())
+        if (!gap?.hasOlder || !older.length) break
+      }
+    }
     latestItems.forEach((item) => {
       const existing = existingById.get(String(item.id))
-      if (existing) syncAcknowledgementState(existing, item)
+      if (!existing || Date.parse(existing.updatedAt) > Date.parse(item.updatedAt)) return
+      Object.assign(existing, item)
+      syncAcknowledgementState(existing, item)
     })
-    const existingIds = new Set(messages.value.map(item => String(item.id)))
-    const fresh = latestItems
-      .filter(item => !existingIds.has(String(item.id)))
-      .reverse()
-    pagination.total = Number(res?.total || pagination.total)
-    if (!fresh.length) return
+    const fresh = latestItems.filter(item => !existingById.has(String(item.id))).reverse()
+    const replacePage = (wasEnabled && !settings.enabled) || (wasDetached && !reachedExisting)
+      || (messages.value.length > 0 && !latestItems.length)
+    pagination.total = Number(res?.total ?? pagination.total)
+    markFresh()
+    if (!fresh.length && !replacePage) return
     const wasAtBottom = isConversationAtBottom()
-    messages.value = [...messages.value, ...fresh]
-    await ensureAttachmentUrls(fresh)
+    const incoming = replacePage ? latestItems.slice().reverse() : fresh
+    messages.value = replacePage ? incoming : [...messages.value, ...incoming]
+    await ensureAttachmentUrls(incoming)
     await nextTick()
-    if (!props.active) return
+    if (version !== conversationLoadVersion || !props.active) return
     if (wasAtBottom) scrollConversationToBottom()
     else pendingNewCount.value += fresh.length
   } catch (error) {
     console.error('刷新沟通消息失败', error)
-  }
+  } finally { refreshingLatest = false }
 }
 
 const handleConversationScroll = ({ scrollTop }) => {
   if (!props.conversationMode) return
-  if (scrollTop <= 2) loadEarlierMessages()
+  if (scrollTop <= 2 && !messageScroller.isLocating()) loadEarlierMessages()
   if (isConversationAtBottom()) pendingNewCount.value = 0
   scheduleRead()
 }
@@ -1141,6 +1304,7 @@ const conversationItems = computed(() => {
 
 const toggleFilters = () => {
   conversationFiltersVisible.value = !conversationFiltersVisible.value
+  if (conversationFiltersVisible.value) void ensureUsersLoaded()
 }
 
 const openSearch = async () => {
@@ -1149,27 +1313,42 @@ const openSearch = async () => {
 }
 
 const locateMessage = async (messageId) => {
-  if (!messageId || !props.projectId) return
+  autoScroll.pause()
+  autoScroll.setLocateLock(true)
+  messageScroller.stop()
+  if (!messageId || !props.projectId) { autoScroll.setLocateLock(false); return }
+  const version = ++conversationLoadVersion
   messagesLoading.value = true
   try {
     const res = await getProjectChatMessages(props.projectId, { around: messageId, limit: 40 }, props.projectType)
+    if (version !== conversationLoadVersion) return
+    if (typeof res?.enabled === 'boolean') settings.enabled = res.enabled
+    if (typeof res?.canManage === 'boolean') settings.canManage = res.canManage
     messages.value = Array.isArray(res?.items) ? res.items : []
+    timelineReady.value = true
     pagination.total = Number(res?.total || messages.value.length)
     viewingHistory.value = true
     historyHasOlder.value = !!res?.hasOlder
     pendingNewCount.value = 0
     await ensureAttachmentUrls(messages.value)
     await nextTick()
-    const target = getScrollWrap()?.querySelector(`[data-message-id="${messageId}"]`)
-    target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    if (version !== conversationLoadVersion) return
+    const findTarget = () => getScrollWrap()?.querySelector(`[data-message-id="${messageId}"]`)
+    const target = findTarget()
+    if (target) {
+      messageScroller.scrollTo(getScrollWrap, findTarget)
+    } else {
+      autoScroll.setLocateLock(false)
+    }
     highlightedMessageId.value = String(messageId)
     window.clearTimeout(highlightTimer)
     highlightTimer = window.setTimeout(() => { highlightedMessageId.value = '' }, 1800)
   } catch (error) {
+    if (version !== conversationLoadVersion) return
+    autoScroll.setLocateLock(false)
     ElMessage.error(getLocalizedErrorMessage(error, '定位消息失败'))
   } finally {
-    messagesLoading.value = false
-    scheduleRead()
+    if (version === conversationLoadVersion) { messagesLoading.value = false; scheduleRead() }
   }
 }
 
@@ -1278,6 +1457,16 @@ const { inputStyle: composerInputStyle, start: startComposerResize, resizeByKeyb
 defineExpose({ toggleFilters, openSearch, locateMessage, locate: locateMessage, addFiles:files=>{if(props.active&&settings.enabled)addComposerImages(files)} })
 
 const resetChatState = () => {
+  ++conversationLoadVersion
+  messagesLoading.value = false
+  conversationLoadError.value = ''
+  timelineReady.value = false
+  messageFreshness.invalidate()
+  memberFreshness.invalidate()
+  ++userOptionsVersion
+  memberRequest = null
+  userOptions.value = []
+  memberUserIds.value = []
   settings.enabled = props.alwaysEnabled
   settings.canManage = false
   messages.value = []
@@ -1309,16 +1498,22 @@ const resetChatState = () => {
   clearPolling()
 }
 
-let userOptionsVersion = 0
-const ensureUsersLoaded = async () => {
-  if (!props.projectId) return
-  const version = ++userOptionsVersion
-  try {
-    const data = await chatRequest(`conversations/${props.projectType}/${props.projectId}/participants`)
-    if (version !== userOptionsVersion) return
-    memberUserIds.value = data.members.map(user => String(user.id))
-    userOptions.value = [...data.members, ...data.eligibleUsers].map(user => ({ ...user, full_name: user.name, username: user.name }))
-  } catch (error) { console.error('加载会话人员失败', error) }
+let userOptionsVersion = 0, memberRequest = null
+const ensureUsersLoaded = () => {
+  if (!props.projectId || !memberFreshness.isStale()) return Promise.resolve()
+  if (memberRequest) return memberRequest
+  const version = userOptionsVersion
+  const markFresh = memberFreshness.begin()
+  memberRequest = chatRequest(`conversations/${props.projectType}/${props.projectId}/participants`)
+    .then(data => {
+      if (version !== userOptionsVersion) return
+      memberUserIds.value = data.members.map(user => String(user.id))
+      userOptions.value = [...data.members, ...data.eligibleUsers].map(user => ({ ...user, full_name: user.name, username: user.username || user.name }))
+      markFresh()
+    })
+    .catch(error => console.error('加载会话人员失败', error))
+    .finally(() => { if (version === userOptionsVersion) memberRequest = null })
+  return memberRequest
 }
 
 const loadSettings = async () => {
@@ -1386,6 +1581,10 @@ const loadMessages = async () => {
 
 const refreshChat = async () => {
   if (!props.projectId) return
+  if (props.conversationMode) {
+    if (props.targetMessageId) return locateMessage(props.targetMessageId)
+    return loadMessages()
+  }
   await Promise.all([loadSettings(), ensureUsersLoaded()])
   await loadMessages()
 }
@@ -1430,8 +1629,6 @@ const handleResetSearch = () => {
   if (props.active && props.projectId) loadMessages()
 }
 
-
-
 const handlePageSizeChange = () => {
   clearProgressSelection(true)
   pagination.page = 1
@@ -1471,8 +1668,15 @@ const handleSend = async () => {
     const fingerprint = JSON.stringify(payload)
     if (fingerprint !== sendFingerprint) { sendRequestId = newChatRequestId(); sendFingerprint = fingerprint }
     draft.persistNow()
-    await createProjectChatMessage(props.projectId, { ...payload, clientMessageId: sendRequestId }, props.projectType)
+    const { projectId, projectType } = props
+    const request = { ...payload, clientMessageId: sendRequestId }
+    await sendWithAutoRetry(() => createProjectChatMessage(projectId, request, projectType))
     if (generation !== composerGeneration) return
+    if (payload.replyToMessageId) {
+      seenMentions.value = [...new Set([...seenMentions.value, payload.replyToMessageId])]
+    }
+    void refreshSessions({ projectType, projectId })
+    if (composer.mentionedUserIds.length) memberFreshness.invalidate()
     composer.content = ''; replyToMessage.value = null
     sendRequestId = ''; sendFingerprint = ''
     composer.contentJson = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -1481,7 +1685,6 @@ const handleSend = async () => {
     closeMentionPopover()
     pagination.page = 1
     await loadMessages()
-    await ensureUsersLoaded()
     ElMessage.success('消息已发送')
   } catch (error) {
     ElMessage.error(getLocalizedErrorMessage(error, '发送消息失败'))
@@ -1544,6 +1747,8 @@ const handleAcknowledgementToggle = async (message) => {
       ? await acknowledgeProjectChatMessage(message.id)
       : await unacknowledgeProjectChatMessage(message.id)
     syncAcknowledgementState(message, res)
+    if (message.isAcknowledged) seenMentions.value = [...new Set([...seenMentions.value, message.id])]
+    void refreshSessions({ projectType: props.projectType, projectId: props.projectId })
     ElMessage.success(message.isAcknowledged ? '已标记收到' : '已取消收到')
   } catch (error) {
     ElMessage.error(getLocalizedErrorMessage(error, nextAcknowledged ? '标记收到失败' : '取消收到失败'))
@@ -1649,9 +1854,34 @@ const handleRealtimeChatAcknowledgement = (payload) => {
 }
 
 const handleSocketConnected = () => {
-  if (!props.active || !props.projectId) return
-  if (props.conversationMode) mergeLatestConversationMessages()
-  else loadMessages()
+  messageFreshness.invalidate()
+  memberFreshness.invalidate()
+  if (!props.active || !props.projectId || document.visibilityState === 'hidden') return
+  void receiveRemoteMessages.schedule()
+}
+
+const receiveRemoteMessages = createCoalescedRefresh(
+  () => props.conversationMode ? mergeLatestConversationMessages() : loadMessages(),
+  { visible: () => props.active && !!props.projectId && document.visibilityState !== 'hidden', minIntervalMs: 1200 },
+)
+
+async function handleRemoteMessage(event) {
+  if (event.projectType !== props.projectType || String(event.projectId) !== String(props.projectId)) return
+  messageFreshness.invalidate()
+  if (!props.active && event.kind === 'message') { emit('unread'); return }
+  const displayed = messages.value.find(row => String(row.id) === String(event.messageId))
+  if (event.kind === 'message' || !displayed) {
+    if (viewingHistory.value && event.kind === 'message') pendingNewCount.value += 1
+    void receiveRemoteMessages.schedule()
+    return
+  }
+  try {
+    const snapshot = await getProjectChatMessages(props.projectId, { around: event.messageId, limit: 1 }, props.projectType)
+    const current = snapshot.items?.find(row => String(row.id) === String(event.messageId))
+    if (current && messages.value.includes(displayed) && !(Date.parse(displayed.updatedAt) > Date.parse(current.updatedAt))) {
+      Object.assign(displayed, current)
+    }
+  } catch { void receiveRemoteMessages.schedule() }
 }
 
 function localTopicChanged(event) { const row = messages.value.find(value => value.id === event.detail.id); if (row) Object.assign(row, event.detail) }
@@ -1665,6 +1895,7 @@ const setupPolling = () => {
   clearPolling()
   if (!props.active || !props.projectId) return
   pollTimer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden') return
     if (props.conversationMode) mergeLatestConversationMessages()
     else loadMessages()
   }, 60000)
@@ -1672,6 +1903,7 @@ const setupPolling = () => {
 
 const draft=useChatDraft(computed(()=>[props.projectType,props.projectId]),()=>({content:composer.content,contentJson:composer.contentJson,mentionIds:composer.mentionedUserIds,replyTo:replyToMessage.value,images:draftImages(pendingImages),sendRequestId,sendFingerprint}),data=>{
  composer.content=data.content;composer.contentJson=data.contentJson||{type:'doc',content:[{type:'paragraph'}]};composer.mentionedUserIds=data.mentionIds||[];replyToMessage.value=data.replyTo||null;sendRequestId=data.sendRequestId||'';sendFingerprint=data.sendFingerprint||''
+ if (composer.mentionedUserIds.length) void ensureUsersLoaded()
  pendingImages.splice(0,pendingImages.length,...(data.images||[]))
  for(const item of pendingImages){getProjectChatAttachmentBlob(item.attachment.id).then(blob=>{if(pendingImages.includes(item))item.url=URL.createObjectURL(blob)}).catch(()=>{})}
 })
@@ -1687,6 +1919,7 @@ watch(() => [props.projectId, props.projectType], async () => {
 watch(() => props.active, () => {
   if(!props.active)fileDrop.reset()
   if (!props.active) {
+    messageScroller.stop()
     // 浮窗最小化保留草稿；真正关闭时由卸载清理。
     if (!props.conversationMode) clearComposerImages()
     clearProgressSelection(true)
@@ -1696,7 +1929,11 @@ watch(() => props.active, () => {
   }
   setupPolling()
   if (props.active && props.projectId) {
-    loadMessages()
+    if (!props.conversationMode) void loadMessages()
+    else {
+      scheduleRead()
+      if (messageFreshness.isStale()) void mergeLatestConversationMessages()
+    }
   }
 })
 
@@ -1715,17 +1952,25 @@ onMounted(() => {
   refreshTopics().catch(() => {})
   window.addEventListener('chat-topic-message-changed', localTopicChanged)
   unsubscribeTopicChanged = subscribe('chat_message_topic_changed', realtimeTopicChanged)
-  if (props.targetMessageId) locateMessage(props.targetMessageId)
+  if (props.targetMessageId && !props.conversationMode) locateMessage(props.targetMessageId)
   document.addEventListener('visibilitychange', scheduleRead)
   window.addEventListener('focus', scheduleRead)
-  ensureUsersLoaded()
+  unsubscribeMembersChanged = subscribe('chat_sessions_changed', event => {
+    if (!event.projectType || (event.projectType === props.projectType && String(event.projectId) === String(props.projectId) && event.membersChanged)) memberFreshness.invalidate()
+  })
   unsubscribeChatMessage = subscribe('chat_message', handleRealtimeChatMessage)
+  unsubscribeChatMessageEdited = subscribe('chat_message_edited', handleRealtimeChatMessageEdited)
   unsubscribeChatAcknowledgement = subscribe('chat_message_acknowledgement', handleRealtimeChatAcknowledgement)
   unsubscribeSocketConnected = subscribe('connected', handleSocketConnected)
+  unsubscribeRelayRecovered = subscribe('chat_realtime_recovered', handleSocketConnected)
+  unsubscribeRemoteMessage = subscribe('chat_remote_message_changed', handleRemoteMessage)
   ensureConnected()
 })
 
 onBeforeUnmount(() => {
+  messageScroller.stop()
+  ++userOptionsVersion
+  ++conversationLoadVersion
   window.removeEventListener('chat-topic-message-changed', localTopicChanged)
   unsubscribeTopicChanged?.()
   window.clearTimeout(readTimer)
@@ -1733,8 +1978,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', scheduleRead)
   clearComposerImages()
   unsubscribeChatMessage?.()
+  unsubscribeChatMessageEdited?.()
   unsubscribeChatAcknowledgement?.()
   unsubscribeSocketConnected?.()
+  unsubscribeRelayRecovered?.()
+  unsubscribeRemoteMessage?.()
+  receiveRemoteMessages.stop()
+  unsubscribeMembersChanged?.()
   clearPolling()
   clearAttachmentUrls()
 })
@@ -1742,6 +1992,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-bubble:focus-visible,.chat-message-card:focus-visible{outline:2px solid var(--el-color-primary-light-5);outline-offset:2px}
+.chat-edited-tag{display:inline-block;margin-top:4px;font-size:11px;color:#94a3b8}
 .project-chat-panel {
   position: relative;
   display: flex;
@@ -2252,6 +2503,7 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   gap: 0;
+  background: var(--chat-stage-bg, #f4f6f9);
 }
 
 .project-chat-panel--conversation .chat-toolbar {
@@ -2277,14 +2529,14 @@ onBeforeUnmount(() => {
   height: 100%;
   border: 0;
   border-radius: 0;
-  background: var(--el-bg-color);
+  background: var(--chat-stage-bg, #f4f6f9);
 }
 
 .chat-conversation {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 12px;
+  gap: 12px;
+  padding: 16px 20px;
 }
 
 .chat-conversation__notice {
@@ -2296,17 +2548,17 @@ onBeforeUnmount(() => {
 .chat-date-divider {
   display: flex;
   align-items: center;
-  gap: 12px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+  justify-content: center;
+  margin: 6px 0;
 }
 
-.chat-date-divider::before,
-.chat-date-divider::after {
-  height: 1px;
-  flex: 1;
-  background: var(--el-border-color-lighter);
-  content: '';
+.chat-date-divider > span {
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: #e8edf4;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .chat-system-message {
@@ -2324,7 +2576,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   border-radius: 12px;
   color: var(--el-text-color-secondary);
-  background: var(--el-fill-color-light);
+  background: #e8edf4;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -2337,11 +2589,11 @@ onBeforeUnmount(() => {
 .chat-conversation-item {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
 }
 
 .chat-conversation-item--grouped {
-  margin-top: -4px;
+  margin-top: -6px;
 }
 
 .chat-conversation-item__avatar {
@@ -2355,17 +2607,18 @@ onBeforeUnmount(() => {
   height: 32px;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  color: #fff;
-  background: var(--el-color-primary-light-3);
-  font-size: 14px;
+  border-radius: 50%;
+  color: #3b526b;
+  background: #e3ebf5;
+  border: 1px solid #d5e0ee;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .chat-conversation-item__main {
   display: flex;
   min-width: 0;
-  max-width: calc(100% - 40px);
+  max-width: min(680px, calc(100% - 42px));
   flex-direction: column;
   gap: 3px;
 }
@@ -2373,32 +2626,39 @@ onBeforeUnmount(() => {
 .chat-conversation-item__meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex-wrap: wrap;
-  color: var(--el-text-color-secondary);
+  color: #64748b;
   font-size: 12px;
 }
 
+.chat-conversation-item__meta strong {
+  color: #334155;
+  font-weight: 600;
+}
+
 .chat-conversation-item__time {
-  color: var(--el-text-color-placeholder);
+  color: #94a3b8;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-conversation-item__bubble-row {
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
 }
 
 .chat-bubble {
   min-width: 0;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border-top-left-radius: 4px;
-  background: var(--el-fill-color);
-  color: var(--el-text-color-primary);
-  font-size: 13px;
-  line-height: 1.6;
+  padding: 10px 13px;
+  border: 1px solid var(--chat-bubble-border, #e5eaf0);
+  border-radius: 4px 12px 12px 12px;
+  background: var(--chat-bubble-bg, #ffffff);
+  box-shadow: var(--chat-bubble-shadow, 0 1px 2px rgba(15, 23, 42, 0.04));
+  color: var(--chat-text, #1e293b);
+  font-size: 13.5px;
+  line-height: 1.65;
   word-break: break-word;
 }
 
@@ -2423,13 +2683,12 @@ onBeforeUnmount(() => {
 }
 
 .chat-bubble--own {
-  border-radius: 10px;
-  border-top-right-radius: 4px;
-  background: var(--el-color-primary-light-8);
+  border-radius: 12px 4px 12px 12px;
+  background: var(--chat-bubble-own-bg, #e3ecf6);
+  border-color: var(--chat-bubble-own-border, #ccd9e8);
 }
 
 .chat-conversation-item__tools {
-  visibility: visible;
   flex: none;
 }
 
@@ -2586,7 +2845,7 @@ onBeforeUnmount(() => {
 }
 </style>
 <style scoped>
-.chat-mention-jump{position:absolute;right:12px;top:48px;z-index:2}.chat-conversation-item--mentioned :deep(.chat-bubble){background:#eaf4ff;border-left:3px solid #60a5fa}
+.chat-mention-jump{position:absolute;right:12px;top:12px;z-index:2}.chat-conversation-item--mentioned :deep(.chat-bubble){background:var(--chat-bubble-mention-bg,#fef9ec);border-color:#f3d99b;border-left:3px solid var(--chat-bubble-mention-accent,#d97706)}
 </style>
 
 <style scoped>
@@ -2595,13 +2854,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-toolbar--header{padding:0!important;border:0!important;flex:none;gap:4px}.chat-toolbar--header .chat-toolbar__title .el-tag{font-size:10px;height:20px}.chat-toolbar--header .chat-toolbar__actions{flex-wrap:nowrap}
-.chat-composer--conversation{position:relative;margin:10px 12px 14px;padding:8px 10px;border:1px solid #dfe5ee;border-radius:12px;background:white;display:flex;flex-direction:column;gap:6px}.chat-composer--conversation:focus-within{border-color:var(--el-color-primary);box-shadow:0 0 0 2px var(--el-color-primary-light-9)}.chat-composer__input-row{display:flex;flex-wrap:wrap;justify-content:flex-end}.chat-composer__input-row .el-input,.chat-composer__input-row .el-textarea{flex:1 0 100%;width:100%}.chat-composer--conversation :deep(.el-textarea__inner){box-shadow:none;background:transparent;line-height:1.6;padding:6px 8px}.chat-composer-resize{position:absolute;top:-5px;left:20%;width:60%;height:8px;padding:0;border:0;background:transparent;cursor:ns-resize;touch-action:none}.chat-conversation-item__time{white-space:normal;overflow-wrap:anywhere}
+.chat-composer--conversation{position:relative;margin:10px 14px 14px;padding:8px 12px 10px;border:1px solid #dce4ee;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.03);display:flex;flex-direction:column;gap:6px;transition:border-color .14s ease,box-shadow .14s ease}.chat-composer--conversation:focus-within{border-color:var(--color-primary,#334155);box-shadow:0 0 0 3px rgba(51,65,85,.08)}.chat-composer__input-row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}.chat-composer__input-row .el-input,.chat-composer__input-row .el-textarea{flex:1 0 100%;width:100%}.chat-composer--conversation :deep(.el-textarea__inner){box-shadow:none;background:transparent;line-height:1.6;padding:4px 2px}.chat-composer-resize{position:absolute;top:-5px;left:20%;width:60%;height:8px;padding:0;border:0;background:transparent;cursor:ns-resize;touch-action:none}.chat-conversation-item__time{white-space:normal;overflow-wrap:anywhere}
+.chat-composer--conversation :deep(.rich-editor){border:0;border-radius:0;background:transparent}
+.chat-composer--conversation :deep(.rich-editor--compact-chat .rich-editor__toolbar){display:none}
+.chat-composer--conversation :deep(.rich-editor__content .tiptap){padding:4px 2px}
 </style>
 
 <style scoped>.mention-desktop-state{display:flex;margin-top:2px}</style>
 
-<style>.chat-mention-user-options{max-width:calc(100vw - 32px)}.chat-mention-user-options .el-select-dropdown__item{height:auto;min-height:34px;padding-top:6px;padding-bottom:6px;line-height:1.5;white-space:normal}</style>
+<style>.chat-mention-user-options .mention-outside-hint{margin-left:8px;color:#9a3412;font-size:11px}.chat-mention-user-options{max-width:calc(100vw - 32px)}.chat-mention-user-options .el-select-dropdown__item{height:auto;min-height:34px;padding-top:6px;padding-bottom:6px;line-height:1.5;white-space:normal}</style>
 
 <style scoped src="./chat/chatQuotes.css" />
 
-<style scoped>.chat-composer__tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}</style>
+<style scoped>
+.chat-composer__tools{display:flex;align-items:center;gap:4px;margin-bottom:2px;padding-bottom:4px;border-bottom:1px solid #f1f5f9}
+.chat-composer__tools :deep(.el-button){margin:0;width:28px;height:28px;padding:0;border-radius:6px;color:#475569;font-size:13px}
+.chat-composer__tools :deep(.el-button:hover),.chat-composer__tools :deep(.el-button.is-active){background:#eef2f7;color:#1e293b}
+</style>

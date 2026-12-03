@@ -1,3 +1,5 @@
+
+from starlette.concurrency import run_in_threadpool
 import os
 import uuid
 from datetime import datetime
@@ -35,6 +37,7 @@ from schemas import (
     ProjectChatAcknowledgementItemResponse,
     ProjectChatAcknowledgementResponse,
     ProjectChatMessageCreate,
+    ProjectChatMessageEditRequest,
     ProjectChatFavoriteResponse,
     ProjectChatMessageQueryResponse,
     ProjectChatMentionResponse,
@@ -127,7 +130,7 @@ def _serialize_message(
     current_user_id: UUID | None = None,
 ) -> ProjectChatMessageResponse:
     from chat_time import api_time
-    from annotation_chat_service import can_recall
+    from annotation_chat_service import can_recall, can_edit
     from chat_topic_service import message_metadata
     mention_rows = sorted(
         getattr(message, 'mentions', None) or [],
@@ -189,6 +192,8 @@ def _serialize_message(
         recalled_at=api_time(message.recalled_at),
         recall_label=message.recall_label,
         can_recall=can_recall(message,current_user_id),
+        edited_at=None if getattr(message, 'recalled_at', None) else api_time(getattr(message, 'edited_at', None)),
+        can_edit=can_edit(message, current_user_id),
         created_at=api_time(message.created_at),
         updated_at=api_time(message.updated_at),
         mentioned_user_id=mention.mentioned_user_id if mention else None,
@@ -326,8 +331,72 @@ def recall_translation_message(project_id: UUID, message_id: UUID, db: Session =
         db.commit()
         from notification_ws import broadcast_to_users
         from chat_access_service import member_ids
-        broadcast_to_users(member_ids(db,'translation',project_id),{'type':'chat_sessions_changed'})
+        recipients = member_ids(db, 'translation', project_id)
+        broadcast_to_users(recipients, {'type': 'chat_sessions_changed'})
+        broadcast_to_users(recipients, {
+            'type': 'chat_remote_message_changed', 'projectType': 'translation',
+            'projectId': str(project_id), 'messageId': str(row.id), 'kind': 'recall',
+        })
     return _serialize_message(row,'translation',None,current_user.id)
+
+
+@router.patch('/{project_id}/messages/{message_id}', response_model=ProjectChatMessageResponse)
+def edit_translation_message(
+    project_id: UUID,
+    message_id: UUID,
+    payload: ProjectChatMessageEditRequest,
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    from chat_access_service import require_member, member_ids
+    from annotation_chat_service import can_edit, chat_now
+    from project_chat_crud import normalize_rich_text_json, rich_text_to_plain
+    from chat_time import api_time
+    from notification_ws import broadcast_to_users
+
+    require_member(db, 'translation', project_id, current_user)
+    _require_project(db, project_id)
+    row = db.query(ChatProjectMessage).filter_by(id=message_id, project_id=project_id).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, '消息不存在')
+    if row.sender_user_id != current_user.id:
+        raise HTTPException(403, '不能编辑他人的消息')
+    if row.recalled_at:
+        raise HTTPException(409, '已撤回的消息不能编辑')
+    if not can_edit(row, current_user.id):
+        raise HTTPException(403, '只能编辑本人一小时内发送的普通消息')
+
+    if payload.content_json is not None:
+        next_json = normalize_rich_text_json(payload.content_json, chat_images=True)
+        next_content = (rich_text_to_plain(next_json) if next_json else (payload.content or '')).strip()
+    else:
+        next_json = None
+        next_content = (payload.content or '').strip()
+
+    if not next_content and not row.attachment_links:
+        raise HTTPException(422, '消息内容不能为空')
+
+    if next_content != row.content or next_json != row.content_json:
+        stamp = chat_now()
+        row.content = next_content
+        row.content_json = next_json
+        row.edited_at = stamp
+        row.updated_at = stamp
+        db.commit()
+        recipients = member_ids(db, 'translation', project_id)
+        broadcast_to_users(recipients, {
+            'type': 'chat_message_edited',
+            'projectId': str(project_id),
+            'projectType': 'translation',
+            'messageId': str(row.id),
+            'content': row.content,
+            'contentJson': row.content_json,
+            'editedAt': api_time(row.edited_at).isoformat() if row.edited_at else None,
+            'updatedAt': api_time(row.updated_at).isoformat() if row.updated_at else None,
+        })
+        broadcast_to_users(recipients, {'type': 'chat_sessions_changed'})
+    favorites = get_chat_message_favorite_times(db, [row.id], current_user.id)
+    return _serialize_message(row, 'translation', favorites.get(row.id), current_user.id)
 
 
 @router.post('/annotation/{project_id}/messages', response_model=ProjectChatMessageResponse, status_code=status.HTTP_201_CREATED)
@@ -422,52 +491,64 @@ async def upload_attachment_endpoint(
     if validator is None:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail='仅支持 JPEG、PNG、GIF、WebP 图片')
 
-    content = await file.read(MAX_IMAGE_BYTES + 1)
+    from chat_image_policy import UPLOAD_MAX_BYTES, normalize_chat_image
+    upload_limit = UPLOAD_MAX_BYTES if retention == 'chat' else MAX_IMAGE_BYTES
+    content = await file.read(upload_limit + 1)
     if not content:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='图片内容为空')
-    if len(content) > MAX_IMAGE_BYTES:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail='单张图片不能超过 10MB')
+    if len(content) > upload_limit:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail='单张聊天图片不能超过 20MB' if retention == 'chat' else '单张图片不能超过 10MB')
     if not validator(content):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='图片格式与文件内容不匹配')
 
     if retention=='chat':
         import editor_screenshot_service
-        if editor_screenshot_service.ready(db):
+        if await run_in_threadpool(editor_screenshot_service.ready, db):
             from chat_screenshot_storage import save_attachment
-            attachment=save_attachment(db,current_user,content,file.filename)
-            return ProjectChatAttachmentResponse(id=attachment.id,original_name=attachment.original_name,content_type=attachment.content_type,file_size=attachment.file_size,created_at=attachment.created_at)
+            def save_screenshot():
+                attachment=save_attachment(db,current_user,content,file.filename)
+                return ProjectChatAttachmentResponse(id=attachment.id,original_name=attachment.original_name,content_type=attachment.content_type,file_size=attachment.file_size,created_at=attachment.created_at)
+            return await run_in_threadpool(save_screenshot)
 
+    if retention == 'chat':
+        try:
+            content, content_type = await run_in_threadpool(normalize_chat_image, content, content_type)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        file.filename = str(Path(file.filename or 'image').with_suffix(IMAGE_EXTENSIONS[content_type]))
     if remote_url:
         return await upload_remote_attachment(
             remote_url, content, file.filename, content_type,
-            request.headers.get('authorization'), request.headers.get('x-chat-attachment-forwarded'),
+            request.headers.get('authorization'), request.headers.get('x-chat-attachment-forwarded'), retention=retention,
         )
 
-    storage_name = f'{uuid.uuid4().hex}{IMAGE_EXTENSIONS[content_type]}'
-    destination = get_chat_upload_dir() / storage_name
-    destination.write_bytes(content)
-    attachment = ChatProjectAttachment(
-        uploaded_by=current_user.id,
-        original_name=(file.filename or 'image')[:255],
-        storage_name=storage_name,
-        content_type=content_type,
-        file_size=len(content),
-    )
-    db.add(attachment)
-    try:
-        db.commit()
-        db.refresh(attachment)
-    except Exception:
-        db.rollback()
-        destination.unlink(missing_ok=True)
-        raise
-    return ProjectChatAttachmentResponse(
-        id=attachment.id,
-        original_name=attachment.original_name,
-        content_type=attachment.content_type,
-        file_size=attachment.file_size,
-        created_at=attachment.created_at,
-    )
+    def persist():
+        storage_name = f'{uuid.uuid4().hex}{IMAGE_EXTENSIONS[content_type]}'
+        destination = get_chat_upload_dir() / storage_name
+        destination.write_bytes(content)
+        attachment = ChatProjectAttachment(
+            uploaded_by=current_user.id,
+            original_name=(file.filename or 'image')[:255],
+            storage_name=storage_name,
+            content_type=content_type,
+            file_size=len(content),
+        )
+        db.add(attachment)
+        try:
+            db.commit()
+            db.refresh(attachment)
+        except Exception:
+            db.rollback()
+            destination.unlink(missing_ok=True)
+            raise
+        return ProjectChatAttachmentResponse(
+            id=attachment.id,
+            original_name=attachment.original_name,
+            content_type=attachment.content_type,
+            file_size=attachment.file_size,
+            created_at=attachment.created_at,
+        )
+    return await run_in_threadpool(persist)
 
 
 @router.get('/attachments/{attachment_id}')
@@ -477,22 +558,29 @@ async def read_attachment_endpoint(
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
-    from annotation_chat_service import authorize_attachment
-    attachment = authorize_attachment(db, attachment_id, current_user)
-    from chat_screenshot_storage import read_attachment
-    stored=read_attachment(db,attachment)
-    if stored is not None:return stored
-    remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
-    if remote_url:
+    def prepare():
+        from annotation_chat_service import authorize_attachment
+        attachment = authorize_attachment(db, attachment_id, current_user)
+        from chat_screenshot_storage import read_attachment
+        stored=read_attachment(db,attachment)
+        if stored is not None:return stored
+        remote_url = read_attachment_url(lambda: get_chat_upload_dir() / attachment.storage_name)
+        if remote_url:
+            return ('remote', remote_url)
+        path = get_chat_upload_dir() / attachment.storage_name
+        if not path.is_file():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='图片文件不存在')
+        return FileResponse(path, media_type=attachment.content_type, filename=attachment.original_name,
+                            headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    result = await run_in_threadpool(prepare)
+    if isinstance(result, tuple) and result[0] == 'remote':
+        from chat_attachment_storage import read_remote_attachment
+        remote_url = result[1]
         return await read_remote_attachment(
             remote_url, attachment_id,
             request.headers.get('authorization'), request.headers.get('x-chat-attachment-forwarded'), allow_files=True,
         )
-    path = get_chat_upload_dir() / attachment.storage_name
-    if not path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='图片文件不存在')
-    return FileResponse(path, media_type=attachment.content_type, filename=attachment.original_name,
-                        headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    return result
 
 
 @router.get('/{project_id}/settings', response_model=ProjectChatSettingsResponse)

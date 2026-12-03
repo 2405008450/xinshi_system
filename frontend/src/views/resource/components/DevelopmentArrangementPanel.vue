@@ -1,16 +1,16 @@
 <template>
   <div class="arrangement-panel">
-    <DevelopmentDemandPanel ref="demandRef" @saved="saved" @changed="load(false)" />
+    <DevelopmentDemandPanel v-if="hasPermission('projects:read')" ref="demandRef" @saved="saved" @changed="load(false)" />
     <div class="development-filters search-bar">
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" @change="query" />
       <el-button type="primary" @click="query">查询</el-button><el-button @click="resetRememberedFilters(); query()">重置</el-button><el-button @click="selectTomorrow">明天</el-button>
-      <template v-if="options.can_delegate"><el-date-picker v-model="editDate" value-format="YYYY-MM-DD" :clearable="false" aria-label="新增或编辑安排日期" /><el-button @click="openDate">明天/第二天</el-button><el-button @click="carry">沿用最近一次安排</el-button><el-button @click="emit('add-platform')">增加平台</el-button></template>
-      <div class="arrangement-date-settings"><el-popover v-model:visible="dateSettingsVisible" trigger="click" placement="bottom-end" :width="320" @show="draftDateOffset=defaultDateOffset">
+      <template v-if="options.can_write"><el-date-picker v-model="editDate" value-format="YYYY-MM-DD" :clearable="false" aria-label="新增或编辑安排日期" /><el-button @click="openDate">明天/第二天</el-button><el-button @click="carry">沿用最近一次安排</el-button><el-button @click="emit('add-platform')">增加平台</el-button></template>
+      <div class="arrangement-date-settings"><WindowPopover title="默认安排日期" v-model:visible="dateSettingsVisible" trigger="click" placement="bottom-end" :width="320" @show="draftDateOffset=defaultDateOffset">
         <template #reference><el-button>设置</el-button></template>
         <div class="arrangement-date-preference"><strong>每日安排默认日期</strong><el-radio-group v-model="draftDateOffset" aria-label="每日安排默认日期"><el-radio v-for="choice in arrangementDateChoices" :key="choice.value" :value="choice.value">{{ choice.label }}</el-radio></el-radio-group><p>按当前账号记住；保存后立即显示所选日期，下次进入时自动应用（UTC+8）。</p><div><el-button @click="dateSettingsVisible=false">取消</el-button><el-button type="primary" @click="saveDatePreference">保存设置</el-button></div></div>
-      </el-popover></div>
+      </WindowPopover></div>
     </div>
-    <p class="muted">每个账号每天一位负责人，多个语种和岗位统一确认完成；已完成表示当天安排已执行。沿用后可调整，保存才生效。</p>
+    <p class="muted">每个账号每天可由多人负责，多个语种和岗位统一确认完成；已完成表示当天安排已执行。沿用后可调整，保存才生效。</p>
     <div v-loading="loading">
       <el-empty v-if="!loading && !days.length" description="所选日期暂无安排" />
       <el-collapse v-model="expandedDates" class="arrangement-days">
@@ -19,7 +19,7 @@
             <div class="arrangement-day-heading">
               <strong>{{ chineseDate(day.work_date) }}</strong>
               <el-tag size="small" :type="day.revision ? 'success' : 'info'" effect="plain">{{ day.revision ? '已保存' : '尚未保存' }}</el-tag>
-              <el-button v-if="options.can_delegate" link type="primary" @click.stop="edit(day)">编辑当日</el-button>
+              <el-button v-if="options.can_write" link type="primary" @click.stop="edit(day)">编辑当日</el-button>
             </div>
           </template>
           <p class="arrangement-day-remarks">每日备注：{{ day.remarks || '-' }}</p>
@@ -27,7 +27,7 @@
             <el-table-column label="大类" prop="categoryLabel" width="90" class-name="arrangement-group-cell" />
             <el-table-column label="平台" width="100" class-name="arrangement-group-cell"><template #default="{row}"><span :class="{muted: row.empty}">{{ row.empty ? '暂无平台' : row.platformName }}</span></template></el-table-column>
             <el-table-column label="账号" width="110"><template #default="{row}">{{ row.accountName }}</template></el-table-column>
-            <el-table-column label="负责人" width="80"><template #default="{row}">{{ row.cell?.owner_name || '-' }}</template></el-table-column>
+            <el-table-column label="负责人" min-width="130"><template #default="{row}">{{ row.cell?.owner_name || '-' }}</template></el-table-column>
             <el-table-column label="语种／岗位目标" min-width="160">
               <template #default="{row}">
                 <div class="arrangement-linked-projects"><DevelopmentArrangementProject v-for="project in row.cell?.projects || []" :key="`${project.source_type}:${project.project_id}`" :project="project" :day="day" :cell="row.cell" show-name /></div>
@@ -39,19 +39,19 @@
             </el-table-column>
             <el-table-column label="完成状态" width="150">
               <template #default="{row}">
-                <el-checkbox v-if="row.cell" :model-value="row.cell.completed" :disabled="!canEdit(row.cell) || !row.cell.owner_id || completing" :aria-label="`${day.work_date} ${row.name} 完成`" @update:model-value="value => complete(day, row.id, value)">{{ row.cell.completed ? '已完成' : '未完成' }}</el-checkbox>
+                <el-checkbox v-if="row.cell" :model-value="row.cell.completed" :disabled="!row.cell.can_complete || !row.cell.owner_ids?.length || completing" :aria-label="`${day.work_date} ${row.name} 完成`" @update:model-value="value => complete(day, row.id, value)">{{ row.cell.completed ? '已完成' : '未完成' }}</el-checkbox>
                 <span v-else class="muted">未安排</span>
                 <small v-if="row.cell?.operations?.status || row.cell?.completed_by_name" class="arrangement-status-operation muted">{{ row.cell.operations?.status?.action === 'reopen' ? '取消完成' : row.cell.operations?.status?.action === 'reset' ? '变更重置' : '确认完成' }}：{{ row.cell.operations?.status?.actor_name || row.cell.completed_by_name }}<br>{{ chineseTime(row.cell.operations?.status?.operated_at || row.cell.completed_at) }}</small>
               </template>
             </el-table-column>
             <el-table-column label="详情" width="80" fixed="right"><template #default="{row}"><DevelopmentArrangementDetail v-if="!row.empty" :day="day" :account="row" :options="options" /></template></el-table-column>
-            <el-table-column label="操作" width="90" fixed="right"><template #default="{row}"><el-button v-if="!row.empty && !row.placeholder && (options.can_delegate || canEdit(row.cell))" link type="primary" @click="edit(day, row.id)">编辑安排</el-button><span v-else-if="!row.empty" class="muted">-</span></template></el-table-column>
+            <el-table-column label="操作" width="90" fixed="right"><template #default="{row}"><el-button v-if="!row.empty && !row.placeholder && (options.can_write || canEdit(row.cell))" link type="primary" @click="edit(day, row.id)">编辑安排</el-button><span v-else-if="!row.empty" class="muted">-</span></template></el-table-column>
           </el-table>
         </el-collapse-item>
       </el-collapse>
     </div>
     <el-pagination v-if="total > 0" v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load()" :total="total" layout="sizes, total, prev, pager, next" @current-change="load" />
-    <DevelopmentArrangementEditor ref="editorRef" :options="options" @saved="saved" />
+    <DevelopmentArrangementEditor ref="editorRef" :options="options" @saved="saved" @language-created="emit('language-created', $event)" />
   </div>
 </template>
 <script setup>
@@ -62,13 +62,15 @@ const resetRememberedFilters = useFilterSessionReset("views/resource/components/
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { developmentApi as api } from '@/api/resourceDevelopment'
+import { hasPermission } from '@/utils/permission'
 import { arrangementTargetKey, arrangementToday, arrangementTomorrow, arrangementChineseDate as chineseDate, arrangementChineseTime as chineseTime, groupArrangementAccounts, arrangementTableRows, arrangementTableSpan } from '@/utils/resourceArrangements'
 import DevelopmentArrangementEditor from './DevelopmentArrangementEditor.vue'
 import DevelopmentArrangementDetail from './DevelopmentArrangementDetail.vue'
 import DevelopmentDemandPanel from './DevelopmentDemandPanel.vue'
 import DevelopmentArrangementProject from './DevelopmentArrangementProject.vue'
 import { arrangementDateChoices,arrangementDatePreferenceKey,readArrangementDateOffset,arrangementDefaultDate } from '@/utils/arrangementDatePreference'
-const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['add-platform'])
+import WindowPopover from '@/components/common/WindowPopover.vue'
+const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['add-platform', 'language-created'])
 const defaultDateOffset=ref(readArrangementDateOffset(localStorage,props.options.user_id)),draftDateOffset=ref(defaultDateOffset.value),dateSettingsVisible=ref(false)
 const initialDate=arrangementDefaultDate(defaultDateOffset.value),range=ref([initialDate,initialDate]),editDate=ref(initialDate)
 useFilterSession("views/resource/components/DevelopmentArrangementPanel.vue", { range })

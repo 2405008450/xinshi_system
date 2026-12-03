@@ -8,7 +8,7 @@ BASE='http://localhost:3000'
 def run():
     compiled=urlopen(BASE+'/src/views/project/ProjectWorkspace.vue',timeout=30).read().decode()
     dep=lambda name:re.search(r'from ["\']([^"\']*/'+name+r'\.js[^"\']*)',compiled).group(1)
-    html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/common.css"><div id="app"></div><script type="module">
+    html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/common.css"><style>html,body,#app{height:100%;margin:0}#app{display:flex;flex-direction:column}</style><div id="app"></div><script type="module">
 import {createApp,h} from VUE;import {createRouter,createWebHistory} from ROUTER;import Projects from '/src/views/project/translation/ProjectDetails.vue';import AppForm from '/src/components/common/AppForm.vue';import Dialog from '/src/components/common/DraggableFormDialog.vue';const app=createApp({render:()=>h(Projects)});app.component('AppForm',AppForm);app.component('DraggableFormDialog',Dialog);app.use(createRouter({history:createWebHistory(),routes:[{path:'/five-level-test',component:{render:()=>null}}]}));app.mount('#app');</script>'''.replace('from VUE','from '+json.dumps(dep('vue'))).replace('from ROUTER','from '+json.dumps(dep('vue-router')))
     number='TP-261107-971'
     rows=[]
@@ -133,10 +133,10 @@ import {createApp,h} from VUE;import {createRouter,createWebHistory} from ROUTER
         batch=page.locator('.suborder-batch-create-dialog:visible')
         batch.get_by_role('tab',name='本地',exact=True).click()
         batch.get_by_role('button',name='选择本地文件夹',exact=True).click()
-        batch.get_by_role('button',name=re.compile('按目录导入')).click();expect(batch).not_to_be_visible()
+        batch.get_by_role('button',name='应用到新增表单',exact=True).click();expect(batch).not_to_be_visible()
         source=dialog.locator('[data-field-key="originalStoragePath"]:visible input')
         expect(source).to_have_value('E:\\提取根目录')
-        assert imports[0]['root_path']=='E:\\提取根目录',imports
+        assert not imports, '新增表单尚未保存，不应提前写入目录订单'
         dialog.get_by_role('tab',name='项目文件',exact=True).click()
         dialog.get_by_role('tab',name='新增母子订单',exact=True).click()
         expect(source).to_have_value('E:\\提取根目录')

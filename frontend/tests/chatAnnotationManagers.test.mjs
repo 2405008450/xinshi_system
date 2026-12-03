@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { managerIds } from '../src/utils/annotationManagerChange.js'
 
 const source = readFileSync(new URL('../src/components/chat/ChatAnnotationManagers.vue', import.meta.url), 'utf8')
-const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*\r?\n/gm, '')
+const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/\r\n/g, '\n').replace(/^import .*\n/gm, '')
 function harness({ failSave = false, detail = null, managerRole = 'project_manager' } = {}) {
   const writes = [], signals = [], messages = []
   const project = detail || { id: 'project-a', orderNo: 'AP-261022-001', updatedAt: '2026-10-22T12:00:00+08:00', roleAssignments: [{ roleCode: 'project_manager', assigneeId: 'old' }] }

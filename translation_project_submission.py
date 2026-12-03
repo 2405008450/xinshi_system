@@ -17,9 +17,9 @@ def ready(db):
 
 
 def missing_statistics(db, root):
-    from word_count_service import hierarchy_matrix
-    hierarchy_matrix(db, 'project', root)
+    from word_count_service import attach_entity_matrices
     rows=db.query(TranslationSubOrder).filter_by(parent_project_id=root.id).all()
+    attach_entity_matrices(db, [root])
     parents={row.sub_order_no.rsplit('.',1)[0] for row in rows}
     return [row.sub_order_no for row in rows if row.sub_order_no not in parents and not any(
         value is not None for dimension in ('company','customer')

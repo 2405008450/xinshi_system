@@ -584,6 +584,125 @@ def process(db, ids, target=None, action="keep", decisions=None, note=""):
     return commit(db, payload, ACTOR), payload
 
 
+def seed_profile_review_actor(db):
+    from models import AppUser, Role, UserRole
+    actor = AppUser(id=ACTOR.id, username=ACTOR.username, full_name=ACTOR.full_name, password_hash='synthetic', is_active=True)
+    role = Role(id=uuid4(), role_name='超级管理员')
+    db.add_all([actor, role]); db.flush()
+    db.add(UserRole(id=uuid4(), user_id=actor.id, role_id=role.id)); db.commit()
+    return actor
+
+
+def add_resume(db, person, data):
+    from talent_resume_profile import TalentResumeProfile
+    row = TalentResumeProfile(person_id=person.id, revision=1, data=data, updated_at=business_now())
+    db.add(row); db.commit()
+    return row
+
+
+def test_new_resume_fields_compare_merge_freeze_and_undo(db):
+    from talent_resume_profile import TalentResumeProfile
+    from talent_retention_service import original_data
+    seed_profile_review_actor(db)
+    a, b = person(db), person(db)
+    original = {'professional_domains':['法律'], 'self_assessment':'主档自述', 'versions':{'en':{'name':'Alice','interests':'Music'}}, 'annotation':[{'id':str(uuid4()),'description':'相同经历'}]}
+    other = {'professional_domains':['医学'], 'self_assessment':'来源自述', 'versions':{'en':{'name':'Alice','other_skills':'Office'},'fr':{'name':'Alice FR'}}, 'annotation':[{'id':str(uuid4()),'description':'相同经历'}], 'campus_positions':[{'id':str(uuid4()),'description':'学生会'}]}
+    add_resume(db,a,original); add_resume(db,b,other)
+    matrix = group_detail(db, '王测试', contacts_visible=True)
+    labels = {row['key']:row['label'] for row in matrix['fields']}
+    assert labels['resume_profile.versions.en.other_skills'] == '英文简历：其他技能'
+    assert 'resume_profile.campus_positions' in labels
+    public = group_detail(db, '王测试', contacts_visible=False)
+    assert not any(row['key'].startswith(('resume_profile.', 'settlement.')) for row in public['fields'])
+    decisions = {'resume_profile.self_assessment':{'person_id':str(b.id)}}
+    request = DuplicateReviewRequest(action='merge', person_ids=[a.id,b.id],target_id=a.id,decisions=decisions)
+    first = preview(db, request); second = preview(db, request)
+    assert not first['conflicts']
+    assert first['preview_token'] == second['preview_token']
+    operation, _ = process(db,[a.id,b.id],a.id,'merge',decisions)
+    merged = db.get(TalentResumeProfile,a.id)
+    assert merged.data['professional_domains'] == ['法律','医学']
+    assert merged.data['self_assessment'] == '来源自述'
+    assert len(merged.data['annotation']) == 1
+    assert merged.data['versions']['en']['interests'] == 'Music'
+    assert merged.data['versions']['en']['other_skills'] == 'Office'
+    assert merged.data['versions']['fr']['name'] == 'Alice FR'
+    frozen = original_data(db,UUID(operation['id']),a.id)
+    assert frozen['snapshot']['resume_profile']['data'] == original
+    assert any(row['key']=='resume_profile.versions.en.interests' for row in frozen['fields'])
+    undo(db,UUID(operation['id']),ACTOR)
+    assert db.get(TalentResumeProfile,a.id).data == original
+    assert db.get(TalentResumeProfile,b.id).data == other
+
+
+def test_auxiliary_edit_rejects_stale_preview_and_undo(db):
+    from talent_resume_profile import TalentResumeProfile
+    seed_profile_review_actor(db)
+    a, b = person(db), person(db)
+    row = add_resume(db,b,{'interests':'音乐'})
+    request = DuplicateReviewRequest(action='merge',person_ids=[a.id,b.id],target_id=a.id)
+    proposed = preview(db,request)
+    row.data = {'interests':'绘画'}; row.revision += 1; db.commit()
+    with pytest.raises(HTTPException) as error:
+        commit(db,DuplicateReviewCommit(**request.model_dump(),preview_token=proposed['preview_token'],idempotency_key=str(uuid4())),ACTOR)
+    assert error.value.status_code == 409
+    operation, _ = process(db,[a.id,b.id],a.id,'merge')
+    row = db.get(TalentResumeProfile,a.id)
+    row.data = {**row.data,'interests':'新的修改'}; row.revision += 1; db.commit()
+    with pytest.raises(HTTPException) as error:
+        undo(db,UUID(operation['id']),ACTOR)
+    assert error.value.status_code == 409
+    assert db.get(TalentResumeProfile,a.id).data['interests'] == '新的修改'
+
+
+def test_settlement_granularity_and_name_merge_share_new_profiles(db):
+    from talent_settlement import TalentSettlement
+    from talent_resume_profile import TalentResumeProfile
+    from talent_name_merge_service import _automatic_request
+    seed_profile_review_actor(db)
+    a, b = person(db), person(db)
+    add_resume(db,b,{'training':[{'id':str(uuid4()),'organization':'培训学校','description':'专业培训'}]})
+    price={'id':str(uuid4()),'category':'written_translation','amount':'100','unit':'千字','currency':'CNY'}
+    db.add(TalentSettlement(person_id=b.id,revision=1,bank_account='synthetic-account',prices=[price],updated_at=business_now())); db.commit()
+    automatic = _automatic_request([a,b])
+    proposed = preview(db,automatic)
+    assert not proposed['conflicts']
+    operation, _ = process(db,[a.id,b.id],a.id,'merge',automatic.decisions)
+    assert db.get(TalentSettlement,a.id).bank_account == 'synthetic-account'
+    assert db.get(TalentSettlement,a.id).prices[0]['amount'] == '100'
+    assert db.get(TalentResumeProfile,a.id).data['training'][0]['description'] == '专业培训'
+    undo(db,UUID(operation['id']),ACTOR)
+    assert db.get(TalentResumeProfile,a.id) is None
+    assert db.get(TalentSettlement,a.id) is None
+
+
+def test_education_period_follows_merged_child_and_restores(db):
+    from resource_models import ResourceEducationExperience
+    from talent_resume_profile import TalentResumeProfile
+    seed_profile_review_actor(db)
+    a, b = person(db), person(db)
+    child = ResourceEducationExperience(id=uuid4(),person_id=b.id,education_level='bachelor',institution='学校',sort_order=0)
+    db.add(child); db.commit()
+    original={'education_periods':{str(child.id):'2010-2014'}}
+    add_resume(db,b,original)
+    operation, _ = process(db,[a.id,b.id],a.id,'merge')
+    merged_child=get_talent(db,a.id).education_experiences[0]
+    assert merged_child.id != child.id
+    assert db.get(TalentResumeProfile,a.id).data['education_periods']=={str(merged_child.id):'2010-2014'}
+    undo(db,UUID(operation['id']),ACTOR)
+    assert db.get(TalentResumeProfile,a.id) is None
+    assert db.get(TalentResumeProfile,b.id).data == original
+
+
+def test_profile_field_labels_cover_current_write_schemas():
+    from talent_duplicate_profiles import RESUME_LABELS, SETTLEMENT_LABELS
+    from talent_resume_profile import TalentResumeProfileInput, ResumeLanguageVersion
+    from talent_settlement import TalentSettlementInput
+    assert set(TalentResumeProfileInput.model_fields)-{'revision','versions'} <= set(RESUME_LABELS)
+    assert set(ResumeLanguageVersion.model_fields) <= set(RESUME_LABELS)
+    assert set(TalentSettlementInput.model_fields)-{'revision'} == set(SETTLEMENT_LABELS)
+
+
 def test_group_order_search_counts_and_audit_filters(db):
     from routers.talents import _field_filters
     for _ in range(2):
@@ -1191,6 +1310,8 @@ def test_unknown_fields_lengths_and_transaction_failure(db, monkeypatch):
 def test_before_migration_ordinary_create_list_and_read_only_review(db):
     from sqlalchemy import inspect
     with db.get_bind().begin() as conn:
+        # 基础编号序列独立于核重迁移；隔离库需保留自动编号所需环境。
+        conn.execute(text('CREATE SEQUENCE IF NOT EXISTS resource_person_code_seq'))
         for table_name in inspect(conn).get_table_names():
             for trigger in conn.execute(text("SELECT tgname FROM pg_trigger WHERE tgrelid=to_regclass(:name) AND NOT tgisinternal"), {"name": table_name}).scalars():
                 conn.execute(text(f'DROP TRIGGER "{trigger}" ON "{table_name}"'))
@@ -1251,3 +1372,306 @@ def test_catalog_labels_contact_lookup_and_review_tag(db):
     process(db, [a.id, b.id], a.id)
     assert find_duplicate_talents(db, email="archive@example.org")[0]["id"] == str(a.id)
     assert not find_duplicate_talents(db, email="archive@example.org", exclude_id=a.id)
+
+
+def test_explicit_cross_subgroup_decisions_do_not_mark_internal_pairs(db):
+    from pydantic import ValidationError
+    from talent_duplicate_service import _pair_decisions, _decision_query
+    a,b,c,d,e = [person(db,'Anna') for _ in range(5)]
+    cross = [(x.id,y.id) for x in (a,b) for y in (c,d)]
+    request = DuplicateReviewRequest(action='different',person_ids=[a.id,b.id,c.id,d.id],decision_pairs=cross)
+    proposed = preview(db,request)
+    assert len(proposed['decision_pairs']) == 4 and not proposed['archive_ids']
+    payload = DuplicateReviewCommit(**request.model_dump(),preview_token=proposed['preview_token'],idempotency_key=uuid4().hex)
+    result = commit(db,payload,ACTOR)
+    assert commit(db,payload,ACTOR)['id'] == result['id']
+    detail = group_detail(db,'anna',contacts_visible=True)
+    decided = [pair for pair in detail['pairs'] if pair['decision'] == 'different']
+    assert len(decided) == 4
+    assert all(not set(pair['person_ids']) <= {str(a.id),str(b.id)} for pair in decided)
+    assert detail['identity_review']['counts']['unresolved_pairs'] == 6
+    assert groups(db,status='pending')['total'] == 1
+    with pytest.raises(ValidationError):
+        DuplicateReviewRequest(action='different',person_ids=[a.id,b.id,c.id],decision_pairs=[(a.id,b.id)])
+    with pytest.raises(ValidationError):
+        DuplicateReviewRequest(action='different',person_ids=[a.id,b.id],decision_pairs=[(a.id,b.id),(b.id,a.id)])
+    undo(db,UUID(result['id']),ACTOR)
+    assert not _pair_decisions([a,b,c,d,e],_decision_query(db).all())
+
+
+def test_v2_subgroup_preview_retention_and_partial_merge_lifecycle(db,monkeypatch):
+    import itertools
+    import talent_agent_review_service as agent
+    from talent_duplicate_service import comparison_fingerprint, pair_evidence, contact_usage_index, operation_detail
+    a,b = [person(db,'李明',wechat='synthetic_pair_ab') for _ in range(2)]
+    c,d = [person(db,'李明',wechat='synthetic_pair_cd') for _ in range(2)]
+    e = person(db,'李明')
+    members = [a,b,c,d,e]
+    usage = contact_usage_index(db)
+    pairs = []
+    for left,right in itertools.combinations(members,2):
+        facts = pair_evidence(left,right,usage)
+        same = {left.id,right.id} in ({a.id,b.id},{c.id,d.id})
+        pairs.append(dict(person_ids=facts['person_ids'],classification='same' if same else 'uncertain',
+            confidence='high' if same else 'low',reason='合成个人账号匹配' if same else '没有充分身份依据',
+            evidence_version=facts['evidence_version']))
+    report = dict(format_version=2,report_id='c'*64,created_at='2026-10-27T10:00:00+08:00',reviewer='当前 Agent',
+        groups={'李明':dict(fingerprints={str(p.id):comparison_fingerprint(p) for p in members},pairs=pairs)})
+    monkeypatch.setattr(agent,'load_report',lambda:report)
+    detail = group_detail(db,'李明',contacts_visible=True)
+    assert detail['identity_review']['counts'] == dict(recommended_subgroups=2,standalone_records=1,unresolved_pairs=10)
+    assert groups(db,contacts_visible=True)['identity_counts']['recommended_subgroups'] == 2
+    assert 'identity_review' not in group_detail(db,'李明',contacts_visible=False)
+    request = DuplicateReviewRequest(action='keep',person_ids=[a.id,b.id],target_id=a.id,agent_report_id=report['report_id'])
+    proposed = preview(db,request)
+    assert proposed['review_context']['agent_report']['pairs'][0]['reason'] == '合成个人账号匹配'
+    payload = DuplicateReviewCommit(**request.model_dump(),preview_token=proposed['preview_token'],idempotency_key=uuid4().hex)
+    result = commit(db,payload,ACTOR)
+    assert operation_detail(db,UUID(result['id']))['review_context']['mode'] == 'agent_assisted_user_confirmed'
+    operation = db.get(TalentDuplicateOperation,UUID(result['id']))
+    assert operation.decisions['retention']['before_sha256'] == digest(operation.before_snapshot)
+    remaining = group_detail(db,'李明',contacts_visible=True)
+    assert [set(group['person_ids']) for group in remaining['identity_review']['subgroups']] == [{str(c.id),str(d.id)}]
+    assert get_talent(db,e.id).archived_into_id is None
+    fresh = DuplicateReviewRequest(action='keep',person_ids=[c.id,d.id],target_id=c.id,agent_report_id=report['report_id'])
+    pending = preview(db,fresh)
+    c.gender = '女'
+    db.commit()
+    stale = DuplicateReviewCommit(**fresh.model_dump(),preview_token=pending['preview_token'],idempotency_key=uuid4().hex)
+    with pytest.raises(HTTPException) as error:
+        commit(db,stale,ACTOR)
+    assert error.value.status_code == 409
+    db.rollback()
+    assert get_talent(db,d.id).archived_into_id is None
+
+
+def test_readonly_scan_page_releases_connection_and_excludes_confirmed_pairs(db,monkeypatch):
+    from tools.export_talent_agent_review import read_page,serialize_groups,ScanPaused
+    a,b,c = [person(db,'Anna',primary_email='synthetic-shared@example.org') for _ in range(3)]
+    process(db,[a.id,b.id],action='different')
+    db.rollback()
+    keys,people,decisions,usage = read_page(db.get_bind(),'',5)
+    assert db.get_bind().pool.checkedout() == 0
+    output = serialize_groups(keys,people,decisions,usage)
+    assert len(output) == 1 and len(output[0]['pairs']) == 2
+    assert all(pair['shared_contact_warning'] for pair in output[0]['pairs'])
+    assert 'synthetic-shared@example.org' not in str(output)
+    import tools.export_talent_agent_review as scanner
+    def busy(_):
+        raise ScanPaused('合成高负载')
+    monkeypatch.setattr(scanner,'assert_scan_capacity',busy)
+    with pytest.raises(ScanPaused):
+        read_page(db.get_bind(),'',5)
+    assert db.get_bind().pool.checkedout() == 0
+
+
+def test_inherited_personal_contacts_are_evidence_and_invalidate_distinction_when_shared_context_changes(db):
+    from talent_duplicate_service import contact_usage_index,pair_evidence
+    a = person(db,'Anna')
+    b = person(db,'Anna',wechat='synthetic_shared_wechat')
+    source = person(db,'旧来源',wechat='synthetic_shared_wechat')
+    source.archived_into_id = a.id
+    source.archived_at = business_now()
+    db.commit()
+    assert pair_evidence(a,b,contact_usage_index(db))['contact_matches'] == ['wechat']
+    detail = group_detail(db,'anna',contacts_visible=True)
+    assert any(row['key'] == 'archived_contact_sources' for row in detail['fields'])
+    assert not any(row['key'] == 'archived_contact_sources' for row in group_detail(db,'anna',contacts_visible=False)['fields'])
+    process(db,[a.id,b.id],action='different')
+    assert groups(db,status='different')['total'] == 1
+    # 原归档资料仍保持只读；新增第三个使用相同账号的人会改变共用证据。
+    person(db,'其他姓名',wechat='synthetic_shared_wechat')
+    assert groups(db,status='pending')['total'] == 1
+    assert group_detail(db,'anna',contacts_visible=False)['pairs'][0]['decision'] is None
+
+
+def test_birth_day_conflict_and_identity_placeholders(db):
+    from datetime import date
+    from talent_duplicate_service import pair_evidence
+    a = person(db,'李明',gender='未知',birth_date=date(1990,1,1))
+    b = person(db,'李明',gender='男',birth_date=date(1990,1,2))
+    facts = pair_evidence(a,b)
+    assert facts['identity_conflicts'] == ['出生日期不同']
+
+
+def test_public_review_masks_contacts_embedded_in_historical_names_and_route_keys(db):
+    name = 'Anna synthetic-name@example.org'
+    a,b = [person(db,name) for _ in range(2)]
+    listed = groups(db,contacts_visible=False)
+    assert 'synthetic-name@example.org' not in str(listed)
+    key = listed['items'][0]['key']
+    assert key.startswith('~')
+    detail = group_detail(db,key,contacts_visible=False)
+    assert 'synthetic-name@example.org' not in str(detail)
+    assert {member['resource_code'] for member in detail['members']} == {a.resource_code,b.resource_code}
+    assert all(member['created_at'].startswith('20') for member in detail['members'])
+    process(db,[a.id,b.id],action='different')
+    from talent_duplicate_service import history
+    assert 'synthetic-name@example.org' not in str(history(db,contacts_visible=False))
+
+
+def test_review_eager_loads_deferred_language_accent_before_releasing_session(db):
+    from interpretation_models import InterpretationLanguage
+    from sqlalchemy import inspect
+    from talent_duplicate_service import _load_people,_business_values
+    a=person(db,'李明')
+    language=InterpretationLanguage(id=uuid4(),label='合成测试语种')
+    db.add(language)
+    db.flush()
+    db.add_all([ResourceLanguageSkill(id=uuid4(),person_id=a.id,language_id=language.id,role='foreign',priority=i,accent='合成口音') for i in range(6)])
+    db.commit()
+    with Session(db.get_bind()) as reader:
+        loaded=_load_people(reader,[a.id])[a.id]
+        assert all('accent' not in inspect(skill).unloaded for skill in loaded.language_skills)
+        reader.expunge_all()
+        reader.rollback()
+    assert [row['accent'] for row in _business_values(loaded)['language_skills']] == ['合成口音']*6
+
+
+def test_contact_rule_merges_only_matching_subset_and_retains_originals(db):
+    from talent_contact_merge_service import discover,preview_candidate,commit_candidate
+    a=person(db,'夏优',wechat='synthetic_distinct_account')
+    b=person(db,'夏优',wechat='synthetic_matching_account',gender='女')
+    c=person(db,'夏优',wechat='synthetic_matching_account',gender='女',residence_address='合成地区')
+    plan=discover(db)
+    assert len(plan['candidates'])==1
+    candidate=plan['candidates'][0]
+    assert set(candidate['person_ids'])=={str(b.id),str(c.id)}
+    proposed=preview_candidate(db,candidate)
+    key=uuid4().hex
+    result=commit_candidate(db,candidate,proposed['preview_token'],key,ACTOR)
+    assert commit_candidate(db,candidate,proposed['preview_token'],key,ACTOR)['id']==result['id']
+    assert count_talents(db)==2 and get_talent(db,a.id).archived_into_id is None
+    op=db.get(TalentDuplicateOperation,UUID(result['id']))
+    assert op.decisions['contact_merge']['rule']=='same-name-personal-contact-v1'
+    assert op.decisions['retention']['before_sha256']==digest(op.before_snapshot)
+    assert op.decisions['review_context']['mode']=='user_authorized_contact_rule'
+    assert op.decisions['merge_audit']['archive_ids']
+    undo(db,UUID(result['id']),ACTOR)
+    assert count_talents(db)==3
+
+
+def test_contact_rule_skips_shared_accounts_identity_conflicts_chains_and_manual_conclusions(db):
+    from talent_contact_merge_service import discover,preview_candidate
+    # 同一姓名组五条记录中存在两对重复和一条独立记录。
+    pairs=[person(db,'Anna',wechat=account) for account in ('synthetic_pair_ab','synthetic_pair_ab','synthetic_pair_cd','synthetic_pair_cd','synthetic_solo')]
+    assert len(discover(db)['candidates'])==2
+    person(db,'另一姓名',wechat='synthetic_pair_ab')
+    plan=discover(db)
+    assert len(plan['candidates'])==1 and set(plan['candidates'][0]['person_ids'])=={str(pairs[2].id),str(pairs[3].id)}
+    process(db,[pairs[2].id,pairs[3].id],action='different')
+    with pytest.raises(HTTPException,match='') as error:
+        preview_candidate(db,plan['candidates'][0])
+    assert error.value.status_code==422
+    a=person(db,'李明',wechat='synthetic_conflict',gender='男')
+    b=person(db,'李明',wechat='synthetic_conflict',gender='女')
+    x=person(db,'王明',primary_email='chain@example.org')
+    y=person(db,'王明',primary_email='chain@example.org',wechat='synthetic_chain')
+    z=person(db,'王明',wechat='synthetic_chain')
+    skipped={row['key']:row['reason'] for row in discover(db)['skipped']}
+    assert skipped['李明']=='identity_conflict' and skipped['王明']=='overlapping_or_transitive_contacts'
+
+
+def test_contact_rule_rechecks_scope_and_rejects_logical_detail_conflicts(db):
+    from talent_contact_merge_service import discover,preview_candidate,commit_candidate
+    a,b=[person(db,'夏优',wechat='synthetic_same') for _ in range(2)]
+    candidate=discover(db)['candidates'][0]
+    proposed=preview_candidate(db,candidate)
+    person(db,'另一个人',wechat='synthetic_same')
+    with pytest.raises(HTTPException) as error:
+        commit_candidate(db,candidate,proposed['preview_token'],uuid4().hex,ACTOR)
+    assert error.value.status_code==409
+    db.rollback()
+    assert get_talent(db,b.id).archived_into_id is None
+    from interpretation_models import InterpretationLanguage
+    language=InterpretationLanguage(id=uuid4(),label='合成语种')
+    db.add(language);db.commit()
+    c,d=[person(db,'张明',wechat='synthetic_details') for _ in range(2)]
+    db.add_all([ResourceLanguageSkill(id=uuid4(),person_id=c.id,language_id=language.id,role='foreign',priority=0,proficiency='familiar'),
+                ResourceLanguageSkill(id=uuid4(),person_id=d.id,language_id=language.id,role='foreign',priority=0,proficiency='very_familiar')])
+    db.commit()
+    candidate=next(row for row in discover(db)['candidates'] if row['key']=='张明')
+    with pytest.raises(HTTPException) as error:
+        preview_candidate(db,candidate)
+    assert error.value.status_code==422
+
+
+def test_contact_rule_preserves_existing_language_roles_and_source_remark_variants(db):
+    from interpretation_models import InterpretationLanguage
+    from talent_contact_merge_service import discover,preview_candidate,commit_candidate
+    language=InterpretationLanguage(id=uuid4(),label='合成中文')
+    db.add(language);db.commit()
+    a,b=[person(db,'夏优',wechat='synthetic_roles') for _ in range(2)]
+    db.add_all([ResourceLanguageSkill(id=uuid4(),person_id=a.id,language_id=language.id,role='dialect_ethnic',priority=0,proficiency='very_familiar',remarks='来源A：汉语'),
+        ResourceLanguageSkill(id=uuid4(),person_id=b.id,language_id=language.id,role='dialect_ethnic',priority=0,proficiency='very_familiar',remarks='来源B：中文'),
+        ResourceLanguageSkill(id=uuid4(),person_id=b.id,language_id=language.id,role='native',priority=1,remarks='来源B：母语中文')])
+    db.commit()
+    candidate=discover(db)['candidates'][0]
+    proposed=preview_candidate(db,candidate)
+    assert proposed['automatic_request']['preserve_language_roles'] is True
+    result=commit_candidate(db,candidate,proposed['preview_token'],uuid4().hex,ACTOR)
+    target=get_talent(db,UUID(result['target_id']))
+    assert {skill.role for skill in target.language_skills}=={'native','dialect_ethnic'}
+    assert len(target.language_skills)==2
+    assert next(skill for skill in target.language_skills if skill.role=='dialect_ethnic').proficiency=='very_familiar'
+    from tools.run_talent_contact_merge_slow import verify_success
+    db.rollback()
+    assert verify_success(db.get_bind(),result)['archive_targets'] is True
+    undo(db,UUID(result['id']),ACTOR)
+    assert count_talents(db)==2
+
+
+def test_review_lock_trigger_only_covers_direct_talent_tables_and_does_not_block_notifications(db):
+    from models import AppNotification, AppUser
+
+    def locked_tables(conn):
+        rows = conn.execute(text("""
+            SELECT c.relname
+            FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            WHERE t.tgname = 'trg_talent_review_lock'
+              AND NOT t.tgisinternal
+              AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
+        """)).fetchall()
+        return {name for (name,) in rows}
+
+    migration = (Path(__file__).resolve().parents[1] / "data/migrations/20261126_narrow_talent_review_lock_triggers.sql").read_text(encoding="utf-8")
+    db.rollback()
+    with db.get_bind().connect() as conn:
+        tables = locked_tables(conn)
+        assert "translator" in tables
+        assert "resource_capability" in tables
+        assert "translation_project" in tables
+        assert "app_notification" not in tables
+        assert "chat_project_message" not in tables
+        assert "annotation_chat_member" not in tables
+        # 模拟旧库在 app_notification 和 resource_person 上存在遗留触发器，执行收敛迁移后应被清除。
+        conn.execute(text("CREATE TRIGGER trg_talent_review_lock BEFORE INSERT OR UPDATE OR DELETE ON app_notification FOR EACH STATEMENT EXECUTE FUNCTION lock_talent_duplicate_writes()"))
+        conn.execute(text("CREATE TRIGGER trg_talent_review_lock BEFORE INSERT OR UPDATE OR DELETE ON resource_person FOR EACH STATEMENT EXECUTE FUNCTION lock_talent_duplicate_writes()"))
+        conn.commit()
+        assert "app_notification" in locked_tables(conn)
+        conn.execute(text(migration))
+        conn.commit()
+        narrowed = locked_tables(conn)
+        assert "app_notification" not in narrowed
+        assert "resource_person" not in narrowed
+        assert "translator" in narrowed
+        assert "translation_project" in narrowed
+
+    recipient = AppUser(id=uuid4(), username="notif_qa_" + uuid4().hex[:6], password_hash="synthetic", is_active=True)
+    db.add(recipient)
+    db.commit()
+    with Session(db.get_bind()) as holder:
+        holder.execute(text("SELECT pg_advisory_xact_lock(724092401)"))
+        with Session(db.get_bind()) as writer:
+            writer.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            writer.add(AppNotification(
+                id=uuid4(),
+                recipient_user_id=recipient.id,
+                title="讨论新消息",
+                content="锁收敛后不应被人才核重锁阻塞",
+                notification_type="discussion_chat",
+            ))
+            writer.commit()
+        holder.rollback()
+    assert db.query(AppNotification).filter_by(recipient_user_id=recipient.id).count() == 1

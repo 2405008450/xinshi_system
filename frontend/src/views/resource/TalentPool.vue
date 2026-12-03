@@ -1,9 +1,9 @@
 <template>
-  <el-card class="common-page-card talent-card compact-list-card">
+  <el-card class="common-page-card viewport-list-card talent-card compact-list-card">
     <template #header>
       <div class="card-header">
         <div>
-          <span class="page-title">{{ pageTitle }}</span>
+          <span class="page-title">{{ pageTitle }}</span><span v-if="listRefreshing" role="status">更新中…</span>
           <span class="page-subtitle">人员基础资料统一维护，专业能力按需启用</span>
         </div>
         <div class="header-actions">
@@ -24,9 +24,9 @@
           <el-input v-model="search.keyword" clearable :placeholder="canViewContacts ? '姓名、编号、电话或邮箱' : '姓名或编号'" @input="handleTextInput" @keyup.enter="searchNow" />
         </el-form-item>
         <el-form-item label="状态" class="project-list-status-filter">
-          <el-select v-model="search.status" multiple collapse-tags :max-collapse-tags="1" clearable placeholder="全部状态" @change="searchNow">
+          <ListFilterSelect v-model="search.status" collapse-tags :max-collapse-tags="1" clearable placeholder="全部状态" @change="searchNow">
             <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
+          </ListFilterSelect>
         </el-form-item>
       </div>
       <el-form-item class="project-list-search-actions">
@@ -53,7 +53,8 @@
       </el-form-item>
     </AppForm>
 
-    <el-table ref="talentTableRef" :data="rows" v-loading="loading" border row-key="id" @selection-change="handleDeleteSelectionChange">
+    <div class="viewport-list-table">
+    <el-table height="100%" ref="talentTableRef" :data="rows" v-loading="loading" border row-key="id" @selection-change="handleDeleteSelectionChange">
 <OrderedTableColumns :settings-key="`talent-pool:${isRecruitmentPool ? 'recruitment' : (capabilityType || 'all')}`">
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
       <el-table-column type="index" label="序号" width="64" align="center" fixed="left" />
@@ -130,6 +131,9 @@
           <span v-else>{{ tableDisplay(column, row) }}</span>
         </template>
       </el-table-column>
+      <el-table-column v-if="!isRecruitmentPool" label="编辑记录" width="100" fixed="right" align="center">
+        <template #default="{ row }"><TalentEditHistory :person-id="row.id" /></template>
+      </el-table-column>
       <el-table-column v-if="!deleteMode" label="操作" width="88" fixed="right" align="center">
         <template #default="{ row }">
           <div v-if="canWrite" class="action-buttons">
@@ -139,6 +143,7 @@
       </el-table-column>
     </OrderedTableColumns>
 </el-table>
+    </div>
     <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @current-change="fetchData" @size-change="handleSizeChange" />
 
     <DraggableFormDialog v-model="detailVisible" width="min(1120px, calc(100vw - 32px))" top="5vh" class="talent-detail-dialog" destroy-on-close @close="detailFieldSearch.clearFieldSearch">
@@ -156,6 +161,7 @@
         />
       </template>
       <div ref="detailBodyRef">
+        <TalentEditHistory v-if="!isRecruitmentPool && selectedDetail.id" :person-id="selectedDetail.id" />
         <TalentDetailContent v-loading="detailLoadingId===selectedDetail.id" :detail="detailFor(selectedDetail)" :projects="projectCache[selectedDetail.id] || []" :projects-loading="projectsLoading" :projects-error="projectsError" :show-performance="!isRecruitmentPool" :show-annotation-willingness="!isRecruitmentPool" in-dialog @reload-projects="loadFullDetail(selectedDetail)" />
       </div>
       <template #footer><el-button @click="detailVisible=false">关闭</el-button></template>
@@ -176,6 +182,7 @@
         />
       </template>
       <div ref="editorBodyRef" class="talent-editor-body" :inert="saving" :aria-busy="saving">
+        <SavedDataConflict ref="editConflictRef" :pending="editConflicts" :format-label="editConflictLabel" @resolve="resolveEditConflict" />
         <AppForm number-scope="talent" number-field="resourceCode" :number-active="editorVisible && creatingTalent && !form.id" ref="formRef" :model="form" :rules="rules" label-position="top" class="talent-editor-form"><el-tabs v-model="resumeTab"><el-tab-pane label="中文简历" name="zh"><CollapsibleSections :reset-key="editorSectionsKey">
         <template #actions><TalentResumeYear v-model="form.resumeProfile.resumeYear" field-path="resumeProfile.resumeYear" /></template>
         <el-collapse-item  name="editor-section-1" data-section-key="editor-section-1" title="姓名与身份"><div class="form-section">
@@ -194,7 +201,8 @@
           <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="人才编号"><ReadonlyField :model-value="form.resourceCode" source="auto" placeholder="保存后自动生成" tooltip="人才编号由系统自动生成，可选中复制" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="档案状态"><el-select v-model="form.status" style="width:100%"><el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col><el-col v-if="!isRecruitmentPool" :xs="24" :md="8"><el-form-item label="标注意愿"><el-select v-model="form.annotationWillingness" clearable placeholder="请选择低、中或高" style="width:100%"><el-option v-for="item in willingnessOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col></el-row>
           <el-form-item v-if="!isRecruitmentPool" label="专业能力" prop="capabilityTypes"><el-checkbox-group v-model="form.capabilityTypes"><el-checkbox value="written_translation">笔译</el-checkbox><el-checkbox value="interpretation">口译</el-checkbox><el-checkbox value="annotation">标注</el-checkbox></el-checkbox-group></el-form-item>
         </div></el-collapse-item>
-        <el-collapse-item v-if="canViewContacts" name="editor-section-2" data-section-key="editor-section-2" title="联系方式"><div v-if="canViewContacts" class="form-section"><h3>联系方式</h3>
+        <el-collapse-item name="editor-section-2" data-section-key="editor-section-2" title="联系方式"><div class="form-section"><h3>联系方式</h3>
+          <el-alert v-if="!canViewContacts" title="可录入联系方式，但无权查看已保存的内容；编辑时留空保留原值，填写新值将替换原值。" type="info" :closable="false" show-icon />
           <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="手机"><el-input v-model="form.primaryPhone" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="备用电话"><el-input v-model="form.secondaryPhone" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="微信"><el-input v-model="form.wechat" /></el-form-item></el-col></el-row>
           <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="邮箱"><el-input v-model="form.primaryEmail" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="备用邮箱"><el-input v-model="form.secondaryEmail" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="WhatsApp"><el-input v-model="form.whatsapp" /></el-form-item></el-col></el-row>
           <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="Skype"><el-input v-model="form.skype" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="Line"><el-input v-model="form.line" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="其他"><el-input v-model="form.otherContact" /></el-form-item></el-col></el-row>
@@ -222,17 +230,13 @@
           <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="视力" prop="eyesight"><el-input v-model="form.eyesight" maxlength="255" placeholder="可填写裸眼、矫正视力或左右眼情况" /></el-form-item></el-col></el-row>
           <el-row v-if="form.employmentStatus==='student'" :gutter="16"><el-col :xs="24" :md="6"><el-form-item label="学习阶段"><el-input v-model="form.studentStage" placeholder="例如：本科" /></el-form-item></el-col><el-col :xs="24" :md="6"><el-form-item label="入学年份"><el-input-number v-model="form.enrollmentYear" :min="1900" :max="2200" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="6"><el-form-item label="学制"><el-input-number v-model="form.programDurationYears" :min="1" :max="15" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="6"><el-form-item label="当前年级"><ReadonlyField :model-value="studentGrade" source="auto" tooltip="默认按每年9月进入下一学年" /></el-form-item></el-col></el-row>
         </div></el-collapse-item>
+        <ResumeSupplementSections v-model="form.resumeProfile" group="intro" prefix="editor-intro" />
         <el-collapse-item  name="editor-section-4" data-section-key="editor-section-4" title="区域信息"><div class="form-section"><h3>区域信息</h3><el-row :gutter="16"><el-col :xs="24" :md="6"><el-form-item label="籍贯" prop="ancestralHome"><el-input v-model="form.ancestralHome" maxlength="255" /></el-form-item></el-col><el-col :xs="24" :md="6"><el-form-item label="主要成长地"><el-input v-model="form.nativePlace" /></el-form-item></el-col><el-col :xs="24" :md="6"><el-form-item label="目前所在地"><el-input v-model="form.residenceAddress" /></el-form-item></el-col><el-col :xs="24" :md="6"><el-form-item label="时区" prop="residenceTimezone"><el-select v-model="form.residenceTimezone" clearable filterable placeholder="例如 UTC+8" style="width:100%"><el-option v-for="item in talentTimezoneOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col></el-row></div></el-collapse-item>
-
-        <el-collapse-item  name="editor-section-5" data-section-key="editor-section-5" title="学历信息"><div class="form-section"><h3>学历信息</h3>
-          <el-form-item label="最高学历"><el-select v-model="form.highestEducation" clearable style="width:100%"><el-option v-for="item in educationOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
-          <el-form-item label="本科毕业年份" :prop="bachelorEducationIndex>=0?`educationExperiences.${bachelorEducationIndex}.graduationYear`:undefined" :rules="[{type:'integer',min:1900,max:2200,message:'请输入1900至2200之间的整数年份',trigger:'change'}]"><el-input-number v-model="bachelorGraduationYear" :min="1900" :max="2200" :precision="0" :controls="false" placeholder="例如：2020" style="width:100%" /><small>与下方本科教育经历的毕业年份同步。</small></el-form-item>
-        </div></el-collapse-item>
 
         <el-collapse-item  name="editor-section-6" data-section-key="editor-section-6" title="语言情况与证书"><div class="form-section"><h3>语言情况与证书</h3>
           <el-alert title="新建人才默认添加“汉语 / Chinese”为母语，请按实际情况调整。" type="info" :closable="false" show-icon />
-          <div v-for="(item,index) in form.languageSkills" :key="item._key || item.id" class="sub-record">
-            <el-row :gutter="12"><el-col :xs="24" :md="8"><el-form-item label="语言"><el-select v-model="item.languageId" filterable :filter-method="filterTalentLanguages" @visible-change="visible=>!visible&&(languageKeyword='')" style="width:100%"><el-option v-for="language in filteredLanguages" :key="language.id" :label="languageDisplay(language)" :value="language.id" /></el-select></el-form-item></el-col><el-col :xs="24" :md="5"><el-form-item label="类型"><el-select v-model="item.role" @change="normalizeLanguagePriorities" style="width:100%"><el-option v-for="option in languageRoleOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item></el-col><el-col :xs="24" :md="4"><el-form-item label="顺序"><el-input-number v-model="item.priority" :min="0" :max="9" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="5"><el-form-item label="熟悉程度"><el-select v-model="item.proficiency" clearable style="width:100%"><el-option v-for="option in proficiencyOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item></el-col><el-col :xs="24" :md="2"><el-button type="danger" link @click="removeLanguage(index)">删除</el-button></el-col></el-row>
+          <div v-for="(item,index) in form.languageSkills" :key="item._key || item.id" class="sub-record" data-dialog-field-search-group><span data-dialog-field-search-group-title>语言记录 {{index+1}}</span>
+            <el-row :gutter="12"><el-col :xs="24" :md="8"><el-form-item label="语言"><el-select v-model="item.languageId" filterable :filter-method="filterTalentLanguages" @visible-change="visible=>!visible&&(languageKeyword='')" style="width:100%"><el-option v-for="language in filteredLanguages" :key="language.id" :label="languageDisplay(language)" :value="language.id" /></el-select></el-form-item></el-col><el-col :xs="24" :md="5"><el-form-item label="类型"><el-select v-model="item.role" @change="normalizeLanguagePriorities" style="width:100%"><el-option v-for="option in languageRoleOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item></el-col><el-col :xs="24" :md="4"><el-form-item label="顺序"><el-input-number v-model="item.priority" :min="0" :max="9" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="5"><el-form-item label="熟悉程度"><el-select v-model="item.proficiency" clearable style="width:100%"><el-option v-for="option in proficiencyOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="口音"><el-input v-model="item.accent" maxlength="255" placeholder="该语言的口音" /></el-form-item></el-col><el-col :xs="24" :md="2"><el-button type="danger" link @click="removeLanguage(index)">删除</el-button></el-col></el-row>
           </div>
           <el-button @click="addLanguage">添加语言</el-button>
           <el-divider />
@@ -240,7 +244,9 @@
           <el-button @click="addCertificate">添加证书</el-button>
         </div></el-collapse-item>
 
-        <el-collapse-item name="editor-education-experience" data-section-key="editor-education-experience" title="教育经历"><div class="form-section"><h3>教育经历</h3><ResumeExperienceGrid v-model="form.educationExperiences" prop-prefix="educationExperiences" education canonical-education group-title="教育经历" /></div></el-collapse-item>
+        <ResumeSupplementSections v-model="form.resumeProfile" group="skills" prefix="editor-skills" />
+        <el-collapse-item name="editor-education-experience" data-section-key="editor-education-experience" title="教育背景"><div class="form-section"><h3>教育背景</h3><el-form-item label="最高学历" prop="highestEducation"><el-select v-model="form.highestEducation" clearable><el-option v-for="item in educationOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><ResumeExperienceGrid v-model="form.educationExperiences" prop-prefix="educationExperiences" education canonical-education group-title="教育背景" /></div></el-collapse-item>
+        <ResumeSupplementSections v-model="form.resumeProfile" group="experience" prefix="editor-experience" />
         <el-collapse-item name="editor-internships" data-section-key="editor-internships" title="实习经历"><div class="form-section"><h3>实习经历</h3><ResumeExperienceGrid v-model="form.resumeProfile.internships" prop-prefix="resumeProfile.internships" group-title="实习经历" /></div></el-collapse-item>
         <el-collapse-item name="editor-section-7" data-section-key="editor-section-7" title="工作经验"><div class="form-section"><h3>工作经验</h3>
           <el-collapse-item v-for="group in resumeWorkGroups" :key="group.key" :name="`editor-work-${group.key}`" :data-section-key="`editor-work-${group.key}`" :title="group.label"><ResumeExperienceGrid v-model="form.resumeProfile[group.key]" :prop-prefix="`resumeProfile.${group.key}`" :group-title="group.label" :interpretation="group.key=== 'interpretation'" :annotation="group.key=== 'annotation'" /></el-collapse-item>
@@ -288,7 +294,7 @@
             <el-form-item label="口译领域" prop="interpretationDomains"><el-input v-model="form.interpretationDomains" type="textarea" :rows="2" /></el-form-item>
           </div></el-collapse-item>
           <el-collapse-item  name="editor-section-11" data-section-key="editor-section-11" title="笔译"><div class="performance-domain" data-dialog-field-search-group>
-            <h4 data-dialog-field-search-group-title>笔译</h4><el-form-item label="常用CAT经验" prop="resumeProfile.catTools"><el-select v-model="form.resumeProfile.catTools" multiple filterable allow-create default-first-option placeholder="选择常用CAT工具，可补充其他工具"><el-option v-for="item in catToolOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><TalentEvaluationMeta :evaluation="form" group-key="written_translation" editing />
+            <h4 data-dialog-field-search-group-title>笔译</h4><el-form-item label="专业领域（本人自述）" prop="resumeProfile.professionalDomains"><el-select v-model="form.resumeProfile.professionalDomains" multiple filterable allow-create default-first-option style="width:100%" /></el-form-item><el-form-item label="常用CAT经验" prop="resumeProfile.catTools"><el-select v-model="form.resumeProfile.catTools" multiple filterable allow-create default-first-option placeholder="选择常用CAT工具，可补充其他工具"><el-option v-for="item in catToolOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item><TalentEvaluationMeta :evaluation="form" group-key="written_translation" editing />
             <el-row :gutter="16">
               <el-col :xs="24" :md="6"><el-form-item label="总体评价" prop="writtenTranslationScore" data-dialog-field-search-aliases="笔译评分 笔译总体评价"><el-input-number v-model="form.writtenTranslationScore" :min="1" :max="10" :step="1" :precision="0" controls-position="right" placeholder="1-10分" style="width:100%" /></el-form-item></el-col>
               <el-col :xs="24" :md="18"><el-form-item label="具体评价" prop="writtenTranslationEvaluation" data-dialog-field-search-aliases="笔译具体评价"><el-input v-model="form.writtenTranslationEvaluation" type="textarea" :rows="2" /></el-form-item></el-col>
@@ -321,7 +327,7 @@
           <el-form-item v-if="form.attachments.some(item=>item.category==='photo')" label="未分类照片（历史）"><div class="attachment-list"><el-tag v-for="item in form.attachments.filter(item=>item.category==='photo')" :key="item.id" closable @close="removeSavedAttachment(item)">{{item.originalName}}</el-tag></div></el-form-item>
           <el-form-item label="音频"><div><el-upload v-model:file-list="queuedAttachments.audio" :auto-upload="false" multiple accept=".mp3,.wav,.m4a,.aac,.ogg" :on-change="file=>queueAttachment('audio',file)" :on-remove="file=>unqueueAttachment('audio',file)"><el-button>选择音频</el-button><template #tip><div class="el-upload__tip">MP3、WAV、M4A、AAC、OGG，单个不超过100MB</div></template></el-upload><div class="attachment-list"><el-tag v-for="item in form.attachments.filter(item=>item.category==='audio')" :key="item.id" closable @close="removeSavedAttachment(item)">{{item.originalName}}</el-tag></div></div></el-form-item>
         </div></el-collapse-item>
-        <el-collapse-item  name="editor-section-17" data-section-key="editor-section-17" title="其他资料"><div class="form-section"><h3>其他资料</h3><el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="简历路径"><el-input v-model="form.resumePath" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="首次联系"><el-date-picker v-model="form.firstContactDate" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" /></el-form-item></el-col><el-col v-if="canViewContacts" :xs="24" :md="8"><el-form-item label="兼容联系方式"><el-input v-model="form.contactInfo" /></el-form-item></el-col></el-row><el-form-item label="备注"><el-input v-model="form.remarks" type="textarea" :rows="2" /></el-form-item></div></el-collapse-item>
+        <el-collapse-item  name="editor-section-17" data-section-key="editor-section-17" title="其他资料"><div class="form-section"><h3>其他资料</h3><el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="简历路径"><el-input v-model="form.resumePath" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="首次联系"><el-date-picker v-model="form.firstContactDate" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="兼容联系方式"><el-input v-model="form.contactInfo" /></el-form-item></el-col></el-row><el-form-item label="备注"><el-input v-model="form.remarks" type="textarea" :rows="2" /></el-form-item></div></el-collapse-item>
         </CollapsibleSections></el-tab-pane><el-tab-pane label="英文简历 / English" name="en"><LocalizedResumeEditor v-if="resumeTab==='en'" v-model="form.resumeProfile.versions.en" locale="en" prop-prefix="resumeProfile.versions.en" /></el-tab-pane><el-tab-pane label="外文简历" name="foreign"><el-form-item label="简历语言 / Resume language"><el-select v-model="foreignResumeLocale" filterable><el-option v-for="language in foreignResumeLanguages" :key="language.value" :label="language.label" :value="language.value" /></el-select></el-form-item><LocalizedResumeEditor v-if="resumeTab==='foreign'" :key="foreignResumeLocale" v-model="form.resumeProfile.versions[foreignResumeLocale]" :locale="foreignResumeLocale" :prop-prefix="`resumeProfile.versions.${foreignResumeLocale}`" /></el-tab-pane></el-tabs></AppForm>
       </div>
       <template #footer>
@@ -346,6 +352,8 @@
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
+import { listResultTicket } from '@/utils/listResultCache'
+const listRefreshing = ref(false)
 import { talentTableColumns as tableColumns, talentDefaultColumns as defaultColumnKeys } from "@/utils/talentTableColumns"
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { matchesSearch, searchTerms } from '@/utils/searchMatching'
@@ -355,6 +363,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElDescriptions, ElDescriptionsItem, ElMessage, ElMessageBox } from 'element-plus'
 import { CaretBottom, Check } from '@element-plus/icons-vue'
 import * as talentApi from '@/api/talents'
+import TalentEditHistory from './components/TalentEditHistory.vue'
 import { talentStatusOptions, talentStatusLabel, talentStatusType } from '@/utils/talentStatus'
 import CollapsibleSections from '@/components/common/CollapsibleSections.vue'
 import TalentResumeYear from './components/TalentResumeYear.vue'
@@ -372,14 +381,22 @@ import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
+import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import SavedDataConflict from '@/components/common/SavedDataConflict.vue'
+import { manageSavedModelSync } from '@/utils/savedDataRegistry'
+import { copySavedValue, savedFieldKey } from '@/utils/savedDataMerge'
+import { talentAuditLabels } from '@/utils/talentAuditLabels'
+import { mergeTalentEdit, talentEditValues } from '@/utils/talentEditDraft'
 import {talentPhotoCategories,validTalentPhoto} from '@/utils/talentPhotoCategories'
 import TalentQuickRegisterDialog from './components/TalentQuickRegisterDialog.vue'
 import ResumeExperienceGrid from './components/ResumeExperienceGrid.vue'
 import LocalizedResumeEditor from './components/LocalizedResumeEditor.vue'
 import {foreignResumeLanguages} from '@/utils/talentResumeLocales'
+import ResumeSupplementSections from './components/ResumeSupplementSections.vue'
+import {resumeNamesWithAliases} from '@/utils/talentResumeSections'
 import {catToolOptions,educationDegreeOptions,emptyResumeProfile,resumeProfileForm,educationFormRows,ensureResumeVersion,newEducation} from '@/utils/talentResumeProfile'
 import PrimaryEditButton from '@/components/common/PrimaryEditButton.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -398,7 +415,7 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import { useFormDraft } from '@/composables/useFormDraft'
 import { hasPermission, isSuperAdmin } from '@/utils/permission'
-import { countActiveFilters, createFilterModel, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
+import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 import { countTalentNames, getTalentDisplayName } from '@/utils/talentNames'
 import { normalizeForeignLanguagePriorities } from '@/utils/talentLanguageSkills'
 import { focusFormTarget } from '@/utils/formNavigation'
@@ -586,7 +603,7 @@ const talentFilterFields=[
   {key:'collectionScore',label:'采集评分',type:'number-range',wide:true,min:1,max:10,precision:0,performance:true},
   {key:'languageSkills',label:'语言能力',type:'text'},{key:'certificateReceived',label:'证书已收到',type:'boolean'},
   {key:'firstContactDate',label:'首次联系时间',type:'date-range',wide:true},{key:'updatedAt',label:'最近更新',type:'date-range',wide:true},
-  {key:'operatorName',label:'操作人',type:'text'},{key:'operatedAt',label:'操作时间',type:'date-range',wide:true},
+  {key:'operatorName',label:'操作人',type:'text',allowEmpty:true},{key:'operatedAt',label:'操作时间',type:'date-range',wide:true},
   {key:'duplicateReviewRequired',label:'核重状态',type:'boolean'},
 ].filter(item=>canViewContacts.value||!contactColumnKeys.has(item.key))
 Object.assign(search,createFilterModel(talentFilterFields),{keyword:''})
@@ -618,7 +635,7 @@ useFilterSession("views/resource/TalentPool.vue", { performanceSortDirection })
 
 let timer=null;let controller=null;let sequence=0
 const params=()=>({keyword:search.keyword.trim()||undefined,capability_type:capabilityType.value||undefined,field_filters:serializeFieldFilters(search,activeTalentFilterFields.value),sort:!isRecruitmentPool.value&&performanceSortField.value?`${performanceSortField.value}_${performanceSortDirection.value}`:undefined})
-async function fetchData(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;try{const filters=params();const client=talentClient.value;const listParams={...filters,skip:(pagination.page-1)*pagination.limit,limit:pagination.limit};if(client.page){const page=await client.page(listParams,{signal:controller.signal});if(current!==sequence)return;rows.value=page?.items||[];pagination.total=page?.total||0}else{const [list,count]=await Promise.all([client.list(listParams,{signal:controller.signal}),client.count(filters,{signal:controller.signal})]);if(current!==sequence)return;rows.value=list||[];pagination.total=count?.total||0}}catch(error){if(error.code!=='ERR_CANCELED'&&current===sequence)ElMessage.error(error.detail||'网络异常，人才列表未刷新，请检查网络后重试')}finally{if(current===sequence)loading.value=false}}
+async function fetchData(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;listRefreshing.value=true;try{const filters=params();const client=talentClient.value;const listParams={...filters,skip:(pagination.page-1)*pagination.limit,limit:pagination.limit};if(client.page){const ticket=listResultTicket('talent-pool',listParams);const cached=ticket.read();if(cached){rows.value=cached.items;pagination.total=cached.total;loading.value=false}const page=await client.page(listParams,{signal:controller.signal});if(current!==sequence)return;ticket.write(page);rows.value=page?.items||[];pagination.total=page?.total||0}else{const [list,count]=await Promise.all([client.list(listParams,{signal:controller.signal}),client.count(filters,{signal:controller.signal})]);if(current!==sequence)return;rows.value=list||[];pagination.total=count?.total||0}}catch(error){if(current===sequence&&[401,403].includes(error.response?.status)){rows.value=[];pagination.total=0}if(error.code!=='ERR_CANCELED'&&current===sequence)ElMessage.error(error.detail||'网络异常，人才列表未刷新，请检查网络后重试')}finally{if(current===sequence){loading.value=false;listRefreshing.value=false}}}
 function searchNow(){exitDeleteMode();clearTimeout(timer);pagination.page=1;fetchData()}function handleTextInput(value){clearTimeout(timer);if(!value?.trim())return searchNow();timer=setTimeout(searchNow,400)}function updateConfiguredFilter(key,value){search[key]=value}function handleConfiguredTextInput(value){handleTextInput(value)}function handlePerformanceSortChange(){if(!performanceSortField.value)performanceSortDirection.value='desc';searchNow()}function resetSearch(){search.keyword='';performanceSortField.value='';performanceSortDirection.value='desc';resetFilterModel(search,talentFilterFields);searchNow()}function clearAdvanced(){resetFilterModel(search,talentAdvancedFilterFields.value);searchNow()}function handleSizeChange(){pagination.page=1;fetchData()}
 async function loadDetail(id,force=false){if(!force&&detailCache[id])return detailCache[id];detailLoadingId.value=id;try{detailCache[id]=await talentClient.value.detail(id);return detailCache[id]}catch(error){ElMessage.error(error.detail||'加载人才详情失败')}finally{detailLoadingId.value=null}}
 const detailFor=row=>detailCache[row.id]||row
@@ -630,7 +647,7 @@ async function openTalentDetail(row){selectedDetail.value=row;detailVisible.valu
 async function loadFullDetail(row){projectsLoading.value=true;projectsError.value='';const id=row.id;try{const [,projects]=await Promise.all([loadDetail(id,true),talentClient.value.projects(id)]);projectCache[id]=projects}catch(error){if(selectedDetail.value.id===id)projectsError.value=error.detail||'项目情况加载失败，请重试'}finally{if(selectedDetail.value.id===id)projectsLoading.value=false}}
 
 function setStatusSaving(id,saving){const next=new Set(statusSavingIds.value);if(saving)next.add(id);else next.delete(id);statusSavingIds.value=next}
-async function changeStatus(row,value){if(!value||value===row.status)return;setStatusSaving(row.id,true);try{const updated=await talentClient.value.patchStatus(row.id,value);Object.assign(row,updated);if(detailCache[row.id])detailCache[row.id]={...detailCache[row.id],...updated};ElMessage.success('人才状态已更新');if(search.status?.length&&!search.status.includes(updated.status))await fetchData()}catch(error){ElMessage.error(getLocalizedErrorMessage(error,'人才状态更新失败'))}finally{setStatusSaving(row.id,false)}}
+async function changeStatus(row,value){if(!value||value===row.status)return;setStatusSaving(row.id,true);try{const updated=await talentClient.value.patchStatus(row.id,value);Object.assign(row,updated);if(detailCache[row.id])detailCache[row.id]={...detailCache[row.id],...updated};ElMessage.success('人才状态已更新');if((isBlankFilter(search.status) || (search.status?.length && !search.status.includes(updated.status))))await fetchData()}catch(error){ElMessage.error(getLocalizedErrorMessage(error,'人才状态更新失败'))}finally{setStatusSaving(row.id,false)}}
 
 const birthDateParts=value=>{const match=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return match?{year:Number(match[1]),month:Number(match[2]),day:Number(match[3])}:null}
 const calculateAge=value=>{const parts=birthDateParts(value);if(!parts)return null;const now=new Date();let age=now.getFullYear()-parts.year;if(now.getMonth()+1<parts.month||(now.getMonth()+1===parts.month&&now.getDate()<parts.day))age--;return age>=0?age:null}
@@ -664,8 +681,11 @@ const emptyForm=()=>({
   careerProfile:{industries:[],functions:[],jobTitles:[],yearsExperience:null,preferredLocations:[],expectedSalary:'',summary:''},
 })
 const form=reactive(emptyForm())
-const bachelorEducationIndex=computed(()=>form.educationExperiences.findIndex(row=>row.educationLevel==='bachelor'))
-const bachelorGraduationYear=computed({get:()=>form.educationExperiences[bachelorEducationIndex.value]?.graduationYear??null,set:value=>{const row=form.educationExperiences[bachelorEducationIndex.value];if(row)row.graduationYear=value??null;else if(value!=null)form.educationExperiences.push({...newEducation(),educationLevel:'bachelor',graduationYear:value})}})
+// 整表保存使用打开时的精确版本，由编辑器统一合并最新档案和草稿。
+manageSavedModelSync(form)
+const editConflicts = ref([])
+const editConflictRef = ref(null)
+let editBaseline = null
 const otherNamesText=computed({get:()=>form.otherNames.join('\n'),set:value=>{form.otherNames=String(value||'').split(/\r?\n/)}})
 const resumeTab=ref('zh'),foreignResumeLocale=ref('ar')
 watch([resumeTab,foreignResumeLocale],()=>{if(resumeTab.value!=='zh')ensureResumeVersion(form.resumeProfile,resumeTab.value==='en'?'en':foreignResumeLocale.value)},{flush:'sync'});const formRef=ref(null);const editorVisible=ref(false);const saving=ref(false);const editorTitle=ref('新增人才');const nameFieldsExpanded=ref(true)
@@ -706,7 +726,20 @@ const queueAttachment=(category,file)=>{
   if(!queuedAttachments[category].some(item=>item.uid===file.uid))queuedAttachments[category].push(file)
 }
 const unqueueAttachment=(category,file)=>{queuedAttachments[category]=queuedAttachments[category].filter(item=>item.uid!==file.uid)}
-const {beginDraft,pauseDraft,clearDraft}=useFormDraft({namespace:'talent',form,createDefault:emptyForm,formRef})
+const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
+  namespace: 'talent', form, createDefault: emptyForm, formRef,
+  canRestoreCloud: () => !saving.value,
+  draftComparison: values => ({ ...values, unresolvedEditPaths: editConflicts.value.map(row => row.path) }),
+  captureContext: () => editBaseline && { base: editBaseline.values, unresolved: editConflicts.value.map(row => row.path) },
+  applyDraft(restored, key, context) {
+    if (key === 'create' && !restored.id) {
+      Object.assign(form, emptyForm(), restored)
+      form.resumeProfile = resumeProfileForm(form.resumeProfile, form)
+    } else if (key === `edit:${form.id}` && restored.id === form.id && editBaseline) {
+      applyEditChanges(restored, context?.base, context?.unresolved, true)
+    }
+  },
+})
 const editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField:locateDialogFieldBase,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
 const locateDialogField=async item=>{if(['中文姓名','外文姓名','昵称','其他名字'].includes(item?.searchLabel))nameFieldsExpanded.value=true;await nextTick();return locateDialogFieldBase(item)}
@@ -717,9 +750,46 @@ const cleanAnnotationProfile=p=>p?{...p,qualityScore:blankToNull(p.qualityScore)
 const cleanCareerProfile=p=>p?{...p,expectedSalary:blankToNull(p.expectedSalary),summary:blankToNull(p.summary)}:null
 const contactPayloadKeys=['identityNumber','contactInfo','primaryPhone','secondaryPhone','primaryEmail','secondaryEmail','otherContact','wechat','whatsapp','skype','line']
 const talentManagedPayloadKeys=['interpretationDomains','interpretationRating','interpretationRatingNote','writtenTranslationScore','writtenTranslationEvaluation','annotationWillingness','talentGrade','overallScore','overallRating','cooperationLevel','cooperationNote','punctualityLevel','punctualityNote','audioAnnotationScore','audioAnnotationEvaluation','nonAudioAnnotationScore','nonAudioAnnotationEvaluation','collectionScore','collectionEvaluation']
+const editFields = Object.keys(emptyForm())
+function editableValues(values, restoring = false) {
+  const excluded = []
+  if (isRecruitmentPool.value) excluded.push(...talentManagedPayloadKeys, 'capabilityTypes', 'writtenProfile', 'interpretationProfile', 'annotationProfile', 'annotationLanguageSkills')
+  if (!canViewContacts.value) {
+    excluded.push('settlement')
+    if (restoring && values.contactRestricted !== true) excluded.push(...contactPayloadKeys)
+  }
+  return talentEditValues(values, editFields, excluded)
+}
+function applyEditChanges(draft, base, unresolved = [], restoring = false) {
+  const { values, changes } = mergeTalentEdit(editBaseline.values, editableValues(draft, restoring), base, unresolved)
+  // 云端撤回本机草稿时也从打开时的档案恢复，避免沿用已撤回的输入。
+  const latest = copySavedValue(editBaseline.form)
+  for (const key of ['resumeProfile', 'settlement']) {
+    if (values[key]) values[key] = { ...values[key], revision: latest[key].revision }
+  }
+  Object.assign(form, latest, values)
+  editConflicts.value = changes
+}
+function setEditBaseline(detail) {
+  const latest = copySavedValue(fromDetail(detail))
+  editBaseline = { form: latest, version: latest.updatedAt, values: editableValues(latest) }
+  Object.assign(form, copySavedValue(latest))
+}
+const editConflictLabel = path => path.split('.').map(key => talentAuditLabels[savedFieldKey(key)] || key).join(' / ')
+function resolveEditConflict(row, acceptLatest) {
+  if (acceptLatest) {
+    const target = row.keys.slice(0, -1).reduce((value, key) => value?.[key], form)
+    const key = row.keys.at(-1)
+    if (target && row.latest === undefined) delete target[key]
+    else if (target) target[key] = copySavedValue(row.latest)
+  }
+  editConflicts.value = editConflicts.value.filter(item => item.path !== row.path)
+}
 function resetForm() {
   resumeTab.value='zh'
-  Object.assign(form, emptyForm())
+  Object.assign(form, emptyForm(), { updatedAt: null })
+  editBaseline = null
+  editConflicts.value = []
   nameFieldsExpanded.value = true
   queuedAttachments.photo = []
   queuedAttachments.id_photo = []
@@ -763,13 +833,14 @@ async function openCreate() {
   editorVisible.value = true
   await beginDraft('create')
 }
-function fromDetail(d){const base=emptyForm();const inferredChinese=!d.chineseName&&!d.englishName&&/[\u3400-\u9fff]/.test(d.fullName||'')?d.fullName:'';const inferredEnglish=!d.chineseName&&!d.englishName&&!inferredChinese?d.fullName:'';return {...base,...d,settlement:settlementForm(d.settlement),resumeProfile:resumeProfileForm(d.resumeProfile,d),evaluationOriginal:evaluationSnapshot(d),id:d.id,wechatAccounts:normalizeWechatAccounts(d.wechatAccounts,d.wechatAccount),wechatAccountsOriginal:normalizeWechatAccounts(d.wechatAccounts,d.wechatAccount),wechatAccountsRevision:d.wechatAccountsRevision||1,chineseName:d.chineseName||inferredChinese,englishName:d.englishName||inferredEnglish,birthYearMonth:d.birthYearMonth||String(d.birthDate||'').slice(0,7)||null,capabilityTypes:d.capabilityTypes||[],educationExperiences:educationFormRows(d.educationExperiences||[],d.resumeProfile?.educationPeriods),languageSkills:normalizeForeignLanguagePriorities(d.languageSkills||[]).map(item=>({...item,_key:recordKey()})),certificates:(d.certificates||[]).map(item=>({...item,_key:recordKey()})),attachments:d.attachments||[],writtenProfile:{...base.writtenProfile,...(d.writtenProfile||{})},interpretationProfile:{...base.interpretationProfile,...(d.interpretationProfile||{})},annotationProfile:{...base.annotationProfile,...(d.annotationProfile||{})},annotationLanguageSkills:(d.annotationLanguageSkills||[]).map(item=>({sourceLanguageId:item.sourceLanguageId,targetLanguageId:item.targetLanguageId||null})),careerProfile:{...base.careerProfile,...(d.careerProfile||{})}}}
-async function openEdit(row){const detail=await loadDetail(row.id,true);if(!detail)return;if(detail.archivedIntoId){ElMessage.info('此档案已归档，请打开保留档案');return}pauseDraft();resetForm();creatingTalent.value=false;keepBatchInfo.value=false;Object.assign(form,fromDetail(detail));nameFieldsExpanded.value=true;editorTitle.value=`编辑人才：${displayTalentName(detail,'人才')}`;editorVisible.value=true;await beginDraft(`edit:${detail.id}`)}
+function fromDetail(d){if(d.contactRestricted)d={...d,...Object.fromEntries(contactPayloadKeys.map(key=>[key,'']))};const base=emptyForm();return {...base,...d,settlement:settlementForm(d.settlement),resumeProfile:resumeProfileForm(d.resumeProfile,d),evaluationOriginal:evaluationSnapshot(d),id:d.id,wechatAccounts:normalizeWechatAccounts(d.wechatAccounts,d.wechatAccount),wechatAccountsOriginal:normalizeWechatAccounts(d.wechatAccounts,d.wechatAccount),wechatAccountsRevision:d.wechatAccountsRevision||1,...resumeNamesWithAliases(d),birthYearMonth:d.birthYearMonth||String(d.birthDate||'').slice(0,7)||null,capabilityTypes:d.capabilityTypes||[],educationExperiences:educationFormRows(d.educationExperiences||[],d.resumeProfile?.educationPeriods),languageSkills:normalizeForeignLanguagePriorities(d.languageSkills||[]).map(item=>({...item,expectedAccent:item.accent||'',_key:recordKey()})),certificates:(d.certificates||[]).map(item=>({...item,_key:recordKey()})),attachments:d.attachments||[],writtenProfile:{...base.writtenProfile,...(d.writtenProfile||{})},interpretationProfile:{...base.interpretationProfile,...(d.interpretationProfile||{})},annotationProfile:{...base.annotationProfile,...(d.annotationProfile||{})},annotationLanguageSkills:(d.annotationLanguageSkills||[]).map(item=>({sourceLanguageId:item.sourceLanguageId,targetLanguageId:item.targetLanguageId||null})),careerProfile:{...base.careerProfile,...(d.careerProfile||{})}}}
+async function openEdit(row){const detail=await loadDetail(row.id,true);if(!detail)return;if(detail.archivedIntoId){ElMessage.info('此档案已归档，请打开保留档案');return}pauseDraft();resetForm();creatingTalent.value=false;keepBatchInfo.value=false;setEditBaseline(detail);nameFieldsExpanded.value=true;editorTitle.value=`编辑人才：${displayTalentName(detail,'人才')}`;editorVisible.value=true;await beginDraft(`edit:${detail.id}`)}
 const cleanChild=item=>Object.fromEntries(Object.entries(item).filter(([key])=>key!=='_key'&&key!=='languageLabel'))
 const payload=(allowDuplicate=false)=>{
   const result={
+    ...(form.id ? { expectedUpdatedAt: editBaseline?.version ?? form.updatedAt } : {}),
     resourceCode:form.resourceCode||null,
-    resumeProfile:JSON.parse(JSON.stringify(form.resumeProfile)),
+    resumeProfile:JSON.parse(JSON.stringify(resumeProfileForm(form.resumeProfile,form))),
     identityNumber:form.identityNumber?.trim()||null,eyesight:form.eyesight?.trim()||null,
     registrationSource:form.registrationSource||null,
     wechatGroups:form.wechatGroups?.trim()||null,
@@ -803,7 +874,8 @@ const payload=(allowDuplicate=false)=>{
     careerProfile:cleanCareerProfile(form.careerProfile),
   }
   if(canViewContacts.value)result.settlement=JSON.parse(JSON.stringify(form.settlement))
-  if(!canViewContacts.value)contactPayloadKeys.forEach(key=>delete result[key])
+  // 无查看权限时只提交实际录入的联系方式，留空交由后端保留原值。
+  if(!canViewContacts.value)contactPayloadKeys.forEach(key=>{if(!String(result[key]||'').trim())delete result[key]})
   // 未修改账号时不提交快照，避免保存备注时覆盖另一页刚同步的账号或状态。
   if (!form.id || !sameWechatAccounts(form.wechatAccounts, form.wechatAccountsOriginal)) {
     result.wechatAccounts = normalizeWechatAccounts(form.wechatAccounts)
@@ -828,7 +900,7 @@ async function flushQueuedAttachments(personId) {
 }
 async function removeSavedAttachment(item){try{await ElMessageBox.confirm(`确认删除附件“${item.originalName}”？`,'删除附件',{type:'warning'});await talentApi.deleteTalentAttachment(form.id,item.id);form.attachments=form.attachments.filter(value=>value.id!==item.id);delete detailCache[form.id];ElMessage.success('附件已删除')}catch(error){if(error!=='cancel'&&error!=='close')ElMessage.error(error.detail||'删除附件失败')}}
 async function submit(continueCreating = false) {
-  if (saving.value) return
+  if (saving.value || editConflictRef.value?.checkBeforeSave() === false) return
   saving.value = true
   continuingSave.value = continueCreating && canContinueCreate.value
   let invalidForm = false
@@ -858,6 +930,23 @@ async function submit(continueCreating = false) {
       saved = await savePayload()
     } catch (error) {
       const detail = error.rawDetail
+      if (editBaseline && (detail?.code === 'talent_version_conflict' ||
+          String(detail).startsWith('该人才已被其他人修改，请重新打开并核对后保存'))) {
+        const draft = copySavedValue(form)
+        const base = editBaseline.values
+        const latest = await loadDetail(form.id, true)
+        if (!latest) return
+        if (latest.archivedIntoId) { ElMessage.warning('此档案已归档，请打开保留档案；当前输入已保留'); return }
+        setEditBaseline(latest)
+        applyEditChanges(draft, base)
+        if (editConflicts.value.length) {
+          await nextTick()
+          editConflictRef.value?.checkBeforeSave()
+        } else {
+          ElMessage.info('已合并最新档案和本次修改，请确认后保存')
+        }
+        return
+      }
       if (detail?.code !== 'duplicate_talent') throw error
       const first = detail.duplicates?.[0]
       let openExisting = false
@@ -878,12 +967,18 @@ async function submit(continueCreating = false) {
     }
     // 档案已落库：后续附件失败也必须使用同一 ID 更新，不能再次创建。
     form.id = saved.id
+    form.updatedAt = saved.updatedAt
     form.resourceCode = saved.resourceCode || form.resourceCode
     form.wechatAccounts = normalizeWechatAccounts(saved.wechatAccounts, saved.wechatAccount)
     form.wechatAccountsOriginal = [...form.wechatAccounts]
     form.wechatAccountsRevision = saved.wechatAccountsRevision || 1
     if(saved.settlement)form.settlement.revision=saved.settlement.revision
     if(saved.resumeProfile)form.resumeProfile.revision=saved.resumeProfile.revision
+    if (Object.values(queuedAttachments).some(items => items.length)) {
+      editBaseline = { form: copySavedValue(form), version: form.updatedAt, values: editableValues(form) }
+      clearDraft()
+      startFreshDraft(`edit:${saved.id}`)
+    }
     delete detailCache[saved.id]
     attachmentStage = true
     await flushQueuedAttachments(saved.id)
@@ -983,6 +1078,8 @@ watch(()=>route.path,()=>{pagination.page=1;fetchData()});watch(()=>route.query.
 </style>
 
 <style>
+/* 公共小屏宽度规则保留；长表单仍需给5vh顶部位置和固定操作栏留空间。 */
+.el-dialog.talent-editor-dialog:not(.is-maximized),.el-dialog.talent-detail-dialog:not(.is-maximized){max-height:90dvh;max-width:calc(100vw - 32px)!important}
 .talent-advanced-popper,.talent-detail-popper{max-width:calc(100vw - 32px)!important}.talent-detail-popper .detail-content{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.talent-editor-dialog{display:flex;max-height:90vh;flex-direction:column;overflow:hidden}.talent-editor-dialog .el-dialog__header,.talent-editor-dialog .el-dialog__footer{flex:0 0 auto}.talent-editor-dialog .el-dialog__body{flex:1;min-height:0;padding:0;overflow-y:auto}.talent-editor-dialog .el-dialog__footer{padding:14px 20px;border-top:1px solid var(--el-border-color-lighter);background:var(--el-bg-color);box-shadow:0 -3px 10px rgb(15 23 42 / 5%)}
 </style>
 

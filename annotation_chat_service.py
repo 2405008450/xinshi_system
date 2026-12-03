@@ -4,7 +4,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
 
@@ -14,7 +14,7 @@ from models import (AppUser, AppNotification, AnnotationChatMember, ChatProjectM
                     ChatProjectAttachment, ChatProjectMessageAttachment, ChatProjectMessageFavorite,
                     ChatProjectMessageAcknowledgement, Role, RolePermission, UserRole)
 from notification_ws import broadcast_to_users, notification_manager
-from permission_service import user_has_permission
+from permission_service import project_read_role_condition, user_has_permission
 from permission_registry import SUPER_ROLE_NAMES
 
 
@@ -29,6 +29,17 @@ def annotation_department_member(db, user):
 
 def can_view(db, user):
     return bool(user and user.is_active and (user_has_permission(db, user.id, 'projects:read') or annotation_department_member(db, user)))
+
+
+def project_chat_eligible_ids(db, ids, *, allow_annotation_department=False):
+    if not ids:
+        return set()
+    permission = project_read_role_condition()
+    if allow_annotation_department:
+        from department_models import Department, DepartmentMember
+        department_ids = select(DepartmentMember.user_id).join(Department).where(Department.name == '标注项目部')
+        permission = or_(permission, AppUser.department == '标注项目部', AppUser.id.in_(department_ids))
+    return {uid for uid, in db.query(AppUser.id).filter(AppUser.id.in_(ids), AppUser.is_active.is_(True), permission)}
 
 
 def require_project(db, project_id, user, *, lock=False):
@@ -110,6 +121,15 @@ def can_recall(message, user_id, admin=False, now=None):
     return message.message_type == 'user' and can_recall_own(message.sender_user_id, user_id, message.created_at, message.recalled_at, now)
 
 
+def can_edit(message, user_id, now=None):
+    from chat_recall_policy import can_edit_own
+    if message.message_type != 'user':
+        return False
+    if isinstance(message.content_json, dict) and message.content_json.get('type') == 'annotation_creation':
+        return False
+    return can_edit_own(message.sender_user_id, user_id, message.created_at, message.recalled_at, now)
+
+
 def message_query(db, project_id):
     return db.query(ChatProjectMessage).options(
         selectinload(ChatProjectMessage.mentions),
@@ -131,7 +151,9 @@ def serialize_many(db, rows, user):
         data = _serialize_message(row, 'annotation', favorites.get(row.id), user.id).model_dump()
         data.update(sequence_no=row.sequence_no, client_message_id=row.client_message_id,
                     recalled_at=row.recalled_at, recall_label=row.recall_label,
-                    can_recall=can_recall(row, user.id, admin), reply=None)
+                    can_recall=can_recall(row, user.id, admin),
+                    edited_at=None if row.recalled_at else row.edited_at,
+                    can_edit=can_edit(row, user.id), reply=None)
         reply = replies.get(row.reply_to_message_id)
         if reply and reply.annotation_project_id == row.annotation_project_id:
             data['reply'] = {'id': reply.id, 'sender_name': reply.sender_name,
@@ -146,7 +168,7 @@ def serialize_many(db, rows, user):
 
 
 def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20):
-    from project_chat_crud import _create_chat_mentions, _push_notifications
+    from project_chat_crud import _create_chat_mentions, commit_chat_notifications
     project = require_project(db, project_id, user, lock=True)
     # 同一项目写入串行化，保证阅读序号和幂等重试不会越过尚未提交的消息。
     if payload.client_message_id:
@@ -155,6 +177,7 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
             ChatProjectMessage.client_message_id == payload.client_message_id).first()
         if existing:
             return existing
+    reply = None
     if payload.reply_to_message_id:
         reply = message_query(db, project_id).filter(ChatProjectMessage.id == payload.reply_to_message_id).first()
         if not reply or reply.recalled_at:
@@ -176,14 +199,15 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
     mention_ids = set(payload.mentioned_user_ids or [])
     if payload.mentioned_user_id:
         mention_ids.add(payload.mentioned_user_id)
-    for user_id in mention_ids:
-        if not can_view(db, db.get(AppUser, user_id)):
-            raise HTTPException(400, '提及的用户无项目查看权限或已停用')
+    if mention_ids != project_chat_eligible_ids(db, mention_ids, allow_annotation_department=True):
+        raise HTTPException(400, '提及的用户无项目查看权限或已停用')
     all_members = bool(getattr(payload, 'mention_all', False))
-    managers=bool(getattr(payload,'mention_managers',False))
-    if all_members or managers:
-        from chat_mention_recipients import resolve_mentions
-        mention_ids = set(resolve_mentions(db, 'annotation', project_id, user, mention_ids, all_members, managers))
+    from chat_mention_recipients import resolve_mentions
+    managers = bool(getattr(payload, 'mention_managers', False))
+    if managers:
+        mention_ids = set(resolve_mentions(db, 'annotation', project_id, user, mention_ids, all_members, mention_managers=True))
+    else:
+        mention_ids = set(resolve_mentions(db, 'annotation', project_id, user, mention_ids, all_members))
     ensure_default_members(db, project_id)
     member = add_member(db, project_id, user.id)
     if not member.explicit_unfollow:
@@ -207,13 +231,24 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
         notifications = create_notifications_for_users(db, recipient_user_ids=[u.id for u in mentioned],
             title='标注项目沟通提醒', content=f'{message.sender_name} 在项目 {project.order_no} / {project.project_name or "-"} 中 @了你，点击查看消息',
             notification_type='annotation_project_chat_mention', related_project_type='annotation',
-            related_entity_id=project_id, commit=False)
+            related_entity_id=project_id, commit=False, batch=True)
     from chat_notification_target import link_notifications
+    from chat_message_notifications import ordinary_notifications
+    notifications.extend(ordinary_notifications(db, 'annotation', project_id, user, [p.id for p in mentioned], message))
     link_notifications(db, notifications, message.id)
+    reply_settled = False
+    if reply is not None and reply.sender_user_id != user.id:
+        from chat_receipt_read import settle_received
+        settle_received(db, reply, user.id)
+        reply_settled = True
     if commit:
-        db.commit()
-        _push_notifications(notifications)
+        commit_chat_notifications(db, notifications)
         publish(db, project_id, 'message', message.id)
+        if reply_settled:
+            from chat_receipt_read import notify_settled
+            notify_settled(user.id, 'annotation', project_id)
+        from project_chat_crud import _broadcast_live_message
+        _broadcast_live_message(db, message, 'annotation')
         notify_state(user.id, project_id)
     else:
         db.flush()
@@ -246,8 +281,34 @@ def recall_message(db, project_id, message_id, user):
     db.query(AppNotification).filter_by(related_project_type='annotation', related_entity_id=project_id,
         notification_type='annotation_project_chat_mention').update(
             {'content': '项目沟通消息已更新，点击查看当前消息'}, synchronize_session=False)
+    from chat_message_notifications import settle_notifications
+    settle_notifications(db, 'annotation', project_id, message=message)
     db.commit()
     publish(db, project_id, 'recall', message.id)
+    return message
+
+
+def edit_message(db, project_id, message_id, user, payload):
+    require_project(db, project_id, user, lock=True)
+    message = message_query(db, project_id).filter(ChatProjectMessage.id == message_id).with_for_update().populate_existing().first()
+    if not message:
+        raise HTTPException(404, '消息不存在')
+    if message.sender_user_id != user.id:
+        raise HTTPException(403, '不能编辑他人的消息')
+    if message.recalled_at:
+        raise HTTPException(409, '已撤回的消息不能编辑')
+    if not can_edit(message, user.id):
+        raise HTTPException(403, '只能编辑本人一小时内发送的普通消息')
+    next_content = (payload.content or '').strip()
+    if not next_content and not message.attachment_links:
+        raise HTTPException(422, '消息内容不能为空')
+    if next_content != message.content:
+        stamp = chat_now()
+        message.content = next_content
+        message.edited_at = stamp
+        message.updated_at = stamp
+        db.commit()
+        publish(db, project_id, 'edit', message.id)
     return message
 
 

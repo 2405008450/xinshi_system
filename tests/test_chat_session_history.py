@@ -139,3 +139,81 @@ def test_groups_only_excludes_direct_from_total_and_pages(environment):
     groups=list_sessions(db,owner,groups_only=True,limit=1)
     assert groups['total']==all_rows['total']-1
     assert all(row['kind']!='direct' for row in groups['items'])
+
+
+def test_directory_sorts_by_latest_message_desc_after_pinned_and_populates_last_message(environment):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+    from models import AnnotationChatMember, ChatProjectMessage
+    from chat_session_category_models import ChatSessionCategory, ChatSessionCategoryFolder
+    from discussion_chat_models import DiscussionMember, DiscussionMessage
+    from chat_session_history import history_page
+
+    db, (owner, member, _outsider) = environment
+    tz = timezone(timedelta(hours=8))
+
+    # 名称靠前（A开头）但消息较旧（11月）
+    older = project(db, owner, 'AP-261111-002')
+    older.project_name = 'AP-261111-002 · 旧消息'
+    # 名称靠后（Z开头）但消息最新（12月）
+    newer = project(db, owner, 'AP-261202-001')
+    newer.project_name = 'Z-261202-001 · 最新消息'
+    # 无消息项目
+    empty = project(db, owner, 'AP-261101-001')
+    empty.project_name = '00-无消息项目'
+
+    for row in (older, newer, empty):
+        db.add(AnnotationChatMember(project_id=row.id, user_id=member.id, following=True, last_read_sequence=0, pinned=False))
+
+    # 置顶的讨论群（11月消息，但因为置顶应排第一）
+    pinned_room_id = uuid4()
+    db.add(ChatSessionCategory(id=pinned_room_id, name='TP-261201-022 · 置顶讨论', active=True, updated_by=owner.id))
+    db.add(ChatSessionCategoryFolder(category_id=pinned_room_id, parent_key=None))
+    db.add(DiscussionMember(room_id=pinned_room_id, user_id=member.id, last_read_id=0, pinned=True, starred=False))
+    db.flush()
+
+    db.add_all([
+        ChatProjectMessage(
+            id=uuid4(),
+            annotation_project_id=older.id,
+            sender_user_id=owner.id,
+            sender_name='陈伟豪',
+            content='11月旧消息',
+            message_type='user',
+            sequence_no=1,
+            created_at=datetime(2026, 11, 11, 10, 0, 0),
+        ),
+        ChatProjectMessage(
+            id=uuid4(),
+            annotation_project_id=newer.id,
+            sender_user_id=owner.id,
+            sender_name='林经理',
+            content='12月最新消息',
+            message_type='user',
+            sequence_no=2,
+            created_at=datetime(2026, 12, 2, 16, 30, 0),
+        ),
+        DiscussionMessage(
+            room_id=pinned_room_id,
+            sender_id=owner.id,
+            sender_name='王助理',
+            client_message_id=uuid4(),
+            content='置顶群消息',
+            created_at=datetime(2026, 11, 1, 9, 0, 0, tzinfo=tz),
+        ),
+    ])
+    db.commit()
+
+    page = history_page(db, member, groups_only=True, limit=10)
+    keys = [item['key'] for item in page['items']]
+    assert keys[:4] == [
+        f'discussion:{pinned_room_id}',
+        f'annotation:{newer.id}',
+        f'annotation:{older.id}',
+        f'annotation:{empty.id}',
+    ]
+    assert page['items'][0]['last_message']['preview'] == '置顶群消息'
+    assert page['items'][0]['last_message']['created_at'].endswith('+08:00')
+    assert page['items'][1]['last_message']['preview'] == '12月最新消息'
+    assert page['items'][1]['last_message']['created_at'] == '2026-12-02T16:30:00+08:00'
+    assert 'last_message' not in page['items'][3]

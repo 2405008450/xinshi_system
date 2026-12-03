@@ -21,20 +21,15 @@ test('分组红色数字定位子订单中的具体未读消息，排除其他�
   assert.equal(target.projectId,'child');assert.equal(target.messageId,'exact-message')
   assert.equal(h.context.selectedFolder.value,'annotation')
 })
-test('铃铛数字使用消息数字的定位流程，也支持单聊提及',()=>{
-  const h=harness([{key:'direct:d',projectId:'d',projectType:'direct',mentionUnread:1,mentionMessageIds:['direct-message'],latestMentionAt:'2026-10-27T12:00:00+08:00'}])
+test('会话铃铛数字打开业务通知，消息提及保持独立',()=>{
+  const h=harness([{key:'direct:d',mentionUnread:1}])
   h.badgeClick('notifications')
-  assert.equal(h.events.find(e=>e[0]==='locate-mention')[1].messageId,'direct-message')
-  assert.equal(h.context.annotationMode.value,'direct')
-  const empty=harness([]);empty.badgeClick('notifications');assert.equal(empty.events[0][0],'pane')
+  assert.deepEqual(h.events,[['pane','notifications']])
 })
-test('顶部铃铛仅点击数字时跳转 @我，点击图标保留业务通知入口',async()=>{
-  const source=readFileSync(new URL('../src/components/NotificationBell.vue',import.meta.url),'utf8').match(/async function openMentionBadge\(event\)\{[\s\S]*?\n\}/)[0]
-  const events=[]
-  const open=runInNewContext(`${source};openMentionBadge`,{mentionTotal:{value:1},popoverVisible:{value:true},useProjectChatDock:()=>({openFullscreen:()=>events.push('open')}),nextTick:async()=>{},window:{dispatchEvent:e=>events.push(e.detail)},CustomEvent:class{constructor(type,options){this.detail=options.detail}}})
-  await open({target:{closest:()=>false}});assert.equal(events.length,0)
-  await open({target:{closest:()=>true},preventDefault(){},stopPropagation(){}})
-  assert.equal(events[0],'open');assert.equal(events[1].mentions,true)
+test('顶部铃铛只承接系统业务通知',async()=>{
+  const bell=readFileSync(new URL('../src/components/NotificationBell.vue',import.meta.url),'utf8')
+  assert.doesNotMatch(bell,/openMentionBadge|useAnnotationFollowed/)
+  assert.match(bell,/channel: 'system'/)
 })
 
 
@@ -43,6 +38,6 @@ test('已关闭但仍有未读提及的会话也能通过数字准确恢复和�
   h.context.mentionTotal.value=1
   h.openFolderUnread('annotation')
   assert.equal(h.events.find(e=>e[0]==='locate-mention')[1].messageId,'closed-message')
-  h.events.length=0;h.badgeClick('notifications')
+  h.events.length=0;h.openFolderUnread('annotation')
   assert.equal(h.events.find(e=>e[0]==='locate-mention')[1].projectId,'closed')
 })

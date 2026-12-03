@@ -1,5 +1,5 @@
 <template>
-  <el-card class="common-page-card compact-list-card resource-development-page">
+  <el-card class="common-page-card compact-list-card resource-development-page" :class="{'viewport-list-card':activeSection === 'requests' && canRequests}">
     <template #header>
       <div class="card-header">
         <div>
@@ -17,10 +17,12 @@
           <el-button v-if="!deleteMode" @click="friendPanelRef.open(activeDay || filters.range?.[1])">新增统计</el-button>
           <template v-if="options.can_write">
             <template v-if="!deleteMode">
-              <el-button @click="settingsRef.open()">平台与选项</el-button>
+              <el-button v-if="options.can_delegate" @click="importPreviewRef.open()">导入预览</el-button>
+              <el-button v-if="options.can_configure" @click="settingsRef.open()">平台与选项</el-button>
+              <el-button @click="openWork()">每日工作</el-button>
               <el-button type="primary" title="左键：表格录入；右键：原表单录入" @click="openBatchEditor" @contextmenu.prevent="openEditor()">新增</el-button>
             </template>
-            <BatchDeleteToolbar :active="deleteMode" :selected-count="selectedRows.length" :loading="deleting" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="confirmBatchDelete" />
+            <BatchDeleteToolbar v-if="options.can_configure" :active="deleteMode" :selected-count="selectedRows.length" :loading="deleting" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="confirmBatchDelete" />
           </template>
         </div>
       </div>
@@ -29,13 +31,13 @@
     <TalentResourceNav />
     <el-tabs v-model="activeSection" @tab-change="sectionChanged">
       <el-tab-pane v-if="canRequests" label="需求管理" name="requests" />
-      <el-tab-pane v-if="issueAccess.can_resource" label="开拓日志" name="logs" />
-      <el-tab-pane v-if="issueAccess.can_resource" label="每日安排" name="arrangements" />
+      <el-tab-pane v-if="canResource" label="开拓日志" name="logs" />
+      <el-tab-pane v-if="canResource" label="每日安排" name="arrangements" />
       <el-tab-pane v-if="issueAccess.can_enter" label="开拓问题" name="issues" />
     </el-tabs>
     <ResourceRequests v-if="activeSection === 'requests' && canRequests" embedded />
     <DevelopmentIssuePanel v-if="activeSection === 'issues'" />
-    <DevelopmentArrangementPanel v-if="activeSection === 'arrangements' && optionsReady" :options="options" @add-platform="settingsRef.addPlatform()" />
+    <DevelopmentArrangementPanel v-if="activeSection === 'arrangements' && optionsReady" :options="options" @add-platform="settingsRef.addPlatform()" @language-created="languageCreated" />
     <template v-if="activeSection === 'logs'">
     <div class="development-filters search-bar">
       <el-date-picker v-model="filters.range" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" clearable @change="query" />
@@ -79,10 +81,11 @@
       </div>
     </div>
     </template>
-    <template v-if="issueAccess.can_resource">
+    <template v-if="canResource">
     <DevelopmentStatusRecordsDialog ref="statusRecordsRef" :options="options" @edit="openEditor" @saved="recordSaved" />
     <DevelopmentRecordEditor ref="editorRef" :options="options" @saved="recordSaved" @language-created="languageCreated" @custom-field-created="customFieldCreated" />
-    <DevelopmentBatchEntryDialog ref="batchEditorRef" :options="options" @saved="recordSaved" @language-created="languageCreated" @custom-field-created="customFieldCreated" />
+    <DevelopmentBatchEntryDialog ref="batchEditorRef" :options="options" @saved="batchRecordsSaved" @language-created="languageCreated" @custom-field-created="customFieldCreated" />
+    <DevelopmentImportPreview ref="importPreviewRef" />
     <DevelopmentWorkEditor ref="workRef" :options="options" @saved="reload" />
     <DevelopmentSettings ref="settingsRef" :options="options" @saved="loadOptions" />
     </template>
@@ -100,6 +103,8 @@ import { ElMessage } from 'element-plus'
 import TalentResourceNav from './components/TalentResourceNav.vue'
 import DevelopmentFriendDailyPanel from './components/DevelopmentFriendDailyPanel.vue'
 import DevelopmentRecordEditor from './components/DevelopmentRecordEditor.vue'
+import DevelopmentImportPreview from './components/DevelopmentImportPreview.vue'
+
 import DevelopmentBatchEntryDialog from './components/DevelopmentBatchEntryDialog.vue'
 import DevelopmentWorkEditor from './components/DevelopmentWorkEditor.vue'
 import DevelopmentSettings from './components/DevelopmentSettings.vue'
@@ -123,9 +128,10 @@ onMounted(()=>{pageHeaderTarget.value=document.getElementById('page-header-actio
 const developmentColumns = computed(() => buildDevelopmentColumns(options))
 const route = useRoute(), router = useRouter()
 const { access: issueAccess } = useResourceIssues()
+const canResource = true
 const canRequests = computed(() => hasPermission('projects:read'))
 const resolvedSection = computed(() => resolveDevelopmentSection(route.query.section, {
-  canRequests: canRequests.value, canResource: issueAccess.can_resource, canIssues: issueAccess.can_enter,
+  canRequests: canRequests.value, canResource, canIssues: issueAccess.can_enter,
 }))
 const activeSection = ref(resolvedSection.value)
 useFilterSession("views/resource/ResourceDevelopment.vue", { activeSection })
@@ -135,7 +141,7 @@ function sectionChanged(value) {
   if (value && value !== resolvedSection.value) router.replace({ query: { ...route.query, section: value }, hash: route.hash })
 }
 watch(resolvedSection, value => { activeSection.value = value })
-const editorRef = ref(), workRef = ref(), settingsRef = ref(), tableRef = ref(), friendPanelRef = ref(), statusRecordsRef = ref()
+const editorRef = ref(), workRef = ref(), settingsRef = ref(), tableRef = ref(), friendPanelRef = ref(), statusRecordsRef = ref(), importPreviewRef = ref()
 // 默认不限定日期，自动展开最近有开拓记录的日期。
 const { filters, columnFilters, activeColumnKeys, params, setColumnFilter, clearCommonColumn, resetFilters } = useDevelopmentFilters()
 useFilterSession("views/resource/ResourceDevelopment.vue", { filters, columnFilters })
@@ -161,7 +167,14 @@ let listController, recordController, listSeq = 0, recordSeq = 0, timer
 const cancelled = e => ['ERR_CANCELED','CanceledError','AbortError'].includes(e.code || e.name)
 async function loadOptions() { Object.assign(options, await api.options()) }
 const batchEditorRef = ref(null)
-async function openBatchEditor() { try { await loadOptions(); await batchEditorRef.value.open() } catch (error) { ElMessage.error(error.message) } }
+async function openBatchEditor() {
+  try {
+    await ensureOptions()
+    await batchEditorRef.value.open()
+  } catch (error) {
+    ElMessage.error(error.message || '无法打开新增开拓，请稍后重试')
+  }
+}
 function languageCreated(language) {
   options.languages = [...options.languages.filter(item => item.id !== language.id), language]
 }
@@ -177,7 +190,13 @@ async function loadRecords() {
     const last = Math.max(1, Math.ceil(data.total / recordPageSize.value))
     if (recordPage.value > last) { recordPage.value = last; return loadRecords() }
     rows.value = data.items
-  } catch (e) { if (!cancelled(e) && seq === recordSeq) ElMessage.error(e.message) } finally { if (seq === recordSeq) recordsLoading.value = false }
+  } catch (e) {
+    if (!cancelled(e) && seq === recordSeq) {
+      rows.value = []
+      recordTotal.value = 0
+      ElMessage.error(e.message)
+    }
+  } finally { if (seq === recordSeq) recordsLoading.value = false }
 }
 async function reload(keepDelete = false) {
   clearTimeout(timer); listController?.abort(); recordController?.abort(); ++recordSeq
@@ -205,6 +224,18 @@ function recordSizeChanged() { recordPage.value = 1; recordPageChanged() }
 function daySizeChanged() { dayPage.value = 1; dayPageChanged() }
 function dayPageChanged() { activeDay.value = ''; reload() }
 async function recordSaved() { await loadOptions(); await Promise.all([reload(), statusRecordsRef.value?.reload()]) }
+async function batchRecordsSaved(records) {
+  const dates = [...new Set(records.map(record => record.work_date))].sort()
+  if (!dates.length) return
+  // 新增后直接显示成功记录的业务日期，避免旧筛选、日期分页或记录分页隐藏新记录。
+  resetFilters()
+  filters.range = [dates[0], dates[dates.length - 1]]
+  activeDay.value = dates[dates.length - 1]
+  dayPage.value = 1
+  recordPage.value = 1
+  try { await recordSaved() }
+  catch (error) { ElMessage.error(`记录已保存，列表刷新失败：${error.message || '请重新查询'}`) }
+}
 async function openEditor(row, channel, status) { try { await loadOptions(); await editorRef.value.open(row, channel, status) } catch (e) { ElMessage.error(e.message) } }
 async function openWork(day, owner) { try { await workRef.value.open(day, owner) } catch (e) { ElMessage.error(e.message) } }
 const chineseDate = value => value ? new Date(`${String(value).slice(0,10)}T00:00:00`).toLocaleDateString('zh-CN') : '-'
@@ -235,6 +266,14 @@ watch(resolvedSection, async section => {
 onBeforeUnmount(() => { disposed = true; clearTimeout(timer); listController?.abort(); recordController?.abort(); listSeq++; recordSeq++ })
 </script>
 
+<style scoped>
+/* 需求列表的导航、页签及操作入口保持紧凑，给默认十条记录留足高度。 */
+.resource-development-page.viewport-list-card .card-header > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.resource-development-page.viewport-list-card .card-header .page-subtitle { margin: 0; }
+.resource-development-page.viewport-list-card :deep(> .el-card__body > .el-tabs > .el-tabs__header) { margin-bottom: 4px; }
+.resource-development-page.viewport-list-card :deep(> .el-card__body > .el-tabs .el-tabs__item) { height: 32px; }
+</style>
+
 <style>
 .development-heading,.development-actions,.development-filters,.people-summary,.person-summary,.period-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .development-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0}.development-pagination>.el-pagination{max-width:100%;overflow-x:auto;margin-top:0}
@@ -244,6 +283,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); listController?.ab
 .development-status-entry{display:flex;gap:10px;margin-left:auto}.development-status-entry .el-button+.el-button{margin-left:0}
 .development-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.development-form-grid .wide{grid-column:1/-1}.development-form-grid .el-select,.development-form-grid .el-date-editor{width:100%}
 .development-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.development-dialog>.el-dialog__header,.development-dialog>.el-dialog__footer{flex-shrink:0}.development-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.development-dialog>.el-dialog__footer{border-top:1px solid var(--el-border-color-light);background:#f8fafc;padding:16px}
+.el-dialog.development-dialog{max-width:calc(100vw - 32px)!important;max-height:90vh!important}
 .development-action{padding:14px;margin:12px 0;border:1px solid var(--el-border-color);border-radius:6px}.development-action>.development-form-grid{margin-top:12px}.development-dialog h3{margin:20px 0 12px}.development-dialog .el-alert{margin:12px 0}
 .development-advanced,.development-detail{max-width:calc(100vw - 32px)!important}.development-advanced-body{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.development-advanced-body .development-actions{margin-top:20px;justify-content:flex-end}.development-advanced-body label{display:block;margin:10px 0}
 .el-popover.development-detail{padding:18px 20px;border-radius:12px;box-shadow:0 12px 36px #1e293b26}.development-detail>.el-popover__title{font-size:12px;color:#8491a3;margin-bottom:12px}.development-detail-body{height:min(560px,calc(100vh - 140px));max-height:560px;padding-right:8px;scrollbar-gutter:stable;overflow-y:auto;overflow-wrap:anywhere}.development-detail-body .el-descriptions__content{white-space:pre-wrap;overflow-wrap:anywhere}.development-detail-body small{display:block;color:var(--el-text-color-secondary)}.history-line{padding:8px 0;border-bottom:1px solid var(--el-border-color-light)}

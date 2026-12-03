@@ -37,6 +37,26 @@ router = APIRouter(prefix="/projects/translation", tags=["translation_projects"]
 logger = logging.getLogger(__name__)
 
 
+def _save_with_lock_retry(db, save):
+    """仅重试数据库已中止的锁冲突事务，避免网络异常导致重复写入。"""
+    from time import sleep
+    for attempt in range(3):
+        try:
+            return save()
+        except DatabaseError as error:
+            db.rollback()
+            from customer_translation_rates import invalidate_metadata
+            from translation_quantity_basis import invalidate
+            invalidate_metadata(db)
+            invalidate(db)
+            db.info.pop('translation_billing_tax_modes', None)
+            code = getattr(error.orig, 'pgcode', None) or getattr(error.orig, 'sqlstate', None)
+            if code not in {'55P03', '40P01'}:
+                raise
+            if attempt == 2:
+                raise HTTPException(503, '当前有其他操作正在占用数据，项目尚未保存。已填写内容会保留，请稍后重试。') from error
+            sleep(0.15 * (attempt + 1))
+
 @router.get('/work-report/pending')
 def pending_creation_reports(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     from translation_project_work_report import pending
@@ -241,9 +261,9 @@ def create_project_endpoint(
             return get_translation_project(db, existing.id)
     try:
         project_to_create = project.model_copy(update={"created_by": current_user.id})
-        return create_translation_project(
+        return _save_with_lock_retry(db, lambda: create_translation_project(
             db=db, project=project_to_create, idempotency_key=idempotency_key,
-        )
+        ))
     except HTTPException:
         raise
     except IntegrityError as e:
@@ -616,7 +636,7 @@ def update_project_endpoint(
     db: Session = Depends(get_db)
 ):
     try:
-        db_project = update_translation_project(db, project_id=project_id, project_update=project_update, actor_user_id=current_user.id)
+        db_project = _save_with_lock_retry(db, lambda: update_translation_project(db, project_id=project_id, project_update=project_update, actor_user_id=current_user.id))
     except ValueError as e:
         db.rollback()
         raise HTTPException(

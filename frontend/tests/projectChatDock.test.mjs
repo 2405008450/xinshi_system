@@ -1,14 +1,19 @@
+import { mentionAudience } from '../src/utils/mentionAudience.js'
+import { projectMentionOrder } from '../src/utils/projectMentionOrder.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { filterClosedSessions, sessionListKey, mentionUnreadCount } from '../src/utils/chatSessionList.js'
+import { parse, compileScript } from '@vue/compiler-sfc'
+import { filterClosedSessions, sessionListKey, mentionUnreadCount, sessionUnreadSignal } from '../src/utils/chatSessionList.js'
 import { chatTileLayout } from '../src/utils/chatTiling.js'
 import {createChatMinimizedTasks,minimizedTaskTitle} from '../src/utils/chatMinimizedTasks.js'
 
 const dock = readFileSync(new URL('../src/components/chat/ProjectChatDock.vue', import.meta.url), 'utf8')
+const taskbar = readFileSync(new URL('../src/components/chat/ChatMinimizedTasks.vue', import.meta.url), 'utf8')
 const dockStore = readFileSync(new URL('../src/composables/useProjectChatDock.js', import.meta.url), 'utf8')
 const workspace = readFileSync(new URL('../src/components/chat/ChatWorkspace.vue', import.meta.url), 'utf8')
+const windowControls = readFileSync(new URL('../src/components/chat/ChatWindowControls.vue', import.meta.url), 'utf8')
 const windowMenu = readFileSync(new URL('../src/components/chat/ChatWindowStateMenu.vue', import.meta.url), 'utf8')
 const historyPanel = readFileSync(new URL('../src/components/chat/ChatHistorySearchPanel.vue', import.meta.url), 'utf8')
 const annotationChat = readFileSync(new URL('../src/components/chat/ChatConversation.vue', import.meta.url), 'utf8')
@@ -21,6 +26,23 @@ const layout = readFileSync(new URL('../src/layout/index.vue', import.meta.url),
 const notificationBell = readFileSync(new URL('../src/components/NotificationBell.vue', import.meta.url), 'utf8')
 const chatNotifications = readFileSync(new URL('../src/composables/useChatNotifications.js', import.meta.url), 'utf8')
 const realtimeSocket = readFileSync(new URL('../src/utils/realtimeSocket.js', import.meta.url), 'utf8')
+
+test('标注会话提供给子组件的变量均已声明，避免打开会话时整块空白', () => {
+  const { descriptor } = parse(annotationChat)
+  const compiled = compileScript(descriptor, { id: 'annotation-chat-provider-test' })
+  const provider = compiled.scriptSetupAst.find(node =>
+    node.type === 'ExpressionStatement' &&
+    node.expression?.callee?.name === 'provide' &&
+    node.expression.arguments?.[0]?.value === 'chatController'
+  )
+  assert.ok(provider, '找不到聊天控制器的 provide 调用')
+  const provided = provider.expression.arguments[1]
+  assert.equal(provided.type, 'ObjectExpression')
+  const unresolved = provided.properties
+    .filter(property => property.shorthand && !compiled.bindings[property.value.name])
+    .map(property => property.value.name)
+  assert.deepEqual(unresolved, [])
+})
 
 // 隔离接口与浏览器存储，直接验证窗口状态转换，避免仅靠源码匹配漏掉还原和缩放回归。
 function createDockHarness(storage = new Map(), annotationLoader = async () => ({ projectName: '标注项目', orderNo: 'A-001', projectStatus: 'trial_preparation' })) {
@@ -138,6 +160,18 @@ test('临时标注会话即使已有名称也补齐状态，并在后续刷新�
   assert.equal(calls, 2)
   await h.refreshStatuses([{ key: 'annotation:1' }])
   assert.equal(calls, 2)
+  h.dock.closeAllChats()
+})
+
+test('同一会话的副本窗口复用目录状态，不再重复读取项目详情', async () => {
+  let calls = 0
+  const h = createDockHarness(new Map(), async () => { calls++; return { projectName: '隔离项目', orderNo: 'AP-001', projectStatus: 'trial_preparation' } })
+  h.dock.openChat({ projectId: '1', projectType: 'annotation' })
+  h.dock.openChat({ projectId: '1', projectType: 'annotation', allowDuplicate: true })
+  for (let index = 0; index < 12; index++) await Promise.resolve()
+  assert.equal(calls, 1)
+  await h.refreshStatuses([{ key: 'annotation:1' }])
+  assert.equal(calls, 1)
   h.dock.closeAllChats()
 })
 
@@ -304,7 +338,8 @@ test('关闭当前窗口不删除其他会话或会话条，减号仍只最小�
  assert.equal(d.getMinimizedTasks().length,2)
  d.restoreChat(first);d.minimizeChat(first)
  assert.equal(d.state.windows.length,2);assert.equal(d.getMinimizedTasks().length,2)
- assert.match(dock, /@close-active="closeWorkspaceSession"/)
+ assert.match(dock, /@close-active="closeActiveSession"/)
+ assert.match(dock, /function closeActiveSession\(\) \{\s*closeWorkspaceSession\(\)/)
 })
 
 test('一键恢复跨分组全部记录，恢复时列表变化也不跳项，最新会话成为当前项', () => {
@@ -442,13 +477,15 @@ test('项目沟通 Dock 全局挂载并支持多窗、最小化和关闭', () =>
   assert.doesNotMatch(annotationPage, /@click="openProjectChat\(row\)">沟通<\/el-button>/)
   assert.match(annotationPage, /projectType:\s*'annotation'/)
   assert.match(dock, /<Teleport to="body">/)
-  assert.match(dock, /v-show="chatWindow.accessConfirmed !== false && isChatWindowVisible\(chatWindow\)/)
+  assert.match(dock, /v-show="isChatWindowVisible\(chatWindow\)/)
+  assert.match(dock, /:access-pending="chatWindow.accessConfirmed === false"/)
   assert.match(dock, /minimizeChat\(chatWindow\.key\)/)
-  assert.match(dock, /restoreChat\(chatWindow\.key\)/)
+  assert.match(dock, /@restore="activateTaskbar"/)
+  assert.match(dock, /function activateTaskbar[^\n]*restoreMinimizedTask\(id\)/)
   assert.match(dock, /closeChat\(chatWindow\.key\)/)
   assert.match(dockStore, /MAX_EXPANDED_WINDOWS\s*=\s*6/)
   assert.match(dockStore, /const closeAllChats = \(\) =>/)
-  assert.match(dock, /closeAllChats\(\)/)
+  assert.match(dock, /@click="closeAllChats"/)
 })
 
 test('聊天与通知复用同一个实时连接并保留轮询兜底', () => {
@@ -505,7 +542,7 @@ test('项目信息按 projectType:projectId 缓存并异步补全标题与订单
   assert.match(dockStore, /const projectMetaCache = new Map\(\)/)
   assert.match(dockStore, /translation: getProject/)
   assert.match(dockStore, /annotation: getAnnotationProject/)
-  assert.match(dockStore, /title: data\?\.projectName \|\| ''/)
+  assert.match(dockStore, /title: projectType === 'translation' \? translationChatTitle\(data\) : data\?\.projectName \|\| ''/)
   assert.match(dockStore, /subtitle: data\?\.orderNo \|\| ''/)
   assert.match(dockStore, /projectMetaCache\.set\(cacheKey, null\)/)
   assert.match(dockStore, /正在加载项目信息…/)
@@ -513,9 +550,9 @@ test('项目信息按 projectType:projectId 缓存并异步补全标题与订单
 
 test('最小化任务只展示未读提及数字，普通未读继续在内部保留用于会话圆点', () => {
   assert.match(dockStore, /if \(!chatWindow \|\| isChatWindowVisible\(chatWindow\)\) return/)
-  assert.match(dock, /chatWindow\.mentionUnread > 99 \? '99\+' : chatWindow\.mentionUnread/)
+  assert.match(taskbar, /task\.mentionUnread\s*>\s*99\s*\?\s*'99\+'\s*:\s*task\.mentionUnread/)
   assert.doesNotMatch(dock, /v-if="chatWindow\.unread"/)
-  assert.match(dock, /project-chat-task__unread/)
+  assert.match(taskbar, /class="task-unread"/)
 })
 
 test('聊天通知和群邀请统一打开聊天小窗且不再跳转页面', () => {
@@ -526,11 +563,9 @@ test('聊天通知和群邀请统一打开聊天小窗且不再跳转页面', ()
   assert.doesNotMatch(notificationBell, /openChatNotification/)
 })
 
-test('提醒卡片改为白底轻阴影并提供独立关闭按钮与打开提示', () => {
-  assert.match(chatNotifications, /showClose: true/)
-  assert.match(chatNotifications, /点击打开沟通/)
-  assert.match(chatNotifications, /mention-notification__summary/)
-  assert.match(chatNotifications, /mention-notification__hint/)
+test('聊天通知只通过桌面发送，不回退网页提醒卡片', () => {
+  assert.match(chatNotifications, /showDesktopNotification/)
+  assert.doesNotMatch(chatNotifications, /ElNotification|activeMentionNotifications/)
   assert.doesNotMatch(notificationBell, /border: 2px solid var\(--el-color-warning\)/)
 })
 
@@ -562,7 +597,7 @@ test('会话模式输入区支持 @ 多选标签、Enter 发送与发送禁用',
   assert.match(chatPanel, /event\.key !== 'Enter' \|\| event\.shiftKey \|\| event\.isComposing/)
   assert.match(chatPanel, /Enter 发送，Shift\+Enter 换行/)
   assert.match(chatPanel, /:disabled="sending \|\| imagesBlocked \|\| \(!composer\.content\.trim\(\) && !pendingImages\.length\)"/)
-  assert.match(chatPanel, /defineExpose\(\{ toggleFilters, openSearch, locateMessage, locate: locateMessage \}\)/)
+  assert.match(chatPanel, /defineExpose\(\{ toggleFilters, openSearch, locateMessage, locate: locateMessage, addFiles:/)
 })
 
 test('沟通窗口支持小中大三档、会话列表布局，并按用户记住选择', () => {
@@ -580,18 +615,17 @@ test('沟通窗口支持小中大三档、会话列表布局，并按用户记�
   assert.match(dockStore, /const toggleWorkspaceMaximize = \(\) =>/)
   assert.match(windowMenu, /aria-label="窗口大小"/)
   assert.doesNotMatch(windowMenu, /choose\('fullscreen'\)/)
-  assert.match(workspace, /还原窗口/)
+  assert.match(windowControls, /还原窗口/)
   assert.match(windowMenu, /会话工作区/)
   assert.match(dock, /v-if="!isCompactScreen"/)
   assert.match(dock, /project-chat-window--embedded/)
   assert.match(dock, /project-chat-window--medium :deep\(\.group-bubble\)/)
-  assert.match(dock, /<span>沟通<\/span>/)
+  assert.match(dock, /<ChatMinimizedTasks\b/)
   assert.match(workspace, /消息/)
   assert.match(workspace, /未读/)
   assert.match(workspace, /setTimeout\(applyKeyword, 400\)/)
   assert.match(workspace, /if \(!value\)/)
   assert.match(followedStore, /chatRequest\('sessions', \{ signal: current\.signal, timeout: 20000 \}\)/)
-  assert.match(followedStore, /setInterval\(refresh, 15000\)/)
   assert.match(historyPanel, /全部/)
   assert.match(historyPanel, /图片/)
   assert.match(historyPanel, /链接/)
@@ -603,7 +637,7 @@ test('沟通窗口支持小中大三档、会话列表布局，并按用户记�
   assert.match(historyPanel, /allowFiles/)
   assert.match(annotationChat, /ChatHistorySearchPanel/)
   assert.match(annotationChat, /allow-files/)
-  assert.match(annotationChat, /defineExpose\(\{ openSearch, locate, cancelLocate, toggleFilters: openSearch \}\)/)
+  assert.match(annotationChat, /defineExpose\(\{ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:/)
   assert.match(chatPanel, /const locateMessage = async/)
   assert.match(chatPanel, /返回最新消息/)
   assert.match(chatPanel, /around: messageId/)
@@ -671,22 +705,22 @@ test('固定小窗只显示当前会话，重新进入大屏再还原不展开�
 })
 
 
-test('@候选按群内与未参与分区，重名用户按 ID 保持独立且搜索不中断分区', () => {
+test('@搜索显示重名的群内和可邀请人员，按ID区分', () => {
   const segment = annotationChat.slice(annotationChat.indexOf('const mentionCandidates = computed'), annotationChat.indexOf('let mentionTrigger'))
   const group = {members:[{id:'a',name:'甲'}], eligibleUsers:[{id:'a',name:'甲'}], invitableUsers:[{id:'a',name:'甲'},{id:'b',name:'甲'},{id:'c',name:'乙'}]}
-  const result = runInNewContext(segment+';mentionCandidates.value', {group, currentUserId:'self', computed:fn=>({value:fn()}),mentionQuery:{value:'甲'},matchesSearch:(name,query)=>name.includes(query)})
-  assert.deepEqual(Array.from(result,row=>[row.id,row.outside]), [['a',false],['b',true]])
+  const result = runInNewContext(segment+';mentionCandidates.value', {mentionAudience, isDirect:{value:false}, showExternalMentions:{value:false}, mentionSearchQuery:{value:""}, composer:{mentionedUserIds:[]}, projectMentionOrder, props:{projectType:"annotation"}, mentionProject:{value:null}, group, currentUserId:'self', computed:fn=>({value:fn()}),mentionQuery:{value:'甲'},matchesSearch:(name,query)=>name.includes(query)})
+  assert.deepEqual(Array.from(result,row=>[row.id,row.outside]), [['a',false], ['b',true]])
 })
 
 
-test('@候选在群内、群外和搜索结果中均排除本人，重名其他人仍可选择', () => {
+test('@候选搜索群外人员，默认选人仍仅显示群内其他人', () => {
   const segment = annotationChat.slice(annotationChat.indexOf('const mentionCandidates = computed'), annotationChat.indexOf('let mentionTrigger'))
   const group = { members: [{id: 1}], eligibleUsers: [{id: 1, name: '同名'}, {id: 2, name: '同名'}], invitableUsers: [{id: 1, name: '同名'}, {id: 3, name: '同名'}] }
-  const result = runInNewContext(segment + ';mentionCandidates.value', {group, currentUserId: '1', computed: fn => ({value: fn()}), mentionQuery: {value: '同名'}, matchesSearch: (name, query) => name.includes(query)})
+  const result = runInNewContext(segment + ';mentionCandidates.value', {mentionAudience, isDirect:{value:false}, showExternalMentions:{value:false}, mentionSearchQuery:{value:""}, composer:{mentionedUserIds:[]}, projectMentionOrder, props:{projectType:"annotation"}, mentionProject:{value:null}, group, currentUserId: '1', computed: fn => ({value: fn()}), mentionQuery: {value: '同名'}, matchesSearch: (name, query) => name.includes(query)})
   assert.deepEqual(Array.from(result, row => row.id), [2, 3])
   const panelSegment = chatPanel.slice(chatPanel.indexOf('const mentionUserGroups = computed'), chatPanel.indexOf('const messages = ref'))
-  const groups = runInNewContext(panelSegment + ';mentionUserGroups.value', {currentUserId: '1', userOptions: {value: group.eligibleUsers.concat({id: 3, name: '同名'})}, memberUserIds: {value: ['1', '2']}, computed: fn => ({value: fn()})})
-  assert.deepEqual(Array.from(groups, section => Array.from(section.users, user => user.id)), [['__all__'], [2], [3]])
+  const groups = runInNewContext(panelSegment + ';mentionUserGroups.value', {mentionAudience, isDirect:{value:false}, showExternalMentions:{value:false}, mentionSearchQuery:{value:""}, composer:{mentionedUserIds:[]}, projectMentionOrder, props:{projectType:'annotation'}, mentionProject:{value:null}, currentUserId: '1', userOptions: {value: group.eligibleUsers.concat({id: 3, name: '同名'})}, memberUserIds: {value: ['1', '2']}, computed: fn => ({value: fn()})})
+  assert.deepEqual(Array.from(groups, section => Array.from(section.users, user => user.id)), [['__all__', '__managers__'], [2]])
 })
 
 test('收藏项目名称和沟通按钮使用同一准确项目 ID，详情直接打开项目沟通', () => {
@@ -800,21 +834,13 @@ test('副本窗口不会生成重复会话列表项或重复计算未读提及',
 })
 
 test('收藏夹取消关注只修改当前订单关注状态，不退出会话；失败保留重试', async () => {
-  const handler=favorites.slice(favorites.indexOf('async function unfollowFavorite()'),favorites.indexOf('watch(favoritesVisible'))
-  const calls=[], messages=[], item={projectId:'child',orderNo:'AP-261007-001.001'}, context={
-    favoriteMenuItem:{value:item},unfollowing:{value:false},favoriteMenuVisible:{value:true},
-    annotationChatRequest:async(...args)=>calls.push(args),refresh:async()=>calls.push('refresh'),
-    ElMessage:{success:text=>messages.push(text),error:text=>messages.push(text)},
-  }
-  await runInNewContext(handler+';unfollowFavorite()',context)
-  assert.equal(calls[0][0],'child');assert.equal(calls[0][1],'following')
-  assert.equal(calls[0][2].data.following,false)
-  assert.equal(calls[1],'refresh');assert.equal(context.favoriteMenuVisible.value,false)
-  assert.equal(context.unfollowing.value,false)
-  context.favoriteMenuVisible.value=true;context.annotationChatRequest=async()=>{throw {detail:'连接失败'}}
-  await runInNewContext(handler+';unfollowFavorite()',context)
-  assert.equal(context.favoriteMenuVisible.value,true)
-  assert.equal(context.unfollowing.value,false)
+  const handler = favorites.match(/^async function removeFavorite.*$/m)[0]
+  const calls=[], messages=[], item={projectId:'child',orderNo:'AP-261007-001.001'}
+  const context={item,setFavorite:async(...args)=>calls.push(args),ElMessage:{error:text=>messages.push(text)}}
+  await runInNewContext(handler+';removeFavorite(item)',context)
+  assert.deepEqual(calls, [[item,false]])
+  context.setFavorite=async()=>{throw {detail:'连接失败'}}
+  await runInNewContext(handler+';removeFavorite(item)',context)
   assert.equal(messages.at(-1),'连接失败')
 })
 
@@ -836,11 +862,34 @@ test('顶部聊天等待窗口挂载后跳转 @我，零未读时进入消息面
 
 
 test('通知重复打开当前会话也会通知侧栏同步，普通会话点击保持原搜索上下文',async()=>{
- const h=createDockHarness();h.dock.openChat({projectId:'a',projectType:'annotation',title:'项目A',subtitle:'AP-A'});await Promise.resolve();assert.equal(h.viewport.events.length,0)
+ const h=createDockHarness();h.dock.openChat({projectId:'a',projectType:'annotation',title:'项目A',subtitle:'AP-A'});await Promise.resolve();assert.equal(h.viewport.events.filter(event=>event.type==='chat-conversation-activated').length,0)
  h.dock.openChat({projectId:'a',projectType:'annotation',title:'项目A',subtitle:'AP-A',syncSidebar:true});await Promise.resolve();await Promise.resolve()
  assert.equal(h.viewport.events.at(-1).type,'chat-conversation-activated');assert.equal(h.viewport.events.at(-1).detail.projectId,'a');h.dock.closeAllChats()
 })
 
+
+test('明确打开项目同步取消默认目录跳转，保持指定类型和ID', () => {
+  const h = createDockHarness()
+  h.dock.openChat({projectId:'other',projectType:'annotation',title:'其他项目',subtitle:'AP-OTHER'})
+  h.viewport.events.length = 0
+  const key = h.dock.openChat({projectId:'target',projectType:'annotation',title:'目标项目',subtitle:'AP-TARGET',syncSidebar:true})
+  assert.equal(h.viewport.events[0].type, 'chat-conversation-opening')
+  assert.equal(h.viewport.events[0].detail.projectId, 'target')
+  assert.equal(h.dock.state.activeKey, key)
+  assert.equal(h.dock.state.windows.find(row=>row.key===key).projectId, 'target')
+})
+
+test('已有明确会话时，延迟目录响应不能自动打开第一条其他项目', () => {
+  const fragment = workspace.slice(workspace.indexOf('function openContextFirst()'), workspace.indexOf('function openContextConversations'))
+  let opens = 0
+  runInNewContext(fragment + ';openContextFirst()', {
+    pendingContextFolder:'annotation-folder', props:{activeKey:'annotation:target'},
+    pane:{value:'messages'}, selectedFolder:{value:'annotation-folder'},
+    visibleSessions:{value:[{key:'annotation:wrong',opened:false}]},
+    emit:()=>opens++, nextTick:()=>{},sessionList:{value:null},
+  })
+  assert.equal(opens,0)
+})
 
 test('移除最近关闭记录或清空全部不会删除会话，刷新后也不重新填回',()=>{
  const {dock:instance,storage}=createDockHarness()
@@ -859,6 +908,57 @@ test('移除最近关闭记录或清空全部不会删除会话，刷新后也�
  cleared.restoreClosedSession(rows[0]);assert.equal(cleared.state.windows.length,1)
 })
 
+test('讨论群聊等所有会话均支持置顶、收藏、右键菜单及顶部快捷操作', () => {
+  assert.match(workspace, /@contextmenu="handleSessionContextMenu\(\$event, session\)"/)
+  assert.match(workspace, /chat-session-context-popover/)
+  assert.match(workspace, /runSessionPreference\(sessionMenuSession, \{ pinned: !sessionMenuSession\.pinned \}\)/)
+  assert.match(workspace, /runSessionPreference\(sessionMenuSession, \{ starred: !sessionMenuSession\.starred \}\)/)
+  assert.match(workspace, /sessionMenuSession\.projectType === 'discussion'/)
+  assert.match(workspace, /:aria-label="activeSession\.pinned \? '取消置顶会话' : '置顶会话'"/)
+  assert.match(workspace, /:aria-label="activeSession\.starred \? '取消收藏会话' : '收藏会话'"/)
+})
+
+test('收藏夹支持展示并操作收藏的讨论群聊与各类会话', async () => {
+  const source = readFileSync(new URL('../src/composables/useChatFavorites.js', import.meta.url), 'utf8')
+  const handler = source.split(String.fromCharCode(10)).filter(line => !line.startsWith('import ')).join(String.fromCharCode(10)).replace('export function', 'function')
+  const calls = []
+  const context = {ref:value=>({value}),useAnnotationFollowed:()=>({sessions:{value:[]},refresh:async()=>calls.push('refresh')}),chatRequest:async(...args)=>calls.push(args)}
+  await runInNewContext(handler + ';useChatFavorites().setFavorite({kind:"discussion",projectId:"r1"},true)',context)
+  assert.equal(calls[0][0], 'discussions/r1/preferences')
+  assert.equal(calls[0][1].data.starred, true)
+  assert.equal(calls[1], 'refresh')
+})
+
+test('会话支持标为未读并按用户持久化，重新点开或标为已读后自动清除', () => {
+  const { dock: instance, storage } = createDockHarness()
+  const session = { key: 'discussion:room-1', projectId: 'room-1', projectType: 'discussion', title: 'TP-261126-018' }
+  instance.setManualUnread(session, true)
+  assert.deepEqual([...instance.state.manualUnreadKeys], ['discussion:room-1'])
+  const restored = createDockHarness(storage).dock
+  restored.ensurePreferences()
+  assert.deepEqual([...restored.state.manualUnreadKeys], ['discussion:room-1'])
+  restored.openChat(session)
+  assert.deepEqual([...restored.state.manualUnreadKeys], [])
+  restored.setManualUnread(session, true)
+  assert.deepEqual([...restored.state.manualUnreadKeys], ['discussion:room-1'])
+  restored.selectSession(session.key)
+  assert.deepEqual([...restored.state.manualUnreadKeys], [])
+  assert.match(workspace, /hasSessionUnread\(sessionMenuSession\) \? '标为已读' : '标为未读'/)
+  assert.match(workspace, /:aria-label="hasSessionUnread\(activeSession\) \? '标为已读' : '标为未读'"/)
+  assert.deepEqual(sessionUnreadSignal({ unread: 0, mentionUnread: 0, manualUnread: true }), { mentions: 0, ordinary: true })
+})
+
+test('全部会话、我的项目、收藏夹与最近关闭均内联展示且不自动跳回近期会话，置顶色号与聊天框一致', () => {
+  assert.match(workspace, /\['all','mine','favorites','closed'\]\.includes\(sessionScope\.value\)/)
+  assert.match(workspace, /!external&&context\.projectType!=='direct'&&annotationMode\.value!=='direct'&&\(!selectedFolder\.value\|\|sessionMatchesFolder\(session,selectedFolder\.value,folderNodes\.value\)\)/)
+  assert.doesNotMatch(workspace, /watch\(\[annotationMode,\s*selectedFolder,\s*tab\],\s*\(\)\s*=>\s*\{\s*sessionScope\.value\s*=\s*'recent'\s*\}\)/)
+  assert.match(workspace, /@click="setSessionScope\('favorites'\)"/)
+  assert.match(workspace, /@click="setSessionScope\('closed'\)"/)
+  assert.match(workspace, /v-else-if="sessionScope === 'favorites'"/)
+  assert.match(workspace, /v-else-if="sessionScope === 'closed'"/)
+  assert.match(workspace, /\.chat-workspace__session\.is-pinned\{background:var\(--chat-bubble-mention-bg,#fef9ec\)/)
+  assert.match(workspace, /\.chat-workspace__session\.is-pinned:hover\{background:#fef3c7\}/)
+})
 
 test('独立小窗可逐个打开并分别最小化，切换模式保留多个底部会话', () => {
   const {dock:instance,visible,storage}=createDockHarness()
@@ -922,3 +1022,17 @@ test('独立小窗保存的尺寸在较小视口内仍保留可操作边界', ()
  assert.ok(d.state.windows.some(row=>row.minimized))
  d.closeAllChats();assert.equal(d.state.windows.length,0);assert.equal(d.getMinimizedTasks().length,0)
  })
+
+test('退出整个会话窗口不会将已打开会话移出近期会话列表', () => {
+  const storage = new Map()
+  const { dock } = createDockHarness(storage)
+  dock.openChat({ projectId: 'tp-room', projectType: 'discussion', title: 'TP-261202-001', deletionProtected: true })
+  dock.openChat({ projectId: 'ap-1', projectType: 'annotation', title: '测试标注', subtitle: 'AP-261202-002' })
+  dock.closeAllChats()
+  assert.equal(dock.state.windows.length, 0)
+  assert.deepEqual(Array.from(dock.state.closedSessionKeys), [])
+  assert.equal(dock.state.recentClosedSessions.length, 0)
+  const restored = createDockHarness(storage).dock
+  restored.ensurePreferences()
+  assert.deepEqual(Array.from(restored.state.closedSessionKeys), [])
+})

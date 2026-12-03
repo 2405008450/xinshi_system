@@ -277,6 +277,7 @@
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
+import {pairedProjectTypes} from "@/utils/annotationPaired"
 import ProjectTaskPopover from '@/components/common/ProjectTaskPopover.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -346,7 +347,7 @@ useFilterSession("views/project/AnnotationArrangementOverview.vue", { filters })
 
 const statusOptions = getProjectStatusOptions('annotation')
 const projectTypeOptions = [
-  ['audio_collection','音频采集'],['audio_annotation','音频标注'],['audio_evaluation','音频评测'],
+  ...pairedProjectTypes.map(item=>[item.value,item.label]),['audio_collection','音频采集'],['audio_annotation','音频标注'],['audio_evaluation','音频评测'],
   ['text_evaluation','文本评测'],['text_annotation','文本标注'],['quality_inspection','质检'],
   ['listening_test','测听'],['slot_deduction','扣槽'],['generalization','泛化'],['translation','翻译'],['ai_evaluation','AI评测'],
 ].map(([value,label]) => ({ value,label }))

@@ -1,6 +1,6 @@
 """手动打卡、确认、分段、月抵扣与权限；仅隔离 SQLite。"""
 from datetime import date
-from uuid import uuid4
+from uuid import UUID,uuid4
 import pytest
 from fastapi import HTTPException,FastAPI
 from fastapi.testclient import TestClient
@@ -120,7 +120,7 @@ def completed(db,user,day,start,end,fixed=False,code='early',dinner=None):
 
 
 def test_company_never_offsets_one_person_against_another(environment):
-    db,users=environment;arrange(db,users)
+    db,users=environment;arrange(db,users,'late')
     completed(db,users[1],'2026-10-26','10:30','20:00',True,code='late',dinner=True)
     completed(db,users[2],'2026-10-26','09:00','19:30')
     company=attendance.attendance_report(db,users[0],date(2026,10,26),'month',admin=True)
@@ -136,6 +136,109 @@ def test_week_spanning_months_never_transfers_deductions_between_months(environm
     assert report['totals']['overtime_minutes']==60
     balances={row['month']:row for row in report['monthly_balances']}
     assert balances['2026-10']['overtime_minutes']==60 and balances['2026-11']['remaining_deduction_minutes']==20
+
+@pytest.mark.parametrize('legacy',[False,True])
+@pytest.mark.parametrize('code',['early','customer_remote'])
+def test_previous_missing_checkout_allows_today_and_blocks_stale_checkout(environment,monkeypatch,legacy,code):
+    db,users=environment;arrange(db,users,code);person=users[1]
+    previous=punch(db,person,monkeypatch,'2026-10-26T10:30')
+    if legacy:
+        row=db.get(Clock,UUID(previous['id']));old=AttendanceDay(user_id=person.id,day=row.day,check_in=row.check_in,shift_snapshot=row.shift_snapshot)
+        db.delete(row);db.add(old);db.commit();previous['id']=str(old.id)
+    monkeypatch.setattr(service,'now',lambda:at('2026-10-27T10:30'))
+    status=service.today_status(db,person)
+    assert status['can_check_in'] and status['can_home_overtime_check_in']
+    assert status['pending_previous']['id']==previous['id']
+    today=punch(db,person,monkeypatch,'2026-10-27T10:30')
+    assert today['day']=='2026-10-27'
+    assert punch(db,person,monkeypatch,'2026-10-27T10:31')['id']==today['id']
+    with pytest.raises(HTTPException) as error:
+        out(db,person,previous,monkeypatch,'2026-10-27T11:00')
+    assert error.value.status_code==409 and '补下班打卡' in error.value.detail
+    db.rollback()
+    assert service.today_status(db,person)['record']['id']==today['id']
+    options={'deduct_invalid_time':False} if code=='customer_remote' else {}
+    out(db,person,today,monkeypatch,'2026-10-27T18:30',**options)
+    assert service.today_status(db,person)['record']['check_out'] is not None
+    model=AttendanceDay if legacy else Clock
+    assert db.get(model,UUID(previous['id'])).check_out is None
+
+
+def test_multiple_missing_days_and_home_overtime(environment,monkeypatch):
+    db,users=environment;arrange(db,users);person=users[1]
+    first=punch(db,person,monkeypatch,'2026-10-26T09:00')
+    second=punch(db,person,monkeypatch,'2026-10-27T09:00')
+    monkeypatch.setattr(service,'now',lambda:at('2026-10-28T21:00'))
+    assert service.today_status(db,person)['can_home_overtime_check_in']
+    result=service.check_in(db,person,request(),service.CheckInWrite(breakfast_notice_accepted=True,work_mode='company_home_overtime'))['record']
+    assert result['day']=='2026-10-28' and result['segment']==2
+    assert not service.today_status(db,person)['can_check_in']
+    with pytest.raises(HTTPException):punch(db,person,monkeypatch,'2026-10-28T21:01')
+    assert db.query(Clock).filter(Clock.check_out.is_(None)).count()==3
+
+
+def test_older_legacy_missing_checkout_remains_visible_after_today(environment,monkeypatch):
+    db,users=environment;arrange(db,users);person=users[1]
+    old=AttendanceDay(user_id=person.id,day=date(2026,10,26),check_in=at('2026-10-26T09:00'),shift_snapshot=attendance.shift_for(db,person,date(2026,10,26)))
+    db.add(old);db.commit()
+    monkeypatch.setattr(service,'now',lambda:at('2026-10-28T09:00'))
+    status=service.today_status(db,person)
+    assert status['pending_previous']['id']==str(old.id) and status['can_check_in']
+    today=punch(db,person,monkeypatch,'2026-10-28T09:00')
+    status=service.today_status(db,person)
+    assert status['pending_previous']['id']==str(old.id) and status['record']['id']==today['id']
+    assert not status['record']['requires_cross_day_reason']
+
+@pytest.mark.parametrize('time,late,minutes',[('09:15:00',False,0),('09:15:01',True,0.02),('09:16:00',True,1),('09:15:00.001',True,0)])
+def test_check_in_preview_boundary_read_only_and_submit(environment,monkeypatch,time,late,minutes):
+    db,users=environment;arrange(db,users);person=users[1]
+    monkeypatch.setattr(service,'now',lambda:at('2026-10-26T'+time))
+    preview=service.today_status(db,person)['check_in_preview']
+    assert preview=={'is_late':late,'late_minutes':minutes}
+    assert db.query(Clock).count()==0 and db.query(AttendanceDay).count()==0
+    result=service.check_in(db,person,request(),service.CheckInWrite(breakfast_notice_accepted=True))
+    assert bool(result['record']['late_count'])==late and result['record']['late_minutes']==minutes
+    assert result['message'].startswith('迟到打卡成功' if late else '上班打卡成功')
+    assert 'check_in_preview' not in service.today_status(db,person)
+
+
+def test_preview_does_not_determine_final_checkin(environment,monkeypatch):
+    db,users=environment;arrange(db,users);person=users[1]
+    monkeypatch.setattr(service,'now',lambda:at('2026-10-26T09:15'))
+    assert not service.today_status(db,person)['check_in_preview']['is_late']
+    result=punch(db,person,monkeypatch,'2026-10-26T09:16')
+    assert result['late_minutes']==1 and result['late_count']==1
+
+
+@pytest.mark.parametrize('scenario',['leave','break','override','second_segment','flexible','continuation'])
+def test_preview_reuses_existing_attendance_rules(environment,monkeypatch,scenario):
+    from types import SimpleNamespace
+    import attendance_corrections
+    db,users=environment;arrange(db,users);person=users[1]
+    moment='2026-10-26T10:16'
+    if scenario=='leave':
+        monkeypatch.setattr(attendance,'day_leaves',lambda *args:[SimpleNamespace(start_date=at('2026-10-26T09:00'),end_date=at('2026-10-26T10:00'),reason='请假')])
+    elif scenario=='override':
+        monkeypatch.setattr(attendance_corrections,'start_override',lambda *args:{'late_start_at':'2026-10-26T10:00:00+08:00'})
+    elif scenario=='break':moment='2026-10-26T13:00'
+    elif scenario=='second_segment':
+        monkeypatch.setattr(attendance,'shifts_for',lambda db,people,day,**kwargs:{str(user.id):{'code':'customer_remote','label':'居家晚班','periods':['10:30–12:00','13:30–18:00','21:00–23:00']} for user in people})
+        first=punch(db,person,monkeypatch,'2026-10-26T10:30')
+        out(db,person,first,monkeypatch,'2026-10-26T18:00',deduct_invalid_time=False)
+        moment='2026-10-26T21:16'
+    else:
+        from test_fixed_shift_types import configure
+        configure(db,users,'flexible' if scenario=='flexible' else 'fixed_early_early',monkeypatch)
+        if scenario=='continuation':
+            first=punch(db,person,monkeypatch,'2026-10-26T08:30')
+            out(db,person,first,monkeypatch,'2026-10-26T09:00')
+    monkeypatch.setattr(service,'now',lambda:at(moment))
+    status=service.today_status(db,person);preview=status['check_in_preview']
+    result=punch(db,person,monkeypatch,moment,status['next_segment'])
+    expected=165 if scenario=='break' else 0 if scenario in ('flexible','continuation') else 1
+    assert result['late_minutes']==expected
+    assert preview=={'is_late':bool(result['late_count']),'late_minutes':expected}
+
 
 
 @pytest.mark.parametrize('code',['early','late','late_late','customer_remote','flexible','management','company_home_overtime'])

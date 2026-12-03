@@ -3,15 +3,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { sessionListKey } from '../src/utils/chatSessionList.js'
+import { PROJECT_STATUS_OPTIONS, normalizeProjectStatus, getProjectStatusType } from '../src/utils/projectStatus.js'
 
 const source = readFileSync(new URL('../src/utils/chatSessionFolders.js', import.meta.url), 'utf8')
 const defaults = JSON.parse(readFileSync(new URL('../../data/chat_session_folders.json', import.meta.url), 'utf8'))
 const companyChatRooms = JSON.parse(readFileSync(new URL('../../data/company_chat_rooms.json', import.meta.url), 'utf8'))
 const statusSource = readFileSync(new URL('../src/utils/annotationStatus.js', import.meta.url), 'utf8')
 const { annotationStatusLabels, normalizeAnnotationStatus } = runInNewContext(statusSource.replaceAll('export ', '') + '\n;({annotationStatusLabels, normalizeAnnotationStatus})')
-const projectStatusSource = readFileSync(new URL('../src/utils/projectStatus.js', import.meta.url), 'utf8')
-const { PROJECT_STATUS_OPTIONS, normalizeProjectStatus, getProjectStatusType } = runInNewContext(projectStatusSource.replaceAll('export ', '') + '\n;({PROJECT_STATUS_OPTIONS, normalizeProjectStatus, getProjectStatusType})')
-const api = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export ', '') + '\n;({annotationFolderEntries, sessionFolderMentionUnread, sessionFolderNodes, sessionMatchesFolder, sessionFolderCount, assignableSessionFolders, annotationFolderId, resourceFolderId, placeCompanyConversations})', { defaults, companyChatRooms, annotationStatusLabels, normalizeAnnotationStatus, sessionListKey, PROJECT_STATUS_OPTIONS, normalizeProjectStatus, getProjectStatusType })
+const api = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export ', '') + '\n;({annotationFolderEntries, sessionFolderMentionUnread, sessionFolderNodes, sessionMatchesFolder, sessionFolderCount, assignableSessionFolders, annotationFolderId, annotationStatusGroupId, resourceFolderId, placeCompanyConversations})', { defaults, companyChatRooms, annotationStatusLabels, normalizeAnnotationStatus, sessionListKey, PROJECT_STATUS_OPTIONS, normalizeProjectStatus, getProjectStatusType })
 
 test('默认顺序是全体大群、内部管理群、资源开拓、各业务项目', () => {
   const roots=[{id:'other'},{id:'interpretation',ruleKey:'interpretation'}, {id:'resource',name:'资源开拓与讨论'}, {id:'all',name:'（全体大群）',isConversation:true}, {id:'internal',name:'内部管理群'}, {id:api.resourceFolderId}, {id:'annotation',ruleKey:'annotation'}, {id:'translation',ruleKey:'translation'}]
@@ -52,9 +51,9 @@ test('标注分组数量按主订单系列统计，与会话列表保持一致',
 test('默认一级分组保留各模块目录并移除个人关注', () => {
   const nodes = api.sessionFolderNodes()
   assert.deepEqual(Array.from(nodes.filter(row => !row.parentKey), row => row.name), ['资源开拓与讨论', '标注项目', '笔译项目', '口译项目', '招聘项目'])
-  assert.equal(nodes.filter(row => row.parentKey === 'status-root:annotation').length, Object.keys(annotationStatusLabels).length + 1)
+  assert.equal(nodes.filter(row => row.parentKey === api.annotationStatusGroupId).length, Object.keys(annotationStatusLabels).length + 1)
   assert.equal(nodes.some(row => row.name === '平台讨论'), true)
-  assert.equal(api.sessionMatchesFolder({ projectType: 'discussion', subtitle:'资源开拓讨论' }, api.resourceFolderId, nodes), true)
+  assert.equal(api.sessionMatchesFolder({ projectType: 'discussion', subtitle:'资源开拓与讨论' }, api.resourceFolderId, nodes), true)
 })
 
 test('旧关注目录不再显示，原个人收藏标记不受影响',()=>{
@@ -106,6 +105,7 @@ test('二级分类数量按授权会话去重统计，状态改变后数量同�
   const nodes = api.sessionFolderNodes()
   assert.equal(api.sessionFolderCount(rows, 'status:project_in_progress', nodes), 1)
   assert.equal(api.sessionFolderCount(rows, 'status:trial_preparation', nodes), 1)
+  assert.equal(api.sessionFolderCount(rows, api.annotationStatusGroupId, nodes), 2)
   assert.equal(api.sessionFolderCount(rows, api.annotationFolderId, nodes), 2)
   rows[2].projectStatus = 'project_in_progress'
   assert.equal(api.sessionFolderCount(rows, 'status:project_in_progress', nodes), 2)
@@ -129,6 +129,7 @@ test('未读提及数字汇总到父分组及状态分组，同一订单重复�
     {key:'d', projectType:'direct', mentionUnread:9},
   ]
   assert.equal(api.sessionFolderMentionUnread(rows, api.annotationFolderId, nodes), 6)
+  assert.equal(api.sessionFolderMentionUnread(rows, api.annotationStatusGroupId, nodes), 6)
   assert.equal(api.sessionFolderMentionUnread(rows, 'status:trial_preparation', nodes), 5)
   assert.equal(api.sessionFolderMentionUnread(rows, api.resourceFolderId, nodes), 0)
 })
@@ -162,14 +163,14 @@ test('四个模块的项目状态与日期平级，并且管理讨论固定第�
     const name={annotation:'标注通用讨论',translation:'笔译项目管理讨论',interpretation:'口译项目管理讨论',recruitment:'招聘项目管理讨论'}[module]
     const nodes=api.sessionFolderNodes([{id:'date',name:'261126',parentKey:root,active:true},{id:'manage',name,isConversation:true,parentKey:root,active:true}])
     const entries=api.annotationFolderEntries(nodes.filter(row=>row.parentKey===root).reverse(),root)
-    assert.equal(entries[0].id,'manage');assert.equal(entries[1].id,`status-root:${module}`)
-    assert.ok(nodes.filter(row=>row.parentKey===`status-root:${module}`).every(row=>!!row.statusIcon))
+    assert.equal(entries[0].id,'manage');assert.equal(entries[1].id,(module === 'annotation' ? api.annotationStatusGroupId : `status-root:${module}`))
+    assert.ok(nodes.filter(row=>row.parentKey===(module === 'annotation' ? api.annotationStatusGroupId : `status-root:${module}`)).every(row=>!!row.statusIcon))
     const key=PROJECT_STATUS_OPTIONS[module][0].value
     const session={key:'discussion:opened',projectType:'discussion',projectModule:module,projectStatus:key,categoryIds:['date']}
     assert.equal(api.sessionMatchesFolder(session,'date',nodes),true)
     const status=module==='annotation'?`status:${key}`:`status:${module}:${key}`
     assert.equal(api.sessionMatchesFolder(session,status,nodes),true)
-    assert.equal(api.sessionMatchesFolder(session,`status-root:${module}`,nodes),true)
+    assert.equal(api.sessionMatchesFolder(session,(module === 'annotation' ? api.annotationStatusGroupId : `status-root:${module}`),nodes),true)
     assert.equal(api.sessionFolderCount([session,session],root,nodes),1)
   }
   const nodes=api.sessionFolderNodes([{id:'legacy',name:'通用标注',isConversation:true,active:true},{id:'keep',name:'标注通用讨论',parentKey:api.annotationFolderId,isConversation:true,active:true}])

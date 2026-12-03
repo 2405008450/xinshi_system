@@ -11,7 +11,7 @@ BASE='http://localhost:3000'
 def run():
     compiled=urlopen(BASE+'/src/views/project/ProjectWorkspace.vue',timeout=30).read().decode()
     def dep(name): return re.search(r'from ["\']([^"\']*/'+name+r'\.js[^"\']*)',compiled).group(1)
-    html='''<meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/common.css"><div id="app"></div><script type="module">
+    html='''<meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><link rel="stylesheet" href="/src/styles/common.css"><style>html,body,#app{height:100%;margin:0}#app{display:flex;flex-direction:column}</style><div id="app"></div><script type="module">
 import {createApp,h} from VUE;import {createRouter,createWebHistory} from ROUTER;
 import I from '/src/views/project/interpretation/InterpretationProjectDetails.vue';import A from '/src/views/project/AnnotationProjects.vue';import R from '/src/views/project/RecruitmentProjects.vue';import AppForm from '/src/components/common/AppForm.vue';import Dialog from '/src/components/common/DraggableFormDialog.vue';
 const module=new URLSearchParams(location.search).get('module');const app=createApp({render:()=>h({interpretation:I,annotation:A,recruitment:R}[module])});app.component('AppForm',AppForm);app.component('DraggableFormDialog',Dialog);app.use(createRouter({history:createWebHistory(),routes:[{path:'/project-statistics-test',component:{render:()=>null}}]}));app.mount('#app');</script>'''.replace('from VUE','from '+json.dumps(dep('vue'))).replace('from ROUTER','from '+json.dumps(dep('vue-router')))

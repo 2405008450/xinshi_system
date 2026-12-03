@@ -6,10 +6,9 @@
     <BusinessDetailPopover v-else-if="!hideDetails" :row="project" title="笔译项目详情" placement="bottom-end" popper-class="business-detail-popover chat-project-popover" :items="translationFields" :loading="loading" @show="loadProject">
       <template #reference><slot name="detail-reference"><el-button link size="small" aria-label="项目详情" title="项目详情"><el-icon v-if="iconOnly || menuLayout"><Document /></el-icon><template v-if="!iconOnly">项目详情</template></el-button></slot></template>
     </BusinessDetailPopover>
-    <el-popover v-if="!hideMaterials && projectType === 'annotation'" trigger="click" placement="bottom-end" :width="760" title="项目资料" popper-class="chat-project-popover" @show="materials = true" @hide="materials = false">
+    <AnnotationMaterialPopover v-if="!hideMaterials && projectType === 'annotation'" :project-id="projectId" placement="bottom-end" popper-class="chat-project-popover">
       <template #reference><el-button link size="small" aria-label="项目资料" title="项目资料"><el-icon v-if="iconOnly || menuLayout"><FolderOpened /></el-icon><template v-if="!iconOnly">项目资料</template></el-button></template>
-      <div class="chat-project-materials"><AnnotationMaterialManager v-if="materials" :project-id="projectId" readonly /></div>
-    </el-popover>
+    </AnnotationMaterialPopover>
   </div>
 </template>
 <script setup>
@@ -17,7 +16,7 @@ import { Document, FolderOpened } from '@element-plus/icons-vue'
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AnnotationProjectDetailPopover from '@/components/annotation/AnnotationProjectDetailPopover.vue'
-import AnnotationMaterialManager from '@/components/annotation/AnnotationMaterialManager.vue'
+import AnnotationMaterialPopover from '@/components/annotation/AnnotationMaterialPopover.vue'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
 import { getProject } from '@/api/projects'
 import { formatBusinessDateTime } from '@/utils/dateTime'

@@ -1,4 +1,4 @@
-<template><el-popover trigger="click" placement="left" :width="760" :popper-style="{maxWidth:'calc(100vw - 32px)'}"><template #reference><el-button link type="primary">{{label}}</el-button></template><strong>{{title||'订单项目明细'}}</strong><StatisticsTable :rows="orders" :columns="columns" :height="400"/></el-popover></template>
+<template><el-popover title="订单明细" trigger="click" placement="left" :width="760" :popper-style="{maxWidth:'calc(100vw - 32px)'}"><template #reference><el-button link type="primary">{{label}}</el-button></template><strong>{{title||'订单项目明细'}}</strong><StatisticsTable :rows="orders" :columns="columns" :height="400"/></el-popover></template>
 <script setup>
 import {computed} from 'vue'
 import StatisticsTable from './StatisticsTable.vue'

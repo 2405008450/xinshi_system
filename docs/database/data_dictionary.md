@@ -1949,6 +1949,12 @@ POST /weekend-duty/transfer 将来源周六、周日对应到目标周六、周�
 
 价格明细每行：`id` UUID 稳定标识；`category` 为 `interpretation` 口译、`written_translation` 笔译、`annotation` 标注、`collection` 采集；`amount` 非负 Decimal，最多 18 位、6 位小数，JSON 保存十进制字符串；`unit` 非空、最多 50 字，提供系统既有次、条、工作小时、有效小时及字、千字、小时、天、秒、分钟、页、张、项目，可填写其他单位；`currency` 使用 CNY/USD/HKD/EUR/GBP。每档案最多 100 行，允许多条同类价格，不自动覆盖项目管理中的正式计价。
 
+2026-11-03 价格明细扩展沿用同一 `prices` JSON，不增加人员主表列，不改变物理表结构：新增 `status`（`pending` 待核对、`confirmed` 已确认）、`price_type`（`fixed` 固定价、`range` 区间价、`negotiable` 可协商）、`amount_max`（与 amount 同精度）、`service_type`（translation 翻译、proofreading 校对、editing 编辑、lqa）、`language_pair`（最多500字）、`raw_text`（最多20000字）、`source_file` / `source_sheet`（各最多255字）、`source_row`（正整数）、`source_column`（最多50字）、`notes`（最多4000字）。范围上限不能小于下限；非区间报价不允许保留金额上限。
+
+新增报价默认待核对且币种为空；待核报价至少提供金额或原始报价，允许暂缺价格类型、计价单位、币种。已确认报价必须填写价格类型、单位、币种，固定价必须有金额，区间价必须有上下限，可协商价格允许金额为空。缺少状态的旧价格按已确认固定价兼容；同时缺少状态和币种的旧记录沿用原有 CNY 默认语义，显式待核记录不得推断币种。旧价格经读取后原样保存，按兼容默认值比较，不制造无意义 revision 变更。
+
+币种补充 BRL、IDR。单位新增 `month` 月、`character` 字（字符）、`per_word` 词、`source_word` 源文词、`target_word` 译文词、`per_thousand_words` 千词；原有 `word` / `thousand_words` 保留原“字/千字”口径，不能批量解释为英文词或换算价格。原报价、来源、说明及状态与金额一起读写并沿用结算资料权限保护；报价类型不代表自动启用人员专业能力。
+
 主档新增/编辑请求 `settlement` 为可选嵌套对象；不传或为 null 时保留原结算资料。提供时与主档在同一事务内保存，使用 revision 防止旧表单覆盖。沿用人才联系方式查看权限；受限请求不能读取或改写结算资料，普通主档编辑不会清空结算资料。核重不自动合并收款信息，原档案资料保留。协议状态仅界面标记“待开发”，不保存虚构协议数据。
 
 该表已按新表创建授权于 2026-10-29 在 William 对 `43.132.156.72:15432/xinshi_system` 完成初始化。`tools/apply_talent_settlement_migration.py` 幂等创建新表及 `ck_talent_settlement_revision`、`ck_talent_settlement_invoice_entity` 约束，不更改已有表、不回填历史数据、不接入启动自动迁移。
@@ -2177,7 +2183,7 @@ JSON 的 `internships`、`annotation`、`interpretation`、`translation`、`othe
 - `technical_development_progress`：`id` UUID主键；`task_id` UUID外键及索引；`previous_percentage` INTEGER修改前进度；`percentage` INTEGER修改后进度且约束1—100；`content` TEXT具体进度；`reason` TEXT修改原因；`author_id` UUID用户外键、`author_name` VARCHAR(255)姓名快照；`created_at` TIMESTAMPTZ。每次保存追加记录，回退必须填写原因；不提供历史覆盖接口。
 - `technical_development_feedback`：`id` UUID主键；`task_id` UUID外键及索引；`content` TEXT非空反馈；`author_id` UUID用户外键、`author_name` VARCHAR(255)姓名快照；`created_at` TIMESTAMPTZ。全体在职用户可追加反馈，作者与时间由登录会话和服务端生成。
 
-登录且在职、未删除的用户可查看及协作维护本模块；安排人目录为在职人员（赵震锋、运坚依次置顶），执行人按共享部门查询能力限定技术部/IT部，并包含跨部门成员。已有历史人员允许原值保留，改选必须满足当前目录。所有写入和移动校验版本；PostgreSQL事务级咨询锁串行树写入，拒绝循环、第四级及带下属整体移动后超三级。进度与历史在同一事务保存，反馈单独追加。时间生成、序列化和展示统一UTC+8。
+登录且在职、未删除的用户可查看及协作维护本模块；安排人目录为在职人员（赵震锋、运坚依次置顶），安排人允许留空并保存为 NULL，不以默认人员或“已离职人员”替代；执行人必填，按共享部门查询能力限定技术部/IT部，并包含跨部门成员。已有历史人员允许原值保留，改选必须满足当前目录。所有写入和移动校验版本；PostgreSQL事务级咨询锁串行树写入，拒绝循环、第四级及带下属整体移动后超三级。进度与历史在同一事务保存，反馈单独追加。时间生成、序列化和展示统一UTC+8。
 
 接口前缀 `/technical-development`：GET `/people`；GET/POST `/tasks`；GET/PUT `/tasks/{id}`；PUT `/tasks/{id}/parent`；POST `/tasks/{id}/progress`、`/tasks/{id}/feedback`。前端 `/technology-management/development` 使用统一字段设置、详情Popover、可拖拽长表单、表单字段定位；拖拽改父级及“调整层级”选择器均由服务端最终校验。
 
@@ -2628,7 +2634,7 @@ Python translation_file_name_rules.py 与前端 translationFileName.js 共用格
 
 ### 笔译财务父子汇总及客户单据分栏（2026-11-05）
 
-- 有下级的订单按下级递归累计各统计单位；我司统计、客户统计分别累计，标记 `suborder_aggregate`，允许父级存在多个单位。末级仍限制每维只填一个统计单位。
+- 字数统计已取消自动汇总：母订单与各级子订单均独立填写、保存和展示本单数据，存在下级不再锁定；修改或删除子订单不影响父订单统计。接口来源使用 `project` 或 `suborder`，不再生成 `suborder_aggregate`。各订单的我司统计、客户统计仍分别限制一种计量口径，零值有效。读取已有本单填报记录，不把旧派生汇总值自动写入父订单。
 - 财务父级的 `price_aggregate`、`prices.source_orders`、`calculated_totals_excl_tax`、`calculated_totals_incl_tax` 为接口派生信息，不落库；父级只读显示来源单价与总价，末级改价逐级刷新，避免重复计费。旧父级收费记录保留在 `recorded_*`，不作为额外金额相加。
 - 列表取消独立的“调整后总价”列。不含税及含税总价分别显示计算额、调整后金额；调整值复用原有字段，表示替换后的最终金额，清空恢复计算额，零值有效。
 - 对账单管理按订单所属账单月份划分客户；任一项目需对账单则归入需对账单栏，否则归入无需栏。跨栏调整仅改该客户所选月份项目的 `translation_project_documents.statement_required`，不删除已有对账单、不改其他月份。使用项目集合及更新时间摘要校验并发，提交时锁定客户和项目。

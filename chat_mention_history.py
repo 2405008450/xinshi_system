@@ -1,5 +1,6 @@
 """当前用户的历史提及收件箱；阅读位置只影响未读标记，不影响列表。"""
 from search_matching import keyword_ilike, keyword_or, keyword_any
+from chat_receipt_read import received
 from sqlalchemy import and_, case, false, func, literal, or_
 
 import annotation_chat_service as annotation
@@ -31,7 +32,7 @@ def mention_query(db, user, keyword='', *, project_type=None, project_status=Non
     query = query.add_columns(
         case((annotation_scope, literal('annotation')), else_=literal('translation')).label('kind'),
         title.label('title'), subtitle.label('subtitle'),
-        (message.sequence_no > case((annotation_scope, read_sequence), else_=translation_read)).label('unread'),
+        and_(~received(db,message,user.id), message.sequence_no > case((annotation_scope, read_sequence), else_=translation_read)).label('unread'),
     ).filter(ChatProjectMention.mentioned_user_id == user.id, message.message_type == 'user',
              message.recalled_at.is_(None))
     # 沿用各会话的查看权限与笔译群启用规则；退订不会删除有权查看的历史提及。
@@ -69,55 +70,65 @@ def annotation_mention_counts(db, user):
     return [dict(project_id=pid, count=count) for pid, count in rows]
 
 
-def history_query(db,user,keyword='',*,project_type=None,project_status=None,project_id=None):
+def history_query(db,user,keyword='',*,project_type=None,project_status=None,project_id=None,scope=None):
     from datetime import datetime
     from sqlalchemy import String, cast, select, union_all
     from models import AppUser, ChatDirectConversation, ChatDirectMember
     sources=[]
-    if project_type in (None,'annotation','translation'):
+    if project_type in (None,'annotation','translation') and (scope is None or {'annotation','translation'} & scope.keys()):
         query=mention_query(db,user,keyword,project_type=project_type,project_status=project_status,project_id=project_id)
+        if scope is not None:
+            query = query.filter(or_(
+                ChatProjectMessage.annotation_project_id.in_(scope.get('annotation', ())),
+                ChatProjectMessage.project_id.in_(scope.get('translation', ())),
+            ))
         # 三类消息统一使用香港本地业务时间，排序与游标不依赖服务器时区。
         for_kind=case((ChatProjectMessage.annotation_project_id.is_not(None),literal('annotation')),else_=literal('translation'))
         pid=case((ChatProjectMessage.annotation_project_id.is_not(None),ChatProjectMessage.annotation_project_id),else_=ChatProjectMessage.project_id)
         sources.append(query.with_entities(cast(ChatProjectMessage.id,String).label('message_id'),cast(pid,String).label('project_id'),for_kind.label('kind'),
             case((ChatProjectMessage.annotation_project_id.is_not(None),AnnotationProject.project_name),else_=TranslationProject.project_name).label('title'),
             case((ChatProjectMessage.annotation_project_id.is_not(None),AnnotationProject.order_no),else_=TranslationProject.order_no).label('subtitle'),
+            func.coalesce(cast(ChatProjectMessage.sender_user_id,String),literal('')).label('sender_id'),
             ChatProjectMessage.sender_name.label('sender_name'),ChatProjectMessage.content.label('content'),ChatProjectMessage.created_at.label('stamp'),ChatProjectMessage.sequence_no.label('sequence_no'),
             func.coalesce(ChatProjectMessage.event_data['mention_all'].as_boolean(), false()).label('mention_all'),
-            (ChatProjectMessage.sequence_no>case((ChatProjectMessage.annotation_project_id.is_not(None),func.coalesce(AnnotationChatMember.last_read_sequence,0)),else_=func.coalesce(ChatProjectMemberPref.last_read_sequence,0) if phase_one_ready(db) else literal(0))).label('unread')).statement)
-    if project_type in (None,'direct') and not project_status and phase_one_ready(db):
+            and_(~received(db,ChatProjectMessage,user.id), ChatProjectMessage.sequence_no>case((ChatProjectMessage.annotation_project_id.is_not(None),func.coalesce(AnnotationChatMember.last_read_sequence,0)),else_=func.coalesce(ChatProjectMemberPref.last_read_sequence,0) if phase_one_ready(db) else literal(0))).label('unread')).statement)
+    if project_type in (None,'direct') and not project_status and (scope is None or 'direct' in scope) and phase_one_ready(db):
         message=ChatProjectMessage
         query=db.query(message).join(ChatProjectMention,ChatProjectMention.message_id==message.id).join(ChatDirectConversation,ChatDirectConversation.id==message.direct_conversation_id).join(ChatDirectMember,and_(ChatDirectMember.conversation_id==ChatDirectConversation.id,ChatDirectMember.user_id==user.id)).filter(ChatProjectMention.mentioned_user_id==user.id,message.recalled_at.is_(None),or_(ChatDirectConversation.user_low_id==user.id,ChatDirectConversation.user_high_id==user.id))
         if project_id:query=query.filter(message.direct_conversation_id==project_id)
+        if scope is not None:
+            query = query.filter(message.direct_conversation_id.in_(scope['direct']))
         if keyword.strip():
             from search_matching import keyword_contains
             query=query.filter(keyword_any([message.content,message.sender_name],keyword))
-        sources.append(query.with_entities(cast(message.id,String).label('message_id'),cast(message.direct_conversation_id,String).label('project_id'),literal('direct').label('kind'),literal('私聊').label('title'),literal('').label('subtitle'),message.sender_name.label('sender_name'),message.content.label('content'),message.created_at.label('stamp'),message.sequence_no.label('sequence_no'),func.coalesce(message.event_data['mention_all'].as_boolean(), false()).label('mention_all'),(message.sequence_no>ChatDirectMember.last_read_sequence).label('unread')).statement)
+        sources.append(query.with_entities(cast(message.id,String).label('message_id'),cast(message.direct_conversation_id,String).label('project_id'),literal('direct').label('kind'),literal('私聊').label('title'),literal('').label('subtitle'),func.coalesce(cast(message.sender_user_id,String),literal('')).label('sender_id'),message.sender_name.label('sender_name'),message.content.label('content'),message.created_at.label('stamp'),message.sequence_no.label('sequence_no'),func.coalesce(message.event_data['mention_all'].as_boolean(), false()).label('mention_all'),and_(~received(db,message,user.id),message.sequence_no>ChatDirectMember.last_read_sequence).label('unread')).statement)
     from discussion_mentions import ready
-    if project_type in (None,'discussion') and not project_status and ready(db):
+    if project_type in (None,'discussion') and not project_status and (scope is None or 'discussion' in scope) and ready(db):
         import discussion_chat_service as discussion
         from discussion_chat_models import DiscussionMessage as Message, DiscussionMention as Mention, DiscussionMember as Member
         from chat_session_category_models import ChatSessionCategory
-        room_specs=discussion.room_specs(db)
-        resource_visible=discussion.can_view(db,user)
-        visible=[__import__('uuid').UUID(room['id']) for room in room_specs if room.get('parent_key',discussion.RESOURCE_ROOT)!=discussion.RESOURCE_ROOT or resource_visible]
+        room_ids = tuple(sorted(scope['discussion'])) if scope is not None else (project_id,) if project_id else None
+        room_specs = discussion.room_specs(db, room_ids)
+        visible=[__import__('uuid').UUID(room['id']) for room in discussion.visible_room_specs(db,user,room_specs)]
         query=db.query(Message).join(Mention,Mention.message_id==Message.id).join(Member,and_(Member.room_id==Message.room_id,Member.user_id==user.id)).outerjoin(ChatSessionCategory,ChatSessionCategory.id==Message.room_id).filter(Mention.user_id==user.id,Message.room_id.in_(visible),Message.recalled_at.is_(None))
         if project_id:query=query.filter(Message.room_id==project_id)
         titles={__import__('uuid').UUID(room['id']):room['name'] for room in room_specs}
-        title=func.coalesce(ChatSessionCategory.name,case(titles,value=Message.room_id,else_=literal('讨论会话')))
+        fallback_title = literal('讨论会话')
+        title = func.coalesce(ChatSessionCategory.name,
+                              case(titles, value=Message.room_id, else_=fallback_title) if titles else fallback_title)
         if keyword.strip():
             from search_matching import keyword_contains
             query=query.filter(keyword_any([title,Message.content,Message.sender_name],keyword))
         stamp=func.timezone('Asia/Hong_Kong',Message.created_at) if db.get_bind().dialect.name=='postgresql' else Message.created_at
-        sources.append(query.with_entities(cast(Message.id,String).label('message_id'),cast(Message.room_id,String).label('project_id'),literal('discussion').label('kind'),title.label('title'),literal('讨论会话').label('subtitle'),Message.sender_name.label('sender_name'),Message.content.label('content'),stamp.label('stamp'),Message.id.label('sequence_no'),func.coalesce(Mention.is_all, false()).label('mention_all'),(Message.id>Member.last_read_id).label('unread')).statement)
+        sources.append(query.with_entities(cast(Message.id,String).label('message_id'),cast(Message.room_id,String).label('project_id'),literal('discussion').label('kind'),title.label('title'),literal('讨论会话').label('subtitle'),func.coalesce(cast(Message.sender_id,String),literal('')).label('sender_id'),Message.sender_name.label('sender_name'),Message.content.label('content'),stamp.label('stamp'),Message.id.label('sequence_no'),func.coalesce(Mention.is_all, false()).label('mention_all'),and_(~received(db,Message,user.id,discussion=True),Message.id>Member.last_read_id).label('unread')).statement)
     if not sources:
-        sources=[select(literal('').label('message_id'),literal('').label('project_id'),literal('').label('kind'),literal('').label('title'),literal('').label('subtitle'),literal('').label('sender_name'),literal('').label('content'),literal(datetime(1970,1,1)).label('stamp'),literal(0).label('sequence_no'),literal(False).label('mention_all'),literal(False).label('unread')).where(false())]
+        sources=[select(literal('').label('message_id'),literal('').label('project_id'),literal('').label('kind'),literal('').label('title'),literal('').label('subtitle'),literal('').label('sender_id'),literal('').label('sender_name'),literal('').label('content'),literal(datetime(1970,1,1)).label('stamp'),literal(0).label('sequence_no'),literal(False).label('mention_all'),literal(False).label('unread')).where(false())]
     return union_all(*sources).subquery()
 
 
-def mention_session_statistics(db, user):
+def mention_session_statistics(db, user, *, scope=None):
     """目录总数、分组计数和排序时间共用一次权限过滤及聚合。"""
-    table = history_query(db, user)
+    table = history_query(db, user, scope=scope)
     from uuid import UUID
     return {(kind, str(UUID(pid))): (count, stamp) for kind, pid, count, stamp in db.query(
         table.c.kind, table.c.project_id, func.count(), func.max(table.c.stamp)
@@ -142,12 +153,91 @@ def decorate_mention_sessions(db, user, rows, stats=None):
         row.update(mention_history_count=count, latest_mention_at=api_time(stamp), customer_name=customers.get(key, ''))
 
 
-def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=None, project_status=None, project_id=None, sort='time_desc', mention_kind=None, sender_name=None, sender_names=None, include_senders=False):
+def _normalize_uid(raw):
+    from uuid import UUID
+    if not raw:
+        return ''
+    try:
+        return str(UUID(str(raw)))
+    except (ValueError, TypeError):
+        return str(raw)
+
+
+def _aggregate_senders(db, table, mention_kind=None):
+    """按发送人聚合当前可见范围内的 @我 统计，未读优先、其次按条数与最近时间排序。"""
+    from uuid import UUID
+    from models import AppUser
+    query = db.query(
+        table.c.sender_id,
+        func.max(table.c.sender_name).label('sender_name'),
+        func.count().label('count'),
+        func.sum(case((table.c.unread, 1), else_=0)).label('unread_count'),
+        func.max(table.c.stamp).label('latest_at'),
+    )
+    if mention_kind is not None:
+        query = query.filter(table.c.mention_all.is_(mention_kind == 'all'))
+    rows = query.group_by(table.c.sender_id).all()
+    merged = {}
+    uuid_list = []
+    for raw_sid, fallback_name, count, unread_count, latest_at in rows:
+        sid = _normalize_uid(raw_sid)
+        if not sid:
+            continue
+        entry = merged.get(sid)
+        if entry is None:
+            merged[sid] = dict(
+                user_id=sid,
+                name=fallback_name or '未知用户',
+                count=int(count or 0),
+                unread_count=int(unread_count or 0),
+                latest_at=latest_at,
+            )
+            try:
+                uuid_list.append(UUID(sid))
+            except (ValueError, TypeError):
+                pass
+        else:
+            entry['count'] += int(count or 0)
+            entry['unread_count'] += int(unread_count or 0)
+            if latest_at and (entry['latest_at'] is None or latest_at > entry['latest_at']):
+                entry['latest_at'] = latest_at
+                if fallback_name:
+                    entry['name'] = fallback_name
+    if uuid_list:
+        for person in db.query(AppUser.id, AppUser.full_name, AppUser.username).filter(AppUser.id.in_(uuid_list)).all():
+            key = str(person.id)
+            if key in merged:
+                merged[key]['name'] = person.full_name or person.username or merged[key]['name']
+    items = sorted(
+        merged.values(),
+        key=lambda row: (
+            -int(row['unread_count'] > 0),
+            -row['unread_count'],
+            -row['count'],
+            -(row['latest_at'].timestamp() if row['latest_at'] else 0),
+            row['name'].casefold(),
+        ),
+    )
+    return [api_time(row) for row in items]
+
+
+def list_mention_senders(db, user, *, keyword='', project_type=None, project_status=None, project_id=None, mention_kind=None):
+    table = history_query(db, user, keyword, project_type=project_type, project_status=project_status, project_id=project_id)
+    items = _aggregate_senders(db, table, mention_kind=mention_kind)
+    return dict(
+        items=items,
+        total=sum(row['count'] for row in items),
+        unread_total=sum(row['unread_count'] for row in items),
+    )
+
+
+def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=None, project_status=None, project_id=None, sort='time_desc', mention_kind=None, sender_id=None, sender_name=None, sender_names=None, include_senders=False):
     import base64,json
     from datetime import datetime
     from uuid import UUID
     from fastapi import HTTPException
     table=history_query(db,user,keyword,project_type=project_type,project_status=project_status,project_id=project_id)
+    senders = _aggregate_senders(db, table, mention_kind=mention_kind)
     from sqlalchemy import String, cast, select
     from models import Client
     # 关联真实客户字段；无客户的讨论和私聊排在客户项目之后。
@@ -163,11 +253,14 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
     # 发送人数量以全部匹配消息统计，不能仅统计第一页；切换人员不改变其他人员按钮。
     senders=[dict(name=name or '未知发送人',count=count,unread=int(unread or 0)) for name,count,unread in query.with_entities(
         table.c.sender_name,func.count(),func.sum(case((table.c.unread,1),else_=0))).group_by(table.c.sender_name).order_by(
-        func.sum(case((table.c.unread,1),else_=0)).desc(),func.count().desc(),table.c.sender_name).all()] if include_senders else []
+        func.sum(case((table.c.unread,1),else_=0)).desc(),func.count().desc(),table.c.sender_name).all()] if include_senders else senders
     if sender_names:
         query=query.filter(table.c.sender_name.in_(sender_names))
     elif sender_name is not None:
         query=query.filter(table.c.sender_name==sender_name)
+    if sender_id is not None:
+        sender_uuid = sender_id if isinstance(sender_id, UUID) else UUID(str(sender_id))
+        query = query.filter(table.c.sender_id.in_([str(sender_uuid), sender_uuid.hex]))
     total=query.count()
     ascending = sort == 'time_asc'
     customer_sort = sort.startswith('customer_')
@@ -199,7 +292,7 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
     items=[]
     for row in rows[:limit]:
         pid=UUID(row.project_id)
-        items.append(dict(message_id=str(row.message_id) if row.kind=='discussion' else UUID(row.message_id),sequence_no=row.sequence_no,key=f'{row.kind}:{pid}',project_id=pid,project_type=row.kind,title=row.title or '未命名会话',subtitle=row.subtitle or '',sender_name=row.sender_name,preview=' '.join((row.content or '').split())[:500] or '[附件]',created_at=api_time(row.stamp),unread=bool(row.unread),mention_all=bool(row.mention_all)))
+        items.append(dict(message_id=str(row.message_id) if row.kind=='discussion' else UUID(row.message_id),sequence_no=row.sequence_no,key=f'{row.kind}:{pid}',project_id=pid,project_type=row.kind,title=row.title or '未命名会话',subtitle=row.subtitle or '',sender_id=_normalize_uid(row.sender_id),sender_name=row.sender_name,preview=' '.join((row.content or '').split())[:500] or '[附件]',created_at=api_time(row.stamp),unread=bool(row.unread),mention_all=bool(row.mention_all)))
     has_more=len(rows)>limit
     cursor=None
     if has_more and items:

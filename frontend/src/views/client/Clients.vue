@@ -1,5 +1,5 @@
 <template>
-  <el-card v-if="!editorClientId" class="common-page-card compact-list-card clients-page">
+  <el-card v-if="!editorClientId" class="common-page-card viewport-list-card compact-list-card clients-page">
     <template #header>
       <div class="card-header">
         <div>
@@ -32,17 +32,17 @@
       <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form-inline">
         <el-form-item label="客户名称">
           <el-input
-            v-model="advancedFilters.client_name"
-            placeholder="支持客户全称、简称及子客户名称模糊搜索"
+            :model-value="isBlankFilter(advancedFilters.client_name) ? '' : advancedFilters.client_name"
+            :placeholder="isBlankFilter(advancedFilters.client_name) ? '(空白)' : '支持客户全称、简称及子客户名称模糊搜索'"
             clearable
+            @update:model-value="advancedFilters.client_name = $event"
             @input="handleSearchInput"
             @keyup.enter="handleSearch"
           />
         </el-form-item>
         <el-form-item label="客户状态">
-          <el-select
+          <ListFilterSelect
             v-model="advancedFilters.client_status"
-            multiple
             collapse-tags
             :max-collapse-tags="1"
             placeholder="全部状态"
@@ -53,7 +53,7 @@
             <el-option label="合作中" value="active" />
             <el-option label="已停止" value="inactive" />
             <el-option label="待合作" value="pending" />
-          </el-select>
+          </ListFilterSelect>
         </el-form-item>
         <el-form-item>
           <el-button @click="subClientQueryVisible = true">子客户查询</el-button>
@@ -82,7 +82,7 @@
       </AppForm>
     </div>
 
-    <div class="clients-list-table-area">
+    <div class="clients-list-table-area viewport-list-table">
     <el-table
       height="100%"
       scrollbar-always-on
@@ -120,21 +120,18 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="序号" width="68" align="center">
+      <el-table-column label="序号" width="84" align="center">
         <template #default="{ row, $index }">
           <div class="client-index-cell">
             <span>{{ $index + 1 }}</span>
-            <button
+            <TableExpandButton
               v-if="hasSubClients(row)"
-              type="button"
-              class="sub-client-expand-button"
-              :class="{ 'is-expanded': expandedClientIds.has(row.id) }"
-              :aria-label="expandedClientIds.has(row.id) ? '收起子客户' : '展开子客户'"
-              :aria-expanded="expandedClientIds.has(row.id)"
-              @click.stop="toggleClientExpansion(row)"
-            >
-              <el-icon><ArrowRight /></el-icon>
-            </button>
+              :expanded="expandedClientIds.has(row.id)"
+              :count="row.sub_clients.length"
+              expand-label="展开子客户"
+              collapse-label="收起子客户"
+              @click="toggleClientExpansion(row)"
+            />
           </div>
         </template>
       </el-table-column>
@@ -223,6 +220,8 @@
                 <el-descriptions-item label="备注" :span="2">
                   <span class="detail-value">{{ getDetailRow(row).remarks || '-' }}</span>
                 </el-descriptions-item>
+                <el-descriptions-item label="操作人">{{ getDetailRow(row).operator_name || '未能回溯' }}</el-descriptions-item>
+                <el-descriptions-item label="操作人来源">{{ operatorSourceText(getDetailRow(row)) }}</el-descriptions-item>
                 <el-descriptions-item label="创建时间">
                   <span class="detail-value">{{ formatDatetime(getDetailRow(row).created_at) }}</span>
                 </el-descriptions-item>
@@ -309,6 +308,12 @@
         />
       </template>
       <div ref="clientEditorBodyRef">
+        <el-descriptions :column="2" border size="small" style="margin-bottom: 16px" data-dialog-field-search-label="操作人" data-dialog-field-search-aliases="录入人,咨询录入人">
+          <el-descriptions-item label="操作人">
+            <ReadonlyField :model-value="form.operator_name || ''" source="auto" :placeholder="form.id ? '未能回溯' : '保存后自动生成'" tooltip="客户首次录入操作人；历史数据按关联咨询录入人回溯，后续编辑不覆盖" />
+          </el-descriptions-item>
+          <el-descriptions-item label="来源">{{ form.id ? operatorSourceText(form) : '保存后记录当前登录用户' }}</el-descriptions-item>
+        </el-descriptions>
         <el-tabs v-model="clientActiveTab" class="client-editor-tabs">
         <el-tab-pane label="基本信息" name="basic">
         <ClientNameHistory v-if="form.id" :client-id="form.id" />
@@ -521,6 +526,7 @@ import ClientContactNamesEditor from '@/components/common/ClientContactNamesEdit
 import ClientNameHistory from '@/components/common/ClientNameHistory.vue'
 import { CUSTOMER_TYPES as customerTypes } from '@/utils/customerTypes'
 import CustomerCooperationProjects from '@/components/common/CustomerCooperationProjects.vue'
+import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import CustomerSourceAnalysis from '@/components/common/CustomerSourceAnalysis.vue'
 import CustomerFinancePanel from '@/components/common/CustomerFinancePanel.vue'
 import SubClientFinancePreferences from '@/components/common/SubClientFinancePreferences.vue'
@@ -535,12 +541,13 @@ import { refreshAfterSave } from '@/utils/postSaveRefresh.js'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowRight } from '@element-plus/icons-vue'
+import TableExpandButton from '@/components/common/TableExpandButton.vue'
 import * as clientApi from '@/api/clients'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
+import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import PrimaryEditButton from '@/components/common/PrimaryEditButton.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
@@ -552,7 +559,7 @@ import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { useFormDraft } from '@/composables/useFormDraft'
-import { countActiveFilters, createFilterModel, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
+import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 
 const props = defineProps({ editorClientId: String, editorSubClientId: String, editorFinanceSection: String })
 const listTab = ref('clients')
@@ -598,6 +605,7 @@ const currentUserId = localStorage.getItem('user_id') || null
 const CLIENT_COLUMNS_STORAGE_KEY = `client_visible_columns:${currentUserId || 'anonymous'}`
 
 const clientColumnOptions = [
+  { key: 'operator_name', label: '操作人', width: 120 },
   { key: 'client_code', label: '客户编号', width: 140 },
   { key: 'client_name', label: '客户全称', width: 175 },
   { key: 'client_short_name', label: '客户简称', width: 150 },
@@ -620,6 +628,17 @@ const clientColumnOptions = [
   { key: 'cooperation_start_date', label: '开始合作时间', width: 180 },
   { key: 'remarks', label: '备注', width: 220 }
 ]
+const operatorSourceText = (row) => {
+  const labels = {
+    client_create: '客户管理新增',
+    consultation_create: '新咨询新增客户',
+    consultation_edit_create: '咨询编辑时新增客户',
+    consultation_editor_backfill: '历史咨询录入人回溯',
+    consultation_capture_backfill: '历史咨询登录账号回溯',
+  }
+  const label = labels[row.operator_source] || '未能回溯'
+  return row.operator_consultation_code ? `${label} · ${row.operator_consultation_code}` : label
+}
 const legacyDefaultVisibleColumnKeys = [
   'client_short_name',
   'client_manager',
@@ -706,6 +725,9 @@ useFilterSession("views/client/Clients.vue", { pagination })
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:clientTableRef,pagination,deleteRow:(row)=>clientApi.deleteClient(row.id),getLabel:(row)=>row.client_name||row.client_short_name||row.client_code,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'客户'})
 
 const defaultClientForm = () => ({
+  operator_name: null,
+  operator_source: null,
+  operator_consultation_code: null,
   customer_type: null,
   id: null,
   client_code: '',
@@ -1019,6 +1041,9 @@ const handleEdit = async (row, subClientId) => {
   if(props.editorFinanceSection)clientActiveTab.value='finance'
   Object.assign(form, {
     id: row.id,
+    operator_name: row.operator_name || null,
+    operator_source: row.operator_source || null,
+    operator_consultation_code: row.operator_consultation_code || null,
     customer_type: row.customer_type || null,
     client_code: row.client_code || '',
     client_name: row.client_name || '',
@@ -1056,6 +1081,9 @@ const handleSubmit = async () => {
       submitLoading.value = true
       try {
         const submitData = { ...form, client_manager: form.contact_names[0]?.trim() || '', contact_people: peopleFor(form), manager_contact: peopleFor(form)[0]?.contact_method || '' }
+        delete submitData.operator_name
+        delete submitData.operator_source
+        delete submitData.operator_consultation_code
         delete submitData.id
         delete submitData.sub_clients
         delete submitData.created_at
@@ -1391,39 +1419,16 @@ onBeforeUnmount(() => {
 .client-index-cell {
   display: flex;
   min-height: 46px;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-}
-.sub-client-expand-button {
-  display: inline-flex;
-  width: 22px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-}
-.sub-client-expand-button:hover,
-.sub-client-expand-button:focus-visible {
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  outline: none;
-}
-.sub-client-expand-button .el-icon {
-  transition: transform 0.2s ease;
-}
-.sub-client-expand-button.is-expanded .el-icon {
-  transform: rotate(90deg);
+  gap: 4px;
 }
 
 :global(.client-form-dialog) {
   display: flex;
+  max-width: calc(100vw - 32px) !important;
   flex-direction: column;
   max-height: 90vh;
   margin-bottom: 0;

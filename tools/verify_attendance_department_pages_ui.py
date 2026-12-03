@@ -38,7 +38,10 @@ with sync_playwright() as pw:
  expect(summary.locator('.el-table__body-wrapper tbody tr')).to_have_count(20)
  expect(summary.locator('.department-paged-list__heading')).to_have_count(2)
  def size(container,label,count):
-  container.locator('.el-pagination .el-select__wrapper').click();page.get_by_role('option',name=re.compile('^'+str(label)+r'\D')).click()
+  pager=container.locator('.el-pagination')
+  pager.locator('.el-select__wrapper').click()
+  dropdown=page.locator('#'+pager.get_by_role('combobox').get_attribute('aria-controls'))
+  dropdown.get_by_role('option',name=re.compile('^'+str(label)+r'\D')).click()
   expect(container.locator('.el-table__body-wrapper tbody tr')).to_have_count(count)
  size(summary,10,10)
  summary.get_by_role('button',name='Go to next page',exact=True).click()

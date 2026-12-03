@@ -1,6 +1,7 @@
 """稿件安排模块的业务逻辑。"""
 from __future__ import annotations
 from search_matching import keyword_ilike, keyword_or
+from business_time import business_now
 
 import datetime
 import re
@@ -10,6 +11,7 @@ from uuid import UUID
 
 from sqlalchemy import Integer, and_, case, cast, func, or_
 from sqlalchemy.orm import Session, aliased, joinedload
+from field_filtering import blank_condition
 
 from crud import create_translator as create_translator_record, get_user_roles_with_role_names
 from leave_service import assignment_disabled_reason, get_active_leave
@@ -1071,6 +1073,23 @@ def _get_active_manuscript_projects(
 
     field_filters = field_filters or {}
     for field, descriptor in field_filters.items():
+        if descriptor.get("op") == "is_empty":
+            if field == "project_assistant_id":
+                query = query.filter(~db.query(ProjectRoleAssignment.id).filter(
+                    ProjectRoleAssignment.translation_project_id == TranslationProject.id,
+                    ProjectRoleAssignment.role_code == "project_assistant", ProjectRoleAssignment.assignee_id.is_not(None),
+                ).exists())
+            elif field == "project_summary":
+                query = query.filter(*(blank_condition(column) for column in (TranslationProject.project_name, TranslationSubOrder.sub_project_name, Client.client_short_name)))
+            else:
+                columns = {
+                    "order_no": (effective_order_no, "string"),
+                    "language_pair": (func.coalesce(TranslationSubOrder.language_pair, TranslationProject.language_pair), "string"),
+                    "customer_deadline_time": (deadline, "datetime"),
+                    "project_status": (func.coalesce(TranslationSubOrder.status, TranslationProject.project_status), "string"),
+                }
+                query = query.filter(blank_condition(*columns[field]))
+            continue
         if field == "order_no":
             value = str(descriptor.get("value") or "").strip()
             if value:
@@ -1121,7 +1140,7 @@ def _get_active_manuscript_projects(
                     "",
                 ).in_(values))
 
-    now = datetime.datetime.now()
+    now = business_now()
     due_soon = now + datetime.timedelta(hours=24)
     total = query.count()
     overdue_total = query.filter(deadline.is_not(None), deadline < now).count()
@@ -1172,6 +1191,8 @@ def _get_active_manuscript_projects(
                 project_file,
             )
 
+    from word_count_service import attach_entity_matrices
+    attach_entity_matrices(db, [project for _, project, *_ in rows])
     items = []
     for workflow, project, sub_order, client_short_name, full_name, username in rows:
         is_sub_order = workflow.sub_order_id is not None
@@ -1229,11 +1250,7 @@ def _get_active_manuscript_projects(
                     if is_sub_order and sub_order
                     else project.priority
                 ),
-                "word_count_matrix": entity_matrix_values(
-                    db,
-                    "suborder" if is_sub_order else "project",
-                    sub_order.id if is_sub_order and sub_order else project.id,
-                ),
+                "word_count_matrix": (sub_order if is_sub_order and sub_order else project).word_count_matrix,
                 "dispatch_path": project_file.dispatch_path if project_file else None,
                 "network_file_path": (
                     sub_order.network_file_path or project.network_file_path
@@ -1432,12 +1449,9 @@ def _load_dispatch_for_actor(
     return dispatch
 
 
-def list_dispatches(
+def _dispatch_list_query(
     db: Session,
     *,
-    current_user: AppUser,
-    skip: int = 0,
-    limit: int = 200,
     keyword: Optional[str] = None,
     status: Optional[str] = None,
     field_filters: Optional[dict] = None,
@@ -1490,6 +1504,21 @@ def list_dispatches(
         )
     field_filters = field_filters or {}
     for field, descriptor in field_filters.items():
+        if descriptor.get("op") == "is_empty":
+            if field in {"translator_name", "delivery_status", "completion_status", "completion_remarks"}:
+                columns = {"translator_name": ManuscriptArrangement.translator_name_snapshot,
+                           "delivery_status": ManuscriptArrangement.status,
+                           "completion_status": ManuscriptArrangement.completion_remarks,
+                           "completion_remarks": ManuscriptArrangement.completion_remarks}
+                query = query.filter(~ManuscriptDispatch.arrangements.any(~blank_condition(columns[field])))
+            else:
+                columns = {"order_no": (ManuscriptDispatch.order_no_snapshot, "string"),
+                           "project_name": (ManuscriptDispatch.project_name_snapshot, "string"),
+                           "status": (ManuscriptDispatch.status, "string"),
+                           "created_by": (ManuscriptDispatch.created_by, "uuid"),
+                           "created_at": (ManuscriptDispatch.created_at, "datetime")}
+                query = query.filter(blank_condition(*columns[field]))
+            continue
         if field == "order_no":
             value = str(descriptor.get("value") or "").strip()
             if value:
@@ -1522,6 +1551,12 @@ def list_dispatches(
                 ))) > 0
                 condition = completed if "completed" in values else ~completed
                 query = query.filter(ManuscriptDispatch.arrangements.any(condition))
+        elif field == "completion_remarks":
+            value = str(descriptor.get("value") or "").strip()
+            if value:
+                query = query.filter(ManuscriptDispatch.arrangements.any(
+                    keyword_ilike(ManuscriptArrangement.completion_remarks, f"%{value}%")
+                ))
         elif field == "created_by":
             values = [UUID(str(value)) for value in descriptor.get("value") or []]
             if values:
@@ -1538,22 +1573,69 @@ def list_dispatches(
                     datetime.date.fromisoformat(str(end_value)) + datetime.timedelta(days=1),
                     datetime.time.min,
                 ))
+    return query
+
+
+def _hydrate_dispatches(db, rows, current_user):
+    attach_arrangement_matrices(
+        db, [arrangement for dispatch in rows for arrangement in dispatch.arrangements],
+    )
+    _attach_reassignment_metadata(
+        db, [arrangement for dispatch in rows for arrangement in dispatch.arrangements],
+    )
+    _attach_dispatch_responsibilities(db, rows, current_user)
+    return rows
+
+
+def list_dispatches(
+    db: Session, *, current_user: AppUser, skip: int = 0, limit: int = 200,
+    keyword: Optional[str] = None, status: Optional[str] = None,
+    field_filters: Optional[dict] = None,
+) -> list[ManuscriptDispatch]:
+    query = _dispatch_list_query(db, keyword=keyword, status=status, field_filters=field_filters)
     rows = (
-        query.order_by(ManuscriptDispatch.created_at.desc())
+        query.order_by(ManuscriptDispatch.created_at.desc(), ManuscriptDispatch.id.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
-    attach_arrangement_matrices(
-        db,
-        [arrangement for dispatch in rows for arrangement in dispatch.arrangements],
-    )
-    _attach_reassignment_metadata(
-        db,
-        [arrangement for dispatch in rows for arrangement in dispatch.arrangements],
-    )
-    _attach_dispatch_responsibilities(db, rows, current_user)
-    return rows
+    return _hydrate_dispatches(db, rows, current_user)
+
+
+def get_dispatch_page(
+    db: Session, *, current_user: AppUser, skip: int = 0, limit: int = 10,
+    keyword: Optional[str] = None, status: Optional[str] = None,
+    field_filters: Optional[dict] = None,
+    project_id: Optional[UUID] = None, sub_order_id: Optional[UUID] = None,
+    selected_dispatch_id: Optional[UUID] = None,
+) -> dict:
+    """记录分页和工作台分开取数；工作台最多保留四个相关批次。"""
+    query = _dispatch_list_query(db, keyword=keyword, status=status, field_filters=field_filters)
+    total = query.count()
+    # 数据减少后回退到有效末页，筛选与总数使用同一查询。
+    skip = min(skip, ((total - 1) // limit) * limit) if total else 0
+    items = query.order_by(ManuscriptDispatch.created_at.desc(), ManuscriptDispatch.id.desc()).offset(skip).limit(limit).all()
+    workbench = []
+    if project_id is not None:
+        scoped = _dispatch_list_query(db).filter(ManuscriptDispatch.translation_project_id == project_id)
+        scoped = scoped.filter(ManuscriptDispatch.sub_order_id == sub_order_id) if sub_order_id else scoped.filter(ManuscriptDispatch.sub_order_id.is_(None))
+        ids = set()
+        # 优先草稿，其次最新有效批次；取消批次仅作为重新安排的参数来源。
+        for condition in (ManuscriptDispatch.status == 'draft', ManuscriptDispatch.status != 'cancelled', ManuscriptDispatch.status == 'cancelled'):
+            row = scoped.with_entities(ManuscriptDispatch.id).filter(condition).order_by(ManuscriptDispatch.created_at.desc(), ManuscriptDispatch.id.desc()).first()
+            if row:
+                ids.add(row.id)
+        if selected_dispatch_id:
+            ids.add(selected_dispatch_id)
+        if ids:
+            workbench = scoped.filter(ManuscriptDispatch.id.in_(ids)).order_by(ManuscriptDispatch.created_at.desc(), ManuscriptDispatch.id.desc()).all()
+    combined = list({row.id: row for row in [*items, *workbench]}.values())
+    _hydrate_dispatches(db, combined, current_user)
+    creators = _dispatch_list_query(db).with_entities(
+        ManuscriptDispatch.created_by, ManuscriptDispatch.created_by_name,
+    ).filter(ManuscriptDispatch.created_by.is_not(None)).distinct().all()
+    return dict(items=items, total=total, skip=skip, limit=limit, workbench_items=workbench,
+        creator_options=[dict(value=uid, label=name or '未命名用户') for uid, name in creators])
 
 
 def list_arrangements(

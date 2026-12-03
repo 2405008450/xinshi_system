@@ -32,7 +32,7 @@ def validate(db,client_id,payload):
     dialect=db.get_bind().dialect.name
     if dialect=='postgresql':
         from sqlalchemy.dialects.postgresql import JSONB
-        roots=cast(StatementWorkspace.payload,JSONB)['roots']
+        roots=cast(StatementWorkspace.payload,JSONB).op('->')('roots')
         related=related.filter(or_(*(roots.op('?')(uid) for uid in ordinary)))
     elif dialect=='sqlite':
         related=related.filter(or_(*(func.json_type(StatementWorkspace.payload,f'$.roots."{uid}"').isnot(None) for uid in ordinary)))

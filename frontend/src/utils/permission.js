@@ -114,18 +114,21 @@ export function hasPermission(permissionOrPermissions, userPermissions) {
 /**
  * 登录后和访问根路径时使用的默认页面。
  * 优先进入工作台，避免先跳固定地址后再由路由守卫二次重定向。
+ * 手机窄屏默认附带 openSession=1，由布局在进入后直接打开会话窗口。
  */
 export function getDefaultRoute() {
   if (isInvoiceReceiverTest()) return '/invoice-receiver'
-  if (isSuperAdmin() || hasPermission(['projects:read', 'tasks:read'])) return '/workbench'
-  if (hasPermission(['annotation_accounts:read', 'annotation_accounts:write'])) return '/annotation-details?section=accounts'
-  if (hasPermission('system:users:read')) return '/hr-management/organization'
-  if (hasPermission('system:roles:read')) return '/roles'
-  if (hasPermission('system:mail_settings:read')) return '/mail-settings'
-  if (hasPermission('consultations:read')) return '/consultations'
-  if (hasPermission('schedule:read')) return '/work-schedule'
-  if (hasPermission('clients:read')) return '/clients'
-  return '/resource-management/talent-overview'
+  const target = resolveDefaultPath()
+  if (!isPhoneViewport()) return target
+  return `${target}${target.includes('?') ? '&' : '?'}openSession=1`
+}
+
+function isPhoneViewport() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches
+}
+
+function resolveDefaultPath() {
+  return '/workbench'
 }
 
 /**

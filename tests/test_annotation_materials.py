@@ -33,12 +33,12 @@ def env(tmp_path, monkeypatch):
         engine = create_engine(postgres_url, connect_args={'options': f'-csearch_path={schema}'})
         with engine.begin() as connection:
             connection.execute(text(f'CREATE SCHEMA {schema}'))
-            connection.execute(text('CREATE TABLE app_user (id UUID PRIMARY KEY)'))
+            connection.execute(text('CREATE TABLE app_user (id UUID PRIMARY KEY, username TEXT, full_name TEXT)'))
             connection.execute(text('CREATE TABLE annotation_project (id UUID PRIMARY KEY)'))
             migration = (Path(__file__).resolve().parents[1] / 'data/migrations/20261013_annotation_materials.sql').read_text(encoding='utf-8').strip().removeprefix('BEGIN;').removesuffix('COMMIT;')
             connection.execute(text(migration))
             connection.execute(text(migration))  # 迁移可重复执行。
-            for filename in ('20261015_annotation_material_shared_versions.sql', '20261016_annotation_material_folders.sql'):
+            for filename in ('20261015_annotation_material_shared_versions.sql', '20261016_annotation_material_folders.sql', '20261021_annotation_material_trash.sql'):
                 sql = (Path(__file__).resolve().parents[1] / 'data/migrations' / filename).read_text(encoding='utf-8').strip().removeprefix('BEGIN;').removesuffix('COMMIT;')
                 connection.execute(text(sql))
                 connection.execute(text(sql))
@@ -46,13 +46,13 @@ def env(tmp_path, monkeypatch):
         engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
         with engine.begin() as connection:
             connection.execute(text('PRAGMA foreign_keys=ON'))
-            connection.execute(text('CREATE TABLE app_user (id CHAR(32) PRIMARY KEY)'))
+            connection.execute(text('CREATE TABLE app_user (id CHAR(32) PRIMARY KEY, username TEXT, full_name TEXT)'))
             connection.execute(text('CREATE TABLE annotation_project (id CHAR(32) PRIMARY KEY)'))
         for table in MATERIAL_TABLES:
             table.create(engine)
     user_id, project_id, other_project = uuid4(), uuid4(), uuid4()
     with Session(engine) as db:
-        db.execute(text('INSERT INTO app_user VALUES (:id)'), {'id': user_id.hex})
+        db.execute(text('INSERT INTO app_user (id, username, full_name) VALUES (:id, :name, :name)'), {'id': user_id.hex, 'name': '资料测试'})
         for value in (project_id, other_project):
             db.execute(text('INSERT INTO annotation_project VALUES (:id)'), {'id': value.hex})
         db.commit()
@@ -128,6 +128,10 @@ def test_removal_only_after_commit_and_cleanup_retry(env, monkeypatch):
     service.apply_changes(db, project, changes, user.id); db.commit()
     assert not service.versions(db, project)
     assert service.storage_path(key).exists()
+    assert db.get(Material, file_id).deleted_at is not None
+    service.cleanup(db)
+    assert service.storage_path(key).exists()  # 回收站没有自动保留期限。
+    service.remove_material(db, db.get(Material, file_id)); db.commit()
     from pathlib import Path
     original = Path.unlink
     monkeypatch.setattr(Path, 'unlink', lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError('busy')))
@@ -589,3 +593,134 @@ def test_postgres_folder_migration_preserves_existing_files(env):
     row = service.versions(db, project)[0]
     assert row['file_id'] == file_id and row['folder_id'] is None and row['version_no'] == 1
     assert service.storage_path(upload.storage_key).read_bytes() == b'content'
+
+
+def online_file(db, user, project, name='在线.docx', folder_id=None):
+    upload = stage(db, user, name)
+    material, version = service.attach_upload(db, project, upload.id, user.id, 'project', folder_id=folder_id)
+    db.commit()
+    return material.id, version.id
+
+
+def test_online_version_appends_and_consumes(env, client):
+    db, user, project, _ = env
+    file_id, base_id = online_file(db, user, project)
+    upload = stage(db, user, '在线-编辑.DOCX')
+    url = f'/projects/annotation/{project}/materials/{file_id}/online-versions'
+    result = client.post(url, json={'upload_id': str(upload.id), 'base_version_id': str(base_id)})
+    assert result.status_code == 201, result.text
+    body = result.json()
+    assert body['version_no'] == 2 and body['file_id'] == str(file_id) and body['category'] == 'project'
+    assert db.get(Upload, upload.id).consumed_at is not None
+    # 基于旧版本再次保存视为冲突，暂存不被消费。
+    stale = stage(db, user, '在线.docx')
+    result = client.post(url, json={'upload_id': str(stale.id), 'base_version_id': str(base_id)})
+    assert result.status_code == 409 and result.json()['detail'] == '文件已被他人更新，请刷新后重试'
+    db.expire_all()
+    assert db.get(Upload, stale.id).consumed_at is None
+    assert [row['version_no'] for row in service.versions(db, project, file_id)] == [2, 1]
+
+
+def test_online_version_rejects_cross_project_and_bad_uploads(env, client):
+    db, user, project, other_project = env
+    file_id, base_id = online_file(db, user, project)
+    payload = lambda upload: {'upload_id': str(upload.id), 'base_version_id': str(base_id)}
+    url = f'/projects/annotation/{project}/materials/{file_id}/online-versions'
+    assert client.post(f'/projects/annotation/{other_project}/materials/{file_id}/online-versions',
+                       json=payload(stage(db, user))).status_code == 404
+    assert client.post(f'/projects/annotation/{project}/materials/{uuid4()}/online-versions',
+                       json=payload(stage(db, user))).status_code == 404
+    other = SimpleNamespace(id=uuid4(), full_name='他人')
+    db.execute(text('INSERT INTO app_user (id) VALUES (:id)'), {'id': other.id.hex}); db.commit()
+    foreign = stage(db, other, '在线.docx')
+    expired = stage(db, user, '在线.docx', expired=True)
+    used = stage(db, user, '在线.docx')
+    service.attach_upload(db, project, used.id, user.id, 'project'); db.commit()
+    for upload in (foreign, expired, used):
+        result = client.post(url, json=payload(upload))
+        assert result.status_code == 400 and '暂存文件' in result.json()['detail']
+    for name in ('在线.txt', '在线.pdf'):
+        assert client.post(url, json=payload(stage(db, user, name))).status_code == 400
+    pdf_id, pdf_base = online_file(db, user, project, '扫描.pdf')
+    result = client.post(f'/projects/annotation/{project}/materials/{pdf_id}/online-versions',
+                         json={'upload_id': str(stage(db, user, '扫描.pdf').id), 'base_version_id': str(pdf_base)})
+    assert result.status_code == 400
+    assert [row['version_no'] for row in service.versions(db, project, file_id)] == [1]
+
+
+def test_online_file_created_in_root_or_folder(env, client):
+    db, user, project, other_project = env
+    folder_id, foreign_folder = uuid4(), uuid4()
+    service.apply_changes(db, project, MaterialChanges(created_folders=[{'id': folder_id, 'name': '目录'}]), user.id)
+    service.apply_changes(db, other_project, MaterialChanges(created_folders=[{'id': foreign_folder, 'name': '目录'}]), user.id)
+    db.commit()
+    url = f'/projects/annotation/{project}/materials/online-files'
+    root = client.post(url, json={'upload_id': str(stage(db, user, '新建.md').id)})
+    assert root.status_code == 201, root.text
+    assert root.json()['folder_id'] is None and root.json()['category'] == 'project' and root.json()['version_no'] == 1
+    upload = stage(db, user, '新建.txt')
+    nested = client.post(url, json={'upload_id': str(upload.id), 'folder_id': str(folder_id)})
+    assert nested.status_code == 201 and nested.json()['folder_id'] == str(folder_id)
+    assert db.get(Upload, upload.id).consumed_at is not None
+    for target in (foreign_folder, uuid4()):
+        result = client.post(url, json={'upload_id': str(stage(db, user, '新建.txt').id), 'folder_id': str(target)})
+        assert result.status_code == 400
+    assert client.post(url, json={'upload_id': str(stage(db, user, '新建.xlsx').id)}).status_code == 400
+    assert client.post(url, json={'upload_id': str(stage(db, user, '新建.md', expired=True).id)}).status_code == 400
+    assert db.query(Material).filter_by(project_id=project).count() == 2
+
+
+def test_online_endpoints_require_write_permission(env, monkeypatch):
+    db, user, project, _ = env
+    from routers import auth
+    file_id, base_id = online_file(db, user, project)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_db] = lambda: db
+    app.dependency_overrides[routes.get_current_user] = lambda: user
+    monkeypatch.setattr(auth, 'user_has_permission', lambda _db, _user, permission: permission == 'projects:read')
+    monkeypatch.setattr(routes, 'require_project', lambda *_args: None)
+    upload = stage(db, user, '在线.docx')
+    with TestClient(app) as client:
+        assert client.post(f'/projects/annotation/{project}/materials/{file_id}/online-versions',
+                           json={'upload_id': str(upload.id), 'base_version_id': str(base_id)}).status_code == 403
+        assert client.post(f'/projects/annotation/{project}/materials/online-files',
+                           json={'upload_id': str(upload.id)}).status_code == 403
+        assert client.post(f'/projects/annotation/{project}/materials',
+                           json={'upload_id': str(upload.id), 'category': 'project'}).status_code == 403
+        assert client.post(f'/projects/annotation/{project}/material-folders',
+                           json={'id': str(uuid4()), 'name': '无权限目录'}).status_code == 403
+    assert db.get(Upload, upload.id).consumed_at is None
+
+
+def test_direct_commit_material_and_folder_creation(env, client):
+    db, user, project, other_project = env
+    root_id, child_id, foreign_folder = uuid4(), uuid4(), uuid4()
+    service.apply_changes(db, other_project, MaterialChanges(created_folders=[{'id': foreign_folder, 'name': '外部目录'}]), user.id)
+    db.commit()
+
+    created_root = client.post(f'/projects/annotation/{project}/material-folders', json={'id': str(root_id), 'name': '2. 客户交付'})
+    assert created_root.status_code == 201, created_root.text
+    assert created_root.json()['id'] == str(root_id) and created_root.json()['parent_id'] is None
+
+    created_child = client.post(f'/projects/annotation/{project}/material-folders', json={'id': str(child_id), 'parent_id': str(root_id), 'name': '第一批'})
+    assert created_child.status_code == 201, created_child.text
+    assert created_child.json()['parent_id'] == str(root_id)
+
+    assert client.post(f'/projects/annotation/{project}/material-folders', json={'id': str(uuid4()), 'parent_id': str(root_id), 'name': '第一批'}).status_code == 400
+
+    pdf_upload = stage(db, user, '交付说明.pdf')
+    committed = client.post(f'/projects/annotation/{project}/materials', json={'upload_id': str(pdf_upload.id), 'category': 'project', 'folder_id': str(child_id)})
+    assert committed.status_code == 201, committed.text
+    body = committed.json()
+    assert body['folder_id'] == str(child_id) and body['version_no'] == 1 and body['category'] == 'project'
+
+    v2_upload = stage(db, user, '交付说明_v2.pdf')
+    replaced = client.post(f'/projects/annotation/{project}/materials', json={'upload_id': str(v2_upload.id), 'category': 'project', 'file_id': body['file_id']})
+    assert replaced.status_code == 201 and replaced.json()['version_no'] == 2
+
+    quote_upload = stage(db, user, '报价单.xlsx')
+    quote = client.post(f'/projects/annotation/{project}/materials', json={'upload_id': str(quote_upload.id), 'category': 'quotation'})
+    assert quote.status_code == 201 and quote.json()['category'] == 'quotation' and quote.json()['folder_id'] is None
+
+    assert client.post(f'/projects/annotation/{project}/materials', json={'upload_id': str(stage(db, user, '越权.pdf').id), 'category': 'project', 'folder_id': str(foreign_folder)}).status_code == 400

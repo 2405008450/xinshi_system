@@ -11,7 +11,7 @@
     <el-input ref="field" :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
     <SelectedMentionStatus :people="chosen" :active="!disabled" />
     <div v-if="open" class="discussion-mention-menu" role="listbox" aria-label="选择讨论提及人员" @mousedown.prevent>
-      <p>@所有人仅提醒当前会话成员</p><button v-for="(person,index) in candidates" :key="person.id" type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)"><span>{{person.name}}</span><small v-if="person.managerGroup">当前会话项目经理及客户经理</small><small v-else-if="person.all">当前会话所有人</small><small v-else-if="person.outside">发送后加入会话</small><ChatDesktopPresence v-if="!person.all&&!person.managerGroup" :online="presence[person.id]" :work-status="workStatuses[person.id]" :loading="presenceLoading" /></button><small v-if="!candidates.length">没有匹配的人员</small>
+      <p>@所有人仅提醒当前会话成员</p><template v-for="(person,index) in candidates" :key="person.id"><div v-if="!index || !!person.outside !== !!candidates[index-1].outside" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.outside ? '群外人员 · 发送后邀请入群' : '本群成员' }}</div><button type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)"><span>{{person.name}}</span><small v-if="person.all">当前会话所有人</small><small v-if="person.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!person.all && !person.managerGroup" :online="presence[person.id]" :loading="presenceLoading" /></button></template><button v-if="users.some(person=>person.outside) && !query.trim()" type="button" class="discussion-mention-expand" @click="showExternal=!showExternal;selected=0">{{ showExternal ? '仅显示本群成员' : '显示群外人员' }}</button><small v-if="!candidates.length">没有匹配的人员</small>
     </div>
   </div>
 </template>
@@ -26,9 +26,9 @@ import SelectedMentionStatus from './SelectedMentionStatus.vue'
 import ChatDesktopPresence from './ChatDesktopPresence.vue'
 import {useDesktopPresence} from '@/composables/useDesktopPresence'
 import {editScreenshotText,screenshotEditorText} from '@/utils/screenshotReferences'
-import {matchesSearch} from '@/utils/searchMatching'
+import {mentionAudience} from '@/utils/mentionAudience'
 const props=defineProps({modelValue:{type:String,default:''},users:{type:Array,default:()=>[]},disabled:Boolean,roomId:String,contentJson:Object,selectedUsers:{type:Array,default:()=>[]}})
-const emit=defineEmits(['update:modelValue','update:contentJson','selection','send','uploading-change'])
+const emit=defineEmits(['update:modelValue','update:contentJson','selection','send','uploading-change','mention-open'])
 const field=ref(),open=ref(false),query=ref(''),selected=ref(0),composing=ref(false),chosen=ref([...props.selectedUsers])
 const uploading=ref(false), imageUploading=ref(false)
 const filePattern=/\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi
@@ -38,7 +38,7 @@ function updateText(value){const files=props.modelValue.match(filePattern)||[];e
 let uploadChain=Promise.resolve(), pendingUploads=0
 function chooseFile(item,files){files.splice(0);if(props.disabled)return;const file=item.raw;if(file.type.startsWith('image/'))return field.value?.addScreenshots([file]);const room=props.roomId;pendingUploads++;uploading.value=true;emit('uploading-change',true);uploadChain=uploadChain.then(async()=>{
   if(room!==props.roomId)return
-  if(!file.size || file.size>(file.type.startsWith('image/')?10:20)*1024*1024)throw new Error('文件不能为空，图片最多10MB，其他文件最多20MB')
+  if(!file.size || file.size>20*1024*1024)throw new Error('文件不能为空，图片最多20MB，其他文件最多20MB')
   const {screenshotIds}=await import('@/utils/screenshotReferences')
   if(screenshotIds(props.modelValue).length+(props.modelValue.match(/discussion-file:\/\//g)||[]).length>=9)throw new Error('每条消息最多9个附件')
   const data=new FormData();data.append('file',file)
@@ -48,19 +48,23 @@ function chooseFile(item,files){files.splice(0);if(props.disabled)return;const f
 }).catch(error=>ElMessage.error(error.response?.data?.detail||error.message||'附件上传失败')).finally(()=>{pendingUploads--;uploading.value=pendingUploads>0;emit('uploading-change',uploading.value || imageUploading.value)});return uploadChain}
 async function addFiles(files){const room=props.roomId;for(const file of files){if(props.disabled||room!==props.roomId)break;await chooseFile({raw:file},[])}}
 function removeFile(id){emit('update:modelValue',props.modelValue.replace(`[附件](discussion-file://${id})`,'').trimEnd())}
+const showExternal=ref(false)
+watch(open, value=>{if(!value)showExternal.value=false})
 const current=localStorage.getItem('user_id')||''
 let trigger=-1
-const candidates=computed(()=>[{id:'__all__',name:'所有人',all:true},{id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true},...props.users.filter(person=>person.id!==current)].filter(person=>matchesSearch(person.name,query.value)))
+const mentioned=(text,name)=>{const token=`@${name}`;for(let at=text.indexOf(token);at>=0;at=text.indexOf(token,at+1)){if(!/^[\p{L}\p{N}_]/u.test(text.slice(at+token.length,at+token.length+1)))return true}return false}
+const managerGroup = {id:'__managers__',name:'所有项目经理+客户经理',managerGroup:true}
+const candidates=computed(()=>[...(managerGroup.name.includes(query.value) ? [managerGroup] : []), ...mentionAudience(props.users.filter(person=>!person.outside),props.users.filter(person=>person.outside),{query:query.value,expanded:showExternal.value,currentUserId:current})])
 const {statuses:presence,workStatuses,loading:presenceLoading}=useDesktopPresence(computed(()=>candidates.value.filter(person=>!person.all&&!person.managerGroup).map(person=>person.id)),open)
 watch([()=>props.selectedUsers,()=>props.modelValue],([selectedUsers,value])=>{
   // 文本与外部选人状态同一轮更新；保留本控件刚选中的人员，避免互相覆盖。
   const people=[...new Map([...selectedUsers,...chosen.value].map(person=>[person.id,person])).values()]
-  const valid=value?people.filter(person=>value.includes(`@${person.name} `)):[]
+  const valid=value?people.filter(person=>mentioned(value,person.name)):[]
   chosen.value=valid
   if(valid.length===selectedUsers.length&&valid.every((person,index)=>person.id===selectedUsers[index].id&&person.name===selectedUsers[index].name&&!!person.all===!!selectedUsers[index].all&&!!person.managerGroup===!!selectedUsers[index].managerGroup))return
   emit('selection',{mentionManagers:valid.some(person=>person.managerGroup),mentionedUserIds:valid.filter(person=>!person.all&&!person.managerGroup).map(person=>person.id),mentionAll:valid.some(person=>person.all),selectedUsers:valid})
 },{flush:'post'})
-async function changed(){if(composing.value)return;await nextTick();const input=field.value?.textarea;if(!input)return;const cursor=input.selectionStart;const match=input.value.slice(0,cursor).match(/(?:^|[^A-Za-z0-9@])@([^\s@]*)$/u);if(!match||input.selectionStart!==input.selectionEnd){open.value=false;return}trigger=cursor-match[1].length-1;query.value=match[1];selected.value=0;open.value=true}
+async function changed(){if(composing.value)return;await nextTick();const input=field.value?.textarea;if(!input)return;const cursor=input.selectionStart;const match=input.value.slice(0,cursor).match(/(?:^|[^A-Za-z0-9@])@([^\s@]*)$/u);if(!match||input.selectionStart!==input.selectionEnd){open.value=false;return}trigger=cursor-match[1].length-1;query.value=match[1];selected.value=0;if(!open.value)emit('mention-open');open.value=true}
 async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
 async function insert(){const input=field.value?.textarea;const visible=input?.value??screenshotEditorText(textValue.value),start=input?.selectionStart??visible.length,end=input?.selectionEnd??start;const token=(start&&!/\s$/.test(visible.slice(0,start))?' ':'')+'@';updateText(editScreenshotText(textValue.value,start,end,token));await nextTick();field.value?.focus();input?.setSelectionRange(start+token.length,start+token.length);changed()}
 function keydown(event){if((uploading.value || imageUploading.value) && event.key==='Enter' && !event.shiftKey){event.preventDefault();return;}if(event.isComposing||composing.value||event.keyCode===229)return;if(open.value){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();open.value=false;return}if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();selected.value=(selected.value+(event.key==='ArrowDown'?1:-1)+candidates.value.length)%Math.max(1,candidates.value.length);return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(candidates.value[selected.value])choose(candidates.value[selected.value]);return}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();emit('send')}}
@@ -68,5 +72,19 @@ defineExpose({focus:()=>field.value?.focus(),addFiles})
 </script>
 <style scoped>.discussion-compose-tools{flex-wrap:wrap}</style>
 <style scoped>
-.discussion-mention-input{position:relative}.discussion-compose-tools{display:flex;align-items:center;gap:6px;margin-bottom:6px}.discussion-compose-tools>span{font-size:12px;color:#64748b}.discussion-mention-menu{position:absolute;bottom:100%;left:0;width:min(390px,100%);max-height:280px;overflow:auto;z-index:5;padding:6px;border:1px solid #dbe3ec;border-radius:8px;box-shadow:0 8px 24px #0f172a22;background:white;box-sizing:border-box}.discussion-mention-menu p{font-size:11px;color:#64748b;margin:5px}.discussion-mention-menu button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:white;color:#334155;padding:9px 8px;text-align:left;cursor:pointer}.discussion-mention-menu button.is-active{background:#f1f5f9}.discussion-mention-menu small{font-size:10px;color:#64748b}.discussion-mention-menu button>span{flex:1}
+.discussion-mention-input{position:relative}
+.discussion-compose-tools{display:flex;align-items:center;gap:4px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #f1f5f9}
+.discussion-compose-tools :deep(.el-button){margin:0;width:28px;height:28px;padding:0;border-radius:6px;color:#475569;font-size:14px}
+.discussion-compose-tools :deep(.el-button:hover){background:#eef2f7;color:#1e293b}
+.discussion-compose-tools :deep(.el-icon){font-size:15px}
+.discussion-compose-tools>span{font-size:12px;color:#64748b}
+.discussion-mention-menu{position:absolute;bottom:100%;left:0;width:min(390px,100%);max-height:280px;overflow:auto;z-index:5;padding:6px;border:1px solid #dce4ee;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.14);background:#fff;box-sizing:border-box}
+.discussion-mention-menu p{font-size:11px;color:#64748b;margin:5px}
+.discussion-mention-menu button{display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:6px;background:#fff;color:#334155;padding:8px;text-align:left;cursor:pointer}
+.discussion-mention-menu button.is-active{background:#eef3f9;color:#1e293b}
+.discussion-mention-menu small{font-size:10px;color:#64748b}
+.discussion-mention-menu button>span{flex:1}
+.discussion-mention-section{padding:5px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#f1f5f9;color:#475569}
+.discussion-mention-section.is-outside{background:#fff7ed;color:#9a3412}
+.discussion-mention-menu .discussion-mention-expand{justify-content:center;color:var(--el-color-primary);font-size:12px;border-top:1px solid #e2e8f0;margin-top:4px;padding-top:8px}
 </style>

@@ -42,6 +42,26 @@ function openAiHistory() {
   projectMenu.value?.handleClose()
   aiVisible.value = true
 }
+async function openWorkReport() {
+  if (openingReport.value) return
+  openingReport.value = true
+  try {
+    const projectId = props.projectId
+    const details = props.orderNo ? null : await getAnnotationProject(projectId).catch(() => null)
+    const orderNo = props.orderNo || details?.orderNo
+    const copied = await copyTextToClipboard(orderNo)
+    if (!copied) ElMessage.warning('订单号自动复制失败，请手动复制')
+    const failure = await router.push({
+      name: 'WorkDashboard',
+      query: { section: 'daily-report', reportAnnotationProject: projectId, reportChatProject: projectId },
+    })
+    if (!failure || router.currentRoute.value.query.reportAnnotationProject === props.projectId) emit('navigate')
+  } catch (error) {
+    ElMessage.error(error.detail || '打开工作报告失败')
+  } finally {
+    openingReport.value = false
+  }
+}
 async function open(command) {
   if (command === 'ai') aiVisible.value = true
   if(command==='technical'){
@@ -59,6 +79,6 @@ async function open(command) {
 }
 </script>
 <style scoped>
-.chat-project-entry{width:32px;height:32px;margin:0;display:inline-flex;align-items:center;justify-content:center;padding:6px}
-.chat-project-entry :deep(>span){display:flex;align-items:center;justify-content:center}.chat-project-entry .el-icon{font-size:18px}
+.chat-project-entry{display:inline-flex;align-items:center;justify-content:center}
+.chat-project-entry :deep(>span){display:flex;align-items:center;justify-content:center}
 </style>

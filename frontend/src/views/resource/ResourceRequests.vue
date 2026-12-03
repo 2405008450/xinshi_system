@@ -1,6 +1,6 @@
 <template>
-  <div class="resource-request-page">
-    <component v-if="!editorOnly" :is="embedded ? 'section' : ElCard" :class="embedded ? 'resource-request-panel' : 'common-page-card compact-list-card'">
+  <div class="resource-request-page" :class="{'viewport-list-host':!editorOnly}">
+    <component v-if="!editorOnly" :is="embedded ? 'section' : ElCard" :class="embedded ? 'resource-request-panel viewport-list-panel' : 'common-page-card compact-list-card viewport-list-card'">
       <div class="resource-request-toolbar">
         <div class="header">
           <div v-if="!embedded || arrangementMode">
@@ -35,9 +35,9 @@
             />
           </el-form-item>
           <el-form-item label="状态" class="project-list-status-filter">
-            <el-select v-model="filterModel.requestStatus" multiple collapse-tags :max-collapse-tags="1" clearable placeholder="请求状态" @change="search">
+            <ListFilterSelect v-model="filterModel.requestStatus" collapse-tags :max-collapse-tags="1" clearable placeholder="请求状态" @change="search">
               <el-option v-for="(label, value) in statusLabels" :key="value" :label="label" :value="value" />
-            </el-select>
+            </ListFilterSelect>
           </el-form-item>
         </div>
         <el-form-item class="project-list-search-actions">
@@ -57,7 +57,8 @@
         </div>
       </el-alert>
 
-      <el-table ref="tableRef" :data="rows" v-loading="loading" border row-key="id" @selection-change="handleDeleteSelectionChange">
+      <div class="viewport-list-table">
+      <el-table height="100%" ref="tableRef" :data="rows" v-loading="loading" border row-key="id" @selection-change="handleDeleteSelectionChange">
 <OrderedTableColumns settings-key="resource-requests">
         <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
         <el-table-column type="index" label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.index" align="center" fixed="left" :index="rowIndex" />
@@ -119,15 +120,16 @@
             <span v-else-if="column.key === 'arrangedPlatforms'">{{ [...new Set((row.arrangements || []).map(item => item.platformName))].join('、') || '暂未安排' }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="(canWrite || (arrangementMode && arrangementOptions.can_delegate)) && !deleteMode" label="操作" width="160" fixed="right" align="center">
+        <el-table-column v-if="(canWrite || (arrangementMode && canArrangeExisting)) && !deleteMode" label="操作" width="160" fixed="right" align="center">
           <template #default="{ row }">
             <PrimaryEditButton v-if="canWrite" @click="openEditor(row)" />
             <el-button v-if="!arrangementMode" link type="primary" :disabled="row.demandStatus === 'paused'" @click="openProgress(row)">更新进度</el-button>
-            <el-button v-else-if="arrangementOptions.can_delegate" link type="primary" :disabled="row.demandStatus !== 'confirmed' || row.requestStatus === 'cancelled' || arranging" @click="openRowArrangement(row)">每日安排</el-button>
+            <el-button v-else-if="canArrangeExisting" link type="primary" :disabled="row.demandStatus !== 'confirmed' || row.requestStatus === 'cancelled' || arranging" @click="openRowArrangement(row)">每日安排</el-button>
           </template>
         </el-table-column>
       </OrderedTableColumns>
 </el-table>
+      </div>
       <el-pagination class="pagination" v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="arrangementMode ? [5, 10, 20, 50] : [10, 20, 50, 100]" :total="pagination.total" layout="total, sizes, prev, pager, next" @size-change="pageSizeChanged" @current-change="pageChanged" />
     </component>
 
@@ -306,6 +308,7 @@ import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import InlineTextField from '@/components/common/InlineTextField.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
+import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import { useResourceNotesDock } from '@/composables/useResourceNotesDock'
 import { useTableColumns } from '@/composables/useTableColumns'
@@ -404,7 +407,8 @@ const lifecycleRules = { reason: [{ max: 500, message: '暂停原因不能超过
 const arranging = ref(false)
 const arrangementVisible = ref(false)
 const arrangementRef = ref(null)
-const arrangementOptions = reactive({ options: [], arrangement_platforms: [], can_delegate: false })
+const arrangementOptions = reactive({ options: [], arrangement_platforms: [], can_delegate: false, can_write: false })
+const canArrangeExisting = computed(() => props.arrangementMode ? arrangementOptions.can_write : arrangementOptions.can_delegate)
 const editorBusy = computed(() => dispatchBusy.value || saving.value || sending.value || cancelling.value || arranging.value || arrangementVisible.value || lifecycleDialog.value || lifecycleSaving.value)
 const autoSaveState = ref('idle')
 const lastAutoSavedAt = ref('')
@@ -440,7 +444,7 @@ const categoryLabels = { annotation_trial: '标注试标', annotation_formal: '�
 const statusLabels = { draft: '草稿', submitted: '已提交', in_progress: '进行中', fulfilled: '已完成', cancelled: '已取消' }
 const priorityLabels = { high: '高', medium: '中', low: '低' }
 const projectStatusLabels = {
-  initial_consultation: '初步咨询', consultation_no_result: '初步咨询后无结果', resource_sourcing: '资源开拓', resource_sourcing_cancelled: '取消资源开拓', trial_preparation: '试标准备', trial_in_progress: '试标中', trial_submitted: '试标已提交', trial_passed: '试标通过', trial_failed: '试标未通过', trial_partially_passed: '部分试标通过', project_in_progress: '项目进行中', sent_to_client: '已发客户', client_feedback: '客户反馈', partially_cancelled: '已部分取消', actively_abandoned: '主动放弃',
+  initial_consultation: '初步咨询', consultation_no_result: '初步咨询后无结果', resource_sourcing: '资源开拓', resource_sourcing_cancelled: '取消资源开拓', assessment_preparation:'准备考核',assessment_in_progress:'考核中',assessment_completed:'考核结束',trial_preparation: '试标准备', trial_in_progress: '试标中', trial_submitted: '试标已提交', trial_passed: '试标通过', trial_failed: '试标未通过', trial_partially_passed: '部分试标通过', project_in_progress: '项目进行中', sent_to_client: '已发客户', client_feedback: '客户反馈', partially_cancelled: '已部分取消', actively_abandoned: '主动放弃',
   pending_setup: '待启动', sourcing: '寻访中', recommending: '推荐中', interviewing: '面试中', offer_negotiation: 'Offer协商中', pending_onboard: '待入职', probation: '试用期', full_time_dispatch: '全职外派', cancelled: '项目取消', closed: '已关闭',
   initial_follow_up: '初步跟进中', deal_pending_execution: '已成交待执行', in_progress: '进行中', ended: '已结束', settled: '已结款', active: '进行中', completed: '已完成', cancelled: '已取消',
   pending_confirmation: '待确认', confirmed: '已确认', organized: '已整理', translator_assigned: '已排译员', sent_to_translator: '已发译员', translator_returned: '译员发回', special_checked: '已专检', typeset: '已排版', special_checked_typeset: '已专检排版', reviewed: '已审核', feedback_sent_to_client: '反馈后发客户', paused: '已暂停',
@@ -922,7 +926,7 @@ const submitLifecycleChange = async () => {
 }
 
 const loadArrangementOptions = async () => {
-  if ((!canWrite && !props.arrangementMode) || !hasPermission(['talents:read', 'talents:write', 'translators:read', 'translators:write', 'resource_development:delegate'])) {
+  if (!props.arrangementMode && (!canWrite || !hasPermission(['talents:read', 'talents:write', 'translators:read', 'translators:write', 'resource_development:delegate']))) {
     arrangementOptions.can_delegate = false
     return
   }
@@ -962,7 +966,7 @@ const openRowArrangement = async (row) => {
   arranging.value = true
   try {
     await loadArrangementOptions()
-    if (!arrangementOptions.can_delegate) throw new Error('当前账号没有资源安排权限')
+    if (!canArrangeExisting.value) throw new Error('当前账号没有资源安排权限')
     const request = await developmentApi.arrangementRequest(row.id)
     await arrangementRef.value.open(request, arrangementTomorrow())
   } catch (error) { ElMessage.error(getLocalizedErrorMessage(error, '打开每日安排失败，请重试')) }

@@ -1,6 +1,7 @@
 """手动分段打卡及可追溯加班抵扣；旧记录只读兼容，不重算历史确认。"""
 from datetime import datetime,timedelta
 from uuid import UUID
+from types import SimpleNamespace
 from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel,Field,StrictBool,model_validator,field_validator
@@ -8,6 +9,7 @@ from sqlalchemy import inspect,text
 from attendance_models import AttendanceClockSession as Clock,AttendanceDay
 from models import AppUser
 from chat_time import now,api_time
+from attendance_recalculation import calculation_scope,project,project_rows
 
 
 class CheckInWrite(BaseModel):
@@ -52,7 +54,7 @@ def lock(db,user):
 def clock_shift(shift):
     if not shift:return shift
     shift={**shift,'periods':shift.get('full_periods',shift.get('periods',[]))}
-    # 当日旧快照继续保留；新增组使用现行打卡次数规则，不改变旧组的核算。
+    # 原始快照保留；计算副本及新增组统一使用现行多组打卡规则。
     if shift.get('code')=='fixed_early_early':
         shift.pop('clock_segments',None)
         shift['multiple_clock_sessions']=True
@@ -99,7 +101,10 @@ def import_legacy(db,user,day):
     return []
 
 
-def serialize(row,leaves=(),day_sessions=None):
+def serialize(row,leaves=(),day_sessions=None,*,lunch_credit=None):
+    from sqlalchemy.orm import object_session
+    db=object_session(row) if hasattr(row,'_sa_instance_state') else None
+    row=project(row)
     import attendance_service as service
     if row.confirmations.get('legacy_completed'):return {**service.serialize_day(row,leaves),'segment':row.segment,'confirmations':row.confirmations}
     result=service.metrics(row,leaves)
@@ -127,7 +132,7 @@ def serialize(row,leaves=(),day_sessions=None):
         if invalid:details.append({'reason':row.confirmations.get('invalid_reason','无效工作时间'),'minutes':invalid,'kind':'deduction'})
         if row.shift_snapshot.get('flexible') and not row.shift_snapshot.get('overtime_only'):
             from attendance_flexible import overtime
-            value=overtime(row,leaves,day_sessions)
+            value=overtime(row,leaves,day_sessions,db=db,lunch_credit=lunch_credit)
             raw=value['raw'];net=value['net']
             result.update(effective_work_minutes=value['effective_minutes'],daily_overtime_threshold_minutes=value['threshold_minutes'])
             result['lunch_deducted_minutes']=round(service.overlap(left,right,service.midnight(row.day)+timedelta(hours=12),service.midnight(row.day)+timedelta(hours=13,minutes=30))/60,2)
@@ -136,6 +141,7 @@ def serialize(row,leaves=(),day_sessions=None):
     return api_time({'id':str(row.id),'user_id':str(row.user_id),'day':row.day.isoformat(),'segment':row.segment,'check_in':row.check_in,'check_out':row.check_out,'shift':row.shift_snapshot,'confirmations':row.confirmations,'requires_dinner_confirmation':bool(not row.check_out and dinner_confirmation_required(row.day,now())),**result})
 
 
+@calculation_scope
 def check_in(db,user,request,payload):
     import attendance_service as service
     service.require_ready(db);require_ready(db)
@@ -144,7 +150,7 @@ def check_in(db,user,request,payload):
     lock(db,user);moment=now();day=moment.date();rows=import_legacy(db,user,day)
     if payload.work_mode=='company_home_overtime':return check_in_home_overtime(db,user,rows,moment)
     regular=[row for row in rows if row.segment!=2]
-    shift=regular[0].shift_snapshot if regular else service.shift_for(db,user,day)
+    shift=service.shift_for(db,user,day) or (project(regular[0]).shift_snapshot if regular else None)
     shift=clock_shift(shift)
     if not shift:raise HTTPException(409,'今日无有效班次，不能打卡')
     shift={**shift,**home_office_day(db,user,day)}
@@ -160,17 +166,17 @@ def check_in(db,user,request,payload):
     if not multiple and payload.segment==1 and not shift.get('clock_pairs_unrestricted'):
         previous=next(row for row in rows if row.segment==0)
         if moment<service.intervals(day,snapshot(shift,0))[-1][1]:raise HTTPException(409,'第一段预定结束后才能开始第二段打卡')
-    pending=db.query(Clock).filter(Clock.user_id==user.id,Clock.day<day,Clock.check_out.is_(None)).first()
-    pending=pending or db.query(AttendanceDay).filter(AttendanceDay.user_id==user.id,AttendanceDay.day==day-timedelta(days=1),AttendanceDay.check_out.is_(None)).first()
-    if pending:raise HTTPException(409,'仍有此前未签退记录，请先完成下班打卡')
     shift={**shift,**home_office_day(db,user,day),'dinner_already_deducted':any(serialize(row).get('dinner_deduction_minutes',0)>0 for row in rows if row.check_out)}
     from attendance_corrections import start_override
     shift={**shift,**start_override(db,user,day,payload.segment)}
     row=Clock(user_id=user.id,day=day,segment=payload.segment,check_in=moment,shift_snapshot=snapshot(shift,payload.segment),confirmations={'breakfast_notice_accepted':True})
     db.add(row);db.commit()
-    return {'message':'上班打卡成功','record':serialize(row,service.day_leaves(db,user.id,day))}
+    record=serialize(row,service.day_leaves(db,user.id,day))
+    message=f"迟到打卡成功，本次迟到 {record['late_minutes']:g} 分钟" if record['late_count'] else '上班打卡成功'
+    return {'message':message,'record':record}
 
 
+@calculation_scope
 def check_out(db,user,request,payload):
     import attendance_service as service
     service.require_ready(db);require_ready(db)
@@ -182,6 +188,10 @@ def check_out(db,user,request,payload):
         if not old:raise HTTPException(404,'未找到本人的上班打卡记录')
         row=import_legacy(db,user,old.day)[0]
     if row.check_out:return {'message':'已保留本段首次下班打卡','record':serialize(row,service.day_leaves(db,user.id,row.day))}
+    # 已开始后续考勤日时，历史漏卡只能补填真实时间，不能签退到现在。
+    if row.day<moment.date():
+        following=any(db.query(model.id).filter(model.user_id==user.id,model.day>row.day,model.check_in<=moment).first() for model in (Clock,AttendanceDay))
+        if following:raise HTTPException(409,'已有后续上班记录，请通过补下班打卡处理历史未签退记录')
     events=apply_checkout(db,user,row,payload,moment)
 
     db.commit()
@@ -193,6 +203,7 @@ def check_out(db,user,request,payload):
 def validate_checkout(db,user,row,payload,moment):
     import attendance_service as service
     if moment<service.stamp(row.check_in):raise HTTPException(409,'当前时间早于上班记录')
+    row=project(row,db)
     remote=row.shift_snapshot.get('code')=='customer_remote' or bool(row.shift_snapshot.get('home_rotation'))
     if not row.shift_snapshot.get('overtime_only') and not row.shift_snapshot.get('flexible') and payload.early_work_confirmed is None:raise HTTPException(422,'请选择提前到达时间是否已在工作')
     at_home=remote or bool(row.shift_snapshot.get('home_office_day')) or bool(home_office_day(db,user,row.day).get('home_office_day'))
@@ -207,8 +218,6 @@ def apply_checkout(db,user,row,payload,moment):
     import attendance_service as service
     from attendance_corrections import apply_late_checkout
     at_home=validate_checkout(db,user,row,payload,moment)
-    from employee_identity import trainee_ids
-    row.shift_snapshot={**row.shift_snapshot,'dinner_exempt':row.user_id in trainee_ids(db,[row.user_id],row.day)}
     if at_home:row.shift_snapshot={**row.shift_snapshot,'home_office_day':True}
     events=apply_late_checkout(db,user,row,payload,moment) or []
     row.confirmations={**row.confirmations,**payload.model_dump(mode='json',exclude={'record_id'}),'confirmed_at':api_time(moment).isoformat()}
@@ -220,13 +229,14 @@ def apply_checkout(db,user,row,payload,moment):
     return events
 
 
+@calculation_scope
 def today_status(db,user):
     import attendance_service as service
-    service.require_ready(db);day=now().date();available=ready(db)
+    service.require_ready(db);moment=now();day=moment.date();available=ready(db)
     rows=db.query(Clock).filter_by(user_id=user.id,day=day).order_by(Clock.segment).all() if available else []
     old=db.query(AttendanceDay).filter_by(user_id=user.id,day=day).first() if not rows else None
     regular=[row for row in rows if row.segment!=2]
-    shift=regular[0].shift_snapshot if regular else old.shift_snapshot if old else service.shift_for(db,user,day)
+    shift=service.shift_for(db,user,day) or (project(regular[0]).shift_snapshot if regular else project(old).shift_snapshot if old else None)
     shift=clock_shift(shift)
     home=home_office_day(db,user,day)
     if shift:shift={**shift,**home}
@@ -234,22 +244,35 @@ def today_status(db,user):
     if home.get('home_office_day'):
         entries=[{**entry,'shift':{**entry['shift'],**home}} if not entry['shift'].get('overtime_only') else entry for entry in entries]
     pending=db.query(Clock).filter(Clock.user_id==user.id,Clock.day<day,Clock.check_out.is_(None)).order_by(Clock.day.desc()).first() if available else None
-    legacy_pending=db.query(AttendanceDay).filter(AttendanceDay.user_id==user.id,AttendanceDay.day==day-timedelta(days=1),AttendanceDay.check_out.is_(None)).first() if not pending and not entries else None
+    legacy_query=db.query(AttendanceDay).filter(AttendanceDay.user_id==user.id,AttendanceDay.day<day,AttendanceDay.check_out.is_(None))
+    if available:
+        # 已有分段记录的日期以新表为准，避免重复展示旧版缺卡。
+        legacy_query=legacy_query.filter(~db.query(Clock.id).filter(Clock.user_id==AttendanceDay.user_id,Clock.day==AttendanceDay.day).exists())
+    legacy_pending=legacy_query.order_by(AttendanceDay.day.desc()).first() if not pending else None
     pending_value=serialize(pending,service.day_leaves(db,user.id,pending.day)) if pending else service.serialize_day(legacy_pending,service.day_leaves(db,user.id,legacy_pending.day)) if legacy_pending else None
     open_record=next((row for row in entries if not row['check_out']),None)
     from attendance_corrections import next_scheduled_start
-    current_open=pending or next((row for row in rows if not row.check_out),None) or legacy_pending
-    selected=pending_value or open_record
+    current_open=next((row for row in rows if not row.check_out),None) or (old if open_record else None) or (pending or legacy_pending if not entries else None)
+    selected=open_record or (pending_value if not entries else None)
     if current_open and selected:
-        threshold,_=next_scheduled_start(db,user,current_open,now())
-        selected['requires_cross_day_reason']=bool(threshold and now()>=threshold)
+        threshold,_=next_scheduled_start(db,user,current_open,moment)
+        selected['requires_cross_day_reason']=bool(threshold and moment>=threshold)
     regular_entries=[entry for entry in entries if entry.get('segment',0)!=2]
     flexible=bool(shift and shift.get('flexible'))
     multiple=allows_multiple(shift)
-    return api_time({'day':day.isoformat(),'shift':shift,'record':open_record or (entries[-1] if entries else None),'sessions':entries,'segment_count':None if multiple else len(segments(shift)) if shift else 0,'flexible':flexible,'multiple_clock_sessions':multiple,'can_check_in':bool(available and shift and not open_record and not pending_value and not (old and old.check_out) and not any(row.confirmations.get('legacy_completed') for row in regular) and (multiple or len(regular_entries)<len(segments(shift)))),'next_segment':next_multi_segment(regular) if multiple else min(len(regular_entries),1),'can_home_overtime_check_in':bool(available and not open_record and not pending_value and not any(row.segment==2 for row in rows)),'home_overtime_record':next((entry for entry in entries if entry.get('segment')==2),None),'pending_previous':pending_value,'clock_ready':available,
-        'leaves':[{'start_at':leave.start_date,'end_at':leave.end_date,'reason':leave.reason,'minutes':round(sum(service.overlap(service.stamp(leave.start_date),service.stamp(leave.end_date),a,b) for a,b in service.intervals(day,shift))/60,2)} for leave in service.day_leaves(db,user.id,day)]})
+    result={'day':day.isoformat(),'shift':shift,'record':open_record or (entries[-1] if entries else None),'sessions':entries,'segment_count':None if multiple else len(segments(shift)) if shift else 0,'flexible':flexible,'multiple_clock_sessions':multiple,'can_check_in':bool(available and shift and not open_record and not (old and old.check_out) and not any(row.confirmations.get('legacy_completed') for row in regular) and (multiple or len(regular_entries)<len(segments(shift)))),'next_segment':next_multi_segment(regular) if multiple else min(len(regular_entries),1),'can_home_overtime_check_in':bool(available and not open_record and not any(row.segment==2 for row in rows)),'home_overtime_record':next((entry for entry in entries if entry.get('segment')==2),None),'pending_previous':pending_value,'clock_ready':available,
+        'leaves':[{'start_at':leave.start_date,'end_at':leave.end_date,'reason':leave.reason,'minutes':round(sum(service.overlap(service.stamp(leave.start_date),service.stamp(leave.end_date),a,b) for a,b in service.intervals(day,shift))/60,2)} for leave in service.day_leaves(db,user.id,day)]}
+    if result['can_check_in']:
+        from attendance_corrections import start_override
+        index=result['next_segment']
+        planned=snapshot({**shift,**start_override(db,user,day,index)},index)
+        # 只预判，不创建打卡记录；与实际打卡共用班次快照及迟到计算。
+        preview=service.metrics(SimpleNamespace(day=day,check_in=moment,check_out=None,shift_snapshot=planned),service.day_leaves(db,user.id,day))
+        result['check_in_preview']={'is_late':bool(preview['late_count']),'late_minutes':preview['late_minutes']}
+    return api_time(result)
 
 
+@calculation_scope
 def monthly_balances(db,ids,start,end):
     """按人员、自然月抵扣，不能用甲员工的负额扣乙员工加班。"""
     if not ids:return []
@@ -260,21 +283,25 @@ def monthly_balances(db,ids,start,end):
     occupied={(row.user_id,row.day) for row in sessions}
     legacy=db.query(AttendanceDay).filter(AttendanceDay.user_id.in_(ids),AttendanceDay.day>=left,AttendanceDay.day<right).all()
     leaves=db.query(EmployeeLeave).filter(EmployeeLeave.employee_id.in_(ids),EmployeeLeave.start_date<service.midnight(right).replace(tzinfo=None),EmployeeLeave.end_date>service.midnight(left).replace(tzinfo=None)).all()
+    clock_rows=project_rows(db,[*sessions,*[row for row in legacy if (row.user_id,row.day) not in occupied]])
+    from work_report_lunch import reports as lunch_reports,credited as lunch_credited
+    groups={}
+    for row in clock_rows:groups.setdefault((row.user_id,row.day),[]).append(row)
+    credits={key:lunch_credited(report,key[1],groups.get(key,[]))[1]
+             for key,report in lunch_reports(db,ids,left,right-timedelta(days=1)).items()}
     values={}
-    for row in [*sessions,*[row for row in legacy if (row.user_id,row.day) not in occupied]]:
+    for row in clock_rows:
         if not row.check_out:continue
         key=(str(row.user_id),row.day.strftime('%Y-%m'))
         value=values.setdefault(key,{'user_id':key[0],'month':key[1],'raw_minutes':0,'deduction_minutes':0,'net_minutes':0})
         own_leaves=[leave for leave in leaves if leave.employee_id==row.user_id]
-        result=serialize(row,own_leaves,[item for item in sessions if item.user_id==row.user_id and item.day==row.day]) if isinstance(row,Clock) else service.serialize_day(row,own_leaves)
+        day_key=(row.user_id,row.day)
+        result=serialize(row,own_leaves,groups[day_key],lunch_credit=credits.get(day_key,0)) if hasattr(row,'segment') else service.serialize_day(row,own_leaves,lunch_credit=credits.get(day_key,0))
         deductions=sum(result.get(field,0) for field in ('breakfast_deduction_minutes','dinner_deduction_minutes','invalid_deduction_minutes'))
         value['raw_minutes']+=result.get('raw_overtime_minutes',result['overtime_minutes']);value['deduction_minutes']+=deductions;value['net_minutes']+=result['overtime_minutes']
-    from work_report_lunch import reports as lunch_reports,credited as lunch_credited
-    clock_rows=[*sessions,*[row for row in legacy if (row.user_id,row.day) not in occupied]]
-    for (uid,day),report in lunch_reports(db,ids,left,right-timedelta(days=1)).items():
-        _reported,credited=lunch_credited(report,day,[row for row in clock_rows if row.user_id==uid and row.day==day])
+    for (uid,day),credited in credits.items():
         key=(str(uid),day.strftime('%Y-%m'))
-        flexible=any(row.user_id==uid and row.day==day and row.shift_snapshot.get('flexible') for row in clock_rows)
+        flexible=any(row.shift_snapshot.get('flexible') for row in groups.get((uid,day),[]))
         if credited and key in values and not flexible:values[key]['raw_minutes']+=credited;values[key]['net_minutes']+=credited
     return [{**value,'raw_minutes':round(value['raw_minutes'],2),'deduction_minutes':round(value['deduction_minutes'],2),'net_minutes':round(value['net_minutes'],2),'overtime_minutes':round(max(0,value['net_minutes']),2),'remaining_deduction_minutes':round(max(0,-value['net_minutes']),2)} for value in values.values()]
 
@@ -297,9 +324,6 @@ def check_in_home_overtime(db,user,rows,moment):
     if existing:
         db.commit();return {'message':'已保留本日居家加班首次上班打卡','record':serialize(existing,service.day_leaves(db,user.id,existing.day))}
     if any(not row.check_out for row in rows):raise HTTPException(409,'请先完成当前班次的下班打卡，不能重复累计工作时间')
-    pending=db.query(Clock).filter(Clock.user_id==user.id,Clock.day<moment.date(),Clock.check_out.is_(None)).first()
-    pending=pending or db.query(AttendanceDay).filter(AttendanceDay.user_id==user.id,AttendanceDay.day==moment.date()-timedelta(days=1),AttendanceDay.check_out.is_(None)).first()
-    if pending:raise HTTPException(409,'请先完成此前未签退的记录')
     shift={'code':'company_home_overtime','label':'公司要求居家加班','periods':[],'full_periods':[],'overtime_only':True,'home_office_day':True,'clock_policy':'manual-v1','segment':2,'fixed':False,'dinner_already_deducted':any(serialize(row).get('dinner_deduction_minutes',0)>0 for row in rows if row.check_out)}
     row=Clock(user_id=user.id,day=moment.date(),segment=2,check_in=moment,shift_snapshot=shift,confirmations={'breakfast_notice_accepted':True,'work_mode':'company_home_overtime'})
     db.add(row);db.commit()

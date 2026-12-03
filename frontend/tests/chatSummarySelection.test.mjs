@@ -15,7 +15,7 @@ test('八类分类完整且旧的独立分类菜单已移除',()=>{
 })
 test('全部部门、全部人员分别展开为具体ID并去重，不混淆同名部门与人员',()=>{
   const source=readFileSync(new URL('../src/components/chat/SummaryAudienceSelect.vue',import.meta.url),'utf8')
-  const script=source.split('<script setup>')[1].split('</script>')[0].replace(/^import .*\n/gm,'')
+  const script=source.split('<script setup>')[1].split('</script>')[0].replace(/\r\n/g,'\n').replace(/^import .*\n/gm,'')
   let result
   const change=runInNewContext(script+';change',{
     defineProps:()=>({modelValue:{},departments:[{id:'a',name:'同名'},{id:'b',name:'另一部门'}],users:[{id:'a',name:'同名'},{id:'c',name:'人员C'}]}),
@@ -32,7 +32,7 @@ test('总结保存日期与执行部门条件和列表分页共享同一参数',
   assert.equal(params.department_id,'dept');assert.equal(params.executor_id,'person');assert.equal(params.skip,10)
 })
 test('标注进度提交保持子订单ID，项目进度与客户进度使用独立接口且不切换状态',async()=>{
-  const source=readFileSync(new URL('../src/api/annotationChatProgress.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'').replace('export function','function')
+  const source=readFileSync(new URL('../src/api/annotationChatProgress.js',import.meta.url),'utf8').replace(/\r\n/g,'\n').replace(/^import .*\n/gm,'').replace('export function','function')
   const calls=[]
   const save=runInNewContext(source+';saveAnnotationChatProgress',{
     createCustomerProgress:async(id,data)=>{calls.push({type:'customer',id,data})},

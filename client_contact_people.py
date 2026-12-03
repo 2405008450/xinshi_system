@@ -99,10 +99,12 @@ def replace_details(db, owner, people):
         raise ValueError('客户联系人部门与公司表尚未初始化')
     replace(db,owner,names);db.flush()
     existing={p.normalized_name:p for p in owner_rows(db,owner)}
+    details={}
     for value in people:
         person=existing[value.name.strip().casefold()]
         detail=db.get(ClientContactPersonDetail,person.id)
-        if detail is None:detail=ClientContactPersonDetail(person_id=person.id);db.add(detail)
+        if detail is None:detail=ClientContactPersonDetail(person_id=person.id,contact_method='',description='');db.add(detail)
+        details[person.id]=detail
         if db.info.get('client_contacts_visible',True):detail.contact_method=value.contact_method or ''
         detail.description=value.description or ''
         if has_affiliations and (value.department is not None or value.company is not None):
@@ -123,7 +125,9 @@ def replace_details(db, owner, people):
             elif stored:
                 db.delete(stored)
     first=existing[names[0].casefold()]
-    owner.manager_contact=primary_contact_summary(db.get(ClientContactPersonDetail,first.id).contact_method)
+    # 新详情尚未落库时直接使用本次创建的对象，兼容生产会话关闭 autoflush。
+    if db.info.get('client_contacts_visible',True):
+        owner.manager_contact=primary_contact_summary(details[first.id].contact_method)
 
 
 def ready(db):
@@ -194,6 +198,7 @@ def replace(db, owner, names):
     owner.client_manager=names[0]
     owner.contact_names=names
     owner.updated_at=business_now().replace(tzinfo=None)
+    db.flush()
 
 
 def ensure(db, owner, name, *, reactivate=True):

@@ -8,10 +8,11 @@ const params=source.slice(source.indexOf('function searchParams()'),source.index
 const refresh=source.slice(source.indexOf('async function refresh('),source.indexOf('async function loadEarlier('))
 function harness(request=async()=>({items:[{id:'2'}],hasMore:false})){
  const calls=[],value=v=>({value:v})
- const context={props:{active:true},disposed:false,searchTimer:undefined,controller:undefined,earlierController:undefined,requestVersion:0,
+ const context={props:{active:true},disposed:false,searchTimer:undefined,controller:undefined,earlierController:undefined,requestVersion:0,pendingFilterReset:false,
   loading:value(false),loadingEarlier:value(false),keyword:value('现场'),favoritesOnly:value(true),searchKind:value('media'),searchSender:value('person-a'),searchDates:value(['2026-11-26','2026-11-27']),searchFormats:value(['bold']),searchFiltering:value(true),
   messages:value([{id:'1'}]),replyTo:value(null),pendingNew:value(false),storageReady:value(false),error:value(''),hasEarlier:value(false),
   AbortController,base:'discussions/room',atBottom:()=>true,goBottom:async()=>{},
+  messageFreshness:{invalidate(){},begin:()=>()=>{}},messageScroller:{isLocating:()=>false},
   chatRequest:async(url,options)=>{calls.push({url,params:options.params});return request()},
  }
  context.merge=rows=>context.messages.value.push(...rows)

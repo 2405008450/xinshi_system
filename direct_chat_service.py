@@ -42,10 +42,11 @@ def message_query(db, project_id):
     ).filter(ChatProjectMessage.direct_conversation_id == project_id)
 
 
-def publish(db, project_id, kind='changed', message_id=None):
-    row = db.get(ChatDirectConversation, project_id)
-    ids = [uid for uid in (row.user_low_id, row.user_high_id) if db.get(AppUser, uid).is_active]
-    broadcast_to_users(ids, {'type': 'direct_chat_changed', 'projectId': str(project_id),
+def publish(db, project_id, kind='changed', message_id=None, recipients=None):
+    if recipients is None:
+        row = db.get(ChatDirectConversation, project_id)
+        recipients = [uid for uid in (row.user_low_id, row.user_high_id) if db.get(AppUser, uid).is_active]
+    broadcast_to_users(recipients, {'type': 'direct_chat_changed', 'projectId': str(project_id),
         'kind': kind, 'messageId': str(message_id) if message_id else None})
 
 
@@ -60,7 +61,9 @@ def serialize_many(db, rows, user):
         data = _serialize_message(row, 'direct', favorites.get(row.id), user.id).model_dump()
         data.update(sequence_no=row.sequence_no, client_message_id=row.client_message_id,
             recalled_at=row.recalled_at, recall_label=row.recall_label,
-            can_recall=group_service.can_recall(row, user.id), reply=None)
+            can_recall=group_service.can_recall(row, user.id),
+            edited_at=None if row.recalled_at else row.edited_at,
+            can_edit=group_service.can_edit(row, user.id), reply=None)
         reply = replies.get(row.reply_to_message_id)
         if reply and reply.direct_conversation_id == row.direct_conversation_id:
             data['reply'] = {'id': reply.id, 'sender_name': reply.sender_name,
@@ -75,6 +78,7 @@ def serialize_many(db, rows, user):
 def send_message(db, project_id, user, payload):
     conversation = require_project(db, project_id, user, lock=True)
     other_id = conversation.user_high_id if user.id == conversation.user_low_id else conversation.user_low_id
+    sender_id = user.id
     if not db.get(AppUser, other_id).is_active:
         raise HTTPException(400, '对方账号已停用')
     from chat_mention_recipients import resolve_mentions
@@ -84,6 +88,7 @@ def send_message(db, project_id, user, payload):
         existing = message_query(db, project_id).filter_by(sender_user_id=user.id, client_message_id=payload.client_message_id).first()
         if existing:
             return existing
+    reply = None
     if payload.reply_to_message_id:
         reply = message_query(db, project_id).filter_by(id=payload.reply_to_message_id).first()
         if not reply or reply.recalled_at:
@@ -106,21 +111,39 @@ def send_message(db, project_id, user, payload):
         from chat_topic_service import set_message_topic
         set_message_topic(db, user, message, payload.topic_id)
     db.add_all(ChatProjectMessageAttachment(message_id=message.id, attachment_id=a.id) for a in attachments)
-    from project_chat_crud import _create_chat_mentions, _push_notifications
+    from project_chat_crud import _create_chat_mentions, commit_chat_notifications
     from crud import create_notifications_for_users
     from chat_notification_target import link_notifications
     mentioned = _create_chat_mentions(db,message,user,mentioned_user_ids=mentioned_ids)
     notifications = create_notifications_for_users(db,[person.id for person in mentioned],title='私聊提及提醒',
         content=f'{message.sender_name} 在私聊中 @了你',notification_type='direct_chat_mention',
         related_project_type='direct',related_entity_id=project_id,commit=False) if mentioned else []
+    from chat_message_notifications import ordinary_notifications
+    notifications.extend(ordinary_notifications(db, 'direct', project_id, user, [p.id for p in mentioned], message))
     link_notifications(db,notifications,message.id)
+    reply_settled = False
+    if reply is not None and reply.sender_user_id != user.id:
+        from chat_receipt_read import settle_received
+        settle_received(db, reply, user.id)
+        reply_settled = True
     conversation.last_message_at = stamp
-    for member in db.query(ChatDirectMember).filter_by(conversation_id=project_id):
+    members = db.query(ChatDirectMember).filter_by(conversation_id=project_id).all()
+    for member in members:
         member.hidden_at = None
-    db.commit()
-    _push_notifications(notifications)
-    publish(db, project_id, 'message', message.id)
-    return message_query(db, project_id).filter_by(id=message.id).one()
+    message_id = message.id
+    participants = {sender_id, other_id}
+    live_recipients = {member.user_id for member in members} & {other_id}
+    commit_chat_notifications(db, notifications)
+    publish(db, project_id, 'message', message_id, participants)
+    if reply_settled:
+        from chat_receipt_read import notify_settled
+        notify_settled(user.id, 'direct', project_id)
+    message = message_query(db, project_id).filter_by(id=message_id).one()
+    from project_chat_crud import _broadcast_live_message
+    _broadcast_live_message(db, message, 'direct', participants=live_recipients)
+    from routers.push import queue_push_to_user
+    queue_push_to_user(other_id, '收到一条新消息', '你有一条新的私聊消息，点击查看', '/workbench')
+    return message
 
 
 def recall_message(db, project_id, message_id, user):
@@ -140,7 +163,33 @@ def recall_message(db, project_id, message_id, user):
     message.content = ''; message.content_json = None; message.updated_at = message.recalled_at
     db.query(ChatProjectMessageFavorite).filter_by(message_id=message.id).delete(synchronize_session=False)
     db.query(ChatProjectMessageAcknowledgement).filter_by(message_id=message.id).delete(synchronize_session=False)
+    from chat_message_notifications import settle_notifications
+    settle_notifications(db, 'direct', project_id, message=message)
     db.commit(); publish(db, project_id, 'recall', message.id)
+    return message
+
+
+def edit_message(db, project_id, message_id, user, payload):
+    require_project(db, project_id, user, lock=True)
+    message = message_query(db, project_id).filter_by(id=message_id).with_for_update().populate_existing().first()
+    if not message:
+        raise HTTPException(404, '消息不存在')
+    if message.sender_user_id != user.id:
+        raise HTTPException(403, '不能编辑他人的消息')
+    if message.recalled_at:
+        raise HTTPException(409, '已撤回的消息不能编辑')
+    if not group_service.can_edit(message, user.id):
+        raise HTTPException(403, '只能编辑本人一小时内发送的普通消息')
+    next_content = (payload.content or '').strip()
+    if not next_content and not message.attachment_links:
+        raise HTTPException(422, '消息内容不能为空')
+    if next_content != message.content:
+        stamp = now().replace(tzinfo=None)
+        message.content = next_content
+        message.edited_at = stamp
+        message.updated_at = stamp
+        db.commit()
+        publish(db, project_id, 'edit', message.id)
     return message
 
 

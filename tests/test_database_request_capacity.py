@@ -4,6 +4,46 @@ import pytest
 from database_request_capacity import DatabaseRequestCapacityMiddleware
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize('anyio_backend', ['asyncio'])
+async def test_chat_reads_keep_a_slot_when_background_capacity_is_busy():
+    project_id = '12345678-1234-1234-1234-123456789abc'
+    entered = set()
+    statuses = {}
+    release = anyio.Event()
+
+    async def endpoint(scope, receive, send):
+        name = scope['name']
+        entered.add(name)
+        if name in {'background', 'business'}:
+            await release.wait()
+        await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+
+    middleware = DatabaseRequestCapacityMiddleware(endpoint, limit=4, chat_send_reserve=1,
+        chat_read_reserve=1, chat_background_limit=1, queue_timeout=.1)
+
+    async def invoke(name, method, path):
+        async def send(message):
+            if message['type'] == 'http.response.start':
+                statuses[name] = message['status']
+        await middleware({'type': 'http', 'name': name, 'method': method, 'path': path}, None, send)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(invoke, 'background', 'POST', f'/chat/conversations/discussion/{project_id}/message-stats')
+        tasks.start_soon(invoke, 'business', 'GET', '/workbench')
+        with anyio.fail_after(1):
+            while len(entered) < 2:
+                await anyio.sleep(0)
+            tasks.start_soon(invoke, 'waiting-background', 'GET', f'/chat/conversations/discussion/{project_id}/deadline-context')
+            await invoke('read', 'GET', f'/chat/discussions/{project_id}/messages')
+            await invoke('target', 'GET', f'/chat/mentions/{project_id}/target')
+            await invoke('send', 'POST', f'/chat/discussions/{project_id}/messages')
+            while 'waiting-background' not in statuses:
+                await anyio.sleep(0)
+            assert statuses == {'read': 200, 'target': 200, 'send': 200, 'waiting-background': 503}
+            release.set()
+
+
 def test_concurrent_requests_are_bounded_through_response_cleanup():
     async def check():
         active = 0
@@ -47,20 +87,22 @@ def test_websockets_do_not_hold_http_capacity_and_errors_release_it():
     anyio.run(check)
 
 
-def test_queue_timeout_returns_retryable_error_without_running_endpoint():
+@pytest.mark.parametrize('path', ['/notifications', '/project-chat/attachments/file-id'])
+def test_queue_timeout_returns_retryable_error_without_running_endpoint(path):
     async def check():
         called=[];messages=[]
         async def endpoint(*args):called.append(True)
         async def unused(*args):pass
         async def send(message):messages.append(message)
-        middleware=DatabaseRequestCapacityMiddleware(endpoint,limit=1,queue_timeout=.02)
-        async def blocked():await middleware({'type':'http'},unused,send)
-        async with middleware.capacity:
+        middleware=DatabaseRequestCapacityMiddleware(endpoint,limit=2,transfer_limit=1,queue_timeout=.02)
+        async def blocked():await middleware({'type':'http','path':path},unused,send)
+        capacity=middleware.transfer_capacity if middleware.is_transfer({'path':path}) else middleware.capacity
+        async with capacity:
             async with anyio.create_task_group() as tasks:tasks.start_soon(blocked)
         assert not called
         assert messages[0]['status']==503
         assert (b'retry-after',b'1') in messages[0]['headers']
-        await middleware({'type':'http'},unused,send)
+        await middleware({'type':'http','path':path},unused,send)
         assert called==[True]
     anyio.run(check)
 
@@ -85,4 +127,111 @@ def test_auth_can_run_when_business_capacity_is_full_and_remains_bounded():
                 tasks.start_soon(middleware, {'type': 'http', 'path': '/auth/session'}, unused, send)
         assert messages[-2]['status'] == 503
         assert middleware.auth_capacity.borrowed_tokens == 0
+    anyio.run(check)
+
+
+def test_catalog_surge_leaves_capacity_for_all_four_chat_send_routes():
+    async def check():
+        catalog_started = anyio.Event()
+        all_sends_started = anyio.Event()
+        release = anyio.Event()
+        scopes = {
+            'catalog': ('GET', '/chat/sessions/'),
+            'history': ('GET', '/chat/sessions/history'),
+            'business': ('GET', '/work-items/my'),
+            'direct': ('POST', '/chat/direct/id/messages'),
+            'discussion': ('POST', '/chat/discussions/id/messages'),
+            'translation': ('POST', '/project-chat/id/messages'),
+            'annotation': ('POST', '/project-chat/annotation/id/messages/'),
+        }
+        sends = {'direct', 'discussion', 'translation', 'annotation'}
+        started_sends = set()
+        results = {}
+
+        async def endpoint(scope, receive, send):
+            name = scope['name']
+            if name == 'catalog':
+                catalog_started.set()
+            elif name in sends:
+                started_sends.add(name)
+                if started_sends == sends:
+                    all_sends_started.set()
+            await release.wait()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+
+        async def invoke(name, index=0):
+            method, path = scopes[name]
+
+            async def send(message):
+                if message['type'] == 'http.response.start':
+                    results[name, index] = message
+
+            await middleware({'type': 'http', 'name': name, 'method': method, 'path': path}, None, send)
+
+        middleware = DatabaseRequestCapacityMiddleware(
+            endpoint, limit=5, chat_send_reserve=4, chat_catalog_limit=1, queue_timeout=.05,
+        )
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(invoke, 'catalog')
+            await catalog_started.wait()
+            for index in range(44):
+                tasks.start_soon(invoke, 'history', index)
+            tasks.start_soon(invoke, 'business')
+            for name in sends:
+                tasks.start_soon(invoke, name)
+            with anyio.fail_after(1):
+                await all_sends_started.wait()
+                while len(results) < 45:
+                    await anyio.sleep(.005)
+            release.set()
+
+        assert len(results) == 50
+        assert all(results[name, 0]['status'] == 200 for name in sends | {'catalog'})
+        assert results['business', 0]['status'] == 503
+        assert all(results['history', index]['status'] == 429 for index in range(44))
+        assert (b'retry-after', b'3') in results['history', 0]['headers']
+        assert all(limiter.borrowed_tokens == 0 for limiter in [
+            middleware.capacity, middleware.non_send_capacity, middleware.catalog_capacity,
+        ])
+
+    anyio.run(check)
+
+
+def test_catalog_queue_absorbs_burst_and_preserves_capacity_for_sends():
+    async def check():
+        entered = anyio.Event()
+        release = anyio.Event()
+        results = {}
+
+        async def endpoint(scope, receive, send):
+            if scope['method'] == 'GET':
+                entered.set()
+                await release.wait()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+
+        middleware = DatabaseRequestCapacityMiddleware(endpoint, limit=2, chat_send_reserve=1,
+            chat_catalog_limit=1, chat_catalog_waiters=2, queue_timeout=.5)
+
+        async def invoke(index, method='GET', path='/chat/sessions'):
+            async def send(message):
+                if message['type'] == 'http.response.start':
+                    results[index] = message['status']
+            await middleware({'type': 'http', 'method': method, 'path': path}, None, send)
+
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(invoke, 1)
+            await entered.wait()
+            tasks.start_soon(invoke, 2)
+            tasks.start_soon(invoke, 3)
+            with anyio.fail_after(.4):
+                while middleware.catalog_admission.borrowed_tokens < 3:
+                    await anyio.sleep(0)
+                await invoke(4)
+                await invoke(5, 'POST', '/chat/discussions/id/messages')
+            assert results == {4: 429, 5: 200}
+            release.set()
+
+        assert results == {1: 200, 2: 200, 3: 200, 4: 429, 5: 200}
+        assert middleware.catalog_admission.borrowed_tokens == middleware.catalog_capacity.borrowed_tokens == 0
+
     anyio.run(check)

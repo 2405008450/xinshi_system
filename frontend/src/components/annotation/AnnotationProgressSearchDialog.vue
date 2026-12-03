@@ -70,6 +70,7 @@
             <template v-for="(segment, index) in highlight(row.changeNote)" :key="`${row.id}:${index}`">
               <mark v-if="segment.matched">{{ segment.text }}</mark><span v-else>{{ segment.text }}</span>
             </template>
+            <ScreenshotText :text="row.changeNote" :show-text="false" />
           </div>
           <div class="progress-search-item__meta">
             <el-tag size="small" effect="plain">{{ row.track === 'customer' ? '客户进度' : '项目进度' }}</el-tag>
@@ -120,6 +121,8 @@ import { ElMessage } from 'element-plus'
 import * as annotationOpsApi from '@/api/annotationOps'
 import { formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
 import { defaultProgressSearchRange, isProgressSearchRangeValid, splitKeywordMatches } from '@/utils/annotationProgressSearch'
+import ScreenshotText from '@/components/common/ScreenshotText.vue'
+import { screenshotText } from '@/utils/screenshotReferences'
 
 const props = defineProps({ modelValue: { type: Boolean, default: false } })
 const emit = defineEmits(['update:modelValue', 'open-context', 'closed'])
@@ -135,7 +138,7 @@ const PAGE_SIZE_OPTIONS = [
 const ALL_BATCH_SIZE = 100
 const STATUS_LABELS = {
   initial_consultation: '初步咨询', consultation_no_result: '初步咨询后无结果', resource_sourcing: '资源开拓',
-  resource_sourcing_cancelled: '取消资源开拓', trial_preparation: '试标准备', trial_in_progress: '试标中', trial_submitted: '试标已提交',
+  resource_sourcing_cancelled: '取消资源开拓', assessment_preparation:'准备考核',assessment_in_progress:'考核中',assessment_completed:'考核结束',trial_preparation: '试标准备', trial_in_progress: '试标中', trial_submitted: '试标已提交',
   trial_passed: '试标通过', trial_failed: '试标未通过', trial_partially_passed: '部分试标通过',
   project_in_progress: '项目进行中', sent_to_client: '已发客户', client_feedback: '客户反馈',
   cancelled: '已取消', partially_cancelled: '已部分取消', paused: '暂停', actively_abandoned: '主动放弃', ended: '已结束',
@@ -159,6 +162,7 @@ const allLoadSentinel = ref(null)
 let searchTimer
 let requestController
 let requestId = 0
+let preserveOnNextOpen = false
 let allLoadObserver
 
 const canSearch = computed(() => Boolean(filters.keyword.trim()) && isProgressSearchRangeValid(filters.dateRange))
@@ -171,7 +175,7 @@ const statusType = (value) => ({
   sent_to_client: 'success', client_feedback: 'warning', cancelled: 'danger', partially_cancelled: 'warning',
   paused: 'warning', actively_abandoned: 'danger', ended: 'success',
 }[value] || 'info')
-const highlight = (content) => splitKeywordMatches(content, filters.keyword)
+const highlight = (content) => splitKeywordMatches(screenshotText(content), filters.keyword)
 
 const cancelRequest = () => {
   requestController?.abort()
@@ -282,15 +286,12 @@ const handlePageChange = async () => {
   await requestPage({ mode: viewMode.value })
   resultsRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
-const restoreFilterDefaults = () => {
+const resetSearch = () => {
   clearTimeout(searchTimer)
   filters.keyword = ''
   filters.track = 'all'
   filters.dateRange = defaultProgressSearchRange()
   pagination.page = 1
-}
-const resetSearch = () => {
-  restoreFilterDefaults()
   loadRecent(true)
 }
 const retryLoadAll = () => {
@@ -309,10 +310,19 @@ const setupAllLoadObserver = async () => {
   allLoadObserver.observe(allLoadSentinel.value)
 }
 
+const preserveNextOpen = () => {
+  preserveOnNextOpen = true
+}
+
 watch(() => props.modelValue, (isOpen) => {
   if (!isOpen) {
     allLoadObserver?.disconnect()
-    clearResults()
+    cancelRequest()
+    return
+  }
+  if (preserveOnNextOpen) {
+    preserveOnNextOpen = false
+    setupAllLoadObserver()
     return
   }
   if (filters.keyword.trim()) search(false)
@@ -323,6 +333,8 @@ watch(
   setupAllLoadObserver,
   { flush: 'post' },
 )
+
+defineExpose({ preserveNextOpen })
 
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)

@@ -1,7 +1,6 @@
-"""新增行、展开下拉及控件内部回填不得触发项目窗口；主动选择仍触发。"""
+"""让新增、选择预览和取消保持原值，只在确认类型时打开项目选择。"""
 import json,re
 from urllib.request import urlopen
-from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,expect
 BASE='http://localhost:3000'
 vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',urlopen(BASE+'/src/components/common/AppForm.vue').read().decode()).group(1)
@@ -12,26 +11,27 @@ with sync_playwright() as p:
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.route(re.compile(r'^http://localhost:3000/api/'),lambda r:r.fulfill(content_type='application/json',body='{"items":[],"total":0,"enabled":true}'))
     page.route(BASE+'/report-intent-check',lambda r:r.fulfill(content_type='text/html',body=html));page.goto(BASE+'/report-intent-check')
-    page.evaluate("""() => {let instance=document.querySelector('.el-cascader').__vueParentComponent;while(instance&&instance.type.name!=='ElCascader')instance=instance.parent;window.originalOptions=instance.props.options;}""")
     page.get_by_role('button',name='新增多行',exact=True).click()
     assert len(page.evaluate('window.rows()'))==6
     assert all(not row['display_metadata']['report_types'] for row in page.evaluate('window.rows()')[1:])
     expect(page.get_by_role('dialog')).to_have_count(0)
-    assert page.evaluate("""() => {let instance=document.querySelector('.el-cascader').__vueParentComponent;while(instance&&instance.type.name!=='ElCascader')instance=instance.parent;return instance.props.options===window.originalOptions;}""")
-    control=page.locator('.el-cascader').nth(1);control.click()
-    # 模拟选项重建时由控件发出的值回填；刚打开下拉不应获得选择授权。
-    control.evaluate("""element=>{let instance=element.__vueParentComponent;while(instance&&instance.type.name!=='ElCascader')instance=instance.parent;instance.emit('update:modelValue',['开发工作']);}""")
-    page.wait_for_timeout(150);expect(page.get_by_role('dialog')).to_have_count(0)
-    assert page.evaluate('window.rows()')[1]['display_metadata']['report_types']==[]
-    control.locator('.el-cascader__search-input').fill('开发工作')
-    page.locator('.el-cascader__suggestion-item').filter(has_text=re.compile('^开发工作$')).click()
-    picker=page.get_by_role('dialog',name='开发工作 · 搜索技术开发任务',exact=True);expect(picker).to_be_visible()
-    picker.get_by_role('button',name='关闭',exact=True).click();expect(picker).not_to_be_visible()
-    # 上一次真实选择只能消费一次，随后同一控件的内部更新也不能冒充选择。
-    control.evaluate("""element=>{let instance=element.__vueParentComponent;while(instance&&instance.type.name!=='ElCascader')instance=instance.parent;instance.emit('update:modelValue',['笔译项目']);}""")
+    control=page.locator('.report-type-trigger').nth(1)
+    popover=page.locator('.report-type-selector-popover:visible')
+    development='开发工作'
+    for action in ('取消', '确认选择'):
+        control.click()
+        popover.get_by_role('textbox',name='跨级搜索任务类型').fill(development)
+        popover.get_by_role('checkbox',name=development,exact=True).locator('..').click()
+        expect(page.get_by_role('dialog')).to_have_count(0)
+        assert page.evaluate('window.rows()')[1]['display_metadata']['report_types']==[]
+        popover.get_by_role('button',name=action,exact=True).click()
+    picker=page.get_by_role('dialog',name='开发工作 · 搜索技术开发任务',exact=True)
+    expect(picker).to_be_visible()
+    picker.get_by_role('button',name='关闭',exact=True).click()
+    expect(picker).not_to_be_visible()
+    assert page.evaluate('window.rows()')[1]['display_metadata']['report_types']==[development]
+    page.get_by_role('button',name='＋ 新增一行',exact=True).click()
     expect(page.get_by_role('dialog')).to_have_count(0)
-    assert page.evaluate('window.rows()')[1]['display_metadata']['report_types']==['开发工作']
-    page.get_by_role('button',name='＋ 新增一行',exact=True).click();expect(page.get_by_role('dialog')).to_have_count(0)
     assert len(page.evaluate('window.rows()'))==7 and page.evaluate('window.rows()')[-1]['display_metadata']['report_types']==[]
     assert not errors,errors;browser.close()
-print('PASS: blank single/bulk rows, stable options, passive internal updates rejected, explicit development selection, one-shot selection intent')
+print('PASS: blank single and bulk rows, preview and cancel preserve values, confirm opens the development picker once')

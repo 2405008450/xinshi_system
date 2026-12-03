@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
 const source=readFileSync(new URL('../src/components/chat/ChatFavoriteRecovery.vue',import.meta.url),'utf8')
-const script=source.split('<script setup>')[1].split('</script>')[0].replace(/^import .*\n/gm,'')
+const script=source.split('<script setup>')[1].split('</script>')[0].replace(/\r\n/g,'\n').replace(/^import .*\n/gm,'')
 function model(request){
   const events=[]
   const instance=runInNewContext(script+';({load,restore,restoreAll,selected,failures,page,items,total,error})',{

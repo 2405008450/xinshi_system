@@ -8,14 +8,16 @@
         {{row[field]||'查看'+label}}
       </button>
     </template>
-    <div v-loading="loading" class="project-task-content">
-      <el-alert v-if="error" :title="error" type="error" :closable="false">
-        <el-button link type="primary" @click="load">重新加载</el-button>
-      </el-alert>
-      <InlineTextField v-else :model-value="current[field]" :editable="editable&&!loading" :label="label" multiline
-        :save-field="save" @conflict="load" @editing-change="editing=$event" />
+    <div>
+      <div v-loading="loading" class="project-task-content">
+        <el-alert v-if="error" :title="error" type="error" :closable="false">
+          <el-button link type="primary" @click="load">重新加载</el-button>
+        </el-alert>
+        <InlineTextField v-else :model-value="current[field]" :editable="editable&&!loading" :label="label" multiline
+          :save-field="save" @conflict="load" @editing-change="editing=$event" />
+      </div>
+      <div class="project-task-footer"><el-button size="small" @click="close">关闭</el-button></div>
     </div>
-    <div class="project-task-footer"><el-button size="small" @click="close">关闭</el-button></div>
   </el-popover>
 </template>
 

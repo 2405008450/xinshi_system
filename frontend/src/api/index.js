@@ -1,3 +1,5 @@
+import { invalidateOptionCache } from '@/utils/optionCache'
+import { clearListResults } from '@/utils/listResultCache'
 import axios from 'axios'
 import { decodeBlobApiError, normalizeApiError } from '@/utils/errorMessages'
 import { clearAuthSession } from '@/utils/authSession'
@@ -6,6 +8,7 @@ import { screenshotIds, screenshotGrantHeaders, rememberScreenshotGrant } from '
 import {draftSubmitSnapshot,completeDraftSubmit} from '@/utils/autoDrafts'
 import {rememberSavedRead,savedReadPromise} from '@/utils/savedDataRegistry'
 import {numberLeaseHeaders} from '@/utils/businessNumberLeases'
+import { retryDelayMs, withRetryMark } from '@/utils/requestRetry'
 import { createLocalRequestQueue } from '@/utils/localRequestQueue'
 import { captureUnsavedSave, completeUnsavedSave } from '@/utils/windowUnsavedState'
 
@@ -47,6 +50,7 @@ api.interceptors.request.use(
 // 响应拦截器
 api.interceptors.response.use(
   response => {
+    if (['post', 'put', 'patch', 'delete'].includes(response.config?.method) && !response.config?.url?.endsWith('/language-reserves/lookup')) { clearListResults(); invalidateOptionCache() }
     completeUnsavedSave(response.config?.windowUnsavedSubmission,response.data)
     completeDraftSubmit(response.config?.autoDraftSubmission)
     rememberScreenshotGrant(response)
@@ -56,6 +60,15 @@ api.interceptors.response.use(
     try{return rememberSavedRead(response)}catch{return response.data}
   },
   async error => {
+    // 服务繁忙（503）或网关瞬断时，幂等 GET 自动重试一次，用户无需手动刷新。
+    const retryDelay = retryDelayMs(error)
+    if (retryDelay != null) {
+      return new Promise(resolve => setTimeout(resolve, retryDelay)).then(() => {
+        if (error.config.signal?.aborted) return Promise.reject(normalizeApiError(error))
+        return api.request(withRetryMark(error.config))
+      })
+    }
+    if ([401, 403].includes(error.response?.status)) clearListResults()
     await decodeBlobApiError(error)
     const detail=error.response?.data?.detail
     if(detail?.code==='attachment_cloud_login_required'&&String(error.config?.method).toLowerCase()==='get'&&!error.config?.cloudAttachmentRetried){

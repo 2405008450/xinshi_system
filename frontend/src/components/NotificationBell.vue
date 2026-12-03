@@ -38,6 +38,7 @@
           </div>
           <div class="desktop-notification-card__description">{{ desktopStatus.description }}</div>
         </div>
+        <el-button v-if="desktopNotificationState.enabled" size="small" @click="handleTestDesktopNotification">发送测试通知</el-button>
         <el-button
           v-if="desktopStatus.action === 'enable'"
           size="small"
@@ -65,6 +66,7 @@
         </el-button>
       </div>
 
+      <p v-if="desktopTestStatus" class="notification-panel__hint" role="status">{{ desktopTestStatus }}</p>
       <NotificationQueryFilters :feed="systemFeed" /><p v-if="systemFeed.error.value" role="alert">{{systemFeed.error.value}}</p>
       <el-scrollbar max-height="300px" v-loading="systemFeed.loading.value">
         <div v-if="systemFeed.items.value.length" class="notification-list">
@@ -99,7 +101,6 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import NotificationQueryFilters from './common/NotificationQueryFilters.vue'
 import {useChatRequestNotifications} from '@/composables/useChatRequestNotifications'
-const systemFeed=useChatRequestNotifications({channel:'system'})
 import { useDesktopHeartbeat } from '@/composables/useDesktopHeartbeat'
 useDesktopHeartbeat()
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -128,6 +129,8 @@ import {
   markNotificationRead,
 } from '../api/notifications'
 import { closeSocket, ensureConnected, subscribe } from '@/utils/realtimeSocket'
+import { createVisiblePolling } from '@/utils/visiblePolling'
+import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import {
   disableDesktopNotifications,
   enableDesktopNotifications,
@@ -142,18 +145,25 @@ const notifications = ref([])
 const unreadCount = ref(0)
 const badgeTotal = computed(() => unreadCount.value)
 const popoverVisible = ref(false)
+const systemFeed = useChatRequestNotifications({ channel: 'system', active: popoverVisible, trackUnread: ref(false) })
 const receivedVisible = ref(false)
 const permissionRequesting = ref(false)
+const desktopTestStatus = ref('')
 const desktopNotificationState = ref(getDesktopNotificationState())
-let notificationPollTimer = null
 let notificationPollInFlight = false
+let unreadRevision = 0
 let unsubscribeNotification = null
 let unsubscribeSnapshot = null
+let unsubscribeConnected = null
+let disposed = false
 
 const seenNotificationIds = new Set()
 const readingNotificationIds = new Set()
 const MAX_SEEN_NOTIFICATIONS = 200
-const NOTIFICATION_POLL_INTERVAL_MS = 10 * 1000
+// 推送为主通道，轮询只补偿局域网与云端后端互不同步的通知；隐藏页面放慢，保留桌面提醒能力。
+const NOTIFICATION_POLL_INTERVAL_MS = 30 * 1000
+const NOTIFICATION_HIDDEN_POLL_INTERVAL_MS = 120 * 1000
+const NOTIFICATION_LIST_LIMIT = 10
 
 const desktopStatus = computed(() => {
   const state = desktopNotificationState.value
@@ -167,12 +177,12 @@ const desktopStatus = computed(() => {
     return { type: 'denied', title: '桌面通知已被拒绝', description: '请在浏览器的网站权限中改为允许。', action: 'help' }
   }
   if (state.enabled) {
-    return { type: 'enabled', title: '桌面通知已启用', description: '新通知将显示在 Windows 通知中心。', action: 'disable' }
+    return { type: 'enabled', title: '桌面通知已启用', description: '已允许业务和聊天桌面提醒，可发送测试通知验证显示效果。', action: 'disable' }
   }
   return {
     type: 'disabled',
     title: '桌面通知未启用',
-    description: state.permission === 'granted' ? '浏览器已授权，可随时重新启用。' : '启用后，网页最小化时也能及时看到提醒。',
+    description: state.permission === 'granted' ? '浏览器已授权，可随时重新启用业务和聊天桌面提醒。' : '启用业务和聊天桌面提醒，网页保持打开时有效。',
     action: 'enable',
   }
 })
@@ -203,13 +213,20 @@ const loadNotifications = async () => {
 }
 
 const loadUnreadCount = async () => {
+  const token = localStorage.getItem('token')
+  if (!token) return
+  const revision = unreadRevision
   try {
     const data = await getUnreadNotificationCount({ channel: 'system' })
-    unreadCount.value = Number(data?.count || 0)
+    if (disposed || token !== localStorage.getItem('token')) return
+    if (revision === unreadRevision) unreadCount.value = Number(data?.count || 0)
+    else scheduleUnreadCount()
   } catch (error) {
     console.error('加载未读数失败', error)
   }
 }
+const unreadRefresh = createCoalescedRefresh(loadUnreadCount)
+const scheduleUnreadCount = () => { void unreadRefresh.schedule() }
 
 const upsertNotification = (notification) => {
   const current = notifications.value.filter((item) => item.id !== notification.id)
@@ -227,7 +244,10 @@ const markItemRead = async (item, showError = false) => {
     window.dispatchEvent(new CustomEvent('business-notifications-changed'))
     const listItem = notifications.value.find((candidate) => String(candidate.id) === id)
     if (listItem) listItem.is_read = true
-    if (isSystemNotification(item)) unreadCount.value = Math.max(0, unreadCount.value - 1)
+    if (isSystemNotification(item)) {
+      ++unreadRevision
+      unreadCount.value = Math.max(0, unreadCount.value - 1)
+    }
     return true
   } catch (error) {
     console.error('标记通知已读失败', error)
@@ -262,12 +282,21 @@ function openReceivedNotifications() {
   receivedVisible.value = true
 }
 async function openReceivedTarget(item) {
-  if (!hasNotificationTarget(item) || !await markItemRead(item, true)) return
+  if (!hasNotificationTarget(item)) return
   receivedVisible.value = false
-  try { await navigateToNotification(item) }
+  try { await openNotificationAndMarkRead(item, true) }
   catch (error) {
     receivedVisible.value = true
     ElMessage.error(getLocalizedErrorMessage(error, '无法打开关联业务'))
+  }
+}
+async function openNotificationAndMarkRead(item, showError) {
+  const opening = ElMessage({ type: 'info', message: '正在打开通知目标…', duration: 0 })
+  try {
+    await navigateToNotification(item)
+    void markItemRead(item, showError)
+  } finally {
+    opening.close()
   }
 }
 const navigateToNotification = async (item) => {
@@ -309,10 +338,9 @@ const navigateToNotification = async (item) => {
 const activateNotification = async (item, showError = false) => {
   notificationAcknowledgements.acknowledge(item.id)
   window.focus()
-  await markItemRead(item, showError)
   try {
     popoverVisible.value = false
-    await navigateToNotification(item)
+    await openNotificationAndMarkRead(item, showError)
   } catch (error) {
     console.error('跳转通知目标失败', error)
     popoverVisible.value = true
@@ -327,16 +355,24 @@ const displayIncomingNotification = (notification) => {
 
 // WebSocket 连接只在当前后端进程内生效。轮询用于补偿局域网与云端后端之间的通知同步。
 const pollNotifications = async () => {
-  if (notificationPollInFlight || !localStorage.getItem('token')) return
+  const token = localStorage.getItem('token')
+  if (notificationPollInFlight || !token) return
 
   notificationPollInFlight = true
+  const revision = unreadRevision
   try {
-    const data = await getNotifications({ limit: 10, channel: 'system' })
+    const data = await getNotifications({ limit: NOTIFICATION_LIST_LIMIT, channel: 'system' })
+    if (disposed || token !== localStorage.getItem('token')) return
     const latestNotifications = Array.isArray(data) ? data.filter(isSystemNotification) : []
     const incomingNotifications = latestNotifications.filter((item) => rememberNotification(item.id))
 
     notifications.value = latestNotifications
-    await loadUnreadCount()
+    // 列表未满一页时已包含全部系统通知（含已读），未读数可直接得出，省去一次数据库往返。
+    if (revision === unreadRevision && Array.isArray(data) && data.length < NOTIFICATION_LIST_LIMIT) {
+      unreadCount.value = latestNotifications.filter((item) => !item.is_read).length
+    } else {
+      scheduleUnreadCount()
+    }
     if (!incomingNotifications.length) return
     // 接口按时间倒序返回；按正序弹出，避免多条提醒遮挡时顺序颠倒。
     incomingNotifications.slice().reverse().forEach(displayIncomingNotification)
@@ -347,24 +383,27 @@ const pollNotifications = async () => {
   }
 }
 
+const notificationPolling = createVisiblePolling({
+  task: pollNotifications,
+  visibleMs: NOTIFICATION_POLL_INTERVAL_MS,
+  hiddenMs: NOTIFICATION_HIDDEN_POLL_INTERVAL_MS,
+})
+
 const startNotificationPolling = () => {
-  if (notificationPollTimer) window.clearInterval(notificationPollTimer)
-  notificationPollTimer = window.setInterval(pollNotifications, NOTIFICATION_POLL_INTERVAL_MS)
+  notificationPolling.stop()
+  notificationPolling.start()
 }
 
-const stopNotificationPolling = () => {
-  if (!notificationPollTimer) return
-  window.clearInterval(notificationPollTimer)
-  notificationPollTimer = null
-}
+const stopNotificationPolling = () => notificationPolling.stop()
 
 // 旧快照的 business 数量含会话业务通知，不能用于系统铃铛。
-const handleSocketSnapshot = () => { loadUnreadCount() }
+const handleSocketSnapshot = scheduleUnreadCount
 
 const handleSocketNotification = (payload) => {
   const notification = payload?.notification
   if (!notification || !isSystemNotification(notification) || !rememberNotification(notification.id)) return
   upsertNotification(notification)
+  ++unreadRevision
   unreadCount.value += notification.is_read ? 0 : 1
   if (notification.notification_type === 'workflow_handover_pending') {
     window.dispatchEvent(new CustomEvent('workflow-handover-pending'))
@@ -375,10 +414,9 @@ const handleSocketNotification = (payload) => {
   displayIncomingNotification(notification)
 }
 
-const handlePopoverShow = () => { systemFeed.pageChanged(); systemFeed.refreshOptions()
+const handlePopoverShow = () => {
   syncDesktopNotificationState()
-  loadNotifications()
-  loadUnreadCount()
+  scheduleUnreadCount()
 }
 
 const handleNotificationClick = (item) => activateNotification(item, true)
@@ -414,6 +452,16 @@ const handleEnableDesktopNotifications = async () => {
   }
 }
 
+const handleTestDesktopNotification = () => {
+  syncDesktopNotificationState()
+  desktopTestStatus.value = '已发起测试，等待浏览器展示反馈；若未看到，请检查 Windows 通知设置。'
+  const sent = showDesktopNotification({ id: `desktop-test-${crypto.randomUUID()}`, title: '新时系统测试通知', content: '业务和聊天桌面提醒使用同一通知通道。' }, undefined, {
+    onShow: () => { desktopTestStatus.value = '浏览器报告展示成功；请确认 Windows 中实际看到了通知。' },
+    onError: () => { desktopTestStatus.value = '测试失败，请检查浏览器网站权限和 Windows 通知设置。' },
+  })
+  if (!sent) desktopTestStatus.value = '测试未发起，请先允许并启用桌面通知，再检查浏览器和 Windows 通知设置。'
+}
+
 const handleDisableDesktopNotifications = () => {
   desktopNotificationState.value = disableDesktopNotifications()
   ElMessage.success('已关闭本系统的桌面通知')
@@ -424,6 +472,7 @@ const handleMarkAllRead = async () => {
     await markAllNotificationsRead({ channel: 'system' })
     for (const id of notifications.value.map(item => item.id)) notificationAcknowledgements.acknowledge(id)
     notifications.value = notifications.value.map((item) => ({ ...item, is_read: true }))
+    ++unreadRevision
     unreadCount.value = 0
     window.dispatchEvent(new CustomEvent('business-notifications-changed'))
   } catch (error) {
@@ -434,21 +483,27 @@ const handleMarkAllRead = async () => {
 onMounted(() => {
   syncDesktopNotificationState()
   loadNotifications()
-  loadUnreadCount()
+  scheduleUnreadCount()
   unsubscribeSnapshot = subscribe('snapshot', handleSocketSnapshot)
   unsubscribeNotification = subscribe('notification', handleSocketNotification)
+  // 推送重连期间可能漏掉通知；重连成功后补查一次（15 秒内已查过则合并）。
+  const mountedAt = Date.now()
+  unsubscribeConnected = subscribe('connected', () => { if (Date.now() - mountedAt > 5000) void notificationPolling.trigger(false) })
   ensureConnected()
   startNotificationPolling()
-  window.addEventListener('business-notifications-changed', handlePopoverShow)
+  window.addEventListener('business-notifications-changed', scheduleUnreadCount)
   window.addEventListener('focus', syncDesktopNotificationState)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('business-notifications-changed', handlePopoverShow)
+  disposed = true
+  window.removeEventListener('business-notifications-changed', scheduleUnreadCount)
   unsubscribeSnapshot?.()
   unsubscribeNotification?.()
+  unsubscribeConnected?.()
   closeSocket()
   stopNotificationPolling()
+  unreadRefresh.stop()
   window.removeEventListener('focus', syncDesktopNotificationState)
 })
 

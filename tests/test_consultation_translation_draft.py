@@ -114,6 +114,8 @@ def test_confirmation_converts_once_and_retry_does_not_overwrite_project(case,mo
     assert repeated.customer_requirement_professional=='正式项目后续修改'
     assert db.query(TranslationProject).count()==1
     from routers.consultations import CreateConfirmedConsultationRequest,create_confirmed_consultation
+    from consultation_work_report import mark_pending
+    mark_pending(consultation, user)
     consultation.idempotency_key='consultation-retry-key';db.commit()
     monkeypatch.setattr('routers.consultations._send_confirmation_deliveries',lambda *args:(None,None,[]))
     body=CreateConfirmedConsultationRequest(consultation={'client_id':str(client.id),'contact_name':'联系人','consultation_type':'笔译项目','consultation_method':'email','client_source':'邮件','consultation_description':'需求'},confirmation=fields)

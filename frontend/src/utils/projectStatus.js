@@ -1,3 +1,5 @@
+import { isBlankFilter, isBlankValue } from './listFieldFilters.js'
+
 const TRANSLATION_STATUS_ALIASES = {
   '简单需求': 'simple_requirement',
   '原文件+简单需求': 'source_file_simple_requirement',
@@ -54,6 +56,7 @@ export const PROJECT_STATUS_OPTIONS = {
     { value: 'settled', label: '已结款' },
   ],
   annotation: [
+    {value:"assessment_preparation",label:"准备考核"},{value:"assessment_in_progress",label:"考核中"},{value:"assessment_completed",label:"考核结束"},
     { value: 'initial_consultation', label: '初步咨询' },
     { value: 'consultation_no_result', label: '初步咨询后无结果' },
     { value: 'resource_sourcing', label: '资源开拓' },
@@ -163,6 +166,7 @@ export function normalizeProjectStatus(projectType, status) {
 
 export function filterTranslationSubOrdersByStatus(subOrders, selectedStatuses) {
   if (!Array.isArray(subOrders)) return []
+  if (isBlankFilter(selectedStatuses)) return subOrders.filter(subOrder => isBlankValue(subOrder?.status))
 
   const statusValues = Array.isArray(selectedStatuses)
     ? selectedStatuses

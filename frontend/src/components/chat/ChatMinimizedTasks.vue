@@ -10,11 +10,11 @@
     </div>
    </div>
   </div>
-  <el-popover v-if="hidden.length" v-model:visible="foldedVisible" trigger="click" placement="top-end" :width="360" :z-index="zIndex+10" popper-class="chat-folded-tasks">
+  <el-popover v-if="hidden.length" title="折叠会话" v-model:visible="foldedVisible" trigger="click" placement="top-end" :width="360" :z-index="zIndex+10" popper-class="chat-folded-tasks">
    <template #reference><button class="task-toggle">折叠会话（{{hidden.length}}）</button></template>
    <div class="folded-list"><div v-for="task in [...hidden].reverse()" :key="task.id"><button :title="task.title" @click="restore(task.id)">{{task.title}} <b v-if="task.mentionUnread" class="task-unread">{{task.mentionUnread>99?'99+':task.mentionUnread}}</b></button><button :aria-label="`关闭会话条 ${task.title}`" @click.stop="$emit('close',task.id)">×</button></div></div>
   </el-popover>
-  <el-popover trigger="click" placement="top-end" :width="240" :z-index="zIndex+10">
+  <el-popover title="显示方式" trigger="click" placement="top-end" :width="240" :z-index="zIndex+10">
    <template #reference><button class="task-toggle" aria-label="最小化会话显示方式">显示方式</button></template>
    <div class="task-display-options"><div class="task-appearance"><strong>会话条出现时机</strong><el-radio-group :model-value="appearance" aria-label="会话条出现时机" @change="value=>$emit('appearance',value)"><el-radio value="manual">点击最小化后出现（默认）</el-radio><el-radio value="open">打开聊天时出现</el-radio></el-radio-group></div><el-radio-group :model-value="mode" @change="value=>$emit('display',value,keepCount)"><el-radio value="expanded">全部铺开</el-radio><el-radio value="collapsed">完全折叠</el-radio><el-radio value="partial">部分折叠（三条重叠）</el-radio></el-radio-group><label>最多打开<el-select :popper-style="{zIndex:zIndex+20}" :model-value="keepCount" aria-label="最多打开会话条数" @change="value=>$emit('display',mode,value)"><el-option v-for="n in 10" :key="n" :value="n" :label="`${n} 条`"/></el-select></label><el-button type="danger" plain size="small" class="task-close-all" @click="$emit('close-all')">关闭全部</el-button></div>
   </el-popover>

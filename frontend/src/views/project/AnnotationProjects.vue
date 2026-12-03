@@ -1,5 +1,5 @@
 <template>
-  <el-card class="common-page-card annotation-card compact-list-card" :style="progressOnly || createOnly || editorOnly ? {display:'none'} : undefined">
+  <el-card class="common-page-card annotation-card compact-list-card" :class="{'viewport-list-card':!progressOnly && !createOnly && !editorOnly}" :style="progressOnly || createOnly || editorOnly ? {display:'none'} : undefined">
     <template #header>
       <div class="card-header">
         <span>{{ props.orderScope === 'child' ? (effectiveOrderScope === 'grandchild' ? '标注三级订单管理' : '标注子订单管理') : '标注项目管理' }}</span>
@@ -27,36 +27,41 @@
       </div>
     </template>
 
-    <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form">
-      <div class="annotation-search-toolbar">
-        <div class="project-list-primary-filters">
-          <el-form-item v-if="props.orderScope === 'child'" :label="effectiveOrderScope === 'grandchild' ? '子订单' : '订单'"><el-select v-model="parentFilterId" filterable remote clearable :remote-method="searchParentFilters" style="width:250px" @change="handleSearch"><el-option v-for="parent in parentFilterOptions" :key="parent.id" :value="parent.id" :label="`${parent.orderNo} · ${parent.projectName || ''}`" /></el-select></el-form-item>
-          <el-form-item label="关键词" class="project-list-keyword-filter">
-            <el-input
-              v-model="searchForm.keyword"
-              placeholder="订单号、项目名称、类型/状态、客户/联系人等"
-              clearable
-              @input="handleTextSearch"
-              @keyup.enter="handleSearch"
-            />
-          </el-form-item>
-        </div>
-        <el-form-item class="annotation-search-actions">
-          <el-button type="primary" @click="handleSearch">查询</el-button>
-          <el-button @click="resetSearch">重置</el-button>
-          <el-button :type="progressSortActive ? 'primary' : 'default'" plain @click="toggleProgressSort">
-            {{ progressSortActive ? '恢复订单号排序' : '按最新进度排序' }}
-          </el-button>
-          <AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" popper-class="annotation-advanced-popover" @clear="clearAdvanced" @reset="resetSearch">
-            <CompactFilterGrid :fields="annotationAdvancedFilterFields" :model="searchForm" @update="updateConfiguredFilter" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" />
-          </AdvancedFilterPopover>
+    <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form project-list-search-form">
+      <div class="project-list-primary-filters">
+        <el-form-item v-if="props.orderScope === 'child'" :label="effectiveOrderScope === 'grandchild' ? '子订单' : '订单'" class="project-list-parent-filter"><el-select v-model="parentFilterId" filterable remote clearable :remote-method="searchParentFilters" @change="handleSearch"><el-option v-for="parent in parentFilterOptions" :key="parent.id" :value="parent.id" :label="`${parent.orderNo} · ${parent.projectName || ''}`" /></el-select></el-form-item>
+        <el-form-item label="关键词" class="project-list-keyword-filter">
+          <el-input
+            v-model="searchForm.keyword"
+            placeholder="订单号、项目名称、类型/状态、客户/联系人等"
+            clearable
+            @input="handleTextSearch"
+            @keyup.enter="handleSearch"
+          />
+        </el-form-item>
+        <el-form-item label="项目进度" class="project-list-status-filter">
+          <ListFilterSelect v-model="searchForm.projectStatus" collapse-tags :max-collapse-tags="1" clearable placeholder="全部" @change="handleSearch">
+            <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </ListFilterSelect>
         </el-form-item>
       </div>
+      <el-form-item class="project-list-search-actions">
+        <el-button type="primary" @click="handleSearch">查询</el-button>
+        <el-button @click="resetSearch">重置</el-button>
+        <el-button :type="progressSortActive ? 'primary' : 'default'" plain :title="progressSortActive ? '当前按最新进度排序，点击恢复订单号排序' : '点击按最新进度排序'" @click="toggleProgressSort">
+          最新进度排序
+        </el-button>
+        <AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" popper-class="annotation-advanced-popover" @clear="clearAdvanced" @reset="resetSearch">
+          <CompactFilterGrid :fields="annotationAdvancedFilterFields" :model="searchForm" @update="updateConfiguredFilter" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" />
+        </AdvancedFilterPopover>
+      </el-form-item>
     </AppForm>
 
-    <CollapsibleHint v-if="capabilitiesLoaded && !supportsGrandchildOrders"><el-alert  title="当前后端尚未启用三级订单、片区和字段继承；订单、子订单仍可正常使用。" type="info" :closable="false" show-icon /></CollapsibleHint>
-    <CollapsibleHint v-if="capabilitiesLoaded && !supportsLanguageRegions"><el-alert  title="当前后端尚未启用语种地区，暂不能录入城市、区县、街道；其他项目字段仍可正常使用。" type="info" :closable="false" show-icon /></CollapsibleHint>
-    <AnnotationOrderTable :column-settings-key="props.orderScope === 'child' ? 'annotation-child-orders' : 'annotation-projects'" :conversation-picker="props.conversationPicker" :picker-action-label="props.pickerActionLabel" ref="projectTableRef" :supports-grandchild-orders="supportsGrandchildOrders" :rows="tableData" :columns="visibleTableColumns" :editable="canWrite" :delete-mode="deleteMode" :revision="childRevision" :area-ids="supportsGrandchildOrders ? searchForm.areaIds : []" :row-class="projectRowClass" v-loading="loading" class="annotation-table" @selection-change="handleDeleteSelectionChange" @create="openChildCreate" @manage="row => goChildManagement(row.id, row.orderLevel)" @updated="handleOrderUpdated">
+    <CollapsibleHint v-if="capabilitiesLoaded && !supportsGrandchildOrders"><el-alert title="当前后端尚未启用三级订单、片区和字段继承；订单、子订单仍可正常使用。" type="info" :closable="false" show-icon /></CollapsibleHint>
+    <CollapsibleHint v-if="capabilitiesLoaded && !supportsLanguageRegions"><el-alert title="当前后端尚未启用语种地区，暂不能录入城市、区县、街道；其他项目字段仍可正常使用。" type="info" :closable="false" show-icon /></CollapsibleHint>
+    <div class="viewport-list-table">
+    <span v-if="listRefreshing" role="status">更新中…</span>
+    <AnnotationOrderTable :column-settings-key="props.orderScope === 'child' ? 'annotation-child-orders' : 'annotation-projects'" :conversation-picker="props.conversationPicker" :picker-action-label="props.pickerActionLabel" ref="projectTableRef" :supports-grandchild-orders="supportsGrandchildOrders" :rows="tableData" :columns="visibleTableColumns" :page-offset="(pagination.page - 1) * pagination.limit" :editable="canWrite" :delete-mode="deleteMode" :revision="childRevision" :area-ids="supportsGrandchildOrders ? searchForm.areaIds : []" :row-class="projectRowClass" v-loading="loading" class="annotation-table" @selection-change="handleDeleteSelectionChange" @create="openChildCreate" @manage="row => goChildManagement(row.id, row.orderLevel)" @updated="handleOrderUpdated">
       <template #header="{ column }">
           <AnnotationRegionColumnHeader v-if="column.key === 'regionSummary'" v-model:level="regionDisplayLevel" :definition="regionFilterDefinition" :model="searchForm" @update-field="(key,value)=>searchForm[key]=value" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" @clear="handleSearch" />
           <ConfiguredColumnHeaderFilter v-else-if="headerFilterDefinition(column.key)" :definition="headerFilterDefinition(column.key)" :model-value="searchForm[headerFilterDefinition(column.key).key]" @update:model-value="searchForm[headerFilterDefinition(column.key).key]=$event" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" @clear="handleSearch">
@@ -72,8 +77,9 @@
             <div v-if="row.childProgressCount > 0" class="order-cell-progress-read"><AnnotationChildProgressNotice :project-id="row.id" :count="row.childProgressCount || 0" :record-keys="row.childProgressKeys || []" :has-children="row.childCount > 0" /></div>
             <div class="order-cell-secondary">
               <el-tag v-if="row.parentProjectId" size="small" type="warning">{{ row.orderLevel === 2 ? '三级订单' : '子订单' }}</el-tag>
-              <el-button v-if="row.orderLevel < (supportsGrandchildOrders ? 2 : 1)" link type="primary" @click="props.conversationPicker ? toggle() : goChildManagement(row.id, row.orderLevel)">{{ row.orderLevel === 1 ? '三级订单' : '子订单' }} {{ row.childCount || 0 }}</el-button>
+              <el-button v-if="row.orderLevel < (supportsGrandchildOrders ? 2 : 1) && (!props.conversationPicker || Number(row.childCount) > 0)" link type="primary" @click="props.conversationPicker ? toggle() : goChildManagement(row.id, row.orderLevel)">{{ row.orderLevel === 1 ? '三级订单' : '子订单' }}{{ Number(row.childCount) > 0 ? ` ${row.childCount}` : '管理' }}</el-button>
               <AnnotationMaterialPopover :project-id="row.id" />
+              <PathActionButtons class="annotation-copy-path" :show-open="false" @copy="copyProjectPath(row)" />
             </div>
           </div>
         </template>
@@ -205,11 +211,12 @@
           </div>
         </template>
     </AnnotationOrderTable>
+    </div>
 
-    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" class="pagination" @size-change="handlePageSizeChange" @current-change="handlePageChange" />
+    <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :total="pagination.total" :page-sizes="[10, 20, 50]" :layout="isMobile ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'" :small="isMobile" :pager-count="isMobile ? 5 : 7" class="pagination" @size-change="handlePageSizeChange" @current-change="handlePageChange" />
 
     <AnnotationProgressSearchDialog
-
+      ref="progressSearchDialogRef"
       v-model="progressSearchVisible"
       @open-context="queueProgressSearchContext"
       @closed="openQueuedProgressContext"
@@ -253,7 +260,7 @@
             <el-col :xs="24" :sm="12">
               <el-form-item label="项目状态" prop="projectStatus">
                 <el-select v-model="statusForm.projectStatus" :validate-event="!progressBusy && entryTrack === 'project'" :loading="statusEntryMode === 'progress' && progressLoading" style="width:100%" @change="handleProgressStatusSelect">
-                  <el-option v-for="item in availableEntryStatusOptions" :key="item.value" :label="item.label" :value="item.value"  />
+                  <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
                 </el-select>
                 <div v-if="selectedProgressStageKey" class="progress-status-hint">正在补充所选流程节点，不改变当前状态；重新选择下拉状态可切换状态。</div>
                 <div v-else class="progress-status-hint">状态不变时追加进度，选择新状态时一并更新项目状态。</div>
@@ -261,7 +268,7 @@
             </el-col>
             <el-col :xs="24" :sm="12">
               <el-form-item label="节点时间" prop="effectiveOn">
-                <el-date-picker v-model="statusForm.effectiveOn" :validate-event="!progressBusy && entryTrack === 'project'" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" />
+                <el-date-picker v-model="statusForm.effectiveOn" :validate-event="!progressBusy && entryTrack === 'project'" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" :show-now="true" :show-confirm="true" :show-footer="true" />
               </el-form-item>
             </el-col>
           </el-row>
@@ -332,7 +339,7 @@
             >
               <span class="progress-child-dot" />
               <div class="progress-child-content">
-                <CollapsibleHint><div class="progress-child-note">{{ child.isDeleted || child.noteDeleted ? '该条记录已删除' : child.changeNote }}</div></CollapsibleHint>
+                <CollapsibleHint><div class="progress-child-note"><ScreenshotText :text="child.isDeleted || child.noteDeleted ? '该条记录已删除' : child.changeNote" /></div></CollapsibleHint>
                 <div class="progress-child-meta">
                   <span>{{ formatDateTime(child.effectiveOn) }}</span>
                   <span>{{ child.changedByName || '系统' }}</span>
@@ -419,14 +426,14 @@
           @clear="clearFieldSearch"
         ><template #actions><el-button v-if="!form.id" link type="primary" @click="creationDeliveryRef.openCreationDefaults()">设置默认@</el-button></template></DialogFieldSearchHeader>
       </template>
-      <div ref="dialogBodyRef" class="editor-body">
+      <div ref="dialogBodyRef" class="editor-body unified-editor-body">
         <el-alert v-if="form.parentProjectId" type="info" :closable="false"><template #title>{{ form.orderLevel === 2 ? '所属子订单' : '所属订单' }}：{{ form.parentOrderNo }} · {{ form.parentProjectName || '' }} <el-button link type="primary" @click="openParent(form)">查看上级订单</el-button></template></el-alert>
         <AnnotationInheritancePanel v-if="supportsGrandchildOrders && form.parentProjectId" :overrides="form.inheritanceOverrides" :custom-fields="visibleProjectCustomFields" v-model="form.restoreInheritance" />
         <el-tabs v-model="editorTab">
           <el-tab-pane label="订单信息" name="form">
-        <AppForm :number-scope="form.parentProjectId ? 'annotation_suborder' : 'annotation'" number-field="orderNo" :number-active="dialogVisible && !form.id" :number-parent="form.parentProjectId || undefined" ref="formRef" :model="form" :rules="rules" label-width="125px">
-          <section class="form-section annotation-key-fields">
-            <div class="annotation-key-fields__header"><div><h3>关键必填信息</h3><p>请优先完成以下内容，再补充其余项目资料。</p></div><el-tag type="danger" effect="plain">请完成必填项</el-tag></div>
+        <AppForm :number-scope="form.parentProjectId ? 'annotation_suborder' : 'annotation'" number-field="orderNo" :number-active="dialogVisible && !form.id" :number-parent="form.parentProjectId || undefined" ref="formRef" :model="form" :rules="rules" label-width="120px">
+          <section class="form-section unified-form-section annotation-key-fields unified-key-fields">
+            <div class="annotation-key-fields__header unified-section-header"><div><h3>关键必填信息</h3><p>请优先完成以下内容，再补充其余项目资料。</p></div><el-tag type="danger" effect="plain">请完成必填项</el-tag></div>
             <el-row :gutter="16">
               <el-col :xs="24">
                 <el-form-item label="项目名称" prop="projectName">
@@ -489,7 +496,7 @@
             </el-row>
           </section>
 
-          <section class="form-section">
+          <section class="form-section unified-form-section">
             <h3>基础与客户</h3>
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="订单号"><div class="order-no-field"><ReadonlyField :model-value="form.orderNo" source="auto" placeholder="保存后自动生成" /><el-button v-if="canChangeOrderNo && form.id && form.orderLevel < 2 && !form.childCount" type="primary" plain @click="openOrderNoDialog">修改订单号</el-button></div></el-form-item></el-col>
@@ -516,16 +523,13 @@
               </el-row>
             </div>
             <el-row :gutter="16">
-              <el-col :xs="24" :md="8"><el-form-item label="客户编号"><ReadonlyField :model-value="form.clientCode" :source="form.clientId ? 'auto' : 'editable'" :placeholder="form.clientId ? '选择客户后自动带出' : '新客户不填则自动生成'" @update:model-value="form.clientCode = $event" /></el-form-item></el-col>
-
-            </el-row>
-            <el-row :gutter="16">
+              <el-col :xs="24" :md="12"><el-form-item label="客户编号"><ReadonlyField :model-value="form.clientCode" :source="form.clientId ? 'auto' : 'editable'" :placeholder="form.clientId ? '选择客户后自动带出' : '新客户不填则自动生成'" @update:model-value="form.clientCode = $event" /></el-form-item></el-col>
               <el-col :xs="24" :md="12"><el-form-item label="客户单号/项目标识"><el-input v-model="form.customerOrderNo" /></el-form-item></el-col>
             </el-row>
 
           </section>
 
-          <section v-if="visibleProjectCustomFields.length" class="form-section">
+          <section v-if="visibleProjectCustomFields.length" class="form-section unified-form-section">
             <h3>自定义业务字段</h3>
             <el-row :gutter="16"><el-col v-for="field in visibleProjectCustomFields" :key="field.id" :xs="24" :md="12"><el-form-item :label="field.fieldLabel" :prop="['customValues', field.id]" :rules="customFieldRules(field)">
               <el-switch v-if="field.dataType==='boolean'" v-model="form.customValues[field.id]" />
@@ -538,7 +542,7 @@
             </el-form-item></el-col></el-row>
           </section>
 
-          <section class="form-section">
+          <section class="form-section unified-form-section">
             <div class="section-title-row"><h3>标注人员安排</h3><div><CustomFieldManager v-if="form.id" table-code="assignment" :project-id="form.id" @changed="loadAssignmentCustomFields" /><el-button type="primary" plain @click="addAssignee">添加人员</el-button></div></div>
             <el-empty v-if="!form.assignees.length" description="暂无标注人员" :image-size="70" />
             <div v-for="(item,index) in form.assignees" :key="index" class="price-card">
@@ -559,7 +563,7 @@
             </div>
           </section>
 
-          <section class="form-section">
+          <section class="form-section unified-form-section">
             <h3>项目资料</h3>
             <el-form-item label="文件路径" prop="projectPath">
               <el-input v-model="form.projectPath" clearable placeholder="请输入文件路径，例如 \\Win-server\项目资料\项目名称" />
@@ -614,6 +618,7 @@
     <ResourceRequestEditor v-if="resourceRequestSource" editor-only :source-request="resourceRequestSource" @requests-changed="loadResourceRequestStatuses" @editor-closed="resourceRequestSource=null;loadResourceRequestStatuses()" />
     <ConsultationWorkReportDialog v-if="pendingReportId && !submitLoading" :key="pendingReportId" :project-id="pendingReportId" project-type="annotation" @saved="completeReport" />
   </el-card>
+  <AnnotationPairedWorkspace v-if="pairedWorkspaceProject" v-model="pairedWorkspaceVisible" :project="pairedWorkspaceProject" />
   <ProjectStatisticsDialog v-model="statisticsVisible" module="annotation" />
 <DraggableFormDialog v-model="projectHelpVisible" title="标注项目帮助" class="basic-project-help-dialog" width="min(1100px,calc(100vw - 32px))" top="5vh" append-to-body><ProjectBasicsHelp module="annotation"/><template #footer><el-button @click="projectHelpVisible=false">关闭</el-button></template></DraggableFormDialog>
 </template>
@@ -622,14 +627,15 @@
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
+import { listResultTicket } from '@/utils/listResultCache'
+import { getCachedOptions } from '@/utils/optionCache'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
-
 import ProjectBasicsHelp from '@/components/common/ProjectBasicsHelp.vue'
 const projectHelpVisible=ref(false)
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
 import ConsultationWorkReportDialog from '@/views/client/components/ConsultationWorkReportDialog.vue'
 import { useProjectCreationReport } from '@/composables/useProjectCreationReport'
-
+const listRefreshing = ref(false)
 import {useProjectDelivery} from '@/composables/useProjectDelivery'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
 const {sendConversation,chatAudience}=useProjectDelivery('annotation')
@@ -654,6 +660,8 @@ import DepartmentRoster from '@/components/common/DepartmentRoster.vue'
 const departmentRosterVisible=ref(false)
 import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
 import { annotationStatusLabel as statusLabel, annotationStatusType as statusType } from '@/utils/annotationStatus'
+const AnnotationPairedWorkspace = defineAsyncComponent(() => import('@/components/annotation/AnnotationPairedWorkspace.vue'))
+import {pairedProjectTypes,assessmentStatuses} from '@/utils/annotationPaired'
 import { PROJECT_STATUS_OPTIONS } from '@/utils/projectStatus.js'
 import AnnotationOrderTable from '@/components/annotation/AnnotationOrderTable.vue'
 import AnnotationAreaSelect from '@/components/annotation/AnnotationAreaSelect.vue'
@@ -677,14 +685,18 @@ import { groupAnnotationProgressRows } from '@/utils/annotationProgress'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
+import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue'
 import { PROJECT_LIST_COLUMN_WIDTHS } from '@/constants/projectListTable'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import GeneratedProjectNameInput from '@/components/common/GeneratedProjectNameInput.vue'
 import AnnotationMaterialManager from '@/components/annotation/AnnotationMaterialManager.vue'
 import AnnotationMaterialPopover from '@/components/annotation/AnnotationMaterialPopover.vue'
+import PathActionButtons from '@/components/common/PathActionButtons.vue'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -728,17 +740,19 @@ import { useFormDraft } from '@/composables/useFormDraft'
 import { useProjectChatDock } from '@/composables/useProjectChatDock'
 import { useResourceRequestStatuses } from '@/composables/useResourceRequestStatuses'
 import { hasPermission, isSuperAdmin } from '@/utils/permission'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { buildEmailSubject, extractSubjectPrefix } from '@/utils/emailSubject'
 import { fetchProjectClientSuggestions } from '@/utils/projectClientAutocomplete'
 
 
 import { businessDateTimeInputValue, formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
-import { countActiveFilters, createFilterModel, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
+import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 import { isValidAnnotationOrderNo, normalizeAnnotationOrderNo } from '@/utils/annotationOrderNo'
 
 const props = defineProps({ embedded: Boolean, myProjects: Boolean, createOnly: Boolean, editorOnly: Boolean, editorProjectId: String, createRequest: Number, childParentId: String, childOrderScope: {type:String,default:'child'}, progressOnly: Boolean, progressProjectId: String, orderScope: { type: String, default: 'parent' }, conversationPicker: Boolean, pickerActionLabel: {type:String,default:'加入会话'}, pickerJoinedLabel: {type:String,default:'已加入会话'}, joinedProjectIds: { type: Array, default: () => [] }, joiningProjectIds: { type: Array, default: () => [] } })
 const {pendingReportId,requireReport,completeReport}=useProjectCreationReport('annotation',{restore:!props.createOnly&&!props.editorOnly&&!props.progressOnly&&!props.conversationPicker})
 const emit = defineEmits(['join-conversation', 'open-conversation','progress-closed','open-child-management','close-child-management'])
+const { isMobile } = useMobileViewport()
 const canWrite = !props.conversationPicker && hasPermission('projects:write')
 const canAdjustManagers = !props.conversationPicker && hasPermission(['projects:read', 'projects:write'])
 const managerReasonDialog = ref(null), managerEditBaseline = ref(null), annotationManagerUsers = ref([])
@@ -806,12 +820,14 @@ const openProjectChat = (row) => {
   if (props.embedded) emit('open-conversation')
   return key
 }
+const pairedWorkspaceVisible=ref(false),pairedWorkspaceProject=ref(null)
 const projectExtraActions = [
   { command: 'project-chat', label: '沟通' },
   { command: 'trial-workspace', label: '试标/试采管理' },
   ...(canViewAccounts ? [{ command: 'account-sheet', label: '进入项目账号表' }] : []),
 ]
 const projectRowExtraActions = (row) => [
+  ...((row.pairedWorkspaceAvailable || (row.projectTypes||[]).includes('paired_collection_annotation')) ? [{command:'paired-workspace',label:'双人采标管理'}] : []),
   ...(canManageArrangementPool && !row.arrangementIncluded
     ? [{ command: 'arrangement-add', label: '加入安排', disabled: arrangementMembershipSavingIds.value.has(row.id) }]
     : []),
@@ -824,6 +840,7 @@ const projectRowExtraActions = (row) => [
     : []),
 ]
 const handleProjectExtraAction = (command, row) => {
+  if(command==='paired-workspace'){pairedWorkspaceProject.value=row;pairedWorkspaceVisible.value=true;return}
   if (command === 'arrangement-add') {
     setArrangementMembership(row, true)
     return
@@ -852,7 +869,7 @@ const startChildResourceRequest = (row) => {
   startResourceRequest(row)
 }
 const handleChildProjectExtraAction = (command, row) => {
-  if (['trial-workspace', 'account-sheet', 'project-chat'].includes(command)) dialogVisible.value = false
+  if (['trial-workspace', 'account-sheet', 'project-chat', 'paired-workspace'].includes(command)) dialogVisible.value = false
   handleProjectExtraAction(command, row)
 }
 const highlightedProjectId = ref('')
@@ -881,7 +898,7 @@ const regionDisplayLevel=ref(readAnnotationRegionLevel(localStorage,regionPrefer
 watch(regionDisplayLevel,value=>saveAnnotationRegionLevel(localStorage,regionPreferenceKey,value))
 
 const staticTableColumns = [
-  { key:'orderNo',label:'订单号',width:200 },{ key:'projectName',label:'项目名称',minWidth:200,clickHint:'点击项目名称查看项目进度' },{ key:'projectTypes',label:'项目类型',minWidth:110 },{ key:'clientManagerName',label:'客户经理',width:128 },{ key:'projectManagerName',label:'项目经理',width:128 },{ key:'taskDescription',label:'具体任务',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,clickHint:'点击具体任务查看或编辑完整内容' },{ key:'projectStatus',label:'项目进度',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus,clickHint:'点击项目进度录入或查看节点' },{ key:'latestCustomerProgressNote',label:'最新客户进度',minWidth:240,clickHint:'点击查看客户进度' },{ key:'latestCustomerProgressEffectiveOn',label:'客户进度时间',width:190,type:'datetime' },{ key:'priority',label:'优先次序',width:96 },{ key:'clientShortName',label:'客户简称',minWidth:180,clickHint:'点击客户简称查看关联信息' },{ key:'clientCode',label:'客户编号',minWidth:125 },{ key:'clientFullName',label:'客户全称',minWidth:180 },{ key:'subClientContact',label:'子客户/联系人',minWidth:125 },{ key:'customerOrderNo',label:'客户单号/项目标识',minWidth:135 },{ key:'languageItemsDisplay',label:'语言方向',minWidth:150,clickHint:'点击查看语种地区及人才储备' },{ key:'regionSummary',label:'地区（城市/区县/街道）',minWidth:180 },{ key:'potentialDemand',label:'（潜在）需求量',minWidth:125 },{ key:'customerPriceSummary',label:'客户单价',minWidth:135 },{ key:'assigneeSummary',label:'标注人员安排',minWidth:140 },{ key:'taskDispatchedAt',label:'任务派发时间',width:98,type:'datetime' },{ key:'taskSubmittedAt',label:'任务提交时间',width:140,type:'datetime' },{ key:'projectPath',label:'项目路径',minWidth:150 },{ key:'quotationPath',label:'报价单路径',minWidth:150 },{ key:'contractPath',label:'合同路径',minWidth:150 },
+  { key:'orderNo',label:'订单号',width:176 },{ key:'projectName',label:'项目名称',minWidth:PROJECT_LIST_COLUMN_WIDTHS.projectName,clickHint:'点击项目名称查看项目进度' },{ key:'projectTypes',label:'项目类型',width:116 },{ key:'clientManagerName',label:'客户经理',width:112 },{ key:'projectManagerName',label:'项目经理',width:112 },{ key:'taskDescription',label:'具体任务',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,clickHint:'点击具体任务查看或编辑完整内容' },{ key:'projectStatus',label:'项目进度',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus,clickHint:'点击项目进度录入或查看节点' },{ key:'latestCustomerProgressNote',label:'最新客户进度',minWidth:200,clickHint:'点击查看客户进度' },{ key:'latestCustomerProgressEffectiveOn',label:'客户进度时间',width:PROJECT_LIST_COLUMN_WIDTHS.dateTime,type:'datetime' },{ key:'priority',label:'优先次序',width:90 },{ key:'clientShortName',label:'客户简称',width:PROJECT_LIST_COLUMN_WIDTHS.clientShortName,clickHint:'点击客户简称查看关联信息' },{ key:'clientCode',label:'客户编号',width:100 },{ key:'clientFullName',label:'客户全称',minWidth:150 },{ key:'subClientContact',label:'子客户/联系人',width:120 },{ key:'customerOrderNo',label:'客户单号/项目标识',width:130 },{ key:'languageItemsDisplay',label:'语言方向',width:126,clickHint:'点击查看语种地区及人才储备' },{ key:'regionSummary',label:'地区（城市/区县/街道）',minWidth:150 },{ key:'potentialDemand',label:'（潜在）需求量',width:120 },{ key:'customerPriceSummary',label:'客户单价',width:128 },{ key:'assigneeSummary',label:'标注人员安排',width:130 },{ key:'taskDispatchedAt',label:'任务派发时间',width:120,type:'datetime' },{ key:'taskSubmittedAt',label:'任务提交时间',width:120,type:'datetime' },{ key:'projectPath',label:'项目路径',minWidth:150 },{ key:'quotationPath',label:'报价单路径',minWidth:150 },{ key:'contractPath',label:'合同路径',minWidth:150 },
 ]
 const { fields:projectCustomFields, load:loadProjectCustomFields } = useAnnotationCustomFields('project')
 const mergedProjectFieldLabels = new Set(['项目经理', '跟进状态'])
@@ -966,7 +983,7 @@ const orderNoRules={
   ],
   reason:[{validator:(_rule,value,callback)=>String(value||'').trim()?callback():callback(new Error('请填写修改原因')),trigger:['blur','change']}],
 }
-const dialogTitle=ref('新增标注项目'), formRef=ref(), dialogBodyRef=ref(), detailLoadingId=ref(null), projectTableRef=ref(null)
+const dialogTitle=ref('新增标注项目'), formRef=ref(), dialogBodyRef=ref(), detailLoadingId=ref(null), projectTableRef=ref(null), progressSearchDialogRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,locateDialogFieldByLabel,clearFieldSearch}=useDialogFieldSearch(dialogBodyRef)
 const materialEditorRef=ref(),taskImagesRef=ref(),creationDeliveryRef=ref()
 const expandedProjectIds = ref([])
@@ -1002,9 +1019,7 @@ const progressSubmitLoading=computed(()=>statusSubmitting.value||customerProgres
 const progressSubmitDisabled=computed(()=>progressBusy.value||(entryTrack.value==='annotator'&&!!annotatorProgressRef.value?.unavailable)||(entryTrack.value==='customer'&&(customerProgress.loading||Boolean(customerProgress.loadError))))
 const submitProgressEntry=()=>entryTrack.value==='annotator'?annotatorProgressRef.value?.save():entryTrack.value==='customer'?customerProgress.save():confirmStatusChange()
 const progressGroups=computed(()=>groupAnnotationProgressRows(progressRows.value,activeProgressProject.value?.projectStatus))
-const progressStatusOptions=computed(()=>{const reached=new Set(progressGroups.value.map((group)=>group.status));if(activeProgressProject.value?.projectStatus)reached.add(activeProgressProject.value.projectStatus);return statusOptions.filter((item)=>reached.has(item.value))})
-const availableEntryStatusOptions=computed(()=>statusOptions)
-const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:projectTableRef,pagination,deleteRow:(row)=>annotationApi.deleteAnnotationProject(row.id),getLabel:(row)=>row.orderNo||row.projectName,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'标注项目'})
+const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:projectTableRef,pagination,deleteRow:(row)=>annotationApi.deleteAnnotationProject(row.id),getLabel:(row)=>row.orderNo||row.projectName,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'标注项目',additionalWarning:'项目资料、报价单、合同及回收站文件也将永久删除。'})
 const searchForm=reactive({keyword:'',projectStatus:'',projectType:'',languageId:'',clientManagerId:'',dispatchedRange:[],submittedRange:[],clientSelection:'',assigneePersonId:'',createdRange:[],consultationRange:[],confirmationRange:[]})
 
 let requestController, requestId=0, languageReserveRequestId=0, searchTimer
@@ -1083,7 +1098,7 @@ const annotationFilterFields=computed(()=>[
 ])
 const regionFilterKeys=['regionCity','regionDistrict','regionStreet','languageRegion','areaIds']
 const regionFilterDefinition=computed(()=>({key:'regionSummary',label:'地区',type:'group',headerWidth:320,fields:annotationFilterFields.value.filter(item=>regionFilterKeys.includes(item.key))}))
-const annotationAdvancedFilterFields=computed(()=>annotationFilterFields.value.filter((item)=>!['projectStatus',...regionFilterKeys].includes(item.key)))
+const annotationAdvancedFilterFields=computed(()=>annotationFilterFields.value.filter((item)=>isMobile.value||!['projectStatus',...regionFilterKeys].includes(item.key)))
 Object.assign(searchForm,createFilterModel(baseAnnotationFilterFields),{keyword:''})
 useFilterSession("views/project/AnnotationProjects.vue", { searchForm })
 
@@ -1095,6 +1110,23 @@ const headerFilterDefinition=(key)=>{
 
 const userLabel=(item)=>item.full_name||item.fullName||item.username
 const textValue=(value)=>value===null||value===undefined||value===''?'-':String(value)
+const copyProjectPath = async (row) => {
+  const path = String(row.projectPath ?? '').trim()
+  if (!path) {
+    ElMessage.warning('该订单暂无可用文件路径')
+    return
+  }
+  try {
+    const copied = await copyTextToClipboard(path)
+    if (!copied) {
+      ElMessage.error('复制失败，请手工复制')
+      return
+    }
+    ElMessage.success('项目路径已复制')
+  } catch {
+    ElMessage.error('复制失败，请手工复制')
+  }
+}
 const customFieldText=(value)=>Array.isArray(value)?value.join('、'):value===true?'是':value===false?'否':textValue(value)
 const roleAssignmentIds=(row,roleCode)=>(row.roleAssignments||[]).filter((item)=>(item.roleCode||item.role_code)===roleCode).map((item)=>item.assigneeId||item.assignee_id).filter(Boolean)
 const roleAssignmentNames=(row,roleCode)=>(row.roleAssignments||[]).filter((item)=>(item.roleCode||item.role_code)===roleCode).map((item)=>item.assigneeName||item.assignee_name).filter(Boolean)
@@ -1109,10 +1141,10 @@ const languageItemLabel=(item)=>item.mode==='direction'?`${languageName(item.sou
 const buildGeneratedProjectName=()=>{const labels=form.languageItems.map(languageItemLabel).filter(Boolean);const directionSummary=labels.length>3?`${labels.slice(0,3).join('、')}等方向`:labels.join('、');const typeSummary=form.projectTypes.map((value)=>projectTypeMap[value]||value).join('、');const clientName=form.clientShortName?.trim();if(!clientName&&!directionSummary&&!typeSummary)return '';return `【${[clientName,projectNameDate().replaceAll('-',''),directionSummary,typeSummary].filter(Boolean).join('-')}】`}
 const detailRow=(row)=>detailCache[row.id]||row
 
-const buildFilters=()=>{ensureDynamicFilterModel();return {conversation_picker:props.conversationPicker ? '1' : undefined,keyword:searchForm.keyword.trim()||undefined,field_filters:managedProjectFilters(serializeFieldFilters(searchForm,annotationFilterFields.value.filter(item=>item.key!=='areaIds')), props.myProjects, localStorage.getItem('user_id')),sort:listSort.value,order_scope:effectiveOrderScope.value,area_ids:supportsGrandchildOrders.value && searchForm.areaIds?.length?searchForm.areaIds:undefined,parent_project_id:props.orderScope === 'child' ? (parentFilterId.value || undefined) : undefined}}
+const buildFilters=()=>{ensureDynamicFilterModel();return {conversation_picker:props.conversationPicker ? '1' : undefined,keyword:searchForm.keyword.trim()||undefined,field_filters:managedProjectFilters(serializeFieldFilters(searchForm,annotationFilterFields.value.filter(item=>item.key!=='areaIds'||isBlankFilter(searchForm.areaIds))), props.myProjects, localStorage.getItem('user_id')),sort:listSort.value,order_scope:effectiveOrderScope.value,area_ids:supportsGrandchildOrders.value && searchForm.areaIds?.length?searchForm.areaIds:undefined,parent_project_id:props.orderScope === 'child' ? (parentFilterId.value || undefined) : undefined}}
 const pageLanguageIds=(rows)=>[...new Set((rows||[]).flatMap((row)=>(row.languageItems||[]).flatMap((item)=>[item.sourceLanguageId,item.targetLanguageId])).filter(Boolean))]
 const loadPageLanguageReserves=async(rows)=>{const ids=pageLanguageIds(rows);const current=++languageReserveRequestId;languageReserveLoading.value=Boolean(ids.length);languageReserveError.value='';for(const key of Object.keys(languageReserveById))delete languageReserveById[key];if(!ids.length)return;try{const result=await annotationApi.lookupAnnotationLanguageReserves(ids);if(current!==languageReserveRequestId)return;for(const item of result?.items||[])languageReserveById[item.languageId]=item}catch(error){if(current!==languageReserveRequestId)return;languageReserveError.value=error?.detail||'请稍后重试'}finally{if(current===languageReserveRequestId)languageReserveLoading.value=false}}
-const fetchData=async()=>{if(props.progressOnly)return;requestController?.abort();requestController=new AbortController();const current=++requestId;loading.value=true;const filters=buildFilters();try{const page=await annotationApi.getAnnotationProjectPage({skip:(pagination.page-1)*pagination.limit,limit:pagination.limit,...filters},{signal:requestController.signal});if(current!==requestId)return;tableData.value=Array.isArray(page?.items)?page.items:[];expandedProjectIds.value=expandedProjectIds.value.filter((id)=>tableData.value.some((row)=>row.id===id && row.childCount>0));pagination.total=page?.total||0;childRevision.value++;await loadPageLanguageReserves(tableData.value)}catch(error){if(current!==requestId||error?.code==='ERR_CANCELED')return;ElMessage.error(error.detail||'网络异常，标注项目列表未刷新，请检查网络后重试')}finally{if(current===requestId)loading.value=false}}
+const fetchData=async()=>{if(props.progressOnly)return;requestController?.abort();requestController=new AbortController();const current=++requestId;loading.value=true;listRefreshing.value=true;const filters=buildFilters();const ticket=listResultTicket('annotation',{skip:(pagination.page-1)*pagination.limit,limit:pagination.limit,...filters});const cached=ticket.read();if(cached){tableData.value=cached.items;pagination.total=cached.total;loading.value=false}try{const page=await annotationApi.getAnnotationProjectPage({skip:(pagination.page-1)*pagination.limit,limit:pagination.limit,...filters},{signal:requestController.signal});if(current!==requestId)return;ticket.write(page);tableData.value=Array.isArray(page?.items)?page.items:[];expandedProjectIds.value=expandedProjectIds.value.filter((id)=>tableData.value.some((row)=>row.id===id && row.childCount>0));pagination.total=page?.total||0;childRevision.value++;void loadPageLanguageReserves(tableData.value)}catch(error){if(current!==requestId||error?.code==='ERR_CANCELED')return;if([401,403].includes(error.response?.status)){tableData.value=[];pagination.total=0}ElMessage.error(error.detail||'网络异常，标注项目列表未刷新，请检查网络后重试')}finally{if(current===requestId){loading.value=false;listRefreshing.value=false}}}
 const handleSearch=()=>{exitDeleteMode();clearTimeout(searchTimer);pagination.page=1;fetchData()}
 const toggleProgressSort=()=>{listSort.value=progressSortActive.value?'order_no_desc':'latest_progress_desc';handleSearch()}
 const handleTextSearch=(value)=>{clearTimeout(searchTimer);if(!value?.trim())return handleSearch();searchTimer=setTimeout(handleSearch,400)}
@@ -1120,9 +1152,9 @@ const updateConfiguredFilter=(key,value)=>{searchForm[key]=value}
 const handleConfiguredTextInput=(value)=>handleTextSearch(value)
 const clearAdvanced=()=>{resetFilterModel(searchForm,annotationAdvancedFilterFields.value);handleSearch()}
 const resetSearch=()=>{searchForm.keyword='';listSort.value='order_no_desc';resetFilterModel(searchForm,annotationFilterFields.value);handleSearch()}
-const loadReferenceData=async()=>{const results=await Promise.allSettled([clientApi.getClients({skip:0,limit:500,frequent_first:true}),userApi.getUsers({skip:0,limit:500}),getProjectLanguages(),talentApi.getProjectTalentOptions('annotation'),annotationApi.getAnnotationManagerOptions()]);clients.value=results[0].status==='fulfilled'&&Array.isArray(results[0].value)?results[0].value:[];users.value=results[1].status==='fulfilled'&&Array.isArray(results[1].value)?results[1].value:[];languages.value=results[2].status==='fulfilled'?results[2].value:[];annotationTalents.value=results[3].status==='fulfilled'&&Array.isArray(results[3].value)?results[3].value:[];annotationManagerUsers.value=results[4].status==='fulfilled'&&Array.isArray(results[4].value)?results[4].value:[];projectManagerOptions.value=annotationManagerUsers.value}
+const loadReferenceData=async()=>{const results=await Promise.allSettled([getCachedOptions('annotation-clients',()=>clientApi.getClients({skip:0,limit:500,frequent_first:true})),getCachedOptions('annotation-users',()=>userApi.getUsers({skip:0,limit:500})),getProjectLanguages(),getCachedOptions('annotation-talents',()=>talentApi.getProjectTalentOptions('annotation')),getCachedOptions('annotation-managers',()=>annotationApi.getAnnotationManagerOptions())]);clients.value=results[0].status==='fulfilled'&&Array.isArray(results[0].value)?results[0].value:[];users.value=results[1].status==='fulfilled'&&Array.isArray(results[1].value)?results[1].value:[];languages.value=results[2].status==='fulfilled'?results[2].value:[];annotationTalents.value=results[3].status==='fulfilled'&&Array.isArray(results[3].value)?results[3].value:[];annotationManagerUsers.value=results[4].status==='fulfilled'&&Array.isArray(results[4].value)?results[4].value:[];projectManagerOptions.value=annotationManagerUsers.value}
 const loadDetail=async(id,force=false)=>{if(!force&&detailCache[id])return detailCache[id];detailLoadingId.value=id;try{const detail=await annotationApi.getAnnotationProject(id);detailCache[id]=detail;return detail}catch(error){ElMessage.error(error.detail||'加载项目详情失败');return null}finally{detailLoadingId.value=null}}
-const resetProgressDialog=()=>{if(props.progressOnly)emit('progress-closed');entryTrack.value='project';customerProgress.reset();const shouldReturn=returnToSearchAfterProgressClose.value;activeProgressProject.value=null;progressRows.value=[];progressDialogTab.value='progress';targetProgressRecordId.value='';progressSearchReturnAvailable.value=false;returnToSearchAfterProgressClose.value=false;projectEntryDrafts.reset();statusFormRef.value?.clearValidate();if(!props.embedded && route.query.tab==='chat'){const query={...route.query};delete query.tab;router.replace({query}).catch(()=>{})}if(shouldReturn)progressSearchVisible.value=true}
+const resetProgressDialog=()=>{if(props.progressOnly)emit('progress-closed');entryTrack.value='project';customerProgress.reset();const shouldReturn=returnToSearchAfterProgressClose.value;activeProgressProject.value=null;progressRows.value=[];progressDialogTab.value='progress';targetProgressRecordId.value='';progressSearchReturnAvailable.value=false;returnToSearchAfterProgressClose.value=false;projectEntryDrafts.reset();statusFormRef.value?.clearValidate();if(!props.embedded && route.query.tab==='chat'){const query={...route.query};delete query.tab;router.replace({query}).catch(()=>{})}if(shouldReturn){progressSearchDialogRef.value?.preserveNextOpen();progressSearchVisible.value=true}}
 const focusProjectProgressEntry=async()=>{await nextTick();const target=progressNoteInputRef.value?.$el;scrollFormTarget(target);focusFormTarget(target)}
 const handleProgressStatusSelect=()=>{selectedProgressStageKey.value=''}
 const selectProgressStage=async(group)=>{if(progressBusy.value)return;entryTrack.value='project';statusEntryMode.value='progress';selectedProgressStageKey.value=group.key;statusForm.value.projectStatus=group.status;await focusProjectProgressEntry()}
@@ -1280,7 +1312,7 @@ const clearNewProject=async()=>{
   startFreshDraft('create')
   ElMessage.success('已清空当前新增内容及草稿')
 }
-const handleAdd=async()=>{editorTab.value='form';dialogTitle.value='新增标注项目';resetForm();annotationApi.resetAnnotationProjectIdempotency();nameManuallyEdited.value=false;dialogVisible.value=true;await resetEditorScroll();await beginDraft('create')}
+const handleAdd=async()=>{editorTab.value='form';dialogTitle.value='新增标注项目';resetForm();annotationApi.resetAnnotationProjectIdempotency();nameManuallyEdited.value=false;await beginDraft('create');dialogVisible.value=true;await resetEditorScroll()}
 const handleEdit=async(row,useProvidedDetail=false)=>{editorTab.value='form';const detail=useProvidedDetail?row:await loadDetail(row.id,true);if(!detail)return;dialogTitle.value=`项目编辑 · ${detail.orderNo}`;assignForm(detail);managerEditBaseline.value=JSON.parse(JSON.stringify(detail));await loadAssignmentCustomFields();dialogVisible.value=true;await resetEditorScroll();await beginDraft(`edit:${detail.id}`)}
 const resetOrderNoForm=()=>{Object.assign(orderNoForm,{newOrderNo:'',reason:''});orderNoFormRef.value?.clearValidate()}
 const normalizeOrderNoInput=()=>{orderNoForm.newOrderNo=normalizeAnnotationOrderNo(orderNoForm.newOrderNo)}
@@ -1381,50 +1413,14 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 @media(max-width:600px) { .language-item-card .language-row { flex-wrap:wrap; } .language-item-card .language-row > .el-select { min-width:140px; } }
 
 /* 查询与分页固定在可视区域，长列表和展开的子订单只在表格内部滚动。 */
-.annotation-card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-.annotation-card :deep(> .el-card__header) {
-  flex: none;
-  padding: 8px 16px;
-}
 .annotation-card :deep(> .el-card__body) {
   container-type: inline-size;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  padding: 8px 16px;
-}
-.annotation-card :deep(> .el-card__body > .search-form) {
-  flex: none;
-  margin-bottom: 8px;
-  padding: 8px 12px;
-}
-.annotation-card :deep(> .el-card__body > .search-form .el-form-item) {
-  margin-bottom: 0;
 }
 .annotation-table {
   flex: 1 1 0;
   min-height: 0;
 }
-.annotation-card :deep(> .el-card__body > .pagination) {
-  flex: none;
-  margin-top: 8px;
-  padding-top: 8px;
-}
-@media (max-width: 768px) {
-  .annotation-card .annotation-search-toolbar { flex-wrap: wrap; gap: 8px; }
-  .annotation-card .annotation-search-toolbar .project-list-primary-filters { flex-basis: 100%; flex-wrap: wrap; gap: 8px; }
-  .annotation-card .annotation-search-toolbar .annotation-search-actions { white-space: normal; }
-}
 :deep(.workbench-target-row > td.el-table__cell) { background: var(--el-color-primary-light-9) !important; }
-.annotation-search-toolbar{display:flex;width:100%;align-items:flex-start;gap:16px;flex-wrap:nowrap}.annotation-search-toolbar .project-list-primary-filters{flex:1 1 auto;width:auto;min-width:0}.annotation-search-actions{flex:0 0 auto;margin-right:0!important;white-space:nowrap}
 .client-autocomplete-field{width:100%}.client-autocomplete-hint{margin-top:4px;color:var(--el-text-color-secondary);font-size:12px;line-height:1.4}.client-suggestion{display:flex;flex-direction:column;min-width:0;padding:4px 0;line-height:1.45}.client-suggestion__meta{overflow:hidden;color:var(--el-text-color-secondary);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
 .status-timeline{padding-left:6px}.history-note{margin-left:8px;color:var(--el-text-color-secondary)}
 .project-progress-link{height:auto;padding:0}
@@ -1433,12 +1429,10 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 .progress-child-delete{margin-left:auto}.progress-delete-preview{margin-top:14px;padding:10px 12px;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light)}.progress-delete-preview__meta{color:var(--el-text-color-secondary);font-size:12px}.progress-delete-preview__note{margin-top:6px;max-height:120px;overflow-y:auto;color:var(--el-text-color-primary);line-height:1.6;white-space:pre-wrap;word-break:break-word}.progress-delete-form{margin-top:18px}
 .progress-chat-source{margin:-2px 0 10px;padding:7px 10px;border:1px solid var(--el-color-primary-light-7);border-radius:6px;color:var(--el-color-primary-dark-2);background:rgba(255,255,255,.72);font-size:12px;line-height:1.5}
 .inline-manager-select{width:100%}.order-no-field{display:flex;width:100%;align-items:center;gap:8px}.order-no-field>:first-child{min-width:0;flex:1}.order-no-change-form{margin-top:18px}
-.annotation-row-actions{display:inline-grid;grid-template-columns:16px 78px;align-items:center;justify-content:center;gap:6px;width:100px;white-space:nowrap}
+.annotation-row-actions{display:inline-grid;grid-template-columns:16px 56px;align-items:center;justify-content:center;gap:4px;width:78px;white-space:nowrap}
 .arrangement-status-slot{display:inline-flex;align-items:center;justify-content:center;width:16px;height:24px}
 .arrangement-included-indicator{color:var(--el-color-success);font-size:16px}
-.card-header,.header-actions,.advanced-header,.section-title-row,.language-row,.repeat-title,.order-cell{display:flex;align-items:center}.card-header,.advanced-header,.section-title-row,.repeat-title{justify-content:space-between}.header-actions{gap:8px}.order-cell{min-width:0;gap:4px}.order-cell :deep(.el-popover__reference-wrapper){flex:1;min-width:0}.order-no-link{display:block;width:100%;height:auto;min-width:0;padding:0;overflow:hidden;text-align:left;text-overflow:ellipsis;white-space:nowrap}.filter-count{display:inline-flex;min-width:18px;height:18px;margin-left:5px;padding:0 5px;align-items:center;justify-content:center;border-radius:9px;color:#fff;background:var(--el-color-primary);font-size:11px}.advanced-panel{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.advanced-header{margin-bottom:12px;font-weight:600}.pagination{margin-top:20px}.form-section{margin-bottom:18px;padding:16px;border:1px solid var(--el-border-color-lighter);border-radius:8px}.form-section h3{margin:0 0 16px;font-size:16px}.section-title-row{margin-bottom:12px}.section-title-row h3{margin:0}.section-title-row--compact{margin-top:4px}.inline-section-label{color:var(--el-text-color-primary);font-size:14px;font-weight:600}.language-row{gap:10px;margin-bottom:10px}.direction-arrow{color:var(--el-color-primary);font-size:20px;font-weight:700}.new-tag{float:right;margin-left:8px}.price-card{margin-bottom:12px;padding:12px 12px 0;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light)}.repeat-title{margin-bottom:8px;font-weight:600}.pre-wrap{white-space:pre-wrap;word-break:break-word}.price-detail-list>div+div{margin-top:4px}.assignee-detail-item+.assignee-detail-item{margin-top:8px;padding-top:8px;border-top:1px dashed var(--el-border-color-lighter)}.assignee-detail-item .el-tag{margin-left:8px}.detail-secondary{color:var(--el-text-color-secondary);font-size:12px}.assignee-detail-item>.detail-secondary{display:flex;gap:16px;margin-top:4px}.client-source-tip{margin:-4px 0 16px}.project-name-cell{display:block;white-space:normal;word-break:break-word;line-height:1.5}.compact-datetime{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}.action-buttons{display:inline-flex;align-items:center;flex-wrap:nowrap;white-space:nowrap}.status-switch-tag.el-tag{display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap;max-width:100%;cursor:pointer;user-select:none;vertical-align:middle;transition:opacity .15s ease}.status-switch-tag :deep(.el-tag__content){display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap;line-height:1}.status-switch-text{line-height:1}.status-switch-caret{width:10px;height:10px;flex-shrink:0;margin:0;font-size:10px}.status-switch-tag:hover{opacity:.85}.status-switch-tag.is-updating{pointer-events:none;opacity:.55}.status-option-row{display:inline-flex;align-items:center;gap:8px;width:100%}.status-current-icon{color:var(--el-color-primary)}.subject-preview-field{width:100%;min-width:0}.subject-preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;color:var(--el-text-color-secondary);font-size:12px;line-height:1.5}.subject-preview-toolbar .el-button{flex:none}.soft-action-button{--el-button-bg-color:var(--el-color-primary-light-9);--el-button-border-color:var(--el-color-primary-light-7);--el-button-text-color:var(--el-color-primary-dark-2);--el-button-hover-bg-color:var(--el-color-primary-light-8);--el-button-hover-border-color:var(--el-color-primary-light-5);--el-button-hover-text-color:var(--el-color-primary);flex:none;font-weight:500}
-.annotation-key-fields{border-color:var(--el-color-primary-light-7);background:var(--el-color-primary-light-9)}
-.annotation-key-fields__header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.annotation-key-fields__header h3{margin-bottom:0}.annotation-key-fields__header p{margin:3px 0 0;color:var(--el-text-color-secondary);font-size:12px;line-height:1.5}
+.card-header,.advanced-header,.section-title-row,.language-row,.repeat-title,.order-cell{display:flex;align-items:center}.card-header,.advanced-header,.section-title-row,.repeat-title{justify-content:space-between}.order-cell{min-width:0;gap:4px}.order-cell :deep(.el-popover__reference-wrapper){flex:1;min-width:0}.order-no-link{display:block;width:100%;height:auto;min-width:0;padding:0;overflow:hidden;text-align:left;text-overflow:ellipsis;white-space:nowrap}.filter-count{display:inline-flex;min-width:18px;height:18px;margin-left:5px;padding:0 5px;align-items:center;justify-content:center;border-radius:9px;color:#fff;background:var(--el-color-primary);font-size:11px}.advanced-panel{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.advanced-header{margin-bottom:12px;font-weight:600}.section-title-row{margin-bottom:12px}.section-title-row h3{margin:0}.section-title-row--compact{margin-top:4px}.inline-section-label{color:var(--el-text-color-primary);font-size:14px;font-weight:600}.language-row{gap:10px;margin-bottom:10px}.direction-arrow{color:var(--el-color-primary);font-size:20px;font-weight:700}.new-tag{float:right;margin-left:8px}.price-card{margin-bottom:12px;padding:12px 12px 0;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light)}.repeat-title{margin-bottom:8px;font-weight:600}.pre-wrap{white-space:pre-wrap;word-break:break-word}.price-detail-list>div+div{margin-top:4px}.assignee-detail-item+.assignee-detail-item{margin-top:8px;padding-top:8px;border-top:1px dashed var(--el-border-color-lighter)}.assignee-detail-item .el-tag{margin-left:8px}.detail-secondary{color:var(--el-text-color-secondary);font-size:12px}.assignee-detail-item>.detail-secondary{display:flex;gap:16px;margin-top:4px}.client-source-tip{margin:-4px 0 16px}.project-name-cell{display:block;white-space:normal;word-break:break-word;line-height:1.5}.compact-datetime{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}.action-buttons{display:inline-flex;align-items:center;flex-wrap:nowrap;white-space:nowrap}.status-switch-tag.el-tag{display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap;max-width:100%;cursor:pointer;user-select:none;vertical-align:middle;transition:opacity .15s ease}.status-switch-tag :deep(.el-tag__content){display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap;line-height:1}.status-switch-text{line-height:1}.status-switch-caret{width:10px;height:10px;flex-shrink:0;margin:0;font-size:10px}.status-switch-tag:hover{opacity:.85}.status-switch-tag.is-updating{pointer-events:none;opacity:.55}.status-option-row{display:inline-flex;align-items:center;gap:8px;width:100%}.status-current-icon{color:var(--el-color-primary)}.subject-preview-field{width:100%;min-width:0}.subject-preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;color:var(--el-text-color-secondary);font-size:12px;line-height:1.5}.subject-preview-toolbar .el-button{flex:none}.soft-action-button{--el-button-bg-color:var(--el-color-primary-light-9);--el-button-border-color:var(--el-color-primary-light-7);--el-button-text-color:var(--el-color-primary-dark-2);--el-button-hover-bg-color:var(--el-color-primary-light-8);--el-button-hover-border-color:var(--el-color-primary-light-5);--el-button-hover-text-color:var(--el-color-primary);flex:none;font-weight:500}
 .annotation-language-form-item :deep(.el-form-item__content),.annotation-language-panel{width:100%}.annotation-language-panel .section-title-row h3{font-size:15px}
 .annotation-language-reserve-cell{display:flex;align-items:baseline;flex-wrap:wrap;line-height:1.45}.language-item-separator{color:var(--el-text-color-secondary)}
 .progress-entry-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:2px 0 10px}
@@ -1446,7 +1440,7 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 .progress-draft-indicator{display:inline-block;margin-left:6px;font-size:10px;opacity:.8}
 .progress-current-status{color:var(--el-text-color-secondary);font-size:12px}
 @media(max-width:768px){.progress-entry-actions .progress-entry-mode{flex-wrap:wrap;justify-content:flex-start;gap:8px}.progress-entry-actions>.el-button{align-self:flex-end}}
-@media(max-width:768px){.annotation-search-toolbar{gap:8px;flex-wrap:wrap}.annotation-search-toolbar .project-list-primary-filters{flex-basis:100%}.annotation-search-actions{margin-bottom:0}.annotation-table :deep(.el-table-fixed-column--left),.annotation-table :deep(.el-table-fixed-column--right){position:static!important;z-index:auto!important;right:auto!important;left:auto!important}.progress-dialog-heading{align-items:flex-start;flex-direction:column;gap:5px}.progress-dialog-project{width:100%;align-items:flex-start;flex-direction:column;gap:3px}.progress-dialog-project__separator{display:none}.progress-dialog-project__name{white-space:normal;word-break:break-word}.progress-entry-panel__header{align-items:flex-start;flex-direction:column}.progress-entry-mode{width:100%;justify-content:space-between}.progress-note-control{align-items:stretch;flex-direction:column}.progress-note-control .el-button{align-self:flex-end}}
+@media(max-width:768px){.annotation-table :deep(.el-table-fixed-column--left),.annotation-table :deep(.el-table-fixed-column--right){position:static!important;z-index:auto!important;right:auto!important;left:auto!important}.progress-dialog-heading{align-items:flex-start;flex-direction:column;gap:5px}.progress-dialog-project{width:100%;align-items:flex-start;flex-direction:column;gap:3px}.progress-dialog-project__separator{display:none}.progress-dialog-project__name{white-space:normal;word-break:break-word}.progress-entry-panel__header{align-items:flex-start;flex-direction:column}.progress-entry-mode{width:100%;justify-content:space-between}.progress-note-control{align-items:stretch;flex-direction:column}.progress-note-control .el-button{align-self:flex-end}}
 
 /* 与笔译列表一致：序号下方放置展开按钮，原生展开列仅承载展开内容。 */
 .annotation-index-cell { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-height: 40px; line-height: 20px; }
@@ -1456,7 +1450,8 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 /* 编号独占首行，辅助入口在第二行；避免按钮相互挤压导致编号逐字换行。 */
 .annotation-table.project-detail-list-table .order-cell { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .annotation-table.project-detail-list-table .order-no-link { display: block; width: 100%; overflow: hidden; overflow-wrap: normal; white-space: nowrap; text-overflow: ellipsis; height: 20px; min-height: 20px; line-height: 20px; }
-.order-cell-secondary { display: flex; align-items: center; gap: 12px; }
+.order-cell-secondary { display: flex; align-items: center; gap: 6px; }
+.order-cell-secondary .annotation-copy-path { width: 22px; min-width: 22px; }
 .order-cell-secondary .el-button { margin-left: 0; height: 24px; min-height: 24px; padding: 0; font-size: 12px; }
 .annotation-language-summary { min-height: 24px; display: flex; width: 100%; min-width: 0; height: auto; justify-content: flex-start; padding: 0; }
 .annotation-language-summary :deep(>span) { display: flex; width: 100%; min-width: 0; align-items: center; gap: 5px; }
@@ -1476,6 +1471,32 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 <style scoped>
 .order-cell-progress-read{display:flex;justify-content:flex-start;min-height:0;margin-top:4px;margin-bottom:-9.5px}
 .order-cell-progress-read :deep(.child-progress-notice){font-size:8px;line-height:12px;height:12px;min-height:12px}
+
+/* 手机端：订单卡片在表格区域滚动，标题栏与查询栏纵向排布。 */
+@media (max-width: 768px) {
+  .annotation-card { height: auto; min-height: 0; }
+  .annotation-card :deep(> .el-card__header) { padding: 8px 10px; }
+  .annotation-card :deep(> .el-card__body) { padding: 8px 10px; }
+  .annotation-card :deep(> .el-card__body > .search-form) { padding: 8px; }
+  .annotation-card .card-header { align-items: flex-start; gap: 8px; }
+  .annotation-card .card-header > span { flex: 1 0 100%; font-size: 16px; font-weight: 600; }
+  .annotation-card .header-actions { justify-content: flex-start; gap: 6px; width: 100%; }
+  .annotation-card .header-actions :deep(.el-button) { padding: 5px 9px; font-size: 12px; }
+  .annotation-card .project-list-search-form { flex-direction: column; align-items: stretch; gap: 8px; }
+  .annotation-card .project-list-primary-filters { flex: none; flex-direction: column; gap: 8px; width: 100%; }
+  .annotation-card .project-list-primary-filters > .el-form-item { flex: none; }
+  .annotation-card .project-list-keyword-filter,
+  .annotation-card .project-list-status-filter,
+  .annotation-card .project-list-parent-filter { width: 100%; max-width: 100%; margin-right: 0; }
+  .annotation-card .project-list-keyword-filter :deep(.el-form-item__content) { flex: 1; min-width: 0; }
+  .annotation-card .project-list-search-actions { width: 100%; margin-right: 0; }
+  .annotation-card .project-list-search-actions :deep(.el-form-item__content) { flex-wrap: wrap; gap: 6px; }
+  .annotation-card .annotation-table { flex: none; min-height: 0; margin-top: 8px; }
+  .annotation-card :deep(> .el-card__body > .pagination) { justify-content: center; margin-top: 12px; }
+  .annotation-card :deep(.order-cell) { flex-direction: column; align-items: stretch; gap: 4px; }
+  .annotation-card :deep(.order-no-link) { height: 22px; line-height: 22px; font-size: 15px; font-weight: 600; }
+  .annotation-card :deep(.annotation-row-actions) { width: auto; grid-template-columns: 16px auto; }
+}
 </style>
 
 <style scoped>.unified-progress-note-label{display:flex;flex-direction:column;gap:6px}</style>

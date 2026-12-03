@@ -1047,3 +1047,47 @@ def test_pdf_download_checks_revision_and_board_scope(setup):
     assert response.content.startswith(b'%PDF-') and len(response.content)>1000
     assert http.get(f"/translation-statement-workspaces/{state['client_id']}/pdf",params={**params,'revision':0}).status_code==409
     assert http.get(f"/translation-statement-workspaces/{state['client_id']}/pdf",params={**params,'board_ids':['unknown']}).status_code==404
+
+
+def test_move_tasks_rejects_cross_month_change_on_single_month_board(setup):
+    http,db,clients,_,_,first,_=setup
+    state=imported(setup,['2026-10'])
+    board=state['documents'][0]
+    assert board['billing_months']==['2026-10']
+    change(setup,state,'move_tasks',{'task_ids':[str(first.id)],'board_id':board['id'],'month':'2026-11'},expected=422)
+    # 即使历史旧单未固化 billing_months，也不能把单月对账单内的任务原地改为其他月份。
+    row=db.get(service.StatementWorkspace,clients[0].id)
+    payload=deepcopy(row.payload)
+    payload['boards'][0].pop('billing_months',None)
+    row.payload=payload
+    db.commit()
+    fresh=http.get(f"/translation-statement-workspaces/{clients[0].id}").json()
+    change(setup,fresh,'move_tasks',{'task_ids':[str(first.id)],'board_id':board['id'],'month':'2026-11'},expected=422)
+
+
+def test_import_new_month_does_not_merge_into_legacy_previous_month_board(setup):
+    http,db,clients,_,_,first,second=setup
+    state=imported(setup,['2026-10'])
+    legacy_board_id=state['documents'][0]['id']
+    # 模拟历史脏数据：10月对账单未设置 period_month 和 billing_months，但单内任务月份被改成了 2026-11。
+    row=db.get(service.StatementWorkspace,clients[0].id)
+    payload=deepcopy(row.payload)
+    payload['boards'][0].pop('billing_months',None)
+    payload['boards'][0]['name']='2026-10 对账单'
+    payload['boards'][0]['fields']['billing_label']='2026年10月份'
+    payload['tasks'][str(first.id)]['month']='2026-11'
+    row.payload=payload
+    db.commit()
+    fresh=http.get(f"/translation-statement-workspaces/{clients[0].id}").json()
+    response=http.post('/translation-statement-workspaces/import',json={
+        'client_id':str(clients[0].id),'scope':'customer','months':['2026-11'],'revision':fresh['revision'],'confirmed':True,
+    })
+    assert response.status_code==200,response.text
+    result=response.json()
+    assert len(result['documents'])==2
+    nov_board=next(item for item in result['documents'] if item['id']!=legacy_board_id)
+    assert nov_board['name']=='2026-11 对账单'
+    assert nov_board['billing_months']==['2026-11']
+    assert [line['order_no'] for line in nov_board['statement']['rows']]==[second.order_no]
+    assert result['payload']['tasks'][str(second.id)]['board_id']==nov_board['id']
+    assert result['payload']['tasks'][str(first.id)]['board_id']==legacy_board_id

@@ -7,15 +7,15 @@ import {chatTileLayout} from '../src/utils/chatTiling.js'
 
 const source=readFileSync(new URL('../src/components/chat/ChatConversation.vue',import.meta.url),'utf8')
 function startup(start){
- const loading={value:false},error={value:''};let searches=0,groups=0,timers=0
- const functions=source.slice(source.indexOf('function retryLoad()'),source.indexOf('const draft=useChatDraft'))
+ const initializing={value:false},error={value:''};let searches=0,groups=0,timers=0
+ const functions=source.slice(source.indexOf('function retryLoad()'),source.indexOf('onMounted(async () =>'))
  const api=runInNewContext(`let initialized=false,startupPending,startupController,syncTimer,disposed=false;${functions};({retryLoad,initializeConversation})`,{
-  loading,error,props:{projectId:'demo'},isDirect:{value:false},AbortController,
+  initializing,error,props:{projectId:'demo'},isDirect:{value:false},AbortController,
   annotationChatRequest:start,chatLoadDeadline:(task,c)=>chatLoadDeadline(task,c,10),
   loadGroup:async()=>{groups++},search:async()=>{searches++},resolveReady(){},detail:e=>e.message,
   locate:async()=>{},sync(){},scheduleRead(){},setInterval(){timers++;return 1},
  })
- return {api,loading,error,counts:()=>({searches,groups,timers})}
+ return {api,loading:initializing,error,counts:()=>({searches,groups,timers})}
 }
 test('初始化失败结束加载，重试重新初始化而不是直接查询消息',async()=>{
  let calls=0;const h=startup(async()=>{if(++calls===1)throw new Error('暂时繁忙')})

@@ -18,10 +18,10 @@ def pool_options(role='business'):
     auxiliary=role=='screenshots'
     prefix='SCREENSHOT_DB_' if auxiliary else 'DB_'
     return {
-        'pool_size':integer_setting(prefix+'POOL_SIZE',1 if auxiliary else 4,1,32),
-        'max_overflow':integer_setting(prefix+'MAX_OVERFLOW',0,0,16),
+        'pool_size':integer_setting(prefix+'POOL_SIZE',1 if auxiliary else 10,1,32),
+        'max_overflow':integer_setting(prefix+'MAX_OVERFLOW',0 if auxiliary else 10,0,16),
         'pool_timeout':integer_setting('DB_POOL_TIMEOUT_SECONDS',10,1,120),
-        'pool_recycle':integer_setting('DB_POOL_RECYCLE_SECONDS',300,1,86400),
+        'pool_recycle':integer_setting('DB_POOL_RECYCLE_SECONDS',1800,1,86400),
         'pool_use_lifo':True,
     }
 

@@ -2,9 +2,9 @@ from search_matching import keyword_ilike
 import datetime as dt
 import json
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, insert, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -22,6 +22,7 @@ from models import (
     TranslationProject,
 )
 from notification_ws import broadcast_to_users, dispatch_personal_message
+from chat_time import api_time
 from workflow_models import ProjectWorkbenchResponsibility
 from workflow_crud import STAGE_BY_KEY
 
@@ -105,20 +106,38 @@ def _serialize_notification(notification) -> dict:
         'related_project_id': str(notification.related_project_id) if notification.related_project_id else None,
         'related_project_type': notification.related_project_type,
         'related_entity_id': str(notification.related_entity_id) if notification.related_entity_id else None,
-        'created_at': notification.created_at.isoformat() if notification.created_at else None,
+        'created_at': api_time(notification.created_at).isoformat() if notification.created_at else None,
     }
 
 
 
 def _push_notifications(notifications: list) -> None:
-    for notification in notifications:
+    _dispatch_notifications(_notification_payloads(notifications))
+
+
+def _notification_payloads(notifications):
+    return [(row.recipient_user_id, _serialize_notification(row)) for row in notifications]
+
+
+def _dispatch_notifications(payloads):
+    mentions = {}
+    for user_id, payload in payloads:
         dispatch_personal_message(
-            notification.recipient_user_id,
-            {
-                'type': 'notification',
-                'notification': _serialize_notification(notification),
-            },
+            user_id, {'type': 'notification', 'notification': payload},
         )
+        if (payload['notification_type'] or '').endswith('_mention'):
+            key = (payload['related_project_type'], payload['related_entity_id'] or payload['related_project_id'])
+            mentions.setdefault(key, set()).add(user_id)
+    for (kind, project_id), recipients in mentions.items():
+        broadcast_to_users(list(recipients), {'type': 'chat_mention_changed', 'projectType': kind,
+                                              'projectId': project_id})
+
+
+def commit_chat_notifications(db, notifications):
+    # 提交后 ORM 对象会过期。先快照已写入的通知，提交成功后再推送，避免逐人重查。
+    payloads = _notification_payloads(notifications)
+    db.commit()
+    _dispatch_notifications(payloads)
 
 
 def _serialize_realtime_message(message: ChatProjectMessage, project_type: str) -> dict:
@@ -133,7 +152,8 @@ def _serialize_realtime_message(message: ChatProjectMessage, project_type: str) 
     )
     return {
         'id': str(message.id),
-        'projectId': str(message.annotation_project_id if project_type == 'annotation' else message.project_id),
+        'projectId': str(message.direct_conversation_id if project_type == 'direct' else message.annotation_project_id if project_type == 'annotation' else message.project_id),
+        'sequenceNo': message.sequence_no,
         'projectType': project_type,
         'senderUserId': str(message.sender_user_id) if message.sender_user_id else None,
         'senderName': message.sender_name,
@@ -141,8 +161,8 @@ def _serialize_realtime_message(message: ChatProjectMessage, project_type: str) 
         'contentJson': message.content_json,
         'messageType': message.message_type,
         'metadata': message.event_data or {},
-        'createdAt': message.created_at.isoformat() if message.created_at else None,
-        'updatedAt': message.updated_at.isoformat() if message.updated_at else None,
+        'createdAt': api_time(message.created_at).isoformat() if message.created_at else None,
+        'updatedAt': api_time(message.updated_at).isoformat() if message.updated_at else None,
         'mentionedUserId': str(mention_rows[0].mentioned_user_id) if mention_rows else None,
         'mentionedUserName': mention_rows[0].mentioned_user_name if mention_rows else None,
         'mentions': [
@@ -264,6 +284,20 @@ def _chat_participant_user_ids(db, *, annotation_project_id=None, project_id=Non
     if exclude_user_id:
         participants.discard(exclude_user_id)
     return participants
+
+
+def _broadcast_live_message(db, message, project_type, *, participants=None):
+    """向当前会话成员发送完整消息；保留已有状态同步作为补偿。"""
+    from chat_access_service import member_ids
+    project_id = message.direct_conversation_id if project_type == 'direct' else message.annotation_project_id
+    if participants is None:
+        participants = member_ids(db, project_type, project_id)
+    if not participants:
+        return
+    broadcast_to_users(participants - {message.sender_user_id}, {
+        'type': 'chat_message', 'projectType': project_type, 'projectId': str(project_id),
+        'message': _serialize_realtime_message(message, project_type),
+    })
 
 
 def _broadcast_chat_message(
@@ -617,14 +651,20 @@ def _create_chat_mentions(
         invite_mentioned_users(db, 'annotation' if message.annotation_project_id else 'translation',
             message.annotation_project_id or message.project_id, sender, ordered_users,
             baseline=max(0, (message.sequence_no or 0) - 1))
-    db.add_all([
-        ChatProjectMention(
+    mentions = [
+        dict(
+            id=uuid4(),
             message_id=message.id,
             mentioned_user_id=user.id,
             mentioned_user_name=(user.full_name or user.username),
         )
         for user in ordered_users
-    ])
+    ]
+    if len(mentions) > 1 and db.get_bind().dialect.name == 'postgresql':
+        for offset in range(0, len(mentions), 500):
+            db.execute(insert(ChatProjectMention).values(mentions[offset:offset + 500]))
+    else:
+        db.add_all(ChatProjectMention(**row) for row in mentions)
     return ordered_users
 
 
@@ -750,6 +790,9 @@ def acknowledge_chat_message(
                 raise
             created = False
 
+    from chat_receipt_read import settle_received
+    settle_received(db, message, user.id)
+    db.commit()
     acknowledgements = list_chat_message_acknowledgements(db, message.id)
     if created:
         _broadcast_chat_acknowledgement(
@@ -869,10 +912,16 @@ def create_project_chat_message(
         if existing:
             return existing
 
+    reply = None
     if reply_to_message_id:
         reply = db.query(ChatProjectMessage).filter_by(id=reply_to_message_id, project_id=project_id).first()
         if not reply or reply.recalled_at:
             raise ValueError('引用消息不存在或已撤回')
+    if message_type == 'user':
+        from chat_mention_recipients import resolve_mentions
+        mentioned_user_ids = resolve_mentions(db, 'translation', project_id, sender,
+            [*(mentioned_user_ids or []), *([mentioned_user_id] if mentioned_user_id else [])], mention_all, mention_managers)
+        mentioned_user_id = None
     normalized_json = normalize_rich_text_json(content_json, chat_images=True)
     if normalized_json and len(json.dumps(normalized_json, ensure_ascii=False)) > 100000:
         raise ValueError('消息内容过长')
@@ -923,10 +972,6 @@ def create_project_chat_message(
         )
 
     if (mention_all or mention_managers) and message_type == 'user':
-        from chat_mention_recipients import resolve_mentions
-        mentioned_user_ids = resolve_mentions(db, 'translation', project_id, sender,
-            [*(mentioned_user_ids or []), *([mentioned_user_id] if mentioned_user_id else [])], mention_all, mention_managers)
-        mentioned_user_id = None
         message.event_data = {**(message.event_data or {}), 'mention_all': mention_all,'mention_managers':mention_managers}
     mention_users = _create_chat_mentions(
         db,
@@ -936,8 +981,16 @@ def create_project_chat_message(
         mentioned_user_ids if message_type == 'user' else None,
         max_mentions=max(20,len(mentioned_user_ids or [])) if mention_all or mention_managers else 20,
     )
+    mention_recipients = [user.id for user in mention_users]
+
+    reply_settled = False
+    if reply is not None and reply.sender_user_id != sender.id:
+        from chat_receipt_read import settle_received
+        settle_received(db, reply, sender.id)
+        reply_settled = True
 
     if commit:
+        message_id = message.id
         db.commit()
         created = (
             db.query(ChatProjectMessage)
@@ -946,7 +999,7 @@ def create_project_chat_message(
                 selectinload(ChatProjectMessage.acknowledgements),
                 selectinload(ChatProjectMessage.attachment_links).selectinload(ChatProjectMessageAttachment.attachment),
             )
-            .filter(ChatProjectMessage.id == message.id)
+            .filter(ChatProjectMessage.id == message_id)
             .first()
         )
         if created is None:
@@ -955,54 +1008,32 @@ def create_project_chat_message(
         db.flush()
         created = message
 
-    preview = created.content.replace('\r', ' ').replace('\n', ' ').strip()
-    if len(preview) > 60:
-        preview = preview[:57] + '...'
-
     if not notify:
         return created
-
-    default_recipients = set(get_default_chat_recipient_ids(db, project))
-    from chat_access_service import member_ids
-    default_recipients.intersection_update(member_ids(db, 'translation', project_id))
-    default_recipients.discard(sender.id)
-
-    mention_recipients = {user.id for user in mention_users}
-    default_recipients.difference_update(mention_recipients)
 
     notifications = []
     if mention_recipients:
         notifications.extend(create_notifications_for_users(
-            db,
-            recipient_user_ids=list(mention_recipients),
-            title='项目沟通提醒',
-            content=f'{created.sender_name} 在项目 {project.order_no} / {project.project_name} 中 @了你：{preview}',
-            notification_type='project_chat_mention',
-            related_project_id=project.id,
-            commit=True,
+            db, recipient_user_ids=mention_recipients, title='项目沟通提醒',
+            content=f'{created.sender_name} 在项目 {project.order_no} / {project.project_name} 中 @了你，点击查看消息',
+            notification_type='project_chat_mention', related_project_id=project.id, commit=False, batch=True,
         ))
-    if default_recipients:
-        notifications.extend(create_notifications_for_users(
-            db,
-            recipient_user_ids=list(default_recipients),
-            title='项目沟通新消息',
-            content=f'{created.sender_name} 在项目 {project.order_no} / {project.project_name} 中发送了新消息：{preview}',
-            notification_type='project_chat',
-            related_project_id=project.id,
-            commit=True,
-        ))
+    from chat_message_notifications import ordinary_notifications
+    notifications.extend(ordinary_notifications(db, 'translation', project_id, sender, mention_recipients, created))
     if notifications:
         from chat_notification_target import link_notifications
         link_notifications(db, notifications, created.id)
-        db.commit()
-        _push_notifications(notifications)
+        commit_chat_notifications(db, notifications)
 
     _broadcast_chat_message(
         db,
         created,
         project_type='translation',
-        mentioned_user_ids=[user.id for user in mention_users],
+        mentioned_user_ids=mention_recipients,
     )
+    if reply_settled:
+        from chat_receipt_read import notify_settled
+        notify_settled(sender.id, 'translation', project_id)
 
     return created
 

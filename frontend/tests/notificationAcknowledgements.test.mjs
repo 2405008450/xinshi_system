@@ -1,9 +1,28 @@
+import { createChatNotificationFeed, isPersistentChatNotification, isVisibleConversation } from '../src/utils/chatNotificationPolicy.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { createNotificationAcknowledgements } from '../src/utils/notificationAcknowledgements.js'
+import { createCoalescedRefresh } from '../src/utils/coalescedRefresh.js'
 import { isChatNotification, isChatMentionNotification, isChatAttentionNotification, CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
+
+test('系统通知先打开目标，已读接口未完成也会结束跳转等待提示', async () => {
+  const bell = readFileSync(new URL('../src/components/NotificationBell.vue', import.meta.url), 'utf8')
+  const handler = bell.match(/async function openNotificationAndMarkRead\(item, showError\) \{[\s\S]*?\n\}/)[0]
+  const calls = []
+  let finishNavigation
+  const open = runInNewContext(handler + '\n;openNotificationAndMarkRead', {
+    ElMessage: () => ({ close: () => calls.push('closed') }),
+    navigateToNotification: () => new Promise(resolve => { finishNavigation = resolve; calls.push('opening') }),
+    markItemRead: () => { calls.push('read'); return new Promise(() => {}) },
+  })
+  const result = open({ id: 'notification' }, true)
+  assert.deepEqual(calls, ['opening'])
+  finishNavigation()
+  await result
+  assert.deepEqual(calls, ['opening', 'read', 'closed'])
+})
 
 function browsers() {
   const data = new Map([['user_id', 'alice'], ['token', 'test-token']]), targets = []
@@ -53,18 +72,21 @@ test('存储不可写时保留当前标签页确认结果，且不会重复回�
 
 const source = readFileSync(new URL('../src/composables/useChatNotifications.js', import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '').replace('export function useChatNotifications', 'function useChatNotifications')
-function mountChat(browser, item, markRead = async () => {}, desktopEnabled = true) {
+function mountChat(browser, item, markRead = async () => {}, desktopEnabled = true, overrides = {}) {
   const tab = browser.tab(), mounts = [], unmounts = [], popups = [], subscriptions = {}, opened = [], desktops = []
   runInNewContext(`${source}; useChatNotifications()`, {
     notificationAcknowledgements: tab.acknowledgements,
-    CONVERSATION_NOTIFICATION_TYPES, nextTick: async()=>{}, h: () => ({}), onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => unmounts.push(fn),
+    createChatNotificationFeed, CONVERSATION_NOTIFICATION_TYPES, nextTick: async()=>{}, h: () => ({}), onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => unmounts.push(fn),
     useProjectChatDock: () => ({ openChat: value => opened.push(value) }),
     ElMessage: { info() {}, error() {} },
     ElNotification: options => { const popup = { options, closed: false, close() { if (!this.closed) { this.closed = true; options.onClose() } } }; popups.push(popup); return popup },
     getNotifications: async () => [{ ...item }], markNotificationRead: markRead,
     subscribe: (name, callback) => { subscriptions[name] = callback; return () => {} },
     showDesktopNotification: (notification, onClick) => { if (!desktopEnabled) return false; desktops.push({notification,onClick}); return true }, isChatNotification, isChatMentionNotification, isChatAttentionNotification,
-    localStorage: browser.storage, window: { focus() {}, setInterval() {}, clearInterval() {} }, AbortController,
+    // 轮询调度由 visiblePolling.test.mjs 覆盖；这里用惰性实现，由用例手动触发 poll。
+    createVisiblePolling: () => ({ start() {}, stop() {}, trigger() {} }),
+    createCoalescedRefresh,
+    localStorage: browser.storage, window: { focus() {}, setInterval() {}, clearInterval() {} }, AbortController, ...overrides,
   })
   mounts.forEach(fn => fn())
   return { tab, popups, desktops, subscriptions, opened, unmount: () => unmounts.forEach(fn => fn()) }
@@ -166,4 +188,45 @@ test('总结同步与资源需求只通过会话通知发送 Windows 提醒，�
  assert.equal(a.desktops.length,2)
  assert.equal(a.popups.length,0)
  a.unmount()
+})
+
+
+test('普通私聊历史与实时消息都不产生浮窗', async () => {
+  const browser = browsers(), item = { ...invite, id: 'old-direct', notification_type: 'direct_chat' }
+  const mounted = mountChat(browser, item)
+  await flush()
+  mounted.subscriptions.notification({ notification: { ...item, id: 'new-direct' } })
+  assert.equal(mounted.popups.length, 0)
+  assert.equal(mounted.desktops.length, 0)
+  mounted.unmount()
+})
+
+test('服务端已读轮询同步确认，不再重复发送桌面通知', async () => {
+  const browser = browsers(); let read = false
+  const item = { ...invite, id: 'mention', notification_type: 'direct_chat_mention' }
+  const mounted = mountChat(browser, item, undefined, true, {
+    getNotifications: async params => params.channel === 'chat' ? [{ ...item, is_read: read }] : [],
+  })
+  await flush()
+  assert.equal(mounted.desktops.length, 1)
+  read = true
+  mounted.subscriptions.connected(); await flush()
+  assert.equal(mounted.tab.acknowledgements.has(item.id), true)
+  assert.equal(mounted.desktops.length, 1)
+  mounted.unmount()
+})
+
+test('断线超过一页仍补齐提及通知，重连不重弹', async () => {
+  const browser = browsers(); let rows = []
+  const mounted = mountChat(browser, {}, undefined, true, {
+    getNotifications: async params => params.channel === 'chat'
+      ? rows.slice(params.skip || 0, (params.skip || 0) + params.limit) : [],
+  })
+  await flush()
+  rows = Array.from({ length: 235 }, (_, i) => ({ ...invite, id: `mention-${i}`, notification_type: 'direct_chat_mention', created_at: '2026-10-28T10:00:00+08:00' }))
+  mounted.subscriptions.connected(); await flush()
+  assert.equal(mounted.desktops.length, 235)
+  mounted.subscriptions.connected(); await flush()
+  assert.equal(mounted.desktops.length, 235)
+  mounted.unmount()
 })

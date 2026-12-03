@@ -95,9 +95,9 @@ def test_root_is_mother_dirs_are_first_through_third_files_reach_fourth_and_expo
     payload=WordCountMatrixPatch(changes=[dict(scope='entity',dimension='company',metric_type='words',value=123),dict(scope='entity',dimension='customer',metric_type='words',value=100)])
     patch_word_count_matrix(db,'suborder',leaf.id,payload,updated_by=user.id)
     root=crud.get_translation_project(db,root.id)
-    assert root.word_count_matrix['company']['words']==123
-    assert root.word_count_matrix['customer']['words']==100
-    for name in ['一级资料','二级资料','三级资料']:assert by_name[name].word_count_matrix['company']['words']==123
+    assert root.word_count_matrix['company']['words'] is None
+    assert root.word_count_matrix['customer']['words'] is None
+    for name in ['一级资料','二级资料','三级资料']:assert by_name[name].word_count_matrix['company']['words'] is None
     repeated=import_folders(db,folder_payload(root),user.id)
     assert repeated['created_count']==0 and db.query(TranslationSubOrder).count()==6
     book=load_workbook(BytesIO(build_workbook(crud.get_translation_project(db,root.id))));sheet=book.active
@@ -248,7 +248,8 @@ def test_new_project_directory_waits_for_outer_save_and_keeps_edited_root(case):
     root=crud.create_translation_project(db,payload,order_no='TP-261108-979',commit=False)
     assert root.project_name=='人工修改后的母订单'
     assert len(root.sub_orders)==6
-    assert root.word_count_matrix['company']['words']==60
+    assert root.word_count_matrix['company']['words'] is None
+    assert sum(row.word_count_matrix['company']['words'] or 0 for row in root.sub_orders)==60
     assert max(row.sub_order_no.count('.') for row in root.sub_orders)==4
     db.rollback()
     assert db.query(TranslationProject).count()==baseline
@@ -273,7 +274,7 @@ def test_outer_save_splits_deep_file_but_not_folders(case):
     ), order_no='TP-261108-975')
     assert db.query(TranslationOrderFolder).count() == 3
     assert len(root.sub_orders) == 6
-    assert root.word_count_matrix['company']['words'] == 25
+    assert root.word_count_matrix['company']['words'] is None
     assert {row.status for row in root.sub_orders} == {'confirmed'}
     assert all(row.network_file_path == '同上一级订单' for row in root.sub_orders if row.sub_order_no.count('.') == 5)
     from schemas import TranslationSubOrderResponse
@@ -281,8 +282,8 @@ def test_outer_save_splits_deep_file_but_not_folders(case):
     orders = {row.sub_order_no.removeprefix(root.order_no + '.'): row
               for row in crud.get_sub_orders_by_project(db, root.id)}
     folder = TranslationSubOrderResponse.model_validate(orders['001.001.001'])
-    assert folder.word_count_matrix.company.words == 25
-    assert folder.word_count_matrix_source == 'suborder_aggregate'
+    assert folder.word_count_matrix.company.words is None
+    assert folder.word_count_matrix_source == 'suborder'
     assert {item.language_pair: item.word_count_matrix.company.words
             for item in folder.word_count_by_direction} == {'中文→英语': 25, '中文→法语': 40}
     for direction_suffix, expected, matches in [('.001', 25, True), ('.002', 40, False)]:
@@ -326,7 +327,9 @@ def test_directory_and_supplement_save_together_without_number_collision(case):
          {'relative_path':'测试目录','files':['a.pdf']},{'relative_path':'测试目录/附件','files':['b.pdf']}]},
        initial_sub_order_names=['补充.pdf'],initial_sub_order_details={'003':{'word_count_matrix':{'company':{'words':23}}}}),order_no='TP-261108-977')
     assert next(row for row in root.sub_orders if row.sub_project_name=='补充.pdf').sub_order_no.endswith('.003')
-    assert root.word_count_matrix['company']['words']==23
+    assert root.word_count_matrix['company']['words'] is None
+    assert next(row for row in root.sub_orders if row.sub_project_name=='补充.pdf').word_count_matrix['company']['words']==23
+
 
 
 def test_local_folder_save_replaces_stale_unc_and_never_inspects_network(case, monkeypatch):

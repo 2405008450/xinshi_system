@@ -27,6 +27,7 @@ import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { formatBusinessDateTimeMinute } from '@/utils/dateTime'
+import ScreenshotText from '@/components/common/ScreenshotText.vue'
 defineProps({ rows: { type: Array, default: () => [] }, loading: Boolean, loadError: String, canWrite: Boolean, busy: Boolean, targetRecordId: String })
 defineEmits(['retry', 'edit', 'delete'])
 </script>

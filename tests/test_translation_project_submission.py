@@ -25,7 +25,9 @@ def test_normal_creation_requires_review_and_each_file_statistics_and_rolls_back
         '002':{'word_count_matrix':{'customer':{'pages':2}}},
     }),order_no='TP-261108-981')
     assert len(root.sub_orders)==2
-    assert root.word_count_matrix['company']['words']==100 and root.word_count_matrix['customer']['pages']==2
+    assert root.word_count_matrix['company']['words'] is None and root.word_count_matrix['customer']['pages'] is None
+    assert root.sub_orders[0].word_count_matrix['company']['words']==100
+    assert root.sub_orders[1].word_count_matrix['customer']['pages']==2
 
 
 def test_emergency_can_save_without_child_statistics_and_normal_clears_notice(case,monkeypatch):
@@ -56,6 +58,7 @@ def test_multidirection_creation_uses_each_leaf_statistics(case):
         '002':{'word_count_matrix':{'company':{'words':15}}},
     }),order_no='TP-261108-983')
     assert root.word_count_matrix['company']['words'] is None
+    assert sorted(row.word_count_matrix['company']['words'] for row in root.sub_orders)==[12,15]
     assert root.word_count_matrix_source=='project'
 
 
@@ -106,7 +109,8 @@ def test_normalized_initial_detail_can_save_zero_counts_and_unassigned_translato
     first=next(row for row in root.sub_orders if row.sub_order_no.endswith('.001'))
     assert first.translator_id is None and first.customer_deadline_time is None
     assert first.translator_delivery_progress=='0%' and first.review1_progress=='35%'
-    assert root.word_count_matrix['company']['words']==123
+    assert root.word_count_matrix['company']['words'] is None
+    assert sorted(row.word_count_matrix['company']['words'] for row in root.sub_orders)==[0,123]
     assert mail_policy(db,root)==(False,'')
 
 
@@ -147,10 +151,11 @@ def test_child_tab_draft_saves_without_counts_but_cannot_deliver_until_aggregate
     db.rollback()
     for child in root.sub_orders:
         crud.update_sub_order(db,child.id,TranslationSubOrderUpdate(word_count_matrix={'company':{'words':25}}))
-    # 填写完成仍须正式确认；母订单统计由子订单计算。
+    # 填写完成仍须正式确认；母订单保留独立统计。
     assert mail_policy(db,root)[1]
     root=crud.update_translation_project(db,root.id,TranslationProjectUpdate(submission_mode='normal_children',sub_orders_reviewed=True),actor_user_id=user.id)
-    assert root.word_count_matrix['company']['words']==50
+    assert root.word_count_matrix['company']['words'] is None
+    assert all(row.word_count_matrix['company']['words']==25 for row in root.sub_orders)
     assert mail_policy(db,root)==(False,'')
 
 

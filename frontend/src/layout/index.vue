@@ -1,6 +1,7 @@
 <template>
   <el-container class="layout-container">
-    <el-aside :width="sidebarWidth" class="sidebar" :class="{ 'sidebar--collapsed': isCollapse }">
+    <div v-if="isMobileViewport && mobileNavOpen" class="sidebar-mask" aria-hidden="true" @click="mobileNavOpen = false" />
+    <el-aside :width="sidebarWidth" class="sidebar" :class="{ 'sidebar--collapsed': isCollapse, 'sidebar--drawer': isMobileViewport, 'is-open': mobileNavOpen }">
       <div class="logo">
         <div class="logo-icon">
           <img src="/favicon.svg" alt="平台标识" class="logo-mark" />
@@ -56,18 +57,14 @@
         <div v-show="!isCollapse" class="sidebar-version">{{ appVersion }} · 更新于 {{ appUpdatedAt }}</div>
       </transition>
     </el-aside>
-    <el-container>
+    <el-container class="layout-main">
       <el-header class="header">
         <div class="header-left">
-          <el-tooltip
-            :content="isMobileViewport ? '窄屏模式下菜单保持收起' : (isCollapse ? '展开菜单' : '收起菜单')"
-            placement="bottom"
-          >
+          <el-tooltip :content="collapseLabel" placement="bottom" :disabled="isMobileViewport">
             <el-button
               class="collapse-btn"
-              :icon="isCollapse ? Expand : Fold"
-              :aria-label="isMobileViewport ? '窄屏模式下菜单保持收起' : (isCollapse ? '展开菜单' : '收起菜单')"
-              :disabled="isMobileViewport"
+              :icon="isMobileViewport ? (mobileNavOpen ? Fold : Expand) : (isCollapse ? Expand : Fold)"
+              :aria-label="collapseLabel"
               circle
               text
               @click="toggleCollapse"
@@ -148,6 +145,8 @@
       </template>
     </ProjectChatDock>
     <ChatIssueCollector v-if="issueCollectorLoaded" />
+    <AnnotationMaterialEditor v-if="materialEditor.loaded" />
+    <AnnotationMaterialDialogs v-if="materialDialogs.loaded" />
     <AnnotationWorkStatusHost />
     <FilePreviewHost />
     <MeetingHost @badge-change="meetingBadge=$event" />
@@ -179,6 +178,7 @@ import ProjectChatDock from '@/components/chat/ProjectChatDock.vue'
 import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
 import { useProjectChatDock } from '@/composables/useProjectChatDock'
 import { chatEntryContext } from '@/utils/chatEntryContext'
+import { businessDateTimeInputValue } from '@/utils/dateTime'
 import { canManageDepartments, canConfigureWorkReports, canManageHr } from '@/utils/permission'
 import { useDepartmentCatalog } from '@/composables/useDepartmentCatalog'
 useDepartmentCatalog()
@@ -187,6 +187,8 @@ import { canViewTechnicalDevelopment } from '@/utils/technicalDevelopmentAccess'
 useTechnicalDevelopmentAccess()
 const showTechnicalManagement = computed(() => canViewTechnicalDevelopment())
 import { useResourceNotesDock } from '@/composables/useResourceNotesDock'
+import { useMaterialEditor } from '@/composables/useMaterialEditor'
+import { useMaterialDialogs } from '@/composables/useMaterialDialogs'
 import { useResourceIssues } from '@/composables/useResourceIssues'
 import UiZoomControl from '../components/UiZoomControl.vue'
 import AutoDraftCenter from '../components/common/AutoDraftCenter.vue'
@@ -195,7 +197,9 @@ import SidebarNavigationItem from '@/components/common/SidebarNavigationItem.vue
 import RouteSectionNavigation from '@/components/common/RouteSectionNavigation.vue'
 import SpeakingProfileIcon from '@/components/common/SpeakingProfileIcon.vue'
 import { useUiZoom } from '../composables/useUiZoom'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { logout } from '@/api/auth'
+import { syncWebPushSubscription, stopWebPushSubscription } from '@/utils/webPushSubscription'
 import { clearAuthSession } from '@/utils/authSession'
 import { getStatementAccess } from '@/api/statementAccess'
 
@@ -235,6 +239,10 @@ const ChatIssueCollector = defineAsyncComponent(() => import('@/components/chat/
 watch(() => issueCollector.visible, value => { if (value) issueCollectorLoaded.value = true })
 const { openFullscreen } = useProjectChatDock()
 const { mentionTotal: chatMentionTotal } = useAnnotationFollowed()
+const { state: materialEditor } = useMaterialEditor()
+const { state: materialDialogs } = useMaterialDialogs()
+const AnnotationMaterialDialogs = defineAsyncComponent(() => import('@/components/annotation/AnnotationMaterialDialogs.vue'))
+const AnnotationMaterialEditor = defineAsyncComponent(() => import('@/components/annotation/AnnotationMaterialEditor.vue'))
 const sessionNewTabHref = computed(() => router.resolve({ path: '/workbench', query: { openSession: '1', ...(chatEntryContext(route) ? { sessionContext: chatEntryContext(route) } : {}) } }).href)
 async function openHeaderChat() {
   const mentions = chatMentionTotal.value > 0
@@ -249,33 +257,49 @@ onBeforeUnmount(closeNotes)
 const { openPanel, syncFromStorage } = useUiZoom()
 
 const STORAGE_COLLAPSE_KEY = 'sidebar_collapse'
-const appVersion = 'V1.7'
+const appVersion = 'V2.1'
+const appUpdatedAt = businessDateTimeInputValue(__APP_BUILT_AT__).slice(0, 16)
 import {usePageHelpVisibility} from '@/composables/usePageHelpVisibility'
 const {hasLocalHelp}=usePageHelpVisibility()
 const isChatPage = computed(() => route.path.startsWith('/chat') || route.path.startsWith('/annotation-chat'))
-const appUpdatedAt = __APP_UPDATED_AT__
 
 /** 侧边栏是否折叠 */
-const isCollapse = ref(false)
-const isMobileViewport = ref(false)
+const { isMobile: isMobileViewport } = useMobileViewport()
 const preferredCollapse = ref(false)
+const mobileNavOpen = ref(false)
+const isCollapse = computed(() => !isMobileViewport.value && preferredCollapse.value)
+const sidebarMenuRef = ref()
 
-/** 侧边栏宽度 */
-const sidebarWidth = computed(() => (isCollapse.value ? '64px' : '200px'))
+/** 侧边栏宽度；手机端为离屏抽屉，宽度由样式固定。 */
+const sidebarWidth = computed(() => (isMobileViewport.value ? '240px' : isCollapse.value ? '64px' : '200px'))
 
 function toggleCollapse() {
-  if (isMobileViewport.value) return
-  isCollapse.value = !isCollapse.value
-  preferredCollapse.value = isCollapse.value
+  if (isMobileViewport.value) {
+    mobileNavOpen.value = !mobileNavOpen.value
+    return
+  }
+  preferredCollapse.value = !preferredCollapse.value
   try {
-    localStorage.setItem(STORAGE_COLLAPSE_KEY, isCollapse.value ? '1' : '0')
+    localStorage.setItem(STORAGE_COLLAPSE_KEY, preferredCollapse.value ? '1' : '0')
   } catch {}
 }
 
-function syncResponsiveSidebar() {
-  isMobileViewport.value = window.innerWidth <= 768
-  isCollapse.value = isMobileViewport.value ? true : preferredCollapse.value
-}
+const collapseLabel = computed(() => {
+  if (isMobileViewport.value) return mobileNavOpen.value ? '关闭菜单' : '打开菜单'
+  return isCollapse.value ? '展开菜单' : '收起菜单'
+})
+
+watch(() => route.fullPath, () => { mobileNavOpen.value = false })
+watch(isMobileViewport, () => { mobileNavOpen.value = false })
+
+let pushTimer
+const syncPush = () => { void syncWebPushSubscription().catch(() => {}) }
+const stopPush = () => { clearTimeout(pushTimer); void stopWebPushSubscription().catch(() => {}) }
+onBeforeUnmount(() => {
+  clearTimeout(pushTimer)
+  window.removeEventListener('desktop-notification-preference-changed', syncPush)
+  window.removeEventListener('auth-session-clearing', stopPush)
+})
 
 onMounted(() => {
   try {
@@ -284,12 +308,12 @@ onMounted(() => {
   } catch {}
   syncFromStorage()
   refreshIssueAccess().catch(() => {})
-  syncResponsiveSidebar()
-  window.addEventListener('resize', syncResponsiveSidebar)
   if (route.query.openSession === '1') void openHeaderChat()
-})
 
-onBeforeUnmount(() => window.removeEventListener('resize', syncResponsiveSidebar))
+  window.addEventListener('desktop-notification-preference-changed', syncPush)
+  window.addEventListener('auth-session-clearing', stopPush)
+  pushTimer = setTimeout(syncPush, 2000)
+})
 
 const canViewUsers = computed(() => hasPermission('system:users:read'))
 const canViewHr = computed(() => canManageHr()||canViewOrganization.value)
@@ -309,8 +333,8 @@ const systemNavigation=computed(()=>[
 ])
 const isSystemSection=computed(()=>systemNavigation.value.some(item=>item.path===route.path))
 
-/** 是否显示「工作台」（所有员工） */
-const showWorkbench = computed(() => hasPermission(['projects:read', 'tasks:read']))
+/** 已登录且启用的员工均可进入工作台进行本人考勤操作。 */
+const showWorkbench = true
 /** 菜单入口与路由守卫、后端读取权限保持同一口径。 */
 const canViewProjects = computed(() => hasPermission('projects:read'))
 const canViewAnnotation = computed(() => hasPermission([
@@ -431,6 +455,7 @@ const handleLogout = async () => {
 }
 
 .sidebar {
+  flex-shrink: 0;
   --sidebar-active-accent: #cbd5e1;
   display: flex;
   flex-direction: column;
@@ -474,7 +499,12 @@ const handleLogout = async () => {
   width: 6px;
 }
 
+.sidebar-menu::-webkit-scrollbar-track {
+  background: var(--color-sidebar);
+}
+
 .sidebar-menu::-webkit-scrollbar-thumb {
+  border-color: var(--color-sidebar);
   background: rgba(255, 255, 255, 0.2);
   border-radius: 3px;
 }
@@ -720,6 +750,7 @@ const handleLogout = async () => {
 }
 
 .header {
+  flex: 0 0 64px;
   height: 64px;
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
@@ -780,8 +811,30 @@ const handleLogout = async () => {
 
 .main-content {
   background: var(--color-page-bg);
-  padding: 12px 24px 24px;
+  padding: 16px;
+  min-width: 0;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.layout-main {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 仅已接入视口布局的列表接管滚动，其他页面仍可整页滚动。 */
+.main-content:has(.viewport-list-card),
+.main-content:has(.viewport-list-host) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.main-content > :has(.viewport-list-card),
+.main-content > :has(.viewport-list-host) {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* 加载状态 */
@@ -818,38 +871,35 @@ const handleLogout = async () => {
 }
 
 @media (max-width: 768px) {
-  .sidebar {
-    width: 64px !important;
-    flex: 0 0 64px;
+  /* 手机端侧边栏为离屏抽屉，由头部按钮打开，不再常驻占用屏幕宽度。 */
+  .sidebar--drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2100;
+    width: min(240px, 82vw) !important;
+    transform: translateX(-100%);
+    transition: transform 220ms ease;
+    box-shadow: none;
   }
 
-  .sidebar .logo {
-    padding: 0 12px;
-    justify-content: center;
+  .sidebar--drawer.is-open {
+    transform: translateX(0);
+    box-shadow: 6px 0 24px rgba(15, 23, 42, 0.28);
   }
 
-  .sidebar .logo-icon {
-    margin-right: 0;
-  }
-
-  .sidebar .logo-text,
-  .sidebar-menu :deep(.el-menu-item span),
-  .sidebar-menu :deep(.el-sub-menu__title span),
-  .sidebar-menu :deep(.el-sub-menu__icon-arrow) {
-    display: none;
+  .sidebar-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 2090;
+    background: rgba(15, 23, 42, 0.45);
   }
 
   .sidebar-menu :deep(.el-menu-item),
   .sidebar-menu :deep(.el-sub-menu__title) {
-    justify-content: center;
-    margin-left: 8px;
-    margin-right: 8px;
-    padding: 0 !important;
-  }
-
-  .sidebar-menu :deep(.el-menu-item .el-icon),
-  .sidebar-menu :deep(.el-sub-menu__title .el-icon) {
-    margin-right: 0;
+    height: 48px;
+    line-height: 48px;
   }
 
   .logo h2 {
@@ -857,11 +907,25 @@ const handleLogout = async () => {
   }
 
   .header {
-    padding: 0 16px;
+    flex-basis: 52px;
+    height: 52px;
+    padding: 0 8px;
+  }
+
+  .header-left {
+    gap: 4px;
+  }
+
+  .header-right {
+    gap: 8px;
+  }
+
+  .header-right :deep(.ui-zoom-control) {
+    display: none;
   }
 
   .main-content {
-    padding: 12px 16px 16px;
+    padding: 8px;
   }
 
   .username {

@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, defineAsyncComponent } from 'vue'
 import api from './api'
 import {installSavedDataRegistry} from './utils/savedDataRegistry'
 import {subscribe,setSavedDataWatch} from './utils/realtimeSocket'
@@ -18,8 +18,8 @@ import './styles/tableScrollVisibility.css'
 import { installTableScrollVisibility } from './utils/tableScrollVisibility'
 import './styles/projectSubOrders.css'
 import TableActionButton from './components/common/TableActionButton.vue'
-import AppForm from './components/common/AppForm.vue'
-import DraggableFormDialog from './components/common/DraggableFormDialog.vue'
+const AppForm=defineAsyncComponent(()=>import('./components/common/AppForm.vue'))
+const DraggableFormDialog=defineAsyncComponent(()=>import('./components/common/DraggableFormDialog.vue'))
 import { installChineseMessageGuard } from './utils/errorMessages'
 import { installChineseValidationMessages } from './utils/validationLocale'
 import { installAutoDrafts } from './utils/autoDrafts'

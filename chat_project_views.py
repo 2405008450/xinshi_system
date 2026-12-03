@@ -24,8 +24,8 @@ def mine_condition(db, kind, model, user):
         from project_client_manager import manager_self_expression, ProjectClientManagerChange
         names = [name.strip().lower() for name in (user.full_name, user.username) if name and name.strip()]
         fallback = func.coalesce(
-            select(SubClient.client_manager).where(SubClient.id == model.sub_client_id).scalar_subquery(),
-            select(Client.client_manager).where(Client.id == model.client_id).scalar_subquery())
+            select(SubClient.client_manager).where(SubClient.id == model.sub_client_id).correlate(model).scalar_subquery(),
+            select(Client.client_manager).where(Client.id == model.client_id).correlate(model).scalar_subquery())
         if inspect(db.connection()).has_table(ProjectClientManagerChange.__tablename__):
             conditions.append(manager_self_expression(kind, model.id, user.id, names, fallback))
         else:

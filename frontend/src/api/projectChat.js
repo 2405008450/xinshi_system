@@ -1,4 +1,4 @@
-﻿import api from './index'
+import api from './index'
 
 function toCamelCase(str) {
   return str.replace(/([-_][a-z])/g, (group) => group.toUpperCase().replace('-', '').replace('_', ''))
@@ -21,15 +21,15 @@ function convertKeys(obj, converter) {
   return obj
 }
 
-export const annotationChatRequest = (projectId, suffix, { method = 'get', data, params, signal, responseType } = {}) =>
+export const annotationChatRequest = (projectId, suffix, { method = 'get', data, params, signal, responseType, onUploadProgress, timeout } = {}) =>
   api.request({ url: `/project-chat/annotation/${projectId ? `${projectId}/` : ''}${suffix}`,
-    method, data: data instanceof FormData ? data : convertKeys(data, toSnakeCase), params, signal, responseType,
-    ...(data instanceof FormData ? { timeout: 60000, headers: { 'Content-Type': 'multipart/form-data' } } : {})
+    method, data: data instanceof FormData ? data : convertKeys(data, toSnakeCase), params, signal, responseType, onUploadProgress, timeout: timeout ?? (responseType === 'blob' ? 300000 : 10000),
+    ...(data instanceof FormData ? { timeout: 300000, headers: { 'Content-Type': 'multipart/form-data' } } : {})
   }).then(res => responseType === 'blob' ? res : convertKeys(res, toCamelCase))
 
-export const chatRequest = (suffix, { method = 'get', data, params, signal, responseType, timeout } = {}) =>
+export const chatRequest = (suffix, { method = 'get', data, params, signal, responseType, onUploadProgress, timeout } = {}) =>
   api.request({ url: `/chat/${suffix}`, method, data: data instanceof FormData ? data : convertKeys(data, toSnakeCase),
-    params, signal, responseType, ...(timeout == null ? {} : { timeout }), ...(data instanceof FormData ? { timeout: 60000, headers: { 'Content-Type': 'multipart/form-data' } } : {})
+    params, signal, responseType, onUploadProgress, timeout: timeout ?? (responseType === 'blob' ? 300000 : 10000), ...(data instanceof FormData ? { timeout: 300000, headers: { 'Content-Type': 'multipart/form-data' } } : {})
   }).then(res => responseType === 'blob' ? res : convertKeys(res, toCamelCase))
 export const directChatRequest = (id, suffix, options) => chatRequest(`direct/${id}/${suffix}`, options)
 
@@ -43,6 +43,8 @@ export const getProjectChatSettings = (projectId) => {
 }
 
 export const recallProjectChatMessage = (projectId,messageId) => api.post(`/project-chat/${projectId}/messages/${messageId}/recall`).then(res=>convertKeys(res,toCamelCase))
+
+export const editProjectChatMessage = (projectId, messageId, data) => api.patch(`/project-chat/${projectId}/messages/${messageId}`, convertKeys(data, toSnakeCase)).then(res => convertKeys(res, toCamelCase))
 
 export const updateProjectChatSettings = (projectId, data) => {
   return api.post(`/project-chat/${projectId}/settings`, convertKeys(data, toSnakeCase)).then(res => convertKeys(res, toCamelCase))

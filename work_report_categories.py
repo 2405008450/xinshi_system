@@ -17,10 +17,40 @@ PLATFORM_CATEGORIES=json.loads((Path(__file__).parent/'frontend/src/data/resourc
 DEFAULT_CATEGORIES={key:value for key,value in PRESET_CATEGORIES.items() if '::' not in key}
 
 
+LEGACY_PRESET_CATEGORIES = {
+    '非项目工作': ['接待客户', '研究工作', '开发工作', '技术支持', '行政工作', '人事工作', '词汇整理'],
+    '财务工作': ['客户对账', '资源对账', '供应商对账', '其他对账'],
+    '外勤工作': ['拜访客户', '口译现场', '投标', '陪标', '行政类', '银行类', '供应商走访', '项目现场服务', '招聘外勤', '展会与会议', '文件与物资交接'],
+    '管理工作': ['查看工作报告', '分析数据', '开发工作'],
+    '会议': ['项目会议', '管理会议', '部门会议', '客户会议', '开发会议', '其他会议'],
+    '培训工作': ['培训会议', 'AI知识培训', '客户部培训', '标注项目培训', '笔译项目培训', '口译项目培训', '招聘项目培训', '资源开拓培训', 'HR工作培训', '排版培训', '专检培训'],
+}
 
 LAYOUT_TASK_PRESETS = ['专检', '排版', '稽查']
 ROOT_CATEGORY_PARENT = '__work_groups__'
 LAYOUT_PRESET_PARENT = '__layout_tasks__'
+PREFERRED_TYPE_PARENT = '__favorite_types__'
+
+
+def catalog_type_values(groups):
+    values = set()
+    for parent, names in groups.items():
+        for name in names:
+            if parent == '项目工作' and name in DEFAULT_CATEGORIES['项目工作']:
+                values.add(name)
+            else:
+                values.add(f'{parent}::{name}')
+    return values
+
+
+def normalize_report_type_value(groups, value):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text.endswith('::__custom__') or text == '其他项目':
+        return None
+    allowed = catalog_type_values(groups)
+    return text if text in allowed else None
 
 
 def valid_category_name(value, limit=80):
@@ -72,10 +102,22 @@ def category_catalog(db, user):
     inspector=inspect(db.connection())
     presets=list(LAYOUT_TASK_PRESETS)
     legacy_ready=inspector.has_table(WorkReportCategory.__tablename__)
+    legacy_preferences=[]
     if legacy_ready:
-        for row in db.query(WorkReportCategory).filter(WorkReportCategory.scope==str(user.id)).order_by(WorkReportCategory.name).all():
+        rows = (
+            db.query(WorkReportCategory)
+            .filter(WorkReportCategory.scope.in_(('*',str(user.id))))
+            .order_by(WorkReportCategory.name, WorkReportCategory.id)
+            .all()
+        )
+        for row in rows:
+            if row.scope == str(user.id) and row.parent == ROOT_CATEGORY_PARENT:
+                groups.setdefault(row.name, [])
+        for row in rows:
+            if row.scope == str(user.id) and row.parent == PREFERRED_TYPE_PARENT:
+                legacy_preferences.append(row.name)
             if row.parent==LAYOUT_PRESET_PARENT and row.name not in presets:presets.append(row.name)
-            if row.parent in DEFAULT_CATEGORIES and row.parent!='开发工作' and not (row.parent=='管理工作' and row.name=='开发工作') and row.name not in groups[row.parent]:groups[row.parent].append(row.name)
+            if row.parent in groups and row.parent!='开发工作' and not (row.parent=='管理工作' and row.name=='开发工作') and row.name not in groups[row.parent]:groups[row.parent].append(row.name)
     custom_ready=inspector.has_table(ReportCustomCategory.__tablename__)
     if custom_ready:
         for row in db.query(ReportCustomCategory).filter_by(user_id=user.id).order_by(ReportCustomCategory.path_key).all():
@@ -96,8 +138,14 @@ def category_catalog(db, user):
             if category not in groups[platform_root]:groups[platform_root].append(category)
             bucket=groups.setdefault(platform_root+'::'+category,[])
             if label not in bucket:bucket.append(label)
-    from work_report_custom_categories import preferred,audit_allowed
-    return {'work_categories':groups,'preset_category_roots':list(DEFAULT_CATEGORIES),'common_types':preferred(db,user),'can_audit_categories':audit_allowed(user),'layout_task_presets':presets,'can_add_project_category':can_add_project_category(db,user),'category_storage_ready':custom_ready,'tertiary_category_storage_ready':custom_ready}
+    from work_report_custom_categories import audit_allowed
+    preferences = None
+    if inspector.has_table(ReportTypePreference.__tablename__):
+        preferences = db.get(ReportTypePreference, user.id)
+    allowed = catalog_type_values(groups)
+    legacy_preferences = [value for value in legacy_preferences if value in allowed]
+    common_types = preferences.paths if preferences is not None else legacy_preferences
+    return {'work_categories':groups,'preset_category_roots':list(DEFAULT_CATEGORIES),'common_types':common_types,'preferred_report_types':legacy_preferences,'can_audit_categories':audit_allowed(user),'layout_task_presets':presets,'can_add_project_category':can_add_project_category(db,user),'category_storage_ready':custom_ready,'tertiary_category_storage_ready':custom_ready}
 
 
 def add_category(db,user,parent,name):
@@ -126,6 +174,78 @@ def add_layout_task_preset(db,user,name):
     return category_catalog(db,user)
 
 
+def save_preferred_types(db, user, types):
+    catalog = category_catalog(db, user)
+    if not inspect(db.connection()).has_table(WorkReportCategory.__tablename__):
+        raise ValueError('工作分类存储尚未初始化')
+    groups = catalog['work_categories']
+    cleaned = []
+    for raw in types or []:
+        value = normalize_report_type_value(groups, raw)
+        if value and len(value) <= 80 and value not in cleaned:
+            cleaned.append(value)
+    scope = str(user.id)
+    db.query(WorkReportCategory).filter_by(scope=scope, parent=PREFERRED_TYPE_PARENT).delete(synchronize_session=False)
+    for value in cleaned:
+        db.add(WorkReportCategory(scope=scope, parent=PREFERRED_TYPE_PARENT, name=value))
+    db.commit()
+    return category_catalog(db, user)
+
+
+def frequent_report_types(groups, metadata_rows, limit=15):
+    counts = {}
+    recency = {}
+    for index, metadata in enumerate(metadata_rows):
+        if not isinstance(metadata, dict):
+            continue
+        for raw in metadata.get('report_types') or []:
+            value = normalize_report_type_value(groups, raw)
+            if not value:
+                continue
+            counts[value] = counts.get(value, 0) + 1
+            if value not in recency:
+                recency[value] = index
+    ordered = sorted(counts.keys(), key=lambda value: (-counts[value], recency[value]))
+    return ordered[:limit]
+
+
+def _historical_report_types(db, user):
+    from task_models import DailyReport, DailyReportItem
+    used = set()
+    for metadata, in db.query(DailyReportItem.display_metadata).join(DailyReport).filter(DailyReport.user_id == user.id).all():
+        for value in (metadata or {}).get('report_types') or []:
+            if isinstance(value, str):
+                used.add(value)
+    inspector = inspect(db.connection())
+    if inspector.has_table('editor_draft') and inspector.has_table(WorkReportCategory.__tablename__):
+        legacy_paths = {
+            f'{parent}::{name}'
+            for parent, name in db.query(WorkReportCategory.parent, WorkReportCategory.name)
+            if parent not in (ROOT_CATEGORY_PARENT, LAYOUT_PRESET_PARENT, PREFERRED_TYPE_PARENT)
+        }
+        from editor_drafts import EditorDraft
+        for payload, in db.query(EditorDraft.payload).filter_by(user_id=user.id, namespace='work-report').all():
+            if not isinstance(payload, dict):
+                continue
+            for item in payload.get('items') or []:
+                if not isinstance(item, dict):
+                    continue
+                for value in (item.get('display_metadata') or {}).get('report_types') or []:
+                    if isinstance(value, str) and value in legacy_paths:
+                        used.add(value)
+    from work_report_unfinished import DailyReportUnfinished, ready
+    if ready(db):
+        results = db.query(DailyReportUnfinished.tasks).join(
+            DailyReport, DailyReport.id == DailyReportUnfinished.report_id
+        ).filter(DailyReport.user_id == user.id)
+        for tasks, in results:
+            used.update(
+                value for task in tasks
+                for value in (task.get('display_metadata') or {}).get('report_types', [])
+            )
+    return used
+
+
 def validate_type_selection(values):
     paths=[value.split('::') for value in values]
     channels=['邮件查看/回复','钉钉/企微/微信沟通','系统群聊沟通','电话沟通','口头沟通']
@@ -141,24 +261,18 @@ def validate_categories(db, user, items):
     def was_used(value):
         nonlocal historical
         if historical is None:
-            from task_models import DailyReport,DailyReportItem
-            historical={t for metadata, in db.query(DailyReportItem.display_metadata).join(DailyReport).filter(DailyReport.user_id==user.id) for t in (metadata or {}).get('report_types',[])}
-            from work_report_unfinished import DailyReportUnfinished,ready
-            if ready(db):
-                for tasks, in db.query(DailyReportUnfinished.tasks).join(DailyReport,DailyReport.id==DailyReportUnfinished.report_id).filter(DailyReport.user_id==user.id):
-                    historical.update(t for task in tasks for t in (task.get('display_metadata') or {}).get('report_types',[]))
+            historical = _historical_report_types(db, user)
         return value in historical
     for item in items or []:
         if item.source_type == 'system_event':
             continue
         validate_type_selection((item.display_metadata or {}).get('report_types',[]))
         for value in (item.display_metadata or {}).get('report_types', []):
-            if value in ('管理工作::开发工作','非项目工作::开发工作'):continue
             if '::' not in value and value not in catalog and value not in catalog['项目工作'] and not was_used(value):raise ValueError('工作分类不存在，请重新选择')
             if '::' in value:
                 parts=value.split('::')
                 parent, name = '::'.join(parts[:-1]),parts[-1]
-                if name not in catalog.get(parent, []) and not was_used(value):
+                if name not in catalog.get(parent, []) and name not in LEGACY_PRESET_CATEGORIES.get(parent, []) and not was_used(value):
                     raise ValueError('工作分类不存在或无权使用，请重新选择')
         custom = (item.display_metadata or {}).get('custom_project_type')
         if custom and not can_add_project_category(db, user):

@@ -8,15 +8,18 @@ const source=readFileSync(new URL('../src/components/common/ProjectPaymentDialog
 
 function harness(response){
   const ctx={paymentFilters:reactive({months:['2020-01'],client:'其他客户',status:fullPaymentMismatchOption.value}),
-    activeTab:ref('overview'),managerScope:ref('self'),managerIds:ref([]),projectPage:ref(2),props:{},scopeMonth:ref('2020-02'),
+    activeTab:ref('overview'),managerScope:ref('self'),managerIds:ref([]),projectPage:ref(2),projectPageSize:ref(20),props:{},selectedId:ref(''),scopeMonth:ref('2020-02'),
     projectSort:ref(),invoiceClientIds:ref([]),statementCustomerMode:ref(''),collectionDefaultView:ref(false),
     completeInvoiceScope:ref(false),
+    auditSummary:ref(null),settlementSummary:ref(null),paymentTermsDraft:{},termsSaving:new Set(),
     previousSelectionScope:'',projectTable:ref(),selectedProjects:ref([]),collectBillingCurrencies:()=>({}),
     searchSequence:0,controller:null,projectTimer:null,clearTimeout,AbortController,
     options:ref([{id:'old-unpaid',paymentStatus:'unpaid'}]),projectTotal:ref(1),error:ref(''),searching:ref(false),
     getCustomerFinancePage:async()=>response,getLocalizedErrorMessage:e=>e.message,load:async()=>{}}
   ctx.mismatchView=computed(()=>ctx.activeTab.value==='overview'&&ctx.paymentFilters.status===fullPaymentMismatchOption.value)
+  ctx.collectionDefaultView=computed(()=>ctx.activeTab.value==='collection'&&!ctx.paymentFilters.status)
   vm.createContext(ctx)
+  vm.runInContext(source.slice(source.indexOf('function collectBillingCurrencies('),source.indexOf('function cacheManagers(')),ctx)
   vm.runInContext(source.slice(source.indexOf('function paymentQuery('),source.indexOf('function queueClientSearch(')),ctx)
   vm.runInContext(source.slice(source.indexOf('async function searchProjects('),source.indexOf('async function onPaymentTabChanged(')),ctx)
   return ctx
@@ -30,7 +33,7 @@ test('独立核对不发送左侧三条件，保留经理范围与分页；退�
   assert.equal(query.skip,20);assert.equal(query.keyword,'订单')
   ctx.paymentFilters.status='unpaid'
   const ordinary=ctx.paymentQuery('')
-  assert.deepEqual(ordinary.billing_months,['2020-01']);assert.equal(ordinary.client,'其他客户');assert.equal(ordinary.payment_status,'unpaid')
+  assert.deepEqual(Array.from(ordinary.billing_months),['2020-01']);assert.equal(ordinary.client,'其他客户');assert.equal(ordinary.payment_status,'unpaid')
 })
 
 test('行入口按客户和账单月份限定范围，金额核对仍限定在该范围',()=>{

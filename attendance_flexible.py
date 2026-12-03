@@ -1,20 +1,16 @@
 """灵活班次按考勤日合并有效工时，工作日8小时、周末7小时以上计加班。"""
 from datetime import timedelta
-from sqlalchemy.orm import object_session
-from sqlalchemy.orm.exc import UnmappedInstanceError
-
-def overtime(row,leaves=(),sessions=None):
+def overtime(row,leaves=(),sessions=None,*,db=None,lunch_credit=None):
     import attendance_service as service
     from attendance_clock import Clock,dinner_confirmation_required
-    try:db=object_session(row)
-    except UnmappedInstanceError:db=None
-    rows=sessions if sessions is not None else db.query(Clock).filter_by(user_id=row.user_id,day=row.day).all() if db else [row]
+    from attendance_recalculation import project_rows
+    rows=sessions if sessions is not None else project_rows(db,db.query(Clock).filter_by(user_id=row.user_id,day=row.day).all()) if db else [row]
     rows=sorted([item for item in rows if item.shift_snapshot.get('flexible') and not item.shift_snapshot.get('overtime_only') and item.check_out],key=lambda item:(service.stamp(item.check_in),str(item.id)))
     if not leaves and db:leaves=service.day_leaves(db,row.user_id,row.day)
     lunch=(service.midnight(row.day)+timedelta(hours=12),service.midnight(row.day)+timedelta(hours=13,minutes=30))
     excluded=service.merged([lunch,*[(service.stamp(item.start_date),service.stamp(item.end_date)) for item in leaves]])
-    credited=0
-    if db and rows:
+    credited=lunch_credit or 0
+    if lunch_credit is None and db and rows:
         from work_report_lunch import reports,credited as lunch_credited
         report=reports(db,[row.user_id],row.day,row.day).get((row.user_id,row.day))
         if report:_,credited=lunch_credited(report,row.day,rows)

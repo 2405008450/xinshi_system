@@ -566,12 +566,45 @@ def month_boards(payload, month):
     )]
 
 
+def board_label_months(board):
+    texts=[board.get('name') or '',(board.get('fields') or {}).get('billing_label') or '']
+    found=set()
+    for text in texts:
+        for year,month in re.findall(r'\b(20\d{2})-(0[1-9]|1[0-2])\b',text):
+            found.add(f'{year}-{month}')
+        for year,month in re.findall(r'(20\d{2})年(0?[1-9]|1[0-2])月',text):
+            found.add(f'{year}-{int(month):02d}')
+    return found
+
+
+def board_declared_months(board):
+    if board.get('period_month'):
+        return {board['period_month']}
+    if board.get('billing_months'):
+        return set(board['billing_months'])
+    return board_label_months(board)
+
+
 def import_board_matches(payload, months):
     task_months = {}
     for task in payload['tasks'].values():
-        task_months.setdefault(task['board_id'],set()).add(task['month'])
-    return [board for board in payload['boards'] if board.get('status')!='void' and not board.get('sub_client_id')
-            and months & (set(board.get('billing_months',[])) | task_months.get(board['id'],set()))]
+        if not pending_tasks.pending(task) and task.get('board_id'):
+            task_months.setdefault(task['board_id'],set()).add(task['month'])
+    matched=[]
+    for board in payload['boards']:
+        if board.get('status')=='void' or board.get('sub_client_id'):
+            continue
+        if board.get('period_month'):
+            if board['period_month'] in months:
+                matched.append(board)
+            continue
+        label_months=board_label_months(board)
+        if label_months and not (months & label_months):
+            continue
+        board_months=set(board.get('billing_months',[])) or label_months or task_months.get(board['id'],set())
+        if months & board_months:
+            matched.append(board)
+    return matched
 
 
 def sub_client_board(payload, line, month, number, fields, *, settlement_scope='standard'):
@@ -1132,6 +1165,7 @@ def import_months(data:ImportRequest,mode:Literal['parents','all','children']='c
             title='对账单'
             fields={**imported_fields(statements[0]),'title':title}
             board=new_board(payload,fields,'、'.join(months)+' '+title)
+            board['billing_months']=list(months)
             if data.settlement_scope:board['settlement_scope']=data.settlement_scope
     if board and board.get('period_month') and months != [board['period_month']]:
         raise HTTPException(422,'只能将所属月份的订单导入该账期')
@@ -1536,6 +1570,14 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
             if not isinstance(month,str) or not MONTH.fullmatch(month):raise HTTPException(422,'请选择目标账单月份')
             if target.get('period_month') and target['period_month']!=month:
                 raise HTTPException(422,'目标账期与所选账单月份不一致')
+            target_declared=board_declared_months(target) or {
+                item['month'] for item in payload['tasks'].values()
+                if item.get('board_id')==target['id'] and not pending_tasks.pending(item)
+            }
+            if len(target_declared)==1 and month not in target_declared:
+                raise HTTPException(422,'目标对账单月份与所选账单月份不一致，跨月调整请设为待入账或移至对应月份对账单')
+            if any(payload['tasks'][task_id].get('board_id')==target['id'] and payload['tasks'][task_id].get('month')!=month for task_id in ids) and month not in target_declared:
+                raise HTTPException(422,'不能在原对账单内直接修改为其他月份，跨月调整请设为待入账或移至对应月份对账单')
         changes=[]
         for task_id in ids:
             task=payload['tasks'][task_id]

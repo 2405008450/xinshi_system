@@ -352,16 +352,18 @@ def monthly_tax_projects(db, project):
     key = (client_id, month)
     cache = db.info.setdefault('translation_monthly_tax_projects', {})
     if key not in cache:
-        from translation_document_requirements import attach as attach_documents
+        from translation_document_requirements import attach as attach_documents, load_order_pricing_modes
+        # 同月同客户的订单会被逐个汇总；关系与单据在此一次批量加载，避免每个订单各发十余条查询。
         candidates = statement_month_projects(db, client_id, month).options(
-            joinedload(TranslationProject.client),
-            joinedload(TranslationProject.sub_client),
+            joinedload(TranslationProject.client), joinedload(TranslationProject.sub_client),
             selectinload(TranslationProject.customer_charge_items),
             selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
         ).order_by(TranslationProject.id).all()
         attach_documents(db, [candidate for candidate in candidates if candidate.id != project.id])
         load_charge_metadata(db, candidates)
         attach_monthly_payment_peers(db, candidates)
+        load_order_pricing_modes(db, candidates)
+        sub_client_finance.load(db, {candidate.sub_client_id for candidate in candidates if candidate.sub_client_id})
         cache[key] = candidates
     group = settlement_group_key(project)
     return [candidate for candidate in cache[key] if settlement_group_key(candidate) == group]
@@ -386,13 +388,15 @@ def preload_monthly_tax_projects(db, projects):
         selectinload(TranslationProject.customer_charge_items),
         selectinload(TranslationProject.sub_orders).selectinload(TranslationSubOrder.customer_charge_items),
     ).order_by(TranslationProject.id).all()
-    from translation_document_requirements import attach as attach_documents
+    from translation_document_requirements import attach as attach_documents, load_order_pricing_modes
     original_ids = {project.id for project in projects}
     attach_documents(db, [project for project in candidates if project.id not in original_ids])
     candidates = [project for project in candidates
                   if (statement_client_id(project), effective_billing_month(project)) in scopes]
     attach_monthly_payment_peers(db, candidates)
     load_charge_metadata(db, candidates)
+    load_order_pricing_modes(db, candidates)
+    sub_client_finance.load(db, {candidate.sub_client_id for candidate in candidates if candidate.sub_client_id})
     from project_client_manager import attach as attach_managers
     attach_managers(db, 'translation', candidates)
     for project in candidates:
@@ -440,6 +444,8 @@ def unified_tax_mode(db, project, node, stored, fallback):
             others = [peer for peer in peers if peer.id != project.id]
             preloaded = db.info.get('translation_monthly_tax_preloaded', set())
             pending = [peer for peer in others if peer.id not in preloaded]
+            from project_client_manager import attach as attach_client_managers
+            attach_client_managers(db, 'translation', [peer for peer in pending if '_project_client_manager' not in peer.__dict__])
             for peer in pending:
                 crud._attach_project_client_fields(peer)
             if pending:
@@ -917,8 +923,7 @@ def missing_child_order_fields(root, order_directions):
 
 
 def read(db, project_id):
-    # Reload the order tree and all charge collections in batches. Expiring each
-    # collection after the eager load causes a separate query per sub-order.
+    # 保存后也会复用当前会话：通过公共查询批量刷新订单、收费及统计，避免逐个子单查询。
     project=crud.get_translation_project(db,project_id,refresh=True)
     if not project: raise HTTPException(404,'笔译项目不存在')
     attach_monthly_payment_peers(db,[project])
@@ -1122,6 +1127,10 @@ def client_subtotals(db, filters):
     crud._attach_word_count_matrices(db,projects=projects)
     load_charge_metadata(db,projects)
     attach_customer_price_defaults(db,projects)
+    # tree() 逐个项目读取订单定价与子客户财务偏好；这里整体批量加载，查询数不再随项目数增长。
+    from translation_document_requirements import load_order_pricing_modes
+    load_order_pricing_modes(db,projects)
+    sub_client_finance.load(db,{project.sub_client_id for project in projects if project.sub_client_id})
     groups={}
     for project in projects:
         project.client_short_name=(project.client.client_short_name or project.client.client_name) if project.client else '-'
@@ -1280,11 +1289,14 @@ def save_prices(db,user,project,owners,parents,key,payload):
         if client_id:
             from customer_finance_sync import number, tax_signature
             scoped = rates.library(db,client_id,project.sub_client_id)
+            scoped_by_id = {row['id']: row for row in scoped['items']}
             updates=[]
             for data in values:
                 if data['amount'] is None:
                     continue
-                ref=rate_matching.automatic_reference(scoped['items'],data,target.word_count_matrix)
+                ref = scoped_by_id.get(str(data.get('reference_id')))
+                if not ref:
+                    ref = rate_matching.automatic_reference(scoped['items'],data,target.word_count_matrix)
                 if ref and number(ref['amount'])==number(data['amount']) and tax_signature(ref)==tax_signature(data):
                     continue
                 metric=ref['metric'] if ref else data['metric']
@@ -1557,8 +1569,7 @@ def save(db, user, project_id, payload, *, allow_incomplete=False):
         db.commit()
     except Exception:
         db.rollback()
-        db.info.pop('translation_monthly_tax_modes',None)
-        db.info.pop('translation_billing_tax_modes',None)
+        _clear_finance_session_cache(db)
         raise
     rates.invalidate_metadata(db)
     quantity_basis.invalidate(db)
@@ -1824,8 +1835,10 @@ def apply_order_page(node,selection):
 
 
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None):
+def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
+         blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
+    blanks = set(blank_fields) if isinstance(blank_fields, list) else set()
     filter_amount_mismatch = payment_amount_mismatch or payment_status == 'full_mismatch'
     filter_invoice = invoice_status is not None or invoice_required is not None
 
@@ -1858,6 +1871,10 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
         billing_month=None;billing_months=None;client=None
     if filter_amount_mismatch:payment_status='full'
     fields={}
+    if blanks & {'payment_status', 'payment_method', 'pricing_mode'}:
+        # 这三列展示系统计算状态，即使没有配置或付款记录也有业务默认值。
+        fields['finance_populated_field_is_blank'] = {'op':'is_empty'}
+        blanks -= {'payment_status', 'payment_method', 'pricing_mode'}
     if invoice_status and invoice_status != 'not_required' and settlement_scope!='special':
         fields['finance_invoice_status']={'value':invoice_status}
     if payment_project_id:fields['finance_payment_project_id']={'value':str(payment_project_id)}
@@ -1905,7 +1922,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
     filters=dict(keyword=keyword,project_status=None if statuses else project_status,field_filters=fields)
     missing_filters=missing_word_count or missing_unit_price or missing_total is not None
     statement_board_filter={str(uid) for uid in statement_board_ids} if isinstance(statement_board_ids,list) else set()
-    all_matches=ledger_view or ledger_audit or bool(word_count_state or unit_price_state or document_type) or bool(statement_board_filter) or statement_presence is not None or statement_period_state is not None or paginate_children or missing_filters or client_order_count is not None or filter_payment or pricing_mode is not None or filter_invoice or statement_required is not None or statement_client_filter is not None or settlement_project_id is not None or settlement_scope is not None or isinstance(period_number,int) or unassigned_period or quotation_required is not None or settlement_mode is not None or isinstance(language_direction,str)
+    all_matches=bool(blanks) or ledger_view or ledger_audit or bool(word_count_state or unit_price_state or document_type) or bool(statement_board_filter) or statement_presence is not None or statement_period_state is not None or paginate_children or missing_filters or client_order_count is not None or filter_payment or pricing_mode is not None or filter_invoice or statement_required is not None or statement_client_filter is not None or settlement_project_id is not None or settlement_scope is not None or isinstance(period_number,int) or unassigned_period or quotation_required is not None or settlement_mode is not None or isinstance(language_direction,str)
     projects=crud.get_translation_projects(db,skip=0 if all_matches else skip,limit=None if all_matches else limit,sort=sort,finance_only=True,
                                           **({**filters,'keyword':None} if special_invoice_tracking or ledger_view else filters))
     if ledger_view:
@@ -2013,6 +2030,20 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
                             'special_invoice_totals':special_settlement.billing_totals(node,tax_mode='incl_tax'),
                             'special_excl_totals':special_settlement.billing_totals(node,tax_mode='excl_tax')})
                 matched=invoice_rows
+        if blanks:
+            from translation_direction_service import stored_directions
+            from translation_project_invoices import invoice_required as order_requires_invoice
+
+            def matches_blanks(node):
+                conditions = {
+                    'client_short_name': lambda: not node.get('client_id') and not node.get('sub_client_id'),
+                    'language_pair': lambda: not any(stored_directions(order.get('language_pair')) for order in special_settlement.order_nodes(node)),
+                    'statement_required': lambda: (node.get('invoice_required') if settlement_scope == 'special' else order_requires_invoice(node)) is None,
+                    'project_status': lambda: not str(node.get('project_status') or '').strip(),
+                }
+                return all(conditions[field]() for field in blanks)
+
+            matched = [node for node in matched if matches_blanks(node)]
         if statement_board_filter:
             matched=[node for node in matched if any(item['board_id'] in statement_board_filter for item in node.get('statement_status',[]))]
         if statement_presence is not None:
@@ -2342,6 +2373,46 @@ def price_history(project_id:UUID,order_id:UUID|None=None,page:int=Query(1,ge=1)
     return audit.history(db,project_id,order_id,page,page_size)
 
 
+_FINANCE_SESSION_CACHE_KEYS = (
+    'translation_monthly_tax_projects',
+    'translation_monthly_tax_preloaded',
+    'translation_monthly_tax_modes',
+    'translation_billing_tax_modes',
+    'translation_finance_notes_cache',
+    'customer_statement_tax_preferences',
+    'settlement_workspace_payloads',
+    'sub_client_finance_preferences',
+)
+
+
+def _clear_finance_session_cache(db):
+    for key in _FINANCE_SESSION_CACHE_KEYS:
+        db.info.pop(key, None)
+    rates.invalidate_metadata(db)
+    quantity_basis.invalidate(db)
+
+
+def _run_with_lock_retry(db, action, *, attempts=3):
+    """仅重试数据库已中止的锁超时/死锁事务，避免短暂并发占用直接打断保存。"""
+    from time import sleep
+    for attempt in range(attempts):
+        try:
+            return action()
+        except OperationalError as error:
+            db.rollback()
+            _clear_finance_session_cache(db)
+            code = getattr(error.orig, 'pgcode', None) or getattr(error.orig, 'sqlstate', None)
+            if code not in {'55P03', '40P01'}:
+                raise
+            if attempt + 1 == attempts:
+                raise HTTPException(409, '数据库正在处理其他修改，当前填写已保留，请稍后重新保存') from error
+            sleep(0.15 * (attempt + 1))
+        except Exception:
+            db.rollback()
+            _clear_finance_session_cache(db)
+            raise
+
+
 @router.put('/project/{project_id}',dependencies=[Depends(require_permission('projects:write'))])
 def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=Depends(get_current_user)):
     project=crud.get_translation_project(db,project_id)
@@ -2351,27 +2422,12 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
         or (payload.pricing_mode=='fixed' and order_pricing_modes(db,project).get(order_key)=='fixed')
     ):
         raise HTTPException(422,'有子订单的订单只能选择子订单汇总或固定收费')
-    attempts=2 if payload.payment_draft is not None or payload.payment_confirmation is not None else 1
-    for attempt in range(attempts):
-        try:
-            _write_finance(db,user,project_id,payload)
-            if payload.document_consistency_review is not None:
-                save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
-            db.commit()
-            break
-        except OperationalError as error:
-            db.rollback()
-            if getattr(error.orig,'pgcode',None)!='55P03':
-                raise
-            rates.invalidate_metadata(db)
-            quantity_basis.invalidate(db)
-            if attempt+1==attempts:
-                raise HTTPException(409,'数据库正在处理其他修改，当前填写已保留，请稍后重新保存') from error
-        except Exception:
-            db.rollback()
-            db.info.pop('translation_monthly_tax_modes',None)
-            db.info.pop('translation_billing_tax_modes',None)
-            raise
+    def commit_once():
+        _write_finance(db,user,project_id,payload)
+        if payload.document_consistency_review is not None:
+            save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
+        db.commit()
+    _run_with_lock_retry(db, commit_once)
     rates.invalidate_metadata(db)
     quantity_basis.invalidate(db)
     return read(db,project_id)
@@ -2541,9 +2597,7 @@ def save_table_cell(db,user,project_id,payload):
 
 @router.patch('/project/{project_id}/table',dependencies=[Depends(require_permission('projects:write'))])
 def update_table(project_id:UUID,payload:TablePatch,db:Session=Depends(get_db),user=Depends(get_current_user)):
-    try:return save_table_cell(db,user,project_id,payload)
-    except Exception:
-        db.rollback();raise
+    return _run_with_lock_retry(db, lambda: save_table_cell(db, user, project_id, payload))
 
 @router.get('/statement-customer-groups/{client_id}/progress',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
 def get_statement_progress(client_id:UUID,billing_month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),

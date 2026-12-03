@@ -52,6 +52,16 @@ def test_upload_forwards_identity_and_returns_original_id(monkeypatch):
     assert len(requests) == 1
 
 
+def test_remote_chat_retention_is_forwarded(monkeypatch):
+    def handler(request):
+        assert b'name="retention"' in request.content and b'chat' in request.content
+        return httpx.Response(201, json={'id': str(uuid4()), 'original_name': 'image.png',
+            'content_type': 'image/png', 'file_size': 3, 'created_at': None})
+    mock_client(monkeypatch, handler)
+    asyncio.run(storage.upload_remote_attachment('https://cloud/api/project-chat/attachments',
+        b'png', 'image.png', 'image/png', 'Bearer test', None, retention='chat'))
+
+
 @pytest.mark.parametrize('status', [301, 302, 401, 403, 404, 413, 415, 500, 503])
 def test_upstream_failure_never_redirects_or_retries(monkeypatch, status):
     requests = []
@@ -70,7 +80,7 @@ def test_timeout_and_loop_fail_closed(monkeypatch):
     def handler(request):
         raise httpx.ReadTimeout('timeout', request=request)
     mock_client(monkeypatch, handler)
-    with pytest.raises(HTTPException, match='图片服务暂不可用'):
+    with pytest.raises(HTTPException, match='附件服务暂不可用'):
         asyncio.run(storage.upload_remote_attachment('https://cloud/api/project-chat/attachments',
                     b'png', 'test.png', 'image/png', 'Bearer test-token', None))
     with pytest.raises(HTTPException, match='循环'):
@@ -137,7 +147,7 @@ def test_remote_read_unauthorized_is_gateway_error_not_local_logout(monkeypatch)
         asyncio.run(storage.read_remote_attachment('https://cloud/api/project-chat/attachments',
                                                   uuid4(), 'Bearer valid-local-token', None))
     assert error.value.status_code == 502
-    assert '云端图片服务认证失败' in error.value.detail
+    assert '云端附件服务认证失败' in error.value.detail
 
 
 def test_missing_local_token_remains_unauthorized():

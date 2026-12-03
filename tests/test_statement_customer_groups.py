@@ -131,7 +131,8 @@ def test_month_groups_search_move_and_stale_snapshot(environment):
         project=TranslationProject(id=uuid4(),order_no=number,project_name=number,client_id=owner.id,created_by=actor.id)
         db.add(project);projects.append(project)
     db.flush()
-    for project,value in zip(projects,[True,False,True,False]):documents.save(db,project,statement_required=value,actor_id=actor.id)
+    for project,value in zip(projects,[True,False,True,False]):
+        documents.save(db,project,payment_method='individual',statement_required=value,actor_id=actor.id)
     db.commit()
     required=customers(db,'2026-10',True,'BB AA',0,20)
     assert required['total']==1

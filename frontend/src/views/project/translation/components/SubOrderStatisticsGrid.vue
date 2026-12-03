@@ -1,6 +1,6 @@
 <template>
   <section class="suborder-statistics-grid" data-auto-draft="off">
-    <div class="statistics-actions"><strong>工作量统计</strong><span>可直接输入、Tab切换，或从Excel粘贴多行四列。灰底实时汇总下级，保存前仅在当前表格预览；字数类、份数、页数和时长可同时填写，分钟和小时可切换。方向子订单请通过“调整工作量统计”单独修改。</span><el-button v-if="hasNestedRows" @click="subOrdersCollapsed=!subOrdersCollapsed">{{subOrdersCollapsed?'展开子订单/子编号':'折叠子订单/子编号'}}</el-button><el-button :loading="saving" :disabled="!editable || !pendingCount" type="primary" @click="save">{{ local?'暂存工作量':'保存工作量' }}（{{ pendingCount }} 单）</el-button></div>
+    <div class="statistics-actions"><strong>工作量统计</strong><span>可直接输入、Tab切换，或从Excel粘贴多行四列。各订单独立填报，不自动汇总；字数类、份数、页数和时长可同时填写，分钟和小时可切换。方向子订单请通过“调整工作量统计”单独修改。</span><el-button v-if="hasNestedRows" @click="subOrdersCollapsed=!subOrdersCollapsed">{{subOrdersCollapsed?'展开子订单/子编号':'折叠子订单/子编号'}}</el-button><el-button :loading="saving" :disabled="!editable || !pendingCount" type="primary" @click="save">{{ local?'暂存工作量':'保存工作量' }}（{{ pendingCount }} 单）</el-button></div>
     <p v-if="failure" role="alert" class="statistics-error">{{ failure }}</p>
     <div class="statistics-scroll"><table ref="grid"><thead><tr>
       <th class="statistics-index">序号</th>
@@ -36,9 +36,9 @@
           <td class="statistics-relative-path">{{ relativePath(row) }}</td>
           <td class="statistics-language-pair">{{ row.languagePair || '-' }}</td>
           <td v-for="(dim, c) in dimensions" :key="dim.key">
-            <ReadonlyField v-if="aggregate(row) || directionCopy(row)" :model-value="value(row, dim.key)" source="auto"
-              :placeholder="aggregate(row) ? '下级未填写' : '未填写'"
-              :tooltip="aggregate(row) ? '由下级订单自动汇总' : '可通过调整工作量统计小窗单独修改'"
+            <ReadonlyField v-if="directionCopy(row)" :model-value="value(row, dim.key)" source="auto"
+              placeholder="未填写"
+              tooltip="可通过调整工作量统计小窗单独修改"
               :aria-label="row.subOrderNo + ' ' + dim.label" :data-row="r" :data-col="c" />
             <input v-else :value="value(row, dim.key)" :readonly="!editable" :disabled="saving || regionLocked(row, dim.key)"
               :aria-label="row.subOrderNo + ' ' + dim.label" inputmode="decimal" :data-row="r" :data-col="c"
@@ -57,7 +57,7 @@ import {computed,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {patchWordCountMatrix} from '@/api/wordCountMatrices'
 import {normalizeWordCountMatrix,isWordCountRegionLocked} from '@/utils/wordCountMatrix'
-import {rollUpPendingRows,preservesDirectionStatistics,hasDirectionCountOverride,syncPendingDirectionCounts} from '@/utils/translationChildSubmission'
+import {hasDirectionCountOverride,syncPendingDirectionCounts} from '@/utils/translationChildSubmission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
@@ -83,22 +83,8 @@ const metricOptions=[{key:'words',label:'字数'},{key:'characters_no_spaces',la
 const metrics=reactive(Object.fromEntries(dimensions.map(dim=>[dim.key,'words'])))
 const changes=reactive({}),saving=ref(false),failure=ref(''),grid=ref(null)
 const directionDrafts = reactive({})
-const pendingCount=computed(()=>props.rows.filter(row=>!aggregate(row)&&changes[row.id]).length)
-const childrenByOrder = computed(() => {
- const groups = new Map()
- for (const row of props.rows) {
-  const parent = row.subOrderNo.slice(0, row.subOrderNo.lastIndexOf('.'))
-  if (!groups.has(parent)) groups.set(parent, [])
-  groups.get(parent).push(row)
- }
- return groups
-})
-function aggregate(row) {
- const children = childrenByOrder.value.get(row.subOrderNo)
- if (children?.length) return !preservesDirectionStatistics(row, children)
- return row.wordCountMatrixSource === 'suborder_aggregate'
-}
-// 只计算界面预览：把未保存单元格覆盖到副本，再由最深层逐级累计。
+const pendingCount=computed(()=>props.rows.filter(row=>changes[row.id]).length)
+// 只计算本单界面预览：把未保存单元格覆盖到副本，各订单保持独立。
 // 不修改已登记数据，不把中间汇总行和末级文件重复相加。
 const previewMatrices=computed(()=>{
  const rows=props.rows.map(row=>{
@@ -109,7 +95,6 @@ const previewMatrices=computed(()=>{
   return {...row,wordCountMatrix:matrix}
  })
  if (props.local) syncPendingDirectionCounts(rows)
- rollUpPendingRows(rows)
  return new Map(rows.map(row=>[row.id,row.wordCountMatrix]))
 })
 // 每次加载订单时显示其实际填写的口径，避免已复制的字符数、页数被默认“字数”隐藏。
@@ -141,7 +126,7 @@ function regionLocked(row, dimension) {
   && isWordCountRegionLocked(previewMatrices.value.get(row.id)?.[dimension] || {}, metrics[dimension])
 }
 function setValue(row,dim,text){
- if(aggregate(row)||directionCopy(row)||!props.editable||saving.value||regionLocked(row,dim))return
+ if(directionCopy(row)||!props.editable||saving.value||regionLocked(row,dim))return
  const metric=metrics[dim],number=text.trim()===''?null:Number(text)
  if(number!==null&&(!Number.isFinite(number)||number<0||number>9999999999||(!['minutes','hours'].includes(metric)&&!Number.isInteger(number)))){failure.value='统计须填写非负数；字数、份数、页数须为整数。';return}
  failure.value=''
@@ -169,7 +154,7 @@ async function save({silent=false}={}){
  try{
   for(const [id,dimensionsChanged] of Object.entries(changes)){
    const row=props.rows.find(item=>String(item.id)===id)
-   if(!row||aggregate(row)||directionCopy(row)){delete changes[id];continue}
+   if(!row||directionCopy(row)){delete changes[id];continue}
    const cells=[]
    for(const [dimension,values] of Object.entries(dimensionsChanged))for(const [metric_type,value] of Object.entries(values))cells.push({scope:'entity',dimension,metric_type,value})
    try{

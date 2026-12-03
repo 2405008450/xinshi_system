@@ -13,21 +13,18 @@ import {chatRequest} from '@/api/projectChat'
 import {useChatFavorites} from '@/composables/useChatFavorites'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 const props=defineProps({projectId:String,projectType:String})
-const {sessions,refresh,setFavorite}=useChatFavorites()
+const {sessions,updatePreferences,setFavorite}=useChatFavorites()
 const busy=ref(false)
 const session=computed(()=>sessions.value.find(row=>row.projectId===props.projectId && (row.kind||row.projectType)===props.projectType))
 const favorite=computed(()=>isSessionFavorite(session.value||{}))
 async function toggleFavorite(){if(busy.value||!session.value)return;busy.value=true;try{await setFavorite(session.value,!favorite.value)}catch(error){ElMessage.error(error.detail||error.message||'更新收藏失败')}finally{busy.value=false}}
 async function save(data){
   if(busy.value||!session.value)return
-  const row=session.value,id=props.projectId,kind=props.projectType
+  const id=props.projectId,kind=props.projectType
   busy.value=true
   try{
-    await chatRequest(kind==='discussion'?`discussions/${id}/preferences`:`sessions/${kind}/${id}/preferences`,{method:'put',data})
-    if(data.pinned!==undefined)row.pinned=data.pinned
-    if(data.starred!==undefined)row.starred=data.starred
-    if(data.markRead){row.unread=0;row.mentionUnread=0}
-    await refresh()
+    const result=await chatRequest(kind==='discussion'?`discussions/${id}/preferences`:`sessions/${kind}/${id}/preferences`,{method:'put',data})
+    void updatePreferences({projectType:kind,projectId:id},result)
   }catch(error){ElMessage.error(error.detail||error.message||'更新会话状态失败')}
   finally{busy.value=false}
 }

@@ -1,3 +1,5 @@
+
+from starlette.concurrency import run_in_threadpool
 from uuid import UUID
 from datetime import date
 from typing import Literal
@@ -22,31 +24,38 @@ async def upload_file(room_id: UUID, request: Request, file: UploadFile = File(.
 
 @router.get('/{room_id}/files/{attachment_id}')
 async def read_file(room_id: UUID, attachment_id: UUID, request: Request, info: bool = False, db=Depends(get_db), user=Depends(actor)):
-    from discussion_chat_files import require_file
-    from discussion_chat_models import DiscussionMessage
-    from routers.project_chat import get_chat_upload_dir
-    from fastapi.responses import FileResponse
-    service.require_room(db, user, room_id)
-    row = require_file(db, room_id, attachment_id)
-    if row.uploaded_by != user.id:
-        ref = f'[附件](discussion-file://{attachment_id})'
-        message = db.query(DiscussionMessage.id).filter(DiscussionMessage.room_id == room_id,
-            DiscussionMessage.recalled_at.is_(None), DiscussionMessage.content.contains(ref, autoescape=True)).first()
-        if not message:
-            raise HTTPException(404, '附件消息不存在或已撤回')
-    if info:
-        return {'name': row.original_name, 'size': row.file_size}
-    from chat_attachment_storage import read_attachment_url, read_remote_attachment
-    remote = read_attachment_url(lambda: get_chat_upload_dir() / row.storage_name)
-    if remote:
+    def prepare():
+        from discussion_chat_files import require_file
+        from discussion_chat_models import DiscussionMessage
+        from routers.project_chat import get_chat_upload_dir
+        from fastapi.responses import FileResponse
+        service.require_room(db, user, room_id)
+        row = require_file(db, room_id, attachment_id)
+        if row.uploaded_by != user.id:
+            ref = f'[附件](discussion-file://{attachment_id})'
+            message = db.query(DiscussionMessage.id).filter(DiscussionMessage.room_id == room_id,
+                DiscussionMessage.recalled_at.is_(None), DiscussionMessage.content.contains(ref, autoescape=True)).first()
+            if not message:
+                raise HTTPException(404, '附件消息不存在或已撤回')
+        if info:
+            return {'name': row.original_name, 'size': row.file_size}
+        from chat_attachment_storage import read_attachment_url
+        remote = read_attachment_url(lambda: get_chat_upload_dir() / row.storage_name)
+        if remote:
+            return ('remote', remote)
+        path = get_chat_upload_dir() / row.storage_name
+        if not path.is_file():
+            raise HTTPException(404, '附件文件不存在')
+        return FileResponse(path, filename=row.original_name, media_type=row.content_type,
+            headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    result = await run_in_threadpool(prepare)
+    if isinstance(result, tuple) and result[0] == 'remote':
+        from chat_attachment_storage import read_remote_attachment
+        remote = result[1]
         target = remote.removesuffix('/project-chat/attachments') + f'/chat/discussions/{room_id}/files'
         return await read_remote_attachment(target, attachment_id, request.headers.get('authorization'),
             request.headers.get('x-chat-attachment-forwarded'), allow_files=True)
-    path = get_chat_upload_dir() / row.storage_name
-    if not path.is_file():
-        raise HTTPException(404, '附件文件不存在')
-    return FileResponse(path, filename=row.original_name, media_type=row.content_type,
-        headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+    return result
 
 
 class DiscussionNameWrite(BaseModel):
@@ -109,6 +118,11 @@ class MessageCreate(BaseModel):
         return value
 
 
+class MessageEdit(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    content: str = Field(min_length=1, max_length=10000)
+
+
 class PreferenceWrite(BaseModel):
     model_config = ConfigDict(extra='forbid')
     pinned: bool | None = None
@@ -161,7 +175,7 @@ def preferences(room_id: UUID, payload: PreferenceWrite, db=Depends(get_db), use
 
 @router.put('/{room_id}/messages/{message_id}/recall')
 def recall(room_id: UUID, message_id: int, db=Depends(get_db), user=Depends(actor)):
-    service.require_room(db, user, room_id)
+    room = service.require_room(db, user, room_id)
     row = db.query(service.Message).filter_by(id=message_id, room_id=room_id).with_for_update().first()
     if not row:
         raise HTTPException(404, '消息不存在')
@@ -171,6 +185,13 @@ def recall(room_id: UUID, message_id: int, db=Depends(get_db), user=Depends(acto
         return service.serialize(db, row, user)
     if not service.serialize(db, row, user)['can_recall']:
         raise HTTPException(403, '只能撤回本人一小时内发送的消息')
+    from chat_message_notifications import settle_notifications
+    settle_notifications(db, 'discussion', room_id, message=row)
     row.recalled_at = service.category_now()
-    db.commit(); service.publish(db)
+    db.commit(); service.publish(db, room)
     return service.serialize(db, row, user)
+
+
+@router.patch('/{room_id}/messages/{message_id}')
+def edit(room_id: UUID, message_id: int, payload: MessageEdit, db=Depends(get_db), user=Depends(actor)):
+    return service.edit(db, user, room_id, message_id, payload)

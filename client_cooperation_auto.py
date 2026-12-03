@@ -12,6 +12,8 @@ CONFIRMED_STATUSES=('confirmed','已确认','in_progress','organized','arranged'
 class ClientProjectConfirmation(Base):
     __tablename__='client_project_confirmation'
     project_id=Column(Uuid,ForeignKey('translation_project.id',ondelete='CASCADE'),primary_key=True)
+    # 显式声明 ORM 依赖，确保同一事务中先插入项目，再保存合作确认依据。
+    project=relationship('TranslationProject')
     received_at=Column(DateTime(timezone=True))
     confirmed_at=Column(DateTime(timezone=True),nullable=False,default=business_now)
     # 显式关联使 ORM 在同一次 flush 中先 INSERT 项目，再 INSERT 确认记录。
@@ -54,7 +56,7 @@ def capture(session,flush_context,instances):
             history=inspect(root).attrs.project_status.history
             child_confirmed=any(isinstance(row,TranslationSubOrder) and row.parent_project_id==root.id and (row.status in CONFIRMED_STATUSES or any(value in CONFIRMED_STATUSES for value in inspect(row).attrs.status.history.deleted)) for row in changed)
             if not evidence and (root.project_status in CONFIRMED_STATUSES or any(value in CONFIRMED_STATUSES for value in history.deleted) or child_confirmed):
-                evidence=ClientProjectConfirmation(project=root,project_id=root.id,confirmed_at=business_now());session.add(evidence)
+                evidence=ClientProjectConfirmation(project=root,confirmed_at=business_now());session.add(evidence)
             if not evidence:continue
             evidence.received_at=business_datetime(root.customer_reception_time) if root.customer_reception_time else None
             sub=session.get(SubClient,root.sub_client_id) if root.sub_client_id else None

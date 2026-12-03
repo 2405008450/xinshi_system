@@ -406,6 +406,40 @@ def policy_recipients(db: Session, project_type: str) -> tuple[list[AppUser], li
     return to_users, cc_users
 
 
+def _translation_delivery_fields(db: Session, project_id: UUID) -> dict:
+    """从已保存的财务数据生成通知摘要。"""
+    from translation_customer_finance import read as read_finance
+
+    finance = read_finance(db, project_id)
+    node, payment = finance['item'], finance['payment']
+    confirmation = payment['confirmation']
+    totals = node.get('billing_totals') or {}
+    tax_label = {'incl_tax': '含税', 'excl_tax': '不含税', 'mixed': '混合税口径'}.get(
+        node.get('effective_billing_tax_mode'), '计费口径')
+    amount = '；'.join(f'{currency} {Decimal(value):.2f}' for currency, value in sorted(totals.items()))
+    if amount:
+        amount += f'（{tax_label}）'
+        if node.get('incomplete'):
+            amount += '（部分金额待完善）'
+
+    currency = confirmation['full_payment_currency']
+    if confirmation['is_paid'] and confirmation['payment_option'] == 'full':
+        paid = confirmation['full_payment_amount']
+    elif payment['payments']:
+        actual = [row['actual_amount'] for row in payment['payments']]
+        paid = sum((Decimal(value) for value in actual if value is not None), Decimal('0')) if any(value is not None for value in actual) else None
+    else:
+        paid = None if confirmation['is_paid'] else Decimal('0')
+    paid_text = f'{currency} {Decimal(paid):.2f}' if paid is not None else '待完善'
+    if payment['payments'] and confirmation['payment_option'] != 'full' and any(row['actual_amount'] is None for row in payment['payments']):
+        if paid is not None:
+            paid_text += '（部分付款明细待完善）'
+    return {
+        'project_amount_display': amount or '待完善',
+        'paid_amount_display': paid_text,
+    }
+
+
 def _project_source(project_type: str, project) -> dict:
     client = getattr(project, "client", None) if project_type == "translation" else (
         getattr(project, "sub_client", None) or getattr(project, "client", None)
@@ -594,6 +628,7 @@ def build_preview(
         project_values = _project_source(project_type, project)
         if project_type == "translation":
             project_values["word_count_matrix"] = get_word_count_matrix(db, "project", project.id)
+            project_values.update(_translation_delivery_fields(db, project.id))
             from translation_document_requirements import (
                 TranslationProjectDocuments, quotation_value, ready as documents_ready,
             )
@@ -669,7 +704,6 @@ def build_preview(
             ("子客户编号", values.get("sub_client_code")),
             ("子客户全称", values.get("sub_client_name")),
             ("子客户简称", values.get("sub_client_short_name")),
-            ("原文路径", values.get("original_storage_path")),
             ("报价单状态", values.get("quotation_status")),
             ("报价单路径", values.get("quotation_path")),
             ("客户类型", values.get("customer_type")),
@@ -698,6 +732,12 @@ def build_preview(
         for label, key in BODY_LABELS[project_type]
         if (_clean(values.get(key)) or key in core_body_keys) and not (project_type == 'translation' and key in {'customer_requirement_professional','customer_requirement_special'})
     )
+    if project_type == 'translation':
+        lines.extend([
+            f"母订单原文路径：{_clean(values.get('original_storage_path')) or '-'}",
+            f"项目金额：{values.get('project_amount_display') or '待完善'}",
+            f"已付款金额：{values.get('paid_amount_display') or '待完善'}",
+        ])
     if project_type=='interpretation':
         from interpretation_interpreter_requirements import requirement_lines
         lines.extend(requirement_lines(values))

@@ -138,10 +138,17 @@ with sync_playwright() as p:
  expect(dialog.get_by_role('button',name='填入工作报告',exact=True)).to_be_visible()
  assert len(writes)==1 and writes[0]['quaternary']=='附件归档'
  dialog.locator('.el-dialog').screenshot(path=str(shots/'work-report-custom-category.png'))
- before=dialog.locator('.el-dialog').bounding_box();header=dialog.locator('.el-dialog__header').bounding_box()
- page.mouse.move(header['x']+50,header['y']+20);page.mouse.down();page.mouse.move(header['x']+190,header['y']+70,steps=8);page.mouse.up()
+ window=dialog.locator('.el-dialog')
+ expect(dialog.locator('.el-dialog__header')).to_be_visible()
+ page.wait_for_function("!document.querySelector('.dialog-fade-enter-active')")
+ before=window.bounding_box()
+ def drag_from_header(dx,dy):
+  header=dialog.locator('.app-window-drag-strip').bounding_box()
+  x,y=header['x']+40,header['y']+12
+  page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+dx,y+dy,steps=8);page.mouse.up()
+ drag_from_header(140,58)
  assert abs(dialog.locator('.el-dialog').bounding_box()['x']-before['x'])>30
- page.mouse.move(header['x']+190,header['y']+70);page.mouse.down();page.mouse.move(-2000,-2000,steps=8);page.mouse.up()
+ drag_from_header(-2000,-2000)
  bounded=dialog.locator('.el-dialog').bounding_box();assert bounded['x']>=0 and bounded['y']>=0
  fourth.press('Enter');expect(dialog).not_to_be_visible()
  assert '财务工作::付款办理::资料复核::附件归档' in page.evaluate('window.rows()')[0]['display_metadata']['report_types']

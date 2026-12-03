@@ -148,7 +148,11 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
             for data in candidates:
                 reference_id = data.get('reference_id')
                 if overwrite:
-                    ref=automatic_reference(defaults,data,owner.word_count_matrix)
+                    ref = automatic_reference(defaults,data,owner.word_count_matrix)
+                    if not ref:
+                        linked = current_ids.get(reference_id)
+                        if linked and matches(linked,data,right_matrix=owner.word_count_matrix,left_reference=True):
+                            ref = linked
                 elif not rows:
                     ref=current_ids.get(reference_id)
                 elif reference_id:

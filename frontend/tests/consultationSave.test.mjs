@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 
 const source = readFileSync(new URL('../src/views/client/Consultations.vue', import.meta.url), 'utf8')
-const submit = source.slice(source.indexOf('const handleSubmit = async'), source.indexOf('const applyConfirmationPreview ='))
+const submit = source.slice(source.indexOf('const handleSubmit = async'), source.indexOf('const confirmationMailDraft ='))
 function setup() {
   const messages = [], confirmations = []
   const context = {

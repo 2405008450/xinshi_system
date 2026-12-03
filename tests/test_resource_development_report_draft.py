@@ -1,8 +1,6 @@
 """每日工作保存同步日报及云端草稿；只使用内存 SQLite。"""
 from datetime import date
 from uuid import uuid4
-import pytest
-from fastapi import HTTPException
 from tests.test_chat_participant_access import environment
 from resource_development_service import save_work,refresh_draft
 from resource_development_schemas import WorkWrite
@@ -68,12 +66,17 @@ def test_sent_draft_and_other_owner_are_protected(environment,monkeypatch):
     db,(user,other,_)=environment
     row=save_work(db,user,work(user));db.commit()
     report=db.query(DailyReport).one()
-    db.add(DailyReportMailDelivery(id=uuid4(),report_id=report.id,status='sent'));db.commit()
+    delivery=DailyReportMailDelivery(id=uuid4(),report_id=report.id,status='sent')
+    db.add(delivery);db.commit()
     cloud=db.get(EditorDraft,(user.id,'work-report',str(DAY)));revision=cloud.revision
     saved=save_work(db,user,work(user,row.revision,'11:00'));db.commit()
     assert not saved.report_draft_synced and cloud.revision==revision
+    delivery.status='failed';db.commit()
     monkeypatch.setattr('resource_development_service.can_delegate',lambda *_:False)
-    with pytest.raises(HTTPException):save_work(db,other,work(user,saved.revision))
+    other_input=work(user,saved.revision,'11:30').model_copy(update={'explanation':'他人填写的说明'})
+    changed=save_work(db,other,other_input);db.commit()
+    assert changed.duration_minutes==140 and changed.explanation=='继续联系人才'
+    assert not changed.report_draft_synced and cloud.revision==revision
 
 
 def test_save_endpoint_returns_draft_result_and_notifies_only_after_commit(environment,monkeypatch):

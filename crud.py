@@ -1,11 +1,11 @@
 from search_matching import keyword_ilike, keyword_like, keyword_or
 from typing import List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, joinedload
-from sqlalchemy import Integer, String, and_, case, cast, exists as db_exists, func, or_, select
+from sqlalchemy import Integer, String, and_, case, cast, exists as db_exists, false, func, insert, or_, select
 
 from models import AppUser, Role, TranslationProject, TranslationSubOrder, TranslationSubOrderChargeItem, UserRole, ProjectFile, Client, ClientContact, SubClient, Translator, Consultation, FinanceRecord, AppNotification, ProjectRoleAssignment
 from project_roles import (
@@ -33,7 +33,7 @@ from utils import generate_order_no, normalize_email_subject_order_no
 from project_audit_service import record_project_operation
 from department_utils import department_filter_values
 from mail_group_members import remove_unavailable_user_memberships
-from field_filtering import apply_scalar_specs
+from field_filtering import apply_scalar_filter, apply_scalar_specs, blank_condition
 from concurrency import VERSION_FIELD, assert_fresh
 from language_catalog import compact_translation_direction, validate_language_pairs_against_catalog
 from translation_project_identity import normalize_translation_name_payload
@@ -334,6 +334,8 @@ def get_client(db: Session, client_id: UUID) -> Optional[Client]:
         attach_clients(db, [client])
         from client_cooperation_auto import attach_clients as attach_cooperation
         attach_cooperation(db,[client])
+        from client_operator import attach_clients as attach_operator
+        attach_operator(db, [client])
         attach_contact_people(db,clients=[client])
         from client_registration_source import attach as attach_registration
         attach_registration(db, [client])
@@ -441,6 +443,9 @@ def _apply_client_filters(
         ))
     for field, descriptor in (field_filters or {}).items():
         if field == "cooperation_start_date":
+            if descriptor.get("op") == "is_empty":
+                query = query.filter(client_start.is_(None))
+                continue
             start_value, end_value = descriptor.get("from"), descriptor.get("to")
             if start_value:
                 start_at = datetime.combine(date.fromisoformat(str(start_value)), time.min)
@@ -450,6 +455,9 @@ def _apply_client_filters(
                 query = query.filter(or_(client_start <= end_at, Client.sub_clients.any(sub_start <= end_at)))
             continue
         if field == "client_status":
+            if descriptor.get("op") == "is_empty":
+                query = query.filter(blank_condition(client_state))
+                continue
             values = descriptor.get("value") or []
             query = query.filter(or_(client_state.in_(values), Client.sub_clients.any(sub_state.in_(values))))
             continue
@@ -468,6 +476,8 @@ def _apply_client_filters(
             ), pattern))
             continue
         columns = {
+            "client_name": (Client.client_name, SubClient.client_name),
+            "english_name": (Client.english_name, SubClient.english_name),
             "client_code": (Client.client_code, SubClient.sub_client_code),
             "client_short_name": (Client.client_short_name, SubClient.client_short_name),
             "english_short_name": (Client.english_short_name, SubClient.english_short_name),
@@ -481,7 +491,9 @@ def _apply_client_filters(
             "district": (Client.district, SubClient.district),
             "remarks": (Client.remarks, SubClient.remarks),
         }.get(field)
-        if columns and descriptor.get("op") == "contains":
+        if columns and descriptor.get("op") == "is_empty":
+            query = query.filter(blank_condition(columns[0]))
+        elif columns and descriptor.get("op") == "contains":
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(keyword_or(lambda _search_part: or_(keyword_ilike(columns[0], _search_part), Client.sub_clients.any(keyword_ilike(columns[1], _search_part))), pattern))
     return query
@@ -564,6 +576,8 @@ def get_clients(
     attach_clients(db, clients)
     from client_cooperation_auto import attach_clients as attach_cooperation
     attach_cooperation(db,clients)
+    from client_operator import attach_clients as attach_operator
+    attach_operator(db, clients)
     attach_contact_people(db,clients=clients)
     from client_registration_source import attach as attach_registration
     attach_registration(db, clients)
@@ -620,6 +634,7 @@ def count_clients(
 
 def create_client(
     db: Session, client: ClientCreate, idempotency_key: Optional[str] = None,
+    *, actor=None,
 ) -> Client:
     data = client.model_dump(exclude={'customer_type','contact_names','contact_people'})
     if client.contact_people is not None:
@@ -634,6 +649,8 @@ def create_client(
     record_registration(db, db_client.id, "clients")
     from translation_customer_type import save_client
     save_client(db, db_client, client.customer_type)
+    from client_operator import record
+    record(db, db_client.id, actor, 'client_create')
     if client.contact_names is not None:
         replace_contact_people(db, db_client, client.contact_names)
     if client.contact_people is not None:
@@ -1401,10 +1418,10 @@ def _attach_word_count_matrices(
         elif metric.arrangement_id in arrangement_map and metric.dimension in {"planned", "actual"}:
             arrangement_map[metric.arrangement_id][metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else metric.count_value
 
-    from word_count_service import roll_up_matrices
+    from word_count_service import attach_order_sources
     from translation_simple_requirement_counts import attach as attach_simple_counts
     attach_simple_counts(db,list(project_map.values()))
-    roll_up_matrices(list(project_map.values()), list(sub_order_map.values()))
+    attach_order_sources(list(project_map.values()), list(sub_order_map.values()))
 
     _attach_customer_charge_amounts([*project_map.values(), *all_sub_orders])
 
@@ -1550,7 +1567,8 @@ def _resolve_or_create_project_sub_client(
     sub_client_name: Optional[str] = None,
 ) -> Optional[UUID]:
     """在指定母客户下按名称复用或新建待完善的子客户。"""
-    normalized_name = (sub_client_short_name or "").strip()
+    # 项目表单允许只填全称，此时以全称作为简称及匹配名称，确保关联可保存、回显。
+    normalized_name = (sub_client_short_name or "").strip() or (sub_client_name or "").strip()
     if not normalized_name:
         return None
     if not parent_client_id:
@@ -1578,7 +1596,7 @@ def _resolve_or_create_project_sub_client(
         parent_client_id=parent_client_id,
         sub_client_code=generate_sub_client_code(db, parent_client_id),
         client_name=full_name,
-        client_short_name=normalized_name,
+        client_short_name=(sub_client_short_name or '').strip() or normalized_name[:100],
         client_status="pending",
     )
     db.add(sub_client)
@@ -1592,7 +1610,9 @@ def _resolve_or_create_project_client(
     client_code: Optional[str] = None,
     client_name: Optional[str] = None,
     manager_contact: Optional[str] = None,
-    *, registration_source: str = "translation",
+    *,
+    is_consultation: bool = False,
+    registration_source: str = "translation",
 ) -> tuple[Optional[UUID], Optional[UUID], bool]:
     """项目仅关联已有客户；新咨询仍可登记一条待完善的母客户记录。"""
     if not getattr(db,'info',{}).get('client_contacts_visible',True):manager_contact=None
@@ -1639,14 +1659,19 @@ def _resolve_or_create_project_client(
         if sub_client:
             return sub_client.parent_client_id, sub_client.id, False
 
-    if registration_source in {'translation', 'interpretation', 'annotation', 'recruitment'} and (normalized_short_name or normalized_client_name):
+    if not is_consultation and registration_source in {'translation', 'interpretation', 'annotation', 'recruitment'} and (normalized_short_name or normalized_client_name):
         raise ValueError("请在 新咨询管理/客户管理 先输入客户名称")
 
     if not normalized_short_name:
         return None, None, False
 
     if not normalized_client_name:
-        raise ValueError("新增客户时请填写客户全称")
+        if is_consultation:
+            raise ValueError("新增客户时请填写客户全称")
+        raise ValueError(
+            "未匹配到已有客户。若为新客户咨询，请先到“新咨询管理”录入客户全称及咨询信息，"
+            "再继续创建项目；若为已有客户，请从客户列表中选择。"
+        )
 
     client = Client(
         client_code=generate_client_code(db),
@@ -1658,7 +1683,7 @@ def _resolve_or_create_project_client(
     db.add(client)
     db.flush()
     from client_registration_source import record as record_registration
-    record_registration(db, client.id, registration_source)
+    record_registration(db, client.id, "consultation" if is_consultation else registration_source)
     return client.id, None, True
 
 
@@ -2036,6 +2061,7 @@ def _apply_translation_project_filters(
         "major_project_manager_confirmation": (TranslationProject.major_project_manager_confirmation, "string"),
         "translator_assignment_time": (TranslationProject.translator_assignment_time, "datetime"),
         "client_feedback": (TranslationProject.client_feedback, "string"),
+        "remarks": (TranslationProject.remarks, "string"),
         "created_at": (TranslationProject.created_at, "datetime"),
         "updated_at": (TranslationProject.updated_at, "datetime"),
         "pm_confirmed_by": (TranslationProject.pm_confirmed_by, "uuid"),
@@ -2045,46 +2071,48 @@ def _apply_translation_project_filters(
         project_status_values = [
             str(value) for value in (project_status_descriptor.get("value") or [])
         ]
-        query = query.filter(or_(
-            TranslationProject.project_status.in_(project_status_values),
-            TranslationProject.sub_orders.any(
-                TranslationSubOrder.status.in_(project_status_values)
-            ),
-        ))
+        if project_status_descriptor.get("op") == "is_empty":
+            query = query.filter(or_(blank_condition(TranslationProject.project_status),
+                TranslationProject.sub_orders.any(blank_condition(TranslationSubOrder.status))))
+        else:
+            query = query.filter(or_(TranslationProject.project_status.in_(project_status_values),
+                TranslationProject.sub_orders.any(TranslationSubOrder.status.in_(project_status_values))))
     word_count_descriptor = field_filters.get("word_count", {})
     word_count_dimension = field_filters.get("word_count_dimension", {})
     word_count_metric_type = field_filters.get("word_count_metric_type", {})
+    blank_word_count = any(item.get("op") == "is_empty" for item in (word_count_descriptor, word_count_dimension, word_count_metric_type))
     if word_count_descriptor or word_count_dimension or word_count_metric_type:
         from word_count_models import WordCountMetric
         conditions = [WordCountMetric.project_id == TranslationProject.id]
-        if word_count_dimension:
+        if word_count_dimension.get('value'):
             conditions.append(WordCountMetric.dimension.in_(word_count_dimension.get("value") or []))
-        if word_count_metric_type:
+        if word_count_metric_type.get('value'):
             conditions.append(WordCountMetric.metric_type.in_(word_count_metric_type.get("value") or []))
         if word_count_descriptor.get("min") not in (None, ""):
             conditions.append(WordCountMetric.count_value >= int(word_count_descriptor["min"]))
         if word_count_descriptor.get("max") not in (None, ""):
             conditions.append(WordCountMetric.count_value <= int(word_count_descriptor["max"]))
         count_match=db_exists().where(and_(*conditions))
-        if not word_count_dimension or 'preliminary' in (word_count_dimension.get('value') or []):
+        session = getattr(query, "session", None)
+        if session is not None and (not word_count_dimension.get('value') or 'preliminary' in word_count_dimension['value']):
             import preliminary_word_count as preliminary
-            if preliminary.ready(query.session):
+            if preliminary.ready(session):
                 model=preliminary.PreliminaryWordCountMetric
                 preliminary_conditions=[model.project_id==TranslationProject.id]
-                if word_count_metric_type:preliminary_conditions.append(model.metric_type.in_(word_count_metric_type.get('value') or []))
+                if word_count_metric_type.get('value'):preliminary_conditions.append(model.metric_type.in_(word_count_metric_type['value']))
                 if word_count_descriptor.get('min') not in (None,''):preliminary_conditions.append(model.count_value>=int(word_count_descriptor['min']))
                 if word_count_descriptor.get('max') not in (None,''):preliminary_conditions.append(model.count_value<=int(word_count_descriptor['max']))
                 count_match=or_(count_match,db_exists().where(and_(*preliminary_conditions)))
         import translation_duration_metrics as duration
-        if duration.ready(query.session):
+        if session is not None and duration.ready(session):
             model=duration.TranslationDurationMetric
             duration_conditions=[model.project_id==TranslationProject.id]
-            if word_count_dimension:duration_conditions.append(model.dimension.in_(word_count_dimension.get('value') or []))
-            if word_count_metric_type:duration_conditions.append(model.metric_type.in_(word_count_metric_type.get('value') or []))
+            if word_count_dimension.get('value'):duration_conditions.append(model.dimension.in_(word_count_dimension['value']))
+            if word_count_metric_type.get('value'):duration_conditions.append(model.metric_type.in_(word_count_metric_type['value']))
             if word_count_descriptor.get('min') not in (None,''):duration_conditions.append(model.count_value>=Decimal(str(word_count_descriptor['min'])))
             if word_count_descriptor.get('max') not in (None,''):duration_conditions.append(model.count_value<=Decimal(str(word_count_descriptor['max'])))
             count_match=or_(count_match,db_exists().where(and_(*duration_conditions)))
-        query = query.filter(count_match)
+        query = query.filter(~count_match if blank_word_count else count_match)
 
     translator_return_time_descriptor = field_filters.get("translator_return_time")
     if translator_return_time_descriptor:
@@ -2103,7 +2131,9 @@ def _apply_translation_project_filters(
                 ManuscriptArrangement.planned_delivery_at
                 < datetime.combine(upper + timedelta(days=1), time.min)
             )
-        query = query.filter(db_exists().where(and_(*return_time_conditions)))
+        match = db_exists().where(*return_time_conditions)
+        query = query.filter(~match.where(ManuscriptArrangement.planned_delivery_at.is_not(None))
+                             if translator_return_time_descriptor.get("op") == "is_empty" else match)
 
     from project_client_manager import manager_name_expression
     for field, descriptor in field_filters.items():
@@ -2143,6 +2173,8 @@ def _apply_translation_project_filters(
             query = query.filter(~payment_status_condition(query.session,'full'))
         elif field == 'finance_payment_project_id':
             query = query.filter(TranslationProject.id==UUID(descriptor['value']))
+        elif field == 'finance_populated_field_is_blank':
+            query = query.filter(false())
         elif field == 'finance_invoice_project_ids':
             query = query.filter(TranslationProject.id.in_([UUID(str(value)) for value in descriptor['value']]))
         elif field == 'finance_client_ids':
@@ -2176,7 +2208,10 @@ def _apply_translation_project_filters(
         elif field == "contact_name":
             from translation_project_contact import TranslationProjectContact
             from search_matching import keyword_any
-            query = query.filter(db_exists().where(and_(TranslationProjectContact.project_id == TranslationProject.id, keyword_any([TranslationProjectContact.contact_name], descriptor.get('value')))))
+            empty = descriptor.get("op") == "is_empty"
+            condition = ~blank_condition(TranslationProjectContact.contact_name) if empty else keyword_any([TranslationProjectContact.contact_name], descriptor.get('value'))
+            match = db_exists().where(TranslationProjectContact.project_id == TranslationProject.id, condition)
+            query = query.filter(~match if empty else match)
         elif field in {
             "client_name", "client_short_name", "client_code", "client_manager", "manager_contact",
             "sub_client_name", "sub_client_short_name", "sub_client_code",
@@ -2191,8 +2226,7 @@ def _apply_translation_project_filters(
                 "sub_client_short_name": SubClient.client_short_name,
                 "sub_client_code": SubClient.sub_client_code,
             }[field]
-            pattern = f"%{str(descriptor.get('value') or '').strip()}%"
-            query = query.filter(keyword_ilike(column, pattern))
+            query = apply_scalar_filter(query, column, descriptor)
         elif field in {"word_count", "word_count_dimension", "word_count_metric_type", "translator_return_time"}:
             continue
         elif field == "translator_assigned":
@@ -2206,43 +2240,48 @@ def _apply_translation_project_filters(
                 ManuscriptDispatch.confirmed_at.is_not(None),
             ))
             assigned = or_(TranslationProject.translator_id.is_not(None), confirmed_arrangement)
-            query = query.filter(assigned if descriptor.get("value") is True else ~assigned)
+            query = query.filter(false() if descriptor.get("op") == "is_empty" else assigned if descriptor.get("value") is True else ~assigned)
         elif field == "translator_name":
-            if descriptor.get("op") != "contains":
-                raise HTTPException(status_code=422, detail="译员姓名只支持包含筛选")
+            empty = descriptor.get("op") == "is_empty"
+            if not empty and descriptor.get("op") != "contains":
+                raise HTTPException(status_code=422, detail="译员姓名仅支持包含与空白筛选")
             keyword = str(descriptor.get("value") or "").strip()
-            if keyword:
+            if keyword or empty:
                 from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
                 from search_matching import search_terms
-                for _search_term in search_terms(keyword):
-                    pattern = f"%{_search_term}%"
+                for term in ([None] if empty else search_terms(keyword)):
+                    def name_match(column):
+                        return ~blank_condition(column) if empty else keyword_ilike(column, f"%{term}%")
+
                     confirmed_arrangement = db_exists().where(and_(
                         ManuscriptArrangement.translation_project_id == TranslationProject.id,
                         ManuscriptArrangement.status != "cancelled",
-                        keyword_ilike(ManuscriptArrangement.translator_name_snapshot, pattern),
+                        name_match(ManuscriptArrangement.translator_name_snapshot),
                         ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
                         ManuscriptDispatch.status != "cancelled",
                         ManuscriptDispatch.confirmed_at.is_not(None),
                     ))
-                    query = query.filter(or_(
-                        TranslationProject.translator.has(keyword_ilike(Translator.translator_name, pattern)),
+                    match = or_(
+                        TranslationProject.translator.has(name_match(Translator.translator_name)),
                         confirmed_arrangement,
-                    ))
+                    )
+                    query = query.filter(~match if empty else match)
         elif field == "translator_id":
             translator_ids = descriptor.get("value") or []
             if not isinstance(translator_ids, (list, tuple, set)):
                 translator_ids = [translator_ids]
-            if translator_ids:
+            empty = descriptor.get("op") == "is_empty"
+            if translator_ids or empty:
                 from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
                 confirmed_arrangement = db_exists().where(and_(
                     ManuscriptArrangement.translation_project_id == TranslationProject.id,
-                    ManuscriptArrangement.translator_id.in_(translator_ids),
+                    ManuscriptArrangement.translator_id.is_not(None) if empty else ManuscriptArrangement.translator_id.in_(translator_ids),
                     ManuscriptArrangement.status != "cancelled",
                     ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
                     ManuscriptDispatch.status != "cancelled",
                     ManuscriptDispatch.confirmed_at.is_not(None),
                 ))
-                query = query.filter(or_(
+                query = query.filter(TranslationProject.translator_id.is_(None), ~confirmed_arrangement) if empty else query.filter(or_(
                     TranslationProject.translator_id.in_(translator_ids),
                     confirmed_arrangement,
                 ))
@@ -2253,12 +2292,17 @@ def _apply_translation_project_filters(
                 "layout_specialist_name": "layout_specialist",
             }[field]
             keyword = str(descriptor.get("value") or "").strip()
-            query = query.filter(TranslationProject.project_role_assignments.any(and_(
+            empty = descriptor.get("op") == "is_empty"
+            if empty:
+                has_name = or_(~blank_condition(AppUser.full_name), ~blank_condition(AppUser.username))
+            else:
+                has_name = keyword_or(lambda part: or_(keyword_ilike(AppUser.full_name, part),
+                                                      keyword_ilike(AppUser.username, part)), f"%{keyword}%")
+            match = TranslationProject.project_role_assignments.any(and_(
                 ProjectRoleAssignment.role_code == role_code,
-                ProjectRoleAssignment.assignee.has(keyword_or(lambda _search_part: or_(
-                    keyword_ilike(AppUser.full_name, _search_part), keyword_ilike(AppUser.username, _search_part)
-                ), f"%{keyword}%")),
-            )))
+                ProjectRoleAssignment.assignee.has(has_name),
+            ))
+            query = query.filter(~match if empty else match)
         elif field in {"project_specialist_id", "project_assistant_id", "layout_specialist_id"}:
             role_code = {
                 "project_specialist_id": "project_specialist",
@@ -2266,11 +2310,13 @@ def _apply_translation_project_filters(
                 "layout_specialist_id": "layout_specialist",
             }[field]
             assignee_ids = [UUID(str(value)) for value in descriptor.get("value") or []]
-            if assignee_ids:
-                query = query.filter(TranslationProject.project_role_assignments.any(and_(
+            empty = descriptor.get("op") == "is_empty"
+            if assignee_ids or empty:
+                match = TranslationProject.project_role_assignments.any(and_(
                     ProjectRoleAssignment.role_code == role_code,
-                    ProjectRoleAssignment.assignee_id.in_(assignee_ids),
-                )))
+                    ProjectRoleAssignment.assignee_id.is_not(None) if empty else ProjectRoleAssignment.assignee_id.in_(assignee_ids),
+                ))
+                query = query.filter(~match if empty else match)
         elif field.startswith("project_file_"):
             file_column = {
                 "project_file_translation_domain_level1": ProjectFile.translation_domain_level1,
@@ -2284,9 +2330,14 @@ def _apply_translation_project_filters(
                 "project_file_difficulty": ProjectFile.file_difficulty,
             }[field]
             keyword = str(descriptor.get("value") or "").strip()
-            query = query.filter(TranslationProject.project_file.any(keyword_ilike(file_column, f"%{keyword}%")))
+            empty = descriptor.get("op") == "is_empty"
+            match = TranslationProject.project_file.any(~blank_condition(file_column) if empty else keyword_ilike(file_column, f"%{keyword}%"))
+            query = query.filter(~match if empty else match)
         elif field in {"translator_delivery_progress", "pre_review_qc_progress", "review1_progress", "review2_progress", "post_review_qc_progress", "layout_progress", "consolidation_progress"}:
             expression = getattr(TranslationProject, field)
+            if descriptor.get("op") == "is_empty":
+                query = query.filter(blank_condition(expression))
+                continue
             numeric = cast(func.nullif(func.replace(expression, "%", ""), ""), Integer)
             if descriptor.get("min") not in (None, ""):
                 query = query.filter(numeric >= int(descriptor["min"]))
@@ -2530,6 +2581,37 @@ def _normalize_catalog_language_pairs(db: Session, value: Optional[str]) -> Opti
     return validate_language_pairs_against_catalog(value, labels)
 
 
+def _append_selected_source_files(db, parent, files, actor_id):
+    """与项目保存共用事务，重复提交跳过相同文件，同名异路径明确拒绝。"""
+    import ntpath
+    if not files:
+        return
+    existing = db.query(TranslationSubOrder).filter(
+        TranslationSubOrder.parent_project_id == parent.id
+    ).all()
+    names = {item.sub_project_name.casefold(): (item.network_file_path or '').casefold() for item in existing}
+    paths = {path for path in names.values() if path}
+    for item in files:
+        if ntpath.basename(item.path).casefold() != item.name.casefold():
+            raise ValueError('所选文件名称与路径不一致，请重新选择')
+        name, path = item.name.casefold(), item.path.casefold()
+        if name in names:
+            if names[name] == path:
+                continue
+            raise ValueError(f'已存在同名子订单：{item.name}，请核对文件路径')
+        if path in paths:
+            continue
+        _create_sub_order_in_transaction(db, TranslationSubOrderCreate(
+            parent_project_id=parent.id, sub_project_name=item.name,
+            network_file_path=item.path, language_pair=parent.language_pair,
+            priority=parent.priority, customer_deadline_time=parent.customer_deadline_time,
+            created_by=actor_id,
+        ))
+        names[name] = path
+        paths.add(path)
+    db.expire(parent, ['sub_orders'])
+
+
 def create_translation_project(
     db: Session,
     project: TranslationProjectCreate,
@@ -2546,11 +2628,11 @@ def create_translation_project(
     role_assignments = project.role_assignments
     project_data = project.model_dump(exclude={
         'client_short_name', 'client_code', 'client_name', 'contact_name', 'sub_client_name', 'manager_contact', 'sub_client_short_name',
-        'word_count_matrix', 'customer_charge_items', 'role_assignments', 'client_manager_id', 'client_manager_change_reason', 'initial_sub_order_names', 'initial_folder_import', 'initial_sub_order_details', 'submission_mode', 'sub_orders_reviewed', 'customer_type', 'statement_required', 'quotation_draft', 'document_notes', 'payment_draft', 'payment_version', 'payment_confirmation'
+        'word_count_matrix', 'customer_charge_items', 'role_assignments', 'client_manager_id', 'client_manager_change_reason', 'selected_source_files', 'initial_sub_order_names', 'initial_folder_import', 'initial_sub_order_details', 'submission_mode', 'sub_orders_reviewed', 'customer_type', 'statement_required', 'quotation_draft', 'document_notes', 'payment_draft', 'payment_version', 'payment_confirmation'
     })
     if 'source_file_name' not in project.model_fields_set:
         project_data.pop('source_file_name', None)
-    normalize_translation_name_payload(project_data, has_sub_orders=bool(project.initial_sub_order_names) or bool(project.initial_folder_import) or folder_root)
+    normalize_translation_name_payload(project_data, has_sub_orders=bool(project.initial_sub_order_names or project.selected_source_files) or bool(project.initial_folder_import) or folder_root)
     project_data['email_subject_preview'] = normalize_email_subject_order_no(
         project_data.get('email_subject_preview'), order_no
     )
@@ -2583,7 +2665,9 @@ def create_translation_project(
         if sub_client_id:
             project_data['sub_client_id'] = sub_client_id
 
-    if not project_data.get('sub_client_id') and (project.sub_client_short_name or '').strip():
+    if not project_data.get('sub_client_id') and (
+        (project.sub_client_short_name or '').strip() or (project.sub_client_name or '').strip()
+    ):
         project_data['sub_client_id'] = _resolve_or_create_project_sub_client(
             db,
             project_data.get('client_id'),
@@ -2609,25 +2693,15 @@ def create_translation_project(
     db.flush()
     if 'contact_name' in project.model_fields_set:
         save_project_contact(db, db_project, project.contact_name, project.created_by)
-    from project_client_contact_details import save_project_contact_details
-    save_project_contact_details(db, {**contact_details_data, 'client_id': db_project.client_id, 'sub_client_id': db_project.sub_client_id, 'contact_name': getattr(db_project,'contact_name',None)})
+    if project.client_contact_version is not None:
+        from project_client_contact_details import save_project_contact_details
+        save_project_contact_details(db, {**contact_details_data, 'client_id': db_project.client_id, 'sub_client_id': db_project.sub_client_id, 'contact_name': project.contact_name})
     from translation_customer_type import save as save_customer_type
     if 'customer_type' in project.model_fields_set:
         save_customer_type(db, db_project, project.customer_type)
     from translation_document_requirements import save as save_document_requirements
     save_document_requirements(db, db_project, statement_required=project.statement_required,
         quotation_draft=project.quotation_draft, document_notes=project.document_notes, actor_id=project.created_by)
-    if db_project.client_id and project.created_by:
-        from customer_statement_workspace import place_unpaid_orders_after_paid_period
-        actor=db.get(AppUser,project.created_by)
-        if actor:
-            place_unpaid_orders_after_paid_period(db,[db_project],actor)
-    if project.payment_draft is not None:
-        from translation_payment_service import save as save_payments
-        save_payments(db, db_project, project.payment_draft, project.payment_version, project.created_by, project.payment_confirmation)
-    elif project.payment_confirmation is not None:
-        from translation_payment_confirmation import save as save_payment_confirmation
-        save_payment_confirmation(db,db_project.id,project.payment_confirmation,project.created_by)
     from project_client_manager import apply as apply_client_manager
     apply_client_manager(db, 'translation', db_project, project.client_manager_id, project.client_manager_change_reason, project.created_by, creating=True)
     _sync_project_role_assignments(db, db_project, role_assignments)
@@ -2653,6 +2727,7 @@ def create_translation_project(
     init_workflow(db, db_project.id, commit=False)
     from customer_finance_sync import inherit_translation
     inherit_translation(db,db_project,project.created_by)
+    _append_selected_source_files(db, db_project, project.selected_source_files, project.created_by)
     auto_created = 0
     if project.initial_folder_import:
         from translation_folder_orders import FolderImport, import_folders
@@ -2678,6 +2753,22 @@ def create_translation_project(
     apply_submission(db, db_project, project.submission_mode, project.sub_orders_reviewed)
     if project.initial_sub_order_names or project.initial_folder_import:
         db.expire(db_project, ['sub_orders'])
+    # 付款须在收费、价格继承及初始子订单完成后核对，读取本次创建的完整总价。
+    # 仍与项目处于同一事务中，付款校验失败时不得单独提交项目。
+    db.flush()
+    if project.payment_draft is not None:
+        from translation_payment_service import save as save_payments
+        # 新项目尚无付款版本；旧草稿可能携带空字符串或其他项目的版本。
+        # 仅新增入口使用初始状态，已有项目及独立付款接口继续严格校验版本。
+        save_payments(db, db_project, project.payment_draft, None, project.created_by, project.payment_confirmation)
+    elif project.payment_confirmation is not None:
+        from translation_payment_confirmation import save as save_payment_confirmation
+        save_payment_confirmation(db,db_project.id,project.payment_confirmation,project.created_by)
+    if db_project.client_id and project.created_by:
+        from customer_statement_workspace import place_unpaid_orders_after_paid_period
+        actor=db.get(AppUser,project.created_by)
+        if actor:
+            place_unpaid_orders_after_paid_period(db,[db_project],actor)
     record_project_operation(
         db,
         project_type="translation",
@@ -2709,7 +2800,7 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
     matrix_update = project_update.word_count_matrix
     update_data = project_update.model_dump(
         exclude_unset=True,
-        exclude={'submission_mode','sub_orders_reviewed','client_short_name', 'client_code', 'client_name', 'contact_name', 'sub_client_name', 'manager_contact', 'sub_client_short_name', 'word_count_matrix', 'customer_charge_items', 'role_assignments', 'assigned_translator_completions', 'client_manager_id', 'client_manager_change_reason', 'customer_type', 'statement_required', 'quotation_draft', 'document_notes', 'payment_draft', 'payment_version', 'payment_confirmation', VERSION_FIELD},
+        exclude={'submission_mode','sub_orders_reviewed','client_short_name', 'client_code', 'client_name', 'contact_name', 'sub_client_name', 'manager_contact', 'sub_client_short_name', 'word_count_matrix', 'customer_charge_items', 'role_assignments', 'assigned_translator_completions', 'client_manager_id', 'client_manager_change_reason', 'selected_source_files', 'customer_type', 'statement_required', 'quotation_draft', 'document_notes', 'payment_draft', 'payment_version', 'payment_confirmation', VERSION_FIELD},
     )
     from project_client_contact_details import DETAIL_FIELDS
     contact_details_data = {key: project_update.model_dump().get(key) for key in DETAIL_FIELDS}
@@ -2721,13 +2812,19 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
     if charge_updates is not None or matrix_update is not None or {'client_manager_id', 'customer_reception_time'} & project_update.model_fields_set:
         from translation_entry_deadlines import project_status
         project_status(db, project_id)
-    from translation_order_inheritance import prepare as prepare_inheritance, synchronize as synchronize_inheritance, FIELDS as INHERITED_FIELDS
-    inheritance_context = prepare_inheritance(db, project_id) if any(('status' if key == 'project_status' else key) in INHERITED_FIELDS for key in update_data) else None
+    from translation_order_inheritance import prepare as prepare_inheritance, synchronize as synchronize_inheritance, FIELDS as INHERITED_FIELDS, serial as inheritance_value
+    # 编辑表单会提交全部字段，只有继承值实际改变时才写入整棵订单树。
+    inheritance_changed = any(
+        ('status' if key == 'project_status' else key) in INHERITED_FIELDS
+        and inheritance_value(getattr(db_project, key, None)) != inheritance_value(value)
+        for key, value in update_data.items()
+    )
+    inheritance_context = prepare_inheritance(db, project_id) if inheritance_changed else None
     if 'client_manager_id' in project_update.model_fields_set:
         from project_client_manager import apply as apply_client_manager
         apply_client_manager(db, 'translation', db_project, project_update.client_manager_id, project_update.client_manager_change_reason, actor_user_id)
     from translation_folder_orders import is_folder_root
-    normalize_translation_name_payload(update_data, has_sub_orders=bool(db_project.sub_orders) or is_folder_root(db,db_project.id))
+    normalize_translation_name_payload(update_data, has_sub_orders=bool(db_project.sub_orders or project_update.selected_source_files) or is_folder_root(db,db_project.id))
     if 'project_name' in update_data and db_project.source_file_name and 'source_file_name' not in update_data:
         update_data['project_name'] = db_project.source_file_name
     if 'language_pair' in update_data:
@@ -2764,7 +2861,9 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
             # 从原客户（尤其是子客户）切换到手工输入客户时，同步清除旧子客户关联。
             update_data['sub_client_id'] = sub_client_id
 
-    if not update_data.get('sub_client_id') and (project_update.sub_client_short_name or '').strip():
+    if not update_data.get('sub_client_id') and (
+        (project_update.sub_client_short_name or '').strip() or (project_update.sub_client_name or '').strip()
+    ):
         update_data['sub_client_id'] = _resolve_or_create_project_sub_client(
             db,
             update_data.get('client_id', db_project.client_id),
@@ -2795,8 +2894,9 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
         setattr(db_project, field, value)
     if 'contact_name' in project_update.model_fields_set:
         save_project_contact(db, db_project, project_update.contact_name, actor_user_id)
-    from project_client_contact_details import save_project_contact_details
-    save_project_contact_details(db, {**contact_details_data, 'client_id': db_project.client_id, 'sub_client_id': db_project.sub_client_id, 'contact_name': db_project.contact_name})
+    if project_update.client_contact_version is not None:
+        from project_client_contact_details import save_project_contact_details
+        save_project_contact_details(db, {**contact_details_data, 'client_id': db_project.client_id, 'sub_client_id': db_project.sub_client_id, 'contact_name': getattr(db_project, 'contact_name', None)})
     if 'customer_type' in project_update.model_fields_set:
         from translation_customer_type import save as save_customer_type
         save_customer_type(db, db_project, project_update.customer_type)
@@ -2856,6 +2956,7 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
         from translation_mother_split import review
         review(db,db_project,actor_user_id)
     
+    _append_selected_source_files(db, db_project, project_update.selected_source_files, actor_user_id)
     db.commit()
     db.refresh(db_project)
     
@@ -2989,6 +3090,7 @@ def _notification_query(
     channel: str = 'all',
     notification_type: Optional[str] = None,
     notification_types: Optional[List[str]] = None,
+    notification_ids: Optional[List[UUID]] = None,
     keyword: Optional[str] = None,
     read_status: str = 'all',
     category: Optional[str] = None,
@@ -3005,6 +3107,8 @@ def _notification_query(
         query = query.filter(AppNotification.notification_type == notification_type)
     if notification_types:
         query = query.filter(AppNotification.notification_type.in_(notification_types))
+    if notification_ids is not None:
+        query = query.filter(AppNotification.id.in_(notification_ids))
     if unread_only:
         query = query.filter(AppNotification.is_read == False)
     if read_status in {'read', 'unread'}:
@@ -3031,11 +3135,12 @@ def get_notifications(
     unread_only: bool = False, channel: str = 'all',
     notification_type: Optional[str] = None, notification_types: Optional[List[str]] = None,
     keyword: Optional[str] = None, read_status: str = 'all',
+    notification_ids: Optional[List[UUID]] = None,
     category: Optional[str] = None, summary_category: Optional[str] = None,
     include_classification: bool = False,
     sender_user_id: Optional[UUID] = None, execution_status: Optional[str] = None,
 ) -> List[AppNotification]:
-    query = _notification_query(db, recipient_user_id, unread_only, channel, notification_type, notification_types, keyword, read_status, category, summary_category, sender_user_id, execution_status)
+    query = _notification_query(db, recipient_user_id, unread_only, channel, notification_type, notification_types, notification_ids, keyword, read_status, category, summary_category, sender_user_id, execution_status)
     if include_classification:
         from notification_categories import category_expression, summary_category_expression
         query = query.add_columns(category_expression(AppNotification), summary_category_expression(AppNotification))
@@ -3108,6 +3213,8 @@ def create_notifications_for_users(
     related_project_type: Optional[str] = None,
     related_entity_id: Optional[UUID] = None,
     commit: bool = True,
+    created_at: Optional[dt.datetime] = None,
+    batch: bool = False,
 ) -> List[AppNotification]:
     unique_user_ids = []
     seen = set()
@@ -3117,8 +3224,9 @@ def create_notifications_for_users(
         seen.add(user_id)
         unique_user_ids.append(user_id)
 
-    notifications = [
-        AppNotification(
+    values = [
+        dict(
+            id=uuid4(),
             recipient_user_id=user_id,
             title=title,
             content=content,
@@ -3126,9 +3234,23 @@ def create_notifications_for_users(
             related_project_id=related_project_id,
             related_project_type=related_project_type or ('translation' if related_project_id else None),
             related_entity_id=related_entity_id or related_project_id,
+            created_at=created_at,
         )
         for user_id in unique_user_ids
     ]
+    if batch and not commit and values and db.get_bind().dialect.name == 'postgresql':
+        # 显式多行写入避免 ORM 为匹配逐行 RETURNING 而拆成多次往返。
+        db.flush()
+        notifications = []
+        for offset in range(0, len(values), 500):
+            rows = values[offset:offset + 500]
+            if created_at is None:
+                for row in rows:
+                    del row['created_at']
+            notifications.extend(db.scalars(insert(AppNotification).values(rows).returning(AppNotification)).all())
+        return notifications
+
+    notifications = [AppNotification(**row) for row in values]
     if notifications:
         db.add_all(notifications)
         if commit:
@@ -3609,16 +3731,20 @@ def _apply_consultation_filters(
                 "client_name": Client.client_name,
                 "client_short_name": Client.client_short_name,
             }[field]
-            keyword_value = str(descriptor.get("value") or "").strip()
-            if keyword_value:
-                query = query.filter(keyword_ilike(column, f"%{keyword_value}%"))
+            query = apply_scalar_filter(query, column, descriptor)
         elif field == "consultation_type":
+            if descriptor.get("op") == "is_empty":
+                query = query.filter(blank_condition(Consultation.consultation_type))
+                continue
             values = []
             for value in descriptor.get("value") or []:
                 values.extend(CONSULTATION_TYPE_FILTER_ALIASES.get(str(value), (str(value),)))
             if values:
                 query = query.filter(Consultation.consultation_type.in_(set(values)))
         elif field == "consultation_method":
+            if descriptor.get("op") == "is_empty":
+                query = query.filter(blank_condition(Consultation.consultation_method))
+                continue
             values = [str(value) for value in descriptor.get("value") or []]
             if values:
                 regular_values = [value for value in values if value != "other"]
@@ -3743,6 +3869,7 @@ def create_consultation(
     *,
     idempotency_key: Optional[str] = None,
     commit: bool = True,
+    actor=None,
 ) -> Consultation:
     consultation_code = generate_consultation_code(db)
 
@@ -3758,6 +3885,7 @@ def create_consultation(
     })
     from consultation_work_report import preserve_capture
     consultation_data['project_intake'] = preserve_capture(None, consultation_data.get('project_intake'))
+    created_client_id = None
     from consultation_translation_draft import preserve as preserve_translation_draft
     consultation_data['project_intake'] = preserve_translation_draft(None, consultation_data['project_intake'])
     from consultation_outcome import apply_failure
@@ -3768,9 +3896,11 @@ def create_consultation(
             consultation.client_short_name,
             consultation.client_code,
             consultation.client_name,
-            registration_source="consultation",
+            is_consultation=True,
         )
         consultation_data['client_id'] = client_id
+        if _created:
+            created_client_id = client_id
 
     if not consultation_data.get('sub_client_id') and consultation.sub_client_short_name:
         consultation_data['sub_client_id']=_resolve_or_create_project_sub_client(db,consultation_data.get('client_id'),consultation.sub_client_short_name,consultation.sub_client_name)
@@ -3789,6 +3919,10 @@ def create_consultation(
         **consultation_data,
     )
     db.add(db_consultation)
+    if created_client_id and actor is not None:
+        db.flush()
+        from client_operator import record
+        record(db, created_client_id, actor, 'consultation_create', db_consultation)
     if commit:
         db.commit()
     else:
@@ -3802,6 +3936,7 @@ def update_consultation(
     consultation_update: ConsultationUpdate,
     *,
     commit: bool = True,
+    actor=None,
 ) -> Optional[Consultation]:
     db_consultation = get_consultation(db, consultation_id)
     if not db_consultation:
@@ -3831,10 +3966,13 @@ def update_consultation(
             consultation_update.client_short_name,
             consultation_update.client_code,
             consultation_update.client_name,
-            registration_source="consultation",
+            is_consultation=True,
         )
         if client_id:
             update_data['client_id'] = client_id
+            if _created:
+                from client_operator import record
+                record(db, client_id, actor, 'consultation_edit_create', db_consultation)
 
     if not update_data.get('sub_client_id',db_consultation.sub_client_id) and consultation_update.sub_client_short_name:
         update_data['sub_client_id']=_resolve_or_create_project_sub_client(db,update_data.get('client_id',db_consultation.client_id),consultation_update.sub_client_short_name,consultation_update.sub_client_name)
@@ -4122,13 +4260,17 @@ def create_sub_orders_bulk(
     defaults['word_count_matrix'] = WordCountCreateMatrix()
     created: List[TranslationSubOrder] = []
     for name in accepted_names:
+        item_defaults = dict(defaults)
+        if payload.source_directory is not None:
+            from project_file_service import source_file_path
+            item_defaults['network_file_path'] = source_file_path(payload.source_directory, name)
         if shared_files:
-            defaults['network_file_path'] = shared_files[name]
+            item_defaults['network_file_path'] = shared_files[name]
         sub_order = TranslationSubOrderCreate(
             parent_project_id=payload.parent_project_id,
             sub_project_name=name,
             created_by=created_by,
-            **defaults,
+            **item_defaults,
         )
         created.append(_create_sub_order_in_transaction(db, sub_order))
 
@@ -4266,11 +4408,10 @@ def _replace_customer_charge_items(
         if payload.quantity_basis or payload.language_pair:
             db.flush()
             if payload.quantity_basis and payload.pricing_mode == 'metric':
-                from word_count_models import WordCountMetric
-                query=db.query(WordCountMetric)
-                query=query.filter(WordCountMetric.project_id==owner.id) if isinstance(owner,TranslationProject) else query.filter(WordCountMetric.sub_order_id==owner.id)
-                matrix={}
-                for metric in query.all():matrix.setdefault(metric.dimension,{})[metric.metric_type]=metric.count_value
+                from word_count_service import hierarchy_matrix
+                entity_type = 'project' if isinstance(owner, TranslationProject) else 'suborder'
+                # 计费校验与列表展示均使用本单独立填报值，不取下级统计。
+                matrix = hierarchy_matrix(db, entity_type, owner).word_count_matrix
                 if not quantity_basis.valid(payload.quantity_basis) or quantity_basis.resolve(matrix,payload.quantity_basis)[0] is None:
                     raise ValueError('请先填写并选择有效的项目工作量统计项')
                 quantity_basis.store(db,row,payload.quantity_basis,matrix)

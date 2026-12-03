@@ -51,6 +51,36 @@ def test_finance_read_batches_child_charge_queries(environment):
     assert 0<expanded<=baseline+1
 
 
+def test_finance_read_batches_child_charge_queries_after_expiration(environment):
+    """子单增加时，收费读取不得退化为逐条 SQL；仅使用隔离数据库。"""
+    from sqlalchemy import event
+    from models import TranslationSubOrder
+    db,(owner,_,_)=environment
+    root,_,_=setup(db,owner)
+    project_id=root.id
+
+    def measure():
+        db.expire_all()
+        statements=[]
+        def capture(conn,cursor,statement,parameters,context,executemany):
+            if statement.lstrip().upper().startswith('SELECT') and 'translation_sub_order_charge_item' in statement:
+                statements.append(statement)
+        event.listen(db.bind,'before_cursor_execute',capture)
+        try:
+            finance.read(db,project_id)
+        finally:
+            event.remove(db.bind,'before_cursor_execute',capture)
+        return len(statements)
+
+    initial=measure()
+    db.add_all([TranslationSubOrder(id=uuid4(),parent_project_id=root.id,
+        sub_order_no=f'{root.order_no}.{index:03}',sub_project_name='批量查询测试')
+        for index in range(2,22)])
+    db.commit()
+    assert initial > 0
+    assert measure() == initial
+
+
 def write(db,owner,root,order,amount,**kwargs):
     data=finance.read(db,root.id)
     return finance.save(db,owner,root.id,finance.PriceWrite(version=data['version'],order_id=order.id,amount=amount,**kwargs))
@@ -59,21 +89,21 @@ def write(db,owner,root,order,amount,**kwargs):
 def test_document_requirements_and_quotation_save_with_customer_prices(environment):
     db,(owner,_,_)=environment;root,child,third=setup(db,owner)
     quote={'title':'测试报价单','client_name':'测试客户','items':[{'description':'翻译','quantity':10,'unit':'字','unit_price':'0.5','currency':'CNY'}],'notes':'随价格保存'}
-    result=write(db,owner,root,third,'0.5',quotation_required=True,statement_required=False,quotation_draft=quote)
+    write(db,owner,root,third,'0.5')
+    result=write(db,owner,root,third,'0.5',payment_method='special',quotation_required=True,statement_required=False,quotation_draft=quote)
     assert result['item']['quotation_required'] is True
-    assert result['item']['statement_required'] is False
+    assert result['item']['statement_required'] is True
     assert result['item']['quotation_draft']['notes']=='随价格保存'
-    assert result['item']['children'][0]['statement_required'] is False
+    assert result['item']['children'][0]['statement_required'] is True
+    assert result['item']['children'][0]['children'][0]['statement_required'] is False
     from translation_finance_audit import history
     changes=history(db,root.id)['items']
     assert any(item['after'].get('quotation_required') is True for item in changes)
 
 
-@pytest.mark.parametrize('method', ['statement', 'monthly'])
-def test_grouped_payment_requires_review_of_mixed_tax_basis(environment, method):
+@pytest.mark.parametrize('method', ['statement', 'invoice'])
+def test_default_settlement_rejects_manual_documents_and_unifies_requirements(environment, method):
     from models import TranslationSubOrder
-    from translation_finance_audit import history
-
     db, (owner, _, _) = environment
     root, _, leaf = setup(db, owner)
     extra = TranslationSubOrder(id=uuid4(), parent_project_id=root.id, sub_order_no=f'{root.order_no}.009')
@@ -82,27 +112,21 @@ def test_grouped_payment_requires_review_of_mixed_tax_basis(environment, method)
     for order, totals in [(leaf, {'adjusted_total': 100}), (extra, {'adjusted_total_incl_tax': 120})]:
         write(db, owner, root, order, None, pricing_mode='fixed', **totals)
     original = finance.read(db, root.id)
-    draft = dict(version=original['version'], order_id=root.id, documents_only=True,
-                 payment_method='monthly', statement_required=method=='statement')
-    with pytest.raises(HTTPException) as blocked:
-        finance.save(db, owner, root.id, finance.PriceWrite(**draft, document_consistency_review={'snapshot': []}))
-    assert blocked.value.status_code == 409
-    rows = blocked.value.detail['rows']
-    assert {row['tax'] for row in rows} >= {'incl_tax', 'excl_tax'}
-    row = next(row for row in rows if row['id'] == str(extra.id))
-    assert Decimal(row['totals_incl_tax']['CNY']) == 120
-    snapshot = [[row['id'], row['quotation'], row['statement'], row['invoice'], row['tax']] for row in rows]
+    with pytest.raises(HTTPException) as manual:
+        finance.save(db, owner, root.id, finance.PriceWrite(version=original['version'], order_id=root.id,
+            documents_only=True, payment_method='monthly', **{method+'_required':True}))
+    assert manual.value.status_code == 422
     assert finance.read(db, root.id)['version'] == original['version']
-    reason = '子订单使用客户已确认的不同计费口径'
-    saved = finance.save(db, owner, root.id, finance.PriceWrite(**draft,
-        document_consistency_review={'snapshot': snapshot, 'reason': reason}))
-    assert saved['document_consistency_review']['reason'] == reason
-    assert saved['document_consistency_review']['method'] == method
-    assert any((item['after'].get('document_consistency_review') or {}).get('reason') == reason
-               for item in history(db, root.id)['items'])
+    saved = finance.save(db, owner, root.id, finance.PriceWrite(version=original['version'], order_id=root.id,
+        documents_only=True, payment_method='monthly', document_consistency_review={'snapshot': []}))
+    assert saved['item']['payment_method'] == 'monthly'
+    assert saved['document_consistency_review'] is None
+    rows = finance.document_consistency_rows(saved['item'])
+    assert len({(row['quotation'],row['statement'],row['invoice'],row['tax']) for row in rows}) == 1
+    assert Decimal(next(row for row in rows if row['id']==str(extra.id))['totals_incl_tax']['CNY']) == 120
     unified = finance.save(db, owner, root.id, finance.PriceWrite(version=saved['version'],
         order_id=root.id, order_pricing_mode='fixed', pricing_mode='fixed', adjusted_total=220,
-        invoice_required=False, document_consistency_review={'snapshot': []}))
+        document_consistency_review={'snapshot': []}))
     assert unified['document_consistency_review'] is None
 
 
@@ -110,7 +134,7 @@ def test_parent_aggregate_can_save_documents_without_rewriting_prices(environmen
     db,(owner,_,_)=environment;root,child,third=setup(db,owner)
     initial=write(db,owner,root,third,'0.5')
     before=initial['item']['totals']
-    result=finance.save(db,owner,root.id,finance.PriceWrite(version=initial['version'],order_id=root.id,documents_only=True,quotation_required=True,statement_required=False))
+    result=finance.save(db,owner,root.id,finance.PriceWrite(version=initial['version'],order_id=root.id,documents_only=True,payment_method='special',quotation_required=True,statement_required=False))
     assert result['item']['totals']==before
     assert result['item']['children'][0]['children'][0]['amount']=='0.5'
     assert result['item']['quotation_required'] is True and result['item']['statement_required'] is False

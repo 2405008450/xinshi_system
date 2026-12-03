@@ -159,6 +159,7 @@ from routers import company_management, project_notices, editor_drafts
 from annotation_notice_models import AnnotationNoticeSection
 from annotation_notice_service import ensure_annotation_notice_sections
 from project_audit_models import ProjectOperationAudit
+from client_operator import ClientOperator
 from annotation_manager_change_models import AnnotationManagerChangeLog
 from project_order_no_models import ProjectOrderNoReservation
 from talent_overview_models import TalentOverviewSnapshot
@@ -166,6 +167,8 @@ from routers import talent_overview_wecom
 from routers import business_mails, mail_inline_images, project_audits
 
 logger = logging.getLogger(__name__)
+
+from routers import push
 
 from annotation_material_lifecycle import material_lifespan
 app = FastAPI(lifespan=material_lifespan)
@@ -229,11 +232,26 @@ async def unexpected_exception_handler(request: Request, exc: Exception):
 
 from sqlalchemy.exc import OperationalError, TimeoutError as DatabasePoolTimeoutError
 from database_capacity import capacity_response
+from database_request_capacity import DatabaseRequestCapacityMiddleware, is_chat_message_send
 
 
 @app.exception_handler(OperationalError)
 @app.exception_handler(DatabasePoolTimeoutError)
 async def database_connection_error_handler(request: Request, exc: Exception):
+    if isinstance(exc, OperationalError):
+        sqlstate = getattr(exc.orig, 'pgcode', None) or getattr(exc.orig, 'sqlstate', None)
+        if sqlstate in {'55P03', '40P01'}:
+            if is_chat_message_send(request.method, request.url.path):
+                logger.warning('聊天发送事务锁冲突：%s', sqlstate)
+                return JSONResponse(status_code=503, content={'detail': '会话正在处理其他消息，请稍后重试。'},
+                                    headers={'Retry-After': '1'})
+            route_path = getattr(request.scope.get('route'), 'path', None)
+            if request.method == 'PUT' and route_path in {
+                '/chat/discussions/{room_id}/preferences', '/chat/sessions/{kind}/{project_id}/preferences',
+            }:
+                logger.warning('会话偏好事务锁冲突：%s', sqlstate)
+                return JSONResponse(status_code=503, content={'detail': '会话状态正在更新，请稍后重试。'},
+                                    headers={'Retry-After': '1'})
     response=capacity_response(exc)
     if response is not None:
         logger.warning('数据库连接名额已满：%s %s',request.method,request.url.path)
@@ -254,8 +272,8 @@ from routers import editor_screenshots
 app.include_router(editor_screenshots.router)
 app.add_middleware(EditorScreenshotMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-from database_request_capacity import DatabaseRequestCapacityMiddleware
-app.add_middleware(DatabaseRequestCapacityMiddleware)
+app.add_middleware(DatabaseRequestCapacityMiddleware, transfer_limit=4, chat_send_reserve=4,
+                   chat_catalog_limit=4, chat_catalog_waiters=12, chat_read_reserve=2, chat_background_limit=8)
 
 
 @app.middleware("http")
@@ -284,7 +302,10 @@ async def add_security_headers(request: Request, call_next):
         response.headers.setdefault("X-Request-ID", metrics.request_id)
         response.headers.setdefault(
             "Server-Timing",
-            f'app;dur={total_ms:.2f}, db;dur={metrics.db_ms:.2f};desc="{metrics.sql_count} queries"',
+            f'app;dur={total_ms:.2f}, db;dur={metrics.db_ms:.2f};desc="{metrics.sql_count} queries", '
+            f'capacity;dur={metrics.capacity_wait_ms:.2f}, pool_acquire;dur={metrics.pool_acquire_ms:.2f}, '
+            f'loop_lag;dur={metrics.loop_lag_ms:.2f}'
+            + ''.join(f', {name};dur={duration:.2f}' for name, duration in metrics.chat_timings.items()),
         )
         return response
     finally:
@@ -298,6 +319,7 @@ app.add_middleware(RequestFailureLoggingMiddleware)
 # 注册路由
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(push.router)
 from routers import departments
 app.include_router(departments.router)
 app.include_router(roles.router)
@@ -342,16 +364,22 @@ from interpretation_demand_release import router as interpretation_demand_releas
 app.include_router(interpretation_demand_release_router)
 from routers import annotation_materials
 app.include_router(annotation_materials.router)
+from routers import annotation_office
+app.include_router(annotation_office.router)
 app.include_router(annotation_projects.router)
 from routers.annotation_annotator_progress import router as annotator_progress_router
 app.include_router(annotator_progress_router)
 from routers.annotation_chat_ai import router as annotation_chat_ai_router
 app.include_router(annotation_chat_ai_router)
 app.include_router(annotation_comparisons.router)
+from routers.annotation_transcription_report import router as annotation_transcription_report_router
+app.include_router(annotation_transcription_report_router)
 app.include_router(annotation_notices.router)
 app.include_router(project_notices.router)
 app.include_router(company_management.router)
 app.include_router(annotation_ops.router)
+from routers import annotation_paired
+app.include_router(annotation_paired.router)
 app.include_router(resource_requests.router)
 app.include_router(resource_requests.dispatch_router)
 from routers import resource_development
@@ -511,6 +539,7 @@ CHAT_MESSAGE_COLUMN_STATEMENTS = (
     "ALTER TABLE chat_project_message ADD COLUMN IF NOT EXISTS message_type VARCHAR(30) NOT NULL DEFAULT 'user'",
     "ALTER TABLE chat_project_message ADD COLUMN IF NOT EXISTS content_json JSONB",
     "ALTER TABLE chat_project_message ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb",
+    "ALTER TABLE chat_project_message ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP",
 )
 TRANSLATION_PROJECT_COLUMN_STATEMENTS = (
     "ALTER TABLE translation_project ADD COLUMN IF NOT EXISTS major_project_manager_confirmation VARCHAR(255)",
@@ -829,11 +858,13 @@ def ensure_project_file_detail_columns():
 
 def ensure_chat_message_columns():
     inspector = inspect(engine)
-    if "chat_project_message" not in inspector.get_table_names():
-        return
+    table_names = set(inspector.get_table_names())
     with engine.begin() as conn:
-        for statement in CHAT_MESSAGE_COLUMN_STATEMENTS:
-            conn.execute(text(statement))
+        if "chat_project_message" in table_names:
+            for statement in CHAT_MESSAGE_COLUMN_STATEMENTS:
+                conn.execute(text(statement))
+        if "chat_discussion_message" in table_names:
+            conn.execute(text("ALTER TABLE chat_discussion_message ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP WITH TIME ZONE"))
 
 
 def ensure_translation_project_columns():
@@ -2086,6 +2117,9 @@ def run_runtime_migrations():
     from annotation_material_models import MATERIAL_TABLES
     for table in MATERIAL_TABLES:
         table.create(bind=engine, checkfirst=True)
+    from annotation_office_models import OFFICE_TABLES
+    for table in OFFICE_TABLES:
+        table.create(bind=engine, checkfirst=True)
     folder_sql = (Path(__file__).parent / 'data/migrations/20261016_annotation_material_folders.sql').read_text(encoding='utf-8')
     with engine.begin() as conn:
         conn.execute(text(folder_sql.strip().removeprefix('BEGIN;').removesuffix('COMMIT;')))
@@ -2282,5 +2316,9 @@ from statement_access import router as statement_access_router
 app.include_router(statement_access_router)
 from statement_reorganization import router as statement_reorganization_router
 app.include_router(statement_reorganization_router)
+
+# 本项目内置文件统计，不依赖外部统计服务。
+from routers.document_word_counts import router as document_word_count_router
+app.include_router(document_word_count_router)
 from system_change_audit import router as system_change_audit_router
 app.include_router(system_change_audit_router)

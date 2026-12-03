@@ -11,7 +11,9 @@
               @conflict="context.fetchData"
             >
               <template #reference>
-                <el-button type="primary" link class="order-no-link business-clickable-cell" :title="`${row.orderNo}（点击查看详情）`" @click.stop>{{row.orderNo}}</el-button>
+                <el-button type="primary" link class="order-no-link business-clickable-cell" :title="`${row.orderNo}（点击查看详情）`" @click.stop>
+                  {{ row.orderNo }}
+                </el-button>
               </template>
             </BusinessDetailPopover>
             <PathActionButtons v-if="context.canReadProjectFiles" @open="context.openOriginalPath(row)" @copy="context.copyOriginalPath(row)" />

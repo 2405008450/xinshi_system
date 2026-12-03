@@ -10,7 +10,7 @@ def root(case,name='原文件.docx'):
     return crud.create_translation_project(db,TranslationProjectCreate(project_name=name,created_by=user.id,service_content='翻译',customer_requirement_professional='原要求',remarks='原说明',language_pair='中文→英语',priority='高',word_count_matrix={'company':{'words':100}},project_status='confirmed'),order_no='TP-261108-990',folder_root='.' not in name)
 
 
-def test_small_creation_preserves_original_as_first_and_rolls_up(case):
+def test_small_creation_preserves_original_and_independent_parent_statistics(case):
     from translation_mother_split import TranslationMotherSplit
     db,user,crud=case;parent=root(case)
     added=crud.create_sub_order(db,TranslationSubOrderCreate(parent_project_id=parent.id,sub_project_name='新增.pdf',word_count_matrix={'company':{'words':20}},created_by=user.id,preserve_original_file=True))
@@ -20,7 +20,7 @@ def test_small_creation_preserves_original_as_first_and_rolls_up(case):
     assert first.sub_project_name=='原文件.docx' and first.word_count_matrix['company']['words']==100
     assert first.service_content=='翻译' and first.customer_requirement_professional=='原要求' and first.remarks=='原说明'
     assert parent.project_name=='原文件' and parent.source_file_name=='原文件'
-    assert parent.word_count_matrix['company']['words']==120 and parent.mother_split_review['required']
+    assert parent.word_count_matrix['company']['words']==100 and parent.mother_split_review['required']
     saved=db.get(TranslationMotherSplit,parent.id)
     assert saved.original_information['word_count_matrix']['company']['words']==100
     assert 'client_id' not in saved.original_information
@@ -49,7 +49,7 @@ def test_preserve_parent_when_existing_child_is_renumbered(case):
     assert first.sub_order_no==parent.order_no+'.001'
     assert crud.get_sub_order(db,first.id).word_count_matrix['company']['words']==100
     assert crud.get_sub_order(db,child.id).word_count_matrix['company']['words']==20
-    assert crud.get_translation_project(db,parent.id).word_count_matrix['company']['words']==120
+    assert crud.get_translation_project(db,parent.id).word_count_matrix['company']['words']==100
 
 
 def test_existing_child_split_requires_independent_parent_workload(case):

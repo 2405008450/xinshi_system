@@ -12,12 +12,13 @@
 import {computed,onMounted,ref,reactive,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {chatRequest} from '@/api/projectChat'
-const props=defineProps({expandAll:{type:Boolean,default:false},expandRevision:Number})
+const props=defineProps({expandAll:{type:Boolean,default:false},expandRevision:Number,selected:Boolean})
 const emit=defineEmits(['open','count','select'])
 const rows=ref([]),revision=ref(0),busy=ref(false),error=ref(''),dialog=ref(false),tree=ref(),form=reactive({id:'',parentId:null,name:'',session:null})
 const identity=localStorage.getItem('user_id'),storageKey=`xinshi.personalFolderExpanded.${identity}`
 let saved=[];try{saved=JSON.parse(localStorage.getItem(storageKey)||'[]')}catch{}
 const expanded=ref(Array.isArray(saved)?saved:[])
+let selectedFolderId = null
 const treeData=computed(()=>{const map=new Map(rows.value.map(row=>[row.id,{...row,children:[]}])),roots=[];for(const row of map.values()){if(row.parentId&&map.has(row.parentId))map.get(row.parentId).children.push(row);else roots.push(row)}return roots})
 function remember(){localStorage.setItem(storageKey,JSON.stringify(expanded.value))}
 function nodeExpanded(data){expanded.value=[...new Set([...expanded.value,data.id])];remember()}
@@ -28,13 +29,16 @@ async function persist(next){if(busy.value)return false;busy.value=true;try{cons
 function edit(parentId=null,row=null){Object.assign(form,{id:row?.id||'',parentId,name:row?.name||'',session:row?.session||null});dialog.value=true}
 async function submit(){if(!form.name.trim()||busy.value)return;const item={id:form.id||crypto.randomUUID(),parentId:form.parentId,name:form.name.trim(),...(form.session?{session:form.session}:{})};const next=form.id?rows.value.map(row=>row.id===form.id?item:row):[...rows.value,item];if(await persist(next)){dialog.value=false;if(form.parentId)nodeExpanded({id:form.parentId})}}
 async function remove(data){if(busy.value)return;if(!data.session){try{await ElMessageBox.confirm('删除此文件夹及其中的个人归档？会话和聊天记录保留。','删除个人文件夹',{type:'warning'})}catch{return}}const removed=new Set([data.id]);let changed=true;while(changed){changed=false;for(const row of rows.value)if(removed.has(row.parentId)&&!removed.has(row.id)){removed.add(row.id);changed=true}}await persist(rows.value.filter(row=>!removed.has(row.id)))}
-function selectFolder(data={id:null,name:'自定义'}){const included=new Set(data.id?[data.id]:[]);let changed=true;while(changed){changed=false;for(const row of rows.value)if((data.id==null||included.has(row.parentId))&&!included.has(row.id)){included.add(row.id);changed=true}}emit('select',{id:data.id||'personal:root',name:data.name,sessions:rows.value.filter(row=>row.session&&included.has(row.id)).map(row=>({...row.session,title:row.name}))})}
+function selectFolder(data={id:null,name:'自定义'}){selectedFolderId=data.id;const included=new Set(data.id?[data.id]:[]);let changed=true;while(changed){changed=false;for(const row of rows.value)if((data.id==null||included.has(row.parentId))&&!included.has(row.id)){included.add(row.id);changed=true}}emit('select',{id:data.id||'personal:root',name:data.name,sessions:rows.value.filter(row=>row.session&&included.has(row.id)).map(row=>({...row.session,title:row.name}))})}
 function clickNode(data){if(data.session)emit('open',data.session);else selectFolder(data)}
 function height(node){return (node.data.session?0:1)+Math.max(0,...(node.childNodes||[]).map(height))}
 function allowDrop(drag,target,type){if(busy.value||type==='inner'&&target.data.session)return false;const level=type==='inner'?target.level+1:target.level;return level-1+height(drag)<=5}
 async function moved(drag,target,type){const parentId=type==='inner'?target.data.id:target.data.parentId;const item={...drag.data,parentId};delete item.children;const next=rows.value.filter(row=>row.id!==item.id);const index=next.findIndex(row=>row.id===target.data.id);next.splice(index<0?next.length:index+(type==='after'?1:0),0,item);await persist(next)}
 async function dropExternal(event,parentId){const raw=event.dataTransfer?.getData('application/x-xinshi-chat-session');if(!raw||busy.value)return;event.stopPropagation();try{const session=JSON.parse(raw);if(!session.projectId||!['annotation','translation','discussion','direct'].includes(session.projectType))return;if(rows.value.some(row=>row.parentId===parentId&&row.session?.key===session.key)){ElMessage.info('此文件夹已经有该会话');return}await persist([...rows.value,{id:crypto.randomUUID(),parentId,name:session.title||'未命名会话',session:{key:session.key,projectId:session.projectId,projectType:session.projectType,title:session.title,subtitle:session.subtitle}}]);if(parentId)nodeExpanded({id:parentId})}catch{ElMessage.error('拖入的会话格式不正确')}}
-watch(rows,value=>emit('count',value.filter(row=>row.session).length))
+watch(rows,value=>{
+  emit('count',value.filter(row=>row.session).length)
+  if(props.selected)selectFolder(value.find(row=>row.id===selectedFolderId))
+})
 onMounted(load)
 defineExpose({edit,selectFolder})
 </script>

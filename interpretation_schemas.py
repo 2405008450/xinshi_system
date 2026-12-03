@@ -249,6 +249,7 @@ class InterpretationProjectWrite(BaseModel):
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None
     client_code: Optional[str] = None
+    current_client_manager: Optional[str] = Field(default=None, max_length=100)
     manager_contact: Optional[str] = Field(default=None, max_length=100)
     client_contact_method: Optional[str] = Field(default=None,max_length=5000)
     client_contact_description: Optional[str] = Field(default=None,max_length=5000)

@@ -20,8 +20,8 @@ test('会话铃铛点击后打开通知，不受 @ 数量影响',()=>{
 })
 test('系统铃铛不汇入 @，WebSocket旧业务快照不能覆盖系统专属数量',()=>{
  assert.doesNotMatch(bell,/useAnnotationFollowed|openMentionBadge|mentionTotal/)
- const fn=bell.match(/const handleSocketSnapshot = \(\) => \{[^\n]+\}/)[0]
+ const fn=bell.match(/^const handleSocketSnapshot = [^\n]+/m)[0]
  let refreshed=0
- runInNewContext(fn+";handleSocketSnapshot({business_unread_count:999})",{loadUnreadCount:()=>{refreshed++}})
+ runInNewContext(fn+";handleSocketSnapshot({business_unread_count:999})",{scheduleUnreadCount:()=>{refreshed++}})
  assert.equal(refreshed,1)
 })

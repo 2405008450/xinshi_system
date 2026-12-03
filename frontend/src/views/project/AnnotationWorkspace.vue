@@ -9,6 +9,7 @@
         <el-tab-pane v-if="canViewProjects" label="试标流程" name="trials" />
         <el-tab-pane v-if="canViewProjects" label="标注流程" name="workflow" />
         <el-tab-pane v-if="canViewProjects" label="标注须知" name="notices" />
+        <el-tab-pane v-if="canViewProjects" label="小语种转写报告" name="transcription-report" />
       </el-tabs>
     </el-card>
 
@@ -32,7 +33,7 @@ const focusMode = ref(false)
 const canViewProjects = computed(() => hasPermission('projects:read'))
 const canViewAccounts = computed(() => hasPermission(['annotation_accounts:read', 'annotation_accounts:write']))
 const availableSections = computed(() => new Set([
-  ...(canViewProjects.value ? ['projects', 'arrangements', 'comparisons', 'trials', 'workflow', 'notices'] : []),
+  ...(canViewProjects.value ? ['projects', 'arrangements', 'comparisons', 'trials', 'workflow', 'notices', 'transcription-report'] : []),
   ...(canViewAccounts.value ? ['accounts'] : []),
 ]))
 const defaultSection = () => canViewProjects.value ? 'projects' : 'accounts'
@@ -45,6 +46,7 @@ const componentMap = {
   trials: defineAsyncComponent(() => import('./AnnotationTrials.vue')),
   workflow: defineAsyncComponent(() => import('./AnnotationWorkflow.vue')),
   notices: defineAsyncComponent(() => import('./AnnotationNotices.vue')),
+  'transcription-report': defineAsyncComponent(() => import('./AnnotationTranscriptionReport.vue')),
 }
 
 const activeComponent = computed(() => componentMap[activeSection.value])
@@ -112,5 +114,56 @@ const handleFocusModeChange = (value) => {
 .workspace-navigation :deep(.el-tabs__item) {
   height: 36px;
   font-size: 15px;
+}
+
+@media (max-width: 768px) {
+  .annotation-workspace--projects {
+    height: auto;
+    min-height: 0;
+  }
+
+  .workspace-navigation :deep(.el-card__body) {
+    padding: 0 8px;
+  }
+
+  .workspace-navigation :deep(.el-tabs__item) {
+    padding: 0 12px;
+    font-size: 14px;
+  }
+
+  /* 其余页签沿用桌面表格：取消粘性固定列，让表格在自身容器内整体横向滑动。 */
+  .annotation-workspace :deep(.el-table-fixed-column--left),
+  .annotation-workspace :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    z-index: auto !important;
+    left: auto !important;
+    right: auto !important;
+  }
+
+  .annotation-workspace :deep(.el-card:not(.workspace-navigation) > .el-card__header) {
+    padding: 8px 10px;
+  }
+
+  .annotation-workspace :deep(.el-card:not(.workspace-navigation) > .el-card__body) {
+    padding: 10px;
+  }
+
+  .annotation-workspace :deep(:is(.search-bar, .filters, .search-area) > :is(.el-select, .el-input, .el-date-editor)) {
+    flex: 1 1 140px;
+    width: auto !important;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .annotation-workspace :deep(.el-pagination) {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .annotation-workspace :deep(.el-pagination__sizes),
+  .annotation-workspace :deep(.el-pagination__jump) {
+    display: none;
+  }
 }
 </style>

@@ -68,8 +68,13 @@ def run():
             for kind in ['translation','interpretation','annotation','recruitment']:
                 page.evaluate('(kind)=>window.fixture.open(kind)',kind)
                 dialog.get_by_label('项目名称').fill(kind+'新名称')
-                expect(indicator).to_contain_text('部分未保存')
-                page.evaluate("window.fixture.form.notes='未保存说明';window.fixture.form.extra='未保存备注'")
+                expect(indicator).to_contain_text('有修改未保存')
+                dialog.get_by_role('tab',name='补充信息').click()
+                dialog.get_by_label('项目说明').fill('未保存说明')
+                dialog.get_by_text('更多信息',exact=True).click()
+                dialog.get_by_label('补充备注').fill('未保存备注')
+                dialog.get_by_text('更多信息',exact=True).click()
+                dialog.get_by_role('tab',name='基础信息').click()
                 expect(indicator).to_contain_text('3处')
                 indicator.click();expect(dialog.get_by_label('项目名称')).to_be_focused()
                 indicator.click();expect(dialog.get_by_label('项目说明')).to_be_focused()
@@ -80,9 +85,9 @@ def run():
                 fail=True;dialog.get_by_role('button',name='保存全部',exact=True).click();expect(page.locator('output')).to_contain_text('保存失败');expect(indicator).to_contain_text('2处');fail=False
                 dialog.get_by_role('button',name='保存全部',exact=True).click();expect(page.locator('output')).to_contain_text('保存成功'+kind);expect(indicator).to_have_count(0)
             page.evaluate("window.fixture.open('translation',true)")
-            dialog.get_by_label('项目名称').fill('新增未保存内容');expect(indicator).to_contain_text('全部未保存')
+            dialog.get_by_label('项目名称').fill('新增未保存内容');expect(indicator).to_contain_text('新增内容未保存')
             dialog.get_by_role('button',name='关闭',exact=True).click();page.get_by_role('button',name='重新打开',exact=True).click()
-            expect(dialog.get_by_label('项目名称')).to_have_value('新增未保存内容');expect(indicator).to_contain_text('全部未保存')
+            expect(dialog.get_by_label('项目名称')).to_have_value('新增未保存内容');expect(indicator).to_contain_text('新增内容未保存')
             page.evaluate("window.fixture.open('late')")
             dialog.get_by_label('项目名称').fill('请求中的名称');hold=True
             dialog.get_by_role('button',name='仅保存名称',exact=True).click()
@@ -90,11 +95,11 @@ def run():
             dialog.get_by_label('项目名称').fill('请求后继续输入')
             assert len(held)==1
             held.pop().fulfill(content_type='application/json',body='{"name":"请求中的名称"}');hold=False
-            expect(indicator).to_contain_text('部分未保存')
+            expect(indicator).to_contain_text('有修改未保存')
             dialog.get_by_label('项目名称').fill('请求中的名称');expect(indicator).to_have_count(0)
             dialog.get_by_role('button',name='子窗口',exact=True).click()
             child=page.get_by_role('dialog',name='独立子窗口',exact=True);child.get_by_label('子窗口内容').fill('子窗口未保存')
-            expect(child.locator('.window-unsaved-indicator')).to_contain_text('部分未保存');expect(indicator).to_have_count(0)
+            expect(child.locator('.window-unsaved-indicator')).to_contain_text('有修改未保存');expect(indicator).to_have_count(0)
             assert not errors,errors
             browser.close()
         print('PASS: 四类项目未保存标识、逐项定位、自动展开页签折叠区、部分保存、失败及迟到响应保护、草稿恢复和嵌套窗口隔离')

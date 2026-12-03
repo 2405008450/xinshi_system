@@ -9,7 +9,7 @@ import database_pool_policy as policy
 
 def test_pool_budget_is_bounded_and_separate_for_business_and_grants(monkeypatch):
     for key in ['DB_POOL_SIZE','DB_MAX_OVERFLOW','DB_POOL_RECYCLE_SECONDS','DB_POOL_TIMEOUT_SECONDS','SCREENSHOT_DB_POOL_SIZE','SCREENSHOT_DB_MAX_OVERFLOW']:monkeypatch.delenv(key,raising=False)
-    assert policy.pool_options()['pool_size']==4 and policy.pool_options()['max_overflow']==0
+    assert policy.pool_options()['pool_size']==10 and policy.pool_options()['max_overflow']==10
     assert policy.pool_options('screenshots')['pool_size']==1 and policy.pool_options('screenshots')['max_overflow']==0
     assert policy.pool_options()['pool_use_lifo'] is True
     monkeypatch.setenv('DB_POOL_SIZE','0')

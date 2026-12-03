@@ -17,22 +17,29 @@
                 <ReadonlyField :model-value="platformDescription(cell.platform_id)" source="auto" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" placeholder="平台尚未填写情况说明" />
                 <small class="muted"><el-icon><MagicStick /></el-icon> 从平台情况说明自动带出（只读），可记录年付情况、赠送额度及使用规则。</small>
               </el-form-item>
-              <el-form-item label="负责人" :prop="`cells.${index}.owner_id`">
-                <el-select v-model="cell.owner_id" clearable filterable :disabled="!options.can_delegate" placeholder="暂未分配">
+              <el-form-item label="负责人" :prop="`cells.${index}.owner_ids`">
+                <el-select v-model="cell.owner_ids" multiple clearable filterable :disabled="!options.can_write" placeholder="暂未分配">
                   <el-option v-for="person in ownerOptions(cell)" :key="person.id" :label="person.name" :value="person.id" :disabled="person.inactive" />
                 </el-select>
               </el-form-item>
               <el-form-item label="开拓方向（语种／方言）" :prop="`cells.${index}.targets`">
-                <el-select :model-value="cell.targets.map(arrangementTargetKey)" multiple filterable popper-class="arrangement-target-dropdown" :loading="targetsLoading" placeholder="选择需求确认的项目、自选语种或内部招聘" @update:model-value="keys => setTargets(cell, keys)" @visible-change="opened => targetDropdownChanged(opened, `${index}:targets`)">
+                <div class="arrangement-target-field">
+                <el-select :model-value="targetKeysByPlatform.get(cell.platform_id)" multiple filterable remote default-first-option :reserve-keyword="false" :debounce="0" :remote-method="queueTargetSearch" popper-class="arrangement-target-dropdown arrangement-direction-dropdown" fit-input-width placement="bottom-start" :fallback-placements="['top-start']" placeholder="输入语种、方言、项目名称或订单号搜索" no-match-text="未找到匹配方向" no-data-text="未找到匹配方向，可通过旁边的入口增加语言/方言" @update:model-value="keys => setTargets(cell, keys)" @visible-change="opened => targetDropdownChanged(opened, `${index}:targets`)">
                   <template #tag>
                     <el-tag v-for="target in cell.targets" :key="arrangementTargetKey(target)" :type="target.active === false ? 'warning' : 'info'" :closable="!saving" @close.stop="cell.targets = cell.targets.filter(item => arrangementTargetKey(item) !== arrangementTargetKey(target))">{{ target.kind === 'manual' ? `${target.label}（自选）` : arrangementTargetLabel(target) }}</el-tag>
                   </template>
                   <el-option-group label="需求确认"><el-option v-for="target in requestOptions()" :key="arrangementTargetKey(target)" :value="arrangementTargetKey(target)" :label="arrangementTargetLabel(target)" :disabled="target.active === false"><div class="arrangement-option-row"><span class="arrangement-option-title" :title="arrangementTargetLabel(target)">{{ arrangementTargetLabel(target) }}</span><el-button link type="primary" class="arrangement-option-more" :aria-label="`${arrangementTargetLabel(target)} 更多信息`" @mousedown.stop.prevent @click.stop="openOptionDetails(target, $event.currentTarget, `${index}:targets`)" @keydown.stop>更多信息</el-button></div></el-option></el-option-group>
-                  <el-option-group label="自选语种／方言"><el-option v-for="language in languageOptions(cell)" :key="language.id" :value="arrangementTargetKey({kind:'manual',language_id:language.id})" :label="`${language.label}（自选${language.inactive ? '，已停用' : ''}）`" :disabled="language.inactive" /></el-option-group>
-                  <el-option-group label="其他"><el-option label="内部招聘" :value="'internal::'" /></el-option-group>
-                  <template #footer><ArrangementOptionDetails v-if="detailContext === `${index}:targets` && detailTarget" v-model="detailVisible" :anchor="detailAnchor" :target="detailTarget" :users="options.users" /></template>
+                  <el-option-group label="全职招聘项目"><el-option v-for="target in recruitmentTargets.filter(item => arrangementTargetMatches(item, targetKeyword))" :key="arrangementTargetKey(target)" :value="arrangementTargetKey(target)" :label="recruitmentOptionLabel(target)"><span>{{ target.project.project_name || '未命名项目' }} · {{ target.project.order_no || '无订单号' }} · {{ target.project.languages?.join('、') || '未配置语种' }}</span></el-option></el-option-group>
+                  <el-option-group label="自选语种／方言"><el-option v-for="language in languageOptions(cell).filter(item => arrangementTargetMatches(item, targetKeyword))" :key="language.id" :value="arrangementTargetKey({kind:'manual',language_id:language.id})" :label="`${language.label}（自选${language.inactive ? '，已停用' : ''}）`" :disabled="language.inactive" /></el-option-group>
+                  <el-option-group v-if="arrangementTargetMatches({label: '内部招聘'}, targetKeyword)" label="其他"><el-option label="内部招聘" :value="arrangementTargetKey({kind: 'internal'})" /></el-option-group>
+                  <template #footer>
+                    <div class="arrangement-target-search-status" role="status" aria-live="polite"><span v-if="targetsLoading">正在更新项目候选…</span></div>
+                    <ArrangementOptionDetails v-if="detailContext === `${index}:targets` && detailTarget" v-model="detailVisible" :anchor="detailAnchor" :target="detailTarget" :users="options.users" />
+                  </template>
                 </el-select>
-                <small class="muted">项目候选默认仅显示“需求确认”的需求。</small>
+                  <el-button v-if="options.can_configure" :disabled="saving" @click="openLanguageDialog(cell)">增加语言/方言</el-button>
+                </div>
+                <small class="muted">直接输入关键词匹配方向，按 ↑↓ 选择、回车添加，可连续选择多个；需求仅显示“需求确认”，全职招聘不含已关闭或已取消项目。</small>
                 <small v-if="cell.targets.some(t => t.active === false)" class="arrangement-warning">已有失效方向仅在已选项中保留，可点击标签 × 移除。</small>
               </el-form-item>
               <el-form-item label="岗位目标" :prop="`cells.${index}.role_tags`" :rules="roleRules">
@@ -67,10 +74,11 @@
             </section>
           </section>
         </section>
-        <el-form-item v-if="wholeDay && options.can_delegate" label="每日备注" prop="remarks"><el-input v-model="form.remarks" type="textarea" :rows="3" maxlength="20000" /></el-form-item>
+        <el-form-item v-if="wholeDay && options.can_write" label="每日备注" prop="remarks"><el-input v-model="form.remarks" type="textarea" :rows="3" maxlength="20000" /></el-form-item>
       </AppForm>
     </div>
     <template #footer><el-button :disabled="saving" @click="beforeClose(() => visible = false)">取消</el-button><el-button type="primary" :loading="saving" :disabled="conflict" @click="save">保存</el-button></template>
+    <DevelopmentLanguageDialog ref="languageDialogRef" @created="languageCreated" />
   </DraggableFormDialog>
 </template>
 <script setup>
@@ -82,26 +90,58 @@ import { MagicStick } from '@element-plus/icons-vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { developmentApi as api } from '@/api/resourceDevelopment'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
-import { arrangementCellChanged, arrangementCellPayload, arrangementProjectKey, arrangementProjectTypes, arrangementTargetKey, arrangementTargetLabel, normalizeArrangementRoles, arrangementDefinitions, groupArrangementAccounts, arrangementTableRows } from '@/utils/resourceArrangements'
+import { arrangementCellChanged, arrangementCellPayload, arrangementProjectKey, arrangementProjectTypes, arrangementTargetKey, arrangementTargetLabel, arrangementTargetMatches, normalizeArrangementRoles, arrangementDefinitions, groupArrangementAccounts, arrangementTableRows } from '@/utils/resourceArrangements'
 import DevelopmentArrangementProject from './DevelopmentArrangementProject.vue'
 import ArrangementOptionDetails from './ArrangementOptionDetails.vue'
-const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['saved'])
+import DevelopmentLanguageDialog from './DevelopmentLanguageDialog.vue'
+const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['saved', 'language-created'])
+const languageDialogRef = ref(), addedLanguages = ref([]), languageCellId = ref(null)
+const availableLanguages = computed(() => {
+  const languages = new Map(props.options.languages.map(language => [language.id, language]))
+  for (const language of addedLanguages.value) languages.set(language.id, language)
+  return [...languages.values()]
+})
+function openLanguageDialog(cell) {
+  if (saving.value || !props.options.can_configure) return
+  languageCellId.value = cell.platform_id
+  languageDialogRef.value.open()
+}
+function languageCreated(language) {
+  addedLanguages.value = [...addedLanguages.value.filter(item => item.id !== language.id), language]
+  const cell = form.cells.find(item => item.platform_id === languageCellId.value)
+  const target = { kind: 'manual', language_id: language.id, label: language.label }
+  if (cell && !cell.targets.some(item => arrangementTargetKey(item) === arrangementTargetKey(target))) cell.targets.push(target)
+  emit('language-created', language)
+}
 const visible = ref(false), saving = ref(false), conflict = ref(false), wholeDay = ref(false), warnings = ref([])
-const bodyRef = ref(), formRef = ref(), requestTargets = ref([]), targetsLoading = ref(false)
+const bodyRef = ref(), formRef = ref(), requestTargets = ref([]), recruitmentTargets = ref([]), targetsLoading = ref(false), targetKeyword = ref('')
 const form = reactive({ work_date: '', revision: 0, remarks: '', cells: [], carried_from: null })
+// 保持已选值数组稳定，避免搜索触发重渲染时被 Select 当作选项变更而清空输入。
+const targetKeysByPlatform = computed(() => new Map(form.cells.map(cell => [cell.platform_id, cell.targets.map(arrangementTargetKey)])))
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, locateDialogFieldByLabel, clearFieldSearch } = useDialogFieldSearch(bodyRef)
 const projectType = ref('annotation'), projectOptions = ref([]), projectsLoading = ref(false), projectKeyword = ref('')
-let projectSearchTimer
+let projectSearchTimer, targetSearchTimer
+function queueTargetSearch(keyword) {
+  targetKeyword.value = String(keyword || '').trim()
+  clearTimeout(targetSearchTimer); targetController?.abort(); targetSeq++
+  targetsLoading.value = false
+  if (!targetKeyword.value) return refreshTargets('').catch(() => {})
+  targetSearchTimer = setTimeout(() => refreshTargets(targetKeyword.value).catch(() => {}), 400)
+}
 function queueProjectSearch(keyword) {
   projectKeyword.value = String(keyword || ''); clearTimeout(projectSearchTimer); projectController?.abort(); projectSeq++
   if (!projectKeyword.value) return searchProjects('')
   projectSearchTimer = setTimeout(() => searchProjects(projectKeyword.value), 400)
 }
 const projectOptionLabel = project => [project.project_name || '未命名项目', project.parent_project_id ? '子订单' : '', project.languages?.join('、') || '未配置语种'].filter(Boolean).join(' · ')
+const recruitmentOptionLabel = target => [target.project.project_name, target.project.order_no, target.project.languages?.join('、')].filter(Boolean).join(' · ')
 const detailVisible = ref(false), detailContext = ref(''), detailAnchor = shallowRef(), detailTarget = shallowRef(null)
 function openOptionDetails(target, anchor, context) { detailVisible.value = false; detailContext.value = context; detailTarget.value = target; detailAnchor.value = anchor; detailVisible.value = true }
 function closeOptionDetails(context) { if (detailContext.value === context) { detailVisible.value = false; detailTarget.value = null } }
-function targetDropdownChanged(opened, context) { if (opened) refreshTargets().catch(() => {}); else closeOptionDetails(context) }
+function targetDropdownChanged(opened, context) {
+  // 展开时由 Select 的 remote-method 发起查询，避免重复请求打断首次展示。
+  if (!opened) { clearTimeout(targetSearchTimer); targetController?.abort(); targetSeq++; targetsLoading.value = false; targetKeyword.value = ''; closeOptionDetails(context) }
+}
 function projectDropdownChanged(opened, context) {
   if (opened) searchProjects(projectKeyword.value)
   else { clearTimeout(projectSearchTimer); projectController?.abort(); projectSeq++; projectsLoading.value = false; projectKeyword.value = ''; closeOptionDetails(context) }
@@ -115,17 +155,25 @@ const roleRules = [{ validator: (_rule, value, callback) => {
 }, trigger: 'change' }]
 let baseline = {}, originalDay, editingPlatform, targetController, projectController, targetSeq = 0, projectSeq = 0, openingSeq = 0
 const clone = value => JSON.parse(JSON.stringify(value))
-function ownerOptions(cell) { return props.options.users.some(p => p.id === cell.owner_id) || !cell.owner_id ? props.options.users : [...props.options.users, { id: cell.owner_id, name: `${cell.owner_name}（已停用）`, inactive: true }] }
-function languageOptions(cell) { const map = new Map(props.options.languages.map(l => [l.id,l])); for (const t of cell.targets) if (t.kind === 'manual' && !map.has(t.language_id)) map.set(t.language_id,{id:t.language_id,label:t.label,inactive:true}); return [...map.values()] }
-function requestOptions() { return requestTargets.value.filter(t => t.active !== false && (!t.demand_status || t.demand_status === 'confirmed')) }
+function ownerOptions(cell) {
+  const active = new Set(props.options.users.map(person => person.id))
+  return [...props.options.users, ...(cell.owners || []).filter(person => !active.has(person.id)).map(person => ({ ...person, name: `${person.name}（已停用）`, inactive: true }))]
+}
+function languageOptions(cell) { const map = new Map(availableLanguages.value.map(l => [l.id,l])); for (const t of cell.targets) if (t.kind === 'manual' && !map.has(t.language_id)) map.set(t.language_id,{id:t.language_id,label:t.label,inactive:true}); return [...map.values()] }
+function requestOptions() { return requestTargets.value.filter(t => t.active !== false && (!t.demand_status || t.demand_status === 'confirmed') && arrangementTargetMatches(t, targetKeyword.value)) }
 function setTargets(cell, keys) {
-  const map = new Map([...cell.targets, ...requestTargets.value, ...props.options.languages.map(l => ({kind:'manual',language_id:l.id,label:l.label})), {kind:'internal',label:'内部招聘'}].map(t => [arrangementTargetKey(t), t]))
+  const map = new Map([...cell.targets, ...requestTargets.value, ...recruitmentTargets.value, ...availableLanguages.value.map(l => ({kind:'manual',language_id:l.id,label:l.label})), {kind:'internal',label:'内部招聘'}].map(t => [arrangementTargetKey(t), t]))
   cell.targets = keys.map(key => map.get(key)).filter(Boolean)
+  const automatic = new Set(cell.targets.filter(target => target.kind === 'recruitment_project' && target.project).map(target => arrangementProjectKey(target.project)))
+  cell.manual_projects = cell.manual_projects.filter(project => !automatic.has(arrangementProjectKey(project)))
 }
 function automaticProjects(cell) { return [...new Map(cell.targets.filter(t => t.project).map(t => [arrangementProjectKey(t.project), t.project])).values()] }
-async function refreshTargets() {
+async function refreshTargets(keyword = '') {
   targetController?.abort(); targetController = new AbortController(); const seq = ++targetSeq; targetsLoading.value = true
-  try { const data = await api.arrangementOptions({}, targetController.signal); if (seq === targetSeq) requestTargets.value = [...data.targets, ...(data.request_projects || [])] }
+  try { const data = await api.arrangementOptions({ recruitment_keyword: keyword }, targetController.signal); if (seq === targetSeq) {
+    requestTargets.value = [...data.targets, ...(data.request_projects || [])]
+    recruitmentTargets.value = (data.recruitment_projects || []).map(project => ({ kind:'recruitment_project', project_id:project.project_id, label:project.project_name, project }))
+  } }
   catch (e) { if (seq === targetSeq && e.code !== 'ERR_CANCELED') { ElMessage.error(e.message); throw e } }
   finally { if (seq === targetSeq) targetsLoading.value = false }
 }
@@ -141,7 +189,7 @@ function applyDay(day, platformId) {
   detailVisible.value = false; detailTarget.value = null
   const accounts = arrangementTableRows(groupArrangementAccounts(props.options, day.cells, { includeEmpty: false }))
   Object.assign(form, { work_date: day.work_date, revision: day.revision, remarks: day.remarks, carried_from: day.carried_from || null,
-    cells: accounts.filter(account => !account.placeholder && (!platformId || account.id === platformId)).map(account => ({ ...clone(account.cell || { platform_id:account.id, platform_name:account.name, owner_id:null, targets:[], manual_projects:[], remarks:'' }), role_tags:normalizeArrangementRoles(account.cell?.role_tags) })) })
+    cells: accounts.filter(account => !account.placeholder && (!platformId || account.id === platformId)).map(account => ({ ...clone(account.cell || { platform_id:account.id, platform_name:account.name, owner_ids:[], owners:[], targets:[], manual_projects:[], remarks:'' }), owner_ids:account.cell?.owner_ids || (account.cell?.owner_id ? [account.cell.owner_id] : []), role_tags:normalizeArrangementRoles(account.cell?.role_tags) })) })
   wholeDay.value = !platformId; warnings.value = day.warnings || []; conflict.value = false
   baseline = clone(form); clearFieldSearch()
 }
@@ -155,7 +203,7 @@ async function save() {
     await refreshTargets()
     const previous = new Map(originalDay.cells.map(c => [c.platform_id, c]))
     const cells = form.cells.filter(c => form.carried_from || arrangementCellChanged(c, previous.get(c.platform_id))).map(arrangementCellPayload)
-    const payload = { revision: form.revision, cells, ...(form.carried_from ? { carried_from:form.carried_from } : {}), ...(wholeDay.value && props.options.can_delegate ? { remarks:form.remarks } : {}) }
+    const payload = { revision: form.revision, cells, ...(form.carried_from ? { carried_from:form.carried_from } : {}), ...(wholeDay.value && props.options.can_write ? { remarks:form.remarks } : {}) }
     const day = await api.saveArrangement(form.work_date, payload)
     visible.value = false; emit('saved', day); ElMessage.success('每日安排已保存')
   } catch (e) {
@@ -168,7 +216,7 @@ async function save() {
   }
   finally { saving.value = false }
 }
-onBeforeUnmount(() => { clearTimeout(projectSearchTimer); openingSeq++; targetSeq++; projectSeq++; targetController?.abort(); projectController?.abort() })
+onBeforeUnmount(() => { clearTimeout(projectSearchTimer); clearTimeout(targetSearchTimer); openingSeq++; targetSeq++; projectSeq++; targetController?.abort(); projectController?.abort() })
 defineExpose({ open })
 </script>
 <style>
@@ -184,5 +232,21 @@ defineExpose({ open })
 .arrangement-project-languages .el-tag { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
 .arrangement-language-label { color: var(--el-text-color-secondary); font-size: 12px; }
 .arrangement-child-order-badge { flex-shrink: 0; }
+.arrangement-target-field { display: flex; align-items: flex-start; gap: 8px; width: 100%; flex-wrap: wrap; }
+.arrangement-target-field > .el-select { flex: 1 1 240px; min-width: 0; }
+.arrangement-target-field > .el-button { flex: none; }
+.arrangement-target-field .el-select__input { min-width: 120px; }
+/* 固定候选面板外形，结果数量和请求状态变化时只更新内部内容。 */
+.arrangement-direction-dropdown .el-select-dropdown { display: flex; flex-direction: column; height: min(360px, calc(100vh - 200px)); }
+.arrangement-direction-dropdown .el-scrollbar { flex: 1; min-height: 0; }
+.arrangement-direction-dropdown .el-select-dropdown__wrap { height: 100%; max-height: none; overscroll-behavior: contain; }
+.arrangement-direction-dropdown .el-select-dropdown__empty { display: flex; align-items: center; justify-content: center; flex: 1; margin: 0; padding: 16px; white-space: normal; }
+.arrangement-direction-dropdown .el-select-dropdown__footer { flex: none; padding: 8px 12px; border-top: 1px solid var(--el-border-color-lighter); }
+.arrangement-target-search-status { height: 22px; line-height: 22px; color: var(--el-text-color-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arrangement-direction-dropdown .multi-select-summary [role="list"] { max-height: 56px !important; }
+.arrangement-direction-dropdown.el-zoom-in-top-enter-active,
+.arrangement-direction-dropdown.el-zoom-in-top-leave-active { transition: opacity 120ms ease; }
+.arrangement-direction-dropdown.el-zoom-in-top-enter-from,
+.arrangement-direction-dropdown.el-zoom-in-top-leave-to { transform: none; }
 @media(max-width:600px){.arrangement-project-selector{grid-template-columns:1fr}}
 </style>

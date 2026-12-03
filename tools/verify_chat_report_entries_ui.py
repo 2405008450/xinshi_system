@@ -12,7 +12,7 @@ with sync_playwright() as pw:
  for kind,project_kind,blank in [('annotation','annotation',False),('translation','translation',False),('discussion','interpretation',False),('discussion',None,False),('direct',None,False),('annotation','annotation',True)]:
   context=browser.new_context(viewport={'width':1800,'height':1100},service_workers='block')
   context.add_init_script("localStorage.setItem('user_id','chat-report-qa');localStorage.setItem('user_permissions',JSON.stringify(['reports:read','projects:read']));")
-  session={'key':kind+':test','projectId':'test','projectType':kind,'kind':kind,'title':'测试会话名称','subtitle':'AP-261129-001','starred':False,'pinned':False}
+  session={'key':kind+':test','projectId':'test','projectType':kind,'kind':kind,'title':'测试会话名称','subtitle':'AP-261129-001','starred':False,'pinned':False,'unread':1}
   html='''<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/node_modules/element-plus/dist/index.css"><style>html,body,#app{height:100%;margin:0}</style><div id="app"></div><script type="module">import {createApp,h} from VUE;import {createRouter,createMemoryHistory} from '/node_modules/.vite/deps/vue-router.js';import Workspace from '/src/components/chat/ChatWorkspace.vue';const s=SESSION;const app=createApp({render:()=>h(Workspace,{active:true,maximized:true,narrow:false,sessions:[s],searchSessions:[s],projectId:s.projectId,projectType:s.kind,title:s.title,subtitle:s.subtitle,activeKey:s.key})});app.use(createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>null}}]}));app.mount('#app');</script>'''.replace('VUE',json.dumps(vue)).replace('SESSION',json.dumps(session))
   def api(route):
    url=urlparse(route.request.url);params=parse_qs(url.query)

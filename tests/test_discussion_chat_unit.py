@@ -11,10 +11,14 @@ from routers.discussion_chat import MessageCreate, PreferenceWrite, recall
 
 @pytest.fixture
 def rooms(local_db, monkeypatch):
+    # 此目录/分页单元夹具只有 app_user.id；完整通知链路由独立通知测试覆盖。
+    import chat_message_notifications
+    monkeypatch.setattr(chat_message_notifications, 'ordinary_notifications', lambda *a, **kw: [])
+    monkeypatch.setattr(chat_message_notifications, 'settle_notifications', lambda *a, **kw: None)
     engine = local_db.get_bind()
     Message.__table__.create(engine, checkfirst=True)
     Member.__table__.create(engine, checkfirst=True)
-    monkeypatch.setattr(service, 'publish', lambda db: None)
+    monkeypatch.setattr(service, 'publish', lambda *args, **kwargs: None)
     monkeypatch.setattr(service, 'get_user_permission_codes', lambda db, uid: ['talents:read'])
     monkeypatch.setattr(service, 'user_has_permission', lambda db, uid, code: False)
     user = actor()
@@ -79,7 +83,8 @@ def test_reply_read_and_recall_stay_in_the_current_room(rooms):
     other = UUID(service.room_specs(db)[1]['id'])
     with pytest.raises(HTTPException):
         send(db, other, user, reply_to_id=int(first['id']))
-    assert next(row for row in service.catalog(db, user) if row['project_id'] == str(room))['unread'] == 1
+    assert next(row for row in service.catalog(db, user) if row['project_id'] == str(room))['unread'] == 0
+    assert db.get(Member, (room, user.id)).last_read_id == 0
     service.preferences(db, user, room, PreferenceWrite(read_message_id=int(reply['id']), pinned=True))
     result = service.preferences(db, user, room, PreferenceWrite(read_message_id=int(first['id'])))
     assert result['last_read_id'] == reply['id'] and result['pinned']

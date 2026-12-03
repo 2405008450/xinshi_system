@@ -294,6 +294,9 @@ class ClientProjectManagerResponse(BaseModel):
 
 
 class ClientResponse(ClientBase):
+    operator_name: Optional[str] = None
+    operator_source: Optional[str] = None
+    operator_consultation_code: Optional[str] = None
     customer_cohort: str = "new"
     order_count: int = 0
     cohort_info: dict = Field(default_factory=dict)
@@ -953,9 +956,27 @@ class TranslationProjectBase(BaseModel):
     def validate_progress(cls, value: Optional[str]) -> Optional[str]:
         return normalize_progress_percent(value)
 
+class SelectedTranslationSourceFile(BaseModel):
+    name: str
+    path: str
+
+    @field_validator('name')
+    @classmethod
+    def validate_name(cls, value):
+        from translation_file_name_rules import normalize_single_file_name
+        return normalize_single_file_name(value)
+
+    @field_validator('path')
+    @classmethod
+    def validate_path(cls, value):
+        from project_file_service import normalize_source_directory
+        return normalize_source_directory(value)
+
+
 from translation_folder_orders import FolderDraft
 
 class TranslationProjectCreate(TranslationProjectBase):
+    selected_source_files: list[SelectedTranslationSourceFile] = Field(default_factory=list, max_length=100)
     initial_folder_import: Optional[FolderDraft] = None
     submission_mode: Optional[Literal['normal','normal_children','draft','emergency_notice']] = None
     sub_orders_reviewed: bool = False
@@ -1012,6 +1033,7 @@ class AssignedTranslatorCompletionUpdate(BaseModel):
 
 
 class TranslationProjectUpdate(BaseModel):
+    selected_source_files: list[SelectedTranslationSourceFile] = Field(default_factory=list, max_length=100)
     client_contact_method: Optional[str] = Field(default=None, max_length=5000)
     client_contact_description: Optional[str] = Field(default=None, max_length=5000)
     client_contact_job_title: Optional[str] = Field(default=None, max_length=100)
@@ -1366,6 +1388,15 @@ class TranslationSubOrderBulkCreate(BaseModel):
     parent_project_id: UUID
     sub_project_names: list[str] = Field(min_length=1, max_length=500)
     defaults: TranslationSubOrderBulkDefaults = Field(default_factory=TranslationSubOrderBulkDefaults)
+    source_directory: Optional[str] = None
+
+    @field_validator('source_directory')
+    @classmethod
+    def validate_source_directory(cls, value):
+        if value is None:
+            return None
+        from project_file_service import normalize_source_directory
+        return normalize_source_directory(value)
 
     @field_validator('sub_project_names')
     @classmethod
@@ -1510,6 +1541,18 @@ class ProjectFileResponse(ProjectFileBase):
 
 class ProjectSourcePathInspectRequest(BaseModel):
     storage_path: str
+
+
+class SubOrderSourceFile(BaseModel):
+    name: str
+    path: str
+    selectable: bool
+    reason: str = ''
+
+
+class SubOrderSourceFilesResponse(BaseModel):
+    storage_path: str
+    files: list[SubOrderSourceFile]
 
 
 class ProjectSourcePathInspectResponse(BaseModel):
@@ -1807,6 +1850,14 @@ class AnnotationProjectChatMessageCreate(BaseModel):
         return self
 
 
+class ProjectChatMessageEditRequest(BaseModel):
+    """编辑已发送的聊天消息正文；保留原引用、附件和提及关系。"""
+
+    content: str = Field(default='', max_length=10000)
+    content_json: Optional[dict] = None
+    model_config = ConfigDict(extra='forbid')
+
+
 class ProjectChatAttachmentResponse(BaseModel):
     id: UUID
     original_name: str
@@ -1849,6 +1900,8 @@ class ProjectChatMessageResponse(BaseModel):
     recalled_at: Optional[datetime] = None
     recall_label: Optional[str] = None
     can_recall: bool = False
+    edited_at: Optional[datetime] = None
+    can_edit: bool = False
     reply: Optional[dict] = None
     id: UUID
     project_id: UUID

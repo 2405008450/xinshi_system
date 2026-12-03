@@ -27,10 +27,9 @@ def _empty_values() -> dict[str, Optional[int]]:
     return {metric_type: None for metric_type in METRIC_TYPES}
 
 
-def roll_up_matrices(projects, sub_orders):
-    """按订单号的直接父级逐层汇总；有下级时不用父级旧值，避免重复统计。"""
+def attach_order_sources(projects, sub_orders):
+    """仅标记订单来源与下级数量，统计值始终保留本单独立填报值。"""
     from translation_direction_service import stored_directions, preserves_order_statistics
-
     children = {}
     by_number = {(row.parent_project_id, row.sub_order_no): row for row in sub_orders}
     for row in sub_orders:
@@ -55,32 +54,13 @@ def roll_up_matrices(projects, sub_orders):
                 add_direction_matrix(by_direction, pair, matrix)
         owner.word_count_sub_order_count = len(direct)
         direction_split = preserves_order_statistics(owner, direct, parse_directions=stored_directions)
-        aggregate = bool(direct) and not direction_split
-        owner.word_count_matrix_source = 'suborder_aggregate' if aggregate else ('suborder' if hasattr(owner, 'sub_order_no') else 'project')
+        owner.word_count_matrix_source = 'suborder' if hasattr(owner, 'sub_order_no') else 'project'
         owner.word_count_parent_order_no = None
         owner.word_count_matches_parent = False
         if direction_split:
             for child in direct:
                 child.word_count_parent_order_no = getattr(owner, 'sub_order_no', None) or owner.order_no
                 child.word_count_matches_parent = child.word_count_matrix == owner.word_count_matrix
-        if aggregate:
-            owner.word_count_matrix = {
-                dimension: {
-                    metric: sum(values) if (values := [
-                        child.word_count_matrix[dimension][metric] for child in direct
-                        if child.word_count_matrix[dimension][metric] is not None
-                    ]) else None
-                    for metric in METRIC_TYPES
-                } for dimension in ENTITY_DIMENSIONS
-            }
-            # 简单需求归当前单号，不能被下级汇总覆盖；叶子原始统计已在保存需求时累加。
-            for dimension,counts in (getattr(owner,'simple_requirement_word_count_matrix',{}) or {}).items():
-                for metric,value in counts.items():
-                    original=owner.word_count_matrix[dimension][metric]
-                    owner.word_count_matrix[dimension][metric]=(original if original is not None else 0)+value
-            for values in owner.word_count_matrix.values():
-                if values['minutes'] is not None and values['hours'] is not None:
-                    values['minutes']=round(values['minutes']+values['hours']*60,4);values['hours']=None
         if not direct:
             owner.word_count_by_direction = []
             return {pair: owner.word_count_matrix for pair in stored_directions(owner.language_pair)}
@@ -99,46 +79,39 @@ def roll_up_matrices(projects, sub_orders):
 
 
 def hierarchy_matrix(db, entity_type, entity):
-    """一次读取整棵订单树的统计，弹窗、稿件安排复用相同汇总结果。"""
+    """一次读取整棵订单树的独立统计，弹窗和稿件安排复用相同结果。"""
     project_id = entity.id if entity_type == 'project' else entity.parent_project_id
     project = entity if entity_type == 'project' else db.get(TranslationProject, project_id)
-    sub_orders = db.query(TranslationSubOrder).filter(TranslationSubOrder.parent_project_id == project_id).all()
-    owners = {row.id: row for row in [project, *sub_orders]}
+    return attach_entity_matrices(db, [project])[entity.id]
+
+
+def attach_entity_matrices(db: Session, projects) -> dict:
+    """按母订单批量读取整棵树，各订单统计互不覆盖，供列表复用。"""
+    projects = list({row.id: row for row in projects}.values())
+    if not projects:
+        return {}
+    project_ids = [row.id for row in projects]
+    sub_orders = db.query(TranslationSubOrder).filter(
+        TranslationSubOrder.parent_project_id.in_(project_ids)
+    ).all()
+    owners = {row.id: row for row in [*projects, *sub_orders]}
     for owner in owners.values():
         owner.word_count_matrix = {dimension: _empty_values() for dimension in ENTITY_DIMENSIONS}
     from sqlalchemy import or_
+    sub_order_ids = [row.id for row in sub_orders]
     metrics = db.query(WordCountMetric).filter(or_(
-        WordCountMetric.project_id == project_id,
-        WordCountMetric.sub_order_id.in_([row.id for row in sub_orders]),
-    )).all() + preliminary.rows(db, [project_id], [row.id for row in sub_orders])
-    metrics += duration.rows(db,[project_id],[row.id for row in sub_orders])
+        WordCountMetric.project_id.in_(project_ids),
+        WordCountMetric.sub_order_id.in_(sub_order_ids),
+    )).all() + preliminary.rows(db, project_ids, sub_order_ids)
+    metrics += duration.rows(db, project_ids, sub_order_ids)
     for metric in metrics:
         owner = owners.get(metric.project_id or metric.sub_order_id)
         if owner is not None and metric.dimension in ENTITY_DIMENSIONS and metric.metric_type in METRIC_TYPES:
             owner.word_count_matrix[metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else metric.count_value
     from translation_simple_requirement_counts import attach
-    attach(db,[project])
-    roll_up_matrices([project], sub_orders)
-    return owners[entity.id]
-
-
-def _has_child_orders(db, entity_type, entity):
-    from translation_direction_service import directions, preserves_order_statistics
-
-    query = db.query(TranslationSubOrder)
-    if entity_type == 'project':
-        query = query.filter(TranslationSubOrder.parent_project_id == entity.id)
-        number = entity.order_no
-    else:
-        # 点号是订单层级边界，.001 不会命中 .0010。
-        query = query.filter(TranslationSubOrder.parent_project_id == entity.parent_project_id,
-                             TranslationSubOrder.sub_order_no.startswith(entity.sub_order_no + '.', autoescape=True))
-        number = entity.sub_order_no
-    if len(directions(entity.language_pair)) < 2:
-        return query.with_entities(TranslationSubOrder.id).first() is not None
-    descendants = query.all()
-    direct = [row for row in descendants if row.sub_order_no.rsplit('.', 1)[0] == number]
-    return bool(descendants) and not preserves_order_statistics(entity, direct)
+    attach(db,projects)
+    attach_order_sources(projects, sub_orders)
+    return owners
 
 
 def _load_entity(db: Session, entity_type: str, entity_id: UUID):
@@ -343,8 +316,6 @@ def patch_word_count_matrix(
     dispatch_id: Optional[UUID] = None,
 ) -> dict:
     entity = _load_entity(db, entity_type, entity_id)
-    if any(change.scope == 'entity' for change in payload.changes) and _has_child_orders(db, entity_type, entity):
-        raise HTTPException(status_code=422, detail='此订单的字数由下级订单自动汇总，请修改末级订单的统计')
     # 合并同一请求中的清空和填写后再校验，允许从旧口径切换到新口径。
     entity_changes = [change for change in payload.changes if change.scope == 'entity']
     touched={change.dimension for change in entity_changes if change.dimension in {'company','customer'}}
@@ -436,8 +407,7 @@ def replace_entity_matrix(
     updated_by: Optional[UUID],
 ) -> None:
     """在调用方事务内用完整矩阵替换项目或子订单字数。"""
-    if _has_child_orders(db, entity_type, _load_entity(db, entity_type, entity_id)):
-        return
+    _load_entity(db, entity_type, entity_id)
     validate_matrix_regions(matrix)
     for dimension in ENTITY_DIMENSIONS:
         values = getattr(matrix, dimension)

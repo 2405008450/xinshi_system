@@ -1,5 +1,5 @@
 <template>
-  <el-card class="common-page-card interpretation-card compact-list-card">
+  <el-card class="common-page-card interpretation-card compact-list-card" :class="{'viewport-list-card':!props.embedded}">
     <template #header>
       <div class="card-header">
         <span>口译项目管理</span>
@@ -40,9 +40,9 @@
           />
         </el-form-item>
         <el-form-item label="项目状态" class="project-list-status-filter">
-          <el-select v-model="searchForm.projectStatus" multiple collapse-tags :max-collapse-tags="1" clearable placeholder="全部" @change="handleSearch">
+          <ListFilterSelect v-model="searchForm.projectStatus" collapse-tags :max-collapse-tags="1" clearable placeholder="全部" @change="handleSearch">
             <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
+          </ListFilterSelect>
         </el-form-item>
       </div>
       <el-form-item class="project-list-search-actions">
@@ -67,10 +67,13 @@
       </el-form-item>
     </AppForm>
 
-    <el-table ref="projectTableRef" :data="tableData" v-loading="loading" row-key="id" :row-class-name="projectRowClass" border class="interpretation-table project-detail-list-table" @selection-change="handleDeleteSelectionChange">
+    <div class="list-table-region" :class="{'viewport-list-table':!props.embedded}">
+    <el-table :height="props.embedded ? undefined : '100%'" ref="projectTableRef" :data="tableData" v-loading="loading" row-key="id" :row-class-name="projectRowClass" border class="interpretation-table project-detail-list-table" @selection-change="handleDeleteSelectionChange">
 <OrderedTableColumns settings-key="interpretation-projects">
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
-      <el-table-column type="index" label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.index" align="center" fixed="left" />
+      <el-table-column label="序号" :width="PROJECT_LIST_COLUMN_WIDTHS.index" align="center" fixed="left">
+        <template #default="{ $index }">{{ (pagination.page - 1) * pagination.limit + $index + 1 }}</template>
+      </el-table-column>
       <el-table-column column-key="orderNo" v-if="isVisible('orderNo')" label="订单号" :width="PROJECT_LIST_COLUMN_WIDTHS.orderNo" fixed="left">
         <template #header>
           <ConfiguredColumnHeaderFilter :definition="headerFilterDefinition('orderNo')" :model-value="searchForm.orderNo" @update:model-value="searchForm.orderNo = $event" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" @clear="handleSearch">
@@ -105,7 +108,7 @@
         show-sub-client
         :width="column.width"
         :min-width="column.minWidth"
-        :show-overflow-tooltip="!['projectName', 'projectStatus', 'taskDescription'].includes(column.key)"
+        :show-overflow-tooltip="!['projectName', 'projectStatus', 'currentClientManager', 'taskDescription'].includes(column.key)"
       >
         <template #header>
           <ConfiguredColumnHeaderFilter v-if="headerFilterDefinition(column.key)" :definition="headerFilterDefinition(column.key)" :model-value="searchForm[headerFilterDefinition(column.key).key]" @update:model-value="searchForm[headerFilterDefinition(column.key).key] = $event" @text-input="handleConfiguredTextInput" @change="handleSearch" @enter="handleSearch" @clear="handleSearch">
@@ -114,8 +117,18 @@
           <template v-else><ClickableColumnHeader v-if="column.clickHint" :label="column.label" :hint="column.clickHint" /><span v-else>{{ column.label }}</span></template>
         </template>
         <template #default="{ row }">
+          <CustomerSpecialistSelect
+            v-if="column.key === 'currentClientManager' && canWrite && !deleteMode"
+            :model-value="row.currentClientManager || ''"
+            :options="customerSpecialists"
+            :loading="customerSpecialistsLoading"
+            size="small"
+            :save-field="value => saveCurrentClientManager(row, value)"
+            @conflict="fetchData"
+            @click.stop
+          />
           <el-button
-            v-if="column.key === 'projectStatus'"
+            v-else-if="column.key === 'projectStatus'"
             type="primary"
             link
             class="project-progress-link"
@@ -171,6 +184,7 @@
       </el-table-column>
     </OrderedTableColumns>
 </el-table>
+    </div>
 
     <el-pagination
       v-model:current-page="pagination.page"
@@ -179,8 +193,8 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next, jumper"
       class="pagination"
-      @size-change="fetchData"
-      @current-change="fetchData"
+      @size-change="handlePageSizeChange"
+      @current-change="handlePageChange"
     />
 
     <PartialCancellationReasonDialog ref="partialCancellationRef"/>
@@ -207,9 +221,15 @@
             项目进度
             <span v-if="statusForm.projectStatus" class="progress-entry-panel__selection">· {{ statusLabel(statusForm.projectStatus) }}</span>
           </div>
-
+          <div class="progress-entry-mode">
+            <span class="progress-entry-mode__label">记录类型</span>
+            <el-radio-group v-model="statusEntryMode" :disabled="statusSubmitting" size="small" @change="handleStatusEntryModeChange">
+              <el-radio-button value="progress">补充进度</el-radio-button>
+              <el-radio-button value="status">切换状态</el-radio-button>
+            </el-radio-group>
+          </div>
         </div>
-        <AppForm ref="statusFormRef" :model="statusForm" :rules="statusRules" label-width="76px" size="small" class="progress-entry-form">
+        <AppForm ref="statusFormRef" :model="statusForm" :rules="statusRules" :disabled="statusSubmitting" label-width="76px" size="small" class="progress-entry-form">
           <el-row :gutter="14">
             <el-col :xs="24" :sm="12">
               <el-form-item label="项目状态" prop="projectStatus">
@@ -222,13 +242,13 @@
             </el-col>
             <el-col :xs="24" :sm="12">
               <el-form-item label="节点时间" prop="effectiveOn">
-                <el-date-picker v-model="statusForm.effectiveOn" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" />
+                <el-date-picker v-model="statusForm.effectiveOn" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" :show-now="true" :show-confirm="true" :show-footer="true" />
               </el-form-item>
             </el-col>
           </el-row>
           <el-form-item label="进度/说明" prop="changeNote" class="progress-note-item">
             <div class="progress-note-control">
-              <el-input ref="progressNoteInputRef" v-model="statusForm.changeNote" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" maxlength="10000" show-word-limit placeholder="填写项目进度或状态变更说明" />
+              <el-input ref="progressNoteInputRef" v-model="statusForm.changeNote" :disabled="statusSubmitting" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" :maxlength="statusEntryMode === 'progress' ? 10000 : 500" show-word-limit :placeholder="statusEntryMode === 'progress' ? '填写该时间节点的具体进展' : '填写本次项目状态变化的原因或说明'" />
             </div>
           </el-form-item>
         </AppForm>
@@ -255,7 +275,7 @@
             <div v-for="child in group.children" :key="child.key" class="progress-child-item">
               <span class="progress-child-dot" />
               <div class="progress-child-content">
-                <div class="progress-child-note"><ScreenshotText :text="child.changeNote||''"/></div>
+                <div class="progress-child-note"><ScreenshotText :text="child.changeNote" /></div>
                 <div class="progress-child-meta">
                   <span>{{ formatDateTime(child.effectiveOn) }}</span>
                   <span>{{ child.changedByName || '系统' }}</span>
@@ -268,7 +288,7 @@
         </el-timeline-item>
       </el-timeline>
       <el-empty v-if="!progressLoading && !progressGroups.length" description="暂无项目进度记录" :image-size="80" />
-      <template #footer><el-button :disabled="statusSubmitting" @click="progressVisible = false">关闭</el-button><el-button v-if="canWrite" type="primary" :loading="statusSubmitting" @click="confirmStatusChange">保存项目进度</el-button></template>
+      <template #footer><el-button :disabled="statusSubmitting" @click="progressVisible = false">关闭</el-button><el-button v-if="canWrite" type="primary" :loading="statusSubmitting" @click="confirmStatusChange">{{ statusEntryMode === 'progress' ? '添加具体进度' : '确认切换状态' }}</el-button></template>
     </DraggableFormDialog>
 
     <DraggableFormDialog
@@ -289,12 +309,12 @@
         />
       </template>
       <template #header-meta><el-button link @click="formRef?.openNumberHistory()">编号删除记录</el-button></template>
-      <div ref="dialogBodyRef" class="editor-body">
+      <div ref="dialogBodyRef" class="editor-body unified-editor-body">
         <AppForm :show-number-actions="false" number-scope="interpretation" number-field="orderNo" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
           <el-tabs v-model="editorTab">
             <el-tab-pane label="项目信息" name="project">
-          <section class="form-section interpretation-key-fields">
-            <div class="interpretation-key-fields__header">
+          <section class="form-section unified-form-section interpretation-key-fields unified-key-fields">
+            <div class="interpretation-key-fields__header unified-section-header">
               <div><h3>关键必填信息</h3><p>请优先完成以下内容，再补充其余项目资料。</p></div>
               <el-tag type="danger" effect="plain">请完成必填项</el-tag>
             </div>
@@ -350,6 +370,7 @@
 </el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="客户全称" prop="clientFullName"><ClientFullNameInput existing-only v-model="form.clientFullName" :client-id="form.clientId" include-sub-clients @select="handleClientSelect" /></el-form-item></el-col></el-row>
             <ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
             <el-form-item label="领域/行业/产品" prop="interpretationDomain" data-dialog-field-search-aliases="口译领域 领域 行业 产品"><el-input v-model="form.interpretationDomain" type="textarea" :autosize="{minRows:1,maxRows:4}" placeholder="请输入领域/行业/产品，如商务、医疗、法律等" /></el-form-item>
+            <el-form-item label="口译内容"><el-input v-model="form.interpretationContent" type="textarea" :rows="2" /></el-form-item>
             <el-form-item label="项目路径" prop="filePath"><PathInput v-model="form.filePath" placeholder="请输入项目路径" @open="openPathValue(form.filePath)" @copy="copyPathValue(form.filePath)" /></el-form-item>
             <div class="interpretation-task-remarks">
               <div class="interpretation-project-notes">
@@ -420,7 +441,7 @@
             </el-form-item>
           </section>
 
-          <section class="form-section">
+          <section class="form-section unified-form-section">
             <h3>基础与客户</h3>
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="订单号"><ReadonlyField :model-value="form.orderNo" source="auto" placeholder="保存后自动生成" /></el-form-item></el-col>
@@ -430,16 +451,24 @@
                 </el-form-item>
               </el-col>
             </el-row>
-            <el-form-item label="客户预算"><el-input v-model="form.customerBudget" placeholder="可填写金额、计价单位及差旅说明" /></el-form-item>
+            <el-row :gutter="16">
+              <el-col :xs="24" :md="12"><el-form-item label="客户预算"><el-input v-model="form.customerBudget" placeholder="可填写金额、计价单位及差旅说明" /></el-form-item></el-col>
+              <el-col :xs="24" :md="12">
+                <el-form-item label="现客户经理" prop="currentClientManager">
+                  <CustomerSpecialistSelect v-model="form.currentClientManager" :options="customerSpecialists" :loading="customerSpecialistsLoading" />
+                </el-form-item>
+              </el-col>
+            </el-row>
             <el-form-item v-if="form.id&&form.projectStatus!==projectStatusBaseline" label="状态变更原因" prop="statusChangeReason" :rules="[{required:true,message:'请填写状态变更原因',trigger:'blur'}]"><el-input v-model="form.statusChangeReason" type="textarea" :rows="2" maxlength="10000" placeholder="填写原因，随本次状态通知发送" /></el-form-item>
+            <el-form-item label="价格与付款">
+              <InterpretationFinanceEditor v-model:pending="form.financeDraft" :target-id="form.id"
+                :project="financeProject" :can-write="canWrite" defer-save />
+            </el-form-item>
 
             <ProjectClientManagerField v-model="form.clientManagerId" v-model:reason="form.clientManagerChangeReason" :baseline-id="clientManagerBaseline" :baseline-name="form.currentClientManager" :project-id="form.id" project-type="interpretation" />
             <el-row :gutter="16">
-
               <el-col :xs="24" :md="8"><el-form-item label="客户编号"><ReadonlyField :model-value="form.clientCode" :source="form.clientId ? 'auto' : 'editable'" :placeholder="form.clientId ? '选择客户后自动带出' : '新客户不填则自动生成'" @update:model-value="form.clientCode = $event" /></el-form-item></el-col>
               <el-col :xs="24" :md="8"><el-form-item label="客户领域"><ReadonlyField :model-value="form.clientDomain" source="auto" placeholder="选择客户后自动带出" /></el-form-item></el-col>
-            </el-row>
-            <el-row :gutter="16">
               <el-col :xs="24" :md="8"><el-form-item label="客户单号/标识"><el-input v-model="form.customerOrderNo" /></el-form-item></el-col>
             </el-row>
             <el-row :gutter="16">
@@ -450,13 +479,17 @@
 
 
 
-          <section class="form-section">
+          <section class="form-section unified-form-section">
             <h3>扩展信息</h3>
             <el-form-item label="报价单路径"><PathInput v-model="form.quotationPath" @open="openPathValue(form.quotationPath)" @copy="copyPathValue(form.quotationPath)" /></el-form-item>
             <el-form-item label="客户合同路径"><PathInput v-model="form.contractPath" @open="openPathValue(form.contractPath)" @copy="copyPathValue(form.contractPath)" /></el-form-item>
             <el-row :gutter="16">
               <el-col :xs="24" :md="12"><el-form-item label="客户对信实评价"><el-select v-model="form.clientRating" clearable style="width: 100%"><el-option v-for="rating in ratingOptions" :key="rating.value" :label="rating.label" :value="rating.value" /></el-select></el-form-item></el-col>
               <el-col :xs="24" :md="12"><el-form-item label="评价备注"><el-input v-model="form.clientRatingNote" /></el-form-item></el-col>
+            </el-row>
+            <el-row :gutter="16">
+              <el-col :xs="24" :md="12"><el-form-item label="发圈请求"><el-input v-model="form.socialPostRequest" type="textarea" :rows="2" /></el-form-item></el-col>
+              <el-col :xs="24" :md="12"><el-form-item label="资源请求"><el-input v-model="form.resourceRequest" type="textarea" :rows="2" /></el-form-item></el-col>
             </el-row>
           </section>
           <InternalProjectRolesForm v-model="form.roleAssignments" />
@@ -644,6 +677,7 @@ import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
+import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import { PROJECT_LIST_COLUMN_WIDTHS } from '@/constants/projectListTable'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
@@ -656,6 +690,8 @@ import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import BusinessMailComposer from '@/components/common/BusinessMailComposer.vue'
 import InternalProjectRolesForm from '@/components/common/InternalProjectRolesForm.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
+import CustomerSpecialistSelect from '@/components/common/CustomerSpecialistSelect.vue'
+import { getProjectRoleCandidatesAPI } from '@/api/workflow'
 import InlineTextField from '@/components/common/InlineTextField.vue'
 import InterpretationDirectionEditor from './components/InterpretationDirectionEditor.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
@@ -672,12 +708,19 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 import { launchOpenPath } from '@/utils/openPath'
 import { createIdempotencyKey } from '@/utils/idempotency'
 import { formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
-import { countActiveFilters, createFilterModel, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
+import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 import { groupProjectProgressRows } from '@/utils/annotationProgress'
 
 const canWrite = hasPermission('projects:write')
+const customerSpecialists = ref([])
+const customerSpecialistsLoading = ref(false)
 const {pendingReportId,requireReport,afterReportSaved,completeReport}=useProjectCreationReport('interpretation')
 const mailComposerVisible = ref(false)
+function openSavedProjectMail() {
+  mailProjectId.value = form.id
+  mailConsultationId.value = form.consultationId || ''
+  mailComposerVisible.value = true
+}
 const mailProjectId = ref('')
 const mailConsultationId = ref('')
 const mailStatusChangeId = ref('')
@@ -793,7 +836,7 @@ const progressStatusOptions = computed(() => {
   if (activeProgressProject.value?.projectStatus) reached.add(activeProgressProject.value.projectStatus)
   return statusOptions.filter((item) => reached.has(item.value))
 })
-const availableEntryStatusOptions = computed(() => statusOptions.filter(item=>!candidateStatuses.has(item.value)||progressStatusOptions.value.some(reached=>reached.value===item.value)))
+const availableEntryStatusOptions = computed(() => statusEntryMode.value === 'progress' ? progressStatusOptions.value : statusOptions.filter(item => !candidateStatuses.has(item.value)))
 const statusRules = {
   projectStatus: [
     { required: true, message: '请选择项目状态', trigger: 'change' },
@@ -812,43 +855,46 @@ const ratingMap = Object.fromEntries(ratingOptions.map((item) => [item.value, it
 const tableColumns = [
   { key: 'orderNo', label: '订单号', width: PROJECT_LIST_COLUMN_WIDTHS.orderNo },
   { key: 'projectName', label: '项目名称', minWidth: PROJECT_LIST_COLUMN_WIDTHS.projectName },
-  { key: 'projectTypes', label: '项目类型', minWidth: 150 },
+  { key: 'projectTypes', label: '项目类型', width: 130 },
   { key: 'taskDescription', label: '工作内容', minWidth: PROJECT_LIST_COLUMN_WIDTHS.longText },
-  { key: 'currentClientManager', label: '客户经理', width: 92 },
+  { key: 'currentClientManager', label: '现客户经理', width: 116 },
   { key: 'projectStatus', label: '项目状态', width: PROJECT_LIST_COLUMN_WIDTHS.projectStatus },
-  { key: 'clientShortName', label: '客户简称', minWidth: 180, clickHint: '点击客户简称查看关联信息' },
-  { key: 'clientCode', label: '客户编号', width: 100 },
+  { key: 'clientShortName', label: '客户简称', width: PROJECT_LIST_COLUMN_WIDTHS.clientShortName, clickHint: '点击客户简称查看关联信息' },
+  { key: 'clientCode', label: '客户编号', width: 96 },
   { key: 'clientFullName', label: '客户全称', minWidth: 150 },
-  { key: 'clientDomain', label: '客户领域', minWidth: 120 },
-  { key: 'managerContact', label: '客户经理联系方式', minWidth: 150 },
-  { key: 'subClientContact', label: '子客户/联系人', minWidth: 125 },
-  { key: 'customerOrderNo', label: '客户单号/项目标识', minWidth: 140 },
-  { key: 'timeRanges', label: '项目时间', minWidth: 200 },
-  { key: 'locations', label: '项目地点', minWidth: 140 },
-  { key: 'languageDirectionsDisplay', label: '口译方向', minWidth: PROJECT_LIST_COLUMN_WIDTHS.languageDirection },
-  { key: 'customerBudget', label: '客户预算', minWidth: 120 },
-  { key: 'customerConsultationTime', label: '客户咨询时间', minWidth: 150 },
-  { key: 'customerConfirmationTime', label: '客户确认时间', minWidth: 150 },
+  { key: 'clientDomain', label: '客户领域', width: 110 },
+  { key: 'managerContact', label: '客户经理联系方式', width: 140 },
+  { key: 'subClientContact', label: '子客户/联系人', width: 120 },
+  { key: 'customerOrderNo', label: '客户单号/项目标识', width: 135 },
+  { key: 'timeRanges', label: '项目时间', minWidth: 180 },
+  { key: 'locations', label: '项目地点', width: 130 },
+  { key: 'languageDirectionsDisplay', label: '口译方向', width: PROJECT_LIST_COLUMN_WIDTHS.languageDirection },
+  { key: 'customerBudget', label: '客户预算', width: 108 },
+  { key: 'customerConsultationTime', label: '客户咨询时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
+  { key: 'customerConfirmationTime', label: '客户确认时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
   { key: 'interpretationDomain', label: '领域/行业/产品', minWidth: 120 },
-  { key: 'requiredInterpreterCount', label: '总需求人数', width: 105 },
-  { key: 'requiredInterpreterGender', label: '译员性别', width: 90 },
-  { key: 'requiredInterpretationLevel', label: '口译水平', width: 90 },
+  { key: 'interpretationContent', label: '口译内容', minWidth: 150 },
+  { key: 'requiredInterpreterCount', label: '总需求人数', width: 96 },
+  { key: 'requiredInterpreterGender', label: '译员性别', width: 88 },
+  { key: 'requiredInterpretationLevel', label: '口译水平', width: 88 },
   { key: 'interpreterSpecialRequirements', label: '客户要求', minWidth: 140 },
-  { key: 'interpreterHeightRequirement', label: '译员身高', minWidth: 110 },
-  { key: 'interpreterAppearanceRequirement', label: '译员相貌', minWidth: 110 },
-  { key: 'interpreterDressRequirement', label: '着装要求', minWidth: 120 },
+  { key: 'interpreterHeightRequirement', label: '译员身高', width: 100 },
+  { key: 'interpreterAppearanceRequirement', label: '译员相貌', width: 100 },
+  { key: 'interpreterDressRequirement', label: '着装要求', width: 110 },
   { key: 'assignedInterpretersDisplay', label: '译员安排', minWidth: 140, clickHint: '点击译员姓名进入译员安排与评价' },
-  { key: 'translatorCodes', label: '译员编号', minWidth: 110 },
-  { key: 'filePath', label: '项目路径', minWidth: 180 },
-  { key: 'quotationPath', label: '报价单路径', minWidth: 180 },
-  { key: 'contractPath', label: '客户合同路径', minWidth: 180 },
-  { key: 'clientRating', label: '客户对信实评价', minWidth: 130 },
-  { key: 'clientRatingNote', label: '评价备注', minWidth: 160 },
-  { key: 'interpreterAssignments', label: '客户对译员评价', minWidth: 180 },
-  { key: 'remarks', label: '备注', minWidth: 180 },
-  { key: 'emailSubjectPreview', label: '邮件主题预览', minWidth: 200 },
-  { key: 'createdAt', label: '创建时间', minWidth: 150 },
-  { key: 'updatedAt', label: '更新时间', minWidth: 150 },
+  { key: 'translatorCodes', label: '译员编号', width: 104 },
+  { key: 'filePath', label: '项目文件路径', minWidth: 160 },
+  { key: 'quotationPath', label: '报价单路径', minWidth: 160 },
+  { key: 'contractPath', label: '合同路径', minWidth: 160 },
+  { key: 'clientRating', label: '客户对信实评价', width: 124 },
+  { key: 'clientRatingNote', label: '评价备注', minWidth: 150 },
+  { key: 'interpreterAssignments', label: '客户对译员评价', minWidth: 160 },
+  { key: 'remarks', label: '备注', minWidth: 160 },
+  { key: 'emailSubjectPreview', label: '邮件主题预览', minWidth: 180 },
+  { key: 'socialPostRequest', label: '发圈请求', minWidth: 140 },
+  { key: 'resourceRequest', label: '资源请求', minWidth: 140 },
+  { key: 'createdAt', label: '创建时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
+  { key: 'updatedAt', label: '更新时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
 ]
 const defaultColumns = [
   'orderNo', 'projectName', 'taskDescription', 'currentClientManager', 'projectStatus', 'clientShortName',
@@ -1093,6 +1139,8 @@ const fetchData = async () => {
   }
 }
 const handleSearch = () => { exitDeleteMode(); clearTimeout(searchTimer); pagination.page = 1; fetchData() }
+const handlePageChange = () => { exitDeleteMode(); fetchData() }
+const handlePageSizeChange = () => { exitDeleteMode(); pagination.page = 1; fetchData() }
 const handleTextSearch = (value) => {
   clearTimeout(searchTimer)
   if (!value?.trim()) return handleSearch()
@@ -1104,7 +1152,12 @@ const resetSearch = () => { searchForm.keyword = ''; resetFilterModel(searchForm
 const clearAdvanced = () => { resetFilterModel(searchForm, interpretationAdvancedFilterFields); handleSearch() }
 
 const loadReferenceData = async () => {
+  customerSpecialistsLoading.value = true
   await Promise.allSettled([
+    getProjectRoleCandidatesAPI('customer_specialist')
+      .then(rows => { customerSpecialists.value = Array.isArray(rows) ? rows : [] })
+      .catch(() => ElMessage.error('加载客户专员失败，请刷新后重试'))
+      .finally(() => { customerSpecialistsLoading.value = false }),
     clientApi.getClients({ skip: 0, limit: 500, frequent_first: true })
       .then(rows => { clients.value = Array.isArray(rows) ? rows : [] }),
     projectApi.getInterpretationLanguages({ include_inactive: true })
@@ -1142,6 +1195,13 @@ const saveDetailTextField = async (row, field, value) => {
   Object.assign(row, updated)
   if (Object.values(buildFilters()).some(Boolean)) void fetchData()
   return updated
+}
+const saveCurrentClientManager = async (row, value) => {
+  await saveDetailTextField(row, 'currentClientManager', value)
+  // 同一客户可能在当前列表出现多次，重新读取列表及关联详情。
+  Object.keys(detailCache).forEach(id => { delete detailCache[id] })
+  await loadReferenceData()
+  await fetchData()
 }
 const projectRowClass = ({ row }) => String(row.id) === highlightedProjectId.value ? 'workbench-target-row' : ''
 const focusRouteProject = async (editorReady = Promise.resolve()) => {
@@ -1396,6 +1456,7 @@ const buildPayload = () => {
     clientName: form.clientFullName?.trim() || null,
     clientShortName: form.clientShortName?.trim() || null,
     clientCode: form.clientCode?.trim() || null,
+    currentClientManager: form.currentClientManager?.trim() || null,
     managerContact: form.managerContact?.trim() || null,
     contactName: form.contactName?.trim() || null,
     customerOrderNo: form.customerOrderNo?.trim() || null,
@@ -1492,7 +1553,7 @@ const clearNewProject = async () => {
   startFreshDraft('create')
   ElMessage.success('已清空当前新增内容及草稿')
 }
-const handleAdd = async () => { dialogTitle.value = '新增口译项目'; resetForm(); clientManagerBaseline.value=localStorage.getItem('user_id')||''; projectCreateIdempotencyKey.value = createIdempotencyKey(); dialogVisible.value = true; await resetEditorScroll(); await beginDraft('create') }
+const handleAdd = async () => { dialogTitle.value = '新增口译项目'; resetForm(); editorTab.value = 'project'; clientManagerBaseline.value=localStorage.getItem('user_id')||''; projectCreateIdempotencyKey.value = createIdempotencyKey(); await beginDraft('create'); dialogVisible.value = true; await resetEditorScroll() }
 const handleEdit = async (row, useProvidedDetail = false, initialTab = 'project') => {
   const detail = useProvidedDetail ? row : await loadDetail(row.id, true)
   if (!detail) return
@@ -1525,7 +1586,8 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
       ? await projectApi.updateInterpretationProject(form.id, payload)
       : await projectApi.createInterpretationProject(payload, projectCreateIdempotencyKey.value)
     if (wasNew) requireReport(saved)
-    if (form.id) delete detailCache[form.id]
+    // 客户经理写回客户档案后，其他项目的缓存也需要失效。
+    Object.keys(detailCache).forEach(id => { delete detailCache[id] })
     if (saved?.id) detailCache[saved.id] = saved
     ElMessage.success(form.id ? '口译项目已更新' : '口译项目已创建')
     clearDraft()
@@ -1542,7 +1604,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
         mailComposerVisible.value = true
       })
     }
-    await fetchData()
+    await Promise.all([fetchData(), loadReferenceData()])
   } catch (error) {
     await formRef.value?.applyServerErrors(error)
     const message = getLocalizedErrorMessage(error, '保存失败')
@@ -1601,16 +1663,17 @@ const loadProgressHistory = async (projectId) => {
 const openProgress = async (row) => interpretationProgressRef.value.open(row.id)
 const confirmStatusChange = async () => {
   const project = activeProgressProject.value
-  if (!project) return
+  if (!project || statusSubmitting.value) return
   if(cancellationStatuses.has(statusForm.projectStatus)&&project.projectStatus!==statusForm.projectStatus&&!selectedProgressStageKey.value&&!statusForm.cancellationDetails){const note=await requestCancellationReason(statusForm,project.interpreterAssignments||[]);if(note==null)return;statusForm.changeNote=note}
-  const valid = await statusFormRef.value?.validate().catch(() => false)
-  if (!valid) return
-  const progressOnly = Boolean(selectedProgressStageKey.value) || statusForm.projectStatus === project.projectStatus
-  const selectedStatus = statusForm.projectStatus
   if (statusSubmitting.value) return
   statusSubmitting.value = true
-  setProjectStatusSaving(project.id, true)
+  let progressOnly = statusEntryMode.value === 'progress'
   try {
+    if (!await statusFormRef.value?.validate().catch(() => false)) return
+    if (!progressVisible.value || activeProgressProject.value?.id !== project.id) return
+    progressOnly = statusEntryMode.value === 'progress' || Boolean(selectedProgressStageKey.value) || statusForm.projectStatus === project.projectStatus
+    const selectedStatus = statusForm.projectStatus
+    setProjectStatusSaving(project.id, true)
     const updated = await projectApi.updateInterpretationProjectStatus(project.id, {
       ...statusForm,
       effectiveOn:statusForm.effectiveOn.replace(' ','T')+'+08:00',
@@ -1629,7 +1692,7 @@ const confirmStatusChange = async () => {
     statusFormRef.value?.clearValidate()
     ElMessage.success(progressOnly ? '具体进度已添加' : '项目状态已更新')
     if(!progressOnly&&updated.statusChangeId)await sendConversation(updated.id,false,updated.updatedAt||'',updated.statusChangeId)
-    if (!progressOnly && searchForm.projectStatus?.length && !searchForm.projectStatus.includes(updated.projectStatus)) await fetchData()
+    if (!progressOnly && (isBlankFilter(searchForm.projectStatus) || (searchForm.projectStatus?.length && !searchForm.projectStatus.includes(updated.projectStatus)))) await fetchData()
   } catch (error) {
     await statusFormRef.value?.applyServerErrors(error)
     ElMessage.error(error?.detail || (progressOnly ? '添加具体进度失败' : '项目状态更新失败'))
@@ -1698,27 +1761,18 @@ watch(dialogVisible,visible=>{if(!visible){demandNoticeVisible.value=false;deman
 .client-autocomplete-hint { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.4; }
 .client-suggestion { display: flex; flex-direction: column; min-width: 0; padding: 4px 0; line-height: 1.45; }
 .client-suggestion__meta { overflow: hidden; color: var(--el-text-color-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.card-header, .header-actions, .advanced-header, .section-title-row, .repeat-title, .order-cell { display: flex; align-items: center; }
+.card-header, .advanced-header, .section-title-row, .repeat-title, .order-cell { display: flex; align-items: center; }
 .card-header, .advanced-header, .section-title-row, .repeat-title { justify-content: space-between; }
-.header-actions { display: flex; gap: 8px; }
-.search-form { margin-bottom: 4px; }
 .filter-count { display: inline-flex; min-width: 18px; height: 18px; margin-left: 5px; padding: 0 5px; align-items: center; justify-content: center; border-radius: 9px; color: #fff; background: var(--el-color-primary); font-size: 11px; }
 .advanced-panel { max-height: min(560px, calc(100vh - 120px)); overflow-y: auto; }
 .advanced-header { margin-bottom: 12px; font-weight: 600; }
-.pagination { margin-top: 20px; }
 .order-cell { min-width: 0; gap: 4px; }
 .order-cell :deep(.el-popover__reference-wrapper) { flex: 1; min-width: 0; }
 .order-cell :deep(.path-action-buttons) { width: 40px; min-width: 40px; }
 .order-cell :deep(.path-action-buttons .el-button) { width: 19px; height: 22px; }
 .order-no-link { display: block; width: 100%; height: auto; min-width: 0; padding: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .editor-body { min-height: 0; }
-.form-section { margin-bottom: 18px; padding: 16px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-blank); }
-.form-section h3 { margin: 0 0 16px; font-size: 16px; }
 .form-section h4 { margin: 0; font-size: 15px; }
-.interpretation-key-fields { border-color: var(--el-color-primary-light-7); background: var(--el-color-primary-light-9); }
-.interpretation-key-fields__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.interpretation-key-fields__header h3 { margin-bottom: 0; }
-.interpretation-key-fields__header p { margin: 3px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .composite-required-item :deep(.el-form-item__content), .direction-panel { width: 100%; }
 .composite-required-item .location-panel { width: 100%; margin-top: 0; }
 .section-title-row { margin-bottom: 12px; }

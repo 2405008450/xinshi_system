@@ -1,5 +1,5 @@
 <template>
-  <el-popover placement="top-end" trigger="click" :width="360">
+  <el-popover title="补充 @" placement="top-end" trigger="click" :width="360">
     <template #reference><el-button :disabled="disabled" :loading="loading" @click="load">会话补充 @{{ modelValue.length ? `（${modelValue.length}）` : '' }}</el-button></template>
     <p>补充本次发送会话的提醒对象，适用于发送会话及会话和邮件，不影响邮件收件人。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />

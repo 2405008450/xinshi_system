@@ -43,7 +43,7 @@ from recruitment_schemas import (
     RecruitmentProjectCreate,
     RecruitmentProjectUpdate,
 )
-from field_filtering import apply_scalar_specs
+from field_filtering import apply_scalar_specs, blank_condition
 
 
 RECRUITMENT_TYPE_VALUES = {"招聘项目", "recruitment", "招聘"}
@@ -189,33 +189,46 @@ def _apply_filters(
         "updated_at": (RecruitmentProject.updated_at, "datetime"),
     })
     for field, descriptor in field_filters.items():
+        empty = descriptor.get("op") == "is_empty"
         if field in {"client_short_name", "client_code", "client_name", "client_domain"}:
             parent_column, sub_column = {
                 "client_short_name": (Client.client_short_name, SubClient.client_short_name),
                 "client_code": (Client.client_code, SubClient.sub_client_code),
                 "client_name": (Client.client_name, SubClient.client_name),
-                "client_domain": (func.concat_ws(" / ", Client.field_level1, Client.field_level2), func.concat_ws(" / ", SubClient.field_level1, SubClient.field_level2)),
+                "client_domain": (func.concat_ws(" / ", func.nullif(Client.field_level1, ''), func.nullif(Client.field_level2, '')), func.concat_ws(" / ", func.nullif(SubClient.field_level1, ''), func.nullif(SubClient.field_level2, ''))),
             }[field]
+            if empty:
+                query = query.filter(blank_condition(func.coalesce(func.nullif(sub_column, ''), parent_column)))
+                continue
             pattern = f"%{str(descriptor.get('value') or '').strip()}%"
             query = query.filter(keyword_or(lambda _search_part: or_(keyword_ilike(parent_column, _search_part), keyword_ilike(sub_column, _search_part)), pattern))
         elif field == "language_id":
+            if empty:
+                query = query.filter(~RecruitmentProject.language_directions.any())
+                continue
             values = [UUID(str(value)) for value in descriptor.get("value") or []]
             query = query.join(RecruitmentProjectLanguageDirection, RecruitmentProjectLanguageDirection.project_id == RecruitmentProject.id).filter(or_(RecruitmentProjectLanguageDirection.source_language_id.in_(values), RecruitmentProjectLanguageDirection.target_language_id.in_(values)))
         elif field in {"headcount", "employment_period"}:
             lower = descriptor.get("min", descriptor.get("from"))
             upper = descriptor.get("max", descriptor.get("to"))
             if field == "headcount":
+                if empty:
+                    query = query.filter(RecruitmentProject.headcount_min.is_(None), RecruitmentProject.headcount_max.is_(None))
                 if lower not in (None, ""):
                     query = query.filter(RecruitmentProject.headcount_max >= int(lower))
                 if upper not in (None, ""):
                     query = query.filter(RecruitmentProject.headcount_min <= int(upper))
             else:
+                if empty:
+                    query = query.filter(RecruitmentProject.employment_start.is_(None), RecruitmentProject.employment_end.is_(None))
                 if lower:
                     query = query.filter(RecruitmentProject.employment_end >= datetime.fromisoformat(str(lower)).date())
                 if upper:
                     query = query.filter(RecruitmentProject.employment_start <= datetime.fromisoformat(str(upper)).date())
         elif field == "candidate_count":
             candidate_count = select(func.count(RecruitmentCandidate.id)).where(RecruitmentCandidate.project_id == RecruitmentProject.id).correlate(RecruitmentProject).scalar_subquery()
+            if empty:
+                query = query.filter(candidate_count.is_(None))
             if descriptor.get("min") not in (None, ""):
                 query = query.filter(candidate_count >= int(descriptor["min"]))
             if descriptor.get("max") not in (None, ""):
@@ -375,6 +388,24 @@ def _add_progress(
     return record
 
 
+def _fallback_recruitment_project_name(db: Session, project: RecruitmentProject) -> str:
+    existing = (project.project_name or "").strip()
+    if existing:
+        return existing
+    client_label = ""
+    if project.sub_client_id:
+        sub = db.get(SubClient, project.sub_client_id)
+        if sub:
+            client_label = (sub.client_short_name or sub.client_name or "").strip()
+    if not client_label and project.client_id:
+        client = db.get(Client, project.client_id)
+        if client:
+            client_label = (client.client_short_name or client.client_name or "").strip()
+    position = (project.position_title or "").strip()
+    parts = [part for part in (client_label, position) if part]
+    return "-".join(parts) if parts else project.order_no
+
+
 def create_recruitment_project(
     db: Session, payload: RecruitmentProjectCreate, created_by: Optional[UUID],
     idempotency_key: Optional[str] = None,
@@ -400,6 +431,9 @@ def create_recruitment_project(
     )
     db.add(project)
     db.flush()
+    if not (project.project_name or "").strip():
+        project.project_name = _fallback_recruitment_project_name(db, project)
+        db.flush()
     from project_client_manager import apply as apply_client_manager
     apply_client_manager(db, 'recruitment', project, payload.client_manager_id, payload.client_manager_change_reason, created_by, creating=True)
     from project_workbench_service import assignment_map_from_payload, ensure_project_responsibilities, validate_assignment_map
