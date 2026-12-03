@@ -856,14 +856,16 @@ def effective_statement_requirements(db, projects):
     return required
 
 
-def load_finance_details(db, projects, *, tax_only=False):
+def load_finance_details(db, projects, *, tax_only=False, include_billing_tax=True, include_price_defaults=True):
     from customer_statements import load_customer_tax_preferences
 
     project_ids = [project.id for project in projects]
     sub_client_finance.load(db, {project.sub_client_id for project in projects if project.sub_client_id})
-    load_customer_tax_preferences(db, [project.client_id for project in projects])
-    billing_tax.load_modes(db, project_ids)
-    attach_customer_price_defaults(db, projects)
+    if include_billing_tax:
+        load_customer_tax_preferences(db, [project.client_id for project in projects])
+        billing_tax.load_modes(db, project_ids)
+    if include_price_defaults:
+        attach_customer_price_defaults(db, projects)
     if not tax_only:
         finance_notes.load_rows(db, project_ids)
 
@@ -1127,10 +1129,6 @@ def client_subtotals(db, filters):
     crud._attach_word_count_matrices(db,projects=projects)
     load_charge_metadata(db,projects)
     attach_customer_price_defaults(db,projects)
-    # tree() 逐个项目读取订单定价与子客户财务偏好；这里整体批量加载，查询数不再随项目数增长。
-    from translation_document_requirements import load_order_pricing_modes
-    load_order_pricing_modes(db,projects)
-    sub_client_finance.load(db,{project.sub_client_id for project in projects if project.sub_client_id})
     groups={}
     for project in projects:
         project.client_short_name=(project.client.client_short_name or project.client.client_name) if project.client else '-'
@@ -1966,9 +1964,12 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
             statement_client_id(project), effective_billing_month(project), project.settlement_period_number
         ) == scope and project.sub_client_id==source.sub_client_id
                     and (not source.sub_client_id or payment_method(project)==payment_method(source))]
-    preload_monthly_tax_projects(db, projects)
+    summary_needs_billing_tax = not paginate_children or filter_amount_mismatch or filter_invoice or statement_required is not None
+    defer_page_details = not summary_needs_billing_tax and not (filter_payment or ledger_view or ledger_audit or special_invoice_tracking)
+    if not defer_page_details:
+        preload_monthly_tax_projects(db, projects)
     ledger_scope_projects=list(projects) if ledger_view else projects
-    if include_payment_status or filter_payment:
+    if filter_payment or (include_payment_status and not defer_page_details):
         payment_states=settlement_payment_states(db,projects)
     if filter_payment:
         wanted={'unpaid','deposit','mid','full'}
@@ -1990,11 +1991,11 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
         attach_boards(ledger_scope_projects if ledger_view else projects)
         load_finance_details(db,ledger_scope_projects if ledger_view else projects)
     else:
-        load_finance_details(db, projects, tax_only=True)
+        load_finance_details(db, projects, tax_only=True, include_billing_tax=summary_needs_billing_tax)
     original_subtotals=[]
     if all_matches:
         matched=[tree(project,billing_month,summary_only=paginate_children,include_version=False,
-            include_billing_tax_mode=not paginate_children or filter_amount_mismatch or filter_invoice or statement_required is not None)['item'] for project in projects]
+            include_billing_tax_mode=summary_needs_billing_tax)['item'] for project in projects]
         settlement_nodes=list(matched)
         if ledger_view:
             initial={node['id']:node for node in matched}
@@ -2121,8 +2122,13 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
                 expand_all_orders=expand_all_orders,order_expansion_ids=order_expansion_ids if isinstance(order_expansion_ids,list) else ())
             by_id={str(project.id):project for project in projects}
             visible = [by_id[row['id']] for row in selected]
+            # 全量精简树保留跨页小计和订单顺序，付款与计费税口径只给当前页计算。
+            if defer_page_details and visible:
+                preload_monthly_tax_projects(db, visible)
+                if include_payment_status:
+                    payment_states = settlement_payment_states(db, visible)
             attach_boards(visible)
-            load_finance_details(db, visible)
+            load_finance_details(db, visible, include_price_defaults=False)
             items=[apply_order_page(tree(by_id[row['id']],billing_month,include_version=False)['item'],row) for row in selected]
             return finish({'items':items,'total':total,'pagination_unit':'child_orders','display_offset':display_offset,'client_subtotals':subtotal_nodes(matched)})
         if special_invoice_tracking:
