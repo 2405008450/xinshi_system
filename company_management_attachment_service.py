@@ -11,7 +11,7 @@ from company_management_models import CompanyManagementAttachment, CompanyManage
 
 ALLOWED_EXTENSIONS = {
     ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".csv",
-    ".jpg", ".jpeg", ".png", ".webp", ".zip", ".rar", ".7z",
+    ".jpg", ".jpeg", ".png", ".webp", ".zip", ".rar", ".7z", ".ai",
 }
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_SECTION = 50
@@ -96,7 +96,7 @@ async def save_attachment(db: Session, section_id: UUID, upload: UploadFile, use
         def persist():
             row = CompanyManagementAttachment(
                 section_id=section_id, original_name=original_name, storage_name=storage_name,
-                content_type=(upload.content_type or "application/octet-stream")[:255],
+                content_type='application/postscript' if Path(original_name).suffix.lower()=='.ai' else (upload.content_type or "application/octet-stream")[:255],
                 file_size=written, uploaded_by=user_id,
             )
             db.add(row)

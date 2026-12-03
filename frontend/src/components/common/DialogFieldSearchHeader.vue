@@ -1,5 +1,5 @@
 <template>
-  <div class="dialog-field-search-header">
+  <div class="dialog-field-search-header" :class="{ 'has-tools': !!$slots.tools }">
     <div class="dialog-field-search-header__heading">
       <span class="dialog-field-search-header__title" :class="{ 'is-copyable-title': copyableTitle }" @mousedown="copyableTitle && $event.stopPropagation()">{{ title }}</span>
       <span v-if="$slots.actions" class="dialog-field-search-header__extra" @mousedown.stop><slot name="actions" /></span>
@@ -30,6 +30,7 @@
         </template>
       </el-autocomplete>
     </div>
+    <span v-if="$slots.tools" class="dialog-field-search-header__extra" @mousedown.stop><slot name="tools" /></span>
   </div>
 </template>
 
@@ -54,6 +55,9 @@ defineExpose({ blur: () => autocompleteRef.value?.blur?.() })
 
 <style scoped>
 .is-copyable-title { user-select: text; cursor: text; }
+.has-tools > .dialog-field-search-header__heading { flex: 1; min-width: 0; }
+.has-tools > .dialog-field-search-header__extra { flex: none; }
+.has-tools .dialog-field-search-header__title { overflow: hidden; text-overflow: ellipsis; }
 .dialog-field-search-header {
   display: flex;
   align-items: center;

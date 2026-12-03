@@ -486,22 +486,25 @@ async def upload_attachment_endpoint(
     if os.getenv('CHAT_UPLOADS_PAUSED', '').lower() in ('1', 'true'):
         raise HTTPException(503, '图片服务维护中，请稍后重试')
     remote_url = remote_attachment_url()
+    is_design = str(file.filename or '').lower().endswith('.ai')
     content_type = (file.content_type or '').lower()
+    if is_design:
+        content_type = 'application/postscript'
     validator = IMAGE_SIGNATURES.get(content_type)
-    if validator is None:
-        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail='仅支持 JPEG、PNG、GIF、WebP 图片')
+    if validator is None and not is_design:
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail='支持 JPEG、PNG、GIF、WebP 图片及 AI设计文件')
 
     from chat_image_policy import UPLOAD_MAX_BYTES, normalize_chat_image
-    upload_limit = UPLOAD_MAX_BYTES if retention == 'chat' else MAX_IMAGE_BYTES
+    upload_limit = 20*1024*1024 if is_design else UPLOAD_MAX_BYTES if retention == 'chat' else MAX_IMAGE_BYTES
     content = await file.read(upload_limit + 1)
     if not content:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='图片内容为空')
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='附件内容为空' if is_design else '图片内容为空')
     if len(content) > upload_limit:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail='单张聊天图片不能超过 20MB' if retention == 'chat' else '单张图片不能超过 10MB')
-    if not validator(content):
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail='AI文件不能超过20MB' if is_design else '单张聊天图片不能超过 20MB' if retention == 'chat' else '单张图片不能超过 10MB')
+    if not is_design and not validator(content):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='图片格式与文件内容不匹配')
 
-    if retention=='chat':
+    if retention=='chat' and not is_design:
         import editor_screenshot_service
         if await run_in_threadpool(editor_screenshot_service.ready, db):
             from chat_screenshot_storage import save_attachment
@@ -510,7 +513,7 @@ async def upload_attachment_endpoint(
                 return ProjectChatAttachmentResponse(id=attachment.id,original_name=attachment.original_name,content_type=attachment.content_type,file_size=attachment.file_size,created_at=attachment.created_at)
             return await run_in_threadpool(save_screenshot)
 
-    if retention == 'chat':
+    if retention == 'chat' and not is_design:
         try:
             content, content_type = await run_in_threadpool(normalize_chat_image, content, content_type)
         except ValueError as error:
@@ -523,7 +526,7 @@ async def upload_attachment_endpoint(
         )
 
     def persist():
-        storage_name = f'{uuid.uuid4().hex}{IMAGE_EXTENSIONS[content_type]}'
+        storage_name = f'{uuid.uuid4().hex}{".ai" if is_design else IMAGE_EXTENSIONS[content_type]}'
         destination = get_chat_upload_dir() / storage_name
         destination.write_bytes(content)
         attachment = ChatProjectAttachment(

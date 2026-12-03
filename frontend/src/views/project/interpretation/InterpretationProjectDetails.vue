@@ -306,11 +306,11 @@
           :fetch-suggestions="fetchFieldSuggestions"
           @select="locateDialogField"
           @clear="clearFieldSearch"
-        />
+        ><template #tools><ProjectDateAdjustment kind="interpretation" :model="form" :disabled="!canWrite || submitLoading" @adjusted="form.id && fetchData()" /></template></DialogFieldSearchHeader>
       </template>
       <template #header-meta><el-button link @click="formRef?.openNumberHistory()">编号删除记录</el-button></template>
       <div ref="dialogBodyRef" class="editor-body unified-editor-body">
-        <AppForm :show-number-actions="false" number-scope="interpretation" number-field="orderNo" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
+        <AppForm :show-number-actions="false" number-scope="interpretation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
           <el-tabs v-model="editorTab">
             <el-tab-pane label="项目信息" name="project">
           <section class="form-section unified-form-section interpretation-key-fields unified-key-fields">
@@ -609,6 +609,7 @@
 </template>
 
 <script setup>
+import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -984,7 +985,7 @@ const emptyTimeRange = () => ({ scheduledStart: '', scheduledEnd: '', actualStar
 const emptyLanguageDirection = () => ({ languageIds: ['', ''], requiredCount: null })
 const defaultForm = () => ({
   ...emptyProjectContactDetails(),
-  id: '', orderNo: '', projectName: '', socialPostRequest:'', demandReleaseKey:createRequestUuid(), projectTypes: [], taskDescription: '',
+  id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', socialPostRequest:'', demandReleaseKey:createRequestUuid(), projectTypes: [], taskDescription: '',
   financeDraft: null,
   clientId: '', subClientId: '', parentClientShortName: '', subClientName: '', clientShortName: '', clientFullName: '', clientCode: '',
   cancellationDetails:null,statusChangeReason:'',clientDomain: '', currentClientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', contactName: '', customerOrderNo: '', projectStatus: 'initial_follow_up',
@@ -1584,7 +1585,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
     const wasNew = !form.id
     const saved = form.id
       ? await projectApi.updateInterpretationProject(form.id, payload)
-      : await projectApi.createInterpretationProject(payload, projectCreateIdempotencyKey.value)
+      : await projectApi.createInterpretationProject({...payload,project_date_window_order_no:form.orderNo}, projectCreateIdempotencyKey.value)
     if (wasNew) requireReport(saved)
     // 客户经理写回客户档案后，其他项目的缓存也需要失效。
     Object.keys(detailCache).forEach(id => { delete detailCache[id] })

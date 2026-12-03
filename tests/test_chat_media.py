@@ -69,17 +69,18 @@ def test_media_upload_send_download_and_permissions(environment, monkeypatch, tm
     main.app.dependency_overrides[get_current_user] = lambda: actor[0]
     client = TestClient(main.app)
     ids = []
-    for suffix, content in SAMPLES.items():
+    upload_samples={**SAMPLES,'.ai':b'%!PS-Adobe-3.0\n%%Creator: Adobe Illustrator\n%%EOF'}
+    for suffix, content in upload_samples.items():
         result = client.post(base + '/files', files={'file': ('中文素材' + suffix.upper(), content, 'application/octet-stream')})
         assert result.status_code == 201, result.text
-        assert result.json()['content_type'] == MEDIA_TYPES[suffix]
+        assert result.json()['content_type'] == MEDIA_TYPES.get(suffix,'application/postscript')
         fid = result.json()['id']; ids.append(fid)
         assert client.get(base + '/files/' + fid).content == content
         assert client.get(other + '/files/' + fid).status_code == 404
     payload = {'content': '', 'attachment_ids': ids, 'client_message_id': str(uuid4())}
     sent = client.post(base + '/messages', json=payload)
     assert sent.status_code == 201, sent.text
-    assert len(sent.json()['attachments']) == 5
+    assert len(sent.json()['attachments']) == len(upload_samples)
     bad = client.post(other + '/messages', json={**payload, 'client_message_id': str(uuid4())})
     assert bad.status_code in (400, 404)
     too_many = client.post(base + '/messages', json={**payload, 'attachment_ids': [str(uuid4()) for _ in range(10)]})

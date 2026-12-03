@@ -72,7 +72,10 @@ def test_files_images_history_and_http_permission(setup):
     assert uploaded.status_code==201,uploaded.text
     pic=uploaded.json()
     file=client.post(f"/development-notes/blocks/{item['id']}/files",files={'file':('需求.txt',b'notes','text/plain')}).json()
+    design=client.post(f"/development-notes/blocks/{item['id']}/files",files={'file':('画稿.AI',b'%!PS-Adobe-3.0\n%%Creator: Illustrator','application/octet-stream')}).json()
+    assert design['content_type']=='application/postscript'
     payload=write(attachment_ids=[file['id']]);payload.document=doc(src=pic['src'])
+    payload.document['content'].append({'type':'image','attrs':{'src':design['src'],'alt':'画稿.AI'}})
     notes.save_block(db,a,item['id'],payload)
     assert notes.listing(db,b)['owners'][0]['blocks'][0]['files'][0]['filename']=='需求.txt'
     app.dependency_overrides[notes.get_current_user]=lambda:b

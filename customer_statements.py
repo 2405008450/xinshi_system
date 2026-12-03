@@ -187,6 +187,11 @@ def require_private_statement_settings():
         raise HTTPException(403, '对账单印章和收款账户仅在 OA 管理')
 
 
+def ensure_export_stamp(statement,expected_stamp=False):
+    if expected_stamp and not statement.get('stamp_image'):
+        raise HTTPException(409,'预览中已有印章，但当前导出服务未加载印章。请从正式OA重新导出，并联系管理员核对局域网对账单分流。')
+
+
 COLLECTION_ACCOUNT_LIMIT = 8_000_000
 COLLECTION_ATTACHMENT_COUNT = 9
 

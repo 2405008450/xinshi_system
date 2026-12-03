@@ -6,7 +6,7 @@
       @update:model-value="patch({ contentJson: $event })"
       @update:plain-text="patch({ content: $event })"
     />
-    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" accept="image/jpeg,image/png,image/gif,image/webp" label="交接截图粘贴框" hint="支持 JPEG、PNG、GIF、WebP，单张不超过 10MB，最多9张" @files="addImages" />
+    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" accept="image/jpeg,image/png,image/gif,image/webp,.ai" label="交接截图与附件粘贴框" hint="支持图片及AI设计文件；图片10MB，AI文件20MB，最多9个附件" @files="addImages" />
     <div v-if="attachments.length" class="attachment-tags">
       <el-tag
         v-for="attachment in attachments"
@@ -28,6 +28,7 @@ import { uploadProjectChatAttachment } from '@/api/projectChat'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
 import { screenshotFileError } from '@/utils/screenshotFiles'
+import {isIllustratorFile,checkIllustratorFile} from '@/utils/illustratorFiles'
 
 const props = defineProps({
   modelValue: {
@@ -45,10 +46,12 @@ const patch = (value) => {
 }
 
 const handleUpload = async ({ file }) => {
-  const error=screenshotFileError(file,['image/jpeg','image/png','image/gif','image/webp'],10*1024*1024)
+  let error=''
+  if(isIllustratorFile(file)){try{checkIllustratorFile(file)}catch(e){error=e.message}}
+  else error=screenshotFileError(file,['image/jpeg','image/png','image/gif','image/webp'],10*1024*1024)
   if(error){ElMessage.warning(error);return}
   if (attachments.value.length >= 9) {
-    ElMessage.warning('每次交接最多添加 9 张图片')
+    ElMessage.warning('每次交接最多添加9个附件')
     return
   }
   try {

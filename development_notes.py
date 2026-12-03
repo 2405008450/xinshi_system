@@ -162,7 +162,7 @@ def save_block(db, user, block_id, payload):
     images = validate_document(payload.document)
     ids = images | set(payload.attachment_ids)
     files = db.query(DevelopmentNoteFile).filter(DevelopmentNoteFile.id.in_(ids),DevelopmentNoteFile.block_id==row.id).all() if ids else []
-    if len(files) != len(ids) or any(f.id in images and not f.content_type.startswith('image/') for f in files):
+    if len(files) != len(ids) or any(f.id in images and not (f.content_type.startswith('image/') or f.content_type=='application/postscript') for f in files):
         raise HTTPException(422, '附件或截图不属于当前笔记')
     row.title = payload.title.strip()
     if not row.title: raise HTTPException(422, '请填写笔记标题')
@@ -222,14 +222,15 @@ async def upload(block_id: UUID, file: UploadFile=File(...),db=Depends(get_db),u
     block_for(db,user,block_id,write=True)
     content=await file.read(MAX_BYTES+1)
     if not content or len(content)>MAX_BYTES: raise HTTPException(422,'文件不能为空，单个文件最多20MB')
-    kind='application/octet-stream'
-    try:
-        with Image.open(BytesIO(content)) as image:
-            if image.width*image.height>40_000_000: raise HTTPException(422,'图片尺寸过大')
-            image.verify()
-            kind={'PNG':'image/png','JPEG':'image/jpeg','WEBP':'image/webp'}.get(image.format,kind)
-    except HTTPException: raise
-    except Exception: pass
+    kind='application/postscript' if str(file.filename or '').lower().endswith('.ai') else 'application/octet-stream'
+    if kind!='application/postscript':
+        try:
+            with Image.open(BytesIO(content)) as image:
+                if image.width*image.height>40_000_000: raise HTTPException(422,'图片尺寸过大')
+                image.verify()
+                kind={'PNG':'image/png','JPEG':'image/jpeg','WEBP':'image/webp'}.get(image.format,kind)
+        except HTTPException: raise
+        except Exception: pass
     filename=(file.filename or '附件').replace('\\','/').rsplit('/',1)[-1][:255]
     row=DevelopmentNoteFile(block_id=block_id,filename=filename,content_type=kind,size=len(content),data=content)
     db.add(row);db.commit()

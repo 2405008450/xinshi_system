@@ -5,6 +5,7 @@ import {morningFinanceHelp} from './dec02MorningHelp.js'
 import {statementMaterialsHelp,statementPendingHelp} from './dec01HelpContent.js'
 import {collapsibleHintsHelp} from './collapsibleHintsHelp.js'
 import {filterSessionHelp} from './filterSessionHelp.js'
+import {aiFileHelp} from './aiFileHelp.js'
 import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
@@ -116,6 +117,7 @@ export const financeWorkflowSections = [
   morningFinanceHelp,
   collapsibleHintsHelp,
   filterSessionHelp,
+  aiFileHelp,
   statementMaterialsHelp,statementPendingHelp,
   {id:'finance-work-report',title:'在财务管理填写工作报告',paragraphs:[
     '点击财务管理顶部的「工作报告」，在弹窗中填写并保存。任务类型选择「财务工作」后，再选择客户对账、资源对账、供应商对账或其他对账。',

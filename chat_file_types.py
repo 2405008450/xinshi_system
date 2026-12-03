@@ -1,7 +1,7 @@
 """沟通附件格式、限额及音视频容器校验。"""
 from fastapi import HTTPException
 
-FILE_TYPES = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.csv': 'text/csv', '.zip': 'application/zip',
+FILE_TYPES = {'.ai': 'application/postscript', '.pdf': 'application/pdf', '.txt': 'text/plain', '.csv': 'text/csv', '.zip': 'application/zip',
     '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.ppt': 'application/vnd.ms-powerpoint',
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -10,7 +10,7 @@ MEDIA_TYPES = {'.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
                '.m4a': 'audio/mp4', '.webm': 'video/webm'}
 FILE_TYPES.update(MEDIA_TYPES)
 MEDIA_MAX_BYTES = 100 * 1024 * 1024
-FILE_HINT = '支持图片、PDF、Office、TXT、CSV、ZIP及MP4、MP3、WAV、M4A、WebM；图片最多20MB，音视频最多100MB，其他文件最多20MB'
+FILE_HINT = '支持图片、AI设计文件、PDF、Office、TXT、CSV、ZIP及MP4、MP3、WAV、M4A、WebM；图片最多20MB，音视频最多100MB，其他文件最多20MB'
 
 
 def validate_media(suffix, content):

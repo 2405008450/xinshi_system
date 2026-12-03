@@ -59,6 +59,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 def get_db(request: Request = None):
     db = SessionLocal()
     db.info['number_tokens'] = request.headers.get('X-Business-Number-Leases', '[]') if request else '[]'
+    db.info['project_date_adjustments'] = request.headers.get('X-Project-Date-Adjustments', '[]') if request else '[]'
     import json
     try:
         plans=json.loads(request.headers.get('X-Finance-Note-Sync-Plans','[]')) if request else []

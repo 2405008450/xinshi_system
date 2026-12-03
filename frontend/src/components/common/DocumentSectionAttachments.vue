@@ -5,7 +5,7 @@
       <el-button v-if="canEdit" type="primary" plain :disabled="loading || !!loadError || attachments.length >= 50" @click="inputRef.click()">上传附件</el-button>
       <input ref="inputRef" type="file" multiple :accept="extensions.join(',')" class="company-attachments__input" @change="selectFiles" />
     </div>
-    <p v-if="canEdit" class="company-attachments__hint">支持办公文档、PDF、TXT、CSV、常见图片及 ZIP/RAR/7Z；单个文件不超过20MB，每{{ entityLabel }}最多50个。</p>
+    <p v-if="canEdit" class="company-attachments__hint">支持AI设计文件、办公文档、PDF、TXT、CSV、常见图片及 ZIP/RAR/7Z；单个文件不超过20MB，每{{ entityLabel }}最多50个。</p>
     <ScreenshotPasteArea v-if="canEdit" :disabled="loading || !!loadError || attachments.length >= 50" :show-picker="false" label="栏目附件截图粘贴框" @files="receiveFiles" />
     <el-alert v-if="loadError" :title="loadError" type="warning" :closable="false" show-icon />
     <el-button v-if="loadError" link type="primary" :disabled="loading" @click="load">重新加载</el-button>
@@ -48,7 +48,7 @@ const props = defineProps({
   entityLabel: { type: String, default: '栏目' }
 })
 const emit = defineEmits(['changed'])
-const extensions = ['.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.pdf', '.txt', '.csv', '.jpg', '.jpeg', '.png', '.webp', '.zip', '.rar', '.7z']
+const extensions = ['.ai', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.pdf', '.txt', '.csv', '.jpg', '.jpeg', '.png', '.webp', '.zip', '.rar', '.7z']
 const attachments = ref([])
 const queue = ref([])
 const loading = ref(false)

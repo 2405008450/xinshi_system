@@ -53,7 +53,7 @@ def test_split_switch_defaults_off_in_repository():
     "/api/resource-development/issues",
 ])
 def test_plain_queries_go_to_cloud(uri):
-    assert route("GET", uri) == "cloud"
+    assert route("GET", uri) == ('cloud_statement' if uri.startswith('/api/translation-statement-workspaces/') else 'cloud')
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
@@ -105,8 +105,6 @@ def test_non_get_requests_stay_on_lan(method, uri):
     "/api/projects/translation/reconciliation-export",
     "/api/daily-reports/2026-11-07/export",
     "/api/schedules/translators/import-template",
-    "/api/translation-statements/excel",
-    "/api/translation-statement-workspaces/c1/pdf",
 ])
 def test_file_mail_and_environment_reads_stay_on_lan(uri):
     assert route("GET", uri) == "lan"
@@ -128,10 +126,46 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
     "/api/translation-statement-workspaces/period-options/2026-12",
 ])
 def test_finance_database_reads_use_cloud_with_general_split_off(path):
-    assert route("GET", path, split="off") == "cloud"
-    assert route("GET", path + "/", split="off") == "cloud"
+    expected='cloud_statement' if path.startswith(('/api/translation-statements/','/api/translation-statement-workspaces/')) else 'cloud'
+    assert route("GET", path, split="off") == expected
+    assert route("GET", path + "/", split="off") == expected
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert route(method, path, split="off") == "lan"
+
+
+@pytest.mark.parametrize('split',['on','off'])
+@pytest.mark.parametrize('path',[
+    '/api/translation-statements/preview',
+    '/api/translation-statements/excel',
+    '/api/translation-statement-workspaces/c1',
+    '/api/translation-statement-workspaces/c1/pdf',
+    '/api/translation-statement-workspaces/c1/excel',
+    '/api/translation-statement-workspaces/c1/history',
+    '/api/translation-statement-workspaces/c1/historical-versions/v1',
+    '/api/translation-statement-workspaces/c1/generation-versions/v1',
+    '/api/interpretation-customer-finance/statement-workspace/project/550e8400-e29b-41d4-a716-446655440000',
+    '/api/interpretation-customer-finance/statement-workspace/project/550e8400-e29b-41d4-a716-446655440000/preview',
+    '/api/interpretation-customer-finance/statement-workspace/project/550e8400-e29b-41d4-a716-446655440000/export/b1',
+])
+def test_statement_preview_history_and_exports_share_formal_backend(path,split):
+    assert route('GET',path,split)==route('GET',path+'/',split)=='cloud_statement'
+    for method in ['POST','PUT','PATCH','DELETE']:
+        assert route(method,path,split)=='lan'
+
+
+def test_statement_routing_does_not_capture_unrelated_paths():
+    for path in ['/api/translation-statement-workspaces-extra/c1/pdf',
+                 '/api/interpretation-customer-finance/statement-workspace/project/550e8400-e29b-41d4-a716-446655440000/files/a1',
+                 '/api/interpretation-customer-finance/statement-workspace/project/550e8400-e29b-41d4-a716-446655440000/preview-extra']:
+        assert route('GET',path,'off')=='lan'
+
+
+def test_statement_gateway_failure_does_not_fall_back_to_unstamped_local_service():
+    block=re.search(r'location \^~ /__xinshi_cloud_statement/ \{(.*?)\n        \}',TEXT,re.S).group(1)
+    assert 'proxy_pass https://xinshi_cloud_api;' in block
+    assert 'proxy_ssl_verify on;' in block
+    assert 'proxy_read_timeout 300s;' in block
+    assert 'error_page' not in block and 'lan_read_fallback' not in block
 
 
 def test_development_notice_attachments_use_cloud_without_lan_fallback():

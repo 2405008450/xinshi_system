@@ -15,6 +15,16 @@ from chat_time import now, api_time
 REFERENCE_RE=re.compile(r'screenshot://([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})')
 SIGNED_REFERENCE_RE=re.compile(REFERENCE_RE.pattern+r'#([0-9a-fA-F]{64})')
 MAX_INVOICE_FILE_BYTES = 10 * 1024 * 1024
+MAX_DESIGN_FILE_BYTES = 20 * 1024 * 1024
+
+
+def save_design_file(db, user_id, content, filename, retention='business'):
+    require_ready(db)
+    if not str(filename or '').lower().endswith('.ai') or not content or len(content) > MAX_DESIGN_FILE_BYTES:
+        raise ValueError('请选择20MB以内、非空的 .ai 文件')
+    if retention not in {'business', 'chat'}:
+        raise ValueError('附件保留类型无效')
+    return _save_attachment(db, user_id, content, 'application/postscript', retention)
 
 
 def signed_reference(image_id):
@@ -119,7 +129,8 @@ def save_invoice_file(db, user_id, content, extension):
 
 
 def _save_attachment(db, user_id, data, mime, retention):
-    digest=hashlib.sha256(data).hexdigest()
+    # PDF兼容AI可能与发票PDF字节相同，单独按类型去重，避免错误识别为发票。
+    digest=hashlib.sha256((mime.encode()+b'\0' if mime=='application/postscript' else b'')+data).hexdigest()
     dialect=db.get_bind().dialect.name
     if dialect in {'postgresql','sqlite'}:
         if dialect=='postgresql':from sqlalchemy.dialects.postgresql import insert

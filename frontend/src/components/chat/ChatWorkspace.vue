@@ -61,7 +61,7 @@
         </div>
         <template v-if="pane === 'messages'">
           <div class="chat-workspace__session-tools">
-            <div class="chat-workspace__search" :title="searchMode === 'messages' ? '搜索聊天记录关键词' : '搜索会话名称、订单号'" data-auto-draft="off"><el-input v-model="keyword" clearable :placeholder="searchPlaceholder" @keyup.enter="applyKeyword"><template #prepend><el-select v-model="searchMode" class="chat-search-mode" popper-class="chat-search-mode-options" aria-label="搜索范围"><el-option label="会话" value="sessions" /><el-option label="聊天记录" value="messages" /></el-select></template><template #prefix><button type="button" class="chat-search-submit" aria-label="查询会话" title="查询" @click="applyKeyword"><el-icon><Search /></el-icon></button></template></el-input></div>
+            <div class="chat-workspace__search" :title="searchMode === 'messages' ? '搜索聊天记录关键词' : '搜索会话名称、订单号'" data-auto-draft="off"><el-input v-model="keyword" clearable :placeholder="searchPlaceholder" @keyup.enter="applyKeyword"><template #prepend><el-select v-model="searchMode" class="chat-search-mode" popper-class="chat-search-mode-options" aria-label="搜索范围"><el-option label="群聊" value="sessions" /><el-option label="私聊" value="direct" /><el-option label="聊天记录" value="messages" /></el-select></template><template #prefix><button type="button" class="chat-search-submit" aria-label="查询会话" title="查询" @click="applyKeyword"><el-icon><Search /></el-icon></button></template></el-input></div>
             <div class="chat-workspace__tabs">
               <el-popover ref="groupPicker" v-model:visible="groupsVisible" title="会话分组筛选" :draft-filter="false" trigger="click" placement="bottom-end" :width="280" popper-class="chat-session-popover">
                 <template #reference><el-button class="chat-workspace__filter" :class="{ 'is-active': tab !== 'all' }" :aria-label="`会话分组 ${currentGroupLabel}`" :title="`分组筛选：${currentGroupLabel}`"><el-icon><Filter /></el-icon><span v-if="tab !== 'all'" class="chat-workspace__filter-dot" aria-hidden="true" /></el-button></template>
@@ -86,7 +86,7 @@
           <div class="chat-workspace__annotation-filters">
             <div class="chat-workspace__annotation-mode" role="group" aria-label="消息范围">
               <button type="button" :aria-pressed="annotationMode === 'group'" :class="{ 'is-active': annotationMode === 'group' }" @click="selectAnnotationMode('group')">群聊</button>
-              <button type="button" :aria-pressed="annotationMode === 'direct'" :class="{ 'is-active': annotationMode === 'direct' }" @click="selectAnnotationMode('direct')">私聊</button>
+              <button type="button" :aria-pressed="annotationMode === 'direct'" :class="{ 'is-active': annotationMode === 'direct' }" @click="selectAnnotationMode('direct')">私聊<span v-if="directUnreadTotal" class="chat-direct-unread-count" role="status" :aria-label="`${directUnreadTotal}条私聊未读消息`" :title="`${directUnreadTotal}条私聊未读消息`">{{directUnreadTotal>99?'99+':directUnreadTotal}}</span></button>
               <button type="button" :aria-pressed="annotationMode === 'mention'" :class="{ 'is-active': annotationMode === 'mention' }" @click="openMentionInbox('mention')" @contextmenu="mentionSortMenu?.open($event)" @keydown.shift.f10="mentionSortMenu?.open($event)">@我</button>
               <button type="button" :aria-pressed="annotationMode === 'mention-all'" :class="{ 'is-active': annotationMode === 'mention-all' }" @click="openMentionInbox('mention-all')" @contextmenu="mentionSortMenu?.open($event)" @keydown.shift.f10="mentionSortMenu?.open($event)">@所有人</button>
             </div>
@@ -96,20 +96,21 @@
           <ChatSessionFolderTree ref="folderTreeRef" :compact="mobile" v-if="annotationMode !== 'direct'" :selected="privateFolder ? 'personal:root' : selectedFolder" @personal-select="selectPrivateFolder" :active="active" :sessions="allMentionSessions" :can-locate="canLocateActive" :locate-title="locateActiveTitle" @select="selectFolder" @unread="openFolderUnread" @changed="emit('categories-changed')" @browse-annotation="annotationPickerVisible = true" @open-conversation="emit('open', $event)" @locate-active="locateActiveConversation" />
           <div class="chat-session-bottom-target" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'bottom')">拖到这里，放回分组下方</div>
           <Teleport :to="middleHost || 'body'" :disabled="!middleList || !middleHost">
-          <section class="chat-session-panel" aria-label="会话列表区域">
-          <div v-if="!narrow && !mobile" class="chat-session-panel__grip" draggable="true" @dragstart="startSessionPanelDrag" @dragend="panelDragging = false" title="拖到分组与聊天之间，或拖回分组下方">
+          <section class="chat-session-panel" :class="{'chat-session-panel--direct':annotationMode==='direct'}" :aria-label="annotationMode==='direct'?'私聊列表区域':'群聊列表区域'">
+          <div v-if="!narrow && !mobile && annotationMode!=='direct'" class="chat-session-panel__grip" draggable="true" @dragstart="startSessionPanelDrag" @dragend="panelDragging = false" title="拖到分组与聊天之间，或拖回分组下方">
             <span>⠿</span><button type="button" @click="setPanelPlacement(middleList ? 'bottom' : 'middle')">{{ middleList ? '移回下方' : '移至中间' }}</button>
           </div>
-          <div class="chat-workspace__recent-closed" role="group" aria-label="会话列表范围">
+          <div v-if="annotationMode!=='direct'" class="chat-workspace__recent-closed" role="group" aria-label="会话列表范围">
             <el-button text size="small" :type="sessionScope === 'all' ? 'primary' : ''" :aria-pressed="sessionScope === 'all'" @click="setSessionScope('all')">全部群聊</el-button>
-            <el-button text size="small" :type="sessionScope === 'recent' ? 'primary' : ''" :aria-pressed="sessionScope === 'recent'" @click="setSessionScope('recent')">近期会话</el-button>
+            <el-button text size="small" :type="sessionScope === 'recent' ? 'primary' : ''" :aria-pressed="sessionScope === 'recent'" @click="setSessionScope('recent')">近期群聊</el-button>
             <el-button text size="small" :type="sessionScope === 'favorites' ? 'primary' : ''" :aria-pressed="sessionScope === 'favorites'" :title="`收藏夹（${favoriteSessions.length}）`" @click="setSessionScope('favorites')">收藏夹</el-button>
             <el-button text size="small" :type="sessionScope === 'mine' ? 'primary' : ''" :aria-pressed="sessionScope === 'mine'" @click="setSessionScope('mine')">我的项目</el-button>
             <el-button text size="small" :type="sessionScope === 'closed' ? 'primary' : ''" :aria-pressed="sessionScope === 'closed'" :title="`最近关闭（${recentInFolder.length}）`" @click="setSessionScope('closed')">最近关闭</el-button>
           </div>
+          <div v-if="annotationMode==='direct'" class="chat-direct-list-heading">私聊 · {{visibleSessions.length}} 个</div>
           <p v-if="error" class="chat-workspace__error" role="alert">{{ error }} <el-button link @click="emit('retry')">重试</el-button></p>
           <div ref="sessionList" class="chat-workspace__list" @contextmenu="annotationMentionView && mentionSortMenu?.open($event)" @keydown.shift.f10="annotationMentionView && mentionSortMenu?.open($event)">
-            <ChatSessionHistory v-if="!privateFolder && (['all','mine'].includes(sessionScope) || appliedKeyword) && searchMode === 'sessions' && !annotationMentionView && !showMentions" :mine="sessionScope === 'mine'" :preferences-revision="directoryPreferencesRevision" :keyword="appliedKeyword" :revision="searchRevision" :active="active && pane === 'messages'" :sessions="sessions" :active-key="activeKey" @open="emit('open', $event)" @select="emit('select', $event)" @locate="locateSessionInFolders" @menu="({ event, session }) => openSessionMenu(event, session)" /><ChatMessageSearchResults v-else-if="searchMode === 'messages'" :keyword="appliedKeyword" :revision="searchRevision" @locate="emit('locate-mention', $event)" /><ChatMentionInbox v-else-if="showMentions" :keyword="appliedKeyword" :filters="mentionFilters" :active="pane === 'messages'" @total="filteredMentionTotal = $event" @locate="emit('locate-mention', $event)" />
+            <ChatSessionHistory v-if="annotationMode!=='direct' && !privateFolder && (['all','mine'].includes(sessionScope) || appliedKeyword) && searchMode === 'sessions' && !annotationMentionView && !showMentions" :mine="sessionScope === 'mine'" :preferences-revision="directoryPreferencesRevision" :keyword="appliedKeyword" :revision="searchRevision" :active="active && pane === 'messages'" :sessions="sessions" :active-key="activeKey" @open="emit('open', $event)" @select="emit('select', $event)" @locate="locateSessionInFolders" @menu="({ event, session }) => openSessionMenu(event, session)" /><ChatMessageSearchResults v-else-if="searchMode === 'messages'" :keyword="appliedKeyword" :revision="searchRevision" @locate="emit('locate-mention', $event)" /><ChatMentionInbox v-else-if="showMentions" :keyword="appliedKeyword" :filters="mentionFilters" :active="pane === 'messages'" @total="filteredMentionTotal = $event" @locate="emit('locate-mention', $event)" />
             <section v-else-if="sessionScope === 'favorites'" class="chat-inline-scope" aria-label="收藏夹">
               <p class="chat-inline-scope__status" role="status">收藏夹 · {{ favoriteSessions.length }} 个会话</p>
               <el-empty v-if="!favoriteSessions.length" description="在会话列表右键或点击 ⋯ 选择“收藏”，即可把常用群聊保存到这里" :image-size="48" />
@@ -194,7 +195,7 @@
           </div>
           <ChatListPagination v-if="searchMode === 'sessions' && !showMentions && sessionScope === 'favorites' && !appliedKeyword" v-model:page="favoritePage" v-model:page-size="favoritePageSize" :total="favoriteSessions.length" />
           <ChatListPagination v-else-if="searchMode === 'sessions' && !showMentions && sessionScope === 'closed' && !appliedKeyword" v-model:page="closedPage" v-model:page-size="closedPageSize" :total="recentInFolder.length" />
-          <ChatListPagination v-else-if="searchMode === 'sessions' && !showMentions && (privateFolder || annotationMentionView || (sessionScope === 'recent' && !appliedKeyword))" v-model:page="sessionPage" v-model:page-size="sessionPageSize" :total="visibleSessions.length" />
+          <ChatListPagination v-else-if="searchMode !== 'messages' && !showMentions && (annotationMode === 'direct' || privateFolder || annotationMentionView || (sessionScope === 'recent' && !appliedKeyword))" v-model:page="sessionPage" v-model:page-size="sessionPageSize" :total="visibleSessions.length" />
           </section>
           </Teleport>
         </template>
@@ -260,7 +261,7 @@ import ChatInlineNameEditor from './ChatInlineNameEditor.vue'
 import { canStartChatNameEditing } from '@/composables/useChatNameEditing'
 import ChatMentionSortMenu from './ChatMentionSortMenu.vue'
 import { compareMentionSessions, latestMentionAt } from '@/utils/chatMentionSort'
-import { groupSessionList, sessionListKey, mentionUnreadCount, sessionUnreadSignal, hasUnreadSession, firstUnreadMentionSession, compareSessionActivity } from '@/utils/chatSessionList'
+import { groupSessionList, sessionListKey, directUnreadCount, mentionUnreadCount, sessionUnreadSignal, hasUnreadSession, firstUnreadMentionSession, compareSessionActivity } from '@/utils/chatSessionList'
 import {chatGroupStyle,chatAvatarStyle} from '@/utils/chatGroupColors'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 
@@ -389,6 +390,7 @@ function mobileSelectPane(key) {
 }
 const mentionTotal = computed(() => props.messageNotificationTotal ?? mentionUnreadCount(allMentionSessions.value))
 const messageBadgeTotal = computed(() => mentionTotal.value)
+const directUnreadTotal=computed(()=>directUnreadCount([...props.sessions,...props.searchSessions]))
 const notificationBadgeTotal = computed(() => notificationFeed.unread.value)
 function openFolderUnread(id){
  pane.value='messages';selectedFolder.value=id;tab.value='all';annotationMode.value='mention';keyword.value='';applyKeyword();
@@ -463,7 +465,8 @@ watch(panelDragging, value => emit('session-panel-dragging', value))
 const panelStorageKey = `xinshi.chatSessionPanel.${localStorage.getItem('user_id') || 'anonymous'}`
 const panelPlacement = ref('bottom')
 try { if (localStorage.getItem(panelStorageKey) === 'middle') panelPlacement.value = 'middle' } catch { /* 使用默认位置。 */ }
-const middleList = computed(() => panelPlacement.value === 'middle' && !props.narrow && !props.mobile && pane.value === 'messages')
+const annotationMode = ref('group')
+const middleList = computed(() => annotationMode.value !== 'direct' && panelPlacement.value === 'middle' && !props.narrow && !props.mobile && pane.value === 'messages')
 watch([middleList,middleWidth], ([value,width]) => emit('session-panel-width', value ? width : 0), { immediate: true })
 function setPanelPlacement(value) {
   panelPlacement.value = value; panelDragging.value = false
@@ -485,7 +488,7 @@ function dropSessionPanel(event, placement) {
 function setSessionScope(scope) {
   privateFolder.value=null
   sessionScope.value = scope
-  if (['all', 'mine', 'favorites', 'closed'].includes(scope)) {
+  if (['all', 'recent', 'mine', 'favorites', 'closed'].includes(scope)) {
     annotationMode.value = 'group'
     tab.value = 'all'
     if (scope !== 'closed') selectedFolder.value = ''
@@ -621,7 +624,7 @@ const activeColorSession = computed(()=>props.sessions.find(row=>row.key===props
 const searchMode = ref('sessions'), searchRevision = ref(0)
 useFilterSession("components/chat/ChatWorkspace.vue", { searchMode })
 
-const searchPlaceholder = computed(() => searchMode.value === 'messages' ? '关键词' : '名称/单号')
+const searchPlaceholder = computed(() => searchMode.value === 'messages' ? '关键词' : searchMode.value === 'direct' ? '姓名/私聊内容' : '名称/单号')
 watch(selectedFolder, value => { try { localStorage.setItem(folderStorageKey, value) } catch { /* 本次选择仍生效。 */ } })
 watch(() => [categories.loaded, ...folderNodes.value.map(row => row.id)], ([loaded]) => { if (loaded && selectedFolder.value && !folderNodes.value.some(row => row.id === selectedFolder.value)) selectedFolder.value = categories.items.find(row => row.id === selectedFolder.value)?.parentKey === resourceFolderId ? resourceFolderId : '' }, { immediate: true })
 function selectFilterGroup(key) {
@@ -634,6 +637,7 @@ function selectAnnotationMode(mode) {
   privateFolder.value = null
   annotationMode.value = mode
   sessionScope.value = 'recent'
+  if(mode==='direct'||mode==='group'){searchMode.value=mode==='direct'?'direct':'sessions';tab.value='all';selectedFolder.value=''}
 }
 function selectFolder(id) {
   pendingContextFolder = ''
@@ -672,7 +676,7 @@ const personalUnread = session => (Number(session.mentionUnread) || 0) > (Number
 function openFolderConversation(session) { pendingContextFolder = ''; pane.value = 'messages'; annotationMode.value = 'group'; tab.value = 'all'; selectedMentionSender.value = ''; selectedFolder.value = session.projectId; emit('open', session) }
 const mentionSort = ref('time_desc'), mentionSortMenu = ref(null)
 
-const annotationMode = ref('group')
+
 const selectedMentionSender = ref('')
 useFilterSession('components/chat/ChatWorkspace.vue', { mentionSort, annotationMode, selectedMentionSender })
 const filterMentionExpanded = ref(false)
@@ -706,6 +710,8 @@ const showMentions = computed(() => annotationMode.value === 'mention-all' || (a
 const annotationMentionView = computed(() => annotationMode.value === 'mention')
 const filteredMentionTotal = ref(0)
 watch(annotationMode, value => {
+  if(value==='direct' && searchMode.value!=='messages')searchMode.value='direct'
+  else if(value!=='direct' && searchMode.value==='direct')searchMode.value='sessions'
   if (value !== 'mention' && value !== 'mention-all') selectedMentionSender.value = ''
 })
 watch(tab, (key, previous) => {
@@ -750,7 +756,11 @@ watch(keyword, (value) => {
   keywordTimer = window.setTimeout(applyKeyword, 400)
 })
 
-watch(searchMode, () => applyKeyword())
+watch(searchMode, value => {
+  if(value==='direct' && annotationMode.value!=='direct')selectAnnotationMode('direct')
+  else if(value==='sessions' && annotationMode.value==='direct')selectAnnotationMode('group')
+  applyKeyword()
+},{immediate:true})
 watch(pane, (current, previous) => {
   if (previous === 'notifications') void notificationFeed.reset()
   if (previous === 'messages') {
@@ -780,6 +790,8 @@ const sessionDisplayTime = session => annotationMentionView.value ? latestMentio
 const visibleSessions = computed(() => groupSessionList((privateFolder.value ? privateFolder.value.sessions.map(item=>({storageReady:true,...item,...allMentionSessions.value.find(row=>row.key===item.key),opened:item.key===props.activeKey||props.sessions.some(row=>row.key===item.key&&row.opened)})) : appliedKeyword.value ? [...new Map([...props.searchSessions,...props.sessions].map(row=>[row.key,row])).values()] : (annotationMentionView.value || selectedFolder.value) ? allMentionSessions.value : props.sessions).filter((session) => {
   if (!['all', 'annotation', 'direct', 'mention'].includes(tab.value) && !inGroup(session, tab.value)) return false
   const directMode = annotationMode.value === 'direct'
+  if (directMode && session.projectType !== 'direct') return false
+  if (!directMode && annotationMode.value === 'group' && !privateFolder.value && session.projectType === 'direct') return false
   if (annotationMode.value === 'group' && annotationFiltersActive.value && !privateFolder.value) {
     const { mine, statuses } = props.annotationFilters
     if (session.projectType !== 'annotation' || (mine && !session.isProjectManager) ||
@@ -1201,3 +1213,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 
 <style scoped src="./chatSidebar.css" />
 <style scoped>.chat-meeting-notice{color:#dc2626;font-size:11px;margin-right:3px;border:1px solid #fecaca;background:#fff1f2;border-radius:3px;padding:0 2px}</style>
+
+<style scoped>.chat-direct-unread-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;box-sizing:border-box;margin-left:4px;padding:0 4px;border-radius:9px;background:#dc2626;color:#fff;font-size:10px;font-weight:600;line-height:16px;vertical-align:middle;font-variant-numeric:tabular-nums}</style>
+
+<style scoped>.chat-direct-list-heading{flex:none;padding:10px 12px 6px;color:#64748b;font-size:12px}.chat-session-panel--direct{flex:1;min-height:0;border-top:0}.chat-session-panel--direct .chat-workspace__list{flex:1;min-height:0}</style>

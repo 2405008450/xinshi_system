@@ -99,7 +99,7 @@ async def forward_image(origin, request, path):
             await response.aread()
         check_response(response, 200)
         mime = response.headers.get("content-type", "").split(";")[0].lower()
-        if mime not in {"image/png", "image/jpeg", "image/webp"}:
+        if mime not in {"image/png", "image/jpeg", "image/webp", "application/postscript"}:
             raise HTTPException(503, SERVICE_ERROR)
         if int(response.headers.get("content-length", "0")) > MAX_IMAGE_BYTES:
             raise HTTPException(503, SERVICE_ERROR)
@@ -121,6 +121,8 @@ async def forward_image(origin, request, path):
             await close()
 
     result_headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if mime == 'application/postscript':
+        result_headers['Content-Disposition'] = 'attachment; filename="design.ai"'
     if "content-length" in response.headers:
         result_headers["content-length"] = response.headers["content-length"]
     return StreamingResponse(chunks(), media_type=mime, headers=result_headers, background=BackgroundTask(close))

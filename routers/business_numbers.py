@@ -2,7 +2,7 @@ from datetime import date, datetime, time, timedelta
 import re
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from database import get_db
 from routers.auth import get_current_user
 from business_numbering import BusinessNumberLease, BusinessNumberDeletionHistory, allocate, spec, ready, live, history_ready, SPECS
@@ -15,6 +15,48 @@ class Reserve(BaseModel):
     window_id: UUID
     parent_id: UUID | None = None
     business_date: date | None = None
+
+class ProjectDateChange(BaseModel):
+    business_date: date
+    reason: str = Field(min_length=1, max_length=500)
+    expected_order_no: str = Field(min_length=1, max_length=100)
+    expected_updated_at: datetime
+
+@router.get('/project-date/{kind}/{project_id}/history')
+def project_date_history(kind: str, project_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
+    from routers.auth import require_any_permission
+    require_any_permission('projects:read', 'projects:write')(current_user=user, db=db)
+    from project_date_adjustments import history
+    return history(db, kind, project_id)
+
+@router.post('/project-date/{kind}/{project_id}')
+def change_project_date(kind: str, project_id: UUID, payload: ProjectDateChange, db=Depends(get_db), user=Depends(get_current_user)):
+    from routers.auth import require_any_permission, require_permission
+    require_any_permission('projects:write')(current_user=user, db=db)
+    if kind == 'annotation':
+        require_permission('projects:order_no:write')(current_user=user, db=db)
+    if not payload.reason.strip():
+        raise HTTPException(422, '请填写调整原因')
+    from project_date_adjustments import adjust
+    from concurrency import StaleUpdateError
+    from sqlalchemy.exc import IntegrityError
+    from annotation_service import AnnotationOrderNoConflict
+    try:
+        result = adjust(db, kind, project_id, payload.business_date, payload.reason, payload.expected_order_no, payload.expected_updated_at, user)
+        db.commit()
+        return result
+    except StaleUpdateError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, '编号或项目已变化，请重新打开窗口后重试') from exc
+    except AnnotationOrderNoConflict as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise
 
 def history_access(kind,db,user):
     from routers.auth import require_any_permission

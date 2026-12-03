@@ -37,6 +37,18 @@ export function mentionUnreadCount(sessions) {
   return [...counts.values()].reduce((sum, count) => sum + count, 0)
 }
 
+export function directUnreadCount(sessions) {
+  const counts = new Map()
+  for (const row of sessions) {
+    if ((row.projectType || row.kind) !== 'direct') continue
+    const key = row.conversationKey || (row.projectId ? `direct:${row.projectId}` : row.key)
+    if (!key) continue
+    const unread = Number(row.unread)
+    counts.set(key, Math.max(counts.get(key) || 0, Number.isFinite(unread) ? Math.max(0, Math.floor(unread)) : 0))
+  }
+  return [...counts.values()].reduce((sum, count) => sum + count, 0)
+}
+
 export function sessionUnreadSignal(session) {
   const mentions = Math.max(0, Number(session.mentionUnread) || 0)
   return { mentions, ordinary: (Number(session.unread) || 0) > mentions || !!session.manualUnread }

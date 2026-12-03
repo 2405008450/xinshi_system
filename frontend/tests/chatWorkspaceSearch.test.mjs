@@ -50,7 +50,7 @@ test('顶部聊天和左侧消息入口共用打开未读会话逻辑，无未�
   assert.equal(opened, 2)
   assert.equal(pane.value, 'messages')
 })
-function search(folder, keyword) {
+function search(folder, keyword, mode='group') {
   const sessions = [
     { key: 'a', projectType: 'annotation', title: 'AABB', folder: 'annotation' },
     { key: 'b', projectType: 'discussion', title: 'AAA BBB', folder: 'resource' },
@@ -58,17 +58,19 @@ function search(folder, keyword) {
     { key: 'd', projectType: 'direct', title: 'AABB', folder: '' },
   ]
   return runInNewContext(expression + '; visibleSessions.value.map(row => row.key)', {
-    props: { sessions, searchSessions: [] }, allMentionSessions: { value: sessions }, annotationFiltersActive: { value: false }, computed: fn => ({ value: fn() }), annotationMode: { value: 'group' },
+    props: { sessions, searchSessions: [] }, allMentionSessions: { value: sessions }, annotationFiltersActive: { value: false }, computed: fn => ({ value: fn() }), annotationMode: { value: mode },
     selectedFolder: { value: folder }, folderNodes: { value: [] }, tab: { value: 'all' }, annotationMentionView: { value: false },
     appliedKeyword: { value: keyword }, compareSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0,
     sessionMatchesFolder: (session, id) => !id || session.folder === id,
   })
 }
-test('关键词执行全局多关键词 AND 搜索；清空后恢复当前分组与群聊筛选', () => {
-  assert.deepEqual(Array.from(search('annotation', 'AA BB')), ['a', 'b', 'd'])
-  assert.deepEqual(Array.from(search('resource', 'AA BB')), ['a', 'b', 'd'])
-  assert.deepEqual(Array.from(search('', 'AA BB')), ['a', 'b', 'd'])
+test('群聊关键词跨分组 AND 搜索但排除私聊；清空后恢复当前分组', () => {
+  assert.deepEqual(Array.from(search('annotation', 'AA BB')), ['a', 'b'])
+  assert.deepEqual(Array.from(search('resource', 'AA BB')), ['a', 'b'])
+  assert.deepEqual(Array.from(search('', 'AA BB')), ['a', 'b'])
   assert.deepEqual(Array.from(search('annotation', '')), ['a', 'c'])
+  assert.deepEqual(Array.from(search('', 'AA BB', 'direct')), ['d'])
+  assert.deepEqual(Array.from(search('', '', 'direct')), ['d'])
 })
 
 test('通讯录发消息后切换消息单聊，清空原分组和搜索，仅显示单聊联系人', () => {

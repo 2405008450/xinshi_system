@@ -229,7 +229,7 @@ async def read_content_image(section_id: UUID, image_id: UUID, request: Request,
         path = attachment_path(row.storage_name)
         if not path.is_file():
             raise HTTPException(status_code=404, detail="正文图片文件不存在")
-        return FileResponse(path, media_type=row.content_type, headers={
+        return FileResponse(path, media_type=row.content_type, filename=row.original_name if row.content_type=='application/postscript' else None, headers={
             "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
         })
     return await run_in_threadpool(work)

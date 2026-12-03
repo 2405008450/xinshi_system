@@ -6,10 +6,11 @@
         <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
       </label>
+      <label title="AI设计文件最大20MB，上传后以附件下载"><span>上传AI文件</span><input type="file" accept=".ai" multiple :disabled="uploading" aria-label="上传AI文件" @change="choose" /></label>
       <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '在输入框按 Ctrl+V 粘贴截图；聊天截图保留30天' : '在输入框按 Ctrl+V 粘贴截图，长期保存' }}</small>
       <small v-if="uploadHelp" class="app-screenshot-upload-help">{{ uploadHelp }}</small>
     </div>
-    <small v-if="enabled && ids.length && !allowInvoiceFiles" class="app-screenshot-position">▧ 截图占位</small>
+    <small v-if="enabled && ids.length && !allowInvoiceFiles" class="app-screenshot-position">▧ 截图／附件占位</small>
     <ScreenshotText v-if="enabled && ids.length" :text="String(modelValue||'')" :show-text="!allowInvoiceFiles" :removable="!readonly&&!uploading"
       :invoice-drag="allowInvoiceFiles" :invoice-order-no="invoiceOrderNo" @remove="remove" />
     <small v-if="allowInvoiceFiles && ids.length" class="invoice-drag-help">拖动附件到其他订单的发票上传区。{{desktopInvoiceDrag?'点击「准备拖出」后，可拖到桌面、微信或企微。':'可下载附件，再从下载文件夹拖到桌面、微信或企微。'}}</small>
@@ -25,6 +26,7 @@ import 'element-plus/es/components/input/style/css'
 import { insertScreenshot, invoiceDragType, screenshotEditorText, screenshotIds, screenshotMarker, screenshotParts, updateScreenshotText } from '@/utils/screenshotReferences'
 import { registerScreenshotUpload } from '@/utils/screenshotUploads'
 import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
+import {isIllustratorFile} from '@/utils/illustratorFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
 const props=defineProps({modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
@@ -76,9 +78,9 @@ async function add(files) {
   emit('uploading-change', true)
   let complete, savedValue
   registerScreenshotUpload(root.value, new Promise(resolve => { complete = resolve }))
-  const limitMessage = props.allowInvoiceFiles ? '每个编辑框最多9个附件' : '每个编辑框最多9张截图'
+  const limitMessage = '每个编辑框最多9个截图或附件'
   try {
-    const {uploadEditorScreenshot, uploadInvoiceFile} = await import('@/utils/uploadEditorScreenshot')
+    const {uploadEditorScreenshot, uploadInvoiceFile, uploadEditorDesignFile} = await import('@/utils/uploadEditorScreenshot')
     for (const file of pendingFiles) {
       if (disposed) return
       if (ids.value.length >= props.screenshotLimit) throw new Error(limitMessage)
@@ -87,7 +89,7 @@ async function add(files) {
       }
       const extension = invoiceFileExtension(file)
       const currentValue = props.modelValue
-      const attachment = extension
+      const attachment = isIllustratorFile(file) ? await uploadEditorDesignFile(file,chat.value?'chat':'business') : extension
         ? await uploadInvoiceFile(file, extension, props.invoiceRequestId)
         : await uploadEditorScreenshot(file, chat.value ? 'chat' : 'business')
       if (disposed || props.modelValue !== currentValue) return
@@ -113,13 +115,13 @@ async function add(files) {
     complete(!error.value)
   }
 }
-function paste(event){if(!enabled.value||readonly.value)return;const files=clipboardScreenshotFiles(event.clipboardData);if(files.length){event.preventDefault();event.stopPropagation();void add(files)}}
+function paste(event){if(!enabled.value||readonly.value)return;const files=clipboardScreenshotFiles(event.clipboardData);files.push(...Array.from(event.clipboardData?.files||[]).filter(isIllustratorFile));if(files.length){event.preventDefault();event.stopPropagation();void add(files)}}
 async function drop(event) {
   if (!enabled.value) return
   const dropped = Array.from(event.dataTransfer?.files || [])
   const internalInvoice = event.dataTransfer?.getData(invoiceDragType)
   if (!dropped.length && !internalInvoice) return
-  const files = dropped.filter(file => file.type.startsWith('image/') || invoiceFileExtension(file))
+  const files = dropped.filter(file => file.type.startsWith('image/') || isIllustratorFile(file) || invoiceFileExtension(file))
   if (!files.length && !props.allowInvoiceFiles) return
   event.preventDefault()
   event.stopPropagation()

@@ -126,6 +126,19 @@ def validate_tokens(db):
 
 def allocate(db, scope, prefix, minimum=1, width=3):
     """先回收未落库的已释放/过期编号，再追加流水；每次占用使用新凭证。"""
+    if scope in ('translation', 'interpretation', 'annotation', 'recruitment') and not getattr(db, 'info', {}).get('number_reserve'):
+        changes = getattr(db, 'info', {}).get('project_date_adjustments', '[]')
+        try:
+            from datetime import date
+            from urllib.parse import unquote
+            values = json.loads(unquote(changes))
+            if values:
+                day = date.fromisoformat(values[-1]['to_date'])
+                if not 2000 <= day.year <= 2099:
+                    raise ValueError()
+                prefix = f'{prefix.split("-", 1)[0]}-{day:%y%m%d}-'
+        except (ValueError, TypeError, KeyError, IndexError):
+            raise HTTPException(422, '项目日期调整记录无效')
     if not ready(db):
         if getattr(db, 'info', {}).get('number_reserve'):
             raise HTTPException(503, '业务编号占用表尚未初始化')

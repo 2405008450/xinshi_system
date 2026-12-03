@@ -125,10 +125,10 @@
           :fetch-suggestions="fetchFieldSuggestions"
           @select="locateDialogField"
           @clear="clearFieldSearch"
-        />
+        ><template #tools><ProjectDateAdjustment kind="recruitment" :model="form" :disabled="!canWrite || saving" @adjusted="form.id && fetchData()" /></template></DialogFieldSearchHeader>
       </template>
       <div ref="editorBodyRef" class="editor-body unified-editor-body">
-        <AppForm number-scope="recruitment" number-field="orderNo" :number-active="editorVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="124px" class="recruitment-form">
+        <AppForm number-scope="recruitment" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="editorVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="124px" class="recruitment-form">
           <div class="form-section unified-form-section project-key-fields unified-key-fields"><div class="project-key-fields__header unified-section-header"><div><h3>关键必填信息</h3><p>请优先完成以下内容，再补充其余项目资料。</p></div><el-tag type="danger" effect="plain">请完成必填项</el-tag></div>
             <el-row :gutter="16" class="project-client-identity-row"><el-col :xs="24" :md="8"><el-form-item label="客户简称" show-sub-client prop="clientShortName" data-field-key="clientShortName">
                   <div class="client-autocomplete-field">
@@ -361,6 +361,7 @@
 </template>
 
 <script setup>
+import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -589,7 +590,7 @@ const clearAdvanced = () => { resetFilterModel(searchForm,recruitmentAdvancedFil
 const handlePageChange = () => { exitDeleteMode(); fetchData() }
 const handleSizeChange = () => { exitDeleteMode(); pagination.page=1; fetchData() }
 
-const emptyForm = () => ({...emptyProjectContactDetails(),id:'',orderNo:'',projectName:'',jobDescription:'',positionTitle:'',headcountMin:null,headcountMax:null,projectStatus:'pending_setup',clientId:'',subClientId:'',parentClientShortName:'',subClientName:'',clientSelection:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',contactName:'',customerOrderNo:'',clientManagerId:localStorage.getItem('user_id')||'',clientManagerChangeReason:'',managerContact:'',targetOnboardType:'date',targetOnboardDate:'',employmentRange:[],workLocation:'',serviceFeeType:'',serviceFeeCurrency:'CNY',serviceFeeAmount:null,taxPrices:taxPriceForm(),serviceFeeRate:null,serviceFeeMultiplier:null,serviceFeeNote:'',customerConsultationTime:'',customerConfirmationTime:'',projectPath:'',quotationPath:'',contractPath:'',remarks:'',subjectPrefix:'',emailSubjectPreview:'',socialPostRequest:'',resourceRequest:'',languageDirections:[],roleAssignments:[]})
+const emptyForm = () => ({...emptyProjectContactDetails(),id:'',orderNo:'', projectDate:'', projectDateAdjustments:[],projectName:'',jobDescription:'',positionTitle:'',headcountMin:null,headcountMax:null,projectStatus:'pending_setup',clientId:'',subClientId:'',parentClientShortName:'',subClientName:'',clientSelection:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',contactName:'',customerOrderNo:'',clientManagerId:localStorage.getItem('user_id')||'',clientManagerChangeReason:'',managerContact:'',targetOnboardType:'date',targetOnboardDate:'',employmentRange:[],workLocation:'',serviceFeeType:'',serviceFeeCurrency:'CNY',serviceFeeAmount:null,taxPrices:taxPriceForm(),serviceFeeRate:null,serviceFeeMultiplier:null,serviceFeeNote:'',customerConsultationTime:'',customerConfirmationTime:'',projectPath:'',quotationPath:'',contractPath:'',remarks:'',subjectPrefix:'',emailSubjectPreview:'',socialPostRequest:'',resourceRequest:'',languageDirections:[],roleAssignments:[]})
 const form = reactive(emptyForm()); const formRef=ref(); const editorBodyRef=ref(); const editorVisible=ref(false); const jobDescriptionEditorVisible=ref(false); const saving=ref(false); const nameLoading=ref(false); const nameManuallyEdited=ref(false); const editorTitle=computed(()=>form.id?'编辑招聘项目':'新增招聘项目')
 const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({ namespace:'recruitment-project', form, createDefault:emptyForm, formRef, applyDraft:(draft)=>{Object.assign(form,emptyForm(),draft);nameManuallyEdited.value=Boolean(draft.projectName)} })
 const showManagerContactInput=computed(() => !form.clientId && Boolean(form.clientShortName?.trim() || form.clientName?.trim()))
@@ -686,7 +687,7 @@ const generateEmailSubject = () => {
 }
 const {pendingReportId,requireReport,completeReport}=useProjectCreationReport('recruitment')
 const requestCancellationReason=async()=>{try{const result=await ElMessageBox.prompt('请填写项目取消原因','项目取消',{inputType:'textarea',inputValidator:value=>!!String(value||'').trim()||'请填写取消原因',closeOnClickModal:false});return result.value.trim()}catch{return null}}
-const saveProject = async (sendAfterSave=false,emergency=false,sendChat=false) => { if(!formRef.value||submitLocked)return; submitLocked=true; const valid=await formRef.value.validate().catch(()=>false); if(!valid){ submitLocked=false; return } saving.value=true; try { const payload=buildPayload(); if(form.projectStatus==='cancelled'&&(!form.id||activeProject.value?.projectStatus!=='cancelled')){const note=await requestCancellationReason();if(note==null)return;payload.cancellationReason=note} const wasNew=!form.id; const saved=form.id?await updateRecruitmentProject(form.id,payload):await createRecruitmentProject(payload); if(wasNew)requireReport(saved); ElMessage.success(form.id?'招聘项目已更新':'招聘项目已创建'); clearDraft(); editorVisible.value=false; if(sendChat||sendAfterSave)await sendConversation(saved?.id||form.id,emergency);  fetchData() } catch(error){
+const saveProject = async (sendAfterSave=false,emergency=false,sendChat=false) => { if(!formRef.value||submitLocked)return; submitLocked=true; const valid=await formRef.value.validate().catch(()=>false); if(!valid){ submitLocked=false; return } saving.value=true; try { const payload=buildPayload(); if(form.projectStatus==='cancelled'&&(!form.id||activeProject.value?.projectStatus!=='cancelled')){const note=await requestCancellationReason();if(note==null)return;payload.cancellationReason=note} const wasNew=!form.id; const saved=form.id?await updateRecruitmentProject(form.id,payload):await createRecruitmentProject({...payload,project_date_window_order_no:form.orderNo}); if(wasNew)requireReport(saved); ElMessage.success(form.id?'招聘项目已更新':'招聘项目已创建'); clearDraft(); editorVisible.value=false; if(sendChat||sendAfterSave)await sendConversation(saved?.id||form.id,emergency);  fetchData() } catch(error){
         await formRef.value?.applyServerErrors(error)
 ElMessage.error(error?.detail||'保存失败')} finally{saving.value=false;submitLocked=false} }
 const setProjectStatusSaving=(id,saving)=>{const next=new Set(projectStatusSavingIds.value);if(saving)next.add(id);else next.delete(id);projectStatusSavingIds.value=next}

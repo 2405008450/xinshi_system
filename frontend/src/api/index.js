@@ -33,6 +33,11 @@ api.interceptors.request.use(
   async config => {
     config.windowUnsavedSubmission=captureUnsavedSave(config)
     numberLeaseHeaders(config)
+    if(String(config.method).toLowerCase()==='post'&&/^\/projects\/(translation|interpretation|annotation|recruitment)\/?$/.test(String(config.url))){
+      const {projectDateDraftHeaders}=await import('@/utils/projectDateDrafts')
+      projectDateDraftHeaders(config)
+    }
+    if(config.data&&typeof config.data==='object')delete config.data.project_date_window_order_no
     if(!config.skipDraftSubmit&&['post','put','patch','delete'].includes(String(config.method).toLowerCase()))config.autoDraftSubmission=draftSubmitSnapshot(config.url)
     const token = localStorage.getItem('token')
     if (token) {

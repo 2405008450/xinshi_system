@@ -3357,3 +3357,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 ### 项目日期调整（2026-12-03）
 
 复用 `project_operation_audit`，不新增表或列。`operation_type=order_no_change`、`operation_source=project_date_adjustment`；`previous_order_no`、`order_no` 保存前后订单号，`change_reason` 保存必填原因，操作人快照由登录账号带入，`occurred_at` 由服务端按 UTC+8 生成。`project_snapshot` 增加 `previous_project_date`、`project_date`（YYYY-MM-DD）、`root_project_id`，母订单调整时记录 `renamed_children` 的 ID 及前后编号；新增前调整使用 `adjusted_before_create=true`，随创建事务入库。项目日期取订单号日期，不改写实际 `created_at`。旧母订单号通过现有编号占用表保留，防止被后续项目重复使用。
+
+### AI设计附件支持（2026-12-03）
+
+复用现有附件与编辑引用表，不新增表或列。`editor_screenshot_blob.content_type` 支持 `application/postscript` 保存 `.ai` 文件原始字节，最大20MB；AI附件不按位图解码、压缩或生成缩略图。PDF兼容AI采用包含MIME类型的去重键，避免与PDF发票混淆。编辑区继续使用原有签名引用与访问授权；AI内容以下载附件显示。会话、栏目、交接和开发笔记的AI附件沿用各自原有归属及访问权限。

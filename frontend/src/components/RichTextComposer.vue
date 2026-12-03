@@ -37,6 +37,7 @@
       <el-button size="small" @click="editor.chain().focus().undo().run()">撤销</el-button>
       <el-button size="small" @click="editor.chain().focus().redo().run()">重做</el-button>
       <label v-if="imageApi" class="rich-editor__upload">插入截图<input type="file" accept="image/png,image/jpeg,image/webp" multiple :disabled="imageUploading||disabled" @change="chooseImages" /></label>
+      <label v-if="imageApi" class="rich-editor__upload" title="AI设计文件最大20MB，上传后以附件下载">上传AI文件<input type="file" accept=".ai" multiple :disabled="imageUploading||disabled" aria-label="上传AI文件" @change="chooseDesignFiles" /></label>
       <span v-if="imageApi" class="rich-editor__color-label" role="status">{{ imageUploading ? '图片上传中，请稍候…' : chatScreenshots ? '聊天截图保留30天' : props.imageApi?'支持粘贴截图及图片（PNG、JPEG、WebP，单张最多20MB）':'支持粘贴截图，长期保存（单张最多10MB）' }}</span>
     </fieldset>
     <EditorContent :editor="editor" class="rich-editor__content" />
@@ -56,6 +57,8 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import '@/styles/rich-text-images.css'
 import { chatScreenshotImageApi, screenshotImageApi } from '@/utils/screenshotImageApi'
 import { registerScreenshotUpload } from '@/utils/screenshotUploads'
+import {isIllustratorFile,checkIllustratorFile} from '@/utils/illustratorFiles'
+import {chatClipboardFiles} from '@/utils/chatFileTypes'
 
 const props = defineProps({
   modelValue: { type: Object, default: null },
@@ -122,6 +125,8 @@ function markImagesSaved(document) {
 function handleImagePaste(view, event) {
   if (!imageApi.value) return false
   if (imageUploading.value || props.disabled) { event.preventDefault(); return true }
+    const designFiles=chatClipboardFiles(event.clipboardData)
+    if(designFiles.some(isIllustratorFile)){event.preventDefault();void addDesignFiles(designFiles.filter(file=>isIllustratorFile(file)||file.type.startsWith('image/')));return true}
   const tokens = clipboardImageTokens(event.clipboardData)
   if (!tokens) return false
   event.preventDefault()
@@ -173,6 +178,18 @@ function addScreenshots(files) {
   if (files.length && editor.value) handleImagePaste(editor.value.view, { clipboardData: { files, getData: () => '' }, preventDefault() {} })
 }
 function chooseImages(event){const files=Array.from(event.target.files||[]);event.target.value='';addScreenshots(files)}
+async function addDesignFiles(files){
+  if(imageUploading.value||props.disabled||!imageApi.value||!editor.value)return
+  setUploading(true)
+  try{for(const file of files){
+    if(isIllustratorFile(file))checkIllustratorFile(file)
+    const saved=await imageApi.value.upload(props.imageSectionId,file)
+    if(disposed)return
+    uploadedImages.set(saved.id,{sectionId:props.imageSectionId,src:saved.src})
+    editor.value.chain().focus().setImage({src:saved.src,alt:file.name.slice(0,255),title:file.name.slice(0,255)}).run()
+  }}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'附件上传失败'))}finally{if(!disposed)setUploading(false)}
+}
+function chooseDesignFiles(event){const files=Array.from(event.target.files||[]);event.target.value='';void addDesignFiles(files)}
 
 const editor = useEditor({
   content: (props.enableLinks ? linkifyDocument(props.modelValue) : props.modelValue) || emptyDocument(),
@@ -188,7 +205,7 @@ const editor = useEditor({
   ],
   editorProps: {
     handleDOMEvents: { paste: handleImagePaste },
-    handleDrop: (view,event) => {const files=Array.from(event.dataTransfer?.files||[]).filter(file=>file.type.startsWith('image/'));return files.length&&imageApi.value?handleImagePaste(view,{clipboardData:{files,getData:()=>''},preventDefault:()=>event.preventDefault()}):false},
+    handleDrop: (view,event) => {const files=Array.from(event.dataTransfer?.files||[]).filter(file=>file.type.startsWith('image/')||isIllustratorFile(file));if(files.some(isIllustratorFile)&&imageApi.value){event.preventDefault();void addDesignFiles(files);return true}return files.length&&imageApi.value?handleImagePaste(view,{clipboardData:{files,getData:()=>''},preventDefault:()=>event.preventDefault()}):false},
     handleClick: (view, pos, event) => props.enableLinks ? handleWebLinkClick(view, pos, event) : false,
     handlePaste: (view, event, slice) => props.plainTextPaste
       ? pasteWithoutFormatting(view, event, slice)

@@ -98,7 +98,12 @@ def _save_image(db: Session, section_id: UUID, upload: UploadFile, user_id: UUID
         expired = expired_drafts(db, section)
         if image_rows(db, section_id).count() - len(expired) >= MAX_IMAGES_PER_SECTION:
             raise HTTPException(status_code=400, detail="每个栏目最多保存50张正文图片，请先移除不需要的图片并保存")
-        normalized, mime, extension = normalize_image(bytes(content), upload.content_type or "")
+        if str(upload.filename or '').lower().endswith('.ai'):
+            if not content or len(content)>MAX_IMAGE_BYTES:
+                raise HTTPException(422, 'AI文件不能为空，且不能超过20MB')
+            normalized, mime, extension = bytes(content), 'application/postscript', '.ai'
+        else:
+            normalized, mime, extension = normalize_image(bytes(content), upload.content_type or "")
         name = (upload.filename or "粘贴图片").replace("\\", "/").rsplit("/", 1)[-1]
         name = "".join(c for c in name if ord(c) >= 32 and ord(c) != 127)[:240] or "粘贴图片"
         name = name.rsplit(".", 1)[0] + extension

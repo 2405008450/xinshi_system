@@ -63,6 +63,9 @@ def record_project_operation(
         project_snapshot=project_snapshot,
     )
     db.add(row)
+    if operation_type == 'create' and operation_source == 'project_form':
+        from project_date_adjustments import record_draft_adjustments
+        record_draft_adjustments(db, project, project_type, actor_user_id)
     return row
 
 

@@ -312,13 +312,15 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
 
 
 @router.get('/project/{target}/export/{board_id}')
-def export(target:UUID,board_id:str,format:Literal['excel','pdf']='excel',db=Depends(get_db),user=Depends(get_current_user),amount_decimals:int=Query(2,ge=0,le=6)):
+def export(target:UUID,board_id:str,format:Literal['excel','pdf']='excel',db=Depends(get_db),user=Depends(get_current_user),amount_decimals:int=Query(2,ge=0,le=6),expected_stamp:bool=False):
     finance.permission(db,user,'project')
     *_,ws,group,mode=context(db,target)
     board=next((item for item in ws['boards'] if item['id']==board_id and item['group'].startswith(MODULE.get()+':')),None)
     if not board:raise HTTPException(404,'单据不存在')
     statement=rendered(board)['statement']
     if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
+    from customer_statements import ensure_export_stamp
+    ensure_export_stamp(statement,expected_stamp)
     if format=='pdf':
         from statement_pdf import pdf_bytes
         return Response(pdf_bytes([statement]),media_type='application/pdf')

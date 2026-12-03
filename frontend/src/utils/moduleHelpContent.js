@@ -4,6 +4,8 @@ import {recruitmentSalaryHelpSection,translationDeadlineHelpSection} from './nov
 import {dec01ModuleHelp} from './dec01HelpContent.js'
 import {collapsibleHintsHelp} from './collapsibleHintsHelp.js'
 import {filterSessionHelp} from './filterSessionHelp.js'
+import {projectDateHelp} from './projectDateHelp.js'
+import {aiFileHelp} from './aiFileHelp.js'
 import {paginationHelpSection,consultationFollowUpHelpSection,consultationAnalysisHelpSection,chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection,invoiceTaxHelpSection,interpreterPricingHelpSection} from './nov30HelpContent.js'
 // 模块帮助按完整业务流程组织，不以某次版本变更作为章节。
 export const moduleHelpProfiles=[
@@ -60,5 +62,5 @@ export function buildModuleHelp(path,title,context={}){
  if(/口译/.test(currentTitle)&&!/interpretation/.test(path))sections.push(interpreterPricingHelpSection)
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(recruitmentSalaryHelpSection)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
- return [filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
+ return [aiFileHelp,...(/translation|interpretation|annotation|recruitment|project/.test(path)||/笔译|口译|标注|招聘/.test(currentTitle)?[projectDateHelp]:[]),filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
 }

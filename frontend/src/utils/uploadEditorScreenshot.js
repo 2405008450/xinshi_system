@@ -1,5 +1,14 @@
 import api from '@/api'
 import { screenshotIds } from './screenshotReferences'
+import {checkIllustratorFile} from './illustratorFiles'
+
+export async function uploadEditorDesignFile(file, retention='business', options={}) {
+  checkIllustratorFile(file)
+  const owner=localStorage.getItem('token'),data=new FormData();data.append('file',file);data.append('retention',retention)
+  const result=await api.post('/editor-screenshots/design-file',data,{headers:{'Content-Type':'multipart/form-data'},timeout:60000,signal:options.signal})
+  if(localStorage.getItem('token')!==owner)throw new Error('登录账号已变化，请重新上传附件')
+  screenshotIds(result.reference);return result
+}
 
 export async function uploadInvoiceFile(file, extension, requestId) {
   if (file.size > 10 * 1024 * 1024) throw new Error('发票文件最大支持 10 MB')

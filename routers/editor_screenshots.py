@@ -35,6 +35,17 @@ async def upload_invoice_pdf(file: UploadFile = File(...), request_id: UUID | No
     return await upload_invoice_file(file, request_id, db, user, 'pdf')
 
 
+@router.post('/design-file', status_code=201)
+async def upload_design_file(file: UploadFile = File(...), retention: str = Form('business'), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    content = await file.read(service.MAX_DESIGN_FILE_BYTES + 1)
+    try:
+        return await run_in_threadpool(service.save_design_file, db, user.id, content, file.filename, retention)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        await file.close()
+
+
 @router.post('/invoice-ofd', status_code=201)
 async def upload_invoice_ofd(file: UploadFile = File(...), request_id: UUID | None = Form(None), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     return await upload_invoice_file(file, request_id, db, user, 'ofd')
@@ -73,9 +84,11 @@ def download(image_id:UUID,request:Request,chat_message_id:str|None=Query(None),
     blob=db.get(Blob,row.blob_sha256)
     body, media_type = (
         make_chat_thumbnail(blob.content, blob.content_type, cache_key=row.blob_sha256)
-        if want_thumb else (blob.content, blob.content_type)
+        if want_thumb and blob.content_type.startswith('image/') else (blob.content, blob.content_type)
     )
     if media_type in ('application/pdf', 'application/ofd'):
         extension = media_type.split('/')[1]
         headers['Content-Disposition'] = f'attachment; filename="invoice.{extension}"'
+    elif media_type == 'application/postscript':
+        headers['Content-Disposition'] = 'attachment; filename="design.ai"'
     return Response(body, media_type=media_type, headers=headers)

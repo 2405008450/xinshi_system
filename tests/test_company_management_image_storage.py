@@ -28,6 +28,18 @@ def request(forwarded=False):
     return SimpleNamespace(headers=Headers(headers))
 
 
+def test_remote_ai_body_is_downloadable_without_image_decoding(monkeypatch):
+    body=b'%!PS-Adobe-3.0\n%%Creator: Adobe Illustrator\n%%EOF'
+    monkeypatch.setattr(storage,'make_client',lambda:httpx.AsyncClient(transport=httpx.MockTransport(lambda req:httpx.Response(200,stream=httpx.ByteStream(body),headers={'Content-Type':'application/postscript'}))))
+    async def run():
+        response=await storage.forward_image('https://cloud.example',request(),'/sections/'+str(uuid4())+'/images/'+str(uuid4()))
+        content=b''.join([part async for part in response.body_iterator])
+        assert content==body
+        assert response.headers['content-type']=='application/postscript'
+        assert 'attachment' in response.headers['content-disposition']
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("origin", ["http://cloud.example", "https://u:p@cloud.example", "https://cloud.example/path", "https://cloud.example?a=b", "https://cloud.example:444", ""])
 def test_remote_rejects_invalid_origins(monkeypatch, origin):
     monkeypatch.setenv("COMPANY_MANAGEMENT_IMAGE_STORAGE_MODE", "remote")

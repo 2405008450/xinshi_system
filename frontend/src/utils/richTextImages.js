@@ -23,9 +23,13 @@ export function createAuthenticatedImage(readImage) {
         dom.contentEditable = 'false'
         const image = document.createElement('img')
         const status = document.createElement('button')
+        const download = document.createElement('a')
+        download.hidden = true
+        download.className = 'rich-text-file'
+        download.onclick = event => event.stopPropagation()
         status.type = 'button'
         status.className = 'rich-text-image__status'
-        dom.append(image, status)
+        dom.append(image, download, status)
         let controller
         let objectUrl
         let sequence = 0
@@ -41,6 +45,7 @@ export function createAuthenticatedImage(readImage) {
           const current = ++sequence
           controller = new AbortController()
           image.removeAttribute('src')
+          image.hidden=false;download.hidden=true;download.removeAttribute('href')
           image.alt = currentNode.attrs.alt || '正文图片'
           image.title = currentNode.attrs.title || ''
           status.hidden = false
@@ -51,7 +56,11 @@ export function createAuthenticatedImage(readImage) {
             const blob = await readImage(currentNode.attrs.src, controller.signal)
             if (disposed || current !== sequence) return
             objectUrl = URL.createObjectURL(blob)
-            image.src = objectUrl
+            if(blob.type==='application/postscript'){
+              image.hidden=true;download.hidden=false;download.href=objectUrl
+              const name=/\.ai$/i.test(currentNode.attrs.alt||'')?currentNode.attrs.alt:'设计文件.ai'
+              download.download=name;download.textContent='下载 AI设计文件 · '+name
+            }else image.src = objectUrl
             status.hidden = true
           } catch {
             if (disposed || current !== sequence) return
@@ -68,7 +77,7 @@ export function createAuthenticatedImage(readImage) {
         load()
         return {
           dom,
-          stopEvent: event => event.target === status,
+          stopEvent: event => event.target === status || event.target === download,
           ignoreMutation: () => true,
           update(nextNode) {
             if (nextNode.type !== currentNode.type) return false

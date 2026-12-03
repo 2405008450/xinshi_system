@@ -1912,7 +1912,7 @@ def history_entry(client_id:UUID,history_id:UUID,db=Depends(get_db),user=Depends
 
 
 @router.get('/{client_id}/excel')
-def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6)):
+def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1931,6 +1931,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
         if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
+        source.ensure_export_stamp(statement,expected_stamp)
         if not statement['rows']:raise HTTPException(422,f"{board['name']}没有项目")
         target=output.create_sheet(f'对账单{index+1}')
         source.write_excel_sheet(target,statement)
@@ -1939,7 +1940,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
 
 
 @router.get('/{client_id}/pdf')
-def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6)):
+def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1953,6 +1954,7 @@ def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:L
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
         if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
+        source.ensure_export_stamp(statement,expected_stamp)
         if not statement['rows']:raise HTTPException(422,f"{board['name']}没有项目")
         statements.append(statement)
     from statement_pdf import pdf_bytes
