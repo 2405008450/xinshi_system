@@ -20,6 +20,9 @@
         <el-button type="primary" :disabled="!canWrite||loading||saving||!filters.months?.length" @click="importMonths">{{generationLabel}}</el-button>
         <el-button v-if="state?.client_id" @click="generationVersionsVisible=true">查看历史版本</el-button>
       </el-form-item>
+      <el-form-item label="客户名称显示"><el-select v-model="displayOptions.clientNameMode" aria-label="客户名称显示" style="width:115px"><el-option label="全称" value="full"/><el-option label="简称" value="short"/></el-select></el-form-item>
+      <el-form-item label="子客户显示"><el-select v-model="displayOptions.subClientDisplay" aria-label="子客户显示" style="width:180px"><el-option label="不显示" value="hidden"/><el-option label="在左上角显示" value="header"/><el-option label="在对账单中显示" value="column"/></el-select></el-form-item>
+      <el-form-item label="金额小数位数"><FinanceAmountPrecisionSelect module="translation" /></el-form-item>
     </AppForm>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-if="visiblePendingTasks.length||coverage.items.length||coverage.pending.length||coverageLoading||coverageError" class="statement-project-queues">
@@ -62,7 +65,7 @@
             <div class="statement-board-header">
               <el-checkbox v-if="deleteMode" :model-value="selectedBoardIds.includes(board.id)" :aria-label="`选择对账单：${board.name}`" @update:model-value="value=>selectBoard(board.id,value)">选择</el-checkbox>
               <div class="statement-board-handle">⠿ {{board.name}}</div>
-              <el-button v-if="settlementScope!=='special'" link :disabled="!canWrite||saving||loading||deleteMode" @pointerdown.stop @click="changeBoardPeriod(board)">{{board.period_number?`第 ${board.period_number} 期`:'未分账期'}} · 调整账期</el-button>
+              <el-button v-if="settlementScope!=='special'" link :disabled="!canWrite||saving||loading||deleteMode" @pointerdown.stop @click="changeBoardPeriod(board)">{{board.periods_merged?statementPeriodLabel(board)+'（合并）':board.period_number?`第 ${board.period_number} 期`:'未分账期'}} · 调整账期</el-button>
               <el-select :model-value="board.status||'active'" :aria-label="`对账单状态：${board.name}`" :disabled="!canWrite||saving||loading||deleteMode" style="width:90px;flex-shrink:0" @pointerdown.stop @change="status=>setBoardStatus(board,status)"><el-option value="active" label="有效" /><el-option value="void" label="废除" /></el-select>
               <button v-if="!deleteMode" type="button" class="statement-board-move" data-board-drag-handle
                 :aria-label="`拖动整张对账单：${board.name}`" title="按住并拖动，移动整张对账单">⠿ 拖动整张</button>
@@ -196,6 +199,11 @@
   </section>
 </template>
 <script setup>
+import FinanceAmountPrecisionSelect from './FinanceAmountPrecisionSelect.vue'
+import {financeAmountDigits} from '@/utils/financeAmountDisplay'
+import {statementPresentation} from '@/utils/statementPresentation'
+const displayOptions=reactive({clientNameMode:'full',subClientDisplay:'header'})
+import {statementPeriods,statementPeriodLabel} from '@/utils/statementPeriods'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementWorkspace.vue")
 
@@ -277,7 +285,7 @@ const visiblePendingTasks=computed(()=>pendingStatementTasksInScope(state.value?
   months:props.lockMonth&&props.billingMonth?[props.billingMonth]:props.focusMonth?[props.focusMonth]:filters.months,
   periodNumber:effectivePeriodNumber.value,subClientId:props.subClientId,settlementScope:props.settlementScope,
 }))
-const documents=computed(()=>{const all=(state.value?.documents||[]).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||board.period_number===effectivePeriodNumber.value&&(!props.periodNumber||board.period_month===props.billingMonth)));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=props.lockMonth&&props.billingMonth?[props.billingMonth]:props.focusMonth?[props.focusMonth]:filters.months;return all.filter(board=>statementBoardMatchesMonths(board,months))})
+const documents=computed(()=>{const all=(state.value?.documents||[]).map(board=>({...board,statement:statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay)})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=props.lockMonth&&props.billingMonth?[props.billingMonth]:props.focusMonth?[props.focusMonth]:filters.months;return all.filter(board=>statementBoardMatchesMonths(board,months))})
 const coverage=reactive({items:[],pending:[]}),coverageLoading=ref(false),coverageError=ref(''),coverageRefresh=ref(0)
 watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.months),effectivePeriodNumber.value,props.subClientId,props.settlementScope,JSON.stringify(props.managerQuery),coverageRefresh.value],async(_,__,onCleanup)=>{
   const request=new AbortController();let timer
@@ -321,7 +329,7 @@ let generationTimer,generationRequest
 function generationPayload(orderIds){
   return {
     ...(props.clientId?{client_id:props.clientId}:{project_id:props.projectId}),
-    months:[...filters.months],period_number:effectivePeriodNumber.value,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,
+    months:[...filters.months],period_number:effectivePeriodNumber.value,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,amount_decimals:financeAmountDigits('translation'),
     order_ids:orderIds,required_only:props.enforceStatementRequirement||(orderIds===undefined&&filters.requiredOnly),
     scope:props.clientId?'customer':filters.scope,revision:state.value.revision,
     board_id:specialTarget.value||props.focusBoardId||(props.focusMonth?documents.value[0]?.id:null)||null,
@@ -590,7 +598,7 @@ async function download(ids,format='excel'){
   downloading.value=true;error.value=''
   try{
     const files=[]
-    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
+    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,amount_decimals:financeAmountDigits('translation')});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
     for(const file of files){const url=URL.createObjectURL(file.blob),link=document.createElement('a');link.href=url;link.download=file.name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),300000)}
   }catch(e){error.value=getLocalizedErrorMessage(e,format==='pdf'?'对账单PDF下载失败':'对账单Excel下载失败')}
   finally{downloading.value=false}
@@ -601,7 +609,7 @@ async function printBoards(ids) {
   downloading.value=true
   try {
     const blob=await exportStatementWorkspacePdf(state.value.client_id,{
-      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,
+      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,amount_decimals:financeAmountDigits('translation'),
     })
     if(disposed)return
     const url=URL.createObjectURL(blob)

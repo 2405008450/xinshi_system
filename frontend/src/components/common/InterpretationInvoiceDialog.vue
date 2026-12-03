@@ -18,7 +18,7 @@
           <el-button :disabled="!scope.month||busy" @click="navigate('statement')">特殊结算对账单</el-button>
           <el-button :disabled="busy" @click="navigate('price')">价格与付款</el-button>
         </div>
-        <details v-if="grouped" class="invoice-disclosure"><summary>合并开票项目与计价明细（{{scope.items.length}} 项）</summary><div v-for="item in scope.items" :key="item.id"><strong>{{item.order_no}} · {{item.project_name}}</strong><p>{{formatFinanceAmounts(item.totals)}} · {{invoiceStatusOptions.find(option=>option.value===item.invoice_status)?.label||'未开票'}}</p><pre>{{financeSummary(item.pricing||{})}}</pre><el-button link @click="choose(item.id)">编辑该项目发票</el-button></div></details>
+        <details v-if="grouped" class="invoice-disclosure"><summary>合并开票项目与计价明细（{{scope.items.length}} 项）</summary><div v-for="item in scope.items" :key="item.id"><strong>{{item.order_no}} · {{item.project_name}}</strong><p>{{formatFinanceAmounts(item.totals)}} · {{invoiceStatusOptions.find(option=>option.value===item.invoice_status)?.label||'未开票'}}</p><pre>{{financeSummary(item.pricing||{},module)}}</pre><el-button link @click="choose(item.id)">编辑该项目发票</el-button></div></details>
         <template v-if="grouped">
           <p>本期需开票项目的含税合计：{{formatFinanceAmounts(scope.totals)}}</p>
           <AppForm :model="selection" label-position="top" data-auto-draft="off">

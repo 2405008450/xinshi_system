@@ -1,4 +1,4 @@
-import {formatFinanceMoney} from './financeAmountDisplay.js'
+import {formatFinanceMoney,formatFinanceAmount} from './financeAmountDisplay.js'
 import {combinedRateTotals,meaningfulRates,hasOvertimeContent} from './interpretationRateGroups.js'
 import {taxPriceForm,taxPricePayload,taxPriceSummary} from './taxPrices.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
@@ -75,9 +75,9 @@ export function interpretationFinanceTotals(draft,basis=draft?.settlement.tax_ba
   function addFinal(currency,value){if(value!=null)result[currency]=value}
   return Object.fromEntries(Object.entries(result).map(([code,cents])=>[code,quotationMoney(cents)]))
 }
-export function interpretationUnitPrice(row){
-  return taxPriceSummary(row.taxPrices||row.tax_prices,row.currency,row.unit,false)
-    || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${row.amount}/${row.unit}` : '待填写单价')
+export function interpretationUnitPrice(row,module='interpretation'){
+  return taxPriceSummary(row.taxPrices||row.tax_prices,row.currency,row.unit,false,value=>formatFinanceAmount(value,module))
+    || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${formatFinanceAmount(row.amount,module)}/${row.unit}` : '待填写单价')
 }
 
 export function interpretationWorkload(row){
@@ -86,19 +86,20 @@ export function interpretationWorkload(row){
   return `${row.quantity} ${row.unit}${hours}`
 }
 
-export function financeSummary(data={}){
+export function financeSummary(data={},module='interpretation'){
+  const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,amount=>formatFinanceAmount(amount,module))
   const rates=(data.rates||[]).map(row=>{
-    const totals=taxPriceSummary(row.taxPrices||row.tax_prices,row.currency).split('\n').filter(line=>line.includes('总价：'))
-    return [row.direction,interpretationUnitPrice(row),`工作量：${interpretationWorkload(row)}`,...totals].join('\n')
+    const totals=priceSummary(row.taxPrices||row.tax_prices,row.currency).split('\n').filter(line=>line.includes('总价：'))
+    return [row.direction,interpretationUnitPrice(row,module),`工作量：${interpretationWorkload(row)}`,...totals].join('\n')
   })
   if(data.has_overtime&&data.overtime){
     const overtimeRates=interpretationOvertimeRates(data)
-    if((data.overtime.pricing_mode||'total')==='total')rates.push(taxPriceSummary(data.overtime.taxPrices||data.overtime.tax_prices,data.overtime.currency)||`原加班费（税口径未确认）：${data.overtime.currency} ${data.overtime.amount}`)
-    else for(const row of overtimeRates)rates.push(`加班费：${row.direction}\n${interpretationUnitPrice(row)}\n工作量：${interpretationWorkload(row)}`)
+    if((data.overtime.pricing_mode||'total')==='total')rates.push(priceSummary(data.overtime.taxPrices||data.overtime.tax_prices,data.overtime.currency)||`原加班费（税口径未确认）：${data.overtime.currency} ${formatFinanceAmount(data.overtime.amount,module)}`)
+    else for(const row of overtimeRates)rates.push(`加班费：${row.direction}\n${interpretationUnitPrice(row,module)}\n工作量：${interpretationWorkload(row)}`)
   }
-  for(const row of data.adjusted_totals||[])rates.push(taxPriceSummary(row.taxPrices||row.tax_prices,row.currency)||`原调整总价（税口径未确认）：${row.currency} ${row.amount}`)
-  for(const row of data.fixed_totals||[])rates.push(`固定收费：${taxPriceSummary(row.taxPrices||row.tax_prices,row.currency)||row.currency+' '+row.amount}`)
-  for(const row of data.settlement_adjustments||[])rates.push(`结算调整 ${row.currency}：${['excl','incl','legacy'].flatMap((key,index)=>[row[key+'_discount']!=null?['不含税','含税','税口径未确认'][index]+'折扣 '+row[key+'_discount']+'%':'',row[key+'_amount']!=null?'调整后金额 '+row[key+'_amount']:'']).filter(Boolean).join('；')}`)
+  for(const row of data.adjusted_totals||[])rates.push(priceSummary(row.taxPrices||row.tax_prices,row.currency)||`原调整总价（税口径未确认）：${row.currency} ${formatFinanceAmount(row.amount,module)}`)
+  for(const row of data.fixed_totals||[])rates.push(`固定收费：${priceSummary(row.taxPrices||row.tax_prices,row.currency)||row.currency+' '+formatFinanceAmount(row.amount,module)}`)
+  for(const row of data.settlement_adjustments||[])rates.push(`结算调整 ${row.currency}：${['excl','incl','legacy'].flatMap((key,index)=>[row[key+'_discount']!=null?['不含税','含税','税口径未确认'][index]+'折扣 '+row[key+'_discount']+'%':'',row[key+'_amount']!=null?'调整后金额 '+formatFinanceAmount(row[key+'_amount'],module):'']).filter(Boolean).join('；')}`)
   if(data.invoice){
     const labels={unissued:'未开票',partial:'部分开票',issued:'已开票'}
     rates.push(`发票状态：${labels[data.invoice.invoice_status]||'未开票'}`)

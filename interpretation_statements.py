@@ -169,7 +169,7 @@ def build(db, target: UUID, month, scope, basis=None):
     from interpretation_settlement_settings import effective
     subject_key=finance.settlement(effective(db,project,target_record.payload if target_record else {})).statement_subject_key
     private = statements.private_statement_settings_available()
-    settings = statements.settings_value(*statements.statement_company_settings(db,subject_key)) if private else {}
+    settings = statements.settings_value(*statements.statement_company_settings(db,subject_key),db=db) if private else {}
     from statement_subjects import subject_key as resolve_subject
     result = dict(subject_key=subject_key or resolve_subject(subject.company if subject else statements.COMPANY),company=statements.SUBJECTS[subject_key][1] if subject_key else subject.company if subject else statements.COMPANY,
                   title='口译特殊结算对账单' if scope == 'settlement' and mode == 'special' else '口译对账单',
@@ -179,6 +179,6 @@ def build(db, target: UUID, month, scope, basis=None):
                   rows=rows, totals={code: statements.money(amount) for code, amount in totals.items()},
                   pending=pending, module='interpretation', private_settings_available=private,
                   settings={key: settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},
-                  stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)
+                  logo_image=settings.get('logo_image') if private else None,stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)
     result['statement_version'] = hashlib.sha256(json.dumps(result, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return result

@@ -110,7 +110,7 @@ def template(db,target,month):
     subject_key=(row.payload.get('settlement') or {}).get('statement_subject_key') if row else None
     setting_row,company=statements.statement_company_settings(db,subject_key)
     private=statements.private_statement_settings_available()
-    settings=statements.settings_value(setting_row,company) if private else {}
+    settings=statements.settings_value(setting_row,company,db=db) if private else {}
     from statement_subjects import subject_key as resolve_subject
     return dict(module=MODULE.get(),subject_key=subject_key or resolve_subject(company),company=company,title={'annotation':'标注','recruitment':'招聘'}[MODULE.get()]+'对账单',client_name=client.client_name if client else '',month=month,
-                issue_date=business_now().date().isoformat(),tax_included=False,scope='settlement',rows=[],totals={},pending=[],private_settings_available=private,settings={key:settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)
+                issue_date=business_now().date().isoformat(),tax_included=False,scope='settlement',rows=[],totals={},pending=[],private_settings_available=private,settings={key:settings[key] for key in statements.PAYMENT_ACCOUNT_FIELDS} if private else {},logo_image=settings.get('logo_image') if private else None,stamp_image=(settings['stamp_image'] or settings['default_stamp']) if private else None)

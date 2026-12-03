@@ -53,6 +53,7 @@ def attach(db,projects):
             owners[root_id].statement_status.append({
                 'client_id':str(client_id),'board_id':board_id,'board_name':board['name'],
                 'months':sorted(months),
+                **({'billing_periods':board['billing_periods'],'periods_merged':True} if board.get('periods_merged') else {}),
                 **({'period_number':board.get('period_number') or board.get('status_period_number')} if board.get('period_number') or board.get('status_period_number') else {}),
             })
     for owner in owners.values():

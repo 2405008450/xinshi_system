@@ -1756,7 +1756,7 @@ watch(()=>[editorVisible.value,editor.value.rootId,editor.value.clientId,editor.
 onBeforeUnmount(()=>paymentSummaryRequest?.abort())
 function hasTotalAmount(kind){const value=kind==='excl'?editor.value.adjustedTotal:editor.value.adjustedTotalInclTax;return (value!=null&&value!=='')||(editor.value.pricingMode!=='fixed'&&Object.keys(calculatedTotals.value[kind].totals).length>0)}
 function calculatedCurrency(kind){const currencies=Object.keys(calculatedTotals.value[kind].totals);return (currencies.length?currencies:[...new Set((editor.value.prices||[]).map(row=>row.currency||'CNY'))]).join('\n')||editor.value.currency||'CNY'}
-function calculatedTotal(kind){const result=calculatedTotals.value[kind];return (Object.values(result.totals).map(value=>Number(value).toFixed(2)).join('\n')||'-')+(result.incomplete?'（待补录）':'')}
+function calculatedTotal(kind){const result=calculatedTotals.value[kind];return (Object.values(result.totals).map(value=>formatFinanceAmount(value,'translation')).join('\n')||'-')+(result.incomplete?'（待补录）':'')}
 function syncSavedFinanceRows(item){
   if(!item?.id||!rows.value.some(row=>row.id===item.id))return
   function merge(previous,saved){

@@ -9,6 +9,7 @@
       <el-table-column type="selection" width="45" />
       <el-table-column prop="name" :label="`${documentLabel}名称`" min-width="220" show-overflow-tooltip />
       <el-table-column label="账单月份" min-width="180"><template #default="{row}">{{(row.statement?.months||[]).join('、')||'未登记'}}</template></el-table-column>
+      <el-table-column label="账期" min-width="240"><template #default="{row}">{{statementPeriodLabel(row)}}<el-tag v-if="row.periods_merged" size="small">合并账期</el-tag></template></el-table-column>
       <el-table-column label="项目数" width="90"><template #default="{row}">{{row.statement?.rows?.length||0}}</template></el-table-column>
       <el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button link type="primary" @click="selectedId=row.id">打开</el-button></template></el-table-column>
     </el-table>
@@ -28,6 +29,7 @@ import {matchesSearchFields} from '@/utils/searchMatching'
 import {hasPermission} from '@/utils/permission'
 import {ElMessageBox,ElMessage} from 'element-plus'
 import {changeStatementWorkspace} from '@/api/customerStatements'
+import {statementMergePrompt,statementPeriodLabel} from '@/utils/statementPeriods'
 const props=defineProps({clientId:{type:String,required:true},mergeMonths:Boolean,settlementScope:String,subClientId:String})
 const emit=defineEmits(['merged'])
 const documentLabel=computed(()=>'对账单')
@@ -48,7 +50,7 @@ async function merge(){
   if(candidates.length<2)return
   let name
   try{
-    name=(await ElMessageBox.prompt(`填写合并后的${documentLabel.value}名称，原账单月份和修改记录将保留。`,`合并月份／${documentLabel.value}`,{
+    name=(await ElMessageBox.prompt(statementMergePrompt(candidates)+'请填写合并后的对账单名称。',`合并月份／${documentLabel.value}`,{
       inputValue:months.value.length?`${months.value.join('、')} ${documentLabel.value}`:'',
       inputValidator:value=>!!value?.trim()||'请填写名称',
     })).value
@@ -61,7 +63,7 @@ async function merge(){
     onWorkspaceLoaded(data)
     selectedId.value=candidates[0].id
     emit('merged')
-    ElMessage.success('已合并并保留调整前后记录')
+    ElMessage.success('已合并；单内各项目已关联全部账期，并保留调整记录')
     window.dispatchEvent(new CustomEvent('translation-statements-changed'))
   }catch(e){error.value=getLocalizedErrorMessage(e,'合并失败')}
 }

@@ -25,6 +25,7 @@ from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 from models import Base, Client, SubClient, TranslationProject, TranslationSubOrder
 from customer_translation_rates import CustomerTranslationRateHistory
 from database import get_db
+import statement_branding
 from routers.auth import require_permission, require_any_permission
 from annotation_progress_time import business_now, business_datetime
 import crud
@@ -113,6 +114,8 @@ class SettingsWrite(BaseModel):
     account_name: str = Field(default='', max_length=255)
     account_number: str = Field(default='', max_length=100)
     stamp_image: str | None = Field(default=None, max_length=3_000_000)
+    logo_image: str | None = Field(default=None,max_length=3_000_000)
+    logo_revision: int = Field(default=0,ge=0)
 
 
 def png_url(image):
@@ -158,10 +161,10 @@ def clean_stamp(value):
         raise HTTPException(422,'印章请上传不超过2MB的PNG、JPG或WebP图片，建议使用透明底PNG')
 
 
-def settings_value(row, company=COMPANY):
+def settings_value(row, company=COMPANY,db=None):
     return dict(bank_name=row.bank_name if row else '',account_name=row.account_name if row else '',
                 account_number=row.account_number if row else '',stamp_image=row.stamp_image if row else None,
-                company=company,company_options=list(COMPANIES),default_stamp=default_stamp(company),revision=row.revision if row else 0)
+                company=company,company_options=list(COMPANIES),default_stamp=default_stamp(company),revision=row.revision if row else 0,**statement_branding.read(db,COMPANY_KEYS[company]))
 
 
 def statement_company_settings(db, subject_key=None):
@@ -282,7 +285,7 @@ def save_collection_account(data: CollectionAccountWrite, response: Response, db
 @router.get('/customer-statement-settings')
 def read_company_settings(db=Depends(get_db),user=Depends(read_settings),subject_key:SubjectKey|None=None):
     require_private_statement_settings()
-    return settings_value(*statement_company_settings(db,subject_key))
+    return settings_value(*statement_company_settings(db,subject_key),db=db)
 
 
 @router.put('/customer-statement-settings')
@@ -300,13 +303,15 @@ def save_company_settings(data:SettingsWrite,db=Depends(get_db),user=Depends(wri
         if row is None:row=CustomerStatementSettings(key=setting_key,revision=0);db.add(row)
         for key in ('bank_name','account_name','account_number'):setattr(row,key,getattr(data,key).strip())
         row.stamp_image=stamp;row.revision+=1;row.updated_at=business_now();row.updated_by=user.id
+        if 'logo_image' in data.model_fields_set:
+            statement_branding.write(db,COMPANY_KEYS[company],data.logo_image,data.logo_revision,user)
         if not subject_key and company != default_company:
             if db.get(CustomerStatementSettings,COMPANY_KEYS[company]):
                 raise HTTPException(409,'该主体已单独维护，请按主体保存设置')
             subject=db.get(CustomerStatementCompany,'company')
             if subject is None:subject=CustomerStatementCompany(key='company');db.add(subject)
             subject.company=company;subject.updated_by=user.id;subject.updated_at=business_now()
-        db.commit();return settings_value(row,company)
+        db.commit();return settings_value(row,company,db=db)
     except IntegrityError:
         db.rollback();raise HTTPException(409,'对账单设置已更新，请重新打开后编辑')
     except Exception:
@@ -764,7 +769,7 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 direction_parent_workload=fixed_workload(parent.word_count_matrix or {}) if parent is not None and quantity_basis is None else None,
                 statement_required=item['statement_required'],
                 sub_client_id=item.get('document_sub_client_id'),
-                sub_client_name=root.sub_client.client_name if item.get('document_sub_client_id') else None,
+                sub_client_name=root.sub_client.client_name if root.sub_client else None,
                 sub_client_code=item.get('sub_client_code') if item.get('document_sub_client_id') else None,
                 settlement_period_number=item.get('settlement_period_number'),
                 unit_price=str(unit) if unit is not None else None,unit_label='含税' if item.get('special_tax_mode',item.get('effective_billing_tax_mode'))=='incl_tax' else '不含税' if item.get('special_tax_mode',item.get('effective_billing_tax_mode'))=='excl_tax' else label,currency=currency,subtotal=money(amount),
@@ -837,11 +842,11 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
     private_settings=private_statement_settings_available()
     result=dict(company=company,title='对账单',client_name=client.client_name or client.client_short_name,client_code=client.client_code,
         month=month,issue_date=business_now().date().isoformat(),scope=scope,order_display=order_display,tax_included=preference['tax_included'],rows=rows,totals={key:money(value) for key,value in sums.items()},pending=pending,
-        private_settings_available=private_settings,settings={},stamp_image=None)
+        private_settings_available=private_settings,settings={},stamp_image=None,logo_image=statement_branding.read(db,COMPANY_KEYS[company])['logo_image'])
     if scope=='project' and project.sub_client and project.settlement_party=='sub_client':
         result.update(sub_client_name=project.sub_client.client_name,sub_client_code=project.sub_client.sub_client_code)
     if private_settings:
-        settings=settings_value(*statement_company_settings(db))
+        settings=settings_value(*statement_company_settings(db),db=db)
         result.update(settings={key:settings[key] for key in PAYMENT_ACCOUNT_FIELDS},stamp_image=settings['stamp_image'] or settings['default_stamp'])
     labels={row['unit_label'] for row in rows if row.get('unit_label')}
     if len(labels)==1:result['tax_included']=next(iter(labels))=='含税'
@@ -872,11 +877,11 @@ def statement_has_unit_column(rows):
     return not rows or any(not is_fixed_statement_row(row) for row in rows)
 
 
-def statement_amount(row, mixed_tax=False):
+def statement_amount(row, mixed_tax=False,decimals=None):
     if row.get('ordinary_parent_reference'):return '—'
     if row.get('subtotal') is None:
         return '待补（不计入合计）' if row.get('direction_parent_summary') else '待补'
-    amount = f"{row['currency']} {row['subtotal']}"
+    amount = f"{row['currency']} {statement_money(row['subtotal'],decimals) if decimals is not None else row['subtotal']}"
     if mixed_tax and is_fixed_statement_row(row) and row.get('unit_label'):
         amount += f"（{row['unit_label']}）"
     if row.get('direction_count'):
@@ -886,9 +891,13 @@ def statement_amount(row, mixed_tax=False):
     return amount
 
 
-def statement_unit_amount(row, mixed_tax=False):
+def statement_money(value,decimals=2):
+    return format(Decimal(str(value)).quantize(Decimal(1).scaleb(-decimals),rounding=ROUND_HALF_UP),f'.{decimals}f')
+
+
+def statement_unit_amount(row, mixed_tax=False,decimals=3):
     unit_price = row.get('unit_price')
-    unit = '-' if unit_price is None else f"{row['currency']} {Decimal(str(unit_price)).quantize(Decimal('.001'),rounding=ROUND_HALF_UP):.3f}"
+    unit = '-' if unit_price is None else f"{row['currency']} {statement_money(unit_price,decimals)}"
     if row.get('direction_detail') and unit_price is not None:
         size = Decimal(str(row.get('unit_size') or 1))
         if size != 1:
@@ -905,14 +914,21 @@ def write_excel_sheet(sheet,data):
     from project_export_excel import _safe_text
     has_customer_order=any(str(row.get('customer_order_no') or '').strip() for row in data['rows'])
     has_origin=any(row.get('origin_client_id') or row.get('origin_client_name') for row in data['rows'])
+    decimals=data.get('amount_decimals',2)
     show_unit = statement_has_unit_column(data['rows'])
     mixed_tax = '按项目' in tax_label(data)
+    show_sub=data.get('sub_client_display')=='column'
     offset = int(has_customer_order) + int(has_origin)
-    column_count = 6 + int(show_unit) + offset
+    column_count = 6 + int(show_unit) + offset + int(show_sub)
     last_col = get_column_letter(column_count)
-    amount_column = column_count - 1
+    amount_column = column_count - 1 - int(show_sub)
     sheet.sheet_view.showGridLines=False
-    sheet.merge_cells(f'A1:{last_col}1');sheet['A1']=_safe_text(data['company']);sheet['A1'].font=Font(name='微软雅黑',size=15,bold=True)
+    title_end=get_column_letter(column_count-2) if data.get('logo_image') else last_col
+    sheet.merge_cells(f'A1:{title_end}1');sheet['A1']=_safe_text(data['company']);sheet['A1'].font=Font(name='微软雅黑',size=15,bold=True)
+    if data.get('logo_image'):
+        logo=ExcelImage(BytesIO(base64.b64decode(data['logo_image'].split(',',1)[1])))
+        ratio=min(128/logo.width,48/logo.height);logo.width*=ratio;logo.height*=ratio
+        sheet.add_image(logo,f'{get_column_letter(column_count-1)}1');sheet.row_dimensions[1].height=40
     sheet.merge_cells(f'A2:{last_col}2');sheet['A2']=_safe_text(statement_title(data));sheet['A2'].font=Font(name='微软雅黑',size=16.5,bold=True)
     sheet.merge_cells(start_row=3,start_column=1,end_row=3,end_column=4+offset);sheet['A3']=_safe_text(statement_customer_label(data))
     if data.get('sub_client_name'):
@@ -927,15 +943,17 @@ def write_excel_sheet(sheet,data):
         sheet['A4']=_safe_text(f"对账单编号：{data['statement_number']}")
     else:
         sheet.append([])
-    sheet.append((['原客户'] if has_origin else [])+(['客户单号'] if has_customer_order else [])+headings+['备注'])
+    sheet.append((['原客户'] if has_origin else [])+(['客户单号'] if has_customer_order else [])+headings+(['子客户名称'] if show_sub else [])+['备注'])
     for row in data['rows']:
         workload=(str(row['quantity'])+'\n' if row['quantity'] is not None else '')+re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row['basis'])
-        unit=statement_unit_amount(row,mixed_tax)
+        unit=statement_unit_amount(row,mixed_tax,decimals)
         fixed = is_fixed_statement_row(row)
         values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[row['received_date'],row['project_name'],row['language_pair'],workload]
         if show_unit:
             values.append(None if fixed or row.get('direction_parent_summary') else unit)
-        values.extend([statement_amount(row, mixed_tax), ('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row['remarks'] or '')])
+        values.append(statement_amount(row,mixed_tax,decimals))
+        if show_sub:values.append(row.get('sub_client_name') or '')
+        values.extend([ ('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row['remarks'] or '')])
         sheet.append(['-' if value=='-' else _safe_text(value) for value in values])
         sheet.row_dimensions[sheet.max_row].height = max(46, 16*(workload.count('\n')+1+len(workload)//24)) if fixed else 46
         if row.get('direction_count'):
@@ -944,7 +962,7 @@ def write_excel_sheet(sheet,data):
     if amount_column>5:sheet.merge_cells(start_row=total_row,start_column=4,end_row=total_row,end_column=amount_column-1)
     sheet.cell(total_row,1,'账单日期：'+(data.get('issue_date') or '-'))
     sheet.cell(total_row,4,'合计（已登记金额）' if data['pending'] else '合计')
-    sheet.cell(total_row,amount_column,'\n'.join(f'{key} {value}' for key,value in data['totals'].items()) or '-')
+    sheet.cell(total_row,amount_column,'\n'.join(f'{key} {statement_money(value,decimals)}' for key,value in data['totals'].items()) or '-')
     sheet.row_dimensions[total_row].height=max(55,len(data['totals'])*20)
     border=Border(*( [Side(style='thin',color='777777')]*4 ))
     for row in sheet.iter_rows():
@@ -972,7 +990,7 @@ def write_excel_sheet(sheet,data):
     if data.get('stamp_image'):
         image=ExcelImage(BytesIO(base64.b64decode(data['stamp_image'].split(',',1)[1])));image.width=image.height=130
         sheet.add_image(image,f'D{max(5,total_row-1)}')
-    widths = [24,35.7,17.6,29.7] + ([30] if show_unit else []) + [22,34]
+    widths = [24,35.7,17.6,29.7] + ([30] if show_unit else []) + [22] + ([24] if show_sub else []) + [34]
     for index,width in enumerate(([24] if has_origin else [])+([24] if has_customer_order else [])+widths,1):sheet.column_dimensions[get_column_letter(index)].width=width
     sheet.sheet_properties.pageSetUpPr.fitToPage=True;sheet.page_setup.orientation='landscape';sheet.page_setup.paperSize=sheet.PAPERSIZE_A4
     sheet.page_setup.fitToWidth=1;sheet.page_setup.fitToHeight=0;sheet.print_title_rows='1:5';sheet.print_options.horizontalCentered=True

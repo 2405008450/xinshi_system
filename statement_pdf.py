@@ -23,7 +23,7 @@ def chinese_font():
     return 'STSong-Light'
 
 
-def paginated_tables(cells, widths, shared_spans, date_column, first_height, page_height):
+def paginated_tables(cells, widths, shared_spans, date_column, first_height, page_height,trailing_columns=2):
     """先按完整数据行分组，再为各页单独建立表头及页内合并单元格。"""
     from reportlab.lib import colors
     from reportlab.platypus import LongTable, TableStyle
@@ -51,7 +51,7 @@ def paginated_tables(cells, widths, shared_spans, date_column, first_height, pag
                     commands.append(('SPAN', (column, left - start + 1), (column, right - start + 1)))
         if include_total:
             page_cells.append(list(cells[-1]))
-            commands.extend([('SPAN', (0, -1), (-3, -1)), ('SPAN', (-2, -1), (-1, -1))])
+            commands.extend([('SPAN', (0, -1), (-(trailing_columns+1), -1)), ('SPAN', (-trailing_columns, -1), (-1, -1))])
         table = LongTable(page_cells, colWidths=widths, repeatRows=1, splitInRow=0)
         table.setStyle(TableStyle(commands))
         return table
@@ -91,10 +91,10 @@ def pdf_bytes(statements):
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.lib.utils import ImageReader
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, PageBreak, Flowable, KeepTogether
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle, PageBreak, Flowable, KeepTogether, Image as ReportImage
     from customer_statements import (
         is_fixed_statement_row, statement_amount, statement_has_unit_column, statement_shared_cell_spans,
-        statement_customer_label, statement_title, statement_unit_amount, tax_label,
+        statement_customer_label, statement_title, statement_unit_amount, statement_money, tax_label,
     )
     output=BytesIO();font=chinese_font()
     document=SimpleDocTemplate(output,pagesize=landscape(A4),leftMargin=14*mm,rightMargin=14*mm,topMargin=14*mm,bottomMargin=14*mm,title='客户对账单',author='信实翻译')
@@ -113,7 +113,12 @@ def pdf_bytes(statements):
     for index,data in enumerate(statements):
         if index:story.append(PageBreak())
         intro_start = len(story)
-        story.extend([paragraph(data['company'],'company'),Spacer(1,4*mm),paragraph(statement_title(data),'title'),Spacer(1,6*mm)])
+        heading=paragraph(data['company'],'company')
+        if data.get('logo_image'):
+            logo=ReportImage(BytesIO(base64.b64decode(data['logo_image'].split(',',1)[1])))
+            ratio=min(36*mm/logo.imageWidth,14*mm/logo.imageHeight);logo.drawWidth=logo.imageWidth*ratio;logo.drawHeight=logo.imageHeight*ratio
+            heading=LongTable([[heading,logo]],colWidths=[document.width-40*mm,40*mm],style=TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('ALIGN',(1,0),(1,0),'RIGHT'),('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0)]))
+        story.extend([heading,Spacer(1,4*mm),paragraph(statement_title(data),'title'),Spacer(1,6*mm)])
         billing='账单月份：'+data['month']+'　'+tax_label(data)
         if data.get('statement_number'):
             billing=f"对账单编号：{data['statement_number']}\n"+billing
@@ -121,29 +126,32 @@ def pdf_bytes(statements):
         meta.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'BOTTOM'),('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0)]));story.extend([meta,Spacer(1,3*mm)])
         customer_order=any(str(row.get('customer_order_no') or '').strip() for row in data['rows'])
         origin=any(row.get('origin_client_id') or row.get('origin_client_name') for row in data['rows'])
+        decimals=data.get('amount_decimals',2)
         show_unit = statement_has_unit_column(data['rows'])
         mixed_tax = '按项目' in tax_label(data)
+        show_sub=data.get('sub_client_display')=='column'
+        trailing_columns=3 if show_sub else 2
         headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['来稿日期','项目名称','翻译方向','工作量（计价方式）']
         if data.get('module') == 'interpretation':
             offset = int(origin) + int(customer_order)
             headings[offset:offset + 3] = ['订单日期', '项目名称', '口译方向']
-        headings += (['单价','小计'] if show_unit else ['固定价格']) + ['备注']
-        weights=([24] if origin else [])+([24] if customer_order else [])+[24,35.7,17.6,29.7]+([30] if show_unit else [])+[22,34]
+        headings += (['单价','小计'] if show_unit else ['固定价格']) + (['子客户名称'] if show_sub else []) + ['备注']
+        weights=([24] if origin else [])+([24] if customer_order else [])+[24,35.7,17.6,29.7]+([30] if show_unit else [])+[22]+([24] if show_sub else [])+[34]
         cells=[[paragraph(label,'heading') for label in headings]]
         for row in data['rows']:
             basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
-            unit=statement_unit_amount(row,mixed_tax)
+            unit=statement_unit_amount(row,mixed_tax,decimals)
             fixed = is_fixed_statement_row(row)
             remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row.get('remarks') or '')
             values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[str(row.get('received_date') or '-'),row['project_name'],row['language_pair'],str(row['quantity'])+'\n'+basis if row.get('quantity') is not None else basis]
             if show_unit:
                 values.append('' if fixed or row.get('direction_parent_summary') else unit)
-            values.extend([statement_amount(row, mixed_tax), remark])
+            values.extend([statement_amount(row,mixed_tax,decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
             cells.append([paragraph(value,'date' if column==int(origin)+int(customer_order) else 'cell') for column,value in enumerate(values)])
-        label_width=document.width*sum(weights[:-2])/sum(weights)-12
+        label_width=document.width*sum(weights[:-trailing_columns])/sum(weights)-12
         summary=LongTable([[paragraph('账单日期：'+(data.get('issue_date') or '—'),'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label')]],colWidths=[label_width*.6,label_width*.4])
         summary.setStyle(TableStyle([('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0)]))
-        cells.append([summary]+['']*(len(headings)-3)+[paragraph('\n'.join(f'{key} {value}' for key,value in data['totals'].items()),'total'),''])
+        cells.append([summary]+['']*(len(headings)-trailing_columns-1)+[paragraph('\n'.join(f'{key} {statement_money(value,decimals)}' for key,value in data['totals'].items()),'total')]+['']*(trailing_columns-1))
         date_column=int(origin)+int(customer_order)
         page_height = document.height - 12
         intro_height = sum(item.wrap(document.width, document.height)[1]
@@ -151,7 +159,7 @@ def pdf_bytes(statements):
         pages = paginated_tables(
             cells, [document.width*weight/sum(weights) for weight in weights],
             list(statement_shared_cell_spans(data['rows'])), date_column,
-            page_height - intro_height, page_height,
+            page_height - intro_height, page_height,trailing_columns,
         )
         table_page_started = False
         for table in pages:

@@ -20,12 +20,14 @@ def board(payload,uid):
 
 def ensure_same_sub_client_period(boards):
     if any(item.get('sub_client_id') for item in boards) and len({
-        (item.get('sub_client_id'),item.get('period_month'),item.get('period_number')) for item in boards
+        item.get('sub_client_id') for item in boards
     }) > 1:
-        raise HTTPException(422,'子客户对账单仅可在同一子客户、同一账期内合并或分拆')
+        raise HTTPException(422,'子客户对账单仅可在同一子客户内合并或分拆，允许跨月份、跨账期')
 
 
 def inherit_sub_client_period(target, source):
+    for key in ('billing_periods','periods_merged'):
+        if key in source:target[key]=copy.deepcopy(source[key])
     if source.get('period_month') or source.get('status_period_month'):
         target.update(status_period_month=source.get('period_month') or source.get('status_period_month'),status_period_number=source.get('period_number') or source.get('status_period_number'))
     if source.get('billing_months'):
@@ -60,14 +62,18 @@ def reorganize(payload,action,data):
         sources=[board(payload,uid) for uid in ids];target=sources[0]
         ensure_same_sub_client_period(sources)
         before=copy.deepcopy(sources)
+        from statement_periods import values as period_values
+        source_periods=[{**copy.deepcopy(item),'billing_periods':period_values(payload,item)} for item in sources]
         for source in sources[1:]:
             task_ids=[task['id'] for task in payload['tasks'].values() if task['board_id']==source['id']]
             copy_overrides(payload,source,target,task_ids)
             for task_id in task_ids:payload['tasks'][task_id]['board_id']=target['id']
         target['name']=name(data.get('name') or target['name'])
         target['billing_months']=sorted({month for item in sources for month in item.get('billing_months',[])})
+        from statement_periods import merge as merge_periods
+        merged_periods=merge_periods(payload,source_periods,target)
         payload['boards']=[item for item in payload['boards'] if item['id'] not in ids[1:]]
-        return '合并历史对账单',{'before':before,'after':copy.deepcopy(target),'task_ids':[task['id'] for task in payload['tasks'].values() if task['board_id']==target['id']]}
+        return '合并历史对账单',{'before':before,'after':copy.deepcopy(target),'billing_periods':merged_periods,'periods_merged':True,'task_ids':[task['id'] for task in payload['tasks'].values() if task['board_id']==target['id']]}
     ids=data.get('task_ids')
     if not isinstance(ids,list) or not ids or not all(isinstance(uid,str) and uid in payload['tasks'] for uid in ids) or len(set(ids))!=len(ids):raise HTTPException(422,'请选择有效且不重复的项目')
     if any(payload['tasks'][uid].get('pending') for uid in ids):raise HTTPException(422,'待入账项目请先生成目标月份账单')

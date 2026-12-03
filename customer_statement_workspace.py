@@ -37,7 +37,7 @@ read_access=require_permission('projects:read')
 write_access=require_permission('projects:write')
 MONTH=re.compile(source.MONTH)
 ROW_FIELDS={'customer_order_no','received_date','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks'}
-HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','tax_included'}
+HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','logo_image','tax_included'}
 
 
 class StatementWorkspace(Base):
@@ -77,6 +77,9 @@ class ImportRequest(BaseModel):
     order_ids:list[UUID]|None=Field(default=None,max_length=2000)
     settlement_scope:StatementScope|None=None
     period_number:int|None=Field(default=None,ge=1)
+    client_name_mode:Literal['full','short']='full'
+    sub_client_display:Literal['hidden','header','column']='header'
+    amount_decimals:int=Field(default=2,ge=0,le=6)
 
 
 def generation_key(data):
@@ -89,6 +92,8 @@ def generation_key(data):
     }
     if data.sub_client_id:
         selection['sub_client_id']=str(data.sub_client_id)
+    if data.client_name_mode!='full' or data.sub_client_display!='header':selection.update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display)
+    if data.amount_decimals!=2:selection['amount_decimals']=data.amount_decimals
     return hashlib.sha256(json.dumps(selection,sort_keys=True).encode()).hexdigest()
 
 
@@ -199,7 +204,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
         for line in task['rows']:
             if source.is_fixed_statement_row(line):
                 line = {**line, 'pricing_mode': 'fixed'}
-            ledger.append({**line,'origin_client_id':task.get('origin_client_id'),'origin_client_name':task.get('origin_client_name'),'billing_month':task['month'],'_row_id':line['line_id'],'task_ids':[task['id']]})
+            ledger.append({**line,'billing_periods':task.get('billing_periods',board.get('billing_periods',[])),'periods_merged':task.get('periods_merged',board.get('periods_merged',False)),'origin_client_id':task.get('origin_client_id'),'origin_client_name':task.get('origin_client_name'),'billing_month':task['month'],'_row_id':line['line_id'],'task_ids':[task['id']]})
     rendered=[]
     for root_id,root in payload['roots'].items():
         rows=[line for line in ledger if line['root_id']==root_id]
@@ -223,6 +228,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
 
 
 def display_data(payload,board,mode='children',issue_date='',*,group_directions=True):
+    from statement_presentation import display
     tasks,rendered=display_rows(payload,board,mode,group_directions=group_directions)
     totals={};pending=[]
     for line in rendered:
@@ -235,16 +241,20 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     if period_month and period_month not in months:months=sorted([*months,period_month])
     number=document_status.number(board) if board.get('settlement_scope')!='special' else None
     period_label=(billing_period_name(months[0],number) if len(months)==1 else f"{'、'.join(months)} · 第 {number} 期") if number else ''
+    if board.get('periods_merged'):
+        from statement_periods import label as period_names,values as period_values
+        period_label=period_names(period_values(payload,board))+'（合并账期）'
+        for line in rendered:line.update(billing_periods=period_values(payload,board),periods_merged=True)
     private_settings=source.private_statement_settings_available()
     subject_key=resolve_statement_subject(fields['company'],fields.get('subject_key'))
     company=statement_company_name(fields['company'],subject_key)
-    return dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
-                subject_key=subject_key,
-                sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
+    return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
+                subject_key=subject_key,logo_image=fields.get('logo_image'),
+                amount_decimals=fields.get('amount_decimals',2),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=period_label or fields.get('billing_label') or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,
                 settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
-                stamp_image=(fields.get('stamp_image') or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included'])
+                stamp_image=(fields.get('stamp_image') or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included']))
 
 
 def board_issue_dates(db,row):
@@ -394,6 +404,7 @@ def pending_periods(db,payload):
 
 
 def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
+    from statement_presentation import enrich
     payload=copy.deepcopy(row.payload) if row else empty_payload()
     document_status.normalize(payload)
     payload={key:value for key,value in payload.items() if key!='special_payments'}
@@ -408,7 +419,7 @@ def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
             'private_settings_available':private_settings,
             'capabilities':access.capabilities(db or object_session(row),user,row.client_id,payload) if row and user else {'edit_content':False,'cross_client':False},
             'pending_tasks':[{**task,'period_number':periods.get(task['id'])} for task in pending_tasks.summaries(payload)],
-            'documents':[{**board,'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**display_data(payload,board,mode,dates.get(board['id'],'')),
+            'documents':[{**board,'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**enrich(db or (object_session(row) if row else None),row.client_id,display_data(payload,board,mode,dates.get(board['id'],''))),
                                                 'statement_number':numbers.get(board['id'])}} for board in payload['boards']]}
 
 
@@ -552,7 +563,7 @@ def add_billing_period(payload, month, eligible_boards=None):
 
 
 def imported_fields(statement):
-    return {**{key:statement.get(key,'') for key in ('company','title','client_name','client_code','stamp_image','issue_date')},
+    return {**{key:statement.get(key,'') for key in ('company','title','client_name','client_code','stamp_image','logo_image','issue_date')},
             **statement['settings'],'billing_label':''}
 
 
@@ -1248,6 +1259,9 @@ def import_months(data:ImportRequest,mode:Literal['parents','all','children']='c
         if pending_tasks.pending(before['tasks'].get(task_id,{})) and not pending_tasks.pending(task):
             generated[task_id]=task
     requirement_changes=mark_generated_statement_required(db,user,generated)
+    for board in payload['boards']:
+        if board['id'] in {task.get('board_id') for task in generated.values()}:
+            board['fields'].update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display,client_short_name=client.client_short_name or '',amount_decimals=data.amount_decimals)
     from statement_subject_sync import fill_empty_materials
     material_changes=fill_empty_materials(db,payload,{task['board_id'] for task in generated.values() if task.get('board_id')})
     row=save(db,user,client.id,row,before,payload,'导入月份',{'months':months,'added_tasks':added,'existing_tasks_kept':existing,'excluded_tasks':excluded,'accepted_pending':accepted,
@@ -1288,7 +1302,7 @@ def clean_fields(values,allowed):
         elif key=='tax_included':
             if not isinstance(value,bool):raise HTTPException(422,'税口径应为含税或不含税')
             result[key]=value
-        elif key=='stamp_image':result[key]=source.clean_stamp(value)
+        elif key in ('stamp_image','logo_image'):result[key]=source.clean_stamp(value)
         elif key=='currency':
             if not re.fullmatch(r'[A-Z]{3}',str(value)):raise HTTPException(422,'货币须为三位大写代码')
             result[key]=value
@@ -1890,7 +1904,7 @@ def history_entry(client_id:UUID,history_id:UUID,db=Depends(get_db),user=Depends
 
 
 @router.get('/{client_id}/excel')
-def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None):
+def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1906,6 +1920,9 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
     statement_notes.refresh(db,payload)
     for index,uid in enumerate(board_ids):
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
+        from statement_presentation import enrich
+        statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
+        if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
         if not statement['rows']:raise HTTPException(422,f"{board['name']}没有项目")
         target=output.create_sheet(f'对账单{index+1}')
         source.write_excel_sheet(target,statement)
@@ -1914,7 +1931,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
 
 
 @router.get('/{client_id}/pdf')
-def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None):
+def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1925,6 +1942,9 @@ def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:L
     statement_notes.refresh(db,payload)
     for uid in board_ids:
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
+        from statement_presentation import enrich
+        statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
+        if isinstance(amount_decimals,int):statement['amount_decimals']=amount_decimals
         if not statement['rows']:raise HTTPException(422,f"{board['name']}没有项目")
         statements.append(statement)
     from statement_pdf import pdf_bytes

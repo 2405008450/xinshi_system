@@ -3329,3 +3329,21 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 # 营收收款筛选（2026-12-03）
 
 `GET /translation-revenue` 的 `payment_status` 可为 `all`（默认）、`paid`（含部分收款）、`full`（仅全款）、`unpaid`。四类项目统一采用已保存的项目付款或对应结算账单付款状态，预定金额不作为实际收款；多个有效账单全部付清才算全款。筛选作用于排名、汇总、趋势及订单明细，金额仍使用所选计费／含税／不含税口径，所属周期仍按原营收日期规则。此变更不新增表或字段。
+
+### 对账单Logo与多账期显示（2026-12-03）
+
+新表 `customer_statement_branding` 按公司主体独立保存Logo。幂等脚本为 `tools/apply_statement_branding_migration.py`，只创建新表及必要主键、外键，不修改已有表；已按新表授权在 `43.132.156.72:15432/xinshi_system` 创建，启动自动迁移仍关闭。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| subject_key | varchar(30)，主键 | 对应既有公司主体键 |
+| logo_image | text，可空 | 经校验、缩放的PNG Data URL；空值表示不展示 |
+| revision | integer，非空 | 乐观锁修订号 |
+| updated_by | uuid，可空 | app_user.id，删除用户时置空 |
+| updated_at | timestamptz，非空 | 业务时钟生成，按UTC+8解释与展示 |
+
+设置接口通过 `logo_revision` 校验并发；旧客户端未提交 `logo_image` 时保留原Logo。印章与Logo独立。Logo随对账单快照保存，并在预览、Excel、PDF右上角展示。
+
+既有工作区JSON扩展 `billing_periods: [{month, period_number}]` 与 `periods_merged`，无已有表结构变更。跨账期合并保留实际月份／期次配对，合并单及其每个项目关联原单账期的去重并集；项目金额不因多账期关联重复计算。子客户边界和已有付款保护继续生效。
+
+单据显示字段 `client_name_mode` 为full／short，默认full；`sub_client_display` 为hidden／header／column，默认header。输出保留原始名称副本，隐藏仅影响可见单据，不回写客户或项目。column模式在备注前加子客户名称列。`amount_decimals` 为0至6，默认2，导出按ROUND_HALF_UP显示单价、金额与合计，不改原始数值。四类项目显示位数按账号保存在浏览器偏好中，财务设置及客户管理对账单入口复用同一偏好；不新增金额字段或回填历史数据。

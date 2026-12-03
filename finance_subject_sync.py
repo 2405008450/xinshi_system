@@ -39,10 +39,10 @@ def materials(db, key):
     if key not in SUBJECTS:
         raise HTTPException(422, '请选择有效的公司主体')
     row, company = statements.statement_company_settings(db, key)
-    values = statements.settings_value(row, company) if statements.private_statement_settings_available() else {}
+    values = statements.settings_value(row, company,db=db) if statements.private_statement_settings_available() else {}
     return dict(subject_key=key, company=company,
                 settings={field: values.get(field, '') for field in statements.PAYMENT_ACCOUNT_FIELDS},
-                stamp_image=(values.get('stamp_image') or values.get('default_stamp')) if values else None)
+                logo_image=values.get('logo_image') if values else None,stamp_image=(values.get('stamp_image') or values.get('default_stamp')) if values else None)
 
 
 def project_changed(db, user, module, project, before, after):

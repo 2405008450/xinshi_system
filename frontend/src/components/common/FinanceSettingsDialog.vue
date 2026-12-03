@@ -27,7 +27,7 @@ const definitions=[
  {key:'account',title:'收款账户管理',component:defineAsyncComponent(()=>import('./CollectionAccountDialog.vue'))},
  {key:'recipients',title:'开票接收人',component:defineAsyncComponent(()=>import('./InvoiceSettingsDialog.vue'))},
  {key:'notes',title:'说明默认显示',component:defineAsyncComponent(()=>import('./FinanceNoteSettingsDialog.vue'))},
- {key:'decimals',title:'金额小数点位数设置',component:defineAsyncComponent(()=>import('./FinanceAmountSettings.vue'))},
+ {key:'decimals',title:'金额设置',component:defineAsyncComponent(()=>import('./FinanceAmountSettings.vue'))},
  {key:'permissions',title:'权限管理',component:defineAsyncComponent(()=>import('@/views/finance/StatementPermissions.vue'))},
 ]
 const sections=computed(()=>definitions.filter(item=>item.key!=='permissions'||canManage.value))

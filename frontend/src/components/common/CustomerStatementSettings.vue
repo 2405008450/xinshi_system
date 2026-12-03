@@ -16,6 +16,9 @@
         <el-form-item label="开户行" prop="bank_name"><el-input v-model="draft.bank_name" maxlength="255" placeholder="填写开户行" /></el-form-item>
         <el-form-item label="账户名" prop="account_name"><el-input v-model="draft.account_name" maxlength="255" placeholder="填写收款账户名" /></el-form-item>
         <el-form-item label="账号" prop="account_number"><el-input v-model="draft.account_number" maxlength="100" placeholder="填写收款账号" /></el-form-item>
+        <el-form-item label="对账单Logo" prop="logo_image">
+          <div><img v-if="draft.logo_image" :src="draft.logo_image" class="logo-preview" alt="对账单Logo预览" /><p v-else>暂未设置Logo</p><div class="stamp-actions"><el-button :disabled="!logoReady" @click="logoFileInput.click()">上传／更换Logo</el-button><el-button :disabled="!logoReady||!draft.logo_image" @click="draft.logo_image=null">移除Logo</el-button></div><small>PNG、JPG或WebP，最大2MB，建议使用透明底PNG。生成的对账单右上角显示该主体的Logo，Excel及PDF同步显示。</small><p v-if="!logoReady">Logo设置存储尚未初始化。</p><input ref="logoFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseLogo" /></div>
+        </el-form-item>
         <el-form-item label="印章图片" prop="stamp_image">
           <div><img :src="draft.stamp_image||defaultStamp" class="stamp-preview" alt="对账单印章预览" /><div class="stamp-actions"><el-button @click="fileInput.click()">更换印章图片</el-button><el-button @click="draft.stamp_image=null">恢复示例章</el-button></div><small>支持PNG、JPG、WebP，最大2MB。透明底PNG可保留真实盖章的叠印效果。</small><input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseStamp" /></div>
         </el-form-item>
@@ -44,11 +47,12 @@ const canWrite=hasPermission('clients:write')
 const ready=ref(false),loading=ref(false),saving=ref(false),error=ref(''),defaultStamp=ref(''),body=ref(),form=ref(),fileInput=ref()
 const subjects={'广州信实翻译服务有限公司':'guangzhou','广州信实翻译服务有限公司深圳分公司':'shenzhen','广州信实翻译服务有限公司上海分公司':'shanghai'}
 const companies=Object.keys(subjects)
-const draft=reactive({revision:0,company:companies[0],bank_name:'',account_name:'',account_number:'',stamp_image:null})
+const logoFileInput=ref(),logoReady=ref(false)
+const draft=reactive({logo_image:null,logo_revision:0,revision:0,company:companies[0],bank_name:'',account_name:'',account_number:'',stamp_image:null})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 let original='',sequence=0
 const signature=()=>JSON.stringify(draft)
-function apply(data){for(const key of Object.keys(draft))draft[key]=key==='company'?(data[key]||companies[0]):data[key];defaultStamp.value=data.default_stamp;original=signature();ready.value=true}
+function apply(data){logoReady.value=!!data.logo_settings_available;for(const key of Object.keys(draft))draft[key]=key==='company'?(data[key]||companies[0]):data[key];defaultStamp.value=data.default_stamp;original=signature();ready.value=true}
 async function switchCompany(company){
   if(company===draft.company)return
   if(signature()!==original){
@@ -70,13 +74,15 @@ async function load(subjectKey){
     if(seq===sequence)loading.value=false
   }
 }
+async function chooseLogo(event){const file=event.target.files?.[0];event.target.value='';if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>2_000_000)return ElMessage.error('请选择2MB以内的PNG、JPG或WebP Logo');const seq=sequence;try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file)});if(seq===sequence)draft.logo_image=data}catch{ElMessage.error('Logo读取失败')}}
 async function chooseStamp(event){const file=event.target.files?.[0];event.target.value='';if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>2_000_000)return ElMessage.error('请选择2MB以内的PNG、JPG或WebP图片');const seq=sequence;try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file)});if(seq===sequence)draft.stamp_image=data}catch{ElMessage.error('图片读取失败')}}
 async function save(){
   if(!canWrite||saving.value||loading.value||!ready.value||!await form.value?.validate().catch(()=>false))return
   saving.value=true
   error.value=''
   try{
-    apply(await saveStatementSettings({...draft},subjects[draft.company]))
+    const data={...draft};if(!logoReady.value){delete data.logo_image;delete data.logo_revision}
+    apply(await saveStatementSettings(data,subjects[draft.company]))
     ElMessage.success('对账单设置已保存')
     emit('close')
   }catch(e){
@@ -105,6 +111,6 @@ onMounted(load)
 onBeforeUnmount(()=>sequence++)
 </script>
 <style scoped>
-.stamp-preview{width:150px;height:150px;object-fit:contain;border:1px dashed var(--el-border-color);background:#fff}.stamp-actions{margin:12px 0}small,p{color:var(--el-text-color-secondary)}
+.logo-preview{max-width:240px;max-height:90px;object-fit:contain;border:1px dashed var(--el-border-color);padding:8px}.stamp-preview{width:150px;height:150px;object-fit:contain;border:1px dashed var(--el-border-color);background:#fff}.stamp-actions{margin:12px 0}small,p{color:var(--el-text-color-secondary)}
 :global(.statement-settings-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.statement-settings-dialog .el-dialog__header),:global(.statement-settings-dialog .el-dialog__footer){flex:none}:global(.statement-settings-dialog .el-dialog__body){flex:1;min-height:0;overflow:auto}:global(.statement-settings-dialog .el-dialog__footer){border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}
 </style>

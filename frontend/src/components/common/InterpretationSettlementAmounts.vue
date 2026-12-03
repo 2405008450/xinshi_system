@@ -20,6 +20,7 @@
   </section>
 </template>
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'
@@ -31,7 +32,7 @@ const fixed=computed(()=>model.value.settlement.pricing_mode==='fixed')
 const bases=computed(()=>[{key:'excl',value:'excl_tax',field:'totalExclTax',label:'不含税'},{key:'incl',value:'incl_tax',field:'totalInclTax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])
 const currencies=computed(()=>{const keys=new Set([...(model.value.settlement_adjustments||[]),...(model.value.fixed_totals||[]),...(model.value.adjusted_totals||[])].map(row=>row.currency));for(const basis of bases.value)Object.keys(interpretationFinanceTotals(model.value,basis.value,false,false)).forEach(key=>keys.add(key));return keys.size?[...keys].sort():['CNY']})
 const adjustment=currency=>(model.value.settlement_adjustments||[]).find(row=>row.currency===currency)||{}
-const baseTotal=(currency,basis)=>interpretationFinanceTotals(model.value,basis,false,false)[currency]??'—（待补充）'
+const baseTotal=(currency,basis)=>formatFinanceAmount(interpretationFinanceTotals(model.value,basis,false,false)[currency],'interpretation',2,'—（待补充）')
 const fixedRow=currency=>model.value.fixed_totals.find(row=>row.currency===currency)
 const manualAmount=(currency,basis)=>fixed.value?(basis.value==='legacy'?fixedRow(currency)?.amount:fixedRow(currency)?.taxPrices?.[basis.field]):adjustment(currency)[basis.key+'_amount']
 const hasAmount=(currency,basis)=>manualAmount(currency,basis)!=null||interpretationFinanceTotals(model.value,basis.value,false,false)[currency]!=null

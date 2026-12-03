@@ -32,7 +32,8 @@ def apply(db, payload, subject_key, sub_client_id=None, *, only_new=False):
     else:
         defaults[scope] = subject_key
     settings, _ = source.statement_company_settings(db, subject_key)
-    fields = {'company': SUBJECTS[subject_key][1], 'subject_key': subject_key}
+    from statement_branding import read as read_branding
+    fields = {'company': SUBJECTS[subject_key][1], 'subject_key': subject_key,'logo_image':read_branding(db,subject_key)['logo_image']}
     if source.private_statement_settings_available() and settings:
         fields.update({key: getattr(settings, key) for key in source.PRIVATE_STATEMENT_FIELDS})
     else:

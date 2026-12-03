@@ -73,6 +73,7 @@
 </template>
 
 <script setup>
+import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref} from 'vue'
@@ -119,7 +120,7 @@ const calculated=computed(()=>calculateTaxOrderPriceTree({...props.row,...draft.
 const amounts=computed(()=>calculated.value[props.field==='totalInclTax'?'incl':'excl'].totals)
 const multipleCurrencies=computed(()=>draft.value.pricingMode!=='fixed'&&new Set(draft.value.prices.map(price=>price.currency)).size>1)
 const amountValue=computed(()=>draft.value[amountKey.value]??(draft.value.pricingMode==='fixed'?null:amounts.value[draft.value.prices[0]?.currency||draft.value.currency]))
-const formatAmounts=(values,empty='待填写')=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${Number(value).toFixed(2)}`).join('\n')||empty
+const formatAmounts=(values,empty='待填写')=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation')}`).join('\n')||empty
 const effectiveTotals=computed(()=>props.row[props.field==='totalInclTax'?'totalsInclTax':'totalsExclTax']||{})
 const calculationText=computed(()=>{
   if(props.row.priceAggregate){
