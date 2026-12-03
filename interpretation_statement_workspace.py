@@ -312,7 +312,7 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
 
 
 @router.get('/project/{target}/export/{board_id}')
-def export(target:UUID,board_id:str,format:Literal['excel','pdf']='excel',db=Depends(get_db),user=Depends(get_current_user),amount_decimals:int=Query(2,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int=Query(3,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6)):
+def export(target:UUID,board_id:str,format:Literal['excel','pdf']='excel',db=Depends(get_db),user=Depends(get_current_user),amount_decimals:int=Query(2,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int=Query(4,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6)):
     finance.permission(db,user,'project')
     *_,ws,group,mode=context(db,target)
     board=next((item for item in ws['boards'] if item['id']==board_id and item['group'].startswith(MODULE.get()+':')),None)

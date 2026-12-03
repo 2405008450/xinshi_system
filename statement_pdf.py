@@ -127,7 +127,7 @@ def pdf_bytes(statements):
         customer_order=any(str(row.get('customer_order_no') or '').strip() for row in data['rows'])
         origin=any(row.get('origin_client_id') or row.get('origin_client_name') for row in data['rows'])
         decimals=data.get('total_decimals',data.get('amount_decimals',2))
-        unit_decimals=data.get('unit_price_decimals',3)
+        unit_decimals=data.get('unit_price_decimals',4)
         subtotal_decimals=data.get('subtotal_decimals',data.get('amount_decimals',2))
         show_unit = statement_has_unit_column(data['rows'])
         mixed_tax = '按项目' in tax_label(data)

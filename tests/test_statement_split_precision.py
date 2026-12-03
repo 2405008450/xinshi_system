@@ -11,7 +11,7 @@ from statement_pdf import pdf_bytes
 
 
 @pytest.mark.parametrize('precision,expected',[
-    ({},('10.556','20.56','30.56')),
+    ({},('10.5556','20.56','30.56')),
     ({'unit_price_decimals':0,'subtotal_decimals':4,'total_decimals':1},('11','20.5556','30.6')),
     ({'unit_price_decimals':6,'subtotal_decimals':0,'total_decimals':3},('10.555550','21','30.556')),
 ])

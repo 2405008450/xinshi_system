@@ -1,6 +1,6 @@
 <template>
   <div>
-    <p>四类项目分别设置单价、小计和总价等金额的小数位数，默认3、2、2位。各项可独立调整为0至6位，统一四舍五入；保留原始金额和计算精度。</p>
+    <p>四类项目分别设置单价、小计和总价等金额的小数位数，默认4、2、2位。各项可独立调整为0至6位，统一四舍五入；保留原始金额和计算精度。</p>
     <AppForm :model="draft" label-position="top" data-auto-draft="off">
       <section v-for="(label,module) in financeAmountModules" :key="module"><h4>{{label}}</h4><div class="precision-grid"><el-form-item v-for="(kindLabel,kind) in financeAmountKinds" :key="kind" :label="kindLabel+'小数位数'" :prop="module+'.'+kind">
         <el-select v-model="draft[module][kind]" :aria-label="label+kindLabel+'小数位数'" style="width:100%">

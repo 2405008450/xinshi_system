@@ -1,7 +1,7 @@
 import {ref} from 'vue'
 export const financeAmountModules={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
 export const financeAmountKinds={unit_price:'单价',subtotal:'小计',total:'总价等金额'}
-export const financeAmountDefaults=Object.fromEntries(Object.keys(financeAmountModules).map(module=>[module,{unit_price:3,subtotal:2,total:2}]))
+export const financeAmountDefaults=Object.fromEntries(Object.keys(financeAmountModules).map(module=>[module,{unit_price:4,subtotal:2,total:2}]))
 const valid=value=>Number.isInteger(value)&&value>=0&&value<=6
 const normalize=(saved={})=>Object.fromEntries(Object.entries(financeAmountDefaults).map(([module,defaults])=>{
  const value=saved?.[module]
@@ -20,7 +20,7 @@ export function saveFinanceAmountSettings(settings){
  const values=normalize(settings)
  localStorage.setItem(storageKey(),JSON.stringify(values));cachedOwner='';revision.value++
 }
-export function financeAmountDigits(module,kind='total'){revision.value;return currentSettings()[module]?.[kind]??(kind==='unit_price'?3:2)}
+export function financeAmountDigits(module,kind='total'){revision.value;return currentSettings()[module]?.[kind]??(kind==='unit_price'?4:2)}
 export function financePrecisionParams(module){return {unit_price_decimals:financeAmountDigits(module,'unit_price'),subtotal_decimals:financeAmountDigits(module,'subtotal'),total_decimals:financeAmountDigits(module,'total'),amount_decimals:financeAmountDigits(module,'total')}}
 export function formatAmountDecimals(value,digits=2,empty='-'){
  if(value==null||value===''||typeof value==='boolean')return empty
@@ -50,7 +50,7 @@ export function formatFinanceAmount(value,module='translation',fallbackDigits=nu
  return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)?text:empty
 }
 export function formatFinanceMoney(values,module='translation',empty='待填写'){return Object.entries(values||{}).map(([code,amount])=>`${code} ${formatFinanceAmount(amount,module)}`).join(' / ')||empty}
-export const formatFinanceUnitPrice=(value,module='translation',empty='-')=>formatFinanceAmount(value,module,3,empty,'unit_price')
+export const formatFinanceUnitPrice=(value,module='translation',empty='-')=>formatFinanceAmount(value,module,4,empty,'unit_price')
 export const formatFinanceSubtotal=(value,module='translation',empty='-')=>formatFinanceAmount(value,module,2,empty,'subtotal')
 export const formatFinanceTaxPrice=(value,module='translation',key='')=>key.startsWith('unit')?formatFinanceUnitPrice(value,module):formatFinanceAmount(value,module)
 if(typeof window!=='undefined'){

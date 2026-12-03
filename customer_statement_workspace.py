@@ -80,7 +80,7 @@ class ImportRequest(BaseModel):
     client_name_mode:Literal['full','short']='full'
     sub_client_display:Literal['hidden','header','column']='header'
     amount_decimals:int=Field(default=2,ge=0,le=6)
-    unit_price_decimals:int=Field(default=3,ge=0,le=6)
+    unit_price_decimals:int=Field(default=4,ge=0,le=6)
     subtotal_decimals:int|None=Field(default=None,ge=0,le=6)
     total_decimals:int|None=Field(default=None,ge=0,le=6)
 
@@ -97,7 +97,7 @@ def generation_key(data):
         selection['sub_client_id']=str(data.sub_client_id)
     if data.client_name_mode!='full' or data.sub_client_display!='header':selection.update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display)
     if data.amount_decimals!=2:selection['amount_decimals']=data.amount_decimals
-    for key,default in [('unit_price_decimals',3),('subtotal_decimals',2),('total_decimals',2)]:
+    for key,default in [('unit_price_decimals',4),('subtotal_decimals',2),('total_decimals',2)]:
         value=getattr(data,key)
         if value is not None and value!=default:selection[key]=value
     return hashlib.sha256(json.dumps(selection,sort_keys=True).encode()).hexdigest()
@@ -256,7 +256,7 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     company=statement_company_name(fields['company'],subject_key)
     return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
                 subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
-                amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',3),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
+                amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',4),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=period_label or fields.get('billing_label') or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,
                 settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
