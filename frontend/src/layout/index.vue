@@ -89,7 +89,7 @@
                 <el-dropdown-item command="invoice-subjects">发票设置</el-dropdown-item>
                 <el-dropdown-item command="statement-settings">对账单设置</el-dropdown-item>
                 <el-dropdown-item command="collection-account">收款账户管理</el-dropdown-item>
-                <el-dropdown-item command="invoice-recipients">开票接收人</el-dropdown-item>
+                <el-dropdown-item command="invoice-recipients">开票接收人</el-dropdown-item><el-dropdown-item command="note-defaults">说明默认显示</el-dropdown-item>
                 <el-dropdown-item v-if="canManageStatementAccess" command="permissions">权限管理</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -97,7 +97,7 @@
           <InvoiceSubjectSettingsDialog v-if="invoiceSubjectsVisible" @close="invoiceSubjectsVisible = false" />
           <CustomerStatementSettings v-if="statementSettingsVisible" @close="statementSettingsVisible = false" />
           <CollectionAccountDialog v-if="collectionAccountVisible" @close="collectionAccountVisible = false" />
-          <InvoiceSettingsDialog v-if="invoiceSettingsVisible" @close="invoiceSettingsVisible = false" />
+          <InvoiceSettingsDialog v-if="invoiceSettingsVisible" @close="invoiceSettingsVisible = false" /><FinanceNoteSettingsDialog v-if="financeNoteSettingsVisible" @close="financeNoteSettingsVisible=false" />
           <UiZoomControl />
           <AutoDraftCenter :show-entry="false" />
           <ScreenshotControl />
@@ -162,6 +162,8 @@ function openMeetingCenter(){window.dispatchEvent(new CustomEvent('meeting-open'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { installFilterSessions } from '@/composables/useFilterSession'
+import { installModuleNavigationMemory } from '@/utils/moduleNavigationMemory'
 import { User, Suitcase, Connection, Avatar, Management, Postcard, Setting, Document, EditPen, Headset, OfficeBuilding, ArrowDown, DataBoard, Phone, ChatDotRound, QuestionFilled, Fold, Expand, TopRight, Cpu, Wallet } from '@element-plus/icons-vue'
 import {
   canViewTalentResourceLibrary,
@@ -199,6 +201,8 @@ import { getStatementAccess } from '@/api/statementAccess'
 
 const route = useRoute()
 const router = useRouter()
+onBeforeUnmount(installFilterSessions(router))
+onBeforeUnmount(installModuleNavigationMemory(router))
 const showFinanceSettings = computed(() => route.path.startsWith('/finance-management'))
 const FinanceWorkReportEntry=defineAsyncComponent(()=>import('@/components/common/FinanceWorkReportEntry.vue'))
 const InvoiceSettingsDialog = defineAsyncComponent(() => import('@/components/common/InvoiceSettingsDialog.vue'))
@@ -208,6 +212,8 @@ const CollectionAccountDialog = defineAsyncComponent(() => import('@/components/
 const invoiceSubjectsVisible = ref(false)
 const statementSettingsVisible = ref(false)
 const collectionAccountVisible = ref(false)
+const financeNoteSettingsVisible=ref(false)
+const FinanceNoteSettingsDialog=defineAsyncComponent(()=>import('@/components/common/FinanceNoteSettingsDialog.vue'))
 const invoiceSettingsVisible = ref(false)
 const canManageStatementAccess = ref(false)
 async function loadFinancePermissions(visible) {
@@ -221,6 +227,7 @@ function openFinanceSetting(command) {
   else if (command === 'statement-settings') statementSettingsVisible.value = true
   else if (command === 'collection-account') collectionAccountVisible.value = true
   else if (command === 'invoice-recipients') invoiceSettingsVisible.value = true
+  else if(command==='note-defaults')financeNoteSettingsVisible.value=true
 }
 const { access: issueAccess, collector: issueCollector, refreshIssueAccess } = useResourceIssues()
 const issueCollectorLoaded = ref(false)

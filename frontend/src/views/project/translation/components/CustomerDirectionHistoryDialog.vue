@@ -14,9 +14,14 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const pageSize=ref(20)
+useFilterSession("views/project/translation/components/CustomerDirectionHistoryDialog.vue", { pageSize })
+
 import {ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
@@ -27,6 +32,8 @@ const props=defineProps({modelValue:Boolean,clientId:String,clientName:String,pr
 const emit=defineEmits(['update:modelValue','apply'])
 const periods=[{value:'week',label:'最近一周'},{value:'month',label:'最近一个月（30天）'},{value:'year',label:'最近一年（365天）'},{value:'all',label:'全部'}]
 const period=ref('week'),keyword=ref(''),rows=ref([]),selected=ref(null),directions=ref(''),total=ref(0),page=ref(1),loading=ref(false),failure=ref(''),expanded=ref(false)
+useFilterSession("views/project/translation/components/CustomerDirectionHistoryDialog.vue", { period, keyword, page })
+
 let controller=null,request=0,timer=null,loadedOwner=null
 function stop(){clearTimeout(timer);request++;controller?.abort();loading.value=false}
 function select(row){selected.value=row;directions.value=row?.language_pair||''}
@@ -50,7 +57,7 @@ function search(autoExpand=false){clearTimeout(timer);page.value=1;expanded.valu
 function onInput(value){clearTimeout(timer);controller?.abort();request++;loading.value=false;select(null);if(!value.trim())return search();timer=setTimeout(()=>search(),400)}
 function reset(){keyword.value='';period.value='week';search(true)}
 function apply(){if(loading.value||!selected.value||!directions.value.trim()||!props.modelValue||loadedOwner!==localStorage.getItem('user_id'))return;emit('apply',{clientId:props.clientId,projectId:props.projectId||'',sourceProjectId:selected.value.id,languagePair:directions.value});emit('update:modelValue',false)}
-watch(()=>[props.modelValue,props.clientId,props.projectId],([visible])=>{stop();select(null);rows.value=[];total.value=0;if(visible){keyword.value='';period.value='week';search(true)}},{immediate:true})
+watch(()=>[props.modelValue,props.clientId,props.projectId],([visible])=>{stop();select(null);rows.value=[];total.value=0;if(visible){search(true)}},{immediate:true})
 onBeforeUnmount(stop)
 </script>
 <style>

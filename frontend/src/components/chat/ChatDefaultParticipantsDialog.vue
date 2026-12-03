@@ -3,7 +3,7 @@
     <CollapsibleHint><p class="chat-default-participants__hint">此名单由所有账号共用，仅用于新发起的标注会话。发起人自动加入，已有会话的参与人保持不变。</p></CollapsibleHint>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <AppForm ref="formRef" :model="form" v-loading="loading" @submit.prevent="save">
-      <el-form-item label="搜索人员"><el-input v-model="keyword" clearable placeholder="姓名、账号、部门" /></el-form-item>
+      <el-form-item label="搜索人员"><el-input v-model="keyword" clearable placeholder="姓名、账号、部门" /><el-button @click="resetRememberedFilters(['keyword'])">重置</el-button></el-form-item>
       <div class="chat-default-participants__tools"><span>已选择 {{ form.userIds.length }} 人</span><el-button link :disabled="!canManage" @click="selectVisible">选择搜索结果</el-button><el-button link :disabled="!canManage" @click="form.userIds = []">清空</el-button></div>
       <el-form-item label="全体人员" prop="userIds">
         <el-checkbox-group v-model="form.userIds" class="chat-default-participants__users" :disabled="!canManage">
@@ -15,6 +15,10 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatDefaultParticipantsDialog.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
@@ -25,6 +29,8 @@ import { annotationChatRequest } from '@/api/projectChat'
 import { matchesSearch } from '@/utils/searchMatching'
 const visible = defineModel({ type: Boolean, default: false })
 const form = reactive({ userIds: [] }), users = ref([]), keyword = ref(''), formRef = ref()
+useFilterSession("components/chat/ChatDefaultParticipantsDialog.vue", { keyword })
+
 const loading = ref(false), saving = ref(false), loaded = ref(false), canManage = ref(false), error = ref('')
 let controller, generation = 0
 const filteredUsers = computed(() => users.value.filter(user => matchesSearch(`${user.name} ${user.username} ${user.department}`, keyword.value)))

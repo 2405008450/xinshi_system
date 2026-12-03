@@ -61,13 +61,12 @@
       <small v-if="!row.priceAggregate&&pricingMode!=='fixed'&&amountValue==null&&!projectQuantityChoices(row.wordCountMatrix).length" class="sheet-quantity-warning">客户统计和我司统计均未填写，请先登记数量和单位。</small>
     </template>
     <div v-else-if="field==='explanation'" class="sheet-notes">
-      <details v-for="(caption, key) in { explanation: '内部说明', customerExplanation: '客户说明' }" :key="key">
-        <summary>{{ caption }}</summary>
+      <el-select v-model="noteKind" :disabled="notesBusy" size="small" style="width:130px;max-width:100%" aria-label="说明类型"><el-option label="内部说明" value="internal" /><el-option label="客户说明" value="customer" /></el-select><div v-for="(caption, key) in { explanation: '内部说明', customerExplanation: '客户说明' }" :key="key" v-show="key===(noteKind==='internal'?'explanation':'customerExplanation')">
         <ScreenshotText v-if="readonly && screenshotIds(draft[key]).length" :text="draft[key]" />
         <ReadonlyField v-else-if="readonly" :model-value="draft[key] || '—'" source="auto" />
         <el-input v-else v-model="draft[key]" type="textarea" :rows="2" maxlength="5000" :aria-label="caption"
           @change="commitNotes(key)" @uploading-change="value => setNotesUploading(key, value)" />
-      </details>
+      </div>
     </div>
     <small v-if="cellError" class="sheet-save-error">未保存</small>
   </div>
@@ -77,6 +76,8 @@
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref} from 'vue'
+import {useFinanceNoteSelection} from '@/utils/financeNotePreferences'
+const notesBusy=ref(false)
 import {ElMessageBox} from 'element-plus'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
@@ -91,6 +92,7 @@ import {newCustomerRate,nextCustomerRateDirection} from '@/utils/customerTransla
 import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
 const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean})
+const noteKind=useFinanceNoteSelection('translation',()=>props.row.id||props.row.orderNo)
 const emit=defineEmits(['commit','saved','edit-order'])
 const aggregateVisible=ref(false)
 function openAggregateSource(id){aggregateVisible.value=false;emit('edit-order',id)}
@@ -136,6 +138,7 @@ async function changeTablePricingMode(event){const next=event.target.value;event
 function commit(field){emit('commit',field)}
 const notesUploading = new Set()
 function setNotesUploading(field, value) {
+  notesBusy.value=value
   if (value) notesUploading.add(field)
   else {
     notesUploading.delete(field)

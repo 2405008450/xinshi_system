@@ -5,7 +5,7 @@
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
       <el-form-item label="客户或子客户">
         <el-input v-model="filters.keyword" clearable maxlength="200"
-          placeholder="输入名称、简称或编号" @input="queueSearch" />
+          placeholder="输入名称、简称或编号" @input="queueSearch" /><el-button @click="resetRememberedFilters(['filters','page','limit']); queueSearch('')">重置</el-button>
       </el-form-item>
       <el-form-item><el-button type="primary" native-type="submit">查询</el-button></el-form-item>
     </AppForm>
@@ -44,6 +44,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/client/SubClientQueryDialog.vue")
+
+
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { getClientPage } from '@/api/clients'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
@@ -51,8 +55,14 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 const emit = defineEmits(['close'])
 const props = defineProps({ initialKeyword: { type: String, default: '' } })
 const filters = reactive({ keyword: props.initialKeyword })
+useFilterSession("views/client/SubClientQueryDialog.vue", { filters })
+
 const page = ref(1)
+useFilterSession("views/client/SubClientQueryDialog.vue", { page })
+
 const limit = ref(10)
+useFilterSession("views/client/SubClientQueryDialog.vue", { limit })
+
 const total = ref(0)
 const rows = ref([])
 const loading = ref(false)

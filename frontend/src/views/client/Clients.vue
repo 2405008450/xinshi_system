@@ -508,6 +508,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import ClientShortNameInput from '@/components/common/ClientShortNameInput.vue'
@@ -698,6 +701,8 @@ const pagination = reactive({
   limit: 10,
   total: 0
 })
+useFilterSession("views/client/Clients.vue", { pagination })
+
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:clientTableRef,pagination,deleteRow:(row)=>clientApi.deleteClient(row.id),getLabel:(row)=>row.client_name||row.client_short_name||row.client_code,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'客户'})
 
 const defaultClientForm = () => ({
@@ -806,6 +811,8 @@ const searchForm = reactive({
   client_name: '',
   client_status: ''
 })
+useFilterSession("views/client/Clients.vue", { searchForm })
+
 
 const clientStatusOptions=[{label:'合作中',value:'active'},{label:'已停止',value:'inactive'},{label:'待合作',value:'pending'}]
 const projectManagerOptions = ref([])
@@ -823,6 +830,8 @@ const clientFilterFields=[
 const createDefaultAdvancedFilters = () => createFilterModel(clientFilterFields)
 
 const advancedFilters = reactive(createDefaultAdvancedFilters())
+useFilterSession("views/client/Clients.vue", { advancedFilters })
+
 const advancedFilterVisible = ref(false)
 const clientAdvancedFilterFields=clientFilterFields.filter((item)=>!['client_name','client_status'].includes(item.key))
 const advancedFilterCount = computed(() => countActiveFilters(advancedFilters,clientAdvancedFilterFields))

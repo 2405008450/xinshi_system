@@ -485,6 +485,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { translationSettlementModeLabels as settlementModeLabels, translationSettlementMode as paymentMethodFor } from '@/utils/settlementModes'
@@ -690,6 +692,8 @@ function openRowStatement(row){
   }
 }
 const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:'',pricingMode:'',client:'',month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
+useFilterSession("components/common/statementBackup/BackupCustomerFinance.vue", { filters, page })
+
 const subtotalPageSize = 10
 const subtotalPage = ref(1)
 const subtotalPageCount = computed(() => Math.ceil(subtotals.value.length / subtotalPageSize))
@@ -761,6 +765,8 @@ const tableError=computed(()=>[...tableEditing.states.values()].find(state=>stat
 async function discardTableDrafts(){try{await ElMessageBox.confirm('放弃尚未保存的单元格内容并重新加载？','重新加载',{type:'warning'})}catch{return}tableEditing.discard();await load({fromTable:true})}
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const managerScope=ref(props.clientScope?'all':'self'),managerDraftScope=ref(props.clientScope?'all':'self'),managerIds=ref([]),managerDraftIds=ref([]),managerPickerVisible=ref(false),managerNames=ref({})
+useFilterSession("components/common/statementBackup/BackupCustomerFinance.vue", { managerScope, managerIds, managerNames })
+
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`]))}}
 const managerLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
 const activeManagerQuery = computed(() => ({

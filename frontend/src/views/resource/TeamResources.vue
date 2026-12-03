@@ -59,6 +59,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import TalentResourceTools from './components/TalentResourceTools.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -78,6 +81,8 @@ import TeamAttachmentsDialog from './components/TeamAttachmentsDialog.vue'
 
 const options = reactive({ team_types: [], resource_types: [], people: [], user_id: '', can_write: false, can_view_contacts: false })
 const filters = reactive(emptyTeamFilters()), pagination = reactive({ page: 1, limit: 20, total: 0 })
+useFilterSession("views/resource/TeamResources.vue", { filters, pagination })
+
 const rows = ref([]), loading = ref(false), advanced = ref(false), moduleError = ref(''), tableRef = ref(null), editorRef = ref(null)
 const selectedColumns = ref([...defaultTeamColumns]), detailCache = reactive({}), detailErrors = reactive({}), detailLoading = reactive({})
 const detailRequests = new Map()

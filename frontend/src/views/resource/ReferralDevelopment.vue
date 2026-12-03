@@ -55,6 +55,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -70,7 +73,11 @@ import { referralColumns, defaultReferralColumns, cleanReferralColumns, displayR
 const options = reactive({ user_id: '', users: [], can_write: false })
 const rows = ref([]), tableRef = ref(), editorRef = ref(), loading = ref(false), advanced = ref(false)
 const filters = reactive({ range: null, keyword: '', payment_status: '', creator_id: '', operator_id: '', paid_range: null })
+useFilterSession("views/resource/ReferralDevelopment.vue", { filters })
+
 const pagination = reactive({ page: 1, limit: 20, total: 0 })
+useFilterSession("views/resource/ReferralDevelopment.vue", { pagination })
+
 const selectedColumns = ref([...defaultReferralColumns])
 const visibleColumns = computed(() => referralColumns.filter(c => selectedColumns.value.includes(c.key)))
 const advancedCount = computed(() => [filters.creator_id, filters.operator_id, filters.paid_range?.length ? true : false].filter(Boolean).length)

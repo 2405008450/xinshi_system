@@ -51,7 +51,7 @@
                     @input="onKeywordInput"
                     @keyup.enter="runQuery"
                   />
-                  <el-button size="small" type="primary" @click="runQuery">查询</el-button>
+                  <el-button size="small" type="primary" @click="runQuery">查询</el-button><el-button @click="resetRememberedFilters(); runQuery()">重置</el-button>
                 </div>
 
                 <div class="week-nav">
@@ -159,6 +159,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/ShiftMatrixDialog.vue")
+
+
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Close, Lock, Minus, Search, Unlock } from '@element-plus/icons-vue'
@@ -180,6 +184,8 @@ const visible = computed({
 
 const matrixDialog=ref()
 const activeTab = ref('matrix')
+useFilterSession("views/schedule/components/ShiftMatrixDialog.vue", { activeTab })
+
 const loading = ref(false)
 const employees = ref([])
 const leaveRecords = ref([])
@@ -188,7 +194,11 @@ const effectiveDepartment = ref('')
 const currentUserOnly = ref(false)
 const weekAnchor = ref('')
 const scope = ref('__default__')
+useFilterSession("views/schedule/components/ShiftMatrixDialog.vue", { scope })
+
 const keyword = ref('')
+useFilterSession("views/schedule/components/ShiftMatrixDialog.vue", { keyword })
+
 const showPastDays = ref(false)
 const pinned = ref(false)
 const collapsed = ref(false)

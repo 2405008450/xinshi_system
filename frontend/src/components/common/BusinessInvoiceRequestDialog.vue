@@ -1,8 +1,10 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" invoice-guidance class="business-invoice-request" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
+  <DraggableFormDialog :model-value="modelValue" invoice-guidance class="business-invoice-request" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="开票需求／发票回执" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="body" v-loading="busy">
-      <el-alert v-if="error" type="error" :title="error" :closable="false" />
+      <el-alert v-if="error" type="error" :title="error" :closable="false"><el-button link :disabled="busy" @click="load">重新加载</el-button></el-alert>
+      <el-alert v-if="!loading&&!request&&blockedReason" :title="blockedReason" type="warning" :closable="false" />
+      <el-empty v-if="!loading&&!error&&!preview&&!request" description="尚未加载开票资料"><el-button @click="load">加载开票资料</el-button></el-empty>
       <template v-if="preview&&!request">
         <p>{{preview.client_name}} · {{preview.month}}；接收人：{{preview.recipients.map(row=>row.full_name||row.name||row.username).join('、')||'尚未配置'}}</p>
         <AppForm :model="draft" label-position="top" data-auto-draft="off">
@@ -18,42 +20,117 @@
       <template v-if="request">
         <p>{{request.snapshot.client_name}} · {{request.snapshot.month}} · {{request.snapshot.sender}} · {{formatBusinessDateTime(request.created_at)}}</p>
         <p>开票主体：{{request.snapshot.subject.title||request.snapshot.subject.name}}；{{request.snapshot.invoice_type}}；{{request.completed_by?'已完成开票':'办理中'}}</p>
-        <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150" /><el-table-column prop="project_name" label="项目名称" min-width="200" /><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180"><template #default="{row}">{{row.buyer.title}}</template></el-table-column></el-table>
-        <AppForm v-if="request.is_recipient" :model="upload" label-position="top" data-auto-draft="off">
+        <p v-if="request.snapshot.note">需求说明：{{request.snapshot.note}}</p>
+        <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150" /><el-table-column prop="project_name" label="项目名称" min-width="200" /><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180"><template #default="{row}">{{row.buyer?.title||'-'}}</template></el-table-column><el-table-column label="已开发票及附件" min-width="220"><template #default="{row}"><ScreenshotText v-if="request.invoices?.[row.id]?.proofs" :text="request.invoices[row.id].proofs" /><span v-else>尚未登记</span></template></el-table-column></el-table>
+        <AppForm v-if="canProcess&&!request.completed_by" :model="upload" :disabled="busy" label-position="top" data-auto-draft="off">
           <el-form-item label="登记项目发票"><el-select v-model="upload.project_id"><el-option v-for="row in request.snapshot.projects" :key="row.id" :value="row.id" :label="row.order_no+' · '+row.project_name" /></el-select></el-form-item>
           <el-form-item label="发票附件"><ScreenshotInput v-model="upload.proofs" type="textarea" allow-invoice-files :invoice-order-no="request.snapshot.projects.find(row=>row.id===upload.project_id)?.order_no" @uploading-change="uploading=$event" /></el-form-item>
-          <el-button :disabled="uploading||!upload.project_id" @click="act('upload',upload)">登记已开票及附件</el-button>
+          <el-alert v-if="!receivedRequest" title="请先发送收到回执，再登记发票及附件。" type="info" :closable="false" />
+          <el-button :disabled="busy||uploading||!receivedRequest||!upload.project_id||!upload.proofs.trim()" @click="act('upload',upload)">登记已开票及附件</el-button>
         </AppForm>
-        <p>收到回执：{{Object.values(request.request_receipts).map(row=>row.name+' '+formatBusinessDateTime(row.at)).join('；')||'未收到'}}</p>
+        <p>收到回执：{{receiptText(request.request_receipts)||'未收到'}}</p>
+        <p v-if="request.completed_by">开票完成：{{request.completed_by.name}} · {{formatBusinessDateTime(request.completed_by.at)}}</p>
+        <p>发票收到回执：{{receiptText(request.completion_receipts)||'未收到'}}</p>
+        <p v-if="canProcess&&!request.completed_by&&!allInvoicesReady">登记全部项目的已开发票及附件后，可以点击“开票完成”。</p>
       </template>
-      <el-table v-if="!request&&history.length" :data="history" max-height="220"><el-table-column label="历史需求"><template #default="{row}">{{formatBusinessDateTime(row.created_at)}} · {{row.completed_by?'已完成':'办理中'}}</template></el-table-column><el-table-column label="查看" width="90"><template #default="{row}"><el-button link @click="request=row">查看</el-button></template></el-table-column></el-table>
+      <el-table v-if="!request&&history.length" :data="history" max-height="220"><el-table-column label="历史需求"><template #default="{row}">{{formatBusinessDateTime(row.created_at)}} · {{row.completed_by?'已完成':'办理中'}}</template></el-table-column><el-table-column label="查看" width="90"><template #default="{row}"><el-button link @click="setRequest(row)">查看</el-button></template></el-table-column></el-table>
     </div>
-    <template #footer><el-button :disabled="busy||uploading" @click="emit('update:modelValue',false)">关闭</el-button><el-button v-if="request&&!requestId" @click="request=null">返回发送需求</el-button><el-button v-if="!request" type="primary" :disabled="busy||!preview?.projects.length||!preview?.recipients.length" @click="send">发送开票需求</el-button><el-button v-if="request?.is_recipient" :disabled="busy" @click="act('receive')">发送收到回执</el-button><el-button v-if="request?.is_recipient" type="primary" :disabled="busy" @click="act('complete')">开票完成</el-button><el-button v-if="request?.is_sender&&request.completed_by" :disabled="busy" @click="act('receive_completion')">确认收到发票</el-button></template>
+    <template #footer><el-button :disabled="busy||uploading" @click="emit('update:modelValue',false)">关闭</el-button><el-button v-if="request&&!requestId" :disabled="busy||uploading" @click="load">返回发送需求</el-button><el-tooltip v-if="!request" :content="blockedReason" :disabled="!blockedReason"><span><el-button type="primary" :loading="sending" :disabled="busy||!!blockedReason" @click="send">发送开票需求</el-button></span></el-tooltip><el-button v-if="canProcess" :disabled="busy||uploading||receivedRequest" @click="act('receive')">{{receivedRequest?'已发送收到回执':'发送收到回执'}}</el-button><el-button v-if="canProcess" type="primary" :disabled="busy||uploading||!receivedRequest||!allInvoicesReady||!!request.completed_by" @click="act('complete')">开票完成</el-button><el-button v-if="request?.is_sender&&request.completed_by" :disabled="busy||uploading||request.has_received_completion" @click="act('receive_completion')">{{request.has_received_completion?'已确认收到发票':'确认收到发票'}}</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
-import {computed,reactive,ref,watch} from 'vue'
+import {computed,reactive,ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/api'
 import {notifyInvoiceParties} from '@/api/invoiceParties'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
+import {createRequestUuid} from '@/utils/idempotency'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
-const props=defineProps({modelValue:Boolean,projectId:String,requestId:String,module:{type:String,default:'interpretation'}}),emit=defineEmits(['update:modelValue','saved'])
-const body=ref(),busy=ref(false),uploading=ref(false),error=ref(''),preview=ref(null),request=ref(null),history=ref([])
+import ScreenshotText from './ScreenshotText.vue'
+const props=defineProps({modelValue:Boolean,projectId:String,projectIds:{type:Array,default:()=>[]},requestId:String,module:{type:String,default:'interpretation'}}),emit=defineEmits(['update:modelValue','saved'])
+const body=ref(),loading=ref(false),sending=ref(false),acting=ref(false),uploading=ref(false),error=ref(''),preview=ref(null),request=ref(null),history=ref([])
+const canProcess=computed(()=>Boolean(request.value?.can_process??request.value?.is_recipient))
+const busy=computed(()=>loading.value||sending.value||acting.value)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const draft=reactive({subject_key:'guangzhou',invoice_type:'electronic_normal',tax_rate:6,buyer_choices:{},note:''}),upload=reactive({project_id:'',proofs:'',invoice_status:'issued'})
-function applyRecipientSubject(){const selected=preview.value?.recipient_settings?.[draft.subject_key];if(selected){preview.value.recipients=selected.recipients;preview.value.settings_revision=selected.settings_revision}}
-watch(()=>draft.subject_key,applyRecipientSubject)
+function applyRecipientSubject(){const selected=preview.value?.recipient_settings?.[draft.subject_key];if(selected){preview.value.recipients=selected.recipients||[];preview.value.settings_revision=selected.settings_revision}}
+watch(()=>draft.subject_key,key=>{draft.tax_rate=key==='guangzhou'?6:null;applyRecipientSubject()})
 const types=[{value:'electronic_normal',label:'电子普通发票'},{value:'electronic_special',label:'电子专用发票'},{value:'paper_normal',label:'纸质普通发票'},{value:'paper_special',label:'纸质专用发票'}]
 const buyers=computed(()=>[...new Map((preview.value?.projects||[]).map(row=>[row.buyer_group,row])).values()])
+const blockedReason=computed(()=>{
+  if(loading.value)return '正在加载开票资料'
+  if(!props.projectId&&!props.requestId)return '请先选择需要开票的项目'
+  if(!preview.value)return error.value?'开票资料加载失败，请重新加载':'请先加载开票资料'
+  if(!preview.value.projects?.length)return '当前结算范围没有需开票项目，请先在财务表单确认发票需求'
+  if(!preview.value.subjects?.some(row=>row.key===draft.subject_key))return '请选择已配置的开票主体'
+  if(!preview.value.recipients?.length)return '该开票主体尚未配置接收人，请在财务管理 → 设置 → 开票接收人中配置'
+  if(draft.invoice_type.endsWith('_special')&&!(draft.subject_key==='guangzhou'?[6]:[1,3]).includes(draft.tax_rate))return '请选择与开票主体对应的专票税率'
+  for(const row of buyers.value)if(!row.buyer_options?.[draft.buyer_choices[row.buyer_group]??0]?.title?.trim())return '请先填写并选择客户开票抬头'
+  if(preview.value.projects.some(row=>!row.totals||!Object.keys(row.totals).length))return '请先补全项目的含税结算金额'
+  return ''
+})
+const receivedRequest=computed(()=>Boolean(request.value?.has_received_request||request.value?.request_receipts?.[localStorage.getItem('user_id')]))
+const allInvoicesReady=computed(()=>Boolean(request.value?.snapshot.projects?.length)&&request.value.snapshot.projects.every(row=>request.value.invoices?.[row.id]?.invoice_status==='issued'&&request.value.invoices[row.id].proofs))
 const money=value=>Object.entries(value||{}).map(([code,total])=>code+' '+total).join(' / ')||'含税金额待补'
+const receiptText=values=>Object.values(values||{}).map(row=>row.name+' '+formatBusinessDateTime(row.at)).join('；')
 const path='/interpretation-customer-finance/invoice-requests'
-let key
-async function perform(fn){busy.value=true;error.value='';try{await fn()}catch(e){error.value=getLocalizedErrorMessage(e,'开票需求操作失败')}finally{busy.value=false}}
-async function send(){await perform(async()=>{request.value=await api.post(`${path}/project/${props.projectId}/send`,{...draft,tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,settings_revision:preview.value.settings_revision,expected_user_ids:preview.value.recipients.map(row=>row.id),project_revisions:Object.fromEntries(preview.value.projects.map(row=>[row.id,row.revision])),idempotency_key:key},{params:{module:props.module}});notifyInvoiceParties({kind:'statement-subject',clientId:preview.value?.projects[0]?.client_id});emit('saved')})}
-async function act(action,data={}){await perform(async()=>{request.value=await api.post(`${path}/request/${request.value.id}`,{revision:request.value.revision,action,...data},{params:{module:request.value.module||props.module}});notifyInvoiceParties({kind:'statement-subject',clientId:preview.value?.projects[0]?.client_id});emit('saved')})}
-watch(()=>[props.modelValue,props.projectId,props.requestId],async([open])=>{if(!open)return;clearFieldSearch();request.value=null;preview.value=null;history.value=[];key=crypto.randomUUID();await perform(async()=>{if(props.requestId){request.value=await api.get(`${path}/request/${props.requestId}`);return}const [data,old]=await Promise.all([api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module}}),api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module}})]);preview.value=data;draft.subject_key=data.projects[0]?.subject_key||data.projects[0]?.default_subject||'guangzhou';draft.invoice_type=data.projects[0]?.invoice_type||'electronic_normal';applyRecipientSubject();history.value=old.items;draft.buyer_choices=Object.fromEntries(data.projects.map(row=>[row.buyer_group,0]));draft.note=''})},{immediate:true})
+let loadController,sequence=0,submitKey='',submitSignature=''
+function beforeClose(done){if(!busy.value&&!uploading.value)done()}
+function selectUpload(){const invoice=request.value?.invoices?.[upload.project_id];upload.proofs=invoice?.proofs||'';upload.invoice_status=invoice?.invoice_status||'issued'}
+watch(()=>upload.project_id,selectUpload)
+function setRequest(value){request.value=value;upload.project_id=value.snapshot.projects.some(row=>row.id===upload.project_id)?upload.project_id:value.snapshot.projects[0]?.id||'';selectUpload()}
+async function load(){
+  loadController?.abort();const requestSequence=++sequence
+  sending.value=false;acting.value=false
+  if(!props.modelValue)return
+  const controller=loadController=new AbortController()
+  loading.value=true;error.value='';preview.value=null;request.value=null;history.value=[];submitKey='';submitSignature='';clearFieldSearch()
+  try{
+    if(props.requestId){const data=await api.get(`${path}/request/${props.requestId}`,{signal:controller.signal});if(requestSequence===sequence)setRequest(data);return}
+    if(!props.projectId)throw new Error('请先选择需要开票的项目')
+    const results=await Promise.allSettled([
+      api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module,project_ids:props.projectIds.length?props.projectIds:undefined},paramsSerializer:{indexes:null},signal:controller.signal}),
+      api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module},signal:controller.signal})
+    ])
+    if(requestSequence!==sequence||controller.signal.aborted)return
+    if(results[0].status==='rejected')throw results[0].reason
+    const data=results[0].value
+    if(!data||!Array.isArray(data.projects)||!Array.isArray(data.subjects))throw new Error('开票资料返回不完整，请重新加载')
+    preview.value={...data,recipients:data.recipients||[]}
+    draft.subject_key=data.projects[0]?.subject_key||data.projects[0]?.default_subject||data.subjects[0]?.key||'guangzhou'
+    draft.invoice_type=data.projects[0]?.invoice_type||'electronic_normal';draft.tax_rate=draft.subject_key==='guangzhou'?6:null
+    draft.buyer_choices=Object.fromEntries(data.projects.map(row=>[row.buyer_group,0]));draft.note='';applyRecipientSubject()
+    if(results[1].status==='fulfilled')history.value=results[1].value.items||[]
+    else error.value='开票历史加载失败，当前开票资料已加载，可继续发送或重新加载。'
+  }catch(e){if(!controller.signal.aborted&&requestSequence===sequence)error.value=getLocalizedErrorMessage(e,'开票资料加载失败')}
+  finally{if(requestSequence===sequence)loading.value=false}
+}
+async function send(){
+  if(busy.value||blockedReason.value)return
+  sending.value=true;error.value=''
+  const currentSequence=sequence
+  try{
+    const payload={...draft,...(props.projectIds.length?{project_ids:props.projectIds}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
+      settings_revision:preview.value.settings_revision,expected_user_ids:preview.value.recipients.map(row=>row.id),
+      project_revisions:Object.fromEntries(preview.value.projects.map(row=>[row.id,row.revision]))}
+    const signature=JSON.stringify(payload)
+    if(!submitKey||signature!==submitSignature){submitKey=createRequestUuid();submitSignature=signature}
+    const result=await api.post(`${path}/project/${props.projectId}/send`,{...payload,idempotency_key:submitKey},{params:{module:props.module}})
+    if(currentSequence!==sequence)return
+    setRequest(result);notifyInvoiceParties({kind:'statement-subject',clientId:result.snapshot.projects[0]?.client_id});emit('saved')
+  }catch(e){if(currentSequence===sequence)error.value=getLocalizedErrorMessage(e,'开票需求发送失败')}
+  finally{if(currentSequence===sequence)sending.value=false}
+}
+async function act(action,data={}){
+  if(busy.value||uploading.value||!request.value)return
+  acting.value=true;error.value='';const currentSequence=sequence
+  try{const result=await api.post(`${path}/request/${request.value.id}`,{revision:request.value.revision,action,...data},{params:{module:request.value.module||props.module}});if(currentSequence!==sequence)return;setRequest(result);notifyInvoiceParties({kind:'statement-subject',clientId:result.snapshot.projects[0]?.client_id});emit('saved')}
+  catch(e){if(currentSequence===sequence)error.value=getLocalizedErrorMessage(e,'发票回执操作失败')}
+  finally{if(currentSequence===sequence)acting.value=false}
+}
+watch(()=>[props.modelValue,props.projectId,props.requestId,props.module,props.projectIds.join(',')],load,{immediate:true})
+onBeforeUnmount(()=>{sequence++;loadController?.abort()})
 </script>
 <style>.business-invoice-request{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-invoice-request>.el-dialog__header,.business-invoice-request>.el-dialog__footer{flex:none}.business-invoice-request>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.business-invoice-request>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>

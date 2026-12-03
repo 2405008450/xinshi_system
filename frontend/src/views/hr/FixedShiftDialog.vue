@@ -3,7 +3,7 @@
     <div v-loading="loading">
       <CollapsibleHint><el-alert title="固定早早班、管理/管培生和灵活班次仅在此配置，不进入轮班表；居家班次（轮班）保留在排班表，按当周早晚班时间打卡，并标记居家。其他固定班次仍自动放入固定单元格。" type="info" :closable="false" /></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <div class="fixed-filter"><el-input v-model="keyword" placeholder="搜索姓名、账号或部门" clearable aria-label="搜索固定班次人员" @keyup.enter="applySearch" @clear="applySearch" /><el-button @click="applySearch">查询</el-button><el-checkbox v-model="onlyFixed">仅看固定人员</el-checkbox><span>固定 {{Object.keys(settings).length}} 人</span></div>
+      <div class="fixed-filter"><el-input v-model="keyword" placeholder="搜索姓名、账号或部门" clearable aria-label="搜索固定班次人员" @keyup.enter="applySearch" @clear="applySearch" /><el-button @click="applySearch">查询</el-button><el-button @click="resetRememberedFilters(); applySearch()">重置</el-button><el-checkbox v-model="onlyFixed">仅看固定人员</el-checkbox><span>固定 {{Object.keys(settings).length}} 人</span></div>
       <AppForm inline label-width="auto" class="fixed-batch">
         <el-form-item label="批量部门"><el-select v-model="batchDepartment" placeholder="选择部门" aria-label="批量固定部门" @change="batchShift='' "><el-option v-for="item in config.departments" :key="item.code" :value="item.code" :label="item.label" /></el-select></el-form-item>
         <el-form-item label="批量班次"><el-select v-model="batchShift" placeholder="选择班次" aria-label="批量固定班次"><el-option v-for="item in config.shifts" :key="item.code" :value="item.code" :label="item.label" :disabled="!validCell(batchDepartment,item.code)" /></el-select></el-form-item>
@@ -22,6 +22,10 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/hr/FixedShiftDialog.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref,watch,onBeforeUnmount,reactive,toRef} from 'vue'
@@ -35,6 +39,8 @@ const visible=defineModel({type:Boolean,default:false}),emit=defineEmits(['saved
 const fixedDraft=reactive({settings:{},departments:{}}),settings=toRef(fixedDraft,'settings'),departments=toRef(fixedDraft,'departments')
 const {beginDraft,pauseDraft,clearDraft}=useFormDraft({namespace:'fixed-shift-config',form:fixedDraft,createDefault:()=>({settings:{},departments:{}}),applyDraft:data=>{const valid=new Set(people.value.map(person=>person.id));fixedDraft.settings=Object.fromEntries(Object.entries(data.settings||{}).filter(([id])=>valid.has(id)));fixedDraft.departments=Object.fromEntries(Object.entries(data.departments||{}).filter(([id])=>valid.has(id)))}})
 const loading=ref(false),saving=ref(false),error=ref(''),people=ref([]),selected=ref([]),keyword=ref(''),search=ref(''),onlyFixed=ref(false),batchDepartment=ref(''),batchShift=ref(''),table=ref()
+useFilterSession("views/hr/FixedShiftDialog.vue", { keyword, search, onlyFixed })
+
 const config=ref({ready:false,revision:0,departments:[],shifts:[]})
 let timer,sequence=0
 function applySearch(){clearTimeout(timer);search.value=keyword.value;table.value?.clearSelection()}
@@ -48,7 +54,7 @@ function setShift(person,shift){if(!shift){delete settings.value[person.id];retu
 function batchSet(){for(const person of selected.value){departments.value[person.id]=batchDepartment.value;settings.value[person.id]={user_id:person.id,department:batchDepartment.value,shift:batchShift.value}}}
 function batchClear(){for(const person of selected.value)delete settings.value[person.id]}
 function beforeClose(done){if(!saving.value)done()}
-watch(visible,async value=>{const id=++sequence;if(!value){pauseDraft();return}loading.value=true;error.value='';settings.value={};departments.value={};selected.value=[];keyword.value='';search.value='';onlyFixed.value=false;batchDepartment.value='';batchShift.value='';try{const data=await getFixedShiftConfig();if(id!==sequence)return;config.value=data;people.value=data.people;const valid=new Set(people.value.map(person=>person.id));settings.value=Object.fromEntries(data.assignments.filter(item=>valid.has(item.user_id)).map(item=>[item.user_id,{...item}]));if(!data.ready)error.value='固定班次配置表尚未初始化';else await beginDraft(`configuration:${data.revision}`)}catch(e){if(id===sequence)error.value=e.detail||'读取固定班次失败，请关闭后重试'}finally{if(id===sequence)loading.value=false}})
+watch(visible,async value=>{const id=++sequence;if(!value){pauseDraft();return}loading.value=true;error.value='';settings.value={};departments.value={};selected.value=[];batchDepartment.value='';batchShift.value='';try{const data=await getFixedShiftConfig();if(id!==sequence)return;config.value=data;people.value=data.people;const valid=new Set(people.value.map(person=>person.id));settings.value=Object.fromEntries(data.assignments.filter(item=>valid.has(item.user_id)).map(item=>[item.user_id,{...item}]));if(!data.ready)error.value='固定班次配置表尚未初始化';else await beginDraft(`configuration:${data.revision}`)}catch(e){if(id===sequence)error.value=e.detail||'读取固定班次失败，请关闭后重试'}finally{if(id===sequence)loading.value=false}})
 async function save(){saving.value=true;try{await saveFixedShiftConfig({revision:config.value.revision,assignments:Object.values(settings.value)});clearDraft();ElMessage.success('固定班次已保存');emit('saved');visible.value=false}catch(e){ElMessage.error(e.detail||'保存失败，请重试')}finally{saving.value=false}}
 onBeforeUnmount(()=>{clearTimeout(timer);sequence++})
 </script>

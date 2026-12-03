@@ -21,6 +21,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
@@ -36,6 +39,10 @@ import {chatClientType} from '@/utils/chatDevice'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import {subscribe} from '@/utils/realtimeSocket'
 const props=defineProps({admin:Boolean}),desktop=chatClientType(navigator)==='desktop',currentYear=Number(businessDateTimeInputValue(new Date()).slice(0,4)),year=ref(currentYear),keyword=ref(''),effectiveKeyword=ref(''),data=ref({}),loading=ref(false),error=ref(''),visible=ref(false),saving=ref(false),target=ref(null),formRef=ref(),submitError=ref('')
+useFilterSession("views/schedule/components/AnnualLeavePanel.vue", { year })
+
+useFilterSession("views/schedule/components/AnnualLeavePanel.vue", { keyword })
+
 const form=reactive({id:'leave-settlement',client_id:'',mode:'wage',reason:''}),rules={mode:[{required:true,message:'请选择抵扣方式',trigger:'change'}],reason:[{required:true,whitespace:true,message:'请填写调整原因',trigger:'blur'}]}
 const allEntries=computed(()=>(data.value.people||[]).flatMap(person=>(person.entries||[]).map(entry=>({...entry,name:person.name,username:person.username,ready:person.ready})))),entries=computed(()=>allEntries.value.filter(row=>matchesSearchFields([row.name,row.username,row.reason],effectiveKeyword.value))),people=computed(()=>(data.value.people||[]).filter(person=>matchesSearchFields([person.name,person.username,...(person.entries||[]).map(row=>row.reason)],effectiveKeyword.value)))
 const modeLabel=value=>value==='wage'?'不扣年假，扣工资':'年假优先，不足待补班',daysLabel=value=>value==null?'待填写入职时间':`${Number(value.toFixed?.(6)??value)}天`

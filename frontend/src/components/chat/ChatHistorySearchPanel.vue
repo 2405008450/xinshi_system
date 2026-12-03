@@ -91,6 +91,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import {openFilePreview} from '@/utils/filePreview'
 import api from '@/api'
 import {formatSearchOptions} from '@/utils/chatTextFormat'
@@ -110,6 +113,8 @@ const props = defineProps({
 const emit = defineEmits(['update:visible', 'locate'])
 
 const filters = reactive({ keyword: '', kind: 'all', sender: '', dates: [], favorites: false,formats:[] })
+useFilterSession("components/chat/ChatHistorySearchPanel.vue", { filters })
+
 const items = ref([])
 const totals = reactive({ all: 0, image: 0, link: 0, file: 0 })
 const thumbs = reactive({}),thumbErrors=reactive({})

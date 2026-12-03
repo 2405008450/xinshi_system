@@ -54,6 +54,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -67,11 +70,19 @@ defineProps({ canOpenDirectory: Boolean })
 const emit = defineEmits(['close', 'open-directory'])
 const currentMonth = () => businessDateTimeInputValue().slice(0, 7)
 const filters = reactive({ months: [currentMonth()], keyword: '', presence: 'all' })
+useFilterSession("views/project/translation/components/TranslationSubClientQueryDialog.vue", { filters })
+
 const applied = ref({ months: filters.months.join(','), keyword: '', presence: filters.presence })
+useFilterSession("views/project/translation/components/TranslationSubClientQueryDialog.vue", { applied })
+
 const rows = ref([])
 const expanded = ref([])
 const page = ref(1)
+useFilterSession("views/project/translation/components/TranslationSubClientQueryDialog.vue", { page })
+
 const limit = ref(20)
+useFilterSession("views/project/translation/components/TranslationSubClientQueryDialog.vue", { limit })
+
 const total = ref(0)
 const loading = ref(false)
 const error = ref('')

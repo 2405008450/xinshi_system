@@ -5,7 +5,7 @@
     <p>可暂停或恢复普通居家办公申请，也可分别调减当年和明年的申请额度。</p>
     <div class="restriction-filters">
       <el-input v-model="keyword" placeholder="搜索姓名或账号" aria-label="搜索姓名或账号" clearable @keyup.enter="search" />
-      <el-button @click="search">查询</el-button>
+      <el-button @click="search">查询</el-button><el-button @click="resetRememberedFilters(); search()">重置</el-button>
       <el-checkbox v-model="restrictedOnly">仅看已暂停</el-checkbox>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -57,6 +57,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/HomeOfficeRestrictionSettings.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
@@ -69,6 +73,8 @@ import {matchesSearchFields} from '@/utils/searchMatching'
 defineProps({editable:Boolean})
 const visible=ref(false), loading=ref(false), savingId=ref(''), error=ref('')
 const rows=ref([]), keyword=ref(''), query=ref(''), restrictedOnly=ref(false)
+useFilterSession("views/schedule/components/HomeOfficeRestrictionSettings.vue", { keyword, restrictedOnly })
+
 const years=ref([]),reductionReady=ref(false),reductionVisible=ref(false),reductionTarget=ref(null),reductionError=ref('')
 const formRef=ref(),reductionForm=reactive({year:null,days:0,reason:''})
 const rules={days:[{required:true,type:'integer',min:0,max:12,message:'请输入 0 至 12 天'}],

@@ -111,6 +111,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -122,6 +124,7 @@ import { defaultProgressSearchRange, isProgressSearchRangeValid, splitKeywordMat
 const props = defineProps({ modelValue: { type: Boolean, default: false } })
 const emit = defineEmits(['update:modelValue', 'open-context', 'closed'])
 const visible = computed({ get: () => props.modelValue, set: (value) => emit('update:modelValue', value) })
+
 
 const PAGE_SIZE_OPTIONS = [
   { value: 10, label: '10 条/页' },
@@ -138,8 +141,14 @@ const STATUS_LABELS = {
   cancelled: '已取消', partially_cancelled: '已部分取消', paused: '暂停', actively_abandoned: '主动放弃', ended: '已结束',
 }
 const filters = reactive({ keyword: '', track: 'all', dateRange: defaultProgressSearchRange() })
+useFilterSession("components/annotation/AnnotationProgressSearchDialog.vue", { filters })
+
 const pagination = reactive({ page: 1, limit: 10, total: 0 })
+useFilterSession("components/annotation/AnnotationProgressSearchDialog.vue", { pagination })
+
 const pageSizeMode = ref(10)
+useFilterSession("components/annotation/AnnotationProgressSearchDialog.vue", { pageSizeMode })
+
 const rows = ref([])
 const loading = ref(false)
 const appendLoading = ref(false)
@@ -301,16 +310,13 @@ const setupAllLoadObserver = async () => {
 }
 
 watch(() => props.modelValue, (isOpen) => {
-  restoreFilterDefaults()
   if (!isOpen) {
     allLoadObserver?.disconnect()
     clearResults()
     return
   }
-  pageSizeMode.value = 10
-  pagination.page = 1
-  pagination.limit = 10
-  loadRecent(true)
+  if (filters.keyword.trim()) search(false)
+  else loadRecent(false)
 })
 watch(
   [pageSizeMode, () => rows.value.length, () => pagination.total, loading, appendLoading, allLoadError],

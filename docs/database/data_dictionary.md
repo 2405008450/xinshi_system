@@ -3302,3 +3302,24 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | updated_at | timestamptz NOT NULL | 最后保存时间，业务时钟 UTC+8 |
 
 生成时读取当前设置；未保存或未初始化时使用原默认格式。单方向与多方向人数行按项目数据自动省略无内容行；保存设置不改写项目已有 social_post_request。
+
+### 标注／招聘双税价与标注母子单汇总（2026-12-03）
+
+复用 `project_customer_finance_history.after._ledger` JSON，不新增表或修改列，不需数据库迁移。`rates[].tax_prices` 保存独立的 `unit_price_excl_tax`、`unit_price_incl_tax`（最多六位小数）及 `total_excl_tax`、`total_incl_tax`（两位小数）；空值表示未确认，零表示已确认零价；独立总价优先于单价乘工作量，不按税率反推另一口径。`settlement.tax_basis` 决定计费口径，`settlement_adjustments` 分别保留两个口径的调整。
+
+标注沿用 `annotation_project.parent_project_id` 层级，同客户及子客户的子订单默认向母订单汇总；`aggregate_children=false` 保留独立计费。母单原收费明细仍保存在自身账簿中，汇总时不再叠加母单原金额。读取派生 `children`、`billing_root_id`、`billed_by_parent`、`effective_settlement_mode`、`aggregate_version`；汇总版本覆盖后代账簿修订及有效价格，保存母单时校验子单是否变化。项目状态直接读取项目管理，不另存财务状态。
+
+对账单行的 `root_id` 为结算母单，`source_project_id` 为实际收费来源；母单展示行设置 `counted_in_total=false` 和 `ordinary_parent_reference=true`，仅子单明细及结算调整计入合计。内部说明从管理窗口的项目记录读取，不写入客户对账单快照或导出；客户说明保存为单据备注。发票范围跳过随母单计费的子单，防止重复开票。
+
+### 招聘开票需求处理与通知分离（2026-12-03）
+
+招聘开票需求继续复用 `_oral_invoice_requests` JSON，不新增表或字段迁移。欧阳账号 `jinglin` 在启用、未删除且拥有 `projects:write` 时，可查看并处理接收人名单中含启用的熊旺账号 `xiongwang` 的招聘需求；其他项目类型和其他接收范围不扩大。接口派生 `can_process` 控制处理入口，`is_recipient` 仍只表示实际接收人。处理过程沿用原修订锁、本人收到回执、附件与完成校验，并保留实际操作人及 UTC+8 时间。不得为此修改 `recipients`、开票接收人设置或历史需求名单；通知继续仅按原接收名单发送，不因代处理资格新增欧阳通知。
+
+### 三类项目统一财务工作区（2026-12-03）
+
+口译、标注、招聘发票列表统一提供客户经理、月份、客户及子客户、对账单客户分类、发票需求和状态筛选；选中项目通过开票需求的可选 `project_ids` 明确限定本次范围，最多500项，逐项校验需开票标记、版本、抬头及含税金额。批次可含多个客户，需求仍只保存一份，在各来源项目的历史中可查；接收人名单、通知及幂等规则保持原语义。批次内特殊结算项目不触发普通客户主体同步。
+
+对账单／特殊结算工作区从现有 `_oral_workspace` 读取有效账单的客户、月份、项目归属和生成进度。对账单需求批量调整使用逐项目修订号校验并保留原字段和审计，不新增数据表。对账单付款登记扩展至标注和招聘，保存于各自命名空间内既有账单 `payment_registration`，不覆盖源项目旧付款；查账追账按有效账单统计并排除已覆盖的源项目，避免重复金额。招聘项目付款也复用既有 `_ledger.payment_registration` JSON，与标注采用同一付款确认、分期和附件格式。价格与付款窗口的调整记录读取原账簿历史，时间明确为 UTC+8。无需结构迁移或历史数据回填。
+# 营收收款筛选（2026-12-03）
+
+`GET /translation-revenue` 的 `payment_status` 可为 `all`（默认）、`paid`（含部分收款）、`full`（仅全款）、`unpaid`。四类项目统一采用已保存的项目付款或对应结算账单付款状态，预定金额不作为实际收款；多个有效账单全部付清才算全款。筛选作用于排名、汇总、趋势及订单明细，金额仍使用所选计费／含税／不含税口径，所属周期仍按原营收日期规则。此变更不新增表或字段。

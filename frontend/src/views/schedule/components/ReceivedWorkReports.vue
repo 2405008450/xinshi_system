@@ -31,6 +31,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
@@ -50,12 +53,18 @@ import ReportCategoryAudit from './ReportCategoryAudit.vue'
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
 const helpVisible=ref(false)
 const contentKeyword=ref(''),appliedContentKeyword=ref('')
+useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { contentKeyword })
+
 const directory=reactive({people:[],departments:[],can_statistics:false,can_supervise:false})
 const route=useRoute()
 const rows=ref([]),senderId=ref(''),departmentId=ref(''),keyword=ref(''),appliedKeyword=ref(''),dates=ref(defaultReceivedReportDateRange()),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),active=ref('reports'),selectedRows=ref([]),windows=ref([]),parallel=ref(false)
+useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { senderId, departmentId, keyword, appliedKeyword, page })
+
 
 let controller,sequence=0,timer
 const pageSize=ref(20)
+useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { pageSize })
+
 const idleOverLimitCount=ref(0)
 watch(()=>route?.query.reportFeedbackId,id=>{if(id)active.value='communications'},{immediate:true})
 const activeDatePreset=computed(()=>receivedReportDatePresets.find(preset=>JSON.stringify(receivedReportDateRange(preset.key))===JSON.stringify(dates.value||[]))?.key)

@@ -488,7 +488,7 @@ def money(value):
 
 
 def tax_label(data):
-    if data.get('module') == 'interpretation':
+    if data.get('module') in ('interpretation','annotation','recruitment'):
         labels = {row['unit_label'] for row in data['rows'] if row.get('unit_label')}
         return next(iter(labels)) if len(labels) == 1 else '税口径按项目' if labels else ''
     labels={row.get('unit_label') for row in data.get('rows',[]) if row.get('unit_label') in ('含税','不含税')}

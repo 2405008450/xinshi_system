@@ -1,7 +1,7 @@
 <template>
   <section>
     <AppForm :model="filters" inline @submit.prevent="refresh">
-      <el-form-item label="账单月份"><el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" style="width:160px" @change="refresh" /></el-form-item>
+      <el-form-item label="账单月份"><el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" style="width:160px" @change="refresh" /><el-button @click="resetRememberedFilters(['filters']); refresh('')">重置</el-button></el-form-item>
       <el-form-item v-if="settlementScope" label="账期"><StatementPeriodSelect v-model="filters.period" :month="filters.month" :settlement-scope="settlementScope" /></el-form-item>
       <el-form-item label="客户分类"><el-radio-group v-model="filters.mode"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group></el-form-item>
       <el-form-item :label="special?'特殊结算进度':'对账单进度'"><el-select v-model="filters.progress" clearable placeholder="全部进度" style="width:140px" @change="refresh"><el-option label="未开始" value="not_started" /><el-option label="部分完成" value="partial" /><el-option label="全部完成" value="completed" /></el-select></el-form-item>
@@ -17,6 +17,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/statementBackup/BackupCustomerStatementClients.vue")
+
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from '../AppForm.vue'
@@ -30,6 +33,8 @@ const props=defineProps({settlementScope:String,billingMonth:String,managerQuery
 const emit=defineEmits(['managers','saved'])
 const special=computed(()=>props.settlementScope==='special')
 const filters=reactive({month:props.billingMonth||currentStatementMonth(),mode:'required',progress:'',period:undefined})
+useFilterSession("components/common/statementBackup/BackupCustomerStatementClients.vue", { filters })
+
 const visibleGroups=computed(()=>filters.mode==='both'?[true,false]:[filters.mode==='required'])
 const groups=new Map(),managerLists=reactive({}),moving=ref(false),error=ref('')
 const mergeVisible=ref(false)

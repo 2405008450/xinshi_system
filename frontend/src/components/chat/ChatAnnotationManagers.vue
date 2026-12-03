@@ -13,6 +13,9 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatAnnotationManagers.vue")
+
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'

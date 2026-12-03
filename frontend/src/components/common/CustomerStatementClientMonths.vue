@@ -1,7 +1,7 @@
 <template>
   <section class="client-months-group" :class="{'drop-active':dragOver}" @dragover="over" @dragleave="leave" @drop.prevent="drop">
     <header><strong>{{groupLabel}} · {{items.length}}</strong><div v-if="canExpand"><el-button link @click="expandAll">全部展开</el-button><el-button link @click="expanded=[];expandedMonths=[]">全部收起</el-button></div></header>
-    <el-input v-model="keyword" :aria-label="`${groupLabel}搜索`" placeholder="搜索客户或子客户名称、简称或编号" clearable @input="queueSearch" @keyup.enter="search"><template #append><el-button @click="search">查询</el-button></template></el-input>
+    <el-input v-model="keyword" :aria-label="`${groupLabel}搜索`" placeholder="搜索客户或子客户名称、简称或编号" clearable @input="queueSearch" @keyup.enter="search"><template #append><el-button @click="search">查询</el-button></template></el-input><el-button @click="resetRememberedFilters(['pageSize','page','keyword']); search('')">重置</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :disabled="loading" @click="load">重试</el-button></el-alert>
     <div v-loading="loading" class="client-months-list">
       <p v-if="settlementScope!=='special'" class="drop-hint">{{dragOver?'松开鼠标调整此月份的分类':'可将另一栏的月份拖到这里调整对账单需求'}}</p>
@@ -31,6 +31,9 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementClientMonths.vue")
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import CustomerStatementClientWorkspace from './CustomerStatementClientWorkspace.vue'
 import CustomerStatementSubClientWorkspaces from './CustomerStatementSubClientWorkspaces.vue'
@@ -44,7 +47,11 @@ const emit=defineEmits(['drop-client','move-client','managers','keyword-change']
 const groupLabel=computed(()=>props.settlementScope==='special'?(props.required?'特殊结算客户':'非特殊结算客户'):(props.required?'需对账单客户':'无需对账单客户'))
 const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
 const canWrite=hasPermission('projects:write'),pageSize=ref(20)
+useFilterSession("components/common/CustomerStatementClientMonths.vue", { pageSize })
+
 const items=ref([]),page=ref(1),keyword=ref(props.keywordValue),expanded=ref([]),expandedMonths=ref([]),progressSaving=ref(new Set())
+useFilterSession("components/common/CustomerStatementClientMonths.vue", { page, keyword })
+
 const loading=ref(false),error=ref(''),dragOver=ref(false)
 const pagedItems=computed(()=>items.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 const monthKey=(client,entry)=>`${client.id}:${entry.month}`

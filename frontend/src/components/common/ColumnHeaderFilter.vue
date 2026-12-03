@@ -29,7 +29,7 @@
         <slot />
         <div v-if="!hideDefaultFooter" class="column-header-filter__footer">
           <el-button link type="primary" size="small" :disabled="!active" @click="$emit('clear')">
-            清除筛选
+            重置筛选
           </el-button>
         </div>
       </div>
@@ -38,6 +38,7 @@
 </template>
 
 <script setup>
+
 import { ref, watch } from 'vue'
 import { Filter } from '@element-plus/icons-vue'
 
@@ -53,6 +54,7 @@ defineProps({
 const emit = defineEmits(['clear', 'before-enter', 'dismiss'])
 
 const visible = ref(false)
+
 watch(visible, (open, wasOpen) => {
   if (wasOpen && !open) emit('dismiss')
 })

@@ -18,6 +18,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { developmentApi as api } from '@/api/resourceDevelopment'
@@ -28,6 +30,8 @@ import DevelopmentLanguageDialog from './DevelopmentLanguageDialog.vue'
 const props = defineProps({ options: { type: Object, required: true } }); const emit = defineEmits(['saved'])
 const currentOptions = ref(null), options = computed(() => currentOptions.value || props.options)
 const visible = ref(false), editing = ref(false), saving = ref(false), tab = ref('platform'), formRef = ref(null), descriptionRef = ref(null), channelRef = ref(null)
+useFilterSession("views/resource/components/DevelopmentSettings.vue", { tab })
+
 const languageDialogRef = ref(null)
 const form = reactive({ kind: 'platform', category: '', name: '', description: '', revision: 0, language_type: 'language' })
 function create(kind, category = '') { if (kind === 'platform') return channelRef.value.open(undefined, category); if (kind === 'language') return languageDialogRef.value.open(); Object.assign(form, { kind, category, name: '', description: '', revision: 0, language_type: 'language' }); editing.value = true }

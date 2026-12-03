@@ -90,6 +90,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useResourceIssues } from '@/composables/useResourceIssues'
@@ -125,6 +128,8 @@ const resolvedSection = computed(() => resolveDevelopmentSection(route.query.sec
   canRequests: canRequests.value, canResource: issueAccess.can_resource, canIssues: issueAccess.can_enter,
 }))
 const activeSection = ref(resolvedSection.value)
+useFilterSession("views/resource/ResourceDevelopment.vue", { activeSection })
+
 function sectionChanged(value) {
   exitDeleteMode()
   if (value && value !== resolvedSection.value) router.replace({ query: { ...route.query, section: value }, hash: route.hash })
@@ -133,11 +138,17 @@ watch(resolvedSection, value => { activeSection.value = value })
 const editorRef = ref(), workRef = ref(), settingsRef = ref(), tableRef = ref(), friendPanelRef = ref(), statusRecordsRef = ref()
 // 默认不限定日期，自动展开最近有开拓记录的日期。
 const { filters, columnFilters, activeColumnKeys, params, setColumnFilter, clearCommonColumn, resetFilters } = useDevelopmentFilters()
+useFilterSession("views/resource/ResourceDevelopment.vue", { filters, columnFilters })
+
 function clearColumns() { Object.keys(columnFilters).forEach(k => delete columnFilters[k]); query() }
 function commonChanged(key) { clearCommonColumn(key); query() }
 function columnTextInput(key, value) { setColumnFilter(key, value); keywordChanged(value) }
 const days = ref([]), rows = ref([]), activeDay = ref(''), dayPage = ref(1), recordPage = ref(1), dayTotal = ref(0), recordTotal = ref(0), loading = ref(false), recordsLoading = ref(false), advanced = ref(false)
+useFilterSession("views/resource/ResourceDevelopment.vue", { activeDay, dayPage, recordPage })
+
 const dayPageSize = ref(3), recordPageSize = ref(10)
+useFilterSession("views/resource/ResourceDevelopment.vue", { dayPageSize, recordPageSize })
+
 const selectedColumns = ref([...defaultDevelopmentColumns])
 const optionsReady = ref(false)
 const platforms = computed(() => options.options.filter(o => o.kind === 'platform')), accounts = computed(() => options.options.filter(o => o.kind === 'account'))

@@ -1,5 +1,5 @@
 <template>
-  <section class="attendance-overview"><div class="attendance-heading"><AttendanceRulesPopover /><AttendanceExport v-if="admin" :start="report.start" :end="report.end" /></div>
+  <section class="attendance-overview"><div class="attendance-heading"><AttendanceRulesPopover /><div v-if="admin"><el-popover title="考勤管理设置" trigger="click" placement="bottom-end" :width="280"><template #reference><el-button>设置</el-button></template><el-switch v-model="groupByDepartment" aria-label="按部门展开" active-text="按部门展开" /><p class="attendance-note">开启后按部门分组，部门默认折叠；关闭后合并显示全部人员记录。</p></el-popover><AttendanceExport :start="report.start" :end="report.end" /></div></div>
     <el-collapse v-model="expandedSections"><el-collapse-item v-if="!admin" name="clock" title="打卡与请假">
     <template v-if="!admin">
       <header class="attendance-heading"><h3>打卡与请假</h3><div><el-button type="primary" :disabled="!desktop||!today.can_check_in||clockSaving||todayLoading" @click="openClock('in')">上班打卡{{today.segment_count===2||today.multiple_clock_sessions||today.flexible?`（第${(today.next_segment>=3?today.next_segment:today.next_segment+1)}段）`:''}}</el-button><el-button type="primary" :disabled="!desktop||!clockRecord||!!clockRecord.check_out||clockSaving||todayLoading" :loading="clockSaving" @click="openClock('out')">下班打卡</el-button><el-button :disabled="!desktop" @click="openCorrection('in')">补上班打卡</el-button><el-button :disabled="!desktop" @click="openCorrection('out')">补下班打卡</el-button><DelayStartApplication @saved="refresh" /><TemporaryShiftDialog @saved="refresh" /><el-button @click="leaveVisible=true">请假</el-button><el-button @click="refresh">刷新</el-button></div></header>
@@ -34,6 +34,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import {subscribe} from '@/utils/realtimeSocket'
 import ClockCorrections from './ClockCorrections.vue'
@@ -60,10 +63,18 @@ import {durationLabel} from '@/utils/attendance'
 import {chatClientType} from '@/utils/chatDevice'
 const props=defineProps({admin:Boolean})
 const mode=ref('week'),week=ref(currentShiftWeek()),month=ref(currentShiftMonth()),page=ref(1),pageSize=ref(20),report=ref({}),loading=ref(false),error=ref(''),keyword=ref(''),department=ref(''),detailsTab=ref(props.admin?'people':'records')
+useFilterSession("views/schedule/components/AttendanceOverview.vue", { page, pageSize, keyword, department })
+useFilterSession('views/schedule/components/AttendanceOverview.vue', { mode, week, month, detailsTab })
+
 provide('attendance-department-names',computed(()=>report.value.department_names||{}))
+const displaySettingsKey=`attendance-management:group-by-department:${localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'}`
+const groupByDepartment=ref(true)
+try{groupByDepartment.value=localStorage.getItem(displaySettingsKey)!=='false'}catch{}
+watch(groupByDepartment,value=>{try{localStorage.setItem(displaySettingsKey,String(value))}catch{}})
+provide('attendance-department-display',{grouped:groupByDepartment,collapsible:computed(()=>props.admin)})
 const today=ref({}),todayLoading=ref(false),todayError=ref(''),clockSaving=ref(false),leaveVisible=ref(false),desktop=chatClientType(navigator)==='desktop'
 const clockRecord=computed(()=>today.value.pending_previous||today.value.record)
-const expandedSections=ref(props.admin?['statistics']:['clock']),clockVisible=ref(false),clockMode=ref('in')
+const expandedSections=ref(props.admin?[]:['clock']),clockVisible=ref(false),clockMode=ref('in')
 const breakfastRecord=ref(null)
 const correctionPanel=ref()
 async function openCorrection(kind){if(!expandedSections.value.includes('corrections'))expandedSections.value.push('corrections');await nextTick();correctionPanel.value?.open(kind)}

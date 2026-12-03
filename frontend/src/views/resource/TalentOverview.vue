@@ -301,6 +301,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
@@ -381,6 +384,8 @@ const languageOptions = ref([])
 const addColumnFormRef = ref(null)
 const addColumnForm = reactive({ label: '', group: 'sheet' })
 const filterValues = reactive({ language: [], updatedAt: [], rowTotal: [], counts: {} })
+useFilterSession("views/resource/TalentOverview.vue", { filterValues })
+
 
 const groupLabels = { sheet: '人才资料表', wecom: '企业微信来源' }
 const canWrite = computed(() => hasPermission(['talents:write', 'translators:write']))
@@ -421,6 +426,7 @@ const hasActiveFilters = computed(() => (
   || filterValues.rowTotal.length > 0
   || Object.values(filterValues.counts).some(values => values?.length)
 ))
+
 
 function buildFilterOptions(values, formatter = value => String(value)) {
   const uniqueValues = new Map()

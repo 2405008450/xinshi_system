@@ -217,6 +217,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { ref, reactive, computed, onMounted, watch } from 'vue'
@@ -241,6 +243,8 @@ const scheduleDate = ref([
   String(currentDate.getDate()).padStart(2, '0')
 ].join('-'))
 const activeTab = ref('employee_shifts')
+useFilterSession("views/schedule/WorkSchedule.vue", { activeTab })
+
 const activeDept = ref('项目经理')
 const openPersons = ref([])
 const dialogVisible = ref(false)

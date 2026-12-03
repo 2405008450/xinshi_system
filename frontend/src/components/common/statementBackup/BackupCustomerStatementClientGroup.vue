@@ -1,7 +1,7 @@
 <template>
   <section class="client-group" :class="{'drop-active':dragOver}" @dragover.prevent="dragOver=true" @dragleave="leave" @drop.prevent="drop">
     <header><strong>{{groupLabel}} · {{total}}</strong><div v-if="canExpand"><el-button link @click="expanded=items.map(client=>client.id)">全部展开</el-button><el-button link @click="expanded=[]">全部收起</el-button></div></header>
-    <el-input v-model="keyword" :aria-label="`${groupLabel}搜索`" placeholder="搜索客户名称、简称或编号" clearable @input="queueSearch" @keyup.enter="search"><template #append><el-button @click="search">查询</el-button></template></el-input>
+    <el-input v-model="keyword" :aria-label="`${groupLabel}搜索`" placeholder="搜索客户名称、简称或编号" clearable @input="queueSearch" @keyup.enter="search"><template #append><el-button @click="search">查询</el-button></template></el-input><el-button @click="resetRememberedFilters(['page','keyword']); search('')">重置</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-loading="loading" class="client-group-list">
       <p v-if="!settlementScope" class="drop-hint">{{dragOver?'松开鼠标移入此栏':'可将另一栏的客户拖到这里'}}</p>
@@ -28,6 +28,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/statementBackup/BackupCustomerStatementClientGroup.vue")
+
 import {computed,defineAsyncComponent,onBeforeUnmount,ref,watch} from 'vue'
 import CustomerStatementWorkspace from './BackupCustomerStatementWorkspace.vue'
 const StatementClientFinance=defineAsyncComponent(()=>import('./BackupCustomerFinance.vue'))
@@ -44,6 +47,8 @@ const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
 const canWrite=hasPermission('projects:write'),pageSize=20
 const projectTables=new Map(),progressSaving=ref(new Set())
 const items=ref([]),total=ref(0),page=ref(1),keyword=ref(''),expanded=ref([]),loading=ref(false),error=ref(''),dragOver=ref(false)
+useFilterSession("components/common/statementBackup/BackupCustomerStatementClientGroup.vue", { page, keyword })
+
 let controller,sequence=0,timer
 async function load(){
   if(!props.month)return

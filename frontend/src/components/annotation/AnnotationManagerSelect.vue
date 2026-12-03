@@ -20,6 +20,9 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/annotation/AnnotationManagerSelect.vue")
+
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { updateAnnotationProjectManagers } from '@/api/annotationProjects'

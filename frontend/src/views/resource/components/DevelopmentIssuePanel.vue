@@ -59,6 +59,9 @@
   <ChatSourceReferences ref="sourceReferences"/></section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
@@ -81,6 +84,8 @@ import './issueDialogs.css'
 const {access,refreshIssueAccess}=useResourceIssues(), {openChat}=useProjectChatDock()
 const props=defineProps({openIssueId:{type:String,default:''}})
 const filters=reactive({keyword:'',category:'',department_id:'',proposer_id:'',executor_id:'',status:'',range:null,saved_range:null,notified_me:false,created_by_me:false}),pagination=reactive({page:1,limit:20,total:0})
+useFilterSession("views/resource/components/DevelopmentIssuePanel.vue", { filters, pagination })
+
 const rows=ref([]),users=ref([]),departments=ref([]),tableRef=ref(),editorRef=ref(),progressRef=ref(),loading=ref(false),error=ref(''),advanced=ref(false),detailVersion=ref(0),columns=ref([...defaultIssueColumns])
 const advancedCount=computed(()=>['department_id','proposer_id','executor_id','range','saved_range'].filter(key=>filters[key]?.length).length)
 const visibleColumns=computed(()=>issueColumns.filter(c=>columns.value.includes(c.key)))

@@ -17,6 +17,9 @@
 </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {useRouter} from 'vue-router'
 import api from '@/api'
@@ -24,6 +27,8 @@ import {formatBusinessDateTimeMinute as time} from '@/utils/dateTime'
 import {filterWeeklyShifts,groupWeeklyPage,sortWeekendShifts} from '@/utils/chatAttendanceOverview'
 const emit=defineEmits(['close','navigate']),router=useRouter(),data=ref({}),loading=ref(false),error=ref(''),expanded=ref(['leaves','delays'])
 const nameKeyword=ref(''),shiftKeyword=ref(''),departmentKeyword=ref(''),filters=ref({name:'',shift:'',department:''}),page=ref(1),pageSize=ref(10)
+useFilterSession("components/chat/ChatAttendanceDialog.vue", { nameKeyword, shiftKeyword, departmentKeyword, filters, page, pageSize })
+
 const departments=computed(()=>[...new Set((data.value.weekly||[]).map(row=>row.department||'未分配部门'))].sort())
 const weeklyRows=computed(()=>filterWeeklyShifts(data.value.weekly||[],filters.value))
 const weeklyGroups=computed(()=>groupWeeklyPage(weeklyRows.value,page.value,pageSize.value))

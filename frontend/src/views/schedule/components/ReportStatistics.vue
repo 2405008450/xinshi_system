@@ -1,6 +1,6 @@
 <template>
   <section class="report-statistics" v-loading="loading">
-    <div class="stat-filter"><el-select v-model="period" aria-label="统计周期" @change="load"><el-option label="按日" value="day" /><el-option label="按周" value="week" /><el-option label="按月" value="month" /></el-select><el-date-picker v-model="anchor" :type="period==='day'?'date':period==='week'?'week':'month'" value-format="YYYY-MM-DD" :clearable="false" aria-label="统计日期" @change="load" /><el-button @click="load">刷新统计</el-button></div>
+    <div class="stat-filter"><el-select v-model="period" aria-label="统计周期" @change="load"><el-option label="按日" value="day" /><el-option label="按周" value="week" /><el-option label="按月" value="month" /></el-select><el-button @click="resetRememberedFilters(['period','anchor']); load('')">重置</el-button><el-date-picker v-model="anchor" :type="period==='day'?'date':period==='week'?'week':'month'" value-format="YYYY-MM-DD" :clearable="false" aria-label="统计日期" @change="load" /><el-button @click="load">刷新统计</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="result"><CollapsibleHint><el-alert :title="result.basis" type="info" :closable="false" /></CollapsibleHint><div class="stat-counters"><span>{{result.date_from}} 至 {{result.date_to||'尚未开始'}}</span><strong>{{result.days.length}} 个工作日</strong><strong>缺报 {{result.people.reduce((sum,person)=>sum+person.missing_dates.length,0)}} 人次</strong></div>
       <h4>各部门汇总</h4>
@@ -15,6 +15,10 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/ReportStatistics.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
@@ -22,6 +26,8 @@ import {getReportStatistics} from '@/api/tasks'
 import {reportBusinessDate} from '@/utils/workReportForm'
 const props=defineProps({departmentId:String,keyword:String,senderId:String})
 const period=ref('day'),anchor=ref(reportBusinessDate()),result=ref(),loading=ref(false),error=ref('')
+useFilterSession("views/schedule/components/ReportStatistics.vue", { period, anchor })
+
 let controller,sequence=0
 function names(ids){return ids.map(id=>result.value.people.find(person=>person.id===id)?.name||'-').join('、')||'无'}
 async function load(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;try{const data=await getReportStatistics({anchor:anchor.value,period:period.value,department_id:props.departmentId||undefined,keyword:props.keyword||undefined,sender_id:props.senderId||undefined},{signal:controller.signal});if(current===sequence){result.value=data;error.value=''}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){result.value=null;error.value=e.detail||'读取统计失败'}}finally{if(current===sequence)loading.value=false}}

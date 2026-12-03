@@ -1300,6 +1300,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
@@ -1549,6 +1552,8 @@ const pagination = reactive({
   limit: 10,
   total: 0,
 })
+useFilterSession("views/client/Consultations.vue", { pagination })
+
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:consultationTableRef,pagination,deleteRow:(row)=>consultationApi.deleteConsultation(row.id),getLabel:(row)=>row.client_name||row.client_short_name||row.consultation_description,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'咨询记录'})
 
 const linkedProjectIdFields = [
@@ -1608,6 +1613,8 @@ const consultationFilterFields = [
   { key: 'updated_at', label: '更新时间', type: 'date-range', wide: true },
 ]
 const searchForm = reactive({ keyword: '', ...createFilterModel(consultationFilterFields) })
+useFilterSession("views/client/Consultations.vue", { searchForm })
+
 const advancedFilterVisible = ref(false)
 const consultationAdvancedFilterFields = consultationFilterFields.filter((field) => field.key !== 'status')
 const advancedFilterCount = computed(() => countActiveFilters(searchForm, consultationAdvancedFilterFields))

@@ -149,6 +149,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { matchesSearchFields } from '@/utils/searchMatching'
@@ -232,6 +235,8 @@ async function generateFeedback(row) {
 }
 
 const rows = ref([]), loading = ref(false), enabled = ref(true), error = ref(''), keyword = ref(''), appliedKeyword = ref('')
+useFilterSession("views/technology/TechnicalDevelopment.vue", { keyword, appliedKeyword })
+
 const people = reactive({ arrangers: [], executors: [] })
 const reportTaskId = ref(null)
 const completionEditor = ref(null)
@@ -261,6 +266,8 @@ function completionChanged(value) {
 const columns = [{ key: 'task_no', label: '任务编号' }, { key: 'name', label: '任务名称' }, { key: 'content', label: '具体任务' }, { key: 'arranger', label: '安排人' }, { key: 'executor', label: '执行人' }, { key: 'due_at', label: '预定完成时间' }, { key: 'completed_on', label: '完成日期' }, { key: 'on_time', label: '是否按时完成' }, { key: 'progress', label: '具体进度' }, { key: 'feedback', label: '反馈意见' }, { key: 'adjustment', label: '反馈后调整' }, { key: 'notes', label: '备注' }]
 const { selectedKeys: columnKeys, isVisible, reset: resetColumns } = useTableColumns('technical-development', columns, ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'completed_on', 'on_time', 'progress', 'feedback'], { legacyDefaultKeys: [['name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback'], ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback']] })
 const columnFilters=reactive({}), appliedColumnFilters=ref({}), taskSort=reactive({field:'',direction:'ascending'})
+useFilterSession("views/technology/TechnicalDevelopment.vue", { columnFilters, appliedColumnFilters })
+
 let columnTimer,lastColumnFilters={}
 function applyColumnFilters(){clearTimeout(columnTimer);appliedColumnFilters.value={...columnFilters};page.value=1}
 watch(columnFilters,()=>{clearTimeout(columnTimer);const cleared=Object.keys(lastColumnFilters).some(key=>lastColumnFilters[key]&&!columnFilters[key]);lastColumnFilters={...columnFilters};if(cleared||Object.values(columnFilters).every(v=>!v))applyColumnFilters();else columnTimer=setTimeout(applyColumnFilters,400)},{deep:true})
@@ -275,6 +282,8 @@ const tree = computed(() => {
  return visit(taskTree(rows.value, appliedKeyword.value))
 })
 const page = ref(1), pageSize = ref(10)
+useFilterSession("views/technology/TechnicalDevelopment.vue", { page, pageSize })
+
 const pagedTree = computed(() => tree.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 function changePage(value) {
   if (deleting.value || moving.value) return
@@ -318,6 +327,8 @@ function search() { if (deleting.value) return; if (deleteMode.value) exitDelete
 watch(keyword, value => { clearTimeout(timer); if (!value) search(); else timer = setTimeout(search, 400) })
 async function loadPeople() { Object.assign(people, await api.getDevelopmentPeople()) }
 const progressKeyword=ref(''), progressExecutor=ref(''), progressTarget=ref('')
+useFilterSession("views/technology/TechnicalDevelopment.vue", { progressKeyword })
+
 const progressExecutors=computed(()=>{
  const people=new Map()
  for(const row of rows.value){

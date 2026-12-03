@@ -15,6 +15,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { canViewManuscriptArrangements } from '@/utils/permission'
@@ -35,6 +37,8 @@ const activeSection = computed(() => {
   if(props.module==='translation'&&(['help','arrangements'].includes(section)||(section==='manuscript'&&canViewManuscript.value)))return section
   return 'projects'
 })
+useFilterSession("views/project/ProjectWorkspace.vue", { activeSection })
+
 const projects = {
   translation: defineAsyncComponent(() => import('./translation/ProjectDetails.vue')),
   interpretation: defineAsyncComponent(() => import('./interpretation/InterpretationProjectDetails.vue')),

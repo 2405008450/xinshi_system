@@ -3,7 +3,7 @@
     <AppForm data-auto-draft="off" :model="detailFilters" inline class="sub-client-order-filters" @submit.prevent="search">
       <el-form-item label="关键词">
         <el-input v-model="detailFilters.keyword" clearable maxlength="200"
-          placeholder="订单号、项目名称、子客户" @input="queueSearch" />
+          placeholder="订单号、项目名称、子客户" @input="queueSearch" /><el-button @click="resetRememberedFilters(['detailFilters','page']); queueSearch('')">重置</el-button>
       </el-form-item>
       <el-form-item v-if="client !== 'unlinked' && filters.presence !== 'without' && detailFilters.presence !== 'without'" label="子客户">
         <el-select v-model="detailFilters.subClientId" aria-label="筛选子客户" placeholder="全部子客户"
@@ -45,6 +45,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/project/translation/components/TranslationSubClientOrders.vue")
+
+
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getTranslationSubClientOrders } from '@/api/translationSubClientQuery'
 import { formatBusinessDateTimeMinute } from '@/utils/dateTime'
@@ -55,12 +59,16 @@ const props = defineProps({
   filters: { type: Object, required: true },
 })
 const detailFilters = reactive({ keyword:'', subClientId:'', presence:'all' })
+useFilterSession("views/project/translation/components/TranslationSubClientOrders.vue", { detailFilters })
+
 const sort = reactive({ by:'received_at', direction:'desc' })
 const subClients = ref([])
 const subClientsLoaded = ref(false)
 const rows = ref([])
 const total = ref(0)
 const page = ref(1)
+useFilterSession("views/project/translation/components/TranslationSubClientOrders.vue", { page })
+
 const loading = ref(false)
 const error = ref('')
 const limit = ref(15)

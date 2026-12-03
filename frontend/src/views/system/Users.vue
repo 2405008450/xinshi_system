@@ -436,6 +436,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import AttendanceRulesPopover from '@/components/common/AttendanceRulesPopover.vue'
@@ -577,12 +580,16 @@ const pagination = reactive({
   limit: 10,
   total: 0
 })
+useFilterSession("views/system/Users.vue", { pagination })
+
 
 const searchForm = reactive({
   username: '',
   full_name: '',
   department: ''
 })
+useFilterSession("views/system/Users.vue", { searchForm })
+
 
 const { deleteMode, deleting, selectedRows, enterDeleteMode, exitDeleteMode, handleDeleteSelectionChange, confirmBatchDelete } = useBatchDelete({
   rows: tableData,

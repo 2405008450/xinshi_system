@@ -125,6 +125,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getEmployeeShifts, saveEmployeeShiftOverrides } from '@/api/schedule'
@@ -153,6 +156,8 @@ const cellEditorVisible = ref(false)
 const employees = ref([])
 const selectedRows = ref([])
 const filters = reactive({ department: '', keyword: '' })
+useFilterSession("views/schedule/components/EmployeeShiftPanel.vue", { filters })
+
 const showAll = ref(false)
 const effectiveDepartment = ref('')
 const currentUserOnly = ref(false)

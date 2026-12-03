@@ -576,6 +576,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import InterpretationProgressDialog from '@/components/interpretation/InterpretationProgressDialog.vue'
@@ -857,6 +860,8 @@ const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useT
 const visibleTableColumns = computed(() => tableColumns.filter((item) => item.key !== 'orderNo' && isVisible(item.key)))
 
 const pagination = reactive({ page: 1, limit: 10, total: 0 })
+useFilterSession("views/project/interpretation/InterpretationProjectDetails.vue", { pagination })
+
 const {
   deleteMode,
   deleting,
@@ -878,6 +883,7 @@ const {
 const searchForm = reactive({
   keyword: '', projectStatus: '', projectType: '', scheduledDateRange: [], translatorId: '', clientSelection: '', languageId: '',
 })
+
 const interpretationFilterFields = [
   { key: 'orderNo', label: '订单号', type: 'text' },
   { key: 'projectName', label: '项目名称', type: 'text' },
@@ -915,6 +921,8 @@ const interpretationFilterFields = [
   { key: 'updatedAt', label: '更新时间', type: 'date-range', wide: true },
 ]
 Object.assign(searchForm, createFilterModel(interpretationFilterFields), { keyword: '' })
+useFilterSession("views/project/interpretation/InterpretationProjectDetails.vue", { searchForm })
+
 const interpretationAdvancedFilterFields = interpretationFilterFields.filter((item) => item.key !== 'projectStatus')
 const advancedCount = computed(() => countActiveFilters(searchForm, interpretationAdvancedFilterFields))
 const interpretationHeaderFieldMap = {

@@ -11,7 +11,7 @@
           </el-popover>
           <el-button v-if="favoriteTab==='projects' && canReadProjects" size="small" plain @click="openProjectPicker">项目筛选</el-button>
         </div>
-        <div class="annotation-favorites-search" data-auto-draft="off"><el-input v-model="favoritesKeyword" clearable placeholder="搜索收藏的项目名称、订单号或会话" aria-label="搜索收藏项目" @keyup.enter="searchFavorites" /><el-button @click="searchFavorites">查询</el-button></div>
+        <div class="annotation-favorites-search" data-auto-draft="off"><el-input v-model="favoritesKeyword" clearable placeholder="搜索收藏的项目名称、订单号或会话" aria-label="搜索收藏项目" @keyup.enter="searchFavorites" /><el-button @click="searchFavorites">查询</el-button><el-button @click="resetRememberedFilters(); searchFavorites()">重置</el-button></div>
         <div class="favorite-list-tools"><small v-if="favoriteTab==='projects'">拖动类型调整顺序，或点击“置前”</small><el-button v-if="favoriteTab==='projects' && canReadProjects" link @click="favoritesVisible=false; recoveryVisible=true">恢复已移除的项目</el-button></div>
         <p v-if="error" role="alert">{{ error }} <el-button link @click="refresh">重试</el-button></p>
         <div class="annotation-favorites-list"><el-empty v-if="!error && !filteredFavorites.length" :description="appliedKeyword ? '没有匹配的收藏' : '点击「加入收藏」选择项目或会话'" :image-size="45" /><ChatFavoriteGroups :groups="groups" :sortable="favoriteTab==='projects'" :searching="!!appliedKeyword" @open="open" @remove="removeFavorite" @move-type="moveType" /></div>
@@ -23,6 +23,10 @@
   </el-config-provider>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/AnnotationChatInbox.vue")
+
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {Star} from '@element-plus/icons-vue'
@@ -57,6 +61,8 @@ const tabCount=id=>id==='messages'?messageTotal.value:favorites.value.filter(row
 function sorted(items){return [...items].sort((a,b)=>{const ac=favoriteClassification(a,nodes.value),bc=favoriteClassification(b,nodes.value);return (favoriteTab.value==='projects'?typeOrder.value.indexOf(ac.type)-typeOrder.value.indexOf(bc.type):0)||favoriteProjectDate(b).localeCompare(favoriteProjectDate(a))||String(a.title).localeCompare(String(b.title),'zh-CN')})}
 const currentItems=computed(()=>sorted(favorites.value.filter(row=>favoriteClassification(row,nodes.value).tab===favoriteTab.value)))
 const favoritesKeyword=ref(''),appliedKeyword=ref(''),favoritesPage=ref(1),favoritesPageSize=ref(20)
+useFilterSession("components/chat/AnnotationChatInbox.vue", { favoritesKeyword, appliedKeyword })
+
 let searchTimer,candidateTimer
 function searchFavorites(){clearTimeout(searchTimer);appliedKeyword.value=favoritesKeyword.value.trim();favoritesPage.value=1}
 watch(favoritesKeyword,value=>{clearTimeout(searchTimer);if(!value.trim())searchFavorites();else searchTimer=setTimeout(searchFavorites,400)})
@@ -65,6 +71,8 @@ const pagedFavorites=computed(()=>filteredFavorites.value.slice((favoritesPage.v
 const groups=computed(()=>favoriteGroups(pagedFavorites.value,filteredFavorites.value,favoriteTab.value,nodes.value,typeOrder.value))
 watch([()=>filteredFavorites.value.length,favoritesPageSize],([total])=>favoritesPage.value=Math.min(favoritesPage.value,Math.max(1,Math.ceil(total/favoritesPageSize.value))))
 const candidateKeyword=ref(''),appliedCandidateKeyword=ref(''),candidatePage=ref(1),candidatePageSize=ref(20)
+useFilterSession("components/chat/AnnotationChatInbox.vue", { candidateKeyword })
+
 function searchCandidates(){clearTimeout(candidateTimer);appliedCandidateKeyword.value=candidateKeyword.value.trim();candidatePage.value=1}
 watch(candidateKeyword,value=>{clearTimeout(candidateTimer);if(!value.trim())searchCandidates();else candidateTimer=setTimeout(searchCandidates,400)})
 const candidateItems=computed(()=>sorted(catalog.value.filter(row=>!isSessionFavorite(row)&&favoriteClassification(row,nodes.value).tab===favoriteTab.value&&matchesSearchFields([row.title,row.subtitle],appliedCandidateKeyword.value))))

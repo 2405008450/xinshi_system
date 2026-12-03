@@ -82,6 +82,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(20)
@@ -102,8 +104,12 @@ function dimensionLabel(value) {
   return value
 }
 const granularity = ref(confirmedOnly.value ? 'month' : 'day')
+useFilterSession("components/common/CustomerSourceAnalysis.vue", { granularity })
+
 const aiVisible = ref(false)
 const dateRange = ref(null)
+useFilterSession("components/common/CustomerSourceAnalysis.vue", { dateRange })
+
 const emptyStats = () => ({ total: 0, client_count: 0, sources: [], periods: [], undated_count: 0 })
 const stats = ref(emptyStats())
 const pieColumns=computed(()=>stats.value.sources.map((row,index)=>({key:String(index),label:dimensionLabel(row.source)||'未知'})))
@@ -119,6 +125,8 @@ const selectedSource = ref(null)
 const selectedPeriod = ref('')
 const items = ref([])
 const page = ref(1)
+useFilterSession("components/common/CustomerSourceAnalysis.vue", { page })
+
 const total = ref(0)
 let summaryController, recordsController, summarySequence = 0, recordsSequence = 0
 const periodHint = computed(() => ({ day: '每天', week: '每周（周一起）', month: '每月' }[granularity.value]))

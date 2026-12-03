@@ -356,6 +356,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const props=defineProps({embedded:Boolean,myProjects:Boolean})
@@ -521,8 +524,11 @@ const clientOptions = computed(() => clients.value.flatMap((client) => [
 ]))
 
 const pagination = reactive({page:1,limit:20,total:0})
+useFilterSession("views/project/RecruitmentProjects.vue", { pagination })
+
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows,tableRef:projectTableRef,pagination,deleteRow:(row)=>deleteRecruitmentProject(row.id),getLabel:(row)=>row.orderNo||row.projectName,reload:()=>fetchData(),entityName:'招聘项目'})
 const searchForm = reactive({keyword:'',projectStatus:'',clientManagerId:'',employmentRange:[],clientSelection:'',languageId:'',targetOnboardRange:[],createdRange:[]})
+
 const projectStatusSavingIds = ref(new Set())
 const advancedVisible = ref(false)
 const recruitmentFilterFields=[
@@ -545,6 +551,8 @@ const recruitmentFilterFields=[
   {key:'remarks',label:'备注',type:'text'},{key:'createdAt',label:'创建时间',type:'date-range',wide:true},{key:'updatedAt',label:'更新时间',type:'date-range',wide:true},
 ]
 Object.assign(searchForm,createFilterModel(recruitmentFilterFields),{keyword:''})
+useFilterSession("views/project/RecruitmentProjects.vue", { searchForm })
+
 const recruitmentAdvancedFilterFields=recruitmentFilterFields.filter((item)=>item.key!=='projectStatus')
 const advancedCount = computed(() => countActiveFilters(searchForm,recruitmentAdvancedFilterFields))
 const headerFilterDefinition=(key)=>recruitmentFilterFields.find((item)=>item.key===key)||null

@@ -25,7 +25,7 @@
               </tbody>
             </table>
           </div>
-          <HelpScreenshotGallery :images="helpSectionImages(helpSections?'客户管理':'财务',{...section,images:screenshots[section.shot]?[screenshots[section.shot]]:[]})"/>
+          <HelpScreenshotGallery :images="helpSectionImages(helpSections?'客户管理':'财务',{...section,images:[...(section.images||[]),...(screenshots[section.shot]?[screenshots[section.shot]]:[])]})"/>
         </section>
         <el-empty v-if="!visibleSections.length" description="没有匹配内容，请尝试其他关键词" />
       </div>

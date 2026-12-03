@@ -43,6 +43,8 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(10)
@@ -60,6 +62,8 @@ import {formatBusinessDateTime,businessDateTimeInputValue} from '@/utils/dateTim
 const props=defineProps({initialId:{type:String,default:''}})
 const period=ref('day'),anchor=ref(businessDateTimeInputValue().slice(0,10))
 const rows=ref([]),total=ref(0),page=ref(1),keyword=ref(''),loading=ref(false),error=ref(''),createVisible=ref(false),currentTime=ref(Date.now())
+useFilterSession("components/meetings/MeetingBoard.vue", { page, keyword })
+
 const detail=ref(null),detailVisible=ref(false),detailLoading=ref(false),detailError=ref(''),responding=ref(false),reading=ref(false),receiptForm=ref(),response=reactive({response:'',reason:''})
 const statusLabels={pending:'待开始',in_progress:'进行中',ended:'已结束',cancelled:'已取消'},statusSaving=ref('')
 async function changeStatus(row,status){if(statusSaving.value||row.status===status)return;statusSaving.value=row.id;try{const changed=await updateMeetingStatus(row.id,{status,version:row.status_version});if(changed.server_now){clockOffset=Date.parse(changed.server_now)-Date.now();currentTime.value=Date.now()+clockOffset}row.status=changed.status;row.status_version=changed.status_version;row.status_started_at=changed.status_started_at;if(detail.value?.id===row.id)detail.value=changed;window.dispatchEvent(new Event('meetings-changed'));ElMessage.success('会议状态已调整为'+statusLabels[status]);load()}catch(e){ElMessage.error(e.detail||'状态调整失败，请刷新后重试');load()}finally{statusSaving.value=''}}

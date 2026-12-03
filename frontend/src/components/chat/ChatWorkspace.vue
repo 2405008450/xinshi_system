@@ -1,10 +1,10 @@
 <template>
-  <div ref="frameRoot" class="chat-workspace__frame" :class="{ 'chat-workspace--maximized': maximized, 'chat-workspace--middle-list': middleList, 'chat-workspace--wide-header': wideHeader, 'chat-workspace--narrow': narrow, 'chat-workspace--compact-header': pane === 'summary','chat-workspace--summary':['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) }" :style="{ '--chat-session-width': `${narrow ? 0 : sessionWidth}px`, ...chatGroupStyle(activeColorSession,folderNodes) }">
-    <header class="chat-workspace__header" :class="{ 'chat-workspace__header--dragging': dragging, 'chat-workspace__header--pinned': maximized }" @dragover="headerFiles" @drop.capture="headerFiles" @mousedown="emit('header-mousedown', $event)" @dblclick="emit('header-dblclick', $event)">
+  <div ref="frameRoot" class="chat-workspace__frame" :class="{ 'chat-workspace--maximized': maximized, 'chat-workspace--middle-list': middleList, 'chat-workspace--wide-header': wideHeader, 'chat-workspace--narrow': narrow, 'chat-workspace--compact-header': pane === 'summary','chat-workspace--summary':['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) }" :style="{ '--chat-header-height':`${headerHeight}px`, '--chat-session-width': `${narrow ? 0 : sessionWidth}px`, ...chatGroupStyle(activeColorSession,folderNodes) }">
+    <header ref="headerRoot" class="chat-workspace__header" :class="{ 'chat-workspace__header--dragging': dragging, 'chat-workspace__header--pinned': maximized }" @dragover="headerFiles" @drop.capture="headerFiles" @mousedown="emit('header-mousedown', $event)" @dblclick="emit('header-dblclick', $event)">
       <el-button v-if="narrow" link aria-label="会话列表" :title="messageBadgeTotal ? `${messageBadgeTotal} 条未读提及，点击查看会话列表` : '会话列表'" @click="openMobileSessions"><el-badge :value="messageBadgeTotal" :max="99" :hidden="!messageBadgeTotal"><el-icon><ChatDotRound /></el-icon></el-badge></el-button>
       <div class="chat-workspace__heading" @mousedown.stop @dblclick.stop>
-        <ChatProjectFields v-if="pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active" />
-        <ChatCustomerDeadline v-if="pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active"/>
+        <div class="chat-header-project-meta"><ChatProjectFields v-if="pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active" />
+        <ChatCustomerDeadline v-if="pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active"/></div>
         <ChatOrderIdentity v-if="!['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" show-managers>
           <template v-if="projectType === 'annotation' && pane === 'messages'" #filters>
             <ChatAnnotationFilters v-bind="annotationFilters" @change="emit('annotation-filters', $event)" />
@@ -162,6 +162,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import {dragChatSession} from '@/utils/chatPersonalFolders'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { screenshotPreview } from '@/utils/screenshotReferences'
@@ -190,7 +193,7 @@ const attendanceVisible=ref(false)
 const DevelopmentNotesDialog=defineAsyncComponent(()=>import('./DevelopmentNotesDialog.vue'))
 const developmentNotesAllowed=ref(false),developmentNotesVisible=ref(false)
 onMounted(async()=>{try{developmentNotesAllowed.value=(await api.get('/development-notes/access')).allowed===true}catch{/* 无授权或离线时不显示私有入口。 */}})
-import ChatSettings from './ChatSettings.vue'
+const ChatSettings=defineAsyncComponent(()=>import('./ChatSettings.vue'))
 import { hasPermission } from '@/utils/permission'
 import AnnotationChatInbox from './AnnotationChatInbox.vue'
 import ChatHelpEntry from './ChatHelpEntry.vue'
@@ -249,7 +252,7 @@ const props = defineProps({
   dragging: { type: Boolean, default: false },
 })
 const emit = defineEmits([
-  'annotation-filters', 'add-files',
+  'header-height', 'annotation-filters', 'add-files',
   'split-start', 'split-keydown', 'split-reset',
   'remove-closed-history', 'clear-closed-history', 'restore-closed', 'browse-project-mentions', 'select-project-mention', 'more-project-mentions', 'retry-project-mentions',
   'session-panel-dragging', 'session-panel-width', 'project-navigate', 'normal-size', 'context-empty', 'duplicate-window', 'open-multiple', 'pane-change', 'preference', 'categories-changed', 'select', 'open', 'locate-mention', 'close', 'close-active', 'exit-workspace', 'minimize', 'cycle-size', 'toggle-maximize', 'toggle-layout',
@@ -263,6 +266,8 @@ const currentUserName = localStorage.getItem('user_full_name') || localStorage.g
 let savedPane = 'messages'
 try { savedPane = localStorage.getItem(paneStorageKey) || 'messages' } catch { /* 存储不可用时仍允许切换面板。 */ }
 const pane = ref(panes.some(item => item.key === savedPane && item.key !== 'meetings') ? savedPane : 'messages')
+useFilterSession("components/chat/ChatWorkspace.vue", { pane })
+
 const sessionList = ref(null)
 const summaryIssueId=ref('')
 watch(pane, value => { try { localStorage.setItem(paneStorageKey, value) } catch { /* 本次选择仍然生效。 */ } })
@@ -328,6 +333,16 @@ const sessionScope = ref('recent')
 const directoryPreferencesRevision = computed(()=>allMentionSessions.value.map(row=>`${row.key}:${!!row.pinned}:${!!row.starred}`).sort().join('|'))
 const middleHost = ref(null)
 const frameRoot=ref(null)
+const headerRoot=ref(null),headerHeight=ref(162)
+let headerObserver
+function measureHeader(){
+ if(!headerRoot.value||!frameRoot.value)return
+ const height=Math.ceil(headerRoot.value.getBoundingClientRect().bottom-frameRoot.value.getBoundingClientRect().top)
+ if(height>0&&height!==headerHeight.value){headerHeight.value=height;emit('header-height',height)}
+}
+onMounted(()=>{headerObserver=new ResizeObserver(measureHeader);headerObserver.observe(headerRoot.value);measureHeader()})
+onBeforeUnmount(()=>headerObserver?.disconnect())
+
 const middleSplit=useChatWorkspaceSplit(frameRoot,computed(()=>props.active),computed(()=>props.narrow),computed(()=>props.maximized),{storageKey:`xinshi.chatWorkspaceMiddleSplit.${localStorage.getItem('user_id')||'anonymous'}`,defaultWidth:300,reservedWidth:()=>props.sessionWidth})
 const middleWidth=computed(()=>middleSplit.width.value)
 const panelDragging = ref(false)
@@ -423,6 +438,8 @@ const currentGroupLabel = computed(() => {
   return folder ? `${folder.name}${tab.value==='all'?'':` · ${base}`}` : base
 })
 const tab = ref('all')
+useFilterSession("components/chat/ChatWorkspace.vue", { tab })
+
 watch(() => [categories.loaded, categories.ready, categories.items.map(row => `${row.id}:${row.active}`).join(',')], ([loaded, ready]) => {
   if (loaded && tab.value.startsWith('category:') && (!ready || !categories.items.some(row => row.active && categoryKey(row.id) === tab.value))) tab.value = 'all'
 })
@@ -438,6 +455,8 @@ const folderTreeRef=ref()
 const folderNodes = computed(() => sessionFolderNodes(categories.items, { technicalAccess: categories.technicalAccess }))
 const activeColorSession = computed(()=>props.sessions.find(row=>row.key===props.activeKey)||props.searchSessions.find(row=>row.key===props.activeKey)||{title:props.title,projectType:props.projectType,projectId:props.projectId})
 const searchMode = ref('sessions'), searchRevision = ref(0)
+useFilterSession("components/chat/ChatWorkspace.vue", { searchMode })
+
 const searchPlaceholder = computed(() => searchMode.value === 'messages' ? '搜索全部会话的聊天记录' : '搜索全部会话：名称、订单号、消息')
 watch(selectedFolder, value => { try { localStorage.setItem(folderStorageKey, value) } catch { /* 本次选择仍生效。 */ } })
 watch(() => [categories.loaded, ...folderNodes.value.map(row => row.id)], ([loaded]) => { if (loaded && selectedFolder.value && !folderNodes.value.some(row => row.id === selectedFolder.value)) selectedFolder.value = categories.items.find(row => row.id === selectedFolder.value)?.parentKey === resourceFolderId ? resourceFolderId : '' }, { immediate: true })
@@ -457,6 +476,8 @@ function openMentionInbox(mode) {
 const personalUnread = session => (Number(session.mentionUnread) || 0) > (Number(session.mentionAllUnread) || 0)
 const mentionSort = ref('time_desc'), mentionSortMenu = ref(null)
 const mentionFilters = computed(() => ({ sort: mentionSort.value, mentionKind: annotationMode.value === 'mention-all' ? 'all' : 'personal' }))
+useFilterSession("components/chat/ChatWorkspace.vue", { mentionFilters })
+
 const annotationMode = ref('group')
 const showMentions = computed(() => annotationMode.value === 'mention-all' || (annotationMode.value === 'mention' && !selectedFolder.value))
 const annotationMentionView = computed(() => annotationMode.value === 'mention')
@@ -479,7 +500,11 @@ function inGroup(session, key) {
 }
 const groupCount = key => key === 'mention' ? props.mentionHistoryTotal : new Set(props.sessions.filter(s => inGroup(s, key)).map(sessionListKey)).size
 const keyword = ref('')
+useFilterSession("components/chat/ChatWorkspace.vue", { keyword })
+
 const appliedKeyword = ref('')
+useFilterSession("components/chat/ChatWorkspace.vue", { appliedKeyword })
+
 let keywordTimer = 0
 
 const applyKeyword = () => {

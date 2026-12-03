@@ -20,6 +20,8 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 const listPageSize = ref(10)
 import {reactive,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import AppForm from './AppForm.vue'
@@ -31,6 +33,8 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({clientId:{type:[String,Number],default:''},allowOpen:{type:Boolean,default:true},canWrite:Boolean,hideHeading:Boolean,settlementScope:String,subClientId:String,invoiceBuyers:Object})
 defineEmits(['open-invoice'])
 const filters=reactive({keyword:'', buyer:'', required:'',status:''}),rows=ref([]),summary=ref({}),total=ref(0),page=ref(1),loading=ref(false),error=ref('')
+useFilterSession("components/common/CustomerInvoiceRecords.vue", { filters, page })
+
 let timer,controller,sequence=0,alive=true
 const needLabel=value=>value===null?'待判断':value?'需':'无需'
 const formatTotals=value=>Object.entries(value||{}).map(([key,amount])=>`${key} ${Number(amount).toFixed(2)}`).join('；')||'-'

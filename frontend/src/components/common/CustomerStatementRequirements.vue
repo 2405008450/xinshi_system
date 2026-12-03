@@ -24,6 +24,8 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(10)
@@ -45,6 +47,8 @@ const emit=defineEmits(['view','saved','navigate','managers'])
 const hasMonthlyStatement=row=>!!row.clientId&&(row.customerStatements||[]).some(board=>(board.months||[]).includes(filters.month))
 const canWrite=hasPermission('projects:write')
 const filters=reactive({month:currentStatementMonth(),keyword:'',client:'',required:'',status:''}),rows=ref([]),total=ref(0),page=ref(1),loading=ref(false),error=ref(''),savingIds=reactive(new Set())
+useFilterSession("components/common/CustomerStatementRequirements.vue", { filters, page })
+
 const tableRef=ref(),sortOrder=ref(''),advancedVisible=ref(false),statuses=getProjectStatusOptions('translation')
 const advancedCount=computed(()=>Number(!!filters.required)+Number(!!filters.status))
 function clearAdvanced(){filters.required='';filters.status='';search()}

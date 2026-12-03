@@ -28,10 +28,7 @@ export function countActiveWorkbenchFilterGroups(model, keys) {
   }, 0)
 }
 
-export function getWorkbenchFilterStorageKey(scope, userId, userName = '') {
-  const owner = String(userId || userName || 'anonymous').trim() || 'anonymous'
-  return `workbench-filters:${scope}:${owner}`
-}
+export { getWorkbenchFilterStorageKey } from './filterSessionStore.js'
 
 export function clearWorkbenchFilterKeys(model, keys) {
   for (const key of keys) {

@@ -10,7 +10,7 @@
       <el-button :disabled="!canEdit || !members.length" @click="edit('positions')">调整职务</el-button>
     </div>
     <p v-if="data && !data.canManage">当前账号可查看名册；人员增减与职务调整仅限 ethan、jimmy 和超级管理员。</p>
-    <div class="roster-tools"><el-input v-model="keyword" clearable placeholder="搜索姓名、账号、职务、部门" @keyup.enter="applySearch" /><el-button @click="applySearch">查询</el-button></div>
+    <div class="roster-tools"><el-input v-model="keyword" clearable placeholder="搜索姓名、账号、职务、部门" @keyup.enter="applySearch" /><el-button @click="resetRememberedFilters(['keyword','applied']); applySearch('')">重置</el-button><el-button @click="applySearch">查询</el-button></div>
     <el-table :data="filtered" border max-height="480">
       <el-table-column label="姓名" min-width="130"><template #default="{row}">{{ row.name }} <el-tag v-if="row.departments.length>1" type="warning" size="small">跨部门 {{ row.departments.length }}</el-tag><el-tag v-if="!row.active" type="info" size="small">已停用</el-tag></template></el-table-column>
       <el-table-column label="本部门职务" min-width="130"><template #default="{row}">{{ position(row) || '成员' }}</template></el-table-column>
@@ -38,6 +38,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/DepartmentRoster.vue")
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
@@ -50,6 +53,8 @@ import { subscribe } from '@/utils/realtimeSocket'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 const props=defineProps({departmentName:{type:String,default:''}})
 const data=ref(null),loading=ref(false),error=ref(''),selectedId=ref(''),keyword=ref(''),applied=ref('')
+useFilterSession("components/common/DepartmentRoster.vue", { keyword, applied })
+
 const visible=ref(false),draft=ref([]),adding=ref([]),removing=ref([]),saving=ref(false),saveError=ref(''),revision=ref(0)
 const mode=ref('add'),editingId=ref(''),editingName=ref(''),conflict=ref(false)
 const modeTitle=computed(()=>({add:'添加人员',remove:'移出人员',positions:'调整职务'})[mode.value])

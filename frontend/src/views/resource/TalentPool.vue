@@ -343,6 +343,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { talentTableColumns as tableColumns, talentDefaultColumns as defaultColumnKeys } from "@/utils/talentTableColumns"
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { matchesSearch, searchTerms } from '@/utils/searchMatching'
@@ -523,10 +526,13 @@ const settingsVisibleColumnKeys=computed({
   set:value=>{const hidden=visibleColumnKeys.value.filter(key=>!settingsColumns.value.some(item=>item.key===key));visibleColumnKeys.value=[...value,...hidden]},
 })
 const visibleColumns=computed(()=>tableColumns.filter(item=>(item.key==='resourceCode'||isVisible(item.key))&&availableToCurrentPool(item)))
-const rows=ref([]);const loading=ref(false);const detailLoadingId=ref(null);const detailCache=reactive({});const projectCache=reactive({});const pagination=reactive({page:1,limit:10,total:0});const advancedVisible=ref(false);const statusSavingIds=ref(new Set())
+const rows=ref([]);const loading=ref(false);const detailLoadingId=ref(null);const detailCache=reactive({});const projectCache=reactive({});const pagination=reactive({page:1,limit:10,total:0});
+useFilterSession("views/resource/TalentPool.vue", { pagination })
+const advancedVisible=ref(false);const statusSavingIds=ref(new Set())
 const talentTableRef=ref(null)
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows,tableRef:talentTableRef,pagination,deleteRow:(row)=>talentClient.value.delete(row.id),getLabel:(row)=>row.fullName||row.resourceCode||row.id,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id];delete projectCache[row.id]},entityName:'人才档案'})
 const search=reactive({keyword:'',status:'',cooperationType:'',industryKeyword:'',reviewRequired:null})
+
 const talentFilterFields=[
   {key:'resourceCode',label:'人才编号',type:'text'},{key:'fullName',label:'姓名',type:'text'},
   {key:'regionSummary',label:'区域信息',type:'text',placeholder:'筛选籍贯、主要成长地或目前所在地'},
@@ -584,6 +590,8 @@ const talentFilterFields=[
   {key:'duplicateReviewRequired',label:'核重状态',type:'boolean'},
 ].filter(item=>canViewContacts.value||!contactColumnKeys.has(item.key))
 Object.assign(search,createFilterModel(talentFilterFields),{keyword:''})
+useFilterSession("views/resource/TalentPool.vue", { search })
+
 const talentAdvancedFilterFields=computed(()=>talentFilterFields.filter((item)=>item.key!=='status'&&availableToCurrentPool(item)))
 const activeTalentFilterFields=computed(()=>talentFilterFields.filter(availableToCurrentPool))
 const advancedCount=computed(()=>countActiveFilters(search,talentAdvancedFilterFields.value))
@@ -599,9 +607,15 @@ const groupedHeaderFilters = Object.fromEntries(Object.entries(groupedFilterKeys
     return { ...field, groupLabel: fieldKey === key ? '综合关键词' : fieldKey === 'residenceAddress' ? '目前所在地' : field.label }
   }),
 }]))
+useFilterSession("views/resource/TalentPool.vue", { groupedHeaderFilters })
+
 const headerFilterDefinition=(key)=>groupedHeaderFilters[key]||talentFilterFields.find((item)=>item.key===key&&availableToCurrentPool(item))||null
 const performanceSortField=ref('')
+useFilterSession("views/resource/TalentPool.vue", { performanceSortField })
+
 const performanceSortDirection=ref('desc')
+useFilterSession("views/resource/TalentPool.vue", { performanceSortDirection })
+
 let timer=null;let controller=null;let sequence=0
 const params=()=>({keyword:search.keyword.trim()||undefined,capability_type:capabilityType.value||undefined,field_filters:serializeFieldFilters(search,activeTalentFilterFields.value),sort:!isRecruitmentPool.value&&performanceSortField.value?`${performanceSortField.value}_${performanceSortDirection.value}`:undefined})
 async function fetchData(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;try{const filters=params();const client=talentClient.value;const listParams={...filters,skip:(pagination.page-1)*pagination.limit,limit:pagination.limit};if(client.page){const page=await client.page(listParams,{signal:controller.signal});if(current!==sequence)return;rows.value=page?.items||[];pagination.total=page?.total||0}else{const [list,count]=await Promise.all([client.list(listParams,{signal:controller.signal}),client.count(filters,{signal:controller.signal})]);if(current!==sequence)return;rows.value=list||[];pagination.total=count?.total||0}}catch(error){if(error.code!=='ERR_CANCELED'&&current===sequence)ElMessage.error(error.detail||'网络异常，人才列表未刷新，请检查网络后重试')}finally{if(current===sequence)loading.value=false}}

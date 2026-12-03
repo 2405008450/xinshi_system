@@ -1,7 +1,7 @@
 <template>
   <section v-loading="loading" class="my-monthly-shift">
     <AttendanceOverview /><el-collapse v-model="expandedSections"><el-collapse-item name="shifts" title="班次安排"><div class="my-shift-toolbar"><h3>班次安排</h3><el-radio-group v-model="scope" aria-label="班次查看范围"><el-radio-button value="all">全部人员</el-radio-button><el-radio-button value="mine">仅看自己</el-radio-button></el-radio-group><ShiftPeriodControls v-model:mode="mode" :value="periodValue" :disabled="loading" @update:value="setPeriod" /></div>
-    <div class="shift-person-search"><el-input v-model="personSearch" placeholder="搜索姓名，查看班次" aria-label="搜索班次人员" clearable @keyup.enter="applyPersonSearch" /><el-button @click="applyPersonSearch">查询</el-button></div>
+    <div class="shift-person-search"><el-input v-model="personSearch" placeholder="搜索姓名，查看班次" aria-label="搜索班次人员" clearable @keyup.enter="applyPersonSearch" /><el-button @click="applyPersonSearch">查询</el-button><el-button @click="resetRememberedFilters(); applyPersonSearch()">重置</el-button></div>
     <WeeklyShiftHistoryDialog v-if="historyWeek" v-model="historyVisible" :week="historyWeek" :shifts="data.shifts||monthPlans[0]?.shifts" :departments="data.departments||monthPlans[0]?.departments" />
     <el-button v-if="scope==='mine'&&mode==='week'" link @click="historyWeek=week;historyVisible=true">修改记录</el-button>
     <p>当前查看{{scope==='all'?'全部人员':'本人'}}的已同步班次安排；月度包含每周不同安排，跨月周共用记录。此处仅供查看，调整请联系行政部。</p>
@@ -41,6 +41,10 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/MyMonthlyShift.vue")
+
+
 import AttendanceOverview from './AttendanceOverview.vue'
 import HomeOfficePanel from './HomeOfficePanel.vue'
 import WeekendDutyOverview from '@/views/hr/WeekendDutyOverview.vue'
@@ -61,6 +65,8 @@ const dutyOpened=ref(false),dutyScope=ref('all'),dutyMode=ref('week'),dutyWeek=r
 watch(expandedSections,value=>{if(value.includes('duty'))dutyOpened.value=true})
 function setDutyPeriod(value){if(dutyMode.value==='week')dutyWeek.value=value;else dutyMonth.value=value}
 const personSearch=ref(''),appliedPersonSearch=ref('')
+useFilterSession("views/schedule/components/MyMonthlyShift.vue", { personSearch })
+
 let searchTimer
 function applyPersonSearch(){clearTimeout(searchTimer);appliedPersonSearch.value=personSearch.value.trim();if(appliedPersonSearch.value)scope.value='all'}
 watch(personSearch,value=>{clearTimeout(searchTimer);if(!value.trim())applyPersonSearch();else searchTimer=setTimeout(applyPersonSearch,400)})

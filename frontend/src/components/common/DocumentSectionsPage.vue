@@ -186,6 +186,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import { computed, onMounted, onActivated, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -233,10 +235,14 @@ const managerVisible = ref(false)
 const draftContent = ref(emptyDocument())
 const originalContent = ref('')
 const searchKeyword = ref('')
+useFilterSession("components/common/DocumentSectionsPage.vue", { searchKeyword })
+
 const searchRows = ref([])
 const searching = ref(false)
 const searched = ref(false)
 const searchPagination = reactive({ page: 1, limit: 20, total: 0 })
+useFilterSession("components/common/DocumentSectionsPage.vue", { searchPagination })
+
 let searchTimer
 let searchController
 let searchRequestId = 0

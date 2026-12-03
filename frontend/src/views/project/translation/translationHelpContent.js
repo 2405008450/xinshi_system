@@ -1,11 +1,13 @@
 import { customerManagementAccess, customerManagementHelpSections } from '@/utils/customerManagementHelp'
 import {consultationTranslationHelp,translationMotherHelp} from '@/utils/dec01HelpContent'
 import {collapsibleHintsHelp} from '@/utils/collapsibleHintsHelp'
+import {filterSessionHelp} from '@/utils/filterSessionHelp'
 
-export const translationHelpUpdatedAt = '2026-12-02'
+export const translationHelpUpdatedAt = '2026-12-03'
 
 export const translationHelpSections = [
   collapsibleHintsHelp,
+  filterSessionHelp,
   consultationTranslationHelp,translationMotherHelp,
   ...customerManagementHelpSections.filter(section => ['customer-registration-source', 'customer-name-history'].includes(section.id)).map(section => ({ ...section, group: '先看这里：登记与补充' })),
   {
@@ -154,7 +156,7 @@ export const translationHelpSections = [
   },
   {
     id:'draft-number-search',group:'查找与常见问题',title:'12. 草稿、编号和列表查询',
-    paragraphs:['未保存就关闭新增窗口，本账号的未完成内容会保留，再次打开直接显示上次内容，不显示草稿提示。其他账号不应看到这些内容；正式保存与草稿保存仍是两回事。','新增窗口中的编号由系统预留，其他窗口不能同时使用。未保存关闭后释放，重新打开会重新取可用编号；删除的编号也可按系统规则释放，同时保留删除记录。编号不连续不一定代表项目丢失。续期暂时失败会自动重试，恢复后清除提示；编号确实失效时重新申请可用编号，保留其他填写内容。','关键词按空格分词，各词都要命中，顺序不限。例如“合同 客户甲”可分别匹配项目和客户。可按回车或点查询；清空关键词后恢复对应条件下的列表。','关闭筛选小窗保留已经生效的条件和结果；需要确认的多选条件，未确认即关闭时放弃本次修改。清除筛选、切换业务窗口或退出登录时恢复默认查询范围，筛选值不跨登录保存。','“字段设置”控制显示哪些列；“高级筛选”放更多条件。日期列和已分配译员可切换升序、降序、不排序。查不到项目时，逐项检查关键词、状态、排除条件、日期、月份、客户及客户经理。'],
+    paragraphs:['未保存就关闭新增窗口，本账号的未完成内容会保留，再次打开直接显示上次内容，不显示草稿提示。其他账号不应看到这些内容；正式保存与草稿保存仍是两回事。','新增窗口中的编号由系统预留，其他窗口不能同时使用。未保存关闭后释放，重新打开会重新取可用编号；删除的编号也可按系统规则释放，同时保留删除记录。编号不连续不一定代表项目丢失。续期暂时失败会自动重试，恢复后清除提示；编号确实失效时重新申请可用编号，保留其他填写内容。','关键词按空格分词，各词都要命中，顺序不限。例如“合同 客户甲”可分别匹配项目和客户。可按回车或点查询；清空关键词后恢复对应条件下的列表。','关闭筛选小窗保留已经生效的条件和结果；需要确认的多选条件，未确认即关闭时放弃本次修改。点击重置或退出登录时恢复默认查询范围，筛选值不跨登录保存。','“字段设置”控制显示哪些列；“高级筛选”放更多条件。日期列和已分配译员可切换升序、降序、不排序。查不到项目时，逐项检查关键词、状态、排除条件、日期、月份、客户及客户经理。'],
     tip:'工作报告或今日任务中查看项目时，可通过“进入项目”打开完整项目窗口。先确认订单号和层级，再修改相应订单。'
   },
   {

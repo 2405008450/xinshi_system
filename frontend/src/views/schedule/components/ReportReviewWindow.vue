@@ -6,6 +6,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {getReceivedReport} from '@/api/tasks'
 import {subscribe} from '@/utils/realtimeSocket'
@@ -16,6 +18,8 @@ const props=defineProps({identity:{type:Object,required:true},index:{type:Number
 defineEmits(['close'])
 const snapshotRef=ref()
 const report=ref(),loading=ref(false),error=ref(''),tab=ref('report'),feedbackRef=ref()
+useFilterSession("views/schedule/components/ReportReviewWindow.vue", { tab })
+
 const initialStyle=computed(()=>props.parallel?{position:'fixed',left:props.index%2?'calc(50vw + 8px)':'16px',marginLeft:0}:{marginLeft:`${20+(props.index%5)*32}px`})
 let sequence=0
 async function load(){const current=++sequence;loading.value=true;try{const result=await getReceivedReport(props.identity.id);if(current===sequence){report.value=result;error.value=''}}catch(e){if(current===sequence){report.value=null;error.value=e.detail||'报告不存在或无权查看'}}finally{if(current===sequence){loading.value=false;await focusSearch()}}}

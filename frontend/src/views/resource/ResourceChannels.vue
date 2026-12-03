@@ -71,6 +71,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -90,7 +93,11 @@ import { channelColumns, defaultChannelColumns, cleanChannelColumns, channelMemb
 
 const options = reactive({ users: [], can_write: false, user_id: '', hierarchy_available: false })
 const filters = reactive({ keyword: '', category: '', maintainer_ids: [], user_ids: [] })
+useFilterSession("views/resource/ResourceChannels.vue", { filters })
+
 const rows = ref([]), total = ref(0), page = ref(1), pageSize = ref(20), loading = ref(false), advanced = ref(false), filterPeople = ref([]), editorRef = ref(null), tableRef = ref(null), expandedIds = ref([])
+useFilterSession("views/resource/ResourceChannels.vue", { page, pageSize })
+
 const auditRef=ref(null)
 const deletionPagination=reactive({get page(){return page.value},set page(value){page.value=value},get limit(){return pageSize.value},get total(){return total.value}})
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows,tableRef,pagination:deletionPagination,deleteRow:api.removeChannel,getLabel:r=>r.name,reload:loadList,entityName:'渠道'})

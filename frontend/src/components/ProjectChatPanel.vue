@@ -540,6 +540,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import SelectedMentionStatus from '@/components/chat/SelectedMentionStatus.vue'
@@ -619,6 +621,7 @@ const props = defineProps({
 const emit = defineEmits(['add-to-progress', 'unread'])
 
 const settings = reactive({ enabled: false, canManage: false })
+
 const settingsLoading = ref(false)
 const toggleLoading = ref(false)
 const messagesLoading = ref(false)
@@ -706,6 +709,8 @@ const selectedProgressMessageIds = ref(new Set())
 const lastSelectedProgressMessageId = ref('')
 const messageMenuRef = ref(null)
 const pagination = reactive({ page: 1, limit: 20, total: 0 })
+useFilterSession("components/ProjectChatPanel.vue", { pagination })
+
 const conversationPageSize = 20
 const currentUserId = String(localStorage.getItem('user_id') || '')
 const { sessions: chatSessions, phaseOneEnabled, refresh: refreshSessions } = useAnnotationFollowed()
@@ -760,6 +765,8 @@ const searchOpen = ref(false)
 const highlightedMessageId = ref('')
 let highlightTimer = null
 const filters = reactive({ keyword: '', senderUserId: '', dateRange: [], favoritesOnly: false })
+useFilterSession("components/ProjectChatPanel.vue", { filters })
+
 const composer = reactive({
   content: '',
   contentJson: { type: 'doc', content: [{ type: 'paragraph' }] },

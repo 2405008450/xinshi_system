@@ -7,6 +7,7 @@
         <el-form-item label="统计周期"><el-select v-model="filters.period" style="width:130px" @change="search"><el-option v-for="item in revenuePeriods" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
         <el-form-item label="所属日期"><el-date-picker v-model="filters.anchor" :disabled="filters.period==='all'" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:150px" @change="search" /></el-form-item>
         <el-form-item label="币种"><el-select v-model="filters.currency" style="width:100px" @change="search"><el-option v-for="currency in currencies" :key="currency" :value="currency" :label="currency" /></el-select></el-form-item>
+        <el-form-item label="收款状态"><el-select v-model="filters.paymentStatus" aria-label="营收收款状态" style="width:200px" @change="search"><el-option label="全部" value="all"/><el-option label="已收款（含部分）" value="paid"/><el-option label="已收款（不含部分）" value="full"/><el-option label="未收款" value="unpaid"/></el-select></el-form-item>
         <el-form-item label="客户经理">
           <CustomerDepartmentManagerSelect :model-value="filters.managerIds" placeholder="全体" style="width:180px" @update:model-value="changeManagers" />
         </el-form-item>
@@ -18,7 +19,7 @@
           </AppForm>
         </AdvancedFilterPopover></el-form-item>
       </AppForm>
-      <CollapsibleHint><p class="revenue-help">按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。统计口径按客户选择后相加；选择仅影响本窗口并按当前用户记忆。</p></CollapsibleHint>
+      <CollapsibleHint><p class="revenue-help">收款状态按项目当前登记情况筛选，营收金额仍按所选计费／税价口径计算。按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。统计口径按客户选择后相加；选择仅影响本窗口并按当前用户记忆。</p></CollapsibleHint>
       <details class="revenue-shortcut-section">
         <summary>排名与金额快捷筛选</summary>
         <div class="revenue-shortcuts">
@@ -96,6 +97,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
@@ -118,8 +121,10 @@ const props=defineProps({modelValue:Boolean,clientId:[String,Number]})
 defineEmits(['update:modelValue'])
 const body=ref(),{fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',label:'笔译'},{value:'interpretation',label:'口译'},{value:'annotation',label:'标注'},{value:'recruitment',label:'招聘'}]
-const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'CNY',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
+const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'CNY',paymentStatus:'all',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
 const filters=reactive(initial()),data=ref(null),error=ref(''),loading=ref(false),page=ref(1),activeTab=ref('ranking'),advancedVisible=ref(false),focusClient=ref('')
+useFilterSession("components/common/RevenueStatisticsDialog.vue", { filters, page, activeTab })
+
 const displayedPeriod = ref('month')
 const rankingFiltered=ref([])
 const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'basis',label:'统计口径',width:170,format:row=>revenueBases.find(item=>item.value===row.basis)?.label||row.basis},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
@@ -140,7 +145,7 @@ const periodLabel=computed(()=>revenuePeriods.find(item=>item.value===displayedP
 const focusName=computed(()=>data.value?.client_options?.find(item=>item.key===data.value?.focus_client)?.name||'全部客户')
 const rangeLabel=computed(()=>{const [r1,r2]=normalizedRange(filters.rankMin,filters.rankMax),[a1,a2]=normalizedRange(filters.amountMin,filters.amountMax);return [r1!=null||r2!=null?`排名 ${r1??1}–${r2??'不限'}名`:'',a1!=null||a2!=null?`${filters.currency} ${a1??'不限'}–${a2??'不限'}`:''].filter(Boolean).join('；')})
 const chart=computed(()=>{const items=data.value?.timeline||[],values=items.map(item=>Number(item.amount)),max=Math.max(0,...values),min=Math.min(0,...values),span=max-min||1,zero=170*max/span+8;return {zero,bars:items.map(item=>{const amount=Number(item.amount);return {...item,y:amount>=0?zero-170*amount/span:zero,height:170*Math.abs(amount)/span}})}})
-function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {project_type:filters.projectType,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
+function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
 async function load() {
   clearTimeout(timer)
   const query = params()
@@ -161,8 +166,8 @@ async function load() {
       return load()
     }
     displayedPeriod.value = query.period
-    const { project_type, period, anchor, currency, manager_ids, client_id } = query
-    const detailQuery = { project_type, period, anchor, currency, manager_ids, client_id }
+    const { project_type, period, anchor, currency, manager_ids, client_id, payment_status } = query
+    const detailQuery = { project_type, period, anchor, currency, manager_ids, client_id, payment_status }
     if (JSON.stringify(orderDetailQuery.value) !== JSON.stringify(detailQuery)) {
       orderDetailQuery.value = detailQuery
     }
@@ -215,7 +220,7 @@ function restoreFilterDefaults(){Object.assign(filters,initial());focusClient.va
 function reset(){restoreFilterDefaults();if(props.modelValue)search()}
 function setBasis(id,value){if(!id)return;if(value==='billing')delete modes.value[id];else modes.value[id]=value;try{localStorage.setItem(storageKey,JSON.stringify(modes.value))}catch{}search()}
 function trackClient(key){focusClient.value=key;activeTab.value='trend';void load()}
-watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;data.value=null;restoreFilterDefaults();if(visible)search();else loading.value=false},{immediate:true})
+watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;data.value=null;if(visible)load();else loading.value=false},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
 </script>
 

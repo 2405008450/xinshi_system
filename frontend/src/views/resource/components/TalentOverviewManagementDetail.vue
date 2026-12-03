@@ -51,6 +51,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 const countPageSize=ref(10),historyPageSize=ref(10)
 import { ref, watch } from 'vue'
 import { getOverviewGroup, getOverviewGroupCounts, getOverviewGroupHistory, getOverviewLanguageHistory, getOverviewLanguageManagement } from '@/api/talents'
@@ -62,6 +64,8 @@ const loading = ref(false)
 const detail = ref(null)
 const errorText = ref('')
 const activeTab = ref(props.groupId ? 'counts' : 'audit')
+useFilterSession("views/resource/components/TalentOverviewManagementDetail.vue", { activeTab })
+
 const counts = ref({ items: [], total: 0 })
 const history = ref({ items: [], total: 0 })
 const countPage = ref(1)

@@ -2,7 +2,7 @@
   <section class="field-work">
     <div class="field-work-toolbar">
       <el-input v-model="keyword" :placeholder="customerView ? '搜索客户、外勤人、地点或说明' : '搜索客户、地点或说明'"
-        aria-label="搜索外勤记录" clearable maxlength="200" @keyup.enter="search" />
+        aria-label="搜索外勤记录" clearable maxlength="200" @keyup.enter="search" /><el-button @click="resetRememberedFilters(['keyword','page']); search('')">重置</el-button>
       <el-button @click="search">查询</el-button>
       <el-button v-if="!customerView" type="primary" @click="openEditor()">新增外勤</el-button>
     </div>
@@ -44,6 +44,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/FieldWorkPanel.vue")
+
+
 const listPageSize = ref(20)
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -55,7 +59,11 @@ import FieldWorkEditor from './FieldWorkEditor.vue'
 const props = defineProps({ customerView: Boolean })
 const canReport = hasPermission('reports:read')
 const keyword = ref('')
+useFilterSession("views/schedule/components/FieldWorkPanel.vue", { keyword })
+
 const page = ref(1)
+useFilterSession("views/schedule/components/FieldWorkPanel.vue", { page })
+
 const total = ref(0)
 const rows = ref([])
 const loading = ref(false)

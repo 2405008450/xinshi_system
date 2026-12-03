@@ -3,7 +3,7 @@
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="refresh">
       <el-form-item label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :clearable="false" style="width:280px;max-width:100%" @change="changeMonths" /></el-form-item>
       <el-form-item v-if="settlementScope && settlementScope!=='special'" label="账期"><StatementPeriodSelect v-model="filters.period" :month="filters.months[0]" :months="filters.months" :settlement-scope="settlementScope" /></el-form-item>
-      <el-form-item label="客户分类"><el-radio-group v-model="filters.mode"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group></el-form-item>
+      <el-form-item label="客户分类"><el-radio-group v-model="filters.mode"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></el-form-item>
       <el-form-item :label="special?'特殊结算进度':'对账单进度'"><el-select v-model="filters.progress" clearable placeholder="全部进度" style="width:140px" @change="refresh"><el-option label="未开始" value="not_started" /><el-option label="部分完成" value="partial" /><el-option label="全部完成" value="completed" /></el-select></el-form-item>
       <el-form-item label="展示方式"><el-radio-group v-model="filters.layout" aria-label="展示方式"><el-radio-button value="month">月份 → 客户</el-radio-button><el-radio-button value="client">客户 → 月份</el-radio-button></el-radio-group></el-form-item>
       <el-form-item v-if="!settlementScope||special"><el-button @click="mergeMode='customers';mergeVisible=true">合并客户</el-button><el-button v-if="special" @click="mergeMode='projects';mergeVisible=true">合并筛选项目</el-button></el-form-item>
@@ -30,6 +30,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementClients.vue")
+
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from './AppForm.vue'
@@ -45,6 +48,8 @@ const props=defineProps({settlementScope:String,billingMonth:String,managerQuery
 const emit=defineEmits(['managers','saved'])
 const special=computed(()=>props.settlementScope==='special')
 const filters=reactive({months:[props.billingMonth||currentStatementMonth()],mode:'required',layout:'month',progress:'',period:undefined})
+useFilterSession("components/common/CustomerStatementClients.vue", { filters })
+
 const selectedMonths=computed(()=>[...new Set(filters.months||[])].sort())
 function changeMonths(){if(!filters.months?.length)filters.months=[props.billingMonth||currentStatementMonth()];filters.period=undefined}
 const visibleGroups=computed(()=>filters.mode==='both'?[true,false]:[filters.mode==='required'])

@@ -5,11 +5,16 @@
  </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import {onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {getReportCategoryAudit} from '@/api/tasks'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 const keyword=ref(''),sender=ref(''),dates=ref([]),result=ref({}),people=ref([]),page=ref(1),pageSize=ref(20),loading=ref(false),error=ref('')
+useFilterSession("views/schedule/components/ReportCategoryAudit.vue", { keyword, page, pageSize })
+
 let controller,sequence=0,timer
 async function load(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';try{const data=await getReportCategoryAudit({keyword:keyword.value,sender_id:sender.value||undefined,date_from:dates.value?.[0],date_to:dates.value?.[1],page:page.value,page_size:pageSize.value},{signal:controller.signal});if(current===sequence){result.value=data;if(!sender.value)people.value=data.people||people.value}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){result.value={};error.value=e.detail||'读取分类新增记录失败'}}finally{if(current===sequence)loading.value=false}}
 function query(){clearTimeout(timer);page.value=1;load()}

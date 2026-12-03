@@ -1,7 +1,7 @@
 <template>
   <section v-loading="loading">
     <template v-if="!editorOnly"><AppForm :model="filters" inline @submit.prevent="load">
-      <el-form-item label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" clearable @change="load" /></el-form-item>
+      <el-form-item label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" clearable @change="load" /><el-button @click="resetRememberedFilters(['filters']); load('')">重置</el-button></el-form-item>
       <el-form-item label="是否需发票"><el-select v-model="filters.required" @change="selected=[]"><el-option label="全部" value="all" /><el-option label="需" value="yes" /><el-option label="无需" value="no" /><el-option label="待判断" value="unknown" /></el-select></el-form-item>
       <el-form-item><el-button @click="load">查询</el-button><el-button type="primary" :disabled="!canWrite||!selected.length" @click="requestVisible=true">开票需求</el-button></el-form-item>
     </AppForm>
@@ -25,6 +25,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/SpecialStatementInvoices.vue")
+
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
 import {ElMessage} from 'element-plus'
@@ -45,6 +48,8 @@ const invoiceBody=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(invoiceBody)
 const emit=defineEmits(['close','saved'])
 const canWrite=computed(()=>!props.readOnly&&(hasPermission('projects:write')||hasPermission('finance:write')||hasPermission('clients:write'))),filters=reactive({months:props.initialMonth?[props.initialMonth]:[],required:'all'})
+useFilterSession("components/common/SpecialStatementInvoices.vue", { filters })
+
 const items=ref([]),selected=ref([]),loading=ref(false),saving=ref(false),error=ref(''),requestVisible=ref(false),editVisible=ref(false),editing=ref(null)
 const originals=ref([]),originalLoading=ref(false);let originalLoaded=false
 async function loadOriginal(names){if(!names.length||originalLoaded||originalLoading.value)return;originalLoading.value=true;try{const data=await api.get(`/translation-statement-workspaces/${editing.value.client_id}/special-invoice-originals/${editing.value.board_id}`);originals.value=data.items||[];originalLoaded=true}catch(e){error.value=getLocalizedErrorMessage(e,'原发票加载失败')}finally{originalLoading.value=false}}

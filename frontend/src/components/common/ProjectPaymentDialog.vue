@@ -141,7 +141,7 @@
           <el-table-column v-if="ledgerOnly" label="金额／项目计费金额" min-width="260"><template #default="{row}"><div>不含税 {{formatTotals(row.totalsExclTax)}}</div><div>含税 {{formatTotals(row.totalsInclTax)}}</div><strong>项目计费金额 {{formatTotals(row.ledgerAmounts)}}</strong><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="付款差额（累计实付－应付）" min-width="235"><template #default="{row}">{{formatTotals(row.ledgerPaymentDifference)}}<small v-if="row.ledgerPending"> · 应付金额待补，差额待核实</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="返点" width="130"><template #default="{row}"><LedgerRebate :row="row" :can-write="canWrite" @saved="value=>row.ledgerRebate=value" /></template></el-table-column>
-          <el-table-column v-if="ledgerOnly" label="毛利率" width="115"><template #default><span title="后续开发，暂不计算">待开发</span></template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="说明" min-width="280"><template #default="{row}"><FinanceNotesList :rows="row.ledgerNotes||[row]" module="translation" /></template></el-table-column><el-table-column v-if="ledgerOnly" label="毛利率" width="115"><template #default><span title="后续开发，暂不计算">待开发</span></template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='collection'" label="客户付款账期" min-width="265"><template #default="{row}"><template v-if="row.clientId"><el-select :model-value="paymentTermOptions.includes(termValue(row))?termValue(row):''" placeholder="选择付款账期" :disabled="!canWrite||termsSaving.has(row.clientId)" @change="value=>setTerm(row,value,true)"><el-option v-for="value in paymentTermOptions" :key="value" :value="value" :label="value" /></el-select><el-input :model-value="termValue(row)" :disabled="!canWrite||termsSaving.has(row.clientId)" placeholder="可自由填写付款账期" maxlength="300" @update:model-value="value=>setTerm(row,value,false)" @blur="saveTerm(row)" @keyup.enter="saveTerm(row)" /></template><span v-else>未关联客户</span></template></el-table-column>
           <el-table-column v-if="!ledgerOnly" label="不含税总价" min-width="175">
             <template #default="{row}">{{formatPaymentTotals(row.totalsExclTax, row.adjustedTotalsExclTax, row.billingCurrencies.excl_tax)}}<OrderPriceDetails :order="row" side="excl" /></template>
@@ -195,6 +195,8 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 const projectPageSize=ref(20)
 import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -206,6 +208,7 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {formatClientWithSubClient} from '@/utils/clientManagementWindow'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
+import FinanceNotesList from './FinanceNotesList.vue'
 import LedgerOrdersPopover from './LedgerOrdersPopover.vue'
 import LedgerRebate from './LedgerRebate.vue'
 import CompactFilterGrid from './CompactFilterGrid.vue'
@@ -243,6 +246,8 @@ function openInvoiceStatement(row){
 }
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const activeTab=ref(props.ledgerOnly?'overview':'invoice'),projectPage=ref(1),showFilters=computed(()=>!props.lockProject)
+useFilterSession("components/common/ProjectPaymentDialog.vue", { activeTab, showFilters })
+
 const showSpecialInvoiceTab=computed(()=>props.scopeOrder?.paymentMethod==='special'||props.lockProject&&options.value.some(row=>(row.id===props.initialProjectId||row.rootId===props.initialProjectId)&&row.paymentMethod==='special'))
 watch(showSpecialInvoiceTab,visible=>{if(!visible&&activeTab.value==='special_invoice')activeTab.value='invoice'})
 const scopeMonth=computed(()=>props.scopeOrder && (props.scopeOrder.billingMonth || orderStatementMonth(props.scopeOrder.orderNo)))
@@ -251,6 +256,8 @@ const scopeBillingPeriod=computed(()=>{
   const period=props.scopeOrder?.settlementPeriodNumber??props.scopeOrder?.billingPeriod?.number
   return `${scopeMonth.value} · ${period ? `第 ${period} 期` : '未分账期'}`
 })
+useFilterSession("components/common/ProjectPaymentDialog.vue", { scopeBillingPeriod })
+
 const dialogTitle=computed(()=>{
   const title=props.ledgerOnly?'查账追账':'发票'
   if(!props.scopeOrder || mergedOrderNumbers.value.length)return title
@@ -377,6 +384,8 @@ function setTerm(row,value,save){paymentTermsDraft[row.clientId]=value;if(save)v
 async function saveTerm(row){const value=termValue(row).trim();if(!row.clientId||termsSaving.has(row.clientId)||value===(row.paymentTerms||''))return;termsSaving.add(row.clientId);try{const saved=await api.put(`/translation-statement-workspaces/${row.clientId}/collection-terms`,{revision:row.paymentTermsRevision||0,value});for(const item of options.value)if(item.clientId===row.clientId){item.paymentTerms=saved.value;item.paymentTermsRevision=saved.revision}paymentTermsDraft[row.clientId]=saved.value;ElMessage.success('客户付款账期已保存')}catch(e){error.value=getLocalizedErrorMessage(e,'付款账期保存失败')}finally{termsSaving.delete(row.clientId)}}
 const formatTotals=value=>Object.entries(value||{}).map(([currency,total])=>`${currency} ${total}`).join(' / ')||'—'
 const auditFiltersVisible=ref(false),auditSummary=ref(null),auditFilters=reactive({wordCountState:'',unitPriceState:'',documentType:'',documentRequirement:'',documentPresence:'',pricingMode:'',settlementMode:'',invoiceStatus:''})
+useFilterSession("components/common/ProjectPaymentDialog.vue", { auditFilters })
+
 const auditFields=[
   ['wordCountState','工作量填写',[['filled','已填写'],['missing','未填写']]],
   ['unitPriceState','单价填写',[['filled','已填写'],['missing','未填写']]],
@@ -390,6 +399,8 @@ const auditFields=[
 const auditFilterCount=computed(()=>Object.values(auditFilters).filter(Boolean).length)
 function clearAuditFilters(){Object.keys(auditFilters).forEach(key=>auditFilters[key]='');paymentFilters.invoiceStatus='';void applyPaymentFilters()}
 const paymentFilters=reactive({months:[],period:undefined,client:'',status:'',invoiceStatus:'',invoiceRequired:''}),projectKeyword=ref(''),projectTotal=ref(0)
+useFilterSession("components/common/ProjectPaymentDialog.vue", { paymentFilters, projectKeyword })
+
 const statementCustomerMode = ref('')
 const completeInvoiceScope = ref(false)
 const locallyFiltered = computed(()=>activeTab.value==='invoice' && !!props.scopeOrder && completeInvoiceScope.value)
@@ -398,6 +409,8 @@ const displayedOptions = computed(()=>locallyFiltered.value && statementCustomer
   : options.value)
 const displayedProjectTotal = computed(()=>locallyFiltered.value?displayedOptions.value.length:projectTotal.value)
 const invoiceClientIds = ref([])
+useFilterSession("components/common/ProjectPaymentDialog.vue", { invoiceClientIds })
+
 const invoiceCustomerPickerVisible = ref(false)
 const invoiceCustomerOptions = ref([])
 const invoiceCustomerLoading = ref(false)
@@ -441,6 +454,8 @@ const statusOptions=[...paymentStatusFilterOptions,fullPaymentMismatchOption]
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const managerPicker=ref()
 const managerScope=ref('self'),managerIds=ref([]),managerNames=ref({}),managerPickerVisible=ref(false),managerDraftScope=ref('self'),managerDraftIds=ref([])
+useFilterSession("components/common/ProjectPaymentDialog.vue", { managerScope, managerIds, managerNames })
+
 const managerLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
 let filterTimer,projectTimer,searchSequence=0,controller
 const invoiceRequirementLabel = row => row.invoiceRequired == null ? '待判断' : row.invoiceRequired ? '需' : '无需'

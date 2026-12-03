@@ -30,6 +30,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(10)
@@ -38,13 +40,21 @@ import {searchReportProjects} from '@/api/projectArrangements'
 import { getProjectStatusLabel, PROJECT_STATUS_OPTIONS } from '@/utils/projectStatus'
 const props=defineProps({modelValue:Boolean,projectType:{type:String,default:''},taskScope:Boolean,allowTypeChoice:Boolean})
 const chosenType=ref('笔译项目')
+useFilterSession('components/common/ReportProjectPicker.vue', { chosenType, listPageSize })
 const effectiveType=computed(()=>props.allowTypeChoice?chosenType.value:props.projectType)
 const emit=defineEmits(['update:modelValue','selected'])
 const visible=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 const keyword=ref(''),rows=ref([]),selected=ref(null),page=ref(1),total=ref(0),loading=ref(false),error=ref('')
+useFilterSession("components/common/ReportProjectPicker.vue", { keyword, page })
+
 const clientKeyword=ref(''),directionKeyword=ref(''),period=ref('week'),dateFrom=ref(''),dateTo=ref('')
+useFilterSession("components/common/ReportProjectPicker.vue", { clientKeyword, directionKeyword })
+
 const managerKeyword = ref('')
+useFilterSession("components/common/ReportProjectPicker.vue", { managerKeyword })
+
 const projectStatus = ref('')
+useFilterSession('components/common/ReportProjectPicker.vue', { projectStatus })
 const statusTypes = { 口译项目: 'interpretation', 标注项目: 'annotation', 招聘项目: 'recruitment', 新咨询对接: 'consultation' }
 const consultationStatuses = [
   { value: 'following', label: '跟进中' },
@@ -96,7 +106,7 @@ function changePeriod(value){period.value=value;dateFrom.value='';dateTo.value='
 function restoreFilterDefaults(){chosenType.value=['笔译项目','标注项目','口译项目','招聘项目'].includes(props.projectType)?props.projectType:'笔译项目';keyword.value='';clientKeyword.value='';directionKeyword.value='';managerKeyword.value='';projectStatus.value='';period.value=props.taskScope?'all':'week';page.value=1;dateFrom.value='';dateTo.value=''}
 function reset(){restoreFilterDefaults();query()}
 function select(row){if(!row||loading.value)return;emit('selected',row);visible.value=false}
-watch(()=>props.modelValue,open=>{clearTimeout(timer);sequence++;controller?.abort();rows.value=[];total.value=0;selected.value=null;error.value='';loading.value=false;restoreFilterDefaults();if(open)query()},{immediate:true})
+watch(()=>props.modelValue,open=>{clearTimeout(timer);sequence++;controller?.abort();rows.value=[];total.value=0;selected.value=null;error.value='';loading.value=false;if(open)query()},{immediate:true})
 onBeforeUnmount(()=>{clearTimeout(timer);sequence++;controller?.abort()})
 </script>
 <style scoped>.project-picker-search{display:flex;gap:12px;margin-bottom:14px}.el-pagination{margin-top:14px;justify-content:flex-end;overflow-x:auto}</style>

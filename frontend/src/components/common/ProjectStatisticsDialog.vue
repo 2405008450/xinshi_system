@@ -34,6 +34,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
@@ -58,12 +60,16 @@ const hasStatusStatistics=computed(()=>true)
 const canMergeDealStatuses=computed(()=>props.module==='interpretation')
 const showReasons=computed(()=>['interpretation','recruitment'].includes(props.module))
 const allDates=ref(false),mergeDealStatuses=ref(true)
+useFilterSession("components/common/ProjectStatisticsDialog.vue", { allDates, mergeDealStatuses })
+
 const receptionLabel=computed(()=>props.module==='translation'?'客户接单时间':'客户咨询时间')
 defineEmits(['update:modelValue'])
 const today=()=>businessDateTimeInputValue().slice(0,10)
 const defaultRange=()=>[today().slice(0,7)+'-01',today()]
 const advancedVisible=ref(false)
-const range=ref(defaultRange()),granularity=ref('month'),keyword=ref(''),dateBasis=ref('order'),taxBasis=ref('excl_tax'),tab=ref('overview'),page=ref(1),loading=ref(false),failure=ref(''),data=ref(null)
+const range=ref(defaultRange()),granularity=ref('month'),keyword=ref(''),dateBasis=ref('order'),taxBasis=ref('excl_tax'),tab=ref(hasStatusStatistics.value?'statuses':'overview'),page=ref(1),loading=ref(false),failure=ref(''),data=ref(null)
+useFilterSession("components/common/ProjectStatisticsDialog.vue", { range, granularity, keyword, dateBasis, taxBasis, tab, page })
+
 const advancedCount=computed(()=>Number(dateBasis.value!=='order')+Number(taxBasis.value!=='excl_tax'))
 const customerPage=computed(()=>data.value?.customers.slice((page.value-1)*20,page.value*20)||[])
 const chartPeriod=ref('all'),reasonPage=ref(1)
@@ -123,7 +129,7 @@ function shortcut(key){
  range.value=[businessDateTimeInputValue(left).slice(0,10),businessDateTimeInputValue(right).slice(0,10)];query()
 }
 function cancel(){clearTimeout(timer);controller?.abort();sequence++;loading.value=false}
-watch(()=>[props.modelValue,props.module],([visible])=>{if(visible){data.value=null;failure.value='';page.value=1;tab.value=hasStatusStatistics.value?'statuses':'overview';query()}else{cancel();data.value=null;advancedVisible.value=false;restoreFilterDefaults()}},{immediate:true})
+watch(()=>[props.modelValue,props.module],([visible])=>{if(visible){data.value=null;failure.value='';query()}else{cancel();data.value=null;advancedVisible.value=false}},{immediate:true})
 onBeforeUnmount(cancel)
 </script>
 <style>

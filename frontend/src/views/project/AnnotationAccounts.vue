@@ -208,6 +208,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { matchesSearch } from '@/utils/searchMatching'
 
@@ -246,6 +249,8 @@ const clients=ref([]),projects=ref([]),platforms=ref([]),rows=ref([]),talents=re
 const route=useRoute()
 const router=useRouter()
 const clientId=ref(''),projectId=ref(''),assignmentLanguageItemId=ref(''),keyword=ref(''),loading=ref(false),saving=ref(false),clientSearchLoading=ref(false)
+useFilterSession("views/project/AnnotationAccounts.vue", { clientId, projectId, assignmentLanguageItemId, keyword })
+
 const accountTableRef=ref(null)
 const currentUserId=localStorage.getItem('user_id')||''
 const advancedVisible=ref(false),platformManagerVisible=ref(false),platformDialog=ref(false),accountDialog=ref(false),importVisible=ref(false),viewMode=ref('assets')
@@ -254,9 +259,13 @@ const sheetSaveErrors=ref({})
 const assignmentCache=reactive({}),assignmentLoading=ref(''),personProfileCache=reactive({}),personProfileLoadingId=ref('')
 const occupancy=ref([]),inlineSavingId=ref(''),talentKeyword=ref('')
 const pagination=reactive({page:1,limit:20,total:0})
+useFilterSession("views/project/AnnotationAccounts.vue", { pagination })
+
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows,tableRef:accountTableRef,pagination,deleteRow:(row)=>ops.deleteAccount(row.id),getLabel:(row)=>row.nickname||row.loginAccount||row.platformName||row.id,reload:()=>reload(),onDeleted:(row)=>{delete assignmentCache[row.id]},entityName:'标注账号'})
 const {deleteMode:projectDeleteMode,deleting:projectDeleting,selectedRows:projectSelectedRows,enterDeleteMode:enterProjectDeleteMode,exitDeleteMode:exitProjectDeleteMode,handleDeleteSelectionChange:handleProjectDeleteSelectionChange,confirmBatchDelete:confirmProjectBatchDelete}=useBatchDelete({rows,deleteRow:(row)=>ops.deleteAccount(row.id),getLabel:(row)=>row.nickname||row.loginAccount||row.platformName||row.id,reload:()=>reload(),onDeleted:(row)=>{delete assignmentCache[row.id]},entityName:'项目账号'})
 const filters=reactive({platformId:'',assignmentState:'',accountStatus:'',languageItemId:''})
+useFilterSession("views/project/AnnotationAccounts.vue", { filters })
+
 const platformFormRef=ref(null),accountFormRef=ref(null)
 const required=message=>({required:true,whitespace:true,message,trigger:['change','blur']})
 const platformRules={platformUrl:[required('请输入平台链接')],platformName:[{max:150,message:'平台名称不能超过150字',trigger:'blur'}]}

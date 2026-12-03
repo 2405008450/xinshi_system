@@ -5,7 +5,7 @@
     <el-collapse v-model="expandedSections" v-if="report.unfinished_tasks?.length" class="snapshot-unfinished"><el-collapse-item :title="`未完成任务（${report.unfinished_tasks.length}项）`" name="unfinished"><DailyReportEditor unfinished :rows="report.unfinished_tasks" :editable="false" /></el-collapse-item></el-collapse>
     <ReportDinner data-search-section="dinner" :model-value="report.dinner" />
     <ReportIdleTime data-search-section="idle" v-if="report.idle_minutes!=null" :minutes="report.idle_minutes" :confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" />
-    <div class="snapshot-filter"><el-input v-model="projectFilter" placeholder="筛选项目名称或订单号" clearable /><el-checkbox v-model="onlyLunch">仅看中午加班</el-checkbox></div>
+    <div class="snapshot-filter"><el-input v-model="projectFilter" placeholder="筛选项目名称或订单号" clearable /><el-button @click="resetRememberedFilters(['projectFilter','appliedFilter','onlyLunch'])">重置</el-button><el-checkbox v-model="onlyLunch">仅看中午加班</el-checkbox></div>
     <div class="report-type-actions"><el-button :type="sortByType?'primary':'default'" @click="sortByType=!sortByType">{{sortByType?'恢复原顺序':'按任务类型排序'}}</el-button></div>
     <section v-if="sortByType" class="report-type-summary">
       <p>按整份报告的大类、子类分别累计，不受项目筛选影响。同一任务在同一大类只计一次；多选子类或大类时分别计入对应分类，各分类用时可能重叠，顶部总计时间不重复计算。</p>
@@ -26,6 +26,10 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/ReportSnapshot.vue")
+
+
 import {reportClientName} from '@/utils/workReportForm'
 import { screenshotIds } from '@/utils/screenshotReferences'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
@@ -47,7 +51,9 @@ const totalMinutes=computed(()=>(props.report.items||[]).reduce((sum,item)=>sum+
 const sortByType=ref(false)
 const typeSummary=computed(()=>summarizeReportTypes(props.report.items||[]))
 const displayedItems=computed(()=>sortByType.value?reportItemsSortedByType(props.report.items||[]):(props.report.items||[]).map((item,index)=>({item,index})))
-const projectFilter=ref(''),appliedFilter=ref(''),onlyLunch=ref(false);let timer
+const projectFilter=ref(''),appliedFilter=ref(''),onlyLunch=ref(false);
+useFilterSession("views/schedule/components/ReportSnapshot.vue", { projectFilter, appliedFilter, onlyLunch })
+let timer
 watch(projectFilter,value=>{clearTimeout(timer);if(!value)appliedFilter.value='';else timer=setTimeout(()=>{appliedFilter.value=value},400)})
 onBeforeUnmount(()=>clearTimeout(timer))
 const matchesItem=item=>(!onlyLunch.value||item.display_metadata?.lunch_overtime)&&matchesSearch(`${item.task_name} ${item.display_metadata?.order_no||''}`,appliedFilter.value)

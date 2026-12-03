@@ -126,6 +126,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 const listPageSize = ref(20)
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getUnifiedProjectTasks } from '@/api/tasks'
@@ -148,8 +151,12 @@ const AnnotationProgressHost = defineAsyncComponent(() => import('@/views/projec
 const canWrite = hasPermission('projects:write')
 const canOpen = canWrite || hasPermission('projects:read')
 const keyword = ref('')
+useFilterSession("views/schedule/components/UnifiedProjectTaskTable.vue", { keyword })
+
 const dateRange = ref(null)
 const statuses = reactive({})
+useFilterSession("views/schedule/components/UnifiedProjectTaskTable.vue", { statuses })
+
 const defaultFilters = () => ({
   project_type: [], task_status: [], arrangement_status: [],
   order_no: '', project_name: '', client_name: '', content: '', customer_requirements: '',
@@ -157,10 +164,14 @@ const defaultFilters = () => ({
   execution_sequence: '',
 })
 const filters = reactive(defaultFilters())
+useFilterSession("views/schedule/components/UnifiedProjectTaskTable.vue", { filters })
+
 const availableTypes = ref([])
 const rows = ref([])
 const total = ref(0)
 const page = ref(1)
+useFilterSession("views/schedule/components/UnifiedProjectTaskTable.vue", { page })
+
 const loading = ref(false)
 watch(loading, value => emit('loading-change', value), { flush: 'sync' })
 const error = ref('')

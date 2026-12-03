@@ -68,6 +68,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import AnnotationOrderContext from '@/components/annotation/AnnotationOrderContext.vue'
 import { workflowFormValues, workflowRules } from '@/utils/annotationWorkflowForm.js'
 import { computed,onBeforeUnmount,onMounted,reactive,ref,watch } from 'vue'
@@ -87,6 +90,8 @@ import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 
 const projects=ref([]),talents=ref([]),rows=ref([]),customFields=ref([]),editorFields=ref([]),projectId=ref(''),languageItemId=ref(''),roleFilter=ref(''),statusFilter=ref(''),keyword=ref(''),loading=ref(false),dialogVisible=ref(false),saving=ref(false),languageFilterVisible=ref(false),formRef=ref(),workflowTableRef=ref(null)
+useFilterSession("views/project/AnnotationWorkflow.vue", { projectId, languageItemId, roleFilter, statusFilter, keyword })
+
 let keywordTimer,requestController,requestId=0
 const roleLabels={annotator:'标注员',quality_inspector:'质检员'},durationUnitLabels={second:'秒',minute:'分钟',hour:'小时'},priceUnitLabels={item:'条',second:'秒',minute:'分钟',hour:'小时'}
 const assignmentStatusLabels={assigned:'已安排',in_progress:'进行中',completed:'已完成',cancelled:'已取消'}

@@ -1,5 +1,5 @@
 <template>
-  <el-menu-item :index="index" :aria-label="label" :title="label" class="sidebar-navigation-item">
+  <el-menu-item :index="index" :route="destination" :aria-label="label" :title="label" class="sidebar-navigation-item">
     <el-icon v-if="icon"><component :is="icon" /></el-icon>
     <template #title>
       <span class="sidebar-navigation-title">
@@ -25,6 +25,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { TopRight } from '@element-plus/icons-vue'
+import { rememberedModulePath } from '@/utils/moduleNavigationMemory'
 
 const props = defineProps({
   index: { type: String, required: true },
@@ -33,7 +34,8 @@ const props = defineProps({
 })
 const router = useRouter()
 // 使用路由生成链接，动态菜单入口变化时同步更新目标地址。
-const href = computed(() => router.resolve(props.index).href)
+const destination = computed(() => rememberedModulePath(props.index))
+const href = computed(() => router.resolve(destination.value).href)
 </script>
 
 <style scoped>

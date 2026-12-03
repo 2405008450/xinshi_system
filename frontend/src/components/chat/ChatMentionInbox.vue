@@ -1,7 +1,7 @@
 <template>
   <div class="chat-mention-inbox">
     <div class="chat-mention-inbox__heading" title="右键可调整排序；未读始终优先"><span>{{ keyword ? '搜索结果' : sortLabel }} · 未读优先</span><small>{{ total }} 条</small></div>
-    <button class="mention-senders-toggle" type="button" :aria-expanded="!sendersCollapsed" @click="sendersCollapsed=!sendersCollapsed">发送人<span v-if="senderNames.length">（已选 {{ senderNames.length }} 人）</span> · {{ sendersCollapsed ? '展开' : '收起' }}</button><div v-show="!sendersCollapsed" class="mention-sender-search"><el-input v-model="senderKeyword" clearable placeholder="搜索 @我的人" aria-label="搜索提及我的发送人" @keyup.enter="applySenderSearch" /><el-button @click="applySenderSearch">查询</el-button></div><div v-show="!sendersCollapsed" class="mention-senders" aria-label="按提及发送人筛选（可多选）"><button type="button" :class="{'is-active':!senderNames.length}" :aria-pressed="!senderNames.length" @click="chooseSender('')">全部</button><button v-for="sender in visibleSenders" :key="sender.name" type="button" :class="{'is-active':senderNames.includes(sender.name)}" :aria-pressed="senderNames.includes(sender.name)" @click="chooseSender(sender.name)">{{ sender.name }} <b v-if="sender.unread">{{ sender.unread }}</b><small v-else>{{ sender.count }}</small></button></div>
+    <button class="mention-senders-toggle" type="button" :aria-expanded="!sendersCollapsed" @click="sendersCollapsed=!sendersCollapsed">发送人<span v-if="senderNames.length">（已选 {{ senderNames.length }} 人）</span> · {{ sendersCollapsed ? '展开' : '收起' }}</button><div v-show="!sendersCollapsed" class="mention-sender-search"><el-input v-model="senderKeyword" clearable placeholder="搜索 @我的人" aria-label="搜索提及我的发送人" @keyup.enter="applySenderSearch" /><el-button @click="applySenderSearch">查询</el-button><el-button @click="resetRememberedFilters(); applySenderSearch()">重置</el-button></div><div v-show="!sendersCollapsed" class="mention-senders" aria-label="按提及发送人筛选（可多选）"><button type="button" :class="{'is-active':!senderNames.length}" :aria-pressed="!senderNames.length" @click="chooseSender('')">全部</button><button v-for="sender in visibleSenders" :key="sender.name" type="button" :class="{'is-active':senderNames.includes(sender.name)}" :aria-pressed="senderNames.includes(sender.name)" @click="chooseSender(sender.name)">{{ sender.name }} <b v-if="sender.unread">{{ sender.unread }}</b><small v-else>{{ sender.count }}</small></button></div>
     <p v-if="error" class="chat-mention-inbox__error" role="alert">{{ error }} <el-button link @click="reload">重试</el-button></p>
     <div v-if="loading && !items.length" class="chat-mention-inbox__status" role="status">正在加载提及消息…</div>
     <el-empty v-else-if="!items.length && !error" :description="keyword ? '没有匹配的提及消息' : filters.mentionKind === 'all' ? '暂无 @所有人 的消息' : '暂无提及我的消息'" :image-size="48" />
@@ -21,6 +21,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatMentionInbox.vue")
+
+
 import {chatRequest} from '@/api/projectChat'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import { screenshotPreview } from '@/utils/screenshotReferences'
@@ -33,13 +37,17 @@ import { formatBusinessDateTime } from '@/utils/dateTime'
 const props = defineProps({ keyword: { type: String, default: '' }, active: { type: Boolean, default: true }, filters: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['locate', 'total'])
 const selectedMessageId = ref(''),senderNames=ref([]),sendersCollapsed=ref(true),pendingSenderJump=ref('')
-const senderKeyword=ref(''),appliedSenderKeyword=ref('');let senderSearchTimer
+const senderKeyword=ref(''),appliedSenderKeyword=ref('');
+useFilterSession("components/chat/ChatMentionInbox.vue", { senderKeyword })
+let senderSearchTimer
 const visibleSenders=computed(()=>senders.value.filter(sender=>matchesSearchFields([sender.name,sender.username],appliedSenderKeyword.value)))
 function applySenderSearch(){clearTimeout(senderSearchTimer);appliedSenderKeyword.value=senderKeyword.value}
 watch(senderKeyword,value=>{clearTimeout(senderSearchTimer);if(!value.trim())applySenderSearch();else senderSearchTimer=setTimeout(applySenderSearch,400)})
 onBeforeUnmount(()=>clearTimeout(senderSearchTimer))
 const sortLabel = computed(() => mentionSortOptions.find(option => option.value === (props.filters.sort || 'time_desc'))?.label)
 const senderFilters=computed(()=>({...props.filters,senderNames:senderNames.value,includeSenders:!sendersCollapsed.value}))
+useFilterSession("components/chat/ChatMentionInbox.vue", { senderFilters })
+
 const { items, total, senders, loading, error, hasMore, reload, loadMore } = useChatMentions(toRef(props, 'keyword'), toRef(props, 'active'), senderFilters)
 function chooseSender(name){senderJumpVersion++;selectedMessageId.value='';const next=!name?[]:senderNames.value.includes(name)?senderNames.value.filter(value=>value!==name):[...senderNames.value,name];pendingSenderJump.value=next.includes(name)?name:'';senderNames.value=next}
 watch([items,loading],()=>{if(!pendingSenderJump.value||loading.value)return;const name=pendingSenderJump.value;pendingSenderJump.value='';const unread=items.value.find(item=>item.unread&&item.senderName===name);if(unread)select(unread);else locateUnreadSender(name)},{flush:'post'})

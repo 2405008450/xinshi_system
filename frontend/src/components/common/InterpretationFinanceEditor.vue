@@ -18,7 +18,7 @@
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
         <el-button v-if="loadFailed" link type="primary" @click="open({history:historyOnly})">重新加载财务信息</el-button>
         <CustomerFinanceModuleTabs v-model="financeModule" module="interpretation" :enabled="scope==='project'" :client-id="context.client_id"><template #interpretation>
-        <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready">
+        <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready"><el-tabs model-value="order" aria-label="订单结算信息"><el-tab-pane :label="scope==='project'?'本订单情况':'客户参考价'" name="order">
           <div v-if="scope==='project'" class="interpretation-order-config">
             <section class="finance-region interpretation-settlement-region" data-dialog-field-search-group data-dialog-field-search-group-title="结算模式">
               <h3>结算模式</h3>
@@ -69,7 +69,7 @@
             <p v-else class="finance-region">请在 <el-button link type="primary" :disabled="!targetId||deferSave||signature()!==original" @click="statementVisible=true">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 查看结算情况和登记付款。请先保存收费修改，再打开对应对账单。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
           </template>
-        </AppForm>
+        </el-tab-pane></el-tabs></AppForm>
         <p v-if="scope==='project'&&!historyOnly">对应税口径未填写的项目不参与该口径合计；未填写不代表零税率。</p>
 
         <template v-if="scope==='client' && visible">

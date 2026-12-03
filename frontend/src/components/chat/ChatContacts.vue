@@ -1,7 +1,7 @@
 <template>
   <div class="chat-contacts">
     <div class="chat-contacts__search direct-user-search">
-      <el-input v-model="keyword" clearable size="small" placeholder="搜索姓名、账号、部门" :prefix-icon="Search" @keyup.enter="applyKeyword" />
+      <el-input v-model="keyword" clearable size="small" placeholder="搜索姓名、账号、部门" :prefix-icon="Search" @keyup.enter="applyKeyword" /><el-button @click="resetRememberedFilters(['keyword','appliedKeyword']); applyKeyword('')">重置</el-button>
       <el-button size="small" :icon="Search" aria-label="查询通讯录" title="查询" @click="applyKeyword" />
     </div>
     <p v-if="error" class="chat-contacts__error" role="alert">{{ error }} <el-button link @click="retry">重试</el-button></p>
@@ -32,6 +32,10 @@
   </div>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatContacts.vue")
+
+
 import { normalizeDepartment } from '@/constants/departments'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Search } from '@element-plus/icons-vue'
@@ -46,7 +50,11 @@ const props = defineProps({ active: { type: Boolean, default: false } })
 const emit = defineEmits(['opened'])
 const { refresh, phaseOneEnabled } = useAnnotationFollowed()
 const keyword = ref('')
+useFilterSession("components/chat/ChatContacts.vue", { keyword })
+
 const appliedKeyword = ref('')
+useFilterSession("components/chat/ChatContacts.vue", { appliedKeyword })
+
 const directory = ref([])
 const users = ref([])
 const recent = ref([])

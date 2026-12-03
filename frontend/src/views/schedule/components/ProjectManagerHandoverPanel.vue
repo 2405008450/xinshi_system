@@ -312,6 +312,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -412,7 +415,11 @@ const selectedProjects = ref([])
 const handoverProjects = ref([])
 const projectTableRef = ref(null)
 const currentPage = ref(1)
+useFilterSession("views/schedule/components/ProjectManagerHandoverPanel.vue", { currentPage })
+
 const pageSize = ref(10)
+useFilterSession("views/schedule/components/ProjectManagerHandoverPanel.vue", { pageSize })
+
 const PAGE_SIZE_OPTIONS = WORKBENCH_PAGE_SIZE_OPTIONS
 const loading = ref(false)
 const submitting = ref(false)
@@ -444,6 +451,8 @@ const filters = reactive({
   project_types: [], project_statuses: [], assignees: [], managers: [], risk_states: [],
   project: '', client: '', language_pair: '',
 })
+useFilterSession("views/schedule/components/ProjectManagerHandoverPanel.vue", { filters })
+
 const filterDraft = reactive({
   ...filters,
   project_types: [...filters.project_types],
@@ -452,6 +461,8 @@ const filterDraft = reactive({
   managers: [...filters.managers],
   risk_states: [...filters.risk_states],
 })
+useFilterSession("views/schedule/components/ProjectManagerHandoverPanel.vue", { filterDraft })
+
 const advancedFilterCount = computed(() => countActiveWorkbenchFilterGroups(
   filterDraft,
   ['project_types', 'assignees', 'managers', 'language_pair', 'risk_states'],

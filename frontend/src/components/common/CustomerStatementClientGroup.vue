@@ -1,7 +1,7 @@
 <template>
   <section class="client-group" :class="{'drop-active':dragOver}" @dragover="over" @dragleave="leave" @drop.prevent="drop">
     <header><strong>{{groupLabel}} · {{total}}</strong><div v-if="canExpand"><el-button link @click="expanded=items.map(client=>client.id)">全部展开</el-button><el-button link @click="expanded=[]">全部收起</el-button></div></header>
-    <el-input v-model="keyword" :aria-label="`${groupLabel}搜索`" placeholder="搜索客户或子客户名称、简称或编号" clearable @input="queueSearch" @keyup.enter="search"><template #append><el-button @click="search">查询</el-button></template></el-input>
+    <el-input v-model="keyword" :aria-label="`${groupLabel}搜索`" placeholder="搜索客户或子客户名称、简称或编号" clearable @input="queueSearch" @keyup.enter="search"><template #append><el-button @click="search">查询</el-button></template></el-input><el-button @click="resetRememberedFilters(['pageSize','page','keyword']); search('')">重置</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false">
       <el-button link type="primary" :disabled="loading" @click="load">重试</el-button>
     </el-alert>
@@ -22,6 +22,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementClientGroup.vue")
+
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import CustomerStatementClientWorkspace from './CustomerStatementClientWorkspace.vue'
 import CustomerStatementSubClientWorkspaces from './CustomerStatementSubClientWorkspaces.vue'
@@ -35,8 +38,12 @@ const groupLabel=computed(()=>props.settlementScope==='special'
   : (props.required?'需对账单客户':'无需对账单客户'))
 const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
 const canWrite=hasPermission('projects:write'),pageSize=ref(20)
+useFilterSession("components/common/CustomerStatementClientGroup.vue", { pageSize })
+
 const progressSaving=ref(new Set())
 const items=ref([]),total=ref(0),page=ref(1),keyword=ref(props.keywordValue),expanded=ref([]),loading=ref(false),error=ref(''),dragOver=ref(false)
+useFilterSession("components/common/CustomerStatementClientGroup.vue", { page, keyword })
+
 let controller,sequence=0,timer
 async function load(){
   if(!props.month)return

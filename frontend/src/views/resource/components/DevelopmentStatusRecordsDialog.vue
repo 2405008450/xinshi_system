@@ -31,6 +31,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import AdvancedFilterFieldSearch from '@/components/common/AdvancedFilterFieldSearch.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -48,7 +51,11 @@ const visible = ref(false), entryState = ref('未处理'), advanced = ref(false)
 // 下拉浮层属于高级筛选；使用挂载后的实际节点，避免目标尚未挂载或误判为外部点击。
 const advancedBody = ref()
 const rows = ref([]), total = ref(0), page = ref(1), pageSize = ref(10), loading = ref(false)
+useFilterSession("views/resource/components/DevelopmentStatusRecordsDialog.vue", { page, pageSize })
+
 const { filters, columnFilters, activeColumnKeys, params, setColumnFilter, clearCommonColumn, resetFilters } = useDevelopmentFilters()
+useFilterSession("views/resource/components/DevelopmentStatusRecordsDialog.vue", { filters, columnFilters })
+
 const defaultColumns = [...defaultDevelopmentColumns, 'work_date'], selectedColumns = ref([...defaultColumns])
 const columnKey = () => `resource-development:status-records:columns:${props.options.user_id}`
 const advancedConditions = computed(() => [
@@ -64,7 +71,7 @@ function stopRequests() {
   tableRef.value?.invalidateDetails()
 }
 function closeSearch() {
-  stopRequests(); resetFilters(entryState.value); page.value = 1; rows.value = []; total.value = 0
+  stopRequests()
 }
 async function reload() {
   if (!visible.value) return
@@ -99,7 +106,8 @@ function chooseRange(key) { filters.range = developmentDateRange(key); query() }
 function pageChanged() { rows.value = []; reload() }
 function sizeChanged() { page.value = 1; pageChanged() }
 async function open(state) {
-  stopRequests(); resetFilters(state); entryState.value = state; page.value = 1; pageSize.value = 10; rows.value = []; total.value = 0
+  stopRequests()
+  if (state !== entryState.value) { resetFilters(state); entryState.value = state; page.value = 1; rows.value = []; total.value = 0 }
   try {
     const raw = localStorage.getItem(columnKey())
     const saved = raw ? JSON.parse(raw) : null

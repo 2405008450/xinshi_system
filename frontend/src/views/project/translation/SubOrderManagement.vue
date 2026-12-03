@@ -238,6 +238,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import OrderFieldHint from './components/OrderFieldHint.vue'
@@ -318,7 +321,11 @@ const displayedMatrices = computed(() => {
   return new Map(rows.map(row => [row.id, row.wordCountMatrix]))
 })
 const searchInput = ref('')
+useFilterSession("views/project/translation/SubOrderManagement.vue", { searchInput })
+
 const searchKeyword = ref('')
+useFilterSession("views/project/translation/SubOrderManagement.vue", { searchKeyword })
+
 let searchTimer
 const filteredSubOrders = computed(() => {
   const keyword = searchKeyword.value

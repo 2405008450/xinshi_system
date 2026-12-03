@@ -1,5 +1,6 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" invoice-guidance class="interpretation-invoice-dialog"
+  <BusinessInvoiceWorkspace v-if="!projectId" :model-value="modelValue" :module="module" :query="query" @update:model-value="emit('update:modelValue',$event)" @saved="emit('saved')"/>
+  <DraggableFormDialog v-else :model-value="modelValue" invoice-guidance class="interpretation-invoice-dialog"
     width="min(900px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close
     :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header>
@@ -9,6 +10,7 @@
     <div ref="body" v-loading="loading">
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
       <div v-if="scope">
+        <el-alert v-if="scope.pending_currencies?.length" type="warning" :closable="false" :title="scope.pending_currencies.join('、')+' 有项目尚未填写含税金额，合计待补充。'"/>
         <el-button :disabled="!current||dirty||busy" @click="requestVisible=true">发送开票需求／查看回执</el-button>
         <el-descriptions v-if="subject" :column="1" border size="small"><el-descriptions-item label="开票主体">{{subject.name}}</el-descriptions-item><el-descriptions-item label="税号">{{subject.party?.tax_number||'未填写'}}</el-descriptions-item></el-descriptions>
         <p>{{[scope.client_name,scope.month,settlementModeLabels[scope.mode]].filter(Boolean).join(' · ')}}</p>
@@ -66,6 +68,7 @@
 
 <script setup>
 import api from '@/api'
+import BusinessInvoiceWorkspace from './BusinessInvoiceWorkspace.vue'
 import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -85,13 +88,14 @@ import {getInterpretationFinancePage} from '@/api/interpretationCustomerFinance'
 import ScreenshotText from './ScreenshotText.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
 
-const props=defineProps({modelValue:Boolean,projectId:String,canWrite:Boolean,module:{type:String,default:'interpretation'}})
+const props=defineProps({modelValue:Boolean,projectId:String,canWrite:Boolean,module:{type:String,default:'interpretation'},query:{type:Object,default:()=>({})}})
 const emit=defineEmits(['update:modelValue','saved','statement','price'])
 const requestVisible=ref(false),subjects=ref([]),buyerParties=ref([]),relatedProjects=ref([]),relatedProjectId=ref('')
 const subject=computed(()=>subjects.value.find(row=>row.key===draft.subject_key))
 const canWriteClients=hasPermission('clients:write')
 const canReadClients=canWriteClients||hasPermission('clients:read')
 const scope=ref(null),error=ref(''),loading=ref(false),saving=ref(false),uploading=ref(false),body=ref()
+const targetId=computed(()=>props.projectId)
 const selection=reactive({id:''}),draft=reactive({invoice_status:'unissued',proofs:'',subject_key:null,invoice_type:'electronic_normal',buyer_index:0})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const current=computed(()=>scope.value?.items.find(item=>item.id===selection.id))
@@ -139,18 +143,18 @@ async function save(){
 }
 async function refreshScope(preferred=selection.id){
   controller?.abort()
-  if(!props.modelValue||!props.projectId)return
+  if(!props.modelValue||!targetId.value){loading.value=false;return}
   const request=controller=new AbortController()
   loading.value=true
   try{
-    const data=await (props.module==='interpretation'?getInterpretationInvoice(props.projectId,{signal:request.signal}):api.get(`/business-finance/${props.module}/project/${props.projectId}/invoice`,{signal:request.signal}))
+    const data=await (props.module==='interpretation'?getInterpretationInvoice(targetId.value,{signal:request.signal}):api.get(`/business-finance/${props.module}/project/${targetId.value}/invoice`,{signal:request.signal}))
     if(!request.signal.aborted){scope.value=data;assign(data.items.some(item=>item.id===preferred)?preferred:data.items[0]?.id||'')}
   }catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'发票列表刷新失败，请重新打开窗口')}
   finally{if(!request.signal.aborted)loading.value=false}
 }
 watch(()=>[props.modelValue,props.projectId],async ([opened,id])=>{
   controller?.abort()
-  if(!opened||!id)return
+  if(!opened||!id){scope.value=null;return}
   clearFieldSearch();scope.value=null;error.value=''
   api.get('/invoice-parties/subjects').then(data=>subjects.value=data.items).catch(()=>{})
   await refreshScope(id)

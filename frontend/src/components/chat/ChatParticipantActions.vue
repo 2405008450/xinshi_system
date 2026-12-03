@@ -4,7 +4,7 @@
   <DraggableFormDialog v-model="visible" :z-index="dialogZ" title="删除参与人" width="min(560px, calc(100vw - 32px))" top="8vh" append-to-body destroy-on-close class="chat-remove-participants" @open="selected = []; keyword = ''">
     <p>移出后，对方将无法查看此会话或继续发言；历史消息保留。</p>
     <AppForm :model="form" @submit.prevent="remove">
-      <el-form-item label="搜索参与人"><el-input v-model="keyword" clearable placeholder="姓名" /></el-form-item>
+      <el-form-item label="搜索参与人"><el-input v-model="keyword" clearable placeholder="姓名" /><el-button @click="resetRememberedFilters(['keyword'])">重置</el-button></el-form-item>
       <el-form-item label="选择参与人"><el-checkbox-group v-model="selected" class="chat-remove-participants__users"><el-checkbox v-for="person in filteredMembers" :key="person.id" :value="person.id" :disabled="String(person.id) === currentUserId">{{ person.name }}{{ String(person.id) === currentUserId ? '（自己，请使用退出群组）' : '' }}</el-checkbox></el-checkbox-group></el-form-item>
     </AppForm>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -12,6 +12,10 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatParticipantActions.vue")
+
+
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -23,6 +27,8 @@ const props = defineProps({ projectType: String, projectId: String, members: { t
 const emit = defineEmits(['changed'])
 const currentUserId = localStorage.getItem('user_id') || ''
 const visible = ref(false), selected = ref([]), keyword = ref(''), error = ref(''), removing = ref(false), leaving = ref(false)
+useFilterSession("components/chat/ChatParticipantActions.vue", { keyword })
+
 const form = reactive({})
 const dialogZ = ref(2120)
 function open(event) { dialogZ.value = chatOverlayZIndex(event.currentTarget); error.value = ''; visible.value = true }

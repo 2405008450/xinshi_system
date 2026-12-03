@@ -7,6 +7,8 @@
  </AppForm>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import {computed,onMounted,onBeforeUnmount,reactive,ref} from 'vue'
 import api from '@/api'
 import AppForm from './AppForm.vue'
@@ -15,6 +17,8 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({modelValue:String,module:{type:String,default:'interpretation'},query:{type:Object,default:()=>({})}})
 const emit=defineEmits(['update:modelValue','select'])
 const filters=reactive({manager:props.query.only_mine?'self':props.query.client_manager?'name':'all',managerName:props.query.client_manager||'',client:''})
+useFilterSession("components/common/BusinessFinanceScopePicker.vue", { filters })
+
 const rows=ref([]),clientRows=ref([]),loading=ref(false),error=ref('');let sequence=0,controller,timer
 const clients=computed(()=>[...new Map(clientRows.value.filter(row=>row.client_id).map(row=>[row.client_id,{id:row.client_id,label:row.client_short_name||row.client_name||row.client_full_name||row.client_id}])).values()])
 const projects=computed(()=>rows.value.filter(row=>!filters.client||row.client_id===filters.client))

@@ -31,6 +31,9 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const historyPageSize=ref(20)
@@ -43,6 +46,8 @@ import SensitiveContactValue from '@/components/common/SensitiveContactValue.vue
 const props=defineProps({canWrite:Boolean})
 const emit=defineEmits(['saved'])
 const visible=ref(false),registered=ref(true),page=ref(1),pageSize=ref(20),total=ref(0),loading=ref(false),error=ref(''),formRef=ref(null)
+useFilterSession("views/resource/components/TalentPathFilterDialog.vue", { registered, page, pageSize })
+
 const model=reactive({rows:[]}),busy=computed(()=>model.rows.some(row=>row._saving))
 let controller,sequence=0,needsRefill=false,applied={page:1,pageSize:20,registered:true}
 const isDirty=row=>Object.keys(pathChanges(row).changes).length>0
@@ -68,8 +73,8 @@ async function load(){
 function query(){if(!dirtyGuard())return;page.value=1;return load()}
 function reset(){if(!dirtyGuard())return;registered.value=null;return query()}
 function restoreFilterDefaults(){registered.value=true;page.value=1;pageSize.value=20;total.value=0;model.rows=[];error.value='';needsRefill=false;applied={page:1,pageSize:20,registered:true}}
-function closeSearch(){if(visible.value)return;cancelRequests();restoreFilterDefaults()}
-function open(){if(visible.value)return;restoreFilterDefaults();visible.value=true;return load()}
+function closeSearch(){if(visible.value)return;cancelRequests()}
+function open(){if(visible.value)return;visible.value=true;return load()}
 function undoRow(row){Object.assign(row,row._original);row._error='';formRef.value?.clearValidate();if(needsRefill&&!busy.value&&!model.rows.some(isDirty))void load()}
 async function saveRow(row,index){
   if(row._saving||!isDirty(row))return

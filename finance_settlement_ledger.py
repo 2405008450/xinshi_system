@@ -36,6 +36,12 @@ def order_details(node):
     return [dict(order_no=node['order_no'],project_name=node['project_name'],amounts=node.get('billing_totals',{}),billing_month=node.get('billing_month'))]
 
 
+def note_details(node):
+    return [dict(id=node['id'],order_no=node['order_no'],project_name=node['project_name'],
+                 explanation=node.get('explanation') or '',customer_explanation=node.get('customer_explanation') or ''),
+            *[entry for child in node.get('children',[]) for entry in note_details(child)]]
+
+
 def statement_details(rows):
     orders={}
     for line in rows:
@@ -127,6 +133,8 @@ def build(db,all_nodes,matched,*,months=None):
     client_orders=defaultdict(list)
     for unit in units:
         members=[by_id[key] for key in unit['ledger_root_ids'] if key in by_id]
+        # 说明读取财务主表当前值，不使用对账单备注快照，也不只取合并单第一条。
+        unit['ledger_notes']=list({entry['id']:entry for node in members for entry in note_details(node)}.values())
         states={node.get('payment_status','unpaid') for node in members}
         unit['ledger_payment_label']='已付全款' if states and states=={'full'} else '部分已付款' if states-{'unpaid'} else '未付款'
         paid={node.get('ledger_payment_source_id',node['id']):{node.get('payment_currency') or 'CNY':node.get('payment_actual_total') or '0'} for node in members}

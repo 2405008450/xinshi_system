@@ -182,6 +182,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {reportWeekday,reportBusinessDate} from '@/utils/workReportForm'
@@ -242,6 +244,8 @@ function readInitialMainTab() {
 }
 
 const activeSection = ref(readInitialMainTab())
+useFilterSession("views/schedule/WorkDashboard.vue", { activeSection })
+
 watch(()=>[attendanceRoute.query.section,attendanceRoute.query.reportFeedbackId],async ([value])=>{if(value==='attendance')activeSection.value='monthly-shift';else if(value==='my-tasks')activeSection.value='my-tasks';if(value==='daily-report')activeSection.value='daily-report';if(value==='received-reports'){await refreshReportAccess();if(canReceiveReports.value)activeSection.value='received-reports'}},{immediate:true})
 function openMyWorkReport(){activeSection.value='daily-report';dailyReportDate.value=reportBusinessDate()}
 const reportAnnotationProject = ref(null)

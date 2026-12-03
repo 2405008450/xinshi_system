@@ -7,7 +7,7 @@
           <template v-if="canReadProjects">
             <el-button @click="openDocument('quotation')">报价单</el-button>
             <el-button @click="openDocument('statement')">对账单</el-button>
-            <el-button @click="openInvoicePicker">发票</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
+            <el-button @click="openInvoice">发票</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
           </template>
           <TableColumnSettings v-model="selectedKeys" settings-key="interpretation-customer-finance" :columns="columns" @reset="resetColumns" />
         </div>
@@ -15,9 +15,8 @@
     </template>
     <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :projects="documentProjects" :query="queryParams()" @saved="saved" />
     <BusinessFinanceLedgerDialog @price="row=>openDocument('price',row)" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
-    <DraggableFormDialog v-model="invoicePicker" title="发票 · 客户与结算项目" width="min(1000px, calc(100vw - 32px))" append-to-body destroy-on-close><BusinessFinanceScopePicker v-if="invoicePicker" v-model="invoiceTarget" :query="queryParams()" @select="row=>{invoiceOptions=row?[row]:[]}"/><template #footer><el-button @click="invoicePicker=false">取消</el-button><el-button :disabled="!invoiceTarget" type="primary" @click="chooseInvoice">打开发票窗口</el-button></template></DraggableFormDialog>
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="actionRow?.id" :projects="documentProjects" :query="queryParams()" :initial-mode="specialEntry?'special':undefined" />
-    <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="actionRow?.id"
+    <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="actionRow?.id" :query="queryParams()"
       :can-write="canWrite" @saved="saved" @statement="openDocument('statement',actionRow)" @price="openPrice(actionRow)" />
     <InterpretationFinanceEditor ref="financeEditor" :target-id="editorTarget" :can-write="canWrite" hide-trigger @saved="saved" />
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
@@ -62,7 +61,7 @@
               <span class="finance-text">{{column.key==='rates'?interpretationUnitPrice(rate):interpretationWorkload(rate)}}</span>
             </div>
           </template>
-          <span v-else class="finance-text">{{cell(row,column.key)}}</span>
+          <FinanceNoteCell v-else-if="column.key==='explanation'" :row="row" module="interpretation" /><span v-else class="finance-text">{{cell(row,column.key)}}</span>
         </template>
       </el-table-column>
       <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" title="口译客户财务详情"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="finance-detail"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label" :client-row="row" show-sub-client><span class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
@@ -83,11 +82,14 @@
   </el-card>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 const listPageSize = ref(10)
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import {computed,nextTick,ref,reactive,onMounted,onBeforeUnmount,watch} from 'vue'
 import {saveInterpretationFinance,getInterpretationFinancePage,saveInterpretationSettlementMode} from '@/api/interpretationCustomerFinance'
-import BusinessFinanceScopePicker from '@/components/common/BusinessFinanceScopePicker.vue'
+import FinanceNoteCell from '@/components/common/FinanceNoteCell.vue'
 import InlineInterpretationRates from '@/components/common/InlineInterpretationRates.vue'
 import InterpretationFinanceEditor from '@/components/common/InterpretationFinanceEditor.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -134,17 +136,14 @@ const columns=[
 ]
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns('interpretation-customer-finance',columns,
   ['order_no','project_name','client_short_name','project_status','directions','workload','pricing_mode','billing_month',
-    'rates','totals_excl_tax','totals_incl_tax','settlement_mode','documents','payment_status','billing_totals','received_totals','payment_difference'],{
-    legacyDefaultKeys:['order_no','project_name','client_short_name','project_status','directions','pricing_mode','billing_month',
-      'settlement_mode','rates','totals_excl_tax','totals_incl_tax','billing_totals'],
+    'rates','totals_excl_tax','totals_incl_tax','settlement_mode','documents','payment_status','billing_totals','received_totals','payment_difference','explanation'],{
+    legacyDefaultKeys:[['order_no','project_name','client_short_name','project_status','directions','pricing_mode','billing_month','settlement_mode','rates','totals_excl_tax','totals_incl_tax','billing_totals'],['order_no','project_name','client_short_name','project_status','directions','workload','pricing_mode','billing_month','rates','totals_excl_tax','totals_incl_tax','settlement_mode','documents','payment_status','billing_totals','received_totals','payment_difference']],
   })
 const visibleColumns=computed(()=>columns.filter(col=>isVisible(col.key)))
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const canReadProjects=hasPermission('projects:read')||canWrite
-const ledgerVisible=ref(false),invoicePicker=ref(false),invoiceTarget=ref(''),invoiceOptions=ref([]),invoiceSearching=ref(false),specialEntry=ref(false)
-async function searchInvoiceProjects(keyword=''){invoiceSearching.value=true;try{invoiceOptions.value=(await getInterpretationFinancePage({...queryParams(),keyword,skip:0,limit:100})).items}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'项目加载失败'))}finally{invoiceSearching.value=false}}
-function openInvoicePicker(){invoiceOptions.value=[...rows.value];invoiceTarget.value='';invoicePicker.value=true}
-function chooseInvoice(){actionRow.value=invoiceOptions.value.find(row=>row.id===invoiceTarget.value);invoicePicker.value=false;invoiceVisible.value=true}
+const ledgerVisible=ref(false),specialEntry=ref(false)
+function openInvoice(){actionRow.value=null;invoiceVisible.value=true}
 function openSpecial(){actionRow.value=null;specialEntry.value=true;statementVisible.value=true}
 const quotationVisible=ref(false),statementVisible=ref(false),invoiceVisible=ref(false)
 const actionRow=ref(null),financeEditor=ref(null),editorTarget=ref('')
@@ -153,6 +152,8 @@ const pricingModes={time:'按时长计费',fixed:'固定收费'}
 const advancedVisible=ref(false),settlementSaving=reactive(new Set())
 const defaultAdvanced=()=>({missingAmount:false})
 const filters=reactive({keyword:'',manager:props.clientScope?'all':'self',managerName:'',...defaultAdvanced()}),rows=ref([]),incomplete=ref(0),page=ref(1),total=ref(0),loading=ref(false),error=ref('')
+useFilterSession("views/project/interpretation/CustomerFinance.vue", { filters, page })
+
 const advancedCount=computed(()=>Number(filters.missingAmount))
 const documentProjects=computed(()=>actionRow.value?[actionRow.value]:rows.value)
 function financeRowActions(row){
@@ -236,6 +237,8 @@ const headerFields=columns.map(column=>({
 }))
 const headerDefinitions=Object.fromEntries(headerFields.map(field=>[field.key,field]))
 const columnFilters=reactive(createFilterModel(headerFields))
+useFilterSession("views/project/interpretation/CustomerFinance.vue", { columnFilters })
+
 
 function cell(row,key){
   if(key==='project_status')return getProjectStatusLabel('interpretation',row[key])
@@ -250,7 +253,7 @@ function cell(row,key){
     return key==='rates'?financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime}):(row.payload?.rates||[]).map(rate=>`${rate.direction}\n${format(rate)}`).join('\n')||'待填写'
   }
   if(['totals','adjusted_totals','totals_excl_tax','totals_incl_tax','billing_totals','received_totals','payment_difference'].includes(key))return formatFinanceAmounts(row[key])
-  if(key==='explanation')return row.payload.explanation||'-'
+  if(key==='explanation')return [row.payload.explanation,row.payload.settlement?.customer_explanation].filter(Boolean).join('；')||'-'
   return row[key]||'-'
 }
 onMounted(()=>void load())

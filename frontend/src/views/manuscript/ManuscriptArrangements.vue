@@ -41,7 +41,7 @@
                       @input="onProjectKeywordInput"
                       @keyup.enter="runProjectSearch"
                       @clear="runProjectSearch"
-                    />
+                    /><el-button @click="resetRememberedFilters(['projectKeyword','dispatchKeyword','translatorKeyword','projectFilterModel','translatorFilterModel','dispatchFilterModel']); runProjectSearch('')">重置</el-button>
                     <el-button size="small" type="primary" :loading="contextLoading" @click="runProjectSearch">查询</el-button>
                     <span class="panel-tools__divider" />
                   </template>
@@ -1963,6 +1963,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/manuscript/ManuscriptArrangements.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { matchesSearchFields } from '@/utils/searchMatching'
@@ -2044,7 +2048,11 @@ const expandedDispatchRowKeys = computed(() => [...expandedDispatchIds.value])
 const selectedDispatchId = ref('')
 const selectedProject = ref(null)
 const projectKeyword = ref('')
+useFilterSession("views/manuscript/ManuscriptArrangements.vue", { projectKeyword })
+
 const dispatchKeyword = ref('')
+useFilterSession("views/manuscript/ManuscriptArrangements.vue", { dispatchKeyword })
+
 const dispatchDialogVisible = ref(false)
 const dispatchFormRef = ref(null)
 const dispatchEditorBodyRef = ref(null)
@@ -2064,6 +2072,8 @@ const workbenchStage = ref('arrange')
 const workspaceTranslatorTableRef = ref(null)
 const workspaceSelectedTranslators = ref([])
 const translatorKeyword = ref('')
+useFilterSession("views/manuscript/ManuscriptArrangements.vue", { translatorKeyword })
+
 const translatorTab = ref('all')
 const projectAssistantOptionMap = ref(new Map())
 const dispatchCreatorOptionMap = ref(new Map())
@@ -2078,6 +2088,8 @@ const projectFilterFields = [
   { key: 'projectStatus', apiKey: 'project_status', label: '项目状态', type: 'select', options: () => Object.entries(PROJECT_STATUS_LABELS).map(([value, label]) => ({ value, label })) },
 ]
 const projectFilterModel = reactive(createFilterModel(projectFilterFields))
+useFilterSession("views/manuscript/ManuscriptArrangements.vue", { projectFilterModel })
+
 const projectHeaderFilter = (key) => projectFilterFields.find((item) => item.key === key)
 const translatorFilterFields = [
   { key: 'translatorCode', label: '编号', type: 'text' },
@@ -2089,6 +2101,8 @@ const translatorFilterFields = [
   { key: 'remarks', label: '备注', type: 'text' },
 ]
 const translatorFilterModel = reactive(createFilterModel(translatorFilterFields))
+useFilterSession("views/manuscript/ManuscriptArrangements.vue", { translatorFilterModel })
+
 const translatorHeaderFilter = (key) => translatorFilterFields.find((item) => item.key === key)
 const dispatchFilterFields = [
   { key: 'orderNo', apiKey: 'order_no', label: '订单号', type: 'text' },
@@ -2101,6 +2115,8 @@ const dispatchFilterFields = [
   { key: 'createdAt', apiKey: 'created_at', label: '创建时间', type: 'date-range', wide: true },
 ]
 const dispatchFilterModel = reactive(createFilterModel(dispatchFilterFields))
+useFilterSession("views/manuscript/ManuscriptArrangements.vue", { dispatchFilterModel })
+
 const dispatchHeaderFilter = (key) => dispatchFilterFields.find((item) => item.key === key)
 const updateProjectFilter = (key, value) => { projectFilterModel[key] = value }
 const updateTranslatorFilter = (key, value) => { translatorFilterModel[key] = value }

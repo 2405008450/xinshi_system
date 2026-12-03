@@ -7,7 +7,7 @@
     </details>
     <slot name="client-actions" :reload="load" />
     <AppForm class="workspace-generation" :model="filters" :disabled="deleteMode||focusMissing" inline @submit.prevent="importMonths">
-      <el-form-item v-if="!lockMonth" label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" placeholder="选择一个或多个月份" style="width:210px;max-width:100%" /></el-form-item>
+      <el-form-item v-if="!lockMonth" label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" placeholder="选择一个或多个月份" style="width:210px;max-width:100%" /><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></el-form-item>
       <el-form-item v-if="!clientId" label="生成范围"><el-radio-group v-model="filters.scope"><el-radio value="project">当前项目</el-radio><el-radio value="customer">该客户全部项目</el-radio></el-radio-group></el-form-item>
       <el-form-item v-if="!projectSelection"><el-checkbox v-model="filters.requiredOnly">仅导入需对账单项目</el-checkbox></el-form-item>
       <el-form-item>
@@ -113,6 +113,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/statementBackup/BackupCustomerStatementWorkspace.vue")
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import StatementFileDrag from './BackupStatementFileDrag.vue'
@@ -146,6 +149,8 @@ const companySubjects={guangzhou:'广州总公司',shenzhen:'深圳分公司',sh
 const canEditContent=computed(()=>canWrite&&state.value?.capabilities?.edit_content===true)
 const canChangeCompany=computed(()=>canEditContent.value&&state.value?.private_settings_available&&!saving.value)
 const filters=reactive({months:[props.billingMonth||businessDateTimeInputValue().slice(0,7)],scope:'customer',requiredOnly:true})
+useFilterSession("components/common/statementBackup/BackupCustomerStatementWorkspace.vue", { filters })
+
 const modeStorageKey=`customer-statement-order-display:${localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'}`
 const savedMode=localStorage.getItem(modeStorageKey)
 const state=ref(null),loading=ref(false),saving=ref(false),error=ref(''),mode=ref(statementOrderDisplayOptions.some(option=>option.value===savedMode)?savedMode:'children'),scale=ref(.75),selected=ref([]),positions=reactive({})

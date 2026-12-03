@@ -34,6 +34,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import {defineAsyncComponent,reactive,ref,watch} from 'vue'
 import AppForm from '../AppForm.vue'
 import StatementPeriodSelect from './BackupStatementPeriodSelect.vue'
@@ -51,7 +53,11 @@ const props=defineProps({modelValue:Boolean,billingMonth:String,clientContext:Ob
   managerLabel:{type:String,default:'全部'},managerQuery:{type:Object,default:()=>({})}})
 const clientsRef=ref(),contextProjects=ref(),clientName=ref('')
 const activeTab=ref('settlement')
+useFilterSession("components/common/statementBackup/BackupCustomerStatementDialog.vue", { activeTab })
+
 const clientFilters=reactive({month:'',period:undefined})
+useFilterSession("components/common/statementBackup/BackupCustomerStatementDialog.vue", { clientFilters })
+
 watch(()=>[props.modelValue,props.clientContext?.id,props.clientContext?.month,props.clientContext?.period],([visible,,month,period])=>{
   if(visible){clientFilters.month=month||props.billingMonth||currentStatementMonth();clientFilters.period=period}
 },{immediate:true})

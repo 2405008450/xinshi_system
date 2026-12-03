@@ -37,6 +37,9 @@
   </div>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { screenshotIds } from '@/utils/screenshotReferences'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import {computed,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
@@ -63,6 +66,8 @@ const props=defineProps({rows:{type:Array,default:()=>[]},singleTask:Boolean,pla
 const emit=defineEmits(['dirty-change','remember','categories-change','copy-unfinished','common-change'])
 const model=reactive({rows:[]}),form=ref(),dirty=ref(0)
 const addCount=ref(5),childCount=ref(1),lunchChoice=ref(false),lunchConfirmed=ref(false),projectFilter=ref(''),appliedProjectFilter=ref(''),onlyLunch=ref(false)
+useFilterSession("views/schedule/components/DailyReportEditor.vue", { projectFilter, appliedProjectFilter })
+
 let filterTimer
 watch(projectFilter,value=>{clearTimeout(filterTimer);if(!value)appliedProjectFilter.value='';else filterTimer=setTimeout(()=>{appliedProjectFilter.value=value},400)})
 const matchesRow=row=>(!onlyLunch.value||row.display_metadata.lunch_overtime)&&matchesSearch(`${row.task_name} ${row.display_metadata.order_no||''}`,appliedProjectFilter.value)

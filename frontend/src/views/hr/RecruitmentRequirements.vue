@@ -34,6 +34,9 @@
   </el-card>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {ref,reactive,watch,onMounted,onBeforeUnmount} from 'vue'
@@ -51,6 +54,8 @@ import {getOfficeCities} from '@/api/offices'
 import {formatBusinessDateTime,businessDateTimeInputValue} from '@/utils/dateTime'
 const emit=defineEmits(['changed'])
 const items=ref([]),loading=ref(false),error=ref(''),keyword=ref(''),tableRef=ref(),pagination=reactive({page:1,limit:20,total:0}),visible=ref(false),target=ref(null),saving=ref(false),saveError=ref(''),formRef=ref(),body=ref(),expanded=ref(false)
+useFilterSession("views/hr/RecruitmentRequirements.vue", { keyword, pagination })
+
 const columns=[{key:'demand_no',label:'需求编号'},{key:'request_date',label:'需求日期'},{key:'recruitment_city',label:'招聘城市'},{key:'position',label:'招聘岗位'},{key:'reason',label:'招聘原因'},{key:'headcount',label:'招聘人数'},{key:'planned_onboarding_date',label:'计划到岗日期'},{key:'details',label:'具体需求'}]
 const {selectedKeys:columnKeys,isVisible,reset:resetColumns}=useTableColumns('hr-recruitment-requirements',columns,columns.map(row=>row.key),{legacyDefaultKeys:[['demand_no','request_date','position','reason','headcount','details'],['demand_no','request_date','recruitment_city','position','reason','headcount','details']]})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)

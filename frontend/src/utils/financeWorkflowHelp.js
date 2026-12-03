@@ -1,13 +1,15 @@
 import {financeSubjectHelp} from './dec02AfternoonHelp.js'
+import {financeAlignedHelp} from './financeAlignedHelp.js'
 import {recruitmentSalaryHelpSection} from './nov30HelpContent.js'
 import {morningFinanceHelp} from './dec02MorningHelp.js'
 import {statementMaterialsHelp,statementPendingHelp} from './dec01HelpContent.js'
 import {collapsibleHintsHelp} from './collapsibleHintsHelp.js'
+import {filterSessionHelp} from './filterSessionHelp.js'
 import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-02'
+export const financeHelpUpdatedAt = '2026-12-03'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -113,6 +115,7 @@ export const financeEntryComparison = [
 export const financeWorkflowSections = [
   morningFinanceHelp,
   collapsibleHintsHelp,
+  filterSessionHelp,
   statementMaterialsHelp,statementPendingHelp,
   {id:'finance-work-report',title:'在财务管理填写工作报告',paragraphs:[
     '点击财务管理顶部的「工作报告」，在弹窗中填写并保存。任务类型选择「财务工作」后，再选择客户对账、资源对账、供应商对账或其他对账。',
@@ -283,7 +286,7 @@ export const financeWorkflowSections = [
   ]},
   {id:'filters',title:'列表使用：筛选、固定列与操作栏',paragraphs:[
     '关闭筛选小窗后保留已经生效的条件和结果，再次打开会回显当前选择。复选项先在小窗内调整，点击确定后生效；取消或点击外部放弃本次尚未确认的修改。',
-    '清除筛选、切换业务窗口或退出登录时，按该入口恢复默认查询范围，例如财务默认客户经理为本人。筛选值不跨登录保存，新增表单的未保存内容按表单草稿规则处理。',
+    '点击重置或退出登录时，按该入口恢复默认查询范围，例如财务默认客户经理为本人。筛选值不跨登录保存，新增表单的未保存内容按表单草稿规则处理。',
     '财务主表把「账期」放在「账单月份」右侧。选定月份后可选具体期次，也可筛选「未分账期」。结合客户经理和客户筛选，可核对每月各期有哪些客户及待分期项目。',
     '高级筛选的「客户」旁有「子客户」，可按全称、简称或编号查询。客户简称和翻译方向可从对应表头下拉筛选；结算模式可选「子客户合并结算」，「报价单/对账单」列可多选单据需求。',
     '未填统计指我司与客户统计都为空，预统计不参与费用计算，金额 0 视为已填。固定收费可用总价缺失条件检查。',
@@ -306,3 +309,4 @@ financeWorkflowSections.push(invoiceTaxHelpSection)
 financeWorkflowSections.push(recruitmentSalaryHelpSection)
 
 financeWorkflowSections.push(financeSubjectHelp)
+financeWorkflowSections.push(...financeAlignedHelp)

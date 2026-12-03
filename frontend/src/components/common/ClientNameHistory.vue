@@ -3,7 +3,7 @@
   <DraggableFormDialog v-model="visible" title="客户名称修改/删除记录" append-to-body
     width="min(1100px, calc(100vw - 32px))" top="5vh" class="client-name-history-dialog">
     <el-input v-model="keyword" placeholder="搜索客户编号、修改前后名称" clearable
-      aria-label="搜索名称记录" @input="search" @keyup.enter="query" />
+      aria-label="搜索名称记录" @input="search" @keyup.enter="query" /><el-button @click="resetRememberedFilters(['keyword','page','pageSize']); query('')">重置</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
     <el-table v-loading="loading" :data="items" border>
       <el-table-column label="操作时间" width="180"><template #default="{row}">{{formatBusinessDateTime(row.occurred_at)}}</template></el-table-column>
@@ -25,12 +25,17 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/ClientNameHistory.vue")
+
 import {ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/api'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({clientId:String})
 const visible=ref(false),keyword=ref(''),items=ref([]),total=ref(0),page=ref(1),pageSize=ref(10)
+useFilterSession("components/common/ClientNameHistory.vue", { keyword, page, pageSize })
+
 const loading=ref(false),error=ref('')
 const fields={client_name:'客户全称',client_short_name:'客户简称',english_name:'英文全称',english_short_name:'英文简称'}
 let request,timer

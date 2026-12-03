@@ -9,7 +9,7 @@
       </div>
     </div>
     <div v-if="review" class="task-filters">
-      <el-select v-model="departmentId" clearable filterable placeholder="按部门筛选" @change="query"><el-option v-for="d in directory.departments" :key="d.id" :value="d.id" :label="d.name" /></el-select>
+      <el-select v-model="departmentId" clearable filterable placeholder="按部门筛选" @change="query"><el-option v-for="d in directory.departments" :key="d.id" :value="d.id" :label="d.name" /></el-select><el-button @click="resetRememberedFilters(['page','departmentId','personId']); query('')">重置</el-button>
       <el-select v-model="personId" clearable filterable placeholder="按人员筛选" @change="query"><el-option v-for="p in filteredPeople" :key="p.id" :value="p.id" :label="`${p.name}（${p.username}）`" /></el-select>
     </div>
     <UnifiedProjectTaskTable v-if="!review" ref="unifiedTable" :day="day" :saving="saving"
@@ -58,6 +58,10 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/TodayTasks.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(10)
@@ -79,6 +83,8 @@ const hasAnnotation=ref(false)
 const props=defineProps({review:Boolean,day:{type:String,default:''}})
 defineEmits(['open-project'])
 const rows=ref([]),total=ref(0),page=ref(1),loading=ref(false),saving=ref(false),ready=ref(true),departmentId=ref(''),personId=ref(''),directory=ref({people:[],departments:[]})
+useFilterSession("views/schedule/components/TodayTasks.vue", { page, departmentId, personId })
+
 const completionVisible=ref(false),selected=ref(null),editor=ref(),reportRows=ref([]),context=ref({})
 const dateRange=ref(null),personalVisible=ref(false),personalTarget=ref(null),personalRows=ref([]),personalEditor=ref(),personalDate=ref(reportBusinessDate())
 const personalBody=ref(null)

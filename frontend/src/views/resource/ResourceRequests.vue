@@ -270,6 +270,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import ElPopover from '@/components/common/WindowPopover.vue'
@@ -419,9 +422,13 @@ const {
   clearFieldSearch,
 } = useDialogFieldSearch(editorBodyRef)
 const pagination = reactive({ page: 1, limit: props.arrangementMode ? 5 : 10, total: 0 })
+useFilterSession("views/resource/ResourceRequests.vue", { pagination })
+
 const tableRef = ref(null)
 const canWrite = hasPermission('projects:write')
 const searchForm = reactive({ keyword: '' })
+useFilterSession("views/resource/ResourceRequests.vue", { searchForm })
+
 const form = reactive({})
 const sendHistory=useResourceRequestSendHistory(()=>form.id)
 const canArrangeDemand = computed(() => canWrite && arrangementOptions.can_delegate && form.id && form.demandStatus === 'confirmed' && form.requestStatus !== 'cancelled')
@@ -461,6 +468,8 @@ const filterFields = [
   { key: 'requestedAt', label: '发起时间', type: 'date-range', wide: true },
 ]
 const filterModel = reactive(createFilterModel(filterFields))
+useFilterSession("views/resource/ResourceRequests.vue", { filterModel })
+
 const advancedFilterFields = filterFields.filter((item) => !['requestNo', 'requestStatus'].includes(item.key))
 
 const tableColumns = [

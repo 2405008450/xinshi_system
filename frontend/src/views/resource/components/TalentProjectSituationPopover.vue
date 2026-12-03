@@ -61,6 +61,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getTalentProjectPage } from '@/api/talents'
@@ -75,7 +78,11 @@ const props = defineProps({
 const rows = ref([])
 const loading = ref(false)
 const filters = reactive({ keyword:'', projectType:'', projectStatus:'' })
+useFilterSession("views/resource/components/TalentProjectSituationPopover.vue", { filters })
+
 const pagination = reactive({ page:1, limit:8, total:0 })
+useFilterSession("views/resource/components/TalentProjectSituationPopover.vue", { pagination })
+
 const remainingCount = computed(() => Math.max(0, Number(props.summary?.total || 0) - 1))
 const projectTypeOptions = [
   {value:'translation',label:'笔译'}, {value:'interpretation',label:'口译'},

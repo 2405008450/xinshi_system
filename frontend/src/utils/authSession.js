@@ -1,4 +1,4 @@
-import { getWorkbenchFilterStorageKey } from './workbenchList.js'
+import { getWorkbenchFilterStorageKey } from './filterSessionStore.js'
 
 export function watchAuthSession(browser = window) {
   const { localStorage: storage, location } = browser

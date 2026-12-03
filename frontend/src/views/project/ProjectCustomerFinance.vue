@@ -16,6 +16,9 @@
   </el-card>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import {computed,onActivated,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
@@ -36,6 +39,8 @@ const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(`${props.module}-customer-finance`,columns,columns.map(row=>row.key))
 const visibleColumns=computed(()=>columns.filter(row=>isVisible(row.key)))
 const canWrite=hasPermission('projects:write'),editor=ref(),filters=reactive({keyword:''}),rows=ref([]),total=ref(0),page=ref(1),limit=ref(10),loading=ref(false),error=ref(''),totalsExcl=ref({}),totalsIncl=ref({}),missingTotals=ref({})
+useFilterSession("views/project/ProjectCustomerFinance.vue", { filters, page })
+
 let controller,sequence=0,timer,activated=false
 const formatAmounts=value=>Object.entries(value||{}).map(([currency,amount])=>`${currency} ${amount}`).join('\n')||'-'
 function cell(row,key){if(key==='project_status')return getProjectStatusLabel(props.module,row[key]);if(key.startsWith('totals_'))return formatAmounts(row[key]);if(key==='unit_prices')return props.module==='annotation'?(row.prices||[]).map(price=>`${settlementLabel(annotationProjectTypeOptions,price.project_type)}：${taxPriceSummary(price.tax_prices,price.currency,price.unit,false)||`原单价（税口径未确认）${price.currency} ${price.amount}/${price.unit}`}`).join('\n')||'-':taxPriceSummary(row.tax_prices,row.currency,'',false)||(row.legacy_amount!=null?`原服务费用（税口径未确认）${row.currency} ${row.legacy_amount}`:'-');return row[key]||'-'}

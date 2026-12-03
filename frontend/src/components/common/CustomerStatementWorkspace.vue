@@ -4,7 +4,7 @@
     <SubClientFinancePreferences v-if="subClientId && settlementScope!=='special'" :sub-client-id="subClientId" :can-write="canWrite" hide-tax />
     <details v-if="$slots['customer-projects']" :open="settlementScope==='special'" class="customer-projects-panel">
       <summary>{{subClientId?'子客户项目':'客户项目'}}<span class="customer-projects-toggle">展开 / 收起</span></summary>
-      <div class="workspace-toolbar"><span>项目月份（可合并查看）</span><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :disabled="lockMonth" aria-label="客户项目合并月份" placeholder="选择一个或多个月份" style="width:320px;max-width:100%" /></div>
+      <div class="workspace-toolbar"><span>项目月份（可合并查看）</span><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :disabled="lockMonth" aria-label="客户项目合并月份" placeholder="选择一个或多个月份" style="width:320px;max-width:100%" /><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></div>
       <div class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="effectivePeriodNumber" :mode="mode" :reload="load" :selection-changed="queueGenerationStatus" /></div>
     </details>
     <slot name="client-actions" :reload="load" />
@@ -196,6 +196,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementWorkspace.vue")
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(20)
@@ -257,6 +260,8 @@ const statementCompanyLabel=board=>companySubjects[board.statement.subject_key]|
 const canEditContent=computed(()=>canWrite&&state.value?.capabilities?.edit_content===true)
 const canChangeCompany=computed(()=>canEditContent.value&&state.value?.private_settings_available&&!saving.value)
 const filters=reactive({months:[props.billingMonth||businessDateTimeInputValue().slice(0,7)],scope:'customer',requiredOnly:true})
+useFilterSession("components/common/CustomerStatementWorkspace.vue", { filters })
+
 const selectedPeriodNumber=ref()
 const effectivePeriodNumber=computed(()=>props.settlementScope==='special'?undefined:props.periodNumber||selectedPeriodNumber.value)
 watch(()=>JSON.stringify(filters.months),()=>{selectedPeriodNumber.value=undefined})

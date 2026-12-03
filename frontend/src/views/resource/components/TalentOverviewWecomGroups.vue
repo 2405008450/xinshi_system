@@ -70,6 +70,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -91,6 +93,8 @@ const saving = ref(false)
 const groups = ref([])
 const management = ref(null)
 const includeArchived = ref(false)
+useFilterSession("views/resource/components/TalentOverviewWecomGroups.vue", { includeArchived })
+
 const errorText = ref('')
 const reloadToken = ref(0)
 const editorVisible = ref(false)

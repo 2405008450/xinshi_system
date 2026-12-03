@@ -16,7 +16,6 @@ router=APIRouter(prefix='/statement-payments',dependencies=[Depends(select_modul
 
 
 def board_context(db,target,board_id,mode,lock=False):
-    if MODULE.get()!='interpretation':raise HTTPException(422,'此付款入口仅用于口译')
     project,client,storage,payload,ws,group,mode=workspace.context(db,target,mode,lock)
     board=next((row for row in ws['boards'] if row['id']==board_id and row['group']==group),None)
     if not board or board['status']!='active':raise HTTPException(404,'有效对账单不存在')
@@ -26,10 +25,14 @@ def board_context(db,target,board_id,mode,lock=False):
 def initial(db,board,ws):
     if board.get('payment_registration') is not None:return deepcopy(board['payment_registration'])
     ids={line['root_id'] for line in board['statement']['rows'] if line.get('counted_in_total',True)}
-    shared={key for key in ids if sum(any(line['root_id']==key for line in other['statement']['rows']) for other in ws['boards'] if other['status']=='active')>1}
+    module=board['group'].split(':',1)[0]
+    shared={key for key in ids if sum(any(line['root_id']==key for line in other['statement']['rows']) for other in ws['boards'] if other['status']=='active' and other['group'].startswith(module+':'))>1}
     payments=[]
     for key in sorted(ids-shared):
-        row=finance.record(db,'project',UUID(key))
+        if module=='interpretation':row=finance.record(db,'project',UUID(key))
+        else:
+            from business_finance import record
+            row=record(db,module,UUID(key))
         for value in finance.settlement(row.payload if row else {}).payments:payments.append(value.model_dump(mode='json'))
     return registration({'settlement':{'payment_status':'partial' if payments else 'unrecorded','payments':payments}})
 
@@ -96,7 +99,7 @@ def history(target:UUID,board_id:str,mode:workspace.Mode='monthly',page:int=Quer
     return dict(items=rows[(page-1)*10:page*10],total=len(rows))
 
 
-def ledger_units(db,items):
+def ledger_units(db,items,module='interpretation'):
     """有独立单据的项目按有效单据统计，避免再累加源项目金额及旧付款。"""
     mapping={row['id']:row for row in items};units=[];covered=set()
     client_ids={UUID(row['client_id']) for row in items if row.get('client_id')}
@@ -104,7 +107,7 @@ def ledger_units(db,items):
     for saved in storage:
         ws=(saved.payload or {}).get('_oral_workspace',{})
         for board in ws.get('boards',[]):
-            if board['status']!='active' or not board['group'].startswith('interpretation:') or board.get('mode')=='individual':continue
+            if board['status']!='active' or not board['group'].startswith(module+':') or board.get('mode')=='individual':continue
             roots={row['root_id'] for row in board['statement']['rows']}
             selected=[mapping[key] for key in roots if key in mapping]
             if not selected:continue

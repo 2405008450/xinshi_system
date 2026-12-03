@@ -18,6 +18,7 @@ from finance_manager_scope import manager_fields
 from models import TranslationProject, TranslationSubOrder, Client, SubClient
 from routers.auth import get_current_user, require_module_access
 from search_matching import matches_keywords
+from revenue_payment_status import payment_state,matches_payment,board_payment_states
 from translation_document_requirements import load_order_pricing_modes
 
 router = APIRouter(prefix='/translation-revenue', tags=['客户营收统计'])
@@ -301,6 +302,11 @@ def other_amounts(module, project, record):
                 result['incomplete_fields'].append('billing_totals')
         return result
 
+    if record and (getattr(record,'revision',0)>0 or getattr(record,'has_finance_children',False)):
+        from sqlalchemy.orm import object_session
+        from business_finance import context
+        value=context(object_session(project),module,project,stored=record)
+        return {**{field:value[field] for field in FIELDS.values()},'incomplete_fields':[field for field in FIELDS.values() if any(code not in value[field] for code in value['amount_currencies'])]}
     from project_customer_finance import totals
     amounts = totals(module, [project])
     if module == 'recruitment':
@@ -314,7 +320,7 @@ def other_amounts(module, project, record):
     return result
 
 
-def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,include_undated=False):
+def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,include_undated=False,payment_status='all'):
     from interpretation_customer_finance import finance_records, ready
     from project_customer_finance import project_query
 
@@ -344,11 +350,31 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
     project_ids = list(dates)
     for offset in range(0, len(project_ids), 500):
         selected = details.filter(model.id.in_(project_ids[offset:offset + 500])).all()
-        records, _ = finance_records(db, selected, ready(db)) if module == 'interpretation' else ({}, {})
+        if module=='interpretation':records,_=finance_records(db,selected,ready(db))
+        else:
+            from business_finance import records as business_records
+            records=business_records(db,module,selected)
+            if module=='annotation':
+                parents={uid for uid, in db.query(model.parent_project_id).filter(model.parent_project_id.in_([project.id for project in selected])).distinct()}
+                for uid in parents:records[uid].has_finance_children=True
+        contexts={}
+        if payment_status!='all':
+            from business_finance import context as business_context
+            import interpretation_customer_finance as oral
+            contexts={str(project.id):oral.finance_context('project',project,True,records.get(project.id)) if module=='interpretation' else business_context(db,module,project,stored=records[project.id]) for project in selected}
+            paid_by_board=board_payment_states(db,list(contexts.values()),module)
         for project in selected:
+            if payment_status!='all':
+                value=contexts[str(project.id)]
+                state=paid_by_board.get(str(project.id),payment_state(value['payload'],value.get('received_totals')))
+                if not matches_payment(state,payment_status):continue
             client = project.client or (project.sub_client.parent_client if project.sub_client else None)
             uid = str(client.id) if client else None
             record = records.get(project.id)
+            if module!='interpretation' and (getattr(record,'revision',0)>0 or getattr(record,'has_finance_children',False) or getattr(project,'parent_project_id',None)):
+                from business_finance import context as business_context
+                value=business_context(db,module,project,stored=record)
+                if value.get('billed_by_parent'):continue
             entry = dict(key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
                                 client_name=(client.client_name or client.client_short_name) if client else '未关联客户',
                                 client_short_name=(client.client_short_name or '') if client else '',
@@ -387,7 +413,10 @@ def order_unit_price(price):
 
 
 def other_unit_prices(module, project, record):
-    if module == 'interpretation':
+    if module!='interpretation' and record and getattr(record,'revision',0)>0:
+        from business_finance import normalized
+        prices=normalized(module,project,record.payload)['rates']
+    elif module == 'interpretation':
         from interpretation_customer_finance import settlement
         payload = record.payload if record else {}
         prices = payload.get('rates', []) if settlement(payload).pricing_mode != 'fixed' else []
@@ -452,7 +481,8 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             manager_ids: list[UUID] | None = Query(None, max_length=2000), only_mine: bool = False,
             client_id: UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user),
             project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment'] = 'translation',
-            detail_client: Annotated[str, Query(max_length=50)] = ''):
+            detail_client: Annotated[str, Query(max_length=50)] = '',
+            payment_status: Literal['all','paid','full','unpaid'] = 'all'):
     anchor = anchor or business_now().date()
     if not 2000 <= anchor.year <= 2100:
         raise HTTPException(422, '统计年份须为2000至2100年')
@@ -511,7 +541,12 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
         load_order_pricing_modes(db, projects)
         finance.load_finance_details(db, projects, tax_only=True)
         crud._attach_word_count_matrices(db, projects=projects)
+        payment_states={}
+        if payment_status!='all':
+            from translation_payment_filters import settlement_payment_states
+            payment_states=settlement_payment_states(db,projects)
         for project in projects:
+            if payment_status!='all' and not matches_payment(payment_states[str(project.id)][1],payment_status):continue
             parent = project.client or (project.sub_client.parent_client if project.sub_client else None)
             project.client_name = parent.client_name if parent else None
             project.client_short_name = parent.client_short_name if parent else None
@@ -535,7 +570,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     for module in ('interpretation', 'annotation', 'recruitment'):
         if project_type not in ('all', module):
             continue
-        extra, undated, fallback = other_entries(db, module, client_id, fields, earliest, end, detail_key,include_undated=period=='all')
+        extra, undated, fallback = other_entries(db, module, client_id, fields, earliest, end, detail_key,include_undated=period=='all',payment_status=payment_status)
         entries.extend(extra)
         missing_date += undated
         fallback_date += fallback

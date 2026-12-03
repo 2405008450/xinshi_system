@@ -2,10 +2,11 @@
 from copy import deepcopy
 from uuid import UUID,uuid4
 from typing import Literal
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Query
+from sqlalchemy import cast,String
 from pydantic import BaseModel,Field
 from database import get_db
-from models import AppNotification
+from models import AppNotification, AppUser
 from routers.auth import get_current_user
 from annotation_progress_time import business_now
 from invoice_parties import InvoiceType,SubjectKey,profile,subject,SUBJECTS,INVOICE_TYPES
@@ -27,24 +28,54 @@ def request_storage(db,target,create=False):
     return row
 
 
-def preview(db,user,target,subject_key=None):
+def preview(db,user,target,subject_key=None,project_ids=None):
     finance.permission(db,user,'project')
     if MODULE.get()=='interpretation':scope=finance.get_invoice(target,db=db,user=user)
     else:
         from business_finance import invoice_scope
         scope=invoice_scope(db,MODULE.get(),target)
-    items=[item for item in scope['items'] if item['required']]
+    if project_ids:
+        ids=list(dict.fromkeys(project_ids))
+        if target not in ids or len(ids)!=len(project_ids) or len(ids)>500:raise HTTPException(422,'请选择不重复的开票项目，并包含当前项目')
+        items=[];scopes=[scope]
+        for uid in ids:
+            current=scope if uid==target else finance.get_invoice(uid,db=db,user=user) if MODULE.get()=='interpretation' else invoice_scope(db,MODULE.get(),uid)
+            item=next((item for item in current['items'] if item['id']==str(uid)),None)
+            if not item or not item['required']:raise HTTPException(422,'所选项目不需开票或随母订单结算，请重新选择')
+            items.append({**item,'settlement_mode':current['mode']});scopes.append(current)
+        clients=list(dict.fromkeys(value['client_name'] for value in scopes))
+        months=list(dict.fromkeys(value['month'] for value in scopes if value.get('month')))
+        scope={**scope,'mode':'batch','client_name':'、'.join(clients),'month':'、'.join(months)}
+    else:items=[item for item in scope['items'] if item['required']]
     for item in items:
         if not item['client_id']:raise HTTPException(422,'请先为项目关联客户')
         info=profile(db,UUID(item['client_id']),UUID(item['sub_client_id']) if item['sub_client_id'] else None)
-        item.update(buyer_group=item['sub_client_id'] or item['client_id'],buyer_options=info['parties'] or [info['party']],buyer=info['party'],default_subject=info['subject_key'],invoice_type=info['invoice_type'])
+        item.update(buyer_group=item['sub_client_id'] or item['client_id'],buyer_options=info['parties'] or [info['party']],buyer=info['party'],default_subject=info['subject_key'],invoice_type=item.get('invoice_type') or info['invoice_type'])
     config=batch_settings(db,subject_key)
     from invoice_workflow import recipient_settings_by_subject
     return dict(recipient_settings=recipient_settings_by_subject(db),projects=items,mode=scope['mode'],month=scope['month'],client_name=scope['client_name'],subjects=[subject(db,key) for key in SUBJECTS],settings_revision=config['revision'],recipients=[item for item in config['users'] if item['id'] in config['user_ids']])
 
 
-def value(request,user):
-    return {**deepcopy(request),'is_sender':request['created_by']==str(user.id),'is_recipient':str(user.id) in request['recipients']}
+def silent_processor(db,user,request):
+    """欧阳可处理熊旺获派的招聘开票需求，不加入通知接收名单。"""
+    if (not db or not user or not user.is_active or getattr(user,'is_deleted',False)
+            or (user.username or '').casefold()!='jinglin'
+            or request.get('module','interpretation')!='recruitment'):
+        return False
+    if not finance.user_has_permission(db,user.id,'projects:write'):return False
+    reference=db.query(AppUser.id).filter(AppUser.username=='xiongwang',AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).first()
+    return bool(reference and str(reference.id) in request.get('recipients',[]))
+
+
+def can_process(db,user,request):
+    return str(user.id) in request.get('recipients',[]) or silent_processor(db,user,request)
+
+
+def value(request,user,db=None):
+    return {**deepcopy(request),'is_sender':request['created_by']==str(user.id),'is_recipient':str(user.id) in request['recipients'],
+            'can_process':can_process(db,user,request),
+            'has_received_request':str(user.id) in request.get('request_receipts',{}),
+            'has_received_completion':str(user.id) in request.get('completion_receipts',{})}
 
 
 def save(db,user,row,before,payload):
@@ -57,7 +88,7 @@ def locate(db,uid,user):
     request=(row.payload.get('_oral_invoice_requests') or {}).get(str(uid)) if row else None
     if not request:raise HTTPException(404,'开票需求不存在')
     MODULE.set(request.get('module','interpretation'))
-    if request['created_by']!=str(user.id) and str(user.id) not in request['recipients']:raise HTTPException(403,'无权查看该开票需求')
+    if request['created_by']!=str(user.id) and not can_process(db,user,request):raise HTTPException(403,'无权查看该开票需求')
     return row,deepcopy(request)
 
 
@@ -66,6 +97,7 @@ def notice(user_id,request,title,kind):
 
 
 class Send(BaseModel):
+    project_ids:list[UUID]=Field(default_factory=list,max_length=500)
     subject_key:SubjectKey
     invoice_type:InvoiceType='electronic_normal'
     tax_rate:Literal[1,3,6]|None=None
@@ -78,8 +110,8 @@ class Send(BaseModel):
 
 
 @router.get('/project/{target}/preview')
-def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user)):
-    return preview(db,user,target)
+def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user),project_ids:list[UUID]|None=Query(None)):
+    return preview(db,user,target,project_ids=project_ids if isinstance(project_ids,list) else None)
 
 
 @router.post('/project/{target}/send')
@@ -88,17 +120,19 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     project=sources.owner(db,target)
     # 与收费保存保持同一客户→项目锁序。
     from models import Client
-    if project.client_id:db.query(Client).filter_by(id=project.client_id).with_for_update().first()
-    db.query(sources.model()).filter_by(id=target).with_for_update().one()
+    selected=[sources.owner(db,uid) for uid in (data.project_ids or [target])]
+    clients={item.client_id or (item.sub_client.parent_client_id if item.sub_client else None) for item in selected}-{None}
+    db.query(Client).filter(Client.id.in_(clients)).order_by(Client.id).with_for_update().all()
+    db.query(sources.model()).filter(sources.model().id.in_([item.id for item in selected])).order_by(sources.model().id).with_for_update().all()
     row=request_storage(db,target,True)
     if not row:raise HTTPException(422,'请先保存项目收费资料')
     before=deepcopy(row.payload);payload=deepcopy(before);requests=payload.setdefault('_oral_invoice_requests',{})
-    submission=data.model_dump(mode='json')
+    submission=data.model_dump(mode='json',exclude={'project_ids'} if not data.project_ids else set())
     existing=next((item for item in requests.values() if item['idempotency_key']==str(data.idempotency_key)),None)
     if existing:
         if existing['created_by']!=str(user.id) or existing['submission']!=submission:raise HTTPException(409,'发送标识不匹配')
-        return value(existing,user)
-    snapshot=preview(db,user,target,data.subject_key)
+        return value(existing,user,db)
+    snapshot=preview(db,user,target,data.subject_key,data.project_ids)
     if not snapshot['projects']:raise HTTPException(422,'当前结算范围没有需开发票项目，请先确认发票需求')
     if data.settings_revision!=snapshot['settings_revision'] or {str(uid) for uid in data.expected_user_ids}!={item['id'] for item in snapshot['recipients']}:raise HTTPException(409,'开票接收人设置已变化，请重新加载')
     if data.project_revisions!={item['id']:item['revision'] for item in snapshot['projects']}:raise HTTPException(409,'项目开票资料已变化，请重新加载')
@@ -120,6 +154,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
         from finance_subject_sync import synchronize, scope as subject_scope
         synced=set()
         for item in snapshot['projects']:
+            if item.get('settlement_mode')=='special':continue
             project=sources.owner(db,UUID(item['id']))
             finance_row=sources.record(db,project.id)
             client_id,sub_id=subject_scope(db,MODULE.get(),project,finance_row.payload if finance_row else {})
@@ -127,21 +162,22 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
                 synchronize(db,user,client_id,data.subject_key,sub_id);synced.add((client_id,sub_id))
     notices=[notice(uid,request,f"口译开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]
     db.add_all(notices);commit_notices(db,notices)
-    return value(request,user)
+    return value(request,user,db)
 
 
 @router.get('/project/{target}/history')
 def history(target:UUID,db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project')
-    row=request_storage(db,target)
-    requests=[item for item in (row.payload.get('_oral_invoice_requests') or {}).values() if item.get('module','interpretation')==MODULE.get() and item.get('anchor_id')==str(target)] if row else []
-    return {'items':[value(item,user) for item in sorted(requests,key=lambda item:item['created_at'],reverse=True) if item['created_by']==str(user.id) or str(user.id) in item['recipients']]}
+    sources.owner(db,target)
+    rows=db.query(finance.InterpretationCustomerFinance).filter(cast(finance.InterpretationCustomerFinance.payload,String).contains(str(target))).all()
+    requests=[item for row in rows for item in (row.payload.get('_oral_invoice_requests') or {}).values() if item.get('module','interpretation')==MODULE.get() and (item.get('anchor_id')==str(target) or any(project['id']==str(target) for project in item.get('snapshot',{}).get('projects',[])))]
+    return {'items':[value(item,user,db) for item in sorted(requests,key=lambda item:item['created_at'],reverse=True) if item['created_by']==str(user.id) or can_process(db,user,item)]}
 
 
 @router.get('/request/{uid}')
 def read(uid:UUID,db=Depends(get_db),user=Depends(get_current_user)):
     _,request=locate(db,uid,user)
-    return value(request,user)
+    return value(request,user,db)
 
 
 class Action(BaseModel):
@@ -157,8 +193,8 @@ class Action(BaseModel):
 def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user)):
     row,request=locate(db,uid,user)
     if data.revision!=request['revision']:raise HTTPException(409,'需求已更新，请重新加载')
-    recipient=str(user.id) in request['recipients'];sender=str(user.id)==request['created_by']
-    if data.action in ('receive','upload','complete') and not recipient:raise HTTPException(403,'仅需求接收人可操作')
+    recipient=can_process(db,user,request);sender=str(user.id)==request['created_by']
+    if data.action in ('receive','upload','complete') and not recipient:raise HTTPException(403,'仅获授权的开票处理人员可操作')
     before=deepcopy(row.payload);payload=deepcopy(before);now=business_now().isoformat();who=dict(name=user.full_name or user.username,at=now)
     notices=[]
     if data.action=='receive':
@@ -190,4 +226,4 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
         request['completion_receipts'][str(user.id)]=who;notices=[notice(uid,request,'口译发票已收到','invoice_received') for uid in request['recipients']]
     request['revision']+=1;payload.setdefault('_oral_invoice_requests',{})[str(uid)]=request;save(db,user,row,before,payload)
     db.add_all(notices);commit_notices(db,notices)
-    return value(request,user)
+    return value(request,user,db)

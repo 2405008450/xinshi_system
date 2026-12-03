@@ -5,18 +5,18 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-02'
+export const chatNavigationHelpUpdatedAt='2026-12-03'
 export const chatNavigationHelpSections=[
  linkedClockCorrectionHelp,
  {id:'chat-start',group:'入口与目录',title:'帮助入口与四个区域',paragraphs:[
   '系统顶栏收藏夹旁，以及会话分组区收藏夹旁的问号，可打开本帮助；会话设置中也保留入口。支持关键词搜索和目录定位。',
   '从左到右为功能导航区、会话分组区、会话列表区、聊天内容区。拖动分隔线调整宽度，按账号记忆；恢复默认分区可还原宽度。',
   '系统侧栏点击会话进入；旁边箭头可在新浏览器标签页打开。侧栏收起时，在会话图标的提示框中点击箭头。']},
- {id:'chat-folders',group:'入口与目录',title:'群目录与项目文件夹',images:[{src:'/help/20261202/chat-folder-visibility.jpg',alt:'会话分组标题右侧设置显示的分组',caption:'标题右侧齿轮：勾选自己显示的分组（演示数据）'},{src:'/help/20261202/chat-folder-date-settings.jpg',alt:'四类项目日期文件夹设置',caption:'顶部齿轮内：分别设置四类项目最近3／7／30天，其余日期收起（演示数据）'}],paragraphs:[
+ {id:'chat-folders',group:'入口与目录',title:'群目录与项目文件夹',images:[{src:'/help/20261203/chat-folder-unified-settings.png',alt:'左下角统一会话分组与日期文件夹设置',caption:'设置→会话分组与日期文件夹：分组显示和3／7／30天范围（演示数据）'},{src:'/help/20261203/chat-project-month-folders.png',alt:'项目月份目录与按月日期设置',caption:'月份在日期上方：每月独立保留最新日期，其余可展开（演示数据）'}],paragraphs:[
   '左侧包括全体大群、内部管理群、资源开拓与讨论，以及标注、笔译、口译、招聘等项目文件夹。选择具体分组后，会话列表切回近期并限定该分组。',
   '项目目录的“我的”按本人项目归属筛选。项目状态目录进一步限定范围；展开目录、收藏或打开窗口均不会扩大查看权限。',
-  '“会话分组”标题右侧齿轮可勾选自己要显示的一级分组，点击“显示全部”可恢复。只改变当前账号的目录显示，隐藏分组不会删除会话。',
-  '同一顶部齿轮内的“项目日期文件夹”，可分别为笔译、标注、口译、招聘项目选择最近3、7或30天的日期文件夹，默认3天，按UTC+8且含今天。其他日期收在“更早日期”中，点击可展开；日期始终从新到旧排列，管理讨论和项目状态保留原有入口。设置按账号记忆，刷新后继续生效。',
+  '左下角“设置→会话分组与日期文件夹”可勾选自己要显示的一级分组，点击“显示全部”可恢复。只改变当前账号的目录显示，隐藏分组不会删除会话。',
+  '四类项目在日期上方显示月份（如2612、2611），最新两个月直接显示，其他月份收在“更早日期（N个月）”，点击可展开。每个月独立显示最新3个日期目录；在统一设置的“项目日期文件夹”选择7／30天，也分别按月生效。每月其他日期收在该月份的“更早日期”，管理讨论和项目状态保留原入口。月份和日期均从新到旧排列，设置及展开状态按账号保留。',
   '技术需求按创建日期归入每日文件夹，并保留总目录。分组识别色用于辨别来源，选中项和发送按钮沿用深蓝色。']},
  {id:'chat-recent-all',group:'入口与目录',title:'近期会话与全部群聊的区别',headers:['范围','当前规则'],rows:[
   ['近期会话','日常列表，没有固定的7天或30天限制。置顶优先，其余按所有人的最新消息时间倒序。'],

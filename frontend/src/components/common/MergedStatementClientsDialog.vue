@@ -5,7 +5,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="!processing">
       <p>{{settlementScope==='special'?'选择客户后筛选项目；确认合并会将所选项目结款模式调整为特殊结算，保留修改记录。':'选择本月需对账单的客户，集中筛选项目并合并出账；客户档案与原始项目不变。'}}</p>
-      <el-input v-model="keyword" placeholder="搜索客户名称、简称或编号" clearable class="merge-client-search" @input="queueSearch" @keyup.enter="search" />
+      <el-input v-model="keyword" placeholder="搜索客户名称、简称或编号" clearable class="merge-client-search" @input="queueSearch" @keyup.enter="search" /><el-button @click="resetRememberedFilters(['filteredClients','keyword','page']); search('')">重置</el-button>
       <span class="merge-selected-count">已选 {{selected.size}} 个客户 · 账单月份 {{month}}</span>
       <el-table v-loading="loading" :data="clients" row-key="id" border max-height="440"><el-table-column label="选择" width="70"><template #default="{row}"><el-checkbox :model-value="selected.has(row.id)" :disabled="!authorized.has(row.id)" :aria-label="`选择客户 ${row.shortName||row.name}`" @change="toggle(row,$event)" /></template></el-table-column><el-table-column prop="shortName" label="客户简称" min-width="200" /><el-table-column prop="code" label="客户编号" width="180" /><el-table-column prop="projectCount" label="项目数" width="90" /><el-table-column label="客户经理" min-width="130"><template #default="{row}">{{row.clientManagers?.join('、')||'未分配'}}</template></el-table-column><el-table-column label="跨客户授权" width="130"><template #default="{row}">{{authorized.has(row.id)?'已授权':'需先授权'}}</template></el-table-column></el-table>
       <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total,prev,pager,next" @current-change="load"  @size-change="page=1;load()"/>
@@ -27,6 +27,9 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/MergedStatementClientsDialog.vue")
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(20)
@@ -45,6 +48,8 @@ const props=defineProps({modelValue:Boolean,month:String,settlementScope:String,
 const settlementModes=ref([])
 const settlementModeLabels={individual:'逐笔独立结算',statement:'月结（需对账单）',monthly:'月结',sub_client:'子客户结算',special:'特殊结算'}
 const clients=ref([]),authorized=ref(new Set()),selected=reactive(new Map()),filteredClients=ref([]),keyword=ref(''),page=ref(1),total=ref(0),loading=ref(false),saving=ref(false),processing=ref(false),error=ref(''),projectTable=ref(),generated=ref(null)
+useFilterSession("components/common/MergedStatementClientsDialog.vue", { filteredClients, keyword, page })
+
 const form=reactive({target:'',name:''}),effectiveClients=computed(()=>filteredClients.value.length?filteredClients.value:[...selected.keys()])
 const bodyElement=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(bodyElement)
@@ -65,7 +70,7 @@ async function generate(){
     const result=await generateMergedProjects({...data,versions:scope.versions,name:form.name.trim(),confirmed:true});generated.value={client:form.target,board:result.target_board_id};ElMessage.success(`已生成，纳入 ${result.imported} 项，排除已入账 ${result.existing} 项`);emit('saved');window.dispatchEvent(new CustomEvent('translation-statements-changed'))
   }catch(e){error.value=getLocalizedErrorMessage(e,'合并出账失败')}finally{saving.value=false}
 }
-watch(()=>props.modelValue,async visible=>{if(!visible){controller?.abort();return}selected.clear();keyword.value='';processing.value=false;generated.value=null;page.value=1;error.value='';try{const data=await getCrossStatementClients();authorized.value=new Set(data.items.map(client=>client.id));await load()}catch(e){error.value=getLocalizedErrorMessage(e,'授权客户加载失败')}})
+watch(()=>props.modelValue,async visible=>{if(!visible){controller?.abort();return}selected.clear();processing.value=false;generated.value=null;error.value='';try{const data=await getCrossStatementClients();authorized.value=new Set(data.items.map(client=>client.id));await load()}catch(e){error.value=getLocalizedErrorMessage(e,'授权客户加载失败')}})
 watch(()=>props.month,()=>{if(props.modelValue){selected.clear();processing.value=false;search()}})
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer);controller?.abort()})
 </script>

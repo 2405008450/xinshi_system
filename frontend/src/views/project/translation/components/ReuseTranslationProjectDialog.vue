@@ -18,6 +18,9 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(20)
@@ -28,6 +31,8 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({modelValue:Boolean,applying:Boolean})
 defineEmits(['update:modelValue','reuse'])
 const keyword=ref(''),page=ref(1),total=ref(0),rows=ref([]),selected=ref(null),loading=ref(false),error=ref('')
+useFilterSession("views/project/translation/components/ReuseTranslationProjectDialog.vue", { keyword, page })
+
 let timer,request=0,controller
 function stop(){clearTimeout(timer);request++;controller?.abort();loading.value=false}
 async function load(){
@@ -39,7 +44,7 @@ async function load(){
 }
 function search(){page.value=1;load()}
 watch(keyword,value=>{stop();if(!props.modelValue)return;if(!value.trim())search();else timer=setTimeout(search,400)})
-watch(()=>props.modelValue,visible=>{stop();if(visible){keyword.value='';page.value=1;rows.value=[];selected.value=null;load()}})
+watch(()=>props.modelValue,visible=>{stop();if(visible){rows.value=[];selected.value=null;load()}})
 onBeforeUnmount(stop)
 </script>
 <style scoped>

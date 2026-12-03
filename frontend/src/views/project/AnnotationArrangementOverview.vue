@@ -274,6 +274,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import ProjectTaskPopover from '@/components/common/ProjectTaskPopover.vue'
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -316,6 +319,8 @@ const summary = reactive({ projectTotal:0, arrangedProjectCount:0, unarrangedPro
 const projectPagination = reactive({ page:1, limit:20, total:0 })
 const workloadPagination = reactive({ page:1, limit:20, total:0 })
 const workloadFilters = reactive({ keyword:'', loadState:'all' })
+useFilterSession("views/project/AnnotationArrangementOverview.vue", { workloadFilters })
+
 let overviewController = null
 let overviewRequestId = 0
 let workloadController = null
@@ -336,6 +341,8 @@ const filters = reactive({
   clientId:'', projectType:'', projectManagerId:'', clientManagerId:'', taskTypeId:'', assigneeId:'',
   sort:'order_no_desc',
 })
+useFilterSession("views/project/AnnotationArrangementOverview.vue", { filters })
+
 
 const statusOptions = getProjectStatusOptions('annotation')
 const projectTypeOptions = [

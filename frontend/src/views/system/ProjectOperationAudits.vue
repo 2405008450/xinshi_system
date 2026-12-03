@@ -135,6 +135,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getProjectOperationAudits } from '@/api/projectAudits'
@@ -170,7 +173,11 @@ const loading = ref(false)
 const rows = ref([])
 const advancedVisible = ref(false)
 const filters = reactive({ keyword: '', projectType: '', operationType: '', operatorKeyword: '', occurredRange: [] })
+useFilterSession("views/system/ProjectOperationAudits.vue", { filters })
+
 const pagination = reactive({ page: 1, pageSize: 50, total: 0 })
+useFilterSession("views/system/ProjectOperationAudits.vue", { pagination })
+
 const advancedCount = computed(() => Number(Boolean(filters.operatorKeyword.trim())) + Number(Boolean(filters.occurredRange?.length)))
 let debounceTimer
 let requestController

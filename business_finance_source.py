@@ -60,26 +60,43 @@ def lines(project,payload,basis):
         from interpretation_statements import project_rows
         return project_rows(project,payload,basis)
     import business_finance as business
-    value=business.normalized(MODULE.get(),project,payload)
-    rows=[]
-    for index,item in enumerate(value['rates']):
-        amount=item.get('amount');qty=item.get('quantity')
-        from decimal import Decimal, ROUND_HALF_UP
-        subtotal=format((Decimal(str(amount))*Decimal(str(qty))).quantize(Decimal('.01'),rounding=ROUND_HALF_UP),'.2f') if amount is not None and qty is not None else None
-        rows.append(dict(root_id=str(project.id),task_id=str(project.id),line_id=f'{project.id}:{index}',order_no=project.order_no,
-                         customer_order_no=getattr(project,'customer_order_no','') or '',project_name=project.project_name,received_date=None,
-                         language_pair=item['direction'],quantity=qty,basis=item['unit'],unit_price=amount,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],
-                         currency=item['currency'],subtotal=subtotal,remarks=payload['settlement'].get('customer_explanation','')))
-    from interpretation_statements import project_rows
-    # 共用结算调整算法，保留原明细的工作量及其未填写状态。
-    final=business.totals(value)['adjusted_totals' if basis=='legacy' else 'totals_'+basis]
+    from sqlalchemy.orm import object_session
     from decimal import Decimal
-    for code,amount in final.items():
-        matching=[row for row in rows if row['currency']==code]
-        if matching and all(row['subtotal'] is not None for row in matching):
-            difference=Decimal(amount)-sum((Decimal(row['subtotal']) for row in matching),Decimal(0))
-            if difference:rows.append({**matching[0],'line_id':f'{project.id}:adjustment','basis':'结算调整','quantity':None,'unit_price':None,'subtotal':format(difference,'.2f')})
-    return rows
+    db=object_session(project)
+    context=business.context(db,MODULE.get(),project,payload)
+    def collect(entity,value,root):
+        rows=[]
+        if value.get('price_aggregate'):
+            for child in value['children']:
+                if child.get('billing_root_id')!=value.get('billing_root_id'):continue
+                target=db.get(model(),UUID(child['id']))
+                rows.extend(collect(target,child,root))
+            totals=value['adjusted_totals' if basis=='legacy' else 'totals_'+basis]
+            for code,total in totals.items():
+                rows.insert(0,dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:summary:{code}',order_no=entity.order_no,project_name=entity.project_name,received_date=None,language_pair='子订单汇总',quantity=None,basis='子订单汇总',unit_price=None,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=code,subtotal=total,remarks='',counted_in_total=False,ordinary_parent_reference=True))
+        else:
+            normalized=business.normalized(MODULE.get(),entity,value['payload'])
+            for index,item in enumerate(normalized['rates']):
+                prices=item.get('tax_prices') or {}
+                unit=item.get('amount') if basis=='legacy' else prices.get('unit_price_'+basis)
+                amount=business.rate_amount(item,basis)
+                rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:{index}',order_no=entity.order_no,customer_order_no=getattr(entity,'customer_order_no','') or '',project_name=entity.project_name,received_date=None,language_pair=item['direction'],quantity=item.get('quantity'),basis=item['unit'],unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
+        for row in rows:
+            if row.get('source_project_id',str(entity.id))==str(entity.id):
+                row.update(project_status=entity.project_status,settlement_mode=value['settlement_mode'],customer_explanation=value['payload']['settlement'].get('customer_explanation',''),parent_project_id=str(getattr(entity,'parent_project_id',None) or '') or None)
+        final=value['adjusted_totals' if basis=='legacy' else 'totals_'+basis]
+        for code,total in final.items():
+            matching=[row for row in rows if row['currency']==code and row.get('counted_in_total',True)]
+            if not matching:
+                rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:adjustment:{code}',order_no=entity.order_no,project_name=entity.project_name,received_date=None,language_pair='结算调整',quantity=None,basis='结算调整',unit_price=None,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=code,subtotal=total,remarks=value['payload']['settlement'].get('customer_explanation',''),project_status=entity.project_status,settlement_mode=value['settlement_mode']))
+            else:
+                incomplete=any(row['subtotal'] is None for row in matching)
+                if incomplete:
+                    for row in matching:row['counted_in_total']=False
+                difference=Decimal(total) if incomplete else Decimal(total)-sum((Decimal(str(row['subtotal'])) for row in matching),Decimal(0))
+                if difference or incomplete:rows.append({**matching[0],'source_project_id':str(entity.id),'task_id':str(entity.id),'counted_in_total':True,'line_id':f'{entity.id}:adjustment:{code}','project_name':entity.project_name,'order_no':entity.order_no,'basis':'结算调整','quantity':None,'unit_price':None,'subtotal':format(difference,'.2f')})
+        return rows
+    return collect(project,context,str(project.id))
 
 
 def template(db,target,month):

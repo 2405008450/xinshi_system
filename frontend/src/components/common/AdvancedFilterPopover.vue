@@ -19,7 +19,7 @@
 
         <div class="advanced-filter-actions">
           <el-button type="primary" @click="confirm">确定</el-button>
-          <el-button type="primary" link @click="cancelFilters">取消筛选</el-button>
+          <el-button type="primary" link @click="cancelFilters">重置</el-button>
           <el-button v-if="count" type="primary" link @click="$emit('clear')">清空高级条件</el-button>
           <el-button link @click="visibleModel = false">关闭</el-button>
         </div>
@@ -34,7 +34,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, getCurrentInstance } from 'vue'
 import FilterDraftScope from './FilterDraftScope'
 import AdvancedFilterFieldSearch from './AdvancedFilterFieldSearch.vue'
 
@@ -48,8 +48,13 @@ const props = defineProps({
 const emit = defineEmits(['update:visible', 'clear', 'reset'])
 const referenceHost=ref()
 const draftScope=ref()
+const instance=getCurrentInstance()
 function confirm(){draftScope.value?.apply();visibleModel.value=false}
-function cancelFilters(){draftScope.value?.discard();emit('reset');visibleModel.value=false}
+function cancelFilters(){
+  if(instance.vnode.props?.onReset){draftScope.value?.discard();emit('reset')}
+  else draftScope.value?.cancel()
+  visibleModel.value=false
+}
 
 const visibleModel = computed({
   get: () => props.visible,

@@ -265,6 +265,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { matchesSearchFields } from '@/utils/searchMatching'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -304,11 +307,17 @@ const STATUS_LABEL = { pending: '待处理', in_progress: '进行中', completed
 const STATUS_TYPE = { pending: 'info', in_progress: 'primary', completed: 'success', cancelled: 'danger' }
 
 const sourceFilter = ref(props.fixedSource || 'all')
+useFilterSession("views/schedule/components/UnifiedTasksPanel.vue", { sourceFilter })
+
 const projectVisibleCount = ref(0)
 const projectTotalCount = ref(0)
 const keyword = ref('')
 const keywordDraft = ref('')
+useFilterSession("views/schedule/components/UnifiedTasksPanel.vue", { keywordDraft })
+
 const nonProjectStatusFilter = ref('open')
+useFilterSession("views/schedule/components/UnifiedTasksPanel.vue", { nonProjectStatusFilter })
+
 const nonProjectPage = ref(1)
 const nonProjectPageSize = ref(10)
 const PAGE_SIZE_OPTIONS = WORKBENCH_PAGE_SIZE_OPTIONS

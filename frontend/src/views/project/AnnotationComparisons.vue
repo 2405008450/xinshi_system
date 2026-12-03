@@ -79,6 +79,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { annotationStatusLabel as statusLabel, annotationStatusType as statusType } from '@/utils/annotationStatus'
@@ -95,7 +98,11 @@ import { hasPermission } from '@/utils/permission'
 
 const canWrite = hasPermission('projects:write')
 const rows=ref([]), loading=ref(false), keyword=ref(''), tableRef=ref(), details=reactive({}), detailLoadingIds=ref(new Set())
+useFilterSession("views/project/AnnotationComparisons.vue", { keyword })
+
 const pagination=reactive({page:1,limit:20,total:0})
+useFilterSession("views/project/AnnotationComparisons.vue", { pagination })
+
 let listController, listRequestId=0, searchTimer, projectTimer, projectController, projectRequestId=0
 const setDetailLoading=(id,value)=>{const next=new Set(detailLoadingIds.value);value?next.add(id):next.delete(id);detailLoadingIds.value=next}
 const fetchGroups=async()=>{listController?.abort();listController=new AbortController();const current=++listRequestId;loading.value=true;try{const page=await comparisonApi.getComparisonGroupPage({skip:(pagination.page-1)*pagination.limit,limit:pagination.limit,keyword:keyword.value.trim()||undefined},{signal:listController.signal});if(current!==listRequestId)return;rows.value=page?.items||[];pagination.total=page?.total||0}catch(error){if(current!==listRequestId||error?.code==='ERR_CANCELED')return;ElMessage.error(error.detail||'项目比较组加载失败')}finally{if(current===listRequestId)loading.value=false}}

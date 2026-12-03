@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog v-model="visible" class="technical-picker-dialog" :z-index="100002" title="技术需求会话" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body>
     <div class="technical-picker">
-      <el-input v-model="keyword" clearable placeholder="订单号、项目名称、需求内容（多关键词）" aria-label="搜索技术需求" @keyup.enter="query"><template #append><el-button @click="query">查询</el-button></template></el-input>
+      <el-input v-model="keyword" clearable placeholder="订单号、项目名称、需求内容（多关键词）" aria-label="搜索技术需求" @keyup.enter="query"><template #append><el-button @click="query">查询</el-button></template></el-input><el-button @click="resetRememberedFilters(['keyword','page','pageSize']); query('')">重置</el-button>
       <p class="technical-picker__count" role="status">我参与的技术需求：共 {{ total }} 个<span v-if="rows.length">，当前显示 {{ (page - 1) * pageSize + 1 }}—{{ (page - 1) * pageSize + rows.length }}</span></p>
       <p v-if="error" role="alert">{{ error }} <el-button link @click="load">重试</el-button></p>
       <el-table :data="rows" v-loading="loading" height="100%" empty-text="暂无符合条件的技术需求会话">
@@ -16,11 +16,17 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/TechnicalRequirementsPicker.vue")
+
+
 import {ref,watch,onBeforeUnmount} from 'vue'
 import ChatListPagination from './ChatListPagination.vue'
 import {chatRequest} from '@/api/projectChat'
 import {useProjectChatDock} from '@/composables/useProjectChatDock'
 const visible=ref(false),keyword=ref(''),rows=ref([]),loading=ref(false),error=ref(''),page=ref(1),pageSize=ref(20),total=ref(0)
+useFilterSession("components/chat/TechnicalRequirementsPicker.vue", { keyword, page, pageSize })
+
 let controller,version=0,timer
 async function load(){controller?.abort();const current=++version,identity=localStorage.getItem('user_id');controller=new AbortController();const request=controller;loading.value=true;error.value='';rows.value=[];try{const data=await chatRequest('technical/rooms',{params:{keyword:keyword.value,offset:(page.value-1)*pageSize.value,limit:pageSize.value},signal:request.signal});if(current===version&&identity===localStorage.getItem('user_id')){total.value=data.total;const last=Math.max(1,Math.ceil(total.value/pageSize.value));if(page.value>last){page.value=last;return load()}rows.value=data.items}}catch(e){if(current===version&&!request.signal.aborted)error.value=e.detail||e.message}finally{if(current===version)loading.value=false}}
 function query(){clearTimeout(timer);page.value=1;load()}

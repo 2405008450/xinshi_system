@@ -78,6 +78,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createLeave, deleteLeave, getLeaveRecords, updateLeave } from '@/api/leave'
@@ -94,6 +97,8 @@ const dialogVisible = ref(false)
 const editingId = ref(null)
 const formRef = ref(null)
 const filters = reactive({ keyword: '', status: '', range: [] })
+useFilterSession("views/schedule/components/LeaveManagementPanel.vue", { filters })
+
 const form = reactive({ employee_id: '', start_date: '', end_date: '', leave_type: '请假', reason: '' })
 const rules = {
   employee_id: [{ required: true, message: '请选择员工', trigger: 'change' }],

@@ -8,6 +8,9 @@
  </el-card>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {ref,watch,onMounted,onBeforeUnmount} from 'vue'
@@ -16,6 +19,8 @@ import {changeResourceLabel,changeFieldLabel,changeValueLabel} from '@/utils/sys
 import ModuleHelpEntry from '@/components/common/ModuleHelpEntry.vue'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 const keyword=ref(''),resource=ref(''),items=ref([]),resources=ref([]),page=ref(1),limit=ref(20),total=ref(0),loading=ref(false),error=ref('')
+useFilterSession("views/system/ChangeHistory.vue", { keyword, resource, page })
+
 const contentSearch=ref(true)
 let timer,controller,sequence=0
 function query(){page.value=1;load()}

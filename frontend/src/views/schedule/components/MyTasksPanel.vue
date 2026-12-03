@@ -496,7 +496,7 @@
           />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="claimLoading" @click="runClaimSearch">查询</el-button>
+          <el-button type="primary" :loading="claimLoading" @click="runClaimSearch">查询</el-button><el-button @click="resetRememberedFilters(); runClaimSearch()">重置</el-button>
         </el-form-item>
       </AppForm>
       <el-table
@@ -534,6 +534,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/MyTasksPanel.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import OrderedTableColumns from '@/components/common/OrderedTableColumns.vue'
@@ -674,7 +678,11 @@ const stageColumnEnabled = false
 
 const selectedTasks = ref([])
 const currentPage = ref(1)
+useFilterSession("views/schedule/components/MyTasksPanel.vue", { currentPage })
+
 const pageSize = ref(10)
+useFilterSession("views/schedule/components/MyTasksPanel.vue", { pageSize })
+
 const PAGE_SIZE_OPTIONS = WORKBENCH_PAGE_SIZE_OPTIONS
 const claimingRolePool = ref(false)
 const taskTableRef = ref(null)
@@ -781,6 +789,8 @@ const emptyNote = () => ({
 const handoverNote = ref(emptyNote())
 const claimNote = ref(emptyNote())
 const claimFilters = reactive({ ownerUserId: '', keyword: '' })
+useFilterSession("views/schedule/components/MyTasksPanel.vue", { claimFilters })
+
 const SEARCH_DEBOUNCE_MS = 400
 let claimSearchTimer = null
 let claimRequestId = 0
@@ -808,6 +818,8 @@ const searchForm = reactive({
   project_types: [], project_statuses: [], assignees: [], assignment_scopes: [], risk_states: [],
   client: '', project: '', language_pair: '',
 })
+useFilterSession("views/schedule/components/MyTasksPanel.vue", { searchForm })
+
 const filterDraft = reactive({
   ...searchForm,
   project_types: [...searchForm.project_types],
@@ -816,6 +828,8 @@ const filterDraft = reactive({
   assignment_scopes: [...searchForm.assignment_scopes],
   risk_states: [...searchForm.risk_states],
 })
+useFilterSession("views/schedule/components/MyTasksPanel.vue", { filterDraft })
+
 const advancedFilterCount = computed(() => countActiveWorkbenchFilterGroups(
   filterDraft,
   ['project_types', 'assignees', 'assignment_scopes', 'language_pair', 'risk_states'],

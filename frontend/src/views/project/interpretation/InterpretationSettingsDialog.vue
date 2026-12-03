@@ -48,6 +48,8 @@
  </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
 import ReleaseNoticeContent from './ReleaseNoticeContent.vue'
 import {uploadEditorScreenshot} from '@/utils/uploadEditorScreenshot'
@@ -63,6 +65,8 @@ const props=defineProps({canWrite:Boolean})
 const visible=defineModel({type:Boolean,default:false})
 const noticeUploading=ref(false),defaultNotice=ref({text:'',image:''})
 const formRef=ref(),activeTab=ref('release'),releaseSupported=ref(false),releaseReady=ref(false),defaultLines=ref([]),sampleValues=ref({})
+useFilterSession("views/project/interpretation/InterpretationSettingsDialog.vue", { activeTab })
+
 let lineKey=0
 const withKeys=lines=>lines.map(line=>({...line,_key:++lineKey}))
 const form=reactive({ids:[],lines:[],notice:{text:'',image:''}}),users=ref([]),defaultIds=ref([]),loading=ref(false),saving=ref(false),ready=ref(false),error=ref('')

@@ -31,6 +31,9 @@
   </el-card>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -45,6 +48,8 @@ import { matchesSearchFields } from '@/utils/searchMatching'
 import { formatBusinessDateTimeMinute as formatTime } from '@/utils/datetime'
 import * as api from '@/api/developmentFeedback'
 const route = useRoute(), groups = ref([]), expanded = ref([]), loading = ref(false), error = ref(''), enabled = ref(true), creating = ref(''), keyword = ref(''), appliedKeyword = ref(''), assignees = ref([])
+useFilterSession("views/technology/DevelopmentFeedback.vue", { keyword, appliedKeyword })
+
 const access = reactive({ william: false, development: false })
 const columns = [
   { key: 'feedback_no', label: '反馈编号' }, { key: 'submitted_on', label: '提交日期' }, { key: 'reporter', label: '反馈人' },

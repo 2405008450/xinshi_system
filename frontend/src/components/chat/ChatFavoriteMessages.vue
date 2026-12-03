@@ -1,6 +1,6 @@
 <template>
   <section class="favorite-messages" data-auto-draft="off">
-    <div class="search"><el-input v-model="keyword" clearable placeholder="搜索消息、项目或客户名称" aria-label="搜索消息收藏" @keyup.enter="search"/><el-button @click="search">查询</el-button></div>
+    <div class="search"><el-input v-model="keyword" clearable placeholder="搜索消息、项目或客户名称" aria-label="搜索消息收藏" @keyup.enter="search"/><el-button @click="search">查询</el-button><el-button @click="resetRememberedFilters(); search()">重置</el-button></div>
     <el-select ref="tagFilter" v-model="tagId" clearable filterable :append-to="filterAppendTo" aria-label="按收藏标签筛选" placeholder="全部收藏标签" @change="search" @visible-change="$event && loadTags()"><template #label="{label}"><ChatFavoriteTagLabel :name="label" :color="tags.find(tag=>tag.id===tagId)?.color||'#2563eb'"/></template><el-option v-for="tag in tags" :key="tag.id" :value="tag.id" :label="tag.name"><ChatFavoriteTagLabel :name="tag.name" :color="tag.color"/></el-option></el-select>
     <p role="status">消息收藏 · {{ total }} 条<span v-if="loading"> · 正在加载…</span></p>
     <p v-if="error" role="alert">{{ error }} <el-button link @click="load">重试</el-button></p>
@@ -16,6 +16,10 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatFavoriteMessages.vue")
+
+
 import {onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {chatRequest,unfavoriteProjectChatMessage} from '@/api/projectChat'
 import {ElMessage} from 'element-plus'
@@ -28,8 +32,12 @@ import ChatSourceReferences from './ChatSourceReferences.vue'
 const sourceReferences=ref()
 const emit=defineEmits(['locate','total'])
 const keyword=ref(''),applied=ref(''),page=ref(1),pageSize=ref(20),items=ref([]),total=ref(0),loading=ref(false),error=ref('')
+useFilterSession("components/chat/ChatFavoriteMessages.vue", { keyword, applied, page, pageSize })
+
 const tagId=ref(''),tags=ref([]),tagEditor=ref()
 const tagFilter=ref(),filterAppendTo=shallowRef('body')
+useFilterSession("components/chat/ChatFavoriteMessages.vue", { tagFilter })
+
 const busy=ref(new Set())
 async function changeItem(item,action){const key=item.key+':'+item.messageId;if(busy.value.has(key))return;busy.value=new Set([...busy.value,key]);try{await action();await load()}catch(e){ElMessage.error(e.detail||e.message||'操作失败，请重试')}finally{busy.value=new Set([...busy.value].filter(id=>id!==key))}}
 function removeTag(item,tag){return changeItem(item,()=>chatRequest(`favorite-tags/${item.projectType}/${item.projectId}/${item.messageId}`,{method:'put',data:{tagIds:(item.tags||[]).filter(row=>row.id!==tag.id).map(row=>row.id)}}))}

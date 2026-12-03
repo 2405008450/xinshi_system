@@ -88,7 +88,7 @@ def text_value(item, key):
                 rows.extend(f"{row['direction']} {label} {row['currency']} {amount}/{row['unit']}" for label, amount in units)
         return '\n'.join(rows)
     if key == 'explanation':
-        return payload.get('explanation') or ''
+        return '\n'.join(filter(None,[payload.get('explanation'),(payload.get('settlement') or {}).get('customer_explanation')]))
     return item.get(key) or ''
 
 

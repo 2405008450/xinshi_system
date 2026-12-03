@@ -14,6 +14,9 @@
   </div>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(10)
@@ -24,6 +27,8 @@ import {openAnnotationWorkStatus} from '@/utils/annotationWorkStatus'
 const props=defineProps({group:{type:String,required:true}})
 const emit=defineEmits(['open-project','count-change'])
 const rows=ref([]),total=ref(0),page=ref(1),keyword=ref(''),loading=ref(false),ready=ref(true),error=ref('')
+useFilterSession("views/schedule/components/MyProjectTaskGroup.vue", { page, keyword })
+
 let timer,controller,sequence=0
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence;loading.value=true;error.value='';try{const result=await getMyProjectTasks({group:props.group,keyword:keyword.value,page:page.value,page_size:listPageSize.value},{signal:controller.signal});if(id!==sequence)return;rows.value=result.items;total.value=result.total;ready.value=result.ready;emit('count-change',result.total)}catch(err){if(id===sequence&&err.code!=='ERR_CANCELED')error.value=err.detail||'读取本人项目失败，请点击查询重试'}finally{if(id===sequence)loading.value=false}}
 function query(){clearTimeout(timer);page.value=1;load()}

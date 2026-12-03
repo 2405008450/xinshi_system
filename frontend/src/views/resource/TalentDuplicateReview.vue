@@ -143,10 +143,15 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const historyPageSize=ref(20)
 const pageSize=ref(20)
+useFilterSession("views/resource/TalentDuplicateReview.vue", { pageSize })
+
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -169,7 +174,11 @@ const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogF
 const canOperate = computed(() => isSuperAdmin())
 const agentBucketLabels = { all:'全部结果', high_same:'高置信度同一人', likely_same:'可能同一人，需复核', different:'疑似不同人，需复核', uncertain:'证据不足，二次核对', unreviewed:'未初筛／资料已变化' }
 const filters = reactive({ keyword: '', status: 'pending', agent_bucket: 'all' }), counts = ref({}), agentSummary = ref(null)
+useFilterSession("views/resource/TalentDuplicateReview.vue", { filters })
+
 const items = ref([]), total = ref(0), page = ref(1), loading = ref(false), ready = ref(true), pageError = ref('')
+useFilterSession("views/resource/TalentDuplicateReview.vue", { page })
+
 const nameMergeAvailable = ref(false)
 const originalDataAvailable = ref(false)
 const detail = ref(null), currentKey = ref(''), detailLoading = ref(false), detailError = ref(''), selectedIds = ref([]), differencesOnly = ref(true)

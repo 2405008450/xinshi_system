@@ -13,6 +13,9 @@
   </div>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { matchesSearch } from '@/utils/searchMatching'
 
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
@@ -34,6 +37,8 @@ const { setLayout } = useProjectChatDock()
 const { navigation, toggleRoot, cleanRoots } = useChatTopicNavigation()
 const roots = computed(() => orderedTopicRoots(topics.items, route.meta.chatContext))
 const menuVisible = ref(false), resultsVisible = ref(false), managerRef = ref(), selected = ref(), filter = ref('')
+useFilterSession("components/chat/ChatTopicNavigation.vue", { filter })
+
 watch(menuVisible, open => { if (!open) filter.value = '' })
 const activeId = computed(() => props.compact ? selected.value?.id : props.selectedId)
 function choose(row) {

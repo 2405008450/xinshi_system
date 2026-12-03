@@ -6,7 +6,7 @@
       <el-checkbox-group v-model="departmentDraft" class="department-picker-options" data-auto-draft="off"><el-checkbox v-for="department in departmentOptions" :key="department.id" :value="String(department.id)">{{department.name}}</el-checkbox></el-checkbox-group>
       <div class="department-picker-actions"><el-button @click="departmentPickerVisible=false">取消</el-button><el-button type="primary" @click="applyDepartments">确定</el-button></div>
     </el-popover><el-button link :loading="loading" @click="loadPersonnel">刷新</el-button></span></div>
-    <el-input v-model="keyword" clearable placeholder="搜索全体人员或部门" aria-label="搜索安排人员" />
+    <el-input v-model="keyword" clearable placeholder="搜索全体人员或部门" aria-label="搜索安排人员" /><el-button @click="resetRememberedFilters(['keyword','countFilter'])">重置</el-button>
     <template v-if="assignmentCounts"><el-select v-model="countFilter" multiple clearable collapse-tags collapse-tags-tooltip aria-label="筛选值班次数" placeholder="筛选值班次数"><el-option v-for="option in countDistribution" :key="option.count" :value="option.count" :label="`${option.count}次（${option.people}人）`" /></el-select><small>匹配 {{matchedPeopleCount}} 人 · 共 {{people.length}} 人；{{countDistribution.map(option=>`${option.count}次 ${option.people}人`).join('，')}}</small></template>
     <div class="personnel-controls">
       <el-radio-group v-model="viewMode" size="small" aria-label="人员显示方式"><el-radio-button value="departments">部门人员</el-radio-button><el-radio-button value="all">全体人员</el-radio-button></el-radio-group>
@@ -33,6 +33,9 @@
   </aside>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/ArrangementPersonnel.vue")
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,onMounted,ref,watch} from 'vue'
@@ -43,7 +46,11 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({modelValue:{type:Array,default:()=>[]},disabled:Boolean,monthly:Boolean,departmentVisibility:Boolean,schedulePeriod:{type:String,default:'本月'},assignedIds:{type:Array,default:()=>[]},assignmentCounts:{type:Object,default:null},defaultCollapsed:Boolean,directoryLoader:Function,availabilityLoader:Function})
 const emit=defineEmits(['update:modelValue'])
 const people=ref([]),departments=ref([]),keyword=ref(''),expanded=ref([]),ready=ref(null)
+useFilterSession("components/common/ArrangementPersonnel.vue", { keyword })
+
 const countFilter=ref([])
+useFilterSession("components/common/ArrangementPersonnel.vue", { countFilter })
+
 const countDistribution=computed(()=>dutyCountDistribution(people.value.filter(matchesPersonText),props.assignmentCounts||{}))
 const matchedPeopleCount=computed(()=>people.value.filter(matchesPerson).length)
 const loading=ref(false),directoryError=ref(''),serviceUnavailable=ref(false),viewMode=ref('departments')

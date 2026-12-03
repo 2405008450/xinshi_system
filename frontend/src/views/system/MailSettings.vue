@@ -82,6 +82,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -93,7 +95,9 @@ import { hasPermission } from '@/utils/permission'
 import { mailPolicyRules } from '@/utils/mailPolicyForm.js'
 
 const canWrite = hasPermission('system:mail_settings:write')
-const loading = ref(false); const activeTab = ref('groups'); const groupDialog = ref(false)
+const loading = ref(false); const activeTab = ref('groups');
+useFilterSession("views/system/MailSettings.vue", { activeTab })
+ const groupDialog = ref(false)
 const groups = ref([]); const users = ref([]); const dailyReportPolicies = ref([]); const mailStatus = reactive({})
 const projectTypes = [{value:'translation',label:'笔译项目'},{value:'interpretation',label:'口译项目'},{value:'annotation',label:'标注项目'},{value:'recruitment',label:'招聘项目'}]
 const policies = reactive(Object.fromEntries(projectTypes.map((item)=>[item.value,{to_group_ids:[],cc_group_ids:[]}])) )

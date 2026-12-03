@@ -15,6 +15,7 @@ from annotation_progress_time import business_now
 from interpretation_finance_schemas import StrictInput, InterpretationSettlement, InterpretationInvoice, SettlementAmountAdjustment
 import project_customer_finance as source
 from business_finance_payment import Registration, registration, apply_registration, history_snapshot
+from tax_prices import TaxPrices
 
 Module = source.Module
 router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
@@ -26,7 +27,7 @@ class Price(StrictInput):
     currency: str = Field(default='CNY', pattern=r'^[A-Z]{3}$')
     unit: str = Field(default='个', min_length=1, max_length=30)
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=4)
-    tax_prices: dict | None = None
+    tax_prices: TaxPrices | None = None
 
 
 class Write(StrictInput):
@@ -40,6 +41,14 @@ class Write(StrictInput):
     salary_period: Literal['monthly','annual'] | None = None
     salary_multiplier: Decimal | None = Field(default=None,ge=0,max_digits=14,decimal_places=6)
     payment_registration: Registration | None = None
+    aggregate_children: bool | None = None
+    aggregate_version: str | None = None
+
+
+class NotesWrite(StrictInput):
+    revision: int = Field(ge=0)
+    explanation: str | None = Field(default=None,max_length=5000)
+    customer_explanation: str | None = Field(default=None,max_length=5000)
 
 
 def latest(db, module, uid):
@@ -54,10 +63,10 @@ def initial(module, project):
     rates=[]
     if module == 'annotation':
         rates=[dict(direction=row['language_display'] or row['project_type'] or '标注', amount=row['amount'],
-                    currency=row['currency'], unit=row['unit'] or '个', quantity=None) for row in source.prices(project)]
+                    currency=row['currency'], unit=row['unit'] or '个', quantity=None,tax_prices=row.get('tax_prices')) for row in source.prices(project)]
     else:
         rates=[dict(direction=project.position_title or '招聘服务费', amount=str(project.service_fee_amount) if project.service_fee_type=='fixed' and project.service_fee_amount is not None else None,
-                    currency=project.service_fee_currency or 'CNY', unit='人', quantity=getattr(project,'headcount_min',None) if getattr(project,'headcount_min',None) is not None else getattr(project,'headcount_max',None))]
+                    currency=project.service_fee_currency or 'CNY', unit='人', quantity=getattr(project,'headcount_min',None) if getattr(project,'headcount_min',None) is not None else getattr(project,'headcount_max',None),tax_prices=source.tax_snapshot(project.tax_prices))]
     result=dict(revision=0, rates=rates, settlement=InterpretationSettlement().model_dump(mode='json'), settlement_adjustments=[], explanation='', salary_basis=None)
     if module=='recruitment':
         result.update(salary_pricing=project.service_fee_type!='fixed',salary_period='annual' if project.service_fee_type=='annual_salary_rate' else 'monthly',salary_multiplier=str(Decimal(str(project.service_fee_rate))/100) if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else str(project.service_fee_multiplier) if project.service_fee_multiplier is not None else None)
@@ -97,23 +106,41 @@ def normalized(module,project,payload):
         for row in result['rates']:
             row['amount']=str(Decimal(str(basis))*Decimal(str(factor))) if basis is not None and factor is not None else None
             row['unit']='人'
-            row['tax_prices']=None
     # 不把未填写的验收量/单价伪装为已确定的零。
     for row in result['rates']:
         basis=result['settlement'].get('tax_basis','legacy')
-        if basis!='legacy' and row.get('amount') is not None:
+        if basis!='legacy' and row.get('amount') is not None and row.get('tax_prices') is None:
             row['tax_prices']={'unit_price_'+basis:row['amount']}
     return result
 
 
 def totals(payload):
-    from interpretation_customer_finance import calculate
-    valid=deepcopy(payload);valid['rates']=[row for row in valid['rates'] if row.get('amount') is not None and row.get('quantity') is not None]
-    values=calculate(valid)
-    missing={row['currency'] for row in payload['rates'] if row.get('amount') is None or row.get('quantity') is None}
-    for key in ('totals','adjusted_totals','totals_excl_tax','totals_incl_tax'):
-        for currency in missing:values[key].pop(currency,None)
-    return values
+    result={}
+    for basis,key in [('legacy','totals'),('excl_tax','totals_excl_tax'),('incl_tax','totals_incl_tax')]:
+        values={};missing=set()
+        for row in payload.get('rates',[]):
+            currency=row['currency'];value=rate_amount(row,basis)
+            if value is None:missing.add(currency)
+            else:values[currency]=values.get(currency,Decimal(0))+value
+        for currency in missing:values.pop(currency,None)
+        result[key]={currency:format(value,'.2f') for currency,value in values.items()}
+        adjusted=dict(result[key]);prefix={'legacy':'legacy','excl_tax':'excl','incl_tax':'incl'}[basis]
+        for row in payload.get('settlement_adjustments',[]):
+            currency=row['currency'];manual=row.get(prefix+'_amount');discount=row.get(prefix+'_discount')
+            if manual is not None:adjusted[currency]=format(Decimal(str(manual)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP),'.2f')
+            elif discount is not None and currency in adjusted:adjusted[currency]=format((Decimal(adjusted[currency])*Decimal(str(discount))/100).quantize(Decimal('.01'),rounding=ROUND_HALF_UP),'.2f')
+        result['adjusted_totals' if basis=='legacy' else key]=adjusted
+    return result
+
+
+def rate_amount(row,basis):
+    prices=row.get('tax_prices') or {}
+    value=prices.get('total_'+basis) if basis!='legacy' else None
+    unit=row.get('amount') if basis=='legacy' else prices.get('unit_price_'+basis)
+    if value is None:
+        if unit is None or row.get('quantity') is None:return None
+        value=Decimal(str(unit))*Decimal(str(row['quantity']))
+    return Decimal(str(value)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
 
 
 def records(db,module,projects):
@@ -126,12 +153,11 @@ def records(db,module,projects):
     return {item.id:SimpleNamespace(payload=subject_defaults(db,item,deepcopy(values.get(item.id) or initial(module,item))),revision=(values.get(item.id) or {}).get('revision',0)) for item in projects}
 
 
-def context(db,module,project,payload=None,stored=None):
+def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
     stored=stored or record(db,module,project.id)
     payload=payload or stored.payload
-    if module == 'annotation':
-        payload=deepcopy(payload)
-        payload['payment_registration']=registration(payload)
+    payload=deepcopy(payload)
+    payload['payment_registration']=registration(payload)
     actual=normalized(module,project,payload)
     amounts=totals(actual)
     client=project.client or (project.sub_client.parent_client if project.sub_client else None)
@@ -139,17 +165,21 @@ def context(db,module,project,payload=None,stored=None):
     billing=amounts['adjusted_totals' if kind=='legacy' else 'totals_'+kind]
     received={}
     for entry in payload['settlement'].get('payments',[]):received[entry['currency']]=received.get(entry['currency'],Decimal(0))+Decimal(str(entry['amount']))
-    return dict(id=str(project.id),module=module,order_no=project.order_no,project_name=project.project_name,
+    value=dict(id=str(project.id),module=module,order_no=project.order_no,project_name=project.project_name,
                 client_id=str(client.id) if client else None,sub_client_id=str(project.sub_client_id) if project.sub_client_id else None,
-                client_name=(client.client_short_name or client.client_name) if client else '-',client_manager_name=project.client_manager_name,
+                client_name=(client.client_short_name or client.client_name) if client else '-',client_full_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',sub_client_name=(project.sub_client.client_short_name or project.sub_client.client_name) if project.sub_client else '',client_manager_name=project.client_manager_name,
                 project_status=project.project_status,billing_month=month(project,payload),settlement_mode=payload['settlement']['payment_method'],
-                revision=stored.revision,payload=payload,source_price=source.snapshot(module,project),
+                revision=stored.revision,payload=payload,price_lines=actual['rates'],amount_currencies=sorted({rate['currency'] for rate in actual['rates']}|{row['currency'] for row in payload.get('settlement_adjustments',[])}),source_price=source.snapshot(module,project),
                 service_fee_type=getattr(project,'service_fee_type',None),service_fee_rate=str(project.service_fee_rate) if getattr(project,'service_fee_rate',None) is not None else None,
                 service_fee_multiplier=str(project.service_fee_multiplier) if getattr(project,'service_fee_multiplier',None) is not None else None,
                 position_title=getattr(project,'position_title',None),**amounts,billing_totals=billing,
                 headcount_min=getattr(project,'headcount_min',None),headcount_max=getattr(project,'headcount_max',None),
                 received_totals={code:format(value,'.2f') for code,value in received.items()},
                 payment_difference={code:format(received.get(code,Decimal(0))-Decimal(value),'.2f') for code,value in billing.items()})
+    if module=='annotation':
+        from business_finance_hierarchy import attach
+        attach(db,project,value,_ancestors or set())
+    return value
 
 
 def append(db,module,project,payload,user):
@@ -178,6 +208,9 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     if client_manager:
         from search_matching import matches_keywords
         projects=[row for row in projects if matches_keywords(row.client_manager_name or '',client_manager)]
+    if module=='annotation':
+        from business_finance_hierarchy import display_roots
+        projects=display_roots(db,projects)
     selected=projects[skip:skip+limit];saved=records(db,module,selected)
     return dict(items=[context(db,module,project,stored=saved[project.id]) for project in selected],total=len(projects))
 
@@ -193,12 +226,14 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
     project=source.owner(db,module,uid,True);previous=record(db,module,uid)
     if data.revision!=previous.revision:raise HTTPException(409,'财务数据已更新，请重新加载')
-    payload=data.model_dump(mode='json');payload['invoice']=previous.payload.get('invoice',{})
+    if module=='annotation' and data.aggregate_version is not None:
+        if context(db,module,project)['aggregate_version']!=data.aggregate_version:raise HTTPException(409,'子订单财务已变化，请重新加载母订单后保存')
+    payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
     if data.payment_registration is not None:
-        if module != 'annotation':raise HTTPException(422,'该付款表单仅用于标注项目')
         amounts=totals(normalized(module,project,payload))
         basis=payload['settlement'].get('tax_basis','legacy')
-        apply_registration(payload,amounts['adjusted_totals' if basis=='legacy' else 'totals_'+basis])
+        payable=context(db,module,project,payload)['billing_totals'] if module=='annotation' else amounts['adjusted_totals' if basis=='legacy' else 'totals_'+basis]
+        apply_registration(payload,payable)
     elif previous.payload.get('payment_registration') is not None:
         # 旧窗口不能覆盖新表单登记的付款。
         payload['payment_registration']=previous.payload['payment_registration']
@@ -210,6 +245,50 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
         promote_payment_proofs(db,payload['payment_registration'])
     append(db,module,project,payload,user);db.commit()
     return context(db,module,project)
+
+
+class SettlementWrite(StrictInput):
+    revision: int = Field(ge=0)
+    payment_method: Literal['individual','monthly','sub_client','special']
+
+
+@router.patch('/{module}/project/{uid}/settlement')
+def save_settlement(module:Module,uid:UUID,data:SettlementWrite,db=Depends(get_db),user=Depends(source.access)):
+    from permission_service import user_has_permission
+    if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
+    project=source.owner(db,module,uid,True);previous=record(db,module,uid)
+    if previous.revision!=data.revision:raise HTTPException(409,'财务数据已更新，请重新加载')
+    if module=='annotation' and context(db,module,project).get('billed_by_parent'):raise HTTPException(422,'子订单随母订单结算，请在母订单调整结算模式')
+    if data.payment_method=='sub_client' and not project.sub_client_id:raise HTTPException(422,'请先关联子客户')
+    payload=deepcopy(previous.payload);payload['settlement']['payment_method']=data.payment_method
+    append(db,module,project,payload,user);db.commit()
+    return context(db,module,project)
+
+
+@router.patch('/{module}/project/{uid}/notes')
+def save_notes(module:Module,uid:UUID,data:NotesWrite,db=Depends(get_db),user=Depends(source.access)):
+    from permission_service import user_has_permission
+    if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
+    fields=data.model_fields_set-{'revision'}
+    if not fields or any(getattr(data,key) is None for key in fields):raise HTTPException(422,'请选择需要保存的说明字段，清空时提交空文本')
+    project=source.owner(db,module,uid,True);row=record(db,module,uid)
+    if data.revision!=row.revision:raise HTTPException(409,'财务数据已更新，请重新加载后编辑说明')
+    payload=deepcopy(row.payload)
+    if 'explanation' in fields:payload['explanation']=data.explanation
+    if 'customer_explanation' in fields:payload.setdefault('settlement',{})['customer_explanation']=data.customer_explanation
+    if payload!=row.payload:append(db,module,project,payload,user)
+    db.commit()
+    return context(db,module,project)
+
+
+@router.get('/{module}/project/{uid}/history')
+def price_history(module:Module,uid:UUID,page:int=Query(1,ge=1),page_size:int=Query(10,ge=1,le=100),db=Depends(get_db),user=Depends(source.access)):
+    from chat_time import api_time
+    source.owner(db,module,uid)
+    query=db.query(source.ProjectCustomerFinanceHistory).filter_by(module=module,project_id=uid).filter(source.ProjectCustomerFinanceHistory.after['_ledger'].as_string().is_not(None))
+    total=query.count()
+    rows=query.order_by(source.ProjectCustomerFinanceHistory.created_at.desc(),source.ProjectCustomerFinanceHistory.id.desc()).offset((page-1)*page_size).limit(page_size).all()
+    return dict(total=total,items=[api_time(dict(id=str(row.id),revision=row.after['_ledger']['revision'],actor_name=row.actor_name,created_at=row.created_at,before=row.before.get('_ledger',{}),after=row.after['_ledger'])) for row in rows])
 
 
 @router.get('/{module}/project/{uid}/payment-history')
@@ -235,19 +314,30 @@ def invoice_values(payload,mode):
     return values
 
 
+def invoice_pricing(item):
+    currencies=set(item['adjusted_totals'])|set(item['totals_excl_tax'])|set(item['totals_incl_tax'])
+    return dict(rates=[] if item.get('price_aggregate') else item['price_lines'],
+                settlement_adjustments=item['payload'].get('settlement_adjustments',[]),
+                adjusted_totals=[dict(currency=code,amount=item['adjusted_totals'].get(code),tax_prices=dict(total_excl_tax=item['totals_excl_tax'].get(code),total_incl_tax=item['totals_incl_tax'].get(code))) for code in sorted(currencies)],
+                explanation='母订单按子订单汇总，母单原收费不重复计入。' if item.get('price_aggregate') else '')
+
+
 def invoice_scope(db,module,uid):
     project=source.owner(db,module,uid);anchor=context(db,module,project);mode=anchor['settlement_mode']
+    if module=='annotation' and anchor.get('billing_root_id')!=str(uid):
+        uid=UUID(anchor['billing_root_id']);project=source.owner(db,module,uid);anchor=context(db,module,project);mode=anchor['settlement_mode']
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).filter(func.coalesce(model.client_id,SubClient.parent_client_id)==UUID(anchor['client_id'])) if anchor['client_id'] else source.project_query(db,module).filter(model.id==uid)
     projects=query.order_by(model.order_no).all();saved=records(db,module,projects)
     rows=[context(db,module,item,stored=saved[item.id]) for item in projects]
-    rows=[item for item in rows if (item['id']==str(uid) if mode in ('individual','special') else item['settlement_mode']==mode and item['billing_month']==anchor['billing_month'] and (mode!='sub_client' or item['sub_client_id']==anchor['sub_client_id']))]
-    items=[dict(id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**invoice_values(item['payload'],item['settlement_mode'])) for item in rows]
+    rows=[item for item in rows if not item.get('billed_by_parent') and (item['id']==str(uid) if mode in ('individual','special') else item['settlement_mode']==mode and item['billing_month']==anchor['billing_month'] and (mode!='sub_client' or item['sub_client_id']==anchor['sub_client_id']))]
+    items=[dict(id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_id=item['client_id'],sub_client_id=item['sub_client_id'],revision=item['revision'],required=item['payload']['settlement']['invoice_required'],pricing=invoice_pricing(item),totals=item['totals_incl_tax'],invoice_status=item['payload'].get('invoice',{}).get('invoice_status','unissued'),proofs=item['payload'].get('invoice',{}).get('proofs',''),**invoice_values(item['payload'],item['settlement_mode'])) for item in rows]
     total={}
     for item in items:
         if item['required']:
             for code,value in item['totals'].items():total[code]=total.get(code,Decimal(0))+Decimal(value)
-    return dict(mode=mode,month=anchor['billing_month'],client_name=anchor['client_name'],items=items,totals={code:format(value,'.2f') for code,value in total.items()})
+    missing={code for item in rows if item['payload']['settlement']['invoice_required'] for code in item['amount_currencies'] if code not in item['totals_incl_tax']}
+    return dict(mode=mode,month=anchor['billing_month'],client_name=anchor['client_name'],items=items,pending_currencies=sorted(missing),totals={code:format(value,'.2f') for code,value in total.items() if code not in missing})
 
 
 @router.get('/{module}/project/{uid}/invoice')
@@ -266,6 +356,7 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
     from statement_special_documents import validate_invoice_proofs
     validate_invoice_proofs(db,data.proofs)
     project=source.owner(db,module,uid,True);row=record(db,module,uid)
+    if module=='annotation' and context(db,module,project).get('billed_by_parent'):raise HTTPException(422,'该子订单随母订单结算，请从母订单发票窗口维护')
     if row.revision!=data.revision:raise HTTPException(409,'发票已变化，请重新加载')
     row.payload['invoice']=data.model_dump(mode='json',exclude={'revision'});append(db,module,project,row.payload,user);db.commit()
     return next(item for item in invoice_scope(db,module,uid)['items'] if item['id']==str(uid))
@@ -295,8 +386,9 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
         row=saved.get(project.id)
         item=oral.finance_context('project',project,True,row) if module=='interpretation' else context(db,module,project,stored=row)
         result.append(item)
-    if module=='interpretation':
-        from interpretation_board_payments import ledger_units
-        units,covered=ledger_units(db,result)
-        return {'items':result,'units':units,'covered_project_ids':covered}
-    return {'items':result}
+    from interpretation_board_payments import ledger_units
+    units,covered=ledger_units(db,result,module)
+    return {'items':result,'units':units,'covered_project_ids':covered}
+
+from business_document_workspace import router as document_workspace_router
+router.include_router(document_workspace_router)

@@ -355,6 +355,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
@@ -388,6 +391,8 @@ const currentEntityType = ref('project')
 const currentSubOrder = ref(null)
 const currentEntityKey = ref('')
 const activeTab = ref('my_tasks')
+useFilterSession("views/project/translation/TranslationProjects.vue", { activeTab })
+
 const chatDrawerVisible = ref(false)
 const stageCardRef = ref(null)
 
@@ -447,6 +452,8 @@ const {
   projectList,
   mixedEntityList
 })
+useFilterSession("views/project/translation/TranslationProjects.vue", { entityPickerFilters })
+
 
 const workflowState = computed(() => getWorkflowState(currentEntityType.value, currentProjectId.value) || {})
 
@@ -504,6 +511,8 @@ const logFilters = reactive({
   operator: '',
   dateRange: []
 })
+useFilterSession("views/project/translation/TranslationProjects.vue", { logFilters })
+
 
 const logStageOptions = computed(() => {
   const seen = new Set()

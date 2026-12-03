@@ -65,6 +65,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -83,6 +86,8 @@ const statusOptions = [
   { value: 'unconfirmed', label: '未反馈', type: 'warning' }
 ]
 const filters = reactive({ direction: '', status: '', keyword: '' })
+useFilterSession("views/schedule/components/TranslatorSchedulePanel.vue", { filters })
+
 const loading = ref(false)
 const saving = ref(false)
 const translators = ref([])

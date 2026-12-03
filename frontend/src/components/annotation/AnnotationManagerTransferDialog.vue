@@ -154,6 +154,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -178,6 +180,8 @@ const formRef = ref(null)
 const previewTableRef = ref(null)
 const changeLogRef = ref(null)
 const activeTab = ref('history')
+useFilterSession("components/annotation/AnnotationManagerTransferDialog.vue", { activeTab })
+
 const optionsLoading = ref(false)
 const previewLoading = ref(false)
 const submitting = ref(false)

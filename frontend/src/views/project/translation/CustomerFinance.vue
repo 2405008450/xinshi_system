@@ -582,6 +582,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize=ref(10)
@@ -821,6 +824,8 @@ function openInvoiceStatement(row){
   openStandardStatement({...context,period:board?.periodNumber??period,boardId:board?.boardId})
 }
 const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:[],paymentMethod:'',billingPeriod:undefined,pricingMode:'',client:'',subClient:'',month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
+useFilterSession("views/project/translation/CustomerFinance.vue", { page })
+
 const statementBoardOptions=ref([])
 const subtotalPageSize = ref(10)
 const subtotalPage = ref(1)
@@ -835,6 +840,8 @@ watch(subtotalPageCount, count => {
 const appliedBillingMonth=ref(filters.month)
 const clientFilterOptions=ref([]),directionFilterOptions=ref([])
 Object.assign(filters,{clientShortName:'',languagePair:''})
+useFilterSession("views/project/translation/CustomerFinance.vue", { filters })
+
 const headerFilterDefinitions={
   ...(!props.statementClientView?{
     clientShortName:{key:'clientShortName',label:'客户简称',type:'select',multiple:false,options:()=>clientFilterOptions.value},
@@ -954,6 +961,7 @@ const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('use
 const defaultManagerScope=()=>props.clientScope?'all':'self'
 const managerPicker=ref()
 const managerScope=ref(defaultManagerScope()),managerDraftScope=ref(defaultManagerScope()),managerIds=ref([]),managerDraftIds=ref([]),managerPickerVisible=ref(false),managerNames=ref({})
+useFilterSession('views/project/translation/CustomerFinance.vue', { managerScope, managerIds, managerNames })
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`]))}}
 const managerLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
 const activeManagerQuery = computed(() => ({

@@ -5,7 +5,7 @@
       <div class="chat-topic-search-controls">
         <el-input v-model="keyword" clearable placeholder="搜索主题下的消息内容" @keyup.enter="query" />
         <el-select popper-class="chat-topic-select-popper" v-if="allAllowed" v-model="scope" aria-label="主题检索范围" @change="query"><el-option label="当前会话" value="current" :disabled="!projectId" /><el-option label="全部可访问会话" value="all" /></el-select>
-        <el-button @click="query">查询</el-button>
+        <el-button @click="query">查询</el-button><el-button @click="resetRememberedFilters(); query()">重置</el-button>
       </div>
       <CollapsibleHint><p class="chat-topic-search-hint">{{ scope === 'all' ? '全部可访问会话' : '当前会话' }} · 共 {{ total }} 条消息</p></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button text @click="query">重试</el-button></el-alert>
@@ -24,6 +24,10 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatTopicResults.vue")
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { ref, watch, onBeforeUnmount } from 'vue'
@@ -35,6 +39,8 @@ const props = defineProps({ topic: Object, active: Boolean, allAllowed: Boolean,
 const emit = defineEmits(['locate'])
 const { openChat } = useProjectChatDock()
 const keyword = ref(''), scope = ref('all'), items = ref([]), total = ref(0), nextBefore = ref(null), loading = ref(false), error = ref('')
+useFilterSession("components/chat/ChatTopicResults.vue", { keyword, scope })
+
 let controller, generation = 0, timer
 async function load(append = false) {
   clearTimeout(timer); controller?.abort(); const seq = ++generation

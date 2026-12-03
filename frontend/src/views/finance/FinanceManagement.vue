@@ -375,6 +375,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { ref, reactive, onMounted } from 'vue'
 import { Delete, View } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -394,7 +397,11 @@ import {
 const loading = ref(false)
 const tableData = ref([])
 const pagination = reactive({ page: 1, limit: 20, total: 0 })
+useFilterSession("views/finance/FinanceManagement.vue", { pagination })
+
 const filters = reactive({ order_no: '', project_name: '', invoice_status: '' })
+useFilterSession("views/finance/FinanceManagement.vue", { filters })
+
 
 const userList = ref([])
 const projectList = ref([])

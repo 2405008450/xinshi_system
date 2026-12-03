@@ -19,6 +19,9 @@
   </el-card>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {ref,reactive,computed,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
@@ -34,6 +37,8 @@ import {useBatchDelete} from '@/composables/useBatchDelete'
 import {getRecruitmentRequirements,getRecruitmentProcess,createRecruitmentProcess,updateRecruitmentProcess,deleteRecruitmentProcess} from '@/api/hrRecruitment'
 import {formatBusinessDateTime,businessDateTimeInputValue} from '@/utils/dateTime'
 const props=defineProps({requirementVersion:Number}),items=ref([]),keyword=ref(''),loading=ref(false),error=ref(''),tableRef=ref(),pagination=reactive({page:1,limit:20,total:0}),visible=ref(false),target=ref(null),saving=ref(false),saveError=ref(''),formRef=ref(),options=ref([]),optionsLoading=ref(false)
+useFilterSession("views/hr/RecruitmentProcess.vue", { keyword, pagination })
+
 const columns=[{key:'demand_no',label:'需求编号'},{key:'recruitment_city',label:'招聘城市'},{key:'position',label:'招聘岗位'},{key:'applicant_name',label:'应聘人'},{key:'first_interview',label:'一面与时间'},{key:'second_interview',label:'二面与时间'},{key:'willingness',label:'入职意愿'},{key:'onboarding_date',label:'入职时间'},{key:'actual_onboarded',label:'是否入职（预留）'},{key:'first_result',label:'一面结果'},{key:'second_result',label:'二面结果'},{key:'willingness_reason',label:'放弃原因'}]
 const {selectedKeys:columnKeys,isVisible,reset:resetColumns}=useTableColumns('hr-recruitment-process',columns,columns.slice(0,9).map(row=>row.key))
 const empty=()=>({requirement_id:'',applicant_name:'',first_interview_at:null,first_interview_done:false,first_result:'',second_interview_at:null,second_interview_done:false,second_result:'',willingness:'',willingness_reason:'',onboarding_date:null})

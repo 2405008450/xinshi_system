@@ -1,7 +1,7 @@
 // 单价仅在对外展示时四舍五入，不改变原始单价和金额计算。
 export function statementTaxLabel(statement){
   const labels=new Set((statement.rows||[]).map(row=>row.unit_label).filter(Boolean))
-  if(statement.module==='interpretation')return labels.size>1?'税口径按项目':[...labels][0]||''
+  if(['interpretation','annotation','recruitment'].includes(statement.module))return labels.size>1?'税口径按项目':[...labels][0]||''
   const taxLabels=[...labels].filter(label=>['含税','不含税'].includes(label))
   return taxLabels.length>1?'含税／不含税（按项目）':statement.tax_included?'含税':'不含税'
 }

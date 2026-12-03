@@ -135,6 +135,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Folder, Plus } from '@element-plus/icons-vue'
@@ -152,6 +155,8 @@ const pagination = reactive({
   limit: 10,
   total: 0
 })
+useFilterSession("views/project/Projects.vue", { pagination })
+
 
 const form = reactive({
   id: null,
@@ -176,6 +181,8 @@ const searchForm = reactive({
   project_no: '',
   client_name: ''
 })
+useFilterSession("views/project/Projects.vue", { searchForm })
+
 
 const handleSearch = () => {
   pagination.page = 1

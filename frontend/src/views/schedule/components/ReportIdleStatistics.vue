@@ -5,7 +5,7 @@
         <el-radio-button value="day">每日</el-radio-button>
         <el-radio-button value="week">每周</el-radio-button>
         <el-radio-button value="month">每月</el-radio-button>
-      </el-radio-group>
+      </el-radio-group><el-button @click="resetRememberedFilters(['period','anchor','page','pageSize']); query('')">重置</el-button>
       <el-date-picker v-model="anchor" :type="period === 'month' ? 'month' : 'date'" value-format="YYYY-MM-DD"
         :clearable="false" aria-label="空闲时间统计日期" @change="query" />
       <el-button @click="load">刷新统计</el-button>
@@ -48,6 +48,10 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/schedule/components/ReportIdleStatistics.vue")
+
+
 import DepartmentPagedList from '@/components/common/DepartmentPagedList.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getReportIdleStatistics } from '@/api/tasks'
@@ -56,9 +60,17 @@ import { subscribe } from '@/utils/realtimeSocket'
 
 const props = defineProps({ departmentId: String, keyword: String, senderId: String })
 const period = ref('day')
+useFilterSession("views/schedule/components/ReportIdleStatistics.vue", { period })
+
 const anchor = ref(reportBusinessDate())
+useFilterSession("views/schedule/components/ReportIdleStatistics.vue", { anchor })
+
 const page = ref(1)
+useFilterSession("views/schedule/components/ReportIdleStatistics.vue", { page })
+
 const pageSize = ref(20)
+useFilterSession("views/schedule/components/ReportIdleStatistics.vue", { pageSize })
+
 const result = ref(null)
 const loading = ref(false)
 const error = ref('')

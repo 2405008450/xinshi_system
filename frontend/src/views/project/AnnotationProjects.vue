@@ -619,6 +619,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import ProjectBasicsHelp from '@/components/common/ProjectBasicsHelp.vue'
@@ -746,6 +749,8 @@ const canViewAccounts = hasPermission(['annotation_accounts:read', 'annotation_a
 const childCreateSplit = ref(false)
 const childCreateVisible = ref(false), childCreateParent = ref(null), childCreateSingle = ref(false), childRevision = ref(0), editorTab = ref('form')
 const parentFilterId = ref(''), parentFilterOptions = ref([])
+useFilterSession("views/project/AnnotationProjects.vue", { parentFilterId })
+
 let parentFilterController, parentFilterRequestId = 0
 const supportsGrandchildOrders = ref(false), capabilitiesLoaded = ref(false)
 const effectiveOrderScope = computed(()=>props.orderScope === 'child' ? (supportsGrandchildOrders.value && (props.embedded ? props.childOrderScope : route.query.orderScope) === 'grandchild' ? 'grandchild' : 'child') : props.orderScope)
@@ -977,6 +982,8 @@ const languageReserveById=reactive({}), languageReserveLoading=ref(false), langu
 const projectStatusSavingIds=ref(new Set())
 const prioritySavingIds=ref(new Set())
 const detailCache=reactive({}), statusHistoryCache=reactive({}), assignmentCustomFields=ref([]), pagination=reactive({page:1,limit:10,total:0})
+useFilterSession("views/project/AnnotationProjects.vue", { pagination })
+
 const progressComparisonRef=ref()
 const progressVisible=ref(false), progressLoading=ref(false), progressRows=ref([]), activeProgressProject=ref(null), progressDialogTab=ref('progress')
 const separateChatOpened = computed(() => chatDockState.windows.some(item => item.projectType === 'annotation' && item.projectId === String(activeProgressProject.value?.id)))
@@ -999,6 +1006,7 @@ const progressStatusOptions=computed(()=>{const reached=new Set(progressGroups.v
 const availableEntryStatusOptions=computed(()=>statusOptions)
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:projectTableRef,pagination,deleteRow:(row)=>annotationApi.deleteAnnotationProject(row.id),getLabel:(row)=>row.orderNo||row.projectName,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'标注项目'})
 const searchForm=reactive({keyword:'',projectStatus:'',projectType:'',languageId:'',clientManagerId:'',dispatchedRange:[],submittedRange:[],clientSelection:'',assigneePersonId:'',createdRange:[],consultationRange:[],confirmationRange:[]})
+
 let requestController, requestId=0, languageReserveRequestId=0, searchTimer
 let autoNameTimer
 const nameManuallyEdited=ref(false)
@@ -1010,6 +1018,7 @@ const localDateTimeValue=businessDateTimeInputValue
 
 const projectNameDate=()=>{const matched=String(form.orderNo||'').match(/^AP-(\d{2})(\d{2})(\d{2})-\d+$/);return matched?`20${matched[1]}-${matched[2]}-${matched[3]}`:today()}
 const supportsRegionFilters=ref(false)
+
 const supportsLanguageRegions=ref(false)
 const emptyLanguageItem=()=>({mode:'single',sourceLanguageId:'',targetLanguageId:'',regions:[]})
 const emptyForm=()=>({...emptyProjectContactDetails(),areaId:null,orderLevel:0,parentProjectId:null,inheritanceOverrides:null,restoreInheritance:[],id:'',orderNo:'',projectName:'',projectTypes:[],taskDescription:'',taskImageUploadIds:[],clientId:'',subClientId:'',parentClientShortName:'',subClientName:'',clientShortName:'',clientCode:'',clientFullName:'',managerContact:'',contactName:'',customerOrderNo:'',subjectPrefix:'',emailSubjectPreview:'',projectStatus:'trial_preparation',priority:'medium',statusEffectiveOn:localDateTimeValue(),languageRegion:'',customValues:{},potentialDemand:'',projectPath:'',quotationPath:'',contractPath:'',taskDispatchedAt:'',taskSubmittedAt:'',taskSubmittedAtPending:false,clientManagerId:localStorage.getItem('user_id')||'',languageItems:[emptyLanguageItem()],priceItems:[],assignees:[],roleAssignments:[]})
@@ -1076,6 +1085,8 @@ const regionFilterKeys=['regionCity','regionDistrict','regionStreet','languageRe
 const regionFilterDefinition=computed(()=>({key:'regionSummary',label:'地区',type:'group',headerWidth:320,fields:annotationFilterFields.value.filter(item=>regionFilterKeys.includes(item.key))}))
 const annotationAdvancedFilterFields=computed(()=>annotationFilterFields.value.filter((item)=>!['projectStatus',...regionFilterKeys].includes(item.key)))
 Object.assign(searchForm,createFilterModel(baseAnnotationFilterFields),{keyword:''})
+useFilterSession("views/project/AnnotationProjects.vue", { searchForm })
+
 const ensureDynamicFilterModel=()=>annotationFilterFields.value.forEach((field)=>{if(!(field.key in searchForm))searchForm[field.key]=createFilterModel([field])[field.key]})
 const advancedCount=computed(()=>{ensureDynamicFilterModel();return countActiveFilters(searchForm,annotationAdvancedFilterFields.value)})
 const headerFilterDefinition=(key)=>{

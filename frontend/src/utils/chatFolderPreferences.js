@@ -16,3 +16,23 @@ export function projectDateFolders(rows,days,now=Date.now()){
  const dated=rows.map(row=>({row,stamp:folderDateStamp(row)})).filter(item=>item.stamp!==null).sort((a,b)=>b.stamp-a.stamp||String(a.row.id).localeCompare(String(b.row.id)))
  return {other:rows.filter(row=>folderDateStamp(row)===null),recent:dated.filter(item=>item.stamp>=cutoff).map(item=>item.row),older:dated.filter(item=>item.stamp<cutoff).map(item=>item.row)}
 }
+
+// 月份来源于目录标注的业务日期；每月独立保留最新 N 个日期目录。
+export const projectMonthFolderId=(rootId,month)=>`project-month:${rootId}:${month}`
+export function projectMonthFolders(rows,days){
+ const groups=new Map(),other=[]
+ for(const row of rows){
+  const stamp=folderDateStamp(row)
+  if(stamp===null){other.push(row);continue}
+  const month=new Date(stamp).toISOString().slice(0,7).replace('-','')
+  if(!groups.has(month))groups.set(month,[])
+  groups.get(month).push({row,stamp})
+ }
+ const months=[...groups].sort(([a],[b])=>b.localeCompare(a)).map(([month,entries])=>{
+  const dates=entries.sort((a,b)=>b.stamp-a.stamp||String(a.row.id).localeCompare(String(b.row.id))).map(item=>item.row)
+  // 同一天存在多个目录时一同展示，不把同一天分到折叠区。
+  const stamps=[...new Set(entries.map(item=>item.stamp))],visible=new Set(stamps.slice(0,normalizeFolderDays(days)))
+  return {month,name:month.slice(2),dates,recent:dates.filter(row=>visible.has(folderDateStamp(row))),older:dates.filter(row=>!visible.has(folderDateStamp(row)))}
+ })
+ return {other,recent:months.slice(0,2),older:months.slice(2),months}
+}

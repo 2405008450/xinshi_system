@@ -3,7 +3,7 @@
     <DevelopmentDemandPanel ref="demandRef" @saved="saved" @changed="load(false)" />
     <div class="development-filters search-bar">
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" @change="query" />
-      <el-button type="primary" @click="query">查询</el-button><el-button @click="selectTomorrow">明天</el-button>
+      <el-button type="primary" @click="query">查询</el-button><el-button @click="resetRememberedFilters(); query()">重置</el-button><el-button @click="selectTomorrow">明天</el-button>
       <template v-if="options.can_delegate"><el-date-picker v-model="editDate" value-format="YYYY-MM-DD" :clearable="false" aria-label="新增或编辑安排日期" /><el-button @click="openDate">明天/第二天</el-button><el-button @click="carry">沿用最近一次安排</el-button><el-button @click="emit('add-platform')">增加平台</el-button></template>
       <div class="arrangement-date-settings"><el-popover v-model:visible="dateSettingsVisible" trigger="click" placement="bottom-end" :width="320" @show="draftDateOffset=defaultDateOffset">
         <template #reference><el-button>设置</el-button></template>
@@ -55,6 +55,10 @@
   </div>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/resource/components/DevelopmentArrangementPanel.vue")
+
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { developmentApi as api } from '@/api/resourceDevelopment'
@@ -67,7 +71,11 @@ import { arrangementDateChoices,arrangementDatePreferenceKey,readArrangementDate
 const props = defineProps({ options: { type: Object, required: true } }), emit = defineEmits(['add-platform'])
 const defaultDateOffset=ref(readArrangementDateOffset(localStorage,props.options.user_id)),draftDateOffset=ref(defaultDateOffset.value),dateSettingsVisible=ref(false)
 const initialDate=arrangementDefaultDate(defaultDateOffset.value),range=ref([initialDate,initialDate]),editDate=ref(initialDate)
+useFilterSession("views/resource/components/DevelopmentArrangementPanel.vue", { range })
+
 const days = ref([]), total = ref(0), page = ref(1), pageSize=ref(20), loading = ref(false), completing = ref(false), editorRef = ref()
+useFilterSession("views/resource/components/DevelopmentArrangementPanel.vue", { page, pageSize })
+
 const expandedDates = ref([]), demandRef = ref()
 let controller, sequence = 0
 const displayDays = computed(() => days.value.map(day => ({ ...day, rows: arrangementTableRows(groupArrangementAccounts(props.options, day.cells, { includePlaceholders: true })) })))

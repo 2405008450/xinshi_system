@@ -36,6 +36,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import {useChatDraft} from '@/composables/useChatDraft'
 import ChatRecalledMessage from './ChatRecalledMessage.vue'
 import { useRecalledMessageDrafts } from '@/composables/useRecalledMessageDrafts'
@@ -91,8 +94,14 @@ function openMessageReferences(message,event){if(message.reply||messageInteracti
 const loading = ref(false), loadingEarlier = ref(false), hasEarlier = ref(false), storageReady = ref(false)
 const error = ref(''), sendError = ref(''), sending = ref(false), retryPayload = ref(null), pendingNew = ref(false)
 const searchOpen = ref(false), keyword = ref(''), favoritesOnly=ref(false)
+useFilterSession("components/chat/DiscussionConversation.vue", { keyword, favoritesOnly })
+
 const searchFormats=ref([])
+useFilterSession("components/chat/DiscussionConversation.vue", { searchFormats })
+
 const searchKind=ref('all'),searchSender=ref(''),searchDates=ref([]),searchSenders=ref([]),loadingSearchSenders=ref(false)
+useFilterSession("components/chat/DiscussionConversation.vue", { searchKind, searchSender, searchDates })
+
 const searchFiltering=computed(()=>!!keyword.value.trim()||favoritesOnly.value||searchKind.value!=='all'||!!searchSender.value||searchDates.value.length>0||searchFormats.value.length>0)
 function searchParams(){return {keyword:keyword.value.trim(),favorites_only:favoritesOnly.value||undefined,kind:searchKind.value,format_filters:searchFormats.value.join(',')||undefined,
   sender_user_id:searchSender.value||undefined,start_date:searchDates.value[0]||undefined,end_date:searchDates.value[1]||undefined}}

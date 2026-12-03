@@ -7,6 +7,8 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 const listPageSize = ref(10)
 import {onMounted,onBeforeUnmount,ref} from 'vue'
 import {watch} from 'vue'
@@ -15,6 +17,8 @@ import {getMeetingTasks,updateMeetingTask} from '@/api/meetings'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 const props=defineProps({category:{type:String,required:true}})
 const rows=ref([]),total=ref(0),page=ref(1),keyword=ref(''),loading=ref(false),error=ref(''),saving=ref(false),clock=ref(Date.now())
+useFilterSession("components/meetings/MeetingAssignedTasks.vue", { page, keyword })
+
 const labels={pending:'待进行',in_progress:'进行中',completed:'已完成'}
 let controller,sequence=0,timer
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence;loading.value=true;error.value='';clock.value=Date.now();try{const result=await getMeetingTasks({category:props.category,keyword:keyword.value,page:page.value,page_size:listPageSize.value},controller.signal);if(id===sequence){rows.value=result.items;total.value=result.total}}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'会议任务读取失败'}finally{if(id===sequence)loading.value=false}}

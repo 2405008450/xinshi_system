@@ -12,6 +12,9 @@
  <DraggableFormDialog v-model="help" title="简历处理帮助" width="min(1120px, calc(100vw - 32px))" top="5vh" class="resume-help-dialog" append-to-body><ProjectOperationHelp title="简历处理帮助" module-label="简历处理" updated-at="2026-11-30" :sections="resumeWorkflowHelp"/><template #footer><el-button @click="help=false">关闭</el-button></template></DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import ProjectOperationHelp from '@/components/common/ProjectOperationHelp.vue'
 import {resumeWorkflowHelp} from '@/utils/workflowNov30Help'
 import {computed,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
@@ -27,6 +30,8 @@ import {hasPermission} from '@/utils/permission'
 const canWrite=computed(()=>hasPermission(['talents:write','translators:write','recruitment_talents:write']))
 const sources=['招聘项目','口译项目','标注项目','每日资源开拓','其他来源'],contactLabels={contact_info:'联系方式',primary_phone:'手机',secondary_phone:'其他电话',primary_email:'邮箱',secondary_email:'其他邮箱',wechat:'微信',whatsapp:'WhatsApp',qq:'QQ',skype:'Skype',line:'Line',other_contact:'其他'}
 const rows=ref([]),total=ref(0),loading=ref(false),page=ref(1),keyword=ref(''),source=ref(''),processed=ref(''),error=ref(''),visible=ref(false),help=ref(false),saving=ref(false),actionSaving=ref(false),formRef=ref(),body=ref(),contactRows=ref([]),actionRows=ref([])
+useFilterSession("views/resource/ResumeProcessing.vue", { page, keyword, source, processed })
+
 const defaults=()=>({id:'',full_name:'',contacts:{},contacts_visible:true,resume_path:'',source_kind:'招聘项目',source_other:'',processed:false,revision:0})
 const actionForms=new Map()
 const form=reactive(defaults()),rules=computed(()=>({full_name:[{required:true,whitespace:true,message:'请填写姓名'}],contacts:[{validator:(_r,_v,done)=>done(contactRows.value.some(c=>c.value.trim())?undefined:new Error('至少填写一种联系方式'))}],source_other:form.source_kind==='其他来源'?[{required:true,whitespace:true,message:'请填写来源'}]:[]}))

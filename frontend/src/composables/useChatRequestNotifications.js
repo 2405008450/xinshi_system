@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { getNotificationPage, getNotificationFilterOptions, getUnreadNotificationCount, markNotificationRead } from '@/api/notifications'
 import { subscribe } from '@/utils/realtimeSocket'
 import { CONVERSATION_NOTIFICATION_TYPES, isBusinessNotification } from '@/utils/notificationChannels'
+import { useFilterSession } from './useFilterSession'
 
 const types = [...CONVERSATION_NOTIFICATION_TYPES, 'meeting_invitation', 'meeting_task']
 export function useChatRequestNotifications({ allBusiness = false, channel = 'business' } = {}) {
@@ -10,9 +11,16 @@ export function useChatRequestNotifications({ allBusiness = false, channel = 'bu
   const options=ref({senders:[],types:[]})
   const defaults = { keyword: '', notificationType: '', readStatus: 'all', category: '', summaryCategory: '', senderUserId:'', executionStatus:'' }
   const filters = reactive({ ...defaults })
+  useFilterSession(`notification-feed:${channel}:${allBusiness}`, { filters, page, pageSize })
   const hasMore = computed(() => page.value * pageSize.value < total.value)
   let sequence = 0, timer, debounceTimer, controller, unsubscribe, unsubscribeSnapshot, disposed = false
-  let applied = { keyword: undefined, read_status: 'all' }
+  let applied = buildApplied()
+  function buildApplied() {
+    return { keyword: filters.keyword.trim() || undefined, read_status: filters.readStatus,
+      notification_type: filters.notificationType || undefined, category: filters.category || undefined,
+      summary_category: filters.category === 'conversation_saved' ? filters.summaryCategory || undefined : undefined,
+      sender_user_id:filters.senderUserId||undefined,execution_status:filters.executionStatus||undefined }
+  }
   function cancelRequest() { controller?.abort(); sequence++; loading.value = false }
   async function refresh() {
     if (disposed || !localStorage.getItem('token')) return
@@ -38,10 +46,7 @@ export function useChatRequestNotifications({ allBusiness = false, channel = 'bu
   }
   function query() {
     clearTimeout(debounceTimer); debounceTimer = null
-    applied = { keyword: filters.keyword.trim() || undefined, read_status: filters.readStatus,
-      notification_type: filters.notificationType || undefined, category: filters.category || undefined,
-      summary_category: filters.category === 'conversation_saved' ? filters.summaryCategory || undefined : undefined,
-      sender_user_id:filters.senderUserId||undefined,execution_status:filters.executionStatus||undefined }
+    applied = buildApplied()
     page.value = 1
     return refresh()
   }

@@ -37,7 +37,7 @@
         </AppForm>
       </details>
       <div class="region-match-toolbar"><el-button type="primary" :loading="matching" :disabled="importing || !input.rows.length" @click="runMatch">{{ results.length ? '重新匹配' : '开始匹配' }}</el-button><el-button :disabled="importing || !input.rows.length" title="保留来源数据，恢复默认条件并展开设置" @click="resetMatchConditions">重置匹配条件</el-button><el-tag>{{ settings.matchMode==='full'?'连续完整匹配':'去后缀后连续完整匹配' }}</el-tag><el-button title="清除文件、粘贴内容及匹配结果，重新上传文件" @click="clearMatching">清空本次匹配</el-button><span v-if="results.length">{{ results.length }} 行来源数据 · 匹配到 {{ uniqueTotal }} 位人才（跨行去重）</span><el-select v-if="results.length" v-model="resultOrder" class="region-match-order" aria-label="匹配人数排序" @change="applyResultFilters"><el-option label="原行顺序" value="source" /><el-option label="匹配人数：从少到多" value="asc" /><el-option label="匹配人数：从多到少" value="desc" /></el-select></div>
-      <div v-if="results.length" class="region-match-result-search"><span class="muted">显示 {{ filteredResults.length }} / {{ results.length }} 行；各来源列表头可单独搜索</span><el-input v-model="resultKeyword" clearable placeholder="搜索所有来源列，空格分隔多个关键词" aria-label="搜索来源数据" @input="resultTextInput" @keyup.enter="applyResultFilters" /><el-button @click="applyResultFilters">查询</el-button><el-button @click="clearResultSearch">清空搜索</el-button><el-button :disabled="matching || !selectedResultRows.length" @click="editRows(selectedResultRows)">选中行去字重匹配（{{ selectedResultRows.length }}）</el-button></div>
+      <div v-if="results.length" class="region-match-result-search"><span class="muted">显示 {{ filteredResults.length }} / {{ results.length }} 行；各来源列表头可单独搜索</span><el-input v-model="resultKeyword" clearable placeholder="搜索所有来源列，空格分隔多个关键词" aria-label="搜索来源数据" @input="resultTextInput" @keyup.enter="applyResultFilters" /><el-button @click="applyResultFilters">查询</el-button><el-button @click="resetRememberedFilters(); applyResultFilters()">重置</el-button><el-button @click="clearResultSearch">清空搜索</el-button><el-button :disabled="matching || !selectedResultRows.length" @click="editRows(selectedResultRows)">选中行去字重匹配（{{ selectedResultRows.length }}）</el-button></div>
       <el-alert v-if="matchError" :title="matchError" type="error" :closable="false" />
       <el-table v-if="results.length" ref="resultTable" :data="visibleResults" border row-key="index" empty-text="暂无符合搜索条件的来源数据" @expand-change="expanded" @selection-change="selectedResultRows=$event">
         <el-table-column type="selection" width="46" :reserve-selection="true" />
@@ -60,6 +60,10 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("views/resource/components/TalentRegionMatchDialog.vue")
+
+
 import { computed,ref,reactive,watch,onBeforeUnmount,nextTick } from 'vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -82,6 +86,8 @@ const {selectedKeys,reset}=useTableColumns('talent-region-match',talentTableColu
 const visibleColumns=computed(()=>talentTableColumns.filter(column=>selectedKeys.value.includes(column.key)))
 const results=ref([]),uniqueTotal=ref(0),matching=ref(false),matchError=ref(''),resultPage=ref(1),resultSize=ref(20),resultTable=ref(),appliedColumns=ref([]),appliedLabels=ref({})
 const resultOrder=ref('source'),resultKeyword=ref(''),sourceFilters=reactive({}),appliedResultSearch=ref({keyword:'',columnFilters:{}})
+useFilterSession("views/resource/components/TalentRegionMatchDialog.vue", { resultKeyword, sourceFilters })
+
 const filteredResults=computed(()=>selectRegionMatchResults(results.value,appliedColumns.value,{...appliedResultSearch.value,order:resultOrder.value}))
 const visibleResults=computed(()=>filteredResults.value.slice((resultPage.value-1)*resultSize.value,resultPage.value*resultSize.value))
 let resultSearchTimer

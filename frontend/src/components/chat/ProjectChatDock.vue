@@ -7,6 +7,7 @@
           :active="workspaceVisible"
           @add-files="files=>panelRefs.get(state.activeKey)?.addFiles?.(files)"
           @session-panel-width="sessionPanelWidth = $event"
+          @header-height="workspaceHeaderHeight=$event"
           @session-panel-dragging="sessionPanelDragging = $event"
           :annotation-filters="annotationFilters"
           @annotation-filters="applyAnnotationFilters"
@@ -101,8 +102,8 @@
           @dblclick="onHeaderDblClick($event, chatWindow)"
         >
           <div class="project-chat-window__heading">
-            <ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)" />
-            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)"/>
+            <div class="chat-header-project-meta"><ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)" />
+            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow)"/></div>
             <ChatOrderIdentity v-if="['annotation', 'translation'].includes(chatWindow.projectType)" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" show-managers>
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
                 <ChatAnnotationFilters v-bind="annotationFilters" @change="applyAnnotationFilters($event, chatWindow.key)" />
@@ -177,6 +178,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import './chatBusinessTheme.css'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatMinimizedTasks from './ChatMinimizedTasks.vue'
@@ -318,6 +322,8 @@ const workspacePane = ref('messages')
 const sidebarOpen = ref(true)
 function activateTaskbar(id){workspacePane.value='messages';sidebarOpen.value=false;restoreMinimizedTask(id)}
 const annotationFilters = ref({ mine: false, statuses: [] })
+useFilterSession("components/chat/ProjectChatDock.vue", { annotationFilters })
+
 watch(() => !state.workspaceOpened && !state.windows.length, closed => {
   if (closed) annotationFilters.value = { mine: false, statuses: [] }
 })
@@ -440,13 +446,14 @@ const workspaceShellStyle = computed(() => {
   }
 })
 const sessionPanelWidth = ref(0)
+const workspaceHeaderHeight=ref(0)
 const contentRect = computed(() => {
   void viewportSize.value
   const size = !state.workspaceMaximized && workspaceRect.value || resolveChatSize(workspaceFrameMode.value)
   const side = sessionPanelWidth.value + sidebarWidth.value + (state.workspaceMaximized && !workspaceNarrow.value ? 56 : 0)
   const width = Math.max(160, size.width - side)
   const wideHeader = width >= 840
-  const headerHeight = wideHeader ? 100 : 150
+  const headerHeight = workspaceHeaderHeight.value || (wideHeader ? 98 : 162)
   return {
     x: state.workspaceX + side,
     y: state.workspaceY + headerHeight,
@@ -952,8 +959,8 @@ onBeforeUnmount(() => {
 .chat-tile-grid{position:fixed;inset:48px 0 0;display:grid;justify-content:center;gap:10px;padding:10px;overflow:hidden;box-sizing:border-box;pointer-events:auto;background:#e8edf4}
 .chat-tile-grid .project-chat-window{box-sizing:border-box;box-shadow:0 2px 8px #0f172a12}
 .chat-tile-grid .project-chat-window:focus-within{outline:2px solid #3b82f6;outline-offset:-2px}
-.chat-tile-grid .project-chat-window__header{height:124px;min-height:124px;grid-template-columns:minmax(0,1fr);grid-template-rows:24px 62px 24px;gap:2px;padding:4px 8px;flex-shrink:0;cursor:default}
-.chat-tile-grid .project-chat-window__heading{height:62px}
+.chat-tile-grid .project-chat-window__header{height:auto;min-height:124px;grid-template-columns:minmax(0,1fr);grid-template-rows:24px auto 24px;gap:2px;padding:4px 8px;flex-shrink:0;cursor:default}
+.chat-tile-grid .project-chat-window__heading{height:auto;min-height:62px}
 .chat-tile-grid .chat-fixed-window-controls,.chat-tile-grid .chat-header-command-row{height:24px}
 .chat-tile-grid .chat-fixed-window-controls>button,.chat-tile-grid .chat-header-command-row :deep(.el-button),.chat-tile-grid .chat-fixed-window-controls :deep(.el-button){height:24px;min-height:24px;width:28px;min-width:28px;padding:3px}
 .chat-tile-grid .project-chat-window__heading :deep(.chat-order-identity__title){height:20px;line-height:20px}

@@ -112,6 +112,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import AnnotationOrderContext from '@/components/annotation/AnnotationOrderContext.vue'
@@ -144,9 +147,17 @@ const props=defineProps({workspaceOnly:Boolean,workspaceProjectId:String})
 const emit=defineEmits(['workspace-closed'])
 const projects=ref([]),talents=ref([]),rows=ref([]),customFields=ref([]),editorFields=ref([]),accountOptions=ref([])
 const projectId=ref(''),loading=ref(false),accountLoading=ref(false),advancedVisible=ref(false),trialTableRef=ref(null)
+useFilterSession("views/project/AnnotationTrials.vue", { projectId })
+
 const pagination=reactive({page:1,limit:20,total:0})
+useFilterSession("views/project/AnnotationTrials.vue", { pagination })
+
 const filters=reactive({keyword:'',personId:'',languageItemId:'',candidateStage:'',activityType:'',dutyRole:'',trialResult:''})
+useFilterSession("views/project/AnnotationTrials.vue", { filters })
+
 const personId=computed({get:()=>filters.personId,set:value=>{filters.personId=value}})
+useFilterSession("views/project/AnnotationTrials.vue", { personId })
+
 const activityOptions=[{value:'trial',label:'试标'},{value:'collection',label:'试采'}]
 const dutyOptions=[{value:'executor',label:'执行'},{value:'quality_inspector',label:'质检'}]
 const stageOptions=[{value:'backup',label:'备选'},{value:'contacted',label:'已联系'},{value:'pending_confirmation',label:'待确认'},{value:'confirmed',label:'已确认'},{value:'in_progress',label:'进行中'},{value:'submitted',label:'已提交'},{value:'reviewed',label:'已评审'},{value:'withdrawn',label:'已退出'}]

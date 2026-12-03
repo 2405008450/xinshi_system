@@ -18,6 +18,7 @@
       <el-form-item label="账单月份">
         <el-date-picker v-if="isStatement" v-model="filters.month" type="month" value-format="YYYY-MM" :clearable="false" @change="search" />
         <span v-else>{{filters.month}} · {{context.periodNumber ? `第${context.periodNumber}期` : '未分期'}}</span>
+        <el-button @click="resetRememberedFilters(['filters','pageSize','page']); search()">重置</el-button>
       </el-form-item>
     </AppForm>
     <p v-if="!isStatement" class="monthly-payment-help">同一{{context.type==='sub_client'?'子':''}}客户、同一账单月份且同一期的订单一起结算。只有一笔时独立结算。</p>
@@ -51,6 +52,9 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/MonthlyPaymentProjectsDialog.vue")
+
 import { settlementModeLabels, translationSettlementMode } from '@/utils/settlementModes'
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { getCustomerFinancePage } from '@/api/translationCustomerFinance'
@@ -65,8 +69,14 @@ defineEmits(['close'])
 
 const isStatement = props.context.type === 'statement'
 const filters = reactive({ month: props.context.month || previousStatementMonth() })
+useFilterSession("components/common/MonthlyPaymentProjectsDialog.vue", { filters })
+
 const pageSize=ref(20)
+useFilterSession("components/common/MonthlyPaymentProjectsDialog.vue", { pageSize })
+
 const page = ref(1)
+useFilterSession("components/common/MonthlyPaymentProjectsDialog.vue", { page })
+
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)

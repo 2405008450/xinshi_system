@@ -17,6 +17,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { hasPermission } from '../../utils/permission'
@@ -24,6 +26,8 @@ import { hasPermission } from '../../utils/permission'
 const route = useRoute()
 const router = useRouter()
 const activeSection = ref('projects')
+useFilterSession("views/project/AnnotationWorkspace.vue", { activeSection })
+
 const focusMode = ref(false)
 const canViewProjects = computed(() => hasPermission('projects:read'))
 const canViewAccounts = computed(() => hasPermission(['annotation_accounts:read', 'annotation_accounts:write']))

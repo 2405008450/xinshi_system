@@ -29,6 +29,23 @@ def test_statement_is_one_unit_and_total_is_all_pages(setup):
     assert len(response.json()['items'])==2
 
 
+def test_statement_and_merged_ledger_include_each_projects_current_finance_notes(setup):
+    _,db,_,_,actor,first,second=setup
+    for project,label in [(first,'一'),(second,'二')]:
+        current=finance.read(db,project.id)
+        finance.save_table_cell(db,actor,project.id,finance.TablePatch(version=current['version'],order_id=project.id,
+            explanation='内部说明'+label,customer_explanation='客户说明'+label))
+    imported(setup)
+    unit=query(setup,billing_months=['2026-10','2026-11'])['items'][0]
+    notes={entry['order_no']:entry for entry in unit['ledger_notes']}
+    assert notes[first.order_no]['explanation']=='内部说明一'
+    assert notes[second.order_no]['customer_explanation']=='客户说明二'
+    current=finance.read(db,first.id)
+    finance.save_table_cell(db,actor,first.id,finance.TablePatch(version=current['version'],order_id=first.id,explanation='当前内部说明'))
+    refreshed=query(setup,billing_months=['2026-10','2026-11'])['items'][0]
+    assert next(entry for entry in refreshed['ledger_notes'] if entry['id']==str(first.id))['explanation']=='当前内部说明'
+
+
 def test_monthly_groups_stay_separate_and_individual_is_one_unit(setup):
     _,db,clients,_,actor,first,second=setup
     documents(db,first,payment_method='monthly',actor_id=actor.id)

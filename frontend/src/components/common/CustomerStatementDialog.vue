@@ -56,6 +56,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import {computed,defineAsyncComponent,reactive,ref,watch} from 'vue'
 import AppForm from './AppForm.vue'
 import StatementPeriodSelect from './StatementPeriodSelect.vue'
@@ -74,12 +76,16 @@ const props=defineProps({modelValue:Boolean,billingMonth:String,clientContext:Ob
   managerLabel:{type:String,default:'全部'},managerQuery:{type:Object,default:()=>({})}})
 const clientsRef=ref(),contextProjects=ref(),clientName=ref('')
 const activeTab=ref('settlement')
+useFilterSession("components/common/CustomerStatementDialog.vue", { activeTab })
+
 const invoiceWorkspace=ref()
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const managerPickerVisible=ref(false)
 const managerDraftScope=ref('all')
 const managerDraftIds=ref([])
 const managerNames=ref({})
+useFilterSession("components/common/CustomerStatementDialog.vue", { managerNames })
+
 const managerOverride=ref(null)
 const selectedManagerQuery=computed(()=>managerOverride.value?.query ?? props.managerQuery)
 const selectedManagerLabel=computed(()=>managerOverride.value?.label ?? props.managerLabel)
@@ -108,6 +114,8 @@ watch(()=>props.managerQuery,()=>{managerOverride.value=null},{deep:true})
 function confirmClose(){return invoiceWorkspace.value?.confirmClose() ?? true}
 async function beforeClose(done){if(await confirmClose())done()}
 const clientFilters=reactive({month:'',period:undefined})
+useFilterSession("components/common/CustomerStatementDialog.vue", { clientFilters })
+
 const focusedBoardId=computed(()=>clientFilters.month===props.clientContext?.month&&clientFilters.period===props.clientContext?.period
   ? props.clientContext?.boardId : undefined)
 watch(()=>[props.modelValue,props.clientContext?.id,props.clientContext?.month,props.clientContext?.period,props.clientContext?.boardId],([visible,,month,period])=>{

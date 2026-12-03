@@ -6,7 +6,7 @@
       <label class="order-history-date">删除时间<el-date-picker v-model="deletedRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="search" /></label>
       <el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button>
     </div>
-    <div v-else class="number-history-search" data-auto-draft="off"><span>关键词</span><el-input v-model="keyword" clearable placeholder="编号、原名称、删除人，可输入多个关键词" @input="queueSearch" @keyup.enter="search" /><el-button @click="search">查询</el-button></div>
+    <div v-else class="number-history-search" data-auto-draft="off"><span>关键词</span><el-input v-model="keyword" clearable placeholder="编号、原名称、删除人，可输入多个关键词" @input="queueSearch" @keyup.enter="search" /><el-button @click="search">查询</el-button><el-button @click="resetRememberedFilters(); search()">重置</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <CollapsibleHint><p class="number-history-help">同一编号重新使用后，每次删除的原记录仍分别保留。</p></CollapsibleHint>
     <el-table v-loading="loading" :data="rows" row-key="id" border empty-text="暂无删除记录" max-height="480">
@@ -22,6 +22,9 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/BusinessNumberDeletionHistory.vue")
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(20)
@@ -33,8 +36,12 @@ import {getProjectStatusLabel} from '@/utils/projectStatus'
 const props=defineProps({modelValue:Boolean,kind:String,number:String})
 const isTranslation=computed(()=>['translation','translation_suborder'].includes(props.kind))
 defineEmits(['update:modelValue'])
-const keyword=ref(''),rows=ref([]),total=ref(0),page=ref(1),loading=ref(false),error=ref('')
-const orderNo=ref(''),clientName=ref(''),deletedRange=ref(null)
+const keyword=ref(isTranslation.value?'':props.number||''),rows=ref([]),total=ref(0),page=ref(1),loading=ref(false),error=ref('')
+useFilterSession("components/common/BusinessNumberDeletionHistory.vue", { keyword, page })
+
+const orderNo=ref(isTranslation.value?props.number||'':''),clientName=ref(''),deletedRange=ref(null)
+useFilterSession("components/common/BusinessNumberDeletionHistory.vue", { orderNo, clientName, deletedRange })
+
 let controller,timer,sequence=0
 async function load(){
   const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value=''
@@ -48,7 +55,7 @@ function reset(){keyword.value='';orderNo.value='';clientName.value='';deletedRa
 const labels={client_name:'客户全称',client_short_name:'客户简称',project_status:'原项目状态',status:'原状态',customer_reception_time:'客户接单时间',customer_deadline_time:'客户交稿时间',language_pair:'翻译方向',service_content:'服务内容',contact_name:'客户联系人',client_manager:'客户经理',demand_no:'原需求编号',request_date:'需求日期',position:'岗位',headcount:'人数',reason:'原因',details:'具体内容',content:'任务内容',full_name:'姓名',primary_phone:'电话',primary_email:'邮箱',received_at:'接单时间',remarks:'备注',follow_up:'跟进情况',work_date:'工作日期'}
 function valueFor(key,value){if(/(_time|_at)$/.test(key))return formatBusinessDateTime(value);if(['project_status','status'].includes(key)){const type=props.kind?.replace('_suborder','');if(['translation','interpretation','annotation','recruitment'].includes(type))return getProjectStatusLabel(type,value);return {active:'启用',inactive:'停用',standby:'待安排',completed:'已完成',pending:'待处理',cancelled:'已取消',confirmed:'已确认'}[value]||String(value)}return String(value)}
 function fields(snapshot={}){return Object.entries(labels).filter(([key])=>snapshot[key]!==null&&snapshot[key]!==undefined&&snapshot[key]!=='').map(([key,label])=>({key,label,value:valueFor(key,snapshot[key]),long:['details','content','remarks','follow_up'].includes(key)}))}
-watch(()=>props.modelValue,visible=>{if(visible){keyword.value=isTranslation.value?'':props.number||'';orderNo.value=isTranslation.value?props.number||'':'';clientName.value='';deletedRange.value=null;search()}else{sequence++;controller?.abort();clearTimeout(timer)}},{immediate:true})
+watch(()=>props.modelValue,visible=>{if(visible){load()}else{sequence++;controller?.abort();clearTimeout(timer)}},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
 </script>
 <style scoped>

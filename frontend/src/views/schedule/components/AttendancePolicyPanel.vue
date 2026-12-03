@@ -35,6 +35,8 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import AttendanceApplicationRecords from './AttendanceApplicationRecords.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
@@ -49,6 +51,8 @@ import {formatBusinessDateTime,businessDateTimeInputValue} from '@/utils/dateTim
 import {subscribe} from '@/utils/realtimeSocket'
 import {chatClientType} from '@/utils/chatDevice'
 const props=defineProps({admin:Boolean}),tab=ref('makeup'),currentYear=Number(businessDateTimeInputValue(new Date()).slice(0,4)),year=ref(currentYear),onlyLinked=ref(false),data=ref({}),loading=ref(false),error=ref(''),visible=ref(false),saving=ref(false),submitError=ref(''),formRef=ref(),desktop=chatClientType(navigator)==='desktop'
+useFilterSession("views/schedule/components/AttendancePolicyPanel.vue", { tab })
+
 const compRecordsRef=ref()
 const mine=computed(()=>data.value.balances?.[0]),monthlyRows=computed(()=>(data.value.monthly_policy||[]).filter(item=>!onlyLinked.value||item.linked_count>0)),form=reactive({id:'comp-time-request',client_id:'',start_at:'',end_at:'',reason:''})
 const rules={start_at:[{required:true,message:'请选择开始时间',trigger:'change'}],end_at:[{required:true,message:'请选择结束时间',trigger:'change'}],reason:[{required:true,whitespace:true,message:'请填写调休事由',trigger:'blur'}]}

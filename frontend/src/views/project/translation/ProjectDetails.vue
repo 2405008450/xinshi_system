@@ -995,6 +995,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
@@ -1050,6 +1053,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 const arrangementMode = computed(() => props.arrangement)
 const arrangementPeople = ref([])
 const excludedArrangementStatuses=ref(props.arrangement?[...DEFAULT_ARRANGEMENT_EXCLUSIONS]:[])
+useFilterSession("views/project/translation/ProjectDetails.vue", { excludedArrangementStatuses })
+
 import ProjectStatusExclusionControl from './components/ProjectStatusExclusionControl.vue'
 const arrangementHistoryVisible=ref(false),arrangementHistoryProject=ref(null)
 function openArrangementHistory(row,_column,event){if(normalizeStatus(row.projectStatus)!=='arranged')return;event.preventDefault();arrangementHistoryProject.value=row;arrangementHistoryVisible.value=true}
@@ -1343,6 +1348,8 @@ const projectRoleCandidateOptions = reactive(Object.fromEntries(projectRoleField
 const projectRoleOptionsLoading = ref(false)
 const projectRoleOptionsLoaded = ref(false)
 const pagination = reactive({ page: 1, limit: 10, total: 0 })
+useFilterSession("views/project/translation/ProjectDetails.vue", { pagination })
+
 const DEFAULT_SORT_MODE = DEFAULT_TRANSLATION_PROJECT_SORT
 const sortMode = ref(DEFAULT_SORT_MODE)
 const TIME_SORT_MODES = TRANSLATION_PROJECT_TIME_SORT_MODES
@@ -1367,6 +1374,7 @@ const searchForm = reactive({
   keyword: '', projectStatus: '', taskType: '', serviceContent: '', priority: '',
   projectManagerId: '', customerDeadlineRange: [], createdRange: [],
 })
+
 const advancedVisible = ref(false)
 const translationFilterFields = [
   { key: 'orderNo', label: '订单号', type: 'text' },
@@ -1424,6 +1432,8 @@ const translationFilterFields = [
   { key: 'updatedAt', label: '更新时间', type: 'date-range', wide: true },
 ]
 Object.assign(searchForm, createFilterModel(translationFilterFields), { keyword: '' })
+useFilterSession("views/project/translation/ProjectDetails.vue", { searchForm })
+
 const translationAdvancedFilterFields = translationFilterFields.filter((item) => item.key !== 'projectStatus')
 const advancedFilterCount = computed(() => countActiveFilters(searchForm, translationAdvancedFilterFields))
 const translationHeaderFieldMap = {

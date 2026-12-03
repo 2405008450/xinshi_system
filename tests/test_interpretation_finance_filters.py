@@ -21,6 +21,11 @@ def item(**changes):
     }
 
 
+def test_notes_filter_matches_customer_and_internal_text():
+    value=item();value['payload']['settlement']['customer_explanation']='客户费用已核对'
+    assert matches(value,parse_filters(json.dumps({'explanation':{'op':'contains','value':'费用 核对'}})))
+
+
 def test_columns_combine_and_money_range_matches_one_currency():
     filters = parse_filters(json.dumps({
         'project_name': {'op': 'contains', 'value': '展会 俄语'},

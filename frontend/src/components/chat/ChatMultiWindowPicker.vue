@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog v-model="visible" title="同时打开多个会话" width="min(640px, calc(100vw - 32px))" top="5vh" append-to-body class="chat-multi-picker" :z-index="100020">
     <div class="chat-multi-picker__mode"><el-radio-group v-model="mode"><el-radio-button value="small">小窗 · 最多 6 个</el-radio-button><el-radio-button value="medium">中窗 · 最多 3 个</el-radio-button></el-radio-group><span>已选 {{ selected.length }}/{{ limit }}</span></div>
-    <el-input v-model="keyword" clearable placeholder="搜索会话名称、订单号" aria-label="搜索多窗会话" />
+    <el-input v-model="keyword" clearable placeholder="搜索会话名称、订单号" aria-label="搜索多窗会话" /><el-button @click="resetRememberedFilters(['keyword'])">重置</el-button>
     <p>按屏幕自动分列排列，屏幕较小时可滚动查看。Tab 切换下一窗口输入框，Shift+Tab 切换上一个。</p>
     <el-checkbox-group v-model="selected" class="chat-multi-picker__list">
       <el-checkbox v-for="item in filtered" :key="item.key" :value="item.key" :disabled="!selected.includes(item.key) && selected.length >= limit"><span class="chat-multi-picker__name">{{ item.title }}</span><small>{{ item.subtitle || (item.projectType === 'direct' ? '单聊' : '讨论') }}</small></el-checkbox>
@@ -11,6 +11,10 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/chat/ChatMultiWindowPicker.vue")
+
+
 import { computed, ref, watch } from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { matchesSearch } from '@/utils/searchMatching'
@@ -19,6 +23,8 @@ import { useProjectChatDock } from '@/composables/useProjectChatDock'
 const props = defineProps({ sessions: {type: Array, default: () => []} })
 const { state, openTiledSessions } = useProjectChatDock()
 const visible = ref(false), mode = ref('small'), keyword = ref(''), selected = ref([])
+useFilterSession("components/chat/ChatMultiWindowPicker.vue", { keyword })
+
 const limit = computed(() => tileLimit(mode.value))
 const rows = computed(() => [...new Map(props.sessions.map(item => [item.key, item])).values()])
 const filtered = computed(() => rows.value.filter(item => matchesSearch(`${item.title || ''} ${item.subtitle || ''}`, keyword.value)))

@@ -546,6 +546,9 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
@@ -567,6 +570,8 @@ const formRef = ref(null)
 
 const tableData = ref([])
 const pagination = reactive({ page: 1, limit: 20, total: 0 })
+useFilterSession("views/resource/Translators.vue", { pagination })
+
 
 const translatorTableColumns = [
   { key: 'default_priority', label: '优先级', width: 80, sortable: true },
@@ -652,7 +657,11 @@ const createDefaultAdvancedFilters = () => ({
 })
 
 const searchForm = reactive({ ...defaultSearchForm })
+useFilterSession("views/resource/Translators.vue", { searchForm })
+
 const advancedFilters = reactive(createDefaultAdvancedFilters())
+useFilterSession("views/resource/Translators.vue", { advancedFilters })
+
 const advancedFilterVisible = ref(false)
 const advancedFilterCount = computed(() => {
   const countedKeys = [

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {folderDateStamp,projectDateFolders,normalizeFolderDays,projectFolderModules} from '../src/utils/chatFolderPreferences.js'
+import {folderDateStamp,projectDateFolders,projectMonthFolders,projectMonthFolderId,normalizeFolderDays,projectFolderModules} from '../src/utils/chatFolderPreferences.js'
 const folder=name=>({id:name,name})
 test('日期识别排除会话、非日期与无效日历日期',()=>{
  assert.equal(folderDateStamp(folder('261202')),Date.UTC(2026,11,2))
@@ -25,4 +25,28 @@ test('7/30天按日历边界划分，仅四类项目启用',()=>{
  assert.equal(normalizeFolderDays('7'),3)
  assert.equal(normalizeFolderDays(999),3)
  assert.deepEqual(projectFolderModules,['translation','annotation','interpretation','recruitment'])
+})
+
+test('最新两个月可见，旧月份折叠；每月独立展示最新三个日期，不受当前日期影响',()=>{
+ const rows=['261202','261201','261130','261128','261127','261126','261111','261031','261030','260930','项目状态'].map(folder)
+ const result=projectMonthFolders(rows)
+ assert.deepEqual(result.recent.map(month=>month.name),['2612','2611'])
+ assert.deepEqual(result.older.map(month=>month.name),['2610','2609'])
+ assert.deepEqual(result.recent[1].recent.map(row=>row.name),['261130','261128','261127'])
+ assert.deepEqual(result.recent[1].older.map(row=>row.name),['261126','261111'])
+ assert.deepEqual(result.other.map(row=>row.name),['项目状态'])
+ assert.equal(result.months.flatMap(month=>month.dates).length+result.other.length,rows.length)
+ assert.deepEqual(projectMonthFolders(rows,7).months.find(month=>month.name==='2611').older,[])
+})
+
+test('跨年月份倒序、同日目录不拆开、会话和非法日期保持原入口',()=>{
+ const rows=['270102','261231','261230','261229','261228'].map(folder)
+ rows.push({...folder('261229'),id:'same-date'},folder('261332'),{...folder('261228'),id:'conversation',isConversation:true})
+ const result=projectMonthFolders(rows,3)
+ assert.deepEqual(result.months.map(month=>month.name),['2701','2612'])
+ assert.equal(result.months[1].recent.length,4)
+ assert.deepEqual(result.months[1].older.map(row=>row.name),['261228'])
+ assert.equal(result.other.length,2)
+ assert.notEqual(projectMonthFolderId('translation','202612'),projectMonthFolderId('annotation','202612'))
+ assert.deepEqual(projectMonthFolders([],30).months,[])
 })

@@ -83,6 +83,8 @@
 </template>
 
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
 import AdvancedFilterFieldSearch from '@/components/common/AdvancedFilterFieldSearch.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { getAnnotationManagerChangeLogs } from '@/api/annotationProjects'
@@ -95,11 +97,15 @@ const loading = ref(false)
 const loadError = ref('')
 const currentProject = ref(null)
 const filters = reactive({ keyword: '', managerRole: '', changeMode: '', changedRange: [] })
+useFilterSession("components/annotation/AnnotationManagerChangeLogDialog.vue", { filters })
+
 const dockAnchor=ref()
 const advancedVisible = ref(false)
 const advancedCount = computed(() => Number(Boolean(filters.changeMode)) + Number(Boolean(filters.changedRange?.length)))
 const clearAdvanced = () => { filters.changeMode = ''; filters.changedRange = []; search() }
 const pagination = reactive({ page: 1, pageSize: 50, total: 0 })
+useFilterSession("components/annotation/AnnotationManagerChangeLogDialog.vue", { pagination })
+
 let debounceTimer
 let requestController
 let requestSequence = 0

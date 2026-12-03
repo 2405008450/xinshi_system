@@ -15,6 +15,9 @@
   </section>
 </template>
 <script setup>
+import { useFilterSession } from '@/composables/useFilterSession'
+
+
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
@@ -26,6 +29,8 @@ import DepartmentRoster from '@/components/common/DepartmentRoster.vue'
 import { subscribe } from '@/utils/realtimeSocket'
 const rosterVisible=ref(false),rosterName=ref('')
 const items=ref([]),ready=ref(false),allowed=ref(false),loading=ref(false),error=ref(''),keyword=ref(''),applied=ref('')
+useFilterSession("views/system/Departments.vue", { keyword, applied })
+
 const visible=ref(false),current=ref(null),saving=ref(false),saveError=ref(''),formRef=ref(),form=reactive({name:''})
 const rules={name:[{required:true,whitespace:true,message:'请输入部门名称',trigger:'blur'},{max:50,message:'部门名称最多50个字符',trigger:'blur'}]}
 const filtered=computed(()=>items.value.filter(row=>matchesSearch(row.name,applied.value)))

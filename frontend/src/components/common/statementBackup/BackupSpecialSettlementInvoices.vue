@@ -8,7 +8,7 @@
         <StatementPeriodSelect v-model="filters.period" :month="filters.month" :client-id="clientId" settlement-scope="special" @update:model-value="search" />
       </el-form-item>
       <el-form-item label="关键词">
-        <el-input v-model="filters.keyword" clearable placeholder="订单号、项目名称、客户名称" @input="queueSearch" @keyup.enter="search" />
+        <el-input v-model="filters.keyword" clearable placeholder="订单号、项目名称、客户名称" @input="queueSearch" @keyup.enter="search" /><el-button @click="resetRememberedFilters(['filters','page']); search('')">重置</el-button>
       </el-form-item>
       <el-form-item label="发票状态">
         <el-select v-model="filters.status" clearable placeholder="全部状态" style="width:135px" @change="search">
@@ -52,6 +52,9 @@
 </template>
 
 <script setup>
+import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
+const resetRememberedFilters = useFilterSessionReset("components/common/statementBackup/BackupSpecialSettlementInvoices.vue")
+
 import {onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {getCustomerFinancePage, saveSpecialSettlement} from '@/api/translationCustomerFinance'
 import {invoiceStatusOptions, invoiceStatusLabels} from '@/utils/documentRequirements'
@@ -64,7 +67,11 @@ import StatementPeriodSelect from './BackupStatementPeriodSelect.vue'
 
 const props=defineProps({clientId:[String,Number],projectId:String,month:String,periodNumber:Number,managerQuery:Object})
 const filters=reactive({month:props.month||'',period:props.periodNumber,keyword:'',status:''})
+useFilterSession("components/common/statementBackup/BackupSpecialSettlementInvoices.vue", { filters })
+
 const rows=ref([]),total=ref(0),page=ref(1),loading=ref(false),saving=ref(false),error=ref(''),original=ref(null)
+useFilterSession("components/common/statementBackup/BackupSpecialSettlementInvoices.vue", { page })
+
 const canWrite=hasPermission('projects:write')
 const requirement=value=>value==null?'待判断':value?'需发票':'无需发票'
 const amounts=totals=>Object.entries(totals||{}).map(([currency,value])=>`${currency} ${Number(value).toFixed(2)}`).join('、')||'—'
