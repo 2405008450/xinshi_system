@@ -3,11 +3,11 @@
     <CustomerStatementWorkspace :key="selectedSubClient" :client-id="client.id" :sub-client-id="selectedSubClient||undefined"
       :enforce-statement-requirement="!!subClientId&&settlementScope!=='special'" :settlement-scope="settlementScope" :manager-query="managerQuery" :period-number="periodNumber" :billing-month="month" :lock-month="!!periodNumber"
       :project-selection="options=>projectTable?.statementSelection(options)" :project-reload="()=>projectTable?.reloadProjects()">
-      <template #customer-projects="{months,periodNumber:selectedPeriod,mode,reload,selectionChanged}">
+      <template #customer-projects="{months,periodNumber:selectedPeriod,mode,reload,selectionChanged,previewChanged}">
         <StatementClientFinance ref="projectTable" :client-id="client.id" :sub-client-id="selectedSubClient||undefined"
           :require-statement-for-selection="!!subClientId&&settlementScope!=='special'" :settlement-scope="settlementScope" :period-number="selectedPeriod" client-scope statement-client-view :initial-month="month"
           :preview-months="months" :preview-mode="mode" :manager-query="managerQuery"
-          @statement-selection-change="selectionChanged" @special-payment-saved="reload" />
+          @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" />
       </template>
       <template #client-actions="{reload}">
         <CustomerStatementActions :client="workspaceClient" :sub-client-id="subClientId?selectedSubClient:undefined" :settlement-scope="settlementScope" @merged="reload">

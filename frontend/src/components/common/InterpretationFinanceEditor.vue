@@ -19,14 +19,14 @@
         <el-button v-if="loadFailed" link type="primary" @click="open({history:historyOnly})">重新加载财务信息</el-button>
         <CustomerFinanceModuleTabs v-model="financeModule" module="interpretation" :enabled="scope==='project'" :client-id="context.client_id"><template #interpretation>
         <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready"><el-tabs model-value="order" aria-label="订单结算信息"><el-tab-pane :label="scope==='project'?'本订单情况':'客户参考价'" name="order">
-          <div v-if="scope==='project'" class="interpretation-order-config"><ProjectBillingPeriods :value="context" module="interpretation"/>
+          <div v-if="scope==='project'" class="interpretation-order-config">
             <section class="finance-region interpretation-settlement-region" data-dialog-field-search-group data-dialog-field-search-group-title="结算模式">
               <h3>结算模式</h3>
               <el-form-item prop="settlement.payment_method" data-dialog-field-search-label="结算模式" :rules="[{validator:validateSettlement,trigger:'change'}]">
                 <el-radio-group v-model="draft.settlement.payment_method" aria-label="结算模式" class="interpretation-settlement-options">
                   <div v-for="(label,mode) in settlementModeLabels" :key="mode">
                     <el-radio :value="mode" :disabled="mode==='sub_client'&&!context.sub_client_id">{{label}}</el-radio>
-                    <p>{{settlementHints[mode]}}</p>
+                    <CollapsibleHint><p>{{settlementHints[mode]}}</p></CollapsibleHint>
                   </div>
                 </el-radio-group>
               </el-form-item>
@@ -40,6 +40,7 @@
                 </el-radio-group>
               </el-form-item>
           <div v-if="draft.settlement.pricing_mode==='time'" class="finance-reference-actions">
+            <small v-if="scope==='project'" style="color:var(--el-color-danger)">保存项目单价后自动同步客户参考价及匹配项目；工作量、折扣和调整后总价保留。</small>
             <el-form-item label="客户参考价"><el-button :disabled="!context.reference_rates?.length" @click="adopt">采用匹配方向的客户参考价</el-button></el-form-item>
             <el-form-item v-if="canWriteClients&&context.client_id&&context.library_revision!=null" label="同步客户参考价">
               <el-button @click="save(true)">保存并同步单价至客户信息…</el-button>
@@ -53,6 +54,7 @@
                 <template #document-action="{kind}"><el-button v-if="kind==='quotation'&&draft.settlement.quotation_required" link @click="quotationVisible=true">打开报价单</el-button><el-button v-if="kind==='statement'&&draft.settlement.statement_required" link @click="statementVisible=true">打开对账单</el-button><el-button v-if="kind==='invoice'&&documentModel.invoiceRequired" link @click="invoiceVisible=true">发票</el-button></template>
                 <template #settings-link><el-button link @click="customerSettingsVisible=true">客户管理 · 子客户结算设置</el-button><small>修改后自动同步</small></template>
               </SubClientFinancePreferences>
+              <ProjectBillingPeriods :value="context" module="interpretation"/>
               <el-form-item label="账单月份"><div class="interpretation-billing-period"><ReadonlyField :model-value="[draft.settlement.billing_month||context.billing_month||'保存后自动生成',draft.settlement.period_number?'第'+draft.settlement.period_number+'期':'整月（不分期）'].join(' · ')" source="auto" /><el-button :disabled="!settingsWritable||!targetId" @click="billingPeriodVisible=true">调整账期</el-button></div></el-form-item>
               <small v-if="!settingsWritable&&canWrite">请先保存当前收费修改，再调整共享设置或账期。</small>
             </section>
@@ -293,7 +295,7 @@ async function save(syncToClient=false){
   if(saving.value||pricingModeSwitching.value||!props.canWrite||!await form.value?.validate().catch(()=>false))return
   if(syncToClient){
     try{await ElMessageBox.confirm(
-      props.deferSave?'确认在保存项目时同步单价至客户管理？':'确认同步单价至客户管理？客户参考价变更会同步至仍沿用原价的项目。',
+      props.deferSave?'确认在保存项目时同步单价至客户管理？':'确认同步单价至客户管理？客户参考价变更会同步至匹配项目，保留工作量及总价调整。',
       '确认同步客户单价',{type:'warning',confirmButtonText:'确认同步',cancelButtonText:'取消'})}
     catch{return}
   }
@@ -355,7 +357,7 @@ onBeforeUnmount(stopLoading)
 defineExpose({open})
 </script>
 <style scoped>
-.finance-region{margin:16px 0;padding:14px;border:1px solid var(--el-border-color);border-radius:8px}.finance-identifiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.finance-reference-actions{display:flex;flex-wrap:wrap;gap:0 12px}.finance-documents{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:20px}.finance-documents h3{width:100%}.finance-region h3{margin:0 0 12px}.settlement-options{display:grid}.settlement-options small{color:var(--el-text-color-secondary)}.finance-receipt{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;border:1px solid var(--el-border-color);padding:12px;margin-bottom:8px}.finance-receipt .el-date-editor{max-width:100%}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}:global(.interpretation-finance-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.interpretation-finance-dialog .el-dialog__header),:global(.interpretation-finance-dialog .el-dialog__footer){flex-shrink:0}:global(.interpretation-finance-dialog .el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.interpretation-finance-dialog .el-dialog__footer){border-top:1px solid #e2e8f0;background:#f8fafc}
+.finance-region{margin:16px 0;padding:16px;border:1px solid var(--el-border-color);border-radius:8px}.finance-identifiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.finance-reference-actions{display:flex;flex-wrap:wrap;gap:0 12px}.finance-documents{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:20px}.finance-documents h3{width:100%}.finance-region h3{margin:0 0 12px;font-size:14px}.settlement-options{display:grid}.settlement-options small{color:var(--el-text-color-secondary)}.finance-receipt{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;border:1px solid var(--el-border-color);padding:12px;margin-bottom:8px}.finance-receipt .el-date-editor{max-width:100%}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}:global(.interpretation-finance-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.interpretation-finance-dialog .el-dialog__header),:global(.interpretation-finance-dialog .el-dialog__footer){flex-shrink:0}:global(.interpretation-finance-dialog .el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.interpretation-finance-dialog .el-dialog__footer){border-top:1px solid #e2e8f0;background:#f8fafc}
 </style>
 
 <style scoped>

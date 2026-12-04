@@ -1,5 +1,5 @@
 <template>
-  <el-card shadow="never">
+  <el-card v-show="!editorOnly" shadow="never">
     <template #header><div class="business-finance-heading"><strong>{{label}}</strong><div><el-button @click="open('statement')">对账单</el-button><el-button @click="open('invoice')">发票</el-button><el-button @click="open('special')">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button><TableColumnSettings v-model="selectedKeys" :settings-key="module+'-finance'" :columns="columns" @reset="resetColumns" /></div></div></template>
     <AppForm :model="filters" inline data-auto-draft="off" @submit.prevent="search"><el-form-item label="关键词"><el-input v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item><FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="page=1" /><el-form-item label="客户经理"><el-select v-model="filters.manager" @change="search"><el-option label="本人" value="self" /><el-option label="全部客户经理" value="all" /><el-option label="指定客户经理" value="name" /></el-select><FinanceManagerNameSelect v-if="filters.manager==='name'" v-model="filters.name" @change="search" /></el-form-item><el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="reset"><el-form-item label="客户"><FinanceCustomerMultiSelect v-model="filters.selectedClientIds" :options="customerChoices.clients" @change="page=1" /></el-form-item><el-form-item label="子客户"><FinanceCustomerMultiSelect v-model="filters.selectedSubClientIds" :options="customerChoices.subClients" placeholder="选择当前筛选结果中的子客户（可多选）" @change="page=1" /></el-form-item></AdvancedFilterPopover></el-form-item></AppForm>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
@@ -15,8 +15,8 @@
     </el-table>
     <p>筛选后项目金额小计：{{money(sum(filteredRows,'billing_totals'))}}；已付小计：{{money(sum(filteredRows,'received_totals'))}}；实付－应付差异：{{money(sum(filteredRows,'payment_difference'))}}</p>
     <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="filteredRows.length" layout="sizes, total, prev, pager, next"  @size-change="page=1"/>
-    <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :module="module" :project-id="actionRow?.billing_root_id||actionRow?.id" :projects="documentProjects" :query="query" :initial-mode="special?'special':undefined" @saved="load" />
-    <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" :module="module" :query="query" />
+    <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :module="module" :project-id="actionRow?.billing_root_id||actionRow?.id" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="query" :initial-mode="special?'special':undefined" @saved="load" />
+    <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" :module="module" :query="query" @price="row=>open('edit',row)" @statement="row=>open('statement',row)" @invoice="row=>open('invoice',row)" />
     <OrderBillingPeriodDialog v-if="billingTarget" :module="module" :project-id="String(billingTarget.id)" :month="billingTarget.billing_month" @close="billingTarget=null" @saved="billingTarget=null;load()" />
     <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :module="module" :project-id="invoiceId" :query="query" :can-write="canWrite" @saved="load" />
     <DraggableFormDialog v-model="editVisible" class="business-finance-editor" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeEditClose">
@@ -65,7 +65,9 @@ import InterpretationInvoiceDialog from '@/components/common/InterpretationInvoi
 import {businessPaymentForm,businessPaymentPayload} from '@/utils/businessFinancePayment'
 import BusinessFinanceLedgerDialog from '@/components/common/BusinessFinanceLedgerDialog.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
-const route=useRoute(),module=computed(()=>route.params.module),label=computed(()=>module.value==='annotation'?'标注':'招聘'),canWrite=hasPermission('projects:write')
+const props=defineProps({editorOnly:Boolean,moduleOverride:String,editorRow:Object})
+const emit=defineEmits(['saved'])
+const route=useRoute(),module=computed(()=>props.moduleOverride||route.params.module),label=computed(()=>module.value==='annotation'?'标注':'招聘'),canWrite=hasPermission('projects:write')
 const advancedVisible=ref(false)
 const filters=reactive({keyword:'',manager:'self',name:'',month:'',billingPeriod:undefined,selectedClientIds:[],selectedSubClientIds:[]}),rows=ref([]),page=ref(1),columnFilters=reactive({}),loading=ref(false),error=ref('')
 useFilterSession("views/project/BusinessFinance.vue", { filters, page, columnFilters })
@@ -95,7 +97,7 @@ const filteredRows=computed(()=>baseRows.value.filter(row=>flattenFinance([row])
 const pagedRows=computed(()=>filteredRows.value.slice((page.value-1)*listPageSize.value,page.value*listPageSize.value))
 function sum(items,key){const values={};for(const row of flattenFinance(items).filter(item=>!item.billed_by_parent))for(const [code,amount] of Object.entries(row[key]||{})){const cents=quotationLineCents({quantity:1,unit_price:amount},6);if(cents!=null)values[code]=(values[code]||0n)+cents}return Object.fromEntries(Object.entries(values).map(([code,cents])=>[code,quotationMoney(cents)]))}
 let controller,timer,seq=0
-async function load(){const number=++seq;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const collected=[];let skip=0,total=0;do{const data=await api.get(`/business-finance/${module.value}/page`,{params:{...query.value,keyword:filters.keyword,skip,limit:1000},signal:controller.signal});collected.push(...data.items);total=data.total;skip+=1000}while(skip<total&&number===seq);if(number===seq)rows.value=collected}catch(e){if(number===seq&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'财务加载失败')}finally{if(number===seq)loading.value=false}}
+async function load(){if(props.editorOnly){emit('saved');return}const number=++seq;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const collected=[];let skip=0,total=0;do{const data=await api.get(`/business-finance/${module.value}/page`,{params:{...query.value,keyword:filters.keyword,skip,limit:1000},signal:controller.signal});collected.push(...data.items);total=data.total;skip+=1000}while(skip<total&&number===seq);if(number===seq)rows.value=collected}catch(e){if(number===seq&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'财务加载失败')}finally{if(number===seq)loading.value=false}}
 function search(){clearTimeout(timer);page.value=1;void load()}
 function queueSearch(){clearTimeout(timer);controller?.abort();seq++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function reset(){Object.assign(filters,{keyword:'',manager:'self',name:'',month:'',billingPeriod:undefined,selectedClientIds:[],selectedSubClientIds:[]});for(const key of Object.keys(columnFilters))delete columnFilters[key];search()}
@@ -123,7 +125,8 @@ async function subjectChanged(event){
 }
 window.addEventListener(invoicePartiesEvent,subjectChanged)
 onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,subjectChanged))
-watch(()=>module.value,(_value,previous)=>{advancedVisible.value=false;if(previous)reset();else search()},{immediate:true});onBeforeUnmount(()=>{controller?.abort();clearTimeout(timer)})
+watch(()=>props.editorRow,row=>{if(props.editorOnly&&row)edit(row)},{immediate:true})
+watch(()=>module.value,(_value,previous)=>{if(props.editorOnly)return;advancedVisible.value=false;if(previous)reset();else search()},{immediate:true});onBeforeUnmount(()=>{controller?.abort();clearTimeout(timer)})
 </script>
 <style scoped>.business-finance-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.business-finance-heading>div{display:flex;gap:8px;flex-wrap:wrap}.business-finance-heading .el-button+.el-button{margin-left:0}.business-finance-details{max-height:560px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.business-finance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:12px 0;padding:10px;border:1px solid var(--el-border-color)}p{font-size:13px;color:var(--el-text-color-secondary)}</style>
 <style>.business-finance-editor{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-finance-editor>.el-dialog__body{min-height:0;overflow-y:auto;flex:1}.business-finance-editor>.el-dialog__header,.business-finance-editor>.el-dialog__footer{flex:none}.business-finance-editor>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>

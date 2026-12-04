@@ -5,14 +5,12 @@
     :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header>
       <DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="title" copyable-title
-        :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" />
+        :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><span v-if="scope?.client_name" class="invoice-header-client">客户 {{scope.client_name}}</span></template></DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
       <div v-if="scope">
         <el-alert v-if="scope.pending_currencies?.length" type="warning" :closable="false" :title="scope.pending_currencies.join('、')+' 有项目尚未填写含税金额，合计待补充。'"/>
-        <el-button :disabled="!current||dirty||busy" @click="requestVisible=true">发送开票需求／查看回执</el-button>
-        <el-descriptions v-if="subject" :column="1" border size="small"><el-descriptions-item label="开票主体">{{subject.name}}</el-descriptions-item><el-descriptions-item label="税号">{{subject.party?.tax_number||'未填写'}}</el-descriptions-item></el-descriptions>
         <p>{{[scope.client_name,scope.month,settlementModeLabels[scope.mode]].filter(Boolean).join(' · ')}}</p>
         <ProjectBillingPeriods v-if="current" :value="current" :module="module" :project-id="String(current.id)" :editable="canWrite&&!busy" @saved="load"/>
         <div v-if="scope.mode==='special'" class="invoice-actions">
@@ -33,33 +31,30 @@
         <CustomerInvoiceProfile v-if="current?.client_id&&canReadClients" :key="current.id"
           :client-id="current.client_id" :sub-client-id="current.sub_client_id" :can-write="canWriteClients" collapsible default-collapsed />
         <AppForm v-if="current" :model="draft" label-position="top" :disabled="!canWrite||saving" data-auto-draft="off">
-          <div class="invoice-fields">
-            <el-form-item label="订单号"><ReadonlyField :model-value="current.order_no" source="auto" /></el-form-item>
-            <el-form-item label="是否需发票"><ReadonlyField :model-value="current.required?'需发票':'未勾选需发票'" source="auto" /></el-form-item>
-            <el-form-item label="项目含税金额"><ReadonlyField :model-value="formatFinanceAmounts(current.totals)" source="auto" /></el-form-item>
-            <el-form-item label="开票主体"><el-select v-model="draft.subject_key" clearable><el-option v-for="row in subjects" :key="row.key" :value="row.key" :label="row.name" /></el-select></el-form-item>
+          <div class="invoice-form-row invoice-form-status">
+            <el-form-item label="是否需发票"><ReadonlyField :model-value="current.required==null?'待判断':current.required?'需':'无需'" source="auto"/><small>在价格与付款中设置。</small></el-form-item>
+            <el-form-item label="项目计费金额"><ReadonlyField :model-value="formatFinanceAmounts(current.totals)" source="auto"/><details class="invoice-price-details"><summary>项目计价明细</summary><pre>{{financeSummary(current.pricing||{})}}</pre></details></el-form-item>
+            <el-form-item label="发票状态"><el-select v-model="draft.invoice_status" :disabled="current.required===false"><el-option v-for="option in invoiceStatusOptions" :key="option.value" v-bind="option"/></el-select><small v-if="current.required===false">无需开票，发票状态不可修改。</small></el-form-item>
+          </div>
+          <details class="invoice-disclosure invoice-selection-options"><summary>开票主体、发票类型及客户抬头</summary><div class="invoice-form-row invoice-form-status">
+            <el-form-item label="开票主体"><el-select v-model="draft.subject_key" clearable><el-option v-for="row in subjects" :key="row.key" :value="row.key" :label="row.name"/></el-select><small v-if="subject">税号：{{subject.party?.tax_number||'未填写'}}</small></el-form-item>
             <el-form-item label="发票类型"><el-select v-model="draft.invoice_type"><el-option v-for="(label,key) in invoiceTypeLabels" :key="key" :value="key" :label="label"/></el-select></el-form-item>
             <el-form-item label="客户开票抬头"><el-select v-model="draft.buyer_index" :disabled="!buyerParties.length"><el-option v-for="(buyer,index) in buyerParties" :key="index" :value="index" :label="buyer.title||'未填写抬头'"/></el-select></el-form-item>
-            <el-form-item label="发票状态"><el-select v-model="draft.invoice_status">
-              <el-option v-for="option in invoiceStatusOptions" :key="option.value" v-bind="option" />
-            </el-select></el-form-item>
+          </div></details>
+          <div class="invoice-form-row invoice-form-attachments">
+            <el-form-item label="发票说明"><ReadonlyField :model-value="current.note||'-'" source="auto"/><small>在价格与付款中填写。</small></el-form-item>
+            <el-form-item label="发票截图及备注">
+              <ScreenshotInput :key="current.id" v-model="draft.proofs" type="textarea" allow-invoice-files :invoice-order-no="current.order_no" :rows="3" :maxlength="20000" :disabled="!canWrite||saving" placeholder="拖入 PDF、OFD 发票或截图，也可填写开票备注" @uploading-change="uploading=$event"/>
+              <el-button v-if="draft.proofs&&canWrite" link type="danger" @click="removeInvoices">删除发票附件及备注</el-button>
+            </el-form-item>
           </div>
-          <el-form-item label="发票说明"><ReadonlyField :model-value="current.note||'未填写'" source="auto"/><small>在价格与付款中填写。</small></el-form-item>
-          <details class="invoice-disclosure"><summary>项目计价明细</summary><pre>{{financeSummary(current.pricing||{})}}</pre></details>
-          <el-form-item label="发票截图及备注">
-            <ScreenshotInput :key="current.id" v-model="draft.proofs" type="textarea" allow-invoice-files
-              :invoice-order-no="current.order_no" :rows="3" :maxlength="20000"
-              :disabled="!canWrite||saving" placeholder="拖入 PDF、OFD 发票或截图，也可填写开票备注"
-              @uploading-change="uploading=$event" />
-            <el-button v-if="draft.proofs&&canWrite" link type="danger" @click="removeInvoices">删除发票附件及备注</el-button>
-          </el-form-item>
         </AppForm>
         <details v-if="current?.history?.length" class="invoice-disclosure"><summary>发票修改记录（{{current.history.length}}）</summary><div v-for="event in current.history" :key="event.id"><strong>{{event.actor_name}} · {{formatBusinessDateTime(event.at)}}</strong><div v-for="(value,label) in {修改前:event.before,修改后:event.after}" :key="label"><p>{{label}} · {{invoiceStatusOptions.find(option=>option.value===value.invoice_status)?.label||'未开票'}}</p><ScreenshotText :text="value.proofs||''"/></div></div></details>
         <details v-if="module==='interpretation'&&relatedProjects.length" class="invoice-disclosure"><summary>客户项目开票记录</summary><el-table :data="relatedProjects" border max-height="300"><el-table-column prop="order_no" label="订单号"/><el-table-column prop="project_name" label="项目名称"/><el-table-column label="发票状态"><template #default="{row}">{{invoiceStatusOptions.find(option=>option.value===row.payload?.invoice?.invoice_status)?.label||'未开票'}}</template></el-table-column><el-table-column label="操作"><template #default="{row}"><el-button link :disabled="row.id===current?.id" @click="relatedProjectId=row.id">打开发票</el-button></template></el-table-column></el-table></details>
       </div>
     </div>
     <template #footer>
-      <el-button :disabled="busy" @click="requestClose">关闭</el-button>
+      <el-button :disabled="!current||dirty||busy" @click="requestVisible=true">发送开票需求／查看回执</el-button><el-button :disabled="busy" @click="requestClose">关闭</el-button>
       <el-button v-if="canWrite" type="primary" :loading="saving" :disabled="!current||loading||uploading||!dirty" @click="save">保存发票</el-button>
     </template>
   </DraggableFormDialog>
@@ -182,3 +177,5 @@ onBeforeUnmount(()=>controller?.abort())
 .invoice-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .invoice-actions>.el-button{margin:0}
 </style>
+
+<style scoped>.invoice-header-client{font-size:13px;font-weight:400;margin-left:14px}.invoice-form-row{display:grid;gap:16px}.invoice-form-status{grid-template-columns:repeat(3,minmax(0,1fr))}.invoice-form-attachments{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}.invoice-form-row :deep(.el-select){width:100%}.invoice-form-row small{color:var(--el-text-color-secondary);font-size:12px}.invoice-selection-options{margin:16px 0}.invoice-price-details{width:100%;font-size:12px}.invoice-price-details summary{cursor:pointer}.invoice-price-details pre{white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:700px){.invoice-form-row{grid-template-columns:minmax(0,1fr)}}</style>

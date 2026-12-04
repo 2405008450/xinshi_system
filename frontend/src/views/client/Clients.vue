@@ -423,7 +423,7 @@
           <CustomerSourceAnalysis v-if="clientActiveTab === 'sources'" :key="form.id || 'new'" :client-id="form.id" customer-mode />
         </el-tab-pane>
         <el-tab-pane label="财务信息" name="finance">
-          <CustomerFinancePanel v-if="clientActiveTab === 'finance'" :key="form.id || 'new'" :client-id="form.id" :can-write="canWrite" :initial-section="editorFinanceSection" />
+          <CustomerFinancePanel v-if="clientActiveTab === 'finance'" :key="form.id || 'new'" :client-id="form.id" :can-write="canWrite" :initial-section="editorFinanceSection" :initial-module="editorFinanceModule" />
         </el-tab-pane>
         <el-tab-pane label="客户要求" name="requirements">
           <CustomerRequirementsPanel v-if="clientActiveTab === 'requirements'" :client-id="form.id" :can-write="canWrite" />
@@ -563,7 +563,7 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { useFormDraft } from '@/composables/useFormDraft'
 import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 
-const props = defineProps({ editorClientId: String, editorSubClientId: String, editorFinanceSection: String })
+const props = defineProps({ editorClientId: String, editorSubClientId: String, editorFinanceSection: String, editorFinanceModule: String })
 const listTab = ref('clients')
 const subClientQueryVisible = ref(false)
 const subClientQueryKeyword = ref('')

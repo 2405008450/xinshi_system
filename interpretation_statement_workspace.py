@@ -124,6 +124,12 @@ def validate(ws,group,mode):
 
 
 class Write(BaseModel):
+    assign_output_period:bool=False
+    unassigned_period:bool=False
+    project_months:list[str]|None=Field(default=None,min_length=1,max_length=36)
+    project_period_number:int|None=Field(default=None,ge=1)
+    billing_adjustment_plan:str|None=None
+    generation_source:Literal['direct','preview']='direct'
     revision:int=Field(ge=0)
     mode:Mode
     action:Literal['generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
@@ -148,7 +154,7 @@ def preview(target:UUID,mode:Mode|None=None,months:list[str]=Query(...),project_
     import re
     if not months or any(not re.fullmatch(MONTH,month) for month in months):raise HTTPException(422,'请选择有效账单月份')
     project,client,_,_,_,_,mode=context(db,target,mode)
-    available=candidates(db,project,client,mode,months)
+    available=candidates(db,project,client,mode,data.project_months or months)
     selected={str(uid) for uid in project_ids} if project_ids else {item['id'] for item in available}
     if not selected or not selected<={item['id'] for item in available}:raise HTTPException(422,'当前范围没有可预览的项目')
     statement=sources.template(db,project.id,months[0]);statement['rows']=[]
@@ -163,7 +169,7 @@ def preview(target:UUID,mode:Mode|None=None,months:list[str]=Query(...),project_
 def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
     import re
-    if any(not re.fullmatch(MONTH,month) for month in data.months):raise HTTPException(422,'账单月份无效')
+    if any(not re.fullmatch(MONTH,month) for month in data.months+(data.project_months or [])):raise HTTPException(422,'账单月份无效')
     project,client,storage,payload,ws,group,mode=context(db,target,data.mode,True)
     if data.revision!=ws['revision']:raise HTTPException(409,'对账单已变化，请重新加载')
     before=deepcopy(ws);board=next((item for item in ws['boards'] if item['id']==data.board_id and item['group']==group),None)
@@ -171,9 +177,10 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
     if action in ('generate','add_projects'):
         months=data.months or ([sources.billing_month(project,sources.record(db,target).payload)] if sources.record(db,target) else [])
         if not months:raise HTTPException(422,'请选择月份')
-        available=candidates(db,project,client,mode,months)
-        if data.period_number:
-            available=[item for item in available if (item.get('first_billing_period') or {}).get('number')==data.period_number]
+        available=candidates(db,project,client,mode,data.project_months or months)
+        source_period=data.project_period_number if data.project_months is not None else data.period_number
+        if source_period:
+            available=[item for item in available if (item.get('first_billing_period') or {}).get('number')==source_period]
         selected={str(uid) for uid in data.project_ids} or {item['id'] for item in available}
         waiting=[item for item in ws['pending'] if item['group']==group and item['project_id'] in selected]
         selected.update(item['project_id'] for item in waiting)
@@ -184,15 +191,27 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
         if not selected<=selected_sources.keys():raise HTTPException(422,'请选择当前客户、月份和结算模式范围内的项目')
         if not selected:raise HTTPException(422,'当前范围没有项目')
         if action=='add_projects' and (not board or board['status']!='active'):raise HTTPException(422,'请选择有效目标单据')
+        plan=[]
+        if data.project_months is not None and (data.assign_output_period or data.period_number is not None or data.unassigned_period or set(months)!=set(data.project_months)):
+            from statement_billing_adjustment import prepare
+            plan=prepare([(uid,selected_sources[uid]['order_no'],{'first':selected_sources[uid]['first_billing_period'],'second':selected_sources[uid].get('second_billing_period')}) for uid in sorted(selected)],months,data.period_number,data.billing_adjustment_plan,clear_number=data.unassigned_period)
         if action in ('generate','add_projects'):
             for old in ws['boards']:
                 if old['group'].startswith(MODULE.get()+':') and old['status']=='active' and old is not board and selected & {line.get('source_project_id') or line['root_id'] for line in old['statement']['rows']}:
                     if old.get('payment_registration',{}).get('confirmation',{}).get('is_paid'):raise HTTPException(409,'原对账单已登记付款，请直接编辑原单；如需重新生成，请先核对并清除原单付款，修改历史仍保留')
                     old['status']='void'
+        if plan:
+            from project_billing_periods import adjust_from_statement
+            details['project_billing_period_changes']=deepcopy(plan)
+            for change in plan:
+                entity=db.query(sources.model()).filter_by(id=UUID(change['project_id'])).with_for_update().one()
+                target_period=change['after']
+                adjust_from_statement(db,MODULE.get(),entity,user,target_period['month'],target_period['number'],second_only=True)
+                selected_sources[change['project_id']]['second_billing_period']=deepcopy(target_period)
         if action=='generate':
             template=sources.template(db,project.id,months[0])
             template['rows']=[]
-            board=dict(id=str(uuid4()),generated_at=business_now().isoformat(),number=f'IB-{business_now():%y%m%d}-{ws["revision"]+1:03d}',name='、'.join(months)+' 对账单',first_period_selection=True,months=months,period_number=None if mode=='special' else data.period_number,status='active',group=group,mode=mode,statement=template,removed_projects=[])
+            board=dict(id=str(uuid4()),generated_at=business_now().isoformat(),number=f'IB-{business_now():%y%m%d}-{ws["revision"]+1:03d}',name='、'.join(months)+' 对账单',first_period_selection=True,generation_source=data.generation_source,months=months,period_number=None if mode=='special' else data.period_number,status='active',group=group,mode=mode,statement=template,removed_projects=[])
             ws['boards'].append(board)
         existing={line['root_id'] for line in board['statement']['rows']}
         for uid in sorted(selected):
@@ -281,6 +300,25 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                     if not Decimal(value).is_finite():raise HTTPException(422,'金额无效')
                 elif not isinstance(value,str) or len(value)>5000:raise HTTPException(422,'文字内容无效')
                 line[key]=value
+            if mode!='special' and 'remarks' in details.get('fields',{}):
+                source_id=UUID(line.get('source_project_id') or line['root_id'])
+                entity=sources.owner(db,source_id)
+                current=sources.record(db,source_id)
+                updated=deepcopy(current.payload if current else {})
+                updated.setdefault('settlement',{})['customer_explanation']=line['remarks']
+                db.info['financial_document_sync']=True
+                try:
+                    if MODULE.get()=='interpretation':
+                        from customer_finance_sync import store_oral
+                        store_oral(db,user,'project',source_id,updated,current)
+                    else:
+                        from business_finance import append
+                        append(db,MODULE.get(),entity,updated,user)
+                finally:db.info.pop('financial_document_sync',None)
+                for peer in ws['boards']:
+                    if peer['status']!='active' or peer.get('mode')=='special' or not peer['group'].startswith(MODULE.get()+':'):continue
+                    for member in peer['statement']['rows']:
+                        if (member.get('source_project_id') or member['root_id'])==str(source_id):member['remarks']=line['remarks']
         elif action=='edit_header':
             subject_key=details.get('subject_key')
             from statement_subjects import subject_key as resolve_subject

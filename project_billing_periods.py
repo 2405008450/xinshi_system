@@ -35,9 +35,14 @@ def assign(order_no, stored, old_month, old_number, month, number, *, explicit=F
     return result
 
 
-def update_payload(order_no, before, after, *, explicit=False):
+def update_payload(order_no, before, after, *, explicit=False, second_only=False):
     old = before.get('settlement') or {}
     new = after.get('settlement') or {}
+    if second_only:
+        value=payload_view(order_no,before)
+        value['second']={'month':new.get('billing_month') or value['first']['month'],'number':new.get('period_number')}
+        after['_billing_periods']=value
+        return value
     after['_billing_periods'] = assign(order_no, before.get('_billing_periods'),
         old.get('billing_month') or order_month(order_no), old.get('period_number'),
         new.get('billing_month') or order_month(order_no), new.get('period_number'), explicit=explicit)
@@ -141,7 +146,7 @@ def prime_legacy_periods(db,module,projects,records):
         cache[(module,owners[owner])]=payload.get('settlement') or {}
 
 
-def adjust_from_statement(db,module,project,user,month,number):
+def adjust_from_statement(db,module,project,user,month,number,*,second_only=False):
     """单据流程赋予的第二账期与财务主表使用同一记录、同一事务。"""
     if module=='translation':
         from translation_document_requirements import TranslationProjectDocuments
@@ -152,9 +157,13 @@ def adjust_from_statement(db,module,project,user,month,number):
         old=deepcopy((row.quotation_data or {}).get('_billing_period') or {})
         value={**old,'month':month,'number':number}
         value['billing_periods']=assign(project.order_no,translation_state(db,project,old),old.get('month') or order_month(project.order_no),old.get('number'),month,number,explicit=True)
+        if second_only:
+            value['billing_periods']=deepcopy(translation_state(db,project,old))
+            value['billing_periods']['second']={'month':month,'number':number}
         row.quotation_data={**(row.quotation_data or {}),'_billing_period':value}
         row.updated_by=user.id;row.updated_at=business_now()
         return {'project_id':str(project.id),'before':old,'after':value}
+    if second_only:db.info['second_only_billing_period']=True
     if module=='interpretation':
         import interpretation_customer_finance as finance
         row=finance.record(db,'project',project.id)

@@ -13,6 +13,7 @@
     <p v-if="party === 'client'">本账期采用客户的报价单、对账单和含税设置，新生成的对账单及发票使用客户资料。</p>
     <template v-if="settings">
       <div class="sub-client-finance-fields">
+        <el-form-item v-if="module!=='translation'" label="默认结算模式"><el-select :model-value="settings.payment_method||'default'" :disabled="!canWrite||saving" @change="save('payment_method',$event)"><el-option label="按项目及客户设置" value="default"/><el-option label="逐笔独立结算" value="individual"/><el-option label="多单合并结算" value="monthly"/><el-option label="子客户合并结算" value="sub_client"/><el-option label="特殊结算" value="special"/></el-select></el-form-item>
         <el-form-item label="对账单主体">
           <el-select :model-value="settings.statement_subject_key || 'default'" aria-label="子客户对账单主体" :disabled="!canWrite || saving" @change="save('statement_subject_key',$event)">
             <el-option label="系统默认" value="default" /><el-option label="广州总公司" value="guangzhou" /><el-option label="深圳分公司" value="shenzhen" /><el-option label="上海分公司" value="shanghai" />
@@ -58,7 +59,7 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 const props = defineProps({ subClientId: String, canWrite: Boolean, month: String, period: Number, hideTax: Boolean,module:{type:String,default:'translation'} })
 const documentFields = [
   {key:'quotation_required',kind:'quotation',noteLabel:'报价单',label:'是否需报价单',fallback:'按订单设置'},
-  {key:'statement_required',kind:'statement',noteLabel:'对账单',label:'是否需对账单',fallback:'按计费口径'},
+  {key:'statement_required',kind:'statement',noteLabel:'对账单',label:'是否需对账单',fallback:'按项目及客户设置'},
   {key:'invoice_required',kind:'invoice',noteLabel:'发票',label:'是否需发票',fallback:'按计费口径'},
 ]
 const settings = ref(null), loading = ref(false), saving = ref(false), error = ref('')
@@ -72,7 +73,7 @@ async function loadParty() {
   const request = new AbortController()
   partyController = request
   try {
-    const result = await (props.module==='interpretation'?readOralParty:getSubClientSettlementParty)(props.subClientId, {month:props.month,period:props.period}, request.signal)
+    const result = await (props.module!=='translation'?readOralParty:getSubClientSettlementParty)(props.subClientId, {month:props.month,period:props.period,module:props.module}, request.signal)
     if (!request.signal.aborted) party.value = result.party
   } catch (cause) {
     if (!request.signal.aborted) error.value = getLocalizedErrorMessage(cause,'读取账期结算对象失败')
@@ -92,9 +93,9 @@ async function changeParty(value) {
       `切换为${name}结算`, {type:'warning',confirmButtonText:'确认切换',cancelButtonText:'取消'},
     ).catch(() => false)
     if (!confirmed || subClientId !== props.subClientId || month !== props.month || period !== props.period) return
-    const result = await (props.module==='interpretation'?saveOralParty:saveSubClientSettlementParty)(subClientId, {month,period,party:value,expected_party:previous})
+    const result = await (props.module!=='translation'?saveOralParty:saveSubClientSettlementParty)(subClientId, {month,period,party:value,expected_party:previous,module:props.module})
     if (subClientId === props.subClientId && month === props.month && period === props.period) party.value = result.party
-    notifyInvoiceParties({kind:'sub-client-finance',subClientId,clientId:result.client_id});if(props.module==='interpretation')window.dispatchEvent(new CustomEvent('interpretation-settlement-settings-changed',{detail:{clientId:result.client_id}}))
+    notifyInvoiceParties({kind:'sub-client-finance',subClientId,clientId:result.client_id});if(props.module!=='translation')window.dispatchEvent(new CustomEvent('interpretation-settlement-settings-changed',{detail:{clientId:result.client_id}}))
   } catch (cause) {
     if (cause.response?.status === 409) await loadParty()
     error.value = getLocalizedErrorMessage(cause,'保存账期结算对象失败')
@@ -110,7 +111,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await (props.module==='interpretation'?readOralPreferences('sub-client',props.subClientId,{signal:request.signal}):getSubClientFinancePreferences(props.subClientId, {signal:request.signal}))
+    const result = await (props.module!=='translation'?readOralPreferences('sub-client',props.subClientId,{signal:request.signal,params:{module:props.module}}):getSubClientFinancePreferences(props.subClientId, {signal:request.signal}))
     if (!request.signal.aborted) settings.value = result
   } catch (cause) {
     if (!request.signal.aborted) error.value = getLocalizedErrorMessage(cause,'读取子客户结算设置失败')
@@ -125,11 +126,11 @@ async function save(field, value) {
   error.value = ''
   const id = props.subClientId
   try {
-    const result = await (props.module==='interpretation'?((id,data)=>saveOralPreferences('sub-client',id,data)):saveSubClientFinancePreferences)(id, {
+    const result = await (props.module!=='translation'?((id,data)=>saveOralPreferences('sub-client',id,data,props.module)):saveSubClientFinancePreferences)(id, {
       revision:settings.value.revision, [field]:value === 'default' ? null : value,
     })
     if (id === props.subClientId) settings.value = result
-    notifyInvoiceParties({kind:'sub-client-finance',subClientId:id,clientId:result.client_id});if(props.module==='interpretation')window.dispatchEvent(new CustomEvent('interpretation-settlement-settings-changed',{detail:{clientId:result.client_id}}))
+    notifyInvoiceParties({kind:'sub-client-finance',subClientId:id,clientId:result.client_id});if(props.module!=='translation')window.dispatchEvent(new CustomEvent('interpretation-settlement-settings-changed',{detail:{clientId:result.client_id}}))
   } catch (cause) {
     const message = getLocalizedErrorMessage(cause,'保存子客户结算设置失败')
     if (cause.response?.status === 409) await load()

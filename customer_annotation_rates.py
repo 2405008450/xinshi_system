@@ -80,8 +80,12 @@ def read_rates(client_id: UUID, db=Depends(get_db), user=Depends(access)):
     return {'items': [serialize(row) for row in rows]}
 
 
-def commit_rate(db, row):
+def commit_rate(db, row, user=None):
     try:
+        db.flush()
+        if user is not None:
+            from business_reference_prices import propagate
+            propagate(db,user,'annotation',row.client_id)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -97,7 +101,7 @@ def create_rate(client_id: UUID, payload: RateInput, db=Depends(get_db), user=De
     row = CustomerAnnotationRate(client_id=client_id, **values, revision=1,
                                  updated_by=user.id, updated_at=business_now())
     db.add(row)
-    return commit_rate(db, row)
+    return commit_rate(db, row, user)
 
 
 def locked_rate(db, client_id, rate_id, revision):
@@ -117,7 +121,7 @@ def update_rate(client_id: UUID, rate_id: UUID, payload: RateUpdate, db=Depends(
         setattr(row, key, reference_tax_prices(value) if key=='tax_prices' else value)
     row.revision += 1
     row.updated_by, row.updated_at = user.id, business_now()
-    return commit_rate(db, row)
+    return commit_rate(db, row, user)
 
 
 @router.delete('/{rate_id}', status_code=204)

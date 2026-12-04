@@ -45,7 +45,7 @@ class QuotationLine(BaseModel):
     language_pair: str = Field(default='', max_length=500)
     quantity: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=4)
     unit: str = Field(default='字', max_length=50)
-    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=4)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
     currency: Literal['CNY','USD','HKD','EUR','GBP','JPY'] = 'CNY'
 
 

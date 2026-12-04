@@ -53,7 +53,7 @@ export function isActiveChatSession(session,activeKey){
   return !!activeKey&&(session.key===activeKey||!!session.variants?.some(row=>row.key===activeKey))
 }
 export function recentGroupSessions(sessions,activeKey){
-  return groupSessionList(sessions.filter(row=>(row.projectType||row.kind)!=='direct').sort(compareSessionActivity),activeKey).sort(compareSessionActivity)
+  return groupSessionList(sessions.filter(row=>(row.projectType||row.kind)!=='direct'&&!row.pinned).sort(compareSessionActivity),activeKey).sort(compareSessionActivity)
 }
 
 export function sessionUnreadSignal(session) {

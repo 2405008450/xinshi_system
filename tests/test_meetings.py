@@ -11,6 +11,22 @@ from meeting_models import Meeting, MeetingParticipant, MeetingActionTask
 import meeting_service as service
 from meeting_reports import ActualWrite, confirm
 
+def test_department_invitation_exclusions_and_restore(setup,monkeypatch):
+    from types import SimpleNamespace
+    db,(owner,member,other)=setup
+    first,second=uuid4(),uuid4()
+    monkeypatch.setattr(service,'directory',lambda _:( [owner,member,other], [SimpleNamespace(id=first,name='客户部'),SimpleNamespace(id=second,name='销售部')], {owner.id:{first},member.id:{first,second},other.id:{second}}))
+    selection=service.PeopleSelection(department_ids=[first,second],user_ids=[member.id],excluded_user_ids=[member.id])
+    people,_=service.resolve_people(db,selection)
+    assert {person.id for person in people}=={owner.id,other.id}
+    selection.excluded_user_ids=[]
+    assert {person.id for person in service.resolve_people(db,selection)[0]}=={owner.id,member.id,other.id}
+    selection.all_people=True;selection.excluded_user_ids=[other.id]
+    assert {person.id for person in service.resolve_people(db,selection)[0]}=={owner.id,member.id}
+    selection.excluded_user_ids=[uuid4()]
+    with pytest.raises(HTTPException) as invalid:service.resolve_people(db,selection)
+    assert invalid.value.status_code==422
+
 
 @pytest.fixture
 def setup(environment, monkeypatch):

@@ -38,7 +38,7 @@
         <div class="invoice-form-row invoice-form-status">
           <el-form-item label="是否需发票"><ReadonlyField :model-value="display.required==null?'待判断':display.required?'需':'无需'" source="auto" /><small>{{special?'在特殊结算中设置。':'在价格与付款中设置。'}}</small></el-form-item>
           <el-form-item :label="context.merged?'合并开票金额':'项目计费金额'"><ReadonlyField :model-value="formatTotals(display.totals)" source="auto" /><OrderPriceDetails :order="display.priceDetails" /></el-form-item>
-          <el-form-item label="发票状态" prop="invoiceStatus" :rules="[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="form.invoiceStatus" style="width:100%"><el-option v-for="option in invoiceStatusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item>
+          <el-form-item label="发票状态" prop="invoiceStatus" :rules="display.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="form.invoiceStatus" :disabled="display.required===false" style="width:100%"><el-option v-for="option in invoiceStatusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select><small v-if="display.required===false">无需开票，发票状态不可修改。</small></el-form-item>
         </div>
         <div class="invoice-form-row invoice-form-attachments">
           <el-form-item label="发票说明"><ReadonlyField :model-value="display.note||'-'" source="auto" /><small>说明在价格与付款中填写。</small></el-form-item>
@@ -146,17 +146,18 @@ async function onUploadingChange(value) {
   uploading.value = value
   if (value || !attachmentAdded.value || !props.modelValue) return
   attachmentAdded.value = false
+  if (display.value.required === false) return
   form.invoiceStatus = 'issued'
   await save(false,true)
 }
 async function removeInvoices() {
   try {
-    await ElMessageBox.confirm('删除当前发票附件并将状态改为未开票？修改前后的内容将保留在发票修改记录中。', '删除发票', {
+    await ElMessageBox.confirm(display.value.required===false?'删除当前发票附件？修改前后的内容将保留在发票修改记录中。':'删除当前发票附件并将状态改为未开票？修改前后的内容将保留在发票修改记录中。', '删除发票', {
       confirmButtonText:'确认删除',cancelButtonText:'取消',type:'warning',
     })
   } catch { return }
   form.proofs=screenshotText(form.proofs)
-  form.invoiceStatus='unissued'
+  if (display.value.required !== false) form.invoiceStatus='unissued'
   await save(false,true)
 }
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)

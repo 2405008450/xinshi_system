@@ -1,0 +1,48 @@
+<template>
+  <div class="statement-project-finance">
+    <div class="statement-tree-actions"><span>已选 {{selectedCount}} 项；未勾选时使用全部筛选结果。</span><el-button @click="expand(false)">折叠子订单／子编号</el-button><el-button @click="expand(true)">展开子订单／子编号</el-button></div>
+    <el-table ref="table" :data="roots" row-key="id" border max-height="440" default-expand-all @selection-change="selection">
+      <el-table-column type="selection" width="44" :selectable="row=>!row.billed_by_parent"/>
+      <el-table-column label="序号／账期" width="210"><template #default="{row,$index}"><span>{{$index+1}}</span><ProjectBillingPeriods :value="row" :module="module" :editable="canWrite&&!row.billed_by_parent" @saved="emit('saved')"/></template></el-table-column>
+      <el-table-column prop="order_no" label="订单号" min-width="170" sortable/>
+      <el-table-column prop="project_name" label="项目名称" min-width="240" sortable show-overflow-tooltip/>
+      <el-table-column label="客户简称" min-width="190"><template #default="{row}"><ClientManagementLink :value="row.client_short_name||row.client_name" :row="row" show-sub-client/></template></el-table-column>
+      <el-table-column label="项目状态" min-width="125"><template #default="{row}">{{getProjectStatusLabel(module,row.project_status)}}</template></el-table-column>
+      <el-table-column label="计价方式" min-width="145"><template #default="{row}"><span>{{pricingLabel(row)}}</span><el-button v-if="canWrite&&!row.billed_by_parent" link @click="openPrice(row)">调整计价方式</el-button></template></el-table-column>
+      <el-table-column label="单价／工作量" min-width="300"><template #default="{row}"><span v-if="row.price_aggregate">子订单汇总 · {{row.children?.length||0}} 项</span><div v-else v-for="(price,index) in row.price_lines||row.payload?.rates||[]" :key="index" class="statement-rate"><strong>{{price.direction||price.language_pair||'收费明细'}}</strong><span>{{taxPriceSummary(price.tax_prices||{},price.currency,price.unit)||`${price.currency||'CNY'} ${price.amount??'待填写'} / ${price.unit||'单位待填'}`}}</span><span>工作量：{{price.quantity??'待填写'}} {{price.unit||''}}</span></div><InlineInterpretationRates v-if="module==='interpretation'&&canWrite&&row.ready" :row="row" @saved="emit('saved')"/><el-button v-else-if="canWrite" link type="primary" @click="openPrice(row)">＋ 单价／参考价／同步</el-button></template></el-table-column>
+      <el-table-column v-for="[key,label] in [['totals_excl_tax','不含税总价'],['totals_incl_tax','含税总价']]" :key="key" :label="label" min-width="180"><template #default="{row}">{{money(row[key])}}<el-button v-if="canWrite" link @click="openPrice(row)">折扣／调整后金额</el-button></template></el-table-column>
+      <el-table-column label="结算模式" min-width="180"><template #default="{row}"><span>{{row.billed_by_parent?'随母订单：':''}}{{modes[row.effective_settlement_mode||row.settlement_mode]||'未设置'}}</span><el-button v-if="canWrite&&!row.billed_by_parent" link @click="openPrice(row)">客户结算设置</el-button></template></el-table-column>
+      <el-table-column label="报价单／对账单／发票" min-width="210"><template #default="{row}"><p>报价单：{{row.payload?.settlement?.quotation_required?'需':'无需'}}</p><p>对账单：{{row.payload?.settlement?.statement_required===false?'无需':'需'}}</p><p>发票：{{row.invoice_required==null?'待判断':row.invoice_required?'需':'无需'}}</p><el-button link @click="emit('invoice',row)">发票</el-button></template></el-table-column>
+      <el-table-column label="说明" min-width="240"><template #default="{row}"><FinanceNoteCell :row="row" :module="module" :editable="canWrite&&module!=='interpretation'" :save-field="(kind,value)=>saveNote(row,kind,value)" @saved="emit('saved')" @conflict="emit('saved')"/><el-button v-if="canWrite&&module==='interpretation'" link @click="openPrice(row)">编辑说明</el-button></template></el-table-column>
+      <el-table-column label="详情" width="100" fixed="right"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.order_no+' 财务详情'"><div class="statement-project-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="订单号">{{row.order_no}}</el-descriptions-item><el-descriptions-item label="结算模式">{{modes[row.settlement_mode]}}</el-descriptions-item><el-descriptions-item label="计费金额">{{money(row.billing_totals)}}</el-descriptions-item><el-descriptions-item label="已收金额">{{money(row.received_totals)}}</el-descriptions-item></el-descriptions></div><template #reference><el-button link>查看详情</el-button></template></el-popover></template></el-table-column>
+      <el-table-column label="操作" width="120" fixed="right"><template #default="{row}"><el-button link type="primary" @click="openPrice(row)">价格与付款</el-button></template></el-table-column>
+    </el-table>
+    <InterpretationFinanceEditor v-if="module==='interpretation'" ref="oralEditor" :target-id="priceId" :can-write="canWrite" hide-trigger @saved="emit('saved')"/>
+    <BusinessEditor v-else-if="priceRow" editor-only :module-override="module" :editor-row="priceRow" @saved="emit('saved')"/>
+  </div>
+</template>
+<script setup>
+import {computed,defineAsyncComponent,nextTick,ref} from 'vue'
+import api from '@/api'
+import {getProjectStatusLabel} from '@/utils/projectStatus'
+import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
+import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
+import {taxPriceSummary} from '@/utils/taxPrices'
+import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
+import ClientManagementLink from './ClientManagementLink.vue'
+import FinanceNoteCell from './FinanceNoteCell.vue'
+import InlineInterpretationRates from './InlineInterpretationRates.vue'
+import InterpretationFinanceEditor from './InterpretationFinanceEditor.vue'
+const BusinessEditor=defineAsyncComponent(()=>import('@/views/project/BusinessFinance.vue'))
+const props=defineProps({rows:{type:Array,default:()=>[]},module:String,canWrite:Boolean})
+const emit=defineEmits(['selection-change','saved','invoice'])
+const table=ref(),priceId=ref(''),priceRow=ref(null),oralEditor=ref(),selectedCount=ref(0)
+const roots=computed(()=>{const children=new Set();const collect=rows=>{for(const row of rows){for(const child of row.children||[])children.add(child.id);collect(row.children||[])}};collect(props.rows);return props.rows.filter(row=>!children.has(row.id))})
+const money=value=>formatFinanceMoney(value,props.module)
+function pricingLabel(row){return row.price_aggregate?'子订单汇总':props.module==='recruitment'?(row.payload?.salary_pricing?'薪资倍数':'固定金额'):row.pricing_mode==='fixed'||row.payload?.settlement?.pricing_mode==='fixed'?'固定收费':'工作量'}
+function selection(rows){const ids=[...new Set(rows.map(row=>row.id))];selectedCount.value=ids.length;emit('selection-change',ids)}
+function expand(value){const visit=rows=>{for(const row of rows){table.value?.toggleRowExpansion(row,value);visit(row.children||[])}};visit(roots.value)}
+async function openPrice(row){if(props.module==='interpretation'){priceId.value=row.id;await nextTick();oralEditor.value?.open()}else priceRow.value={...row}}
+async function saveNote(row,kind,value){const result=await api.patch(`/business-finance/${props.module}/project/${row.id}/notes`,{revision:row.revision,[kind==='internal'?'explanation':'customer_explanation']:value});Object.assign(row,result);return result}
+</script>
+<style scoped>.statement-tree-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin:12px 0}.statement-tree-actions>span{margin-right:auto;font-size:12px}.statement-rate{display:grid;gap:4px;margin-bottom:8px;white-space:pre-wrap}.statement-project-details{max-height:560px;overflow:auto}.el-button{white-space:normal}p{margin:3px 0}.statement-project-finance :deep(.el-table__cell){vertical-align:top}</style>

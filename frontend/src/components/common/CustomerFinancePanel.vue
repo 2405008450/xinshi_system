@@ -49,11 +49,15 @@
       </el-tab-pane>
       <el-tab-pane label="标注" name="annotation">
         <div v-if="active==='annotation'" class="customer-finance-section">
+          <InterpretationCustomerPreferences module="annotation" :client-id="clientId" :can-write="canWrite" />
           <CustomerAnnotationRates :client-id="clientId" :can-write="canWrite" />
+          <el-card v-if="subClients.length" shadow="never"><template #header><strong>子客户结算设置</strong></template><el-select v-model="subClientId" filterable placeholder="选择子客户"><el-option v-for="child in subClients" :key="child.id" :value="child.id" :label="buyerLabel(child)" /></el-select><SubClientFinancePreferences v-if="subClientId" module="annotation" :sub-client-id="subClientId" :can-write="canWrite" /></el-card>
           <ProjectFinance v-if="canReadStatements" module="annotation" :client-id="clientId" client-scope />
         </div>
       </el-tab-pane>
       <el-tab-pane label="招聘" name="recruitment">
+        <div v-if="active==='recruitment'" class="customer-finance-section"><InterpretationCustomerPreferences module="recruitment" :client-id="clientId" :can-write="canWrite"/><CustomerRecruitmentRates :client-id="clientId" :can-write="canWrite" @saved="revision++"/></div>
+        <el-card v-if="active==='recruitment'&&subClients.length" shadow="never"><template #header><strong>子客户结算设置</strong></template><el-select v-model="subClientId" filterable placeholder="选择子客户"><el-option v-for="child in subClients" :key="child.id" :value="child.id" :label="buyerLabel(child)" /></el-select><SubClientFinancePreferences v-if="subClientId" module="recruitment" :sub-client-id="subClientId" :can-write="canWrite" /></el-card>
         <ProjectFinance v-if="active==='recruitment'&&canReadStatements" module="recruitment" :client-id="clientId" client-scope />
         <el-empty v-else-if="active==='recruitment'" description="暂无招聘项目财务查看权限" />
       </el-tab-pane>
@@ -79,6 +83,7 @@ import {hasPermission} from '@/utils/permission'
 import {scrollFormTarget} from '@/utils/formNavigation'
 import CustomerInvoiceManagement from './CustomerInvoiceManagement.vue'
 import CustomerAnnotationRates from './CustomerAnnotationRates.vue'
+import CustomerRecruitmentRates from './CustomerRecruitmentRates.vue'
 import CustomerStatementTaxPreference from './CustomerStatementTaxPreference.vue'
 import CustomerRateDifferences from './CustomerRateDifferences.vue'
 import CustomerTranslationRates from './CustomerTranslationRates.vue'
@@ -87,16 +92,18 @@ import SubClientFinancePreferences from './SubClientFinancePreferences.vue'
 import InterpretationCustomerPreferences from './InterpretationCustomerPreferences.vue'
 import StatementPeriodSelect from './StatementPeriodSelect.vue'
 import {buyerLabel,getClientInvoiceBuyers} from '@/api/invoiceParties'
-const props=defineProps({clientId:{type:[String,Number],default:''},canWrite:Boolean,initialSection:String})
+const props=defineProps({clientId:{type:[String,Number],default:''},canWrite:Boolean,initialSection:String,initialModule:String})
 const settingsSection=ref(),ratesSection=ref()
 onMounted(()=>{
   const section=props.initialSection==='rates'?ratesSection.value:props.initialSection==='settings'?settingsSection.value:null
   if(section)scrollFormTarget(section.$el)
 })
-const revision=ref(0),active=ref('translation')
+const requestedTab=()=>props.initialSection==='invoice'?'invoice':['translation','interpretation','annotation','recruitment'].includes(props.initialModule)?props.initialModule:'translation'
+const revision=ref(0),active=ref(requestedTab())
+watch(()=>[props.initialSection,props.initialModule],()=>{active.value=requestedTab()})
 const subClients=ref([]),subClientId=ref(''),subClientMonth=ref(),subClientPeriod=ref()
 watch(()=>[props.clientId,active.value],async ([id,tab],_,onCleanup)=>{
-  if(!id||tab!=='translation')return
+  if(!id||!['translation','interpretation','annotation','recruitment'].includes(tab))return
   const request=new AbortController()
   onCleanup(()=>request.abort())
   subClients.value=[]

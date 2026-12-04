@@ -3,14 +3,15 @@
     <header ref="headerRoot" class="chat-workspace__header" :class="{ 'chat-workspace__header--dragging': dragging, 'chat-workspace__header--pinned': maximized }" @dragover="headerFiles" @drop.capture="headerFiles" @mousedown="emit('header-mousedown', $event)" @dblclick="emit('header-dblclick', $event)">
       <el-button v-if="narrow && !listView" link :aria-label="mobile ? '返回会话列表' : '会话列表'" :title="messageBadgeTotal ? `${messageBadgeTotal} 条未读 @我，点击查看会话列表` : (mobile ? '返回会话列表' : '会话列表')" @click="openMobileSessions"><el-badge :value="messageBadgeTotal" :max="99" :hidden="!messageBadgeTotal"><el-icon><ArrowLeft v-if="mobile" /><ChatDotRound v-else /></el-icon></el-badge></el-button>
       <div class="chat-workspace__heading" @mousedown.stop @dblclick.stop>
-        <div class="chat-header-project-meta"><ChatProjectFields v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" />
+        <TranslationChatHeading v-if="!listView && pane==='messages' && projectType==='translation'" :project-id="projectId" :order-no="subtitle" :active="active && timelineReady"/>
+        <div v-if="projectType!=='translation'" class="chat-header-project-meta"><ChatProjectFields v-if="!listView && pane==='messages' && projectType!=='annotation'" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" />
         <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady"/></div>
-        <ChatOrderIdentity v-if="!listView && !['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" :show-managers="timelineReady">
+        <ChatOrderIdentity v-if="!listView && !(projectType==='translation' && pane==='messages') && !['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" :show-managers="timelineReady">
           <template v-if="projectType === 'annotation' && pane === 'messages'" #filters>
             <ChatAnnotationFilters v-bind="annotationFilters" @change="emit('annotation-filters', $event)" />
           </template>
         </ChatOrderIdentity>
-        <strong v-else :title="title">{{ listView ? mobileListTitle : pane==='summary'?'总结':pane==='notifications'?'通知':isProjectPane(pane)?`${projectMine ? '我的' : ''}${panes.find(item=>item.key===pane)?.label || ''}`:title || '沟通' }}</strong>
+        <strong v-else-if="!(projectType==='translation' && pane==='messages' && !listView)" :title="title">{{ listView ? mobileListTitle : pane==='summary'?'总结':pane==='notifications'?'通知':isProjectPane(pane)?`${projectMine ? '我的' : ''}${panes.find(item=>item.key===pane)?.label || ''}`:title || '沟通' }}</strong>
         <el-tag v-if="projectType && !narrow" size="small" effect="plain">{{ typeLabel(projectType) }}</el-tag>
         <span v-if="projectType === 'direct' && subtitle && subtitle !== '内部私聊'" class="chat-workspace__subtitle">{{ subtitle }}</span>
       </div>
@@ -252,6 +253,7 @@ import { locateConversationFolder } from '@/utils/chatLocateFolder'
 import { matchesSearch } from '@/utils/searchMatching'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import TranslationChatHeading from './TranslationChatHeading.vue'
 import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 import ChatProjectFields from './ChatProjectFields.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
@@ -793,6 +795,7 @@ const sessionDisplayTime = session => annotationMentionView.value ? latestMentio
 const visibleSessions = computed(() => groupSessionList((privateFolder.value ? privateFolder.value.sessions.map(item=>({storageReady:true,...item,...allMentionSessions.value.find(row=>row.key===item.key),opened:item.key===props.activeKey||props.sessions.some(row=>row.key===item.key&&row.opened)})) : appliedKeyword.value ? [...new Map([...props.searchSessions,...props.sessions].map(row=>[row.key,row])).values()] : (annotationMentionView.value || selectedFolder.value) ? allMentionSessions.value : props.sessions).filter((session) => {
   if (!['all', 'annotation', 'direct', 'mention'].includes(tab.value) && !inGroup(session, tab.value)) return false
   const directMode = annotationMode.value === 'direct'
+  if (annotationMode.value === 'group' && sessionScope.value === 'recent' && !privateFolder.value && session.pinned) return false
   if (directMode && session.projectType !== 'direct') return false
   if (!directMode && annotationMode.value === 'group' && !privateFolder.value && session.projectType === 'direct') return false
   if (annotationMode.value === 'group' && annotationFiltersActive.value && !privateFolder.value) {
@@ -1033,7 +1036,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace__session:hover{background:var(--chat-hover-bg)}
 .chat-workspace__session.is-pinned:hover{background:#fef3c7}
 .chat-workspace__session.is-active{background:var(--chat-active-bg)}
-.chat-workspace__session.is-pinned.is-active{background:#fde68a;box-shadow:inset 3px 0 0 #b45309}
+.chat-workspace__session.is-pinned.is-active{background:#fff9e6;box-shadow:inset 3px 0 0 #e7ca83}
 .chat-workspace__session:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
 .chat-session-mention{flex:none;font-size:11px;white-space:nowrap}
 .chat-mention-broadcast{color:#334155;background:#e8f2fc;border-radius:3px;padding:0 3px}

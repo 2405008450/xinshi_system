@@ -147,7 +147,8 @@ def test_empty_order_uses_only_unique_matching_direction_and_effective_statistic
     other = {**customer, 'language_pair':'日语→简中'}
     assert references_for_new_prices([customer,company,other],'英语→简中',{'customer':{'words':20}})==[customer]
     assert references_for_new_prices([customer,company],'英语→简中',{'company':{'words':20}})==[company]
-    assert references_for_new_prices([customer],'英语→简中',{'customer':{'characters_no_spaces':20,'words':10}})==[]
+    # 同时登记多个统计指标时沿用既有指标优先级：words 优先，匹配到唯一参考价。
+    assert references_for_new_prices([customer],'英语→简中',{'customer':{'characters_no_spaces':20,'words':10}})==[customer]
 
 
 def test_automatic_basis_compares_selected_unit_and_shows_it_for_real_differences(environment,allowed):
@@ -199,12 +200,17 @@ def test_oral_auto_sync_preserves_quantities_overtime_and_overrides(environment,
         has_overtime=True,overtime=dict(amount=50),adjusted_totals=[dict(amount=700)]))
     second=oral.context(db,'project',projects[1].id)
     oral.save(db,user,'project',projects[1].id,oral.FinanceWrite(revision=second['revision'],rates=[oral_rate(amount=150)]))
-    assert oral.context(db,'client',client.id)['payload']['rates'][0]['amount']=='100' # 普通项目保存不得回写。
-    oral.save(db,user,'client',client.id,oral.FinanceWrite(revision=1,rates=[oral_rate(amount=200)]))
+    assert oral.context(db,'client',client.id)['payload']['rates'][0]['amount']=='150' # 与笔译一致，普通保存自动回写。
+    current=oral.context(db,'client',client.id)
+    oral.save(db,user,'client',client.id,oral.FinanceWrite(revision=current['revision'],rates=[oral_rate(amount=200)]))
     first=oral.context(db,'project',projects[0].id)
     assert first['payload']['rates'][0]['quantity']=='3'
     assert first['totals']=={'CNY':'650.00'} and first['adjusted_totals']=={'CNY':'700'}
-    assert oral.context(db,'project',projects[1].id)['payload']['rates'][0]['amount']=='150'
+    assert oral.context(db,'project',projects[1].id)['payload']['rates'][0]['amount']=='200'
+    # 旧数据仍可能存在历史差异；主动确认同步入口继续支持并发保护。
+    stored=oral.record(db,'project',projects[1].id)
+    legacy=deepcopy(stored.payload);legacy['rates'][0]['amount']='150'
+    sync.store_oral(db,user,'project',projects[1].id,legacy,stored);db.commit()
     diff=sync.differences('interpretation',client.id,page=1,db=db,user=user)
     assert diff['total']==1
     row=diff['items'][0]
@@ -221,7 +227,9 @@ def test_sync_rejects_wrong_customer_permissions_and_stale_library(environment,a
     client,projects=oral_setup(db)
     oral.save(db,user,'client',client.id,oral.FinanceWrite(revision=0,rates=[oral_rate()]))
     project=oral.context(db,'project',projects[0].id)
-    oral.save(db,user,'project',projects[0].id,oral.FinanceWrite(revision=project['revision'],rates=[oral_rate(amount=300)]))
+    stored=oral.record(db,'project',projects[0].id)
+    legacy=deepcopy(stored.payload);legacy['rates'][0]['amount']='300'
+    sync.store_oral(db,user,'project',projects[0].id,legacy,stored);db.commit()
     row=sync.differences('interpretation',client.id,page=1,db=db,user=user)['items'][0]
     request=sync.SyncWrite(**{k:row[k] for k in ('project_id','order_id','version','customer_version')},direction='project_to_client',confirmed=True)
     with pytest.raises(HTTPException) as stale:sync.sync('interpretation',client.id,request.model_copy(update={'customer_version':'0'}),db=db,user=user)

@@ -6,7 +6,7 @@
         <el-form-item label="项目类型"><el-select v-model="filters.projectType" style="width:110px" @change="changeProjectType"><el-option v-for="item in projectTypes" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
         <el-form-item label="统计周期"><el-select v-model="filters.period" style="width:130px" @change="search"><el-option v-for="item in revenuePeriods" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
         <el-form-item label="所属日期"><el-date-picker v-model="filters.anchor" :disabled="filters.period==='all'" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:150px" @change="search" /></el-form-item>
-        <el-form-item label="币种"><el-select v-model="filters.currency" style="width:100px" @change="search"><el-option v-for="currency in currencies" :key="currency" :value="currency" :label="currency" /></el-select></el-form-item>
+        <el-form-item label="币种"><el-select v-model="filters.currency" style="width:150px" @change="search"><el-option label="全部货币" value="ALL" /><el-option v-for="currency in currencies" :key="currency" :value="currency" :label="currency" /></el-select></el-form-item>
         <el-form-item label="收款状态"><el-select v-model="filters.paymentStatus" aria-label="营收收款状态" style="width:200px" @change="search"><el-option label="全部" value="all"/><el-option label="已收款（含部分）" value="paid"/><el-option label="已收款（不含部分）" value="full"/><el-option label="未收款" value="unpaid"/></el-select></el-form-item>
         <el-form-item label="客户经理">
           <CustomerDepartmentManagerSelect :model-value="filters.managerIds" placeholder="全体" style="width:180px" @update:model-value="changeManagers" />
@@ -14,7 +14,7 @@
         <el-form-item><el-button :loading="loading" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearRanges" @reset="reset">
           <AppForm data-auto-draft="off" :model="filters" label-position="top" @submit.prevent="search">
             <div class="revenue-range-grid"><el-form-item label="排名区间"><div class="revenue-range"><el-input-number v-model="filters.rankMin" :min="1" :precision="0" :controls="false" placeholder="起始名次" aria-label="起始名次" @change="search" /><span>至</span><el-input-number v-model="filters.rankMax" :min="1" :precision="0" :controls="false" placeholder="结束名次" aria-label="结束名次" @change="search" /></div></el-form-item>
-            <el-form-item :label="`金额范围（${filters.currency}）`"><div class="revenue-range"><el-input-number v-model="filters.amountMin" :precision="2" :controls="false" placeholder="最低金额" aria-label="最低金额" @change="search" /><span>至</span><el-input-number v-model="filters.amountMax" :precision="2" :controls="false" placeholder="最高金额" aria-label="最高金额" @change="search" /></div></el-form-item></div>
+            <el-form-item :label="`金额范围（${filters.currency==='ALL'?'各币种分别筛选':filters.currency}）`"><div class="revenue-range"><el-input-number v-model="filters.amountMin" :precision="2" :controls="false" placeholder="最低金额" aria-label="最低金额" @change="search" /><span>至</span><el-input-number v-model="filters.amountMax" :precision="2" :controls="false" placeholder="最高金额" aria-label="最高金额" @change="search" /></div></el-form-item></div>
             <CollapsibleHint><p class="revenue-help">区间包含两端；起止值倒序时自动按大小归一。排名、金额条件同时生效。</p></CollapsibleHint>
           </AppForm>
         </AdvancedFilterPopover></el-form-item>
@@ -52,6 +52,11 @@
           <el-skeleton :rows="4" animated />
         </div>
         <template v-if="data">
+          <section v-if="currencyReports.length" class="revenue-currency-reports">
+            <p class="revenue-help">全部货币按原币分别统计，不折算、不将不同币种相加。排名、金额筛选及同比环比分别在各币种内计算。</p>
+            <el-table :data="currencyReports" border size="small"><el-table-column prop="currency" label="币种" width="100" /><el-table-column label="本期营收"><template #default="{row}">{{row.currency}} {{revenueAmount(row.overall.amount)}}</template></el-table-column><el-table-column prop="overall.customers" label="有计费金额客户数" /></el-table>
+            <el-tabs v-model="activeCurrency" @tab-change="changeCurrencyReport"><el-tab-pane v-for="report in currencyReports" :key="report.currency" :name="report.currency" :label="report.currency" /></el-tabs>
+          </section>
           <h4 class="revenue-period">{{data.period.label}} · {{data.period.start}} 至 {{data.period.end}} <el-tag v-if="data.partial_period" type="warning" size="small">周期未结束</el-tag></h4>
           <div class="revenue-cards"><div><small>总营收 · {{data.currency}}</small><strong>{{revenueAmount(data.overall.amount)}}</strong><span>{{data.overall.customers}} 个有计费金额客户</span></div><div><small>同比 · {{data.last_year?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.yoy)}}</strong><span>基期 {{revenueAmount(data.overall.yoy.amount)}} · 增减 {{revenueAmount(data.overall.yoy.difference)}}</span></div><div><small>环比 · {{data.previous?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.mom)}}</strong><span>基期 {{revenueAmount(data.overall.mom.amount)}} · 增减 {{revenueAmount(data.overall.mom.difference)}}</span></div></div>
           <section v-if="data.project_type_totals" class="revenue-project-comparison" aria-label="本期项目对比">
@@ -121,8 +126,12 @@ const props=defineProps({modelValue:Boolean,clientId:[String,Number]})
 defineEmits(['update:modelValue'])
 const body=ref(),{fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',label:'笔译'},{value:'interpretation',label:'口译'},{value:'annotation',label:'标注'},{value:'recruitment',label:'招聘'}]
-const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'CNY',paymentStatus:'all',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
-const filters=reactive(initial()),data=ref(null),error=ref(''),loading=ref(false),page=ref(1),activeTab=ref('ranking'),advancedVisible=ref(false),focusClient=ref('')
+const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'ALL',paymentStatus:'all',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
+const response=ref(null),activeCurrency=ref('')
+const currencyReports=computed(()=>response.value?.currency_reports||[])
+const data=computed(()=>currencyReports.value.length?(currencyReports.value.find(item=>item.currency===activeCurrency.value)||currencyReports.value[0]):response.value)
+function changeCurrencyReport(){if(page.value!==1){page.value=1;void load()}else orderDetailQuery.value={...orderDetailQuery.value,currency:data.value?.currency}}
+const filters=reactive(initial()),error=ref(''),loading=ref(false),page=ref(1),activeTab=ref('ranking'),advancedVisible=ref(false),focusClient=ref('')
 useFilterSession("components/common/RevenueStatisticsDialog.vue", { filters, page, activeTab })
 
 const displayedPeriod = ref('month')
@@ -133,7 +142,7 @@ const orderDetailQuery = ref({})
 const storageKey=`translation-revenue-client-basis:${localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'}`
 const modes=ref((()=>{try{const value=JSON.parse(localStorage.getItem(storageKey)||'{}');return Object.fromEntries(Object.entries(value).filter(([key,value])=>/^[a-f\d-]{36}$/i.test(key)&&['billing','excl','incl'].includes(value)))}catch{return {}}})())
 let timer, controller, pendingKey, sequence = 0
-const currencies=computed(()=>[...new Set([filters.currency,...(data.value?.currencies||['CNY'])])])
+const currencies=computed(()=>[...new Set([filters.currency,...(response.value?.currencies||['CNY'])])].filter(code=>code!=='ALL'))
 const advancedCount=computed(()=>[filters.rankMin,filters.rankMax,filters.amountMin,filters.amountMax].filter(v=>v!=null&&v!=='').length)
 const rankRange=computed(()=>normalizedRange(filters.rankMin,filters.rankMax))
 const amountRange=computed(()=>normalizedRange(filters.amountMin,filters.amountMax))
@@ -160,18 +169,20 @@ async function load() {
   try {
     const result = await getTranslationRevenue(query, { signal: controller.signal })
     if (current !== sequence) return
-    const lastPage = Math.max(1, Math.ceil(result.total / query.limit))
+    const selected=result.currency_reports?.find(item=>item.currency===activeCurrency.value)||result.currency_reports?.[0]||result
+    activeCurrency.value=selected.currency
+    const lastPage = Math.max(1, Math.ceil(selected.total / query.limit))
     if (page.value > lastPage) {
       page.value = lastPage
       return load()
     }
     displayedPeriod.value = query.period
     const { project_type, period, anchor, currency, manager_ids, client_id, payment_status } = query
-    const detailQuery = { project_type, period, anchor, currency, manager_ids, client_id, payment_status }
+    const detailQuery = { project_type, period, anchor, currency:selected.currency, manager_ids, client_id, payment_status }
     if (JSON.stringify(orderDetailQuery.value) !== JSON.stringify(detailQuery)) {
       orderDetailQuery.value = detailQuery
     }
-    data.value = result
+    response.value = result
   } catch (e) {
     if (current === sequence && e.code !== 'ERR_CANCELED') {
       error.value = getLocalizedErrorMessage(e, '营收统计加载失败')
@@ -220,7 +231,7 @@ function restoreFilterDefaults(){Object.assign(filters,initial());focusClient.va
 function reset(){restoreFilterDefaults();if(props.modelValue)search()}
 function setBasis(id,value){if(!id)return;if(value==='billing')delete modes.value[id];else modes.value[id]=value;try{localStorage.setItem(storageKey,JSON.stringify(modes.value))}catch{}search()}
 function trackClient(key){focusClient.value=key;activeTab.value='trend';void load()}
-watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;data.value=null;if(visible)load();else loading.value=false},{immediate:true})
+watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;response.value=null;if(visible)load();else loading.value=false},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
 </script>
 

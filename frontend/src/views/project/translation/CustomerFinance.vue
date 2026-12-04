@@ -79,7 +79,7 @@
     <el-alert v-if="tableError" type="error" :closable="false" :title="tableError"><el-button link type="primary" @click="tableEditing.flush()">重试保存</el-button><el-button link type="primary" @click="discardTableDrafts">放弃未保存内容并重新加载</el-button></el-alert>
     <div v-if="filters.clientOrderCount==='multiple'" class="finance-client-group-toolbar"><span>按当前筛选结果统计：{{total}} 个多订单客户，共 {{groupOrderTotal}} 个母订单；每页 10 个客户。</span><el-button link @click="collapseClientGroups(false)">全部展开</el-button><el-button link @click="collapseClientGroups(true)">全部收起</el-button></div>
     <AppForm :model="tableEditing.states" label-position="top" class="finance-sheet-form" data-auto-draft="off">
-    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="statementSelected=$event;projectPreview=null" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
+    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
       <el-table-column type="index" :label="statementClientView?'序号 / 账期':'序号'" class-name="finance-order-index-cell" :fixed="fixedColumns.length?'left':false" :width="statementClientView?142:orderTree.width" :index="index => (page-1)*10+index+1">
@@ -704,7 +704,7 @@ const fixedColumns=ref((()=>{try{return JSON.parse(localStorage.getItem(fixedSto
 function toggleFixedColumn(key){fixedColumns.value=fixedColumns.value.includes(key)?fixedColumns.value.filter(value=>value!==key):[...fixedColumns.value,key];localStorage.setItem(fixedStorageKey,JSON.stringify(fixedColumns.value))}
 
 const statuses=getProjectStatusOptions('translation'),canWrite=hasPermission('projects:write'),canWriteClients=hasPermission('clients:write')
-const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change'])
+const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change','statement-preview-change'])
 const props=defineProps({clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
 const statementTableRef=ref(),statementSelected=ref([]),projectPreview=ref(null),previewLoading=ref(false)
 const specialSettlementView=computed(()=>props.statementClientView&&props.settlementScope==='special')
@@ -722,6 +722,7 @@ async function toggleFinancePanel(){
     resetSearch()
   }
 }
+function onStatementSelection(rows){const changed=JSON.stringify(statementSelected.value.map(row=>row.id))!==JSON.stringify(rows.map(row=>row.id));statementSelected.value=rows;if(changed&&!preservePreviewRefresh)projectPreview.value=null}
 function canSelectStatementProject(row){return !row.fixedPricingFrom&&(!props.requireStatementForSelection||row.statementRequired===true)}
 async function statementSelection({flush=true,signal}={}){
   if(flush&&!await tableEditing.flush())throw new Error('请先处理未保存的内容')
@@ -734,7 +735,8 @@ async function statementSelection({flush=true,signal}={}){
 }
 async function previewProjects(){
   previewLoading.value=true
-  try{const order_ids=await statementSelection();projectPreview.value=props.statementPreview?await props.statementPreview(order_ids):await previewStatementProjects({period_number:props.periodNumber,settlement_scope:props.settlementScope,client_id:props.clientId,sub_client_id:props.subClientId,month:filters.month,months:props.previewMonths,mode:props.previewMode||'children',order_ids})}
+  projectPreview.value=null
+  try{const order_ids=await statementSelection();const preview=props.statementPreview?await props.statementPreview(order_ids):await previewStatementProjects({period_number:props.periodNumber,settlement_scope:props.settlementScope,client_id:props.clientId,sub_client_id:props.subClientId,month:filters.month,months:props.previewMonths,mode:props.previewMode||'children',order_ids});projectPreview.value=preview;emit('statement-preview-change',{orderIds:[...order_ids]})}
   catch(e){ElMessage.error(getLocalizedErrorMessage(e,'对账单预览失败'))}
   finally{previewLoading.value=false}
 }
@@ -822,7 +824,7 @@ function openInvoiceStatement(row){
   const links=(row.statementStatus||[]).filter(board=>board.clientId===row.clientId&&board.months?.includes(context.month))
   const period=row.settlementPeriodNumber??row.billingPeriod?.number
   const samePeriod=links.filter(board=>board.periodNumber===period)
-  const board=samePeriod.length===1?samePeriod[0]:links.length===1?links[0]:null
+  const board=row.statementBoardId?(row.statementStatus||[]).find(item=>item.boardId===row.statementBoardId):samePeriod.length===1?samePeriod[0]:links.length===1?links[0]:null
   openStandardStatement({...context,period:board?.periodNumber??period,boardId:board?.boardId})
 }
 const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:[],paymentMethod:'',billingPeriod:undefined,pricingMode:'',client:'',subClient:'',selectedClientIds:[],selectedSubClientIds:[],month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
@@ -1036,7 +1038,10 @@ function financeParams(){
     client_ids:props.statementClientView&&props.clientId?[props.clientId]:clientIds.length?clientIds:undefined,
     keyword:filters.keyword.trim()||undefined,project_statuses:filters.projectStatus.length?filters.projectStatus:undefined,
     filter_client_ids:filters.selectedClientIds.length?filters.selectedClientIds:undefined,sub_client_ids:filters.selectedSubClientIds.length?filters.selectedSubClientIds:undefined,
-    client:filters.client.trim()||undefined,sub_client:filters.subClient.trim()||undefined,language_direction:value('languagePair'),billing_month:filters.month||undefined,
+    client:filters.client.trim()||undefined,sub_client:filters.subClient.trim()||undefined,language_direction:value('languagePair'),
+    billing_month:props.statementClientView&&Array.isArray(props.previewMonths)?undefined:filters.month||undefined,
+    billing_months:props.statementClientView&&props.previewMonths?.length?[...new Set(props.previewMonths)].sort():undefined,
+    first_billing_months:props.statementClientView||undefined,
     ...activeManagerQuery.value,...(props.statementClientView?props.managerQuery:{}),
     missing_word_count:filters.missingWordCount||undefined,missing_unit_price:filters.missingUnitPrice||undefined,
     missing_total:filters.missingTotal||undefined,
@@ -2402,14 +2407,16 @@ async function onLinkedPaymentSaved(result){
   void loadPaymentSummary()
   emit('saved')
 }
-watch(()=>[filters.projectStatus,props.initialMonth,props.previewMonths,props.previewMode,JSON.stringify(props.managerQuery)],()=>{projectPreview.value=null},{deep:true})
-watch(rows,()=>{projectPreview.value=null})
+watch(()=>JSON.stringify([filters.projectStatus,props.initialMonth,props.previewMonths,props.previewMode,props.managerQuery]),()=>{projectPreview.value=null})
+watch(projectPreview,value=>{if(!value)emit('statement-preview-change',null)},{flush:'sync'})
+let preservePreviewRefresh=false
+watch(rows,(value,old)=>{if(!preservePreviewRefresh&&JSON.stringify(value)!==JSON.stringify(old))projectPreview.value=null},{flush:'sync'})
 watch([statementSelected,rows],()=>{if(props.statementClientView)emit('statement-selection-change')},{flush:'post'})
 watch(()=>props.clientIds.join(','),()=>{if(props.statementClientView)search()})
 defineExpose({openForForm,persistForForm,openOrderPricing:openEditor,statementSelection,reloadProjects:load,flushTableEdits:()=>tableEditing.flush()})
 
 watch(()=>[props.clientId,props.subClientId],search)
-watch(()=>[props.initialMonth,props.periodNumber,JSON.stringify(props.managerQuery)],()=>{if(props.statementClientView){filters.month=props.initialMonth||'';search()}})
+watch(()=>JSON.stringify([props.initialMonth,props.periodNumber,props.previewMonths||[],props.managerQuery]),()=>{if(props.statementClientView){filters.month=props.initialMonth||'';search()}})
 onMounted(()=>{if(!props.editorOnly)void load()})
 function showsCustomer(clientId){
   return !!clientId&&((editorVisible.value&&String(editor.value.clientId)===String(clientId))||
@@ -2424,7 +2431,7 @@ function onCustomerRatesSaved(event){
 function refreshStatementStatus(event){
   void loadPaymentSummary()
   if(event?.detail?.source===financePaymentSource)return
-  if(!props.editorOnly)void load({fromTable:true})
+  if(!props.editorOnly){if(event?.detail?.preserveStatementPreview){preservePreviewRefresh=true;void load({fromTable:true}).finally(async()=>{await nextTick();preservePreviewRefresh=false})}else void load({fromTable:true})}
   if(event?.detail?.financeItem)syncMergedFinanceForm(event.detail.financeItem,event.detail.financeFields)
   const {projectId,clientId,subClientId}=event?.detail||{}
   if(!editorVisible.value||saving.value||localTarget.value||!original.value)return

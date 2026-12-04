@@ -4,6 +4,7 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { fileURLToPath, URL } from 'node:url'
 import { transcriptionReportPlugin } from './tools/transcription-report-package.mjs'
+import localhostAlias from './plugins/localhostAlias.js'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -15,6 +16,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       transcriptionReportPlugin(),
+      localhostAlias(),
       vue(),
       Components({ resolvers: [
         name => name === 'ElFormItem' ? { name: 'default', from: fileURLToPath(new URL('./src/components/common/ClientLinkFormItem.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/form/style/css' } : undefined,
@@ -33,6 +35,10 @@ export default defineConfig(({ mode }) => {
       }
     },
     server: {
+      // Vue 警告含组件实例；Vite 在 agent 环境自动转发 warn/error 时会
+      // JSON.stringify 整棵响应式组件树，导致大型咨询表单保存时主线程卡死。
+      // 控制台原始日志仍保留在浏览器，只转发未捕获异常的名称、消息和堆栈。
+      forwardConsole: { unhandledErrors: true, logLevels: [] },
       host: '127.0.0.1', // 本 PC 默认入口；局域网调试时通过命令行显式指定 host
       port: 3000,
       strictPort: true, // 避免端口被占用时静默改到其他地址

@@ -16,6 +16,16 @@ function lockManager() {
 }
 const canceledError = () => Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
 
+test('reports do not block option lists or ordinary queries', async () => {
+  const queue=createLocalRequestQueue({locks:lockManager(),hostname:'localhost',canceledError,slots:1})
+  let release
+  const report=queue({url:'/translation-revenue'},()=>new Promise(resolve=>{release=resolve}))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(await queue({url:'/translation-customer-finance/manager-options'},async()=> 'options'),'options')
+  assert.equal(await queue({url:'/projects'},async()=> 'projects'),'projects')
+  release('report');await report
+})
+
 test('localhost tabs share two business slots and keep authentication independent', async () => {
   const locks = lockManager()
   const tabs = Array.from({ length: 3 }, () => createLocalRequestQueue({ locks, hostname: 'localhost', canceledError }))

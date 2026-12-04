@@ -539,6 +539,11 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     for offset in range(0, len(project_ids), 500):
         projects = projects_query.filter(TranslationProject.id.in_(project_ids[offset:offset + 500])).all()
         load_order_pricing_modes(db, projects)
+        # 计价树仍读取方向元数据与同月结算口径，必须批量预载。
+        # 否则公网数据库下每个订单都会重复往返查询。
+        finance.load_charge_metadata(db, projects)
+        finance.attach_monthly_payment_peers(db, projects)
+        finance.preload_monthly_tax_projects(db, projects)
         finance.load_finance_details(db, projects, tax_only=True)
         crud._attach_word_count_matrices(db, projects=projects)
         payment_states={}
@@ -581,18 +586,19 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
         entries.sort(key=lambda entry: (entry['day'], entry['order_no']), reverse=True)
         return {'items': [{**order, 'date': entry['day'].isoformat() if entry['day']!=date.min else None}
                           for entry in entries for order in entry['order_details']]}
-    result = report(entries, period, anchor, currency, modes, keyword, rank_min, rank_max, amount_min, amount_max,
-                    focus_client, skip, limit)
+    report_currencies=sorted(currencies) if currency=='ALL' else [currency]
+    reports=[report(entries,period,anchor,code,modes,keyword,rank_min,rank_max,amount_min,amount_max,focus_client,skip,limit) for code in report_currencies]
+    # All currencies share the same authorized source scan and cohort query.
     from client_cohort import snapshots,order_records
-    cohort_ids=[row['client_id'] for row in result['distribution_rows'] if row.get('client_id')]
+    cohort_ids=sorted({row['client_id'] for result in reports for row in result['distribution_rows'] if row.get('client_id')})
     cohort_records=order_records(db,cohort_ids)
     cohort_states=snapshots(db,cohort_ids,start=None if period=='all' else start,end=end-timedelta(days=1),records=cohort_records)
-    for row in result['distribution_rows']:
-        state=cohort_states.get(row['client_id'],{})
-        row['cohort']=state.get('cohort','unknown');row['order_count']=state.get('order_count',row['projects']);row['currency']=currency
-        row['orders']=[dict(id=item['id'],module=item['module'],order_no=item['order_no'],project_name=item['project_name'],order_date=item['day'].isoformat() if item['day'] else None) for item in cohort_records if item['client_id']==row['client_id'] and (period=='all' or item['day'] and start<=item['day']<end)]
-    if project_type == 'all':
-        result['project_type_totals'] = project_type_totals(entries, start, end, currency, modes)
-    result.update(currencies=sorted(currencies), missing_date=missing_date if period!='all' else 0,undated_included=missing_date if period=='all' else 0, fallback_date=fallback_date,
-                  generated_at=business_now().isoformat(), partial_period=period!='all' and start <= business_now().date() < end)
-    return result
+    for code,result in zip(report_currencies,reports):
+        for row in result['distribution_rows']:
+            state=cohort_states.get(row['client_id'],{})
+            row['cohort']=state.get('cohort','unknown');row['order_count']=state.get('order_count',row['projects']);row['currency']=code
+            row['orders']=[dict(id=item['id'],module=item['module'],order_no=item['order_no'],project_name=item['project_name'],order_date=item['day'].isoformat() if item['day'] else None) for item in cohort_records if item['client_id']==row['client_id'] and (period=='all' or item['day'] and start<=item['day']<end)]
+        if project_type=='all':result['project_type_totals']=project_type_totals(entries,start,end,code,modes)
+        result.update(currencies=sorted(currencies),missing_date=missing_date if period!='all' else 0,undated_included=missing_date if period=='all' else 0,fallback_date=fallback_date,
+                      generated_at=business_now().isoformat(),partial_period=period!='all' and start<=business_now().date()<end)
+    return {'currency':'ALL','currencies':sorted(currencies),'currency_reports':reports} if currency=='ALL' else reports[0]

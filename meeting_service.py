@@ -76,6 +76,7 @@ class PeopleSelection(BaseModel):
     all_people: bool = False
     department_ids: list[UUID] = Field(default_factory=list, max_length=500)
     user_ids: list[UUID] = Field(default_factory=list, max_length=2000)
+    excluded_user_ids: list[UUID] = Field(default_factory=list, max_length=2000)
 
 
 class AgendaWrite(BaseModel):
@@ -173,7 +174,9 @@ def resolve_people(db, selection):
     department_ids, user_ids = set(selection.department_ids), set(selection.user_ids)
     if department_ids - {d.id for d in departments} or user_ids - {p.id for p in people}:
         raise HTTPException(422, '人员或部门已停用/不存在，请刷新重选')
-    targets = [p for p in people if selection.all_people or p.id in user_ids or groups.get(p.id, set()) & department_ids]
+    excluded=set(selection.excluded_user_ids)
+    if excluded-{p.id for p in people}:raise HTTPException(422,'排除的参会人员已失效，请重新选择')
+    targets = [p for p in people if p.id not in excluded and (selection.all_people or p.id in user_ids or groups.get(p.id, set()) & department_ids)]
     names = [d.name for d in departments if d.id in department_ids or any(d.id in groups.get(p.id, set()) for p in targets)]
     return targets, names
 
@@ -299,7 +302,7 @@ def create(db, user, data):
     row = Meeting(created_at=created_at, id=uuid4(), client_id=data.client_id, organizer_id=user.id, topic=topic[:500], meeting_type=data.meeting_type,
                   location=data.location, start_at=data.start_at, end_at=data.end_at, note=data.note,
                   agendas=agendas,
-                  selection=data.model_dump(mode='json', include={'all_people', 'department_ids', 'user_ids'}), association=association)
+                  selection=data.model_dump(mode='json', include={'all_people', 'department_ids', 'user_ids','excluded_user_ids'}), association=association)
     db.add(row)
     try:
         db.flush()

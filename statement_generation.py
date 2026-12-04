@@ -11,15 +11,27 @@ def generate(db,user,client,row,before,payload,data,statements,mode,excluded=0):
     if data.append_to_board and (not target or target.get('status')=='void'):raise HTTPException(422,'请选择有效的目标对账单')
     if data.append_to_board and (target.get('settlement_scope') or 'standard')!=(data.settlement_scope or 'standard'):
         raise HTTPException(422,'目标对账单不属于当前结算范围')
+    if data.append_to_board and target.get('payment_registration',{}).get('confirmation',{}).get('is_paid'):
+        raise HTTPException(409,'目标对账单已登记付款，请先核对付款记录再添加项目')
     grouped={}
-    for month,statement in zip(sorted(set(data.months)),statements):
+    for month,statement in zip(sorted(set(data.project_months or data.months)),statements):
         for line in statement['rows']:
             first=line.get('first_billing_period') or {'month':month,'number':line.get('settlement_period_number')}
-            if data.period_number and first.get('number')!=data.period_number:continue
+            source_period=data.project_period_number if data.project_months is not None else data.period_number
+            if source_period and first.get('number')!=source_period:continue
             entry=grouped.setdefault(line['task_id'],{'month':first['month'],'rows':[]})
             entry['rows'].append(deepcopy(line))
     if not grouped:raise HTTPException(422,'所选首账单月份／账期没有可生成的项目')
     selected_roots={line['root_id'] for item in grouped.values() for line in item['rows']}
+    period_changes=[]
+    if data.project_months is not None and (data.assign_output_period or data.period_number is not None or data.unassigned_period or set(data.months)!=set(data.project_months)):
+        from models import TranslationProject
+        from project_billing_periods import translation_view,adjust_from_statement
+        from statement_billing_adjustment import prepare
+        projects=[db.query(TranslationProject).filter_by(id=UUID(uid)).with_for_update().one() for uid in sorted(selected_roots)]
+        plan=prepare([(project.id,project.order_no,translation_view(project)) for project in projects],data.months,data.period_number,data.billing_adjustment_plan,clear_number=data.unassigned_period)
+        # Only apply after validation of superseded payment records below.
+    else:plan=[]
     superseded={task['board_id'] for task in payload['tasks'].values()
                 if task.get('board_id') and any(line['root_id'] in selected_roots for line in task['rows'])}
     if data.append_to_board:superseded.discard(target['id'])
@@ -28,6 +40,17 @@ def generate(db,user,client,row,before,payload,data,statements,mode,excluded=0):
             if old.get('payment_registration',{}).get('confirmation',{}).get('is_paid'):
                 raise HTTPException(409,'原对账单已登记付款，请先核对付款记录后重新生成')
             old['status']='void'
+    if plan:
+        by_id={str(project.id):project for project in projects}
+        for change in plan:
+            target_period=change['after'];project=by_id[change['project_id']]
+            period_changes.append(adjust_from_statement(db,'translation',project,user,target_period['month'],target_period['number'],second_only=True))
+        # Expire transient projection: use freshly assigned values in generated lines.
+        for item in grouped.values():
+            for line in item['rows']:
+                change=next((entry for entry in plan if entry['project_id']==line['root_id']),None)
+                if change:line['second_billing_period']=deepcopy(change['after'])
+            if len(data.months)==1:item['month']=data.months[0]
     fields=work.imported_fields(statements[0])
     months=sorted(set(data.months))
     from statement_presentation import month_label
@@ -69,7 +92,7 @@ def generate(db,user,client,row,before,payload,data,statements,mode,excluded=0):
     from statement_subject_sync import fill_empty_materials
     materials=fill_empty_materials(db,payload,{board['id']})
     saved=work.save(db,user,client.id,row,before,payload,'按首账期生成对账单',
-        dict(months=months,superseded_boards=sorted(superseded),statement_requirements=changes,company_materials=materials),
+        dict(months=months,superseded_boards=sorted(superseded),statement_requirements=changes,company_materials=materials,project_billing_period_changes=period_changes),
         generation=(data,mode,generated))
     return {**work.serialize(saved,mode,user=user,db=db,settlement_scope=data.settlement_scope),
         'imported':len(generated)-existing,'existing':existing,'excluded':excluded,

@@ -164,6 +164,7 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
     payload.pop('_oral_workspace', None)
     payload.pop('_oral_invoice_requests', None)
     payload.pop('_oral_settlement_settings', None)
+    payload={key:value for key,value in payload.items() if not key.startswith('_')}
     result = dict(ready=available, revision=row.revision if row else 0, payload=payload, **calculate(payload))
     if scope == 'project':
         from business_finance_payment import registration
@@ -265,7 +266,8 @@ def save(db, user, scope, target, data, *, commit=True):
     if scope=='project' and row:
         from project_billing_periods import legacy_payload
         before=legacy_payload(db,'interpretation',entity,before,row.id)
-    for key in ('_oral_workspace','_oral_invoice_requests','_oral_settlement_settings'):
+    for key in before:
+        if not key.startswith('_'):continue
         if key in before:payload[key]=before[key]
     if scope == 'project':
         if data.settlement is None and 'settlement' in before:
@@ -299,7 +301,7 @@ def save(db, user, scope, target, data, *, commit=True):
                 payload['settlement'][key] = before.get('settlement',{}).get(key, InterpretationSettlement().model_dump()[key])
     if scope == 'project':
         from project_billing_periods import update_payload
-        update_payload(entity.order_no,before,payload,explicit=bool(db.info.pop('explicit_billing_period',False)))
+        update_payload(entity.order_no,before,payload,explicit=bool(db.info.pop('explicit_billing_period',False)),second_only=bool(db.info.pop('second_only_billing_period',False)))
     if row:
         count = db.query(InterpretationCustomerFinance).filter_by(id=row.id, revision=data.revision).update(
             {'revision': data.revision + 1, 'payload': payload}, synchronize_session=False)
@@ -350,10 +352,26 @@ def save(db, user, scope, target, data, *, commit=True):
         updated={**old,'rates':list(merged.values())}
         store_oral(db,user,'client',client_id,updated,reference)
         auto_oral(db,user,client_id,old.get('rates',[]),updated['rates'])
+    if scope=='project' and not data.update_library and client_id and payload.get('rates')!=before.get('rates') and settlement(payload).pricing_mode!='fixed':
+        reference=record(db,'client',client_id)
+        old=deepcopy(reference.payload) if reference else {}
+        updated=deepcopy(old)
+        merged={oral_key(item):item for item in old.get('rates',[])}
+        for item in payload.get('rates',[]):
+            merged[oral_key(item)]={**item,'quantity':'1','tax_prices':reference_tax_prices(item.get('tax_prices'))}
+        updated['rates']=list(merged.values())
+        if updated.get('rates')!=old.get('rates'):
+            store_oral(db,user,'client',client_id,updated,reference)
+            auto_oral(db,user,client_id,old.get('rates',[]),updated['rates'])
     if scope=='project' and data.settlement is not None:
         from interpretation_settlement_settings import sync_project
         sync_project(db,user,entity,before,payload)
+        row.payload=deepcopy(payload)
         project_changed(db,user,'interpretation',entity,before,payload)
+    if scope=='project':
+        db.info.pop('financial_group_defaults',None)
+        from finance_document_sync import synchronize
+        synchronize(db,user,'interpretation',target)
     if commit:
         db.commit()
         db.expire_all()
@@ -437,7 +455,7 @@ def change_settlement_mode(target: UUID, data: InterpretationSettlementModeWrite
     if settlement_mode(payload) != data.mode:
         from customer_finance_sync import store_oral
         setting = settlement(payload).model_copy(update={'payment_method': data.mode})
-        store_oral(db, user, 'project', target, {**payload, 'settlement': setting.model_dump(mode='json')}, current)
+        store_oral(db, user, 'project', target, {**payload, '_settlement_mode_explicit':True, 'settlement': setting.model_dump(mode='json')}, current)
         db.commit()
     return context(db, 'project', target)
 

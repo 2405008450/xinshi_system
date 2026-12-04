@@ -22,6 +22,7 @@ export function saveFinanceAmountSettings(settings){
 }
 export function financeAmountDigits(module,kind='total'){revision.value;return currentSettings()[module]?.[kind]??(kind==='unit_price'?4:2)}
 export function financePrecisionParams(module){return {unit_price_decimals:financeAmountDigits(module,'unit_price'),subtotal_decimals:financeAmountDigits(module,'subtotal'),total_decimals:financeAmountDigits(module,'total'),amount_decimals:financeAmountDigits(module,'total')}}
+export function statementPrecisionParams(module,options){const result=financePrecisionParams(module);for(const kind of Object.keys(financeAmountKinds)){const value=options?.amountDigits?.[kind];if(valid(value))result[kind+'_decimals']=value}result.amount_decimals=result.total_decimals;return result}
 export function formatAmountDecimals(value,digits=2,empty='-'){
  if(value==null||value===''||typeof value==='boolean')return empty
  let text=String(value).trim(),match=/^([+-]?)(\d+)(?:\.(\d*))?$/.exec(text)

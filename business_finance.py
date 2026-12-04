@@ -22,6 +22,7 @@ router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
 
 
 class Price(StrictInput):
+    project_type: str | None = Field(default=None,max_length=50)
     direction: str = Field(default='客户收费', max_length=500)
     amount: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
     currency: str = Field(default='CNY', pattern=r'^[A-Z]{3}$')
@@ -63,7 +64,7 @@ def latest(db, module, uid):
 def initial(module, project):
     rates=[]
     if module == 'annotation':
-        rates=[dict(direction=row['language_display'] or row['project_type'] or '标注', amount=row['amount'],
+        rates=[dict(direction=row['language_display'] or row['project_type'] or '标注', project_type=row['project_type'], amount=row['amount'],
                     currency=row['currency'], unit=row['unit'] or '个', quantity=None,tax_prices=row.get('tax_prices')) for row in source.prices(project)]
     else:
         rates=[dict(direction=project.position_title or '招聘服务费', amount=str(project.service_fee_amount) if project.service_fee_type=='fixed' and project.service_fee_amount is not None else None,
@@ -79,6 +80,11 @@ def record(db,module,uid):
     row=latest(db,module,uid)
     from project_billing_periods import legacy_payload
     payload=legacy_payload(db,module,project,deepcopy(row.after['_ledger'] if row else initial(module,project))) if row else initial(module,project)
+    if row is None:
+        from business_reference_prices import defaults
+        payload=defaults(db,module,project,payload)
+    from interpretation_settlement_settings import effective
+    payload=effective(db,project,payload,module=module)
     return SimpleNamespace(payload=subject_defaults(db,project,payload),revision=row.after['_ledger']['revision'] if row else 0)
 
 
@@ -108,6 +114,8 @@ def normalized(module,project,payload):
         if factor is None and payload.get('salary_period') is None:factor=Decimal(str(project.service_fee_rate))/100 if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else project.service_fee_multiplier
         for row in result['rates']:
             row['amount']=str(Decimal(str(basis))*Decimal(str(factor))) if basis is not None and factor is not None else None
+            # 薪资/倍数是本次单价来源，不能继续采用之前手工录入的税价或总价。
+            row['tax_prices']=None
             row['unit']='人'
     # 不把未填写的验收量/单价伪装为已确定的零。
     for row in result['rates']:
@@ -146,14 +154,30 @@ def rate_amount(row,basis):
     return Decimal(str(value)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
 
 
-def records(db,module,projects):
+def raw_records(db,module,projects):
     if not projects:return {}
     from sqlalchemy import select,func
     History=source.ProjectCustomerFinanceHistory
     ranked=select(History.id,func.row_number().over(partition_by=History.project_id,order_by=(History.created_at.desc(),History.id.desc())).label('position')).where(
         History.module==module,History.project_id.in_([item.id for item in projects]),History.after['_ledger'].as_string().is_not(None)).subquery()
     values={row.project_id:row.after['_ledger'] for row in db.query(History).join(ranked,History.id==ranked.c.id).filter(ranked.c.position==1).all()}
-    result={item.id:SimpleNamespace(payload=subject_defaults(db,item,deepcopy(values.get(item.id) or initial(module,item))),revision=(values.get(item.id) or {}).get('revision',0)) for item in projects}
+    return values
+
+
+def records(db,module,projects):
+    values=raw_records(db,module,projects)
+    from business_reference_prices import library,apply,client_id
+    from interpretation_settlement_settings import effective
+    references={}
+    result={}
+    for project in projects:
+        payload=deepcopy(values.get(project.id) or initial(module,project))
+        if project.id not in values and client_id(project):
+            uid=client_id(project)
+            if uid not in references:references[uid]=library(db,module,uid)['items']
+            payload=apply(module,payload,references[uid])
+        payload=effective(db,project,payload,module=module)
+        result[project.id]=SimpleNamespace(payload=subject_defaults(db,project,payload),revision=(values.get(project.id) or {}).get('revision',0))
     from project_billing_periods import prime_legacy_periods
     prime_legacy_periods(db,module,projects,result)
     return result
@@ -195,14 +219,17 @@ def append(db,module,project,payload,user):
     previous=record(db,module,project.id)
     payload=deepcopy(payload);payload['revision']=previous.revision+1
     from project_billing_periods import update_payload
-    update_payload(project.order_no,previous.payload,payload,explicit=bool(db.info.pop('explicit_billing_period',False)))
+    update_payload(project.order_no,previous.payload,payload,explicit=bool(db.info.pop('explicit_billing_period',False)),second_only=bool(db.info.pop('second_only_billing_period',False)))
     from finance_subject_sync import changed, align, project_changed
     subject = changed(previous.payload, payload)
     if subject:align(payload, subject)
     db.add(source.ProjectCustomerFinanceHistory(module=module,project_id=project.id,order_no=project.order_no,
            actor_id=user.id,actor_name=user.full_name or user.username,before={'_ledger':previous.payload},after={'_ledger':payload},created_at=business_now()))
     db.flush()
+    db.info.pop('financial_group_defaults',None)
     project_changed(db,user,module,project,previous.payload,payload)
+    from finance_document_sync import synchronize
+    synchronize(db,user,module,project.id)
     return payload
 
 
@@ -235,6 +262,9 @@ def read(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
 def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source.access)):
     from permission_service import user_has_permission
     if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
+    project=source.owner(db,module,uid)
+    from business_reference_prices import client_id,project_saved
+    if client_id(project):db.query(Client).filter_by(id=client_id(project)).with_for_update().one()
     project=source.owner(db,module,uid,True);previous=record(db,module,uid)
     if data.revision!=previous.revision:raise HTTPException(409,'财务数据已更新，请重新加载')
     if module=='annotation' and data.aggregate_version is not None:
@@ -254,7 +284,11 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     if payload.get('payment_registration'):
         from business_finance_payment import promote_payment_proofs
         promote_payment_proofs(db,payload['payment_registration'])
-    append(db,module,project,payload,user);db.commit()
+    from interpretation_settlement_settings import sync_project
+    sync_project(db,user,project,previous.payload,payload,module=module)
+    append(db,module,project,payload,user)
+    project_saved(db,user,module,project,previous.payload,payload)
+    db.commit()
     return context(db,module,project)
 
 
@@ -329,6 +363,7 @@ def save_settlement(module:Module,uid:UUID,data:SettlementWrite,db=Depends(get_d
     if module=='annotation' and context(db,module,project).get('billed_by_parent'):raise HTTPException(422,'子订单随母订单结算，请在母订单调整结算模式')
     if data.payment_method=='sub_client' and not project.sub_client_id:raise HTTPException(422,'请先关联子客户')
     payload=deepcopy(previous.payload);payload['settlement']['payment_method']=data.payment_method
+    payload['_settlement_mode_explicit']=True
     append(db,module,project,payload,user);db.commit()
     return context(db,module,project)
 
@@ -460,3 +495,5 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
 
 from business_document_workspace import router as document_workspace_router
 router.include_router(document_workspace_router)
+from business_reference_prices import install as install_reference_prices
+install_reference_prices(router)

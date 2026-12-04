@@ -1,7 +1,13 @@
 import {reportSubmissionHelp,attendancePopoverHelp} from './dec02AfternoonHelp.js'
-export const meetingWorkbenchHelpUpdatedAt='2026-12-02'
+export const meetingWorkbenchHelpUpdatedAt='2026-12-04'
 const meetingShot=(name,caption)=>({src:`/help/20261202/${name}.jpg`,alt:caption,caption:caption+'（演示数据，点击放大）'})
 export const meetingWorkbenchHelpSections=[
+ {id:'meeting-department-participants',group:'会议安排',title:'部门内增减参会人员与班次请假提醒',images:[{src:'/help/20261204/meeting-department-people.png',alt:'部门名单中取消成员并查看班次和请假提示',caption:'部门内调整参与人员（演示数据，点击放大）'},{src:'/help/20261204/meeting-department-people-mobile.png',alt:'小屏下部门名单与固定发送按钮',caption:'小屏下同样可调整部门参会名单'}],steps:[
+  '新增会议安排，在参与人员中选择部门，默认选中该部门全体在职人员。下方直接显示部门成员，可取消勾选或重新勾选；也可关闭已选人员标签来排除该人。搜索人员单独选择可重新纳入。',
+  '部门标题显示已选人数／部门人数。跨部门成员合并去重；排除某人对本次会议的所有部门选择生效。最终参与人数及各议程可选人员同时更新，发送时后端按排除名单核对实际邀请名单。',
+  '填写会议开始及结束时间后，部门内每个人旁直接显示当班班次、是否在班及是否有请假冲突。红色提示仅作提醒，不禁止邀请，也不展示私人请假事由；时间改变后自动重新核对。',
+  '人员不足一人时无法发送；已经停用或失效的排除人员会提示刷新重选。此处只改变本次会议名单，不修改部门成员关系。',
+ ]},
  {id:'meeting-create',group:'会议安排',title:'新建会议与选择参会人员',images:[meetingShot('meeting-custom-fields','其他会议自定义名称、地点及提前提醒')],steps:[
   '点击会话左侧导航“会议”（新咨询下方、设置上方），在弹窗内选择“新增会议”。保存后自动生成会议编号，如MT-261126-001：按UTC+8创建日期、每日从001开始排列。列表左侧另有随分页连续的序号。',
   '会议列表显示所有召开人的会议；默认按日查看，可切换周、月、年并选择对应日期。周范围为周一至周日，跨日会议在与其重叠的时段内均可查看。关键词支持搜索会议编号。参会回执及编辑操作仍仅对相应人员开放。',
