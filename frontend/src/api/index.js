@@ -87,6 +87,16 @@ api.interceptors.response.use(
       await ElMessageBox.alert(`${detail.message}\n\n${affected}`,'项目重复归属有效对账单',{type:'warning',confirmButtonText:'知道了'}).catch(()=>{})
       error.response.data.detail=detail.message
     }
+    if(error.response?.status===409&&detail?.code==='statement_billing_adjustment_required'&&error.config){
+      const [{ElMessageBox},{h}]=await Promise.all([import('element-plus/es/components/message-box/index.mjs'),import('vue')])
+      const label=value=>`${value.month} · ${value.number?`第${value.number}期`:'未分账期'}`
+      const message=h('div',{style:{maxHeight:'min(440px,60vh)',overflowY:'auto'}},[
+        h('p',detail.message),...(detail.projects||[]).map(row=>h('p',`${row.order_no}：${label(row.before.second||row.before.first)} → ${label(row.after)}`)),
+      ])
+      try{await ElMessageBox.confirm(message,'确认调整项目账单月份／账期',{type:'warning',confirmButtonText:'确认调整并生成',cancelButtonText:'取消',closeOnClickModal:false})}catch{return Promise.reject(new axios.CanceledError('已取消账期调整，本次未生成',error.config))}
+      const data=typeof error.config.data==='string'?JSON.parse(error.config.data):error.config.data
+      return api.request({...error.config,data:{...data,billing_adjustment_plan:detail.plan}})
+    }
     if(error.response?.status===409&&detail?.code==='finance_note_sync_confirmation_required'&&error.config){
       const [{ElMessageBox},{h}]=await Promise.all([import('element-plus/es/components/message-box/index.mjs'),import('vue')])
       const rows=Array.isArray(detail.overwrites)?detail.overwrites:[]

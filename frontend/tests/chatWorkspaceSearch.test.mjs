@@ -7,7 +7,7 @@ import { matchesSearch } from '../src/utils/searchMatching.js'
 import { groupSessionList, mentionUnreadCount, firstUnreadMentionSession, compareSessionActivity } from '../src/utils/chatSessionList.js'
 
 const source = readFileSync(new URL('../src/components/chat/ChatWorkspace.vue', import.meta.url), 'utf8')
-const expression = "const personalFollowingFolderId = 'personal-following', privateFolder = {value:null};\n" + source.slice(source.indexOf('const visibleSessions ='), source.indexOf('\nfunction syncActiveConversation'))
+const expression = "const personalFollowingFolderId = 'personal-following', privateFolder = {value:null}, sessionScope = {value:'all'};\n" + source.slice(source.indexOf('const visibleSessions ='), source.indexOf('\nfunction syncActiveConversation'))
 
 test('列表保留置顶顺序，消息入口清除筛选并打开最新未读提及', () => {
   const sessions = [
@@ -71,6 +71,19 @@ test('群聊关键词跨分组 AND 搜索但排除私聊；清空后恢复当前
   assert.deepEqual(Array.from(search('annotation', '')), ['a', 'c'])
   assert.deepEqual(Array.from(search('', 'AA BB', 'direct')), ['d'])
   assert.deepEqual(Array.from(search('', '', 'direct')), ['d'])
+})
+
+test('近期群聊排除已置顶会话，取消置顶恢复；私聊列表不受群聊置顶规则影响',()=>{
+ const sessions=[{key:'group:p',projectType:'discussion',pinned:true},{key:'group:n',projectType:'discussion'},{key:'direct:p',projectType:'direct',pinned:true}]
+ const mode={value:'group'}
+ const context={props:{sessions,searchSessions:[]},allMentionSessions:{value:sessions},annotationFiltersActive:{value:false},computed:fn=>({get value(){return fn()}}),annotationMode:mode,selectedFolder:{value:''},folderNodes:{value:[]},tab:{value:'all'},annotationMentionView:{value:false},appliedKeyword:{value:''},compareSessionActivity,matchesSearch,groupSessionList,sessionMatchesFolder:()=>true}
+ const recentExpression=expression.replace("sessionScope = {value:'all'}","sessionScope = {value:'recent'}")
+ const keys=()=>Array.from(runInNewContext(recentExpression+';visibleSessions.value.map(row=>row.key)',{...context}))
+ assert.deepEqual(keys(),['group:n'])
+ sessions[0].pinned=false
+ assert.deepEqual(keys(),['group:n','group:p'])
+ mode.value='direct'
+ assert.deepEqual(keys(),['direct:p'])
 })
 
 test('通讯录发消息后切换消息单聊，清空原分组和搜索，仅显示单聊联系人', () => {

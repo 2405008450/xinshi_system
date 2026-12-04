@@ -2,6 +2,9 @@
   <DraggableFormDialog :model-value="modelValue" class="business-invoice-workspace" invoice-guidance width="min(1680px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="发票" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><div class="document-manager" @mousedown.stop><span>客户经理：</span><el-select v-model="manager.mode" aria-label="发票客户经理" @change="load"><el-option :label="'本人（'+selfName+'）'" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect v-if="manager.mode==='name'" v-model="manager.name" @change="load"/></div></template></DialogFieldSearchHeader></template>
     <div ref="body">
+      <el-tabs v-if="delegatedAllowed" v-model="workspaceTab"><el-tab-pane name="invoice" label="发票"/><el-tab-pane name="delegated" label="代开发票"/></el-tabs>
+      <DelegatedInvoiceWorkspace v-if="delegatedAllowed&&workspaceTab==='delegated'" :module="module"/>
+      <template v-else>
       <AppForm :model="filters" inline class="document-filter-bar" data-auto-draft="off" @submit.prevent="apply">
         <el-form-item label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" clearable placeholder="全部时间（可多选月份）" @change="apply"/></el-form-item>
         <el-form-item label="客户"><el-input v-model="filters.client" clearable placeholder="客户或子客户名称" @input="queue" @keyup.enter="apply"/></el-form-item>
@@ -26,6 +29,7 @@
         <el-table-column label="操作" fixed="right" width="110"><template #default="{row}"><el-button link type="primary" @click="detailId=row.billing_root_id||row.id">发票</el-button></template></el-table-column>
       </el-table>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50,100]" :total="filteredRows.length" layout="total, sizes, prev, pager, next" @change="clearSelection"/>
+      </template>
     </div>
     <template #footer><el-button @click="emit('update:modelValue',false)">关闭</el-button></template>
   </DraggableFormDialog>
@@ -35,6 +39,8 @@
 
 <script setup>
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
+import DelegatedInvoiceWorkspace from './DelegatedInvoiceWorkspace.vue'
+import {useDelegatedInvoiceAccess} from '@/composables/useDelegatedInvoiceAccess'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
@@ -53,6 +59,8 @@ import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
 const InvoiceDetail=defineAsyncComponent(()=>import('./InterpretationInvoiceDialog.vue'))
 const props=defineProps({modelValue:Boolean,module:{type:String,required:true},query:{type:Object,default:()=>({})}})
 const emit=defineEmits(['update:modelValue','saved'])
+const workspaceTab=ref('invoice'),delegatedAllowed=useDelegatedInvoiceAccess(()=>props.modelValue)
+watch(()=>props.modelValue,()=>workspaceTab.value='invoice')
 const body=ref(),table=ref(),rows=ref([]),loading=ref(false),error=ref(''),selected=ref([]),page=ref(1),pageSize=ref(20),expanded=ref(true),detailId=ref(''),requestVisible=ref(false),requestIds=ref([]),clientKeyword=ref(''),sort=ref({})
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const manager=reactive({mode:props.query.client_manager?'name':props.query.only_mine===false?'all':'self',name:props.query.client_manager||''})

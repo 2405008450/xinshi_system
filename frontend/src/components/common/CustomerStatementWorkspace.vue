@@ -1,41 +1,26 @@
 <template>
   <section ref="workspaceElement" class="statement-workspace" v-loading="loading||saving">
     <el-config-provider size="small">
+    <ClientSettlementSettings v-if="clientId||state?.client_id" :client-id="clientId||state.client_id" />
     <SubClientFinancePreferences v-if="subClientId && settlementScope!=='special'" :sub-client-id="subClientId" :can-write="canWrite" hide-tax />
-    <details v-if="$slots['customer-projects']" :open="settlementScope==='special'" class="customer-projects-panel">
-      <summary>{{subClientId?'子客户项目':'客户项目'}}<span class="customer-projects-toggle">展开 / 收起</span></summary>
-      <div class="workspace-toolbar"><span>项目月份（可合并查看）</span><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :disabled="lockMonth" aria-label="客户项目合并月份" placeholder="选择一个或多个月份" style="width:320px;max-width:100%" /><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></div>
-      <div class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="effectivePeriodNumber" :mode="mode" :reload="load" :selection-changed="queueGenerationStatus" /></div>
-    </details>
+    <component :is="$slots['customer-projects']?'details':'div'" :open="settlementScope==='special'" :class="{'customer-projects-panel':!!$slots['customer-projects']}">
+      <summary v-if="$slots['customer-projects']">{{subClientId?'子客户项目':'客户项目'}}<span class="customer-projects-toggle">展开 / 收起</span></summary>
+      <div v-if="$slots['customer-projects']" class="workspace-toolbar"><span>项目月份（可合并查看）</span><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :disabled="lockMonth" aria-label="客户项目合并月份" placeholder="选择一个或多个月份" style="width:320px;max-width:100%" /><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></div>
     <slot name="client-actions" :reload="load" />
     <StatementGenerationProgressDialog v-if="progressPromptMonths.length && settlementScope!=='special' && state?.client_id"
       :client-id="String(state.client_id)" :months="progressPromptMonths" :manager-query="managerQuery"
       @close="closeGenerationProgress" />
     <AppForm data-auto-draft="off" class="workspace-generation" :model="filters" :disabled="deleteMode||focusMissing" inline @submit.prevent="importMonths">
-      <el-form-item v-if="!lockMonth" label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" placeholder="选择一个或多个月份" style="width:210px;max-width:100%" /></el-form-item>
-      <el-form-item v-if="settlementScope!=='special'" label="选择账期"><StatementPeriodSelect v-if="!periodNumber" v-model="selectedPeriodNumber" :months="filters.months||[]" :client-id="state?.client_id||clientId" :settlement-scope="settlementScope" /><span v-else>第 {{periodNumber}} 期</span></el-form-item>
+      <el-form-item label="账单月份"><el-date-picker v-model="billingMonthsModel" type="months" value-format="YYYY-MM" placeholder="选择出账月份" style="width:210px;max-width:100%" /></el-form-item>
+      <el-form-item v-if="settlementScope!=='special'" label="选择账期"><StatementPeriodSelect v-model="selectedPeriodNumber" :months="outputMonths" allow-unassigned all-label="保留项目账期" :client-id="state?.client_id||clientId" :settlement-scope="settlementScope" /></el-form-item>
       <el-form-item v-if="!clientId" label="生成范围"><el-radio-group v-model="filters.scope"><el-radio value="project">当前项目</el-radio><el-radio value="customer">该客户全部项目</el-radio></el-radio-group></el-form-item>
       <el-form-item v-if="!projectSelection"><el-checkbox v-model="filters.requiredOnly">仅导入需对账单项目</el-checkbox></el-form-item>
       <el-form-item>
         <el-button type="primary" :disabled="!canWrite||loading||saving||!filters.months?.length" @click="importMonths">{{generationLabel}}</el-button>
         <el-button v-if="state?.client_id" @click="generationVersionsVisible=true">查看历史版本</el-button>
       </el-form-item>
-      <el-form-item><StatementDisplaySettings v-model="displayOptionsModel" module="translation" /></el-form-item>
+      <el-form-item><StatementDisplaySettings v-if="state?.client_id" :key="state.client_id" v-model="displayOptionsModel" module="translation" /></el-form-item>
     </AppForm>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <div v-if="visiblePendingTasks.length||coverage.items.length||coverage.pending.length||coverageLoading||coverageError" class="statement-project-queues">
-    <details class="statement-missing-projects" v-loading="coverageLoading">
-      <summary><strong>本月尚未体现的项目（{{coverage.items.length}} 个）</strong><span>展开 / 收起</span></summary>
-      <p v-if="coverage.pending.length">另有 {{coverage.pending.length}} 个项目已设为待入账，请在右上方待入账项目中按目标月份 / 账期查看。</p>
-      <el-alert v-if="coverageError" :title="coverageError" type="warning" :closable="false"><el-button link @click="coverageRefresh++">重试</el-button></el-alert>
-      <el-table :data="coverage.items" border max-height="240" empty-text="所选月份没有其他遗漏项目"><el-table-column label="拖入" width="55"><template #default="{row}"><button type="button" class="statement-queue-handle" :disabled="!canWrite||saving" :aria-label="`拖入未体现项目 ${row.order_no}`" @pointerdown.prevent.stop="startTaskPointer($event,[row.id],'project')">⠿</button></template></el-table-column><el-table-column prop="order_no" label="订单号" min-width="150" /><el-table-column prop="project_name" label="项目名称" min-width="170" show-overflow-tooltip /><el-table-column prop="month" label="账单月份" width="100" /></el-table>
-    </details>
-    <section v-if="visiblePendingTasks.length" class="statement-pending">
-      <h4>待入账项目（{{visiblePendingTasks.length}} 个）</h4>
-      <p>可按住 ⠿ 拖入下方对应月份 / 账期的对账单，也可在生成目标月份时自动纳入。</p>
-      <el-table :data="visiblePendingTasks" border max-height="240" row-key="id"><el-table-column label="拖入" width="55"><template #default="{row}"><button type="button" class="statement-queue-handle" :disabled="!canWrite||saving" :aria-label="`拖入待入账项目 ${row.order_no}`" @pointerdown.prevent.stop="startTaskPointer($event,[row.id],'pending')">⠿</button></template></el-table-column><el-table-column prop="order_no" label="订单号" min-width="160" /><el-table-column prop="project_name" label="项目名称" min-width="180" show-overflow-tooltip /><el-table-column prop="month" label="目标月份" width="100" /><el-table-column label="目标账期" width="100"><template #default="{row}">{{row.period_number?`第 ${row.period_number} 期`:'未分账期'}}</template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="{row}"><el-button link :disabled="!canWrite||saving" @click="openSchedule([row.id])">调整月份</el-button><el-button link :disabled="!canWrite||saving" @click="cancelPending(row)">撤销</el-button></template></el-table-column></el-table>
-    </section>
-    </div>
     <div v-if="state" class="workspace-toolbar">
       <BatchDeleteToolbar v-if="canWrite&&(documents.length||deleteMode)" :active="deleteMode" :selected-count="selectedBoardIds.length" :loading="saving" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteBoards" />
       <template v-if="!deleteMode">
@@ -50,6 +35,23 @@
       </template>
     </div>
     <p v-if="!enforceStatementRequirement" class="statement-help workspace-hint">未勾选时使用全部筛选项目；修改仅影响对账单。</p>
+      <div v-if="$slots['customer-projects']" class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="periodNumber" :mode="mode" :reload="load" :selection-changed="queueGenerationStatus" :preview-changed="setGenerationPreview" /></div>
+    </component>
+
+    <el-alert v-if="error" :title="error" type="error" :closable="false" />
+    <div v-if="visiblePendingTasks.length||coverage.items.length||coverage.pending.length||coverageLoading||coverageError" class="statement-project-queues">
+    <details class="statement-missing-projects" v-loading="coverageLoading">
+      <summary><strong>本月尚未入对账单的项目（{{coverage.items.length}} 个）</strong><span>展开 / 收起</span></summary>
+      <p v-if="coverage.pending.length">另有 {{coverage.pending.length}} 个项目已设为待入账，请在右上方待入账项目中按目标月份 / 账期查看。</p>
+      <el-alert v-if="coverageError" :title="coverageError" type="warning" :closable="false"><el-button link @click="coverageRefresh++">重试</el-button></el-alert>
+      <el-table :data="coverage.items" border max-height="240" empty-text="所选月份没有其他遗漏项目"><el-table-column label="拖入" width="55"><template #default="{row}"><button type="button" class="statement-queue-handle" draggable="true" :disabled="!canWrite||saving" :aria-label="`拖入未入对账单项目 ${row.order_no}`" @dragstart="startNativeQueueDrag($event,[row.id],'project')" @dragend="stopTaskPointer">⠿</button></template></el-table-column><el-table-column prop="order_no" label="订单号" min-width="150" /><el-table-column prop="project_name" label="项目名称" min-width="170" show-overflow-tooltip /><el-table-column prop="month" label="账单月份" width="100" /></el-table>
+    </details>
+    <section v-if="visiblePendingTasks.length" class="statement-pending">
+      <h4>待入账项目（{{visiblePendingTasks.length}} 个）</h4>
+      <p>可按住 ⠿ 拖入下方对应月份 / 账期的对账单，也可在生成目标月份时自动纳入。</p>
+      <el-table :data="visiblePendingTasks" border max-height="240" row-key="id"><el-table-column label="拖入" width="55"><template #default="{row}"><button type="button" class="statement-queue-handle" :disabled="!canWrite||saving" :aria-label="`拖入待入账项目 ${row.order_no}`" @pointerdown.prevent.stop="startTaskPointer($event,[row.id],'pending')">⠿</button></template></el-table-column><el-table-column prop="order_no" label="订单号" min-width="160" /><el-table-column prop="project_name" label="项目名称" min-width="180" show-overflow-tooltip /><el-table-column prop="month" label="目标月份" width="100" /><el-table-column label="目标账期" width="100"><template #default="{row}">{{row.period_number?`第 ${row.period_number} 期`:'未分账期'}}</template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="{row}"><el-button link :disabled="!canWrite||saving" @click="openSchedule([row.id])">调整月份</el-button><el-button link :disabled="!canWrite||saving" @click="cancelPending(row)">撤销</el-button></template></el-table-column></el-table>
+    </section>
+    </div>
     <div v-if="!deleteMode&&selected.length" class="selection-toolbar">
       <span>已选 {{selected.length}} 项项目</span><el-button @click="selected=[]">清空选择</el-button><el-button :disabled="!canWrite" @click="splitSelected">分拆至新对账单</el-button><el-button :disabled="!canWrite" @click="openSchedule(selected)">设为待入账</el-button><el-button :disabled="!canEditContent" @click="restoreTasks">恢复项目原始内容</el-button>
     </div>
@@ -199,14 +201,15 @@
   </section>
 </template>
 <script setup>
+import ClientSettlementSettings from './ClientSettlementSettings.vue'
+import {statementGenerationLabel} from '@/utils/statementGenerationLabel'
+import {resolveStatementReturn} from '@/utils/statementReturnSelection'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import StatementWorkloadDisplaySelect from './StatementWorkloadDisplaySelect.vue'
 import StatementDisplaySettings from './StatementDisplaySettings.vue'
 import {useStatementDisplayOptions} from '@/composables/useStatementDisplayOptions'
-import {financePrecisionParams} from '@/utils/financeAmountDisplay'
+import {statementPrecisionParams} from '@/utils/financeAmountDisplay'
 import {statementPresentation} from '@/utils/statementPresentation'
-const displayOptions=useStatementDisplayOptions('translation')
-const displayOptionsModel=computed({get:()=>displayOptions,set:value=>Object.assign(displayOptions,value)})
 import {statementPeriods,statementPeriodLabel} from '@/utils/statementPeriods'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementWorkspace.vue")
@@ -272,15 +275,21 @@ const companySubjects=invoiceSubjectLabels
 const statementCompanyLabel=board=>companySubjects[board.statement.subject_key]||board.statement.company||'待设置'
 const canEditContent=computed(()=>canWrite&&state.value?.capabilities?.edit_content===true)
 const canChangeCompany=computed(()=>canEditContent.value&&state.value?.private_settings_available&&!saving.value)
-const filters=reactive({months:[props.billingMonth||businessDateTimeInputValue().slice(0,7)],scope:'customer',requiredOnly:true})
+const filters=reactive({billingMonths:null,months:[props.billingMonth||businessDateTimeInputValue().slice(0,7)],scope:'customer',requiredOnly:true})
 useFilterSession("components/common/CustomerStatementWorkspace.vue", { filters })
 
-const selectedPeriodNumber=ref()
-const effectivePeriodNumber=computed(()=>props.settlementScope==='special'?undefined:props.periodNumber||selectedPeriodNumber.value)
-watch(()=>JSON.stringify(filters.months),()=>{selectedPeriodNumber.value=undefined;returnedBoardId.value=''})
+const outputMonths=computed(()=>filters.billingMonths?.length?filters.billingMonths:filters.months||[])
+const billingMonthsModel=computed({get:()=>[...outputMonths.value],set:value=>{filters.billingMonths=value?.length?value:null}})
+const selectedPeriodNumber=ref(props.periodNumber)
+watch(()=>props.periodNumber,value=>{selectedPeriodNumber.value=value})
+const effectivePeriodNumber=computed(()=>props.settlementScope==='special'?undefined:typeof selectedPeriodNumber.value==='number'&&selectedPeriodNumber.value>0?selectedPeriodNumber.value:undefined)
+watch(()=>JSON.stringify(outputMonths.value),()=>{selectedPeriodNumber.value=undefined})
+watch(()=>JSON.stringify(filters.months),()=>{returnedBoardIds.value=[]})
 const modeStorageKey=`customer-statement-order-display:${localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'}`
 const savedMode=localStorage.getItem(modeStorageKey)
 const state=ref(null),loading=ref(false),saving=ref(false),error=ref(''),mode=ref(statementOrderDisplayOptions.some(option=>option.value===savedMode)?savedMode:'children'),scale=ref(.75),selected=ref([]),positions=reactive({})
+const displayOptions=useStatementDisplayOptions('translation',()=>props.clientId||state.value?.client_id)
+const displayOptionsModel=computed({get:()=>displayOptions,set:value=>Object.assign(displayOptions,value)})
 watch(mode,value=>localStorage.setItem(modeStorageKey,value))
 const deleteMode=ref(false),selectedBoardIds=ref([])
 function enterDeleteMode(){selected.value=[];selectedBoardIds.value=[];deleteMode.value=true}
@@ -291,16 +300,16 @@ const visiblePendingTasks=computed(()=>pendingStatementTasksInScope(state.value?
   periodNumber:effectivePeriodNumber.value,subClientId:props.subClientId,settlementScope:props.settlementScope,
 }))
 function boardProjects(board){return [...new Map(board.statement.rows.map(row=>[row.root_id,{...row,...state.value?.project_billing_periods?.[row.root_id],id:row.root_id}])).values()]}
-const returnedBoardId=ref('')
-const documents=computed(()=>{if(returnedBoardId.value){const board=state.value?.documents?.find(item=>item.id===returnedBoardId.value&&item.status!=='void');if(board)return [{...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns}}]}const all=(state.value?.documents||[]).map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns}})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=props.lockMonth&&props.billingMonth?[props.billingMonth]:props.focusMonth?[props.focusMonth]:filters.months;return all.filter(board=>statementBoardMatchesMonths(board,months))})
+const returnedBoardIds=ref([...props.visibleBoardIds])
+const documents=computed(()=>{if(returnedBoardIds.value.length)return (state.value?.documents||[]).filter(board=>returnedBoardIds.value.includes(board.id)&&board.status==='active').map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}}));const all=(state.value?.documents||[]).map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=outputMonths.value;return all.filter(board=>statementBoardMatchesMonths(board,months))})
 const coverage=reactive({items:[],pending:[]}),coverageLoading=ref(false),coverageError=ref(''),coverageRefresh=ref(0)
 watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.months),effectivePeriodNumber.value,props.subClientId,props.settlementScope,JSON.stringify(props.managerQuery),coverageRefresh.value],async(_,__,onCleanup)=>{
   const request=new AbortController();let timer
   onCleanup(()=>{request.abort();clearTimeout(timer)})
   coverage.items=[];coverage.pending=[];coverageError.value='';coverageLoading.value=false
-  if(!state.value?.client_id||!filters.months?.length||!documents.value.length)return
+  if(!state.value?.client_id||!filters.months?.length)return
   coverageLoading.value=true
-  timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:effectivePeriodNumber.value,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
+  timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:props.periodNumber,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
 },{immediate:true})
 watch(()=>documents.value.length,count=>{scale.value=count>=3?.4:count===2?.5:.75})
 const focusMissing=computed(()=>!!(props.focusBoardId||props.focusMonth)&&!!state.value&&!documents.value.length)
@@ -318,13 +327,14 @@ let sequence=0,controller,disposed=false,drag=null,suppressBoardClickUntil=0
 const frames=new Set()
 const printSource=ref(),downloading=ref(false)
 function apply(data){emit('loaded',data);exitDeleteMode();state.value=data;selected.value=[];for(const key of Object.keys(positions))delete positions[key]}
-async function returnToCurrentBoard(id){
+async function returnToCurrentBoard(ids){
   await load()
-  const board=state.value?.documents?.find(item=>item.id===id&&item.status!=='void')
-  if(!board){ElMessage.warning('该对账单已废除或发生变化，请刷新历史版本');return}
-  returnedBoardId.value=id;emit('show-boards',[id]);generationVersionsVisible.value=false
+  if(error.value)return
+  const boards=resolveStatementReturn(state.value?.documents||[],ids)
+  if(!boards.length){ElMessage.warning('所选对账单已废除或发生变化，请刷新历史版本后重选');return}
+  returnedBoardIds.value=boards.map(board=>board.id);emit('show-boards',[...returnedBoardIds.value]);generationVersionsVisible.value=false
   await nextTick()
-  workspaceElement.value?.querySelector(`[data-statement-board="${id}"]`)?.scrollIntoView({behavior:'smooth',block:'start'})
+  workspaceElement.value?.querySelector(`[data-statement-board="${boards[0].id}"]`)?.scrollIntoView({behavior:'smooth',block:'start'})
 }
 function onHistoricalVersionChanged(data){apply(data);window.dispatchEvent(new CustomEvent('translation-statements-changed'))}
 async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await (props.clientId?getClientStatementWorkspace(props.clientId,mode.value,{signal:controller.signal,params:{settlement_scope:props.settlementScope}}):getStatementWorkspace(props.projectId,mode.value,{signal:controller.signal}));if(seq===sequence)apply(data)}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'对账单加载失败')}finally{if(seq===sequence)loading.value=false}}
@@ -339,12 +349,15 @@ async function deleteBoards(){
   await mutate('delete_boards',{board_ids:ids,...(ids.length>1?{confirmation:'删除'}:{})},text,confirmBatch)
 }
 const generationExists=ref(false),generationVersionsVisible=ref(false)
-const generationLabel=computed(()=>`${generationExists.value?'再次生成':'生成'}对账单`)
+const generationPreview=ref(null),previewGenerated=ref(false),directGenerated=ref(false)
+function setGenerationPreview(value){generationPreview.value=value;queueGenerationStatus()}
+const generationLabel=computed(()=>statementGenerationLabel({previewReady:!!generationPreview.value,previewGenerated:previewGenerated.value,directGenerated:directGenerated.value}))
+watch(()=>JSON.stringify([filters.months,outputMonths.value,effectivePeriodNumber.value,mode.value,props.clientId,props.subClientId,props.settlementScope,props.managerQuery]),()=>{generationPreview.value=null;previewGenerated.value=false;directGenerated.value=false})
 let generationTimer,generationRequest
 function generationPayload(orderIds){
   return {
     ...(props.clientId?{client_id:props.clientId}:{project_id:props.projectId}),
-    months:[...filters.months],period_number:effectivePeriodNumber.value,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:displayOptions.hiddenColumns,...financePrecisionParams('translation'),
+    months:[...outputMonths.value],project_months:[...filters.months],project_period_number:props.periodNumber,assign_output_period:!!filters.billingMonths?.length||selectedPeriodNumber.value!==undefined,unassigned_period:selectedPeriodNumber.value==='unassigned',period_number:typeof effectivePeriodNumber.value==='number'?effectivePeriodNumber.value:undefined,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions),
     order_ids:orderIds,required_only:props.enforceStatementRequirement||(orderIds===undefined&&filters.requiredOnly),
     scope:props.clientId?'customer':filters.scope,revision:state.value.revision,
     append_to_board:Boolean(specialTarget.value),
@@ -362,20 +375,20 @@ function queueGenerationStatus(){
       const orderIds=await props.projectSelection?.({flush:false,signal:request.signal})
       if(request.signal.aborted||props.projectSelection&&!orderIds)return
       const result=await getStatementGenerationStatus(state.value.client_id,generationPayload(orderIds),{signal:request.signal})
-      if(!request.signal.aborted)generationExists.value=result.exists
+      if(!request.signal.aborted){generationExists.value=result.exists;previewGenerated.value=!!result.preview_generated;directGenerated.value=result.direct_generated??!!result.exists}
     }catch{if(!request.signal.aborted)generationExists.value=false}
   },400)
 }
-watch(()=>[state.value?.revision,filters.months,filters.scope,filters.requiredOnly,effectivePeriodNumber.value,props.settlementScope],
+watch(()=>[state.value?.revision,filters.months,filters.scope,filters.requiredOnly,effectivePeriodNumber.value,props.settlementScope,outputMonths.value],
   queueGenerationStatus,{deep:true,flush:'post'})
 async function importMonths(){
   if(!canWrite||saving.value||!filters.months?.length||!state.value)return
   let orderIds
   try{
-    orderIds=await props.projectSelection?.()
+    orderIds=generationPreview.value?[...generationPreview.value.orderIds]:await props.projectSelection?.()
     if(props.projectSelection&&!orderIds)throw new Error('项目表尚未加载完成')
   }catch(e){error.value=getLocalizedErrorMessage(e,'读取项目范围失败');return}
-  const payload=generationPayload(orderIds)
+  const payload={...generationPayload(orderIds),generation_source:generationPreview.value?'preview':'direct'}
   const selection=orderIds?`所选或筛选出的 ${orderIds.length} 个订单`:'范围内的项目'
   if(!await confirm(`按 ${payload.months.join('、')} 中首账单月份／账期符合条件的${selection}生成一份对账单。包含这些项目的原有效对账单将自动废除并保留历史。`,generationLabel.value))return
   saving.value=true
@@ -384,16 +397,17 @@ async function importMonths(){
     const previousIds=new Set(state.value.documents.map(board=>board.id))
     const data=await importStatementMonths({...payload,confirmed:true},mode.value)
     if(!disposed){
+      if(payload.generation_source==='preview')previewGenerated.value=true;else directGenerated.value=true
       apply(data)
       const current=data.documents.find(board=>board.status!=='void'&&!previousIds.has(board.id))||data.documents.find(board=>board.status!=='void'&&board.id===payload.board_id)
-      if(current){returnedBoardId.value=current.id;emit('show-boards',[current.id])}
+      if(current){returnedBoardIds.value=[current.id];emit('show-boards',[current.id])}
       // 普通项目可能因自动标记为“需对账单”移到另一栏，先保留进度提示，关闭后再刷新客户分组。
-      if(props.settlementScope==='special')window.dispatchEvent(new CustomEvent('translation-statements-changed'))
+      if(props.settlementScope==='special')window.dispatchEvent(new CustomEvent('translation-statements-changed',{detail:{preserveStatementPreview:true}}))
     }
     ElMessage.success(data.generation_saved?`已保存第 ${data.revision} 版，可在「生成版本」查看`:`新增 ${data.imported} 项，已有 ${data.existing} 项`)
     if(!disposed && props.settlementScope!=='special')progressPromptMonths.value=[...payload.months]
 
-  }catch(e){error.value=getLocalizedErrorMessage(e,'生成对账单失败')}
+  }catch(e){if(e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'生成对账单失败')}
   finally{saving.value=false}
 }
 async function splitSelected(){let name;try{name=(await ElMessageBox.prompt('填写分拆后的对账单名称；保留项目内容与月份。','分拆对账单',{inputValidator:value=>!!value?.trim()||'请填写名称'})).value}catch{return}const before=new Set(state.value.documents.map(board=>board.id));const shown=documents.value.map(board=>board.id);if(await mutate('split_board',{task_ids:[...selected.value],name},`将所选 ${selected.value.length} 项项目分拆为“${name}”，保留原内容并记录前后归属？`)){const added=state.value.documents.filter(board=>!before.has(board.id)).map(board=>board.id);emit('show-boards',[...shown,...added])}}
@@ -465,10 +479,10 @@ async function cancelPending(row){await mutate('cancel_pending',{task_ids:[row.i
 async function restoreTasks(){await mutate('restore_task',{task_ids:[...selected.value]},`恢复所选 ${selected.value.length} 项项目首次导入时的内容、月份及对账单归属。`)}
 async function setBoardStatus(board,status){if(!canWrite)return;await mutate('set_board_status',{board_id:board.id,status},status==='void'?`废除“${board.name}”并移入历史版本？保留完整内容和调整记录。`:`将“${board.name}”设为有效？同月份、同账期的其他有效对账单会自动废除并移入历史版本。`)}
 const workspaceElement=ref(),taskDropBoard=ref('')
-let taskPointer=null,nativeTaskIds=[]
+let taskPointer=null,nativeTaskIds=[],nativeTaskKind='task'
 function validTaskIds(ids,kind='task'){return Array.isArray(ids)&&ids.length&&ids.every(id=>kind==='project'?coverage.items.some(row=>row.id===id):state.value?.payload.tasks[id]&&(kind==='pending'?state.value.payload.tasks[id].pending:!state.value.payload.tasks[id].pending))}
 function taskTarget(event){const element=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-statement-board]');return element&&workspaceElement.value?.contains(element)?documents.value.find(board=>board.id===element.dataset.statementBoard):null}
-function stopTaskPointer(){window.removeEventListener('pointermove',moveTaskPointer);window.removeEventListener('pointerup',endTaskPointer);window.removeEventListener('pointercancel',stopTaskPointer);taskPointer=null;nativeTaskIds=[];taskDropBoard.value=''}
+function stopTaskPointer(){window.removeEventListener('pointermove',moveTaskPointer);window.removeEventListener('pointerup',endTaskPointer);window.removeEventListener('pointercancel',stopTaskPointer);taskPointer=null;nativeTaskIds=[];nativeTaskKind='task';taskDropBoard.value=''}
 function startTaskPointer(event,ids,kind='task'){
   if(!canWrite||saving.value||loading.value||deleteMode.value||event.button!==0||!validTaskIds(ids,kind))return
   stopTaskPointer();taskPointer={ids:[...ids],kind,x:event.clientX,y:event.clientY,pointerId:event.pointerId,moved:false}
@@ -488,16 +502,17 @@ async function dropQueueItems(ids,board,kind){
   if(!validTaskIds(ids,kind)||!canWrite||saving.value||loading.value||deleteMode.value)return
   if(kind==='task')return moveTasksToBoard(ids,board)
   if(kind==='pending')return mutate('accept_pending',{task_ids:ids,board_id:board.id},`将 ${ids.length} 个待入账项目纳入“${board.name}”？保留原内容，并记录归属。`)
-  const row=coverage.items.find(item=>item.id===ids[0]);if(!row||!statementBoardMonths(board).includes(row.month)){ElMessage.warning('项目与目标对账单月份不匹配');return}
+  const row=coverage.items.find(item=>item.id===ids[0]);if(!row||board.status!=='active')return
   const revision=state.value.revision
-  if(!await confirm(`将 ${ids.length} 个尚未体现的项目纳入“${board.name}”？`))return
+  if(!await confirm(`将 ${ids.length} 个尚未入对账单的项目纳入“${board.name}”？`))return
   saving.value=true
-  try{const data=await importStatementMonths({client_id:state.value.client_id,scope:'customer',months:[row.month],board_id:board.id,order_ids:ids,revision,confirmed:true,required_only:false,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,period_number:board.period_number||undefined},mode.value);if(!disposed)apply(data);ElMessage.success('项目已纳入对账单');window.dispatchEvent(new CustomEvent('translation-statements-changed'))}catch(e){error.value=getLocalizedErrorMessage(e,'项目纳入失败')}finally{saving.value=false}
+  try{const data=await importStatementMonths({client_id:state.value.client_id,scope:'customer',project_months:[row.month],months:statementBoardMonths(board),append_to_board:true,board_id:board.id,order_ids:ids,revision,confirmed:true,required_only:false,settlement_scope:props.settlementScope,sub_client_id:props.subClientId,period_number:board.period_number||undefined},mode.value);if(!disposed)apply(data);ElMessage.success('项目已纳入对账单');window.dispatchEvent(new CustomEvent('translation-statements-changed'))}catch(e){if(e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'项目纳入失败')}finally{saving.value=false}
 }
+function startNativeQueueDrag(event,ids,kind){stopTaskPointer();if(!canWrite||saving.value||loading.value||deleteMode.value||!validTaskIds(ids,kind)){event.preventDefault();return}nativeTaskIds=[...ids];nativeTaskKind=kind;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-statement-tasks',JSON.stringify(ids))}
 function startNativeTaskDrag(ids){stopTaskPointer();if(validTaskIds(ids))nativeTaskIds=[...ids]}
-function overTasks(event,board){if(!canWrite||saving.value||loading.value||deleteMode.value||!nativeTaskIds.length)return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';taskDropBoard.value=nativeTaskIds.some(id=>state.value.payload.tasks[id].board_id!==board.id)?board.id:''}
+function overTasks(event,board){if(!canWrite||saving.value||loading.value||deleteMode.value||!nativeTaskIds.length)return;event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';taskDropBoard.value=board.status==='active'&&(nativeTaskKind==='project'||nativeTaskIds.some(id=>state.value.payload.tasks[id]?.board_id!==board.id))?board.id:''}
 function leaveTasks(event){if(!event.currentTarget.contains(event.relatedTarget))taskDropBoard.value=''}
-function dropTasks(event,board){if(!nativeTaskIds.length)return;event.preventDefault();event.stopPropagation();let ids;try{ids=JSON.parse(event.dataTransfer.getData('application/x-statement-tasks'))}catch{stopTaskPointer();return}const own=Array.isArray(ids)&&ids.length===nativeTaskIds.length&&ids.every(id=>nativeTaskIds.includes(id));stopTaskPointer();if(own)void moveTasksToBoard(ids,board)}
+function dropTasks(event,board){if(!nativeTaskIds.length)return;event.preventDefault();event.stopPropagation();let ids;try{ids=JSON.parse(event.dataTransfer.getData('application/x-statement-tasks'))}catch{stopTaskPointer();return}const own=Array.isArray(ids)&&ids.length===nativeTaskIds.length&&ids.every(id=>nativeTaskIds.includes(id));const kind=nativeTaskKind;stopTaskPointer();if(own)void dropQueueItems(ids,board,kind)}
 async function moveTasksToBoard(ids,board){
   if(!canWrite||saving.value||loading.value||deleteMode.value||!validTaskIds(ids))return
   ids=ids.filter(id=>state.value.payload.tasks[id].board_id!==board.id);if(!ids.length)return
@@ -618,7 +633,7 @@ async function download(ids,format='excel'){
   downloading.value=true;error.value=''
   try{
     const files=[]
-    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...financePrecisionParams('translation'),expected_stamp:Boolean(board.statement.stamp_image)});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
+    for(const board of boards){const fetch=format==='pdf'?exportStatementWorkspacePdf:exportStatementWorkspace;const blob=await fetch(clientId,{board_ids:[board.id],revision,mode:displayMode,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...statementPrecisionParams('translation',displayOptions),expected_stamp:Boolean(board.statement.stamp_image)});files.push({blob,name:statementFileName(`${board.statement.client_name}-${board.name}`,format)})}
     for(const file of files){const url=URL.createObjectURL(file.blob),link=document.createElement('a');link.href=url;link.download=file.name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),300000)}
   }catch(e){error.value=getLocalizedErrorMessage(e,format==='pdf'?'对账单PDF下载失败':'对账单Excel下载失败')}
   finally{downloading.value=false}
@@ -629,7 +644,7 @@ async function printBoards(ids) {
   downloading.value=true
   try {
     const blob=await exportStatementWorkspacePdf(state.value.client_id,{
-      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...financePrecisionParams('translation'),
+      board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope,client_name_mode:displayOptions.clientNameMode,sub_client_display:displayOptions.subClientDisplay,hidden_columns:JSON.stringify(displayOptions.hiddenColumns),...statementPrecisionParams('translation',displayOptions),
     })
     if(disposed)return
     const url=URL.createObjectURL(blob)

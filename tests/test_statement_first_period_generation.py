@@ -98,13 +98,26 @@ def test_other_modules_generate_by_first_month_and_supersede_prior_document(envi
     try:
         initial=workspace.read(projects[0].id,mode,['2026-10','2026-11'],db,actor)
         assert len(initial['candidates'])==2
-        for _ in range(2):
-            initial=workspace.write(projects[0].id,workspace.Write(revision=initial['revision'],mode=mode,action='generate',months=['2026-10','2026-11']),db,actor)
+        for source in ['preview','direct']:
+            initial=workspace.write(projects[0].id,workspace.Write(revision=initial['revision'],mode=mode,action='generate',months=['2026-10','2026-11'],generation_source=source),db,actor)
             active=[item for item in initial['documents'] if item['status']=='active']
             assert len(active)==1
+            assert active[0]['generation_source']==source
             assert len(active[0]['statement']['rows'])==2
             for line in active[0]['statement']['rows']:
                 assert line['first_billing_period']['month'] in ['2026-10','2026-11']
                 assert line['second_billing_period']['month']=='2027-01'
         assert len([item for item in initial['documents'] if item['status']=='void'])==1
+        first_before={line['root_id']:deepcopy(line['first_billing_period']) for line in active[0]['statement']['rows']}
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as prompt:
+            workspace.write(projects[0].id,workspace.Write(revision=initial['revision'],mode=mode,action='generate',months=['2026-11'],project_months=['2026-10','2026-11'],assign_output_period=True,period_number=3),db,actor)
+        assert prompt.value.status_code==409
+        updated=workspace.write(projects[0].id,workspace.Write(revision=initial['revision'],mode=mode,action='generate',months=['2026-11'],project_months=['2026-10','2026-11'],assign_output_period=True,period_number=3,billing_adjustment_plan=prompt.value.detail['plan']),db,actor)
+        active=next(board for board in updated['documents'] if board['status']=='active')
+        assert active['months']==['2026-11']
+        for line in active['statement']['rows']:
+            assert line['first_billing_period']==first_before[line['root_id']]
+            assert line['second_billing_period']=={'month':'2026-11','number':3}
+
     finally:sources.MODULE.reset(token)

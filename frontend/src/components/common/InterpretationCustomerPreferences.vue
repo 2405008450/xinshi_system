@@ -10,21 +10,22 @@
         <el-form-item label="客户付款账期"><el-input :model-value="settings.collection_terms||''" maxlength="300" placeholder="如月结30天，可自由填写" @change="save('collection_terms',$event)" /></el-form-item>
       </div>
     </AppForm>
-    <small>修改后自动同步该客户的口译项目；特殊结算保留独立设置。单价仍需单独确认同步。</small>
+    <small>修改后自动同步该客户对应类型的项目；特殊结算单据保留独立内容。</small>
   </section>
 </template>
 <script setup>
 import {ref,watch,onBeforeUnmount} from 'vue'
+import {notifyInvoiceParties} from '@/api/invoiceParties'
 import AppForm from './AppForm.vue'
 import {readOralPreferences,saveOralPreferences} from '@/api/interpretationSettlementSettings'
 import {translationSettlementModeLabels as modes} from '@/utils/settlementModes'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-const props=defineProps({clientId:String,canWrite:Boolean})
+const props=defineProps({clientId:String,canWrite:Boolean,module:{type:String,default:'interpretation'}})
 const settings=ref(null),loading=ref(false),saving=ref(false),error=ref('')
 const fields=[{key:'quotation_required',kind:'quotation',label:'是否需报价单'},{key:'statement_required',kind:'statement',label:'是否需对账单'},{key:'invoice_required',kind:'invoice',label:'是否需发票'}]
 let controller
-async function load(){controller?.abort();if(!props.clientId)return;const request=controller=new AbortController();loading.value=true;error.value='';try{const value=await readOralPreferences('client',props.clientId,{signal:request.signal});if(!request.signal.aborted)settings.value=value}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'客户结算设置加载失败')}finally{if(!request.signal.aborted)loading.value=false}}
-async function save(key,value){if(saving.value||!props.canWrite)return;saving.value=true;error.value='';try{settings.value=await saveOralPreferences('client',props.clientId,{revision:settings.value.revision,[key]:value==='default'?null:value});window.dispatchEvent(new CustomEvent('interpretation-settlement-settings-changed',{detail:{clientId:props.clientId}}))}catch(e){error.value=getLocalizedErrorMessage(e,'客户结算设置保存失败');if(e.response?.status===409)await load()}finally{saving.value=false}}
-watch(()=>props.clientId,load,{immediate:true});onBeforeUnmount(()=>controller?.abort())
+async function load(){controller?.abort();if(!props.clientId)return;const request=controller=new AbortController();loading.value=true;error.value='';try{const value=await readOralPreferences('client',props.clientId,{signal:request.signal,params:{module:props.module}});if(!request.signal.aborted)settings.value=value}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'客户结算设置加载失败')}finally{if(!request.signal.aborted)loading.value=false}}
+async function save(key,value){if(saving.value||!props.canWrite)return;saving.value=true;error.value='';try{settings.value=await saveOralPreferences('client',props.clientId,{revision:settings.value.revision,[key]:value==='default'?null:value},props.module);notifyInvoiceParties({kind:'records',clientId:props.clientId});window.dispatchEvent(new CustomEvent('interpretation-settlement-settings-changed',{detail:{clientId:props.clientId}}))}catch(e){error.value=getLocalizedErrorMessage(e,'客户结算设置保存失败');if(e.response?.status===409)await load()}finally{saving.value=false}}
+watch(()=>[props.clientId,props.module],load,{immediate:true});onBeforeUnmount(()=>controller?.abort())
 </script>
 <style scoped>.preference-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px 16px}.preference-fields .el-input{margin-top:6px}small{display:block;font-size:12px;color:var(--el-text-color-secondary);line-height:1.7}</style>

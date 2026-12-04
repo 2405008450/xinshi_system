@@ -101,6 +101,9 @@ def synchronize(db, user, client_id, data):
             setattr(row, field, field_value)
         row.revision += 1
         row.updated_at, row.updated_by = business_now(), user.id
+        db.flush()
+        from business_reference_prices import propagate
+        propagate(db,user,'annotation',client_id)
         db.commit()
         return dict(success=True)
     except Exception:

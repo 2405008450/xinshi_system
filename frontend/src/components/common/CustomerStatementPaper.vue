@@ -64,11 +64,15 @@
   </article>
 </template>
 <script setup>
-import {formatFinanceAmount,formatFinanceUnitPrice,formatFinanceSubtotal} from '@/utils/financeAmountDisplay'
+import {formatAmountDecimals,financeAmountDigits} from '@/utils/financeAmountDisplay'
 import {computed,reactive,watch} from 'vue'
 import {ElInput as PlainInput} from 'element-plus'
 import {statementMonthLabel,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './StatementEditableCell.vue'
+const displayDigits=(kind,module)=>props.statement[kind+'_decimals']??financeAmountDigits(module,kind)
+const formatFinanceAmount=(value,module)=>formatAmountDecimals(value,displayDigits('total',module))
+const formatFinanceUnitPrice=(value,module)=>formatAmountDecimals(value,displayDigits('unit_price',module))
+const formatFinanceSubtotal=(value,module)=>formatAmountDecimals(value,displayDigits('subtotal',module))
 const showSubClient=computed(()=>props.statement.sub_client_display==='column')
 const showQuantity=computed(()=>!['basis','hidden'].includes(props.statement.workload_display))
 const showBasis=computed(()=>!['quantity','hidden'].includes(props.statement.workload_display))

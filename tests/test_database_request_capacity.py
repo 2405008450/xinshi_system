@@ -4,6 +4,34 @@ import pytest
 from database_request_capacity import DatabaseRequestCapacityMiddleware
 
 
+def test_small_pool_report_does_not_starve_options_or_business_lists():
+    async def check():
+        entered = []
+        release = anyio.Event()
+        async def endpoint(scope, receive, send):
+            entered.append(scope['path'])
+            if scope['path'] == '/translation-revenue':
+                await release.wait()
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+        middleware = DatabaseRequestCapacityMiddleware(endpoint, limit=3, transfer_limit=4,
+            chat_send_reserve=4, chat_read_reserve=2, queue_timeout=.1)
+        statuses = []
+        async def invoke(path):
+            async def send(message): statuses.append(message['status'])
+            await middleware({'type': 'http', 'method': 'GET', 'path': path}, None, send)
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(invoke, '/translation-revenue')
+            while '/translation-revenue' not in entered: await anyio.sleep(0)
+            tasks.start_soon(invoke, '/translation-revenue')
+            await invoke('/translation-customer-finance/manager-options')
+            await invoke('/projects')
+            assert statuses == [200, 200]
+            assert entered.count('/translation-revenue') == 1
+            release.set()
+        assert statuses == [200, 200, 200, 200]
+    anyio.run(check)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('anyio_backend', ['asyncio'])
 async def test_chat_reads_keep_a_slot_when_background_capacity_is_busy():
@@ -97,8 +125,12 @@ def test_queue_timeout_returns_retryable_error_without_running_endpoint(path):
         middleware=DatabaseRequestCapacityMiddleware(endpoint,limit=2,transfer_limit=1,queue_timeout=.02)
         async def blocked():await middleware({'type':'http','path':path},unused,send)
         capacity=middleware.transfer_capacity if middleware.is_transfer({'path':path}) else middleware.capacity
-        async with capacity:
+        borrowers=[object() for _ in range(capacity.total_tokens)]
+        for borrower in borrowers:await capacity.acquire_on_behalf_of(borrower)
+        try:
             async with anyio.create_task_group() as tasks:tasks.start_soon(blocked)
+        finally:
+            for borrower in borrowers:capacity.release_on_behalf_of(borrower)
         assert not called
         assert messages[0]['status']==503
         assert (b'retry-after',b'1') in messages[0]['headers']

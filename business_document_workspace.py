@@ -16,14 +16,27 @@ def progress(module:Module,client_ids:list[UUID]=Query(...),db=Depends(get_db),u
     import interpretation_customer_finance as oral
     oral.permission(db,user,'project')
     if len(client_ids)>1000:raise HTTPException(422,'一次最多读取1000个客户')
-    rows=db.query(oral.InterpretationCustomerFinance).filter(oral.InterpretationCustomerFinance.client_id.in_(client_ids)).all()
-    result=[]
-    for row in rows:
-        workspace=row.payload.get('_oral_workspace') or {}
-        for board in workspace.get('boards',[]):
-            if not board.get('group','').startswith(module+':'):continue
-            result.append(dict(client_id=str(row.client_id),id=board['id'],mode=board['group'].split(':')[1],months=board['months'],status=board['status'],project_ids=sorted({line['root_id'] for line in board['statement']['rows']})))
-    return {'documents':result}
+    # 只读取账单，不下载客户参考价和整份修改历史。
+    model=oral.InterpretationCustomerFinance
+    rows=db.query(model.client_id,model.payload['_oral_workspace']['boards']).filter(model.client_id.in_(client_ids)).all()
+    result=[];warnings=[]
+    for client_id,boards in rows:
+        if boards is None:continue
+        if isinstance(boards,dict):boards=list(boards.values())
+        if not isinstance(boards,list):
+            warnings.append(str(client_id));continue
+        for board in boards:
+            if not isinstance(board,dict):
+                warnings.append(str(client_id));continue
+            group=board.get('group')
+            if not isinstance(group,str) or not group.startswith(module+':'):continue
+            statement=board.get('statement')
+            lines=statement.get('rows') if isinstance(statement,dict) else None
+            months=board.get('months')
+            if not board.get('id') or not isinstance(months,list) or not isinstance(lines,list) or any(not isinstance(line,dict) or not line.get('root_id') for line in lines):
+                warnings.append(str(client_id));continue
+            result.append(dict(client_id=str(client_id),id=board['id'],mode=group.split(':')[1],months=months,status=board.get('status','active'),project_ids=sorted({str(line['root_id']) for line in lines})))
+    return {'documents':result,**({'warning_client_ids':sorted(set(warnings))} if warnings else {})}
 
 
 class RequirementWrite(BaseModel):

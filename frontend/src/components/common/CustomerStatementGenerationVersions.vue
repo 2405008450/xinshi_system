@@ -12,7 +12,8 @@
         </section>
       </template>
       <template v-else>
-        <el-table :data="items" row-key="id" border empty-text="暂无历史版本">
+        <el-table ref="returnTable" :data="items" row-key="id" border empty-text="暂无历史版本" @selection-change="rows=>returnRows=rows">
+          <el-table-column type="selection" width="48" reserve-selection :selectable="row=>statementReturnIds([row],true).length>0" />
           <el-table-column prop="revision" label="版本" width="75" />
           <el-table-column label="记录时间" width="175">
             <template #default="{row}">{{formatBusinessDateTime(row.created_at)}}</template>
@@ -27,7 +28,7 @@
             <template #default="{row}">{{row.orders.join('、')}}</template>
           </el-table-column>
           <el-table-column label="操作" width="260" fixed="right">
-            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids[0])">返回当前对账单</el-button></template>
+            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids)">返回当前对账单</el-button></template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
@@ -35,6 +36,7 @@
     </div>
     <template #footer>
       <el-button v-if="selected" @click="selected=null;load()">返回版本列表</el-button>
+      <el-button v-if="!selected" type="primary" :disabled="loading||!returnIds.length" @click="returnCurrent(returnIds)">返回所选对账单（{{returnIds.length}}）</el-button>
       <el-button @click="emit('update:modelValue',false)">关闭</el-button>
     </template>
   </DraggableFormDialog>
@@ -42,19 +44,22 @@
 
 <script setup>
 const listPageSize = ref(20)
-import {onBeforeUnmount,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import {getStatementHistoricalVersions,getStatementHistoricalVersion,previewStatementVersionStatus,changeStatementWorkspace} from '@/api/customerStatements'
 import {ElMessageBox,ElMessage} from 'element-plus'
+import {statementReturnIds} from '@/utils/statementReturnSelection'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
 const props=defineProps({modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean})
 const emit=defineEmits(['update:modelValue','changed','return-current'])
 const items=ref([]),page=ref(1),total=ref(0),selected=ref(null),loading=ref(false),error=ref('')
+const returnTable=ref(),returnRows=ref([])
+const returnIds=computed(()=>statementReturnIds(returnRows.value,true))
 const selectedId=ref('')
-function returnCurrent(boardId){emit('return-current',boardId);emit('update:modelValue',false)}
+function returnCurrent(ids){emit('return-current',Array.isArray(ids)?ids:[ids])}
 async function changeStatus(board,status){
   if(!props.canWrite||loading.value)return
   loading.value=true;error.value=''
@@ -99,6 +104,7 @@ function openVersion(id){
 watch(()=>[props.modelValue,props.clientId],([visible,clientId])=>{
   controller?.abort()
   if(!visible||!clientId)return
+  returnTable.value?.clearSelection();returnRows.value=[]
   selected.value=null
   items.value=[]
   page.value=1

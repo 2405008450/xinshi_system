@@ -45,11 +45,12 @@ def test_report_category_check_uses_the_existing_connection(tmp_path,monkeypatch
     import work_report_categories as categories
     engine=create_engine(f'sqlite:///{tmp_path / "pool.db"}',poolclass=QueuePool,pool_size=1,max_overflow=0,pool_timeout=.1)
     categories.WorkReportCategory.__table__.create(engine)
+    categories.ReportCustomCategory.__table__.create(engine)
     monkeypatch.setattr(categories,'can_add_project_category',lambda *_:False)
     try:
         with Session(engine) as db:
             db.execute(text('SELECT 1'))
-            result=categories.category_catalog(db,SimpleNamespace(id=uuid4()))
+            result=categories.category_catalog(db,SimpleNamespace(id=uuid4(),is_active=True,is_deleted=False,username='capacity-test'))
             assert result['category_storage_ready'] and not result['can_add_project_category']
         assert engine.pool.checkedout()==0
     finally:engine.dispose()

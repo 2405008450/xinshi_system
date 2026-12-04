@@ -1,5 +1,6 @@
 import api from './index'
 import {notifyInvoiceParties} from './invoiceParties'
+import {getCachedOptions} from '@/utils/optionCache'
 const camel = value => Array.isArray(value) ? value.map(camel) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key,item]) => [key.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase()),camel(item)])) : value
 export const getCustomerFinancePage=(params,config={})=>api.get('/translation-customer-finance/page',{timeout:60000,...config,params,paramsSerializer:{indexes:null}}).then(camel)
 export const getFinanceRowFilterOptions=(params,signal)=>api.get('/translation-customer-finance/row-filter-options',{params,signal,paramsSerializer:{indexes:null}})
@@ -9,7 +10,7 @@ export function customerFinanceSort({ prop, order }) {
   if (!field || !order) return undefined
   return field + (order === 'ascending' ? '_asc' : '_desc')
 }
-export const getFinanceManagerOptions=(config={})=>api.get('/translation-customer-finance/manager-options',config).then(camel)
+export const getFinanceManagerOptions=(config={})=>getCachedOptions('finance-manager-options',()=>api.get('/translation-customer-finance/manager-options',{...config,signal:undefined,timeout:15000}).then(camel),{signal:config.signal})
 export const getCustomerFinanceProject=(id,config)=>api.get(`/translation-customer-finance/project/${id}`,config).then(camel)
 export const getSubClientPeriodProjects=(id,signal)=>api.get(`/translation-customer-finance/project/${id}/sub-client-period-projects`,{signal}).then(camel)
 export const getProjectInvoiceScope=(id,config)=>api.get(`/translation-customer-finance/project/${id}/invoice-scope`,config).then(camel)

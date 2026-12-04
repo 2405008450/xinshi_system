@@ -1,7 +1,9 @@
 import {dualBillingHelp} from './dualBillingHelp.js'
+import {dec04FinanceOperationsHelp} from './dec04FinanceOperationsHelp.js'
 const image=(name,caption)=>({src:`/help/20261203/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 
 export const financeAlignedHelp=[
+ ...dec04FinanceOperationsHelp,
  ...dualBillingHelp,
  {id:'finance-statement-date-workload',group:'对账与结算',title:'调整来稿日期、填写事由与工作量显示',images:[image('statement-date-editor-0','笔译放大编辑中调整日期并填写事由'),image('statement-business-date-editor','口译、标注、招聘共用单内日期编辑结构'),image('statement-date-editor-1','特殊结算的单内日期编辑'),image('statement-date-reason-0','普通对账单：调整后的来稿日期及事由'),image('statement-date-reason-1','特殊结算：独立调整单内来稿日期并显示事由'),image('statement-workload-display-0','工作量仅显示统计方式，隐藏数字'),image('statement-workload-display-1','特殊结算同样可切换工作量显示')],steps:[
   '普通对账单及特殊结算生成后，有内容修改权限时可在笔译账单点击放大／直接编辑。直接调整来稿日期，并在该日期下方填写来稿日期调整事由；口译、标注、招聘在项目明细／增删操作中点击编辑，调整日期并填写事由。',
@@ -38,6 +40,7 @@ export const financeAlignedHelp=[
   '本订单有未保存修改时先保存，再进入结算页签。账单付款修改后，先保存本对账单付款；未保存付款时，外层保存会禁用，关闭窗口会提示是否放弃。行政确认付款仍按原有权限执行。',
  ]},
  {id:'finance-aligned-invoices',group:'发票与开票',title:'发票总窗口：筛选、勾选和直接打开项目',images:[image('finance-invoice-workspace','发票总窗口的月份、客户、需求、状态筛选和项目列表'),image('finance-invoice-customers','客户筛选与对账单客户的包含／排除按钮'),image('finance-invoice-detail','行内发票按钮直接打开项目发票明细')],steps:[
+  '四类项目明确为无需开票时，发票状态置灰且不可修改；保留已有状态及历史记录。恢复需开票后，具备编辑权限的人员可继续选择状态。特殊结算对账单发票也遵循同一规则。',
   '点击口译、标注或招聘财务主表顶部的发票，直接进入项目列表。先核对标题栏客户经理范围，默认本人；按权限可切换全部或指定客户经理。无需先经过客户选择跳转窗口。',
   '账单月份支持多选，客户可搜索全称、简称或子客户；还可选是否需发票与发票状态。客户筛选可多选，对账单客户与排除对账单客户用于限定结算客户范围。输入订单号或项目名称后停顿400毫秒查询，也可回车或点击查询；重置恢复业务默认范围。',
   '折叠子订单／子编号和展开子订单／子编号控制层级显示。仅用于保留层级的父行、随母订单计费的子订单不能重复勾选。点击行内发票直接维护该项目的发票资料；按当前结算范围核对项目与总额后保存。',
@@ -76,7 +79,7 @@ export const attendanceGroupingHelp={id:'attendance-grouping-display',group:'排
 
 export function alignedModuleHelp(path='',title=''){
  const value=path+' '+title,sections=[]
- if(/finance|invoice|statement|财务|对账|开票|价格与付|特殊结算/.test(value))sections.push(...financeAlignedHelp)
+ if(/finance|invoice|statement|财务|对账|开票|发票|跟进|追账|追款|价格与付|特殊结算/.test(value))sections.push(...financeAlignedHelp)
  if(/workbench|schedule|考勤|工作台/.test(value))sections.push(attendanceGroupingHelp)
  return sections
 }

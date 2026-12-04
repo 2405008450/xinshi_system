@@ -247,7 +247,10 @@ def store_oral(db, user, scope, target, payload, row=None):
         actor_id=user.id, actor_name=user.full_name or user.username, before=before, after=deepcopy(payload)))
     db.flush()
     if scope == 'project':
+        db.info.pop('financial_group_defaults',None)
         project_changed(db,user,'interpretation',oral.owner(db,'project',target),before,payload)
+        from finance_document_sync import synchronize
+        synchronize(db,user,'interpretation',target)
     return row
 
 
@@ -267,9 +270,11 @@ def auto_oral(db, user, client_id, before, after):
         else:
             for item in payload['rates']:
                 key = oral_key(item)
-                if key in previous and key in current and number(item['amount']) == number(previous[key]['amount']) and tax_signature(item)==tax_signature(previous[key]):
+                if key in current:
                     item['amount'] = current[key]['amount']
-                    item['tax_prices'] = reference_tax(current[key])
+                    totals={name:value for name,value in (item.get('tax_prices') or {}).items() if name.startswith('total_')}
+                    tax=reference_tax(current[key])
+                    item['tax_prices']={**(tax or {}),**totals} if tax is not None or any(value is not None for value in totals.values()) else None
         if payload != original:
             store_oral(db, user, 'project', project.id, payload, row)
 

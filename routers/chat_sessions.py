@@ -146,7 +146,8 @@ def conversation_deadline_context(kind:Literal['annotation','translation','discu
     context=work_report_context(db,user,kind,conversation_id).get('project')
     if not context or context['type']!='translation':return dict(applicable=False)
     project=db.get(TranslationProject,UUID(context['id']))
-    return dict(applicable=True,deadline=business_datetime(project.customer_deadline_time).isoformat() if project.customer_deadline_time else None)
+    return dict(applicable=True,deadline=business_datetime(project.customer_deadline_time).isoformat() if project.customer_deadline_time else None,
+                order_no=project.order_no,project_name=project.project_name,language_pair=project.language_pair)
 
 
 @router.post('/conversations/{kind}/{conversation_id}/invitations')

@@ -136,7 +136,7 @@ onBeforeUnmount(() => { ++generation; controller?.abort() })
 .chat-history-session:hover{background:var(--chat-hover-bg)}
 .chat-history-session.is-pinned:hover{background:#fef3c7}
 .chat-history-session.is-active{background:var(--chat-active-bg)}
-.chat-history-session.is-pinned.is-active{background:#fde68a;box-shadow:inset 3px 0 0 #b45309}
+.chat-history-session.is-pinned.is-active{background:#fff9e6;box-shadow:inset 3px 0 0 #e7ca83}
 .chat-history-session:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
 .chat-history-session.has-unread-mention .chat-history-session__title strong{color:#b91c1c}
 .chat-history-session__left{display:flex;flex:none;align-items:center;justify-content:center;width:36px}

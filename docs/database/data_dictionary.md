@@ -3370,3 +3370,41 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 不新增数据表或列。笔译复用 `translation_project_documents.quotation_data._billing_period.billing_periods`；口译复用项目财务 `payload._billing_periods`；标注、招聘复用项目财务审计 `after._ledger._billing_periods`。统一结构为 `{first:{month,number,locked},second:{month,number}|null}`。第一月份取订单号月份，首个保存的期次固定；第二组仅在流程赋予后出现，后续覆盖第二组并由原财务审计记录前后内容、操作人与UTC+8时间。客户端传入的元数据不作为修改第一组的依据。旧记录可按现有审计回溯最早已保存期次，只读展示不执行批量数据更新。
 
 对账单生成按第一月份／账期选项目，多月份生成单份单据，`first_period_selection=true` 标识该生成规则；`billing_label` 为可编辑的对外月份文字，不改项目账期。重新生成包含已有有效单据项目的新单时，原单整体 `status=void`，历史记录保存原单完整快照；四类项目与特殊结算共用互斥规则。历史列表 `active_board_ids` 为当前有效单据的只读定位信息，废除版本不提供返回当前单据操作。
+
+
+## finance_collection_followup（财务追款跟进）
+
+四类项目按客户追加跟进记录；已付款与未付款客户均可记录，不覆盖历史。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | uuid | 主键 |
+| request_id | uuid unique | 幂等提交标识，避免重试重复计数 |
+| module | varchar(24) | translation/interpretation/annotation/recruitment |
+| client_id | uuid | 客户，关联 client.id |
+| person_id / person_name | uuid / varchar(255) | 跟进人及当时姓名快照 |
+| occurred_at | timestamptz | 跟进时间，接口明确 +08:00 |
+| content | text | 跟进情况，最多10000字 |
+| actor_id / actor_name | uuid / varchar(255) | 实际录入人与姓名快照 |
+| created_at | timestamptz | 录入时间，UTC+8 |
+
+索引：module/client_id/occurred_at；module/person_id。迁移仅创建本表及其必要索引、约束。
+
+## finance_delegated_invoice（代开发票项目）
+
+仅客户专员、销售专员及行政部可读写；四类项目按 module 隔离，不并入普通项目发票金额。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | uuid | 客户端新增标识兼主键，重复提交不重复新增 |
+| module | varchar(24) | translation/interpretation/annotation/recruitment |
+| buyer | json | 对方抬头、税号、地址、电话、银行、账号、收票邮箱 |
+| amount / currency | numeric(18,2) / varchar(3) | 开票金额及币种 |
+| service | varchar(500) | 服务项目 |
+| invoice_notes / delegation_notes | text | 开票说明、代开说明，各最多10000字 |
+| revision | integer | 乐观锁版本，防止覆盖并发编辑 |
+| actor_id / actor_name | uuid / varchar(255) | 最近操作人及姓名快照，后端自动记录 |
+| created_at / updated_at | timestamptz | 创建／操作时间，接口统一 UTC+8 |
+| history | json | 历次保存内容、操作人及带 +08:00 的时间快照 |
+
+索引：module/updated_at。迁移只创建本表及必要索引，不改变现有表。

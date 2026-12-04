@@ -25,18 +25,23 @@
       </DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
-      <el-tabs v-if="!embedded&&(ledgerOnly||showSpecialInvoiceTab)" v-model="activeTab" :before-leave="beforeTabLeave" @tab-change="onPaymentTabChanged">
+      <el-tabs v-if="!embedded&&(ledgerOnly||showSpecialInvoiceTab||delegatedAllowed)" v-model="activeTab" :before-leave="beforeTabLeave" @tab-change="onPaymentTabChanged">
         <el-tab-pane v-if="!ledgerOnly" label="发票" name="invoice" />
+        <el-tab-pane v-if="delegatedAllowed" label="代开发票" name="delegated_invoice" />
         <el-tab-pane v-if="!ledgerOnly&&showSpecialInvoiceTab" label="特殊结算发票" name="special_invoice" />
         <el-tab-pane v-if="ledgerOnly" label="查账" name="overview" />
         <el-tab-pane v-if="ledgerOnly" label="追账" name="collection" />
+        <el-tab-pane v-if="ledgerOnly" label="财务流程查询" name="process" />
       </el-tabs>
-      <SpecialStatementInvoices v-if="modelValue&&activeTab==='special_invoice'" ref="specialInvoiceWorkspace"
+      <DelegatedInvoiceWorkspace v-if="delegatedAllowed&&activeTab==='delegated_invoice'" module="translation"/>
+      <SpecialStatementInvoices v-else-if="modelValue&&activeTab==='special_invoice'" ref="specialInvoiceWorkspace"
         model-value embedded
         :invoice-client-id="scopeOrder?.clientId" :invoice-client-name="scopeOrder?.clientShortName||scopeOrder?.clientName" :initial-month="scopeMonth||undefined"
         :period-number="scopeOrder?.settlementPeriodNumber??scopeOrder?.billingPeriod?.number"
         :manager-query="specialInvoiceManagerQuery" @invoice-saved="emit('invoice-saved',$event)" />
+      <FinanceProcessQuery v-else-if="ledgerOnly&&activeTab==='process'" module="translation" :query="specialInvoiceManagerQuery" @price="openPaymentRow" @statement="openInvoiceStatement"/>
       <template v-else>
+      <CollectionFollowupPanel v-if="ledgerOnly&&activeTab==='collection'" module="translation" :query="specialInvoiceManagerQuery"/>
       <AppForm data-auto-draft="off" v-if="showFilters" :model="paymentFilters" inline class="payment-filter-bar" @submit.prevent="applyPaymentFilters">
         <el-form-item label="账单月份"><ReadonlyField v-if="scopeOrder" :model-value="scopeBillingPeriod" source="auto" style="width:195px" /><el-date-picker v-else v-model="paymentFilters.months" :disabled="mismatchView" type="months" value-format="YYYY-MM" placeholder="全部时间（可多选月份）" clearable style="width:230px" @change="changeMonths" /></el-form-item>
         <el-form-item v-if="activeTab==='invoice'&&!scopeOrder&&paymentFilters.months?.length===1" label="账期">
@@ -196,6 +201,11 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import FinanceProcessQuery from './FinanceProcessQuery.vue'
+import CollectionFollowupPanel from './CollectionFollowupPanel.vue'
+import DelegatedInvoiceWorkspace from './DelegatedInvoiceWorkspace.vue'
+import {useDelegatedInvoiceAccess} from '@/composables/useDelegatedInvoiceAccess'
+
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -234,6 +244,7 @@ const props=defineProps({modelValue:Boolean,scopeOrder:Object,initialProjectId:{
   embedded:Boolean,ledgerOnly:Boolean,invoiceClientId:[String,Number],invoiceClientName:String,initialMonth:String,periodNumber:Number,managerQuery:Object})
 const emit=defineEmits(['update:modelValue','edit','invoice-saved','review-invoice','statement'])
 const canWrite=hasPermission('projects:write')||hasPermission('finance:write')
+const delegatedAllowed=useDelegatedInvoiceAccess(()=>props.modelValue&&!props.embedded&&!props.ledgerOnly&&!props.scopeOrder&&!props.lockProject&&!props.initialProjectId&&!props.invoiceClientId)
 const body=ref(),options=ref([]),loading=ref(false),searching=ref(false),error=ref('')
 const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,class:'project-payment-dialog',
   width:'min(1100px, calc(100vw - 32px))',top:'5vh',appendToBody:true,destroyOnClose:true,
@@ -550,7 +561,7 @@ function queueProjectSearch(keyword=''){projectPage.value=1;projectKeyword.value
 async function applyPaymentFilters(){clearTimeout(filterTimer);clearTimeout(projectTimer);projectPage.value=1;projectKeyword.value='';await searchProjects('')}
 function changeMonths(){paymentFilters.period=undefined;void applyPaymentFilters()}
 async function resetPaymentFilters(){initPaymentFilters();await applyPaymentFilters()}
-async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=++searchSequence;controller?.abort();if(activeTab.value==='special_invoice'){searching.value=false;return}controller=new AbortController();searching.value=true;error.value='';
+async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=++searchSequence;controller?.abort();if(['special_invoice','process','delegated_invoice'].includes(activeTab.value)){searching.value=false;return}controller=new AbortController();searching.value=true;error.value='';
   const query = paymentQuery(keyword)
   const scope = JSON.stringify({...query, skip:undefined, sort:undefined})
   if (scope !== previousSelectionScope) {
@@ -592,7 +603,7 @@ async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=+
       }
     }
   }}catch(e){if(seq===searchSequence&&e.code!=='ERR_CANCELED'){options.value=[];projectTotal.value=0;error.value=getLocalizedErrorMessage(e,'项目搜索失败')}}finally{if(seq===searchSequence)searching.value=false}}
-async function onPaymentTabChanged(){projectPage.value=1;await searchProjects(projectKeyword.value)}
+async function onPaymentTabChanged(){if(activeTab.value==='process'){searchSequence++;controller?.abort();searching.value=false;return}projectPage.value=1;await searchProjects(projectKeyword.value)}
 function sortProjects(change){
   projectSort.value=customerFinanceSort(change)
   projectPage.value=1

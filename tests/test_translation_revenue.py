@@ -16,6 +16,49 @@ def entry(client, day, amount, incl=None, currency='CNY'):
             'totals_incl_tax': {currency: str(incl if incl is not None else amount)}}
 
 
+def test_all_currencies_are_separate_reports_and_share_cohort_scan(context,monkeypatch):
+    http,db,clients,_,_=context
+    http.app.include_router(revenue.router)
+    project(db,clients[0],'ALL-CNY',month='2026-11',fixed=True,currency='CNY')
+    project(db,clients[0],'ALL-USD',month='2026-11',fixed=True,currency='USD')
+    import client_cohort
+    original=client_cohort.order_records
+    scans=[]
+    def scan(*args,**kwargs):
+        scans.append(True)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(client_cohort,'order_records',scan)
+    response=http.get('/translation-revenue',params={'anchor':'2026-11-15','client_id':str(clients[0].id),'currency':'ALL'})
+    assert response.status_code==200,response.text
+    result=response.json()
+    assert result['currency']=='ALL'
+    reports={item['currency']:item for item in result['currency_reports']}
+    assert reports['CNY']['overall']['amount']=='500.00'
+    assert reports['USD']['overall']['amount']=='500.00'
+    assert 'overall' not in result  # No sum across incomparable currencies.
+    assert len(scans)==1
+
+
+def test_revenue_batches_charge_metadata_queries(context):
+    from sqlalchemy import event
+    http,db,clients,_,_=context
+    http.app.include_router(revenue.router)
+    for index in range(12):
+        project(db,clients[0],f'BATCH-{index}',month='2026-11',fixed=True)
+    db.expunge_all()
+    statements=[]
+    def track(_conn,_cursor,statement,*args): statements.append(statement)
+    event.listen(db.bind,'before_cursor_execute',track)
+    try:
+        response=http.get('/translation-revenue',params={'anchor':'2026-11-15','currency':'ALL'})
+    finally:
+        event.remove(db.bind,'before_cursor_execute',track)
+    assert response.status_code==200,response.text
+    direction_reads=[sql for sql in statements if 'FROM translation_charge_direction' in sql]
+    assert len(direction_reads)<=2, len(direction_reads)
+    assert len(statements)<=100, len(statements)
+
+
 def test_revenue_keeps_order_month_after_statement_moves_to_another_month(context):
     from customer_statement_workspace import StatementWorkspace
     http,db,clients,_,_=context;http.app.include_router(revenue.router)

@@ -114,7 +114,7 @@ class FinanceWrite(StrictInput):
     @classmethod
     def server_metadata(cls,value):
         # 允许内部参考价同步读取旧快照；客户端不能覆盖独立单据工作区和需求记录。
-        if isinstance(value,dict):return {key:item for key,item in value.items() if key not in ('_oral_workspace','_oral_invoice_requests','_oral_settlement_settings')}
+        if isinstance(value,dict):return {key:item for key,item in value.items() if key not in ('_oral_workspace','_oral_invoice_requests','_oral_settlement_settings','_settlement_mode_explicit')}
         return value
 
     @model_validator(mode='after')

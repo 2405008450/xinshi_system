@@ -105,14 +105,15 @@
           @dblclick="onHeaderDblClick($event, chatWindow)"
         >
           <div class="project-chat-window__heading">
-            <div class="chat-header-project-meta"><ChatProjectFields :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" />
+            <TranslationChatHeading v-if="chatWindow.projectType==='translation'" :project-id="chatWindow.projectId" :order-no="chatWindow.subtitle" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/>
+            <div v-else class="chat-header-project-meta"><ChatProjectFields v-if="chatWindow.projectType!=='annotation'" :order-no="chatWindow.subtitle" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" />
             <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/></div>
-            <ChatOrderIdentity v-if="['annotation', 'translation'].includes(chatWindow.projectType)" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" :show-managers="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)">
+            <ChatOrderIdentity v-if="chatWindow.projectType==='annotation'" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" :show-managers="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)">
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
                 <ChatAnnotationFilters v-bind="annotationFilters" @change="applyAnnotationFilters($event, chatWindow.key)" />
               </template>
             </ChatOrderIdentity>
-            <div v-else class="project-chat-window__title-row">
+            <div v-else-if="chatWindow.projectType!=='translation'" class="project-chat-window__title-row">
               <strong :title="chatWindow.title">{{ chatWindow.title }}</strong>
               <el-tag size="small" effect="plain" :type="chatWindow.projectType === 'annotation' ? 'success' : 'primary'">
                 {{ chatWindow.projectType === 'discussion' ? '讨论' : chatWindow.projectType === 'direct' ? '私聊' : chatWindow.projectType === 'annotation' ? '标注' : '笔译' }}
@@ -208,6 +209,7 @@ import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import TranslationChatHeading from './TranslationChatHeading.vue'
 import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 import ChatProjectFields from './ChatProjectFields.vue'
 import DiscussionConversation from './DiscussionConversation.vue'

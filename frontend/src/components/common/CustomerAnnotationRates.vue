@@ -1,6 +1,7 @@
 <template>
   <section class="customer-annotation-rates" v-loading="loading">
     <div class="rate-toolbar">
+      <small style="color:var(--el-color-danger)">客户参考价与匹配的标注财务项目自动双向同步；验收量及总价调整保留。</small>
       <el-button v-if="canWrite" type="primary" :disabled="!clientId || loading || saving" @click="openEditor()">新增客户单价</el-button>
       <small v-if="!clientId">请先保存客户，再维护标注单价</small>
     </div>
@@ -64,6 +65,7 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { annotationProjectTypeOptions as projectTypes } from '@/utils/annotationCatalog'
 import { settlementCurrencyOptions as currencies, settlementUnitOptions as units, settlementLabel as label } from '@/utils/talentSettlement'
+import {notifyInvoiceParties} from '@/api/invoiceParties'
 import { hasPermission } from '@/utils/permission'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { getCustomerAnnotationRates, createCustomerAnnotationRate, updateCustomerAnnotationRate, deleteCustomerAnnotationRate } from '@/api/customerAnnotationRates'
@@ -121,7 +123,7 @@ async function save() {
     if (draft.id) await updateCustomerAnnotationRate(target, draft.id, { ...payload, revision: draft.revision })
     else await createCustomerAnnotationRate(target, payload)
     if (!alive || props.clientId !== target) return
-    visible.value = false; revision.value++; ElMessage.success('客户标注单价已保存'); await load()
+    notifyInvoiceParties({kind:'records',clientId:target}); visible.value = false; revision.value++; ElMessage.success('客户标注单价已保存'); await load()
   } catch (e) {
     if (alive && props.clientId === target) {
       saveError.value = getLocalizedErrorMessage(e, '保存单价失败')

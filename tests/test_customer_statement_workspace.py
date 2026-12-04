@@ -295,10 +295,10 @@ def test_generation_versions_keep_order_combinations_and_amount_snapshots(setup)
     path=f'/translation-statement-workspaces/{clients[0].id}'
     body={'client_id':str(clients[0].id),'months':['2026-10'],
           'order_ids':[str(first.id)],'confirmed':True,'revision':0}
-    assert http.post(f'{path}/generation-status',json=body).json()=={'exists':False}
+    assert http.post(f'{path}/generation-status',json=body).json()=={'exists':False,'preview_generated':False,'direct_generated':False}
     original=http.post('/translation-statement-workspaces/import',json=body)
     assert original.status_code==200,original.text
-    assert http.post(f'{path}/generation-status',json=body).json()=={'exists':True}
+    assert http.post(f'{path}/generation-status',json=body).json()=={'exists':True,'preview_generated':False,'direct_generated':True}
     before=original.json()['documents'][0]['statement']['totals']
     first.customer_charge_items[0].unit_price_excl_tax=200
     db.commit()
@@ -309,7 +309,7 @@ def test_generation_versions_keep_order_combinations_and_amount_snapshots(setup)
     assert next(board for board in repeated.json()['documents'] if board['id']==original.json()['documents'][0]['id'])['status']=='void'
 
     other={**body,'months':['2026-11'],'order_ids':[str(second.id)],'revision':2}
-    assert http.post(f'{path}/generation-status',json=other).json()=={'exists':False}
+    assert http.post(f'{path}/generation-status',json=other).json()=={'exists':False,'preview_generated':False,'direct_generated':False}
     result=http.post('/translation-statement-workspaces/import',json=other)
     assert result.status_code==200,result.text
 

@@ -41,6 +41,18 @@ def test_progress_only_reports_requested_client_and_module(environment,monkeypat
     assert workspace.progress('annotation',[uuid4()],db,actor)=={'documents':[]}
 
 
+def test_progress_retains_valid_boards_and_flags_incomplete_history(environment,monkeypatch):
+    db,(actor,*_)=environment;monkeypatch.setattr(oral,'user_has_permission',lambda *_:True)
+    client,annotation,_=seed(db)
+    valid=dict(id='good',group='annotation:individual:'+str(annotation.id),months=['2026-11'],statement={'rows':[{'root_id':str(annotation.id)}]})
+    malformed=dict(id='old',group='annotation:individual:old',months=['2026-11'])
+    db.add(oral.InterpretationCustomerFinance(client_id=client.id,revision=1,payload={'_oral_workspace':{'boards':[valid,malformed]}}));db.commit()
+    result=workspace.progress('annotation',[client.id],db,actor)
+    assert result['documents'][0]['id']=='good'
+    assert result['documents'][0]['status']=='active'
+    assert result['warning_client_ids']==[str(client.id)]
+
+
 def test_selected_invoice_projects_can_span_clients_and_have_shared_history(environment,monkeypatch):
     db,(sender,receiver,*_)=environment
     monkeypatch.setattr(oral,'user_has_permission',lambda *_:True)

@@ -64,6 +64,12 @@ class StatementWorkspaceHistory(Base):
 
 
 class ImportRequest(BaseModel):
+    assign_output_period:bool=False
+    unassigned_period:bool=False
+    project_months:list[str]|None=Field(default=None,min_length=1,max_length=36)
+    project_period_number:int|None=Field(default=None,ge=1)
+    billing_adjustment_plan:str|None=None
+    generation_source:Literal['direct','preview']='direct'
     append_to_board:bool=False
     model_config=ConfigDict(extra='forbid')
     project_id:UUID|None=None
@@ -95,6 +101,10 @@ def generation_key(data):
         'period_number':data.period_number,'settlement_scope':data.settlement_scope,
         'required_only':data.required_only,'board_id':data.board_id,
     }
+    if data.unassigned_period:selection['unassigned_period']=True
+    if data.project_months is not None:
+        selection['project_months']=sorted(set(data.project_months))
+        selection['project_period_number']=data.project_period_number
     if data.sub_client_id:
         selection['sub_client_id']=str(data.sub_client_id)
     if data.client_name_mode!='full' or data.sub_client_display!='header':selection.update(client_name_mode=data.client_name_mode,sub_client_display=data.sub_client_display)
@@ -539,7 +549,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
         } for board in payload['boards'] if board['id'] in board_ids]
         orders = sorted({line['order_no'] for task in selected.values() for line in task['rows']})
         changes = {**changes,'generation':{
-            'key':generation_key(data),'settlement_scope':data.settlement_scope or '',
+            'source':data.generation_source,'key':generation_key(data),'settlement_scope':data.settlement_scope or '',
             'period_number':data.period_number,'months':sorted(set(data.months)),
             'orders':orders,'documents':documents,
         }}
@@ -1151,8 +1161,8 @@ def pending_period_preview(client_id:UUID,data:PendingPeriodPreview,db=Depends(g
 def import_months(data:ImportRequest,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(write_access)):
     if not data.confirmed:raise HTTPException(422,'请确认后导入对账单')
     generation_request=data
-    months=sorted(set(data.months))
-    if not all(MONTH.fullmatch(month) for month in months):raise HTTPException(422,'账单月份格式应为YYYY-MM')
+    months=sorted(set(data.project_months or data.months))
+    if not all(MONTH.fullmatch(month) for month in months+data.months):raise HTTPException(422,'账单月份格式应为YYYY-MM')
     project_id=data.project_id
     if data.client_id:
         from models import SubClient
@@ -1728,10 +1738,12 @@ def generation_records(db, client_id):
 def generation_status(client_id:UUID,data:ImportRequest,db=Depends(get_db),user=Depends(read_access)):
     workspace(db,client_id)
     model=StatementWorkspaceHistory
-    match=generation_records(db,client_id).with_entities(model.id).filter(
+    matches=generation_records(db,client_id).with_entities(model.changes).filter(
         model.changes['generation']['key'].as_string()==generation_key(data),
-    ).first()
-    return {'exists':match is not None}
+    ).all()
+    sources=[item[0]['generation'].get('source','direct') for item in matches]
+    return {'exists':bool(sources),'preview_generated':'preview' in sources,'direct_generated':'direct' in sources}
+
 
 
 @router.get('/{client_id}/generation-versions')

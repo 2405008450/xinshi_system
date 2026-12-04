@@ -55,6 +55,8 @@ def capture(project):
 def append(db,user,project,before):
     db.flush()
     append_snapshots(db,user,project.id,before,capture(project))
+    from finance_document_sync import synchronize
+    synchronize(db,user,'translation',project.id)
 
 
 def append_snapshots(db,user,project_id,before,after):

@@ -33,7 +33,7 @@ def test_salary_migration_only_creates_new_table(environment):
 
 
 def test_salary_multiple_headcount_and_legacy_percentage():
-    project=SimpleNamespace(position_title='工程师',service_fee_type='annual_salary_rate',service_fee_amount=None,service_fee_rate=Decimal('20'),service_fee_multiplier=None,service_fee_currency='CNY',headcount_min=3,headcount_max=5)
+    project=SimpleNamespace(position_title='工程师',service_fee_type='annual_salary_rate',service_fee_amount=None,service_fee_rate=Decimal('20'),service_fee_multiplier=None,service_fee_currency='CNY',headcount_min=3,headcount_max=5,tax_prices=None)
     data=finance.initial('recruitment',project)
     assert data['rates'][0]['quantity']==3 and data['salary_multiplier']=='0.2'
     data['salary_basis']='100000';data['salary_multiplier']='0.25';data['rates'][0]['quantity']=2
@@ -60,7 +60,7 @@ def test_deadline_uses_conversation_scope_and_utc8(environment,monkeypatch):
     from routers.chat_sessions import conversation_deadline_context
     import chat_project_views
     db,(user,*_)=environment
-    row=TranslationProject(id=uuid4(),order_no='TP-DEADLINE',project_name='隔离交稿时间',customer_deadline_time=datetime(2026,12,1,15,30))
+    row=TranslationProject(id=uuid4(),order_no='TP-DEADLINE',project_name='隔离交稿时间',language_pair='英语→中文；日语→中文',customer_deadline_time=datetime(2026,12,1,15,30))
     db.add(row);db.commit()
     calls=[]
     def context(*args):
@@ -69,5 +69,8 @@ def test_deadline_uses_conversation_scope_and_utc8(environment,monkeypatch):
     monkeypatch.setattr(chat_project_views,'work_report_context',context)
     result=conversation_deadline_context('translation',row.id,db,user)
     assert result['deadline']=='2026-12-01T15:30:00+08:00' and calls[0][1]==user
+    assert result['order_no']=='TP-DEADLINE'
+    assert result['project_name']=='隔离交稿时间'
+    assert result['language_pair']=='英语→中文；日语→中文'
     monkeypatch.setattr(chat_project_views,'work_report_context',lambda *_:{'project':None})
     assert conversation_deadline_context('discussion',uuid4(),db,user)=={'applicable':False}

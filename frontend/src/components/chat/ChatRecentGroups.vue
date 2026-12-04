@@ -9,7 +9,7 @@
    <div v-for="session in paged" :key="session.key" :data-session-key="session.key" class="chat-recent-groups__row" draggable="true" @dragstart="dragChatSession($event,session)" :class="{'is-active':isActiveChatSession(session,activeKey)}" role="button" tabindex="0" :title="[session.title,session.subtitle].filter(Boolean).join(' · ')" @click="open(session)" @keydown.enter.self.prevent="open(session)" @keydown.space.self.prevent="open(session)" @contextmenu.prevent="emit('menu',{event:$event,session})" @keydown.shift.f10.prevent="emit('menu',{event:$event,session})">
     <span class="chat-recent-groups__avatar" aria-hidden="true">{{chatAvatarText(session.title)}}</span>
     <div class="chat-recent-groups__main">
-     <div class="chat-recent-groups__title"><strong>{{session.title}}</strong><el-icon v-if="session.pinned" title="已置顶"><Top/></el-icon><el-icon v-if="session.starred" title="已收藏"><StarFilled/></el-icon><time v-if="session.lastMessage?.createdAt">{{chatDateLabel(session.lastMessage.createdAt)}}</time></div>
+     <div class="chat-recent-groups__title"><strong>{{session.title}}</strong><el-icon v-if="session.starred" title="已收藏"><StarFilled/></el-icon><time v-if="session.lastMessage?.createdAt">{{chatDateLabel(session.lastMessage.createdAt)}}</time></div>
      <div class="chat-recent-groups__meta"><ChatOrderIdentity v-if="['translation','annotation'].includes(session.projectType)&&session.subtitle" :order-no="session.subtitle" :project-type="session.projectType"/><small v-else>{{session.subtitle||typeLabel(session.projectType)}}</small><small v-if="Number.isFinite(session.memberCount)">{{session.memberCount}}人</small></div>
      <div class="chat-recent-groups__preview"><span>{{session.lastMessage?`${session.lastMessage.senderName||''}：${screenshotPreview(session.lastMessage.preview||'')}`:'暂无消息'}}</span><b v-if="session.mentionUnread" :aria-label="`${session.mentionUnread}条未读提及`">{{session.mentionUnread>99?'99+':session.mentionUnread}}</b><i v-else-if="sessionUnreadSignal(session).ordinary" role="status" aria-label="有普通未读消息"/></div>
     </div>
@@ -21,7 +21,7 @@
 </template>
 <script setup>
 import {computed,ref,watch} from 'vue'
-import {Top,StarFilled} from '@element-plus/icons-vue'
+import {StarFilled} from '@element-plus/icons-vue'
 import {recentGroupSessions,isActiveChatSession,sessionUnreadSignal} from '@/utils/chatSessionList'
 import {chatAvatarText,chatDateLabel} from '@/utils/chatLayout'
 import {dragChatSession} from '@/utils/chatPersonalFolders'
