@@ -133,7 +133,7 @@ with sync_playwright() as p:
     page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='另一窗口新增的任务')")
     expect(main.get_by_text('演示保存失败',exact=True).first).to_be_visible()
     fail[0]=False
-    expect(main.get_by_text('草稿已同步云端',exact=True)).to_be_visible(timeout=15000)
+    expect(main.get_by_text('草稿已同步云端',exact=True).first).to_be_visible(timeout=15000)
     assert server['payload']['items'][0]['progress_content']=='本机对共同任务的修改'
     expect(main.get_by_role('button',name='下载冲突前备份',exact=True)).to_be_visible()
     page.screenshot(path=str(shots/'report-draft-conflict-recovered.png'), animations='disabled')
@@ -154,6 +154,11 @@ with sync_playwright() as p:
     expect(recovery).to_have_count(0)
     page.wait_for_function("[...document.querySelectorAll('#main-report textarea')].some(e=>e.value==='云端对同一项的第二次修改')")
     assert len(server['payload']['items'])==2
+    # 冲突恢复后点击“新增一行”，等待超过400ms自动草稿防抖，新增空行必须保留不得被清空。
+    main.get_by_role('button',name='＋ 新增一行',exact=True).click()
+    expect(main.locator('[data-report-row]:visible')).to_have_count(3)
+    page.wait_for_timeout(700)
+    expect(main.locator('[data-report-row]:visible')).to_have_count(3)
     # 项目弹窗直接保存遇到冲突：核对提示须在弹窗上方，处理成功才自动关闭。
     page.get_by_role('button',name='打开项目工作报告',exact=True).click()
     dialog=page.locator('.work-report-dialog')

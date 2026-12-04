@@ -252,6 +252,8 @@
             :editable="canWriteProjects" :show-start-request="canWriteProjects" :conversation-project="{module:'translation',id:row.id}"
             :start-request-label="resourceRequestActionLabel(row.id)"
             @edit="handleEdit(row)"
+            :extra-actions="[{ command: 'ai-sync', label: 'AI 翻译平台' }]"
+            @extra-command="command => command === 'ai-sync' && openAiSync(row)"
             @start-request="startResourceRequest(row)"
           />
         </template>
@@ -807,6 +809,9 @@
               </div>
             </el-tab-pane>
 
+            <el-tab-pane v-if="form.id" label="AI 翻译平台" name="ai-platform" lazy>
+              <TranslationAiSyncPanel :key="form.id" v-if="projectDialogTab === 'ai-platform'" :project-id="form.id" :can-write="canWriteProjects" @changed="fetchData" />
+            </el-tab-pane>
             <el-tab-pane v-if="canReadProjectFiles" label="项目文件" name="files">
               <ProjectFilesTab
                 v-if="dialogVisible"
@@ -863,6 +868,7 @@
         <el-button v-if="conversationError" type="primary" :loading="submitLoading" @click="retrySavedConversation">重试发送会话（无需再次保存）</el-button>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button v-if="canWriteProjects && form.id" @click="openSavedProjectMail">预览已保存项目邮件</el-button>
+        <el-button v-if="canWriteProjects && !form.id" :loading="submitLoading && syncAfterSave" :disabled="submitLoading" @click="saveAndOpenAiSync">保存并同步到 AI 平台</el-button>
         <el-button v-if="canWriteProjects" type="primary" :loading="submitLoading && submitAction === 'save'" :disabled="submitLoading" @click="handleSubmit(false)">保存</el-button>
         <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'mail'" :disabled="submitLoading" @click="handleSubmit(true)">保存并发送邮件{{ deliveryMailCount ? `（${deliveryMailCount}次）` : '' }}</el-button>
         <el-tooltip v-if="projectDialogTab === 'parentchildren'" content="须完成本页其余必填项：项目名称、客户全称与简称、联系人、服务内容、翻译方向、客户类型、对账单选项、接单与交稿时间、原文路径、专业及特殊要求（无要求填“无”）。仅可跳过子订单工作量统计与汇总。" placement="top">
@@ -1007,6 +1013,7 @@
     <TranslationCustomerFinance ref="customerFinanceEditorRef" editor-only @document-requirements-saved="onFinanceDocumentRequirementsSaved" />
     <ConsultationWorkReportDialog v-if="pendingProjectReportId && !submitLoading" :key="pendingProjectReportId" :translation-project-id="pendingProjectReportId" @saved="onProjectReportSaved" />
   </el-card>
+  <TranslationAiSyncDialog v-model="aiSyncVisible" :project-id="aiSyncProjectId" :can-write="canWriteProjects" @changed="fetchData" />
 </template>
 
 <script setup>
@@ -1057,6 +1064,8 @@ import ProjectArrangementLayout from './components/ProjectArrangementLayout.vue'
 import ProjectArrangementTable from './components/ProjectArrangementTable.vue'
 import ArrangementPlanPanel from './components/ArrangementPlanPanel.vue'
 import TranslationProjectFieldCell from './components/TranslationProjectFieldCell.vue'
+import TranslationAiSyncDialog from './components/TranslationAiSyncDialog.vue'
+import TranslationAiSyncPanel from './components/TranslationAiSyncPanel.vue'
 import TranslationProjectColumnHeader from './components/TranslationProjectColumnHeader.vue'
 import ArrangementFilterToolbar from './components/ArrangementFilterToolbar.vue'
 import {DEFAULT_ARRANGEMENT_EXCLUSIONS,withArrangementExclusions} from '@/utils/arrangementFilters'
@@ -1285,6 +1294,12 @@ const subOrderProgressFieldConfigs = [
 ]
 const progressFieldSet = new Set(subOrderProgressFieldConfigs.map((item) => item.key))
 const progressMarks = { 0: '0%', 50: '50%', 100: '100%' }
+const aiSyncVisible = ref(false), aiSyncProjectId = ref(''), syncAfterSave = ref(false)
+const openAiSync = row => { aiSyncProjectId.value = String(row.id); aiSyncVisible.value = true }
+const saveAndOpenAiSync = async () => {
+  syncAfterSave.value = true
+  try { await handleSubmit(false) } finally { syncAfterSave.value = false }
+}
 const projectDetailItems = translationProjectDetailItems
 const subOrderDetailItems = translationSubOrderDetailItems
 const quotationVisible=ref(false),statementVisible=ref(false),quotationDraftDirty=ref(false),documentNotesDirty=ref(false)
@@ -1487,6 +1502,7 @@ const headerFilterDefinition = (columnKey) => {
   return translationFilterFields.find((item) => item.key === fieldKey) || null
 }
 const tableColumnOverrides = {
+  aiSync: { width: 104, showOverflowTooltip: false, clickHint: '点击打开 AI 翻译平台' },
   orderNo: { width: PROJECT_LIST_COLUMN_WIDTHS.orderNo, showOverflowTooltip: false, clickHint: '点击订单号查看笔译项目管理' },
   sourceFileName: { minWidth: 180 },
   serviceContent: { width: 100 },
@@ -1541,7 +1557,7 @@ const tableColumnOverrides = {
   createdAt: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
   updatedAt: { width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
 }
-const tableColumns = projectDetailItems.filter((item) => item.key !== 'translatorCompletionRemarks').map((item) => {
+const tableColumns = [...projectDetailItems, { key: 'aiSync', label: 'AI 平台' }].filter((item) => item.key !== 'translatorCompletionRemarks').map((item) => {
   const override = tableColumnOverrides[item.key] || {}
   return {
     ...item,
@@ -2347,13 +2363,14 @@ const pendingFolderPathComparison = computed(() => {
   return plan ? compareFolderRoot(plan.entries, plan.rootPath, plan.selectedRootPath) : null
 })
 const pendingReviewedKey=ref(''),reviewedSubOrderProject=ref('')
+const pendingSubmitAiSync=ref(false)
 const pendingSubmitSend=ref(false),pendingSubmitChat=ref(false),emergencySubmission=ref(false)
 const pendingSubmitRequested=ref(false)
 const pendingTreeKey=()=>JSON.stringify([
   form.initialSubOrderNamesText, form.languagePair, form.pendingFolderImport,
   isDirectionOnlySplit(form) ? form.wordCountMatrix : null
 ])
-const confirmPendingSubOrders=()=>{pendingReviewedKey.value=pendingTreeKey();if(pendingSubmitRequested.value){pendingSubmitRequested.value=false;handleSubmit(pendingSubmitSend.value,false,pendingSubmitChat.value)}}
+const confirmPendingSubOrders=()=>{pendingReviewedKey.value=pendingTreeKey();if(pendingSubmitRequested.value){pendingSubmitRequested.value=false;if(pendingSubmitAiSync.value){pendingSubmitAiSync.value=false;saveAndOpenAiSync()}else handleSubmit(pendingSubmitSend.value,false,pendingSubmitChat.value)}}
 const subOrderManagerVisible = ref(false)
 const subOrderManagerProjectId = ref('')
 async function handleSubOrderManagerClosed(){
@@ -2599,6 +2616,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
       submitLoading.value=false;submitLocked=false;return
     }
     if(!form.id&&pendingChildRows(form).length&&pendingReviewedKey.value!==pendingTreeKey()){
+      pendingSubmitAiSync.value=syncAfterSave.value
       pendingSubmitRequested.value=true
       pendingSubmitSend.value=sendAfterSave;pendingSubmitChat.value=sendChat;pendingSubOrderManagerVisible.value=true;submitLoading.value=false;submitLocked=false;return
     }
@@ -2702,6 +2720,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
 
     // 保存完成即退出录入；只有会话未确认发送时保留已保存订单供单独重试。
     if(!conversationError.value)dialogVisible.value=false
+    if (syncAfterSave.value && savedProject?.id) openAiSync(savedProject)
 
     try {
       await fetchData()
@@ -2893,7 +2912,7 @@ async function openStatementOrderEditor(){
 const unifiedProgressVisible=ref(false),unifiedProgressProject=ref(null)
 const openProjectProgress=row=>{unifiedProgressProject.value=row;unifiedProgressVisible.value=true}
 const onUnifiedProgressSaved=data=>{if(unifiedProgressProject.value){unifiedProgressProject.value.projectStatus=data.project_status;unifiedProgressProject.value.updatedAt=data.updated_at}void fetchData()}
-const projectFieldContext=computed(()=>({openProjectProgress,openProjectDetails,getTranslationClientDetailItems,projectDetailItems,getStatusLabel,getStatusType,canWriteProjects,deleteMode:deleteMode.value,saveProjectTextField,fetchData,canReadProjectFiles,openOriginalPath,copyOriginalPath,projectStatusSavingIds:projectStatusSavingIds.value,changeProjectStatus,normalizeStatus,openArrangementFromStatus,projectStatusOptions,saveProjectTranslatorCompletions,getLanguagePairSummary,formatAssignedTranslators,getAssignedTranslatorSummary,getWordCountListSummary,formatTableColumnValue,headerFilterDefinition,searchForm,handleConfiguredTextInput,handleSearch,getTimeSortMode,getSortDirection,isTimeSortActive,getTimeSortTitle,toggleTimeSort}))
+const projectFieldContext=computed(()=>({openAiSync,openProjectProgress,openProjectDetails,getTranslationClientDetailItems,projectDetailItems,getStatusLabel,getStatusType,canWriteProjects,deleteMode:deleteMode.value,saveProjectTextField,fetchData,canReadProjectFiles,openOriginalPath,copyOriginalPath,projectStatusSavingIds:projectStatusSavingIds.value,changeProjectStatus,normalizeStatus,openArrangementFromStatus,projectStatusOptions,saveProjectTranslatorCompletions,getLanguagePairSummary,formatAssignedTranslators,getAssignedTranslatorSummary,getWordCountListSummary,formatTableColumnValue,headerFilterDefinition,searchForm,handleConfiguredTextInput,handleSearch,getTimeSortMode,getSortDirection,isTimeSortActive,getTimeSortTitle,toggleTimeSort}))
 onMounted(async () => {
   window.addEventListener('beforeunload', preventPendingReportUnload)
   if (!props.editorOnly) void restorePendingProjectReports()

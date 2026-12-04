@@ -84,3 +84,10 @@ def status(identity:str,user=Depends(get_current_user)):
     result=jobs.status(user.id,identity)
     if result is None:raise HTTPException(404,'任务不存在或已过期，请重新统计')
     return result
+
+
+@router.post('/jobs/{identity}/cancel')
+def cancel(identity:str,user=Depends(get_current_user)):
+    result=jobs.cancel(user.id,identity)
+    if result is None:raise HTTPException(404,'任务不存在或已过期')
+    return result

@@ -1206,6 +1206,7 @@ class ProjectStatementStatus(BaseModel):
 
 
 class TranslationProjectResponse(TranslationProjectBase):
+    ai_sync: dict = Field(default_factory=lambda: {"synced": False, "ai_project_id": None, "ai_project_url": None, "sync_status": None, "last_synced_at": None})
     simple_requirement_word_count_matrix: dict = Field(default_factory=dict)
     mother_split_review: Optional[dict] = None
     child_field_differences: dict = Field(default_factory=dict)

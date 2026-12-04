@@ -14,8 +14,9 @@
       </el-table>
       <small v-if="available.length">共 {{ available.length }} 份，已选 {{ selected.length }} 份。共享路径由当前应用服务器读取。</small>
     </div>
-    <div class="counter-options"><el-checkbox v-model="includeHidden" :disabled="busy">计入 Excel 隐藏内容</el-checkbox><el-checkbox v-model="includeExtra" :disabled="busy">计入备注、页眉页脚等额外内容</el-checkbox><el-button type="primary" :disabled="busy || !canStart" :loading="busy" @click="start">开始统计</el-button></div>
+    <div class="counter-options"><el-checkbox v-model="includeHidden" :disabled="busy">计入 Excel 隐藏内容</el-checkbox><el-checkbox v-model="includeExtra" :disabled="busy">计入备注、页眉页脚等额外内容</el-checkbox><el-button type="primary" :disabled="busy || !canStart" :loading="busy" @click="start">开始统计</el-button><el-button v-if="busy" type="danger" plain :loading="cancelling" @click="cancel">取消统计</el-button></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
+    <el-alert v-else-if="notice" :title="notice" type="info" :closable="false" />
     <el-progress v-if="busy && result" :percentage="Math.round(result.completed/Math.max(1,result.total)*100)" />
     <template v-if="result">
       <div class="counter-summary">{{ result.completed }} / {{ result.total }} 份已处理 · 成功 {{ result.counted_files }} 份 · 待处理／失败 {{ result.failed_files }} 份 · 合计 <strong>{{ result.words.toLocaleString('zh-CN') }}</strong> 字</div>
@@ -34,41 +35,80 @@
 <script setup>
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import api from '@/api'
+import {cancelDocumentCount} from '@/api/documentWordCounts'
 import {FILE_WORD_COUNT_METRICS} from '@/utils/wordCountMatrix'
 const emit = defineEmits(['apply'])
 const props = defineProps({currentMatrix: {type:Object, default:()=>({})}})
 const source=ref('upload'), path=ref(''), recursive=ref(true), files=ref([]), available=ref([]), selected=ref([])
-const includeHidden=ref(false), includeExtra=ref(false), busy=ref(false), discovering=ref(false), error=ref(''), result=ref(null)
+const includeHidden=ref(false), includeExtra=ref(false), busy=ref(false), cancelling=ref(false), discovering=ref(false), error=ref(''), notice=ref(''), result=ref(null)
+const currentJobId=ref('')
 const ocrConfirmed=ref(false)
 const ocrEngineNames=computed(()=>[...new Set((result.value?.files || []).filter(file=>file.ocr_used).map(file=>file.ocr_engine || '本地 OCR'))].join('、'))
 const hasOcr=computed(()=>result.value?.files?.some(file=>file.ocr_used))
 const dimension=ref('preliminary'), metric=ref('words'), replacing=ref(false)
-let timer, active=true
+let timer, active=true, runToken=0, requestController=null
 const canStart=computed(()=>!discovering.value && (source.value==='upload' ? files.value.length>0 : selected.value.length>0))
 function clearDiscovery(){available.value=[];selected.value=[]}
 function pickFiles(event){files.value=Array.from(event.target.files || [])}
+function isAbortError(exc){return exc?.code==='ERR_CANCELED' || exc?.name==='CanceledError' || exc?.name==='AbortError'}
 function detail(exc){return exc?.detail || exc?.response?.data?.detail || exc?.message || '统计失败，请重试'}
 async function discover(){
-  discovering.value=true;error.value='';clearDiscovery();const requestedPath=path.value, requestedRecursive=recursive.value
+  discovering.value=true;error.value='';notice.value='';clearDiscovery();const requestedPath=path.value, requestedRecursive=recursive.value
   try{const data=await api.post('/document-word-count/discover',{path:path.value,recursive:recursive.value},{timeout:60000});if(path.value!==requestedPath || recursive.value!==requestedRecursive)return;available.value=data.files;if(!data.files.length)error.value='未找到支持的文件，请检查目录或访问权限'}catch(exc){error.value=detail(exc)}finally{discovering.value=false}
 }
 async function start(){
   if((source.value==='upload'?files.value.length:selected.value.length)>50){error.value='每批最多选择 50 份文件';return}
-  busy.value=true;error.value='';result.value=null;ocrConfirmed.value=false
+  clearTimeout(timer)
+  requestController?.abort()
+  const token=++runToken
+  requestController=new AbortController()
+  busy.value=true;cancelling.value=false;error.value='';notice.value='';result.value=null;ocrConfirmed.value=false;currentJobId.value=''
   try{
     let response
     if(source.value==='upload'){
       const form=new FormData();files.value.forEach(file=>form.append('files',file));form.append('include_hidden',String(includeHidden.value));form.append('include_extra',String(includeExtra.value))
-      response=await api.post('/document-word-count/upload',form,{headers:{'Content-Type':'multipart/form-data'},timeout:120000})
-    }else response=await api.post('/document-word-count/paths',{path:path.value,relative_paths:selected.value.map(file=>file.relative_path),include_hidden:includeHidden.value,include_extra:includeExtra.value},{timeout:60000})
-    await poll(response.job_id)
-  }catch(exc){error.value=detail(exc);busy.value=false}
+      response=await api.post('/document-word-count/upload',form,{headers:{'Content-Type':'multipart/form-data'},timeout:120000,signal:requestController.signal})
+    }else response=await api.post('/document-word-count/paths',{path:path.value,relative_paths:selected.value.map(file=>file.relative_path),include_hidden:includeHidden.value,include_extra:includeExtra.value},{timeout:60000,signal:requestController.signal})
+    if(!active || token!==runToken)return
+    currentJobId.value=response.job_id
+    await poll(response.job_id, token)
+  }catch(exc){
+    if(!active || token!==runToken || isAbortError(exc))return
+    error.value=detail(exc);busy.value=false;currentJobId.value=''
+  }
 }
-async function poll(id){
-  if(!active)return
+async function cancel(){
+  if(!busy.value || cancelling.value)return
+  cancelling.value=true
+  clearTimeout(timer)
+  runToken++
+  requestController?.abort()
+  requestController=null
+  const jobId=currentJobId.value
+  currentJobId.value=''
   try{
-    const data=await api.get(`/document-word-count/jobs/${id}`)
-    if(!active)return
+    if(jobId){
+      const data=await cancelDocumentCount(jobId)
+      if(active && data)result.value=data
+    }else if(result.value){
+      result.value={...result.value,status:'cancelled'}
+    }
+  }catch(_){
+    if(active && result.value)result.value={...result.value,status:'cancelled'}
+  }finally{
+    if(active){
+      busy.value=false
+      cancelling.value=false
+      error.value=''
+      notice.value='已取消本次工作量统计，可重新选择文件或再次开始。'
+    }
+  }
+}
+async function poll(id, token){
+  if(!active || token!==runToken)return
+  try{
+    const data=await api.get(`/document-word-count/jobs/${id}`,{signal:requestController?.signal})
+    if(!active || token!==runToken)return
     // 滚动更新期间，旧后端汇总尚无新字段时，从同批成功文件计算；未知值保持为空。
     for(const {key} of FILE_WORD_COUNT_METRICS){
       if(data[key]==null){
@@ -78,9 +118,17 @@ async function poll(id){
       }
     }
     result.value=data
-    if(['completed','failed'].includes(data.status)){busy.value=false;if(data.status==='failed')error.value='任务中断，请重新统计';return}
-    timer=setTimeout(()=>poll(id),800)
-  }catch(exc){if(active){error.value=detail(exc);busy.value=false}}
+    if(['completed','failed','cancelled'].includes(data.status)){
+      busy.value=false;currentJobId.value=''
+      if(data.status==='failed')error.value='任务中断，请重新统计'
+      if(data.status==='cancelled')notice.value='已取消本次工作量统计，可重新选择文件或再次开始。'
+      return
+    }
+    timer=setTimeout(()=>poll(id, token),800)
+  }catch(exc){
+    if(!active || token!==runToken || isAbortError(exc))return
+    error.value=detail(exc);busy.value=false;currentJobId.value=''
+  }
 }
 function formatMetric(value){return Number.isSafeInteger(value) ? value.toLocaleString('zh-CN') : '—'}
 const canApply=computed(()=>result.value?.status==='completed' && result.value.counted_files>0 && result.value.failed_files===0 && (!hasOcr.value || ocrConfirmed.value) && Number.isSafeInteger(result.value[metric.value]) && result.value[metric.value]>=0)
@@ -98,8 +146,13 @@ function confirmApply(){
 }
 watch([dimension,metric],()=>{replacing.value=false})
 watch(()=>result.value?.completed,()=>{ocrConfirmed.value=false})
-watch([source,path,recursive,includeHidden,includeExtra,files,selected],()=>{if(!busy.value){result.value=null;error.value='';replacing.value=false;ocrConfirmed.value=false}})
-onBeforeUnmount(()=>{active=false;clearTimeout(timer)})
+watch([source,path,recursive,includeHidden,includeExtra,files,selected],()=>{if(!busy.value){result.value=null;error.value='';notice.value='';replacing.value=false;ocrConfirmed.value=false}})
+onBeforeUnmount(()=>{
+  active=false
+  clearTimeout(timer)
+  requestController?.abort()
+  if(busy.value && currentJobId.value)cancelDocumentCount(currentJobId.value).catch(()=>{})
+})
 </script>
 <style scoped>
 .document-counter{border:1px solid var(--el-border-color);border-radius:6px;padding:12px;margin:12px 0;background:var(--el-bg-color)}.counter-heading,.counter-options,.counter-apply{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.counter-heading span,.document-counter small{font-size:12px;color:var(--el-text-color-secondary)}.counter-input{display:grid;gap:8px;margin:10px 0}.counter-summary{padding:10px 0;font-size:13px}.counter-apply{padding-top:8px}.counter-metric-select{width:230px;max-width:100%;height:32px;border:1px solid var(--el-border-color);border-radius:4px;padding:0 8px;background:var(--el-bg-color);color:var(--el-text-color-regular);font:inherit;font-size:13px;cursor:pointer}.counter-metric-select:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:1px}.ocr-preview{padding:12px;display:grid;gap:8px}.counter-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:10px}.counter-metric{display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--el-fill-color-light);border:1px solid var(--el-border-color-lighter);border-radius:6px}.counter-metric span{font-size:12px;color:var(--el-text-color-secondary)}.counter-metric strong{font-size:18px;color:var(--el-text-color-primary)}

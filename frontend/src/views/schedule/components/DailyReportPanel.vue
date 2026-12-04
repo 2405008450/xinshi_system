@@ -113,7 +113,7 @@ import ReportRevisionHistory from './ReportRevisionHistory.vue'
 import {subscribe} from '@/utils/realtimeSocket'
 import {readCloudDraft,clearCloudDraft,queueCloudDraft,saveCloudDraft,recoverCloudDraft,cloudDraftStatus,cloudDraftRevision,acknowledgeCloudDraft} from '@/utils/cloudDrafts'
 import {chooseDraft} from '@/utils/draftRecovery'
-import {REPORT_DRAFT_CHANGED,mergeReportDrafts,reconcileReportDrafts} from '@/utils/workReportDraftSync'
+import {REPORT_DRAFT_CHANGED,draftContentEqual,mergeReportDrafts,normalizeReportDraft,reconcileReportDrafts} from '@/utils/workReportDraftSync'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import {createAutoDraftStore} from '@/utils/autoDraftStore'
 import {isEmptyReportRow,mergeAnnotationOperationRows,newReportRow,reportBusinessDate,reportWeekday,shiftReportDate,requiresProjectIdentity,updateRowTypes} from '@/utils/workReportForm'
@@ -267,7 +267,7 @@ async function copyToToday(sourceDate){
   const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved
   if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
-   const snapshot={report_date:today,dinner:previous.dinner??target.dinner??null,items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
    localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
    emit('update:report-date',today)
   }
@@ -284,7 +284,7 @@ const cleanTaskHistory=list=>[...new Set((list||[]).filter(value=>typeof value==
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=cleanTaskHistory(saved)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim()||value.includes('screenshot://')||autoTaskHistoryPattern.test(value.trim()))return;taskHistory.value=cleanTaskHistory([value,...taskHistory.value]);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return {dinner:report.dinner,report_date:date,amending:amending.value,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed}}
+function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
 const prefillDate=props.reportDate
 let prefillApplied=false
 async function applyPrefillRows(date){
@@ -381,25 +381,38 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
 }, { flush: 'post' })
 
 let localDraftTimer
-function scheduleLocalDraft(){clearTimeout(localDraftTimer);const date=props.reportDate;localDraftTimer=setTimeout(()=>{if(date===props.reportDate)cacheDraft(date)},400)}
+let reconciling=false
+function mergeKeepingEmptyRows(mergedRows,editorRows){
+ const empties=(editorRows||[]).filter(isEmptyReportRow)
+ return empties.length?[...mergedRows,...empties]:mergedRows
+}
+function applyMergedDraftToReport(merged,current){
+ if(!draftContentEqual(merged.items,current.items))report.items=mergeKeepingEmptyRows(merged.items,sheetRef.value?.getRows())
+ if(!draftContentEqual(merged.unfinished_tasks,current.unfinished_tasks))report.unfinished_tasks=mergeKeepingEmptyRows(merged.unfinished_tasks,unfinishedRef.value?.getRows())
+ for(const key of ['dinner','supplemental_note','idle_minutes','idle_declaration_confirmed']){
+  if(!draftContentEqual(merged[key],current[key]))report[key]=merged[key]
+ }
+}
+function scheduleLocalDraft(){if(reconciling)return;clearTimeout(localDraftTimer);const date=props.reportDate;localDraftTimer=setTimeout(()=>{if(!reconciling&&date===props.reportDate)cacheDraft(date)},400)}
 function cacheDraft(date=props.reportDate,force=false){
  clearTimeout(localDraftTimer)
- if((report.status==='finalized'&&!amending.value)||loadedDate.value!==date||(!force&&!hasUnsavedChanges.value))return
- let value=autoDraftPayload(date)
+ if((reconciling&&!force)||(report.status==='finalized'&&!amending.value)||loadedDate.value!==date||(!force&&!hasUnsavedChanges.value))return
+ const current=autoDraftPayload(date)
+ let value=current
  let snapshot={...value,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
  try{
   const previous=JSON.parse(localStorage.getItem(draftKey(date))||'null')
   if(previous&&sharedDraftBase&&previous.report_date===date){
-   value=mergeReportDrafts(sharedDraftBase,value,previous)
+   value=normalizeReportDraft(mergeReportDrafts(sharedDraftBase,value,previous),date)
    snapshot={...value,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
   }
-  if(previous&&JSON.stringify({...previous,_savedAt:undefined,_baseRevision:undefined})===JSON.stringify(value))snapshot=previous
+  if(previous&&draftContentEqual(previous,value))snapshot=previous
   else localStorage.setItem(draftKey(date),JSON.stringify(snapshot))
   localDraftError.value=''
  }catch{localDraftError.value='浏览器备份失败，请检查存储空间；正在尝试同步云端'}
  queueCloudDraft('work-report',date,snapshot)
- if(JSON.stringify(value)!==JSON.stringify(autoDraftPayload(date))){
-  for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=value[key]
+ if(!draftContentEqual(value,current)){
+  applyMergedDraftToReport(value,current)
  }
  sharedDraftBase=copyDraft(value)
  window.dispatchEvent(new CustomEvent(REPORT_DRAFT_CHANGED,{detail:{owner,date,snapshot,source:draftSource}}))
@@ -407,10 +420,11 @@ function cacheDraft(date=props.reportDate,force=false){
 }
 function receiveDraftChange(event){
  const {owner:sender,date,snapshot,source}=event.detail||{}
- if(source===draftSource||sender!==owner||date!==props.reportDate||loading.value||!editable.value)return
- const merged=mergeReportDrafts(sharedDraftBase,autoDraftPayload(date),snapshot)
- for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=merged[key]
- sharedDraftBase=copyDraft(snapshot)
+ if(reconciling||source===draftSource||sender!==owner||date!==props.reportDate||loading.value||!editable.value)return
+ const current=autoDraftPayload(date)
+ const merged=normalizeReportDraft(mergeReportDrafts(sharedDraftBase,current,snapshot),date)
+ if(!draftContentEqual(merged,current))applyMergedDraftToReport(merged,current)
+ sharedDraftBase=copyDraft(normalizeReportDraft(snapshot,date))
  dirtyCount.value=Math.max(1,dirtyCount.value)
 }
 function receiveStoredDraft(event){
@@ -418,29 +432,35 @@ function receiveStoredDraft(event){
  try{receiveDraftChange({detail:{owner,date:props.reportDate,snapshot:JSON.parse(event.newValue)}})}catch{/* 不采用损坏的跨窗口草稿。 */}
 }
 async function reconcileCloudDraft(date){
- const snapshot=await recoverCloudDraft('work-report',date,async({base,local,remote})=>{
-  conflictBackup.value={report_date:date,base,local,remote}
-  // 双方内容先完整留存；选择冲突项版本后仍可下载核对原始数据。
-  localStorage.setItem(`work-report-conflict-backup:${owner}:${date}`,JSON.stringify(conflictBackup.value))
-  const mine={...local,report_date:local.report_date||date},theirs={...remote,report_date:remote.report_date||date}
-  let result=reconcileReportDrafts(base,mine,theirs)
-  if(result.conflicts.length){
-   try{await ElMessageBox.confirm(`两边同时修改了 ${result.conflicts.length} 项：${result.conflicts.slice(0,5).map(value=>value.slice(0,100)).join('；')}。请选择这些冲突项采用的版本；其余独立新增和修改均合并保留。关闭此提示将暂不保存，两边原始内容已备份。`,'核对工作报告草稿冲突',{confirmButtonText:'冲突项用本机版本',cancelButtonText:'冲突项用云端版本',distinguishCancelAndClose:true,type:'warning',zIndex:chatOverlayZIndex(panelRoot.value)})}
-   catch(action){if(action==='cancel')result=reconcileReportDrafts(base,mine,theirs,'remote');else throw new Error('已取消冲突处理，本机和云端内容均已保留')}
-  }
-  const merged={...result.draft,_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
-  // 网络重试前也保留合并结果，不能再次把旧本机内容排入保存队列。
-  applyRecoveredSnapshot(date,merged)
-  return merged
- })
- applyRecoveredSnapshot(date,snapshot)
- await nextTick()
+ clearTimeout(localDraftTimer)
+ reconciling=true
+ try{
+  const snapshot=await recoverCloudDraft('work-report',date,async({base,local,remote})=>{
+   conflictBackup.value={report_date:date,base,local,remote}
+   // 双方内容先完整留存；选择冲突项版本后仍可下载核对原始数据。
+   localStorage.setItem(`work-report-conflict-backup:${owner}:${date}`,JSON.stringify(conflictBackup.value))
+   const normalizedBase=base?normalizeReportDraft({...base,report_date:base.report_date||date},date):null
+   const mine=normalizeReportDraft({...local,report_date:local.report_date||date},date),theirs=normalizeReportDraft({...remote,report_date:remote.report_date||date},date)
+   let result=reconcileReportDrafts(normalizedBase,mine,theirs)
+   if(result.conflicts.length){
+    try{await ElMessageBox.confirm(`两边同时修改了 ${result.conflicts.length} 项：${result.conflicts.slice(0,5).map(value=>value.slice(0,100)).join('；')}。请选择这些冲突项采用的版本；其余独立新增和修改均合并保留。关闭此提示将暂不保存，两边原始内容已备份。`,'核对工作报告草稿冲突',{confirmButtonText:'冲突项用本机版本',cancelButtonText:'冲突项用云端版本',distinguishCancelAndClose:true,type:'warning',zIndex:chatOverlayZIndex(panelRoot.value)})}
+    catch(action){if(action==='cancel')result=reconcileReportDrafts(normalizedBase,mine,theirs,'remote');else throw new Error('已取消冲突处理，本机和云端内容均已保留')}
+   }
+   const merged={...normalizeReportDraft(result.draft,date),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',date)}
+   // 网络重试前也保留合并结果，不能再次把旧本机内容排入保存队列。
+   applyRecoveredSnapshot(date,merged)
+   return merged
+  })
+  applyRecoveredSnapshot(date,snapshot)
+  await nextTick()
+ }finally{reconciling=false}
 }
 function applyRecoveredSnapshot(date,snapshot){
  if(date!==props.reportDate)return
  conflictSyncPending=reportCloud.value.state!=='synced'
- for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=snapshot[key]
- sharedDraftBase=copyDraft(snapshot)
+ const normalized=normalizeReportDraft(snapshot,date)
+ for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=normalized[key]
+ sharedDraftBase=copyDraft(normalized)
  try{localStorage.setItem(draftKey(date),JSON.stringify(snapshot));localDraftError.value=''}catch{localDraftError.value='云端已保存，但浏览器备份未成功，请下载冲突前备份'}
  dirtyCount.value=Math.max(1,dirtyCount.value)
  window.dispatchEvent(new CustomEvent(REPORT_DRAFT_CHANGED,{detail:{owner,date,snapshot,source:draftSource}}))

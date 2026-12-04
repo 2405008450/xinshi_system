@@ -18,6 +18,9 @@
             </BusinessDetailPopover>
             <PathActionButtons v-if="context.canReadProjectFiles" @open="context.openOriginalPath(row)" @copy="context.copyOriginalPath(row)" />
           </div>
+          <template v-else-if="column.key === 'aiSync'">
+            <el-button v-if="row.aiSync?.synced || row.ai_sync?.synced" type="primary" link @click.stop="context.openAiSync(row)"><el-tag size="small" type="success">已同步</el-tag></el-button><span v-else>-</span>
+          </template>
           <TranslationClientManagerCell v-else-if="column.key === 'clientManager'" :row="row" :editable="context.canWriteProjects && !context.deleteMode" @saved="updated => { Object.assign(row, updated); context.fetchData() }" />
           <span v-else-if="column.key === 'sourceFileName'" class="project-name-ellipsis" :title="row.sourceFileName || '-'">{{ row.sourceFileName || '-' }}</span>
           <el-button v-else-if="column.key === 'projectStatus'" type="primary" link :disabled="context.deleteMode" @click="context.openProjectProgress(row)" @contextmenu="context.openArrangementFromStatus($event,row)"><el-tag :type="context.getStatusType(row.projectStatus)">{{ context.getStatusLabel(row.projectStatus) }}</el-tag></el-button>

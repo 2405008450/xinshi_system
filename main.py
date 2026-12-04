@@ -1,3 +1,5 @@
+import translation_ai_sync_models
+from routers import translation_ai_sync
 import translation_chat_delivery
 import translation_project_submission
 import translation_order_inheritance
@@ -323,6 +325,7 @@ app.include_router(push.router)
 from routers import departments
 app.include_router(departments.router)
 app.include_router(roles.router)
+app.include_router(translation_ai_sync.router)
 app.include_router(translation_projects.router)
 from translation_project_progress import router as translation_project_progress_router
 app.include_router(translation_project_progress_router)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mergeReportDrafts,reconcileReportDrafts} from '../src/utils/workReportDraftSync.js'
+import {draftContentEqual,mergeReportDrafts,normalizeReportDraft,reconcileReportDrafts} from '../src/utils/workReportDraftSync.js'
 const row=(key,content=key)=>({progress_content:content,display_metadata:{_feedback_key:key}})
 const draft=items=>({report_date:'2026-12-01',items,unfinished_tasks:[],supplemental_note:''})
 test('项目弹窗追加任务，保留主页面尚未同步的修改，并可重复接收而不重复追加',()=>{
@@ -46,4 +46,13 @@ test('资源开拓的草稿行补上数据库ID后仍是同一行，合并不重
  assert.deepEqual(result.conflicts,[])
  assert.deepEqual(result.draft.items,[fresh,row('manual')])
  assert.deepEqual(mergeReportDrafts(base,local,remote).items,[fresh,row('manual')])
+})
+
+test('JSONB键顺序重排与元数据差异不触发假冲突或重复重建',()=>{
+ const base={dinner:null,report_date:'2026-12-03',amending:false,items:[{progress_content:'排版',display_metadata:{quantity:'1',_feedback_key:'k1',report_types:['笔译项目']}}],unfinished_tasks:[],supplemental_note:'',idle_minutes:60,idle_declaration_confirmed:true}
+ const reordered={report_date:'2026-12-03',idle_declaration_confirmed:true,idle_minutes:60,supplemental_note:'',unfinished_tasks:[],items:[{display_metadata:{_feedback_key:'k1',report_types:['笔译项目'],quantity:'1'},progress_content:'排版'}],amending:false,dinner:null,_savedAt:999,_baseRevision:12}
+ assert.equal(draftContentEqual(base,reordered),true)
+ const reconciled=reconcileReportDrafts(base,base,reordered)
+ assert.deepEqual(reconciled.conflicts,[])
+ assert.equal(draftContentEqual(normalizeReportDraft(reconciled.draft,'2026-12-03'),normalizeReportDraft(base,'2026-12-03')),true)
 })

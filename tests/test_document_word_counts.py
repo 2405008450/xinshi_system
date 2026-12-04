@@ -208,3 +208,123 @@ def test_image_upload_reaches_ocr_and_returns_all_metrics():
         assert row['ocr_used'] and row['ocr_text'] and row['review_required']
         for key in ['words','characters_no_spaces','cjk_chars_korean_words','foreign_words']:
             assert result[key]==row[key]
+
+
+def test_parallel_batch_preserves_order_and_sums_all_files(tmp_path):
+    files = []
+    for index in range(10):
+        doc = Document()
+        doc.add_paragraph(f'文档{index} hello world ' * (index + 1))
+        path = tmp_path / f'doc_{index:02d}.docx'
+        doc.save(path)
+        files.append((path.name, path))
+    identity = jobs.submit('batch-user', files)
+    for _ in range(100):
+        result = jobs.status('batch-user', identity)
+        if result['status'] == 'completed':
+            break
+        time.sleep(0.05)
+    assert result['status'] == 'completed'
+    assert result['counted_files'] == 10 and result['failed_files'] == 0
+    assert [row['file_index'] for row in result['files']] == list(range(10))
+    assert [row['name'] for row in result['files']] == [f'doc_{i:02d}.docx' for i in range(10)]
+    # 校验缓存命中与修改后缓存失效
+    first_path = files[0][1]
+    original_words = result['files'][0]['words']
+    doc = Document()
+    doc.add_paragraph('新增更多中文测试内容一二三四五六七八九十')
+    doc.save(first_path)
+    identity2 = jobs.submit('batch-user', [(first_path.name, first_path)])
+    for _ in range(100):
+        result2 = jobs.status('batch-user', identity2)
+        if result2['status'] == 'completed':
+            break
+        time.sleep(0.05)
+    assert result2['files'][0]['words'] != original_words
+
+
+def test_persistent_worker_recovers_after_timeout(tmp_path):
+    pool = jobs._PersistentWorkerPool(max_workers=1)
+    try:
+        sample = tmp_path / 'ok.txt'
+        sample.write_text('恢复测试 hello world', encoding='utf-8')
+        # 先触发一次极端短超时强杀，再验证池子能自动拉起新 worker 正常完成后续统计
+        first = pool.execute(dict(path=str(sample), include_hidden=False, include_extra=False), timeout=0.0001)
+        assert first['status'] == 'failed'
+        second = pool.execute(dict(path=str(sample), include_hidden=False, include_extra=False), timeout=30)
+        assert second['status'] == 'counted' and second['words'] == 6
+    finally:
+        pool.shutdown()
+
+
+def test_defer_ocr_routes_scanned_pdf_to_ocr_pool(tmp_path):
+    import pymupdf
+    from PIL import Image, ImageDraw, ImageFont
+    image = Image.new('RGB', (900, 150), 'white')
+    ImageDraw.Draw(image).text((20, 30), 'Scan PDF 456', font=ImageFont.truetype('C:/Windows/Fonts/arial.ttf', 48), fill='black')
+    img_path = tmp_path / 'page.png'
+    image.save(img_path)
+    pdf_path = tmp_path / 'scan_only.pdf'
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_image(page.rect, filename=str(img_path))
+    doc.save(pdf_path)
+    doc.close()
+    # 轻量文档池（allow_ocr=False）应返回 __defer_ocr__，再由任务调度自动转入 OCR 池完成
+    deferred = jobs._doc_pool.execute(dict(path=str(pdf_path), include_hidden=False, include_extra=False, allow_ocr=False))
+    assert deferred['status'] == jobs.DEFER_OCR_STATUS
+    identity = jobs.submit('pdf-ocr-user', [(pdf_path.name, pdf_path)])
+    for _ in range(150):
+        result = jobs.status('pdf-ocr-user', identity)
+        if result['status'] == 'completed':
+            break
+        time.sleep(0.1)
+    assert result['counted_files'] == 1 and result['files'][0]['ocr_used']
+    assert '456' in result['files'][0]['ocr_text']
+
+
+def test_cancel_endpoint_stops_job_and_enforces_owner_isolation(tmp_path, monkeypatch):
+    import threading
+    started = threading.Event()
+    killed = threading.Event()
+
+    class SlowWorker:
+        def kill(self):
+            killed.set()
+
+    def fake_execute(payload, timeout=300, cancel_event=None, on_worker_start=None, on_worker_end=None):
+        worker = SlowWorker()
+        if on_worker_start:
+            on_worker_start(worker)
+        started.set()
+        try:
+            killed.wait(5)
+            return dict(status='cancelled', words=None, message='已取消统计')
+        finally:
+            if on_worker_end:
+                on_worker_end(worker)
+
+    monkeypatch.setattr(jobs._doc_pool, 'execute', fake_execute)
+    app = FastAPI()
+    app.include_router(router)
+    for dependency in router.dependencies:
+        app.dependency_overrides[dependency.dependency] = lambda: None
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id='cancel-owner')
+
+    with TestClient(app) as client:
+        response = client.post('/document-word-count/upload', files=[('files', ('slow.txt', b'hello world'))])
+        assert response.status_code == 200
+        identity = response.json()['job_id']
+        assert started.wait(5)
+
+        # 非任务发起人无权取消
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id='other-user')
+        assert client.post(f'/document-word-count/jobs/{identity}/cancel').status_code == 404
+
+        # 发起人取消后立即变为 cancelled 且强杀 worker
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id='cancel-owner')
+        cancel_resp = client.post(f'/document-word-count/jobs/{identity}/cancel')
+        assert cancel_resp.status_code == 200
+        assert cancel_resp.json()['status'] == 'cancelled'
+        assert killed.is_set()
+        assert client.get(f'/document-word-count/jobs/{identity}').json()['status'] == 'cancelled'
