@@ -5,13 +5,12 @@
     <h2><StatementEditableCell v-if="editable" v-model="statement.company" label="公司抬头" /><template v-else>{{statement.company}}</template></h2><h3><StatementEditableCell v-if="editable" v-model="statement.title" label="对账单标题" /><template v-else>{{statementTitle(statement)}}</template></h3>
     <div class="statement-meta" :class="{'statement-meta--editable':editable}">
       <div class="statement-meta-customer">
-        <span>客户：<StatementEditableCell v-if="editable" v-model="statement.client_name" label="客户名称" /><template v-else>{{statement.client_name}}</template></span>
+        <span v-if="statement.client_name_mode!=='hidden'">客户：<StatementEditableCell v-if="editable" v-model="statement.client_name" label="客户名称" /><template v-else>{{statement.client_name}}</template></span>
         <span v-if="statement.sub_client_name">子客户：{{statement.sub_client_name}}</span>
       </div>
       <div class="statement-meta-billing">
-        <span v-if="statement.statement_number">对账单编号：{{statement.statement_number}}</span>
-        <span v-if="editable">账单月份：<StatementEditableCell :model-value="statementMonthLabel(statement)" label="账单月份显示文案" @update:model-value="statement.month=$event" /><select v-model="statement.tax_included" aria-label="金额口径标签"><option :value="false">不含税</option><option :value="true">含税</option></select></span>
-        <span v-else>账单月份：{{statementMonthLabel(statement)}}　{{statementTaxLabel(statement)}}</span>
+        <span v-if="statement.statement_number&&columnVisible('statement_number')">对账单编号：{{statement.statement_number}}</span>
+        <span v-if="columnVisible('billing_month')||columnVisible('tax_label')"><template v-if="columnVisible('billing_month')">账单月份：<StatementEditableCell v-if="editable" :model-value="statementMonthLabel(statement)" label="账单月份显示文案" @update:model-value="statement.month=$event" /><template v-else>{{statementMonthLabel(statement)}}</template></template><template v-if="columnVisible('tax_label')">　<select v-if="editable" v-model="statement.tax_included" aria-label="金额口径标签"><option :value="false">不含税</option><option :value="true">含税</option></select><template v-else>{{statementTaxLabel(statement)}}</template></template></span>
       </div>
     </div>
     <div class="statement-table-wrap"><table class="statement-table">
@@ -28,7 +27,7 @@
             <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-if="!row.direction_detail" v-model="row.project_name" :label="`${row.order_no} 项目名称`" multiline /></td>
             <td v-show="columnVisible('language_pair')"><StatementEditableCell v-model="row.language_pair" :label="`${row.order_no} 翻译方向`" /></td>
             <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="!row.direction_detail"><StatementEditableCell v-if="showQuantity&&!isFixedStatementRow(row)" v-model="row.quantity" :label="`${row.order_no} 工作量`" /><StatementEditableCell v-if="showBasis" v-model="row.basis" :label="`${row.order_no} 工作量及计价方式`" multiline /></template></td>
-            <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
+            <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-if="columnVisible('tax_label')" v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
             <td v-show="columnVisible('subtotal')"><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
             <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
           </template>
@@ -57,9 +56,9 @@
         </tr>
         <tr v-if="!statement.rows.length"><td :colspan="Math.max(1,Object.keys(visibleColumnWeights).length+Number(interactive)+Number(hasOrigin)+Number(hasCustomerOrder))">暂无项目，可从另一份对账单拖入</td></tr>
       </tbody>
-      <tfoot><tr><td class="statement-total-footer" :colspan="Math.max(1,Object.keys(visibleColumnWeights).length+Number(interactive)+Number(hasOrigin)+Number(hasCustomerOrder))"><div class="statement-footer-grid"><div class="statement-total-label"><div class="statement-total-summary"><span class="statement-issue-date">账单日期：<StatementEditableCell v-if="editable" v-model="statement.issue_date" label="账单日期" type="date" /><template v-else>{{statement.issue_date||'—'}}</template></span><span>{{statement.pending.length?'合计（已登记金额）':'合计'}}</span></div></div><div class="statement-grand-total"><div v-for="(amount,currency) in displayTotals" :key="currency">{{currency}} {{formatFinanceAmount(amount,statement.module||'translation')}}</div></div></div></td></tr></tfoot>
+      <tfoot><tr><td class="statement-total-footer" :colspan="Math.max(1,Object.keys(visibleColumnWeights).length+Number(interactive)+Number(hasOrigin)+Number(hasCustomerOrder))"><div class="statement-footer-grid"><div class="statement-total-label"><div class="statement-total-summary"><span v-if="columnVisible('issue_date')" class="statement-issue-date">账单日期：<StatementEditableCell v-if="editable" v-model="statement.issue_date" label="账单日期" type="date" /><template v-else>{{statement.issue_date||'—'}}</template></span><span>{{statement.pending.length?'合计（已登记金额）':'合计'}}</span></div></div><div class="statement-grand-total"><div v-for="(amount,currency) in displayTotals" :key="currency">{{currency}} {{formatFinanceAmount(amount,statement.module||'translation')}}</div></div></div></td></tr></tfoot>
     </table><img v-if="statement.rows.length && statement.stamp_image" class="statement-stamp" :src="statement.stamp_image" alt="对账单印章" /></div>
-    <section v-if="statement.private_settings_available !== false" class="statement-account"><h4>收款账户信息</h4><p>开户行：<StatementEditableCell v-if="editable" v-model="statement.settings.bank_name" label="开户行" /><template v-else>{{statement.settings.bank_name}}</template></p><p>账户名：<StatementEditableCell v-if="editable" v-model="statement.settings.account_name" label="账户名" /><template v-else>{{statement.settings.account_name}}</template></p><p>账号：<StatementEditableCell v-if="editable" v-model="statement.settings.account_number" label="账号" /><template v-else>{{statement.settings.account_number}}</template></p></section>
+    <StatementCollectionAccount :statement="statement" :editable="editable" :materials-editable="materialsEditable" :can-choose="canChoosePaymentAccount" @select="(value,option)=>emit('collection-account',value,option)" />
     <p v-if="statement.pending.length" class="statement-incomplete">待补资料：{{statement.pending.join('；')}}</p>
   </article>
 </template>
@@ -69,6 +68,7 @@ import {computed,reactive,watch} from 'vue'
 import {ElInput as PlainInput} from 'element-plus'
 import {statementMonthLabel,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './StatementEditableCell.vue'
+import StatementCollectionAccount from './StatementCollectionAccount.vue'
 const displayDigits=(kind,module)=>props.statement[kind+'_decimals']??financeAmountDigits(module,kind)
 const formatFinanceAmount=(value,module)=>formatAmountDecimals(value,displayDigits('total',module))
 const formatFinanceUnitPrice=(value,module)=>formatAmountDecimals(value,displayDigits('unit_price',module))
@@ -82,11 +82,11 @@ const hasCustomerOrder=computed(()=>props.statement.rows.some(row=>String(row.cu
 const hasOrigin=computed(()=>props.statement.rows.some(row=>row.origin_client_id||row.origin_client_name))
 const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.rows.some(row=>!isFixedStatementRow(row)))
 const columnVisible=key=>!(props.statement.hidden_columns||[]).includes(key)
-const mixedTax=computed(()=>statementTaxLabel(props.statement).includes('按项目'))
+const mixedTax=computed(()=>columnVisible('tax_label')&&statementTaxLabel(props.statement).includes('按项目'))
 const visibleColumnWeights=computed(()=>Object.fromEntries(Object.entries({sequence:8,...statementColumnWeights}).flatMap(([key,value])=>key==='remarks'&&showSubClient.value?[['sub_client',24],[key,value]]:[[key,value]])
   .filter(([key])=>(key!=='unit_price'||showUnitPrice.value)&&columnVisible(key))))
 const columnWidth=weight=>`${weight/(Object.values(visibleColumnWeights.value).reduce((a,b)=>a+b,0)+(hasOrigin.value?24:0)+(hasCustomerOrder.value?24:0))*100}%`
-const props=defineProps({statement:{type:Object,required:true},interactive:Boolean,canOpenOrder:{type:Boolean,default:true},editable:Boolean,canWrite:Boolean,canEdit:Boolean,canEditNotes:Boolean,selected:{type:Array,default:()=>[]}})
+const props=defineProps({statement:{type:Object,required:true},interactive:Boolean,canChoosePaymentAccount:Boolean,materialsEditable:{type:Boolean,default:true},canOpenOrder:{type:Boolean,default:true},editable:Boolean,canWrite:Boolean,canEdit:Boolean,canEditNotes:Boolean,selected:{type:Array,default:()=>[]}})
 const noteDrafts=reactive({})
 watch(()=>props.statement,()=>{for(const key of Object.keys(noteDrafts))delete noteDrafts[key]})
 const sharedCellSpans=computed(()=>{
@@ -115,7 +115,7 @@ const displayTotals=computed(()=>{
   }
   return Object.fromEntries(Object.entries(totals).map(([currency,value])=>{const abs=value<0n?-value:value;return [currency,`${value<0n?'-':''}${abs/100n}.${String(abs%100n).padStart(2,'0')}`]}))
 })
-const emit=defineEmits(['edit','select','task-drag','task-pointer','open-order','customer-note'])
+const emit=defineEmits(['collection-account','edit','select','task-drag','task-pointer','open-order','customer-note'])
 function startTaskDrag(event,row){if(!props.interactive||!props.canWrite){event.preventDefault();return}event.stopPropagation();event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-statement-tasks',JSON.stringify(row.task_ids));emit('task-drag',row.task_ids)}
 </script>
 <style scoped>.statement-material-notice{margin-bottom:14px;text-align:left}@media print{.statement-material-notice{display:none!important}}</style>

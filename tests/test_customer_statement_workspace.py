@@ -11,11 +11,14 @@ from tests.test_customer_statements import context,project
 from tests.test_chat_participant_access import environment
 import customer_statement_workspace as service
 from tools.apply_customer_statement_workspace_migration import apply_migration,TABLES
+from tests.statement_materials_support import STAMP
 
 
 @pytest.fixture
 def setup(context):
     http,db,clients,granted,user=context
+    from tests.statement_materials_support import configure
+    configure(db)
     granted.add('projects:write');http.app.include_router(service.router)
     first=project(db,clients[0],'001','2026-10');second=project(db,clients[0],'002','2026-11',fixed=True)
     return http,db,clients,granted,user,first,second
@@ -398,7 +401,7 @@ def test_special_statement_uses_statement_title_and_synced_subject(setup,monkeyp
     for key in ('guangzhou','shenzhen'):
         response=http.put('/customer-statement-settings',params={'subject_key':key},json={
             'company':SUBJECTS[key][1],'revision':0,'bank_name':key+' bank',
-            'account_name':SUBJECTS[key][1],'account_number':key+' account',
+            'account_name':SUBJECTS[key][1],'account_number':key+' account','stamp_image':STAMP,
         })
         assert response.status_code==200,response.text
     save_documents(db,order,payment_method='special',statement_required=True,actor_id=user.id)
@@ -738,7 +741,7 @@ def test_statement_company_uses_subject_account_and_prefills_new_invoice(setup,m
     for key in ('guangzhou','shenzhen'):
         response=http.put(settings_url,params={'subject_key':key},json={
             'company':SUBJECTS[key][1],'revision':0,'bank_name':f'{key} bank',
-            'account_name':SUBJECTS[key][1],'account_number':f'{key}-account',
+            'account_name':SUBJECTS[key][1],'account_number':f'{key}-account','stamp_image':STAMP,
         })
         assert response.status_code==200,response.text
     current=finance.read(db,order.id)
@@ -788,7 +791,13 @@ def test_regeneration_fills_materials_missing_from_local_snapshot(setup,monkeypa
     monkeypatch.setenv('APP_ENV','development')
     state=imported(setup,['2026-10'])
     board_id=state['documents'][0]['id']
-    assert not state['payload']['boards'][0]['fields'].get('account_number')
+    assert state['payload']['boards'][0]['fields']['account_number']=='TEST-REGENERATED'
+    # 模拟修正前已经保存的空白单据；新生成单据不再制造这种空白。
+    stored=db.get(service.StatementWorkspace,order.client_id)
+    legacy=deepcopy(stored.payload)
+    legacy['boards'][0]['company_materials_verified']=False
+    for field in service.source.PRIVATE_STATEMENT_FIELDS:legacy['boards'][0]['fields'].pop(field,None)
+    stored.payload=legacy;db.commit()
     if company_alias:
         stored=db.get(service.StatementWorkspace,order.client_id)
         payload=deepcopy(stored.payload)
@@ -812,7 +821,7 @@ def test_regeneration_fills_materials_missing_from_local_snapshot(setup,monkeypa
     assert history.changes['generation']['documents'][0]['statement']['settings']['account_number']=='TEST-REGENERATED'
 
 
-def test_local_workspace_excludes_private_fields_from_documents_and_history(setup,monkeypatch):
+def test_verified_local_documents_remain_complete_but_material_editing_is_restricted(setup,monkeypatch):
     http=setup[0]
     monkeypatch.setenv('APP_ENV','production')
     state=imported(setup)
@@ -823,12 +832,12 @@ def test_local_workspace_excludes_private_fields_from_documents_and_history(setu
 
     monkeypatch.setenv('APP_ENV','development')
     local=http.get(path)
-    assert local.status_code==200 and 'TEST-OA-ACCOUNT' not in local.text
-    assert local.json()['documents'][0]['statement']['stamp_image'] is None
+    assert local.status_code==200 and 'TEST-OA-ACCOUNT' in local.text
+    assert local.json()['documents'][0]['statement']['stamp_image']
     log=http.get(f'{path}/history')
-    assert 'TEST-OA-ACCOUNT' not in log.text
+    assert log.status_code==200
     record_id=log.json()['items'][0]['id']
-    assert 'TEST-OA-ACCOUNT' not in http.get(f'{path}/history/{record_id}').text
+    assert http.get(f'{path}/history/{record_id}').status_code==200
     change(setup,state,'edit_board',{'board_id':board['id'],'fields':{'account_number':'TEST-LOCAL-ACCOUNT'}},expected=403)
     change(setup,state,'restore_history',{'history_id':record_id})
 
@@ -881,7 +890,8 @@ def test_header_layout_excel_multisheet_and_formula_escape(setup,monkeypatch):
     assert sheet['C5'].value=='项目名称'
     assert sheet['C6'].value==state['documents'][0]['statement']['rows'][0]['project_name']
     assert not any(cell.value in ('订单号','账单月份') for cell in sheet[5])
-    assert any(cell.value=='开户行：编排开户行' for row in sheet for cell in row)
+    assert any(cell.value=='请选择个人收款信息' for row in sheet for cell in row)
+    assert not any(cell.value=='开户行：编排开户行' for row in sheet for cell in row)
     assert http.get(f"/translation-statement-workspaces/{state['client_id']}/excel",params={'revision':1,'board_ids':first_board}).status_code==409
 
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRenderer, h, reactive } from 'vue'
+import { createRenderer, h, reactive, nextTick } from 'vue'
 import { createMailDraftStore, normalizeMailDraftFields, useMailDraftCache, validDraftRecipients, projectMailDraftKey } from '../src/composables/useMailDraftCache.js'
 
 function fixture() {
@@ -117,7 +117,8 @@ test('400ms 防抖、关闭立即落盘、暂停后重置不覆盖、清除不�
   let cache
   const form = reactive({ body: '默认' })
   const renderer = createRenderer({ createElement: () => ({}), insert() {}, remove() {}, setElementText() {}, patchProp() {} })
-  const app = renderer.createApp({ setup() { cache = useMailDraftCache(); return () => h('div') } })
+  const cloud={readCloudDraft:async()=>null,queueCloudDraft:()=>{},clearCloudDraft:()=>{},cloudDraftStatus:()=>({state:'local',error:''})}
+  const app = renderer.createApp({ setup() { cache = useMailDraftCache(undefined,{cloud}); return () => h('div') } })
   app.mount({})
   try {
     cache.track('x', () => ({ ...form }), { ...form })
@@ -138,4 +139,20 @@ test('400ms 防抖、关闭立即落盘、暂停后重置不覆盖、清除不�
     form.body = '卸载前编辑'
   } finally { app.unmount(); delete globalThis.localStorage }
   assert.equal(JSON.parse(f.rows.get('mail-drafts:qa')).x.fields.body, '卸载前编辑')
+})
+
+test('邮件云端恢复不覆盖晚输入，空白副窗关闭不清除远端，发送后同步清除',async()=>{
+ const f=fixture();globalThis.localStorage=f.storage;f.storage.setItem('user_id','qa')
+ let cache,resolve;const writes=[],clears=[],form=reactive({body:'默认',toUserIds:[]})
+ const cloud={readCloudDraft:()=>new Promise(done=>resolve=done),queueCloudDraft:(...args)=>writes.push(args),clearCloudDraft:(...args)=>clears.push(args),cloudDraftStatus:()=>({state:'synced',error:''})}
+ const renderer=createRenderer({createElement:()=>({}),insert(){},remove(){},setElementText(){},patchProp(){}})
+ const app=renderer.createApp({setup(){cache=useMailDraftCache(undefined,{cloud});return()=>h('div')}});app.mount({})
+ const settle=async()=>{await nextTick();await Promise.resolve();await nextTick()}
+ try{
+  cache.track('x',()=>({...form}),{...form},fields=>Object.assign(form,fields));await settle();cache.pause();resolve({payload:null,revision:0});await settle();assert.equal(writes.length,0)
+  cache.track('x',()=>({...form}),{...form},fields=>Object.assign(form,fields));await settle();const now=new Date().toISOString();resolve({payload:{fields:{body:'云端正文',toUserIds:null},savedAt:now},updated_at:now,revision:1});await settle()
+  assert.equal(form.body,'云端正文');assert.deepEqual([...form.toUserIds],[])
+  cache.clear();await settle();assert.equal(clears.length,1)
+  cache.track('y',()=>({...form}),{...form},fields=>Object.assign(form,fields));await settle();form.body='当前输入';resolve({payload:{fields:{body:'旧响应'},savedAt:now},updated_at:now,revision:1});await settle();assert.equal(form.body,'当前输入')
+ }finally{app.unmount();await settle();delete globalThis.localStorage}
 })

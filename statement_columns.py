@@ -3,6 +3,7 @@ import json
 from fastapi import HTTPException
 
 COLUMNS=('sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks')
+INFORMATION=('statement_number','billing_month','tax_label','issue_date','account_information')
 
 
 def hidden_columns(value):
@@ -10,7 +11,7 @@ def hidden_columns(value):
     if isinstance(value,str):
         try:value=json.loads(value)
         except (ValueError,TypeError):raise HTTPException(422,'显示列设置格式不正确')
-    if not isinstance(value,list) or len(value)>8 or any(key not in COLUMNS for key in value):
+    if not isinstance(value,list) or len(value)>len(COLUMNS+INFORMATION) or any(key not in COLUMNS+INFORMATION for key in value):
         raise HTTPException(422,'显示列设置包含无效栏目')
     return list(dict.fromkeys(value))
 
@@ -28,10 +29,11 @@ def project_excel(sheet,data,keys,total_row):
     from openpyxl.utils import get_column_letter
     from openpyxl.utils.cell import coordinate_from_string
     from customer_statements import statement_customer_label,statement_title,tax_label,statement_money
-    from statement_presentation import month_label
+    from statement_presentation import billing_label,field_visible
     from project_export_excel import _safe_text
-    hidden=set(hidden_columns(data.get('hidden_columns')))
+    hidden=set(hidden_columns(data.get('hidden_columns')))&set(keys)
     if not hidden:return
+    source_total=total_row
     selected=[index+1 for index,key in enumerate(keys) if key not in hidden]
     count=max(1,len(selected));book=sheet.parent;title=sheet.title
     target=book.create_sheet(index=book.index(sheet))
@@ -50,7 +52,7 @@ def project_excel(sheet,data,keys,total_row):
         target.cell(row,1,_safe_text(text));target.merge_cells(start_row=row,end_row=row,start_column=1,end_column=count)
         target.cell(row,1).font=Font(name='微软雅黑',size=size,bold=True)
         target.cell(row,1).alignment=Alignment(horizontal='center',vertical='center',wrap_text=True)
-    billing=f"账单月份：{month_label(data)}　{tax_label(data)}"
+    billing=billing_label(data)
     split=max(1,count//2)
     target['A3']=_safe_text(statement_customer_label(data)+(('\n'+billing) if count==1 else ''))
     target.merge_cells(start_row=3,end_row=3,start_column=1,end_column=split)
@@ -61,11 +63,11 @@ def project_excel(sheet,data,keys,total_row):
     target['A3'].font=Font(name='微软雅黑',size=10)
     if count>1:target.cell(3,split+1).font=Font(name='微软雅黑',size=10)
     target.row_dimensions[3].height=max(40,sheet.row_dimensions[3].height or 0)
-    if data.get('statement_number'):
+    if data.get('statement_number') and field_visible(data,'statement_number'):
         target['A4']=_safe_text('对账单编号：'+data['statement_number']);target.merge_cells(start_row=4,end_row=4,start_column=1,end_column=count)
         target['A4'].alignment=Alignment(horizontal='right',wrap_text=True)
     if not selected:total_row=6
-    target.cell(total_row,1,'账单日期：'+(data.get('issue_date') or '-'))
+    target.cell(total_row,1,('账单日期：'+(data.get('issue_date') or '-')) if field_visible(data,'issue_date') else '')
     target.cell(total_row,1).font=Font(name='微软雅黑',size=9,color='64748B')
     target.cell(total_row,1).alignment=Alignment(horizontal='left',vertical='center',wrap_text=True)
     amount='\n'.join(f'{code} {statement_money(value,data.get("total_decimals",data.get("amount_decimals",2)))}' for code,value in data['totals'].items()) or '-'
@@ -82,7 +84,6 @@ def project_excel(sheet,data,keys,total_row):
     side=Side(style='thin',color='777777');cell.border=Border(left=side,right=side,top=side,bottom=side)
     target.row_dimensions[total_row].height=max(45,len(data['totals'])*20)
     # 账户资料和待补说明沿用原文，排在新的合计行之后。
-    source_total=next((row for row in range(6,sheet.max_row+1) if str(sheet.cell(row,1).value or '').startswith('账单日期：')),None)
     for row in range((source_total or sheet.max_row)+1,sheet.max_row+1):
         value=sheet.cell(row,1).value
         target.append([value]);number=target.max_row
@@ -102,6 +103,7 @@ def project_excel(sheet,data,keys,total_row):
             offset=max(0,widths[-1]*scale*7+5-image.width)
             image.anchor=OneCellAnchor(_from=AnchorMarker(col=count-1,row=0,colOff=pixels_to_EMU(offset)),ext=XDRPositiveSize2D(pixels_to_EMU(image.width),pixels_to_EMU(image.height)))
             target.add_image(image)
+        elif row>source_total:target.add_image(image,f'A{total_row+row-source_total}')
         else:target.add_image(image,f'{get_column_letter(max(1,count//2))}{max(5,total_row-1)}')
     target.sheet_properties.pageSetUpPr=copy(sheet.sheet_properties.pageSetUpPr)
     target.page_setup=copy(sheet.page_setup);target.print_title_rows='1:5';target.print_options.horizontalCentered=True

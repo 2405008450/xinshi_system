@@ -293,6 +293,31 @@ def read_company_settings(db=Depends(get_db),user=Depends(read_settings),subject
     return settings_value(*statement_company_settings(db,subject_key),db=db)
 
 
+class CompanyLogoWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    logo_image:str|None=Field(default=None,max_length=3_000_000)
+    logo_revision:int=Field(ge=0)
+
+
+@router.get('/company-logo-settings')
+def read_company_logo(subject_key:SubjectKey='guangzhou',db=Depends(get_db),user=Depends(read_settings)):
+    require_private_statement_settings()
+    return dict(company=SUBJECTS[subject_key][1],**statement_branding.read(db,subject_key))
+
+
+@router.put('/company-logo-settings')
+def save_company_logo(data:CompanyLogoWrite,subject_key:SubjectKey='guangzhou',db=Depends(get_db),user=Depends(write_settings)):
+    require_private_statement_settings()
+    try:
+        statement_branding.write(db,subject_key,data.logo_image,data.logo_revision,user)
+        db.commit()
+        return dict(company=SUBJECTS[subject_key][1],**statement_branding.read(db,subject_key))
+    except IntegrityError:
+        db.rollback();raise HTTPException(409,'公司Logo已更新，请重新打开后编辑')
+    except Exception:
+        db.rollback();raise
+
+
 @router.put('/customer-statement-settings')
 def save_company_settings(data:SettingsWrite,db=Depends(get_db),user=Depends(write_settings),subject_key:SubjectKey|None=None):
     require_private_statement_settings()
@@ -306,7 +331,8 @@ def save_company_settings(data:SettingsWrite,db=Depends(get_db),user=Depends(wri
         if data.revision!=(row.revision if row else 0):raise HTTPException(409,'对账单设置已更新，请重新打开后编辑')
         stamp=clean_stamp(data.stamp_image)
         if row is None:row=CustomerStatementSettings(key=setting_key,revision=0);db.add(row)
-        for key in ('bank_name','account_name','account_number'):setattr(row,key,getattr(data,key).strip())
+        for key in ('bank_name','account_name','account_number'):
+            if key in data.model_fields_set:setattr(row,key,getattr(data,key).strip())
         row.stamp_image=stamp;row.revision+=1;row.updated_at=business_now();row.updated_by=user.id
         if 'logo_image' in data.model_fields_set:
             statement_branding.write(db,COMPANY_KEYS[company],data.logo_image,data.logo_revision,user)
@@ -867,9 +893,9 @@ def preview(project_id:UUID,month:str=Query(pattern=MONTH),scope:Literal['projec
 
 
 def statement_customer_label(data):
-    customer = f"客户：{data['client_name']}"
+    customer = '' if data.get('client_name_mode')=='hidden' else f"客户：{data['client_name']}"
     if child := data.get('sub_client_name'):
-        return f'{customer}\n子客户：{child}'
+        return '\n'.join(filter(None,[customer,f'子客户：{child}']))
     return customer
 
 
@@ -916,7 +942,7 @@ def statement_unit_amount(row, mixed_tax=False,decimals=3):
 
 def write_excel_sheet(sheet,data):
     from statement_row_presentation import workload_heading,workload_text,received_date_text
-    from statement_presentation import month_label
+    from statement_presentation import billing_label,field_visible
     from openpyxl.styles import Font, Alignment, Border, Side
     from openpyxl.drawing.image import Image as ExcelImage
     from openpyxl.utils import get_column_letter
@@ -927,7 +953,7 @@ def write_excel_sheet(sheet,data):
     unit_decimals=data.get('unit_price_decimals',4)
     subtotal_decimals=data.get('subtotal_decimals',data.get('amount_decimals',2))
     show_unit = statement_has_unit_column(data['rows'])
-    mixed_tax = '按项目' in tax_label(data)
+    mixed_tax = field_visible(data,'tax_label') and '按项目' in tax_label(data)
     show_sub=data.get('sub_client_display')=='column'
     offset = int(has_customer_order) + int(has_origin) + 1
     column_count = 6 + int(show_unit) + offset + int(show_sub)
@@ -944,7 +970,7 @@ def write_excel_sheet(sheet,data):
     sheet.merge_cells(start_row=3,start_column=1,end_row=3,end_column=4+offset);sheet['A3']=_safe_text(statement_customer_label(data))
     if data.get('sub_client_name'):
         sheet.row_dimensions[3].height = 36
-    sheet.merge_cells(start_row=3,start_column=5+offset,end_row=3,end_column=column_count);sheet.cell(3,5+offset,_safe_text(f"账单月份：{month_label(data)}　{tax_label(data)}"))
+    sheet.merge_cells(start_row=3,start_column=5+offset,end_row=3,end_column=column_count);sheet.cell(3,5+offset,_safe_text(billing_label(data)))
     headings = ['序号','来稿日期','项目名称','翻译方向','工作量（计价方式）']
     if data.get('module') == 'interpretation':
         headings[1:4] = ['订单日期', '项目名称', '口译方向']
@@ -952,7 +978,7 @@ def write_excel_sheet(sheet,data):
         headings[3]={'annotation':'收费类型','recruitment':'职位／服务费类型'}[data['module']]
     headings[4]=workload_heading(data)
     headings.extend(['单价','小计'] if show_unit else ['固定价格'])
-    if data.get('statement_number'):
+    if data.get('statement_number') and field_visible(data,'statement_number'):
         sheet.merge_cells(f'A4:{last_col}4')
         sheet['A4']=_safe_text(f"对账单编号：{data['statement_number']}")
     else:
@@ -975,7 +1001,7 @@ def write_excel_sheet(sheet,data):
             sheet.row_dimensions[sheet.max_row].height = max(46,16*(1+len(row['language_pair'])//14))
     total_row=sheet.max_row+1;sheet.merge_cells(start_row=total_row,start_column=1,end_row=total_row,end_column=3)
     if amount_column>5:sheet.merge_cells(start_row=total_row,start_column=4,end_row=total_row,end_column=amount_column-1)
-    sheet.cell(total_row,1,'账单日期：'+(data.get('issue_date') or '-'))
+    sheet.cell(total_row,1,('账单日期：'+(data.get('issue_date') or '-')) if field_visible(data,'issue_date') else '')
     sheet.cell(total_row,4,'合计（已登记金额）' if data['pending'] else '合计')
     sheet.cell(total_row,amount_column,'\n'.join(f'{key} {statement_money(value,decimals)}' for key,value in data['totals'].items()) or '-')
     sheet.row_dimensions[total_row].height=max(55,len(data['totals'])*20)
@@ -995,12 +1021,21 @@ def write_excel_sheet(sheet,data):
     for column in range(1,amount_column):
         sheet.cell(total_row,column).border=Border(top=Side(style='thin',color='777777'),right=Side(style='thin',color='777777') if column==amount_column-1 else Side())
     sheet.cell(total_row,4).alignment=Alignment(horizontal='right',vertical='center',wrap_text=True,indent=1)
-    if data.get('private_settings_available',True):
+    from statement_collection_accounts import account_view,uses_personal
+    if (uses_personal(data) or data.get('private_settings_available',True)) and field_visible(data,'account_information'):
         sheet.append([])
-        for text in ['收款账户信息','开户行：'+data['settings']['bank_name'],'账户名：'+data['settings']['account_name'],'账号：'+data['settings']['account_number']]:
+        details=account_view(data)
+        texts=['收款账户信息']
+        if details['kind']=='bank':texts.extend(['开户行：'+details.get('bank_name',''),'账户名：'+details.get('account_name',''),'账号：'+details.get('account_number','')])
+        elif details['kind']=='wallet':texts.append(details['name'])
+        elif details['kind']=='cash':texts.append('收款方式：现金')
+        else:texts.append('请选择个人收款信息')
+        for text in texts:
             sheet.append([_safe_text(text)]);sheet.merge_cells(start_row=sheet.max_row,start_column=1,end_row=sheet.max_row,end_column=column_count)
             sheet.cell(sheet.max_row,1).alignment=Alignment(horizontal='left',vertical='center');sheet.row_dimensions[sheet.max_row].height=24
-            sheet.cell(sheet.max_row,1).font=Font(name='微软雅黑',size=11.25 if text=='收款账户信息' else 10,bold=text=='收款账户信息')
+            sheet.cell(sheet.max_row,1).font=Font(name='微软雅黑',size=11.25 if text=='收款账户信息' else 10,bold=text=='收款账户信息',color='FF0000' if text=='请选择个人收款信息' else '000000')
+        if details['kind']=='wallet':
+            sheet.append(['']);image=ExcelImage(BytesIO(base64.b64decode(details['image'].split(',',1)[1])));ratio=min(160/image.width,160/image.height);image.width*=ratio;image.height*=ratio;sheet.add_image(image,f'A{sheet.max_row}');sheet.row_dimensions[sheet.max_row].height=125
     if data['pending']:
         sheet.append([_safe_text('待补资料：'+'；'.join(data['pending']))]);sheet.merge_cells(start_row=sheet.max_row,start_column=1,end_row=sheet.max_row,end_column=column_count);sheet.cell(sheet.max_row,1).alignment=Alignment(wrap_text=True);sheet.row_dimensions[sheet.max_row].height=50
         sheet.cell(sheet.max_row,1).font=Font(name='微软雅黑',size=9,color='A54A21')

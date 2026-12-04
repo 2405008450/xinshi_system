@@ -1,8 +1,8 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" title="填写未成交原因" width="min(620px, calc(100vw - 32px))" top="8vh" append-to-body destroy-on-close class="consultation-failure-dialog" @update:model-value="value => emit('update:modelValue', value)" @close="emit('cancel')">
-    <AppForm ref="formRef" :model="form" :rules="rules" label-width="100px">
+    <AppForm ref="formRef" :model="form" :rules="rules" :disabled="saving" label-width="100px">
       <el-form-item label="未成交原因" prop="reason">
-        <el-select v-model="form.reason" filterable allow-create default-first-option placeholder="选择原因，或输入自定义原因" style="width:100%">
+        <el-select v-model="form.reason" filterable :allow-create="canAdd" :loading="loading" default-first-option placeholder="选择原因，或输入自定义原因" style="width:100%" @visible-change="value=>value&&load(true)">
           <el-option v-for="item in options" :key="item" :label="item" :value="item" />
         </el-select>
       </el-form-item>
@@ -10,20 +10,24 @@
         <el-input v-model="form.details" type="textarea" :rows="4" maxlength="5000" show-word-limit :placeholder="requiresDetails ? '请填写具体原因或理由（必填）' : '可补充未成交情况'" />
       </el-form-item>
     </AppForm>
-    <template #footer><el-button @click="emit('update:modelValue', false)">取消</el-button><el-button type="primary" @click="confirm">确定</el-button></template>
+    <el-alert v-if="error" type="error" :title="error" :closable="false"><el-button link @click="load(true)">重试</el-button></el-alert>
+    <DraggableFormDialog v-model="managerVisible" title="未成交原因选项管理" width="min(1050px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close><BusinessOptionManager kind="consultation_failure_reason" title="未成交原因选项" /><template #footer><el-button @click="managerVisible=false">关闭</el-button></template></DraggableFormDialog>
+    <template #footer><el-button v-if="canManage" :disabled="saving" @click="managerVisible=true">管理原因选项</el-button><el-button :disabled="saving" @click="emit('update:modelValue', false)">取消</el-button><el-button type="primary" :loading="saving" @click="confirm">确定</el-button></template>
   </DraggableFormDialog>
 </template>
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import AppForm from './AppForm.vue'
+import BusinessOptionManager from './BusinessOptionManager.vue'
+import {useBusinessOptions} from '@/composables/useBusinessOptions'
 const props = defineProps({ modelValue: Boolean, initialValue: { type: Object, default: null } })
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel'])
-const builtin = ['价格高', '反应慢', '处理速度不符合客户要求', '无法满足客户要求', '自动放弃', '已找其他公司', '对信实不满意', '一次跟进客户未回应', '多次跟进客户未回应', '自定义添加']
+const {items,loading,error,canAdd,canManage,load,add}=useBusinessOptions('consultation_failure_reason')
+const managerVisible=ref(false)
 const required = new Set(['无法满足客户要求', '自动放弃', '对信实不满意', '自定义添加'])
-const form = reactive({ reason: '', details: '' }), formRef = ref(), custom = ref([])
-const storageKey = () => `consultation_failure_reasons:${localStorage.getItem('user_id') || 'anonymous'}`
-const options = computed(() => [...new Set([...builtin, ...custom.value, ...(props.initialValue?.reason ? [props.initialValue.reason] : [])])])
+const form = reactive({ reason: '', details: '' }), formRef = ref(),saving=ref(false)
+const options = computed(() => [...new Set([...items.value.map(row=>row.name), ...(props.initialValue?.reason ? [props.initialValue.reason] : [])])])
 const requiresDetails = computed(() => required.has(form.reason))
 const rules = computed(() => ({
   reason: [{ required: true, whitespace: true, message: '请选择或填写未成交原因', trigger: 'change' }, { max: 100, message: '原因名称不能超过100字', trigger: 'change' }],
@@ -32,14 +36,16 @@ const rules = computed(() => ({
 watch(() => props.modelValue, async value => {
   if (!value) return
   form.reason = props.initialValue?.reason || ''; form.details = props.initialValue?.details || ''
-  try { const saved = JSON.parse(localStorage.getItem(storageKey()) || '[]'); custom.value = Array.isArray(saved) ? saved.filter(item => typeof item === 'string' && item.trim() && item.length <= 100).slice(0, 100) : [] } catch { custom.value = [] }
+  void load(true)
   await nextTick(); formRef.value?.clearValidate()
 })
 async function confirm() {
-  if (!await formRef.value.validate().catch(() => false)) return
+  if (saving.value||!await formRef.value.validate().catch(() => false)) return
   const value = { reason: form.reason.trim(), details: form.details.trim() }
-  if (!builtin.includes(value.reason)) { custom.value = [...new Set([...custom.value, value.reason])].slice(-100); try { localStorage.setItem(storageKey(), JSON.stringify(custom.value)) } catch { /* 禁用存储时仍可保存本条原因。 */ } }
-  emit('confirm', value); emit('update:modelValue', false)
+  saving.value=true
+  try{if(!items.value.some(row=>row.name===value.reason)&&value.reason!==props.initialValue?.reason)value.reason=(await add(value.reason)).name
+   emit('confirm', value); emit('update:modelValue', false)
+  }catch(e){error.value=e.detail||e.message||'原因选项保存失败，内容已保留'}finally{saving.value=false}
 }
 </script>
 <style>

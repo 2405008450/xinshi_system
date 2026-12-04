@@ -4,7 +4,7 @@
     <div ref="body">
       <el-collapse v-model="expanded" @change="rememberPanels">
         <el-collapse-item v-for="item in sections" :key="item.key" :name="item.key" :title="item.title" :data-dialog-field-search-label="item.title" data-dialog-field-search-group :data-dialog-field-search-group-title="item.title">
-          <component :is="item.component" v-if="visited.includes(item.key)" :ref="instance=>setPanel(item.key,instance)" embedded @close="closePanel(item.key)" />
+          <component :is="item.component" v-if="item.component&&visited.includes(item.key)" :ref="instance=>setPanel(item.key,instance)" v-bind="item.props||{}" embedded @close="closePanel(item.key)" />
         </el-collapse-item>
       </el-collapse>
       <el-alert v-if="permissionError" type="warning" :title="permissionError" :closable="false"><el-button link @click="loadPermissions">重新读取权限</el-button></el-alert>
@@ -22,10 +22,11 @@ const props=defineProps({modelValue:Boolean}),emit=defineEmits(['update:modelVal
 const body=ref(),expanded=ref([]),visited=ref([]),canManage=ref(false),permissionError=ref('')
 const panels=new Map()
 const definitions=[
- {key:'invoice',title:'发票设置',component:defineAsyncComponent(()=>import('./InvoiceSubjectSettingsDialog.vue'))},
- {key:'statement',title:'对账单设置',component:defineAsyncComponent(()=>import('./CustomerStatementSettings.vue'))},
+ {key:'invoice',title:'发票设置',component:defineAsyncComponent(()=>import('./InvoiceSettingsGroup.vue'))},
+ {key:'logo',title:'公司Logo',component:defineAsyncComponent(()=>import('./CustomerStatementSettings.vue')),props:{logoOnly:true}},
+ {key:'stamp',title:'公司印章管理',component:defineAsyncComponent(()=>import('./CompanyStampSettings.vue'))},
+ {key:'statement',title:'对账单设置'},
  {key:'account',title:'收款账户管理',component:defineAsyncComponent(()=>import('./CollectionAccountDialog.vue'))},
- {key:'recipients',title:'开票接收人',component:defineAsyncComponent(()=>import('./InvoiceSettingsDialog.vue'))},
  {key:'notes',title:'说明默认显示',component:defineAsyncComponent(()=>import('./FinanceNoteSettingsDialog.vue'))},
  {key:'decimals',title:'金额设置',component:defineAsyncComponent(()=>import('./FinanceAmountSettings.vue'))},
  {key:'permissions',title:'权限管理',component:defineAsyncComponent(()=>import('@/views/finance/StatementPermissions.vue'))},

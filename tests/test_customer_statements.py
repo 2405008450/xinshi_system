@@ -110,7 +110,8 @@ def test_company_settings_stamp_validation_export_and_permissions(context,monkey
     workbook=load_workbook(BytesIO(result.content));sheet=workbook.active
     assert sheet['A1'].value==statements.COMPANY and sheet['A2'].value=='对账单'
     assert sheet['A5'].value=='序号' and sheet['B5'].value=='来稿日期' and sheet['F6'].value=='CNY 100.0000'
-    assert any(cell.value=='账号：001234567890' for row in sheet for cell in row)
+    assert any(cell.value=='请选择个人收款信息' for row in sheet for cell in row)
+    assert not any('001234567890' in str(cell.value) for row in sheet for cell in row)
     with ZipFile(BytesIO(result.content)) as zipfile:
         assert 'xl/media/image1.png' in zipfile.namelist()
         assert b'<col>3</col>' in zipfile.read('xl/drawings/drawing1.xml') # 合计左侧的浮动图片图层。

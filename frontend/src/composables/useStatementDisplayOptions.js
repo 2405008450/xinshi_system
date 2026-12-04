@@ -1,10 +1,10 @@
 import {reactive,watch,onBeforeUnmount,toValue} from 'vue'
-const keys=['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks']
+const keys=['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks','statement_number','billing_month','tax_label','issue_date','account_information']
 const defaults=()=>({clientNameMode:'full',subClientDisplay:'header',hiddenColumns:[],amountDigits:{}})
 export function useStatementDisplayOptions(module,clientId){
  const owner=localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'
  const storageKey=()=>toValue(clientId)?`statement-display:${owner}:${toValue(module)}:client:${encodeURIComponent(String(toValue(clientId)))}`:null
- const normalize=value=>({clientNameMode:value?.clientNameMode==='short'?'short':'full',subClientDisplay:['hidden','header','column'].includes(value?.subClientDisplay)?value.subClientDisplay:'header',hiddenColumns:Array.isArray(value?.hiddenColumns)?[...new Set(value.hiddenColumns.filter(key=>keys.includes(key)))]:[],amountDigits:Object.fromEntries(['unit_price','subtotal','total'].filter(key=>Number.isInteger(value?.amountDigits?.[key])&&value.amountDigits[key]>=0&&value.amountDigits[key]<=6).map(key=>[key,value.amountDigits[key]]))})
+ const normalize=value=>({clientNameMode:['full','short','hidden'].includes(value?.clientNameMode)?value.clientNameMode:'full',subClientDisplay:['hidden','header','column'].includes(value?.subClientDisplay)?value.subClientDisplay:'header',hiddenColumns:Array.isArray(value?.hiddenColumns)?[...new Set(value.hiddenColumns.filter(key=>keys.includes(key)))]:[],amountDigits:Object.fromEntries(['unit_price','subtotal','total'].filter(key=>Number.isInteger(value?.amountDigits?.[key])&&value.amountDigits[key]>=0&&value.amountDigits[key]<=6).map(key=>[key,value.amountDigits[key]]))})
  let reading=false
  const read=()=>{try{return normalize(JSON.parse(storageKey()?localStorage.getItem(storageKey())||'null':'null'))}catch{return defaults()}}
  const options=reactive(defaults())

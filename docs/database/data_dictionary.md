@@ -13,7 +13,7 @@
 - 笔译客户财务窗口新增“收费设置 / 对账单”页签；对账单支持当前项目（含所选订单的下级）或该客户整月全部笔译项目（包含子客户）。账单月份优先采用本订单已登记月份，其次沿用最近上级，最后沿用母订单编号月份；编号无月份时回退客户接单时间月份。来稿日期直接使用母订单客户接单时间，按UTC+8展示。
 - 新表 `customer_statement_preference`：`client_id UUID` 主键/FK `client.id`（删除级联），`tax_included boolean not null`（默认false），`revision integer not null`，`updated_by UUID` FK `app_user.id`（删除置空），`updated_at timestamptz not null`（UTC+8）。客户财务信息中的“单价含税”即时保存；未勾选时对账单采用不含税口径，已明确登记的两种税口径金额不互相推算或覆盖。
 - 新表 `customer_statement_settings`：`key varchar(30)` 主键（公司配置使用company），`bank_name varchar(255)`，`account_name varchar(255)`，`account_number varchar(100)`，`stamp_image text`（经图片解码校验、去元数据及尺寸限制后的PNG data URL；空值采用示例章），`revision integer not null`，`updated_by UUID` FK `app_user.id`（删除置空），`updated_at timestamptz not null`（UTC+8）。账户及印章由全部客户对账单共用。
-- `finance_collection_account_materials`：`key varchar(30)` 主键兼外键，关联 `customer_statement_settings.key`，级联删除；`notes text` 保存账户备注；`attachments json` 保存文件名和 Base64 内容，最多 9 件，原始文件合计最多 8 MB。资料与收款账户同事务保存，共用账户版本及更新审计字段。仅正式线上系统的账户编辑人员可访问该资料，账单预览及导出不读取附件。
+- `finance_collection_account_materials`：`key varchar(30)` 主键兼外键，关联 `customer_statement_settings.key`，级联删除；`notes text` 保存账户备注；`attachments json` 保存文件名和 Base64 内容，最多 9 件，原始文件合计最多 8 MB。三家公司分别使用与主体设置相同的 key；旧默认主体继续使用 company，其他主体使用 shenzhen/shanghai/guangzhou 对应键，不搬移原记录。资料与收款账户同事务保存，共用账户版本及更新审计字段。仅正式线上系统的账户编辑人员可访问该资料，公司备注与附件不进入账单预览及导出。
 - 设置和税口径修改使用版本校验防止覆盖；读取需要客户或项目查看权限，修改需要客户管理写权限。迁移入口 `tools/apply_customer_statements_migration.py` 只创建这两张表及必要约束，不修改既有表；服务自动迁移保持关闭。
 - `/translation-statements/preview` 和 `/translation-statements/excel` 使用同一生成逻辑：表头为“广州信实翻译服务公司 / 对账单”，包含来稿日期、项目名称、翻译方向、工作量及计价方式、含税/不含税单价、小计和备注。固定收费不做数量乘单价；只对最下级收费项或固定收费订单计费，父级明确调价单独列出差额，避免重复累计母子订单。
 - 金额以Decimal逐条四舍五入到分，按币种合计；缺少单价、工作量或所选税口径时标为待补，合计注明仅含已登记金额。导出Excel携带预览内容SHA256，数据或账户印章变化时拒绝下载并要求重新生成。Excel和打印版均将透明印章作为合计左侧的浮动图层叠盖表格线；账户名、账号保持文本，避免丢失前导零及公式注入。
@@ -3408,3 +3408,59 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 | history | json | 历次保存内容、操作人及带 +08:00 的时间快照 |
 
 索引：module/updated_at。迁移只创建本表及必要索引，不改变现有表。
+
+## business_option（共用业务选项）
+
+收款账户／付款方式和咨询未成交原因统一保存在数据库。四类项目共用账户选项，不按账号或浏览器拆分；停用不改动历史付款记录的名称。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | uuid | 主键 |
+| kind | varchar(40) | payment_account 或 consultation_failure_reason |
+| name / normalized_name | varchar(100) / varchar(400) | 显示名称及 NFKC、空白合并、大小写归一去重键；账户名称限50字 |
+| active / builtin | boolean | 是否启用／系统预置 |
+| revision | integer | 乐观锁版本，防止覆盖其他人的状态修改 |
+| created_by / creator_name | uuid / varchar(255) | 创建账号及姓名快照；系统预置无账号 |
+| created_at / updated_at | timestamptz | 创建／更新时间，接口明确 +08:00 |
+
+唯一约束：kind/normalized_name；索引：kind/active。账户按项目／财务权限读取和新增，finance:write 可停用或启用；未成交原因按咨询／客户资料权限维护。无删除、改名接口。旧浏览器选项仅由对应已登录账号导入，收到成功响应后才清理本机旧名单；失败保留，已停用项不自动启用。
+
+## business_option_event（共用业务选项操作记录）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id / option_id | uuid | 主键／对应业务选项，option_id 建索引 |
+| action | varchar(20) | create/import/enable/disable |
+| actor_id / actor_name | uuid / varchar(255) | 实际操作账号及姓名快照 |
+| operated_at | timestamptz | 操作时间，接口明确 +08:00 |
+
+创建脚本：tools/apply_business_options_migration.py。只建上述两表及必要约束、索引，并初始化新字典的预置项，不调整旧业务表。
+
+### 2026-12-04 浏览器持久化核查
+
+- 已修复：收款账户、未成交原因自定义名单原本仅存在浏览器；现在以 business_option 为准，本机旧名单仅用于一次性导入。
+- 已补齐：聊天及业务邮件未发送草稿通过现有 editor_draft（chat/mail 命名空间、当前账号隔离）同步数据库；本机保留断网恢复备份，冲突不自动覆盖另一设备。草稿不自动发送。
+- 已有服务端保存：工作报告、业务表单草稿、排班与周末值班；本机缓存用于恢复，不作为唯一正式记录。
+- 保留本机：列显隐、缩放、折叠、窗口布局等显示偏好；身份信息缓存不替代后端鉴权。聊天待发重试队列和已撤回内容的个人恢复区保持设备语义，不复制为正式业务数据。
+
+## finance_payment_account_profile（个人收款账户资料，2026-12-04）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| option_id | uuid PK/FK | 关联 business_option.id，删除受限，沿用统一账户名称及启停状态 |
+| account_type | varchar(10) | bank（银行）或 wallet（微信／支付宝），确定后不可更改 |
+| bank_name / account_name / account_number | varchar(255) / varchar(255) / varchar(100) | 个人银行开户资料，钱包形式保持空值 |
+| notes | text | 内部账户备注，最多5000字，不进入对账单 |
+| attachments | json | 名称与Base64内容；每账户最多9件、合计8MB；钱包首张有效PNG/JPEG/WebP图片作为收款截图 |
+| revision | integer | 账户资料独立版本，防止并发覆盖 |
+| updated_by / updated_at | uuid FK / timestamptz | 最近修改账号及UTC+8时间 |
+
+幂等创建入口 tools/apply_finance_account_profiles_migration.py；仅创建本表及主键、外键，不搬移或清空公司资料。公司开户信息与备注附件继续分别存于 customer_statement_settings、finance_collection_account_materials，按原主体键读取，印章和Logo仍使用原绑定。
+
+### 单据个人收款快照
+
+不含税单据不显示公司账户，含税单据继续使用原主体资料。客户财务工作区现有JSON的 fields（笔译）或 statement（口译/标注/招聘）新增 collection_account_choice（账户UUID字符串或 cash）及 personal_collection_account（服务端生成的单内快照）。银行快照仅含名称、开户行、账户名、账号；钱包快照仅含名称及首张有效收款图片；现金为 kind=cash。内部备注及其余附件不进入单据。前端不能提交任意账户快照，必须由有单据修改权限的操作根据有效账户选择，由后端校验并写入修改历史。停用账户不可重新选择，已有快照保留，后续资料修改不追改历史单据。
+
+### 单据显示偏好
+
+client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容原8项明细列及 statement_number/billing_month/tax_label/issue_date/account_information 五项信息开关。仅投影预览、PDF、Excel及打印，隐藏不删除原始数据、金额或单内收款快照。收款规则依据实际税口径，隐藏税口径文案不会切换账户。

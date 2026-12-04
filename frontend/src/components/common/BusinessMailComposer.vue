@@ -88,7 +88,7 @@
           :closable="false"
           show-icon
         />
-        <MailDraftRestoredAlert :saved-at="mailDraft.restoredAt.value" :written-at="mailDraft.savedAt.value || ''" :disabled="loading || sending" @reset="resetMailDraft" />
+        <MailDraftRestoredAlert :sync-status="mailDraft.syncStatus.value" :saved-at="mailDraft.restoredAt.value" :written-at="mailDraft.savedAt.value || ''" :disabled="loading || sending" @reset="resetMailDraft" />
         <el-form-item label="邮件正文" required>
           <MailBodyEditor
             ref="bodyEditorRef"
@@ -214,7 +214,7 @@ const loadPreview = async () => {
     form.body = mailPreview.body || ''
     form.bodyHtml = mailPreview.body_html || ''
     form.inlineImages = mailPreview.inline_images || []
-    const draft = mailDraft.track(projectMailDraftKey(props.projectType, props.projectId), mailFields, mailFields())
+    const draft = mailDraft.track(projectMailDraftKey(props.projectType, props.projectId), mailFields, mailFields(), fields=>Object.assign(form, fields, validDraftRecipients(fields,availableUsers.value)))
     availableUsers.value = (users || []).filter((item) => item.is_active && item.email)
     if (draft) Object.assign(form, draft.fields, validDraftRecipients(draft.fields, availableUsers.value))
     recipientGroups.value = groups || []

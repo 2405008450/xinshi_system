@@ -77,6 +77,8 @@ def test_other_modules_generate_by_first_month_and_supersede_prior_document(envi
     from annotation_models import AnnotationProject
     from recruitment_models import RecruitmentProject
     db,(actor,*_)=environment
+    from tests.statement_materials_support import configure
+    configure(db)
     monkeypatch.setattr(oral,'user_has_permission',lambda *_:True)
     monkeypatch.setattr('permission_service.user_has_permission',lambda *_:True)
     client=Client(id=uuid4(),client_code='DUAL-'+module,client_name='双账期演示客户');db.add(client);db.flush()

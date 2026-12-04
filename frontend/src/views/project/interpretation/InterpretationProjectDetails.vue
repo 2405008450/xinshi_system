@@ -197,7 +197,7 @@
       @current-change="handlePageChange"
     />
 
-    <PartialCancellationReasonDialog ref="partialCancellationRef"/>
+    <PartialCancellationReasonDialog data-auto-draft="off" ref="partialCancellationRef"/>
     <DraggableFormDialog v-model="progressVisible" width="min(760px, calc(100vw - 32px))" top="5vh" class="interpretation-progress-dialog" @closed="resetProgressDialog">
       <template #header>
         <div class="progress-dialog-heading">

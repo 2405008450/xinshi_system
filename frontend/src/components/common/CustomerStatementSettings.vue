@@ -1,32 +1,29 @@
 <template>
   <FinanceSettingsPanel :embedded="embedded" :model-value="true" class="statement-settings-dialog" data-auto-draft="off" append-to-body width="min(760px, calc(100vw - 32px))" top="5vh" :before-close="close" :close-on-click-modal="false">
     <template #header>
-      <DialogFieldSearchHeader v-if="ready" ref="fieldSearchRef" v-model="fieldSearchKeyword" title="对账单设置" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" />
-      <span v-else class="el-dialog__title">对账单设置</span>
+      <DialogFieldSearchHeader v-if="ready" ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="settingsTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" />
+      <span v-else class="el-dialog__title">{{settingsTitle}}</span>
     </template>
     <div ref="body" v-loading="loading||saving">
-      <p>本设置统一适用于笔译、口译、标注、招聘四类项目的对账单，按公司主体共用收款账户和印章。</p>
-      <CollapsibleHint v-if="localEnvironment"><el-alert  title="请登录正式线上系统，在「财务管理 → 设置 → 对账单设置」维护公章和收款账户。" type="info" :closable="false" /></CollapsibleHint>
-      <CollapsibleHint v-else-if="!canWrite"><el-alert  title="当前账号没有编辑对账单设置的权限。" type="info" :closable="false" /></CollapsibleHint>
+      <p>{{logoOnly?'按公司主体维护公司Logo，笔译、口译、标注、招聘四类项目共用。':'本设置统一维护四类项目对账单的公司印章。开户资料请在收款账户管理→公司账户信息维护。'}}</p>
+      <CollapsibleHint v-if="localEnvironment"><el-alert :title="logoOnly?'请登录正式线上系统，在「财务管理 → 设置 → 公司Logo」维护公司Logo。':'请登录正式线上系统，在「财务管理 → 设置 → 公司印章管理 → 公司公章」维护印章。'" type="info" :closable="false" /></CollapsibleHint>
+      <CollapsibleHint v-else-if="!canWrite"><el-alert :title="'当前账号没有编辑'+settingsTitle+'的权限。'" type="info" :closable="false" /></CollapsibleHint>
       <template v-else>
-      <CollapsibleHint><p>选择公司主体，分别维护该主体的收款账户和印章。新生成单据使用该主体设置；已有单据可点击「更新账户/印章」应用最新资料。再次生成时会补入整组为空的账户和印章，已单独填写的资料保留。</p></CollapsibleHint>
+      <CollapsibleHint v-if="!logoOnly"><p>点击公司主体切换印章。公司账户资料已移至收款账户管理。新生成单据读取所选主体的账户和印章；已有单据可点击「更新账户/印章」应用最新资料。</p></CollapsibleHint>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm v-if="ready" ref="form" :model="draft" :disabled="saving||loading||!canWrite" label-position="top">
-        <el-form-item label="公司主体" prop="company"><el-select :model-value="draft.company" aria-label="公司主体" style="width:100%" @change="switchCompany"><el-option v-for="company in companies" :key="company" :label="company" :value="company" /></el-select></el-form-item>
-        <el-form-item label="开户行" prop="bank_name"><el-input v-model="draft.bank_name" maxlength="255" placeholder="填写开户行" /></el-form-item>
-        <el-form-item label="账户名" prop="account_name"><el-input v-model="draft.account_name" maxlength="255" placeholder="填写收款账户名" /></el-form-item>
-        <el-form-item label="账号" prop="account_number"><el-input v-model="draft.account_number" maxlength="100" placeholder="填写收款账号" /></el-form-item>
-        <el-form-item label="对账单Logo" prop="logo_image">
+        <el-form-item v-if="!fixedSubject" label="公司主体" prop="company"><el-radio-group :model-value="draft.company" @change="switchCompany"><el-radio-button v-for="company in companies" :key="company" :value="company">{{company}}</el-radio-button></el-radio-group></el-form-item>
+        <el-form-item v-if="logoOnly" label="公司Logo" prop="logo_image">
           <div class="logo-upload">
-            <div class="logo-drop-zone" :class="{'is-dragging':logoDragging,'is-disabled':!canEditLogo}" :tabindex="canEditLogo?0:-1" role="group" aria-label="对账单Logo拖入或粘贴区域" :aria-disabled="!canEditLogo" @dragover.prevent="logoDragging=canEditLogo" @dragleave.self="logoDragging=false" @drop.prevent.stop="dropLogo" @paste="pasteLogo">
-              <img v-if="draft.logo_image" :src="draft.logo_image" class="logo-preview" alt="对账单Logo预览" draggable="false" />
+            <div class="logo-drop-zone" :class="{'is-dragging':logoDragging,'is-disabled':!canEditLogo}" :tabindex="canEditLogo?0:-1" role="group" aria-label="公司Logo拖入或粘贴区域" :aria-disabled="!canEditLogo" @dragover.prevent="logoDragging=canEditLogo" @dragleave.self="logoDragging=false" @drop.prevent.stop="dropLogo" @paste="pasteLogo">
+              <img v-if="draft.logo_image" :src="draft.logo_image" class="logo-preview" alt="公司Logo预览" draggable="false" />
               <p v-else>暂未设置Logo</p>
               <p>{{logoReading?'正在读取图片…':'将截图或图片拖到这里，也可点击此区域后按 Ctrl+V 粘贴截图'}}</p>
             </div>
             <div class="stamp-actions"><el-button :disabled="!canEditLogo" @click="logoFileInput.click()">上传／更换Logo</el-button><el-button :disabled="!canEditLogo||!draft.logo_image" @click="removeLogo">移除Logo</el-button></div><small>PNG、JPG或WebP，最大2MB，建议使用透明底PNG。生成的对账单右上角显示该主体的Logo，Excel及PDF同步显示。修改后点击“保存设置”生效。</small><p v-if="!logoReady">Logo设置存储尚未初始化。</p><input ref="logoFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseLogo" />
           </div>
         </el-form-item>
-        <el-form-item label="印章图片" prop="stamp_image">
+        <el-form-item v-if="!logoOnly" label="印章图片" prop="stamp_image">
           <div><img :src="draft.stamp_image||defaultStamp" class="stamp-preview" alt="对账单印章预览" /><div class="stamp-actions"><el-button @click="fileInput.click()">更换印章图片</el-button><el-button @click="draft.stamp_image=null">恢复示例章</el-button></div><small>支持PNG、JPG、WebP，最大2MB。透明底PNG可保留真实盖章的叠印效果。</small><input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="chooseStamp" /></div>
         </el-form-item>
       </AppForm>
@@ -37,7 +34,7 @@
 </template>
 <script setup>
 import FinanceSettingsPanel from './FinanceSettingsPanel.vue'
-defineProps({embedded:Boolean})
+const props=defineProps({embedded:Boolean,logoOnly:Boolean,fixedSubject:{type:String,default:''}})
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,reactive,ref,onMounted,onBeforeUnmount} from 'vue'
@@ -45,10 +42,11 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from './AppForm.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
-import {getStatementSettings,saveStatementSettings} from '@/api/customerStatements'
+import {getStatementSettings,saveStatementSettings,getCompanyLogo,saveCompanyLogo} from '@/api/customerStatements'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const emit=defineEmits(['close'])
+const settingsTitle=computed(()=>props.logoOnly?'公司Logo':'公司公章')
 const localEnvironment=import.meta.env.DEV||['localhost','127.0.0.1','[::1]'].includes(window.location.hostname)
 const canWrite=hasPermission('clients:write')
 const ready=ref(false),loading=ref(false),saving=ref(false),error=ref(''),defaultStamp=ref(''),body=ref(),form=ref(),fileInput=ref()
@@ -76,10 +74,11 @@ async function load(subjectKey){
   const seq=++sequence
   loading.value=true;error.value=''
   try{
-    const data=await getStatementSettings(subjectKey)
+    const key=subjectKey||props.fixedSubject||undefined
+    const data=await (props.logoOnly?getCompanyLogo(key||'guangzhou'):getStatementSettings(key))
     if(seq===sequence)apply(data)
   }catch(e){
-    if(seq===sequence)error.value=getLocalizedErrorMessage(e,'对账单设置加载失败')
+    if(seq===sequence)error.value=getLocalizedErrorMessage(e,settingsTitle.value+'加载失败')
   }finally{
     if(seq===sequence)loading.value=false
   }
@@ -105,9 +104,9 @@ async function save(){
   saving.value=true
   error.value=''
   try{
-    const data={...draft};if(!logoReady.value){delete data.logo_image;delete data.logo_revision}
-    apply(await saveStatementSettings(data,subjects[draft.company]))
-    ElMessage.success('对账单设置已保存')
+    if(props.logoOnly)apply(await saveCompanyLogo({logo_image:draft.logo_image,logo_revision:draft.logo_revision},subjects[draft.company]))
+    else {const data={revision:draft.revision,company:draft.company,stamp_image:draft.stamp_image};apply(await saveStatementSettings(data,subjects[draft.company]))}
+    ElMessage.success(settingsTitle.value+'已保存')
     emit('close')
   }catch(e){
     error.value=getLocalizedErrorMessage(e,'设置保存失败，请重新打开后编辑')
@@ -119,7 +118,7 @@ async function canClose(){
   if(saving.value)return false
   if(ready.value&&signature()!==original){
     try{
-      await ElMessageBox.confirm('对账单设置有未保存的修改，确定放弃？','关闭设置',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})
+      await ElMessageBox.confirm(settingsTitle.value+'有未保存的修改，确定放弃？','关闭设置',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})
     }catch{return false}
   }
   return true

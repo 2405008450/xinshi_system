@@ -37,7 +37,7 @@ read_access=require_permission('projects:read')
 write_access=require_permission('projects:write')
 MONTH=re.compile(source.MONTH)
 ROW_FIELDS={'customer_order_no','received_date','received_date_reason','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks'}
-HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','logo_image','tax_included','workload_display'}
+HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','logo_image','tax_included','workload_display','collection_account_choice'}
 
 
 class StatementWorkspace(Base):
@@ -84,10 +84,10 @@ class ImportRequest(BaseModel):
     order_ids:list[UUID]|None=Field(default=None,max_length=2000)
     settlement_scope:StatementScope|None=None
     period_number:int|None=Field(default=None,ge=1)
-    client_name_mode:Literal['full','short']='full'
+    client_name_mode:Literal['full','short','hidden']='full'
     sub_client_display:Literal['hidden','header','column']='header'
     amount_decimals:int=Field(default=2,ge=0,le=6)
-    hidden_columns:list[Literal['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks']]=Field(default_factory=list,max_length=8)
+    hidden_columns:list[Literal['sequence','received_date','project_name','language_pair','workload','unit_price','subtotal','remarks','statement_number','billing_month','tax_label','issue_date','account_information']]=Field(default_factory=list,max_length=13)
     unit_price_decimals:int=Field(default=4,ge=0,le=6)
     subtotal_decimals:int|None=Field(default=None,ge=0,le=6)
     total_decimals:int|None=Field(default=None,ge=0,le=6)
@@ -118,7 +118,7 @@ def generation_key(data):
 class ActionRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
     revision:int=Field(ge=1)
-    action:Literal['set_special_invoice','remove_special_projects','restore_special_projects','set_board_period','set_historical_status','edit_customer_note','accept_pending','set_board_status','create_board','add_billing_period','delete_boards','edit_board','edit_row','edit_document','change_company_subject','sync_customer_notes','rename_board','merge_boards','split_board','move_tasks','schedule_tasks','cancel_pending','reorder_boards','position_board','restore_task','restore_history']
+    action:Literal['select_collection_account','set_special_invoice','remove_special_projects','restore_special_projects','set_board_period','set_historical_status','edit_customer_note','accept_pending','set_board_status','create_board','add_billing_period','delete_boards','edit_board','edit_row','edit_document','change_company_subject','sync_customer_notes','rename_board','merge_boards','split_board','move_tasks','schedule_tasks','cancel_pending','reorder_boards','position_board','restore_task','restore_history']
     data:dict
     confirmed:bool=False
 
@@ -245,7 +245,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
     return tasks,source.direction_statement_rows(rendered,include_members=True) if group_directions else rendered
 
 
-def display_data(payload,board,mode='children',issue_date='',*,group_directions=True):
+def display_data(payload,board,mode='children',issue_date='',*,group_directions=True,include_private=None):
     from statement_presentation import display
     tasks,rendered=display_rows(payload,board,mode,group_directions=group_directions)
     totals={};pending=[]
@@ -263,14 +263,14 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
         from statement_periods import label as period_names,values as period_values
         period_label=period_names(period_values(payload,board))+'（合并账期）'
         for line in rendered:line['periods_merged']=True
-    private_settings=source.private_statement_settings_available()
+    private_settings=(source.private_statement_settings_available() or board.get('company_materials_verified') is True) if include_private is None else include_private
     subject_key=resolve_statement_subject(fields['company'],fields.get('subject_key'))
     company=statement_company_name(fields['company'],subject_key)
     return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
-                hidden_columns=fields.get('hidden_columns',[]),subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
+                hidden_columns=fields.get('hidden_columns',[]),collection_account_choice=fields.get('collection_account_choice'),personal_collection_account=copy.deepcopy(fields.get('personal_collection_account')),subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
                 amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',4),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=fields.get('billing_label') or period_label or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
-                private_settings_available=private_settings,
+                private_settings_available=private_settings,company_materials_verified=board.get('company_materials_verified',False),
                 settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
                 stamp_image=(fields.get('stamp_image') or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included']))
 
@@ -304,11 +304,8 @@ def board_issue_dates(db,row):
 
 
 def without_private_fields(value):
-    if isinstance(value,dict):
-        return {key:without_private_fields(item) for key,item in value.items() if key not in source.PRIVATE_STATEMENT_FIELDS}
-    if isinstance(value,list):
-        return [without_private_fields(item) for item in value]
-    return value
+    from statement_materials import redact_unverified
+    return redact_unverified(value)
 
 
 def scoped_root_ids(db, root_ids, scope):
@@ -501,7 +498,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
         snapshot_board=next(item for item in snapshot['boards'] if item['id']==uid)
         archived.append({'id':uid,'name':board['name'],'status':'void','reason':'删除对账单' if removed else action,
             'settlement_scope':board.get('settlement_scope'),
-            'statement':display_data(snapshot,snapshot_board),'period_number':board.get('period_number') or board.get('status_period_number')})
+            'statement':display_data(snapshot,snapshot_board,include_private=True),'period_number':board.get('period_number') or board.get('status_period_number')})
         if not removed:board['archived_revision']=(row.revision if row else 0)+1
     if archived:
         numbers=statement_number.numbers(db,client_id) if statement_number.ready(db) else {}
@@ -510,6 +507,13 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
             'orders':sorted({line['order_no'] for board in archived for line in board['statement']['rows']})}}
     from statement_subject_sync import apply_defaults
     apply_defaults(db,payload)
+    material_boards=new_ids if '恢复' not in action else set()
+    if generation is not None:
+        material_boards=material_boards|{task['board_id'] for task in generation[2].values() if task.get('board_id')}
+    if material_boards:
+        from statement_materials import translation_boards
+        material_changes=translation_boards(db,payload,material_boards)
+        changes={**changes,'company_materials':material_changes}
     ids=[board['id'] for board in payload['boards']]
     if len(ids)!=len(set(ids)) or not 0<=len(ids)<=12:raise HTTPException(422,'对账单最多12份，编号不能重复')
     if len(payload['tasks'])>10000:raise HTTPException(422,'客户编排最多保留10000项项目，请缩小导入范围')
@@ -544,7 +548,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
             if board['id'] in board_ids and board.get('status')!='void' and not board.get('active_history_id'):board['active_history_id']=str(history_uid)
         documents = [{
             'id':board['id'], 'name':board['name'],
-            'statement':{**display_data(generation_payload,{**board,'overrides':{}},mode),
+            'statement':{**display_data(generation_payload,{**board,'overrides':{}},mode,include_private=True),
                          'statement_number':numbers.get(board['id'])},
         } for board in payload['boards'] if board['id'] in board_ids]
         orders = sorted({line['order_no'] for task in selected.values() for line in task['rows']})
@@ -1308,7 +1312,7 @@ def edit_document(payload,data,mode):
 @router.post('/{client_id}/actions')
 def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(write_access),settlement_scope:StatementScope|None=None):
     if not request.confirmed:raise HTTPException(422,'请在弹窗确认后应用修改')
-    content_action=request.action in ('set_historical_status','edit_customer_note','edit_document','edit_row','edit_board','change_company_subject','sync_customer_notes','restore_task','restore_history')
+    content_action=request.action in ('select_collection_account','set_historical_status','edit_customer_note','edit_document','edit_row','edit_board','change_company_subject','sync_customer_notes','restore_task','restore_history')
     if content_action:
         preliminary=workspace(db,client_id)
         lock_clients=access.content_clients(client_id,preliminary.payload if preliminary else empty_payload())
@@ -1337,7 +1341,14 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
     if content_action:
         access.require(db,user,access.content_clients(client_id,payload),'edit_content')
     changes={};label=request.action
-    if request.action=='set_special_invoice':
+    if request.action=='select_collection_account':
+        from statement_collection_accounts import snapshot
+        board=board_by_id(payload,data.get('board_id'))
+        if board.get('status')=='void':raise HTTPException(422,'废除对账单不能修改收款信息')
+        choice=data.get('choice');value=snapshot(db,choice)
+        changes={'before':copy.deepcopy(board['fields'].get('personal_collection_account')),'after':value}
+        board['fields'].update(collection_account_choice=choice,personal_collection_account=value);label='选择个人收款信息'
+    elif request.action=='set_special_invoice':
         board=board_by_id(payload,data.get('board_id'))
         if board.get('settlement_scope')!='special' or board.get('status')=='void':raise HTTPException(422,'请选择有效特殊结算对账单')
         status=data.get('status');proofs=data.get('proofs','')
@@ -1467,7 +1478,7 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
         values={'company':company,'subject_key':subject_key}
         settings, _ = source.statement_company_settings(db,subject_key)
         if not settings or not all(getattr(settings,key) for key in source.PAYMENT_ACCOUNT_FIELDS):
-            raise HTTPException(422,'请先在「财务管理 → 设置 → 对账单设置 · 笔译」完整维护此主体的收款账户')
+            raise HTTPException(422,'请先在「财务管理 → 设置 → 收款账户管理 → 公司账户信息」完整维护此主体的收款账户')
         values.update({key:getattr(settings,key) for key in source.PRIVATE_STATEMENT_FIELDS})
         changes={key:{'before':fields.get(key),'after':value} for key,value in values.items() if fields.get(key)!=value}
         if not changes:
@@ -1600,6 +1611,10 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
                     else:board['fields'].pop(key,None)
         label='恢复历史版本';changes={'restored_before_revision':history.revision}
         access.require(db,user,access.content_clients(client_id,payload),'edit_content')
+    if request.action in ('edit_board','edit_document') and 'collection_account_choice' in data.get('fields',{}):
+        from statement_collection_accounts import snapshot
+        board=board_by_id(payload,data.get('board_id'))
+        board['fields']['personal_collection_account']=snapshot(db,data['fields']['collection_account_choice'])
     if request.action in ('edit_board','edit_document') and data.get('fields',{}).get('company'):
         board=board_by_id(payload,data.get('board_id'))
         if board.get('settlement_scope')!='special':
@@ -1854,7 +1869,7 @@ def history_entry(client_id:UUID,history_id:UUID,db=Depends(get_db),user=Depends
 
 
 @router.get('/{client_id}/excel')
-def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400)):
+def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short','hidden']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)
@@ -1887,7 +1902,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
 
 
 @router.get('/{client_id}/pdf')
-def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400)):
+def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,client_name_mode:Literal['full','short','hidden']|None=None,sub_client_display:Literal['hidden','header','column']|None=None,amount_decimals:int|None=Query(None,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int|None=Query(None,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400)):
     row=workspace(db,client_id)
     if not row:raise HTTPException(404,'对账单不存在')
     check_revision(row,revision)

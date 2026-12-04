@@ -12,6 +12,8 @@ import interpretation_settlement_settings as service
 
 def seed(environment,monkeypatch):
     db,(actor,*_)=environment
+    from tests.statement_materials_support import configure
+    configure(db)
     monkeypatch.setattr(finance,'user_has_permission',lambda *_:True)
     client=Client(id=uuid4(),client_code='CL-ORAL-SETTINGS',client_name='测试客户',client_short_name='客户')
     db.add(client);db.flush()

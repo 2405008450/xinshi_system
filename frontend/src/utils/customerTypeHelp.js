@@ -1,4 +1,4 @@
-import { CUSTOMER_TYPE_GUIDANCE, CUSTOMER_TYPE_RELATIONS } from './customerTypes'
+import { CUSTOMER_TYPE_GUIDANCE, CUSTOMER_TYPE_RELATIONS } from './customerTypes.js'
 
 export const customerTypeHelp = {
   id: 'customer-type-options', group: '客户资料', title: '客户类型的选项区别与关联',
