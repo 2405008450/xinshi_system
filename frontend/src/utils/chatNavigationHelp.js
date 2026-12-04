@@ -1,3 +1,4 @@
+import {chatRecoveryWindowHelp} from './dec05RegressionHelp.js'
 import {savedChatHelp,imageCopyHelp,headerHelp} from './dec02AfternoonHelp.js'
 import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp} from './dec02HelpContent.js'
 import {morningProjectContextHelp} from './dec02MorningHelp.js'
@@ -109,3 +110,5 @@ chatNavigationHelpSections.push({id:'chat-direct-unread-badge',group:'消息与�
 chatNavigationHelpSections.push({id:'chat-private-list-search-scope',group:'入口与目录',title:'群聊与私聊的列表位置、搜索范围',images:[{src:'/help/20261204/chat-private-keeps-groups.png',alt:'私聊与中间近期群聊同时显示',caption:'选中私聊时，中间群聊保留且未选中的卡片为白底（演示数据）'},{src:'/help/20261204/chat-private-group-selected.png',alt:'仅选中的群聊显示底色',caption:'私聊列表仍在左侧，只有当前选中的群聊带选中底色（演示数据）'},{src:'/help/20261203/chat-private-search-scope.png',alt:'群聊私聊聊天记录的搜索范围',caption:'搜索下拉依次为群聊、私聊、聊天记录（演示数据）'}],paragraphs:['选择私聊后，私聊列表固定显示在左侧标签下；采用中间列表布局时，近期群聊仍保留在中间，不受私聊关键词筛选影响。选中私聊时，未选中的群聊为白底；只有当前选中的群聊显示选中底色，置顶、收藏或普通未读不会让其他群聊染色。中间可直接打开群聊，左侧私聊浏览仍保留。近期群聊只显示群聊。','搜索范围依次提供群聊、私聊、聊天记录；选择群聊或私聊时同步切换对应标签。群聊搜索不混入私聊，私聊搜索不混入群聊。关键词继续支持空格分词 AND 搜索，清空后恢复当前范围。']})
 
 chatNavigationHelpSections.push({id:'chat-project-entry-count',group:'入口与目录',title:'近期群聊数量与标注项目操作入口',images:[{src:'/help/20261204/chat-count-project-menu.jpg',alt:'近期群聊数量和标注项目菜单',caption:'标签下显示总数，右上角四宫格展开标注项目操作（实际组件、演示数据）'}],paragraphs:['近期群聊标签下显示当前列表的会话总数，随筛选、置顶及取消置顶同步变化。私聊旁的中间群聊列表采用同一规则。','标注项目会话右上角四宫格提供项目编辑、项目进度、资源需求、技术需求、试标试采管理和 AI 分析；关联标注项目的讨论群也可识别该入口。具体操作依照当前账号权限显示，无查看权限时入口禁用并说明原因。']})
+
+chatNavigationHelpSections.push(chatRecoveryWindowHelp)

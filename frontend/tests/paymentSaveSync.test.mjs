@@ -54,7 +54,7 @@ test('关联付款保存同步价格窗口与项目表单，并保留未保存�
     paymentConfirmationInput:value=>value,documentParent:ref({paymentConfirmation:previous}),localPaymentParent:ref(null),paymentConfirmationForm,
     rebaseEditorAfterLibrary:async()=>{},loadPaymentSummary:async()=>{},emit(){},getLocalizedErrorMessage:e=>e.message}
   vm.createContext(ctx)
-  vm.runInContext(finance.slice(finance.indexOf('async function onLinkedPaymentSaved('),finance.indexOf('watch(()=>[filters.projectStatus')),ctx)
+  vm.runInContext(finance.slice(finance.indexOf('async function onLinkedPaymentSaved('),finance.indexOf('watch(()=>JSON.stringify([filters.projectStatus')),ctx)
   await ctx.onLinkedPaymentSaved({confirmation:current})
   assert.equal(editor.value.paymentConfirmation.revision,2)
   assert.equal(ctx.documentParent.value.paymentConfirmation.fullPaymentAmount,500)

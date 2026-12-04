@@ -92,6 +92,7 @@
 </template>
 
 <script setup>
+import CollapsibleHint from './CollapsibleHint.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'

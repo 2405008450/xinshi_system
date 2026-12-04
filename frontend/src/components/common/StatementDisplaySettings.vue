@@ -1,8 +1,7 @@
 <template>
-  <el-popover v-model:visible="visible" trigger="click" placement="bottom-end" :width="'min(640px, calc(100vw - 32px))'">
+  <el-popover v-model:visible="visible" title="显示设置" trigger="click" placement="bottom-end" :width="'min(640px, calc(100vw - 32px))'">
     <template #reference><el-button>显示设置</el-button></template>
     <div class="statement-display-settings" data-auto-draft="off">
-      <div class="display-heading"><strong>显示设置</strong><el-button link @click="visible=false">关闭</el-button></div>
       <div class="display-content">
         <AppForm :model="modelValue" label-position="top" data-auto-draft="off">
           <div class="display-grid">
@@ -31,4 +30,4 @@ const labels=computed(()=>({sequence:'序号',received_date:props.module==='inte
 function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:value})}
 function toggle(key,show){const hidden=new Set(props.modelValue.hiddenColumns||[]);show?hidden.delete(key):hidden.add(key);update('hiddenColumns',[...hidden])}
 </script>
-<style scoped>.display-heading{display:flex;align-items:center;justify-content:space-between}.display-content{max-height:min(560px,calc(100vh - 180px));overflow:auto}.display-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}.display-grid :deep(.el-select){width:100%}.column-options{display:flex;gap:0 12px;flex-wrap:wrap}.column-options .el-checkbox{margin:0}p{font-size:12px;color:var(--el-text-color-secondary)}@media(max-width:480px){.display-grid{grid-template-columns:1fr}}</style>
+<style scoped>.display-content{max-height:min(560px,calc(100vh - 180px));overflow:auto}.display-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}.display-grid :deep(.el-select){width:100%}.column-options{display:flex;gap:0 12px;flex-wrap:wrap}.column-options .el-checkbox{margin:0}p{font-size:12px;color:var(--el-text-color-secondary)}@media(max-width:480px){.display-grid{grid-template-columns:1fr}}</style>

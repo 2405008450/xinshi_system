@@ -1,3 +1,4 @@
+import {dec05RegressionHelp} from './dec05RegressionHelp.js'
 import {dec02AfternoonModuleHelp} from './dec02AfternoonHelp.js'
 import {interpretationFreshStatusHelp} from './dec04AfternoonHelp.js'
 import {alignedModuleHelp} from './financeAlignedHelp.js'
@@ -65,5 +66,5 @@ export function buildModuleHelp(path,title,context={}){
  if(/口译/.test(currentTitle)&&!/interpretation/.test(path))sections.push(interpreterPricingHelpSection)
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(recruitmentSalaryHelpSection)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
- return [windowGeometryHelp,...(/interpretation|口译/.test(path+currentTitle)?[interpretationFreshStatusHelp]:[]),...(/translation|interpretation|annotation|recruitment|clients|consultations|subsidiary-clients/.test(path)?[customerTypeHelp]:[]),aiFileHelp,...(/translation|interpretation|annotation|recruitment|project/.test(path)||/笔译|口译|标注|招聘/.test(currentTitle)?[projectDateHelp]:[]),filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
+ return [windowGeometryHelp,...dec05RegressionHelp(path,currentTitle),...(/interpretation|口译/.test(path+currentTitle)?[interpretationFreshStatusHelp]:[]),...(/translation|interpretation|annotation|recruitment|clients|consultations|subsidiary-clients/.test(path)?[customerTypeHelp]:[]),aiFileHelp,...(/translation|interpretation|annotation|recruitment|project/.test(path)||/笔译|口译|标注|招聘/.test(currentTitle)?[projectDateHelp]:[]),filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
 }

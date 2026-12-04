@@ -267,7 +267,8 @@ function start() {
     }),
     subscribe('foreground', () => {
       if (initialTimer !== undefined) return
-      if (Date.now() - lastSuccessfulRefresh >= SESSION_FULL_CALIBRATION_MS) void refresh()
+      if (controller) void refresh({ force: true, immediate: true })
+      else if (Date.now() - lastSuccessfulRefresh >= SESSION_FULL_CALIBRATION_MS) void refresh()
       else if (pendingSessions.size) void updateScheduler.schedule()
     }),
   ]

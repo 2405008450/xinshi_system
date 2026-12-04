@@ -105,6 +105,7 @@
   </span>
 </template>
 <script setup>
+import CollapsibleHint from './CollapsibleHint.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'

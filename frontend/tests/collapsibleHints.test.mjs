@@ -30,7 +30,8 @@ test('全系统已接入提示的模板可解析；分支条件仍保留在折�
    if(node.type===1&&node.tag==='CollapsibleHint'){
     hints++
     assert.ok(source.includes("import CollapsibleHint from"),file.pathname)
-    assert.ok(!node.children.some(child=>child.type===1&&child.props?.some(p=>p.type===7&&['if','else','else-if','for','show'].includes(p.name))),file.pathname+' 条件必须保留在外层')
+    // 循环生成说明条目是合法内容；业务条件必须保留在提示组件外层。
+    assert.ok(!node.children.some(child=>child.type===1&&child.props?.some(p=>p.type===7&&['if','else','else-if','show'].includes(p.name))),file.pathname+' 条件必须保留在外层')
    }
    for(const child of node.children||[])visit(child)
   }
