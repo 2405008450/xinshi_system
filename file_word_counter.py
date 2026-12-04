@@ -1,4 +1,5 @@
 from __future__ import annotations
+from functools import lru_cache
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -105,7 +106,7 @@ class TextMetrics:
     def quote_counts(self) -> dict[str, int]:
         return {field: int(getattr(self, field, 0)) for field in QUOTE_COUNT_FIELDS}
 
-def _count_text(text: str) -> TextMetrics:
+def _count_text(text: str, *, include_candidate_chars: bool = True) -> TextMetrics:
     content = text or ""
     counts = {field: 0 for field in SCRIPT_COUNT_FIELDS}
     index = 0
@@ -142,12 +143,16 @@ def _count_text(text: str) -> TextMetrics:
                 and not any(c in "«»—–•·()[]{}\"'“”‘’" for c in token)):
             counts["other_count"] += 1
     word_count = sum(counts.values())
-    cjk_char_count_no_spaces, cjk_char_count_with_spaces = _count_cjk_candidate_characters(content)
-    latin_char_count_no_spaces, latin_char_count_with_spaces = _count_latin_candidate_characters(content)
+    if include_candidate_chars:
+        cjk_char_count_no_spaces, cjk_char_count_with_spaces = _count_cjk_candidate_characters(content)
+        latin_char_count_no_spaces, latin_char_count_with_spaces = _count_latin_candidate_characters(content)
+    else:
+        cjk_char_count_no_spaces = cjk_char_count_with_spaces = 0
+        latin_char_count_no_spaces = latin_char_count_with_spaces = 0
     return TextMetrics(
         word_count=word_count,
-        non_space_chars=sum(1 for char in text or "" if not char.isspace()),
-        raw_chars=len(text or ""),
+        non_space_chars=sum(1 for char in content if not char.isspace()),
+        raw_chars=len(content),
         cjk_char_count_no_spaces=cjk_char_count_no_spaces,
         cjk_char_count_with_spaces=cjk_char_count_with_spaces,
         latin_char_count_no_spaces=latin_char_count_no_spaces,
@@ -347,8 +352,11 @@ def _token_count_field(token: str) -> str:
             return script_field
     return "other_count"
 
+@lru_cache(maxsize=2048)
 def _letter_script(char: str) -> str:
     code = ord(char)
+    if (0x41 <= code <= 0x5A) or (0x61 <= code <= 0x7A):
+        return "latin"
     name = unicodedata.name(char, "")
     if "LATIN" in name:
         return "latin"

@@ -21,13 +21,17 @@ export function uploadDocumentCount(files, signal) {
   })
 }
 
+export const cancelDocumentCount = (id) =>
+  api.post('/document-word-count/jobs/' + id + '/cancel', null, { timeout: 10000 })
+
 export async function waitForDocumentCount(id, signal, onProgress) {
   while (!signal.aborted) {
     const job = await api.get('/document-word-count/jobs/' + id, { signal })
     onProgress?.(job)
-    if (job.status === 'completed' || job.status === 'failed') return job.files || []
+    if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') return job.files || []
     await new Promise(resolve => setTimeout(resolve, 800))
   }
+  cancelDocumentCount(id).catch(() => {})
   return []
 }
 

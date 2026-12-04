@@ -1,0 +1,422 @@
+"""笔译项目与 AI 平台对接，共享文件只读访问。"""
+from __future__ import annotations
+import ntpath
+from datetime import datetime
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+from uuid import UUID
+from typing import Literal
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+from ai_translation_platform_client import AIPlatformError, get_ai_translation_platform_client
+from bounded_file_io import shared_file_io
+from business_time import BUSINESS_TIMEZONE, business_iso
+from database import get_db
+from models import AppUser, ProjectFile, TranslationProject
+from path_security import validate_managed_path
+from project_file_service import collect_source_file_names, _is_reparse_point
+from routers.auth import get_current_user, require_module_access
+from translation_ai_sync_languages import parse_language_pair, supported_languages, resolve_language
+from translation_ai_sync_models import TranslationProjectAiSync
+
+router = APIRouter(prefix="/translation-projects", tags=["translation-ai-sync"], dependencies=[Depends(require_module_access("projects:read", "projects:write"))])
+get_client = get_ai_translation_platform_client
+MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_TOTAL_BYTES = 500 * 1024 * 1024
+MAX_FILES = 50
+_tasks = {}
+_task_lock = Lock()
+
+
+def _missing_table(error):
+    code = getattr(error.orig, "pgcode", None) or getattr(error.orig, "sqlstate", None)
+    return code == "42P01" or ("no such table" in str(error.orig).lower() and "translation_project_ai_sync" in str(error.orig).lower())
+
+
+def _binding(db, project_id, *, required=False):
+    try:
+        with db.begin_nested():
+            return db.query(TranslationProjectAiSync).filter_by(translation_project_id=project_id).first()
+    except DBAPIError as error:
+        if not _missing_table(error):
+            raise
+        if required:
+            raise HTTPException(503, "AI 平台同步表尚未迁移，请联系管理员显式执行迁移后重试") from error
+        return None
+
+
+def binding_payload(binding, client):
+    if binding is None:
+        return None
+    return {"id": str(binding.id), "translation_project_id": str(binding.translation_project_id),
+            "ai_project_id": str(binding.ai_project_id), "ai_project_name": binding.ai_project_name,
+            "source_language": binding.source_language, "target_language": binding.target_language,
+            "sync_status": binding.sync_status, "last_sync_error": binding.last_sync_error,
+            "last_synced_at": business_iso(binding.last_synced_at), "created_at": business_iso(binding.created_at),
+            "updated_at": business_iso(binding.updated_at), "ai_project_url": client.project_url(binding.ai_project_id)}
+
+
+def attach_ai_sync_summaries(db, projects):
+    """单次批量读取，缺表时仅回滚保存点，不中止列表事务。"""
+    if not projects:
+        return projects
+    bindings = {}
+    try:
+        with db.begin_nested():
+            rows = db.query(TranslationProjectAiSync).filter(TranslationProjectAiSync.translation_project_id.in_([item.id for item in projects])).all()
+            bindings = {row.translation_project_id: row for row in rows}
+    except DBAPIError as error:
+        if not _missing_table(error):
+            raise
+    client = get_client()
+    for project in projects:
+        row = bindings.get(project.id)
+        project.ai_sync = {"synced": row is not None, "ai_project_id": str(row.ai_project_id) if row else None,
+                           "ai_project_url": client.project_url(row.ai_project_id) if row else None,
+                           "sync_status": row.sync_status if row else None,
+                           "last_synced_at": business_iso(row.last_synced_at) if row else None}
+    return projects
+
+
+def _project(db, project_id, lock=False):
+    query = db.query(TranslationProject).filter_by(id=project_id)
+    if lock:
+        query = query.with_for_update()
+    project = query.first()
+    if project is None:
+        raise HTTPException(404, "笔译项目不存在")
+    return project
+
+
+def _defaults(project):
+    languages = parse_language_pair(project.language_pair or "")
+    name = f"[{project.order_no}] {project.project_name}"
+    return {**languages, "default_name": name, "name": name,
+            # 笔译截止时间现有字段按业务本地 UTC+8 保存。
+            "deadline": business_iso(project.customer_deadline_time), "access_level": "team",
+            "translation_guidelines": "\n\n".join(f"{label}：{value.strip()}" for label, value in [
+                ("客户专业要求", project.customer_requirement_professional), ("客户特殊要求", project.customer_requirement_special)] if value and value.strip())}
+
+
+class ProjectOptions(BaseModel):
+    name: str | None = Field(None, max_length=255)
+    source_language: str | None = None
+    target_language: str | None = None
+    deadline: datetime | None = None
+    access_level: Literal["team", "private", "public"] = "team"
+    workflow_template_id: str | None = None
+    translation_guidelines: str | None = None
+
+
+class UncUpload(BaseModel):
+    file_names: list[str] = Field(default_factory=list, max_length=MAX_FILES)
+    files: list[str | dict] = Field(default_factory=list, max_length=MAX_FILES)
+    project_options: ProjectOptions = Field(default_factory=ProjectOptions)
+    threshold: float = Field(0.6, ge=0, le=1)
+    collection_ids: list[UUID] = Field(default_factory=list)
+    term_base_id: UUID | None = None
+    source_language: str | None = None
+    target_language: str | None = None
+    target_languages: list[str] = Field(default_factory=list)
+    document_parse_mode: str = "full"
+
+
+def _call(method, *args, **kwargs):
+    try:
+        return method(*args, **kwargs)
+    except AIPlatformError as error:
+        raise HTTPException(error.status_code if error.status_code in {400, 404, 409, 413, 422, 429, 503, 504} else 502, error.message) from error
+
+
+def _ensure_configured(client):
+    status = client.configuration_status()
+    if not status.get("configured"):
+        raise HTTPException(503, status.get("message") or "AI 翻译平台尚未配置")
+
+
+def _sync(db, project, options, user, client, *, update_existing=True):
+    _ensure_configured(client)
+    binding = _binding(db, project.id, required=True)
+    if binding is not None and not update_existing:
+        return binding, None
+    defaults = _defaults(project)
+    payload = {key: defaults.get(key) for key in ("name", "source_language", "target_language", "deadline", "access_level", "translation_guidelines")}
+    payload.update(options.model_dump(exclude_unset=True))
+    if not payload.get("name") or not payload["name"].strip():
+        raise HTTPException(422, "项目名称不能为空")
+    payload["name"] = payload["name"].strip()
+    if len(payload["name"]) > 255:
+        raise HTTPException(422, "AI 平台项目名称不能超过 255 个字符")
+    if isinstance(payload.get("deadline"), datetime):
+        payload["deadline"] = business_iso(payload["deadline"])
+    if binding is None:
+        if not payload.get("source_language") or not payload.get("target_language"):
+            raise HTTPException(422, "无法自动识别项目语言对，请先选择源语种和目标语种")
+        for key in ("source_language", "target_language"):
+            payload[key] = resolve_language(payload[key])
+            if not payload[key]:
+                raise HTTPException(422, "请选择 AI 平台支持的源语种和目标语种")
+        if payload["source_language"] == payload["target_language"]:
+            raise HTTPException(422, "源语种与目标语种不能相同")
+        if not payload.get("workflow_template_id"):
+            templates_payload = _call(client.list_workflow_templates)
+            templates = templates_payload.get("items", []) if isinstance(templates_payload, dict) else (templates_payload if isinstance(templates_payload, list) else [])
+            template_ids = [item.get("id") for item in templates if isinstance(item, dict) and item.get("id")]
+            for preferred in ("translate_review", "translate"):
+                if preferred in template_ids:
+                    payload["workflow_template_id"] = preferred
+                    break
+            else:
+                if template_ids:
+                    payload["workflow_template_id"] = template_ids[0]
+        remote = _call(client.create_project, {key: value for key, value in payload.items() if key != "translation_guidelines"})
+        binding = TranslationProjectAiSync(translation_project_id=project.id, ai_project_id=UUID(str(remote["id"])),
+            ai_project_name=payload["name"], source_language=payload["source_language"], target_language=payload["target_language"],
+            last_synced_by=user.id, last_synced_at=datetime.now(BUSINESS_TIMEZONE), sync_status="synced")
+        db.add(binding)
+        # 远端创建成功立即保存映射，规范同步失败也不会重复建项。
+        db.commit()
+    try:
+        update = {key: value for key, value in payload.items() if key in {"name", "deadline", "access_level", "translation_guidelines"}}
+        remote = _call(client.update_project, binding.ai_project_id, update)
+        binding.ai_project_name = payload["name"]
+        binding.sync_status = "synced"
+        binding.last_sync_error = None
+        binding.last_synced_at = datetime.now(BUSINESS_TIMEZONE)
+        binding.last_synced_by = user.id
+        db.commit()
+        return binding, remote
+    except HTTPException as error:
+        binding.sync_status = "error"
+        binding.last_sync_error = str(error.detail)
+        db.commit()
+        raise
+
+
+def _source_paths(db, project):
+    return list(dict.fromkeys(value for value in [project.network_file_path, *[row.storage_path for row in
+        db.query(ProjectFile).filter_by(translation_project_id=project.id).all()]] if value))
+
+
+def _assert_plain_unc_path(value):
+    normalized = validate_managed_path(value)
+    if not normalized or not normalized.startswith("\\\\"):
+        raise ValueError("仅支持企业白名单内的 UNC 共享路径")
+    drive, tail = ntpath.splitdrive(normalized)
+    current = drive
+    for segment in [part for part in tail.split("\\") if part]:
+        current = ntpath.join(current, segment)
+        if _is_reparse_point(Path(current)):
+            raise ValueError("共享路径及其父目录不能使用符号链接或目录联接")
+    return normalized
+
+
+def _enumerate_files(paths):
+    files, errors, seen = [], [], set()
+    for raw in paths:
+        try:
+            normalized = validate_managed_path(raw)
+            if not normalized or not normalized.startswith("\\\\"):
+                raise ValueError("仅支持企业白名单内的 UNC 共享路径")
+            normalized = _assert_plain_unc_path(normalized)
+            path = Path(normalized)
+            names = collect_source_file_names(path)
+            is_file = path.is_file()
+            for name in names:
+                candidate = validate_managed_path(normalized if is_file else ntpath.join(normalized, name))
+                if candidate.casefold() in seen:
+                    continue
+                seen.add(candidate.casefold())
+                if _is_reparse_point(Path(candidate)):
+                    continue
+                size = Path(candidate).stat().st_size
+                files.append({"name": name, "path": candidate, "size": size, "selectable": size <= MAX_FILE_BYTES,
+                              "reason": "单个文件不能超过 100 MB" if size > MAX_FILE_BYTES else ""})
+        except (ValueError, OSError) as error:
+            errors.append(str(error))
+    return {"files": files, "errors": errors}
+
+
+def _read_unc_files(paths, selections):
+    listing = _enumerate_files(paths)
+    selected, total = [], 0
+    for selection in selections:
+        raw = (selection.get("path") or selection.get("name")) if isinstance(selection, dict) else selection
+        if not isinstance(raw, str) or not raw:
+            raise ValueError("请选择有效的共享文件")
+        # 只允许当前项目服务端重新枚举的候选，禁止读取其他项目文件。
+        if "\\" in raw or "/" in raw:
+            normalized = validate_managed_path(raw)
+            matches = [item for item in listing["files"] if item["path"].casefold() == (normalized or "").casefold()]
+        else:
+            if ntpath.basename(raw) != raw or raw in {".", ".."}:
+                raise ValueError("文件名不能包含路径穿越")
+            matches = [item for item in listing["files"] if item["name"] == raw]
+        if len(matches) != 1 or not matches[0]["selectable"]:
+            raise ValueError("所选文件不存在、重名或不属于当前项目的可用共享文件")
+        item = matches[0]
+        path = Path(_assert_plain_unc_path(item["path"]))
+        if _is_reparse_point(path) or not path.is_file():
+            raise ValueError("共享文件不能使用符号链接或目录联接")
+        with path.open("rb") as stream:
+            content = stream.read(MAX_FILE_BYTES + 1)
+        total += len(content)
+        if len(content) > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
+            raise ValueError("文件大小超过上传限制")
+        selected.append((item["name"], content, "application/octet-stream"))
+    return selected
+
+
+def _items(value):
+    if isinstance(value, list):
+        return value
+    return value.get("items", value.get("templates", value.get("collections", value.get("term_bases", [])))) if isinstance(value, dict) else []
+
+
+def _upload_params(db, project, settings, params):
+    defaults = _defaults(project)
+    binding = _binding(db, project.id)
+    source = params.get("source_language") or (binding.source_language if binding else settings.source_language or defaults.get("source_language"))
+    targets = params.get("target_languages") or [params.get("target_language") or (binding.target_language if binding else settings.target_language or defaults.get("target_language"))]
+    source = resolve_language(source or "")
+    targets = list(dict.fromkeys(resolve_language(value or "") for value in targets))
+    if not source or not targets or None in targets or source in targets:
+        raise HTTPException(422, "请选择有效且不同的源语种和目标语种")
+    if len(targets) > 1 and (params.get("collection_ids") or params.get("term_base_id")):
+        raise HTTPException(422, "多目标语种上传不能绑定单一语言对的记忆库或术语库")
+    if binding is None:
+        settings.source_language = source
+        settings.target_language = targets[0]
+        settings.__pydantic_fields_set__.update({"source_language", "target_language"})
+    params.update(source_language=source, target_language=targets[0], target_languages=targets)
+    return params
+
+
+def _record_task(task, project_id, binding):
+    task_id = task.get("task_id")
+    if task_id:
+        with _task_lock:
+            now = monotonic()
+            for key, value in list(_tasks.items()):
+                if value[2] < now:
+                    _tasks.pop(key, None)
+            if len(_tasks) >= 2000:
+                _tasks.pop(next(iter(_tasks)))
+            _tasks[str(task_id)] = (project_id, binding.ai_project_id, now + 86400)
+
+
+@router.get("/ai-sync/options")
+def options(client=Depends(get_client)):
+    status = client.configuration_status()
+    result = {"configured": status.get("configured", False), "configuration_message": status.get("message"),
+              "available": False, "message": status.get("message"), "languages": supported_languages(),
+              "workflow_templates": [], "collections": [], "term_bases": [], "upload_capabilities": {}}
+    if not result["configured"]:
+        return result
+    try:
+        result.update(workflow_templates=_items(client.list_workflow_templates()), collections=_items(client.list_memory_collections()),
+                      term_bases=_items(client.list_term_bases()), upload_capabilities=client.upload_capabilities(), available=True, message=None)
+    except AIPlatformError as error:
+        result["message"] = error.message
+    return result
+
+
+@router.get("/ai-sync/import-tasks/{task_id}")
+def import_task(task_id: str, db: Session = Depends(get_db), client=Depends(get_client)):
+    _ensure_configured(client)
+    with _task_lock:
+        owner = _tasks.get(task_id)
+    if not owner or owner[2] < monotonic():
+        raise HTTPException(404, "导入任务不属于本系统或已过期；服务重启后请前往 AI 平台查看")
+    binding = _binding(db, owner[0])
+    if not binding or binding.ai_project_id != owner[1]:
+        raise HTTPException(404, "导入任务关联已解除")
+    return _call(client.get_import_task, task_id)
+
+
+@router.get("/{project_id}/ai-sync")
+async def sync_status(project_id: UUID, db: Session = Depends(get_db), client=Depends(get_client)):
+    project = _project(db, project_id)
+    binding = _binding(db, project_id)
+    try:
+        listing = await shared_file_io.run(_enumerate_files, _source_paths(db, project))
+    except HTTPException as error:
+        listing = {"files": [], "errors": [str(error.detail)]}
+    result = {"binding": binding_payload(binding, client), "defaults": _defaults(project), "unc_files": listing["files"],
+              "unc_errors": listing["errors"], "remote_project": None, "remote_error": None}
+    if binding:
+        try:
+            result["remote_project"] = await run_in_threadpool(client.get_project, binding.ai_project_id)
+        except AIPlatformError as error:
+            result["remote_error"] = error.message
+    return result
+
+
+@router.post("/{project_id}/ai-sync/project")
+def sync_project(project_id: UUID, payload: ProjectOptions, db: Session = Depends(get_db),
+                 user: AppUser = Depends(get_current_user), client=Depends(get_client)):
+    binding, remote = _sync(db, _project(db, project_id, lock=True), payload, user, client)
+    return {"binding": binding_payload(binding, client), "remote_project": remote}
+
+
+@router.post("/{project_id}/ai-sync/upload")
+async def upload_local(project_id: UUID, files: list[UploadFile] = File(...), project_options: str = Form("{}"),
+                       threshold: float = Form(0.6, ge=0, le=1), collection_ids: list[UUID] = Form([]),
+                       term_base_id: UUID | None = Form(None), source_language: str | None = Form(None),
+                       target_language: str | None = Form(None), target_languages: list[str] = Form([]),
+                       document_parse_mode: str = Form("full"), db: Session = Depends(get_db),
+                       user: AppUser = Depends(get_current_user), client=Depends(get_client)):
+    try:
+        settings = ProjectOptions.model_validate_json(project_options)
+    except ValueError as error:
+        raise HTTPException(422, "项目参数格式不正确") from error
+    if not files or len(files) > MAX_FILES:
+        raise HTTPException(422, "每次请选择 1 至 50 个文件")
+    uploaded, total = [], 0
+    for file in files:
+        content = await file.read(MAX_FILE_BYTES + 1)
+        total += len(content)
+        if len(content) > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
+            raise HTTPException(413, "单文件不能超过 100 MB，单次上传不能超过 500 MB")
+        uploaded.append((ntpath.basename(file.filename or "source.txt"), content, file.content_type or "application/octet-stream"))
+    project = _project(db, project_id, lock=True)
+    params = _upload_params(db, project, settings, dict(threshold=threshold, collection_ids=collection_ids,
+        term_base_id=term_base_id, source_language=source_language, target_language=target_language,
+        target_languages=target_languages, document_parse_mode=document_parse_mode))
+    binding, _ = await run_in_threadpool(_sync, db, project, settings, user, client, update_existing=False)
+    task = await run_in_threadpool(_call, client.upload_source_documents, binding.ai_project_id, uploaded, **params)
+    _record_task(task, project_id, binding)
+    return {**task, "binding": binding_payload(binding, client)}
+
+
+@router.post("/{project_id}/ai-sync/upload-unc")
+async def upload_unc(project_id: UUID, payload: UncUpload, db: Session = Depends(get_db),
+                     user: AppUser = Depends(get_current_user), client=Depends(get_client)):
+    project = _project(db, project_id, lock=True)
+    selections = payload.files or payload.file_names
+    if not selections or len(selections) > MAX_FILES:
+        raise HTTPException(422, "每次请选择 1 至 50 个共享文件")
+    try:
+        uploaded = await shared_file_io.run(_read_unc_files, _source_paths(db, project), selections)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    params = _upload_params(db, project, payload.project_options,
+        payload.model_dump(exclude={"files", "file_names", "project_options"}))
+    binding, _ = await run_in_threadpool(_sync, db, project, payload.project_options, user, client, update_existing=False)
+    task = await run_in_threadpool(_call, client.upload_source_documents, binding.ai_project_id, uploaded, **params)
+    _record_task(task, project_id, binding)
+    return {**task, "binding": binding_payload(binding, client)}
+
+
+@router.delete("/{project_id}/ai-sync/binding")
+def unbind(project_id: UUID, db: Session = Depends(get_db)):
+    _project(db, project_id, lock=True)
+    binding = _binding(db, project_id, required=True)
+    if binding:
+        db.delete(binding)
+        db.commit()
+    return {"unbound": True}

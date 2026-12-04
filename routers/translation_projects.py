@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, DatabaseError
 
 from database import get_db
+from routers.translation_ai_sync import attach_ai_sync_summaries
 from crud import (
     count_translation_projects, get_translation_project, get_translation_project_by_no, get_translation_projects,
     create_translation_project, update_translation_project, delete_translation_project, get_client
@@ -379,6 +380,7 @@ def read_project_page(
         field_filters=_field_filters(field_filters),
     )
     items = get_translation_projects(db, skip=skip, limit=limit, sort=sort, **filters)
+    attach_ai_sync_summaries(db, items)
     return {
         "items": items,
         "total": resolve_page_total(
@@ -435,7 +437,7 @@ def read_projects(
         field_filters=_field_filters(field_filters),
         sort=sort,
     )
-    return projects
+    return attach_ai_sync_summaries(db, projects)
 
 
 @router.get("/export")

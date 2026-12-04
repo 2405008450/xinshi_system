@@ -204,4 +204,9 @@ def test_websocket_and_internal_targets_stay_local():
     lan = re.search(r"location \^~ /__xinshi_lan/ \{(.*?)\n        \}", TEXT, re.S).group(1)
     assert "internal;" in lan and "proxy_pass http://127.0.0.1:8000;" in lan
     dispatcher = re.search(r"location /api/ \{(.*?)\}", TEXT, re.S).group(1)
-    assert "/__xinshi_$xinshi_api_target/$1 last;" in dispatcher
+    # 运行 map 的正则会覆盖 Nginx 的数字捕获，须在 rewrite 之前求值。
+    assert re.search(
+        r"set \$xinshi_selected_api_target \$xinshi_api_target;"
+        r"\s*rewrite \^/api/\(\.\*\)\$ /__xinshi_\$xinshi_selected_api_target/\$1 last;",
+        dispatcher,
+    )

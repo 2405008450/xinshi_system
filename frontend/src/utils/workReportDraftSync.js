@@ -1,9 +1,27 @@
+import { draftStringify } from './autoDraftStore.js'
 // 同一账号、同一报告日期的主页面和项目弹窗共享草稿。
 export const REPORT_DRAFT_CHANGED = 'work-report-draft-changed'
 const clone = value => JSON.parse(JSON.stringify(value))
-const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const equal = (a, b) => draftStringify(a) === draftStringify(b)
+export const stripDraftMeta = value => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith('_')))
+  : value
+export const draftContentEqual = (a, b) => draftStringify(stripDraftMeta(a)) === draftStringify(stripDraftMeta(b))
+export function normalizeReportDraft(value = {}, reportDate = value?.report_date || '') {
+  const clean = stripDraftMeta(value) || {}
+  return {
+    report_date: reportDate || clean.report_date || '',
+    amending: clean.amending === true,
+    dinner: clean.dinner ?? null,
+    items: Array.isArray(clean.items) ? clean.items : [],
+    unfinished_tasks: Array.isArray(clean.unfinished_tasks) ? clean.unfinished_tasks : [],
+    supplemental_note: clean.supplemental_note || '',
+    idle_minutes: clean.idle_minutes ?? null,
+    idle_declaration_confirmed: clean.idle_declaration_confirmed === true,
+  }
+}
 const rowKey = row => (row.source_type==='system_event'&&row.display_metadata?.source==='resource_development'&&row.source_id?`resource-development:${row.source_id}`:null) || row.display_metadata?._feedback_key || row.id ||
-  (row.display_metadata?.personal_task_id && `operation:${row.display_metadata.personal_task_id}`) || JSON.stringify(row)
+  (row.display_metadata?.personal_task_id && `operation:${row.display_metadata.personal_task_id}`) || draftStringify(row)
 
 function mergeRows(base = [], current = [], incoming = []) {
   const previous = new Map(base.map(row => [rowKey(row), row]))

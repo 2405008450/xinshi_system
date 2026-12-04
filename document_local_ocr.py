@@ -10,10 +10,18 @@ _engine=None
 _modern=False
 _engine_name=None
 
+def _ocr_threads():
+    raw = os.getenv('WORD_COUNT_OCR_THREADS', '').strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return min(4, max(2, (os.cpu_count() or 4) // 8))
+
+
 def _get_engine():
     global _engine,_modern,_engine_name
     if _engine is None:
         try:
+            threads = _ocr_threads()
             selected=os.getenv('WORD_COUNT_OCR_ENGINE','paddleocr').strip().lower()
             if selected not in {'paddleocr','rapidocr'}:
                 raise ValueError('WORD_COUNT_OCR_ENGINE 仅支持 paddleocr 或 rapidocr')
@@ -21,15 +29,15 @@ def _get_engine():
                 from paddleocr import PaddleOCR
                 _engine=PaddleOCR(device='cpu',text_detection_model_name='PP-OCRv5_mobile_det',
                     text_recognition_model_name='PP-OCRv5_mobile_rec',use_doc_orientation_classify=False,
-                    use_doc_unwarping=False,use_textline_orientation=False,cpu_threads=2,enable_mkldnn=False)
+                    use_doc_unwarping=False,use_textline_orientation=False,cpu_threads=threads,enable_mkldnn=False)
                 _engine_name='PaddleOCR/PP-OCRv5_mobile'
             elif importlib.util.find_spec('rapidocr_onnxruntime'):
                 from rapidocr_onnxruntime import RapidOCR
-                _engine=RapidOCR(intra_op_num_threads=2,inter_op_num_threads=2)
+                _engine=RapidOCR(intra_op_num_threads=threads,inter_op_num_threads=threads)
             else:
                 from rapidocr import RapidOCR
                 _modern=True
-                _engine=RapidOCR(params={'EngineConfig.onnxruntime.intra_op_num_threads':2,'EngineConfig.onnxruntime.inter_op_num_threads':2})
+                _engine=RapidOCR(params={'EngineConfig.onnxruntime.intra_op_num_threads':threads,'EngineConfig.onnxruntime.inter_op_num_threads':threads})
             if selected=='rapidocr':_engine_name='RapidOCR/ONNX'
         except Exception as exc:
             raise RuntimeError('本地 OCR 初始化失败，请检查所选引擎的依赖和模型：'+str(exc)) from exc
