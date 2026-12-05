@@ -41,7 +41,12 @@ export const statementClassificationLayoutHelp={id:'statement-client-classificat
  '口译对账单的项目状态默认勾选已成交待执行、进行中、已部分取消、已结束、已结款。可手动取消，清空表示全部状态，重置恢复这五项。其他项目类型原有包含已结款的查询范围保持有效。',
  '点击并列打开可同时查看两类客户；重置沿用本窗口原有的条件恢复规则。特殊结算仍显示独立结算说明，单内修改不回写普通项目收费。',
 ]}
+export const interpretationCombinationLayoutHelp={id:'interpretation-combination-layout',group:'价格与付款',title:'口译组合单价：添加、分组标题与边框',images:[shot('interpretation-combinations-empty','组合单价区域与加班费采用同样边框，添加按钮在说明上方'),shot('interpretation-combinations-single','只有一组时，口译方向上方直接显示加粗的组合单价'),shot('interpretation-combinations-multiple','多个组合按组合单价1、2、3依次编号')],paragraphs:[
+ '口译价格与付款中的组合单价区域用独立边框显示。添加组合单价按钮加粗并放在操作说明上方；点击后填写口译方向及单价、单位、工作量。',
+ '仅有一个组合时标题为组合单价；增加第二个后，两组自动显示为组合单价1、组合单价2，继续增加依次编号。标题加粗并位于口译方向上方；删除组合后按当前顺序重新编号，只剩一个时恢复组合单价。',
+ '同方向的月、周、天、半天、小时等单价仍通过新增不同单位单价填写，不会因此增加新的组合标题；计算与调整规则保持原样。',
+]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title
- return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,statementClassificationLayoutHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
+ return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
 }
