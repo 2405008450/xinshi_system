@@ -1,0 +1,260 @@
+"""客户／子客户主负责客户经理；登记经理统计、显式调整和选定项目交接。"""
+from collections import defaultdict
+from uuid import UUID, uuid4
+from typing import Literal
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import Column, String, Integer, Uuid, DateTime, JSON, UniqueConstraint, Index, CheckConstraint, case, func, select, or_, inspect
+from models import Base, AppUser, Client, SubClient, TranslationProject
+from annotation_models import AnnotationProject
+from interpretation_models import InterpretationProject
+from recruitment_models import RecruitmentProject
+from project_client_manager import ProjectClientManagerChange
+from annotation_progress_time import business_now, business_datetime
+from database import get_db
+from routers.auth import get_current_user, require_permission
+
+MODELS={'translation':TranslationProject,'interpretation':InterpretationProject,'annotation':AnnotationProject,'recruitment':RecruitmentProject}
+TERMINAL={'ended','settled','closed','cancelled','terminated','actively_abandoned','resource_sourcing_cancelled','已结束','已结款','已取消','项目结案'}
+
+class ClientPrimaryManagerChange(Base):
+    __tablename__='client_primary_manager_change'
+    __table_args__=(UniqueConstraint('owner_type','owner_id','revision',name='uq_client_primary_manager_revision'),Index('ix_client_primary_manager_owner','owner_type','owner_id','revision'),CheckConstraint("owner_type IN ('client','sub_client')",name='ck_client_primary_manager_owner'),CheckConstraint("action IN ('adjust','handover','auto')",name='ck_client_primary_manager_action'),CheckConstraint('revision > 0',name='ck_client_primary_manager_revision'))
+    id=Column(Uuid,primary_key=True,default=uuid4)
+    owner_type=Column(String(20),nullable=False)
+    owner_id=Column(Uuid,nullable=False)
+    revision=Column(Integer,nullable=False)
+    action=Column(String(20),nullable=False)
+    previous_manager_key=Column(String(300))
+    previous_manager_name=Column(String(255))
+    previous_managers=Column(JSON,nullable=False,default=list)
+    new_manager_id=Column(Uuid)
+    new_manager_name=Column(String(255))
+    new_managers=Column(JSON,nullable=False,default=list)
+    actor_id=Column(Uuid,nullable=False)
+    actor_name=Column(String(255),nullable=False)
+    reason=Column(String(500),nullable=False)
+    projects=Column(JSON,nullable=False,default=list)
+    changed_at=Column(DateTime(timezone=True),nullable=False,default=business_now)
+
+def ready(db):return inspect(db.connection()).has_table(ClientPrimaryManagerChange.__tablename__)
+
+def owner(db,kind,uid,lock=False):
+    model=Client if kind=='client' else SubClient
+    query=db.query(model).filter(model.id==uid)
+    row=(query.with_for_update() if lock else query).first()
+    if not row:raise HTTPException(404,'客户或子客户不存在')
+    return row
+
+def project_query(db,module,client_ids=None,sub_id=None):
+    model=MODELS[module];change=ProjectClientManagerChange
+    query=db.query(model).outerjoin(SubClient,SubClient.id==model.sub_client_id).outerjoin(Client,Client.id==func.coalesce(model.client_id,SubClient.parent_client_id))
+    parent=func.coalesce(SubClient.parent_client_id,model.client_id)
+    if client_ids is not None:query=query.filter(parent.in_(client_ids))
+    if sub_id:query=query.filter(model.sub_client_id==sub_id)
+    if module=='translation':query=query.filter(model.annotation_migrated_at.is_(None))
+    if module in ('translation','interpretation'):
+        latest=select(change.id).where(change.project_type==module,change.project_id==model.id).order_by(change.revision.desc()).limit(1).correlate(model).scalar_subquery()
+        query=query.outerjoin(change,change.id==latest)
+        manager_id=change.new_manager_id
+        # 客户档案的旧client_manager兼容联系人字段，不能拿联系人姓名推测项目经理。
+        name=change.new_manager_name
+    else:
+        manager_id=model.client_manager_id
+        query=query.outerjoin(AppUser,AppUser.id==manager_id)
+        name=func.coalesce(func.nullif(AppUser.full_name,''),AppUser.username,model.client_manager_name_snapshot) if module=='recruitment' else func.coalesce(func.nullif(AppUser.full_name,''),AppUser.username)
+    return query,parent,manager_id,name
+
+def identities(db):
+    people=db.query(AppUser).all();names=defaultdict(set)
+    for person in people:
+        for text in (person.full_name,person.username):
+            if text and text.strip():names[text.strip()].add(str(person.id))
+    return people,names
+
+def identity(uid,name,names):
+    name=(name or '').strip()
+    if uid:return str(uid),name or str(uid)
+    matches=names.get(name,set())
+    return (next(iter(matches)) if len(matches)==1 else 'name:'+name,name) if name else (None,'')
+
+def counts(db,client_ids=None):
+    people,names=identities(db);groups=defaultdict(lambda:defaultdict(lambda:{'count':0,'modules':defaultdict(int)}));missing=defaultdict(int)
+    for module,model in MODELS.items():
+        query,parent,manager_id,name=project_query(db,module,client_ids)
+        if module=='annotation':query=query.filter(model.parent_project_id.is_(None))
+        for client,sub,uid,text,total in query.with_entities(parent,model.sub_client_id,manager_id,name,func.count(model.id)).group_by(parent,model.sub_client_id,manager_id,name):
+            key,label=identity(uid,text,names)
+            for scope in ([('client',str(client))] if client else [])+([('sub_client',str(sub))] if sub else []):
+                if not key:missing[scope]+=total;continue
+                item=groups[scope][key];item.update(key=key,id=None if key.startswith('name:') else key,name=label)
+                item['count']+=total;item['modules'][module]+=total
+    return groups,missing,people,names
+
+def latest_changes(db):
+    if not ready(db):return {}
+    model=ClientPrimaryManagerChange
+    ranked=select(model.id,func.row_number().over(partition_by=(model.owner_type,model.owner_id),order_by=model.revision.desc()).label('position')).subquery()
+    return {(row.owner_type,str(row.owner_id)):row for row in db.query(model).join(ranked,model.id==ranked.c.id).filter(ranked.c.position==1)}
+
+def state(kind,uid,groups,missing,changes):
+    scope=(kind,str(uid));ranking=sorted(groups.get(scope,{}).values(),key=lambda item:(-item['count'],item['name'],item['key']))
+    leaders=[item for item in ranking if item['count']==ranking[0]['count']] if ranking else []
+    automatic=leaders[0] if len(leaders)==1 else None
+    change=changes.get(scope)
+    manual=change is not None and change.action!='auto'
+    primaries=list(change.new_managers) if manual else [dict(key=item['key'],id=item['id'],name=item['name']) for item in leaders]
+    return dict(owner_type=kind,owner_id=str(uid),revision=change.revision if change else 0,primary=primaries[0] if primaries else None,primaries=primaries,base_primaries=list(primaries),source='manual' if manual else 'auto',tie=not manual and len(leaders)>1,ranking=ranking,missing_projects=missing.get(scope,0),project_count=sum(item['count'] for item in ranking)+missing.get(scope,0))
+
+def responsibility_states(db,client_ids=None):
+    groups,missing,people,names=counts(db,client_ids);changes=latest_changes(db)
+    query=db.query(SubClient)
+    if client_ids is not None:query=query.filter(SubClient.parent_client_id.in_(client_ids))
+    subs=query.all()
+    scopes=set(groups)|set(changes)|{('sub_client',str(child.id)) for child in subs}|{('client',str(child.parent_client_id)) for child in subs}
+    if client_ids:scopes.update(('client',str(uid)) for uid in client_ids)
+    values={scope:state(*scope,groups,missing,changes) for scope in scopes}
+    labels={str(person.id):person.full_name or person.username for person in people}
+    for value in values.values():
+        for person in value['primaries']:
+            if person['id'] in labels:person['name']=labels[person['id']]
+    for child in subs:
+        parent=values[('client',str(child.parent_client_id))]
+        merged={item['key']:dict(item) for item in parent['primaries']}
+        for item in values[('sub_client',str(child.id))]['primaries']:
+            value=merged.setdefault(item['key'],dict(item));value.setdefault('sub_clients',[]).append(child.client_short_name or child.client_name or str(child.id))
+        parent['primaries']=list(merged.values());parent['primary']=parent['primaries'][0] if parent['primaries'] else None
+    return values,people,names
+
+def serialize(row):
+    return dict(id=str(row.id),revision=row.revision,action=row.action,previous_manager_name=row.previous_manager_name,new_manager_name=row.new_manager_name,previous_managers=row.previous_managers,new_managers=row.new_managers,actor_name=row.actor_name,reason=row.reason,projects=row.projects,changed_at=business_datetime(row.changed_at).isoformat())
+
+def summary(db,kind,uid):
+    entity=owner(db,kind,uid);client_id=entity.id if kind=='client' else entity.parent_client_id
+    values,people,_=responsibility_states(db,[client_id])
+    scopes=[('client',client_id)] if kind=='client' else [('sub_client',uid)]
+    subs=db.query(SubClient).filter(SubClient.parent_client_id==client_id).order_by(SubClient.sub_client_code,SubClient.id).all() if kind=='client' else []
+    result=values.get((kind,str(uid)),state(kind,uid,{}, {}, {}))
+    result.update(storage_ready=ready(db),name=entity.client_short_name or entity.client_name,children=[{**values[('sub_client',str(child.id))],'name':child.client_short_name or child.client_name} for child in subs],people=[dict(id=str(p.id),name=p.full_name or p.username,username=p.username) for p in people if p.is_active and not p.is_deleted])
+    return result
+
+def unfinished(module,status):
+    if status in TERMINAL:return False
+    return not(module=='translation' and status in {'sent_to_client','feedback_sent_to_client','completed','已发客户','反馈后发客户'})
+
+def projects(db,kind,uid):
+    entity=owner(db,kind,uid);client_id=entity.id if kind=='client' else entity.parent_client_id
+    _,names=identities(db);items=[]
+    for module,model in MODELS.items():
+        query,_,manager_id,name=project_query(db,module,[client_id],uid if kind=='sub_client' else None)
+        for row,person_id,text in query.add_columns(manager_id,name).order_by(model.order_no,model.id):
+            key,label=identity(person_id,text,names)
+            if unfinished(module,row.project_status):items.append(dict(id=str(row.id),module=module,order_no=row.order_no,project_name=row.project_name,status=row.project_status,manager_key=key,manager_name=label))
+    return items
+
+class ProjectRef(BaseModel):
+    module:Literal['translation','interpretation','annotation','recruitment']
+    id:UUID
+
+class Change(BaseModel):
+    revision:int=Field(ge=0)
+    action:Literal['adjust','handover','auto']
+    manager_id:UUID|None=None
+    manager_ids:list[UUID]=Field(default_factory=list,max_length=50)
+    source_key:str|None=Field(default=None,max_length=300)
+    reason:str=Field(min_length=1,max_length=500)
+    projects:list[ProjectRef]=Field(default_factory=list,max_length=5000)
+
+def save(db,kind,uid,data,user):
+    if not ready(db):raise HTTPException(503,'主负责客户经理存储尚未初始化')
+    entity=owner(db,kind,uid,lock=True)
+    before=summary(db,kind,uid)
+    if before['revision']!=data.revision:raise HTTPException(409,'主负责人已被修改，请重新加载')
+    if not data.reason.strip():raise HTTPException(422,'请填写调整或交接原因')
+    manager=db.get(AppUser,data.manager_id) if data.manager_id else None
+    if data.action=='handover' and (not manager or not manager.is_active or manager.is_deleted):raise HTTPException(422,'请选择启用的客户经理')
+    old=next((item for item in before['primaries'] if item['key']==data.source_key),None) if data.action=='handover' else before['primary']
+    if data.action=='handover' and (not old or old['key']!=data.source_key):raise HTTPException(409,'原主负责人已变化或尚未确定，请重新加载')
+    if data.action=='handover' and data.source_key not in {item['key'] for item in before['base_primaries']}:raise HTTPException(422,'该负责人由子客户汇入，请在对应子客户进行交接')
+    if data.action=='handover' and old['id']==str(manager.id):raise HTTPException(422,'交接人和接收人不能相同')
+    if data.action!='handover' and data.projects:raise HTTPException(422,'仅交接可以转交项目')
+    if data.action=='adjust':
+        ids=set(data.manager_ids or ([data.manager_id] if data.manager_id else []))
+        targets=db.query(AppUser).filter(AppUser.id.in_(ids),AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).all()
+        if not ids or len(targets)!=len(ids):raise HTTPException(422,'请选择启用的客户经理')
+        new_managers=[dict(key=str(person.id),id=str(person.id),name=person.full_name or person.username) for person in sorted(targets,key=lambda row:(row.full_name or row.username,str(row.id)))]
+    elif data.action=='handover':
+        new_managers=[dict(key=item['key'],id=item['id'],name=item['name']) for item in before['base_primaries'] if item['key']!=data.source_key]
+        if str(manager.id) not in {item['key'] for item in new_managers}:new_managers.append(dict(key=str(manager.id),id=str(manager.id),name=manager.full_name or manager.username))
+    else:new_managers=[]
+    requested={(item.module,str(item.id)) for item in data.projects}
+    allowed={(item['module'],item['id']):item for item in projects(db,kind,uid)} if requested else {}
+    snapshots=[]
+    for module,project_id in sorted(requested):
+        model=MODELS[module];project=db.query(model).filter(model.id==UUID(project_id)).with_for_update().first()
+        if not project:raise HTTPException(409,'所选项目已不存在，请重新选择')
+    # 锁定全部所选项目后重新读取，阻止旧页面转交已结案或经理已变化的项目。
+    if requested:allowed={(item['module'],item['id']):item for item in projects(db,kind,uid)}
+    for key in sorted(requested):
+        item=allowed.get(key)
+        if not item or item['manager_key']!=data.source_key:raise HTTPException(409,'所选项目已结束、归属不符或客户经理已变化，请重新选择')
+    for key in sorted(requested):
+        item=allowed[key]
+        module,project_id=key;project=db.get(MODELS[module],UUID(project_id))
+        if module=='annotation':
+            from annotation_manager_change_service import record_annotation_manager_change
+            log=record_annotation_manager_change(db,project=project,manager_role='client_manager',previous_manager_id=project.client_manager_id,new_manager_id=manager.id,change_mode='direct_transfer',actor_user_id=user.id,reason=data.reason.strip())
+            if log is not None and log.id is None:log.id=uuid4()
+            project.client_manager_id=manager.id
+        else:
+            from project_client_manager import apply
+            apply(db,module,project,manager.id,data.reason.strip(),user.id)
+        if hasattr(project,'updated_at'):project.updated_at=business_now().replace(tzinfo=None)
+        snapshots.append(item)
+    record=ClientPrimaryManagerChange(owner_type=kind,owner_id=uid,revision=data.revision+1,action=data.action,previous_manager_key=old['key'] if old else None,previous_manager_name=old['name'] if old else None,previous_managers=before['primaries'],new_managers=new_managers,new_manager_id=UUID(new_managers[0]['id']) if new_managers else None,new_manager_name=new_managers[0]['name'] if new_managers else None,actor_id=user.id,actor_name=user.full_name or user.username,reason=data.reason.strip(),projects=snapshots,changed_at=business_now())
+    db.add(record);db.flush()
+    db.info.pop('client_primary_manager_ownership',None)
+    return summary(db,kind,uid)
+
+def owned_scopes(db,user,manager_ids=None,only_mine=False,client_manager=None):
+    ids={str(uid) for uid in manager_ids} if isinstance(manager_ids,list) else set()
+    if only_mine and not ids:ids={str(user.id)}
+    if not ids and not (client_manager or '').strip():return None
+    if 'client_primary_manager_ownership' not in db.info:
+        db.info['client_primary_manager_ownership']=responsibility_states(db)[0]
+    values=db.info['client_primary_manager_ownership']
+    from search_matching import matches_keywords
+    def matches(person):return person['key'] in ids if ids else matches_keywords(person['name'],client_manager.strip())
+    return {kind:[uid for (scope,uid),value in values.items() if scope==kind and any(matches(person) for person in value['primaries'])] for kind in ('client','sub_client')}
+
+def scope_condition(model,scope):
+    children=select(SubClient.id).where(SubClient.parent_client_id.in_([UUID(uid) for uid in scope['client']]))
+    return or_(model.client_id.in_([UUID(uid) for uid in scope['client']]),model.sub_client_id.in_(children),model.sub_client_id.in_([UUID(uid) for uid in scope['sub_client']]))
+
+def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None):
+    scope=owned_scopes(db,user,manager_ids,only_mine,client_manager)
+    return query.filter(scope_condition(model,scope)) if scope is not None else query
+
+router=APIRouter(prefix='/primary-managers',tags=['client_primary_managers'])
+Kind=Literal['client','sub_client']
+
+@router.get('/{kind}/{uid}',dependencies=[Depends(require_permission('projects:read'))])
+def read(kind:Kind,uid:UUID,db=Depends(get_db)):return summary(db,kind,uid)
+
+@router.get('/{kind}/{uid}/projects',dependencies=[Depends(require_permission('projects:read'))])
+def read_projects(kind:Kind,uid:UUID,db=Depends(get_db)):return {'items':projects(db,kind,uid)}
+
+@router.get('/{kind}/{uid}/history',dependencies=[Depends(require_permission('projects:read'))])
+def history(kind:Kind,uid:UUID,skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100),db=Depends(get_db)):
+    owner(db,kind,uid)
+    if not ready(db):return {'items':[],'total':0}
+    query=db.query(ClientPrimaryManagerChange).filter_by(owner_type=kind,owner_id=uid)
+    return {'items':[serialize(row) for row in query.order_by(ClientPrimaryManagerChange.revision.desc()).offset(skip).limit(limit)],'total':query.count()}
+
+@router.post('/{kind}/{uid}',dependencies=[Depends(require_permission('clients:write'))])
+def write(kind:Kind,uid:UUID,data:Change,db=Depends(get_db),user=Depends(get_current_user)):
+    from permission_service import user_has_permission
+    if data.projects and not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'转交项目需要项目编辑权限')
+    try:
+        value=save(db,kind,uid,data,user);db.commit();return value
+    except Exception:db.rollback();raise

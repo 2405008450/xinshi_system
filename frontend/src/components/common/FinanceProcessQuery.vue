@@ -22,6 +22,8 @@
   </section>
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import {ref as paginationRef} from 'vue'
 const unifiedPageSize=paginationRef(20)
 
@@ -59,6 +61,7 @@ function refreshSaved(){void load()}
 onMounted(()=>refreshEvents.forEach(event=>window.addEventListener(event,refreshSaved)))
 defineExpose({reload:load})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer);refreshEvents.forEach(event=>window.removeEventListener(event,refreshSaved))})
+usePrimaryManagerRefresh(load)
 </script>
 <style scoped>.finance-process-query{min-width:0}.el-pagination{margin-top:12px}.finance-process-query :deep(.el-table__cell .el-button){white-space:normal}p{font-size:12px;color:var(--el-text-color-secondary)}</style>
 

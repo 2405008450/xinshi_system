@@ -206,6 +206,8 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import '@/styles/financeLedger.css'
 import {financeClientShortName} from '@/utils/financeClientShortName'
 import LedgerOrderNumbers from './LedgerOrderNumbers.vue'
@@ -675,6 +677,7 @@ watch(()=>props.modelValue,visible=>{
   void searchProjects()
 },{immediate:true})
 onBeforeUnmount(()=>{requestController?.abort();invoiceCustomerSearch?.abort();clearTimeout(filterTimer);clearTimeout(projectTimer);window.removeEventListener(paymentChangeEvent,onExternalPayment);window.removeEventListener('translation-invoice-changed',onExternalPayment);window.removeEventListener(invoicePartiesEvent,onSpecialInvoiceChange);searchSequence++;controller?.abort()})
+usePrimaryManagerRefresh(()=>searchProjects(),()=>props.modelValue)
 </script>
 <style scoped>
 .payment-merged-order-numbers{margin:0;padding-inline-start:20px;max-height:240px;overflow:auto;line-height:1.75;user-select:text}

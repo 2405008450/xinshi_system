@@ -3475,3 +3475,23 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - 每项包含 `amount`（非负，最多6位小数）、`unit`（`pages`/`documents`，默认 `pages`）、`currency`（默认 `CNY`）、`tax_basis` 与 `tax_prices.unit_price_excl_tax/unit_price_incl_tax`。两个税口径各自计费，不推算税率。
 - 数量依次使用本订单客户统计、我司统计、订单工作量或相同单位的已有计费工作量；零数量有效，缺失数量不当作零。按币种取两位小数；子单费用随原层级汇总，原最终金额调整保持有效。
 - 保存沿用现有财务版本校验、权限和审计，不执行结构迁移或维护性数据修改。
+
+### 2026-12-06 客户／子客户主负责客户经理
+
+新增 `client_primary_manager_change`，每次调整、恢复自动或交接追加一条记录，禁止覆盖旧版本。`owner_type` 为 client/sub_client，`owner_id` 为客户或子客户 UUID；`revision` 为正整数，三者唯一并建索引。对象删除后保留历史快照，因此 owner_id、人员ID不设级联外键。
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| id | uuid PK | 历史ID |
+| owner_type / owner_id / revision | varchar(20) / uuid / integer | 对象及乐观锁版本 |
+| action | varchar(20) | adjust / handover / auto |
+| previous_manager_key / previous_manager_name | varchar(300) / varchar(255) | 本次交接的原人员快照 |
+| previous_managers / new_managers | JSON | 调整前有效负责人名单及保存后的直属负责人名单，元素含key/id/name |
+| new_manager_id / new_manager_name | uuid / varchar(255) | 首位新负责人ID及名称快照；以new_managers为完整名单 |
+| actor_id / actor_name / reason | uuid / varchar(255) / varchar(500) | 操作人及必填原因 |
+| projects | JSON | 本次勾选转交的项目快照，含module/id/order_no/project_name/status/manager_key/manager_name |
+| changed_at | timestamptz | UTC+8操作时间 |
+
+默认按四类母项目当前登记客户经理计数；笔译已迁移标注项目及标注下级子订单不重复计数，历史未绑定ID的姓名仅在唯一匹配账号时归并。并列最多人员共同列为默认主负责人。子客户独立统计，其有效负责人自动汇入母客户；母客户的手动名单只控制直属部分，不覆盖子客户名单。
+
+财务经理筛选按有效主负责关系查客户或子客户范围，母客户任一负责人可查该母客户全部项目，项目自身登记经理保持原样。主负责人调整不改项目；交接只转交明确勾选、仍未结束且原登记经理匹配的项目，与主负责人历史在一个事务保存。项目变更沿用各模块既有经理历史。新表幂等创建脚本 `tools/apply_client_primary_manager_migration.py`，启动仍不自动迁移。

@@ -26,6 +26,8 @@ router = APIRouter(prefix="/clients", tags=["clients"], dependencies=[Depends(re
 logger = logging.getLogger(__name__)
 from client_name_history import router as name_history_router
 router.include_router(name_history_router)
+from client_primary_managers import router as primary_manager_router
+router.include_router(primary_manager_router)
 
 CLIENT_FILTER_FIELDS = {
     "client_code", "client_name", "client_short_name", "english_name", "english_short_name",

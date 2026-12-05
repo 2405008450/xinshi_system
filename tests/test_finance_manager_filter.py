@@ -21,7 +21,7 @@ def test_options_include_customer_and_sales_departments(environment):
     assert next(row for row in options if row['id']==str(inactive.id))['active'] is False
 
 
-def test_multi_manager_ids_match_latest_identity_not_partial_names(environment):
+def test_multi_manager_ids_filter_primary_clients_and_include_other_registered_managers(environment):
     db,(owner,member,outsider)=environment
     owner.full_name='客户经理甲';member.full_name='客户经理乙';outsider.full_name='客户经理甲'
     client=Client(id=uuid4(),client_name='客户全称',client_short_name='客户简称',client_manager=owner.full_name)
@@ -35,14 +35,14 @@ def test_multi_manager_ids_match_latest_identity_not_partial_names(environment):
     db.commit()
     params=dict(skip=0,limit=1,keyword=None,project_status=None,billing_month=None,client=None,client_manager=None,db=db,user=owner,only_mine=False,manager_ids=[owner.id,member.id])
     first=finance.page(**params)
-    assert first['total']==3 # 甲、乙的最新ID + 历史档案精确姓名；排除同名其他ID、已清空、包含姓名。
-    assert sum(row['project_count'] for row in first['client_subtotals'])==3
+    assert first['total']==5 # 同客户按主负责关系取整组，包含少量登记给其他经理或未登记的项目。
+    assert sum(row['project_count'] for row in first['client_subtotals'])==5
     ids=set()
-    for index in range(3):ids.update(row['id'] for row in finance.page(**{**params,'skip':index})['items'])
-    assert ids=={str(roots[i].id) for i in (0,1,4)}
+    for index in range(5):ids.update(row['id'] for row in finance.page(**{**params,'skip':index})['items'])
+    assert ids=={str(roots[i].id) for i in (0,1,2,3,4)}
     single=finance.page(**{**params,'limit':10,'manager_ids':[member.id],'only_mine':True})
-    assert {row['id'] for row in single['items']}=={str(roots[1].id)}
-    assert single['total']==1 and single['client_subtotals'][0]['project_count']==1
+    assert {row['id'] for row in single['items']}=={str(roots[i].id) for i in (0,1,2,3,4)}
+    assert single['total']==5 and single['client_subtotals'][0]['project_count']==5
 
 
 def test_sales_aliases_secondary_membership_and_deduplication(environment):

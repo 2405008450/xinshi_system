@@ -585,6 +585,8 @@
 </template>
 
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import {formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import { useFilterSession } from '@/composables/useFilterSession'
@@ -2505,6 +2507,7 @@ onBeforeRouteLeave(guardEditor)
 onBeforeRouteUpdate((to,from)=>to.params.module!==from.params.module||to.query.section!==from.query.section?guardEditor():true)
 onBeforeUnmount(()=>{window.removeEventListener('customer-statement-preference-saved',onCustomerStatementPreferenceSaved);window.removeEventListener('translation-statements-changed',refreshStatementStatus);window.removeEventListener('translation-finance-changed',onCustomerRatesSaved);window.removeEventListener(paymentChangeEvent,onPaymentChanged);disposed=true;clearTimeout(timer);sequence++;controller?.abort()})
 useProjectStatusSync('translation',rows,{enabled:()=>!props.editorOnly,onChanged:()=>{if(!loading.value&&!editorLoading.value)void load({fromTable:true})}})
+usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 </script>
 
 <style scoped>

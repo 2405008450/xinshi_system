@@ -102,6 +102,8 @@
 </template>
 
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import { useFilterSession } from '@/composables/useFilterSession'
 
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -234,6 +236,7 @@ function setBasis(id,value){if(!id)return;if(value==='billing')delete modes.valu
 function trackClient(key){focusClient.value=key;activeTab.value='trend';void load()}
 watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;response.value=null;if(visible)load();else loading.value=false},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
+usePrimaryManagerRefresh(search,()=>props.modelValue)
 </script>
 
 <style scoped>

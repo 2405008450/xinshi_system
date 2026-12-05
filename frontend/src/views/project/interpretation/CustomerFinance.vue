@@ -87,6 +87,8 @@
   </el-card>
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import AdditionalFeesPopover from '@/components/common/AdditionalFeesPopover.vue'
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
@@ -289,6 +291,7 @@ onMounted(()=>void load())
 watch(()=>props.clientId,search)
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer);controller?.abort()})
 useProjectStatusSync('interpretation',rows,{field:'project_status',onChanged:()=>{if(!loading.value)void load()}})
+usePrimaryManagerRefresh(search)
 </script>
 <style scoped>
 .heading,.heading-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}.heading-actions>.el-button{margin:0}.finance-rate{display:grid;gap:3px;line-height:1.45}.finance-rate+.finance-rate{margin-top:6px;padding-top:6px;border-top:1px solid var(--el-border-color-lighter)}.finance-rate strong{font-size:12px}.finance-advanced{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}.finance-detail{max-height:560px;overflow-y:auto}.el-pagination{margin:16px 0}.el-select{width:100%}.finance-advanced :deep(.el-form-item){margin-right:0}p{font-size:12px;color:#64748b}

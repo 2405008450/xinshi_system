@@ -26,14 +26,14 @@ def test_statement_customers_share_main_manager_identity_and_scoped_moves(contex
     response=http.get('/translation-customer-finance/statement-customer-groups',params=params)
     assert response.status_code==200,response.text
     selected=response.json()['items']
-    assert {row['id'] for row in page['items']}=={str(first.id)}
-    assert len(selected)==1 and selected[0]['id']==str(clients[0].id) and selected[0]['project_count']==1
-    assert selected[0]['client_managers']==['经理甲']
+    assert {row['id'] for row in page['items']}=={str(first.id),str(second.id)}
+    assert len(selected)==1 and selected[0]['id']==str(clients[0].id) and selected[0]['project_count']==2
+    assert set(selected[0]['client_managers'])=={'经理甲','经理乙'}
     named=http.get('/translation-customer-finance/statement-customer-groups',params={'billing_month':'2026-11','manager_ids':str(member.id)}).json()
-    assert len(named['items'])==2 and all(row['project_count']==1 for row in named['items'])
+    assert len(named['items'])==2 and sorted(row['project_count'] for row in named['items'])==[1,2]
     all_clients=http.get('/translation-customer-finance/statement-customer-groups',params={'billing_month':'2026-11'}).json()['items']
     assert sum(row['project_count'] for row in all_clients)==3
-    # 修改客户当前经理筛选内项目的需求，不波及同客户另一位经理的项目。
+    # 按主负责客户范围修改单据需求，包含同客户少量登记给其他经理的项目。
     groups.move(db,owner,clients[0].id,groups.CustomerGroupMove(billing_month='2026-11',statement_required=False,expected_version=selected[0]['version'],only_mine=True))
     documents.attach(db,[first,second])
-    assert not first.statement_required and second.statement_required
+    assert not first.statement_required and not second.statement_required

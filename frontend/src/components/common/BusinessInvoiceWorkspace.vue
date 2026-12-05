@@ -39,6 +39,8 @@
 </template>
 
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import DelegatedInvoiceWorkspace from './DelegatedInvoiceWorkspace.vue'
 import {useDelegatedInvoiceAccess} from '@/composables/useDelegatedInvoiceAccess'
@@ -95,6 +97,7 @@ function saved(){emit('saved');void load()}
 watch(()=>props.module,()=>{filters.projectStatuses=defaultProjectStatuses();apply()})
 watch(()=>[props.modelValue,props.module],([opened])=>{if(opened){clearFieldSearch();void load()}else controller?.abort()},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
+usePrimaryManagerRefresh(load,()=>props.modelValue)
 </script>
 
 <style scoped>

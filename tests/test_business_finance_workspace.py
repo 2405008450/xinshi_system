@@ -116,12 +116,18 @@ def test_generic_invoice_requests_keep_snapshot_and_recipient_access(environment
     finally:sources.MODULE.reset(token)
 
 
-def test_interpretation_ledger_uses_manager_history_and_client_fallback(environment,monkeypatch):
+def test_interpretation_ledger_requires_registered_manager_instead_of_contact_fallback(environment,monkeypatch):
     from interpretation_models import InterpretationProject
     db,(actor,*_)=environment
     monkeypatch.setattr(oral,'user_has_permission',lambda *_:True)
     client=Client(id=uuid4(),client_code='CL-ORAL-LEDGER',client_name='口译查账客户',client_manager=actor.full_name or actor.username)
     project=InterpretationProject(id=uuid4(),order_no='IP-261123-908',project_name='口译查账项目',client_id=client.id)
     db.add_all([client,project]);db.commit()
+    data=business.ledger('interpretation',client_id=client.id,only_mine=True,client_manager='',db=db,user=actor)
+    assert data['items']==[]
+    from project_client_manager import ProjectClientManagerChange
+    db.add(ProjectClientManagerChange(project_type='interpretation',project_id=project.id,revision=1,new_manager_id=actor.id,new_manager_name=actor.full_name or actor.username,reason='登记经理'))
+    db.commit()
+    db.info.pop('client_primary_manager_ownership',None)
     data=business.ledger('interpretation',client_id=client.id,only_mine=True,client_manager='',db=db,user=actor)
     assert [item['id'] for item in data['items']]==[str(project.id)]

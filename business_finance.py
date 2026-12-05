@@ -246,12 +246,10 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
     if client_id:query=query.filter(Client.id==client_id)
-    if only_mine:query=query.filter(model.client_manager_id==user.id)
+    from client_primary_managers import financial_query
+    query=financial_query(db,query,model,user,only_mine=only_mine,client_manager=client_manager)
     query=query.filter(keyword_any([model.order_no,model.project_name,Client.client_name,Client.client_short_name],keyword))
     projects=query.order_by(model.order_no.desc(),model.id.desc()).all()
-    if client_manager:
-        from search_matching import matches_keywords
-        projects=[row for row in projects if matches_keywords(row.client_manager_name or '',client_manager)]
     if module=='annotation':
         from business_finance_hierarchy import display_roots
         projects=display_roots(db,projects)
@@ -481,16 +479,9 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     Model=InterpretationProject if module=='interpretation' else source.MODELS[module]
     query=db.query(Model).outerjoin(SubClient,Model.sub_client_id==SubClient.id)
     if client_id:query=query.filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
-    if module=='interpretation':
-        from project_client_manager import manager_self_expression,manager_name_expression
-        from search_matching import keyword_contains
-        query=query.outerjoin(Client,Model.client_id==Client.id)
-        fallback=func.coalesce(SubClient.client_manager,Client.client_manager)
-        if only_mine:query=query.filter(manager_self_expression(module,Model.id,user.id,[user.full_name,user.username],fallback))
-        elif client_manager:query=query.filter(keyword_contains(manager_name_expression(module,Model.id,fallback),client_manager))
-    elif only_mine:query=query.filter(Model.client_manager_id==user.id)
+    from client_primary_managers import financial_query
+    query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager)
     projects=query.order_by(Model.order_no).all()
-    if client_manager and module!='interpretation':projects=[item for item in projects if matches_keywords(item.client_manager_name or '',client_manager)]
     saved=oral.finance_records(db,projects,True)[0] if module=='interpretation' else records(db,module,projects)
     result=[]
     for project in projects:

@@ -273,7 +273,10 @@ def other_project_query(db, module, client_id, fields, detail_key=None):
         query = query.filter(model.parent_project_id.is_(None))
     if client_id:
         query = query.filter(Client.id == client_id)
-    if fields:
+    if fields and 'finance_primary_scope' in fields:
+        from client_primary_managers import scope_condition
+        query=query.filter(scope_condition(model,fields['finance_primary_scope']['value']))
+    elif fields:
         spec = next(iter(fields.values()))['value']
         ids = [UUID(value) for value in (spec.get('ids') or [spec['id']])]
         query = query.filter(manager_ids_expression(module, model.id, ids, spec['names'],

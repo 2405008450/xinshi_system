@@ -2137,7 +2137,10 @@ def _apply_translation_project_filters(
 
     from project_client_manager import manager_name_expression
     for field, descriptor in field_filters.items():
-        if field == 'finance_manager_ids':
+        if field == 'finance_primary_scope':
+            from client_primary_managers import scope_condition
+            query=query.filter(scope_condition(TranslationProject,descriptor['value']))
+        elif field == 'finance_manager_ids':
             from project_client_manager import manager_ids_expression
             value=descriptor['value']
             query=query.filter(manager_ids_expression('translation',TranslationProject.id,[UUID(item) for item in value['ids']],value['names'],Client.client_manager))

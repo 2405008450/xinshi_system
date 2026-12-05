@@ -60,8 +60,11 @@ def test_manager_scope_default_self_and_switch(environment, monkeypatch):
     db, (user, other, _) = environment
     monkeypatch.setattr(finance, 'user_has_permission', lambda *_: True)
     from project_client_manager import ProjectClientManagerChange
+    from models import Client
     for index, manager in enumerate([user, other]):
-        project = InterpretationProject(id=uuid4(), order_no=f'I-FIN-{index}', project_name='财务 筛选')
+        client = Client(id=uuid4(), client_name=f'财务客户{index}')
+        db.add(client); db.flush()
+        project = InterpretationProject(id=uuid4(), client_id=client.id, order_no=f'I-FIN-{index}', project_name='财务 筛选')
         db.add(project); db.flush()
         db.add(ProjectClientManagerChange(id=uuid4(), project_type='interpretation', project_id=project.id,
             revision=1, new_manager_id=manager.id, new_manager_name=manager.username, reason='测试'))

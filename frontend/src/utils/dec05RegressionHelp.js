@@ -1,4 +1,5 @@
 import {financeAuditPeriodHelp} from './financeAuditPeriodHelp.js'
+import {customerPrimaryManagerHelp} from './customerPrimaryManagerHelp.js'
 import {financeManagerDepartmentHelp} from './financeManagerDepartmentHelp.js'
 import {invoiceWorkspaceHelp} from './invoiceWorkspaceHelp.js'
 const shot=(name,caption)=>({src:'/help/20261205/'+name+'.png',alt:caption,caption:caption+'（实际组件、演示数据）'})
@@ -54,5 +55,5 @@ export const interpretationCombinationLayoutHelp={id:'interpretation-combination
 ]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title
- return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp,financeAuditPeriodHelp,financeManagerDepartmentHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
+ return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp,financeAuditPeriodHelp,financeManagerDepartmentHelp,customerPrimaryManagerHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
 }

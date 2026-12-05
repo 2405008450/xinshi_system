@@ -19,6 +19,8 @@
   <LedgerStatement v-if="statementRow" model-value :module="module" :project-id="statementRow.billing_root_id||statementRow.id" :projects="[statementRow]" :focus-board-id="statementRow.statementBoardId" :initial-months="statementRow.billing_month?[statementRow.billing_month]:[]" :initial-mode="statementRow.auditStatementMode||statementRow.settlement_mode" :query="query" @update:model-value="statementRow=null" @saved="load"/>
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import '@/styles/financeLedger.css'
 import {financeClientShortName} from '@/utils/financeClientShortName'
 import FinanceAuditTable from './FinanceAuditTable.vue'
@@ -79,5 +81,6 @@ defineExpose({reload:load})
 let controller
 async function load(){controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const request=controller;const data=await api.get(`/business-finance/${props.module}/ledger`,{params:props.query,signal:request.signal});if(!request.signal.aborted){auditUnits.value=data.audit_units||[];rows.value=data.items;units.value=data.units||[];covered.value=data.covered_project_ids||[]}}catch(e){if(e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'查账追账加载失败')}finally{loading.value=false}}
 watch(()=>props.modelValue,open=>{if(open){clearFieldSearch();void load()}},{immediate:true});onBeforeUnmount(()=>controller?.abort())
+usePrimaryManagerRefresh(load,()=>props.modelValue)
 </script>
 <style>.business-ledger-search{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 10px}.business-ledger-search .el-input{width:min(420px,100%)}.business-finance-ledger{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-finance-ledger>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.business-finance-ledger>.el-dialog__header,.business-finance-ledger>.el-dialog__footer{flex:none}.business-finance-ledger>.el-dialog__footer{border-top:1px solid var(--el-border-color)}</style>

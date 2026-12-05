@@ -34,6 +34,8 @@
 </template>
 
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import StatementClassificationControls from './StatementClassificationControls.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
@@ -113,6 +115,7 @@ async function load(){
 function saved(){emit('saved');void load()}
 watch(()=>[props.modelValue,props.module,props.initialMode],([opened])=>{if(opened){clearFieldSearch();void load()}else controller?.abort()},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
+usePrimaryManagerRefresh(load,()=>props.modelValue)
 </script>
 
 <style scoped>

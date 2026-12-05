@@ -437,6 +437,7 @@
         <el-tab-pane label="合作项目" name="projects">
           <CustomerCooperationProjects v-if="clientActiveTab === 'projects'" :client-id="form.id" />
         </el-tab-pane>
+        <el-tab-pane label="销售经理／客户经理" name="primary-managers"><CustomerPrimaryManagers v-if="clientActiveTab==='primary-managers'" :client-id="form.id" :can-write="canWrite"/></el-tab-pane>
         </el-tabs>
       </div>
       <template #footer>
@@ -469,7 +470,7 @@
           @clear="clearSubClientFieldSearch"
         />
       </template>
-      <div ref="subClientEditorBodyRef">
+      <div ref="subClientEditorBodyRef"><el-tabs v-model="subClientManagerTab"><el-tab-pane label="基本信息" name="basic">
         <AppForm number-scope="subclient" number-field="sub_client_code" :number-active="subDialogVisible && !subForm.id" :number-parent="subForm.parent_client_id || undefined" ref="subFormRef" :model="subForm" :rules="subRules" label-width="120px">
         <div class="sub-client-section" data-dialog-field-search-group data-dialog-field-search-group-title="客户基本资料">
           <h4>客户基本资料</h4>
@@ -506,6 +507,7 @@
         <CustomerRateDifferences module="translation" :client-id="subForm.parent_client_id"
           :sub-client-id="subForm.id" :revision="subRateRevision" @saved="subRateRevision++" />
       </template>
+      </el-tab-pane><el-tab-pane label="销售经理／客户经理" name="primary-managers"><CustomerPrimaryManagers v-if="subClientManagerTab==='primary-managers'&&subForm.id" :client-id="subForm.parent_client_id" :sub-client-id="subForm.id" :can-write="canWrite"/><el-alert v-else title="请先保存子客户，再设置主负责客户经理。" type="info" :closable="false"/></el-tab-pane></el-tabs>
       </div>
       <template #footer>
         <el-button @click="subDialogVisible = false">取消</el-button>
@@ -527,6 +529,7 @@ import ClientCohortSettings from '@/components/common/ClientCohortSettings.vue'
 import ClientContactNamesEditor from '@/components/common/ClientContactNamesEditor.vue'
 import ClientNameHistory from '@/components/common/ClientNameHistory.vue'
 import { CUSTOMER_TYPES as customerTypes } from '@/utils/customerTypes'
+import CustomerPrimaryManagers from '@/components/common/CustomerPrimaryManagers.vue'
 import CustomerCooperationProjects from '@/components/common/CustomerCooperationProjects.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import CustomerSourceAnalysis from '@/components/common/CustomerSourceAnalysis.vue'
@@ -591,6 +594,7 @@ function closeSubClientQuery() {
 const submitLoading = ref(false)
 const dialogVisible = ref(false)
 const clientActiveTab = ref('basic')
+const subClientManagerTab=ref('basic')
 const dialogTitle = ref('新增客户')
 const formRef = ref(null)
 const clientEditorBodyRef = ref(null)
@@ -701,6 +705,7 @@ const resetVisibleColumns = () => {
 }
 
 const subDialogVisible = ref(false)
+watch(subDialogVisible,()=>subClientManagerTab.value='basic')
 const subRateRevision = ref(0)
 const subDialogTitle = ref('新增子客户')
 const subSubmitLoading = ref(false)

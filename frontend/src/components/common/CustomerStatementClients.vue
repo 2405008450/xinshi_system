@@ -28,6 +28,8 @@
   </section>
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import StatementClassificationControls from './StatementClassificationControls.vue'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementClients.vue")
@@ -76,6 +78,7 @@ async function moveClient(client,required,month){
   catch(e){error.value=getLocalizedErrorMessage(e,'客户调整失败');if(e.response?.status===409)refresh()}
   finally{moving.value=false}
 }
+usePrimaryManagerRefresh(refresh)
 </script>
 <style scoped>
 .statement-client-filters :deep(.el-form-item){vertical-align:top;max-width:100%}.statement-client-filters :deep(.el-form-item__content){min-width:0;max-width:100%}

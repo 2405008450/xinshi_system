@@ -419,12 +419,8 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
         query=query.filter(func.coalesce(InterpretationProject.client_id,SubClient.parent_client_id).in_(client_ids))
     if isinstance(sub_client_ids,list) and sub_client_ids:
         query=query.filter(InterpretationProject.sub_client_id.in_(sub_client_ids))
-    from project_client_manager import manager_self_expression, manager_name_expression
-    fallback = func.coalesce(SubClient.client_manager, Client.client_manager)
-    if only_mine:
-        query = query.filter(manager_self_expression('interpretation', InterpretationProject.id, user.id, [user.full_name, user.username], fallback))
-    elif client_manager.strip():
-        query = query.filter(keyword_contains(manager_name_expression('interpretation', InterpretationProject.id, fallback), client_manager.strip()))
+    from client_primary_managers import financial_query
+    query=financial_query(db,query,InterpretationProject,user,only_mine=only_mine,client_manager=client_manager)
     query = query.filter(keyword_any([InterpretationProject.order_no, InterpretationProject.project_name, Client.client_name, Client.client_short_name, SubClient.client_name, SubClient.client_short_name], keyword))
     projects = project_directions(query).order_by(InterpretationProject.created_at.desc(), InterpretationProject.id).all()
     available = ready(db)

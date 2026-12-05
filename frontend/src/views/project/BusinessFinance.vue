@@ -27,6 +27,8 @@
   </el-card>
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import AdditionalFeesPopover from '@/components/common/AdditionalFeesPopover.vue'
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice,formatFinanceTaxPrice} from '@/utils/financeAmountDisplay'
@@ -129,6 +131,7 @@ window.addEventListener(invoicePartiesEvent,subjectChanged)
 onBeforeUnmount(()=>window.removeEventListener(invoicePartiesEvent,subjectChanged))
 watch(()=>props.editorRow,row=>{if(props.editorOnly&&row)edit(row)},{immediate:true})
 watch(()=>module.value,(_value,previous)=>{if(props.editorOnly)return;advancedVisible.value=false;if(previous)reset();else search()},{immediate:true});onBeforeUnmount(()=>{controller?.abort();clearTimeout(timer)})
+usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 </script>
 <style scoped>.business-finance-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.business-finance-heading>div{display:flex;gap:8px;flex-wrap:wrap}.business-finance-heading .el-button+.el-button{margin-left:0}.business-finance-details{max-height:560px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.business-finance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:12px 0;padding:10px;border:1px solid var(--el-border-color)}p{font-size:13px;color:var(--el-text-color-secondary)}</style>
 <style>.business-finance-editor{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-finance-editor>.el-dialog__body{min-height:0;overflow-y:auto;flex:1}.business-finance-editor>.el-dialog__header,.business-finance-editor>.el-dialog__footer{flex:none}.business-finance-editor>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>
