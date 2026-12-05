@@ -193,7 +193,7 @@
     </div>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" width="min(560px, calc(100vw - 32px))" top="10vh" append-to-body>
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="payment-manager-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
+      <CustomerDepartmentManagerSelect :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <template v-if="!embedded" #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>

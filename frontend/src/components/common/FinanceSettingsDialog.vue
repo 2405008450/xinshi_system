@@ -22,6 +22,7 @@ const props=defineProps({modelValue:Boolean}),emit=defineEmits(['update:modelVal
 const body=ref(),expanded=ref([]),visited=ref([]),canManage=ref(false),permissionError=ref('')
 const panels=new Map()
 const definitions=[
+ {key:'manager-departments',title:'客户部／销售部设置',component:defineAsyncComponent(()=>import('./FinanceManagerDepartmentSettings.vue'))},
  {key:'invoice',title:'发票设置',component:defineAsyncComponent(()=>import('./InvoiceSettingsGroup.vue'))},
  {key:'logo',title:'公司Logo',component:defineAsyncComponent(()=>import('./CustomerStatementSettings.vue')),props:{logoOnly:true}},
  {key:'stamp',title:'公司印章管理',component:defineAsyncComponent(()=>import('./CompanyStampSettings.vue'))},

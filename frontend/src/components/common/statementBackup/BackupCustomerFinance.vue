@@ -48,8 +48,8 @@
     </AppForm>
     <DraggableFormDialog v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
       <el-radio-group v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" v-model="managerDraftIds" @options="cacheManagers" />
-      <CollapsibleHint><p class="finance-help">可多选客户部成员，点击“确定”后更新订单列表及客户金额小计。</p></CollapsibleHint>
+      <CustomerDepartmentManagerSelect scope-key="translation.backup" v-if="managerDraftScope==='name'" v-model="managerDraftIds" @options="cacheManagers" />
+      <CollapsibleHint><p class="finance-help">可多选客户部／销售部人员，点击“确定”后更新订单列表及客户金额小计。</p></CollapsibleHint>
       <template #footer><el-button @click="managerPickerVisible=false">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <p v-if="!statementClientView" class="finance-help">按语种方向维护多条单价，默认优先采用客户统计的数量和单位，客户未填时采用我司统计；也可手动选择我司统计，两者均未填时提示补录。母订单单价复制至匹配语种的下级，单独改价的下级保留；工作量时父级汇总下级金额，各币种单独小计；固定收费直接采用登记的一口价。</p>

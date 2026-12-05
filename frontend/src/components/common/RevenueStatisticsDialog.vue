@@ -9,7 +9,7 @@
         <el-form-item label="币种"><el-select v-model="filters.currency" style="width:150px" @change="search"><el-option label="全部货币" value="ALL" /><el-option v-for="currency in currencies" :key="currency" :value="currency" :label="currency" /></el-select></el-form-item>
         <el-form-item label="收款状态"><el-select v-model="filters.paymentStatus" aria-label="营收收款状态" style="width:200px" @change="search"><el-option label="全部" value="all"/><el-option label="已收款（含部分）" value="paid"/><el-option label="已收款（不含部分）" value="full"/><el-option label="未收款" value="unpaid"/></el-select></el-form-item>
         <el-form-item label="客户经理">
-          <CustomerDepartmentManagerSelect :model-value="filters.managerIds" placeholder="全体" style="width:180px" @update:model-value="changeManagers" />
+          <CustomerDepartmentManagerSelect scope-key="revenue" :model-value="filters.managerIds" placeholder="全体" style="width:180px" @update:model-value="changeManagers" />
         </el-form-item>
         <el-form-item><el-button :loading="loading" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearRanges" @reset="reset">
           <AppForm data-auto-draft="off" :model="filters" label-position="top" @submit.prevent="search">

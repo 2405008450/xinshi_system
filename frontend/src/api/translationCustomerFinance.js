@@ -10,7 +10,7 @@ export function customerFinanceSort({ prop, order }) {
   if (!field || !order) return undefined
   return field + (order === 'ascending' ? '_asc' : '_desc')
 }
-export const getFinanceManagerOptions=(config={})=>getCachedOptions('finance-manager-options',()=>api.get('/translation-customer-finance/manager-options',{...config,signal:undefined,timeout:15000}).then(camel),{signal:config.signal})
+export const getFinanceManagerOptions=(config={},departmentScope='both')=>getCachedOptions('finance-manager-options:'+departmentScope,()=>api.get('/translation-customer-finance/manager-options',{...config,params:{...config.params,department_scope:departmentScope},signal:undefined,timeout:15000}).then(camel),{signal:config.signal})
 export const getCustomerFinanceProject=(id,config)=>api.get(`/translation-customer-finance/project/${id}`,config).then(camel)
 export const getSubClientPeriodProjects=(id,signal)=>api.get(`/translation-customer-finance/project/${id}/sub-client-period-projects`,{signal}).then(camel)
 export const getProjectInvoiceScope=(id,config)=>api.get(`/translation-customer-finance/project/${id}/invoice-scope`,config).then(camel)

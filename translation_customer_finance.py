@@ -2211,9 +2211,10 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
 
 
 @router.get('/manager-options',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def manager_options(db:Session=Depends(get_db)):
+def manager_options(db:Session=Depends(get_db),department_scope:Literal['both','customer','sales']='both'):
     from organization_service import department_condition
-    people=db.query(AppUser).filter(AppUser.is_deleted.is_(False),department_condition(db,['客户部'])).order_by(AppUser.full_name,AppUser.username,AppUser.id).all()
+    departments={'both':['客户部','销售部','销售'],'customer':['客户部'],'sales':['销售部','销售']}[department_scope]
+    people=db.query(AppUser).filter(AppUser.is_deleted.is_(False),department_condition(db,departments)).order_by(AppUser.full_name,AppUser.username,AppUser.id).all()
     return {'items':[{'id':str(person.id),'name':person.full_name or person.username,'username':person.username,'active':bool(person.is_active)} for person in people]}
 
 

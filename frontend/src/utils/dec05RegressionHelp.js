@@ -1,4 +1,5 @@
 import {financeAuditPeriodHelp} from './financeAuditPeriodHelp.js'
+import {financeManagerDepartmentHelp} from './financeManagerDepartmentHelp.js'
 import {invoiceWorkspaceHelp} from './invoiceWorkspaceHelp.js'
 const shot=(name,caption)=>({src:'/help/20261205/'+name+'.png',alt:caption,caption:caption+'（实际组件、演示数据）'})
 export const financialWindowControlsHelp={id:'finance-display-window-controls',group:'对账与结算',title:'显示设置与结算模式说明',images:[shot('statement-display-window-controls','客户显示设置的标题栏与窗口控制'),...['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('settlement-hints-visible-'+module,['笔译','口译','标注','招聘'][index]+'价格与付款：四种结算模式说明直接显示'))],paragraphs:[
@@ -53,5 +54,5 @@ export const interpretationCombinationLayoutHelp={id:'interpretation-combination
 ]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title
- return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp,financeAuditPeriodHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
+ return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp,financeAuditPeriodHelp,financeManagerDepartmentHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
 }

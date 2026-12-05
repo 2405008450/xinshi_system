@@ -7,7 +7,7 @@ from annotation_progress_time import business_now
 import translation_customer_finance as finance
 
 
-def test_options_include_all_customer_department_memberships_only(environment):
+def test_options_include_customer_and_sales_departments(environment):
     db,(owner,member,sales)=environment
     dept=Department(id=uuid4(),name='客户部',aliases=['客户服务部'])
     db.add(dept);db.flush()
@@ -17,7 +17,7 @@ def test_options_include_all_customer_department_memberships_only(environment):
     deleted=AppUser(id=uuid4(),username='deleted',full_name='已删除客户成员',password_hash='disabled',department='客户部',is_active=True,is_deleted=True)
     db.add_all([inactive,deleted]);db.commit()
     options=finance.manager_options(db)['items']
-    assert {row['id'] for row in options}=={str(owner.id),str(member.id),str(inactive.id)}
+    assert {row['id'] for row in options}=={str(owner.id),str(member.id),str(sales.id),str(inactive.id)}
     assert next(row for row in options if row['id']==str(inactive.id))['active'] is False
 
 
@@ -43,3 +43,29 @@ def test_multi_manager_ids_match_latest_identity_not_partial_names(environment):
     single=finance.page(**{**params,'limit':10,'manager_ids':[member.id],'only_mine':True})
     assert {row['id'] for row in single['items']}=={str(roots[1].id)}
     assert single['total']==1 and single['client_subtotals'][0]['project_count']==1
+
+
+def test_sales_aliases_secondary_membership_and_deduplication(environment):
+    db,(customer,sales,other)=environment
+    dept=Department(id=uuid4(),name='销售部',aliases=['销售一部'])
+    db.add(dept);db.flush()
+    customer.department='客户部';sales.department='销售一部';other.department='IT部'
+    db.add_all([DepartmentMember(department_id=dept.id,user_id=sales.id),DepartmentMember(department_id=dept.id,user_id=other.id)])
+    inactive=AppUser(id=uuid4(),username='inactive_sales',password_hash='disabled',department='销售部',is_active=False,is_deleted=False)
+    excluded=AppUser(id=uuid4(),username='other_it',password_hash='disabled',department='IT部',is_active=True,is_deleted=False)
+    deleted=AppUser(id=uuid4(),username='deleted_sales',password_hash='disabled',department='销售部',is_active=True,is_deleted=True)
+    db.add_all([inactive,excluded,deleted]);db.commit()
+    rows=finance.manager_options(db)['items']
+    assert {row['id'] for row in rows}=={str(person.id) for person in [customer,sales,other,inactive]}
+    assert len(rows)==4 # 主部门与跨部门同时命中也只出现一次
+    assert next(row for row in rows if row['id']==str(inactive.id))['active'] is False
+
+
+def test_window_department_scope_controls_options_without_affecting_other_windows(environment):
+    db,(customer,sales,other)=environment
+    customer.department='客户部';sales.department='销售部';other.department='IT部';db.commit()
+    ids=lambda scope:{row['id'] for row in finance.manager_options(db,scope)['items']}
+    assert ids('customer')=={str(customer.id)}
+    assert ids('sales')=={str(sales.id)}
+    assert ids('both')=={str(customer.id),str(sales.id)}
+    assert ids('customer')=={str(customer.id)}
