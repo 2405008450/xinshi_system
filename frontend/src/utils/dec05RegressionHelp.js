@@ -11,7 +11,7 @@ export const chatRecoveryWindowHelp={id:'chat-recovery-window-controls',group:'�
 const modules=['translation','interpretation','annotation','recruitment']
 const labels=['笔译','口译','标注','招聘']
 const fourShots=(prefix,caption)=>modules.map((module,index)=>shot(prefix+'-'+module,labels[index]+caption))
-export const financeLedgerFiltersHelp={id:'finance-ledger-advanced-and-orders',group:'查账追款',title:'查账与追账：字段设置、筛选排序及分页',images:[...fourShots('audit-table','查账：子客户、结算单元和金额对齐'),...fourShots('audit-fields','字段设置：勾选显示字段并调整左右顺序'),...fourShots('collection-table','追账：结算金额与跟进次数合并展示')],paragraphs:[
+export const financeLedgerFiltersHelp={id:'finance-ledger-advanced-and-orders',group:'查账追款',title:'查账与追账：字段设置、筛选排序及分页',images:[...fourShots('audit-table','查账：子客户、结算单元和金额对齐'),...fourShots('audit-fields','右侧字段设置：勾选显示字段并调整左右顺序'),...fourShots('notes-collapsed','查账／追账说明默认只显示一个订单'),...fourShots('notes-expanded','展开其余订单后查看说明'),...fourShots('collection-table','追账：结算金额与跟进次数合并展示'),...fourShots('subtotals-collapsed','财务主表金额小计默认折叠')],paragraphs:[
  '查账默认依次显示客户简称、子客户、计价/结算、对账单/合并/项目等字段。金额／项目计费金额沿用原有字段并放在付款状态之前；结算模式在计价方式之前。查账与追账不再单列订单号，财务流程查询仍显示实际订单号。',
  '子客户、对账单/合并/项目和金额用灰色虚线逐项对齐。一张有效对账单涉及多个子客户时只列一次，子客户栏列出涉及的子客户，金额显示整单金额，避免重复累计。',
  '需对账单的客户显示所选账期内的有效对账单；第一账期在范围内且未包含在任何有效对账单的项目也会显示，并标注提示，超过两个默认折叠。特殊结算按需对账单处理。子客户合并、多单合并可展开项目；独立项目直接显示。没有子客户时沿用相同规则。',
@@ -19,11 +19,11 @@ export const financeLedgerFiltersHelp={id:'finance-ledger-advanced-and-orders',g
  '追账依次显示客户经理、客户简称、子客户、对账单/合并/项目、金额／项目计费金额、付款状态、客户实际付款（各期累计）、付款差额（累计实付－应付）、说明、跟进次数、各跟进人次数和操作。跟进次数按客户累计，同一客户的多个结算单元会显示相同次数。',
  '字段设置可控制显示、隐藏及左右顺序；也可拖动表头。查账的账单月份／账期、填写情况默认隐藏。配置按模块和当前用户保存，恢复默认可还原。序号、操作等结构列始终保留。',
  '各业务字段表头提供筛选与排序；多个字段同时生效。付款状态支持多选。已部分付款包括定金与进度款；已付款（含部分）还包含全款；已付全款（仅有差额）只匹配确认全款但实付与应付有差额的记录，已付全款（含有差额）同时包含无差额和有差额的全款记录。进度款并不要求先付定金。',
- '项目搜索框位于表格上方右侧。匹配客户、项目、结算单元、付款分类及开票金额与原金额小计统一放到表格下方，默认折叠；展开查看详情，币种分别统计，金额待补时显示不完整提示。',
+ '项目搜索框位于表格上方左侧，右侧提供字段设置。说明列默认只显示第一个订单号及其说明；点击展开其余×个订单可查看其他订单，再点击收起其他订单恢复。查账与追账采用相同规则。客户金额小计默认折叠，点击标题查看明细。匹配客户、项目、结算单元、付款分类及开票金额与原金额小计统一放到表格下方，默认折叠；展开查看详情，币种分别统计，金额待补时显示不完整提示。',
  '系统列表可选每页10／20／50条。切换每页条数会校正页码并使用同一筛选条件加载数据；序号连续，例如每页20条时第二页从21开始。',
 ]}
-export const financeProcessCompletenessHelp={id:'finance-process-completeness',group:'查账追款',title:'财务流程：查缺、统计口径与子订单定位',images:[...fourShots('process-filters','财务流程查询：填写情况筛选直接显示'),...fourShots('process-children-expanded','展开后显示真实子订单资料'),...fourShots('process-missing-children','点击未填写数量查看并修改子订单'),...fourShots('process-units-none','计量单位完全不符的子订单'),...fourShots('process-statistics-partial','统计口径部分相符及修改入口')],paragraphs:[
- '财务流程的原高级条件已移到查询区直接展示，可筛选工作量、单价、翻译方向、报价单设置、对账单设置、含税／不含税计费设置的有无填写，以及有效对账单、账单月份。多个条件按同时满足查询。',
+export const financeProcessCompletenessHelp={id:'finance-process-completeness',group:'查账追款',title:'财务流程：查缺、统计口径与子订单定位',images:[...fourShots('process-filters','财务流程查询：常用条件和账单月份常驻'),...fourShots('process-advanced-conditions','高级筛选：单位、口径、翻译方向及单据设置'),...fourShots('process-children-expanded','展开后显示真实子订单资料'),...fourShots('process-missing-children','点击未填写数量查看并修改子订单'),...fourShots('process-units-none','计量单位完全不符的子订单'),...fourShots('process-statistics-partial','统计口径部分相符及修改入口')],paragraphs:[
+ '财务流程查询区常驻客户经理、客户简称／项目、工作量、单价、有效对账单及账单月份。选用计量单位、同级统计口径、翻译方向、报价单需求、对账单需求和发票（是否含税）收在高级筛选内；点击确定生效，按钮显示启用数量。关闭保留已生效条件；清空高级条件只清除这六项，保留常用条件及账单月份。多个条件按同时满足查询。',
  '报价单、对账单的填写情况判断是否需要该单据的设置是否已填写；明确选择不需要也算已填写。发票相关填写情况判断含税／不含税计费设置是否已填写，不按是否已开票判断。',
  '母订单自身已有汇总数据时，仍检查下级子订单。只要有未填写，显示对应的子订单数量；点击可查看订单号、名称及缺少内容，并打开该子订单的填写表单。展开列表会显示各级真实子订单，填写保存后刷新状态。',
  '工作量一致性分别检查选用的计量单位及同级子订单登记的统计口径。集合完全一致为全部相符；存在共同口径但集合不同为部分相符；没有共同口径为完全不符。不同层级分别比较，未填写按缺项处理。',

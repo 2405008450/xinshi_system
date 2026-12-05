@@ -35,7 +35,7 @@ def run():
     html=prefix+f"import Component from '/src/components/common/{component}.vue';createApp({{setup(){{return()=>h(Component,{json.dumps(props)})}}}})"+suffix
     page.route(BASE+'/finance-ledger-test',lambda r:r.fulfill(content_type='text/html',body=html));page.route(BASE+'/api/**',api);page.on('pageerror',lambda e:errors.append(str(e)));page.goto(BASE+'/finance-ledger-test');return page
    page=mount('FinanceProcessQuery',{'module':module});form=page.locator('.finance-process-query .el-form').first
-   expect(page.get_by_role('button',name='高级筛选',exact=True)).to_have_count(0)
+   expect(page.get_by_role('button',name='高级筛选',exact=True)).to_have_count(1)
    expect(page.get_by_text('演示项目1',exact=True)).to_be_visible()
    for label in ['工作量','单价','有效对账单','账单月份']:
     expect(form.locator('.el-form-item').filter(has=page.locator('.el-form-item__label',has_text=re.compile('^'+label+'$')))).to_be_visible()

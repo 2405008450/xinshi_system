@@ -15,7 +15,7 @@ def run():
     for i in range(26):
         client='c1' if i<13 else 'c2'
         project=dict(id='p'+str(i),project_name='项目'+str(i),order_no='TP-261205-'+str(i),client_id=client,client_short_name='客户'+client,sub_client_id='child'+str(i%2),sub_client_short_name='子客户'+str(i%2),client_manager='经理'+client,payment_method='individual',pricing_mode='metric',first_billing_period={'month':'2026-12','number':1})
-        units.append(dict(id='u'+str(i),client_id=client,ledger_root_ids=[project['id']],ledger_kind='project',ledger_amounts={'CNY':str(i+100)},ledger_received_totals={'CNY':'10'},ledger_payment_difference={'CNY':str(-i-90)},ledger_payment_label='部分已付款',payment_status='deposit',audit_projects=[project],ledger_notes=[]))
+        units.append(dict(id='u'+str(i),client_id=client,ledger_root_ids=[project['id']],ledger_kind='project',ledger_amounts={'CNY':str(i+100)},ledger_received_totals={'CNY':'10'},ledger_payment_difference={'CNY':str(-i-90)},ledger_payment_label='部分已付款',payment_status='deposit',audit_projects=[project],ledger_notes=[dict(id='note'+str(i)+'-'+str(n),order_no='DEMO-'+str(i)+'.'+str(n),explanation='演示说明') for n in range(3)]))
     errors=[]
     with sync_playwright() as p:
         browser=p.chromium.launch(channel='msedge')
@@ -52,6 +52,9 @@ createApp({setup(){const clicked=ref('');return()=>h('div',[h('output',{id:'clic
             assert len(headers)==13,headers
             for actual,label in zip(headers[1:],expected):assert label in actual,(actual,label)
             expect(page.locator('.payment-filter-bar')).to_have_count(0)
+            notes=table.locator('.finance-notes-list').first;expect(notes.locator('section')).to_have_count(1)
+            notes.get_by_role('button',name='展开其余 2 个订单',exact=True).click();expect(notes.locator('section')).to_have_count(3)
+            notes.get_by_role('button',name='收起其他订单',exact=True).click();expect(notes.locator('section')).to_have_count(1)
             expect(table.locator('tbody tr')).to_have_count(20)
             pager=page.locator('.collection-followup-panel > .el-pagination')
             pager.locator('.el-select').click();page.get_by_role('option',name=re.compile(r'^10\D')).click();expect(table.locator('tbody tr')).to_have_count(10)

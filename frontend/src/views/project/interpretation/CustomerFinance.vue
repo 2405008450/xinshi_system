@@ -78,11 +78,11 @@
       </el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
-    <el-descriptions title="当前筛选金额小计" :column="3" border>
+    <details><summary style="cursor:pointer;font-weight:600">当前筛选金额小计</summary><el-descriptions :column="3" border>
       <el-descriptions-item label="不含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsExclTax)}}</span></el-descriptions-item>
       <el-descriptions-item label="含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsInclTax)}}</span></el-descriptions-item>
       <el-descriptions-item label="计费合计"><span class="finance-text">{{formatFinanceAmounts(billingTotals)}}</span></el-descriptions-item>
-    </el-descriptions>
+    </el-descriptions></details>
     <p v-if="incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
   </el-card>
 </template>
