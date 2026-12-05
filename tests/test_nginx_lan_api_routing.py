@@ -116,6 +116,20 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
 
 
 @pytest.mark.parametrize("path", [
+    "/api/chat/discussions/11111111-1111-1111-1111-111111111111/messages",
+    "/api/chat/direct/11111111-1111-1111-1111-111111111111/messages",
+    "/api/project-chat/11111111-1111-1111-1111-111111111111/messages",
+    "/api/project-chat/annotation/11111111-1111-1111-1111-111111111111/timeline",
+    "/api/chat/mentions/11111111-1111-1111-1111-111111111111/target",
+    "/api/chat/sessions/updates",
+])
+def test_chat_database_reads_route_to_cloud_even_when_split_off(path):
+    assert route("GET", path, split="off") == "cloud"
+    assert route("GET", path, split="on") == "cloud"
+    assert route("POST", path, split="off") == "lan"
+
+
+@pytest.mark.parametrize("path", [
     "/api/translation-customer-finance/page",
     "/api/translation-customer-finance/row-filter-options",
     "/api/translation-customer-finance/statement-customer-groups",

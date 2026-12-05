@@ -96,8 +96,8 @@ def rich_text_to_plain(value: Optional[dict]) -> str:
     return ''.join(parts).strip()
 
 
-def _serialize_notification(notification) -> dict:
-    return {
+def _serialize_notification(notification, *, message_id=None) -> dict:
+    payload = {
         'id': str(notification.id),
         'title': notification.title,
         'content': notification.content,
@@ -108,15 +108,18 @@ def _serialize_notification(notification) -> dict:
         'related_entity_id': str(notification.related_entity_id) if notification.related_entity_id else None,
         'created_at': api_time(notification.created_at).isoformat() if notification.created_at else None,
     }
+    if message_id is not None and (notification.notification_type or '').endswith('_mention'):
+        payload['message_id'] = str(message_id)
+    return payload
 
 
 
-def _push_notifications(notifications: list) -> None:
-    _dispatch_notifications(_notification_payloads(notifications))
+def _push_notifications(notifications: list, *, message_id=None) -> None:
+    _dispatch_notifications(_notification_payloads(notifications, message_id=message_id))
 
 
-def _notification_payloads(notifications):
-    return [(row.recipient_user_id, _serialize_notification(row)) for row in notifications]
+def _notification_payloads(notifications, *, message_id=None):
+    return [(row.recipient_user_id, _serialize_notification(row, message_id=message_id)) for row in notifications]
 
 
 def _dispatch_notifications(payloads):
@@ -133,9 +136,9 @@ def _dispatch_notifications(payloads):
                                               'projectId': project_id})
 
 
-def commit_chat_notifications(db, notifications):
+def commit_chat_notifications(db, notifications, *, message_id=None):
     # 提交后 ORM 对象会过期。先快照已写入的通知，提交成功后再推送，避免逐人重查。
-    payloads = _notification_payloads(notifications)
+    payloads = _notification_payloads(notifications, message_id=message_id)
     db.commit()
     _dispatch_notifications(payloads)
 
@@ -905,8 +908,11 @@ def create_project_chat_message(
         raise ValueError('项目不存在')
 
     if client_message_id:
-        # 与标注和单聊一致，按项目锁串行化幂等发送及主题写入。
-        db.query(TranslationProject).filter_by(id=project_id).with_for_update().one()
+        # 使用会话专属咨询锁串行化幂等发送及序号分配，避免锁定 TranslationProject 主表影响项目编辑与截止日计算。
+        if db.get_bind().dialect.name == 'postgresql':
+            from sqlalchemy import text as sql_text
+            db.execute(sql_text("SET LOCAL lock_timeout = '1500ms'"))
+            db.execute(sql_text('SELECT pg_advisory_xact_lock(73415, hashtext(:pid))'), {'pid': str(project_id)})
         existing = db.query(ChatProjectMessage).filter_by(project_id=project_id, sender_user_id=sender.id,
                                                          client_message_id=client_message_id).first()
         if existing:
@@ -1023,7 +1029,7 @@ def create_project_chat_message(
     if notifications:
         from chat_notification_target import link_notifications
         link_notifications(db, notifications, created.id)
-        commit_chat_notifications(db, notifications)
+        commit_chat_notifications(db, notifications, message_id=created.id)
 
     _broadcast_chat_message(
         db,

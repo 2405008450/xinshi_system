@@ -21,24 +21,35 @@ def visible_ids(db, kind, user):
     return query
 
 
+def _cached_restricted_ids(db):
+    from chat_metadata_cache import get_or_load
+    from technical_task_conversations import restricted_ids
+    return get_or_load(db, 'restricted_ids', 'discussion', lambda: frozenset(restricted_ids(db)))
+
+
 def member_ids(db, kind, conversation_id):
-    model, column = MEMBERS[kind]
-    query=db.query(model.user_id).filter(column == conversation_id)
-    if kind=='discussion':
-        from technical_task_conversations import restricted_ids,eligible
-        if conversation_id in restricted_ids(db): query=query.filter(model.user_id.in_(eligible(db).with_entities(AppUser.id)))
-    return {uid for uid, in query}
+    from chat_metadata_cache import get_or_load
+
+    def _load():
+        model, column = MEMBERS[kind]
+        query = db.query(model.user_id).filter(column == conversation_id)
+        if kind == 'discussion':
+            from technical_task_conversations import eligible
+            if conversation_id in _cached_restricted_ids(db):
+                query = query.filter(model.user_id.in_(eligible(db).with_entities(AppUser.id)))
+        return frozenset(uid for uid, in query)
+
+    return set(get_or_load(db, 'members', (kind, str(conversation_id)), _load))
 
 
 def is_member(db, kind, conversation_id, user):
     if not user or not user.is_active:
         return False
-    if kind=='discussion':
-        from technical_task_conversations import restricted_ids
+    if kind == 'discussion':
         from technical_task_conversations import can_access
-        if conversation_id in restricted_ids(db) and not can_access(db,user): return False
-    model, column = MEMBERS[kind]
-    return db.query(model.user_id).filter(column == conversation_id, model.user_id == user.id).first() is not None
+        if conversation_id in _cached_restricted_ids(db) and not can_access(db, user):
+            return False
+    return user.id in member_ids(db, kind, conversation_id)
 
 
 def require_member(db, kind, conversation_id, user):

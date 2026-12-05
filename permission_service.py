@@ -42,32 +42,37 @@ def set_role_permission_codes(db: Session, role_id: UUID, codes: list[str]) -> l
 
 @catalog_cached
 def get_user_permission_codes(db: Session, user_id: UUID) -> list[str]:
-    role_names = {
-        row.role_name
-        for row in (
-            db.query(Role.role_name)
-            .join(UserRole, UserRole.role_id == Role.id)
+    from chat_metadata_cache import get_or_load
+
+    def _load() -> tuple[str, ...]:
+        role_names = {
+            row.role_name
+            for row in (
+                db.query(Role.role_name)
+                .join(UserRole, UserRole.role_id == Role.id)
+                .filter(UserRole.user_id == user_id)
+                .all()
+            )
+        }
+        if not SUPER_ROLE_NAMES.isdisjoint(role_names):
+            return (ALL_PERMISSION,)
+
+        rows = (
+            db.query(RolePermission.permission_code)
+            .join(UserRole, UserRole.role_id == RolePermission.role_id)
             .filter(UserRole.user_id == user_id)
+            .filter(RolePermission.permission_code.in_(PERMISSION_CODES))
+            .distinct()
+            .order_by(RolePermission.permission_code)
             .all()
         )
-    }
-    if not SUPER_ROLE_NAMES.isdisjoint(role_names):
-        return [ALL_PERMISSION]
+        codes = {row.permission_code for row in rows}
+        from hr_access import can_manage_hr
+        if can_manage_hr(db, db.get(AppUser, user_id)):
+            codes.update({'system:users:read', 'system:organization:write'})
+        return tuple(sorted(codes))
 
-    rows = (
-        db.query(RolePermission.permission_code)
-        .join(UserRole, UserRole.role_id == RolePermission.role_id)
-        .filter(UserRole.user_id == user_id)
-        .filter(RolePermission.permission_code.in_(PERMISSION_CODES))
-        .distinct()
-        .order_by(RolePermission.permission_code)
-        .all()
-    )
-    codes={row.permission_code for row in rows}
-    from hr_access import can_manage_hr
-    if can_manage_hr(db,db.get(AppUser,user_id)):
-        codes.update({'system:users:read','system:organization:write'})
-    return sorted(codes)
+    return list(get_or_load(db, 'user_permissions', str(user_id), _load))
 
 
 def user_has_permission(db: Session, user_id: UUID, permission_code: str) -> bool:

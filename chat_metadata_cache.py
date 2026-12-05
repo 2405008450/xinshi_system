@@ -1,0 +1,119 @@
+"""聊天与权限高频不变元数据的线程安全进程内短 TTL 缓存。
+
+设计约束：
+- 按数据库引擎实例 id(db.get_bind()) 隔离，防止多测试库或隔离 Schema 之间串数据。
+- 只缓存纯 Python 不可变值（tuple / frozenset / dict 快照），绝不缓存 ORM 实例。
+- 默认 TTL 30 秒，支持变更入口按命名空间主动失效，亦可通过 CHAT_METADATA_CACHE_TTL_SECONDS=0 关闭。
+"""
+import os
+from threading import RLock
+from time import monotonic
+
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+_LOCK = RLock()
+_STORE: dict[tuple, tuple[float, object]] = {}
+_MAX_ENTRIES = 4096
+
+_PERMISSION_TABLES = frozenset({'role', 'user_role', 'role_permission', 'app_user'})
+_ROOM_TABLES = frozenset({
+    'chat_session_category',
+    'chat_session_category_folder',
+    'annotation_technical_room',
+    'technical_task_conversation',
+    'translation_project_conversation',
+})
+_MEMBER_TABLES = frozenset({'chat_discussion_member', 'chat_project_member_pref', 'annotation_chat_member'})
+
+
+def _install_invalidation_hooks() -> None:
+    @event.listens_for(Session, 'after_flush')
+    def _invalidate_on_flush(session, _flush_context):
+        changed_all = set()
+        changed_membership = set()
+        for obj in session.new:
+            t = getattr(obj, '__tablename__', None)
+            if t:
+                changed_all.add(t)
+                changed_membership.add(t)
+        for obj in session.deleted:
+            t = getattr(obj, '__tablename__', None)
+            if t:
+                changed_all.add(t)
+                changed_membership.add(t)
+        for obj in session.dirty:
+            t = getattr(obj, '__tablename__', None)
+            if t:
+                changed_all.add(t)
+        if not changed_all:
+            return
+        if not _PERMISSION_TABLES.isdisjoint(changed_all):
+            invalidate('user_permissions', db=session)
+            invalidate('discussion_eligible', db=session)
+        if not _ROOM_TABLES.isdisjoint(changed_all):
+            invalidate('room_specs', db=session)
+            invalidate('restricted_ids', db=session)
+            invalidate('discussion_eligible', db=session)
+        # 成员表仅在增删成员时影响成员列表，单纯更新 last_read_id/pinned/starred 不误失效缓存。
+        if not _MEMBER_TABLES.isdisjoint(changed_membership):
+            invalidate('members', db=session)
+            invalidate('room_specs', db=session)
+            invalidate('discussion_eligible', db=session)
+
+
+_install_invalidation_hooks()
+
+
+def _ttl_seconds() -> float:
+    raw = os.getenv('CHAT_METADATA_CACHE_TTL_SECONDS', '30').strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return 30.0
+    return max(0.0, value)
+
+
+def _bind_scope(db) -> int:
+    try:
+        bind = db.get_bind()
+    except Exception:
+        return 0
+    return id(bind)
+
+
+def get_or_load(db, namespace: str, key, loader, *, ttl: float | None = None):
+    effective_ttl = _ttl_seconds() if ttl is None else max(0.0, float(ttl))
+    if effective_ttl <= 0:
+        return loader()
+    full_key = (_bind_scope(db), namespace, key)
+    now = monotonic()
+    with _LOCK:
+        hit = _STORE.get(full_key)
+        if hit is not None and hit[0] > now:
+            return hit[1]
+    value = loader()
+    expires_at = monotonic() + effective_ttl
+    with _LOCK:
+        if len(_STORE) >= _MAX_ENTRIES:
+            expired = [k for k, (exp, _) in _STORE.items() if exp <= now]
+            for k in expired:
+                _STORE.pop(k, None)
+            if len(_STORE) >= _MAX_ENTRIES:
+                _STORE.clear()
+        _STORE[full_key] = (expires_at, value)
+    return value
+
+
+def invalidate(namespace: str | None = None, *, db=None) -> None:
+    scope = _bind_scope(db) if db is not None else None
+    with _LOCK:
+        if namespace is None and scope is None:
+            _STORE.clear()
+            return
+        to_delete = [
+            k for k in _STORE
+            if (scope is None or k[0] == scope) and (namespace is None or k[1] == namespace)
+        ]
+        for k in to_delete:
+            _STORE.pop(k, None)

@@ -28,7 +28,16 @@ class SystemChangeAudit(Base):
     __table_args__=(Index('ix_system_change_resource_time','resource','occurred_at'),Index('ix_system_change_actor_time','actor_id','occurred_at'))
 
 SENSITIVE=re.compile(r'password|passwd|secret|token|private_key|smtp_password|credential',re.I)
-IGNORED={'system_change_audit','editor_screenshot_blob','editor_screenshot_grant','chat_presence','app_revoked_token','app_refresh_token'}
+IGNORED={
+    'system_change_audit','editor_screenshot_blob','editor_screenshot_grant','chat_presence',
+    'app_revoked_token','app_refresh_token',
+    # 聊天消息/已读游标/通知及临时投递队列属于高频通道数据，本身自带时间戳与状态字段，不进入系统变更审计。
+    'app_notification','chat_mention_notification_target',
+    'chat_discussion_message','chat_discussion_message_format','chat_discussion_mention',
+    'chat_discussion_message_action','chat_discussion_member','chat_discussion_delivery',
+    'chat_project_message','chat_project_mention','chat_project_member_pref',
+    'chat_direct_member','annotation_chat_member',
+}
 
 def clean(value,key=''):
     if SENSITIVE.search(key):return '（敏感内容已隐藏）'
