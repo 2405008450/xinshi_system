@@ -316,6 +316,13 @@
         </div>
       </template>
       <div ref="editorBodyRef" class="editor-body">
+        <ProjectConsultationLinkBar
+          v-if="form.id"
+          project-type="translation"
+          :project-id="form.id"
+          @linked="fetchData()"
+          @unlinked="fetchData()"
+        />
         <AppForm :key="createClearGeneration" number-scope="translation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" :disabled="!canWriteProjects" :saved-sync-enabled="!!form.id" data-auto-draft="off" label-width="120px">
           <template #number-actions><el-button v-if="!form.id && canWriteProjects" :disabled="submitLoading" link type="warning" title="清空当前新增内容及草稿，不影响已保存项目" @click="clearNewProject">清空</el-button><el-button v-if="!form.id && canWriteProjects" link type="primary" title="目前只支持复用母订单（无论是否包含子订单）的信息。" @click="reuseProjectVisible=true">复用项目信息</el-button></template>
           <MotherSplitReviewNotice :review="form.motherSplitReview" @edit="editMotherAfterSplit" />
@@ -1124,6 +1131,7 @@ import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue'
 import { PROJECT_LIST_COLUMN_WIDTHS } from '@/constants/projectListTable'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
+import ProjectConsultationLinkBar from '@/components/consultation/ProjectConsultationLinkBar.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import PrimaryEditButton from '@/components/common/PrimaryEditButton.vue'
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'

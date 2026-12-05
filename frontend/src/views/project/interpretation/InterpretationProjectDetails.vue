@@ -310,6 +310,13 @@
       </template>
       <template #header-meta><el-button link @click="formRef?.openNumberHistory()">编号删除记录</el-button></template>
       <div ref="dialogBodyRef" class="editor-body unified-editor-body">
+        <ProjectConsultationLinkBar
+          v-if="form.id"
+          project-type="interpretation"
+          :project-id="form.id"
+          @linked="fetchData()"
+          @unlinked="fetchData()"
+        />
         <AppForm :show-number-actions="false" number-scope="interpretation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
           <el-tabs v-model="editorTab">
             <el-tab-pane label="项目信息" name="project">
@@ -682,6 +689,7 @@ import ListFilterSelect from '@/components/common/ListFilterSelect.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import { PROJECT_LIST_COLUMN_WIDTHS } from '@/constants/projectListTable'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
+import ProjectConsultationLinkBar from '@/components/consultation/ProjectConsultationLinkBar.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import GeneratedProjectNameInput from '@/components/common/GeneratedProjectNameInput.vue'
 import PathActionButtons from '@/components/common/PathActionButtons.vue'

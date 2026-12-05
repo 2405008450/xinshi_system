@@ -549,6 +549,10 @@ class ConsultationResponse(ConsultationBase):
     interpretation_project_id: Optional[UUID] = None
     annotation_project_id: Optional[UUID] = None
     recruitment_project_id: Optional[UUID] = None
+    linked_project_type: Optional[str] = None
+    linked_project_id: Optional[UUID] = None
+    linked_project_order_no: Optional[str] = None
+    linked_project_name: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     sub_client_code: Optional[str] = None
