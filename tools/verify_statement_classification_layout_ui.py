@@ -24,6 +24,13 @@ def run():
     group=controls.locator('.el-radio-group');reset=controls.get_by_role('button',name='重置',exact=True);a=group.bounding_box();b=reset.bounding_box();c=hint.bounding_box();assert 10<=b['x']-(a['x']+a['width'])<=14,(module,a,b);assert 4<=c['y']-max(a['y']+a['height'],b['y']+b['height'])<=10
     controls.get_by_text('并列打开',exact=True).click();reset.click();expect(controls.get_by_role('radio',name='特殊结算客户' if special else '需对账单客户',exact=True)).to_be_checked()
     if not special:page.wait_for_timeout(300);page.screenshot(path=str(out/f'statement-classification-{module}.png'))
+    if module=='interpretation':
+     field=page.locator('.statement-client-filters .el-form-item').filter(has=page.locator('.el-form-item__label',has_text='项目状态'))
+     field.locator('.el-select__wrapper').click();popup=field.get_by_role('combobox').get_attribute('aria-controls');option=page.locator('[id="'+popup+'"]').get_by_role('option',name='已结款',exact=True)
+     expect(option).to_have_attribute('aria-selected','true');option.scroll_into_view_if_needed()
+     if not special:page.locator('.el-select-dropdown:visible').screenshot(path=str(out/'statement-default-settled.png'),animations='disabled')
+     option.click();expect(option).to_have_attribute('aria-selected','false');page.keyboard.press('Escape');reset.click()
+     field.locator('.el-select__wrapper').click();expect(option).to_have_attribute('aria-selected','true');page.keyboard.press('Escape')
     for width in [760,440]:
      page.set_viewport_size({'width':width,'height':1000});page.wait_for_timeout(100);box=controls.bounding_box();assert box['x']>=0 and box['x']+box['width']<=width+2,(module,width,box);expect(reset).to_be_visible();expect(hint).to_be_visible()
     page.close()

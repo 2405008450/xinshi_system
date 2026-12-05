@@ -36,8 +36,9 @@ export const additionalServicePricesHelp={id:'additional-service-prices',group:'
  '每项小计为单价乘对应数量，并按币种计入项目总价。子订单费用先计入本单，再随母订单正常汇总；不同币种分别累计。原有最终金额调整和折扣仍按原规则生效，整理、排版单价不覆盖翻译参考单价。',
  '返点人可选客户／子客户联系人，也可自行填写。返点选择已部分支付并登记已支付金额后，自动显示剩余未支付金额；按相同币种计算。',
 ]}
-export const statementClassificationLayoutHelp={id:'statement-client-classification-layout',group:'对账与结算',title:'客户分类与拖动说明的位置',images:['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('statement-classification-'+module,['笔译','口译','标注','招聘'][index]+'客户分类下方的说明和独立重置按钮')),paragraphs:[
+export const statementClassificationLayoutHelp={id:'statement-client-classification-layout',group:'对账与结算',title:'客户分类与拖动说明的位置',images:[...['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('statement-classification-'+module,['笔译','口译','标注','招聘'][index]+'客户分类下方的说明和独立重置按钮')),shot('statement-default-settled','口译项目状态默认勾选已结款，重置恢复五项')],paragraphs:[
  '拖动客户的操作说明放在客户分类按钮正下方，便于核对需对账单／无需对账单的含义；并列打开与重置按钮之间留有间距。四类项目采用相同排列，小屏幕自动换行。',
+ '口译对账单的项目状态默认勾选已成交待执行、进行中、已部分取消、已结束、已结款。可手动取消，清空表示全部状态，重置恢复这五项。其他项目类型原有包含已结款的查询范围保持有效。',
  '点击并列打开可同时查看两类客户；重置沿用本窗口原有的条件恢复规则。特殊结算仍显示独立结算说明，单内修改不回写普通项目收费。',
 ]}
 export function dec05RegressionHelp(path,title=''){
