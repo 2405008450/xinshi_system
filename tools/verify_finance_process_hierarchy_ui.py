@@ -1,4 +1,4 @@
-"""四类项目查账追账：高级筛选、订单号及客户简称，全部模拟接口。"""
+"""四类财务流程：真实子订单、填写情况、一致性筛选及定位；业务接口全部模拟。"""
 import json,re,os
 from pathlib import Path
 from urllib.request import urlopen
@@ -6,6 +6,10 @@ from urllib.parse import urlsplit,parse_qs
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[1];BASE=os.environ.get('XINSHI_UI_TEST_BASE','http://127.0.0.1:3000')
 CID='22222222-2222-4222-8222-222222222222'
+def capture(page,path):
+ page.wait_for_timeout(300)
+ page.screenshot(path=path,animations='disabled')
+
 def run():
  compiled=urlopen(BASE+'/src/views/project/ProjectWorkspace.vue').read().decode()
  dep=lambda name:json.dumps(re.search(r'from ["\']([^"\']*/'+name+r'\.js[^"\']*)',compiled).group(1))
@@ -42,18 +46,21 @@ def run():
     page.route(BASE+'/finance-ledger-test',lambda r:r.fulfill(content_type='text/html',body=html));page.route(BASE+'/api/**',api);page.on('pageerror',lambda e:errors.append(str(e)));page.goto(BASE+'/finance-ledger-test');return page
    page=mount('FinanceProcessQuery',{'module':module});table=page.locator('.finance-process-query > .el-table');expect(table.locator('tbody tr:visible')).to_have_count(4)
    out=ROOT/'frontend/public/help/20261205';out.mkdir(parents=True,exist_ok=True)
-   page.screenshot(path=str(out/f'process-filters-{module}.png'))
+   capture(page,str(out/f'process-filters-{module}.png'))
    def select(label,option):
     field=page.locator('.finance-process-query .el-form-item').filter(has=page.locator('.el-form-item__label',has_text=re.compile('^'+re.escape(label)+'$')))
     field.locator('.el-select__wrapper').click();popup=field.get_by_role('combobox').get_attribute('aria-controls');page.locator('[id="'+popup+'"]').get_by_role('option',name=option,exact=True).click()
    select('选用计量单位','完全不符');expect(table.locator('tbody tr:visible')).to_have_count(1);expect(table).to_contain_text('母订单NONE')
-   page.get_by_role('button',name=re.compile('选用单位 · 完全不符')).click();panel=page.locator('.finance-workload-issues:visible').last;expect(panel).to_contain_text(prefix_no+'-DEMO.n1');expect(panel).to_contain_text(prefix_no+'-DEMO.n2');page.screenshot(path=str(out/f'process-units-none-{module}.png'));panel.get_by_role('button',name='修改',exact=True).first.click();expect(page.locator('#clicked')).to_have_text('n1:NONE');page.locator('body').click(position={'x':5,'y':5})
+   page.get_by_role('button',name=re.compile('选用单位 · 完全不符')).click();panel=page.locator('.finance-workload-issues:visible').last;expect(panel).to_contain_text(prefix_no+'-DEMO.n1');expect(panel).to_contain_text(prefix_no+'-DEMO.n2');capture(page,str(out/f'process-units-none-{module}.png'));panel.get_by_role('button',name='修改',exact=True).first.click();expect(page.locator('#clicked')).to_have_text('n1:NONE');page.locator('body').click(position={'x':5,'y':5})
    page.get_by_role('button',name='重置',exact=True).click();select('同级统计口径','部分相符');expect(table.locator('tbody tr:visible')).to_have_count(1);expect(table).to_contain_text('母订单PARTIAL')
-   page.get_by_role('button',name=re.compile('统计口径 · 部分相符')).click();expect(page.locator('.finance-workload-issues:visible').last).to_contain_text('我司 · 字数');page.screenshot(path=str(out/f'process-statistics-partial-{module}.png'));page.locator('body').click(position={'x':5,'y':5})
+   page.get_by_role('button',name=re.compile('统计口径 · 部分相符')).click();expect(page.locator('.finance-workload-issues:visible').last).to_contain_text('我司 · 字数');capture(page,str(out/f'process-statistics-partial-{module}.png'));page.locator('body').click(position={'x':5,'y':5})
    page.get_by_role('button',name='重置',exact=True).click();select('工作量','未填写');expect(table).to_contain_text('母订单MISSING')
-   table.get_by_role('button',name='查看'+prefix_no+'-MISSING未填写单价的子订单',exact=True).click();panel=page.locator('.el-popover:visible').last;expect(panel).to_contain_text('子订单m2');page.screenshot(path=str(out/f'process-missing-children-{module}.png'));panel.get_by_role('button',name='填写单价',exact=True).click();expect(page.locator('#clicked')).to_have_text('m2:MISSING');page.locator('body').click(position={'x':5,'y':5})
-   table.locator('.el-table__expand-icon').first.click();expect(table.get_by_text(prefix_no+'-DEMO.m2',exact=True)).to_be_visible();expect(table.get_by_text('子订单m2',exact=True)).to_be_visible();expect(table.locator('tbody tr:visible').last).to_contain_text('演示简称');expect(table.locator('tbody tr:visible').last).to_contain_text('演示经理');page.screenshot(path=str(out/f'process-children-expanded-{module}.png'))
+   table.get_by_role('button',name='查看'+prefix_no+'-MISSING未填写单价的子订单',exact=True).click();panel=page.locator('.el-popover:visible').last;expect(panel).to_contain_text('子订单m2');capture(page,str(out/f'process-missing-children-{module}.png'));panel.get_by_role('button',name='填写单价',exact=True).click();expect(page.locator('#clicked')).to_have_text('m2:MISSING');page.locator('body').click(position={'x':5,'y':5})
+   table.locator('.el-table__expand-icon').first.click();expect(table.get_by_text(prefix_no+'-DEMO.m2',exact=True)).to_be_visible();expect(table.get_by_text('子订单m2',exact=True)).to_be_visible();expect(table.locator('tbody tr:visible').last).to_contain_text('演示简称');expect(table.locator('tbody tr:visible').last).to_contain_text('演示经理');capture(page,str(out/f'process-children-expanded-{module}.png'))
    page.get_by_role('button',name='重置',exact=True).click();select('翻译方向','未填写');expect(table).to_contain_text('母订单MISSING');expect(table).not_to_contain_text('母订单SAME')
+   for label in ['报价单需求','对账单需求','发票（是否含税）']:
+    page.get_by_role('button',name='重置',exact=True).click();select(label,'已填写');expect(table).to_contain_text('母订单SAME')
+    select(label,'未填写');expect(table.locator('tbody tr')).to_have_count(0)
    page.close();print('PASS',module,flush=True)
   browser.close()
  assert not errors,errors

@@ -98,8 +98,14 @@ def test_collection_terms_persist_for_client_and_guard_stale_edits(setup):
 
 def test_cross_month_statement_uses_statement_month_in_ledger(setup):
     http,db,clients,_,actor,first,second=setup
-    state=imported(setup,['2026-10']);board=state['documents'][0]
-    state=change(setup,state,'move_tasks',dict(task_ids=[str(first.id)],board_id=board['id'],month='2026-12'))
+    state=imported(setup,['2026-10'])
+    # 首账期选十月、出账归属选十二月，显式确认第二账期调整。
+    body=dict(project_id=str(first.id),months=['2026-12'],project_months=['2026-10'],revision=state['revision'],confirmed=True)
+    preview=http.post('/translation-statement-workspaces/import',json=body)
+    assert preview.status_code==409,preview.text
+    body['billing_adjustment_plan']=preview.json()['detail']['plan']
+    generated=http.post('/translation-statement-workspaces/import',json=body)
+    assert generated.status_code==200,generated.text
     data=query(setup,billing_months=['2026-12'])
     assert data['total']==1 and data['items'][0]['ledger_kind']=='statement'
     assert data['items'][0]['ledger_orders'][0]['order_no']==first.order_no
