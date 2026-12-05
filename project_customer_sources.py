@@ -34,7 +34,21 @@ def customer_source_property(module):
             consultation_id = getattr(project, 'consultation_id', None)
             if consultation_id:
                 from models import Consultation
-                return db.query(Consultation.client_source).filter_by(id=consultation_id).scalar() or ''
+                cons_cache = db.info.setdefault('project_consultation_source_reads', {})
+                if consultation_id not in cons_cache:
+                    cids = {
+                        getattr(item, 'consultation_id', None)
+                        for item in db.identity_map.values()
+                        if isinstance(item, type(project)) and getattr(item, 'consultation_id', None)
+                    }
+                    cids.add(consultation_id)
+                    missing = [cid for cid in cids if cid not in cons_cache]
+                    if missing:
+                        for cid in missing:
+                            cons_cache[cid] = ''
+                        for cid, src in db.query(Consultation.id, Consultation.client_source).filter(Consultation.id.in_(missing)).all():
+                            cons_cache[cid] = src or ''
+                return cons_cache.get(consultation_id, '')
         return ''
     def write(project, value):
         if value is None:
@@ -87,6 +101,7 @@ def save_sources(db, _context, _instances):
 @event.listens_for(Session, 'after_rollback')
 def clear_source_cache(db, *_args):
     db.info.pop('project_customer_source_reads', None)
+    db.info.pop('project_consultation_source_reads', None)
     for project in db.identity_map.values():
         project.__dict__.pop('_pending_customer_source', None)
         project.__dict__.pop('_customer_source_module', None)
