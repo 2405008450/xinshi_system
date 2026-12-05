@@ -461,10 +461,56 @@ watch([keyword, discussionFilterKey], ([value, filters], [, previousFilters]) =>
   messages.value = []; hasEarlier.value = false; pendingNew.value = false
   searchTimer = setTimeout(() => { searchTimer = undefined; void refresh(true) }, value && filters === previousFilters ? 400 : 0)
 })
+function normalizeLiveDiscussionMessage(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.id) return null
+  const senderUserId = String(raw.senderUserId ?? raw.sender_user_id ?? '')
+  const isOwn = Boolean(currentUserId.value && senderUserId && senderUserId === String(currentUserId.value))
+  const mentions = Array.isArray(raw.mentions)
+    ? raw.mentions.map(item => ({
+        mentionedUserId: String(item.mentionedUserId ?? item.mentioned_user_id ?? ''),
+        mentionedUserName: item.mentionedUserName ?? item.mentioned_user_name ?? '',
+        isAll: Boolean(item.isAll ?? item.is_all),
+      }))
+    : []
+  const replyRaw = raw.reply
+  const reply = replyRaw && typeof replyRaw === 'object'
+    ? { id: String(replyRaw.id), senderName: replyRaw.senderName ?? replyRaw.sender_name ?? '', content: replyRaw.content ?? '' }
+    : null
+  return {
+    id: String(raw.id),
+    sequenceNo: String(raw.sequenceNo ?? raw.sequence_no ?? raw.id),
+    clientMessageId: raw.clientMessageId ?? raw.client_message_id ?? null,
+    senderUserId,
+    senderName: raw.senderName ?? raw.sender_name ?? '',
+    content: raw.content ?? '',
+    contentJson: raw.contentJson ?? raw.content_json ?? null,
+    createdAt: raw.createdAt ?? raw.created_at ?? null,
+    recalledAt: raw.recalledAt ?? raw.recalled_at ?? null,
+    editedAt: raw.editedAt ?? raw.edited_at ?? null,
+    canRecall: Boolean(raw.canRecall ?? raw.can_recall ?? isOwn),
+    canEdit: Boolean(raw.canEdit ?? raw.can_edit ?? isOwn),
+    isFavorited: Boolean(raw.isFavorited ?? raw.is_favorited ?? false),
+    isAcknowledged: Boolean(raw.isAcknowledged ?? raw.is_acknowledged ?? false),
+    acknowledgements: raw.acknowledgements || [],
+    acknowledgementCount: Number(raw.acknowledgementCount ?? raw.acknowledgement_count ?? 0),
+    mentions,
+    metadata: raw.metadata || { mentionAll: mentions.some(item => item.isAll) },
+    reply,
+  }
+}
 watch(() => props.active, active => {
   clearInterval(pollTimer)
   if (active) {
-    if (!storageReady.value || pendingFilterReset) {
+    const targetId = typeof props !== 'undefined' ? props.targetMessageId : ''
+    const targetSeq = typeof props !== 'undefined' ? props.targetMessageSeq : ''
+    const targetKey = targetId ? `${targetId}:${targetSeq}` : ''
+    if ((!storageReady.value || pendingFilterReset) && targetId && locatedTarget !== targetKey) {
+      clearTimeout(searchTimer)
+      pendingFilterReset = false
+      locatedTarget = targetKey
+      void locate(targetId)
+    }
+    else if (!storageReady.value || pendingFilterReset) {
       clearTimeout(searchTimer)
       void refresh(true)
     }
@@ -477,10 +523,21 @@ const cleanup = [
   subscribe('chat_sessions_changed', event => {
     if (event.projectType && (event.projectType !== 'discussion' || String(event.projectId) !== String(props.projectId))) return
     if (!event.membersChanged && ['state', 'read'].includes(event.kind)) return
+    if (!event.projectType || event.membersChanged) memberFreshness.invalidate()
+    // 同进程 WS 直推携带轻量消息体时，若本地时间线已就绪且未处于搜索过滤态，直接合并上屏避免惊群回源。
+    const pushed = event.kind === 'message' && event.message ? normalizeLiveDiscussionMessage(event.message) : null
+    if (pushed && props.active && storageReady.value && !loading.value && !searchFiltering.value) {
+      const follow = !messageScroller.isLocating() && atBottom()
+      const previousLast = lastRealMessageId()
+      const alreadyExists = messages.value.some(row => !isOptimisticMessage(row) && row.id === pushed.id)
+      merge([pushed])
+      if (follow) void goBottom()
+      else if (!alreadyExists && previousLast !== lastRealMessageId()) pendingNew.value = true
+      return
+    }
     messageFreshness.invalidate()
     const liveId = event.kind === 'message' && /^\d+$/.test(event.messageId || '') ? event.messageId : undefined
     void scheduleMessageRefresh({ immediate: !!liveId }, liveId)
-    if (!event.projectType || event.membersChanged) memberFreshness.invalidate()
   }),
   ...['connected', 'chat_realtime_recovered'].map(event => subscribe(event, () => {
     messageFreshness.invalidate(); memberFreshness.invalidate()
@@ -505,12 +562,19 @@ async function locate(id) {
   autoScroll.pause()
   autoScroll.setLocateLock(true)
   messageScroller.stop()
+  const hadMessages = messages.value.length > 0
   try {
     const target=String(id)
     if(searchFiltering.value){closeSearch();await nextTick();clearTimeout(searchTimer);searchTimer=undefined;messages.value=[];hasEarlier.value=false}
     if(!messages.value.some(row=>row.id===target)){
-      const [older,newer]=await Promise.all([chatRequest(`${base}/messages`,{params:{before:(BigInt(target)+1n).toString(),limit:30}}),chatRequest(`${base}/messages`,{params:{after:target,limit:30}})])
-      merge([...(older.items||[]),...(newer.items||[])])
+      if (!hadMessages) loading.value = true
+      const markFresh = messageFreshness.begin()
+      const data = await chatRequest(`${base}/messages`, { params: { around: target, limit: 50 } })
+      storageReady.value = true
+      error.value = ''
+      merge(data.items || [])
+      if (!hadMessages) hasEarlier.value = Boolean(data.hasMore)
+      markFresh()
     }
     await nextTick()
     const findTarget = () => list.value?.querySelector(`[data-message-id="${target}"]`)
@@ -521,7 +585,8 @@ async function locate(id) {
     } else {
       autoScroll.setLocateLock(false)
     }
-  }catch(e){autoScroll.setLocateLock(false);error.value=e.detail||e.message||'定位消息失败'}
+  }catch(e){autoScroll.setLocateLock(false);error.value=e.detail||e.message||'定位消息失败';if([503,403,404].includes(e.status||e.response?.status))storageReady.value=false}
+  finally{if(!hadMessages)loading.value=false}
 }
 defineExpose({ openSearch: () => { searchOpen.value = true }, locate, addFiles:files=>{if(props.active&&storageReady.value&&!sending.value&&!retryPayload.value)return input.value?.addFiles(files)} })
 </script>

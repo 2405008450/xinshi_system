@@ -67,6 +67,10 @@ def create(db,user,message,payload,people,members):
         rows = [dict(room_id=message.room_id, user_id=uid, last_read_id=max(0, message.id - 1),
                      pinned=False, starred=False) for uid in new_members]
         db.execute(insert_member(Member).values(rows).on_conflict_do_nothing())
+        from chat_metadata_cache import invalidate
+        invalidate('members', db=db)
+        invalidate('room_specs', db=db)
+        invalidate('discussion_eligible', db=db)
     for person in people:
         notice=by_user.get(person.id)
         db.add(Mention(message_id=message.id,user_id=person.id,user_name=person.full_name or person.username,is_all=bool(getattr(payload,'mention_all',False) and person.id in members),notification_id=notice.id if notice else None))

@@ -274,8 +274,16 @@ from routers import editor_screenshots
 app.include_router(editor_screenshots.router)
 app.add_middleware(EditorScreenshotMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-app.add_middleware(DatabaseRequestCapacityMiddleware, transfer_limit=4, chat_send_reserve=4,
-                   chat_catalog_limit=4, chat_catalog_waiters=12, chat_read_reserve=2, chat_background_limit=8)
+_is_chat_only_role = os.getenv("APP_ROLE", "all").strip().lower() == "chat"
+app.add_middleware(
+    DatabaseRequestCapacityMiddleware,
+    transfer_limit=3 if _is_chat_only_role else 4,
+    chat_send_reserve=4,
+    chat_catalog_limit=4,
+    chat_catalog_waiters=16 if _is_chat_only_role else 12,
+    chat_read_reserve=6 if _is_chat_only_role else 2,
+    chat_background_limit=6 if _is_chat_only_role else 8,
+)
 
 
 @app.middleware("http")

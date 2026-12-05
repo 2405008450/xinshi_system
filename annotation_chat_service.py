@@ -169,8 +169,12 @@ def serialize_many(db, rows, user):
 
 def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20):
     from project_chat_crud import _create_chat_mentions, commit_chat_notifications
-    project = require_project(db, project_id, user, lock=True)
-    # 同一项目写入串行化，保证阅读序号和幂等重试不会越过尚未提交的消息。
+    project = require_project(db, project_id, user, lock=False)
+    # 使用标注群专属咨询锁串行化写入，避免锁定 AnnotationProject 主表影响项目编辑与进度更新。
+    if db.get_bind().dialect.name == 'postgresql':
+        from sqlalchemy import text as sql_text
+        db.execute(sql_text("SET LOCAL lock_timeout = '1500ms'"))
+        db.execute(sql_text('SELECT pg_advisory_xact_lock(73416, hashtext(:pid))'), {'pid': str(project_id)})
     if payload.client_message_id:
         existing = message_query(db, project_id).filter(
             ChatProjectMessage.sender_user_id == user.id,
@@ -242,7 +246,7 @@ def send_message(db, project_id, user, payload, *, commit=True, max_mentions=20)
         settle_received(db, reply, user.id)
         reply_settled = True
     if commit:
-        commit_chat_notifications(db, notifications)
+        commit_chat_notifications(db, notifications, message_id=message.id)
         publish(db, project_id, 'message', message.id)
         if reply_settled:
             from chat_receipt_read import notify_settled

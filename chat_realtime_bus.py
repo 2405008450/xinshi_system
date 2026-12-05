@@ -40,8 +40,12 @@ def relay_mention(payload):
         project_id = str(UUID(payload['projectId']))
     except (KeyError, ValueError, AttributeError, TypeError):
         return None
-    return {'type': 'chat_mention_notification', 'notificationId': notice_id,
-            'notificationType': payload['notificationType'], 'projectType': kind, 'projectId': project_id}
+    result = {'type': 'chat_mention_notification', 'notificationId': notice_id,
+              'notificationType': payload['notificationType'], 'projectType': kind, 'projectId': project_id}
+    message_id = payload.get('messageId')
+    if isinstance(message_id, (str, int)) and str(message_id).strip():
+        result['messageId'] = str(message_id).strip()[:64]
+    return result
 
 
 def client_name_prefix(channel):
@@ -56,7 +60,8 @@ def relay_payload(payload):
             return None
         return relay_mention({'notificationId': item.get('id'), 'notificationType': item.get('notification_type'),
                               'projectType': item.get('related_project_type'),
-                              'projectId': item.get('related_entity_id') or item.get('related_project_id')})
+                              'projectId': item.get('related_entity_id') or item.get('related_project_id'),
+                              'messageId': item.get('message_id')})
     if event == 'chat_mention_notification':
         return relay_mention(payload)
     if event in ('chat_message', 'chat_message_edited'):
@@ -82,12 +87,13 @@ def relay_payload(payload):
 
 
 class ChatRealtimeBus:
-    def __init__(self, url, channel, deliver, recovered):
+    def __init__(self, url, channel, deliver, recovered, broadcast_handlers=None):
         self.loop = asyncio.get_running_loop()
         self.origin = uuid4().hex
         self.channel = channel
         self.deliver = deliver
         self.recovered = recovered
+        self.broadcast_handlers = dict(broadcast_handlers or {})
         self.queue = asyncio.Queue(maxsize=1024)
         self.client = Redis.from_url(
             url, protocol=2, socket_connect_timeout=2, socket_timeout=3,
@@ -106,16 +112,24 @@ class ChatRealtimeBus:
         if not event or self.stopped:
             return
         try:
-            self.loop.call_soon_threadsafe(self.offer, recipients, event)
+            self.loop.call_soon_threadsafe(self.offer, ('users', recipients, event))
         except RuntimeError:
             # 关停时数据库已写入，客户端仍可补拉。
             pass
 
-    def offer(self, recipients, event):
+    def enqueue_broadcast(self, scope, data):
+        if self.stopped or scope not in ('project_status', 'saved_data'):
+            return
+        try:
+            self.loop.call_soon_threadsafe(self.offer, ('broadcast', scope, data))
+        except RuntimeError:
+            pass
+
+    def offer(self, item):
         if self.stopped:
             return
         try:
-            self.queue.put_nowait((monotonic(), recipients, event))
+            self.queue.put_nowait((monotonic(), item))
         except asyncio.QueueFull:
             self.warn('队列已满')
 
@@ -127,13 +141,15 @@ class ChatRealtimeBus:
 
     async def publish(self):
         while True:
-            enqueued_at, recipients, event = await self.queue.get()
+            enqueued_at, item = await self.queue.get()
             if monotonic() - enqueued_at > MAX_EVENT_AGE_SECONDS:
                 continue
-            wire = json.dumps(
-                {'origin': self.origin, 'users': [str(uid) for uid in recipients], 'event': event},
-                ensure_ascii=False, separators=(',', ':'),
-            ).encode('utf-8')
+            mode, target, payload = item
+            if mode == 'broadcast':
+                envelope = {'origin': self.origin, 'scope': target, 'data': payload}
+            else:
+                envelope = {'origin': self.origin, 'users': [str(uid) for uid in target], 'event': payload}
+            wire = json.dumps(envelope, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             if len(wire) > MAX_EVENT_BYTES:
                 self.warn('事件过大')
                 continue
@@ -152,6 +168,13 @@ class ChatRealtimeBus:
         try:
             data = json.loads(raw)
             if data['origin'] == self.origin:
+                return
+            scope = data.get('scope')
+            if scope in ('project_status', 'saved_data'):
+                handler = getattr(self, 'broadcast_handlers', {}).get(scope)
+                payload_data = data.get('data')
+                if handler is not None and isinstance(payload_data, list):
+                    await handler(payload_data)
                 return
             payload = relay_payload(data['event'])
             recipients = tuple(dict.fromkeys(UUID(value) for value in data['users']))

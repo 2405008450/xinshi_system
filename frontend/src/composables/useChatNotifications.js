@@ -26,8 +26,8 @@ export function useChatNotifications() {
     const projectType = item.related_project_type || (String(item.notification_type).startsWith('direct_chat') ? 'direct' : 'translation')
     const projectId = item.related_entity_id || item.related_project_id
     if (!projectId) { if (showError) ElMessage.info('关联会话已不可用'); return false }
-    let messageId = ''
-    if (!String(item.notification_type).endsWith('_invite')) {
+    let messageId = String(item.message_id || item.messageId || '')
+    if (!messageId && !String(item.notification_type).endsWith('_invite')) {
       try { const target = await chatRequest(`mentions/${item.id}/target`); messageId = target.messageId || '' }
       catch { /* 原消息已删除时仍可打开会话。 */ }
     }
@@ -35,9 +35,10 @@ export function useChatNotifications() {
     window.focus(); openChat({ projectId, projectType, messageId, syncSidebar: true })
     if (!item.is_read && !reading.has(String(item.id))) {
       reading.add(String(item.id))
-      try { await markNotificationRead(item.id); item.is_read = true }
-      catch { if (showError) ElMessage.error('会话已打开，聊天提醒暂未标为已读，请重试') }
-      finally { reading.delete(String(item.id)) }
+      void markNotificationRead(item.id)
+        .then(() => { item.is_read = true })
+        .catch(() => { if (showError) ElMessage.error('会话已打开，聊天提醒暂未标为已读，请重试') })
+        .finally(() => { reading.delete(String(item.id)) })
     }
     return true
   }
@@ -98,6 +99,7 @@ export function useChatNotifications() {
       if (!event.notificationId || !remember(event.notificationId)) return
       display({ id: event.notificationId, notification_type: event.notificationType, is_read: false,
         related_project_type: event.projectType, related_entity_id: event.projectId,
+        message_id: event.messageId || '',
         title: '有人在会话中 @ 你', content: '点击查看消息' })
     }))
     cleanups.push(subscribe('connected', () => poll(true)))

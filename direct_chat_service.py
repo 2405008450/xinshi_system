@@ -133,7 +133,7 @@ def send_message(db, project_id, user, payload):
     message_id = message.id
     participants = {sender_id, other_id}
     live_recipients = {member.user_id for member in members} & {other_id}
-    commit_chat_notifications(db, notifications)
+    commit_chat_notifications(db, notifications, message_id=message_id)
     publish(db, project_id, 'message', message_id, participants)
     if reply_settled:
         from chat_receipt_read import notify_settled

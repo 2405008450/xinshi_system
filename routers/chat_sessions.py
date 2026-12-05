@@ -169,6 +169,10 @@ def conversation_invite(kind: Literal['translation', 'discussion'], conversation
         db.execute(insert_member(model).values(**{column.key: conversation_id, 'user_id': target.id,
             'pinned': False, 'starred': False, 'last_read_id' if kind == 'discussion' else 'last_read_sequence': 0}).on_conflict_do_nothing())
     db.commit()
+    from chat_metadata_cache import invalidate
+    invalidate('members', db=db)
+    invalidate('room_specs', db=db)
+    invalidate('discussion_eligible', db=db)
     broadcast_to_users([user.id, *[target.id for target in targets]], {'type': 'chat_sessions_changed'})
     return conversation_participants(kind, conversation_id, db, user)
 
@@ -195,6 +199,10 @@ def conversation_remove_participants(kind: Literal['annotation', 'translation', 
     model, column = MEMBERS[kind]
     db.query(model).filter(column == conversation_id, model.user_id.in_(targets)).delete(synchronize_session=False)
     db.commit()
+    from chat_metadata_cache import invalidate
+    invalidate('members', db=db)
+    invalidate('room_specs', db=db)
+    invalidate('discussion_eligible', db=db)
     broadcast_to_users(list(before), {'type': 'chat_sessions_changed'})
     broadcast_to_users(list(targets), {'type': 'chat_conversation_removed', 'projectType': kind, 'projectId': str(conversation_id)})
     if kind == 'annotation':
@@ -218,6 +226,10 @@ def conversation_leave(kind: Literal['annotation', 'translation', 'discussion'],
     model, column = MEMBERS[kind]
     db.query(model).filter(column == conversation_id, model.user_id == user.id).delete(synchronize_session=False)
     db.commit()
+    from chat_metadata_cache import invalidate
+    invalidate('members', db=db)
+    invalidate('room_specs', db=db)
+    invalidate('discussion_eligible', db=db)
     broadcast_to_users(list(before), {'type': 'chat_sessions_changed'})
     broadcast_to_users([user.id], {'type': 'chat_conversation_removed', 'projectType': kind, 'projectId': str(conversation_id)})
     if kind == 'annotation':

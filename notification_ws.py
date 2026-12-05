@@ -130,7 +130,13 @@ async def notification_realtime_lifespan():
 
         try:
             channel = os.getenv('CHAT_REALTIME_CHANNEL', '').strip() or DEFAULT_CHANNEL
-            bus = ChatRealtimeBus(url, channel, notification_manager.broadcast_to_users, recovered)
+            bus = ChatRealtimeBus(
+                url, channel, notification_manager.broadcast_to_users, recovered,
+                broadcast_handlers={
+                    'project_status': notification_manager.send_project_status,
+                    'saved_data': notification_manager.send_saved_data,
+                },
+            )
         except ValueError:
             logging.getLogger(__name__).warning('聊天 Redis 连接配置无效，使用常规会话补拉')
     _chat_bus = bus
@@ -147,9 +153,15 @@ async def notification_realtime_lifespan():
 
 def dispatch_project_status(items):
     _dispatch_on_main_loop(lambda:notification_manager.send_project_status(items))
+    bus = _chat_bus
+    if bus is not None and items:
+        bus.enqueue_broadcast('project_status', list(items))
 
 def dispatch_saved_data(resources):
     _dispatch_on_main_loop(lambda:notification_manager.send_saved_data(resources))
+    bus = _chat_bus
+    if bus is not None and resources:
+        bus.enqueue_broadcast('saved_data', list(resources))
 
 
 def _dispatch_on_main_loop(coroutine_factory) -> None:
