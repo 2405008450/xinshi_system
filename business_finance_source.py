@@ -81,6 +81,11 @@ def lines(project,payload,basis):
                 unit=item.get('amount') if basis=='legacy' else prices.get('unit_price_'+basis)
                 amount=business.rate_amount(item,basis)
                 rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:{index}',order_no=entity.order_no,customer_order_no=getattr(entity,'customer_order_no','') or '',project_name=entity.project_name,received_date=None,language_pair=item['direction'],quantity=item.get('quantity'),basis=item['unit'],unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
+        from additional_service_fees import fee_rates
+        for index,item in enumerate(fee_rates(value['payload'])):
+            amount=business.rate_amount(item,basis)
+            unit=item['amount'] if basis=='legacy' else (item.get('tax_prices') or {}).get('unit_price_'+basis)
+            rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:service:{index}',order_no=entity.order_no,project_name=entity.project_name,received_date=None,language_pair=item['direction'],quantity=item.get('quantity'),basis='页' if item['unit']=='pages' else '份',unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
         for row in rows:
             if row.get('source_project_id',str(entity.id))==str(entity.id):
                 row.update(first_billing_period=value.get('first_billing_period'),second_billing_period=value.get('second_billing_period'),project_status=entity.project_status,settlement_mode=value['settlement_mode'],customer_explanation=value['payload']['settlement'].get('customer_explanation',''),parent_project_id=str(getattr(entity,'parent_project_id',None) or '') or None)

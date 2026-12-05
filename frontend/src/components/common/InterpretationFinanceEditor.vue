@@ -66,7 +66,7 @@
             </template>
           </InterpretationFinanceFields>
           <template v-if="scope==='project'">
-            <InterpretationSettlementAmounts v-model="draft" />
+            <AdditionalServicePrices v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="!canWrite"/><InterpretationSettlementAmounts v-model="draft" />
             <InterpretationPaymentRegistration v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
             <p v-else class="finance-region">请在 <el-button link type="primary" :disabled="!targetId||deferSave||signature()!==original" @click="statementVisible=true">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 查看结算情况和登记付款。请先保存收费修改，再打开对应对账单。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
@@ -112,6 +112,7 @@ import { translationSettlementModeLabels as settlementModeLabels } from '@/utils
 import FinanceSubjectSelect from './FinanceSubjectSelect.vue'
 import {notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
 import CustomerQuotationDialog from './CustomerQuotationDialog.vue'
+import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import TranslationDocumentRequirements from './TranslationDocumentRequirements.vue'
 import SubClientFinancePreferences from './SubClientFinancePreferences.vue'
 import SubClientPeriodProjects from './SubClientPeriodProjects.vue'

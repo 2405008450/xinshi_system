@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from additional_service_fees import ServiceFees,ServiceWorkload
 from tax_prices import TaxPrices
 from translation_document_requirements import PaymentMethod, QuotationDraft, QuotationLine, DocumentNotes
 
@@ -95,6 +96,8 @@ class SettlementAmountAdjustment(StrictInput):
 
 
 class FinanceWrite(StrictInput):
+    additional_fees: ServiceFees | None = None
+    workload_counts: ServiceWorkload | None = None
     billing_periods_state: dict | None = Field(default=None,alias='_billing_periods',exclude=True)
     revision: int = Field(ge=0)
     rates: list[Rate] = Field(default_factory=list, max_length=100)

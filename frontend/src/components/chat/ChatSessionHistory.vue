@@ -46,8 +46,8 @@
             </template>
             <template v-else>{{ session.subtitle && session.projectType !== 'direct' ? `${session.subtitle} · 点击查看聊天记录` : '点击查看聊天记录' }}</template>
           </small>
-          <span v-if="session.mentionUnread" class="chat-history-session__unread" :aria-label="`${session.mentionUnread} 条未读提及`" title="未读提及">{{ session.mentionUnread > 99 ? '99+' : session.mentionUnread }}</span>
-          <span v-if="sessionUnreadSignal(session).ordinary" class="chat-history-session__unread-dot" :class="{ 'is-manual': session.manualUnread }" role="status" :aria-label="session.manualUnread ? '已标为未读' : '有普通未读消息'" :title="session.manualUnread ? '已标为未读' : '有普通未读消息'" />
+          <ChatDirectUnreadBadge v-if="session.projectType==='direct'" :session="session"/><span v-else-if="session.mentionUnread" class="chat-history-session__unread" :aria-label="`${session.mentionUnread} 条未读提及`" title="未读提及">{{ session.mentionUnread > 99 ? '99+' : session.mentionUnread }}</span>
+          <span v-if="session.projectType!=='direct' && sessionUnreadSignal(session).ordinary" class="chat-history-session__unread-dot" :class="{ 'is-manual': session.manualUnread }" role="status" :aria-label="session.manualUnread ? '已标为未读' : '有普通未读消息'" :title="session.manualUnread ? '已标为未读' : '有普通未读消息'" />
         </span>
       </span>
       <el-icon v-if="session.pinned" title="已置顶" class="chat-history-session__pin"><Top /></el-icon>
@@ -65,6 +65,7 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { Aim, StarFilled, Top } from '@element-plus/icons-vue'
 import ChatListPagination from './ChatListPagination.vue'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
+import ChatDirectUnreadBadge from './ChatDirectUnreadBadge.vue'
 import { chatRequest } from '@/api/projectChat'
 import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'

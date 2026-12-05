@@ -28,7 +28,7 @@ def audit_allowed(user):
     return bool(user and user.is_active and not user.is_deleted and user.username=='williamzhao')
 
 def save_path(db,user,parent,secondary,tertiary='',quaternary=''):
-    from work_report_categories import DEFAULT_CATEGORIES,PRESET_CATEGORIES,valid_category_name,can_add_project_category,category_catalog
+    from work_report_categories import DEFAULT_CATEGORIES,PRESET_CATEGORIES,valid_category_name,can_add_project_category,category_catalog,retired_report_type
     parts=[parent.strip(),secondary.strip()]
     if tertiary.strip():parts.append(tertiary.strip())
     if quaternary.strip():
@@ -36,6 +36,7 @@ def save_path(db,user,parent,secondary,tertiary='',quaternary=''):
         parts.append(quaternary.strip())
     if parent not in DEFAULT_CATEGORIES or '::' in parent:raise ValueError('一级只能从系统预设下拉选择')
     if parent=='开发工作':raise ValueError('开发工作暂不设二级，请直接选择开发工作')
+    if retired_report_type('::'.join(parts)):raise ValueError('该分类已调整，请选择个人总结与思考下的填写工作报告')
     if not all(valid_category_name(part,20 if index==0 else 80) for index,part in enumerate(parts)):raise ValueError('二级必填，三级和四级可选，名称最多80字')
     if parent=='项目工作' and secondary not in DEFAULT_CATEGORIES['项目工作'] and not can_add_project_category(db,user):raise PermissionError('只有超级管理员可以新增项目工作下的项目类型')
     if not ready(db):raise ValueError('个人分类存储尚未初始化')

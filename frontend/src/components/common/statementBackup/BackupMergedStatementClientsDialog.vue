@@ -8,7 +8,7 @@
       <el-input v-model="keyword" placeholder="搜索客户名称、简称或编号" clearable class="merge-client-search" @input="queueSearch" @keyup.enter="search" /><el-button @click="resetRememberedFilters(['filteredClients','keyword','page']); search('')">重置</el-button>
       <span class="merge-selected-count">已选 {{selected.size}} 个客户 · 账单月份 {{month}}</span>
       <el-table v-loading="loading" :data="clients" row-key="id" border max-height="440"><el-table-column label="选择" width="70"><template #default="{row}"><el-checkbox :model-value="selected.has(row.id)" :disabled="!authorized.has(row.id)" :aria-label="`选择客户 ${row.shortName||row.name}`" @change="toggle(row,$event)" /></template></el-table-column><el-table-column prop="shortName" label="客户简称" min-width="200" /><el-table-column prop="code" label="客户编号" width="180" /><el-table-column prop="projectCount" label="项目数" width="90" /><el-table-column label="客户经理" min-width="130"><template #default="{row}">{{row.clientManagers?.join('、')||'未分配'}}</template></el-table-column><el-table-column label="跨客户授权" width="130"><template #default="{row}">{{authorized.has(row.id)?'已授权':'需先授权'}}</template></el-table-column></el-table>
-      <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total,prev,pager,next" @current-change="load" />
+      <el-pagination :page-sizes="[10,20,50]" v-model:current-page="page" v-model:page-size="unifiedPageSize" @size-change="page=1;load()" :total="total" layout="sizes, total,prev,pager,next" @current-change="load" />
     </template>
     <template v-else>
       <div class="merged-project-heading"><strong>{{[...selected.values()].map(client=>client.shortName||client.name).join(' + ')}}</strong><el-button link :disabled="saving" @click="processing=false">重新选择客户</el-button></div>
@@ -27,6 +27,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+const unifiedPageSize=paginationRef(20)
+import {ref as paginationRef} from 'vue'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/statementBackup/BackupMergedStatementClientsDialog.vue")
 
@@ -55,7 +57,7 @@ function clearPreview(){generated.value=null}
 function toggle(client,checked){if(checked)selected.set(client.id,client);else selected.delete(client.id)}
 function search(){page.value=1;void load()}
 function queueSearch(value){clearTimeout(timer);controller?.abort();sequence++;if(!value.trim())search();else timer=setTimeout(search,400)}
-async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';try{const data=await getStatementCustomerGroups({...props.managerQuery,billing_month:props.month,statement_required:true,keyword:keyword.value.trim()||undefined,skip:(page.value-1)*20,limit:20},{signal:controller.signal});if(seq===sequence){clients.value=data.items||[];total.value=data.total||0}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'客户加载失败')}finally{if(seq===sequence)loading.value=false}}
+async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';try{const data=await getStatementCustomerGroups({...props.managerQuery,billing_month:props.month,statement_required:true,keyword:keyword.value.trim()||undefined,skip:(page.value-1)*unifiedPageSize.value,limit:unifiedPageSize.value},{signal:controller.signal});if(seq===sequence){clients.value=data.items||[];total.value=data.total||0}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'客户加载失败')}finally{if(seq===sequence)loading.value=false}}
 function start(){processing.value=true;form.target=[...selected.keys()][0];form.name=`${props.month} 合并对账单`;filteredClients.value=[];generated.value=null}
 function body(order_ids){return {client_ids:[...selected.keys()],source_client_ids:effectiveClients.value,target_client_id:form.target,month:props.month,order_ids,...props.managerQuery}}
 async function preview(order_ids){error.value='';const data=await previewMergedProjects(body(order_ids));if(data.existing_count)ElMessage.info(`${data.existing_count} 项已入账任务已排除`);return data.statement}

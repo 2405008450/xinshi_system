@@ -2966,7 +2966,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 查账追账：工作区 JSON `collection_terms` 保存客户付款账期、独立 revision、操作人及 UTC+8 修改时间。结算列表按有效对账单／多单合并／单笔项目生成展示单元，付款差额为各期累计实际付款减实际应付项目金额，按币种分别汇总全部筛选结果。毛利率仅预留展示字段，暂不计算、不存储。
 
-返点记录保存在 `customer_statement_workspace.payload.ledger_rebates`，以结算单元 ID 为键；字段包含 recipient、rate（百分数）、amounts（服务器十进制计算并四舍五入至分）、payment_status、paid_amounts、note、revision、actor_name、updated_at（+08:00）。变更进入既有工作区审计，独立于财务主表价格及客户收款记录；毛利率暂不关联返点计算。
+返点记录保存在 `customer_statement_workspace.payload.ledger_rebates`，以结算单元 ID 为键；字段包含 recipient、recipient_contact_id（可空，关联当前客户或其子客户的有效联系人；手工填写时为空）、rate（百分数）、amounts（服务器十进制计算并四舍五入至分）、payment_status、paid_amounts、remaining_amounts（按币种计算应付返点减已支付，未支付/全部支付时分别为应付金额/零）、note、revision、actor_name、updated_at（+08:00）。变更进入既有工作区审计，独立于财务主表价格及客户收款记录；毛利率暂不关联返点计算。
 
 特殊结算对账单 boards[].removed_projects 保存单内移除项目快照：id、task、overrides、related_tasks、actor_name、removed_at（+08:00）。移除不删除源项目，不影响其他账单；restore_special_projects 逐项恢复并清理相应回收记录，拒绝本单已重新纳入的源项目。移除和恢复均写入既有工作区审计，不需要新表或结构迁移。
 
@@ -3358,6 +3358,8 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 ### 项目日期调整（2026-12-03）
 
+2026-12-05 扩展订单流水号调整：仍复用 `project_operation_audit`，不新增表或列。`operation_source=project_number_adjustment`，`operation_type=order_no_change`；仅调整母订单编号日期后的正整数流水号，项目前缀、日期及子订单层级后缀保持不变。前后编号、必填原因、服务器操作人和 UTC+8 时间沿用现有字段。新增前指定流水号通过现有 `business_number_lease` 原子换号占用，原凭据立即失效；调整记录随首次项目创建事务入库，`project_snapshot.order_no_at_adjustment` 记录当次目标编号。已有项目改号后保护原编号，并同步子订单编号和当前邮件主题预览；历史邮件、消息正文不重写。
+
 复用 `project_operation_audit`，不新增表或列。`operation_type=order_no_change`、`operation_source=project_date_adjustment`；`previous_order_no`、`order_no` 保存前后订单号，`change_reason` 保存必填原因，操作人快照由登录账号带入，`occurred_at` 由服务端按 UTC+8 生成。`project_snapshot` 增加 `previous_project_date`、`project_date`（YYYY-MM-DD）、`root_project_id`，母订单调整时记录 `renamed_children` 的 ID 及前后编号；新增前调整使用 `adjusted_before_create=true`，随创建事务入库。项目日期取订单号日期，不改写实际 `created_at`。旧母订单号通过现有编号占用表保留，防止被后续项目重复使用。
 
 ### AI设计附件支持（2026-12-03）
@@ -3464,3 +3466,12 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 ### 单据显示偏好
 
 client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容原8项明细列及 statement_number/billing_month/tax_label/issue_date/account_information 五项信息开关。仅投影预览、PDF、Excel及打印，隐藏不删除原始数据、金额或单内收款快照。收款规则依据实际税口径，隐藏税口径文案不会切换账户。
+
+
+### 2026-12-05 整理与排版计费（沿用现有 JSON，不新增数据表）
+
+- 笔译：项目单据 `quotation_data._additional_service_fees` 按订单 ID 保存 `sorting`、`layout`；读取时订单节点返回 `additional_fees`、`additional_fee_lines`、`additional_fee_pending`。
+- 口译、标注、招聘：现有财务记录的 `payload.additional_fees` 保存同样结构；`payload.workload_counts.pages/documents` 保存本订单工作量，无独立的费用数量输入。
+- 每项包含 `amount`（非负，最多6位小数）、`unit`（`pages`/`documents`，默认 `pages`）、`currency`（默认 `CNY`）、`tax_basis` 与 `tax_prices.unit_price_excl_tax/unit_price_incl_tax`。两个税口径各自计费，不推算税率。
+- 数量依次使用本订单客户统计、我司统计、订单工作量或相同单位的已有计费工作量；零数量有效，缺失数量不当作零。按币种取两位小数；子单费用随原层级汇总，原最终金额调整保持有效。
+- 保存沿用现有财务版本校验、权限和审计，不执行结构迁移或维护性数据修改。

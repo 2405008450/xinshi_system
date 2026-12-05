@@ -63,17 +63,17 @@
     <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="statementSelected=$event;projectPreview=null" @sort-change="sortFinanceRows" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border default-expand-all scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
-      <el-table-column type="index" label="序号" :fixed="fixedColumns.length?'left':false" :width="statementClientView?60:92" :index="index => (page-1)*10+index+1">
+      <el-table-column type="index" label="序号" :fixed="fixedColumns.length?'left':false" :width="statementClientView?60:92" :index="index => (page-1)*unifiedPageSize+index+1">
         <template #default="{row,$index}">
           <div v-if="row._clientGroup" class="finance-client-group-header">
             <button type="button" class="finance-client-group-toggle" :aria-expanded="!row.collapsed" @click="toggleClientGroup(row.groupKey)">{{row.collapsed?'▶':'▼'}} {{row.clientName}}</button>
             <small>共 {{row.pageCount}} 页，{{row.orderTotal}} 条</small>
-            <el-pagination v-if="!row.collapsed && row.pageCount>1" small layout="prev, pager, next" :pager-count="5"
-              :aria-label="`${row.clientName}订单分页`" :current-page="row.currentPage" :page-size="clientOrderPageSize" :total="row.orderTotal"
+            <el-pagination :page-sizes="[10,20,50]" v-if="!row.collapsed && row.orderTotal>0" small layout="sizes, prev, pager, next" :pager-count="5"
+              :aria-label="`${row.clientName}订单分页`" :current-page="row.currentPage" v-model:page-size="clientOrderPageSize" @size-change="clientOrderPages={}" :total="row.orderTotal"
               @update:current-page="changeClientOrderPage(row.groupKey,$event)" />
           </div>
           <div v-else class="finance-order-index">
-            <span>{{filters.clientOrderCount==='multiple'||childPagination?displayIndexes.get(row.id):((page-1)*10+$index+1)}}</span>
+            <span>{{filters.clientOrderCount==='multiple'||childPagination?displayIndexes.get(row.id):((page-1)*unifiedPageSize+$index+1)}}</span>
             <TableExpandButton v-if="!statementClientView && (row.childOrderCount || (row.hasChildren ?? !!row.children?.length))"
               :expanded="isOrderExpanded(row.id)" :count="row.childOrderCount"
               :expand-label="financeChildOrdersLabel(row,'展开')"
@@ -177,7 +177,7 @@
     </el-table>
 
     </AppForm>
-    <el-pagination :disabled="editorLoading" v-model:current-page="page" :page-size="10" :total="total" layout="slot, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
+    <el-pagination :page-sizes="[10,20,50]" :disabled="editorLoading" v-model:current-page="page" v-model:page-size="unifiedPageSize" @size-change="page=1;load()" :total="total" layout="sizes, slot, prev, pager, next, jumper" @current-change="load"><span v-if="!statementClientView">{{appliedBillingMonth||'全部月份'}} · </span><span>{{filters.clientOrderCount==='multiple'?`共 ${total} 个客户（${groupOrderTotal} 个母订单）`:`共 ${total} 条`}}</span></el-pagination>
     <section v-if="statementClientView&&projectPreview" class="finance-project-preview"><h3>对账单预览（尚未生成）</h3><p>客户编号：{{projectPreview.client_code||'—'}}（仅系统可见）</p><CustomerStatementPaper :statement="projectPreview" /></section>
     <SpecialSettlementPayment v-if="specialSettlementView" :client-id="String(clientId)" :month="initialMonth"
       :period-number="periodNumber" :original-totals="subtotals[0]" @saved="emit('special-payment-saved')" />
@@ -196,8 +196,8 @@
           <template #default="{row}">{{row.incomplete?'部分订单缺少数量或单价，当前为已计算金额小计':'完整'}}</template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="subtotalPage" :page-size="subtotalPageSize" :total="subtotals.length"
-        aria-label="客户金额小计分页" :layout="subtotalPageCount > 1 ? 'slot, prev, pager, next, jumper' : 'slot'">
+      <el-pagination :page-sizes="[10,20,50]" v-model:current-page="subtotalPage" v-model:page-size="subtotalPageSize" @size-change="subtotalPage=1" :total="subtotals.length"
+        aria-label="客户金额小计分页" layout="sizes,slot,prev,pager,next,jumper">
         <span>共 {{subtotalPageCount}} 页，{{subtotals.length}} 条</span>
       </el-pagination>
     </section>
@@ -485,6 +485,8 @@
 </template>
 
 <script setup>
+const unifiedPageSize=paginationRef(10)
+import {ref as paginationRef} from 'vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -514,7 +516,7 @@ import PaymentRegistrationFields from '@/components/common/PaymentRegistrationFi
 import SpecialSettlementPayment from '@/components/common/SpecialSettlementPayment.vue'
 import MonthlyPaymentProjectsDialog from '@/components/common/MonthlyPaymentProjectsDialog.vue'
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '@/utils/paymentDetails'
-import {paymentStatusLabel,paymentStatusFilterOptions,fullPaymentMismatchOption,paymentConfirmationForm,paymentConfirmationPayload,paymentChangeEvent,notifyPaymentChanged,connectPaymentSync} from '@/utils/paymentConfirmation'
+import {paymentStatusLabel,paymentStatusFilterOptions,paymentConfirmationForm,paymentConfirmationPayload,paymentChangeEvent,notifyPaymentChanged,connectPaymentSync} from '@/utils/paymentConfirmation'
 import {paymentDraftTotals} from '@/utils/paymentDraftTotals'
 import {clearFinanceForm,isClearedFinanceForm} from '@/utils/clearFinanceForm'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
@@ -694,19 +696,19 @@ function openRowStatement(row){
 const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:'',pricingMode:'',client:'',month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
 useFilterSession("components/common/statementBackup/BackupCustomerFinance.vue", { filters, page })
 
-const subtotalPageSize = 10
+const subtotalPageSize = ref(10)
 const subtotalPage = ref(1)
-const subtotalPageCount = computed(() => Math.ceil(subtotals.value.length / subtotalPageSize))
+const subtotalPageCount = computed(() => Math.ceil(subtotals.value.length / subtotalPageSize.value))
 const subtotalPageRows = computed(() => {
-  const start = (subtotalPage.value - 1) * subtotalPageSize
-  return subtotals.value.slice(start, start + subtotalPageSize)
+  const start = (subtotalPage.value - 1) * subtotalPageSize.value
+  return subtotals.value.slice(start, start + subtotalPageSize.value)
 })
 watch(subtotalPageCount, count => {
   subtotalPage.value = Math.min(subtotalPage.value, Math.max(1, count))
 })
 const appliedBillingMonth=ref(filters.month)
 const headerFilterDefinitions={
-  paymentStatus:{key:'paymentStatus',label:'付款状态',type:'select',multiple:false,options:[...paymentStatusFilterOptions,fullPaymentMismatchOption]},
+  paymentStatus:{key:'paymentStatus',label:'付款状态',type:'select',multiple:false,options:paymentStatusFilterOptions},
   statementRequired:{key:'statementRequired',label:props.statementClientView?'对账单':'报价单/对账单',type:'select',multiple:false,options:[{value:'required',label:'需对账单'},{value:'not_required',label:'无需对账单'}]},
   projectStatus:{key:'projectStatus',label:'项目状态',type:'select',options:statuses},
   pricingMode:{key:'pricingMode',label:'计价方式',type:'select',multiple:false,options:[{value:'metric',label:'工作量'},{value:'fixed',label:'固定收费'},{value:'aggregate',label:'子订单汇总'}]},
@@ -719,7 +721,7 @@ const childOrdersExpanded=ref(true)
 const orderExpansionOverrides=ref(new Set())
 const isOrderExpanded=id=>childOrdersExpanded.value!==orderExpansionOverrides.value.has(id)
 const financeChildOrdersLabel=(row,action)=>`${action} ${row.orderNo} 的子订单${row.childOrderCount ? `（${row.childOrderCount} 条）` : ''}`
-const clientOrderPageSize=10,clientOrderPages=ref({})
+const clientOrderPageSize=ref(10),clientOrderPages=ref({})
 const clientOrderGroups=computed(()=>{
   const rootsByClient=new Map()
   for(const row of rows.value){
@@ -739,11 +741,11 @@ const tableRows=computed(()=>{
   }
   return clientOrderGroups.value.map(group=>{
     const orderTotal=group.total
-    const pageCount=Math.ceil(orderTotal/clientOrderPageSize)
+    const pageCount=Math.ceil(orderTotal/clientOrderPageSize.value)
     const currentPage=Math.min(clientOrderPages.value[group.key]||1,pageCount||1)
     const collapsed=collapsedClients.value.includes(group.key)
-    const displayOffset=(currentPage-1)*clientOrderPageSize
-    const children=collapsed?[]:financeOrderPageRows(sliceFinanceClientOrders(group.orders,currentPage,clientOrderPageSize))
+    const displayOffset=(currentPage-1)*clientOrderPageSize.value
+    const children=collapsed?[]:financeOrderPageRows(sliceFinanceClientOrders(group.orders,currentPage,clientOrderPageSize.value))
     return {id:'client-group:'+group.key,_clientGroup:true,groupKey:group.key,clientName:group.name,
       orderTotal,pageCount,currentPage,collapsed,displayOffset,children}
   })
@@ -793,7 +795,7 @@ async function load(options={}){
     const data=await getCustomerFinancePage({...params,paginate_children:paginateChildren,count_parent_orders:paginateChildren,
       expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
       order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
-      skip:(page.value-1)*10,limit:10},{signal:controller.signal})
+      skip:(page.value-1)*unifiedPageSize.value,limit:unifiedPageSize.value},{signal:controller.signal})
     if(current===sequence){
       appliedBillingMonth.value=params.billing_month||''
       childPagination.value=data.paginationUnit==='child_orders'

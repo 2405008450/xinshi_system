@@ -31,7 +31,7 @@ const trigger=ref(),popoverWidth=ref(560)
 const sidePosition={modifiers:[{name:'flip',enabled:false},{name:'preventOverflow',options:{padding:12,altAxis:true}}]}
 let preferenceOwner=''
 watch(()=>props.commonTypes,value=>favorites.value=value)
-const options=computed(()=>flattenReportTypes(props.categories,props.rows)),allRows=computed(()=>options.value.filter(row=>!row.historical)),myRows=computed(()=>options.value.filter(option=>favorites.value.includes(option.value)))
+const options=computed(()=>flattenReportTypes(props.categories,props.rows)),allRows=computed(()=>options.value.filter(row=>!row.historical)),myRows=computed(()=>options.value.filter(option=>!option.retired&&favorites.value.includes(option.value)))
 const searchRows=computed(()=>{const source=activeGroup.value==='mine'?myRows.value:allRows.value;const values=visibleTypeValues(preferenceTree(buildReportTypeTree(source),preferences.value[activeGroup.value],showHidden.value));const byValue=new Map(source.map(option=>[option.value,option]));return filterReportTypes(values.map(value=>byValue.get(value)).filter(Boolean),keyword.value)})
 const display=value=>options.value.find(option=>option.value===value)?.label||value.replaceAll('::',' / ')
 function persist(){try{writeTypePreferences(localStorage,preferenceOwner,preferences.value)}catch{error.value='本机设置未能保存，请检查浏览器存储空间后重试。'}}

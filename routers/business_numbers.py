@@ -22,6 +22,66 @@ class ProjectDateChange(BaseModel):
     expected_order_no: str = Field(min_length=1, max_length=100)
     expected_updated_at: datetime
 
+
+class ProjectSequenceReservation(BaseModel):
+    sequence: int = Field(strict=True, ge=1, le=999999)
+    expected_order_no: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ProjectSequenceChange(ProjectSequenceReservation):
+    expected_updated_at: datetime
+
+
+@router.get('/project-sequence/{kind}/{project_id}/history')
+def project_sequence_history(kind: str, project_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
+    from routers.auth import require_any_permission
+    from project_date_adjustments import history, NUMBER_SOURCE
+    require_any_permission('projects:read', 'projects:write')(current_user=user, db=db)
+    return history(db, kind, project_id, source=NUMBER_SOURCE)
+
+
+@router.post('/project-sequence/{kind}/{project_id}')
+def change_project_sequence(kind: str, project_id: UUID, payload: ProjectSequenceChange, db=Depends(get_db), user=Depends(get_current_user)):
+    from routers.auth import require_any_permission, require_permission
+    from project_date_adjustments import adjust
+    from concurrency import StaleUpdateError
+    from sqlalchemy.exc import IntegrityError
+    from annotation_service import AnnotationOrderNoConflict
+    require_any_permission('projects:write')(current_user=user, db=db)
+    if kind == 'annotation':
+        require_permission('projects:order_no:write')(current_user=user, db=db)
+    try:
+        result = adjust(db, kind, project_id, None, payload.reason, payload.expected_order_no, payload.expected_updated_at, user, sequence=payload.sequence)
+        db.commit()
+        return result
+    except (StaleUpdateError, IntegrityError, AnnotationOrderNoConflict) as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc) if not isinstance(exc, IntegrityError) else '目标订单号已被占用，请选择其他流水号') from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post('/{token}/sequence')
+def reserve_project_sequence(token: UUID, payload: ProjectSequenceReservation, db=Depends(get_db), user=Depends(get_current_user)):
+    from routers.auth import require_any_permission
+    from project_date_adjustments import reserve_sequence
+    from sqlalchemy.exc import IntegrityError
+    require_any_permission('projects:write')(current_user=user, db=db)
+    if not payload.reason.strip():
+        raise HTTPException(422, '请填写修改原因')
+    try:
+        result = reserve_sequence(db, token, payload.sequence, payload.expected_order_no, user)
+        db.commit()
+        return result
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, '目标订单号已被占用，请选择其他流水号') from exc
+    except Exception:
+        db.rollback()
+        raise
+
 @router.get('/project-date/{kind}/{project_id}/history')
 def project_date_history(kind: str, project_id: UUID, db=Depends(get_db), user=Depends(get_current_user)):
     from routers.auth import require_any_permission

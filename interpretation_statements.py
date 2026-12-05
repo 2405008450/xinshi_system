@@ -48,6 +48,13 @@ def project_rows(project, payload, basis):
                          unit_label=label, currency=currency, subtotal=statements.money(subtotal),
                          remarks=setting.customer_explanation))
 
+    def add_service_fees():
+        from additional_service_fees import fee_rates
+        from business_finance import rate_amount
+        for rate in fee_rates(payload):
+            unit=rate['amount'] if basis=='legacy' else (rate.get('tax_prices') or {}).get('unit_price_'+basis)
+            add(rate['currency'],rate['direction']+' · '+('页' if rate['unit']=='pages' else '份'),rate_amount(rate,basis),quantity=rate.get('quantity'),unit=unit,direction=rate['direction'])
+
     def apply_settlement_adjustments():
         prefix={'legacy':'legacy','excl_tax':'excl','incl_tax':'incl'}[basis]
         calculated=finance.calculate(payload)
@@ -67,6 +74,7 @@ def project_rows(project, payload, basis):
         for row in payload.get('fixed_totals', []):
             amount = row['amount'] if basis == 'legacy' else (row.get('tax_prices') or {}).get('total_' + basis)
             add(row['currency'], '固定收费', amount)
+        add_service_fees()
         apply_settlement_adjustments()
         return rows
 
@@ -106,6 +114,7 @@ def project_rows(project, payload, basis):
             for row in matching:
                 row['counted_in_total'] = False
             add(item['currency'], '调整后总价', value)
+    add_service_fees()
     if not rows:
         add('CNY', '待登记收费')
     apply_settlement_adjustments()

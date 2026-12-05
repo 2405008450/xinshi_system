@@ -16,8 +16,7 @@
           <td>{{ row.subOrderNo }}</td>
           <td :style="{ paddingLeft: (row.subOrderNo.split('.').length - 2) * 16 + 8 + 'px' }">
             {{ row.subProjectName }}
-            <small v-if="aggregate(row)">（下级汇总）</small>
-            <template v-else-if="directionCopy(row)">
+            <template v-if="directionCopy(row)">
               <CollapsibleHint><small class="statistics-copy-hint" :class="{ 'statistics-copy-hint--modified': hasDirectionCountOverride(row) }">
                 {{ hasDirectionCountOverride(row) ? '统计已单独调整' : '工作量跟随' + row.wordCountCopySourceLabel }}
               </small></CollapsibleHint>

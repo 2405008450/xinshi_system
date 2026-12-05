@@ -840,6 +840,13 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                     append(line,str(quantity) if quantity is not None else None,unit,amount,price['currency'],item.get('explanation',''),basis,
                            f'未填写{label}单价或对应工作量' if unit is None or quantity is None or amount is None else None,
                            unit_size=size,quantity_basis=(price.get('quantity_dimension'),price.get('quantity_metric')))
+            if current_month==month:
+                from additional_service_fees import lines as service_lines
+                for fee in service_lines(item.get('additional_fees'),matrix=item.get('word_count_matrix')):
+                    unit=(fee.get('tax_prices') or {}).get('unit_price_'+kind)
+                    quantity=fee['quantity']
+                    amount=Decimal(str(unit))*Decimal(quantity) if unit is not None and quantity is not None else None
+                    append({**item,'language_pair':fee['label']},quantity,unit,amount,fee['currency'],item.get('explanation',''),fee['label']+' · '+('页' if fee['unit']=='pages' else '份'),'整理／排版单价或数量待补' if amount is None else None)
             manual=item.get('effective_total_adjustment') or {}
             if kind in manual and current_month==month:
                 currency=manual['currency']

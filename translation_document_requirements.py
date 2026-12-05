@@ -198,6 +198,7 @@ def attach(db, projects):
         project.invoice_data=(row.quotation_data or {}).get('_invoice',{}) if row else {}
         project.order_pricing_modes = (row.quotation_data or {}).get('_order_pricing_modes', {}) if row else {}
         project.order_total_adjustments = stored.get('_order_total_adjustments', {})
+        project.additional_service_fees = stored.get('_additional_service_fees', {})
         project.document_consistency_review = stored.get('_document_consistency_review')
         project.cleared_price_orders = set(stored.get('_cleared_price_orders', []))
 
@@ -335,6 +336,7 @@ def load_order_pricing_modes(db, projects):
         stored = rows.get(project_id) or {}
         project.order_pricing_modes = stored.get('_order_pricing_modes', {})
         project.order_total_adjustments = stored.get('_order_total_adjustments', {})
+        project.additional_service_fees = stored.get('_additional_service_fees', {})
 
 
 def order_pricing_modes(db, project):

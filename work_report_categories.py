@@ -15,13 +15,19 @@ from work_report_custom_categories import ReportCustomCategory,ReportTypePrefere
 PRESET_CATEGORIES=json.loads((Path(__file__).parent/'frontend/src/data/workReportPresets.json').read_text(encoding='utf-8'))
 PLATFORM_CATEGORIES=json.loads((Path(__file__).parent/'frontend/src/data/resourcePlatformCategories.json').read_text(encoding='utf-8'))
 DEFAULT_CATEGORIES={key:value for key,value in PRESET_CATEGORIES.items() if '::' not in key}
+RETIRED_REPORT_TYPES = {'管理工作::填写工作报告', '项目支持与质控::工作报告填写'}
+
+
+def retired_report_type(value):
+    return any(value == path or value.startswith(path + '::') for path in RETIRED_REPORT_TYPES)
 
 
 LEGACY_PRESET_CATEGORIES = {
     '非项目工作': ['接待客户', '研究工作', '开发工作', '技术支持', '行政工作', '人事工作', '词汇整理'],
     '财务工作': ['客户对账', '资源对账', '供应商对账', '其他对账'],
     '外勤工作': ['拜访客户', '口译现场', '投标', '陪标', '行政类', '银行类', '供应商走访', '项目现场服务', '招聘外勤', '展会与会议', '文件与物资交接'],
-    '管理工作': ['查看工作报告', '分析数据', '开发工作'],
+    '管理工作': ['查看工作报告', '分析数据', '开发工作', '填写工作报告'],
+    '项目支持与质控': ['工作报告填写'],
     '会议': ['项目会议', '管理会议', '部门会议', '客户会议', '开发会议', '其他会议'],
     '培训工作': ['培训会议', 'AI知识培训', '客户部培训', '标注项目培训', '笔译项目培训', '口译项目培训', '招聘项目培训', '资源开拓培训', 'HR工作培训', '排版培训', '专检培训'],
 }
@@ -138,6 +144,9 @@ def category_catalog(db, user):
             if category not in groups[platform_root]:groups[platform_root].append(category)
             bucket=groups.setdefault(platform_root+'::'+category,[])
             if label not in bucket:bucket.append(label)
+    # 历史个人/公共分类不能重新带回已撤下的选项；已保存报告仍按原路径兼容。
+    groups = {parent: [name for name in names if not retired_report_type(f'{parent}::{name}')]
+              for parent, names in groups.items() if not retired_report_type(parent)}
     from work_report_custom_categories import audit_allowed
     preferences = None
     if inspector.has_table(ReportTypePreference.__tablename__):

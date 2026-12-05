@@ -26,6 +26,7 @@ import translation_finance_notes as finance_notes
 import translation_billing_tax_mode as billing_tax
 import translation_special_settlement as special_settlement
 import sub_client_finance
+from additional_service_fees import ServiceFees
 from translation_payment_confirmation import PaymentConfirmationWrite
 from translation_payment_service import ProjectPayment
 from permission_service import user_has_permission
@@ -96,6 +97,7 @@ class PriceWrite(BaseModel):
     explanation: str = Field(default='', max_length=5000)
     customer_explanation:str|None=Field(default=None,max_length=5000)
     billing_month: str | None = Field(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
+    additional_fees: ServiceFees | None = None
     prices: list[rates.RateInput] | None = Field(default=None,min_length=1,max_length=100)
     update_library: bool = False
     sync_confirmed: bool = False
@@ -135,6 +137,7 @@ def version(project):
     fields.append(getattr(project, 'recorded_payment_method', None))
     fields.append(order_pricing_modes(object_session(project), project))
     fields.append(getattr(project,'order_total_adjustments',{}))
+    fields.append(getattr(project,'additional_service_fees',{}))
     fields.append([bool(getattr(project,'quotation_required',False)),bool(getattr(project,'statement_required',True)),getattr(project,'quotation_draft',None)])
     for owner in owners:
         fields.append([str(owner.id), numbers[str(owner.id)], parents.get(str(owner.id)), str(owner.updated_at),
@@ -577,6 +580,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             explanation=row.remarks or '' if row else '',word_count_matrix=owner.word_count_matrix)
         from project_billing_periods import fields,translation_view
         nodes[key].update(fields(translation_view(project)))
+        nodes[key]['additional_fees']=(getattr(project,'additional_service_fees',{}) or {}).get(key,{})
         nodes[key]['word_count_matrix_source']=getattr(owner,'word_count_matrix_source','project' if owner is project else 'suborder')
         if not summary_only:nodes[key].update(finance_notes.values(db,project,owner,row))
         nodes[key]['word_count_sub_order_count']=getattr(owner,'word_count_sub_order_count',0)
@@ -627,7 +631,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
     for key, parent in parents.items():
         nodes[parent]['children'].append(nodes[key])
 
-    def calculate(node, inherited=None, fixed_from=None):
+    def calculate_base(node, inherited=None, fixed_from=None):
         requested = explicit_modes.get(node['id'])
         if node['children'] and requested == 'fixed':
             node.update(pricing_mode='fixed',direct_pricing=True)
@@ -775,6 +779,10 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         node.update(children=included,matches_month=matches or bool(included),totals={k:str(v) for k,v in totals.items()},adjusted_totals={k:str(v) for k,v in adjusted.items()},incomplete=incomplete)
         from translation_price_rollup import apply_total_adjustment
         apply_total_adjustment(node,total_adjustments.get(node['id']),matches)
+    def calculate(node,*args,**kwargs):
+        calculate_base(node,*args,**kwargs)
+        from additional_service_fees import apply_translation
+        apply_translation(node)
     root=nodes[str(project.id)];calculate(root)
     def count_children(node):
         node['child_order_count'] = sum(1 + count_children(child) for child in node['children'])
@@ -1413,6 +1421,9 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
     }:
         return
     before=audit.capture(project)
+    if payload.additional_fees is not None or payload.clear_finance:
+        from additional_service_fees import save_translation
+        save_translation(db,project,key,payload.additional_fees or ServiceFees(),user.id)
     if payload.clear_finance and key in getattr(project,'order_total_adjustments',{}):
         save_order_total_adjustment(db,project,key,dict.fromkeys(OrderTotalAdjustment.model_fields),payload.currency,user.id)
     elif payload.total_adjustment is not None and payload.total_adjustment.model_fields_set:
@@ -1830,11 +1841,13 @@ def apply_order_page(node,selection):
 
 
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
-         blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100)):
+def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
+         blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
+         payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']]|None=Query(None,max_length=7),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
     blanks = set(blank_fields) if isinstance(blank_fields, list) else set()
-    filter_amount_mismatch = payment_amount_mismatch or payment_status == 'full_mismatch'
+    selected_payment_statuses = set(payment_statuses) if isinstance(payment_statuses, list) else set()
+    filter_amount_mismatch = payment_amount_mismatch or payment_status == 'full_mismatch' or selected_payment_statuses == {'full_mismatch'}
     filter_invoice = invoice_status is not None or invoice_required is not None
 
     from translation_payment_filters import attach_payment_status, settlement_payment_states
@@ -1873,7 +1886,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
     if invoice_status and invoice_status != 'not_required' and settlement_scope!='special':
         fields['finance_invoice_status']={'value':invoice_status}
     if payment_project_id:fields['finance_payment_project_id']={'value':str(payment_project_id)}
-    filter_payment=bool(payment_status or exclude_full)
+    filter_payment=bool(payment_status or selected_payment_statuses or exclude_full)
     if client_id: fields['finance_client_id']={'value':str(client_id)}
     if isinstance(selected_client_ids,list):fields['finance_client_ids']={'value':[str(uid) for uid in selected_client_ids]}
     if isinstance(sub_client_id,UUID):fields['finance_sub_client_id']={'value':str(sub_client_id)}
@@ -1884,7 +1897,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
         fields['finance_billing_month']={'value':months}
         billing_month=months[0] if len(months)==1 else None
     elif billing_month: fields['finance_billing_month']={'value':billing_month}
-    if first_billing_months is True and 'finance_billing_month' in fields:
+    if (first_billing_months is True or audit_customer_groups) and 'finance_billing_month' in fields:
         fields['finance_first_billing_month']=fields.pop('finance_billing_month')
     from finance_manager_scope import manager_fields
     fields.update(manager_fields(db,user,manager_ids,only_mine,client_manager))
@@ -1976,8 +1989,15 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
         wanted={'unpaid','deposit','mid','full'}
         if payment_status=='paid':
             wanted.discard('unpaid')
+        elif payment_status=='partial':
+            wanted={'deposit','mid'}
         elif payment_status:
             wanted={payment_status}
+        if selected_payment_statuses:
+            wanted=set(selected_payment_statuses)-{'paid','full_mismatch','partial'}
+            if 'partial' in selected_payment_statuses:wanted.update({'deposit','mid'})
+            if 'paid' in selected_payment_statuses:wanted.update({'deposit','mid','full'})
+            if 'full_mismatch' in selected_payment_statuses:wanted.add('full')
         if exclude_full:
             wanted.discard('full')
         projects=[project for project in projects if payment_states[str(project.id)][1] in wanted]
@@ -2078,9 +2098,13 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
             attach_invoices(db,{'items':matched})
             matched=filter_rows(matched,word_count_state=word_count_state,unit_price_state=unit_price_state,document_type=document_type,document_requirement=document_requirement,document_presence=document_presence)
             if ledger_audit:ledger_summary=summary(matched)
-        if filter_amount_mismatch:
+        if filter_amount_mismatch or 'full_mismatch' in selected_payment_statuses:
             attach_payment_status(db,{'items':matched},settlement_states=payment_states)
-            matched=[node for node in matched if node['payment_status']=='full' and node['payment_amount_mismatch']]
+            regular=selected_payment_statuses-{'full_mismatch','paid','partial'}
+            if 'partial' in selected_payment_statuses:regular.update({'deposit','mid'})
+            if 'paid' in selected_payment_statuses:regular.update({'deposit','mid','full'})
+            matched=[node for node in matched if (not filter_amount_mismatch and node['payment_status'] in regular) or node['payment_status']=='full' and node['payment_amount_mismatch']]
+            if ledger_audit:ledger_summary=summary(matched)
         if ledger_view:
             from finance_settlement_ledger import build as build_ledger
             if include_payment_status:attach_payment_status(db,{'items':settlement_nodes},settlement_states=payment_states)
@@ -2100,7 +2124,20 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
             if sort:
                 field='client_manager' if sort.startswith('client_manager') else 'client_short_name'
                 units.sort(key=lambda unit:((unit.get(field) or '').casefold(),unit['ledger_label']),reverse=sort.endswith('_desc'))
-            return {'items':units[skip:skip+limit],'total':len(units),'settlement_units':True,
+            from finance_audit_presentation import attach
+            attach(units,settlement_nodes,db)
+            page_units,total_units=units[skip:skip+limit],len(units)
+            if audit_customer_groups:
+                from finance_audit_presentation import attach,customer_page,filter_units,payment_counts
+                units=filter_units(units,audit_filters,audit_sort)
+                from finance_settlement_ledger import settlement_summary as summarize_audit_units
+                settlement_summary=summarize_audit_units(units)
+                selected_roots={uid for unit in units for uid in unit['ledger_root_ids']}
+                if ledger_audit:
+                    ledger_summary=summary([node for node in matched if node['id'] in selected_roots])
+                    ledger_summary['collection_counts']=payment_counts(units)
+                page_units,total_units=customer_page(units,skip,limit)
+            return {'items':page_units,'total':total_units,'audit_customer_groups_applied':audit_customer_groups,'settlement_units':True,
                     'ledger_summary':ledger_summary,'settlement_summary':settlement_summary,
                     'invoice_filter_applied':include_invoice_status,'payment_amount_mismatch_filter_applied':filter_amount_mismatch}
         if client_order_count:
@@ -2463,6 +2500,7 @@ class TablePatch(BaseModel):
     order_id:UUID
     pricing_mode:Literal['metric','fixed','aggregate']|None=None
     currency:str|None=Field(default=None,pattern=r'^[A-Z]{3}$')
+    additional_fees:ServiceFees|None=None
     prices:list[TableRateDraft]|None=Field(default=None,max_length=100)
     adjusted_total:Decimal|None=Field(default=None,ge=0,max_digits=14,decimal_places=2)
     adjusted_total_incl_tax:Decimal|None=Field(default=None,ge=0,max_digits=14,decimal_places=2)
@@ -2487,6 +2525,8 @@ def save_table_cell(db,user,project_id,payload):
         if set(changes) <= {'total_adjustment','explanation','customer_explanation'}:
             return save(db,user,project_id,TablePriceWrite(version=payload.version,order_id=payload.order_id,
                         documents_only=True,**changes,**review),allow_incomplete=True)
+    if 'additional_fees' in changes and set(changes)<={'additional_fees','explanation','customer_explanation'}:
+        return save(db,user,project_id,TablePriceWrite(version=payload.version,order_id=payload.order_id,documents_only=True,**changes,**review),allow_incomplete=True)
     if 'billing_tax_mode' in changes and set(changes) <= {'billing_tax_mode','explanation','customer_explanation'}:
         return save(db,user,project_id,TablePriceWrite(
             version=payload.version,order_id=payload.order_id,documents_only=True,**changes,**review,

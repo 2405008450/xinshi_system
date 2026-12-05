@@ -11,7 +11,7 @@
     <select v-else-if="field==='pricingMode'" :value="pricingMode" :disabled="readonly||state.saving||pricingModeSwitching" aria-label="计价方式" :title="row.fixedPricingFrom ? `随上级订单 ${row.fixedPricingFrom} 固定收费` : undefined" @change="changeTablePricingMode"><option v-if="hasChildren" value="aggregate">子订单汇总</option><option v-else value="metric">工作量</option><option value="fixed">固定收费</option></select>
     <template v-else-if="field==='billingMonth'"><ProjectBillingPeriods :value="row"/><el-button v-if="billingEditable" link type="primary" :disabled="state.saving" :loading="billingLoading" :aria-label="`${row.orderNo} 调整账单月份与账期`" @click.stop="emit('billing-period')">调整账期</el-button></template>
     <template v-else-if="field==='unitPrice'">
-      <select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
+      <AdditionalFeesPopover v-if="pricingMode==='fixed'" :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/><select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
       <template v-else>
         <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
           <div class="sheet-price-heading"><small>{{price.languagePair||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
@@ -32,6 +32,7 @@
         </div>
         <button type="button" class="sheet-config-toggle" @click="addPrice">＋单价</button>
         <FinanceTablePriceActions :row="row" :prepare="prepare" @saved="emit('saved',$event)" />
+        <AdditionalFeesPopover :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/>
       </template>
     </template>
     <template v-else-if="['totalPrice','totalInclTax','adjustedTotal'].includes(field)">
@@ -87,6 +88,7 @@ import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
 import { screenshotIds } from '@/utils/screenshotReferences'
 import ScreenshotText from './ScreenshotText.vue'
 import ReadonlyField from './ReadonlyField.vue'
+import AdditionalFeesPopover from './AdditionalFeesPopover.vue'
 import FinanceTablePriceActions from './FinanceTablePriceActions.vue'
 import CustomerAggregatePrices from './CustomerAggregatePrices.vue'
 import {sameFinanceField} from '@/utils/financeTableDraft'

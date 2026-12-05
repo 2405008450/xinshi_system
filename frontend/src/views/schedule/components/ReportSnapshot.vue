@@ -2,7 +2,7 @@
   <section ref="snapshotRoot" class="report-snapshot">
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :items="report.items || []" />
     <el-descriptions data-search-section="summary" :column="2" border size="small"><el-descriptions-item label="姓名">{{report.user_name||'-'}}</el-descriptions-item><el-descriptions-item label="报告日期">{{report.report_date||'-'}}</el-descriptions-item><el-descriptions-item label="班次"><span>{{report.shift?.label || '未安排'}}</span><span v-if="report.shift?.periods?.length"> · {{report.shift.periods.join(' / ')}}</span></el-descriptions-item><el-descriptions-item label="总计时间">{{durationLabel(totalMinutes)}}</el-descriptions-item><el-descriptions-item label="上班打卡时间"><template v-if="report.clock_sessions?.length"><div v-for="(session,index) in report.clock_sessions" :key="index">{{report.clock_sessions.length>1?`第${index+1}段：`:''}}{{formatBusinessDateTime(session.check_in)}}</div></template><span v-else>{{report.clock_sessions==null?'打卡记录暂不可用':'未打卡'}}</span></el-descriptions-item><el-descriptions-item label="下班打卡时间"><template v-if="report.clock_sessions?.length"><div v-for="(session,index) in report.clock_sessions" :key="index">{{report.clock_sessions.length>1?`第${index+1}段：`:''}}{{session.check_out?formatBusinessDateTime(session.check_out):'未下班打卡'}}</div></template><span v-else>{{report.clock_sessions==null?'打卡记录暂不可用':'未打卡'}}</span></el-descriptions-item><el-descriptions-item label="提交时间">{{formatBusinessDateTime(report.finalized_at)}}</el-descriptions-item><el-descriptions-item label="补充说明" :span="2"><ScreenshotText :text="report.supplemental_note || '-'" /></el-descriptions-item></el-descriptions>
-    <el-collapse v-model="expandedSections" v-if="report.unfinished_tasks?.length" class="snapshot-unfinished"><el-collapse-item :title="`未完成任务（${report.unfinished_tasks.length}项）`" name="unfinished"><DailyReportEditor unfinished :rows="report.unfinished_tasks" :editable="false" /></el-collapse-item></el-collapse>
+    <el-collapse v-model="expandedSections" v-if="!hideUnfinished&&report.unfinished_tasks?.length" class="snapshot-unfinished"><el-collapse-item :title="`未完成任务（${report.unfinished_tasks.length}项）`" name="unfinished"><DailyReportEditor unfinished :rows="report.unfinished_tasks" :editable="false" /></el-collapse-item></el-collapse>
     <ReportDinner data-search-section="dinner" :model-value="report.dinner" />
     <ReportIdleTime data-search-section="idle" v-if="report.idle_minutes!=null" :minutes="report.idle_minutes" :confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" />
     <div class="snapshot-filter"><el-input v-model="projectFilter" placeholder="筛选项目名称或订单号" clearable /><el-button @click="resetRememberedFilters(['projectFilter','appliedFilter','onlyLunch'])">重置</el-button><el-checkbox v-model="onlyLunch">仅看中午加班</el-checkbox></div>
@@ -46,7 +46,7 @@ import {matchesSearch} from '@/utils/searchMatching'
 import {reportOutline} from '@/utils/workReportHierarchy'
 import {revealFormTarget,scrollFormTarget} from '@/utils/formNavigation'
 const snapshotRoot=ref(),expandedSections=ref([])
-const props=defineProps({report:{type:Object,required:true},feedback:Boolean})
+const props=defineProps({report:{type:Object,required:true},feedback:Boolean,hideUnfinished:Boolean})
 const totalMinutes=computed(()=>(props.report.items||[]).reduce((sum,item)=>sum+(Number(item.duration_minutes)||0),0))
 const sortByType=ref(false)
 const typeSummary=computed(()=>summarizeReportTypes(props.report.items||[]))

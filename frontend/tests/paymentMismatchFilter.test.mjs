@@ -4,10 +4,11 @@ import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
 import {ref,reactive,computed} from 'vue'
 import {fullPaymentMismatchOption,paymentStatusLabel} from '../src/utils/paymentConfirmation.js'
+import {ledgerPaymentStatuses} from '../src/utils/ledgerPaymentStatus.js'
 const source=readFileSync(new URL('../src/components/common/ProjectPaymentDialog.vue',import.meta.url),'utf8')
 
 function harness(response){
-  const ctx={paymentFilters:reactive({months:['2020-01'],client:'其他客户',status:fullPaymentMismatchOption.value}),
+  const ctx={ledgerPaymentStatuses,paymentFilters:reactive({months:['2020-01'],client:'其他客户',status:fullPaymentMismatchOption.value}),
     activeTab:ref('overview'),managerScope:ref('self'),managerIds:ref([]),projectPage:ref(2),projectPageSize:ref(20),props:{},selectedId:ref(''),scopeMonth:ref('2020-02'),
     projectSort:ref(),invoiceClientIds:ref([]),statementCustomerMode:ref(''),collectionDefaultView:ref(false),
     completeInvoiceScope:ref(false),
@@ -33,7 +34,7 @@ test('独立核对不发送左侧三条件，保留经理范围与分页；退�
   assert.equal(query.skip,20);assert.equal(query.keyword,'订单')
   ctx.paymentFilters.status='unpaid'
   const ordinary=ctx.paymentQuery('')
-  assert.deepEqual(Array.from(ordinary.billing_months),['2020-01']);assert.equal(ordinary.client,'其他客户');assert.equal(ordinary.payment_status,'unpaid')
+  assert.deepEqual(Array.from(ordinary.billing_months),['2020-01']);assert.equal(ordinary.client,'其他客户');assert.equal(ordinary.payment_statuses[0],'unpaid')
 })
 
 test('行入口按客户和账单月份限定范围，金额核对仍限定在该范围',()=>{
@@ -42,7 +43,7 @@ test('行入口按客户和账单月份限定范围，金额核对仍限定在�
   const query=ctx.paymentQuery('')
   assert.deepEqual(Array.from(query.client_ids),['customer'])
   assert.equal(query.billing_month,'2020-02')
-  assert.equal(query.payment_status,'full_mismatch')
+  assert.equal(query.payment_statuses[0],'full_mismatch')
   assert.equal(query.payment_amount_mismatch,false)
   assert.equal(query.payment_project_id,undefined)
   ctx.props.scopeOrder.clientId=null
@@ -92,9 +93,10 @@ test('核对列表只展示已付全款母订单，不混入没有独立付款�
 
 test('付款查看窗口移除登记选项卡，编辑操作回到统一价格与付款入口',()=>{
   assert.doesNotMatch(source, /label="付款登记"|name="register"|save\(sync/)
-  const events=[],ctx={emit:(...args)=>events.push(args),beforeClose:done=>done()};vm.createContext(ctx)
+  const events=[],ctx={props:{},emit:(...args)=>events.push(args),beforeClose:done=>done()};vm.createContext(ctx)
   vm.runInContext(source.slice(source.indexOf('function openPaymentRow('),source.indexOf('function reloadPayment(')),ctx)
   ctx.openPaymentRow({id:'p1'})
   assert.equal(events[0][0],'edit');assert.equal(events[0][1].id,'p1')
   assert.deepEqual(events[1],['update:modelValue',false])
+  events.length=0;ctx.props.ledgerOnly=true;ctx.openPaymentRow({id:'unit',ledgerAnchorId:'p2'});assert.equal(events.length,1);assert.equal(events[0][0],'edit');assert.equal(events[0][1].id,'p2')
 })

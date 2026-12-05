@@ -70,11 +70,11 @@
           </template>
         </el-collapse-item>
       </el-collapse>
-      <div v-if="dayTotal > 3" class="development-pagination development-day-pagination">
+      <div v-if="dayTotal > 0" class="development-pagination development-day-pagination">
         <span class="muted">共 {{ dayTotal }} 个日期</span>
         <div class="development-day-controls">
           <el-select v-model="dayPageSize" aria-label="每页显示日期数" @change="daySizeChanged">
-            <el-option v-for="size in [3, 7, 14, 31]" :key="size" :label="`${size} 天/页`" :value="size" />
+            <el-option v-for="size in [10, 20, 50]" :key="size" :label="`${size} 天/页`" :value="size" />
           </el-select>
           <el-pagination v-model:current-page="dayPage" :page-size="dayPageSize" :total="dayTotal" layout="prev, pager, next" :pager-count="5" @current-change="dayPageChanged" />
         </div>
@@ -152,7 +152,7 @@ function columnTextInput(key, value) { setColumnFilter(key, value); keywordChang
 const days = ref([]), rows = ref([]), activeDay = ref(''), dayPage = ref(1), recordPage = ref(1), dayTotal = ref(0), recordTotal = ref(0), loading = ref(false), recordsLoading = ref(false), advanced = ref(false)
 useFilterSession("views/resource/ResourceDevelopment.vue", { activeDay, dayPage, recordPage })
 
-const dayPageSize = ref(3), recordPageSize = ref(10)
+const dayPageSize = ref(10), recordPageSize = ref(10)
 useFilterSession("views/resource/ResourceDevelopment.vue", { dayPageSize, recordPageSize })
 
 const selectedColumns = ref([...defaultDevelopmentColumns])

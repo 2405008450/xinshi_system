@@ -1,3 +1,5 @@
+import {additionalFeeLines} from './additionalServiceFees.js'
+import {quotationLineCents,quotationMoney} from './quotation.js'
 import {normalizeWordCountMatrix,WORD_COUNT_METRICS} from './wordCountMatrix.js'
 import {calculateCustomerPrice} from './translationCustomerFinance.js'
 export const quantityBasisOptions=[{value:'customer_auto',label:'自动选择（客户优先，无则我司）'},{value:'company_characters_no_spaces',label:'我司统计（字符数（不计空格））'},{value:'company_words',label:'我司统计（字数）'},{value:'company_cjk_chars_korean_words',label:'我司统计（中朝）'},{value:'company_foreign_words',label:'我司统计（外文）'},{value:'company_documents',label:'我司统计（份数）'},{value:'company_pages',label:'我司统计（页数）'}]
@@ -64,5 +66,17 @@ export function calculateOrderPriceTree(order,originalPrices=order.prices||[]){
 export function calculateTaxOrderPriceTree(order,originalPrices=order.prices||[]){
   function price(row,key){return {...row,amount:row.taxPrices?.[key]??row.tax_prices?.[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]??null}}
   function node(row,key){return {...row,prices:(row.prices||[]).map(item=>price(item,key)),children:(row.children||[]).map(item=>node(item,key))}}
-  return Object.fromEntries([['excl','unitPriceExclTax'],['incl','unitPriceInclTax']].map(([kind,key])=>[kind,calculateOrderPriceTree(node(order,key),originalPrices.map(item=>price(item,key)))]))
+  return Object.fromEntries([['excl','unitPriceExclTax'],['incl','unitPriceInclTax']].map(([kind,key])=>{
+    const result=calculateOrderPriceTree(node(order,key),originalPrices.map(item=>price(item,key))),basis=kind==='incl'?'incl_tax':'excl_tax',missing=new Set()
+    function visitFees(row){
+      for(const fee of additionalFeeLines(row.additionalFees||row.additional_fees,{matrix:row.wordCountMatrix||row.word_count_matrix})){
+        const unit=fee.tax_basis===basis||fee.tax_basis==='legacy'&&basis==='excl_tax'?fee.amount:fee.tax_prices?.['unit_price_'+basis]
+        const cents=quotationLineCents({quantity:fee.quantity,unit_price:unit},6)
+        if(cents==null){missing.add(fee.currency);result.incomplete=true}else result.totals[fee.currency]=quotationMoney((quotationLineCents({quantity:1,unit_price:result.totals[fee.currency]||0},6)||0n)+cents)
+      }
+      for(const child of row.children||[])visitFees(child)
+    }
+    visitFees(order);for(const currency of missing)delete result.totals[currency]
+    return [kind,result]
+  }))
 }

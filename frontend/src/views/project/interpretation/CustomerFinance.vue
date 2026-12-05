@@ -14,7 +14,7 @@
       </div>
     </template>
     <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" @saved="saved" />
-    <BusinessFinanceLedgerDialog @price="row=>openDocument('price',row)" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
+    <BusinessFinanceLedgerDialog ref="ledgerRef" @price="openPrice" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="actionRow?.id" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" :initial-mode="specialEntry?'special':undefined" />
     <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="actionRow?.id" :query="queryParams()"
       :can-write="canWrite" @saved="saved" @statement="openDocument('statement',actionRow)" @price="openPrice(actionRow)" />
@@ -58,7 +58,8 @@
             </div>
           </template>
           <template v-else-if="column.key==='payment_status'"><span>{{cell(row,column.key)}}</span><el-button v-if="canWrite" link type="primary" @click="openPrice(row)">登记／修改付款</el-button></template>
-          <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
+          <template v-else-if="column.key==='rates'&&row.pricing_mode==='fixed'"><span class="finance-text">{{cell(row,column.key)}}</span><AdditionalFeesPopover :row="row" module="interpretation" :disabled="!canWrite||!row.ready" @saved="saved"/></template>
+          <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><AdditionalFeesPopover :row="row" module="interpretation" :disabled="!canWrite||!row.ready" @saved="saved"/><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
           <template v-else-if="['rates','workload'].includes(column.key)&&row.pricing_mode!=='fixed'&&row.payload?.rates?.length">
             <div v-for="(rate,index) in row.payload.rates" :key="index" class="finance-rate">
               <strong>{{rate.direction}}</strong>
@@ -86,6 +87,7 @@
   </el-card>
 </template>
 <script setup>
+import AdditionalFeesPopover from '@/components/common/AdditionalFeesPopover.vue'
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -120,7 +122,7 @@ import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDial
 const billingTarget=ref(null)
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 const emit=defineEmits(['saved'])
-function saved(){emit('saved');void load()}
+function saved(){emit('saved');void load();void ledgerRef.value?.reload()}
 const props=defineProps({clientId:{type:[String,Number],default:''},clientScope:Boolean})
 const columns=[
   {key:'order_no',label:'订单号',width:155},
@@ -152,7 +154,7 @@ const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns('interpretatio
 const visibleColumns=computed(()=>columns.filter(col=>isVisible(col.key)))
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const canReadProjects=hasPermission('projects:read')||canWrite
-const ledgerVisible=ref(false),specialEntry=ref(false)
+const ledgerRef=ref(null),ledgerVisible=ref(false),specialEntry=ref(false)
 function openInvoice(){actionRow.value=null;invoiceVisible.value=true}
 function openSpecial(){actionRow.value=null;specialEntry.value=true;statementVisible.value=true}
 const quotationVisible=ref(false),statementVisible=ref(false),invoiceVisible=ref(false)
@@ -188,7 +190,7 @@ function financeRowActions(row){
   ]
 }
 function openDocument(command,row=null){
-  actionRow.value=row;specialEntry.value=false
+  actionRow.value=row;specialEntry.value=row?.auditStatementMode==='special'
   if(command==='quotation')quotationVisible.value=true
   if(command==='statement')statementVisible.value=true
 }

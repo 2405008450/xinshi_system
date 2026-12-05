@@ -1,15 +1,13 @@
 <template>
   <section>
-    <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="refresh">
+    <AppForm data-auto-draft="off" :model="filters" inline class="statement-client-filters" @submit.prevent="refresh">
       <el-form-item label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :clearable="false" style="width:280px;max-width:100%" @change="changeMonths" /></el-form-item>
       <el-form-item v-if="settlementScope && settlementScope!=='special'" label="账期"><StatementPeriodSelect v-model="filters.period" :month="filters.months[0]" :months="filters.months" :settlement-scope="settlementScope" /></el-form-item>
-      <el-form-item label="客户分类"><el-radio-group v-model="filters.mode"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></el-form-item>
+      <el-form-item label="客户分类"><StatementClassificationControls :hint="special?'选择本月（相应账期）需特殊结算的客户，集中筛选项目并进行特殊结算处理；客户档案与原始项目不变。':'可拖动客户在两栏之间调整对账单需求，保存后自动同步对应客户或子客户的结算设置。'"><el-radio-group v-model="filters.mode"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group><el-button @click="resetRememberedFilters(['filters'])">重置</el-button></StatementClassificationControls></el-form-item>
       <el-form-item :label="special?'特殊结算进度':'对账单进度'"><el-select v-model="filters.progress" clearable placeholder="全部进度" style="width:140px" @change="refresh"><el-option label="未开始" value="not_started" /><el-option label="部分完成" value="partial" /><el-option label="全部完成" value="completed" /></el-select></el-form-item>
       <el-form-item label="展示方式"><el-radio-group v-model="filters.layout" aria-label="展示方式"><el-radio-button value="month">月份 → 客户</el-radio-button><el-radio-button value="client">客户 → 月份</el-radio-button></el-radio-group></el-form-item>
       <el-form-item v-if="!settlementScope||special"><el-button @click="mergeMode='customers';mergeVisible=true">合并客户</el-button><el-button v-if="special" @click="mergeMode='projects';mergeVisible=true">合并筛选项目</el-button></el-form-item>
     </AppForm>
-    <p v-if="special" class="client-hint">选择本月（相应账期）需特殊结算的客户，集中筛选项目并进行特殊结算处理；客户档案与原始项目不变。</p>
-    <p v-else class="client-hint">可拖动客户在两栏之间调整对账单需求，保存后自动同步对应客户或子客户的结算设置。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="filters.layout==='month'">
     <section v-for="month in selectedMonths" :key="month" class="statement-month-group">
@@ -30,6 +28,7 @@
   </section>
 </template>
 <script setup>
+import StatementClassificationControls from './StatementClassificationControls.vue'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/CustomerStatementClients.vue")
 
@@ -79,5 +78,6 @@ async function moveClient(client,required,month){
 }
 </script>
 <style scoped>
+.statement-client-filters :deep(.el-form-item){vertical-align:top;max-width:100%}.statement-client-filters :deep(.el-form-item__content){min-width:0;max-width:100%}
 .statement-month-group{margin-bottom:16px}.statement-month-group h3{font-size:15px;margin:10px 0}.client-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6;margin:0 0 12px}.client-panes{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.client-panes.is-split{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:850px){.client-panes.is-split{grid-template-columns:minmax(0,1fr)}}
 </style>

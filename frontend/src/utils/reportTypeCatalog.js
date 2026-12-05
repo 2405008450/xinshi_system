@@ -1,15 +1,16 @@
-import {categoryValue,rowTypes} from './workReportForm.js'
+import {categoryValue,rowTypes,retiredReportType} from './workReportForm.js'
 import {matchesSearchFields} from './searchMatching.js'
 export function flattenReportTypes(categories,rows=[]){
  const result=new Map()
  for(const [parent,names] of Object.entries(categories||{})){
+  if(retiredReportType(parent))continue
   const base=parent.split('::')
   if(base.length===1&&!names.length)result.set(parent,{value:parent,path:[parent],label:parent})
-  for(const name of names){const path=[...base,name];const value=path.length===2?categoryValue(...path):path.join('::');result.set(value,{value,path,label:path.join(' / ')})}
+  for(const name of names){const path=[...base,name];const value=path.length===2?categoryValue(...path):path.join('::');if(!retiredReportType(value))result.set(value,{value,path,label:path.join(' / ')})}
  }
  for(const row of rows)for(const value of rowTypes(row))if(!result.has(value)){
   const path=value.includes('::')?value.split('::'):categories?.['项目工作']?.includes(value)?['项目工作',value]:[value]
-  result.set(value,{value,path,label:path.join(' / '),historical:true})
+  result.set(value,{value,path,label:path.join(' / '),historical:true,retired:retiredReportType(value)})
  }
  return [...result.values()]
 }

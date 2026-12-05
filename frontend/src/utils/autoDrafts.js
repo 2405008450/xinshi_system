@@ -4,7 +4,7 @@ import {readCloudDraft,queueCloudDraft,clearCloudDraft} from './cloudDrafts.js'
 import {withoutBusinessNumbers} from './businessNumberLeases.js'
 const entries = new Set(), managed = new WeakSet()
 const recoveryOffered = new Set()
-const transientQueryScope = '[data-auto-draft="off"],.search-form,.search-bar,.search-area,.filter-bar'
+const transientQueryScope = '[data-auto-draft="off"],.search-form,.search-bar,.search-area,.filter-bar,.el-pagination'
 function offered(entry,key){recoveryOffered.add(key);(entry.offeredKeys ||= new Set()).add(key)}
 function forgetRecovery(entry){for(const key of entry.offeredKeys||[])recoveryOffered.delete(key);entry.offeredKeys?.clear()}
 export const autoDraftState = reactive({ records: [], error: '', delay: AUTO_DRAFT_DELAY, lastWriteMs: 0 })
@@ -26,14 +26,14 @@ function draftDisabledComponent(instance) {
   for (let current = instance; current; current = current.parent) {
     const name = current.type?.name || current.type?.__name || ''
     const attrs = current.vnode?.props || {}
-    if (/Filter/.test(name) || attrs['data-auto-draft'] === 'off') return true
+    if (/Filter/.test(name) || /^ElPagination/.test(name) || attrs['data-auto-draft'] === 'off') return true
   }
   return false
 }
 function excluded(entry) {
   const el = root(entry), props = entry.vm.$props, attrs = entry.vm.$attrs
   if (draftDisabledComponent(entry.vm.$)) return true
-  return !el || !el.isConnected || !el.getClientRects().length || !userKey() || location.pathname === '/login' || managed.has(model(entry)) || !!el.closest('[data-auto-draft="off"],.search-form,.search-bar,.search-area,.filter-bar,.chat-composer,.project-chat-panel,.group-composer,.discussion-chat__composer,.el-message-box,.el-select-dropdown,.el-picker-panel') || props.disabled || attrs.disabled === '' || attrs.disabled === true || props.readonly || attrs.readonly === '' || attrs.readonly === true || props.type === 'password' || /密码|口令|密钥|验证码|password|token|secret/i.test(String(attrs['aria-label']||'')+' '+String(attrs.placeholder||props.placeholder||'')) || /password|current-password|new-password|one-time-code/i.test(String(attrs.autocomplete || '')) || /^搜索|^筛选/.test(String(attrs.placeholder || props.placeholder || ''))
+  return !el || !el.isConnected || !el.getClientRects().length || !userKey() || location.pathname === '/login' || managed.has(model(entry)) || !!el.closest(transientQueryScope + ',.chat-composer,.project-chat-panel,.group-composer,.discussion-chat__composer,.el-message-box,.el-select-dropdown,.el-picker-panel') || props.disabled || attrs.disabled === '' || attrs.disabled === true || props.readonly || attrs.readonly === '' || attrs.readonly === true || props.type === 'password' || /密码|口令|密钥|验证码|password|token|secret/i.test(String(attrs['aria-label']||'')+' '+String(attrs.placeholder||props.placeholder||'')) || /password|current-password|new-password|one-time-code/i.test(String(attrs.autocomplete || '')) || /^搜索|^筛选/.test(String(attrs.placeholder || props.placeholder || ''))
 }
 function context(entry) {
   const el = root(entry), value = model(entry), path = location.pathname + location.hash

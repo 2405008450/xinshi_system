@@ -1,3 +1,4 @@
+import {additionalFeeRates} from './additionalServiceFees.js'
 import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice,formatFinanceTaxPrice} from './financeAmountDisplay.js'
 import {combinedRateTotals,meaningfulRates,hasOvertimeContent} from './interpretationRateGroups.js'
 import {taxPriceForm,taxPricePayload,taxPriceSummary} from './taxPrices.js'
@@ -64,6 +65,7 @@ export function interpretationFinanceTotals(draft,basis=draft?.settlement.tax_ba
     const cents=toCents(basis==='legacy'?row.amount:taxTotal(row))
     if(cents!=null)result[row.currency]=cents
   }
+  for(const row of additionalFeeRates(draft)){const cents=interpretationLineTotal(row,basis,true);if(cents==null)delete result[row.currency];else add(row.currency,cents)}
   if(!automatic&&final){
     const prefix=basis==='incl_tax'?'incl':basis==='excl_tax'?'excl':'legacy'
     for(const row of draft.settlement_adjustments||[]){
@@ -113,7 +115,7 @@ export function financeDraft(data){
   const defaults=emptyInterpretationFinance()
   const draft=JSON.parse(JSON.stringify({...defaults,...data,settlement:{...defaults.settlement,...data?.settlement}}))
   if(draft.settlement.payment_method==='statement')draft.settlement.payment_method='monthly'
-  for(const row of draft.rates){row.taxPrices=taxPriceForm(row.taxPrices||row.tax_prices);row.amount=Number(row.amount);row.quantity=Number(row.quantity);row.hours=row.hours==null?null:Number(row.hours)}
+  for(const row of draft.rates){row.taxPrices=taxPriceForm(row.taxPrices||row.tax_prices);row.amount=row.amount==null?undefined:Number(row.amount);row.quantity=row.quantity==null?undefined:Number(row.quantity);row.hours=row.hours==null?null:Number(row.hours)}
   draft.overtime=draft.overtime?{...draft.overtime,taxPrices:taxPriceForm(draft.overtime.taxPrices||draft.overtime.tax_prices),amount:Number(draft.overtime.amount)}:{amount:undefined,currency:'CNY'}
   draft.overtime.rates=(draft.overtime.rates||[]).map(row=>({...row,amount:Number(row.amount),quantity:row.quantity==null?undefined:Number(row.quantity),hours:row.hours==null?null:Number(row.hours),taxPrices:taxPriceForm(row.taxPrices||row.tax_prices)}))
   draft.adjusted_totals=draft.adjusted_totals.map(row=>({...row,taxPrices:taxPriceForm(row.taxPrices||row.tax_prices),amount:Number(row.amount)}))

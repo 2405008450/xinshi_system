@@ -15,11 +15,14 @@
         </el-table>
       </section>
     </div></div>
-    <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
+    <el-pagination :teleported="false" :page-sizes="[10,20,50]" v-model:current-page="page" v-model:page-size="unifiedPageSize" @size-change="page=1;load()" :total="total" layout="sizes, total, prev, pager, next" @current-change="load" />
   </el-popover>
 </template>
 
 <script setup>
+import {ref as paginationRef} from 'vue'
+const unifiedPageSize=paginationRef(20)
+
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { getTalentEditHistory } from '@/api/talents'
 import { formatBusinessDateTime } from '@/utils/dateTime'
@@ -35,7 +38,7 @@ async function load() {
   cancel(); controller = new AbortController(); const current = ++sequence
   loading.value = true; error.value = ''
   try {
-    const data = await getTalentEditHistory(props.personId, { skip: (page.value - 1) * 20, limit: 20 }, { signal: controller.signal })
+    const data = await getTalentEditHistory(props.personId, { skip: (page.value-1)*unifiedPageSize.value, limit: unifiedPageSize.value }, { signal: controller.signal })
     if (current === sequence) { items.value = data.items; total.value = data.total }
   } catch (failure) {
     if (current === sequence && failure.code !== 'ERR_CANCELED') error.value = failure.detail || failure.message || '编辑记录加载失败'

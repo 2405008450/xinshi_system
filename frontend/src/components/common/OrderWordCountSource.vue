@@ -1,9 +1,12 @@
 <template>
-  <div v-if="sourceLabel || directions.length" class="order-word-count-source">
+  <div v-if="sourceLabel || directions.length" class="order-word-count-source" :class="{'is-compact':compact}" :title="compact ? summary : undefined">
+    <template v-if="compact">{{ summary }}</template>
+    <template v-else>
     <div v-if="sourceLabel" :title="order.wordCountParentOrderNo || undefined">{{ sourceLabel }}</div>
     <div v-for="item in directions" :key="item.languagePair" class="order-word-count-direction">
       {{ compactLanguagePair(item.languagePair) }}：{{ formatWordCountMatrix(item.wordCountMatrix) }}
     </div>
+    </template>
   </div>
 </template>
 
@@ -12,7 +15,7 @@ import { computed } from 'vue'
 import { compactLanguagePair } from '@/utils/languagePair'
 import { formatWordCountMatrix } from '@/utils/wordCountMatrix'
 
-const props = defineProps({ order: Object })
+const props = defineProps({ order: Object, compact: Boolean })
 const sourceLabel = computed(() => {
   const order = props.order
   if (!order) return ''
@@ -27,9 +30,11 @@ const sourceLabel = computed(() => {
   return ''
 })
 const directions = computed(() => props.order?.wordCountByDirection ?? [])
+const summary = computed(() => [sourceLabel.value, ...directions.value.map(item => `${compactLanguagePair(item.languagePair)}：${formatWordCountMatrix(item.wordCountMatrix)}`)].filter(Boolean).join('；'))
 </script>
 
 <style scoped>
 .order-word-count-source { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .order-word-count-direction { color: var(--el-text-color-regular); margin-top: 2px; }
+.order-word-count-source.is-compact { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; overflow-wrap:normal; }
 </style>

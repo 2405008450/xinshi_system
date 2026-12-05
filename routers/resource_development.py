@@ -147,7 +147,7 @@ def filters(start: date | None = None, end: date | None = None, keyword: str | N
 
 
 @router.get("/days")
-def days(params=Depends(filters), skip: int = Query(0, ge=0), limit: int = Query(7, ge=1, le=31),
+def days(params=Depends(filters), skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=50),
          db: Session = Depends(get_db), user=Depends(get_current_user)):
     q = filtered_records(db, user, **params)
     dates = q.with_entities(Record.work_date.label("work_date"))

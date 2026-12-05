@@ -18,7 +18,7 @@ test('提供10、20、50和全部四个显示档位', () => {
     assert.match(dialog, new RegExp(`value: ${size}, label: '${size} 条/页'`))
   }
   assert.match(dialog, /value: 'all', label: '全部（逐步加载）'/)
-  assert.match(dialog, /pageSizeMode !== 'all' && pagination\.total > pagination\.limit/)
+  assert.match(dialog, /pageSizeMode !== 'all' && pagination\.total > 0/)
   assert.match(dialog, /const handlePageChange = async \(\) =>/)
 })
 

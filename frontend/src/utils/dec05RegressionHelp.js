@@ -8,7 +8,39 @@ export const chatRecoveryWindowHelp={id:'chat-recovery-window-controls',group:'�
  '从后台返回时，如果旧会话列表请求仍挂起，系统取消旧请求并重新读取；迟到的旧结果不会覆盖新的未读数量。没有挂起请求且资料仍新鲜时继续合并、节流刷新，避免反复切换制造重复请求。',
  '暂时繁忙时保留当前列表并有限重试；持续失败显示会话目录加载失败或刷新失败，可点击重新加载。普通消息、提及和业务通知仍按原提醒规则处理。',
 ]}
+const modules=['translation','interpretation','annotation','recruitment']
+const labels=['笔译','口译','标注','招聘']
+const fourShots=(prefix,caption)=>modules.map((module,index)=>shot(prefix+'-'+module,labels[index]+caption))
+export const financeLedgerFiltersHelp={id:'finance-ledger-advanced-and-orders',group:'查账追款',title:'查账与追账：字段设置、筛选排序及分页',images:[...fourShots('audit-table','查账：子客户、结算单元和金额对齐'),...fourShots('audit-fields','字段设置：勾选显示字段并调整左右顺序'),...fourShots('collection-table','追账：结算金额与跟进次数合并展示')],paragraphs:[
+ '查账默认依次显示客户简称、子客户、计价/结算、对账单/合并/项目等字段。金额／项目计费金额沿用原有字段并放在付款状态之前；结算模式在计价方式之前。查账与追账不再单列订单号，财务流程查询仍显示实际订单号。',
+ '子客户、对账单/合并/项目和金额用灰色虚线逐项对齐。一张有效对账单涉及多个子客户时只列一次，子客户栏列出涉及的子客户，金额显示整单金额，避免重复累计。',
+ '需对账单的客户显示所选账期内的有效对账单；第一账期在范围内且未包含在任何有效对账单的项目也会显示，并标注提示，超过两个默认折叠。特殊结算按需对账单处理。子客户合并、多单合并可展开项目；独立项目直接显示。没有子客户时沿用相同规则。',
+ '点击对账单可打开对应单据，点击项目或价格与付款会在当前查账追账窗口上方打开价格弹窗，关闭后继续查看原列表。四类项目一致。',
+ '追账依次显示客户经理、客户简称、子客户、对账单/合并/项目、金额／项目计费金额、付款状态、客户实际付款（各期累计）、付款差额（累计实付－应付）、说明、跟进次数、各跟进人次数和操作。跟进次数按客户累计，同一客户的多个结算单元会显示相同次数。',
+ '字段设置可控制显示、隐藏及左右顺序；也可拖动表头。查账的账单月份／账期、填写情况默认隐藏。配置按模块和当前用户保存，恢复默认可还原。序号、操作等结构列始终保留。',
+ '各业务字段表头提供筛选与排序；多个字段同时生效。付款状态支持多选。已部分付款包括定金与进度款；已付款（含部分）还包含全款；已付全款（仅有差额）只匹配确认全款但实付与应付有差额的记录，已付全款（含有差额）同时包含无差额和有差额的全款记录。进度款并不要求先付定金。',
+ '项目搜索框位于表格上方右侧。匹配客户、项目、结算单元、付款分类及开票金额与原金额小计统一放到表格下方，默认折叠；展开查看详情，币种分别统计，金额待补时显示不完整提示。',
+ '系统列表可选每页10／20／50条。切换每页条数会校正页码并使用同一筛选条件加载数据；序号连续，例如每页20条时第二页从21开始。',
+]}
+export const financeProcessCompletenessHelp={id:'finance-process-completeness',group:'查账追款',title:'财务流程：查缺、统计口径与子订单定位',images:[...fourShots('process-filters','财务流程查询：填写情况筛选直接显示'),...fourShots('process-children-expanded','展开后显示真实子订单资料'),...fourShots('process-missing-children','点击未填写数量查看并修改子订单'),...fourShots('process-units-none','计量单位完全不符的子订单'),...fourShots('process-statistics-partial','统计口径部分相符及修改入口')],paragraphs:[
+ '财务流程的原高级条件已移到查询区直接展示，可筛选工作量、单价、翻译方向、报价单设置、对账单设置、含税／不含税计费设置的有无填写，以及有效对账单、账单月份。多个条件按同时满足查询。',
+ '报价单、对账单的填写情况判断是否需要该单据的设置是否已填写；明确选择不需要也算已填写。发票相关填写情况判断含税／不含税计费设置是否已填写，不按是否已开票判断。',
+ '母订单自身已有汇总数据时，仍检查下级子订单。只要有未填写，显示对应的子订单数量；点击可查看订单号、名称及缺少内容，并打开该子订单的填写表单。展开列表会显示各级真实子订单，填写保存后刷新状态。',
+ '工作量一致性分别检查选用的计量单位及同级子订单登记的统计口径。集合完全一致为全部相符；存在共同口径但集合不同为部分相符；没有共同口径为完全不符。不同层级分别比较，未填写按缺项处理。',
+ '完全不符和部分相符可分别筛选，点击相应提示能查看具体子订单及各自的单位或口径，并点击修改；不将不同母订单或不同层级的子订单混在一起比较。',
+]}
+export const additionalServicePricesHelp={id:'additional-service-prices',group:'价格与付款',title:'整理单价、排版单价与自动取量',images:[...fourShots('additional-fees-empty','财务主表单价入口：默认页、CNY'),...fourShots('additional-fees-filled','填写整理／排版单价后自动计算小计')],paragraphs:[
+ '四类项目的价格与付款表单和财务主表单价区域均提供整理单价、排版单价。主表点击整理单价／排版单价打开填写小窗，保存后刷新当前项目。',
+ '每项可填写单价金额、单位与货币；单位可选份／页，默认页，货币默认CNY。含税与不含税单价分别填写，不自动推算税率或换算货币；未填写的费用不计入。',
+ '数量自动取当前订单工作量中对应的页数／份数，客户统计优先，无则采用我司统计；其他项目类型使用当前订单页数／份数或已有相应工作量。零数量按零计算，缺少数量显示数量待补，不当作零费用。',
+ '每项小计为单价乘对应数量，并按币种计入项目总价。子订单费用先计入本单，再随母订单正常汇总；不同币种分别累计。原有最终金额调整和折扣仍按原规则生效，整理、排版单价不覆盖翻译参考单价。',
+ '返点人可选客户／子客户联系人，也可自行填写。返点选择已部分支付并登记已支付金额后，自动显示剩余未支付金额；按相同币种计算。',
+]}
+export const statementClassificationLayoutHelp={id:'statement-client-classification-layout',group:'对账与结算',title:'客户分类与拖动说明的位置',images:['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('statement-classification-'+module,['笔译','口译','标注','招聘'][index]+'客户分类下方的说明和独立重置按钮')),paragraphs:[
+ '拖动客户的操作说明放在客户分类按钮正下方，便于核对需对账单／无需对账单的含义；并列打开与重置按钮之间留有间距。四类项目采用相同排列，小屏幕自动换行。',
+ '点击并列打开可同时查看两类客户；重置沿用本窗口原有的条件恢复规则。特殊结算仍显示独立结算说明，单内修改不回写普通项目收费。',
+]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title
- return [...(/finance|对账|价格|结算/.test(text)?[financialWindowControlsHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
+ return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,statementClassificationLayoutHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
 }

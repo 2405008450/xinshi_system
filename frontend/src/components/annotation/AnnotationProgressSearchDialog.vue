@@ -98,12 +98,12 @@
       <span v-else ref="allLoadSentinel">继续向下滚动以加载更多</span>
     </div>
 
-    <el-pagination
-      v-if="pageSizeMode !== 'all' && pagination.total > pagination.limit"
+    <el-pagination :page-sizes="[10,20,50]"
+      v-if="pageSizeMode !== 'all' && pagination.total > 0"
       v-model:current-page="pagination.page"
-      :page-size="pagination.limit"
+      v-model:page-size="pagination.limit" @size-change="pageSizeMode=$event;handlePageSizeChange()"
       :total="pagination.total"
-      layout="total, prev, pager, next, jumper"
+      layout="total,sizes,prev,pager,next,jumper"
       class="progress-search-pagination"
       @current-change="handlePageChange"
     />

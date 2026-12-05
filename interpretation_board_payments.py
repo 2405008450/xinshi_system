@@ -99,7 +99,7 @@ def history(target:UUID,board_id:str,mode:workspace.Mode='monthly',page:int=Quer
     return dict(items=rows[(page-1)*10:page*10],total=len(rows))
 
 
-def ledger_units(db,items,module='interpretation'):
+def ledger_units(db,items,module='interpretation',*,include_individual=False):
     """有独立单据的项目按有效单据统计，避免再累加源项目金额及旧付款。"""
     mapping={row['id']:row for row in items};units=[];covered=set()
     client_ids={UUID(row['client_id']) for row in items if row.get('client_id')}
@@ -107,7 +107,7 @@ def ledger_units(db,items,module='interpretation'):
     for saved in storage:
         ws=(saved.payload or {}).get('_oral_workspace',{})
         for board in ws.get('boards',[]):
-            if board['status']!='active' or not board['group'].startswith(module+':') or board.get('mode')=='individual':continue
+            if board['status']!='active' or not board['group'].startswith(module+':') or board.get('mode')=='individual' and not include_individual:continue
             roots={row['root_id'] for row in board['statement']['rows']}
             selected=[mapping[key] for key in roots if key in mapping]
             if not selected:continue
@@ -121,7 +121,8 @@ def ledger_units(db,items,module='interpretation'):
                     if payment.get('actual_amount') is not None:
                         code=payment.get('currency','CNY');received[code]=received.get(code,Decimal(0))+Decimal(str(payment['actual_amount']))
             full=confirmation.get('is_paid') and (confirmation.get('payment_option')=='full' or any(row.get('stage_type')=='final' for row in state['payments']))
+            payment_status='full' if full else 'mid' if any(payment.get('stage_type')=='mid' and payment.get('actual_amount') is not None for payment in state['payments']) else 'deposit' if confirmation.get('is_paid') or any(amount>0 for amount in received.values()) else 'unpaid'
             difference={key:format(received.get(key,Decimal(0))-Decimal(str(billing.get(key,0))),'.2f') for key in billing.keys()|received.keys()}
-            units.append(dict(id=board['id'],client_id=str(saved.client_id),client_name=selected[0].get('client_name'),name=board['number']+' · '+board['name'],mode=board['mode'],months=board['months'],project_ids=sorted(roots),billing_totals=billing,received_totals={key:format(value,'.2f') for key,value in received.items()},payment_difference=difference,paid_full=bool(full),partial_scope=len(selected)!=len(roots)))
+            units.append(dict(id=board['id'],client_id=str(saved.client_id),client_name=selected[0].get('client_name'),name=board['number']+' · '+board['name'],mode=board['mode'],months=board['months'],project_ids=sorted(roots),billing_totals=billing,received_totals={key:format(value,'.2f') for key,value in received.items()},payment_difference=difference,paid_full=bool(full),payment_status=payment_status,partial_scope=len(selected)!=len(roots)))
             covered.update(roots)
     return units,sorted(covered)

@@ -19,7 +19,7 @@
       <el-table-column label="详情" width="100" fixed="right"><template #default="{row}"><BusinessDetailPopover :row="row" title="双人采标详情"><template #content><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label">{{display(row,column)}}</el-descriptions-item><slot name="details" :row="row" /></el-descriptions></template></BusinessDetailPopover></template></el-table-column>
       <el-table-column v-if="!deleteMode" label="操作" width="250" fixed="right"><template #default="{row}"><slot name="actions" :row="row" /></template></el-table-column>
     </el-table>
-    <el-pagination :current-page="pagination.page" :page-size="pagination.limit" :total="pagination.total" layout="total, prev, pager, next" @current-change="changePage" />
+    <el-pagination :page-sizes="[10,20,50]" :current-page="pagination.page" v-model:page-size="pagination.limit" @size-change="exitDeleteMode();query()" :total="pagination.total" layout="sizes, total, prev, pager, next" @current-change="changePage" />
   </div>
 </template>
 <script setup>

@@ -163,7 +163,7 @@ def preview(target:UUID,mode:Mode|None=None,months:list[str]=Query(...),project_
     import re
     if not months or any(not re.fullmatch(MONTH,month) for month in months):raise HTTPException(422,'请选择有效账单月份')
     project,client,_,_,_,_,mode=context(db,target,mode)
-    available=candidates(db,project,client,mode,data.project_months or months)
+    available=candidates(db,project,client,mode,months)
     selected={str(uid) for uid in project_ids} if project_ids else {item['id'] for item in available}
     if not selected or not selected<={item['id'] for item in available}:raise HTTPException(422,'当前范围没有可预览的项目')
     statement=sources.template(db,project.id,months[0]);statement['rows']=[]

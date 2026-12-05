@@ -11,7 +11,7 @@
           <el-table-column label="评价时间" width="180"><template #default="{row}">{{ formatBusinessDateTime(row.createdAt) }}</template></el-table-column>
           <el-table-column label="修改内容" min-width="240"><template #default="{row}"><div v-for="change in changes(row)" :key="change.key" class="evaluation-change">{{ change.label }}：{{ change.before }} → {{ change.after }}</div></template></el-table-column>
         </el-table>
-        <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, prev, pager, next, total" @current-change="loadHistory"  @size-change="page=1;loadHistory()"/>
+        <el-pagination :teleported="false" v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, prev, pager, next, total" @current-change="loadHistory"  @size-change="page=1;loadHistory()"/>
       </div>
     </el-popover>
   </div>

@@ -350,6 +350,9 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
     project_ids = list(dates)
     for offset in range(0, len(project_ids), 500):
         selected = details.filter(model.id.in_(project_ids[offset:offset + 500])).all()
+        from statement_subject_sync import preload as preload_subjects
+        preload_subjects(db, {project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
+                              for project in selected})
         if module=='interpretation':records,_=finance_records(db,selected,ready(db))
         else:
             from business_finance import records as business_records

@@ -30,10 +30,13 @@
       </template></el-table-column>
       <el-table-column v-if="canManage" label="操作" width="80" fixed="right"><template #default="{row}"><el-button link :disabled="busy" @click="toggle(row)">{{row.active?'停用':'启用'}}</el-button></template></el-table-column>
     </el-table>
-    <el-pagination v-if="filtered.length>20" v-model:current-page="page" :total="filtered.length" :page-size="20" layout="prev, pager, next, total" />
+    <el-pagination :page-sizes="[10,20,50]" v-if="filtered.length>0" v-model:current-page="page" :total="filtered.length" v-model:page-size="unifiedPageSize" @size-change="page=1" layout="total,sizes,prev,pager,next" />
   </section>
 </template>
 <script setup>
+import {ref as paginationRef} from 'vue'
+const unifiedPageSize=paginationRef(20)
+
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import {getBusinessOptions,migrateLegacyBusinessOptions,addBusinessOption,changeBusinessOption,getBusinessOptionHistory} from '@/api/businessOptions'
@@ -44,7 +47,7 @@ const props=defineProps({kind:{type:String,required:true},title:{type:String,def
 const items=ref([]),canAdd=ref(false),canManage=ref(false),loading=ref(false),busy=ref(false),error=ref(''),includeInactive=ref(false),keyword=ref(''),applied=ref(''),page=ref(1),history=ref([]),historyLoading=ref(false),historyError=ref('')
 const actionLabels={create:'新增',import:'导入本机旧选项',enable:'启用',disable:'停用'}
 const filtered=computed(()=>items.value.filter(row=>matchesSearchFields([row.name,row.creator_name],applied.value)))
-const pageRows=computed(()=>filtered.value.slice((page.value-1)*20,page.value*20))
+const pageRows=computed(()=>filtered.value.slice((page.value-1)*unifiedPageSize.value,page.value*unifiedPageSize.value))
 let sequence=0,historySequence=0,timer,disposed=false
 const owner=()=>localStorage.getItem('user_id')||''
 function applySearch(){clearTimeout(timer);applied.value=keyword.value;page.value=1}
@@ -54,7 +57,7 @@ async function load(){const seq=++sequence,user=owner();loading.value=true;error
  canAdd.value=result.can_add;canManage.value=result.can_manage;items.value=result.items
  await migrateLegacyBusinessOptions(props.kind,canAdd.value)
  result=await getBusinessOptions(props.kind,{includeInactive:includeInactive.value&&canManage.value})
- if(seq!==sequence||user!==owner()||disposed)return;items.value=result.items;page.value=Math.min(page.value,Math.max(1,Math.ceil(filtered.value.length/20)))
+ if(seq!==sequence||user!==owner()||disposed)return;items.value=result.items;page.value=Math.min(page.value,Math.max(1,Math.ceil(filtered.value.length/unifiedPageSize.value)))
  }catch(e){if(seq===sequence)error.value=getLocalizedErrorMessage(e,e.message||'选项读取失败')}finally{if(seq===sequence)loading.value=false}}
 async function create(){try{const {value}=await ElMessageBox.prompt('请输入共用选项名称','新增选项',{inputValidator:value=>Boolean(value?.trim())&&value.trim().length<=(props.kind==='payment_account'?50:100)||'名称为空或过长',confirmButtonText:'保存',cancelButtonText:'取消'});busy.value=true;await addBusinessOption(props.kind,value.trim());await load()}catch(e){if(e!=='cancel'&&e!=='close')error.value=getLocalizedErrorMessage(e,'新增失败')}finally{busy.value=false}}
 async function toggle(row){try{await ElMessageBox.confirm(row.active?'停用后不能在新记录中选择，历史记录保留原名称。是否继续？':'是否重新启用该选项？',row.active?'停用选项':'启用选项',{type:'warning',confirmButtonText:'确定',cancelButtonText:'取消'});busy.value=true;await changeBusinessOption(props.kind,row,!row.active);await load()}catch(e){if(e!=='cancel'&&e!=='close'){error.value=getLocalizedErrorMessage(e,'选项更新失败，请刷新后重试')}}finally{busy.value=false}}

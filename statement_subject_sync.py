@@ -2,13 +2,43 @@
 from copy import deepcopy
 
 from fastapi import HTTPException
-from sqlalchemy import inspect
+from sqlalchemy import event, inspect
+from sqlalchemy.orm import Session
 
 KEY = 'statement_subject_defaults'
 from statement_subjects import subject_key as resolve_subject
 
 
+@event.listens_for(Session, 'after_flush')
+@event.listens_for(Session, 'after_commit')
+@event.listens_for(Session, 'after_rollback')
+def clear_subject_cache(session, *args):
+    session.info.pop('statement_subject_defaults_cache', None)
+
+
+def preload(db, client_ids):
+    """统计批量读取客户主体；不存在的工作区也缓存，避免逐项目重复查询。"""
+    from customer_statement_workspace import StatementWorkspace
+    cache = db.info.setdefault('statement_subject_defaults_cache', {})
+    missing = {client_id for client_id in client_ids if client_id and client_id not in cache}
+    if not missing:
+        return
+    available = db.info.get('statement_subject_defaults_ready')
+    if available is None:
+        available = inspect(db.connection()).has_table(StatementWorkspace.__tablename__)
+        db.info['statement_subject_defaults_ready'] = available
+    values = {}
+    if available:
+        values = {client_id: defaults or {} for client_id, defaults in db.query(
+            StatementWorkspace.client_id, StatementWorkspace.payload[KEY],
+        ).filter(StatementWorkspace.client_id.in_(missing))}
+    cache.update({client_id: values.get(client_id, {}) for client_id in missing})
+
+
 def read(db, client_id, sub_client_id=None):
+    cache = db.info.get('statement_subject_defaults_cache', {})
+    if client_id in cache:
+        return cache[client_id].get(str(sub_client_id or 'client'))
     from customer_statement_workspace import StatementWorkspace
     if not inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
         return None
@@ -47,6 +77,7 @@ def apply(db, payload, subject_key, sub_client_id=None, *, only_new=False):
 
 
 def write(db, user, client_id, subject_key, sub_client_id=None):
+    db.info.get('statement_subject_defaults_cache', {}).pop(client_id, None)
     from customer_statement_workspace import workspace, empty_payload, save
     row = workspace(db, client_id, lock=True)
     before = deepcopy(row.payload if row else empty_payload())

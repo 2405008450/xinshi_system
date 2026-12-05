@@ -28,7 +28,7 @@
         <el-table-column label="含税开票金额" min-width="165"><template #default="{row}">{{money(row.totals_incl_tax)}}</template></el-table-column>
         <el-table-column label="操作" fixed="right" width="110"><template #default="{row}"><el-button link type="primary" @click="detailId=row.billing_root_id||row.id">发票</el-button></template></el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50,100]" :total="filteredRows.length" layout="total, sizes, prev, pager, next" @change="clearSelection"/>
+      <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="filteredRows.length" layout="total, sizes, prev, pager, next" @change="clearSelection"/>
       </template>
     </div>
     <template #footer><el-button @click="emit('update:modelValue',false)">关闭</el-button></template>

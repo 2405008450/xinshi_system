@@ -72,6 +72,19 @@ def attach(db,project,value,ancestors):
             if key!='received_totals' and any(currency not in child.get(key,{}) for child in relevant):continue
             amounts[currency]=format(sum((Decimal(child.get(key,{}).get(currency,'0')) for child in relevant),Decimal(0)),'.2f')
         value[key]=amounts
+    from additional_service_fees import fee_rates
+    fees=fee_rates(value['payload'])
+    if fees:
+        own=finance.totals({'rates':fees,'settlement_adjustments':[]})
+        currencies={fee['currency'] for fee in fees}
+        child_currencies=set(value['amount_currencies'])
+        value['amount_currencies']=sorted(child_currencies|currencies)
+        for field in ('totals','adjusted_totals','totals_excl_tax','totals_incl_tax'):
+            amounts=dict(value.get(field) or {})
+            for code in currencies:
+                if code not in own[field] or code in child_currencies and code not in amounts:amounts.pop(code,None)
+                else:amounts[code]=format(Decimal(str(amounts.get(code,0)))+Decimal(own[field][code]),'.2f')
+            value[field]=amounts
     from interpretation_rate_groups import apply_adjustments
     for basis,key in [('legacy','adjusted_totals'),('excl_tax','totals_excl_tax'),('incl_tax','totals_incl_tax')]:
         amounts=apply_adjustments({code:Decimal(amount) for code,amount in value[key].items()},value['payload'].get('settlement_adjustments',[]),basis)

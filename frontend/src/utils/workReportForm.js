@@ -2,11 +2,13 @@ import presetCategories from '../data/workReportPresets.json' with {type:'json'}
 export const projectTypes = ['笔译项目','口译项目','招聘项目','标注项目','配音项目','字幕项目','公证项目','认证项目','新咨询对接','开发任务','其他项目']
 export function reportBusinessDate(value=new Date()) {const date=value instanceof Date?value:new Date(value);if(Number.isNaN(date.getTime()))return '';return new Date(date.getTime()+60*60*1000).toISOString().slice(0,10)}
 export const defaultWorkCategories = presetCategories
+export const retiredReportType=value=>['管理工作::填写工作报告','项目支持与质控::工作报告填写'].some(path=>value===path||value.startsWith(`${path}::`))
 export function categoryValue(parent,name) {if(!name?.trim())return parent;return parent==='项目工作'&&projectTypes.includes(name)?name:`${parent}::${name}`}
 export const projectCategory=value=>String(value||'').replace(/^项目工作::/,'').split('::')[0]
 export function buildWorkTypeOptions(categories=defaultWorkCategories,rows=[]) {
-  const groups=Object.fromEntries(Object.entries({...defaultWorkCategories,...categories}).map(([parent,names])=>[parent,names.filter(name=>!(['管理工作','非项目工作'].includes(parent)&&name==='开发工作'))]))
+  const groups=Object.fromEntries(Object.entries({...defaultWorkCategories,...categories}).filter(([parent])=>!retiredReportType(parent)).map(([parent,names])=>[parent,names.filter(name=>!retiredReportType(`${parent}::${name}`)&&!(['管理工作','非项目工作'].includes(parent)&&name==='开发工作'))]))
   for(const row of rows)for(const value of rowTypes(row))if(value.includes('::')){
+    if(retiredReportType(value))continue
     const [parent,name,third]=value.split('::')
     if(groups[parent]&&name!=='__custom__'&&!groups[parent].includes(name))groups[parent].push(name)
     if(third){const key=`${parent}::${name}`;groups[key]||=[];if(!groups[key].includes(third))groups[key].push(third)}
