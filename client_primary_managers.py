@@ -211,7 +211,7 @@ def save(db,kind,uid,data,user):
             apply(db,module,project,manager.id,data.reason.strip(),user.id)
         if hasattr(project,'updated_at'):project.updated_at=business_now().replace(tzinfo=None)
         snapshots.append(item)
-    record=ClientPrimaryManagerChange(owner_type=kind,owner_id=uid,revision=data.revision+1,action=data.action,previous_manager_key=old['key'] if old else None,previous_manager_name=old['name'] if old else None,previous_managers=before['primaries'],new_managers=new_managers,new_manager_id=UUID(new_managers[0]['id']) if new_managers else None,new_manager_name=new_managers[0]['name'] if new_managers else None,actor_id=user.id,actor_name=user.full_name or user.username,reason=data.reason.strip(),projects=snapshots,changed_at=business_now())
+    record=ClientPrimaryManagerChange(owner_type=kind,owner_id=uid,revision=data.revision+1,action=data.action,previous_manager_key=old['key'] if old else None,previous_manager_name=old['name'] if old else None,previous_managers=before['primaries'],new_managers=new_managers,new_manager_id=UUID(new_managers[0]['id']) if new_managers and new_managers[0]['id'] else None,new_manager_name=new_managers[0]['name'] if new_managers else None,actor_id=user.id,actor_name=user.full_name or user.username,reason=data.reason.strip(),projects=snapshots,changed_at=business_now())
     db.add(record);db.flush()
     db.info.pop('client_primary_manager_ownership',None)
     return summary(db,kind,uid)

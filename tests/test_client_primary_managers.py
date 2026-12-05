@@ -131,3 +131,14 @@ def test_finance_name_filter_tracks_account_rename(environment):
     db,users=environment;client,sub,rows=seed(db,users)
     users[0].full_name='负责人新名字';db.commit()
     assert service.financial_query(db,db.query(InterpretationProject),InterpretationProject,users[2],client_manager='负责人 新名字').count()==1
+
+def test_handover_preserves_unresolved_historical_co_owner(environment):
+    db,users=environment;client,sub,rows=seed(db,users);a,b,c=users
+    for index in range(4):
+        row=TranslationProject(id=uuid4(),client_id=client.id,order_no=f'LEGACY-{index}',project_name='历史姓名项目')
+        db.add(row);db.flush()
+        db.add(ProjectClientManagerChange(project_type='translation',project_id=row.id,revision=1,new_manager_name='历史经理',reason='旧登记'))
+    db.commit()
+    result=service.save(db,'client',client.id,service.Change(revision=0,action='handover',source_key=str(a.id),manager_id=c.id,reason='保留共同负责人'),a)
+    db.commit()
+    assert {person['key'] for person in result['base_primaries']}=={'name:历史经理',str(c.id)}
