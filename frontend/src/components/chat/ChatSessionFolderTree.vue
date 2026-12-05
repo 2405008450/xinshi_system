@@ -18,7 +18,7 @@
   </section>
   <section v-else ref="panel" class="chat-folder-tree" aria-label="会话分组" :style="{ height: `${groupsCollapsed ? 100 : panelHeight}px` }">
     <div class="chat-folder-tree__heading">
-      <strong>会话分组</strong>
+      <button type="button" class="chat-folder-tree__all-recent" title="显示所有分组的近期群聊" @click="emit('all-recent')">会话分组</button>
       <span class="chat-folder-tree__heading-actions">
         <button type="button" class="chat-folder-tree__head-btn" :disabled="!canLocate" :title="locateTitle" aria-label="定位当前会话所在分组" @click="emit('locate-active')"><el-icon><Aim /></el-icon></button>
         <template v-if="categories.canManage">
@@ -104,7 +104,7 @@ function folderAccent(row){
 }
 const statusIcons = { Loading, Clock, CircleClose, CircleCheck, Document, Grid, UserFilled, Promotion, School, MoreFilled, ChatDotRound }
 const props = defineProps({ active: { type: Boolean, default: true }, selected: { type: String, default: '' }, sessions: { type: Array, default: () => [] }, compact: { type: Boolean, default: false }, canLocate: { type: Boolean, default: false }, locateTitle: { type: String, default: '定位当前会话所在分组' } })
-const emit = defineEmits(['select', 'changed', 'browse-annotation', 'open-conversation', 'unread', 'locate-active', 'personal-select'])
+const emit = defineEmits(['select', 'changed', 'browse-annotation', 'open-conversation', 'unread', 'locate-active', 'personal-select', 'all-recent'])
 function openProjects(event, row) {
   if (row.isConversation) return openCategoryMenu(event, row)
   if (row.id !== annotationFolderId || !hasPermission('projects:read')) return
@@ -559,3 +559,5 @@ async function save(name) {
 <style scoped>.chat-folder-tree__settings-content{max-height:min(560px,calc(100vh - 120px));overflow-y:auto}.chat-folder-tree__settings-content .chat-folder-tree__visibility-options{max-height:180px}.chat-folder-tree__date-settings{border-top:1px solid #e2e8f0;margin-top:12px;padding-top:12px}.chat-folder-tree__date-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;flex-wrap:wrap}.chat-folder-tree__date-setting .el-radio{margin-right:12px}.chat-folder-tree__date-setting .el-radio:last-child{margin-right:0}</style>
 
 <style scoped>.chat-folder-tree__month{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;padding:8px 4px;text-align:left;border-radius:5px}.chat-folder-tree__month:hover{background:#edf1f7}.chat-folder-tree__month>span{flex:1}</style>
+
+<style scoped>.chat-folder-tree__all-recent{border:0;padding:0;background:transparent;color:inherit;font:inherit;font-size:11.5px;font-weight:600;letter-spacing:.04em;cursor:pointer;text-align:left}.chat-folder-tree__all-recent:hover{text-decoration:underline;text-underline-offset:3px}.chat-folder-tree__all-recent:focus-visible{outline:2px solid #64748b;outline-offset:3px;border-radius:2px}</style>

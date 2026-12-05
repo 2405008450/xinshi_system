@@ -18,7 +18,7 @@
         </el-table-column>
         <el-table-column v-if="allowOpen||allowStatement" label="操作" :width="allowStatement?150:100">
           <template #default="{row}">
-            <el-button v-if="allowOpen&&!row.fixedPricingFrom" link type="primary" @click="emit('invoice',row)">发票</el-button>
+            <el-button v-if="allowOpen&&!row.fixedPricingFrom" link type="primary" @click="emit('invoice',row)">开具</el-button>
             <template v-if="allowStatement">
               <el-button v-if="row.statementRequired" link type="primary" @click="emit('statement',row)">查看对账单</el-button>
               <span v-else>无需对账单</span>

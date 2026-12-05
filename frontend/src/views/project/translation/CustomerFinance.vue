@@ -10,7 +10,7 @@
             <el-button @click="quotationVisible=true">报价单</el-button>
             <el-button @click="openStandardStatement()">对账单</el-button>
             <el-button @click="openStatementVariant('backup')">对账单（备份）</el-button>
-            <el-button @click="openPaymentManagement">发票</el-button>
+            <el-button @click="openPaymentManagement">开具</el-button>
             <el-button @click="openStatementVariant('special')">特殊结算</el-button>
             <el-button @click="ledgerVisible=true">查账追账</el-button>
             <TableColumnSettings v-model="selectedKeys" settings-key="translation-customer-finance" :columns="columns" @reset="resetColumns" />
@@ -300,7 +300,7 @@
                 <template #document-action="{kind}">
                   <el-button v-if="kind==='quotation' && editor.quotationRequired" link type="primary" @click="linkedQuotationVisible=true">打开报价单</el-button>
                   <el-button v-if="kind==='statement' && editor.statementRequired" link type="primary" @click="openEditorStatement">打开对账单</el-button>
-                  <el-button v-if="kind==='invoice' && editor.invoiceRequired" link type="primary" @click="openEditorInvoice">发票</el-button>
+                  <el-button v-if="kind==='invoice' && editor.invoiceRequired" link type="primary" @click="openEditorInvoice">开具</el-button>
                 </template>
                 <template #settings-link>
                   <div><el-button link type="primary" @click="openSubClientSettings(editor)">客户管理 · 子客户结算设置</el-button>

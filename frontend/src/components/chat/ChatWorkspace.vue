@@ -94,7 +94,7 @@
             <el-button v-if="annotationMode === 'group' && annotationFiltersActive && projectType !== 'annotation'"
               link @click="emit('annotation-filters', { mine: false, statuses: [] })">清除标注项目筛选</el-button>
           </div>
-          <ChatSessionFolderTree ref="folderTreeRef" :compact="mobile" v-if="annotationMode !== 'direct'" :selected="privateFolder ? 'personal:root' : selectedFolder" @personal-select="selectPrivateFolder" :active="active" :sessions="allMentionSessions" :can-locate="canLocateActive" :locate-title="locateActiveTitle" @select="selectFolder" @unread="openFolderUnread" @changed="emit('categories-changed')" @browse-annotation="annotationPickerVisible = true" @open-conversation="emit('open', $event)" @locate-active="locateActiveConversation" />
+          <ChatSessionFolderTree ref="folderTreeRef" :compact="mobile" v-if="annotationMode !== 'direct'" :selected="privateFolder ? 'personal:root' : selectedFolder" @all-recent="showAllRecentGroups" @personal-select="selectPrivateFolder" :active="active" :sessions="allMentionSessions" :can-locate="canLocateActive" :locate-title="locateActiveTitle" @select="selectFolder" @unread="openFolderUnread" @changed="emit('categories-changed')" @browse-annotation="annotationPickerVisible = true" @open-conversation="emit('open', $event)" @locate-active="locateActiveConversation" />
           <div class="chat-session-bottom-target" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'bottom')">拖到这里，放回分组下方</div>
           <Teleport :to="middleHost || 'body'" :disabled="annotationMode==='direct' || !middleList || !middleHost">
           <section class="chat-session-panel" :class="{'chat-session-panel--direct':annotationMode==='direct'}" :aria-label="annotationMode==='direct'?'私聊列表区域':'群聊列表区域'">
@@ -644,6 +644,17 @@ function selectAnnotationMode(mode) {
   annotationMode.value = mode
   sessionScope.value = 'recent'
   if(mode==='direct'||mode==='group'){searchMode.value=mode==='direct'?'direct':'sessions';tab.value='all';selectedFolder.value=''}
+}
+function showAllRecentGroups() {
+  pendingContextFolder = ''
+  pane.value = 'messages'
+  selectAnnotationMode('group')
+  keyword.value = ''; applyKeyword()
+  selectedMentionSender.value = ''
+  scopedSendersExpanded.value = false
+  sessionPage.value = 1
+  emit('annotation-filters', { mine: false, statuses: [] })
+  nextTick(() => { if (sessionList.value) sessionList.value.scrollTop = 0 })
 }
 function selectFolder(id) {
   pendingContextFolder = ''

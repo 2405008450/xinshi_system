@@ -9,6 +9,27 @@ import { groupSessionList, mentionUnreadCount, firstUnreadMentionSession, compar
 const source = readFileSync(new URL('../src/components/chat/ChatWorkspace.vue', import.meta.url), 'utf8')
 const expression = "const personalFollowingFolderId = 'personal-following', privateFolder = {value:null}, sessionScope = {value:'all'};\n" + source.slice(source.indexOf('const visibleSessions ='), source.indexOf('\nfunction syncActiveConversation'))
 
+test('点击会话分组标题回到全分组近期群聊，清除关键词和标注筛选但不切换当前聊天',()=>{
+ const code=source.slice(source.indexOf('function selectAnnotationMode(mode)'),source.indexOf('function selectFolder(id)'))
+ const context={pendingContextFolder:'old',privateFolder:{value:{id:'personal'}},pane:{value:'messages'},annotationMode:{value:'mention'},sessionScope:{value:'favorites'},searchMode:{value:'messages'},tab:{value:'unread'},selectedFolder:{value:'annotation'},keyword:{value:'旧搜索'},selectedMentionSender:{value:'sender'},scopedSendersExpanded:{value:true},sessionPage:{value:4},sessionList:{value:{scrollTop:200}},nextTick:fn=>fn(),applyKeyword:()=>{context.appliedKeyword=''},emit:(event,data)=>context.events.push({event,data}),events:[]}
+ runInNewContext(code+';showAllRecentGroups()',context)
+ assert.equal(context.annotationMode.value,'group')
+ assert.equal(context.sessionScope.value,'recent')
+ assert.equal(context.searchMode.value,'sessions')
+ assert.equal(context.tab.value,'all')
+ assert.equal(context.selectedFolder.value,'')
+ assert.equal(context.privateFolder.value,null)
+ assert.equal(context.keyword.value,'')
+ assert.equal(context.appliedKeyword,'')
+ assert.equal(context.pendingContextFolder,'')
+ assert.equal(context.sessionPage.value,1)
+ assert.equal(context.sessionList.value.scrollTop,0)
+ assert.equal(context.events.length,1)
+ assert.equal(context.events[0].event,'annotation-filters')
+ assert.equal(context.events[0].data.mine,false)
+ assert.equal(context.events[0].data.statuses.length,0)
+})
+
 test('列表保留置顶顺序，消息入口清除筛选并打开最新未读提及', () => {
   const sessions = [
     { key: 'read', projectType: 'annotation', pinned: true, unread: 5, mentionUnread: 0, lastMessage: { createdAt: 100 } },

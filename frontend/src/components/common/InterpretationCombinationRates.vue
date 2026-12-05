@@ -26,7 +26,10 @@
    <el-button plain @click="add(group.direction)">新增不同单位单价</el-button>
   </section>
   <small v-if="!canAddGroup&&groups.length">请先选定新组合的方向；同一方向请使用“新增不同单位单价”。</small>
-  <InterpretationRateTotals v-if="!referenceOnly&&rows.length" class="combination-grand-totals" :rows="rows" title="合计" :adjustments="rows[0].combined_adjustments||[]" :totals="basis=>combinedRateTotals(rows,basis,false)" @update:adjustments="rows[0].combined_adjustments=$event"/>
+  <section v-if="!referenceOnly&&hasMultiplePricedRateGroups(rows)" class="combination-grand-total-card" data-dialog-field-search-group data-dialog-field-search-group-title="不同组合单价合计">
+   <h3>不同组合单价合计</h3>
+   <InterpretationRateTotals class="combination-grand-totals" :rows="rows" title="合计" :adjustments="rows[0].combined_adjustments||[]" :totals="basis=>combinedRateTotals(rows,basis,false)" @update:adjustments="rows[0].combined_adjustments=$event"/>
+  </section>
  </div>
 </template>
 <script setup>
@@ -35,7 +38,7 @@ import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import InterpretationRateTotals from './InterpretationRateTotals.vue'
 import {taxPriceForm} from '@/utils/taxPrices'
 import {interpretationUnits as units,interpretationCurrencies as currencies} from '@/utils/interpretationCustomerFinance'
-import {groupRates,rateGroupTotals,combinedRateTotals,hasRateContent} from '@/utils/interpretationRateGroups'
+import {groupRates,rateGroupTotals,combinedRateTotals,hasRateContent,hasMultiplePricedRateGroups} from '@/utils/interpretationRateGroups'
 const props=defineProps({modelValue:{type:Array,default:()=>[]},directions:{type:Array,default:()=>[]},referenceOnly:Boolean,prefix:{type:String,default:'rates'},defaultUnit:{type:String,default:'天'}})
 const emit=defineEmits(['update:modelValue'])
 const rows=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
@@ -51,6 +54,7 @@ function changeDirection(group,value){if(groups.value.some(other=>other!==group&
 function remove(group,index){const first=rows.value[0],groupFirst=group.rows[0].rate;rows.value.splice(index,1);if(rows.value.length&&first!==rows.value[0]&&first.combined_adjustments)rows.value[0].combined_adjustments=first.combined_adjustments;const remaining=rows.value.find(row=>row.direction===group.direction);if(remaining&&groupFirst!==remaining&&groupFirst.group_adjustments)remaining.group_adjustments=groupFirst.group_adjustments}
 </script>
 <style scoped>
+.combination-grand-total-card{border:1px solid var(--el-border-color);border-radius:8px;margin:16px 0;padding:14px}.combination-grand-total-card h3{font-size:14px;font-weight:700;margin:0 0 12px}.combination-grand-total-card :deep(.interpretation-rate-totals){margin:0}
 .add-combination-rate strong,.combination-rate-title{font-weight:700}.combination-rate-title{font-size:14px;margin:0 0 12px}.combination-rate-group{padding:14px;border:1px solid var(--el-border-color);border-radius:8px;margin:12px 0}.combination-direction-prices{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}.combination-rate-line{display:grid;grid-template-columns:repeat(4,minmax(100px,1fr)) auto;gap:10px;align-items:start}.combination-unit-row+.combination-unit-row{border-top:1px dashed var(--el-border-color);padding-top:12px}.interpretation-combination-rates :deep(.el-input-number),.interpretation-combination-rates :deep(.el-select){width:100%}.same-direction{align-self:center;color:var(--el-text-color-secondary)}small{display:block;color:var(--el-text-color-secondary);margin-top:6px}@media(max-width:640px){.combination-direction-prices,.combination-rate-line{grid-template-columns:1fr}}
 </style>
 <style scoped>.interpretation-combination-rates :deep(.el-form-item){min-width:0;display:flex;flex-direction:column;align-items:stretch}.interpretation-combination-rates :deep(.el-form-item__label){width:auto!important;height:auto;line-height:22px;margin:0 0 6px!important;text-align:left;justify-content:flex-start;align-self:stretch}.interpretation-combination-rates :deep(.el-form-item__content){margin-left:0!important;min-width:0;width:100%;display:block}.combination-direction-prices{grid-template-columns:minmax(180px,1.5fr) repeat(2,minmax(120px,1fr))}.combination-rate-line{grid-template-columns:repeat(4,minmax(100px,1fr)) auto}@media(max-width:850px){.combination-direction-prices,.combination-rate-line{grid-template-columns:repeat(2,minmax(120px,1fr))}}@media(max-width:480px){.combination-direction-prices,.combination-rate-line{grid-template-columns:1fr}}</style>

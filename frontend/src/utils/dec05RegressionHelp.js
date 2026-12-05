@@ -42,10 +42,13 @@ export const statementClassificationLayoutHelp={id:'statement-client-classificat
  '口译对账单的项目状态默认勾选已成交待执行、进行中、已部分取消、已结束、已结款。可手动取消，清空表示全部状态，重置恢复这五项。其他项目类型原有包含已结款的查询范围保持有效。',
  '点击并列打开可同时查看两类客户；重置沿用本窗口原有的条件恢复规则。特殊结算仍显示独立结算说明，单内修改不回写普通项目收费。',
 ]}
-export const interpretationCombinationLayoutHelp={id:'interpretation-combination-layout',group:'价格与付款',title:'口译组合单价：添加、分组标题与边框',images:[shot('interpretation-combinations-empty','组合单价区域与加班费采用同样边框，添加按钮在说明上方'),shot('interpretation-combinations-single','只有一组时，口译方向上方直接显示加粗的组合单价'),shot('interpretation-combinations-multiple','多个组合按组合单价1、2、3依次编号')],paragraphs:[
+export const interpretationCombinationLayoutHelp={id:'interpretation-combination-layout',group:'价格与付款',title:'口译组合单价：添加、分组标题与边框',images:[shot('interpretation-combinations-empty','组合单价区域与加班费采用同样边框，添加按钮在说明上方'),shot('interpretation-combinations-single','只有一组时，口译方向上方直接显示加粗的组合单价'),shot('interpretation-combinations-multiple','多个组合按组合单价1、2、3依次编号'),shot('combination-grand-total-hidden','只有一个组合填有税价时不显示合计框'),shot('combination-grand-total-card','两个组合均填写税价后显示加粗标题与独立合计边框'),shot('interpretation-arrangement-new','新增口译项目的译员组合单价、加班费独立加框'),shot('interpretation-arrangement-edit','编辑口译项目使用相同边框和组合标题，填写后自动计算小计')],paragraphs:[
+ '口译新增和编辑项目的译员安排区域同步直接显示组合单价，组合单价和加班费分别加框，使用相同的添加按钮、组标题编号、小计与不同组合合计规则。',
  '口译价格与付款中的组合单价区域用独立边框显示。添加组合单价按钮加粗并放在操作说明上方；点击后填写口译方向及单价、单位、工作量。',
  '仅有一个组合时标题为组合单价；增加第二个后，两组自动显示为组合单价1、组合单价2，继续增加依次编号。标题加粗并位于口译方向上方；删除组合后按当前顺序重新编号，只剩一个时恢复组合单价。',
  '同方向的月、周、天、半天、小时等单价仍通过新增不同单位单价填写，不会因此增加新的组合标题；计算与调整规则保持原样。',
+ '不同组合单价合计用与加班费一致的独立边框，顶部标题加粗。只有存在至少两个组合，且至少两个不同组合分别填写了含税或不含税单价时才显示；同一组合填多个单位单价仍只算一个组合。0属于已填写，清空单价或移除组合后不再满足条件时自动隐藏。',
+ '不含税和含税分别按各组合单价乘数量汇总，不同货币独立合计。组合内设置的折扣或调整先计入组合结果，右侧仍可填写合计层的折扣或调整后价格。',
 ]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title

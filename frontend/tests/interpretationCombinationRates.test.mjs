@@ -1,3 +1,4 @@
+import {hasMultiplePricedRateGroups} from '../src/utils/interpretationRateGroups.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {financeDraft,interpretationFinanceTotals,interpretationFinancePayload,financeSummary} from '../src/utils/interpretationCustomerFinance.js'
@@ -38,4 +39,18 @@ test('未填写单价的空白行、空白加班费不提交为新增收费',()=
  assert.deepEqual(payload.rates,[])
  assert.equal(payload.has_overtime,false)
  assert.equal(payload.overtime,null)
+})
+
+test('合计框要求至少两个不同组合分别填含税或不含税单价',()=>{
+ const a={direction:'中英',quantity:2,taxPrices:{unitPriceExclTax:800}}
+ const b={direction:'中日',quantity:3,taxPrices:{unitPriceInclTax:330}}
+ assert.equal(hasMultiplePricedRateGroups([]),false)
+ assert.equal(hasMultiplePricedRateGroups([a]),false)
+ assert.equal(hasMultiplePricedRateGroups([a,{...a,unit:'小时'}]),false)
+ assert.equal(hasMultiplePricedRateGroups([a,{direction:'中日',quantity:3}]),false)
+ assert.equal(hasMultiplePricedRateGroups([a,b]),true)
+ assert.equal(hasMultiplePricedRateGroups([a,{direction:'中日',tax_prices:{unit_price_incl_tax:0}}]),true)
+ assert.equal(hasMultiplePricedRateGroups([a,{direction:'中日',amount:500,taxPrices:{totalExclTax:500}}]),false)
+ assert.equal(hasMultiplePricedRateGroups([a,{...b,quantity:null}]),true)
+ assert.equal(hasMultiplePricedRateGroups([a,{...b,taxPrices:{unitPriceInclTax:''}}]),false)
 })

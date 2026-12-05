@@ -7,7 +7,7 @@
           <template v-if="canReadProjects">
             <el-button @click="openDocument('quotation')">报价单</el-button>
             <el-button @click="openDocument('statement')">对账单</el-button>
-            <el-button @click="openInvoice">发票</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
+            <el-button @click="openInvoice">开具</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
           </template>
           <TableColumnSettings v-model="selectedKeys" settings-key="interpretation-customer-finance" :columns="columns" @reset="resetColumns" />
         </div>

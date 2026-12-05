@@ -17,6 +17,12 @@ export function groupRates(rows=[]){
  rows.forEach((rate,index)=>{const key=rate.direction||'';if(!groups.has(key))groups.set(key,{key,direction:key,rows:[]});groups.get(key).rows.push({rate,index})})
  return [...groups.values()]
 }
+export function hasMultiplePricedRateGroups(rows=[]) {
+ return groupRates(rows).filter(group=>group.rows.some(({rate})=>{
+  const tax=taxPriceForm(rate.taxPrices||rate.tax_prices)
+  return present(tax.unitPriceExclTax)||present(tax.unitPriceInclTax)
+ })).length>=2
+}
 function applyAdjustments(totals,adjustments,basis){
  const prefix=basis==='incl_tax'?'incl':basis==='excl_tax'?'excl':'legacy'
  for(const row of adjustments||[]){
