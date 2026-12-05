@@ -1,3 +1,4 @@
+import {invoiceWorkspaceHelp} from './invoiceWorkspaceHelp.js'
 const shot=(name,caption)=>({src:'/help/20261205/'+name+'.png',alt:caption,caption:caption+'（实际组件、演示数据）'})
 export const financialWindowControlsHelp={id:'finance-display-window-controls',group:'对账与结算',title:'显示设置与结算模式说明',images:[shot('statement-display-window-controls','客户显示设置的标题栏与窗口控制'),...['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('settlement-hints-visible-'+module,['笔译','口译','标注','招聘'][index]+'价格与付款：四种结算模式说明直接显示'))],paragraphs:[
  '在当前客户内点击显示设置。拖动顶部标题栏可调整位置，右上角可最小化、最大化或关闭；重新打开恢复预设位置。客户名称、单据信息、栏目和金额位数继续只影响当前客户。',
@@ -48,5 +49,5 @@ export const interpretationCombinationLayoutHelp={id:'interpretation-combination
 ]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title
- return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
+ return [...(/finance|对账|价格|结算|查账|追账/.test(text)?[financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
 }

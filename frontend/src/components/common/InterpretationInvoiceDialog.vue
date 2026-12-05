@@ -100,7 +100,7 @@ const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField
 const current=computed(()=>scope.value?.items.find(item=>item.id===selection.id))
 const grouped=computed(()=>['monthly','sub_client'].includes(scope.value?.mode))
 const title=computed(()=>{
-  const heading={special:'特殊结算',monthly:'合并结算发票',sub_client:'子客户结算发票'}[scope.value?.mode]||'发票'
+  const heading={special:'特殊结算发票开具',monthly:'合并结算发票开具',sub_client:'子客户结算发票开具'}[scope.value?.mode]||'发票开具'
   return current.value ? `${heading} · ${current.value.order_no}` : heading
 })
 const dirty=computed(()=>!!current.value&&(draft.invoice_status!==current.value.invoice_status||draft.proofs!==current.value.proofs||draft.subject_key!==(current.value.subject_key||null)||draft.invoice_type!==(current.value.invoice_type||'electronic_normal')||draft.buyer_index!==(current.value.buyer_index||0)))

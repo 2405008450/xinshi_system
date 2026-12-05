@@ -57,6 +57,7 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="activeTab==='invoice'" label="发票状态"><el-select v-model="paymentFilters.invoiceStatus" clearable placeholder="全部状态" style="width:155px" @change="applyPaymentFilters"><el-option v-for="option in invoiceStatusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item>
+        <el-form-item v-if="activeTab==='invoice'" label="项目状态"><el-select v-model="paymentFilters.projectStatuses" multiple collapse-tags collapse-tags-tooltip clearable aria-label="发票项目状态" placeholder="全部项目状态" style="width:205px" @change="applyPaymentFilters"><el-option v-for="option in invoiceProjectStatusOptions" :key="option.value" :label="option.label" :value="option.value"/></el-select></el-form-item>
         <el-form-item v-if="activeTab==='invoice'">
           <el-popover v-if="!scopeOrder && !invoiceClientId" v-model:visible="invoiceCustomerPickerVisible" trigger="click" placement="bottom-start" title="客户筛选" :width="325" @show="searchInvoiceCustomers('')">
             <template #reference>
@@ -164,7 +165,7 @@
                 <template v-if="!mergedOrderNumbers.length">
                   <span v-if="hasFixedInvoice && inlineInvoice?.orderId===row.id" aria-current="true">当前发票</span>
                   <el-button v-else link type="primary" :aria-expanded="inlineInvoice?.orderId===row.id"
-                    @click="toggleInvoice(row)">{{hasFixedInvoice?'切换发票':inlineInvoice?.orderId===row.id?'收起发票':'发票'}}</el-button>
+                    @click="toggleInvoice(row)">{{hasFixedInvoice?'切换发票':inlineInvoice?.orderId===row.id?'收起发票':'开具'}}</el-button>
                 </template>
                 <el-button v-if="embedded" link type="primary" @click="originalInvoice=invoiceContextFor(row)">查看原发票</el-button>
                 <template v-if="scopeOrder || embedded">
@@ -209,6 +210,7 @@ import {financeClientShortName} from '@/utils/financeClientShortName'
 import LedgerOrderNumbers from './LedgerOrderNumbers.vue'
 import FinanceProcessQuery from './FinanceProcessQuery.vue'
 import CollectionLedgerTable from './CollectionLedgerTable.vue'
+import {getProjectStatusOptions} from '@/utils/projectStatus'
 import {ledgerPaymentStatuses} from '@/utils/ledgerPaymentStatus'
 import FinanceAuditTable from './FinanceAuditTable.vue'
 import TableColumnSettings from './TableColumnSettings.vue'
@@ -285,7 +287,7 @@ const scopeBillingPeriod=computed(()=>{
 useFilterSession("components/common/ProjectPaymentDialog.vue", { scopeBillingPeriod })
 
 const dialogTitle=computed(()=>{
-  const title=props.ledgerOnly?'查账追账':'发票'
+  const title=props.ledgerOnly?'查账追账':'发票开具'
   if(!props.scopeOrder || mergedOrderNumbers.value.length)return title
   const level=financeOrderLevel(props.scopeOrder)
   return `${title} · ${props.scopeOrder.orderNo}${level ? `（${level}）` : ''}`
@@ -424,7 +426,8 @@ const auditFields=[
 ].map(([key,label,options])=>({key,label,type:'select',multiple:false,teleported:false,options:options.map(([value,label])=>({value,label}))}))
 const auditFilterCount=computed(()=>Object.values(auditFilters).filter(Boolean).length)
 function clearAuditFilters(){Object.keys(auditFilters).forEach(key=>auditFilters[key]='');paymentFilters.invoiceStatus='';void applyPaymentFilters()}
-const paymentFilters=reactive({months:[],period:undefined,client:'',status:[],invoiceStatus:'',invoiceRequired:''}),projectKeyword=ref(''),projectTotal=ref(0)
+const invoiceProjectStatusOptions=getProjectStatusOptions('translation')
+const paymentFilters=reactive({projectStatuses:[],months:[],period:undefined,client:'',status:[],invoiceStatus:'',invoiceRequired:''}),projectKeyword=ref(''),projectTotal=ref(0)
 useFilterSession("components/common/ProjectPaymentDialog.vue", { paymentFilters, projectKeyword })
 paymentFilters.status=ledgerPaymentStatuses(paymentFilters.status)
 
@@ -532,7 +535,7 @@ function initPaymentFilters(){
   Object.keys(auditFilters).forEach(key=>auditFilters[key]='');auditSummary.value=null;
   invoiceCustomerPickerVisible.value=false
   clearInvoiceCustomerFilters()
-  Object.assign(paymentFilters,{months:props.initialMonth?[props.initialMonth]:[],period:props.periodNumber,client:'',status:[],invoiceStatus:'',invoiceRequired:''})
+  Object.assign(paymentFilters,{projectStatuses:[],months:props.initialMonth?[props.initialMonth]:[],period:props.periodNumber,client:'',status:[],invoiceStatus:'',invoiceRequired:''})
   projectKeyword.value=''
   managerIds.value=[]
   managerScope.value=defaultManagerScope()
@@ -562,6 +565,7 @@ function paymentQuery(keyword){
     settlement_scope:invoice?(props.embedded?'special':'standard'):undefined,
     special_invoice_tracking:props.embedded||undefined,
     period_number:invoice&&!order&&paymentFilters.months?.length===1?paymentFilters.period:undefined,
+    project_statuses:invoice&&paymentFilters.projectStatuses?.length?paymentFilters.projectStatuses:undefined,
     invoice_status:invoice||audit?paymentFilters.invoiceStatus||undefined:undefined,
     invoice_required:invoice?paymentFilters.invoiceRequired||undefined:undefined,
     client_ids:props.invoiceClientId?[props.invoiceClientId]:scoped?[order.clientId]:invoice&&!order&&invoiceClientIds.value.length?invoiceClientIds.value:undefined,

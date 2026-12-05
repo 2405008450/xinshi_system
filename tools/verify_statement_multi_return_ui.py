@@ -42,7 +42,8 @@ def run():
     result={'revision':2,'version':'a'*64,'billing_periods':{'first':line['first_billing_period'],'second':line['second_billing_period']},'board_id':month+':2','boards':[{'id':month+':2','number':2,'name':'第2期'}],'can_create':True,'can_create_custom':True}
   elif path.endswith('/historical-versions'):result={'total':3,'items':[{'id':'history-second','revision':3,'created_at':'2026-12-04T01:01:02+08:00','actor_name':'演示用户','status':'active','action':'生成第二份账单','months':['2026-12'],'orders':['TP-261201-001'],'active_board_ids':['board-second']},{'id':'history-active','revision':2,'created_at':'2026-12-04T00:01:02+08:00','actor_name':'演示用户','status':'active','action':'按首账期生成对账单','months':['2026-10','2026-11'],'orders':['TP-261015-001'],'active_board_ids':['board-current']},{'id':'history-void','revision':1,'created_at':'2026-12-03T18:30:00+08:00','actor_name':'演示用户','status':'void','action':'新对账单生成，原单废除','months':['2026-10'],'orders':['TP-261015-001'],'active_board_ids':[]}]}
   elif '/historical-versions/' in path:result={'revision':2,'created_at':'2026-12-04T00:01:02+08:00','documents':[board]}
-  elif '/interpretation-customer-finance/statement-workspace/project/' in path:result={**state,'pending':[],'history':[],'candidates':[],'documents':[{**board,'months':['2026-10'],'removed_projects':[]},{**board,'id':'board-second','name':'2026年12月 对账单','months':['2026-12'],'removed_projects':[]},{**board,'id':'board-void','status':'void','months':['2026-10'],'removed_projects':[]}]}
+  elif path.endswith('/preview'):result={'name':'对账单预览','statement':paper}
+  elif '/interpretation-customer-finance/statement-workspace/project/' in path:result={**state,'pending':[],'history':[],'candidates':[{'id':PID,'order_no':'IP-261015-001','project_name':'演示项目','project_status':'settled','billing_month':'2026-10'}],'documents':[{**board,'months':['2026-10'],'removed_projects':[]},{**board,'id':'board-second','name':'2026年12月 对账单','months':['2026-12'],'removed_projects':[]},{**board,'id':'board-void','status':'void','months':['2026-10'],'removed_projects':[]}]}
   elif '/period-options/' in path:result=[1,2]
   elif path.endswith('/generation-status'):result={'exists':True}
   elif path.endswith('/project-coverage'):result={'items':[],'pending':[]}
@@ -74,6 +75,8 @@ def run():
   page.mouse.click(30,30)
   page.evaluate("window.demo.set('translation');window.demo.show('workspace')")
   expect(page.locator('[data-statement-board="board-current"]')).to_be_visible()
+  expect(page.locator('.statement-board-actions').get_by_role('button',name='对账单预览',exact=True)).to_have_count(0)
+  page.locator('[data-statement-board="board-current"]').screenshot(path=str(ROOT/'frontend/public/help/20261205/statement-tools-translation.png'),animations='disabled')
   page.screenshot(animations='disabled',path=str(OUT/'statement-first-month-generation.png'))
   page.get_by_text('项目账单月份与账期',exact=True).click();expect(page.get_by_text('第一：2026-10 · 第1期',exact=False)).to_be_visible()
   page.screenshot(animations='disabled',path=str(OUT/'statement-project-dual-periods.png'))
@@ -87,6 +90,12 @@ def run():
   for module in ['interpretation','annotation','recruitment']:
    page.evaluate("name=>{window.demo.set(name);window.demo.show('oral')}",module)
    page.locator('details.oral-customer-projects > summary').click()
+   expect(page.locator('.oral-statement-board').get_by_role('button',name='对账单预览',exact=True)).to_have_count(0)
+   page.locator('[data-statement-board="board-current"]').screenshot(path=str(ROOT/f'frontend/public/help/20261205/statement-tools-{module}.png'),animations='disabled')
+   page.get_by_role('button',name='对账单预览',exact=True).click()
+   preview=page.locator('.oral-child-dialog:visible').filter(has=page.locator('.statement-table-wrap'))
+   expect(preview).to_be_visible()
+   preview.get_by_role('button',name='关闭',exact=True).click()
    page.get_by_role('button',name='查看历史对账单／历史版本',exact=True).click()
    history=page.locator('.oral-child-dialog:visible').filter(has=page.locator('.el-table'))
    history.locator('thead .el-checkbox').first.click()
