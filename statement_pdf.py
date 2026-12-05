@@ -163,9 +163,9 @@ def pdf_bytes(statements):
             ratio=min(36*mm/logo.imageWidth,14*mm/logo.imageHeight);logo.drawWidth=logo.imageWidth*ratio;logo.drawHeight=logo.imageHeight*ratio
             heading=LongTable([['',heading,logo]],colWidths=[40*mm,document.width-80*mm,40*mm],style=TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('ALIGN',(2,0),(2,0),'RIGHT'),('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0)]))
         story.extend([heading,Spacer(1,4*mm),paragraph(statement_title(data),'title'),Spacer(1,6*mm)])
-        from statement_presentation import month_label
-        billing='账单月份：'+month_label(data)+'　'+tax_label(data)
-        if data.get('statement_number'):
+        from statement_presentation import billing_label,field_visible
+        billing=billing_label(data)
+        if data.get('statement_number') and field_visible(data,'statement_number'):
             billing=f"对账单编号：{data['statement_number']}\n"+billing
         customer_label=statement_customer_label(data)
         customer_width=min(document.width*.45,max(document.width*.28,max((pdfmetrics.stringWidth(line,font,10) for line in customer_label.splitlines()),default=0)+12))
@@ -177,7 +177,7 @@ def pdf_bytes(statements):
         unit_decimals=data.get('unit_price_decimals',4)
         subtotal_decimals=data.get('subtotal_decimals',data.get('amount_decimals',2))
         show_unit = statement_has_unit_column(data['rows'])
-        mixed_tax = '按项目' in tax_label(data)
+        mixed_tax = field_visible(data,'tax_label') and '按项目' in tax_label(data)
         show_sub=data.get('sub_client_display')=='column'
         trailing_columns=3 if show_sub else 2
         from statement_row_presentation import workload_heading,workload_text,received_date_text
@@ -201,7 +201,7 @@ def pdf_bytes(statements):
             values.extend([statement_amount(row,mixed_tax,subtotal_decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
             cells.append([paragraph(value,'date' if column==int(origin)+int(customer_order)+1 else 'cell') for column,value in enumerate(values)])
         from statement_columns import hidden_columns,table_keys
-        hidden=set(hidden_columns(data.get('hidden_columns')))
+        hidden=set(hidden_columns(data.get('hidden_columns')))&set(table_keys(data,show_unit,origin,customer_order))
         keys=table_keys(data,show_unit,origin,customer_order)
         if hidden:
             indexes=[index for index,key in enumerate(keys) if key not in hidden]
@@ -209,11 +209,12 @@ def pdf_bytes(statements):
             headings=[headings[index] for index in indexes]
             cells=[[row[index] for index in indexes] for row in cells]
         label_width=document.width*sum(weights[:-trailing_columns])/sum(weights)-12 if not hidden else document.width*.7
-        summary=LongTable([[paragraph('账单日期：'+(data.get('issue_date') or '—'),'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label')]],colWidths=[label_width*.6,label_width*.4])
+        issue_label=('账单日期：'+(data.get('issue_date') or '—')) if field_visible(data,'issue_date') else ''
+        summary=LongTable([[paragraph(issue_label,'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label')]],colWidths=[label_width*.6,label_width*.4])
         summary.setStyle(TableStyle([('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0)]))
         amount=paragraph('\n'.join(f'{key} {statement_money(value,decimals)}' for key,value in data['totals'].items()),'total')
         if hidden:
-            summary=LongTable([[paragraph('账单日期：'+(data.get('issue_date') or '—'),'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label'),amount]],colWidths=[document.width*.5,document.width*.2,document.width*.3])
+            summary=LongTable([[paragraph(issue_label,'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label'),amount]],colWidths=[document.width*.5,document.width*.2,document.width*.3])
             summary.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('BOX',(-1,0),(-1,0),.5,colors.HexColor('#888888')),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)]))
             cells.append([summary]+['']*max(0,len(headings)-1))
         else:cells.append([summary]+['']*(len(headings)-trailing_columns-1)+[amount]+['']*(trailing_columns-1))
@@ -238,9 +239,18 @@ def pdf_bytes(statements):
             table_page_started = True
         if data.get('stamp_image'):
             story.append(Stamp(BytesIO(base64.b64decode(data['stamp_image'].split(',',1)[1]))))
-        if data.get('private_settings_available',True):
+        from statement_collection_accounts import account_view,uses_personal
+        if (uses_personal(data) or data.get('private_settings_available',True)) and field_visible(data,'account_information'):
             account=[Spacer(1,8*mm),paragraph('收款账户信息','account')]
-            for label,key in [('开户行','bank_name'),('账户名','account_name'),('账号','account_number')]:account.extend([Spacer(1,2*mm),paragraph(label+'：'+(data['settings'].get(key) or ''),'text')])
+            details=account_view(data)
+            if details['kind']=='bank':
+                for label,key in [('开户行','bank_name'),('账户名','account_name'),('账号','account_number')]:account.extend([Spacer(1,2*mm),paragraph(label+'：'+(details.get(key) or ''),'text')])
+            elif details['kind']=='wallet':
+                account.extend([paragraph(details['name'],'text'),Spacer(1,2*mm)])
+                image=ReportImage(BytesIO(base64.b64decode(details['image'].split(',',1)[1])));scale=min(50*mm/image.imageWidth,50*mm/image.imageHeight);image.drawWidth=image.imageWidth*scale;image.drawHeight=image.imageHeight*scale;image.hAlign='LEFT';account.append(image)
+            elif details['kind']=='cash':account.append(paragraph('收款方式：现金','text'))
+            else:
+                notice=ParagraphStyle('personal-account-notice',parent=styles['text'],textColor=colors.red);account.append(StatementParagraph('请选择个人收款信息',notice))
             story.append(KeepTogether(account))
         if data['pending']:story.extend([Spacer(1,3*mm),paragraph('待补资料：'+'；'.join(data['pending']),'pending')])
     document.build(story,canvasmaker=StatementCanvas)

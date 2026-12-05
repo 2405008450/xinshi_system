@@ -16,5 +16,5 @@ export const statementPrintStyles=`
 [data-statement-system-meta]{display:none!important}
 .statement-table .statement-total-footer{padding:0!important;border:0!important}.statement-footer-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,3fr);min-height:56px}.statement-total-label{padding:8px}.statement-grand-total{padding:8px;border:1px solid #777;border-top:0;display:grid;align-content:center;overflow-wrap:anywhere}
 .statement-stamp{position:absolute;z-index:2;width:135px;height:135px;object-fit:contain;left:45%;bottom:-18px;opacity:.85;mix-blend-mode:multiply;print-color-adjust:exact;-webkit-print-color-adjust:exact}
-.statement-account{margin-top:32px;break-inside:avoid}.statement-account h4{font-size:15px;margin:0 0 14px}.statement-account p{margin:7px 0;font-size:13px}.statement-incomplete{font-size:11px;color:#9b3c15}tr{break-inside:avoid}
+.statement-account{margin-top:32px;break-inside:avoid}.statement-account h4{font-size:15px;margin:0 0 14px}.statement-account p{margin:7px 0;font-size:13px}.personal-payment-image{display:block;max-width:180px;max-height:180px;object-fit:contain}.personal-account-prompt{border:0;padding:0;background:none;color:red;font:inherit}.statement-incomplete{font-size:11px;color:#9b3c15}tr{break-inside:avoid}
 `

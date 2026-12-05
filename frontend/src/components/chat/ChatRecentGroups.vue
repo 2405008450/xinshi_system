@@ -3,6 +3,7 @@
   <nav class="chat-recent-groups__tabs" aria-label="群聊列表范围">
    <el-button v-for="scope in scopes" :key="scope.key" text size="small" :type="scope.key==='recent'?'primary':''" :aria-pressed="scope.key==='recent'" @click="scope.key!=='recent'&&emit('scope',scope.key)">{{scope.label}}</el-button>
   </nav>
+  <p class="chat-recent-session-count" role="status">近期群聊 · {{rows.length}} 个会话</p>
   <p v-if="error" class="chat-recent-groups__error" role="alert">{{error}} <el-button link @click="emit('retry')">重试</el-button></p>
   <div class="chat-recent-groups__list">
    <el-empty v-if="!rows.length&&!error" description="暂无近期群聊" :image-size="48"/>
@@ -37,6 +38,7 @@ const scopes=[{key:'all',label:'全部群聊'},{key:'recent',label:'近期群聊
 const typeLabel=type=>({annotation:'标注',translation:'笔译',discussion:'讨论'}[type]||'群聊')
 function open(session){emit(session.opened?'select':'open',session)}
 </script>
+<style scoped>.chat-recent-session-count{flex:none;margin:0;padding:5px 12px;font-size:12px;color:#64748b}</style>
 <style scoped>
 .chat-recent-groups{height:100%;display:flex;flex-direction:column;min-height:0;background:#f8fafc;color:#475569;font-size:12px}.chat-recent-groups__tabs{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:7px 8px;background:#edf6ff;border-bottom:1px solid #dbeafe}.chat-recent-groups__tabs .el-button{margin:0;padding:6px;font-size:11px}.chat-recent-groups__error{color:#b91c1c;padding:4px 10px}.chat-recent-groups__list{flex:1;min-height:0;overflow-y:auto;padding:8px}.chat-recent-groups__row{position:relative;display:flex;align-items:center;gap:10px;padding:10px 8px;margin-bottom:4px;border:1px solid transparent;border-radius:12px;background:#fff;cursor:pointer;min-width:0}.chat-recent-groups__row.is-active{background:#edf7f5;border-color:#88bdb6;box-shadow:inset 3px 0 0 #88bdb6}.chat-recent-groups__row:focus-visible{outline:2px solid #64748b}.chat-recent-groups__avatar{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:11px;background:#d9ecff;font-size:20px;font-weight:600;color:#475569}.chat-recent-groups__main{flex:1;min-width:0}.chat-recent-groups__title{display:flex;align-items:center;gap:4px}.chat-recent-groups__title strong{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1e293b}.chat-recent-groups__title time{flex:none;font-size:10px;color:#94a3b8}.chat-recent-groups__meta{display:flex;align-items:center;gap:6px;color:#94a3b8;margin-top:4px}.chat-recent-groups__preview{display:flex;align-items:center;gap:6px;margin-top:4px;color:#64748b}.chat-recent-groups__preview>span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-recent-groups__preview b{border-radius:8px;background:#dc2626;color:white;font-size:10px;padding:1px 4px}.chat-recent-groups__preview i{width:6px;height:6px;border-radius:50%;background:#94a3b8;flex:none}.chat-recent-groups__more{flex:none;margin:0}.chat-recent-groups :deep(.chat-list-pagination){flex:none}
 </style>

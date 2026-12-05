@@ -56,6 +56,7 @@ def rendered(board):
 
 
 def result(client,ws,group,mode,candidates=None):
+    from customer_statements import private_statement_settings_available
     times={}
     history=sorted([item for item in ws['history'] if item['group']==group],key=lambda item:item['revision'])
     for index,item in enumerate(history):
@@ -67,10 +68,12 @@ def result(client,ws,group,mode,candidates=None):
         output=rendered({**board,'generated_at':board.get('generated_at') or times.get(board['id'])})
         if output['statement'].get('client_name') in (client.client_name,client.client_short_name):output['statement'].setdefault('client_short_name',client.client_short_name)
         return output
-    return dict(client_id=str(client.id),client_name=client.client_short_name or client.client_name,revision=ws['revision'],mode=mode,group=group,
+    output=dict(client_id=str(client.id),client_name=client.client_short_name or client.client_name,revision=ws['revision'],mode=mode,group=group,private_settings_editable=private_statement_settings_available(),
                 documents=[present(board) for board in ws['boards'] if board['group']==group],
                 pending=[item for item in ws['pending'] if item['group']==group],
                 history=[item for item in ws['history'] if item['group']==group],candidates=candidates or [])
+    from statement_materials import redact_business
+    return redact_business(output)
 
 
 def candidates(db,project,client,mode,months):
@@ -93,10 +96,16 @@ def candidates(db,project,client,mode,months):
     return rows
 
 
-def store(db,user,client,storage,payload,ws,group,action,before):
+def store(db,user,client,storage,payload,ws,group,action,before,*,material_board_ids=None):
     before_payload=deepcopy(payload)
+    if action in ('generate','add_projects','new_board','merge'):
+        from statement_materials import business_boards
+        prior={item['id']:item for item in before['boards']}
+        selected={item['id'] for item in ws['boards'] if item['group']==group and item['status']=='active' and (item['id'] not in prior or item!=prior[item['id']] or item['id'] in (material_board_ids or set()))}
+        material_changes=business_boards(db,ws,selected)
+    else:material_changes=[]
     ws['revision']+=1
-    ws['history'].insert(0,dict(id=str(uuid4()),revision=ws['revision'],group=group,action=action,actor_name=user.full_name or user.username,created_at=business_now().isoformat(),before=[deepcopy(board) for board in before['boards'] if board['group']==group],before_pending=[deepcopy(item) for item in before['pending'] if item['group']==group]))
+    ws['history'].insert(0,dict(id=str(uuid4()),revision=ws['revision'],group=group,action=action,actor_name=user.full_name or user.username,created_at=business_now().isoformat(),before=[deepcopy(board) for board in before['boards'] if board['group']==group],before_pending=[deepcopy(item) for item in before['pending'] if item['group']==group],company_materials=material_changes))
     ws['history']=ws['history'][:50]
     payload['_oral_workspace']=ws
     if storage:
@@ -132,7 +141,7 @@ class Write(BaseModel):
     generation_source:Literal['direct','preview']='direct'
     revision:int=Field(ge=0)
     mode:Mode
-    action:Literal['generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
+    action:Literal['select_collection_account','generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
     months:list[str]=Field(default_factory=list,max_length=36)
     period_number:int|None=Field(default=None,ge=1,le=999)
     project_ids:list[UUID]=Field(default_factory=list,max_length=500)
@@ -319,6 +328,11 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                     if peer['status']!='active' or peer.get('mode')=='special' or not peer['group'].startswith(MODULE.get()+':'):continue
                     for member in peer['statement']['rows']:
                         if (member.get('source_project_id') or member['root_id'])==str(source_id):member['remarks']=line['remarks']
+        elif action=='select_collection_account':
+            from statement_collection_accounts import snapshot
+            if board['status']!='active':raise HTTPException(422,'请选择有效对账单')
+            choice=details.get('choice')
+            board['statement'].update(collection_account_choice=choice,personal_collection_account=snapshot(db,choice))
         elif action=='edit_header':
             subject_key=details.get('subject_key')
             from statement_subjects import subject_key as resolve_subject
@@ -365,17 +379,19 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
             for item in ws['boards']:
                 if item['group']==group and item['status']=='active':item['statement'].update(deepcopy(values))
     validate(ws,group,mode)
-    store(db,user,client,storage,payload,ws,group,action,before)
+    store(db,user,client,storage,payload,ws,group,action,before,material_board_ids={board['id']} if action in ('generate','add_projects') and board else None)
     return result(client,ws,group,mode)
 
 
 @router.get('/project/{target}/export/{board_id}')
-def export(target:UUID,board_id:str,format:Literal['excel','pdf']='excel',db=Depends(get_db),user=Depends(get_current_user),amount_decimals:int=Query(2,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int=Query(4,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400),client_name_mode:Literal['full','short']|None=None,sub_client_display:Literal['hidden','header','column']|None=None):
+def export(target:UUID,board_id:str,format:Literal['excel','pdf']='excel',db=Depends(get_db),user=Depends(get_current_user),amount_decimals:int=Query(2,ge=0,le=6),expected_stamp:bool=False,unit_price_decimals:int=Query(4,ge=0,le=6),subtotal_decimals:int|None=Query(None,ge=0,le=6),total_decimals:int|None=Query(None,ge=0,le=6),hidden_columns:str|None=Query(None,max_length=400),client_name_mode:Literal['full','short','hidden']|None=None,sub_client_display:Literal['hidden','header','column']|None=None):
     finance.permission(db,user,'project')
     project,client,_,_,ws,group,mode=context(db,target)
     board=next((item for item in ws['boards'] if item['id']==board_id and item['group'].startswith(MODULE.get()+':')),None)
     if not board:raise HTTPException(404,'单据不存在')
     statement=rendered(board)['statement']
+    from statement_materials import redact_business
+    statement=redact_business(statement)
     if statement.get('client_name') in (client.client_name,client.client_short_name):statement.setdefault('client_short_name',client.client_short_name)
     from statement_presentation import display
     statement=display(statement,client_name_mode,sub_client_display)

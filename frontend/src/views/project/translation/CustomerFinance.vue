@@ -38,7 +38,7 @@
       <span>不含税 {{formatAmounts(subtotals[0]?.totalsExclTax)}}</span>
       <span>含税 {{formatAmounts(subtotals[0]?.totalsInclTax)}}</span>
     </div>
-    <div v-if="statementClientView" class="finance-preview-actions"><el-button :loading="previewLoading" :disabled="loading" @click="previewProjects">{{specialSettlementView?'特殊结算预览':'对账单预览'}}</el-button><span v-if="requireStatementForSelection">已选 {{statementSelected.length}} 项。未勾选时使用筛选结果中标记为「需」的项目。「无需」项目可在对账单列重新确认。</span><span v-else>已选 {{statementSelected.length}} 项；未勾选时使用全部筛选结果</span></div>
+    <div v-if="statementClientView" class="finance-preview-actions"><el-button v-if="!hideStatementPreview" :loading="previewLoading" :disabled="loading" @click="previewProjects">{{specialSettlementView?'特殊结算预览':'对账单预览'}}</el-button><span v-if="requireStatementForSelection">已选 {{statementSelected.length}} 项。未勾选时使用筛选结果中标记为「需」的项目。「无需」项目可在对账单列重新确认。</span><span v-else>已选 {{statementSelected.length}} 项；未勾选时使用全部筛选结果</span></div>
     <AppForm data-auto-draft="off" v-if="statementClientView" :inline="true" :model="filters" @submit.prevent="search">
       <el-form-item label="项目状态"><ListFilterSelect v-model="filters.projectStatus" collapse-tags collapse-tags-tooltip clearable placeholder="全部状态" style="width:260px;max-width:100%" @change="search"><el-option v-for="status in statuses" :key="status.value" :value="status.value" :label="status.label" /></ListFilterSelect></el-form-item>
       <el-form-item><el-button native-type="button" :disabled="loading||!statementParentIds.length" @click="toggleStatementChildren">{{statementExpandedIds.length?'折叠子订单':'展开子订单'}}</el-button></el-form-item>
@@ -209,7 +209,7 @@
       <h3>对账单预览</h3>
       <div v-for="preview in projectPreview.settlement_previews || [projectPreview]" :key="`${preview.sub_client_code||preview.client_code}:${preview.month}`">
         <p>客户编号：{{preview.client_code||'—'}}<template v-if="preview.sub_client_code">　子客户编号：{{preview.sub_client_code}}</template>（仅系统可见）</p>
-        <CustomerStatementPaper :statement="preview" />
+        <CustomerStatementPaper :statement="presentStatementPreview(preview)" />
       </div>
     </section>
     <SpecialSettlementPayment v-if="specialSettlementView" :client-id="String(clientId)" :month="initialMonth"
@@ -599,6 +599,9 @@ import {connectInvoiceParties,invoicePartiesEvent,notifyInvoiceParties} from '@/
 import TranslationFinanceSubject from '@/components/common/TranslationFinanceSubject.vue'
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import CustomerStatementPaper from '@/components/common/CustomerStatementPaper.vue'
+import {useStatementDisplayOptions} from '@/composables/useStatementDisplayOptions'
+import {statementPresentation} from '@/utils/statementPresentation'
+import {statementPrecisionParams} from '@/utils/financeAmountDisplay'
 import FinanceBillingFilters from '@/components/common/FinanceBillingFilters.vue'
 import FinanceCustomerMultiSelect from '@/components/common/FinanceCustomerMultiSelect.vue'
 import StatementPeriodSelect from '@/components/common/StatementPeriodSelect.vue'
@@ -705,8 +708,10 @@ function toggleFixedColumn(key){fixedColumns.value=fixedColumns.value.includes(k
 
 const statuses=getProjectStatusOptions('translation'),canWrite=hasPermission('projects:write'),canWriteClients=hasPermission('clients:write')
 const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change','statement-preview-change'])
-const props=defineProps({clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
+const props=defineProps({clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
 const statementTableRef=ref(),statementSelected=ref([]),projectPreview=ref(null),previewLoading=ref(false)
+const statementDisplay=useStatementDisplayOptions('translation',()=>props.clientId)
+const presentStatementPreview=statement=>({...statementPresentation(statement,statementDisplay.clientNameMode,statementDisplay.subClientDisplay),hidden_columns:statementDisplay.hiddenColumns,...statementPrecisionParams('translation',statementDisplay)})
 const specialSettlementView=computed(()=>props.statementClientView&&props.settlementScope==='special')
 const financeCollapsed=ref(props.collapsible)
 const isCollapsed=computed(()=>props.collapsible&&financeCollapsed.value)
@@ -734,6 +739,7 @@ async function statementSelection({flush=true,signal}={}){
   return [...ids]
 }
 async function previewProjects(){
+  if(loading.value||previewLoading.value)return
   previewLoading.value=true
   projectPreview.value=null
   try{const order_ids=await statementSelection();const preview=props.statementPreview?await props.statementPreview(order_ids):await previewStatementProjects({period_number:props.periodNumber,settlement_scope:props.settlementScope,client_id:props.clientId,sub_client_id:props.subClientId,month:filters.month,months:props.previewMonths,mode:props.previewMode||'children',order_ids});projectPreview.value=preview;emit('statement-preview-change',{orderIds:[...order_ids]})}
@@ -2413,7 +2419,7 @@ let preservePreviewRefresh=false
 watch(rows,(value,old)=>{if(!preservePreviewRefresh&&JSON.stringify(value)!==JSON.stringify(old))projectPreview.value=null},{flush:'sync'})
 watch([statementSelected,rows],()=>{if(props.statementClientView)emit('statement-selection-change')},{flush:'post'})
 watch(()=>props.clientIds.join(','),()=>{if(props.statementClientView)search()})
-defineExpose({openForForm,persistForForm,openOrderPricing:openEditor,statementSelection,reloadProjects:load,flushTableEdits:()=>tableEditing.flush()})
+defineExpose({openForForm,persistForForm,openOrderPricing:openEditor,statementSelection,previewProjects,reloadProjects:load,flushTableEdits:()=>tableEditing.flush()})
 
 watch(()=>[props.clientId,props.subClientId],search)
 watch(()=>JSON.stringify([props.initialMonth,props.periodNumber,props.previewMonths||[],props.managerQuery]),()=>{if(props.statementClientView){filters.month=props.initialMonth||'';search()}})

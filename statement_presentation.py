@@ -40,7 +40,7 @@ def display(data,client_name_mode=None,sub_client_display=None):
     child_mode=sub_client_display or result.get('sub_client_display','header')
     result.update(client_name_mode=mode,sub_client_display=child_mode)
     result.setdefault('client_full_name',result.get('client_name',''))
-    result['client_name']=(result.get('client_short_name') or result['client_full_name']) if mode=='short' else result['client_full_name']
+    result['client_name']='' if mode=='hidden' else (result.get('client_short_name') or result['client_full_name']) if mode=='short' else result['client_full_name']
     result.setdefault('sub_client_original_name',result.get('sub_client_name'))
     result.setdefault('presentation_original',{'title':result.get('title')})
     result.update(result['presentation_original'])
@@ -73,3 +73,11 @@ def enrich(db,client_id,data,client_name_mode=None,sub_client_display=None):
     result['client_short_name']=result.get('client_short_name') or (client.client_short_name if client else '')
     if db is not None and not result.get('logo_image'):result['logo_image']=read(db,COMPANY_KEYS.get(result.get('company'),COMPANY_KEYS[COMPANY]))['logo_image']
     return display(result,client_name_mode,sub_client_display)
+
+
+def field_visible(data,key):return key not in (data.get('hidden_columns') or [])
+
+
+def billing_label(data):
+    from customer_statements import tax_label
+    return '　'.join(filter(None,[('账单月份：'+month_label(data)) if field_visible(data,'billing_month') else '',tax_label(data) if field_visible(data,'tax_label') else '']))

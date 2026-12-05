@@ -6,7 +6,7 @@ const source=readFileSync(new URL('../src/components/chat/ChatConversation.vue',
 const fragment=source.slice(source.indexOf('async function acknowledge(message)'),source.indexOf('async function recall(message)'))
 function harness(fail=false){
  const seenMentions={value:['earlier-read']};let refreshes=0, errors=0
- const run=runInNewContext(fragment+';acknowledge',{seenMentions,refreshSessions:()=>{refreshes++},acknowledgeProjectChatMessage:async()=>{if(fail)throw Error('failed');return {isAcknowledged:true}},unacknowledgeProjectChatMessage:async()=>({isAcknowledged:false}),ElMessage:{error:()=>errors++},detail:e=>e.message})
+ const run=runInNewContext(fragment+';acknowledge',{props:{projectType:'discussion',projectId:'room'},seenMentions,refreshSessions:()=>{refreshes++},acknowledgeProjectChatMessage:async()=>{if(fail)throw Error('failed');return {isAcknowledged:true}},unacknowledgeProjectChatMessage:async()=>({isAcknowledged:false}),ElMessage:{error:()=>errors++},detail:e=>e.message})
  return {run,seenMentions,refreshes:()=>refreshes,errors:()=>errors}
 }
 test('收到成功只消除该条未读标记并刷新目录，取消确认不恢复未读',async()=>{

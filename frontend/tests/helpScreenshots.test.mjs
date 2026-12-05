@@ -31,6 +31,7 @@ test('current form help chapters link to existing screenshot files', async () =>
     import('../src/utils/workReportHelp.js'),
     import('../src/utils/chatNavigationHelp.js'),
     import('../src/utils/financeWorkflowHelp.js'),
+    import('../src/utils/dec05RegressionHelp.js'),
   ])
   let images = 0
   function visit(value) {

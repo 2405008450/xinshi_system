@@ -108,6 +108,7 @@
             <el-button text size="small" :type="sessionScope === 'mine' ? 'primary' : ''" :aria-pressed="sessionScope === 'mine'" @click="setSessionScope('mine')">我的项目</el-button>
             <el-button text size="small" :type="sessionScope === 'closed' ? 'primary' : ''" :aria-pressed="sessionScope === 'closed'" :title="`最近关闭（${recentInFolder.length}）`" @click="setSessionScope('closed')">最近关闭</el-button>
           </div>
+          <p v-if="annotationMode==='group' && sessionScope==='recent' && searchMode==='sessions' && !appliedKeyword" class="chat-recent-session-count" role="status">近期群聊 · {{visibleSessions.length}} 个会话</p>
           <div v-if="annotationMode==='direct'" class="chat-direct-list-heading">私聊 · {{visibleSessions.length}} 个</div>
           <p v-if="error" class="chat-workspace__error" role="alert">{{ error }} <el-button link @click="emit('retry')">重试</el-button></p>
           <div ref="sessionList" class="chat-workspace__list" @contextmenu="annotationMentionView && mentionSortMenu?.open($event)" @keydown.shift.f10="annotationMentionView && mentionSortMenu?.open($event)">
@@ -935,6 +936,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 <style>.chat-personal-following-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.chat-personal-following-dialog .el-dialog__header,.chat-personal-following-dialog .el-dialog__footer{flex-shrink:0}.chat-personal-following-dialog .el-dialog__body{flex:1;min-height:0;overflow-y:auto}.chat-personal-following-dialog .el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}</style>
 <style scoped>
 .chat-workspace__unread-explanation{flex:none;margin:0;padding:8px 12px;color:#426482;background:#eaf2f8;font-size:11px;line-height:1.6;border-bottom:1px solid #d9e4ee}
+.chat-recent-session-count{flex:none;margin:0;padding:5px 12px;font-size:12px;color:#64748b}
 .chat-session-unread-summary{font-size:11px;color:#315d86}
 </style>
 

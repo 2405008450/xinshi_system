@@ -9,7 +9,7 @@ test('需求修复及项目详情入口均有对应帮助，截图全部存在',
  assert.equal(new Set(dec02Sections.map(row=>row.id)).size,dec02Sections.length)
  for(const section of dec02Sections)for(const image of section.images||[]){
   const bytes=readFileSync(new URL('../public'+image.src,import.meta.url))
-  assert.equal(bytes[0],255);assert.equal(bytes[1],216);assert.ok(bytes.length>2000,image.src)
+  assert.ok(bytes.subarray(0,2).equals(Buffer.from([255,216])) || bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),image.src);assert.ok(bytes.length>2000,image.src)
  }
  for(const section of [chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatProjectFieldsHelp])assert.ok(chatNavigationHelpSections.some(row=>row.id===section.id))
  assert.ok(dec02ModuleHelp('/chat','会话').some(row=>row.id===chatProjectFieldsHelp.id))

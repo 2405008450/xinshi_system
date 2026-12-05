@@ -1,5 +1,5 @@
-import { customerTypeHelp } from './customerTypeHelp'
-import { windowGeometryHelp } from './windowGeometryHelp'
+import { customerTypeHelp } from './customerTypeHelp.js'
+import { windowGeometryHelp } from './windowGeometryHelp.js'
 
 export const customerManagementAccess = [
   '在项目列表、详情或其他窗口点击已登记的客户简称。编辑表单中，点击「客户简称」标签可打开客户管理窗口，输入框仍用于选择或填写客户。',
@@ -8,6 +8,10 @@ export const customerManagementAccess = [
 ]
 
 export const customerManagementHelpSections = [
+  {id:'shared-failure-reasons',title:'自定义未成交原因统一保存',paragraphs:[
+    '填写未成交原因时，自定义原因先保存到数据库共用名单，成功后再记录到当前咨询；不同账号和设备读取相同选项。失败时保留输入，不提示已保存。',
+    '有咨询或客户资料维护权限时，可在未成交原因窗口点击管理原因选项，新增、停用、启用，并查看创建和操作记录；停用不改变历史咨询中的原因。原浏览器按当前账号保存的旧原因在成功导入后清理，导入失败继续保留。',
+  ]},
   customerTypeHelp,
   windowGeometryHelp,
   {

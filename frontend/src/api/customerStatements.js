@@ -5,6 +5,8 @@ export const saveStatementPreference=(id,data)=>api.put(`/clients/${id}/statemen
 export const getStatementPreferenceHistory=(id,page,pageSize=10)=>api.get(`/clients/${id}/statement-preference/history`,{params:{page,page_size:pageSize}})
 export const getStatementSettings=subjectKey=>api.get('/customer-statement-settings',{params:{subject_key:subjectKey}})
 export const saveStatementSettings=(data,subjectKey)=>api.put('/customer-statement-settings',data,{params:{subject_key:subjectKey}})
+export const getCompanyLogo=subjectKey=>api.get('/company-logo-settings',{params:{subject_key:subjectKey}})
+export const saveCompanyLogo=(data,subjectKey)=>api.put('/company-logo-settings',data,{params:{subject_key:subjectKey}})
 export const getStatement=(params,config={})=>api.get('/translation-statements/preview',{...config,params})
 export const exportStatement=params=>api.get('/translation-statements/excel',{params,responseType:'blob'})
 export const getStatementWorkspace=(projectId,mode,config={})=>api.get(`/translation-statement-workspaces/project/${projectId}`,{timeout:30000,...config,params:{mode}})

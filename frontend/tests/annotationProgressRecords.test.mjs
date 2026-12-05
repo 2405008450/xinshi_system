@@ -35,7 +35,9 @@ test('全部档位每批100条并在接近末尾时自动追加', () => {
 test('清空、重置和上下文返回遵循状态恢复约定', () => {
   assert.match(dialog, /if \(!value\?\.trim\(\)\) return loadRecent\(true\)/)
   assert.match(dialog, /const resetSearch = \(\) =>[\s\S]*?loadRecent\(true\)/)
-  assert.match(dialog, /pageSizeMode\.value = 10/)
+  assert.match(dialog, /const pageSizeMode = ref\(10\)/)
+  // 页容量沿用当前会话记忆，重置查询不强制改回10。
+  assert.ok(dialog.includes('useFilterSession("components/annotation/AnnotationProgressSearchDialog.vue", { pageSizeMode })'))
   assert.match(dialog, /defineExpose\(\{ preserveNextOpen \}\)/)
   assert.match(page, /progressSearchDialogRef\.value\?\.preserveNextOpen\(\)/)
 })

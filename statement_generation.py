@@ -89,10 +89,8 @@ def generate(db,user,client,row,before,payload,data,statements,mode,excluded=0):
                   original=deepcopy(dict(board_id=board['id'],month=item['month'],rows=item['rows'])))
         payload['tasks'][task_id]=task;generated[task_id]=task
     changes=work.mark_generated_statement_required(db,user,generated)
-    from statement_subject_sync import fill_empty_materials
-    materials=fill_empty_materials(db,payload,{board['id']})
     saved=work.save(db,user,client.id,row,before,payload,'按首账期生成对账单',
-        dict(months=months,superseded_boards=sorted(superseded),statement_requirements=changes,company_materials=materials,project_billing_period_changes=period_changes),
+        dict(months=months,superseded_boards=sorted(superseded),statement_requirements=changes,project_billing_period_changes=period_changes),
         generation=(data,mode,generated))
     return {**work.serialize(saved,mode,user=user,db=db,settlement_scope=data.settlement_scope),
         'imported':len(generated)-existing,'existing':existing,'excluded':excluded,

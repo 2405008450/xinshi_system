@@ -1271,7 +1271,7 @@
           <el-form-item label="邮件主题" required>
             <el-input v-model="confirmationForm.emailSubject" @input="customMailSubject = true" type="textarea" :rows="2" maxlength="1000" />
           </el-form-item>
-          <MailDraftRestoredAlert :saved-at="confirmationMailDraft.restoredAt.value" :written-at="confirmationMailDraft.savedAt.value || ''" :disabled="confirmationPreviewLoading || confirmationSubmitting" @reset="resetConfirmationMailContent" />
+          <MailDraftRestoredAlert :sync-status="confirmationMailDraft.syncStatus.value" :saved-at="confirmationMailDraft.restoredAt.value" :written-at="confirmationMailDraft.savedAt.value || ''" :disabled="confirmationPreviewLoading || confirmationSubmitting" @reset="resetConfirmationMailContent" />
           <el-form-item label="邮件正文" required>
             <MailBodyEditor
               ref="confirmationBodyEditorRef"
@@ -3025,7 +3025,11 @@ const applyConfirmationPreview = (preview, { preserveRecipients = false } = {}) 
     toUserIds: (preview?.to_users || []).map(item => item.user_id),
     ccUserIds: (preview?.cc_users || []).map(item => item.user_id),
   }
-  const draft = confirmationMailDraft.track(confirmationMailKey(), confirmationMailFields, defaults)
+  const draft = confirmationMailDraft.track(confirmationMailKey(), confirmationMailFields, defaults, fields=>{
+    Object.assign(confirmationForm,fields,validDraftRecipients(fields,validInternalUsers.value))
+    customMailSubject='emailSubject' in fields&&confirmationForm.emailSubject!==confirmationSubjectPreview.value
+    if(confirmationForm.subjectPrefix&&!customMailSubject)regenerateConfirmationSubject()
+  })
   const fields = draft?.fields || {}
   Object.assign(confirmationForm, defaults, fields, validDraftRecipients(fields, validInternalUsers.value))
   customMailSubject = 'emailSubject' in fields && confirmationForm.emailSubject !== confirmationSubjectPreview.value

@@ -11,3 +11,11 @@ test('客户名称全称默认，子客户三种位置互斥且不修改原单',
  assert.equal(column.sub_client_name,null);assert.equal(column.rows[0].sub_client_name,'子客户甲')
  assert.equal(original.sub_client_name,'子客户甲');assert.equal(column.rows[0].subtotal,'10.00')
 })
+
+test('客户名称可隐藏并恢复，不联动子客户或修改金额和原档案',()=>{
+ const original={client_name:'完整客户有限公司',client_short_name:'客户简称',sub_client_name:'子客户甲',rows:[{subtotal:'10.00'}]}
+ const hidden=statementPresentation(original,'hidden','header')
+ assert.equal(hidden.client_name,'');assert.equal(hidden.sub_client_name,'子客户甲');assert.equal(hidden.rows[0].subtotal,'10.00')
+ assert.equal(statementPresentation(hidden,'full','header').client_name,original.client_name)
+ assert.equal(original.client_name,'完整客户有限公司')
+})

@@ -17,7 +17,8 @@ export function statementAuditRows(changes,{labels={},before={},after={},boards=
   const display=(value,key='')=>{
     if(value==null||value==='')return '未填写'
     if(key==='stamp_image'||key==='logo_image')return key==='logo_image'?'已设置Logo':'已设置印章'
-    if(key==='client_name_mode')return {full:'全称',short:'简称'}[value]||String(value)
+    if(key==='client_name_mode')return {full:'全称',short:'简称',hidden:'不显示'}[value]||String(value)
+    if(key==='image'&&typeof value==='string'&&value.startsWith('data:image/'))return '已设置收款截图'
     if(key==='workload_display')return {all:'数字及统计方式',quantity:'仅数字',basis:'仅统计方式',hidden:'均不显示'}[value]||String(value)
     if(key==='sub_client_display')return {hidden:'不显示',header:'左上角',column:'对账单内列显示'}[value]||String(value)
     if(typeof value==='boolean')return key==='tax_included'?(value?'含税':'不含税'):(value?'是':'否')

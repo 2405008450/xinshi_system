@@ -27,6 +27,8 @@ def test_discount_manual_zero_and_fixed_amounts_are_consistent():
 
 
 def seed(db):
+    from tests.statement_materials_support import configure
+    configure(db)
     client=Client(id=uuid4(),client_code='CL-BUSINESS',client_name='财务测试客户')
     db.add(client);db.flush()
     annotation=AnnotationProject(id=uuid4(),order_no='AP-261101-901',project_name='标注验收',client_id=client.id,project_types=['text'])

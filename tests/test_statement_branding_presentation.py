@@ -37,6 +37,31 @@ def test_logo_settings_revision_isolation_and_repeatable_migration(context,monke
     assert http.put('/customer-statement-settings',params={'subject_key':'guangzhou'},json=body).status_code==409
 
 
+def test_company_logo_independent_of_account_stamp_and_subject(context,monkeypatch):
+    monkeypatch.setenv('APP_ENV','production')
+    http,db,*_=context
+    original=http.get('/customer-statement-settings',params={'subject_key':'guangzhou'}).json()
+    body={'logo_image':logo(),'logo_revision':0}
+    result=http.put('/company-logo-settings',params={'subject_key':'guangzhou'},json=body)
+    assert result.status_code==200,result.text
+    assert result.json()['logo_revision']==1
+    after=http.get('/customer-statement-settings',params={'subject_key':'guangzhou'}).json()
+    for key in ['revision','bank_name','account_name','account_number','stamp_image']:assert after[key]==original[key]
+    assert http.get('/company-logo-settings',params={'subject_key':'shanghai'}).json()['logo_image'] is None
+    assert http.put('/company-logo-settings',params={'subject_key':'guangzhou'},json=body).status_code==409
+    assert http.put('/company-logo-settings',json={'logo_image':'data:bad','logo_revision':1}).status_code==422
+    assert http.put('/company-logo-settings',json={'logo_image':None,'logo_revision':1}).json()['logo_image'] is None
+
+
+def test_company_logo_settings_permissions_and_environment(context,monkeypatch):
+    http,db,clients,granted,*_=context
+    monkeypatch.setenv('APP_ENV','development')
+    assert http.get('/company-logo-settings').status_code==403
+    monkeypatch.setenv('APP_ENV','production');granted.discard('clients:write')
+    assert http.get('/company-logo-settings').status_code==200
+    assert http.put('/company-logo-settings',json={'logo_image':None,'logo_revision':0}).status_code==403
+
+
 @pytest.mark.parametrize('name_mode,child_mode',[('full','hidden'),('short','header'),('full','column')])
 def test_customer_display_and_logo_are_consistent_in_excel_and_pdf(name_mode,child_mode):
     original=paper();original['rows'][0]['project_name']='演示子客户-演示项目';data=display(original,name_mode,child_mode)

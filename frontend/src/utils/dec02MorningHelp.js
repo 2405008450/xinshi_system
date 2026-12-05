@@ -5,8 +5,8 @@ export const morningConsultationHelp={id:'dec02-consultation-directions',title:'
  '子订单本身填写多个方向时，继续拆为对应方向的子子订单。核对每行订单号、文件名、方向及工作量后再确认建项。',
  '调整方向的排列顺序时，已填工作量跟随原方向保留，避免错配到另一个方向。',
 ]}
-export const morningFinanceHelp={id:'dec02-common-statement-settings',title:'四类项目共用对账单设置与月份合并',images:[image('statement-settings-common','对账单设置统一适用于四类项目；本机提示到正式系统维护')],paragraphs:[
- '财务管理→设置→对账单设置统一用于笔译、口译、标注、招聘，按公司主体共用收款账户与印章。切换主体后核对相应资料再保存。',
+export const morningFinanceHelp={id:'dec02-common-statement-settings',title:'四类项目共用公司资料与月份合并',images:[{src:'/help/20261204/collection-account-groups.png',alt:'三个公司账户分组',caption:'财务设置→收款账户管理→公司账户信息（演示数据）'}],paragraphs:[
+ '财务管理→设置中，公司账户信息、公章和Logo分别在收款账户管理、公司印章管理、公司Logo维护。三个主体分别展开或点击按钮切换，不用下拉。四类项目沿用相同主体的数据绑定；原对账单设置入口保留为空。',
  '新生成账单读取对应主体的设置；已有账单不会因为本次改动被批量修改，需要时在单据中使用更新账户/印章。William 本机仅显示说明，账户与印章维护仍在正式系统进行。',
  '笔译对账单已有合并月份入口；招聘可选择多个月份及至少两份有效账单，再合并月份／所选账单。合并后保留原单历史，避免把原单与新合并单重复结算。',
 ]}

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { createNotificationAcknowledgements } from '../src/utils/notificationAcknowledgements.js'
 import { createCoalescedRefresh } from '../src/utils/coalescedRefresh.js'
-import { isChatNotification, isChatMentionNotification, isChatAttentionNotification, CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
+import { isChatNotification, isChatMentionNotification, isChatAttentionNotification, CHAT_NOTIFICATION_TYPES, CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
 
 test('系统通知先打开目标，已读接口未完成也会结束跳转等待提示', async () => {
   const bell = readFileSync(new URL('../src/components/NotificationBell.vue', import.meta.url), 'utf8')
@@ -76,7 +76,7 @@ function mountChat(browser, item, markRead = async () => {}, desktopEnabled = tr
   const tab = browser.tab(), mounts = [], unmounts = [], popups = [], subscriptions = {}, opened = [], desktops = []
   runInNewContext(`${source}; useChatNotifications()`, {
     notificationAcknowledgements: tab.acknowledgements,
-    createChatNotificationFeed, CONVERSATION_NOTIFICATION_TYPES, nextTick: async()=>{}, h: () => ({}), onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => unmounts.push(fn),
+    createChatNotificationFeed, CHAT_NOTIFICATION_TYPES, CONVERSATION_NOTIFICATION_TYPES, nextTick: async()=>{}, h: () => ({}), onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => unmounts.push(fn),
     useProjectChatDock: () => ({ openChat: value => opened.push(value) }),
     ElMessage: { info() {}, error() {} },
     ElNotification: options => { const popup = { options, closed: false, close() { if (!this.closed) { this.closed = true; options.onClose() } } }; popups.push(popup); return popup },

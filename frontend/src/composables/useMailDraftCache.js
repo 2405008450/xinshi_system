@@ -1,5 +1,7 @@
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { businessDateTimeInputValue } from '../utils/dateTime.js'
+
+import {chooseDraft} from '../utils/draftRecovery.js'
 
 const TTL = 7 * 24 * 3600000
 export const projectMailDraftKey = (type, id) => `project:${type}:${id}`
@@ -9,6 +11,12 @@ export function validDraftRecipients(fields, users) {
     .map(key => [key, fields[key].filter(id => valid.has(id))]))
 }
 const clone = value => JSON.parse(JSON.stringify(value))
+const validFields=(fields,baseline)=>Object.fromEntries(Object.entries(fields||{}).filter(([field,value])=>{
+ if(!(field in baseline))return false
+ if(['toUserIds','ccUserIds'].includes(field))return Array.isArray(value)&&value.every(id=>typeof id==='string')
+ if(Array.isArray(baseline[field]))return Array.isArray(value)&&value.every(item=>item&&typeof item==='object'&&typeof item.id==='string')
+ return typeof value===typeof baseline[field]
+}))
 
 // Blob 地址仅在当前页面有效；恢复图片时按图片 ID 重新获取授权内容。
 export function normalizeMailDraftFields(fields) {
@@ -46,6 +54,7 @@ export function createMailDraftStore({ storage = () => globalThis.localStorage, 
   return {
     storageKey,
     restore(key) { return clone(read(storageKey())[key] || null) },
+    remember(key,entry,owner=storageKey()) {if(owner&&owner===storageKey()){const drafts=read(owner);if(entry)drafts[key]=clone(entry);else delete drafts[key];write(owner,drafts)}},
     save(key, fields, baseline, owner = storageKey()) {
       // 账号切换后，旧编辑器不得把内容写入新账号。
       if (!owner || owner !== storageKey()) return
@@ -82,29 +91,41 @@ export function createMailDraftStore({ storage = () => globalThis.localStorage, 
   }
 }
 
-export function useMailDraftCache(onError) {
+export function useMailDraftCache(onError, {cloud} = {}) {
+  const getCloud=()=>cloud?Promise.resolve(cloud):import('../utils/cloudDrafts.js')
   const store = createMailDraftStore({ onError })
   const savedAt = ref('')
   const restoredAt = ref('')
+  const cloudKey = ref('')
+  const syncStatus = ref({state:'local',error:''})
+  const queue=(key,payload,owner)=>{void getCloud().then(api=>{if(owner===store.storageKey())api.queueCloudDraft('mail',key,payload)}).catch(()=>onError?.('云端邮件草稿同步失败，本机备份保留'))}
   let active = null
+  let sequence = 0
   let timer = null
   let stop = null
   const flush = () => {
     clearTimeout(timer)
     timer = null
-    if (active) savedAt.value = store.save(active.key, active.getFields(), active.baseline, active.owner)
+    if (active && active.modified && active.owner===store.storageKey()) {
+      savedAt.value = store.save(active.key, active.getFields(), active.baseline, active.owner)
+      queue(active.key,store.restore(active.key),active.owner)
+      active.modified=false
+    }
   }
   const pause = () => {
     flush()
     stop?.()
     stop = null
     active = null
+    sequence++
+    cloudKey.value=''
     restoredAt.value = ''
   }
-  const track = (key, getFields, baselineFields) => {
+  const track = (key, getFields, baselineFields, applyCloudFields) => {
     pause()
     savedAt.value = ''
-    active = { key, getFields, baseline: clone(baselineFields), owner: store.storageKey() }
+    active = { key, getFields, baseline: clone(baselineFields), owner: store.storageKey(),modified:false }
+    cloudKey.value=key
     let draft = store.restore(key)
     if (draft) {
       draft.fields = Object.fromEntries(Object.entries(draft.fields).filter(([field, value]) => {
@@ -118,9 +139,24 @@ export function useMailDraftCache(onError) {
     }
     restoredAt.value = draft?.savedAt || ''
     stop = watch(getFields, () => {
+      if(active)active.modified=true
       clearTimeout(timer)
       timer = setTimeout(flush, 400)
     }, { deep: true, flush: 'sync' })
+    const current=sequence,owner=active.owner
+    // 调用方先同步恢复本机草稿；云端响应不能覆盖用户之后输入的内容。
+    void (async()=>{await nextTick();if(current!==sequence||!active)return;const initial=JSON.stringify(getFields())
+      try{const api=await getCloud();if(current!==sequence||owner!==store.storageKey())return;syncStatus.value=api.cloudDraftStatus('mail',key);const remote=await api.readCloudDraft('mail',key);if(current!==sequence||owner!==store.storageKey()||!active||JSON.stringify(getFields())!==initial)return
+        const selected=chooseDraft(draft,remote)
+        if(selected&&selected!==draft&&typeof applyCloudFields==='function'){
+          const fields=validFields(selected.fields,baselineFields)
+          clearTimeout(timer);stop?.();applyCloudFields(fields);store.remember(key,{fields,savedAt:selected.savedAt},owner);restoredAt.value=selected.savedAt||''
+          active.modified=false;stop=watch(getFields,()=>{if(active)active.modified=true;clearTimeout(timer);timer=setTimeout(flush,400)},{deep:true,flush:'sync'})
+        }else if(selected===null&&draft&&typeof applyCloudFields==='function'){
+          clearTimeout(timer);stop?.();applyCloudFields(clone(baselineFields));store.clear(key);restoredAt.value='';active.modified=false;stop=watch(getFields,()=>{if(active)active.modified=true;clearTimeout(timer);timer=setTimeout(flush,400)},{deep:true,flush:'sync'})
+        }else if(selected===draft&&draft)queue(key,draft,owner)
+      }catch{onError?.('云端邮件草稿读取失败，本机备份保留')}
+    })()
     return draft
   }
   const clear = () => {
@@ -131,9 +167,11 @@ export function useMailDraftCache(onError) {
     stop?.()
     stop = null
     active = null
+    sequence++
+    cloudKey.value=''
     restoredAt.value = ''
     savedAt.value = ''
-    if (key && owner === store.storageKey()) store.clear(key)
+    if (key && owner === store.storageKey()) {store.clear(key);void getCloud().then(api=>{if(owner===store.storageKey())api.clearCloudDraft('mail',key)}).catch(()=>onError?.('云端草稿清除失败'))}
   }
   const unload = () => flush()
   const onHidden = () => { if (globalThis.document?.hidden) flush() }
@@ -146,5 +184,10 @@ export function useMailDraftCache(onError) {
     globalThis.window?.removeEventListener('pagehide', unload)
     globalThis.window?.removeEventListener('beforeunload', unload)
   })
-  return { move: store.move, savedAt, restore: store.restore, track, flush, pause, clear, restoredAt }
+  const move=async(source,target,transform=fields=>fields)=>{
+    const owner=store.storageKey(),entry=store.restore(source)
+    if(!entry)return true
+    try{const api=await getCloud();if(owner!==store.storageKey())return false;await api.saveCloudDraft('mail',target,{...entry,fields:transform(entry.fields)});if(owner!==store.storageKey())return false;const result=store.move(source,target,transform);if(result)api.clearCloudDraft('mail',source);return result}catch{onError?.('邮件草稿转移尚未同步，原草稿已保留');return false}
+  }
+  return { move, savedAt, restore: store.restore, track, flush, pause, clear, restoredAt, syncStatus }
 }

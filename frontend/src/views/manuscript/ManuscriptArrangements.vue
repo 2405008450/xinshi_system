@@ -1628,7 +1628,7 @@
             show-word-limit
             :disabled="mailSendPreviewSending"
           />
-          <MailDraftRestoredAlert :saved-at="manuscriptMailDraft.restoredAt.value" :disabled="mailSendPreviewLoading || mailSendPreviewSending" @reset="resetManuscriptMailContent" />
+          <MailDraftRestoredAlert :sync-status="manuscriptMailDraft.syncStatus.value" :saved-at="manuscriptMailDraft.restoredAt.value" :disabled="mailSendPreviewLoading || mailSendPreviewSending" @reset="resetManuscriptMailContent" />
           <label>邮件正文</label>
           <div class="mail-send-preview-editor">
             <MailBodyEditor
@@ -2515,7 +2515,7 @@ async function openMailPreviewDialog(dispatch, assignment, mode = 'single') {
     mailBatchOriginalSubject.value = mode === 'batch' ? (preview?.subject || '') : ''
     mailBatchOriginalBody.value = mode === 'batch' ? (preview?.body || '') : ''
     const draftKey = mode === 'batch' ? `manuscript:batch:${dispatch.id}` : `manuscript:assignment:${assignment.id}`
-    const draft = manuscriptMailDraft.track(draftKey, manuscriptMailFields, manuscriptMailFields())
+    const draft = manuscriptMailDraft.track(draftKey, manuscriptMailFields, manuscriptMailFields(), applyManuscriptMailFields)
     if (draft) applyManuscriptMailFields(draft.fields)
   } catch (error) {
     if (requestId !== mailSendPreviewRequestId) return

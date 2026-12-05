@@ -12,6 +12,7 @@ function harness({ failSave = false, detail = null, managerRole = 'project_manag
   const api = runInNewContext(script + ';({load,save,form,formRef,loaded,error,project,visible,currentIds,requiresReason})', {
     defineProps: () => ({ projectId: project.id, managerRole }),
     defineExpose: () => {},
+    useFilterSessionReset: () => () => {},
     ref: value => ({ value }), reactive: value => value,
     computed: getter => ({ get value() { return getter() } }), onBeforeUnmount: () => {},
     hasPermission: () => true, chatOverlayZIndex: () => 2200, managerIds, AbortController,

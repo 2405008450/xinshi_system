@@ -1,3 +1,4 @@
+import {chatRecoveryWindowHelp} from './dec05RegressionHelp.js'
 import {savedChatHelp,imageCopyHelp,headerHelp} from './dec02AfternoonHelp.js'
 import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp} from './dec02HelpContent.js'
 import {morningProjectContextHelp} from './dec02MorningHelp.js'
@@ -7,6 +8,10 @@ import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-12-04'
 export const chatNavigationHelpSections=[
+ {id:'chat-cloud-drafts',group:'消息与草稿',title:'未发送草稿：数据库同步与本机备份',paragraphs:[
+  '聊天文字、提及、引用及已上传附件引用按当前账号和会话同步到数据库，本机仍保留断网恢复备份。另一设备以同一账号打开同一会话时可恢复草稿；草稿不会自动发送。',
+  '延迟返回的草稿不会覆盖当前刚输入的内容；另一窗口保存导致版本冲突时保留本机内容并提示，不直接覆盖云端。发送成功或清空输入后同步清除对应草稿。未上传文件、设备待发重试队列及已撤回消息的个人恢复区保持原有设备范围。',
+ ]},
  linkedClockCorrectionHelp,
  {id:'chat-start',group:'入口与目录',title:'帮助入口与四个区域',paragraphs:[
   '系统顶栏收藏夹旁，以及会话分组区收藏夹旁的问号，可打开本帮助；会话设置中也保留入口。支持关键词搜索和目录定位。',
@@ -19,7 +24,7 @@ export const chatNavigationHelpSections=[
   '四类项目在日期上方显示月份（如2612、2611），最新两个月直接显示，其他月份收在“更早日期（N个月）”，点击可展开。每个月独立显示最新3个日期目录；在统一设置的“项目日期文件夹”选择7／30天，也分别按月生效。每月其他日期收在该月份的“更早日期”，管理讨论和项目状态保留原入口。月份和日期均从新到旧排列，设置及展开状态按账号保留。',
   '技术需求按创建日期归入每日文件夹，并保留总目录。分组识别色用于辨别来源，选中项和发送按钮沿用深蓝色。']},
  {id:'chat-recent-all',group:'入口与目录',title:'近期群聊与全部群聊的区别',headers:['范围','当前规则'],rows:[
-  ['近期群聊','仅显示未置顶的群聊，不包含私聊；没有固定的7天或30天限制。按所有人的最新消息时间倒序。可在会话操作菜单设置置顶，设置后从近期群聊隐藏，在全部群聊顶部查看；取消置顶后恢复到近期群聊。'],
+  ['近期群聊','仅显示未置顶的群聊，不包含私聊；标签下显示当前列表的会话总数，按筛选结果及合并订单后的条目统计，不是当前页条数。没有固定的7天或30天限制。按所有人的最新消息时间倒序。可在会话操作菜单设置置顶，设置后从近期群聊隐藏，在全部群聊顶部查看；取消置顶后恢复到近期群聊。'],
   ['全部群聊','按当前账号参与和访问权限列出群聊完整目录（不含单聊），不要求收藏或近期活跃。置顶优先，其余按最新消息时间倒序排列，暂无消息的按名称排在后面。'],
   ['标注近期会话','参与会话，且有关注、置顶、收藏或未读提及等纳入条件。'],
   ['笔译近期会话','有权参与，且沟通已启用、存在个人会话偏好、本人创建或已有用户消息等。'],
@@ -103,3 +108,7 @@ chatNavigationHelpSections.push(savedChatHelp,imageCopyHelp,headerHelp)
 chatNavigationHelpSections.push({id:'chat-direct-unread-badge',group:'消息与检索',title:'私聊标签旁的红色未读数字',images:[{src:'/help/20261203/chat-direct-unread.png',alt:'私聊标签旁的红色未读数字',caption:'实际会话组件，模拟新私聊及已读状态（演示数据）'}],paragraphs:['私聊标签旁的红色数字合计当前账号所有私聊的未读消息条数；新消息到达后更新，已读后减少，全部读完后隐藏，超过99条显示99+。鼠标悬停可查看实际条数。','切换到私聊标签不会直接清除未读；仍需查看对应会话。数字不受当前关键词、分组或分页限制，同一会话打开多个窗口不会重复计数。']})
 
 chatNavigationHelpSections.push({id:'chat-private-list-search-scope',group:'入口与目录',title:'群聊与私聊的列表位置、搜索范围',images:[{src:'/help/20261204/chat-private-keeps-groups.png',alt:'私聊与中间近期群聊同时显示',caption:'选中私聊时，中间群聊保留且未选中的卡片为白底（演示数据）'},{src:'/help/20261204/chat-private-group-selected.png',alt:'仅选中的群聊显示底色',caption:'私聊列表仍在左侧，只有当前选中的群聊带选中底色（演示数据）'},{src:'/help/20261203/chat-private-search-scope.png',alt:'群聊私聊聊天记录的搜索范围',caption:'搜索下拉依次为群聊、私聊、聊天记录（演示数据）'}],paragraphs:['选择私聊后，私聊列表固定显示在左侧标签下；采用中间列表布局时，近期群聊仍保留在中间，不受私聊关键词筛选影响。选中私聊时，未选中的群聊为白底；只有当前选中的群聊显示选中底色，置顶、收藏或普通未读不会让其他群聊染色。中间可直接打开群聊，左侧私聊浏览仍保留。近期群聊只显示群聊。','搜索范围依次提供群聊、私聊、聊天记录；选择群聊或私聊时同步切换对应标签。群聊搜索不混入私聊，私聊搜索不混入群聊。关键词继续支持空格分词 AND 搜索，清空后恢复当前范围。']})
+
+chatNavigationHelpSections.push({id:'chat-project-entry-count',group:'入口与目录',title:'近期群聊数量与标注项目操作入口',images:[{src:'/help/20261204/chat-count-project-menu.jpg',alt:'近期群聊数量和标注项目菜单',caption:'标签下显示总数，右上角四宫格展开标注项目操作（实际组件、演示数据）'}],paragraphs:['近期群聊标签下显示当前列表的会话总数，随筛选、置顶及取消置顶同步变化。私聊旁的中间群聊列表采用同一规则。','标注项目会话右上角四宫格提供项目编辑、项目进度、资源需求、技术需求、试标试采管理和 AI 分析；关联标注项目的讨论群也可识别该入口。具体操作依照当前账号权限显示，无查看权限时入口禁用并说明原因。']})
+
+chatNavigationHelpSections.push(chatRecoveryWindowHelp)

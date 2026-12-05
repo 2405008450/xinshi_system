@@ -3,7 +3,7 @@
   <div class="translation-chat-heading__title"><ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/><strong :title="data.project_name||''">{{data.project_name|| (loading?'加载中…':'—')}}</strong></div>
   <div class="translation-chat-heading__meta">
    <span class="translation-chat-heading__direction" :title="directions[0]||''">{{directions[0]||'—'}}</span>
-   <el-popover v-if="directions.length>1" trigger="click" placement="bottom-start" :width="320" :z-index="popoverZ" popper-class="translation-chat-directions">
+   <el-popover v-if="directions.length>1" title="全部翻译方向" trigger="click" placement="bottom-start" :width="320" :z-index="popoverZ" popper-class="translation-chat-directions">
     <template #reference><el-button link :aria-label="`查看全部${directions.length}个翻译方向`" @mousedown.stop @click="popoverZ=chatOverlayZIndex($event.currentTarget)">+{{directions.length-1}} ▾</el-button></template>
     <ul><li v-for="direction in directions" :key="direction">{{direction}}</li></ul>
    </el-popover>

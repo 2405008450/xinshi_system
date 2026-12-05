@@ -1,27 +1,23 @@
 <template>
-  <el-select :model-value="modelValue" filterable clearable placeholder="请选择付款账户" style="width:100%" @update:model-value="select">
-    <el-option v-for="name in options" :key="name" :label="name" :value="name" />
-    <el-option label="自定义添加" value="__add_payment_account__" />
-  </el-select>
+  <div class="payment-account-select">
+    <el-select :model-value="modelValue" filterable clearable :loading="loading" placeholder="请选择收款账户" style="width:100%" @visible-change="value=>value&&load(true)" @update:model-value="select">
+      <el-option v-for="row in items" :key="row.id" :label="row.name" :value="row.name"/>
+      <el-option v-if="modelValue&&!items.some(row=>row.name===modelValue)" :label="modelValue+'（历史值）'" :value="modelValue" disabled/>
+      <el-option v-if="canAdd" label="自定义添加" value="__add_payment_account__"/>
+    </el-select>
+    <small v-if="error" class="account-error">{{error}} <el-button link type="primary" @click="load(true)">重试</el-button></small>
+  </div>
 </template>
 <script setup>
-import {computed,ref} from 'vue'
-import {ElMessageBox} from 'element-plus'
+import {ElMessageBox,ElMessage} from 'element-plus'
+import {useBusinessOptions} from '@/composables/useBusinessOptions'
 const props=defineProps({modelValue:{type:String,default:''}})
 const emit=defineEmits(['update:modelValue'])
-const defaults=['广州公司公账','深圳公司公账','上海公司公账','赵震锋招行','赵震锋工行','赵震锋农行','赵震锋中行','LULU微信','店铺公司微信','公司（赵震锋）支付宝','现金']
-const key=`payment-account-options:${localStorage.getItem('user_id')||'anonymous'}`
-let stored=[]
-try{const data=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(data))stored=data.filter(value=>typeof value==='string'&&value.trim()&&value.length<=50&&value!=='__add_payment_account__')}catch{/* 无效配置使用预置选项。 */}
-const custom=ref(stored)
-const options=computed(()=>[...new Set([...defaults,...custom.value,...(props.modelValue?[props.modelValue]:[])])])
+const {items,loading,error,canAdd,load,add}=useBusinessOptions('payment_account')
 async function select(value){
-  if(value!=='__add_payment_account__'){emit('update:modelValue',value||'');return}
-  try{
-    const result=await ElMessageBox.prompt('请输入付款账户名称（最多50字）','自定义添加',{confirmButtonText:'添加并选用',cancelButtonText:'取消',inputValidator:value=>!!value?.trim()&&value.trim().length<=50&&value.trim()!=='__add_payment_account__'||'请输入1～50字的付款账户名称'})
-    const name=result.value.trim();custom.value=[...new Set([...custom.value,name])]
-    try{localStorage.setItem(key,JSON.stringify(custom.value))}catch{/* 当前记录仍由业务接口保存。 */}
-    emit('update:modelValue',name)
-  }catch{/* 取消时保留原有选择。 */}
+ if(value!=='__add_payment_account__'){if(!value||items.value.some(row=>row.name===value))emit('update:modelValue',value||'');return}
+ let result;try{result=await ElMessageBox.prompt('新增后保存到数据库，四类项目与其他设备共用。名称最多50字。','自定义添加收款账户',{confirmButtonText:'保存并选用',cancelButtonText:'取消',inputValidator:value=>!!value?.trim()&&value.trim().length<=50&&!/[\x00-\x1f]/.test(value)&&value.trim()!=='__add_payment_account__'||'请输入1～50字的有效账户名称'})}catch{return}
+ try{const row=await add(result.value.trim());emit('update:modelValue',row.name);ElMessage.success('收款账户已保存到共用名单')}catch(e){error.value=e.detail||e.message||'新增失败，原选择保留'}
 }
 </script>
+<style scoped>.payment-account-select{width:100%;min-width:0}.account-error{color:var(--el-color-danger);white-space:normal;line-height:1.5}</style>

@@ -1,4 +1,5 @@
-import { CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
+import { chatLoadDeadline } from '../src/utils/chatLoadDeadline.js'
+import { CHAT_NOTIFICATION_TYPES, CONVERSATION_NOTIFICATION_TYPES } from '../src/utils/notificationChannels.js'
 import { createChatNotificationFeed, isPersistentChatNotification, isVisibleConversation } from '../src/utils/chatNotificationPolicy.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -126,7 +127,7 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 function lifecycle() {
   const mounts = [], unmounts = [], subscribers = new Map(), requests = []
   return {
-    mounts, unmounts, subscribers, requests,
+    mounts, unmounts, subscribers, requests, chatLoadDeadline,
     onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => unmounts.push(fn),
     localStorage: { getItem: key => ({ token: 'test-only', user_id: 'actor' })[key] },
     window: { setInterval: () => 1, clearInterval() {}, setTimeout() {}, clearTimeout() {} }, AbortController, console,
@@ -171,9 +172,9 @@ test('新消息只合并更新受影响的会话，连接恢复保留全量校�
     useChatTopics: () => ({ refresh: async () => { topics++ } }),
     useProjectChatDock: () => ({ state: { windows: [] } }), refreshOpenAnnotationStatuses: async () => {},
   })
-  const store = useStore(); h.mounts.forEach(fn => fn()); await advance(0)
+  const store = useStore(); h.mounts.forEach(fn => fn()); await advance(2200); await advance(0)
   assert.equal(requests.length, 1); assert.equal(topics, 1)
-  assert.ok(pollInterval >= 60000 && pollInterval < 70000)
+  assert.ok(pollInterval >= 180000 && pollInterval < 195000)
   poll(); await advance(400); assert.equal(requests.length, 1)
   for (let count = 0; count < 20; count++) {
     h.subscribers.get('chat_message')({ projectType: 'discussion', projectId })
@@ -193,7 +194,7 @@ test('新消息只合并更新受影响的会话，连接恢复保留全量校�
   h.subscribers.get('notification')({ notification: { notification_type: 'workflow' } })
   await advance(3000); assert.equal(requests.length, 2)
   h.subscribers.get('chat_realtime_recovered')()
-  await advance(400); assert.equal(requests.length, 3)
+  await advance(1400); assert.equal(requests.length, 3)
   assert.equal(requests[2].path, 'sessions')
   h.subscribers.get('chat_mention_changed')({ relayed: true })
   await advance(3000); assert.equal(requests.length, 4)
@@ -220,6 +221,9 @@ test('前台恢复立即补查会话，旧挂起请求迟到也不能覆盖新�
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
   const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
     ...h, ref, computed, chatRequest: (_path, options) => h.request(options),
+    Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
+    Date: { now: () => 100000 + time },
+    window: { ...h.window, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer },
     document: { visibilityState: 'visible' },
     createCoalescedRefresh: (run, options) => createCoalescedRefresh(run, { ...options, ...clock }),
     ensureConnected() {}, applySessionCategories() {},
@@ -227,7 +231,7 @@ test('前台恢复立即补查会话，旧挂起请求迟到也不能覆盖新�
     refreshOpenAnnotationStatuses: async () => {},
   })
   const store = useStore(); h.mounts.forEach(fn => fn())
-  await advance(0)
+  await advance(2200); await advance(0)
   assert.equal(h.requests.length, 1)
   h.subscribers.get('foreground')()
   h.subscribers.get('connected')()
@@ -278,30 +282,30 @@ test('会话接口暂时繁忙时保留未读数，遵循节流补查且仅重�
     useChatTopics: () => ({ refresh: async () => {} }), useProjectChatDock: () => ({ state: { windows: [] } }),
     refreshOpenAnnotationStatuses: async () => { throw new Error('项目信息请求失败') },
   })
-  const store = useStore(); h.mounts.forEach(fn => fn()); await advance(0)
+  const store = useStore(); h.mounts.forEach(fn => fn()); await advance(2200); await advance(0)
   assert.equal(store.mentionTotal.value, 2)
   const busy = Object.assign(new Error('服务繁忙'), { response: { status: 503, headers: { 'retry-after': '2' } } })
   response = busy; void store.refresh(); await advance(3000)
   assert.equal(store.mentionTotal.value, 2); assert.equal(store.error.value, '')
-  assert.equal([...timers.values()][0].at, 5000)
+  assert.equal([...timers.values()][0].at, time + 2000)
   response = { items: [], mentionTotal: 0 }
   await advance(2000); assert.equal(requests, 2)
-  await advance(1000); assert.equal(requests, 3)
+  await advance(1400); assert.equal(requests, 3)
   assert.equal(store.mentionTotal.value, 0); assert.equal(store.error.value, '')
   response = busy; void store.refresh(); await advance(3000)
-  await advance(2000); await advance(1000)
-  assert.equal(requests, 5); assert.equal(store.error.value, '未读消息暂时无法加载')
+  await advance(2000); await advance(1400)
+  assert.equal(requests, 5); assert.equal(store.error.value, '会话目录加载失败，请重试')
   assert.equal(timers.size, 0)
   response = { items: [], mentionTotal: 4 }
   void store.refresh(); await advance(3000)
   response = Object.assign(new Error('超过并发限制'), { response: { status: 429, headers: { 'retry-after': '3' } } })
   void store.refresh(); await advance(3000)
-  assert.equal([...timers.values()][0].at, time + 3750)
-  await advance(3750)
+  assert.equal([...timers.values()][0].at, time + 4500)
+  await advance(4500)
   assert.equal(store.mentionTotal.value, 4); assert.equal(store.error.value, '')
   await advance(60000)
-  void store.refresh(); await advance(400); await advance(3750)
-  assert.equal(store.error.value, '未读消息暂时无法加载')
+  void store.refresh(); await advance(1400); await advance(4500)
+  assert.equal(store.error.value, '会话目录加载失败，请重试')
   // 卸载同时取消待执行的补查，不能在退出后继续请求。
   void store.refresh(); await advance(3000); assert.equal(timers.size, 1)
   h.unmounts.forEach(fn => fn()); assert.equal(timers.size, 0)
@@ -311,7 +315,7 @@ test('恢复补查未读提醒，忽略旧响应并避免实时事件和补查�
   const h = lifecycle(), displayed = []
   const source = readFileSync(new URL('../src/composables/useChatNotifications.js', import.meta.url), 'utf8')
   const useNotifications = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useChatNotifications', {
-    CONVERSATION_NOTIFICATION_TYPES, createChatNotificationFeed, isPersistentChatNotification, isVisibleConversation,
+    CHAT_NOTIFICATION_TYPES, CONVERSATION_NOTIFICATION_TYPES, createChatNotificationFeed, isPersistentChatNotification, isVisibleConversation,
     isChatWindowVisible: () => false, document: { visibilityState: 'hidden', hasFocus: () => false },
     createVisiblePolling: () => ({ start() {}, stop() {}, trigger() {} }),
     createCoalescedRefresh,
@@ -351,6 +355,8 @@ test('群聊事件风暴合并为一次目录刷新，后台暂停，前台立�
   }
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
   const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
+    Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
+    Date: { now: () => 100000 + time },
     ...h, document, ref, computed, chatRequest: (_path, options) => h.request(options),
     createCoalescedRefresh: (run, options) => createCoalescedRefresh(run, {
       ...options, now: () => time, setTimer: h.window.setTimeout, clearTimer: h.window.clearTimeout,
@@ -360,7 +366,7 @@ test('群聊事件风暴合并为一次目录刷新，后台暂停，前台立�
     useChatTopics: () => ({ refresh: async () => { topics++ } }),
     useProjectChatDock: () => ({ state: { windows: [] } }), refreshOpenAnnotationStatuses: async () => {},
   })
-  const store = useStore(); h.mounts.forEach(fn => fn()); await advance(0)
+  const store = useStore(); h.mounts.forEach(fn => fn()); await advance(2200); await advance(0)
   h.requests[0].resolve({ items: [] }); await flush()
   for (let i = 0; i < 60; i++) {
     h.subscribers.get('notification')({})
@@ -375,8 +381,9 @@ test('群聊事件风暴合并为一次目录刷新，后台暂停，前台立�
   document.visibilityState = 'hidden'
   await store.refresh()
   assert.equal(h.requests.length, 2)
+  await advance(180000)
   document.visibilityState = 'visible'; h.subscribers.get('foreground')()
-  await advance(400)
+  await advance(1400)
   assert.equal(h.requests.length, 3)
   h.unmounts.forEach(fn => fn())
   assert.equal(timers.size, 0)
