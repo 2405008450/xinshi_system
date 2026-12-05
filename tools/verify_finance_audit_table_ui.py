@@ -85,7 +85,10 @@ createApp({setup(){const clicked=ref('');return()=>h('div',[h('output',{id:'clic
             expect(page.get_by_text('已付全款（仅有差额）',exact=True)).to_be_visible()
             page.keyboard.press('Escape')
             expect(table.get_by_role('button',name='有效对账单',exact=True)).to_have_count(1)
-            table.get_by_role('button',name='有效对账单',exact=True).click();expect(page.locator('#clicked')).to_have_text('statement:board-1')
+            table.get_by_role('button',name='有效对账单',exact=True).click()
+            popup=page.locator('.customer-statement-dialog:visible' if module=='translation' else '.interpretation-statement-dialog:visible');expect(popup).to_be_visible()
+            popup.get_by_role('button',name='关闭窗口',exact=True).click();expect(popup).to_have_count(0)
+            expect(table).to_be_visible();assert page.url==BASE+'/audit-table-test'
             expect(table.get_by_text('未在任何有效对账单内',exact=True)).to_have_count(2)
             expect(table.get_by_role('button',name='项目missing3',exact=True)).to_have_count(0)
             table.get_by_role('button',name='展开其余 1 个项目',exact=True).click();expect(table.get_by_role('button',name='项目missing3',exact=True)).to_be_visible()

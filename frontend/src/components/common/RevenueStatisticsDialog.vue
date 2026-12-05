@@ -75,7 +75,7 @@
           </section>
           <CollapsibleHint v-if="data.undated_included"><el-alert  type="info" :closable="false" :title="`历史全部范围已计入 ${data.undated_included} 个无可用日期的项目。`" /></CollapsibleHint>
           <el-alert v-if="data.overall.missing||data.missing_date||data.fallback_date" type="warning" :closable="false" :title="`本期 ${data.overall.missing} 个项目金额待补；范围内 ${data.fallback_date} 个项目采用备用业务日期，另有 ${data.missing_date} 个项目无可用日期而未计入。金额待补时统计可能不完整。`" />
-          <el-tabs v-model="activeTab">
+          <el-tabs v-model="activeTab" @tab-change="changeRevenueTab">
             <el-tab-pane label="客户营收排名" name="ranking">
               <div class="revenue-ranking-toolbar"><el-input v-model="filters.keyword" clearable placeholder="客户全称或简称，多关键词搜索" style="width:290px;max-width:100%" @input="queueSearch" @keyup.enter="search" /><span>匹配 {{data.total}} / {{data.ranked_customers}} 个客户 · 筛选后合计 {{data.currency}} {{revenueAmount(data.filtered_amount)}}</span></div>
               <CollapsibleHint><p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p></CollapsibleHint>
@@ -154,7 +154,7 @@ const periodLabel=computed(()=>revenuePeriods.find(item=>item.value===displayedP
 const focusName=computed(()=>data.value?.client_options?.find(item=>item.key===data.value?.focus_client)?.name||'全部客户')
 const rangeLabel=computed(()=>{const [r1,r2]=normalizedRange(filters.rankMin,filters.rankMax),[a1,a2]=normalizedRange(filters.amountMin,filters.amountMax);return [r1!=null||r2!=null?`排名 ${r1??1}–${r2??'不限'}名`:'',a1!=null||a2!=null?`${filters.currency} ${a1??'不限'}–${a2??'不限'}`:''].filter(Boolean).join('；')})
 const chart=computed(()=>{const items=data.value?.timeline||[],values=items.map(item=>Number(item.amount)),max=Math.max(0,...values),min=Math.min(0,...values),span=max-min||1,zero=170*max/span+8;return {zero,bars:items.map(item=>{const amount=Number(item.amount);return {...item,y:amount>=0?zero-170*amount/span:zero,height:170*Math.abs(amount)/span}})}})
-function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
+function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_trend:activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
 async function load() {
   clearTimeout(timer)
   const query = params()
@@ -194,6 +194,7 @@ async function load() {
     }
   }
 }
+function changeRevenueTab(value){if(value==='trend'&&props.modelValue&&!data.value?.trend_included)void load()}
 function changePage(value) {
   if (loading.value || value === page.value) return
   page.value = value

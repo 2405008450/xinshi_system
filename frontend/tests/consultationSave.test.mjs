@@ -8,6 +8,7 @@ const submit = source.slice(source.indexOf('const handleSubmit = async'), source
 function setup() {
   const messages = [], confirmations = []
   const context = {
+    pendingLinkProject: {value: null},
     form: {id: 'c1', consultation_type: 'translation', status: 'success', project_intake: {}},
     formRef: {value: {validate: async () => true}},
     formSubmitting: {value: false}, translationOrdersRef: {value: {prepareSubmit: () => true}},

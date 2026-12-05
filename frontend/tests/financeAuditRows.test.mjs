@@ -89,3 +89,12 @@ test('追账付款状态支持多选或组合与全款差额筛选',()=>{
  assert.equal(arrangeCollectionRows(rows,{paymentStatus:['unpaid','partial']}).length,2)
  assert.equal(arrangeCollectionRows(rows,{paymentStatus:['paid']}).length,2)
 })
+
+
+test('客户简称仅按客户ID合并，分页从分组中间开始仍显示，空客户不误合并',async()=>{
+  const {auditCustomerSpans}=await import('../src/utils/financeAuditRows.js')
+  const rows=[{customerId:'a'},{customerId:'a'},{customerId:'b'},{customerId:'b'},{customerId:null},{customerId:null}]
+  assert.deepEqual(auditCustomerSpans(rows),[2,0,2,0,1,1])
+  assert.deepEqual(auditCustomerSpans(rows.slice(1)),[1,2,0,1,1])
+  assert.deepEqual(auditCustomerSpans([{customerId:'a'},{customerId:'b'},{customerId:'a'}]),[1,1,1])
+})

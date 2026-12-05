@@ -200,7 +200,7 @@
   </component>
   <ProjectInvoiceDialog v-if="originalInvoice" :model-value="true" :context="originalInvoice"
     readonly @update:model-value="originalInvoice=null" />
-  <SpecialInvoiceStatement v-if="invoiceStatement" :model-value="true" settlement-scope="special" title="特殊结算"
+  <SpecialInvoiceStatement v-if="invoiceStatement" :model-value="true" :settlement-scope="invoiceStatement.scope" :title="invoiceStatement.scope==='special'?'特殊结算':'对账单'"
     :client-context="invoiceStatement" @update:model-value="invoiceStatement=null" />
   <InvoiceRequestDialog v-if="requestVisible" :project-ids="requestProjectIds" :merged-settlement="requestMergedSettlement"
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
@@ -267,11 +267,14 @@ const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,cl
 const specialInvoiceWorkspace=ref(),originalInvoice=ref(null),invoiceStatement=ref(null)
 const SpecialInvoiceStatement=defineAsyncComponent(()=>import('./CustomerStatementDialog.vue'))
 function openInvoiceStatement(row){
-  if(!props.embedded){emit('statement',row);return}
+  if(!props.embedded&&!props.ledgerOnly){emit('statement',row);return}
   const month=row.billingMonth||orderStatementMonth(row.orderNo)
-  if(!row.clientId||!month){ElMessage.warning('请先确认客户及账单月份');return}
-  invoiceStatement.value={id:row.clientId,name:row.clientShortName,manager:row.clientManager,
-    month,period:row.settlementPeriodNumber??row.billingPeriod?.number}
+  const clientId=row.statementBoardClientId||row.clientId
+  if(!clientId||!month){ElMessage.warning('请先确认客户及账单月份');return}
+  invoiceStatement.value={id:clientId,name:row.clientShortName,manager:row.clientManager,
+    month,period:row.settlementPeriodNumber??row.billingPeriod?.number,boardId:row.statementBoardId,
+    scope:props.embedded||row.auditStatementMode==='special'?'special':'standard',
+    ...(row.settlementParty==='sub_client'?{subClientId:row.subClientId,subClientName:row.subClientShortName}:{})}
 }
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const activeTab=ref(props.ledgerOnly?'overview':'invoice'),projectPage=ref(1),showFilters=computed(()=>!props.lockProject)

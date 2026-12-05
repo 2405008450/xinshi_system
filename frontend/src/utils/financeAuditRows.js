@@ -29,6 +29,7 @@ function project(row){
   return {id:String(row.id),rootId:String(get(row,'rootId')||row.id),orderNo:get(row,'orderNo')||'',
     projectName:get(row,'projectName')||'-',clientId:get(row,'clientId'),clientShortName:get(row,'clientShortName')||'—',
     subClientId:get(row,'subClientId'),subClientName:get(row,'subClientShortName')||get(row,'subClientName')||'子客户',
+    subClientShortName:get(row,'subClientShortName')||get(row,'subClientName'),settlementParty:get(row,'settlementParty'),
     clientManager:get(row,'clientManager')||get(row,'clientManagerName')||'',
     paymentMethod:get(row,'paymentMethod')||get(row,'settlementMode')||'individual',pricingMode:get(row,'pricingMode')||'metric',
     firstBillingPeriod:get(row,'firstBillingPeriod')||{month:get(row,'billingMonth')},secondBillingPeriod:get(row,'secondBillingPeriod'),
@@ -101,6 +102,17 @@ export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mo
 }
 
 export function auditNoteRows(row){return [...new Map((row.units||[row.unit]).flatMap(unit=>get(unit,'ledgerNotes')||unit.items||[unit]).map((item,index)=>[item.id||get(item,'orderNo')||index,item])).values()]}
+
+// 按当前页重新计算，避免分页从客户分组中间开始时简称消失或跨页合并。
+export function auditCustomerSpans(rows){
+  const spans=rows.map(()=>1)
+  let start=0
+  rows.forEach((row,index)=>{
+    if(index&&row.customerId&&row.customerId===rows[index-1].customerId){spans[start]++;spans[index]=0}
+    else start=index
+  })
+  return spans
+}
 
 export function auditFieldValue(row,key){
   const money=value=>Object.entries(value||{}).map(([currency,amount])=>`${currency} ${amount}`).join(' / ')

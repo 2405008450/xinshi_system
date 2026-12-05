@@ -42,8 +42,8 @@
   </el-table>
 </template>
 <script setup>
-import {reactive} from 'vue'
-import {auditNoteRows} from '@/utils/financeAuditRows'
+import {computed,reactive} from 'vue'
+import {auditNoteRows,auditCustomerSpans} from '@/utils/financeAuditRows'
 import {settlementModeLabels as modes} from '@/utils/settlementModes'
 import {paymentStatusFilterOptions,paymentStatusLabels as labels} from '@/utils/paymentConfirmation'
 import {ledgerPaymentState} from '@/utils/ledgerPaymentStatus'
@@ -58,7 +58,8 @@ const expanded=reactive({})
 const pricing={fixed:'固定收费',metric:'按工作量',workload:'按工作量',aggregate:'子订单汇总'}
 const get=(row,key)=>row[key]??row[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]
 const money=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${value}`).join(' / ')||'待补'
-function span({row,column}){if(props.collection)return [1,1];if(column.property==='customer')return [row.customerSpan,1];if(column.property==='subClient')return [row.subClientSpan,1];return [1,1]}
+const customerSpans=computed(()=>auditCustomerSpans(props.rows))
+function span({row,rowIndex,column}){if(column.property==='customer')return [customerSpans.value[rowIndex],1];if(props.collection)return [1,1];if(column.property==='subClient')return [row.subClientSpan,1];return [1,1]}
 function periods(row){return [...new Set(row.projects.map(project=>{const value=project.secondBillingPeriod||project.firstBillingPeriod;return value?.month?`${value.month} · ${value.number?'第'+value.number+'期':'未分账期'}`:'-'}))].join('、')}
 function statementTarget(row){const first=row.projects[0];return {...first,id:first.id,statementBoardId:row.boardId,billingMonth:row.months[0]||first.billingMonth,statementStatus:[{boardId:row.boardId,clientId:row.customerId,months:row.months}],statement_board_id:row.boardId,statementBoardClientId:row.customerId,auditStatementMode:get(row.unit,'paymentMethod')||row.unit.mode||first.paymentMethod,client_id:row.customerId,order_no:first.orderNo}}
 </script>

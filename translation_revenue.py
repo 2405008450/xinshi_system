@@ -175,10 +175,10 @@ def project_type_totals(entries, start, end, currency, modes):
 
 
 def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank_min=None,
-           rank_max=None, amount_min=None, amount_max=None, focus_client=None, skip=0, limit=20):
+           rank_max=None, amount_min=None, amount_max=None, focus_client=None, skip=0, limit=20, include_trend=True):
     modes = modes or {}
     start = start_of(anchor, period)
-    timeline_starts = [shift(start, period, offset) for offset in range(-11, 1)] if period!='all' else [start]
+    timeline_starts = [shift(start, period, offset) for offset in range(-11, 1)] if period!='all' and include_trend else [start]
     comparisons = [(point, shift(point, period, -1), previous_year(point, period)) for point in timeline_starts] if period!='all' else [(start,None,None)]
     starts = comparisons[-1]
     report_starts = {point for comparison_dates in comparisons for point in comparison_dates}
@@ -225,7 +225,7 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
         row['missing_orders'] = sorted(groups[0].get(row['key'], {}).get('missing_orders', []),
                                        key=lambda item: item['order_no'])
     timeline = []
-    for point, previous, last_year in comparisons:
+    for point, previous, last_year in comparisons if include_trend else []:
         current_group = by_period[point]
         current = value(current_group, focus_client)
         timeline.append({**bounds(point, period), 'amount': money(current),
@@ -245,7 +245,7 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
             'items': page, 'distribution_rows':rows, 'total': len(rows), 'ranked_customers': ranked_count,
             'amount_shortcuts': amount_shortcuts, 'amount_shortcut_total': len(matching_rows),
             'filtered_amount': money(sum((Decimal(row['amount']) for row in rows), ZERO)),
-            'timeline': timeline, 'focus_client': focus_client,
+            'timeline': timeline, 'trend_included':include_trend, 'focus_client': focus_client,
             'client_options': [{'key': key, 'id': item['client_id'], 'name': item['client_name']} for key, item in sorted(all_clients.items(), key=lambda pair: (pair[1]['client_name'], pair[0]))]}
 
 
@@ -281,6 +281,12 @@ def other_project_query(db, module, client_id, fields, detail_key=None):
     return model, scope_detail(query, Client.id, model.id, detail_key)
 
 
+def context_amounts(value):
+    return {**{field:value[field] for field in FIELDS.values()},
+            'incomplete_fields':[field for field in FIELDS.values()
+                                 if any(code not in value[field] for code in value['amount_currencies'])]}
+
+
 def other_amounts(module, project, record):
     if module == 'interpretation':
         import interpretation_customer_finance as oral
@@ -306,7 +312,7 @@ def other_amounts(module, project, record):
         from sqlalchemy.orm import object_session
         from business_finance import context
         value=context(object_session(project),module,project,stored=record)
-        return {**{field:value[field] for field in FIELDS.values()},'incomplete_fields':[field for field in FIELDS.values() if any(code not in value[field] for code in value['amount_currencies'])]}
+        return context_amounts(value)
     from project_customer_finance import totals
     amounts = totals(module, [project])
     if module == 'recruitment':
@@ -320,7 +326,7 @@ def other_amounts(module, project, record):
     return result
 
 
-def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,include_undated=False,payment_status='all'):
+def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,include_undated=False,payment_status='all',date_windows=None):
     from interpretation_customer_finance import finance_records, ready
     from project_customer_finance import project_query
 
@@ -336,7 +342,7 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
         if day is None:
             missing_date += 1
             if include_undated:dates[project.id]=date.min
-        elif earliest <= day < end:
+        elif earliest <= day < end and (not date_windows or any(left<=day<right for left,right in date_windows)):
             dates[project.id] = day
             fallback_date += int(fallback)
     entries = []
@@ -353,43 +359,47 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
         from statement_subject_sync import preload as preload_subjects
         preload_subjects(db, {project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
                               for project in selected})
-        if module=='interpretation':records,_=finance_records(db,selected,ready(db))
-        else:
-            from business_finance import records as business_records
-            records=business_records(db,module,selected)
-            if module=='annotation':
-                parents={uid for uid, in db.query(model.parent_project_id).filter(model.parent_project_id.in_([project.id for project in selected])).distinct()}
-                for uid in parents:records[uid].has_finance_children=True
-        contexts={}
-        if payment_status!='all':
-            from business_finance import context as business_context
-            import interpretation_customer_finance as oral
-            contexts={str(project.id):oral.finance_context('project',project,True,records.get(project.id)) if module=='interpretation' else business_context(db,module,project,stored=records[project.id]) for project in selected}
-            paid_by_board=board_payment_states(db,list(contexts.values()),module)
-        for project in selected:
+        from contextlib import nullcontext
+        from business_finance_hierarchy import preload as preload_hierarchy
+        with preload_hierarchy(db,selected) if module=='annotation' else nullcontext(None) as hierarchy_records:
+            if module=='interpretation':records,_=finance_records(db,selected,ready(db))
+            else:
+                from business_finance import records as business_records
+                records=hierarchy_records or business_records(db,module,selected)
+                if module=='annotation':
+                    parents={uid for uid, in db.query(model.parent_project_id).filter(model.parent_project_id.in_([project.id for project in selected])).distinct()}
+                    for uid in parents:records[uid].has_finance_children=True
+            contexts={}
             if payment_status!='all':
-                value=contexts[str(project.id)]
-                state=paid_by_board.get(str(project.id),payment_state(value['payload'],value.get('received_totals')))
-                if not matches_payment(state,payment_status):continue
-            client = project.client or (project.sub_client.parent_client if project.sub_client else None)
-            uid = str(client.id) if client else None
-            record = records.get(project.id)
-            if module!='interpretation' and (getattr(record,'revision',0)>0 or getattr(record,'has_finance_children',False) or getattr(project,'parent_project_id',None)):
                 from business_finance import context as business_context
-                value=business_context(db,module,project,stored=record)
-                if value.get('billed_by_parent'):continue
-            entry = dict(key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
-                                client_name=(client.client_name or client.client_short_name) if client else '未关联客户',
-                                client_short_name=(client.client_short_name or '') if client else '',
-                                day=dates[project.id], order_no=project.order_no or '未登记订单号', project_name=project.project_name,
-                                **other_amounts(module, project, record))
-            if detail_key is not None:
-                entry['order_details'] = [{
-                    **{name: entry[name] for name in ('order_no', 'project_name', *FIELDS.values())},
-                    'id': f'{module}:{project.id}', 'module': module, 'depth': 0,
-                    'prices': other_unit_prices(module, project, record),
-                }]
-            entries.append(entry)
+                import interpretation_customer_finance as oral
+                contexts={str(project.id):oral.finance_context('project',project,True,records.get(project.id)) if module=='interpretation' else business_context(db,module,project,stored=records[project.id]) for project in selected}
+                paid_by_board=board_payment_states(db,list(contexts.values()),module)
+            for project in selected:
+                if payment_status!='all':
+                    value=contexts[str(project.id)]
+                    state=paid_by_board.get(str(project.id),payment_state(value['payload'],value.get('received_totals')))
+                    if not matches_payment(state,payment_status):continue
+                client = project.client or (project.sub_client.parent_client if project.sub_client else None)
+                uid = str(client.id) if client else None
+                record = records.get(project.id)
+                value=contexts.get(str(project.id)) if module!='interpretation' else None
+                if module!='interpretation' and (getattr(record,'revision',0)>0 or getattr(record,'has_finance_children',False) or getattr(project,'parent_project_id',None)):
+                    from business_finance import context as business_context
+                    value=value or business_context(db,module,project,stored=record)
+                    if value.get('billed_by_parent'):continue
+                entry = dict(key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
+                                    client_name=(client.client_name or client.client_short_name) if client else '未关联客户',
+                                    client_short_name=(client.client_short_name or '') if client else '',
+                                    day=dates[project.id], order_no=project.order_no or '未登记订单号', project_name=project.project_name,
+                                    **(context_amounts(value) if value is not None else other_amounts(module, project, record)))
+                if detail_key is not None:
+                    entry['order_details'] = [{
+                        **{name: entry[name] for name in ('order_no', 'project_name', *FIELDS.values())},
+                        'id': f'{module}:{project.id}', 'module': module, 'depth': 0,
+                        'prices': other_unit_prices(module, project, record),
+                    }]
+                entries.append(entry)
     return entries, missing_date, fallback_date
 
 
@@ -485,7 +495,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             client_id: UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user),
             project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment'] = 'translation',
             detail_client: Annotated[str, Query(max_length=50)] = '',
-            payment_status: Literal['all','paid','full','unpaid'] = 'all'):
+            payment_status: Literal['all','paid','full','unpaid'] = 'all', include_trend: bool = True):
     anchor = anchor or business_now().date()
     if not 2000 <= anchor.year <= 2100:
         raise HTTPException(422, '统计年份须为2000至2100年')
@@ -516,6 +526,11 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     if detail_key is not None:
         earliest = start
     end = shift(start, period, 1)
+    date_windows=None
+    if not include_trend and period!='all' and detail_key is None:
+        points={start,shift(start,period,-1),previous_year(start,period)}-{None}
+        date_windows=[(point,shift(point,period,1)) for point in sorted(points)]
+        earliest=min(points)
     dates = {}
     missing_date = fallback_date = 0
     if project_type in ('all', 'translation'):
@@ -526,7 +541,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             if day is None:
                 missing_date += 1
                 if period=='all':dates[project.id]=date.min
-            elif earliest <= day < end:
+            elif earliest <= day < end and (not date_windows or any(left<=day<right for left,right in date_windows)):
                 dates[project.id] = day
                 fallback_date += int(fallback)
     projects_query = db.query(TranslationProject).options(
@@ -558,7 +573,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             parent = project.client or (project.sub_client.parent_client if project.sub_client else None)
             project.client_name = parent.client_name if parent else None
             project.client_short_name = parent.client_short_name if parent else None
-            node = finance.tree(project, summary_only=True)['item']
+            node = finance.tree(project, summary_only=True, include_version=False)['item']
             uid = str(parent.id) if parent else None
             field = FIELDS[modes.get(uid, 'billing')]
             missing = translation_missing_orders(node, field)
@@ -578,7 +593,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     for module in ('interpretation', 'annotation', 'recruitment'):
         if project_type not in ('all', module):
             continue
-        extra, undated, fallback = other_entries(db, module, client_id, fields, earliest, end, detail_key,include_undated=period=='all',payment_status=payment_status)
+        extra, undated, fallback = other_entries(db, module, client_id, fields, earliest, end, detail_key,include_undated=period=='all',payment_status=payment_status,date_windows=date_windows)
         entries.extend(extra)
         missing_date += undated
         fallback_date += fallback
@@ -590,7 +605,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
         return {'items': [{**order, 'date': entry['day'].isoformat() if entry['day']!=date.min else None}
                           for entry in entries for order in entry['order_details']]}
     report_currencies=sorted(currencies) if currency=='ALL' else [currency]
-    reports=[report(entries,period,anchor,code,modes,keyword,rank_min,rank_max,amount_min,amount_max,focus_client,skip,limit) for code in report_currencies]
+    reports=[report(entries,period,anchor,code,modes,keyword,rank_min,rank_max,amount_min,amount_max,focus_client,skip,limit,include_trend=include_trend) for code in report_currencies]
     # All currencies share the same authorized source scan and cohort query.
     from client_cohort import snapshots,order_records
     cohort_ids=sorted({row['client_id'] for result in reports for row in result['distribution_rows'] if row.get('client_id')})

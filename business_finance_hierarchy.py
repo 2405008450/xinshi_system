@@ -3,11 +3,49 @@ from copy import deepcopy
 from decimal import Decimal
 from hashlib import sha256
 import json
+from collections import defaultdict
+from contextlib import contextmanager
 from fastapi import HTTPException
 from annotation_models import AnnotationProject
 
 
 AMOUNT_KEYS=('totals','adjusted_totals','totals_excl_tax','totals_incl_tax','received_totals')
+
+
+@contextmanager
+def preload(db, projects):
+    """只在一次只读汇总内批量加载完整母子树，退出即释放，避免逐子单查历史和参考价。"""
+    import business_finance as finance
+    import project_customer_finance as source
+    from sqlalchemy import or_
+    from sqlalchemy.orm import selectinload
+    from models import SubClient
+    key='revenue_annotation_hierarchy'
+    previous=db.info.get(key)
+    entities={project.id:project for project in projects}
+    frontier=set(entities)
+    while frontier:
+        parents={entities[uid].parent_project_id for uid in frontier}-{None}-entities.keys()
+        rows=source.project_query(db,'annotation').options(
+            selectinload(AnnotationProject.sub_client).joinedload(SubClient.parent_client)
+        ).filter(or_(AnnotationProject.id.in_(parents),AnnotationProject.parent_project_id.in_(frontier))).all()
+        frontier={row.id for row in rows}-entities.keys()
+        entities.update({row.id:row for row in rows})
+    children=defaultdict(list)
+    for row in entities.values():children[row.parent_project_id].append(row)
+    for rows in children.values():rows.sort(key=lambda row:(row.child_sequence_no or 0,row.id))
+    records=finance.records(db,'annotation',list(entities.values()))
+    db.info[key]={'entities':entities,'children':children,'records':records}
+    try:yield records
+    finally:
+        if previous is None:db.info.pop(key,None)
+        else:db.info[key]=previous
+
+
+def stored_record(db, project_id):
+    import business_finance as finance
+    loaded=db.info.get('revenue_annotation_hierarchy')
+    return loaded['records'][project_id] if loaded and project_id in loaded['records'] else finance.record(db,'annotation',project_id)
 
 
 def party(project):
@@ -20,8 +58,9 @@ def billing_root(db,project):
     while project.parent_project_id:
         if project.id in visited:raise HTTPException(422,'标注母子订单存在循环关联')
         visited.add(project.id)
-        parent=db.get(AnnotationProject,project.parent_project_id)
-        if not parent or party(parent)!=party(project) or finance.record(db,'annotation',parent.id).payload.get('aggregate_children') is False:break
+        loaded=db.info.get('revenue_annotation_hierarchy')
+        parent=loaded['entities'].get(project.parent_project_id) if loaded else db.get(AnnotationProject,project.parent_project_id)
+        if not parent or party(parent)!=party(project) or stored_record(db,parent.id).payload.get('aggregate_children') is False:break
         project=parent
     return project
 
@@ -45,14 +84,15 @@ def attach(db,project,value,ancestors):
     import project_customer_finance as source
     if project.id in ancestors or len(ancestors)>20:raise HTTPException(422,'标注母子订单层级异常')
     ancestors=ancestors|{project.id}
-    children=source.project_query(db,'annotation').filter(AnnotationProject.parent_project_id==project.id).order_by(AnnotationProject.child_sequence_no,AnnotationProject.id).all()
-    values=[finance.context(db,'annotation',child,_ancestors=ancestors) for child in children]
+    loaded=db.info.get('revenue_annotation_hierarchy')
+    children=loaded['children'].get(project.id,[]) if loaded else source.project_query(db,'annotation').filter(AnnotationProject.parent_project_id==project.id).order_by(AnnotationProject.child_sequence_no,AnnotationProject.id).all()
+    values=[finance.context(db,'annotation',child,stored=stored_record(db,child.id),_ancestors=ancestors) for child in children]
     root=billing_root(db,project)
     value.update(parent_project_id=str(project.parent_project_id) if project.parent_project_id else None,
                  billing_root_id=str(root.id),billed_by_parent=root.id!=project.id,
                  children=values,has_children=bool(values),price_aggregate=bool(values) and value['payload'].get('aggregate_children') is not False)
-    value['effective_settlement_mode']=finance.record(db,'annotation',root.id).payload['settlement']['payment_method'] if root.id!=project.id else value['settlement_mode']
-    root_payload=finance.record(db,'annotation',root.id).payload if root.id!=project.id else value['payload']
+    value['effective_settlement_mode']=stored_record(db,root.id).payload['settlement']['payment_method'] if root.id!=project.id else value['settlement_mode']
+    root_payload=stored_record(db,root.id).payload if root.id!=project.id else value['payload']
     value['effective_period_number']=root_payload['settlement'].get('period_number')
     if root.id!=project.id:value['billing_month']=finance.month(root,root_payload)
     signature=[(child['id'],child['revision'],child['aggregate_version'],child['price_lines'],child['billing_totals']) for child in values]
