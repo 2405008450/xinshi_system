@@ -245,7 +245,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
     return tasks,source.direction_statement_rows(rendered,include_members=True) if group_directions else rendered
 
 
-def display_data(payload,board,mode='children',issue_date='',*,group_directions=True,include_private=None):
+def display_data(payload,board,mode='children',issue_date='',*,group_directions=True,db=None,include_private=None):
     from statement_presentation import display
     tasks,rendered=display_rows(payload,board,mode,group_directions=group_directions)
     totals={};pending=[]
@@ -266,13 +266,20 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
     private_settings=(source.private_statement_settings_available() or board.get('company_materials_verified') is True) if include_private is None else include_private
     subject_key=resolve_statement_subject(fields['company'],fields.get('subject_key'))
     company=statement_company_name(fields['company'],subject_key)
+    resolved_settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS}
+    resolved_stamp=fields.get('stamp_image')
+    if private_settings and db is not None and subject_key and not any(fields.get(key) for key in source.PRIVATE_STATEMENT_FIELDS):
+        settings_row,_=source.statement_company_settings(db,subject_key)
+        if settings_row is not None:
+            resolved_settings={key:getattr(settings_row,key) or '' for key in source.PAYMENT_ACCOUNT_FIELDS}
+            resolved_stamp=settings_row.stamp_image
     return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
                 hidden_columns=fields.get('hidden_columns',[]),collection_account_choice=fields.get('collection_account_choice'),personal_collection_account=copy.deepcopy(fields.get('personal_collection_account')),subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
                 amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',4),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=fields.get('billing_label') or period_label or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
                 private_settings_available=private_settings,company_materials_verified=board.get('company_materials_verified',False),
-                settings={key:fields.get(key,'') for key in source.PAYMENT_ACCOUNT_FIELDS} if private_settings else {},
-                stamp_image=(fields.get('stamp_image') or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included']))
+                settings=resolved_settings if private_settings else {},
+                stamp_image=(resolved_stamp or source.default_stamp(company if company in source.COMPANIES else source.COMPANY)) if private_settings else None,tax_included=board['tax_included']))
 
 
 def board_generated_times(db,row):
@@ -445,7 +452,7 @@ def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
             'private_settings_available':private_settings,
             'capabilities':access.capabilities(db or object_session(row),user,row.client_id,payload) if row and user else {'edit_content':False,'cross_client':False},
             'pending_tasks':[{**task,'period_number':periods.get(task['id'])} for task in pending_tasks.summaries(payload)],
-            'documents':[{**board,'generated_at':board.get('generated_at') or generated_times.get(board['id']),'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**enrich(db or (object_session(row) if row else None),row.client_id,display_data(payload,board,mode,dates.get(board['id'],''))),
+            'documents':[{**board,'generated_at':board.get('generated_at') or generated_times.get(board['id']),'period_number':board.get('period_number') or board.get('status_period_number'),'period_month':board.get('period_month') or board.get('status_period_month'),'name':board['name'].replace('特殊结算单','对账单'),'statement':{**enrich(db or (object_session(row) if row else None),row.client_id,display_data(payload,board,mode,dates.get(board['id'],''),db=db or (object_session(row) if row else None))),
                                                 'statement_number':numbers.get(board['id'])}} for board in payload['boards']]}
 
 
@@ -498,7 +505,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
         snapshot_board=next(item for item in snapshot['boards'] if item['id']==uid)
         archived.append({'id':uid,'name':board['name'],'status':'void','reason':'删除对账单' if removed else action,
             'settlement_scope':board.get('settlement_scope'),
-            'statement':display_data(snapshot,snapshot_board,include_private=True),'period_number':board.get('period_number') or board.get('status_period_number')})
+            'statement':display_data(snapshot,snapshot_board,db=db,include_private=True),'period_number':board.get('period_number') or board.get('status_period_number')})
         if not removed:board['archived_revision']=(row.revision if row else 0)+1
     if archived:
         numbers=statement_number.numbers(db,client_id) if statement_number.ready(db) else {}
@@ -548,7 +555,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
             if board['id'] in board_ids and board.get('status')!='void' and not board.get('active_history_id'):board['active_history_id']=str(history_uid)
         documents = [{
             'id':board['id'], 'name':board['name'],
-            'statement':{**display_data(generation_payload,{**board,'overrides':{}},mode,include_private=True),
+            'statement':{**display_data(generation_payload,{**board,'overrides':{}},mode,db=db,include_private=True),
                          'statement_number':numbers.get(board['id'])},
         } for board in payload['boards'] if board['id'] in board_ids]
         orders = sorted({line['order_no'] for task in selected.values() for line in task['rows']})
@@ -1863,7 +1870,7 @@ def historical_version(client_id:UUID,version_id:str,settlement_scope:StatementS
         board=board_by_id(scoped_payload(db,payload,settlement_scope),version_id.removeprefix('current:'))
         if board.get('status')!='void' and board.get('active_history_id')!=version_id:raise HTTPException(409,'该对账单当前有效，请刷新历史版本')
         numbers=statement_number.numbers(db,client_id)
-        result=dict(revision=current.revision,created_at=business_datetime(current.updated_at).isoformat(),documents=[dict(id=board['id'],name=board['name'],status=board.get('status','void'),statement={**display_data(payload,board),'statement_number':numbers.get(board['id'])})])
+        result=dict(revision=current.revision,created_at=business_datetime(current.updated_at).isoformat(),documents=[dict(id=board['id'],name=board['name'],status=board.get('status','void'),statement={**display_data(payload,board,db=db),'statement_number':numbers.get(board['id'])})])
     else:
         try:uid=UUID(version_id)
         except ValueError:raise HTTPException(404,'历史版本不存在')
@@ -1875,7 +1882,7 @@ def historical_version(client_id:UUID,version_id:str,settlement_scope:StatementS
         elif row.changes.get('deleted_boards'):
             payload=scoped_payload(db,row.before,settlement_scope)
             ids={board['id'] for board in row.changes['deleted_boards']}
-            docs=[dict(id=board['id'],name=board['name'],statement=display_data(payload,board)) for board in payload['boards'] if board['id'] in ids]
+            docs=[dict(id=board['id'],name=board['name'],statement=display_data(payload,board,db=db)) for board in payload['boards'] if board['id'] in ids]
         else:docs=copy.deepcopy(row.changes.get('generation',{}).get('documents',[]))
         if settlement_scope:
             allowed={board['id'] for board in scoped_payload(db,row.after,settlement_scope)['boards']}|{board['id'] for board in scoped_payload(db,row.before,settlement_scope)['boards']}
@@ -1914,7 +1921,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
     payload=scoped_payload(db,copy.deepcopy(row.payload),settlement_scope)
     statement_notes.refresh(db,payload)
     for index,uid in enumerate(board_ids):
-        board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
+        board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,''),db=db),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
         if isinstance(hidden_columns,str):
@@ -1942,7 +1949,7 @@ def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:L
     payload=scoped_payload(db,copy.deepcopy(row.payload),settlement_scope)
     statement_notes.refresh(db,payload)
     for uid in board_ids:
-        board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,'')),'statement_number':numbers.get(uid)}
+        board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,''),db=db),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
         statement=enrich(db,client_id,statement,client_name_mode,sub_client_display)
         if isinstance(hidden_columns,str):

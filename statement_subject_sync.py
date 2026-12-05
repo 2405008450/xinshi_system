@@ -64,16 +64,19 @@ def apply(db, payload, subject_key, sub_client_id=None, *, only_new=False):
     settings, _ = source.statement_company_settings(db, subject_key)
     from statement_branding import read as read_branding
     fields = {'company': SUBJECTS[subject_key][1], 'subject_key': subject_key,'logo_image':read_branding(db,subject_key)['logo_image']}
-    if source.private_statement_settings_available() and settings:
+    private_available = source.private_statement_settings_available()
+    if private_available and settings:
         fields.update({key: getattr(settings, key) for key in source.PRIVATE_STATEMENT_FIELDS})
-    else:
-        # 切换主体时不能沿用另一主体的银行账号或印章。
-        fields.update({key: '' for key in source.PRIVATE_STATEMENT_FIELDS})
     for board in payload['boards']:
         if board.get('settlement_scope')=='special' or board.get('status')=='void':continue
         if str(board.get('sub_client_id') or 'client') == scope:
-            if not only_new or board['fields'].get('subject_key') != subject_key:
-                board['fields'].update(fields)
+            current_subject = resolve_subject(board['fields'].get('company'), board['fields'].get('subject_key'))
+            if not only_new or current_subject != subject_key:
+                board_fields = dict(fields)
+                if not private_available and current_subject != subject_key:
+                    # 切换主体时不能沿用另一主体的银行账号或印章；未切换主体时保留原有正式资料。
+                    board_fields.update({key: '' for key in source.PRIVATE_STATEMENT_FIELDS})
+                board['fields'].update(board_fields)
 
 
 def write(db, user, client_id, subject_key, sub_client_id=None):

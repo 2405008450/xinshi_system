@@ -129,8 +129,9 @@ def test_finance_database_reads_use_cloud_with_general_split_off(path):
     expected='cloud_statement' if path.startswith(('/api/translation-statements/','/api/translation-statement-workspaces/')) else 'cloud'
     assert route("GET", path, split="off") == expected
     assert route("GET", path + "/", split="off") == expected
+    expected_write = "cloud_statement" if path.startswith("/api/translation-statement-workspaces/") else "lan"
     for method in ("POST", "PUT", "PATCH", "DELETE"):
-        assert route(method, path, split="off") == "lan"
+        assert route(method, path, split="off") == expected_write
 
 
 @pytest.mark.parametrize('split',['on','off'])
@@ -149,8 +150,24 @@ def test_finance_database_reads_use_cloud_with_general_split_off(path):
 ])
 def test_statement_preview_history_and_exports_share_formal_backend(path,split):
     assert route('GET',path,split)==route('GET',path+'/',split)=='cloud_statement'
-    for method in ['POST','PUT','PATCH','DELETE']:
-        assert route(method,path,split)=='lan'
+
+
+@pytest.mark.parametrize('split',['on','off'])
+@pytest.mark.parametrize('method,path',[
+    ('POST', '/api/translation-statement-workspaces/import'),
+    ('POST', '/api/translation-statement-workspaces/550e8400-e29b-41d4-a716-446655440000/actions'),
+    ('PUT', '/api/translation-statement-workspaces/550e8400-e29b-41d4-a716-446655440000/special-invoice/b1'),
+    ('POST', '/api/translation-customer-finance/statement-preview'),
+    ('GET', '/api/clients/550e8400-e29b-41d4-a716-446655440000/statement-preference'),
+    ('GET', '/api/clients/550e8400-e29b-41d4-a716-446655440000/statement-preference/history'),
+    ('PUT', '/api/clients/550e8400-e29b-41d4-a716-446655440000/statement-preference'),
+    ('GET', '/api/translation-customer-finance/sub-clients/550e8400-e29b-41d4-a716-446655440000/preferences'),
+    ('PUT', '/api/translation-customer-finance/sub-clients/550e8400-e29b-41d4-a716-446655440000/preferences'),
+    ('POST', '/api/interpretation-customer-finance/statement-workspace/project/550e8400-e29b-41d4-a716-446655440000'),
+])
+def test_statement_writes_and_subject_preferences_use_formal_backend(method, path, split):
+    assert route(method, path, split) == 'cloud_statement'
+    assert route(method, path + '/', split) == 'cloud_statement'
 
 
 def test_statement_routing_does_not_capture_unrelated_paths():
@@ -162,9 +179,11 @@ def test_statement_routing_does_not_capture_unrelated_paths():
 
 def test_statement_gateway_failure_does_not_fall_back_to_unstamped_local_service():
     block=re.search(r'location \^~ /__xinshi_cloud_statement/ \{(.*?)\n        \}',TEXT,re.S).group(1)
+    assert 'client_max_body_size 52m;' in block
     assert 'proxy_pass https://xinshi_cloud_api;' in block
     assert 'proxy_ssl_verify on;' in block
     assert 'proxy_read_timeout 300s;' in block
+    assert 'proxy_next_upstream off;' in block
     assert 'error_page' not in block and 'lan_read_fallback' not in block
 
 
