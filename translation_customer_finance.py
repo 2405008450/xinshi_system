@@ -218,6 +218,14 @@ def settlement_period_numbers(db, orders):
 
 
 def settlement_candidates(db, scopes):
+    cache = db.info.setdefault('_settlement_candidates_cache', {})
+    missing_scopes = {scope: orders for scope, orders in scopes.items() if scope not in cache}
+    if not missing_scopes:
+        result = []
+        for scope in scopes:
+            result.extend(cache.get(scope, ()))
+        return result
+
     from customer_statement_defaults import CustomerTranslationFinanceDefault, finance_defaults_ready
     from translation_payment_filters import payment_record_condition
     from translation_document_requirements import TranslationProjectDocuments, ready as documents_ready
@@ -226,7 +234,7 @@ def settlement_candidates(db, scopes):
     query = db.query(TranslationProject.id, customer, TranslationProject.order_no,payment_record_condition(db),
                      TranslationProject.sub_client_id).outerjoin(
         SubClient, SubClient.id == TranslationProject.sub_client_id,
-    ).filter(TranslationProject.annotation_migrated_at.is_(None), customer.in_({client for client, _ in scopes}))
+    ).filter(TranslationProject.annotation_migrated_at.is_(None), customer.in_({client for client, _ in missing_scopes}))
     if documents_ready(db):
         query = query.outerjoin(TranslationProjectDocuments, TranslationProjectDocuments.project_id == TranslationProject.id).add_columns(TranslationProjectDocuments.quotation_data)
     else:
@@ -236,7 +244,7 @@ def settlement_candidates(db, scopes):
     else:
         query=query.add_columns(literal(None))
     candidates = crud._apply_translation_project_filters(query, field_filters={
-        'finance_billing_month': {'value': sorted({month for _, month in scopes})},
+        'finance_billing_month': {'value': sorted({month for _, month in missing_scopes})},
     })
     records = []
     settings={}
@@ -245,7 +253,7 @@ def settlement_candidates(db, scopes):
         documents=documents or {}
         assignment = (documents or {}).get('_billing_period') or {}
         month=assignment.get('month') or order_billing_month(number)
-        if (client,month) not in scopes:
+        if (client,month) not in missing_scopes:
             continue
         records.append((order_id, client, month, assignment))
         recorded = documents.get('_payment_method')
@@ -259,7 +267,15 @@ def settlement_candidates(db, scopes):
         paid,mode,members,child_id = settings[order_id]
         if not paid and not explicit_modes[order_id] and (client,month,periods.get(order_id)) in explicit_monthly_groups:
             settings[order_id] = (paid,'monthly',members,child_id)
-    return [(order_id,client,month,periods.get(order_id),*settings[order_id]) for order_id,client,month,_ in records]
+    grouped_new = {scope: [] for scope in missing_scopes}
+    for order_id, client, month, _ in records:
+        grouped_new[(client, month)].append((order_id, client, month, periods.get(order_id), *settings[order_id]))
+    for scope, rows in grouped_new.items():
+        cache[scope] = tuple(rows)
+    result = []
+    for scope in scopes:
+        result.extend(cache.get(scope, ()))
+    return result
 
 
 def attach_monthly_payment_peers(db, projects):
@@ -873,20 +889,30 @@ def load_finance_details(db, projects, *, tax_only=False, include_billing_tax=Tr
 
 
 def attach_customer_price_defaults(db, projects):
+    from chat_metadata_cache import get_or_load
+
     owners = {project.id: project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
               for project in projects}
+    client_ids = sorted({key for key in owners.values() if key}, key=str)
+    child_ids = sorted({p.sub_client_id for p in projects if p.sub_client_id}, key=str)
     references = {}
     child_references = {}
-    if any(owners.values()) and rates.ready(db):
-        model = rates.CustomerTranslationRate
-        query = db.query(model).filter(model.client_id.in_({key for key in owners.values() if key}),model.active.is_(True))
-        for row in query.filter(~model.rate_key.startswith('sub:')).all():
-            references.setdefault(row.client_id, []).append(rates.serialize(row))
-        child_ids = {p.sub_client_id for p in projects if p.sub_client_id}
-        if child_ids and rates.sub_rates_ready(db):
-            scope = rates.SubClientTranslationRate
-            for row, sub_id in query.join(scope, scope.rate_id == model.id).add_columns(scope.sub_client_id).filter(scope.sub_client_id.in_(child_ids)):
-                child_references.setdefault((row.client_id, sub_id), []).append(rates.serialize(row))
+    if client_ids and rates.ready(db):
+        def _load_rates():
+            model = rates.CustomerTranslationRate
+            query = db.query(model).filter(model.client_id.in_(client_ids), model.active.is_(True))
+            refs = {}
+            for row in query.filter(~model.rate_key.startswith('sub:')).all():
+                refs.setdefault(row.client_id, []).append(rates.serialize(row))
+            child_refs = {}
+            if child_ids and rates.sub_rates_ready(db):
+                scope = rates.SubClientTranslationRate
+                for row, sub_id in query.join(scope, scope.rate_id == model.id).add_columns(scope.sub_client_id).filter(scope.sub_client_id.in_(child_ids)):
+                    child_refs.setdefault((row.client_id, sub_id), []).append(rates.serialize(row))
+            return refs, child_refs
+
+        cache_key = (tuple(map(str, client_ids)), tuple(map(str, child_ids)))
+        references, child_references = get_or_load(db, 'customer_rates', cache_key, _load_rates, ttl=30.0)
     for project in projects:
         client_id = owners[project.id]
         child_rates = child_references.get((client_id, project.sub_client_id), [])

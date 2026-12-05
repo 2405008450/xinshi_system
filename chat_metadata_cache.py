@@ -25,6 +25,8 @@ _ROOM_TABLES = frozenset({
     'translation_project_conversation',
 })
 _MEMBER_TABLES = frozenset({'chat_discussion_member', 'chat_project_member_pref', 'annotation_chat_member'})
+_STATEMENT_TABLES = frozenset({'customer_statement_workspace'})
+_RATE_TABLES = frozenset({'customer_translation_rate', 'customer_translation_rate_tax', 'sub_client_translation_rate'})
 
 
 def _install_invalidation_hooks() -> None:
@@ -60,6 +62,12 @@ def _install_invalidation_hooks() -> None:
             invalidate('members', db=session)
             invalidate('room_specs', db=session)
             invalidate('discussion_eligible', db=session)
+        if not _STATEMENT_TABLES.isdisjoint(changed_all):
+            invalidate('statement_workspace_index', db=session)
+        if not _RATE_TABLES.isdisjoint(changed_all):
+            invalidate('customer_rates', db=session)
+        # 同一事务内如果有写入，清理请求级临时结算候选缓存，避免读到旧状态。
+        session.info.pop('_settlement_candidates_cache', None)
 
 
 _install_invalidation_hooks()
