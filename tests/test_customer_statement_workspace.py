@@ -798,6 +798,19 @@ def test_regeneration_fills_materials_missing_from_local_snapshot(setup,monkeypa
     displayed=http.get(f"/translation-statement-workspaces/{state['client_id']}").json()
     assert displayed['documents'][0]['statement']['subject_key']=='guangzhou'
     assert displayed['documents'][0]['statement']['company']=='广州信实翻译服务有限公司'
+    assert displayed['documents'][0]['statement']['settings']['bank_name']=='测试银行'
+    assert displayed['documents'][0]['statement']['settings']['account_name']=='测试账户'
+    assert displayed['documents'][0]['statement']['settings']['account_number']=='TEST-REGENERATED'
+    assert displayed['documents'][0]['statement']['stamp_image']==stamp
+    exported=http.get(
+        f"/translation-statement-workspaces/{state['client_id']}/excel",
+        params={'revision':state['revision'],'board_ids':[board_id],'expected_stamp':True},
+    )
+    assert exported.status_code==200,exported.text
+    workbook=load_workbook(BytesIO(exported.content))
+    sheet_values=[str(cell) for row in workbook.active.iter_rows(values_only=True) for cell in row if cell is not None]
+    assert any('测试银行' in value for value in sheet_values)
+    assert any('TEST-REGENERATED' in value for value in sheet_values)
     result=http.post('/translation-statement-workspaces/import',json={
         'project_id':str(order.id),'months':['2026-10'],'revision':state['revision'],
         'board_id':board_id,'confirmed':True,
