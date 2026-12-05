@@ -37,6 +37,7 @@
     </el-table-column>
     </OrderedTableColumns>
     <slot name="operations"/>
+    <el-table-column v-if="!collection" label="操作" fixed="right" width="130"><template #default="{row}"><el-button link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
     <el-table-column v-if="!collection" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
   </el-table>
 </template>

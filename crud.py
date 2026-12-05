@@ -2148,12 +2148,13 @@ def _apply_translation_project_filters(
         elif field == 'finance_manager_exact':
             name=manager_name_expression('translation',TranslationProject.id,Client.client_manager)
             query=query.filter(func.lower(func.trim(func.coalesce(name,'')))==descriptor['value'])
-        elif field in ('finance_billing_month','finance_first_billing_month'):
+        elif field in ('finance_billing_month','finance_first_billing_month','finance_effective_billing_month'):
             from translation_document_requirements import billing_period_month_expression
             value = descriptor.get('value')
             months = value if isinstance(value, list) else [value]
             from translation_document_requirements import first_billing_period_month_expression
-            assigned_month = first_billing_period_month_expression(query.session) if field=='finance_first_billing_month' else billing_period_month_expression(query.session)
+            from translation_document_requirements import effective_billing_period_month_expression
+            assigned_month = effective_billing_period_month_expression(query.session) if field=='finance_effective_billing_month' else first_billing_period_month_expression(query.session) if field=='finance_first_billing_month' else billing_period_month_expression(query.session)
             order_month_matches = or_(*[
                 condition for month in months for condition in (
                     TranslationProject.order_no.like(f"TP-{month[2:4]}{month[5:7]}__-%"),

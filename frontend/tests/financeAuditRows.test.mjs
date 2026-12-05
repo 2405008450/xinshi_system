@@ -5,6 +5,18 @@ import {buildFinanceAuditRows,arrangeFinanceAuditRows,financeAuditDefaultKeys,fi
 const project=(id,child,method='individual',required=false,month='2026-11')=>({id,order_no:'TP-261101-'+id,project_name:'项目'+id,client_id:'c1',client_short_name:'客户甲',sub_client_id:child,sub_client_short_name:child?'子客户'+child:null,payment_method:method,pricing_mode:'metric',statement_required:required,first_billing_period:{month,number:1},billing_totals:{CNY:'100'}})
 const unit=(id,projects,kind='project')=>({id,client_id:'c1',ledger_kind:kind,ledger_label:kind==='statement'?'对账单 TB-001':'项目'+id,ledger_months:['2026-11'],ledger_amounts:{CNY:'100'},audit_projects:projects})
 
+test('所有类型结算单元按第二账期优先筛选，不能由对账单月份扩大或排除项目',()=>{
+ const moved={...project('moved',null,'individual',false,'2026-10'),second_billing_period:{month:'2026-12',number:2}}
+ const original=project('original',null,'individual',false,'2026-10')
+ for(const kind of ['project','merged','statement']){
+  const input=[unit('moved',[moved],kind),unit('original',[original],kind)]
+  assert.equal(buildFinanceAuditRows(input,{months:['2026-11']}).length,0)
+  assert.deepEqual(buildFinanceAuditRows(input,{months:['2026-10']}).flatMap(row=>row.projects.map(p=>p.id)),['original'])
+  assert.deepEqual(buildFinanceAuditRows(input,{months:['2026-12']}).flatMap(row=>row.projects.map(p=>p.id)),['moved'])
+  assert.equal(buildFinanceAuditRows(input,{months:['2026-10','2026-12']}).length,2)
+ }
+})
+
 test('同客户所有结算模式并列，跨子客户有效单只显示一次',()=>{
  const rows=buildFinanceAuditRows([
   unit('board',[project('b1','A'),project('b2','B')],'statement'),

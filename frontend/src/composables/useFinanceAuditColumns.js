@@ -5,7 +5,7 @@ import {financeAuditColumns,financeAuditDefaultKeys} from '@/utils/financeAuditR
 
 export function useFinanceAuditColumns(module){
   const settingsKey='finance-audit:'+module
-  const {selectedKeys,reset}=useTableColumns(settingsKey,financeAuditColumns,financeAuditDefaultKeys)
+  const {selectedKeys,reset}=useTableColumns(settingsKey,financeAuditColumns,financeAuditDefaultKeys,{legacyDefaultKeys:[financeAuditColumns.map(column=>column.key)]})
   const {orderedColumns,resetOrder}=useTableColumnOrder(settingsKey,'main',financeAuditColumns)
   return {auditColumnChoices:financeAuditColumns,auditSelectedKeys:selectedKeys,auditSettingsKey:settingsKey,
     auditVisibleColumns:computed(()=>orderedColumns.value.filter(column=>selectedKeys.value.includes(column.key))),

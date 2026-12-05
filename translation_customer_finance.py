@@ -1923,7 +1923,9 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
         fields['finance_billing_month']={'value':months}
         billing_month=months[0] if len(months)==1 else None
     elif billing_month: fields['finance_billing_month']={'value':billing_month}
-    if (first_billing_months is True or audit_customer_groups) and 'finance_billing_month' in fields:
+    if (ledger_audit or audit_customer_groups) and 'finance_billing_month' in fields:
+        fields['finance_effective_billing_month']=fields.pop('finance_billing_month')
+    elif first_billing_months is True and 'finance_billing_month' in fields:
         fields['finance_first_billing_month']=fields.pop('finance_billing_month')
     from finance_manager_scope import manager_fields
     fields.update(manager_fields(db,user,manager_ids,only_mine,client_manager))
@@ -1963,7 +1965,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
     all_matches=customer_options or bool(blanks) or ledger_view or ledger_audit or bool(word_count_state or unit_price_state or document_type) or bool(statement_board_filter) or statement_presence is not None or statement_period_state is not None or paginate_children or missing_filters or client_order_count is not None or filter_payment or pricing_mode is not None or filter_invoice or statement_required is not None or statement_client_filter is not None or settlement_project_id is not None or settlement_scope is not None or isinstance(period_number,int) or unassigned_period or quotation_required is not None or settlement_mode is not None or isinstance(language_direction,str)
     projects=crud.get_translation_projects(db,skip=0 if all_matches else skip,limit=None if all_matches else limit,sort=sort,finance_only=True,
                                           **({**filters,'keyword':None} if special_invoice_tracking or ledger_view else filters))
-    if ledger_view:
+    if ledger_view and not (ledger_audit or audit_customer_groups):
         from finance_settlement_ledger import statement_root_ids
         extra_roots=statement_root_ids(db,fields,months or ([billing_month] if billing_month else None))-{str(project.id) for project in projects}
         if extra_roots:
@@ -2041,7 +2043,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
         load_finance_details(db, projects, tax_only=True, include_billing_tax=summary_needs_billing_tax)
     original_subtotals=[]
     if all_matches:
-        matched=[tree(project,billing_month,summary_only=paginate_children,include_version=False,
+        matched=[tree(project,None if ledger_audit or audit_customer_groups else billing_month,summary_only=paginate_children,include_version=False,
             include_billing_tax_mode=summary_needs_billing_tax)['item'] for project in projects]
         settlement_nodes=list(matched)
         if ledger_view:
@@ -2138,7 +2140,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
             attach_ledger_invoices(db,{'items':settlement_nodes})
             for node in settlement_nodes:
                 if node['id'] in payment_states:node['ledger_payment_source_id']=str(payment_states[node['id']][0])
-            units,settlement_summary=build_ledger(db,settlement_nodes,matched,months=billing_months or ([billing_month] if billing_month else None))
+            units,settlement_summary=build_ledger(db,settlement_nodes,matched,months=billing_months or ([billing_month] if billing_month else None),project_period_months=bool(ledger_audit or audit_customer_groups))
             if keyword:
                 from search_matching import matches_keywords
                 units=[unit for unit in units if matches_keywords(' '.join([unit['ledger_label'],unit.get('client_short_name') or '',*[str(row.get('order_no',''))+' '+str(row.get('project_name','')) for row in unit['ledger_orders']]]),keyword)]

@@ -42,10 +42,9 @@ export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mo
   for(const unit of units){
     const kind=get(unit,'ledgerKind')||'project'
     let projects=(get(unit,'auditProjects')||get(unit,'ledgerProjects')||[unit]).map(project)
-    if(kind!=='statement'&&months.length)projects=projects.filter(row=>months.includes(row.firstBillingPeriod?.month))
+    if(months.length)projects=projects.filter(row=>months.includes(row.secondBillingPeriod?.month||row.firstBillingPeriod?.month))
     if(!projects.length)continue
     const unitMonths=get(unit,'ledgerMonths')||get(unit,'months')||[]
-    if(kind==='statement'&&months.length&&!unitMonths.some(month=>months.includes(month)))continue
     const method=projects[0].paymentMethod
     if(mode&&!projects.some(row=>row.paymentMethod===mode))continue
     if(!matchesSearchFields([get(unit,'ledgerLabel'),...projects.flatMap(row=>[row.projectName,row.orderNo,row.clientShortName,row.subClientName])],keyword))continue

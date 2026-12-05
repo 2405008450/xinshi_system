@@ -206,6 +206,7 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import '@/styles/financeLedger.css'
 import {financeClientShortName} from '@/utils/financeClientShortName'
 import LedgerOrderNumbers from './LedgerOrderNumbers.vue'
 import FinanceProcessQuery from './FinanceProcessQuery.vue'
@@ -260,7 +261,7 @@ const emit=defineEmits(['update:modelValue','edit','invoice-saved','review-invoi
 const canWrite=hasPermission('projects:write')||hasPermission('finance:write')
 const delegatedAllowed=useDelegatedInvoiceAccess(()=>props.modelValue&&!props.embedded&&!props.ledgerOnly&&!props.scopeOrder&&!props.lockProject&&!props.initialProjectId&&!props.invoiceClientId)
 const body=ref(),options=ref([]),loading=ref(false),searching=ref(false),error=ref('')
-const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,class:'project-payment-dialog',
+const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,class:props.ledgerOnly?'project-payment-dialog ledger-compact-dialog':'project-payment-dialog',
   width:'min(1100px, calc(100vw - 32px))',top:'5vh',appendToBody:true,destroyOnClose:true,
   closeOnClickModal:false,beforeClose})
 const specialInvoiceWorkspace=ref(),originalInvoice=ref(null),invoiceStatement=ref(null)

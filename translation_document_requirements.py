@@ -110,6 +110,18 @@ def first_billing_period_month_expression(db):
         TranslationProjectDocuments.project_id==TranslationProject.id).correlate(TranslationProject).scalar_subquery()
 
 
+def effective_billing_period_month_expression(db):
+    """查账月份：已登记第二账期优先，否则第一账期；兼容旧版单一归属。"""
+    from sqlalchemy import literal,select,func,case
+    from models import TranslationProject
+    if not ready(db):return literal(None)
+    period=TranslationProjectDocuments.quotation_data['_billing_period']
+    first=period['billing_periods']['first']['month'].as_string()
+    second=period['billing_periods']['second']['month'].as_string()
+    month=case((first.isnot(None),func.coalesce(second,first)),else_=period['month'].as_string())
+    return select(month).where(TranslationProjectDocuments.project_id==TranslationProject.id).correlate(TranslationProject).scalar_subquery()
+
+
 def required_expression(db):
     """SQL 筛选与表单默认值一致：显式值优先，个人客户默认不需。"""
     from sqlalchemy import select,func,and_,or_,literal,case

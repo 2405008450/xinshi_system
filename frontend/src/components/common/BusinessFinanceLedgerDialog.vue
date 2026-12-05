@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" class="business-finance-ledger" width="min(1450px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
+  <DraggableFormDialog :model-value="modelValue" class="business-finance-ledger ledger-compact-dialog" width="min(1450px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="label+'查账追账'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"></DialogFieldSearchHeader></template>
     <div ref="body" v-loading="loading"><el-alert v-if="error" type="error" :title="error" :closable="false" />
       <el-tabs v-model="tab"><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
@@ -18,6 +18,7 @@
   <DraggableFormDialog :model-value="!!detail" title="客户简称／结算项目明细" width="min(1100px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="detail=null"><el-table :data="detail||[]" row-key="id" default-expand-all border max-height="500"><el-table-column type="index" label="序号" width="65" align="center" fixed="left"/><el-table-column prop="order_no" label="订单号" min-width="160" /><el-table-column prop="project_name" label="项目名称" min-width="250" /><el-table-column label="账单月份／账期" min-width="220"><template #default="{row}"><ProjectBillingPeriods :value="row" :module="module" :editable="canWrite" @saved="load"/></template></el-table-column><el-table-column label="说明" min-width="260"><template #default="{row}"><FinanceNoteCell :row="row" :module="module" /></template></el-table-column><el-table-column label="操作" width="230" fixed="right"><template #default="{row}"><el-button link @click="emit('price',row)">价格与付款</el-button><el-button link @click="emit('statement',row)">对账单</el-button><el-button link @click="emit('invoice',row)">开具</el-button></template></el-table-column><el-table-column label="项目金额" min-width="170"><template #default="{row}">{{money(row.billing_totals)}}</template></el-table-column></el-table><template #footer><el-button @click="detail=null">关闭</el-button></template></DraggableFormDialog>
 </template>
 <script setup>
+import '@/styles/financeLedger.css'
 import {financeClientShortName} from '@/utils/financeClientShortName'
 import FinanceAuditTable from './FinanceAuditTable.vue'
 import FinanceAuditStatistics from './FinanceAuditStatistics.vue'
