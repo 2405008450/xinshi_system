@@ -61,7 +61,13 @@ from field_filtering import ensure_filter_fields, ensure_filter_operators, parse
 
 router = APIRouter(prefix="/consultations", tags=["consultations"], dependencies=[Depends(require_module_access("consultations:read", "consultations:write"))])
 from consultation_follow_up import router as follow_up_router
+from consultation_project_link import (
+    attach_linked_project,
+    attach_linked_projects,
+    router as project_link_router,
+)
 router.include_router(follow_up_router)
+router.include_router(project_link_router)
 
 
 CONSULTATION_TEXT_FIELDS = {
@@ -837,23 +843,7 @@ def _send_confirmation_mail(
 
 
 def _attach_linked_project_ids(db: Session, consultation):
-    translation_project_id = db.query(TranslationProject.id).filter(
-        TranslationProject.consultation_id == consultation.id
-    ).scalar()
-    interpretation_project_id = db.query(InterpretationProject.id).filter(
-        InterpretationProject.consultation_id == consultation.id
-    ).scalar()
-    annotation_project_id = db.query(AnnotationProject.id).filter(
-        AnnotationProject.consultation_id == consultation.id
-    ).scalar()
-    recruitment_project_id = db.query(RecruitmentProject.id).filter(
-        RecruitmentProject.consultation_id == consultation.id
-    ).scalar()
-    consultation.translation_project_id = translation_project_id
-    consultation.interpretation_project_id = interpretation_project_id
-    consultation.annotation_project_id = annotation_project_id
-    consultation.recruitment_project_id = recruitment_project_id
-    return consultation
+    return attach_linked_project(db, consultation)
 
 
 @router.get('/translation-folder/tree',dependencies=[Depends(require_any_permission('consultations:write'))])
@@ -1143,7 +1133,7 @@ def read_consultation_page(
         follow_up_status=follow_up_status,
         field_filters=_field_filters(field_filters),
     )
-    items = get_consultations(db, skip=skip, limit=limit, **filters)
+    items = attach_linked_projects(db, get_consultations(db, skip=skip, limit=limit, **filters))
     return {
         "items": items,
         "total": resolve_page_total(
@@ -1172,7 +1162,7 @@ def read_consultations(
     field_filters: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
-    return get_consultations(
+    return attach_linked_projects(db, get_consultations(
         db, 
         skip=skip, 
         limit=limit,
@@ -1190,7 +1180,7 @@ def read_consultations(
         follow_up_person_id=follow_up_person_id,
         follow_up_status=follow_up_status,
         field_filters=_field_filters(field_filters),
-    )
+    ))
 
 
 @router.get("/work-report/pending")

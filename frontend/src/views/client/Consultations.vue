@@ -143,6 +143,44 @@
                 <el-descriptions-item label="咨询类型">
                   <span class="detail-value">{{ consultationTypeLabel(getDetailRow(row).consultation_type) }}</span>
                 </el-descriptions-item>
+                <el-descriptions-item v-if="isSupportedProjectType(getDetailRow(row).consultation_type) || getDetailRow(row).linked_project_id" label="关联项目" :span="2">
+                  <div class="linked-project-detail-cell">
+                    <template v-if="getDetailRow(row).linked_project_id">
+                      <el-button
+                        link
+                        type="primary"
+                        @click="openLinkedProject(getDetailRow(row))"
+                      >
+                        {{ getDetailRow(row).linked_project_order_no || '查看项目' }}
+                      </el-button>
+                      <span v-if="getDetailRow(row).linked_project_name" class="linked-project-detail-name">
+                        {{ getDetailRow(row).linked_project_name }}
+                      </span>
+                      <el-button
+                        v-if="canWrite && !deleteMode"
+                        link
+                        type="danger"
+                        size="small"
+                        :loading="linkingConsultationId === row.id"
+                        @click="handleUnlinkProject(getDetailRow(row))"
+                      >
+                        解除关联
+                      </el-button>
+                    </template>
+                    <template v-else>
+                      <span class="detail-value">未关联</span>
+                      <el-button
+                        v-if="canWrite && !deleteMode"
+                        link
+                        type="primary"
+                        size="small"
+                        @click="openLinkDialogForRow(getDetailRow(row))"
+                      >
+                        关联已有项目
+                      </el-button>
+                    </template>
+                  </div>
+                </el-descriptions-item>
                 <el-descriptions-item v-if="getDetailRow(row).failure_reason" label="未成交原因" :span="2">{{ failureReasonText(getDetailRow(row).failure_reason) }}</el-descriptions-item>
                 <el-descriptions-item label="处理方式">
                   <InlineTextField :model-value="getDetailRow(row).handling_method" :editable="canWrite && !deleteMode" label="处理方式" :maxlength="100" :save-field="(value) => saveConsultationTextField(row, 'handling_method', value)" @conflict="loadConsultationDetail(row.id, true)" />
@@ -342,6 +380,29 @@
           <span v-else-if="column.type === 'user'">{{ getUserName(row[column.key]) }}</span>
           <span v-else-if="column.key === 'consultation_method'">{{ consultationMethodDisplay(row) }}</span>
           <span v-else-if="column.key === 'consultation_type'">{{ consultationTypeLabel(row.consultation_type) }}</span>
+          <template v-else-if="column.key === 'linked_project_order_no'">
+            <el-button
+              v-if="row.linked_project_id"
+              link
+              type="primary"
+              class="linked-project-order-link"
+              :title="row.linked_project_name ? `${row.linked_project_order_no} · ${row.linked_project_name}` : row.linked_project_order_no"
+              @click.stop="openLinkedProject(row)"
+            >
+              {{ row.linked_project_order_no || '查看项目' }}
+            </el-button>
+            <el-button
+              v-else-if="canWrite && !deleteMode && isSupportedProjectType(row.consultation_type)"
+              link
+              type="primary"
+              size="small"
+              class="linked-project-bind-btn"
+              @click.stop="openLinkDialogForRow(row)"
+            >
+              关联已有项目
+            </el-button>
+            <span v-else>-</span>
+          </template>
           <span v-else>{{ row[column.key] ?? '-' }}</span>
         </template>
       </el-table-column>
@@ -553,6 +614,62 @@
             show-icon
             :closable="false"
           />
+
+          <div
+            v-if="isSupportedProjectType(form.consultation_type)"
+            class="consultation-existing-link-banner"
+            data-dialog-field-search-label="关联已有项目"
+            data-dialog-field-search-aliases="关联项目 绑定项目 补录关联"
+          >
+            <template v-if="currentFormLinkedProject">
+              <div class="consultation-existing-link-banner__info">
+                <el-tag type="success" size="small" effect="plain">已关联项目</el-tag>
+                <el-button link type="primary" @click="openLinkedProject(currentFormLinkedProject)">
+                  {{ currentFormLinkedProject.linked_project_order_no || '查看项目' }}
+                </el-button>
+                <span v-if="currentFormLinkedProject.linked_project_name" class="consultation-existing-link-banner__name">
+                  {{ currentFormLinkedProject.linked_project_name }}
+                </span>
+              </div>
+              <div class="consultation-existing-link-banner__actions">
+                <el-button link type="primary" size="small" @click="openLinkedProject(currentFormLinkedProject)">打开项目</el-button>
+                <el-button
+                  link
+                  type="danger"
+                  size="small"
+                  :loading="linkingConsultationId === form.id"
+                  @click="handleUnlinkProject(currentFormLinkedProject)"
+                >
+                  解除关联
+                </el-button>
+              </div>
+            </template>
+            <template v-else-if="pendingLinkProject">
+              <div class="consultation-existing-link-banner__info">
+                <el-tag type="warning" size="small" effect="plain">保存后关联</el-tag>
+                <strong>{{ pendingLinkProject.order_no }}</strong>
+                <span v-if="pendingLinkProject.project_name" class="consultation-existing-link-banner__name">
+                  {{ pendingLinkProject.project_name }}
+                </span>
+                <span class="consultation-existing-link-banner__hint">保存时将自动设为已确认并绑定该项目，不重复建单</span>
+              </div>
+              <div class="consultation-existing-link-banner__actions">
+                <el-button link type="primary" size="small" @click="applyProjectBackfill(pendingLinkProject)">回填基础信息</el-button>
+                <el-button link type="primary" size="small" @click="openLinkDialogForForm">更换项目</el-button>
+                <el-button link type="info" size="small" @click="pendingLinkProject = null">取消选择</el-button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="consultation-existing-link-banner__info">
+                <span class="consultation-existing-link-banner__hint">
+                  已在对应板块提前建好了项目？可直接关联已有项目，自动同步状态且避免重复建单。
+                </span>
+              </div>
+              <div class="consultation-existing-link-banner__actions">
+                <el-button type="primary" plain size="small" @click="openLinkDialogForForm">关联已有项目</el-button>
+              </div>
+            </template>
+          </div>
 
           <div
             v-if="isCoreFieldsRequiredProjectType(form.consultation_type)"
@@ -1140,6 +1257,41 @@
         />
       </template>
       <div ref="confirmationEditorRef" v-loading="confirmationPreviewLoading" class="confirmation-preview-body" data-auto-draft="off" :inert="confirmationSubmitting">
+        <div v-if="!confirmationPreview.existing_project_id" class="confirmation-mode-switch">
+          <el-radio-group v-model="confirmationActionMode" size="small">
+            <el-radio-button value="create">生成新项目</el-radio-button>
+            <el-radio-button value="link">关联已有项目（补录专用）</el-radio-button>
+          </el-radio-group>
+        </div>
+        <template v-if="confirmationActionMode === 'link' && !confirmationPreview.existing_project_id">
+          <el-alert
+            title="关联已有项目模式：将咨询状态更新为「已确认」并直接绑定到已创建的项目，不会重复建单、不会发送确认邮件或新建项目群。"
+            type="info"
+            :closable="false"
+            show-icon
+          />
+          <div class="confirmation-link-picker-card">
+            <template v-if="confirmationLinkedProject">
+              <div class="confirmation-link-picker-card__summary">
+                <el-tag type="success" size="small" effect="plain">已选项目</el-tag>
+                <strong>{{ confirmationLinkedProject.order_no }}</strong>
+                <span v-if="confirmationLinkedProject.project_name"> · {{ confirmationLinkedProject.project_name }}</span>
+                <span v-if="confirmationLinkedProject.client_short_name || confirmationLinkedProject.client_name">
+                  （{{ confirmationLinkedProject.client_short_name || confirmationLinkedProject.client_name }}）
+                </span>
+              </div>
+              <div class="confirmation-link-picker-card__actions">
+                <el-button type="primary" plain size="small" @click="openLinkDialogForConfirmation">更换项目</el-button>
+                <el-button link type="info" size="small" @click="confirmationLinkedProject = null">清除</el-button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="confirmation-link-picker-card__empty">尚未选择要关联的已有项目</div>
+              <el-button type="primary" plain @click="openLinkDialogForConfirmation">选择已有项目</el-button>
+            </template>
+          </div>
+        </template>
+        <template v-else>
         <CollapsibleHint><el-alert
           title="确认后将更新咨询状态并生成对应项目；可选择仅建项，或同时向内部用户发送邮件。邮件投递失败不会回滚已生成项目。"
           type="info"
@@ -1291,11 +1443,23 @@
           </el-form-item>
           <el-alert v-if="confirmationPreview.blocking_reasons?.length" :title="confirmationPreview.blocking_reasons.join('；')" type="error" :closable="false" show-icon />
         </AppForm>
+        </template>
       </div>
       <template #footer>
         <el-alert v-if="confirmationSubmitError" :title="confirmationSubmitError" :type="confirmationRecoveredProject ? 'warning' : 'error'" :closable="false" show-icon style="margin-bottom: 12px; text-align: left" />
         <el-button v-if="confirmationRecoveredProject" type="primary" @click="openRecoveredConfirmationProject">查看已生成项目</el-button>
         <el-button :disabled="confirmationSubmitting || confirmationImageUploading" @click="confirmationDialogVisible = false">取消</el-button>
+        <template v-if="confirmationActionMode === 'link' && !confirmationPreview.existing_project_id">
+          <el-button
+            type="primary"
+            :loading="confirmationSubmitting && confirmationSubmitAction === 'link-existing'"
+            :disabled="confirmationSubmitting || !confirmationLinkedProject"
+            @click="handleConfirmLinkExistingProject"
+          >
+            确认并关联所选项目
+          </el-button>
+        </template>
+        <template v-else>
         <el-button
           :loading="confirmationSubmitting && confirmationSubmitAction === 'project-only'"
           :disabled="confirmationSubmitting || confirmationImageUploading || confirmationPreviewLoading || !confirmationPreview.order_no"
@@ -1312,8 +1476,20 @@
           <el-button :loading="confirmationSubmitting&&confirmationSubmitAction==='chat'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.order_no" @click="handleConfirmConsultation(false,true)">确认建项并发送会话</el-button>
           <el-button type="primary" :loading="confirmationSubmitting&&confirmationSubmitAction==='chat-email'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.can_send||!confirmationForm.toUserIds.length" @click="handleConfirmConsultation(true,true)">确认建项并发送会话和邮件</el-button>
         </template>
+        </template>
       </template>
     </DraggableFormDialog>
+    <ConsultationLinkProjectDialog
+      v-model="linkProjectDialog.visible"
+      :consultation-type="linkProjectDialog.consultationType"
+      :client-id="linkProjectDialog.clientId"
+      :consultation-code="linkProjectDialog.consultationCode"
+      :confirm-text="linkProjectDialog.confirmText"
+      :submitting="linkProjectDialog.submitting"
+      :show-backfill-option="linkProjectDialog.mode === 'form'"
+      :default-backfill="!form.id"
+      @confirm="handleLinkProjectDialogConfirm"
+    />
     <DraggableFormDialog v-model="analysisVisible" title="新咨询数据分析" width="min(1280px, calc(100vw - 32px))" top="5vh" class="consultation-analysis-dialog" append-to-body destroy-on-close><DataAnalysis v-if="analysisVisible"/><template #footer><el-button @click="analysisVisible=false">关闭</el-button></template></DraggableFormDialog>
     <ConsultationFailureReasonDialog v-model="failureDialogVisible" :initial-value="failureInitialValue" @confirm="finishFailureReason" @cancel="finishFailureReason(null)" />
   </el-card>
@@ -1338,7 +1514,7 @@ const analysisVisible=ref(false)
 const props=defineProps({embedded:Boolean,myProjects:Boolean})
 import { managedProjectFilters } from "@/utils/managedProjectFilters"
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, defineAsyncComponent } from 'vue'
-import { useRouter, onBeforeRouteLeave } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import ConsultationWorkReportDialog from './components/ConsultationWorkReportDialog.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, CaretBottom, Plus } from '@element-plus/icons-vue'
@@ -1379,6 +1555,7 @@ import {
 } from '@/utils/consultationIntakeValidation'
 import InlineTextField from '@/components/common/InlineTextField.vue'
 import ConsultationTranslationOrders from '@/components/consultation/ConsultationTranslationOrders.vue'
+import ConsultationLinkProjectDialog from '@/components/consultation/ConsultationLinkProjectDialog.vue'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
 import {emptyTranslationDraft,consultationTranslationReady,temporaryTranslationNumber} from '@/utils/consultationTranslationDraft'
 import { hasPermission } from '@/utils/permission'
@@ -1387,6 +1564,7 @@ import { createEmptyWordCountMatrix, formatWordCountMatrix, normalizeWordCountMa
 import { PROJECT_LIST_COLUMN_WIDTHS } from '@/constants/projectListTable'
 import { countActiveFilters, createFilterModel, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 
+const route = useRoute()
 const router = useRouter()
 const failureDialogVisible = ref(false), failureInitialValue = ref(null)
 let failureResolver = null
@@ -1463,6 +1641,20 @@ const confirmationSubmitAction = ref('')
 const confirmationSubmitError = ref('')
 const confirmationRecoveredProject = ref(null)
 const confirmationChatAudience=ref([]),confirmationChatKey=ref('')
+const confirmationActionMode = ref('create')
+const confirmationLinkedProject = ref(null)
+const pendingLinkProject = ref(null)
+const linkingConsultationId = ref(null)
+const linkProjectDialog = reactive({
+  visible: false,
+  mode: 'row',
+  consultationId: null,
+  consultationType: '',
+  clientId: '',
+  consultationCode: '',
+  confirmText: '确认关联',
+  submitting: false,
+})
 const formSubmitting = ref(false)
 const editorLoading = ref(false)
 const createIdempotencyKey = ref('')
@@ -1528,6 +1720,7 @@ const consultationColumnOptions = [
   { key: 'consultation_time', label: '咨询时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
   { key: 'consultation_method', label: '咨询方式', width: 96 },
   { key: 'consultation_type', label: '咨询类型', width: 112 },
+  { key: 'linked_project_order_no', label: '关联项目', width: 148 },
   { key: 'client_source', label: '客户来源', width: 96 },
   { key: 'source_keyword', label: '来源关键词', minWidth: 116 },
   { key: 'handling_method', label: '处理方式', width: 96 },
@@ -1555,16 +1748,31 @@ const defaultVisibleColumnKeys = [
   'customer_service_id',
   'consultation_method',
   'consultation_type',
+  'linked_project_order_no',
 ]
-const legacyDefaultVisibleColumnKeys = [
-  'status',
-  'client_short_name',
-  'follow_up_person_id',
-  'consultation_time',
-  'client_source',
-  'source_keyword',
-  'consultation_method',
-  'consultation_type',
+const legacyDefaultVisibleColumnKeysList = [
+  [
+    'status',
+    'client_short_name',
+    'follow_up_person_id',
+    'consultation_time',
+    'client_source',
+    'source_keyword',
+    'consultation_method',
+    'consultation_type',
+  ],
+  [
+    'status',
+    'client_short_name',
+    'follow_up_person_id',
+    'consultation_time',
+    'client_source',
+    'source_keyword',
+    'handling_method',
+    'customer_service_id',
+    'consultation_method',
+    'consultation_type',
+  ],
 ]
 
 const loadVisibleColumnKeys = () => {
@@ -1573,8 +1781,10 @@ const loadVisibleColumnKeys = () => {
     if (!Array.isArray(savedKeys)) return [...defaultVisibleColumnKeys]
     const availableKeys = new Set(consultationColumnOptions.map((column) => column.key))
     const filteredKeys = savedKeys.filter((key) => availableKeys.has(key))
-    const usesLegacyDefault = filteredKeys.length === legacyDefaultVisibleColumnKeys.length
-      && filteredKeys.every((key, index) => key === legacyDefaultVisibleColumnKeys[index])
+    const usesLegacyDefault = legacyDefaultVisibleColumnKeysList.some(
+      (legacyKeys) => filteredKeys.length === legacyKeys.length
+        && filteredKeys.every((key, index) => key === legacyKeys[index])
+    )
     return usesLegacyDefault ? [...defaultVisibleColumnKeys] : filteredKeys
   } catch {
     localStorage.removeItem(CONSULTATION_COLUMNS_STORAGE_KEY)
@@ -1996,6 +2206,7 @@ const consultationIntakeType = (type) => isTranslationConsultationType(type)
   ? 'translation'
   : consultationTypeLabel(type)
 const handleConsultationTypeChange = (consultationType) => {
+  pendingLinkProject.value = null
   const nextType = consultationIntakeType(consultationType)
   switchConsultationIntake(form, form.project_intake_type, nextType, emptyProjectIntake)
   form.project_intake_type = nextType
@@ -2047,6 +2258,305 @@ const routeToProjectBoard = async (consultationType, projectId = null) => {
   } catch {
     ElMessage.warning('项目已生成，但项目页面打开失败，请稍后从项目列表进入')
     return false
+  }
+}
+
+const currentFormLinkedProject = computed(() => {
+  if (!form.id) return null
+  const row = detailCache[form.id] || tableData.value.find((item) => item.id === form.id)
+  return row?.linked_project_id ? row : null
+})
+
+const openLinkedProject = async (row) => {
+  if (!row?.linked_project_id) return
+  const targetType = row.linked_project_type || row.consultation_type
+  await routeToProjectBoard(targetType, row.linked_project_id)
+}
+
+const extractLinkErrorDetail = (error) => {
+  const raw = error?.response?.data?.detail ?? error?.detail ?? null
+  if (raw && typeof raw === 'object') return raw
+  return null
+}
+
+const executeLinkWithClientMismatchConfirm = async (submitter) => {
+  try {
+    return await submitter(false)
+  } catch (error) {
+    const detail = extractLinkErrorDetail(error)
+    if (detail?.code === 'CLIENT_MISMATCH') {
+      try {
+        await ElMessageBox.confirm(
+          detail.message || '当前咨询客户与所选项目客户不一致，确认仍要关联吗？',
+          '客户不一致确认',
+          {
+            type: 'warning',
+            confirmButtonText: '仍要关联',
+            cancelButtonText: '取消',
+          }
+        )
+      } catch {
+        return null
+      }
+      return await submitter(true)
+    }
+    throw error
+  }
+}
+
+const applyProjectBackfill = (project) => {
+  const backfill = project?.backfill || {}
+  let changed = false
+
+  if (!form.client_id && backfill.client_id) {
+    form.client_id = backfill.client_id
+    if (backfill.client_code) form.client_code = backfill.client_code
+    if (backfill.client_name) form.client_name = backfill.client_name
+    if (backfill.client_short_name) form.client_short_name = backfill.client_short_name
+    if (!form.manager_contact && backfill.manager_contact) form.manager_contact = backfill.manager_contact
+    if (backfill.sub_client_id) form.sub_client_id = backfill.sub_client_id
+    void loadSubClients(form.client_id)
+    changed = true
+  } else {
+    if (!form.client_name && backfill.client_name) {
+      form.client_name = backfill.client_name
+      changed = true
+    }
+    if (!form.client_short_name && backfill.client_short_name) {
+      form.client_short_name = backfill.client_short_name
+      changed = true
+    }
+    if (!form.manager_contact && backfill.manager_contact) {
+      form.manager_contact = backfill.manager_contact
+      changed = true
+    }
+  }
+
+  if (!form.contact_name && backfill.contact_name) {
+    form.contact_name = backfill.contact_name
+    changed = true
+  }
+  if (!form.customer_order_no && backfill.customer_order_no) {
+    form.customer_order_no = backfill.customer_order_no
+    changed = true
+  }
+  if (!form.project_name && backfill.project_name) {
+    form.project_name = backfill.project_name
+    changed = true
+  }
+  if (!form.consultation_description && backfill.consultation_description) {
+    form.consultation_description = backfill.consultation_description
+    changed = true
+  }
+  if (!form.remarks && backfill.remarks) {
+    form.remarks = backfill.remarks
+    changed = true
+  }
+
+  if (project?.project_type === 'translation' && backfill.translation_intake && form.project_intake) {
+    const intake = backfill.translation_intake
+    const stringFields = [
+      'service_content',
+      'language_pair',
+      'customer_deadline_time',
+      'file_type_secondary',
+      'project_contract_type',
+      'project_contract_status',
+      'quotation_status',
+      'quotation_path',
+      'customer_requirement_professional',
+      'customer_requirement_special',
+    ]
+    for (const key of stringFields) {
+      if (!form.project_intake[key] && intake[key]) {
+        form.project_intake[key] = intake[key]
+        changed = true
+      }
+    }
+    if (intake.quotation_required && !form.project_intake.quotation_required) {
+      form.project_intake.quotation_required = true
+      changed = true
+    }
+  }
+
+  if (changed) {
+    ElMessage.success('已从所选项目回填空白的基础信息')
+  } else {
+    ElMessage.info('当前表单字段均已填写，未覆盖现有内容')
+  }
+}
+
+const openLinkDialogForRow = (row) => {
+  if (!row?.id || !isSupportedProjectType(row.consultation_type)) return
+  Object.assign(linkProjectDialog, {
+    visible: true,
+    mode: 'row',
+    consultationId: row.id,
+    consultationType: row.consultation_type,
+    clientId: row.client_id || '',
+    consultationCode: row.consultation_code || '',
+    confirmText: '确认关联',
+    submitting: false,
+  })
+}
+
+const openLinkDialogForForm = () => {
+  if (!isSupportedProjectType(form.consultation_type)) {
+    ElMessage.warning('请先选择笔译、口译、标注或招聘咨询类型')
+    return
+  }
+  Object.assign(linkProjectDialog, {
+    visible: true,
+    mode: 'form',
+    consultationId: form.id || null,
+    consultationType: form.consultation_type,
+    clientId: form.client_id || '',
+    consultationCode: form.consultation_code || '',
+    confirmText: '选定该项目',
+    submitting: false,
+  })
+}
+
+const openLinkDialogForConfirmation = () => {
+  const sourceType = confirmationContext.consultationPayload?.consultation_type
+    || confirmationContext.row?.consultation_type
+    || confirmationPreview.project_type
+  const sourceClientId = confirmationContext.consultationPayload?.client_id
+    || confirmationContext.row?.client_id
+    || ''
+  const sourceCode = confirmationContext.row?.consultation_code || form.consultation_code || ''
+  Object.assign(linkProjectDialog, {
+    visible: true,
+    mode: 'confirmation',
+    consultationId: confirmationContext.consultationId || null,
+    consultationType: sourceType || '',
+    clientId: sourceClientId || '',
+    consultationCode: sourceCode,
+    confirmText: '选定该项目',
+    submitting: false,
+  })
+}
+
+const handleLinkProjectDialogConfirm = async ({ project, applyBackfill }) => {
+  if (!project) return
+  if (linkProjectDialog.mode === 'form') {
+    pendingLinkProject.value = project
+    linkProjectDialog.visible = false
+    if (applyBackfill) applyProjectBackfill(project)
+    return
+  }
+  if (linkProjectDialog.mode === 'confirmation') {
+    confirmationLinkedProject.value = project
+    linkProjectDialog.visible = false
+    return
+  }
+  if (linkProjectDialog.mode === 'row' && linkProjectDialog.consultationId) {
+    linkProjectDialog.submitting = true
+    try {
+      const result = await executeLinkWithClientMismatchConfirm((confirmMismatch) => (
+        consultationApi.linkExistingProject(linkProjectDialog.consultationId, {
+          project_type: project.project_type,
+          project_id: project.project_id,
+          confirm_client_mismatch: confirmMismatch,
+          mark_confirmed: true,
+        })
+      ))
+      if (!result) return
+      delete detailCache[linkProjectDialog.consultationId]
+      linkProjectDialog.visible = false
+      ElMessage.success(`已关联项目 ${result.order_no}`)
+      await fetchData()
+    } catch (error) {
+      const detail = extractLinkErrorDetail(error)
+      ElMessage.error(detail?.message || error?.detail || error?.message || '关联项目失败')
+    } finally {
+      linkProjectDialog.submitting = false
+    }
+  }
+}
+
+const handleUnlinkProject = async (row) => {
+  if (!row?.id || !row?.linked_project_id || linkingConsultationId.value === row.id) return
+  const orderLabel = row.linked_project_order_no ? `（${row.linked_project_order_no}）` : ''
+  try {
+    await ElMessageBox.confirm(
+      `确定解除该咨询与项目${orderLabel}的关联吗？解除后不会删除项目本身，后续可重新关联其他项目。`,
+      '解除项目关联',
+      { type: 'warning', confirmButtonText: '确认解除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  linkingConsultationId.value = row.id
+  try {
+    const updated = await consultationApi.unlinkExistingProject(row.id)
+    detailCache[row.id] = updated
+    ElMessage.success('已解除项目关联')
+    await fetchData()
+  } catch (error) {
+    ElMessage.error(error?.detail || error?.message || '解除关联失败')
+  } finally {
+    linkingConsultationId.value = null
+  }
+}
+
+const handleConfirmLinkExistingProject = async () => {
+  if (confirmationSubmitting.value || !confirmationLinkedProject.value) return
+  confirmationSubmitError.value = ''
+  confirmationSubmitAction.value = 'link-existing'
+  confirmationSubmitting.value = true
+  try {
+    const project = confirmationLinkedProject.value
+    const result = await executeLinkWithClientMismatchConfirm((confirmMismatch) => {
+      if (confirmationContext.mode === 'create') {
+        return consultationApi.createAndLinkConsultation(
+          {
+            consultation: confirmationContext.consultationPayload,
+            project_type: project.project_type,
+            project_id: project.project_id,
+            confirm_client_mismatch: confirmMismatch,
+          },
+          createIdempotencyKey.value,
+        )
+      }
+      return consultationApi.updateAndLinkConsultation(confirmationContext.consultationId, {
+        consultation: confirmationContext.consultationPayload || null,
+        project_type: project.project_type,
+        project_id: project.project_id,
+        confirm_client_mismatch: confirmMismatch,
+      })
+    })
+    if (!result) return
+
+    if (confirmationContext.consultationId) {
+      delete detailCache[confirmationContext.consultationId]
+    }
+    confirmationDialogVisible.value = false
+    clearDraft()
+    ElMessage.success(`咨询已确认并关联项目 ${result.order_no}`)
+
+    if (confirmationContext.mode === 'create' && result.consultation?.id) {
+      pendingWorkReportId.value = result.consultation.id
+      dialogVisible.value = false
+      await fetchData()
+      return
+    }
+    if (confirmationContext.continueCreate) {
+      resetForm()
+      await beginDraft('create')
+      await fetchData()
+      await nextTick()
+      resetConsultationDialogScroll()
+    } else {
+      dialogVisible.value = false
+      await fetchData()
+    }
+  } catch (error) {
+    const detail = extractLinkErrorDetail(error)
+    confirmationSubmitError.value = detail?.message || error?.detail || error?.message || '关联已有项目失败'
+  } finally {
+    confirmationSubmitting.value = false
+    confirmationSubmitAction.value = ''
   }
 }
 const confirmationTypeLabel = computed(() => {
@@ -2836,12 +3346,13 @@ const handleSubmit = async (continueCreate = false) => {
   formSubmitting.value = true
 
   try {
-    if (isTranslationConsultationType(form.consultation_type) && translationOrdersRef.value?.prepareSubmit?.() === false) {
+    const hasPendingLink = !!pendingLinkProject.value
+    if (!hasPendingLink && isTranslationConsultationType(form.consultation_type) && translationOrdersRef.value?.prepareSubmit?.() === false) {
       ElMessage.warning('临时订单尚未准备完成，请检查工作量统计后重试')
       return
     }
     await nextTick()
-    if (form.status === CONFIRMED_CONSULTATION_STATUS && isTranslationConsultationType(form.consultation_type) && !detailCache[form.id]?.translation_project_id) {
+    if (!hasPendingLink && form.status === CONFIRMED_CONSULTATION_STATUS && isTranslationConsultationType(form.consultation_type) && !detailCache[form.id]?.translation_project_id) {
       const problem = consultationTranslationReady(form.project_intake)
       if (problem) {
         await ElMessageBox.alert(problem, '建项准备', { type: 'warning', confirmButtonText: '返回填写' }).catch(() => {})
@@ -2863,6 +3374,51 @@ const handleSubmit = async (continueCreate = false) => {
       const payload = buildPayload()
       const isUpdate = !!form.id
       const shouldContinueCreate = continueCreate === true && !isUpdate
+
+      if (hasPendingLink) {
+        const selected = pendingLinkProject.value
+        const linked = await executeLinkWithClientMismatchConfirm((confirmMismatch) => {
+          if (isUpdate) {
+            return consultationApi.updateAndLinkConsultation(form.id, {
+              consultation: payload,
+              project_type: selected.project_type,
+              project_id: selected.project_id,
+              confirm_client_mismatch: confirmMismatch,
+            })
+          }
+          return consultationApi.createAndLinkConsultation(
+            {
+              consultation: payload,
+              project_type: selected.project_type,
+              project_id: selected.project_id,
+              confirm_client_mismatch: confirmMismatch,
+            },
+            createIdempotencyKey.value,
+          )
+        })
+        if (!linked) return
+        if (isUpdate) delete detailCache[form.id]
+        pendingLinkProject.value = null
+        clearDraft()
+        ElMessage.success(`保存成功，已关联项目 ${linked.order_no}`)
+        if (!isUpdate && linked.consultation?.id) {
+          pendingWorkReportId.value = linked.consultation.id
+          dialogVisible.value = false
+          await fetchData()
+          return
+        }
+        if (shouldContinueCreate) {
+          resetForm()
+          await beginDraft('create')
+          await fetchData()
+          await nextTick()
+          resetConsultationDialogScroll()
+        } else {
+          dialogVisible.value = false
+          await fetchData()
+        }
+        return
+      }
       // 记录提交前咨询的旧状态（用于判断是否首次变为已确认）
       const prevStatus = isUpdate
         ? (detailCache[form.id]?.status ?? tableData.value.find((r) => r.id === form.id)?.status)
@@ -3153,6 +3709,8 @@ const openMailProfile = () => {
 }
 
 const openConfirmationDialog = async ({ mode, consultationId, consultationPayload, row, previewSource, continueCreate = false }) => {
+  confirmationActionMode.value = 'create'
+  confirmationLinkedProject.value = null
   if(isTranslationConsultationType(previewSource?.consultation_type)){
     if(mode==='inline'&&consultationId){previewSource=await consultationApi.getConsultation(consultationId);row=previewSource}
     const problem=previewSource?.translation_project_id?'':consultationTranslationReady(previewSource?.project_intake)
@@ -3436,6 +3994,7 @@ const resetConfirmationDraft = () => {
 
 const resetForm = () => {
   Object.assign(form, defaultForm())
+  pendingLinkProject.value = null
   createIdempotencyKey.value = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
   formRef.value?.clearValidate()
 }
@@ -3477,10 +4036,24 @@ const handleGlobalKeydown = (event) => {
 }
 
 onMounted(async () => {
+  const queryKeyword = typeof route.query?.keyword === 'string' ? route.query.keyword.trim() : ''
+  if (queryKeyword) searchForm.keyword = queryKeyword
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('beforeunload', pendingBeforeUnload)
   await Promise.allSettled([fetchData(), loadUsers(), loadLanguages(), restorePendingWorkReport()])
 })
+
+watch(
+  () => route.query?.keyword,
+  (nextKeyword) => {
+    const trimmed = typeof nextKeyword === 'string' ? nextKeyword.trim() : ''
+    if (trimmed && trimmed !== searchForm.keyword) {
+      searchForm.keyword = trimmed
+      pagination.page = 1
+      fetchData()
+    }
+  }
+)
 
 onBeforeUnmount(() => {
   finishFailureReason(null)
@@ -4039,4 +4612,105 @@ onBeforeUnmount(() => {
 
 <style>.consultation-analysis-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.consultation-analysis-dialog .el-dialog__header,.consultation-analysis-dialog .el-dialog__footer{flex-shrink:0}.consultation-analysis-dialog .el-dialog__body{flex:1;min-height:0;overflow:auto}.consultation-analysis-dialog .el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}</style>
 
-<style scoped>.consultation-follow-up-hint{margin:6px 0 10px;font-size:12px;color:#64748b}</style>
+<style scoped>
+.consultation-follow-up-hint{margin:6px 0 10px;font-size:12px;color:#64748b}
+
+.linked-project-detail-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.linked-project-detail-name {
+  color: #475569;
+  font-size: 13px;
+}
+
+.linked-project-order-link {
+  font-weight: 600;
+  padding: 0;
+}
+
+.linked-project-bind-btn {
+  padding: 0;
+  font-size: 12px;
+}
+
+.consultation-existing-link-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+}
+
+.consultation-existing-link-banner__info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #334155;
+}
+
+.consultation-existing-link-banner__name {
+  color: #475569;
+}
+
+.consultation-existing-link-banner__hint {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.consultation-existing-link-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.confirmation-mode-switch {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+
+.confirmation-link-picker-card {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.confirmation-link-picker-card__summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.confirmation-link-picker-card__empty {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.confirmation-link-picker-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+</style>

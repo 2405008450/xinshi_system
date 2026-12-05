@@ -128,6 +128,13 @@
         ><template #tools><ProjectDateAdjustment kind="recruitment" :model="form" :disabled="!canWrite || saving" @adjusted="form.id && fetchData()" /></template></DialogFieldSearchHeader>
       </template>
       <div ref="editorBodyRef" class="editor-body unified-editor-body">
+        <ProjectConsultationLinkBar
+          v-if="form.id"
+          project-type="recruitment"
+          :project-id="form.id"
+          @linked="fetchData()"
+          @unlinked="fetchData()"
+        />
         <AppForm number-scope="recruitment" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="editorVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="124px" class="recruitment-form">
           <div class="form-section unified-form-section project-key-fields unified-key-fields"><div class="project-key-fields__header unified-section-header"><div><h3>关键必填信息</h3><p>请优先完成以下内容，再补充其余项目资料。</p></div><el-tag type="danger" effect="plain">请完成必填项</el-tag></div>
             <el-row :gutter="16" class="project-client-identity-row"><el-col :xs="24" :md="8"><el-form-item label="客户简称" show-sub-client prop="clientShortName" data-field-key="clientShortName">
@@ -406,6 +413,7 @@ import InternalProjectRolesForm from '@/components/common/InternalProjectRolesFo
 import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue'
 import { PROJECT_LIST_COLUMN_WIDTHS } from '@/constants/projectListTable'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
+import ProjectConsultationLinkBar from '@/components/consultation/ProjectConsultationLinkBar.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import GeneratedProjectNameInput from '@/components/common/GeneratedProjectNameInput.vue'

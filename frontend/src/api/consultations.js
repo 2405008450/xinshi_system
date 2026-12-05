@@ -61,6 +61,40 @@ export const updateConfirmedConsultation = (id, consultation, confirmation, conf
   return api.post(`/consultations/${id}/confirm`, { consultation, confirmation }, { timeout: 180000, ...config })
 }
 
+export const getLinkableProjects = (params, config = {}) => {
+  return api.get('/consultations/linkable-projects', { ...config, params })
+}
+
+export const linkExistingProject = (id, data) => {
+  return api.post(`/consultations/${id}/link-project`, data)
+}
+
+export const unlinkExistingProject = (id) => {
+  return api.delete(`/consultations/${id}/link-project`)
+}
+
+export const createAndLinkConsultation = (data, idempotencyKey) => {
+  return api.post('/consultations/confirm-link', data, {
+    headers: idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : undefined,
+  })
+}
+
+export const updateAndLinkConsultation = (id, data) => {
+  return api.post(`/consultations/${id}/confirm-link`, data)
+}
+
+export const getProjectConsultationLink = (projectType, projectId, config = {}) => {
+  return api.get(`/consultations/project-link/${projectType}/${projectId}`, config)
+}
+
+export const getLinkableConsultations = (params, config = {}) => {
+  return api.get('/consultations/linkable-consultations', { ...config, params })
+}
+
+export const quickCreateConsultationForProject = (projectType, projectId, data) => {
+  return api.post(`/consultations/project-link/${projectType}/${projectId}/quick-create`, data)
+}
+
 // 网络中断不代表事务失败；只读核对已落库的项目，绝不自动重发建项或消息。
 export const findSavedConfirmation = async (id, code) => {
   if (id) return getConsultation(id)
