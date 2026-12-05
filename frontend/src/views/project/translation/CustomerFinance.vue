@@ -269,7 +269,7 @@
               <el-radio-group :model-value="editor.paymentMethod" aria-label="结算模式" class="finance-payment-methods" @update:model-value="changeEditorSettlementMode">
                 <div v-for="method in paymentMethods" :key="method.value" :data-dialog-field-search-label="method.label">
                   <el-radio :value="method.value" :disabled="settlementModeDisabled(editor,method.value)">{{method.label}}</el-radio>
-                  <CollapsibleHint><p class="finance-payment-method-hint">{{method.hint}}</p></CollapsibleHint>
+                  <p class="finance-payment-method-hint">{{method.hint}}</p>
                 </div>
               </el-radio-group>
               <div v-if="editor.clientId && editor.paymentMethod!=='sub_client'">

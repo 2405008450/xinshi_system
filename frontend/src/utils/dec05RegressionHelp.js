@@ -1,7 +1,7 @@
 const shot=(name,caption)=>({src:'/help/20261205/'+name+'.png',alt:caption,caption:caption+'（实际组件、演示数据）'})
-export const financialWindowControlsHelp={id:'finance-display-window-controls',group:'对账与结算',title:'显示设置与结算模式说明',images:[shot('statement-display-window-controls','客户显示设置的标题栏与窗口控制'),shot('finance-settlement-hint','展开结算模式说明核对适用范围')],paragraphs:[
+export const financialWindowControlsHelp={id:'finance-display-window-controls',group:'对账与结算',title:'显示设置与结算模式说明',images:[shot('statement-display-window-controls','客户显示设置的标题栏与窗口控制'),...['translation','interpretation','annotation','recruitment'].map((module,index)=>shot('settlement-hints-visible-'+module,['笔译','口译','标注','招聘'][index]+'价格与付款：四种结算模式说明直接显示'))],paragraphs:[
  '在当前客户内点击显示设置。拖动顶部标题栏可调整位置，右上角可最小化、最大化或关闭；重新打开恢复预设位置。客户名称、单据信息、栏目和金额位数继续只影响当前客户。',
- '价格与付款中的结算模式旁提供折叠说明，默认收起；点击操作提示可展开，核对逐笔、多单、子客户及特殊结算的含义。关闭说明不修改当前选择。口译、标注和招聘采用相同的说明组件。',
+ '四类项目的价格与付款窗口中，逐笔独立结算、多单合并结算、子客户合并结算和特殊结算的说明直接显示在对应选项下方，无需点击操作提示展开。子客户未关联时仍按原规则禁用该选项，说明保持可见。',
 ]}
 export const chatRecoveryWindowHelp={id:'chat-recovery-window-controls',group:'会话与提醒',title:'多翻译方向及返回前台后的消息刷新',images:[shot('chat-direction-window-controls','在全部翻译方向窗口查看多方向并关闭')],paragraphs:[
  '笔译会话标题显示首个翻译方向；点击后方的数量可打开全部翻译方向。窗口顶部有标题和关闭按钮，也可拖动、最小化或最大化，不改变项目资料。',

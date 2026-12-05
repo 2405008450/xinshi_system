@@ -7,7 +7,7 @@
           <ReadonlyField v-if="project.billed_by_parent" :model-value="'随母订单：'+modes[project.effective_settlement_mode||project.settlement_mode]" source="auto"/><el-radio-group v-else v-model="model.settlement.payment_method" class="finance-payment-methods" aria-label="结算模式">
             <div v-for="(label,key) in modes" :key="key" :data-dialog-field-search-label="label">
               <el-radio :value="key" :disabled="key==='sub_client'&&!project.sub_client_id">{{label}}</el-radio>
-              <CollapsibleHint><small>{{modeHints[key]}}</small></CollapsibleHint>
+              <small>{{modeHints[key]}}</small>
             </div>
           </el-radio-group>
         </section>
@@ -94,7 +94,6 @@
 <script setup>
 import {additionalFeeLines} from '@/utils/additionalServiceFees'
 import AdditionalServicePrices from './AdditionalServicePrices.vue'
-import CollapsibleHint from './CollapsibleHint.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'

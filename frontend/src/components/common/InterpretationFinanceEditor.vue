@@ -26,7 +26,7 @@
                 <el-radio-group v-model="draft.settlement.payment_method" aria-label="结算模式" class="interpretation-settlement-options">
                   <div v-for="(label,mode) in settlementModeLabels" :key="mode">
                     <el-radio :value="mode" :disabled="mode==='sub_client'&&!context.sub_client_id">{{label}}</el-radio>
-                    <CollapsibleHint><p>{{settlementHints[mode]}}</p></CollapsibleHint>
+                    <p>{{settlementHints[mode]}}</p>
                   </div>
                 </el-radio-group>
               </el-form-item>
@@ -105,7 +105,6 @@
   </span>
 </template>
 <script setup>
-import CollapsibleHint from './CollapsibleHint.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'
