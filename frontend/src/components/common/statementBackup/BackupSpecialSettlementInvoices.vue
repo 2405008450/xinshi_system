@@ -45,13 +45,15 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total,prev,pager,next" @current-change="load" />
+    <el-pagination :page-sizes="[10,20,50]" v-model:current-page="page" v-model:page-size="unifiedPageSize" @size-change="page=1;load()" :total="total" layout="sizes, total,prev,pager,next" @current-change="load" />
     <ProjectInvoiceDialog v-if="original" :model-value="true" :context="{projectId:original.rootId,orderId:original.id,order:original}"
       readonly @update:model-value="original=null" />
   </section>
 </template>
 
 <script setup>
+const unifiedPageSize=paginationRef(20)
+import {ref as paginationRef} from 'vue'
 import { useFilterSession, useFilterSessionReset } from '@/composables/useFilterSession'
 const resetRememberedFilters = useFilterSessionReset("components/common/statementBackup/BackupSpecialSettlementInvoices.vue")
 
@@ -88,7 +90,7 @@ async function load(){
     const data=await getCustomerFinancePage({...props.managerQuery,settlement_scope:'special',special_invoice_tracking:true,
       invoice_status:filters.status||undefined,billing_month:filters.month||undefined,period_number:filters.period,
       keyword:filters.keyword.trim()||undefined,client_ids:props.clientId?[props.clientId]:undefined,
-      special_invoice_project_id:props.projectId||undefined,skip:(page.value-1)*20,limit:20},{signal:request.signal})
+      special_invoice_project_id:props.projectId||undefined,skip:(page.value-1)*unifiedPageSize.value,limit:unifiedPageSize.value},{signal:request.signal})
     if(!request.signal.aborted){
       rows.value=data.items||[]
       total.value=data.total||0

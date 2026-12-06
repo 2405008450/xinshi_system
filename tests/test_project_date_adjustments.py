@@ -132,3 +132,83 @@ def test_draft_creation_records_each_reason_with_server_identity_and_validates_f
     row.order_no='TP-261119-001'
     with pytest.raises(HTTPException):service.record_draft_adjustments(db,row,'translation',actor.id)
     db.rollback()
+
+
+@pytest.mark.parametrize('kind', PROJECTS)
+def test_manual_sequence_keeps_project_date_and_audits_change(db, kind):
+    actor, row = seed(db, kind)
+    old = row.order_no
+    result = service.adjust(db, kind, row.id, None, '核对订单流水号', old, row.updated_at, actor, sequence=17)
+    db.commit()
+    assert result['order_no'] == old[:-3] + '017'
+    assert service.order_date(result['order_no']) == date(2026, 12, 3)
+    assert row.email_subject_preview.startswith(result['order_no'])
+    assert not service.history(db, kind, row.id)['items']
+    record = service.history(db, kind, row.id, source=service.NUMBER_SOURCE)['items'][0]
+    assert record['previous_order_no'] == old and record['actor_name'] == '自动操作人'
+    assert db.query(BusinessNumberLease).filter_by(number=old, state='used').count() == 1
+    assert db.query(BusinessNumberLease).filter_by(number=result['order_no'], state='used').count() == 1
+
+
+@pytest.mark.parametrize('state', ['active', 'used'])
+def test_manual_sequence_rejects_live_or_historically_used_number(db, state):
+    from datetime import timedelta
+    actor, row = seed(db, 'translation')
+    target = 'TP-261203-017'
+    db.add(BusinessNumberLease(id=uuid4(), owner_id=actor.id, window_id=uuid4(), scope='translation', number=target, state=state, expires_at=now()+timedelta(minutes=15)))
+    db.commit()
+    with pytest.raises(HTTPException) as error:
+        service.adjust(db, 'translation', row.id, None, '不能抢号', row.order_no, row.updated_at, actor, sequence=17)
+    assert error.value.status_code == 409
+    db.rollback()
+    assert row.order_no == 'TP-261203-001'
+
+
+@pytest.mark.parametrize('kind', ['translation', 'annotation'])
+def test_manual_sequence_updates_descendant_suffixes(db, kind):
+    actor, row = seed(db, kind)
+    old = row.order_no
+    if kind == 'translation':
+        child = Child(id=uuid4(), parent_project_id=row.id, sub_order_no=old+'.001.002')
+    else:
+        child = PROJECTS[kind](id=uuid4(), parent_project_id=row.id, order_no=old+'.001.002', updated_at=now().replace(tzinfo=None))
+    db.add(child); db.commit()
+    result = service.adjust(db, kind, row.id, None, '母订单流水号修正', old, row.updated_at, actor, sequence=19)
+    db.commit()
+    assert (child.sub_order_no if kind == 'translation' else child.order_no) == result['order_no']+'.001.002'
+
+
+def test_new_project_sequence_rotates_lease_and_old_window_cannot_overwrite(db):
+    from datetime import timedelta
+    actor, row = seed(db, 'interpretation')
+    lease = BusinessNumberLease(id=uuid4(), owner_id=actor.id, window_id=uuid4(), scope='interpretation', number='IP-261203-002', state='active', expires_at=now()+timedelta(minutes=15))
+    db.add(lease); db.commit()
+    old_token = lease.id
+    result = service.reserve_sequence(db, old_token, 23, lease.number, actor)
+    db.commit()
+    assert result['number'] == 'IP-261203-023'
+    assert lease.state == 'released'
+    with pytest.raises(HTTPException):
+        service.reserve_sequence(db, old_token, 24, 'IP-261203-002', actor)
+    db.rollback()
+    db.info.update(number_tokens=json.dumps([result['token']]), number_actor=actor.id)
+    assert allocate(db, 'interpretation', 'IP-261203-', 1) == result['number']
+
+
+def test_new_sequence_audit_rejects_mismatch_and_records_server_identity(db):
+    actor, row = seed(db, 'translation')
+    row.order_no = 'TP-261203-017'
+    db.info['project_date_adjustments'] = json.dumps([dict(from_date='2026-12-03', to_date='2026-12-03', adjustment_type='sequence', previous_order_no='TP-261203-001', order_no=row.order_no, reason='指定流水号', actor_name='伪造')])
+    service.record_draft_adjustments(db, row, 'translation', actor.id); db.commit()
+    record = service.history(db, 'translation', row.id, source=service.NUMBER_SOURCE)['items'][0]
+    assert record['actor_name'] == '自动操作人' and record['order_no'] == row.order_no
+    row.order_no = 'TP-261203-018'
+    with pytest.raises(HTTPException):
+        service.record_draft_adjustments(db, row, 'translation', actor.id)
+    db.rollback()
+
+
+@pytest.mark.parametrize('value', [0, -1, 1.2, True, 1000000])
+def test_invalid_sequence_values_are_rejected(value):
+    with pytest.raises(HTTPException):
+        service.sequence_number('TP-261203-001', value)

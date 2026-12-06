@@ -26,7 +26,7 @@
                 <el-radio-group v-model="draft.settlement.payment_method" aria-label="结算模式" class="interpretation-settlement-options">
                   <div v-for="(label,mode) in settlementModeLabels" :key="mode">
                     <el-radio :value="mode" :disabled="mode==='sub_client'&&!context.sub_client_id">{{label}}</el-radio>
-                    <CollapsibleHint><p>{{settlementHints[mode]}}</p></CollapsibleHint>
+                    <p>{{settlementHints[mode]}}</p>
                   </div>
                 </el-radio-group>
               </el-form-item>
@@ -51,7 +51,7 @@
               <h3>客户结算设置</h3>
               <FinanceSubjectSelect v-if="scope==='project'" v-model="draft.settlement.statement_subject_key" :special="draft.settlement.payment_method==='special'" /><TranslationDocumentRequirements module="interpretation" :model-value="documentModel" editable-invoice @update:model-value="updateDocuments" @customer-settings="customerSettingsVisible=true" @quotation="quotationVisible=true" @statement="statementVisible=true" @invoice="invoiceVisible=true" />
               <SubClientFinancePreferences v-if="context.sub_client_id&&targetId" module="interpretation" :sub-client-id="context.sub_client_id" :month="draft.settlement.billing_month||context.billing_month" :period="draft.settlement.period_number" :can-write="settingsWritable">
-                <template #document-action="{kind}"><el-button v-if="kind==='quotation'&&draft.settlement.quotation_required" link @click="quotationVisible=true">打开报价单</el-button><el-button v-if="kind==='statement'&&draft.settlement.statement_required" link @click="statementVisible=true">打开对账单</el-button><el-button v-if="kind==='invoice'&&documentModel.invoiceRequired" link @click="invoiceVisible=true">发票</el-button></template>
+                <template #document-action="{kind}"><el-button v-if="kind==='quotation'&&draft.settlement.quotation_required" link @click="quotationVisible=true">打开报价单</el-button><el-button v-if="kind==='statement'&&draft.settlement.statement_required" link @click="statementVisible=true">打开对账单</el-button><el-button v-if="kind==='invoice'&&documentModel.invoiceRequired" link @click="invoiceVisible=true">开具</el-button></template>
                 <template #settings-link><el-button link @click="customerSettingsVisible=true">客户管理 · 子客户结算设置</el-button><small>修改后自动同步</small></template>
               </SubClientFinancePreferences>
               <ProjectBillingPeriods :value="context" module="interpretation"/>
@@ -66,7 +66,7 @@
             </template>
           </InterpretationFinanceFields>
           <template v-if="scope==='project'">
-            <InterpretationSettlementAmounts v-model="draft" />
+            <AdditionalServicePrices v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="!canWrite"/><InterpretationSettlementAmounts v-model="draft" />
             <InterpretationPaymentRegistration v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
             <p v-else class="finance-region">请在 <el-button link type="primary" :disabled="!targetId||deferSave||signature()!==original" @click="statementVisible=true">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 查看结算情况和登记付款。请先保存收费修改，再打开对应对账单。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
@@ -105,13 +105,13 @@
   </span>
 </template>
 <script setup>
-import CollapsibleHint from './CollapsibleHint.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'
 import FinanceSubjectSelect from './FinanceSubjectSelect.vue'
 import {notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
 import CustomerQuotationDialog from './CustomerQuotationDialog.vue'
+import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import TranslationDocumentRequirements from './TranslationDocumentRequirements.vue'
 import SubClientFinancePreferences from './SubClientFinancePreferences.vue'
 import SubClientPeriodProjects from './SubClientPeriodProjects.vue'

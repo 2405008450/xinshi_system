@@ -32,7 +32,7 @@
                 <el-button v-if="!row.voidedAt" link type="danger" @click="requestVoid(row)">作废</el-button>
               </template></el-table-column>
             </el-table>
-            <el-pagination v-model:current-page="countPage" v-model:page-size="countPageSize" :page-sizes="[10, 20, 50]" @size-change="countPage=1;loadCounts()" small layout="sizes,prev, pager, next, total" :total="counts.total" @current-change="loadCounts" />
+            <el-pagination :teleported="false" v-model:current-page="countPage" v-model:page-size="countPageSize" :page-sizes="[10, 20, 50]" @size-change="countPage=1;loadCounts()" small layout="sizes,prev, pager, next, total" :total="counts.total" @current-change="loadCounts" />
           </el-tab-pane>
           <el-tab-pane label="操作历史" name="audit">
             <el-table :data="history.items" border size="small">
@@ -42,7 +42,7 @@
               <el-table-column prop="operatorName" label="操作人" width="95" />
               <el-table-column label="操作时间" min-width="155"><template #default="{ row }">{{ formatOverviewOperationTime(row.operatedAt) }}</template></el-table-column>
             </el-table>
-            <el-pagination v-model:current-page="historyPage" v-model:page-size="historyPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" small layout="sizes,prev, pager, next, total" :total="history.total" @current-change="loadHistory" />
+            <el-pagination :teleported="false" v-model:current-page="historyPage" v-model:page-size="historyPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" small layout="sizes,prev, pager, next, total" :total="history.total" @current-change="loadHistory" />
           </el-tab-pane>
         </el-tabs>
       </template>

@@ -97,7 +97,7 @@
           </el-table-column>
           <el-table-column v-if="request&&!combinedGroup(group)" label="操作" min-width="190">
             <template #default="{row}">
-              <el-button v-if="request.is_recipient || availableProof(row)" link type="primary" @click="openInvoice(row)">发票</el-button>
+              <el-button v-if="request.is_recipient || availableProof(row)" link type="primary" @click="openInvoice(row)">开具</el-button>
               <template v-if="delivery(row)">
                 <span v-if="delivery(row).receipt">已回执</span>
                 <el-button v-else-if="request.is_sender" link type="primary" :loading="busy" @click="receipt(row.project_id)">发送发票收到回执</el-button>
@@ -108,7 +108,7 @@
           </el-table-column>
         </el-table>
       </section>
-      <section v-for="document in invoiceStatements" :key="document.board_id"><el-button v-if="request" link type="primary" @click="statementInvoice=document">发票</el-button><details><summary>{{document.statement.statement_number||document.name}} · {{amountText(document.totals)}} · {{subjectNames[document.subject_key]||'开票主体待选择'}}</summary><div class="invoice-statement-scroll"><CustomerStatementPaper :statement="document.statement" /></div></details></section>
+      <section v-for="document in invoiceStatements" :key="document.board_id"><el-button v-if="request" link type="primary" @click="statementInvoice=document">开具</el-button><details><summary>{{document.statement.statement_number||document.name}} · {{amountText(document.totals)}} · {{subjectNames[document.subject_key]||'开票主体待选择'}}</summary><div class="invoice-statement-scroll"><CustomerStatementPaper :statement="document.statement" /></div></details></section>
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="close()">关闭</el-button>

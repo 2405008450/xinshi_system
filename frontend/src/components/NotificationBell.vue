@@ -86,7 +86,7 @@
           </button>
         </div>
         <el-empty v-else description="暂无通知" :image-size="72" />
-      </el-scrollbar><el-pagination v-model:current-page="systemFeed.page.value" v-model:page-size="systemFeed.pageSize.value" :page-sizes="[10, 20, 50]" @size-change="systemFeed.pageSizeChanged" :total="systemFeed.total.value" layout="total,sizes,prev,pager,next" :pager-count="5" @current-change="systemFeed.pageChanged"/>
+      </el-scrollbar><el-pagination :teleported="false" v-model:current-page="systemFeed.page.value" v-model:page-size="systemFeed.pageSize.value" :page-sizes="[10, 20, 50]" @size-change="systemFeed.pageSizeChanged" :total="systemFeed.total.value" layout="total,sizes,prev,pager,next" :pager-count="5" @current-change="systemFeed.pageChanged"/>
     </div>
   </el-popover>
   <ReceivedNotificationsDialog v-if="receivedVisible" :has-target="hasNotificationTarget" @close="receivedVisible=false" @open="openReceivedTarget" />

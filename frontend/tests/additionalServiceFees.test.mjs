@@ -1,0 +1,31 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {serviceFeesForm,additionalFeeLines,additionalFeeRates} from '../src/utils/additionalServiceFees.js'
+import {businessAmounts} from '../src/utils/businessFinanceAmounts.js'
+import {interpretationFinanceTotals} from '../src/utils/interpretationCustomerFinance.js'
+import {calculateTaxOrderPriceTree} from '../src/utils/translationQuantityBasis.js'
+const fees={sorting:{amount:2,unit:'pages',currency:'CNY',tax_basis:'excl_tax',tax_prices:{unit_price_incl_tax:3}}}
+test('默认页及CNY；取量客户优先，0有效，未填数量不算零',()=>{
+ assert.equal(serviceFeesForm().sorting.unit,'pages');assert.equal(serviceFeesForm().layout.currency,'CNY')
+ assert.equal(additionalFeeLines(fees,{matrix:{customer:{pages:0},company:{pages:100}}})[0].total,'0.00')
+ assert.equal(additionalFeeLines(fees,{matrix:{company:{pages:3}}})[0].total,'6.00')
+ assert.equal(additionalFeeLines(fees)[0].total,null)
+ assert.deepEqual(additionalFeeRates({additional_fees:fees,workload_counts:{pages:3}})[0].taxPrices,{unitPriceExclTax:2,unitPriceInclTax:3})
+})
+test('标注招聘总价按币种加费用；薪资倍数不替换整理单价，折扣适用合计',()=>{
+ const model={rates:[{amount:10,quantity:2,currency:'CNY',taxPrices:{unitPriceExclTax:10}}],additional_fees:fees,workload_counts:{pages:3},settlement_adjustments:[]}
+ assert.deepEqual(businessAmounts(model,'excl_tax'),{CNY:'26.00'})
+ assert.deepEqual(businessAmounts({...model,salary_pricing:true,salary_basis:10,salary_multiplier:2},'legacy'),{CNY:'46.00'})
+ assert.deepEqual(businessAmounts({...model,settlement_adjustments:[{currency:'CNY',excl_discount:50}]},'excl_tax'),{CNY:'13.00'})
+ assert.deepEqual(businessAmounts({...model,workload_counts:{}},'excl_tax'),{})
+})
+test('口译固定服务费之外加整理费；各税口径独立',()=>{
+ const model={rates:[],additional_fees:fees,workload_counts:{pages:3},settlement:{pricing_mode:'fixed',tax_basis:'excl_tax'},fixed_totals:[{currency:'CNY',amount:100,taxPrices:{totalExclTax:100,totalInclTax:106}}],settlement_adjustments:[]}
+ assert.deepEqual(interpretationFinanceTotals(model,'excl_tax'),{CNY:'106.00'})
+ assert.deepEqual(interpretationFinanceTotals(model,'incl_tax'),{CNY:'115.00'})
+})
+test('笔译母子订单预览按页数自动追加不同税价，不重复计算',()=>{
+ const child={wordCountMatrix:{company:{words:100,pages:3}},prices:[{languagePair:'英中',metric:'company_words',currency:'CNY',unitSize:1,taxPrices:{unitPriceExclTax:1,unitPriceInclTax:2}}],additionalFees:fees}
+ const result=calculateTaxOrderPriceTree({children:[child],prices:[]})
+ assert.deepEqual(result.excl.totals,{CNY:'106.00'});assert.deepEqual(result.incl.totals,{CNY:'209.00'})
+})

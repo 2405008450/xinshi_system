@@ -2,7 +2,7 @@
   <component :is="inline ? InlineInvoice : DraggableFormDialog" :model-value="modelValue" class="project-invoice-dialog" invoice-guidance width="min(800px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="$emit('update:modelValue',$event)">
     <template v-if="!compactOrder" #header>
       <DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword"
-        :title="mergedInvoice || context.merged ? `发票 · ${mergedSettlementLabel}` : `发票 · ${display.orderNo||''}${context.level ? `（${context.level}）` : ''}`" copyable-title
+        :title="mergedInvoice || context.merged ? `发票开具 · ${mergedSettlementLabel}` : `发票开具 · ${display.orderNo||''}${context.level ? `（${context.level}）` : ''}`" copyable-title
         :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch">
         <template v-if="!mergedInvoice && !context.merged && display.clientName && display.clientName!=='-'" #actions>
           <span class="invoice-header-client">客户 {{ display.clientName }}</span>

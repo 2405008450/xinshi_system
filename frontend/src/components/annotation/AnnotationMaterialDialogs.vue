@@ -31,13 +31,16 @@
         <el-table-column v-if="!purgeMode" label="操作" width="85" fixed="right"><template #default="{ row }"><el-button link type="primary" :loading="restoring === row.file_id" :disabled="!!restoring" @click="restore(row)">恢复</el-button></template></el-table-column>
       </el-table>
       <template #footer>
-        <el-pagination v-model:current-page="page" :page-size="20" :total="total" small layout="total, prev, pager, next" />
+        <el-pagination :page-sizes="[10,20,50]" v-model:current-page="page" v-model:page-size="unifiedPageSize" @size-change="page=1;exitPurge();loadTrash()" :total="total" small layout="sizes, total, prev, pager, next" />
         <el-button :disabled="purging || !!restoring" @click="closeTrash">关闭</el-button>
       </template>
     </DraggableFormDialog>
   </el-config-provider>
 </template>
 <script setup>
+import {ref as paginationRef} from 'vue'
+const unifiedPageSize=paginationRef(20)
+
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -86,10 +89,10 @@ async function loadTrash(silent = false) {
   trashController = controller
   if (!silent) trashLoading.value = true
   try {
-    const result = await api.listMaterialTrash(projectId, { keyword: keyword.value.trim(), page: page.value, limit: 20 }, { signal: controller.signal })
+    const result = await api.listMaterialTrash(projectId, { keyword: keyword.value.trim(), page: page.value, limit: unifiedPageSize.value }, { signal: controller.signal })
     if (serial !== trashSerial || controller.signal.aborted) return
     trashRows.value = result.items; total.value = result.total; trashError.value = ''
-    const last = Math.max(1, Math.ceil(total.value / 20))
+    const last = Math.max(1, Math.ceil(total.value / unifiedPageSize.value))
     if (page.value > last) page.value = last
   } catch (error) { if (serial === trashSerial && !controller.signal.aborted) trashError.value = errorText(error) }
   finally { if (serial === trashSerial) { trashController = null; trashLoading.value = false } }

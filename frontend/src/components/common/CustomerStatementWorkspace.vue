@@ -79,7 +79,6 @@
               <el-table :data="crossMonthStatementProjects(state.payload.tasks,board.id)" size="small" border max-height="180"><el-table-column prop="orderNo" label="订单号" min-width="150" /><el-table-column prop="projectName" label="项目名称" min-width="180" show-overflow-tooltip /><el-table-column prop="sourceMonth" label="订单月份" width="100" /><el-table-column prop="billingMonth" label="归属账单月份" width="120" /></el-table>
             </details>
             <div v-if="!deleteMode" class="statement-board-actions">
-              <el-button @click="previewBoard=board">对账单预览</el-button>
               <div style="display:contents">
                 <el-button type="primary" plain @click="openInline(board)">{{canEditContent?'放大 / 直接编辑':'放大查看'}}</el-button>
                 <el-button :disabled="!canEditContent" @click="editHeader(board)">修改抬头 / 账户 / 印章</el-button>
@@ -129,7 +128,6 @@
       <template #footer><el-button @click="maximizedBoardId=''">返回画布</el-button></template>
     </DraggableFormDialog>
     <TranslationProjectEditor v-if="orderEditor" :key="`${orderEditor.rootId}:${orderEditor.orderNo}`" editor-only embedded :editor-project-id="orderEditor.rootId" :editor-order-no="orderEditor.orderNo" @editor-closed="orderEditor=null" />
-    <DraggableFormDialog :model-value="!!previewBoard" title="对账单预览" width="min(1400px, calc(100vw - 32px))" top="5vh" append-to-body class="statement-preview-dialog" @update:model-value="previewBoard=null"><CustomerStatementPaper v-if="previewBoard" :statement="previewBoard.statement" /><template #footer><el-button @click="previewBoard=null">关闭</el-button></template></DraggableFormDialog>
     <CustomerStatementInlineEditor v-model="inlineVisible" :board="inlineBoard" :can-write="canEditContent" :materials-editable="!!state?.private_settings_available" :saving="saving" :error="error" @save="saveInline" @open-order="openOrder" />
     <CustomerStatementGenerationVersions v-if="state?.client_id" v-model="generationVersionsVisible"
       :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" @return-current="returnToCurrentBoard" />
@@ -575,7 +573,6 @@ function endBoard() {
 }
 
 async function selectCollectionAccount(board,choice){await mutate('select_collection_account',{board_id:board.id,choice},'',async()=>true)}
-const previewBoard=ref(null)
 const inlineVisible=ref(false),inlineBoard=ref(null)
 let inlineRevision=0
 function openInline(board){if(deleteMode.value||saving.value||inlineVisible.value)return;inlineBoard.value=board;inlineRevision=state.value.revision;error.value='';inlineVisible.value=true}

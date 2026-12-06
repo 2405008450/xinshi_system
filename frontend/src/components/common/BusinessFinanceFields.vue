@@ -7,7 +7,7 @@
           <ReadonlyField v-if="project.billed_by_parent" :model-value="'随母订单：'+modes[project.effective_settlement_mode||project.settlement_mode]" source="auto"/><el-radio-group v-else v-model="model.settlement.payment_method" class="finance-payment-methods" aria-label="结算模式">
             <div v-for="(label,key) in modes" :key="key" :data-dialog-field-search-label="label">
               <el-radio :value="key" :disabled="key==='sub_client'&&!project.sub_client_id">{{label}}</el-radio>
-              <CollapsibleHint><small>{{modeHints[key]}}</small></CollapsibleHint>
+              <small>{{modeHints[key]}}</small>
             </div>
           </el-radio-group>
         </section>
@@ -33,7 +33,7 @@
           <h3 data-dialog-field-search-group-title>客户结算设置</h3>
           <ClientSettlementSettings :client-id="project.client_id" :module="module" />
           <FinanceSubjectSelect v-model="model.settlement.statement_subject_key" :special="model.settlement.payment_method==='special'" />
-          <el-form-item label="单据需求"><el-checkbox v-model="model.settlement.statement_required">需对账单</el-checkbox><el-checkbox v-model="model.settlement.invoice_required">需发票</el-checkbox><div class="document-actions"><el-button link type="primary" :disabled="documentDisabled" @click="emit('statement')">打开对账单窗口</el-button><el-button link type="primary" :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></div><small v-if="documentDisabled">保存后可查看最新单据。</small></el-form-item>
+          <el-form-item label="单据需求"><el-checkbox v-model="model.settlement.quotation_required">需报价单</el-checkbox><el-checkbox v-model="model.settlement.statement_required">需对账单</el-checkbox><el-checkbox v-model="model.settlement.invoice_required">需发票</el-checkbox><div class="document-actions"><el-button link type="primary" :disabled="documentDisabled" @click="emit('statement')">打开对账单窗口</el-button><el-button link type="primary" :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></div><small v-if="documentDisabled">保存后可查看最新单据。</small></el-form-item>
           <ProjectBillingPeriods :value="project" :module="module"/>
           <div class="customer-setting-fields">
             <el-form-item label="调整后的账单月份（第二）" prop="settlement.billing_month"><ReadonlyField v-if="project.billed_by_parent" :model-value="project.billing_month||'—'" source="auto"/><el-date-picker v-else v-model="model.settlement.billing_month" type="month" value-format="YYYY-MM" /></el-form-item>
@@ -63,7 +63,7 @@
           <div class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
 
-        </template><section class="finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
+        </template><AdditionalServicePrices v-model="model.additional_fees" v-model:workload-counts="model.workload_counts" :module="module" :rates="model.rates" :tax-basis="model.settlement.tax_basis" :readonly="disabled"/><section class="finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
           <div class="region-heading"><h3 data-dialog-field-search-group-title>总价与说明</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small" aria-label="计费口径"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group></div></div>
           <div class="finance-settlement-row">
             <div class="tax-totals">
@@ -92,7 +92,8 @@
 </template>
 
 <script setup>
-import CollapsibleHint from './CollapsibleHint.vue'
+import {additionalFeeLines} from '@/utils/additionalServiceFees'
+import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'
@@ -123,7 +124,7 @@ const money=value=>formatFinanceMoney(value,props.module)
 const modeHints={individual:'每个项目单独结算。',monthly:'同客户、同月份项目合并制作对账单。',sub_client:'按当前子客户合并制作对账单。',special:'对账单保留独立设置，单内调整不回写项目收费。'}
 const salaryUnit=computed(()=>model.value.salary_basis==null||model.value.salary_multiplier==null?'待填写薪资及倍数':Number(model.value.salary_basis)*Number(model.value.salary_multiplier))
 const taxBases=computed(()=>[{key:'excl',value:'excl_tax',label:'不含税'},{key:'incl',value:'incl_tax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])
-const amountCurrencies=computed(()=>[...new Set([...(model.value.rates||[]).map(row=>row.currency),...(model.value.settlement_adjustments||[]).map(row=>row.currency),...(props.aggregateChildren||[]).flatMap(row=>row.amount_currencies||[])])])
+const amountCurrencies=computed(()=>[...new Set([...(model.value.rates||[]).map(row=>row.currency),...additionalFeeLines(model.value.additional_fees,{counts:model.value.workload_counts,rates:model.value.rates}).map(row=>row.currency),...(model.value.settlement_adjustments||[]).map(row=>row.currency),...(props.aggregateChildren||[]).flatMap(row=>row.amount_currencies||[])])])
 const amounts=(basis,adjust=true)=>businessAmounts(model.value,basis,props.aggregating?props.aggregateChildren:null,adjust)
 const paymentTotals=computed(()=>Object.entries(amounts(model.value.settlement.tax_basis)).map(([currency,amount])=>({key:'billing:'+currency,label:'项目计费金额',currency,amount})))
 const adjustment=currency=>(model.value.settlement_adjustments||[]).find(row=>row.currency===currency)||{}

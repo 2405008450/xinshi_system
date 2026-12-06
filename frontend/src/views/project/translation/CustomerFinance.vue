@@ -10,7 +10,7 @@
             <el-button @click="quotationVisible=true">报价单</el-button>
             <el-button @click="openStandardStatement()">对账单</el-button>
             <el-button @click="openStatementVariant('backup')">对账单（备份）</el-button>
-            <el-button @click="openPaymentManagement">发票</el-button>
+            <el-button @click="openPaymentManagement">开具</el-button>
             <el-button @click="openStatementVariant('special')">特殊结算</el-button>
             <el-button @click="ledgerVisible=true">查账追账</el-button>
             <TableColumnSettings v-model="selectedKeys" settings-key="translation-customer-finance" :columns="columns" @reset="resetColumns" />
@@ -67,7 +67,7 @@
     </AppForm>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
+      <CustomerDepartmentManagerSelect scope-key="translation.main" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <CollapsibleHint><p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
@@ -82,7 +82,7 @@
     <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
-      <el-table-column type="index" :label="statementClientView?'序号 / 账期':'序号'" class-name="finance-order-index-cell" :fixed="fixedColumns.length?'left':false" :width="statementClientView?142:orderTree.width" :index="index => (page-1)*10+index+1">
+      <el-table-column type="index" :label="statementClientView?'序号 / 账期':'序号'" class-name="finance-order-index-cell" :fixed="fixedColumns.length?'left':false" :width="statementClientView?142:orderTree.width" :index="index => (page-1)*listPageSize+index+1">
         <template #default="{row,$index}">
           <div v-if="row._clientGroup" class="finance-client-group-header">
             <button type="button" class="finance-client-group-toggle" :aria-expanded="!row.collapsed" @click="toggleClientGroup(row.groupKey)">{{row.collapsed?'▶':'▼'}} {{row.clientName}}</button>
@@ -92,7 +92,7 @@
               @update:current-page="changeClientOrderPage(row.groupKey,$event)" />
           </div>
           <div v-else class="finance-order-index" :style="orderTree.indents.get(row.id)">
-            <span>{{filters.clientOrderCount==='multiple'||childPagination?displayIndexes.get(row.id):((page-1)*10+$index+1)}}</span>
+            <span>{{filters.clientOrderCount==='multiple'||childPagination?displayIndexes.get(row.id):((page-1)*listPageSize+$index+1)}}</span>
             <div v-if="statementClientView" class="statement-order-period">
               <small>{{row.billingMonth || initialMonth}}{{row.settlementPeriodNumber ? ` · 第${row.settlementPeriodNumber}期` : ' · 整月'}}</small>
               <el-button v-if="canWrite && row.id===row.rootId" link type="primary" :loading="tableBillingPeriodLoading===row.id" @click.stop="openTableBillingPeriod(row)">调整账期</el-button>
@@ -188,7 +188,7 @@
                 <el-button link type="warning" :aria-label="`查看${column.label}缺填的子订单`">{{row.missingChildOrders[column.key].length}} 个未填</el-button>
               </template>
               <ul class="finance-missing-order-list">
-                <li v-for="orderNo in row.missingChildOrders[column.key]" :key="orderNo">{{orderNo}}</li>
+                <li v-for="orderNo in row.missingChildOrders[column.key]" :key="orderNo"><el-button link type="primary" @click="openMissingChild(row,orderNo)">{{orderNo}} · 打开填写</el-button></li>
               </ul>
             </el-popover>
           </div>
@@ -214,8 +214,8 @@
     </section>
     <SpecialSettlementPayment v-if="specialSettlementView" :client-id="String(clientId)" :month="initialMonth"
       :period-number="periodNumber" :original-totals="subtotals[0]" @saved="emit('special-payment-saved')" />
-    <section v-if="!statementClientView" class="client-subtotals">
-      <h4>客户金额小计 <small>当前筛选条件下的全部匹配母订单；不重复累加下级订单</small></h4>
+    <details v-if="!statementClientView" class="client-subtotals">
+      <summary>客户金额小计 <small>当前筛选条件下的全部匹配母订单；不重复累加下级订单</small></summary>
       <el-table :data="subtotalPageRows" border row-key="clientId" empty-text="暂无客户金额">
         <el-table-column prop="clientName" label="客户" min-width="180" />
         <el-table-column prop="projectCount" label="母订单数" width="110" />
@@ -233,7 +233,7 @@
         aria-label="客户金额小计分页" layout="slot, sizes, prev, pager, next, jumper">
         <span>共 {{subtotalPageCount}} 页，{{subtotals.length}} 条</span>
       </el-pagination>
-    </section>
+    </details>
     <DraggableFormDialog v-model="editorVisible" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement" @closed="emit('editor-closed')">
       <template #header>
         <DialogFieldSearchHeader class="finance-editor-heading" ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editorTitle" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch">
@@ -269,7 +269,7 @@
               <el-radio-group :model-value="editor.paymentMethod" aria-label="结算模式" class="finance-payment-methods" @update:model-value="changeEditorSettlementMode">
                 <div v-for="method in paymentMethods" :key="method.value" :data-dialog-field-search-label="method.label">
                   <el-radio :value="method.value" :disabled="settlementModeDisabled(editor,method.value)">{{method.label}}</el-radio>
-                  <CollapsibleHint><p class="finance-payment-method-hint">{{method.hint}}</p></CollapsibleHint>
+                  <p class="finance-payment-method-hint">{{method.hint}}</p>
                 </div>
               </el-radio-group>
               <div v-if="editor.clientId && editor.paymentMethod!=='sub_client'">
@@ -300,7 +300,7 @@
                 <template #document-action="{kind}">
                   <el-button v-if="kind==='quotation' && editor.quotationRequired" link type="primary" @click="linkedQuotationVisible=true">打开报价单</el-button>
                   <el-button v-if="kind==='statement' && editor.statementRequired" link type="primary" @click="openEditorStatement">打开对账单</el-button>
-                  <el-button v-if="kind==='invoice' && editor.invoiceRequired" link type="primary" @click="openEditorInvoice">发票</el-button>
+                  <el-button v-if="kind==='invoice' && editor.invoiceRequired" link type="primary" @click="openEditorInvoice">开具</el-button>
                 </template>
                 <template #settings-link>
                   <div><el-button link type="primary" @click="openSubClientSettings(editor)">客户管理 · 子客户结算设置</el-button>
@@ -333,6 +333,7 @@
                 </div>
               </div>
             </el-alert>
+            <AdditionalServicePrices v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/>
             <details v-if="reviewApplicable || editor.priceAggregate" :key="editor.id" :open="!!reviewSnapshot.length">
               <summary>{{reviewApplicable ? '查看各级订单单据与价格' : '查看各级订单计价明细'}}</summary>
               <el-table :data="orderPricingReviewRows" row-key="id" size="small" border max-height="360"
@@ -584,11 +585,14 @@
 </template>
 
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import {formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
+import AdditionalServicePrices from '@/components/common/AdditionalServicePrices.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize=ref(10)
@@ -631,7 +635,7 @@ import PaymentRegistrationFields from '@/components/common/PaymentRegistrationFi
 import SpecialSettlementPayment from '@/components/common/SpecialSettlementPayment.vue'
 import MonthlyPaymentProjectsDialog from '@/components/common/MonthlyPaymentProjectsDialog.vue'
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '@/utils/paymentDetails'
-import {paymentStatusLabel,paymentStatusFilterOptions,fullPaymentMismatchOption,paymentConfirmationForm,paymentConfirmationPayload,paymentChangeEvent,notifyPaymentChanged,connectPaymentSync} from '@/utils/paymentConfirmation'
+import {paymentStatusLabel,paymentStatusFilterOptions,paymentConfirmationForm,paymentConfirmationPayload,paymentChangeEvent,notifyPaymentChanged,connectPaymentSync} from '@/utils/paymentConfirmation'
 import {paymentDraftTotals} from '@/utils/paymentDraftTotals'
 import {clearFinanceForm,isClearedFinanceForm} from '@/utils/clearFinanceForm'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
@@ -831,7 +835,8 @@ function openInvoiceStatement(row){
   const period=row.settlementPeriodNumber??row.billingPeriod?.number
   const samePeriod=links.filter(board=>board.periodNumber===period)
   const board=row.statementBoardId?(row.statementStatus||[]).find(item=>item.boardId===row.statementBoardId):samePeriod.length===1?samePeriod[0]:links.length===1?links[0]:null
-  openStandardStatement({...context,period:board?.periodNumber??period,boardId:board?.boardId})
+  const target={...context,period:board?.periodNumber??period,boardId:board?.boardId}
+  if(row.auditStatementMode==='special')openStatementVariant('special',target);else openStandardStatement(target)
 }
 const filters=reactive({clientOrderCount:'',keyword:'',projectStatus:[],paymentStatus:'',statementRequired:[],paymentMethod:'',billingPeriod:undefined,pricingMode:'',client:'',subClient:'',selectedClientIds:[],selectedSubClientIds:[],month:props.initialMonth||'',manager:'',missingWordCount:false,missingUnitPrice:false,missingTotal:''}),rows=ref([]),subtotals=ref([]),page=ref(1),total=ref(0),loading=ref(false),error=ref(''),advancedVisible=ref(false)
 useFilterSession("views/project/translation/CustomerFinance.vue", { page })
@@ -860,7 +865,7 @@ const headerFilterDefinitions={
     clientShortName:{key:'clientShortName',label:'客户简称',type:'select',multiple:false,options:()=>clientFilterOptions.value},
     languagePair:{key:'languagePair',label:'翻译方向',type:'select',multiple:false,headerWidth:320,options:()=>directionFilterOptions.value},
   }:{}),
-  paymentStatus:{key:'paymentStatus',label:'付款状态',type:'select',multiple:false,options:[...paymentStatusFilterOptions,fullPaymentMismatchOption]},
+  paymentStatus:{key:'paymentStatus',label:'付款状态',type:'select',multiple:false,options:paymentStatusFilterOptions},
   statementRequired:{key:'statementRequired',label:props.statementClientView?'对账单':'报价单/对账单',type:'select',allowEmpty:!props.statementClientView,options:()=>[
     {value:'required',label:'需对账单'},{value:'not_required',label:'无需对账单'},
     ...(props.statementClientView?[{value:'has_statement',label:'已入对账单'},{value:'no_statement',label:'未入对账单'},{value:'has_period',label:'已分账期'},{value:'no_period',label:'未分账期'}]:[]),
@@ -1836,7 +1841,7 @@ function paymentConfirmationInput(value){
   const {revision,fullPaymentTotalKey,fullReferenceLabel,fullReferenceAmount,fullMatchStatus,fullPaymentConfirmedByName,fullPaymentConfirmedAt,...input}=value
   return input
 }
-function editorSignature(){return JSON.stringify([editor.value.pricingMode,editor.value.currency,(editor.value.prices||[]).map(ratePayload),editor.value.adjustedTotal,editor.value.adjustedTotalInclTax,editor.value.explanation,editor.value.billingMonth,null,paymentConfirmationInput(editor.value.paymentConfirmation),editor.value.customerExplanation||'',editor.value.quotationRequired,editor.value.statementRequired,editor.value.quotationDraft,editor.value.statementRequiredDirty,editor.value.quotationDraftDirty,editor.value.billingTaxMode||null,paymentDetailsPayload(editor.value.paymentDraft),editor.value.documentNotes,editor.value.documentNotesDirty,editor.value.statementSync||null,editor.value.statementCustomerSync||null,editor.value.paymentMethod,editor.value.invoiceRequirementOverride??null,editor.value.unifiedBillingTaxMode??null,editor.value.documentReviewReason||'',...Object.keys(totalAdjustmentPatchKeys).map(key=>editor.value[key]??null)])}
+function editorSignature(){return JSON.stringify([editor.value.pricingMode,editor.value.currency,(editor.value.prices||[]).map(ratePayload),editor.value.adjustedTotal,editor.value.adjustedTotalInclTax,editor.value.explanation,editor.value.billingMonth,null,paymentConfirmationInput(editor.value.paymentConfirmation),editor.value.customerExplanation||'',editor.value.quotationRequired,editor.value.statementRequired,editor.value.quotationDraft,editor.value.statementRequiredDirty,editor.value.quotationDraftDirty,editor.value.billingTaxMode||null,paymentDetailsPayload(editor.value.paymentDraft),editor.value.documentNotes,editor.value.documentNotesDirty,editor.value.statementSync||null,editor.value.statementCustomerSync||null,editor.value.paymentMethod,editor.value.invoiceRequirementOverride??null,editor.value.unifiedBillingTaxMode??null,editor.value.documentReviewReason||'',...Object.keys(totalAdjustmentPatchKeys).map(key=>editor.value[key]??null),editor.value.additionalFees||{}])}
 function stopUsingReference(row){
   Object.assign(row,{referenceId:null,referenceRevision:null,amount:undefined,taxPrices:taxPriceForm(),manualReference:true})
 }
@@ -1949,6 +1954,9 @@ async function rebaseEditorAfterLibrary(saved,{preserveDraft=true}={}){
   }
   updateOrderNavigation(match)
   const fresh={...copySavedValue(selected),...totalAdjustmentDraft(selected),...documentDraft(data.item,selected),clientId:data.item.clientId,clientShortName:data.item.clientShortName,prices:(selected.prices||[]).map(price=>({...price,taxPrices:taxPriceForm(price.taxPrices),amount:price.amount==null?undefined:Number(price.amount),unitSize:Number(price.unitSize||1)})),adjustedTotal:selected.adjustedTotal==null?undefined:Number(selected.adjustedTotal),adjustedTotalInclTax:selected.adjustedTotalInclTax==null?undefined:Number(selected.adjustedTotalInclTax),paymentConfirmation:paymentConfirmationForm(data.item.paymentConfirmation),paymentDraft:paymentDetailsForm(data.payment?.payments),paymentVersion:data.payment?.version||''}
+  if(preserveDraft&&JSON.stringify(signature.at(-1)||{})!==JSON.stringify(before.at(-1)||{})){
+    if(JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(before.at(-1)||{})&&JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(draft.additionalFees||{}))throw new Error('整理／排版单价已在其他窗口修改，请核对后重新保存')
+  }
   if(preserveDraft&&draft.clearedAll)fresh.clearedAll=true
   editor.value=fresh;loadDocumentReview(data);await nextTick();original.value=editorSignature();originalPaymentConfirmation.value=JSON.stringify(fresh.paymentConfirmation);originalPaymentDetails.value=paymentDetailsSignature(fresh.paymentDraft)
   originalPrices.value=copySavedValue(selected.prices||[]);treeVersion=data.version
@@ -1959,6 +1967,9 @@ async function rebaseEditorAfterLibrary(saved,{preserveDraft=true}={}){
     return
   }
   if(modeOnly)pricingModeBeforeSwitch=pricingModeSnapshot(fresh)
+  if(JSON.stringify(signature.at(-1)||{})!==JSON.stringify(before.at(-1)||{})){
+    fresh.additionalFees=copySavedValue(draft.additionalFees||{})
+  }
   const fields=['pricingMode','currency','prices','adjustedTotal','adjustedTotalInclTax','explanation','billingMonth']
   fields.forEach((field,index)=>{if(JSON.stringify(signature[index])!==JSON.stringify(before[index]))fresh[field]=draft[field]})
   Object.keys(totalAdjustmentPatchKeys).forEach((key,index)=>{if(signature[25+index]!==before[25+index])fresh[key]=draft[key]})
@@ -1998,6 +2009,11 @@ async function prepareEditorRatePublish(){
   return {data,node}
 }
 
+async function openMissingChild(row,orderNo){
+  const rootId=row.rootId||row.root_id||row.id
+  const find=node=>(node.orderNo||node.order_no)===orderNo?node:(node.children||[]).map(find).find(Boolean)
+  try{const target=find(row)||find((await getCustomerFinanceProject(rootId)).item);if(target)await openAggregateOrder(rootId,target.id)}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'子订单加载失败'))}
+}
 async function openAggregateOrder(rootId,id){
   const find=node=>node.id===id?node:(node.children||[]).map(find).find(Boolean)
   let target=rows.value.map(find).find(Boolean)
@@ -2064,12 +2080,13 @@ async function save(){
   const taxChange=(draft.billingTaxMode!==baseline[15] || (draft.unifiedBillingTaxMode??null)!==baseline[23]) && draft.billingTaxMode!=null
     ? draft.billingTaxMode : undefined
   let paymentOnly=false
+  const feesChanged=JSON.stringify(draft.additionalFees||{})!==JSON.stringify(baseline.at(-1)||{})
   const reviewChanged=reviewApplicable.value && (documentReviewOutstanding.value ||
     reviewReason!==(savedDocumentReview.value?.reason||''))
-  if(!localTarget.value&&(paymentChanged||paymentMethod||taxChange||documentRequirementsChanged.value||reviewChanged)&&original.value){
+  if(!localTarget.value&&(paymentChanged||paymentMethod||taxChange||documentRequirementsChanged.value||reviewChanged||feesChanged)&&original.value){
     // These two positions in editorSignature represent the payment confirmation and details.
     paymentOnly=JSON.parse(signature).every((value,index)=>
-      index===8||index===15||index===16||index===paymentMethodSignatureIndex||
+      index===8||index===15||index===16||index===paymentMethodSignatureIndex||index===baseline.length-1||
       (!draft.quotationRequired&&index===12&&value==null)||
       [10,22,23,24].includes(index)||
       ([11,13,19,20].includes(index)&&draft.statementRequiredDirty)||
@@ -2096,14 +2113,14 @@ async function save(){
       ? {document_consistency_review:{snapshot:reviewSnapshot.value,reason:reviewReason}} : {}
     const savedFinance=modeOnly
       ?await saveCustomerFinanceTable(draft.rootId,{version:treeVersion,order_id:draft.id,pricing_mode:mode,...reviewPayload})
-      :await saveCustomerFinanceProject(draft.rootId,paymentOnly?{...documents,...paymentPayload,...reviewPayload,...taxPayload,documents_only:true}:{
+      :await saveCustomerFinanceProject(draft.rootId,paymentOnly?{...documents,...paymentPayload,...reviewPayload,...taxPayload,additional_fees:feesChanged?draft.additionalFees||{}:undefined,documents_only:true}:{
         ...documents,
         ...paymentPayload,
         ...reviewPayload,
         order_pricing_mode:orderMode,clear_finance:cleared,
         total_adjustment:Object.keys(totalAdjustment).length?totalAdjustment:undefined,
         ...taxPayload,
-        pricing_mode:draft.priceAggregate?'metric':mode,currency:draft.currency||'CNY',
+        additional_fees:draft.additionalFees||{},pricing_mode:draft.priceAggregate?'metric':mode,currency:draft.currency||'CNY',
         prices:draft.priceAggregate||mode==='fixed'||cleared?null:draft.prices.map(ratePayload),
         adjusted_total:draft.adjustedTotal??null,adjusted_total_incl_tax:draft.adjustedTotalInclTax??null,
         explanation:draft.explanation||'',customer_explanation:draft.customerExplanation||'',billing_month:draft.billingMonth||null,
@@ -2218,7 +2235,7 @@ async function persistForForm(target,saved,parent=saved){
   const find=node=>node.id===saved.id?node:(node.children||[]).map(find).find(Boolean)
   const owner=find(data.item)
   if(!owner)throw new Error('项目已保存，请重新打开价格与付款补充客户说明')
-  const payload={version:data.version,order_id:owner.id,record_initial_finance:true,customer_explanation:draft.customerExplanation}
+  const payload={version:data.version,order_id:owner.id,record_initial_finance:true,additional_fees:draft.additionalFees||{},customer_explanation:draft.customerExplanation}
   if(!owner.priceAggregate&&draft.pricingMode!=='fixed'&&draft.prices.length)payload.prices=draft.prices.map((row,index)=>ratePayload({...row,id:owner.prices?.[index]?.id||null}))
   await saveCustomerFinanceTable(rootId,payload)
   if(draft.statementChanged||draft.paymentMethod||Object.keys(draft.documents||{}).length||draft.billingTaxMode){
@@ -2250,7 +2267,7 @@ async function openForForm(target,parent=target){
   const charges=target.customerChargeItems||[],first=charges[0]
   const prices=charges.filter(row=>row.pricingMode==='metric').map(row=>({id:row.id,languagePair:row.languagePair||target.languagePair||parent.languagePair||'',amount:row.unitPriceExclTax??row.unitPriceInclTax,taxPrices:taxPriceForm(row),currency:row.currency||'CNY',metric:row.quantityBasis||row.metricType,unitSize:Number(row.unitSize||1)}))
   editor.value={...documentDraft(parent),clientShortName:parent.clientShortName,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
-  if(pendingFormFinance.has(target))editor.value.prices=copySavedValue(pendingFormFinance.get(target).prices)
+  if(pendingFormFinance.has(target)){editor.value.prices=copySavedValue(pendingFormFinance.get(target).prices);editor.value.additionalFees=copySavedValue(pendingFormFinance.get(target).additionalFees||{})}
   const pendingDocuments=pendingFormFinance.get(target)?.documents||{}
   editor.value.clientName=parent.clientName
   editor.value.subClientId=parent.subClientId
@@ -2338,7 +2355,7 @@ async function saveLocalFinance(){
   const documents={...previous?.documents}
   if(changedCustomerDocuments.value.includes('quotationRequired'))documents.quotation_required=editor.value.quotationRequired
   if(changedCustomerDocuments.value.includes('invoiceRequired'))documents.invoice_required=editor.value.invoiceRequirementOverride
-  pendingFormFinance.set(localTarget.value,{prices:copySavedValue(editor.value.prices),customerExplanation:editor.value.customerExplanation||'',pricingMode:editor.value.pricingMode,billingTaxMode:editor.value.billingTaxMode||null,statementSync:editor.value.paymentMethod==='special'?editor.value.statementSync:undefined,statementCustomerSync:editor.value.paymentMethod==='special'?editor.value.statementCustomerSync:undefined,statementRequired:editor.value.statementRequired,statementChanged:editor.value.statementRequiredDirty||previous?.statementChanged,paymentMethod,documents,clientId:editor.value.clientId})
+  pendingFormFinance.set(localTarget.value,{additionalFees:copySavedValue(editor.value.additionalFees||{}),prices:copySavedValue(editor.value.prices),customerExplanation:editor.value.customerExplanation||'',pricingMode:editor.value.pricingMode,billingTaxMode:editor.value.billingTaxMode||null,statementSync:editor.value.paymentMethod==='special'?editor.value.statementSync:undefined,statementCustomerSync:editor.value.paymentMethod==='special'?editor.value.statementCustomerSync:undefined,statementRequired:editor.value.statementRequired,statementChanged:editor.value.statementRequiredDirty||previous?.statementChanged,paymentMethod,documents,clientId:editor.value.clientId})
   applyDocumentDraft(false)
   localPaymentParent.value.paymentConfirmation=JSON.parse(JSON.stringify(editor.value.paymentConfirmation))
   localPaymentParent.value.paymentDraft=paymentDetailsPayload(editor.value.paymentDraft)
@@ -2348,7 +2365,7 @@ async function saveLocalFinance(){
   else localTarget.value.customerChargeItems=editor.value.prices.map((price,index)=>({id:price.id||null,sequenceNo:index+1,itemName:'翻译费',pricingMode:'metric',metricType:resolveRateQuantity(editor.value.wordCountMatrix,price.metric).metric,quantityBasis:price.metric,languagePair:price.languagePair,unitSize:price.unitSize||1,unitPriceExclTax:price.taxPrices?.unitPriceExclTax??null,unitPriceInclTax:price.taxPrices?.unitPriceInclTax??null,currency:price.currency||'CNY',totalExclTax:index===0?editor.value.adjustedTotal??null:price.taxPrices?.totalExclTax??null,totalInclTax:index===0?editor.value.adjustedTotalInclTax??null:price.taxPrices?.totalInclTax??null,billingMonth:editor.value.billingMonth||null,remarks:editor.value.explanation||''}))
   original.value=editorSignature();originalPaymentConfirmation.value=JSON.stringify(editor.value.paymentConfirmation);originalPaymentDetails.value=paymentDetailsSignature(editor.value.paymentDraft);editorVisible.value=false;emit('saved');ElMessage.success('财务填写已保留，保存项目后生效')
 }
-async function editPaymentProject(row){if(editorVisible.value&&editor.value.rootId===row.id)return;await openAggregateOrder(row.id,row.id)}
+async function editPaymentProject(row){const rootId=row.rootId||row.root_id||row.id;if(editorVisible.value&&editor.value.id===row.id)return;await openAggregateOrder(rootId,row.id)}
 async function reviewInvoicePricing(row) {
   if (editorVisible.value && editor.value.id === row.id) {
     financeModule.value = 'translation'
@@ -2490,6 +2507,7 @@ onBeforeRouteLeave(guardEditor)
 onBeforeRouteUpdate((to,from)=>to.params.module!==from.params.module||to.query.section!==from.query.section?guardEditor():true)
 onBeforeUnmount(()=>{window.removeEventListener('customer-statement-preference-saved',onCustomerStatementPreferenceSaved);window.removeEventListener('translation-statements-changed',refreshStatementStatus);window.removeEventListener('translation-finance-changed',onCustomerRatesSaved);window.removeEventListener(paymentChangeEvent,onPaymentChanged);disposed=true;clearTimeout(timer);sequence++;controller?.abort()})
 useProjectStatusSync('translation',rows,{enabled:()=>!props.editorOnly,onChanged:()=>{if(!loading.value&&!editorLoading.value)void load({fromTable:true})}})
+usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 </script>
 
 <style scoped>
@@ -2630,3 +2648,5 @@ useProjectStatusSync('translation',rows,{enabled:()=>!props.editorOnly,onChanged
 .finance-language-directions{display:flex;align-items:center;gap:4px;min-width:0}.finance-direction-text{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.finance-language-directions .el-button{flex:none;padding:0}.finance-direction-details{max-height:min(360px,calc(100vh - 160px));overflow-y:auto;margin:0;padding-inline-start:20px;overflow-wrap:anywhere}
 .finance-client-group-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0;color:var(--el-text-color-secondary);font-size:12px}.finance-client-group-toggle{display:flex;gap:12px;align-items:center;border:0;background:transparent;font:inherit;font-weight:700;color:var(--el-color-primary);cursor:pointer;padding:6px 4px;white-space:nowrap}.finance-client-group-toggle small{font-weight:400;color:var(--el-text-color-secondary)}.finance-project-table :deep(.finance-client-group-row td){background:#e8eef5!important;border-top:2px solid #b9c9dc;border-bottom:1px solid #cbd5e1}.finance-project-table :deep(.finance-client-group-row .cell){overflow:visible}
 </style>
+
+<style scoped>.client-subtotals>summary{cursor:pointer;font-weight:600;padding:10px 0}.client-subtotals>summary small{font-weight:400}</style>

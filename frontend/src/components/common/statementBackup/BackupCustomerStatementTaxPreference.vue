@@ -39,12 +39,14 @@
           <template #default="{row}"><div v-for="(value,field) in row.after" :key="field">{{historyFields[field]}}：{{historyValue(row.before[field])}} → {{historyValue(value)}}</div></template>
         </el-table-column>
       </el-table>
-      <el-pagination v-if="history.total>10" v-model:current-page="historyPage" :page-size="10" :total="history.total" layout="prev,pager,next" @current-change="loadHistory" />
+      <el-pagination :page-sizes="[10,20,50]" v-if="history.total>0" v-model:current-page="historyPage" v-model:page-size="unifiedPageSize" @size-change="historyPage=1;loadHistory()" :total="history.total" layout="sizes, prev,pager,next" @current-change="loadHistory" />
     </details>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
   </section>
 </template>
 <script setup>
+const unifiedPageSize=paginationRef(10)
+import {ref as paginationRef} from 'vue'
 import { settlementModeLabels, translationSettlementModeLabels } from '@/utils/settlementModes'
 import {computed,ref,watch,onMounted,onBeforeUnmount} from 'vue'
 import {getStatementPreference,saveStatementPreference,getStatementPreferenceHistory} from '@/api/customerStatements'
@@ -64,7 +66,7 @@ async function loadHistory(){
   historyLoading.value=true
   historyError.value=''
   try{
-    const data=await getStatementPreferenceHistory(id,historyPage.value)
+    const data=await getStatementPreferenceHistory(id,historyPage.value,unifiedPageSize.value)
     if(current===historySequence&&id===props.clientId)history.value=data
   }catch(e){
     if(current===historySequence&&id===props.clientId)historyError.value=getLocalizedErrorMessage(e,'修改记录加载失败')

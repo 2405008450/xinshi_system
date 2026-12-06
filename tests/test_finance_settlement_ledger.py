@@ -21,12 +21,33 @@ def test_statement_is_one_unit_and_total_is_all_pages(setup):
     assert data['total']==1
     unit=data['items'][0]
     assert unit['ledger_kind']=='statement'
+    assert len(unit['audit_projects'])==2
+    assert {item['id'] for item in unit['audit_projects']}==set(unit['ledger_root_ids'])
     assert len(unit['ledger_orders'])==2
     assert unit['ledger_amounts']=={'CNY':'623.40'}
     assert data['settlement_summary']['billing_totals']=={'CNY':'623.40'}
     response=setup[0].get(f"/translation-statement-workspaces/{setup[2][0].id}/ledger-orders",params=[('months','2026-10'),('months','2026-11')])
     assert response.status_code==200,response.text
     assert len(response.json()['items'])==2
+
+
+def test_audit_customer_groups_include_metadata_and_filter_before_paging(setup):
+    import json
+    from tests.test_customer_statements import project
+    http,db,clients,_,actor,first,second=setup
+    project(db,clients[1],'AUDIT-OTHER',month='2026-11',fixed=True)
+    for order in (first,second):
+        documents(db,order,payment_method='individual',statement_required=False,actor_id=actor.id)
+    db.commit()
+    data=query(setup,ledger_audit=True,audit_customer_groups=True,limit=1)
+    assert data['total']==2
+    assert len({item['client_id'] for item in data['items']})==1
+    assert all(item['audit_projects'] for item in data['items'])
+    selected=clients[1].client_short_name
+    filtered=query(setup,ledger_audit=True,audit_customer_groups=True,limit=1,audit_filters=json.dumps({'customer':selected}))
+    assert filtered['total']==1
+    assert {item['client_id'] for item in filtered['items']}=={str(clients[1].id)}
+    assert filtered['settlement_summary']['unit_count']==len(filtered['items'])
 
 
 def test_statement_and_merged_ledger_include_each_projects_current_finance_notes(setup):
@@ -77,8 +98,14 @@ def test_collection_terms_persist_for_client_and_guard_stale_edits(setup):
 
 def test_cross_month_statement_uses_statement_month_in_ledger(setup):
     http,db,clients,_,actor,first,second=setup
-    state=imported(setup,['2026-10']);board=state['documents'][0]
-    state=change(setup,state,'move_tasks',dict(task_ids=[str(first.id)],board_id=board['id'],month='2026-12'))
+    state=imported(setup,['2026-10'])
+    # 首账期选十月、出账归属选十二月，显式确认第二账期调整。
+    body=dict(project_id=str(first.id),months=['2026-12'],project_months=['2026-10'],revision=state['revision'],confirmed=True)
+    preview=http.post('/translation-statement-workspaces/import',json=body)
+    assert preview.status_code==409,preview.text
+    body['billing_adjustment_plan']=preview.json()['detail']['plan']
+    generated=http.post('/translation-statement-workspaces/import',json=body)
+    assert generated.status_code==200,generated.text
     data=query(setup,billing_months=['2026-12'])
     assert data['total']==1 and data['items'][0]['ledger_kind']=='statement'
     assert data['items'][0]['ledger_orders'][0]['order_no']==first.order_no
@@ -109,6 +136,7 @@ def test_rebate_saved_with_audit_and_stale_guard_without_changing_project(setup)
     assert response.status_code==200,response.text
     value=response.json()
     assert value['amounts']=={key:f'{Decimal(amount)*Decimal("0.10"):.2f}' for key,amount in unit['ledger_amounts'].items()}
+    assert value['remaining_amounts']=={key:f'{Decimal(amount)-Decimal(value["paid_amounts"].get(key,"0")):.2f}' for key,amount in value['amounts'].items()}
     assert value['updated_at'].endswith('+08:00') and value['actor_name']
     assert http.put(path,json=data).status_code==409
     saved=next(row for row in query(setup)['items'] if row['id']==unit['id'])
@@ -117,6 +145,38 @@ def test_rebate_saved_with_audit_and_stale_guard_without_changing_project(setup)
     full=http.put(path,json=data)
     assert full.status_code==200,full.text
     assert full.json()['paid_amounts']==full.json()['amounts']
+    assert all(Decimal(amount)==0 for amount in full.json()['remaining_amounts'].values())
     data.update(revision=2,payment_status='partial',paid_amounts={'CNY':'999999'})
     assert http.put(path,json=data).status_code==422
     assert first.customer_charge_items[0].unit_price_excl_tax==before
+
+
+def test_rebate_recipient_can_link_customer_or_child_contact_and_keep_manual_text(setup):
+    from client_contact_people import ClientContactPerson
+    from models import SubClient
+    from uuid import uuid4
+    http,db,clients,_,actor,first,second=setup
+    child=SubClient(id=uuid4(),parent_client_id=clients[0].id,sub_client_code='REBATE-SUB',client_name='返点子客户',client_short_name='返点子客户')
+    db.add(child)
+    people=[ClientContactPerson(id=uuid4(),client_id=clients[0].id,contact_name='客户联系人',normalized_name='客户联系人',is_active=True,position=0),
+            ClientContactPerson(id=uuid4(),sub_client_id=child.id,contact_name='子客户联系人',normalized_name='子客户联系人',is_active=True,position=0),
+            ClientContactPerson(id=uuid4(),client_id=clients[1].id,contact_name='其他客户',normalized_name='其他客户',is_active=True,position=0)]
+    db.add_all(people);db.commit()
+    path=f'/translation-statement-workspaces/{clients[0].id}/ledger-rebate'
+    options=http.get(path+'-contacts')
+    assert options.status_code==200,options.text
+    assert {row['id'] for row in options.json()['items']}=={str(people[0].id),str(people[1].id)}
+    assert all(set(row)=={'id','name','sub_client_id','scope'} for row in options.json()['items'])
+    unit=query(setup)['items'][0]
+    data=dict(unit_id=unit['id'],revision=0,recipient='由服务器核实姓名',recipient_contact_id=str(people[1].id),rate='10')
+    result=http.put(path,json=data)
+    assert result.status_code==200,result.text
+    assert result.json()['recipient']=='子客户联系人'
+    assert result.json()['recipient_contact_id']==str(people[1].id)
+    assert result.json()['remaining_amounts']==result.json()['amounts']
+    data.update(revision=1,recipient_contact_id=str(people[2].id))
+    assert http.put(path,json=data).status_code==422
+    data.update(recipient_contact_id=None,recipient='手工填写返点人')
+    result=http.put(path,json=data)
+    assert result.status_code==200,result.text
+    assert result.json()['recipient']=='手工填写返点人' and result.json()['recipient_contact_id'] is None

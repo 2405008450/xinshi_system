@@ -1,20 +1,19 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" class="business-statement-workspace" width="min(1550px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
-    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="special?'特殊结算':'对账单'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><div class="statement-manager" @mousedown.stop><span>客户经理：</span><el-select v-model="manager.mode" aria-label="对账单客户经理" @change="load"><el-option :label="'本人（'+selfName+'）'" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect v-if="manager.mode==='name'" v-model="manager.name" @change="load"/></div></template></DialogFieldSearchHeader></template>
+    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="special?'特殊结算':'对账单'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><div class="statement-manager" @mousedown.stop><span>客户经理：</span><el-select v-model="manager.mode" aria-label="对账单客户经理" @change="load"><el-option :label="'本人（'+selfName+'）'" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect :scope-key="module+(special?'.special':'.statement')" v-if="manager.mode==='name'" v-model="manager.name" @change="load"/></div></template></DialogFieldSearchHeader></template>
     <div ref="body" v-loading="loading||saving">
-      <AppForm :model="filters" inline data-auto-draft="off" @submit.prevent="apply">
+      <AppForm :model="filters" inline class="statement-client-filters" data-auto-draft="off" @submit.prevent="apply">
         <el-form-item label="账单月份"><el-date-picker v-model="filters.months" type="months" value-format="YYYY-MM" :clearable="false" @change="apply"/></el-form-item>
         <el-form-item v-if="module==='interpretation'" label="项目状态"><el-select v-model="filters.statuses" multiple clearable filterable collapse-tags collapse-tags-tooltip aria-label="对账单项目状态" placeholder="全部项目状态" style="width:320px"><el-option v-for="option in interpretationStatementStatusOptions" :key="option.value" v-bind="option"/></el-select></el-form-item>
-        <el-form-item label="客户分类"><el-radio-group v-model="filters.kind"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group></el-form-item>
+        <el-form-item label="客户分类"><StatementClassificationControls :hint="special?'特殊结算独立保存；可多次制作，单内金额与备注调整不回写项目收费。非特殊结算项目请先在价格与付款中调整结算模式。':'可拖动客户在两栏之间调整对账单需求，保存后自动同步对应客户或子客户的结算设置。'"><el-radio-group v-model="filters.kind"><el-radio-button value="required">{{special?'特殊结算客户':'需对账单客户'}}</el-radio-button><el-radio-button value="optional">{{special?'非特殊结算客户':'无需对账单客户'}}</el-radio-button><el-radio-button value="both">并列打开</el-radio-button></el-radio-group><el-button @click="reset">重置</el-button></StatementClassificationControls></el-form-item>
         <el-form-item label="账单生成进度"><el-select v-model="filters.progress" clearable placeholder="全部进度"><el-option label="未开始" value="not_started"/><el-option label="部分生成" value="partial"/><el-option label="已生成" value="generated"/></el-select></el-form-item>
         <el-form-item label="展示方式"><el-radio-group v-model="filters.layout"><el-radio-button value="month">月份 → 客户</el-radio-button><el-radio-button value="client">客户 → 月份</el-radio-button></el-radio-group></el-form-item>
-        <el-form-item><el-button @click="apply">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
+        <el-form-item><el-button @click="apply">查询</el-button></el-form-item>
       </AppForm>
       <el-input v-model="filters.client" clearable placeholder="搜索客户、子客户、订单号或项目名称" class="statement-client-search" @input="queue" @keyup.enter="apply"/>
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
       <el-alert v-if="progressError" :title="progressError" type="warning" :closable="false"><el-button link @click="load">重新核对账单进度</el-button></el-alert>
       <p v-if="progressLoading" role="status">客户列表已加载，正在核对账单生成进度…</p>
-      <p class="statement-workspace-hint">{{special?'特殊结算独立保存；可多次制作，单内金额与备注调整不回写项目收费。非特殊结算项目请先在价格与付款中调整结算模式。':'按客户和月份集中查看结算项目；展开客户后，可预览、生成、编辑、合并账单、查看历史和导出。客户可在需／无需对账单两栏之间移动。'}}</p>
       <div class="statement-client-panes" :class="{'is-split':filters.kind==='both'}">
         <section v-for="required in visibleKinds" :key="String(required)" class="statement-client-pane" @dragover.prevent @drop.prevent="dropClient($event,required)">
           <header><strong>{{special?(required?'特殊结算客户':'非特殊结算客户'):(required?'需对账单客户':'无需对账单客户')}} · {{groups.filter(group=>group.required===required).length}}</strong><div><el-button link @click="expanded=groups.filter(group=>group.required===required).map(group=>group.key)">全部展开</el-button><el-button link @click="expanded=[]">全部收起</el-button></div></header>
@@ -35,6 +34,9 @@
 </template>
 
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
+import StatementClassificationControls from './StatementClassificationControls.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import api from '@/api'
@@ -113,9 +115,11 @@ async function load(){
 function saved(){emit('saved');void load()}
 watch(()=>[props.modelValue,props.module,props.initialMode],([opened])=>{if(opened){clearFieldSearch();void load()}else controller?.abort()},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
+usePrimaryManagerRefresh(load,()=>props.modelValue)
 </script>
 
 <style scoped>
+.statement-client-filters :deep(.el-form-item){vertical-align:top;max-width:100%}.statement-client-filters :deep(.el-form-item__content){min-width:0;max-width:100%}
 .statement-manager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px;font-weight:400}.statement-manager>.el-select{width:190px}.statement-manager>.finance-manager-name-select{width:200px}.statement-client-search{max-width:430px;margin-bottom:12px}.statement-workspace-hint{font-size:12px;color:var(--el-text-color-secondary);line-height:1.7}.statement-client-panes{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.statement-client-panes.is-split{grid-template-columns:repeat(2,minmax(0,1fr))}.statement-client-pane{border:1px solid var(--el-border-color);border-radius:8px;padding:14px;min-width:0}.statement-client-pane>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.statement-client-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;line-height:1.6;padding:8px 0}.statement-client-title small{flex-basis:100%;color:var(--el-text-color-secondary)}.statement-client-actions{display:flex;align-items:center;gap:14px;margin-bottom:12px}.statement-client-pane:deep(.el-collapse-item__header){height:auto;min-height:60px}.el-form-item:deep(.el-select){width:145px}.el-form-item:deep(.el-date-editor){max-width:100%;width:250px}
 :global(.business-statement-workspace){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.business-statement-workspace>.el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.business-statement-workspace>.el-dialog__header),:global(.business-statement-workspace>.el-dialog__footer){flex:none}:global(.business-statement-workspace>.el-dialog__footer){border-top:1px solid var(--el-border-color)}
 @media(max-width:850px){.statement-client-panes.is-split{grid-template-columns:minmax(0,1fr)}}

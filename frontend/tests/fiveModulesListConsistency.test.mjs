@@ -49,7 +49,7 @@ test('五大业务板块切页与切页大小均退出删除模式并重置页�
   const translation = read('src/views/project/translation/ProjectDetails.vue')
   const interpretation = read('src/views/project/interpretation/InterpretationProjectDetails.vue')
   const recruitment = read('src/views/project/RecruitmentProjects.vue')
-  assert.match(translation, /handlePageSizeChange\s*=\s*\(\)\s*=>\s*\{\s*exitDeleteMode\(\)\s*pagination\.page = 1/s)
+  assert.match(translation, /handlePageSizeChange\s*=\s*\(\)\s*=>\s*\{\s*if \(syncingPagination\) return\s*exitDeleteMode\(\)\s*pagination\.page = 1/s)
   assert.match(interpretation, /handlePageSizeChange\s*=\s*\(\)\s*=>\s*\{\s*exitDeleteMode\(\);\s*pagination\.page = 1/)
   assert.match(recruitment, /handleSizeChange\s*=\s*\(\)\s*=>\s*\{\s*exitDeleteMode\(\);\s*pagination\.page=1/)
 })

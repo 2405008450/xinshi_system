@@ -119,11 +119,12 @@
                 <el-button v-if="getTotalSubOrderCount(row) > 0" type="primary" plain @click="goToSubOrderManagement(row)">进入子订单管理页</el-button>
               </div>
             </div>
-            <el-table class="sub-order-table" :data="getVisibleSubOrders(row)" border size="small">
+            <el-table class="sub-order-table" data-main-table-tools="off" :data="getVisibleSubOrders(row)" row-key="id" :tree-props="{children:'previewChildren'}" default-expand-all :indent="18" max-height="400" border size="small">
 <OrderedTableColumns settings-key="translation-projects" section="secondary">
-              <el-table-column label="子订单号" min-width="180">
+              <el-table-column label="子订单号" min-width="250">
                 <template #header><ClickableColumnHeader label="子订单号" hint="点击子订单号查看详情" /></template>
                 <template #default="{ row: subRow }">
+                  <div class="sub-order-identity">
                   <BusinessDetailPopover :row="subRow" title="子订单详情" :items="subOrderDetailItems" :status-label="getStatusLabel" :status-type="getStatusType">
                     <template #reference>
                       <el-button type="primary" link class="sub-order-no-link business-clickable-cell" :title="`${subRow.subOrderNo}（点击查看详情）`" @click.stop>
@@ -131,6 +132,8 @@
                       </el-button>
                     </template>
                   </BusinessDetailPopover>
+                  <span class="sub-order-level">{{ subRow.previewLevel }}级 · {{ subRow.previewKind }}</span>
+                  </div>
                 </template>
               </el-table-column>
               <el-table-column column-key="subProjectName" v-if="isSubOrderColumnVisible('subProjectName')" min-width="220">
@@ -166,7 +169,7 @@
                 </template>
               </el-table-column>
               <el-table-column column-key="languagePair" v-if="isSubOrderColumnVisible('languagePair')" prop="languagePair" label="翻译方向" min-width="120" />
-              <el-table-column column-key="wordCountMatrix" v-if="isSubOrderColumnVisible('wordCountMatrix')" label="工作量统计" width="132" min-width="120">
+              <el-table-column column-key="wordCountMatrix" v-if="isSubOrderColumnVisible('wordCountMatrix')" label="工作量统计" width="200" min-width="180">
                 <template #header><ClickableColumnHeader label="工作量统计" hint="点击查看子订单工作量统计" /></template>
                 <template #default="{ row: subRow }">
                   <div class="word-count-list-cell">
@@ -188,7 +191,7 @@
                         </el-button>
                       </template>
                     </WordCountMatrixPopover>
-                    <OrderWordCountSource :order="subRow" />
+                    <OrderWordCountSource :order="subRow" compact />
                   </div>
                 </template>
               </el-table-column>
@@ -264,14 +267,16 @@
     </div>
 
     <el-pagination
+      :key="paginationViewKey"
+      data-auto-draft="off"
       v-model:current-page="pagination.page"
       v-model:page-size="pagination.limit"
       :total="pagination.total"
       :page-sizes="[10, 20, 50]"
-      layout="total, sizes, prev, pager, next, jumper"
+      :layout="pagination.total > pagination.limit ? 'slot, sizes, prev, pager, next, jumper' : 'slot, sizes, prev, pager, next'"
       @size-change="handlePageSizeChange"
       @current-change="handlePageChange"
-    />
+    ><span class="project-pagination-summary">共 {{ pagination.total }} 个母订单</span></el-pagination>
     </ProjectArrangementLayout>
 
     <DraggableFormDialog v-model="arrangementHistoryVisible" class="arrangement-history-dialog" :title="`项目安排 · ${arrangementHistoryProject?.orderNo || ''}`" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close>
@@ -1052,6 +1057,7 @@ import {emptyProjectContactDetails,projectContactPayload} from '@/utils/projectC
 import {paymentConfirmationForm} from '@/utils/paymentConfirmation'
 import {getStatementPreference as getClientStatementPreference} from '@/api/customerStatements'
 import {linkSavedCollection} from '@/utils/savedDataRegistry'
+import {translationSubOrderPreview} from '@/utils/translationSubOrderPreview'
 import {useProjectStatusSync} from '@/composables/useProjectStatusSync'
 import { validateTranslationFileName, translationFileNameError } from '@/utils/translationFileName'
 import ProjectShortNotes from './components/ProjectShortNotes.vue'
@@ -1403,6 +1409,16 @@ const projectRoleCandidateOptions = reactive(Object.fromEntries(projectRoleField
 const projectRoleOptionsLoading = ref(false)
 const projectRoleOptionsLoaded = ref(false)
 const pagination = reactive({ page: 1, limit: 10, total: 0 })
+const paginationViewKey = ref(0)
+let syncingPagination = false, paginationSyncVersion = 0
+function syncPagination(page, total) {
+  const version = ++paginationSyncVersion
+  syncingPagination = true
+  if (pagination.page !== page) paginationViewKey.value++
+  pagination.page = page
+  pagination.total = total
+  nextTick(() => { if (version === paginationSyncVersion) syncingPagination = false })
+}
 useFilterSession("views/project/translation/ProjectDetails.vue", { pagination })
 
 const DEFAULT_SORT_MODE = DEFAULT_TRANSLATION_PROJECT_SORT
@@ -1936,20 +1952,23 @@ const compareSubOrdersByTranslatorReturn = (left,right) => {
     if(Number.isFinite(a)&&!Number.isFinite(b))return -1
     if(Number.isFinite(a)&&Number.isFinite(b)&&a!==b)return (a-b)*(direction==='ascending'?1:-1)
   }
-  return String(left?.subOrderNo||'').localeCompare(String(right?.subOrderNo||''))
+  return String(left?.subOrderNo||'').localeCompare(String(right?.subOrderNo||''),undefined,{numeric:true})
 }
-const getVisibleSubOrders = (row) => [...getFilteredSubOrders(row)].sort(compareSubOrdersByTranslatorReturn).slice(0, SUB_ORDER_PREVIEW_LIMIT)
+const getVisibleSubOrders = (row) => translationSubOrderPreview(getFilteredSubOrders(row), {compare:compareSubOrdersByTranslatorReturn, limit:SUB_ORDER_PREVIEW_LIMIT, allRows:row.subOrders})
 const applyPagination = () => {
   clearProjectExpansion()
   fetchData({ expandSubOrders: hasSubOrderListFilter() })
 }
 const handlePageChange = () => {
+  if (syncingPagination) return
   exitDeleteMode()
   applyPagination()
 }
 const handlePageSizeChange = () => {
+  if (syncingPagination) return
   exitDeleteMode()
   pagination.page = 1
+  paginationViewKey.value++
   applyPagination()
 }
 const cleanPayload = (payload) => {
@@ -2032,22 +2051,36 @@ const fetchData = async (options = {}) => {
   const expandSubOrders = options?.expandSubOrders === true
   requestController?.abort()
   requestController = new AbortController()
+  const signal = requestController.signal
   const sequence = ++requestSequence
   loading.value = true
   listRefreshing.value = true
   try {
-    const params = {
+    const filters = {
       ...buildFilterParams(),
       sort: sortMode.value,
-      skip: (pagination.page - 1) * pagination.limit,
       limit: pagination.limit
     }
-    const ticket = listResultTicket('translation-projects', params)
-    const cached = ticket.read()
-    if (cached) { tableData.value = cached.items.map(normalizeProject); pagination.total = cached.total; loading.value = false }
-    const response = await getProjectPage(params, { signal: requestController.signal })
-    if (sequence !== requestSequence) return
-    ticket.write(response)
+    let page = Math.max(1, pagination.page), response
+    while (true) {
+      const params = {...filters, skip:(page-1)*filters.limit}
+      const ticket = listResultTicket('translation-projects', params)
+      const cached = ticket.read()
+      if (cached && page <= Math.max(1, Math.ceil(cached.total/filters.limit))) {
+        tableData.value = cached.items.map(normalizeProject)
+        syncPagination(page, cached.total)
+        loading.value = false
+      }
+      response = await getProjectPage(params, {signal})
+      if (sequence !== requestSequence || signal.aborted) return
+      ticket.write(response)
+      const total = Math.max(0, Number(response?.total) || 0)
+      const lastPage = Math.max(1, Math.ceil(total/filters.limit))
+      const fallback = page > lastPage ? lastPage : (!response?.items?.length && page > 1 ? 1 : page)
+      if (fallback < page) { page = fallback; continue }
+      syncPagination(page, total)
+      break
+    }
     tableData.value = linkSavedCollection(response?.items,(Array.isArray(response?.items) ? response.items : []).map(normalizeProject),normalizeProject)
     const expandableProjectIds = tableData.value
       .filter((item) => getSubOrderCount(item))
@@ -2058,7 +2091,6 @@ const fetchData = async (options = {}) => {
       const validProjectIds = new Set(expandableProjectIds.map(String))
       expandedProjectIds.value = expandedProjectIds.value.filter((id) => validProjectIds.has(String(id)))
     }
-    pagination.total = response?.total || 0
   } catch (error) {
     if (error?.code === 'ERR_CANCELED' || sequence !== requestSequence) return
     if ([401, 403].includes(error.response?.status)) { tableData.value = []; pagination.total = 0 }
@@ -2296,6 +2328,9 @@ const copyOriginalPath = async (row) => {
 
 const handleTextSearch = (value) => {
   clearTimeout(searchTimer)
+  searchTimer = null
+  requestController?.abort()
+  requestSequence++
   if (!value) return handleSearch()
   searchTimer = setTimeout(handleSearch, 400)
 }
@@ -2303,13 +2338,16 @@ const handleSearch = () => {
   exitDeleteMode()
   clearProjectExpansion()
   clearTimeout(searchTimer)
+  searchTimer = null
   pagination.page = 1
+  paginationViewKey.value++
   fetchData({ expandSubOrders: hasSubOrderListFilter() })
 }
 const handleSortChange = ({ expandSubOrders = false } = {}) => {
   exitDeleteMode()
   clearProjectExpansion()
   pagination.page = 1
+  paginationViewKey.value++
   fetchData({ expandSubOrders })
 }
 const getTimeSortMode = getTranslationProjectTimeSortMode
@@ -3050,6 +3088,14 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
 .project-document-choice :deep(.el-checkbox) { margin-right:0; }
 @media(max-width:760px){.project-finance-controls{grid-template-columns:minmax(0,1fr)}}
 .word-count-list-cell { display: flex; align-items: center; min-width: 0; }
+.list-table-region.viewport-list-table { display:flex; flex-direction:column; }
+.list-table-region.viewport-list-table > .project-table { flex:1 1 0; min-height:0; }
+.list-table-region > :deep(.app-table-tools-host) { flex:none; }
+.sub-order-table :deep(.el-table__body td:first-child .cell) { display:flex; align-items:center; }
+.sub-order-table :deep(.el-table__indent), .sub-order-table :deep(.el-table__expand-icon), .sub-order-table :deep(.el-table__placeholder) { flex:none; }
+.sub-order-identity { display:flex; flex:1; flex-direction:column; align-items:flex-start; min-width:0; }
+.sub-order-level { display:block; margin-top:2px; color:var(--el-text-color-secondary); font-size:11px; line-height:16px; }
+.project-pagination-summary { color:var(--el-text-color-regular); white-space:nowrap; }
 .word-count-list-cell:has(.order-word-count-source) { flex-direction: column; align-items: flex-start; gap: 4px; }
 .word-count-compact-link { max-width: 100%; height: auto; padding: 0; }
 .word-count-compact-link :deep(.compact-cell-value) { max-width: 100%; }

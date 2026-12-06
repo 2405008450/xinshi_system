@@ -45,7 +45,7 @@ function findToolbarPlacement(tableEl,main){
 
 const instances=new WeakMap()
 export function mountMainTableTools(table){
-   if(table.$.isUnmounted||instances.has(table))return
+   if(table.$.isUnmounted||instances.has(table)||table.$attrs['data-main-table-tools']==='off')return
    onBeforeUnmount(()=>unmountMainTableTools(table),table.$)
    let host,stopped=false,unwatch,collapsed=false,expandedOverride=null
    const childrenKey=()=>table.$props.treeProps?.children||'children'

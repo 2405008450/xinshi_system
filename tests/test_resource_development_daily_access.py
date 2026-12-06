@@ -187,3 +187,10 @@ def test_friend_daily_write_open_but_account_configuration_stays_protected(daily
     assert result.status_code == 200 and snapshot.payload['rows'][0]['counts']['w'] == 5
     assert client.put(path, json=dict(revision=1, rows=[])).status_code == 409
 
+
+
+def test_days_accepts_standard_fifty_rows_page_size(daily):
+    *_,client,app=daily
+    response=client.get('/resource-development/days',params={'limit':50})
+    assert response.status_code==200,response.text
+    assert 'items' in response.json()

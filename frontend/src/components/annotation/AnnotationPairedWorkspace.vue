@@ -81,12 +81,15 @@
 
   <DraggableFormDialog v-model="historyVisible" title="操作与调整历史" width="min(960px, calc(100vw - 32px))" append-to-body>
     <div v-for="entry in history.items" :key="entry.id" class="history-entry"><strong>{{entry.actor_name}} · {{actionLabel(entry.action)}} · {{formatBusinessDateTime(entry.created_at)}}</strong><el-descriptions :column="2" border size="small"><el-descriptions-item label="修改前"><pre>{{humanSnapshot(entry.before)}}</pre></el-descriptions-item><el-descriptions-item label="修改后"><pre>{{humanSnapshot(entry.after)}}</pre></el-descriptions-item></el-descriptions></div>
-    <el-pagination :total="history.total" :page-size="20" :current-page="historyPage" layout="total, prev, pager, next" @current-change="historyPage=$event;loadHistory()"/>
+    <el-pagination :page-sizes="[10,20,50]" :total="history.total" v-model:page-size="historyPageSize" @size-change="historyPage=1;loadHistory()" :current-page="historyPage" layout="sizes, total, prev, pager, next" @current-change="historyPage=$event;loadHistory()"/>
     <template #footer><el-button @click="historyVisible=false">关闭</el-button></template>
   </DraggableFormDialog>
 </template>
 
 <script setup>
+import {ref as paginationRef} from 'vue'
+const historyPageSize=paginationRef(20)
+
 import {computed,nextTick,onBeforeUnmount,reactive,ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
@@ -192,7 +195,7 @@ const upload=async request=>{try{await api.uploadAttachment(props.project.id,act
 const download=async file=>{try{const blob=await api.downloadAttachment(props.project.id,activeContact.value.id,file.id);const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=file.name;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){ElMessage.error(message(e))}}
 const historyVisible=ref(false),history=ref({items:[],total:0}),historyPage=ref(1),historyEntity=ref()
 const openHistory=async entityId=>{historyEntity.value=entityId;historyPage.value=1;historyVisible.value=true;await loadHistory()}
-const loadHistory=async()=>{try{history.value=await api.getHistory(props.project.id,{entity_id:historyEntity.value,skip:(historyPage.value-1)*20,limit:20})}catch(e){ElMessage.error(message(e))}}
+const loadHistory=async()=>{try{history.value=await api.getHistory(props.project.id,{entity_id:historyEntity.value,skip:(historyPage.value-1)*historyPageSize.value,limit:historyPageSize.value})}catch(e){ElMessage.error(message(e))}}
 const actionLabel=action=>({initialize:'建立工作区',workspace:'工作区设置',contact:'联系资料',contact_source:'合并来源',follow_up:'联系跟进',group:'分组调整',task:'任务调整',transfer:'转入标注',record:'阶段记录',postpone:'节点顺延',delete:'删除',accent:'口音修改',attachment:'上传附件'})[action]||action
 const humanSnapshot=snapshot=>{
   const labels={name:'名称',willingness:'参与意愿',status:'状态',data:'内容',content:'说明',members:'成员版本',person_id:'人才',person_ids:'实际人员',person1_id:'采集员1',person2_id:'采集员2',reason:'原因',quote:'报价',price:'价格',remarks:'备注',title:'记录名称',position:'序号',version:'成员版本',actor_name:'操作人',created_at:'记录时间',updated_at:'修改时间',kind:'记录类型',stage:'业务阶段',sources:'来源',allow_multiple_groups:'允许多组',archived:'已归档',notes:'联系安排',strategy:'联系策略',moments:'发圈安排',posts:'发帖安排',handover:'交接说明',availability:'可工作时间',channel_states:'渠道状态',channel:'渠道',target:'公司账号或群名',type:'安排类型',date:'日期',time:'时段',follow_ups:'跟进记录',contact_date:'实际联系日期',response_status:'回复情况',attachments:'附件',accent:'口音',...recordLabels}

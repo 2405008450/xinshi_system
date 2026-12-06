@@ -14,7 +14,11 @@ export function latestSessionMessageAt(session) {
 // 普通会话按所有人的最新消息排列；手动置顶仍有效，提及未读不参与排序。
 export function compareSessionActivity(a, b) {
   return Number(!!b.pinned) - Number(!!a.pinned)
-    || messageStamp(latestSessionMessageAt(b)) - messageStamp(latestSessionMessageAt(a))
+    || compareRecentSessionActivity(a, b)
+}
+
+export function compareRecentSessionActivity(a, b) {
+  return messageStamp(latestSessionMessageAt(b)) - messageStamp(latestSessionMessageAt(a))
     || String(a.key).localeCompare(String(b.key))
 }
 
@@ -53,7 +57,7 @@ export function isActiveChatSession(session,activeKey){
   return !!activeKey&&(session.key===activeKey||!!session.variants?.some(row=>row.key===activeKey))
 }
 export function recentGroupSessions(sessions,activeKey){
-  return groupSessionList(sessions.filter(row=>(row.projectType||row.kind)!=='direct'&&!row.pinned).sort(compareSessionActivity),activeKey).sort(compareSessionActivity)
+  return groupSessionList(sessions.filter(row=>(row.projectType||row.kind)!=='direct').sort(compareRecentSessionActivity),activeKey).sort(compareRecentSessionActivity)
 }
 
 export function sessionUnreadSignal(session) {

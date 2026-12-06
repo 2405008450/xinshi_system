@@ -1,6 +1,6 @@
 <template>
  <AppForm :model="filters" inline data-auto-draft="off" @submit.prevent="load()">
-  <el-form-item label="客户经理"><el-select v-model="filters.manager" style="width:150px" @change="resetScope"><el-option label="本人" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect v-if="filters.manager==='name'" v-model="filters.managerName" @change="resetScope"/></el-form-item>
+  <el-form-item label="客户经理"><el-select v-model="filters.manager" style="width:150px" @change="resetScope"><el-option label="本人" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect :scope-key="module+'.statement'" v-if="filters.manager==='name'" v-model="filters.managerName" @change="resetScope"/></el-form-item>
   <el-form-item label="客户"><el-select v-model="filters.client" filterable remote clearable :remote-method="searchClients" :loading="loading" placeholder="搜索并选择客户" style="width:260px" @change="changeClient"><el-option v-for="row in clients" :key="row.id" :value="row.id" :label="row.label"/></el-select></el-form-item>
   <el-form-item v-if="filters.client" label="项目／结算范围"><el-select :model-value="modelValue" filterable :loading="loading" placeholder="请选择项目" style="width:320px" @update:model-value="choose"><el-option v-for="row in projects" :key="row.id" :value="row.id" :label="row.order_no+' · '+row.project_name"/></el-select></el-form-item>
   <el-alert v-if="error" :title="error" type="error" :closable="false"/>

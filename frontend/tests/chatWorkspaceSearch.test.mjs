@@ -4,10 +4,31 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { matchesSearch } from '../src/utils/searchMatching.js'
-import { groupSessionList, mentionUnreadCount, firstUnreadMentionSession, compareSessionActivity } from '../src/utils/chatSessionList.js'
+import { groupSessionList, mentionUnreadCount, firstUnreadMentionSession, compareSessionActivity, compareRecentSessionActivity } from '../src/utils/chatSessionList.js'
 
 const source = readFileSync(new URL('../src/components/chat/ChatWorkspace.vue', import.meta.url), 'utf8')
 const expression = "const personalFollowingFolderId = 'personal-following', privateFolder = {value:null}, sessionScope = {value:'all'};\n" + source.slice(source.indexOf('const visibleSessions ='), source.indexOf('\nfunction syncActiveConversation'))
+
+test('点击会话分组标题回到全分组近期群聊，清除关键词和标注筛选但不切换当前聊天',()=>{
+ const code=source.slice(source.indexOf('function selectAnnotationMode(mode)'),source.indexOf('function selectFolder(id)'))
+ const context={pendingContextFolder:'old',privateFolder:{value:{id:'personal'}},pane:{value:'messages'},annotationMode:{value:'mention'},sessionScope:{value:'favorites'},searchMode:{value:'messages'},tab:{value:'unread'},selectedFolder:{value:'annotation'},keyword:{value:'旧搜索'},selectedMentionSender:{value:'sender'},scopedSendersExpanded:{value:true},sessionPage:{value:4},sessionList:{value:{scrollTop:200}},nextTick:fn=>fn(),applyKeyword:()=>{context.appliedKeyword=''},emit:(event,data)=>context.events.push({event,data}),events:[]}
+ runInNewContext(code+';showAllRecentGroups()',context)
+ assert.equal(context.annotationMode.value,'group')
+ assert.equal(context.sessionScope.value,'recent')
+ assert.equal(context.searchMode.value,'sessions')
+ assert.equal(context.tab.value,'all')
+ assert.equal(context.selectedFolder.value,'')
+ assert.equal(context.privateFolder.value,null)
+ assert.equal(context.keyword.value,'')
+ assert.equal(context.appliedKeyword,'')
+ assert.equal(context.pendingContextFolder,'')
+ assert.equal(context.sessionPage.value,1)
+ assert.equal(context.sessionList.value.scrollTop,0)
+ assert.equal(context.events.length,1)
+ assert.equal(context.events[0].event,'annotation-filters')
+ assert.equal(context.events[0].data.mine,false)
+ assert.equal(context.events[0].data.statuses.length,0)
+})
 
 test('列表保留置顶顺序，消息入口清除筛选并打开最新未读提及', () => {
   const sessions = [
@@ -23,7 +44,7 @@ test('列表保留置顶顺序，消息入口清除筛选并打开最新未读�
     props: { sessions, narrow: false, sidebarOpen: true }, annotationFiltersActive: { value: false }, computed: fn => ({ get value() { return fn() } }),
     pane, selectedFolder, tab, annotationMode, keyword, appliedKeyword, sessionList, nextTick: fn => fn(),
     applyKeyword: () => { appliedKeyword.value = keyword.value }, folderNodes: { value: [] }, annotationMentionView: { value: false },
-    compareMentionSessions, mentionSort:{value:"time_desc"}, compareSessionActivity, allMentionSessions: { value: sessions }, matchesSearch, groupSessionList, firstUnreadMentionSession, sessionStamp: value => Number(value), sessionMatchesFolder: () => true,
+    compareMentionSessions, mentionSort:{value:"time_desc"}, compareSessionActivity, compareRecentSessionActivity, allMentionSessions: { value: sessions }, matchesSearch, groupSessionList, firstUnreadMentionSession, sessionStamp: value => Number(value), sessionMatchesFolder: () => true,
     emit: (event, target) => events.push({ event, target }),
   })
   assert.deepEqual(Array.from(result), ['read', 'mention-new', 'mention-old'])
@@ -60,7 +81,7 @@ function search(folder, keyword, mode='group') {
   return runInNewContext(expression + '; visibleSessions.value.map(row => row.key)', {
     props: { sessions, searchSessions: [] }, allMentionSessions: { value: sessions }, annotationFiltersActive: { value: false }, computed: fn => ({ value: fn() }), annotationMode: { value: mode },
     selectedFolder: { value: folder }, folderNodes: { value: [] }, tab: { value: 'all' }, annotationMentionView: { value: false },
-    appliedKeyword: { value: keyword }, compareSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0,
+    appliedKeyword: { value: keyword }, compareSessionActivity, compareRecentSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0,
     sessionMatchesFolder: (session, id) => !id || session.folder === id,
   })
 }
@@ -73,13 +94,13 @@ test('群聊关键词跨分组 AND 搜索但排除私聊；清空后恢复当前
   assert.deepEqual(Array.from(search('', '', 'direct')), ['d'])
 })
 
-test('近期群聊排除已置顶会话，取消置顶恢复；私聊列表不受群聊置顶规则影响',()=>{
+test('近期群聊包含置顶会话但不优先排列；私聊列表保留原置顶规则',()=>{
  const sessions=[{key:'group:p',projectType:'discussion',pinned:true},{key:'group:n',projectType:'discussion'},{key:'direct:p',projectType:'direct',pinned:true}]
  const mode={value:'group'}
- const context={props:{sessions,searchSessions:[]},allMentionSessions:{value:sessions},annotationFiltersActive:{value:false},computed:fn=>({get value(){return fn()}}),annotationMode:mode,selectedFolder:{value:''},folderNodes:{value:[]},tab:{value:'all'},annotationMentionView:{value:false},appliedKeyword:{value:''},compareSessionActivity,matchesSearch,groupSessionList,sessionMatchesFolder:()=>true}
+ const context={props:{sessions,searchSessions:[]},allMentionSessions:{value:sessions},annotationFiltersActive:{value:false},computed:fn=>({get value(){return fn()}}),annotationMode:mode,selectedFolder:{value:''},folderNodes:{value:[]},tab:{value:'all'},annotationMentionView:{value:false},appliedKeyword:{value:''},compareSessionActivity, compareRecentSessionActivity,matchesSearch,groupSessionList,sessionMatchesFolder:()=>true}
  const recentExpression=expression.replace("sessionScope = {value:'all'}","sessionScope = {value:'recent'}")
  const keys=()=>Array.from(runInNewContext(recentExpression+';visibleSessions.value.map(row=>row.key)',{...context}))
- assert.deepEqual(keys(),['group:n'])
+ assert.deepEqual(keys(),['group:n','group:p'])
  sessions[0].pinned=false
  assert.deepEqual(keys(),['group:n','group:p'])
  mode.value='direct'
@@ -100,7 +121,7 @@ test('通讯录发消息后切换消息单聊，清空原分组和搜索，仅�
         { key: 'direct:2', projectType: 'direct', title: '联系人乙' },
       ] },
       annotationFiltersActive: { value: false }, computed: fn => ({ value: fn() }), annotationMentionView: { value: false }, folderNodes: { value: [] },
-      compareSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0, sessionMatchesFolder: () => false,
+      compareSessionActivity, compareRecentSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0, sessionMatchesFolder: () => false,
     }
     const result = runInNewContext(handler + '; contactOpened();\n' + expression + '; visibleSessions.value.map(row => row.key)', context)
     assert.equal(context.pane.value, 'messages')

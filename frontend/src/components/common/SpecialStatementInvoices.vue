@@ -13,7 +13,7 @@
       <el-table-column label="对账单金额" min-width="150"><template #default="{row}">{{amount(row.totals)}}</template></el-table-column>
       <el-table-column label="开票主体" min-width="140"><template #default="{row}">{{invoiceSubjectLabels[row.invoice.subject_key||row.subject_key]||'待选择'}}</template></el-table-column>
       <el-table-column label="发票状态" width="110"><template #default="{row}">{{statusLabels[row.invoice.status||'unissued']}}</template></el-table-column>
-      <el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button link type="primary" @click="edit(row)">发票</el-button></template></el-table-column>
+      <el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button link type="primary" @click="edit(row)">开具</el-button></template></el-table-column>
     </el-table>
     <InvoiceRequestDialog v-if="requestVisible" special-settlement :statement-refs="selected.map(row=>({client_id:row.client_id,board_id:row.board_id,revision:row.revision}))" :project-ids="[...new Set(selected.flatMap(row=>row.project_ids))]" @close="requestVisible=false" @sent="requestVisible=false;load()" />
     </template><DraggableFormDialog @closed="editorOnly&&emit('close')" v-model="editVisible" class="special-statement-invoice-editor" title="对账单发票" append-to-body width="min(800px, calc(100vw - 32px))" top="5vh">

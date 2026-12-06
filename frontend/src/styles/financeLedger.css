@@ -1,0 +1,5 @@
+.ledger-compact-dialog>.el-dialog__header{padding-bottom:8px}
+.ledger-compact-dialog>.el-dialog__body{padding-top:8px}
+.ledger-compact-dialog>.el-dialog__header .app-window-header-meta{margin-top:4px}
+.ledger-compact-dialog>.el-dialog__body>.el-tabs>.el-tabs__header,
+.ledger-compact-dialog>.el-dialog__body>div>.el-tabs>.el-tabs__header{margin-bottom:8px}

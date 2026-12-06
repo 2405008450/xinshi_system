@@ -51,8 +51,20 @@ def test_payment_categories_are_exclusive_and_full_includes_final(context):
     partial=http.get('/translation-customer-finance/page',params={'payment_status':'paid','exclude_full':True,'limit':100}).json()
     assert {item['id'] for item in partial['items']}==expected['deposit']|expected['mid']
     assert partial['total']==2
+    for condition in ({'payment_status':'partial'},{'payment_statuses':['partial']}):
+        result=http.get('/translation-customer-finance/page',params={**condition,'include_payment_status':True,'limit':100})
+        assert result.status_code==200,result.text
+        assert {item['id'] for item in result.json()['items']}==expected['deposit']|expected['mid']
+        assert result.json()['total']==2
     invalid=http.get('/translation-customer-finance/page',params={'payment_status':'unknown'})
     assert invalid.status_code==422
+    for ledger in (False, True):
+        params={'payment_statuses':['unpaid','mid'],'ledger_view':ledger,'ledger_audit':ledger,'include_payment_status':True,'limit':1}
+        result=http.get('/translation-customer-finance/page',params=params)
+        assert result.status_code==200,result.text
+        assert result.json()['total']==2
+        second=http.get('/translation-customer-finance/page',params={**params,'skip':1}).json()
+        assert {result.json()['items'][0]['id'],second['items'][0]['id']}==expected['unpaid']|expected['mid']
 
 def test_payment_filter_combines_customer_month_and_pagination(context):
     http,db,clients,_,actor=context;http.app.include_router(finance.router)
@@ -110,6 +122,12 @@ def test_amount_mismatch_uses_current_totals_before_pagination(context):
     assert table.status_code==200
     assert {item['id'] for item in table.json()['items']}==expected
     assert all(item['payment_amount_mismatch'] for item in table.json()['items'])
+    mixed=http.get('/translation-customer-finance/page',params={
+        'payment_statuses':['partial','full_mismatch'],'include_payment_status':True,
+        'client':clients[0].client_short_name,'limit':100,
+    })
+    assert mixed.status_code==200,mixed.text
+    assert {item['id'] for item in mixed.json()['items']}==expected|{str(partial.id)}
     for filter_override in ({'billing_month':'2020-01'},{'client':'不存在的客户'}):
         assert http.get('/translation-customer-finance/page',params={**table_params,**filter_override}).json()['total']==0
 

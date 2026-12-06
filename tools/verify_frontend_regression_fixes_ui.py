@@ -5,7 +5,7 @@ from urllib.request import urlopen
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[1]
-BASE='http://127.0.0.1:4179'
+BASE='http://127.0.0.1:3000'
 def run():
     compiled=urlopen(BASE+'/src/views/project/ProjectWorkspace.vue').read().decode()
     dep=lambda name:json.dumps(re.search(r'from ["\']([^"\']*/'+name+r'\.js[^"\']*)',compiled).group(1))
@@ -40,9 +40,9 @@ createApp({setup(){const options=ref({clientNameMode:'full',subClientDisplay:'he
         page.get_by_role('button',name='显示设置',exact=True).click();expect(panel).to_be_visible();assert abs(panel.bounding_box()['y']-before['y'])<10
         panel.locator('.app-window-popover__header').get_by_role('button',name='关闭窗口',exact=True).click()
         page.get_by_role('button',name='查看全部3个翻译方向').click();directions=page.locator('.app-window-popover:visible').filter(has=page.get_by_text('全部翻译方向',exact=True));expect(directions).to_contain_text('英→日');expect(directions).to_contain_text('中→法');page.wait_for_timeout(300);page.screenshot(path=str(output/'chat-direction-window-controls.png'));directions.locator('.app-window-popover__header').get_by_role('button',name='关闭窗口',exact=True).click()
-        hint=page.locator('details').filter(has_text='同客户、同月份项目合并制作对账单。').first
-        expect(hint).to_be_visible();assert hint.get_attribute('open') is None;hint.locator('summary').click();expect(hint.locator('.collapsible-hint__body small')).to_be_visible();page.wait_for_timeout(300);page.screenshot(path=str(output/'finance-settlement-hint.png'))
+        hint=page.locator('.finance-payment-methods small').filter(has_text='同客户、同月份项目合并制作对账单。').first
+        expect(hint).to_be_visible();expect(page.locator('.finance-payment-methods details')).to_have_count(0)
         assert not errors,errors
         browser.close()
-    print('PASS: 显示设置标题、拖动、关闭与复位，多方向标题与关闭、财务结算说明折叠；帮助截图已保存。')
+    print('PASS: 显示设置标题、拖动、关闭与复位，多方向标题与关闭、财务结算说明直接显示；帮助截图已保存。')
 if __name__=='__main__':run()

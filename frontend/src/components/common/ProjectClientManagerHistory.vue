@@ -11,7 +11,7 @@
         <el-table-column label="调整时间" min-width="175"><template #default="{row}">{{ formatBusinessDateTime(row.changed_at) }}</template></el-table-column>
       </el-table>
     </div>
-    <el-pagination v-if="total > 0" small layout="sizes, prev,pager,next,total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="load(1)" :total="total" :current-page="page" @current-change="load" />
+    <el-pagination :teleported="false" v-if="total > 0" small layout="sizes, prev,pager,next,total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="load(1)" :total="total" :current-page="page" @current-change="load" />
   </el-popover>
 </template>
 <script setup>

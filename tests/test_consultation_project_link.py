@@ -351,9 +351,13 @@ def test_quick_create_consultation_for_project_and_duplicate_guard(contact_data)
 
 
 def test_project_link_routes_precede_dynamic_consultation_id():
+    from fastapi import FastAPI
     from routers.consultations import router
 
-    paths = [route.path for route in router.routes]
+    app = FastAPI()
+    app.include_router(router)
+    # 当前FastAPI延迟展开include_router；通过公开OpenAPI接口读取展开后的路由。
+    paths = list(app.openapi()['paths'])
     by_id_idx = paths.index("/consultations/{consultation_id}")
     for static_path in (
         "/consultations/linkable-projects",

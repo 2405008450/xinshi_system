@@ -1,5 +1,18 @@
 // 当前页面内存，不写入草稿，不跨账号共享。
 export const businessNumberLeases = new Map()
+const numberControllers = new WeakMap()
+export function registerBusinessNumberController(model, field, controller) {
+  if (!model || typeof model !== 'object' || !field) return () => {}
+  let fields = numberControllers.get(model)
+  if (!fields) { fields = new Map(); numberControllers.set(model, fields) }
+  fields.set(field, controller)
+  return () => { if (fields.get(field) === controller) fields.delete(field) }
+}
+export async function changeBusinessNumberSequence(model, field, sequence, reason) {
+  const controller = numberControllers.get(model)?.get(field)
+  if (!controller) throw new Error('项目编号尚未就绪，请等待系统取号后重试')
+  return controller(sequence, reason)
+}
 export {createRequestUuid as newNumberWindowId} from './requestUuid.js'
 const numberFields = new WeakMap()
 export function registerBusinessNumberField(model, field) {

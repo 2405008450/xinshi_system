@@ -7,14 +7,14 @@
           <template v-if="canReadProjects">
             <el-button @click="openDocument('quotation')">报价单</el-button>
             <el-button @click="openDocument('statement')">对账单</el-button>
-            <el-button @click="openInvoice">发票</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
+            <el-button @click="openInvoice">开具</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
           </template>
           <TableColumnSettings v-model="selectedKeys" settings-key="interpretation-customer-finance" :columns="columns" @reset="resetColumns" />
         </div>
       </div>
     </template>
     <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" @saved="saved" />
-    <BusinessFinanceLedgerDialog @price="row=>openDocument('price',row)" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
+    <BusinessFinanceLedgerDialog ref="ledgerRef" @price="openPrice" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="actionRow?.id" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" :initial-mode="specialEntry?'special':undefined" />
     <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="actionRow?.id" :query="queryParams()"
       :can-write="canWrite" @saved="saved" @statement="openDocument('statement',actionRow)" @price="openPrice(actionRow)" />
@@ -23,7 +23,7 @@
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
       <el-form-item label="关键词"><el-input v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
       <FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="search" />
-      <el-form-item label="客户经理"><el-select v-model="filters.manager" placeholder="选择或输入客户经理" @change="search"><el-option :label="`本人（${selfName}）`" value="self" /><el-option label="全部客户经理" value="all" /><el-option label="指定客户经理" value="name" /></el-select><FinanceManagerNameSelect v-if="filters.manager==='name'" v-model="filters.managerName" @change="search" /></el-form-item>
+      <el-form-item label="客户经理"><el-select v-model="filters.manager" placeholder="选择或输入客户经理" @change="search"><el-option :label="`本人（${selfName}）`" value="self" /><el-option label="全部客户经理" value="all" /><el-option label="指定客户经理" value="name" /></el-select><FinanceManagerNameSelect scope-key="interpretation.main" v-if="filters.manager==='name'" v-model="filters.managerName" @change="search" /></el-form-item>
       <el-form-item>
         <el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button>
         <AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="reset">
@@ -58,7 +58,8 @@
             </div>
           </template>
           <template v-else-if="column.key==='payment_status'"><span>{{cell(row,column.key)}}</span><el-button v-if="canWrite" link type="primary" @click="openPrice(row)">登记／修改付款</el-button></template>
-          <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
+          <template v-else-if="column.key==='rates'&&row.pricing_mode==='fixed'"><span class="finance-text">{{cell(row,column.key)}}</span><AdditionalFeesPopover :row="row" module="interpretation" :disabled="!canWrite||!row.ready" @saved="saved"/></template>
+          <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><AdditionalFeesPopover :row="row" module="interpretation" :disabled="!canWrite||!row.ready" @saved="saved"/><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
           <template v-else-if="['rates','workload'].includes(column.key)&&row.pricing_mode!=='fixed'&&row.payload?.rates?.length">
             <div v-for="(rate,index) in row.payload.rates" :key="index" class="finance-rate">
               <strong>{{rate.direction}}</strong>
@@ -77,15 +78,18 @@
       </el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
-    <el-descriptions title="当前筛选金额小计" :column="3" border>
+    <details><summary style="cursor:pointer;font-weight:600">当前筛选金额小计</summary><el-descriptions :column="3" border>
       <el-descriptions-item label="不含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsExclTax)}}</span></el-descriptions-item>
       <el-descriptions-item label="含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsInclTax)}}</span></el-descriptions-item>
       <el-descriptions-item label="计费合计"><span class="finance-text">{{formatFinanceAmounts(billingTotals)}}</span></el-descriptions-item>
-    </el-descriptions>
+    </el-descriptions></details>
     <p v-if="incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
   </el-card>
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
+import AdditionalFeesPopover from '@/components/common/AdditionalFeesPopover.vue'
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -120,7 +124,7 @@ import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDial
 const billingTarget=ref(null)
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 const emit=defineEmits(['saved'])
-function saved(){emit('saved');void load()}
+function saved(){emit('saved');void load();void ledgerRef.value?.reload()}
 const props=defineProps({clientId:{type:[String,Number],default:''},clientScope:Boolean})
 const columns=[
   {key:'order_no',label:'订单号',width:155},
@@ -152,7 +156,7 @@ const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns('interpretatio
 const visibleColumns=computed(()=>columns.filter(col=>isVisible(col.key)))
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const canReadProjects=hasPermission('projects:read')||canWrite
-const ledgerVisible=ref(false),specialEntry=ref(false)
+const ledgerRef=ref(null),ledgerVisible=ref(false),specialEntry=ref(false)
 function openInvoice(){actionRow.value=null;invoiceVisible.value=true}
 function openSpecial(){actionRow.value=null;specialEntry.value=true;statementVisible.value=true}
 const quotationVisible=ref(false),statementVisible=ref(false),invoiceVisible=ref(false)
@@ -188,7 +192,7 @@ function financeRowActions(row){
   ]
 }
 function openDocument(command,row=null){
-  actionRow.value=row;specialEntry.value=false
+  actionRow.value=row;specialEntry.value=row?.auditStatementMode==='special'
   if(command==='quotation')quotationVisible.value=true
   if(command==='statement')statementVisible.value=true
 }
@@ -287,6 +291,7 @@ onMounted(()=>void load())
 watch(()=>props.clientId,search)
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer);controller?.abort()})
 useProjectStatusSync('interpretation',rows,{field:'project_status',onChanged:()=>{if(!loading.value)void load()}})
+usePrimaryManagerRefresh(search)
 </script>
 <style scoped>
 .heading,.heading-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}.heading-actions>.el-button{margin:0}.finance-rate{display:grid;gap:3px;line-height:1.45}.finance-rate+.finance-rate{margin-top:6px;padding-top:6px;border-top:1px solid var(--el-border-color-lighter)}.finance-rate strong{font-size:12px}.finance-advanced{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}.finance-detail{max-height:560px;overflow-y:auto}.el-pagination{margin:16px 0}.el-select{width:100%}.finance-advanced :deep(.el-form-item){margin-right:0}p{font-size:12px;color:#64748b}

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { filterTranslationSubOrdersByStatus } from '../src/utils/projectStatus.js'
+import { translationSubOrderPreview } from '../src/utils/translationSubOrderPreview.js'
 
 const projectDetailsPath = fileURLToPath(
   new URL('../src/views/project/translation/ProjectDetails.vue', import.meta.url),
@@ -65,10 +66,9 @@ test('笔译项目列表以状态命中集合统一驱动展开、数量和预�
     projectDetailsSource,
     /匹配 \{\{ getSubOrderCount\(row\) \}\} \/ 共 \{\{ getTotalSubOrderCount\(row\) \}\} 条/,
   )
-  assert.match(
-    projectDetailsSource,
-    /\[\.\.\.getFilteredSubOrders\(row\)\][\s\S]*?\.slice\(0, SUB_ORDER_PREVIEW_LIMIT\)/,
-  )
+  const rows = subOrders.map((row, index) => ({...row, subOrderNo:`TP-261119-011.${String(index+1).padStart(3,'0')}`}))
+  const preview = translationSubOrderPreview(filterTranslationSubOrdersByStatus(rows, ['confirmed']))
+  assert.deepEqual(preview.map(row => row.id), ['confirmed', 'legacy-progress'])
 })
 
 test('状态筛选查询及翻页后自动展开存在命中子订单的母订单', () => {

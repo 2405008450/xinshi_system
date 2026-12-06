@@ -30,7 +30,7 @@
         <el-table-column label="状态/跟进" width="105"><template #default="{ row }">{{ row.status_cells }} / {{ row.values['后续跟进情况'] ? 1 : 0 }}</template></el-table-column>
         <el-table-column label="需核对" min-width="240"><template #default="{ row }"><span class="development-import-wrap">{{ row.issues.join('；') || '-' }}</span></template></el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="filteredRows.length" layout="total, prev, pager, next" />
+      <el-pagination :page-sizes="[10,20,50]" v-model:current-page="page" v-model:page-size="pageSize" @size-change="page=1" :total="filteredRows.length" layout="sizes, total, prev, pager, next" />
     </template>
     <template #footer><el-button @click="visible = false">关闭</el-button></template>
   </DraggableFormDialog>
@@ -43,14 +43,14 @@ import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { developmentApi } from '@/api/resourceDevelopment'
 
 const visible = ref(false), file = ref(null), loading = ref(false), result = ref(null)
-const decision = ref(''), keyword = ref(''), page = ref(1), pageSize = 20
+const decision = ref(''), keyword = ref(''), page = ref(1), pageSize = ref(20)
 const issueSummary = computed(() => Object.entries(result.value?.issues || {}).sort((a, b) => b[1] - a[1]))
 const filteredRows = computed(() => (result.value?.rows || []).filter(row => {
   if (decision.value && row.decision !== decision.value) return false
   const term = keyword.value.trim().toLocaleLowerCase()
   return !term || [row.row, row.values['姓名'], row.values['开拓人/HR'], ...row.issues].join(' ').toLocaleLowerCase().includes(term)
 }))
-const pagedRows = computed(() => filteredRows.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const pagedRows = computed(() => filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 watch([decision, keyword], () => { page.value = 1 })
 function selectFile(event) { file.value = event.target.files?.[0] || null; result.value = null; page.value = 1 }
 async function preview() {

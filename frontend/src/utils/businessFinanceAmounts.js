@@ -1,3 +1,4 @@
+import {additionalFeeRates} from './additionalServiceFees.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 
 const amountKey={legacy:'adjusted_totals',excl_tax:'totals_excl_tax',incl_tax:'totals_incl_tax'}
@@ -25,6 +26,11 @@ export function businessAmounts(model,basis='legacy',aggregate=null,adjust=true)
       if(cents==null)missing.add(row.currency)
       else totals[row.currency]=(totals[row.currency]||0n)+cents
     }
+  }
+  for(const row of additionalFeeRates(model)){
+    const unit=basis==='legacy'?row.amount:row.taxPrices?.[basis==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax']
+    const value=quotationLineCents({quantity:row.quantity,unit_price:unit},6)
+    if(value==null)missing.add(row.currency);else totals[row.currency]=(totals[row.currency]||0n)+value
   }
   for(const code of missing)delete totals[code]
   if(adjust){

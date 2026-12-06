@@ -1698,10 +1698,34 @@ def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manage
     return dict(items=[{**order,'settlement_label':unit['ledger_label']} for unit in units for order in unit['ledger_orders']],summary=summary)
 
 
+def rebate_contacts(db, client_id):
+    from client_contact_people import ClientContactPerson
+    from models import SubClient
+    from sqlalchemy import or_
+    if not inspect(db.connection()).has_table(ClientContactPerson.__tablename__):
+        return []
+    rows = db.query(ClientContactPerson, SubClient.client_short_name, SubClient.client_name).outerjoin(
+        SubClient, SubClient.id == ClientContactPerson.sub_client_id,
+    ).filter(ClientContactPerson.is_active.is_(True), or_(
+        ClientContactPerson.client_id == client_id, SubClient.parent_client_id == client_id,
+    )).order_by(ClientContactPerson.position, ClientContactPerson.contact_name, ClientContactPerson.id)
+    return [dict(id=str(person.id), name=person.contact_name,
+                 sub_client_id=str(person.sub_client_id) if person.sub_client_id else None,
+                 scope=(short_name or name or '子客户') if person.sub_client_id else '客户')
+            for person, short_name, name in rows]
+
+
+@router.get('/{client_id}/ledger-rebate-contacts')
+def ledger_rebate_contacts(client_id:UUID,db=Depends(get_db),user=Depends(read_access)):
+    workspace(db,client_id)
+    return {'items':rebate_contacts(db,client_id)}
+
+
 class LedgerRebateWrite(BaseModel):
     unit_id:str=Field(min_length=1,max_length=500)
     revision:int=Field(ge=0)
     recipient:str=Field(max_length=200)
+    recipient_contact_id:UUID|None=None
     rate:Decimal=Field(ge=0,le=100,max_digits=9,decimal_places=6)
     payment_status:Literal['unpaid','partial','full']='unpaid'
     paid_amounts:dict[str,Decimal]=Field(default_factory=dict,max_length=20)
@@ -1719,6 +1743,11 @@ def write_ledger_rebate(client_id:UUID,data:LedgerRebateWrite,db=Depends(get_db)
     records=payload.setdefault('ledger_rebates',{});current=records.get(data.unit_id,{})
     if data.revision!=current.get('revision',0):raise HTTPException(409,'返点记录已更新，请重新查询后编辑')
     if not data.recipient.strip():raise HTTPException(422,'请填写返点人')
+    recipient=data.recipient.strip()
+    if data.recipient_contact_id:
+        contact=next((row for row in rebate_contacts(db,client_id) if row['id']==str(data.recipient_contact_id)),None)
+        if not contact:raise HTTPException(422,'所选返点人不属于当前客户或其子客户，或联系人已停用，请重新选择')
+        recipient=contact['name']
     amounts=rebate_amounts(unit['ledger_amounts'],data.rate)
     paid={currency:format(value,'.2f') for currency,value in data.paid_amounts.items()}
     if any(not value.is_finite() or value<0 or value.as_tuple().exponent < -2 for value in data.paid_amounts.values()):raise HTTPException(422,'已支付金额应为非负金额，最多两位小数')
@@ -1726,7 +1755,8 @@ def write_ledger_rebate(client_id:UUID,data:LedgerRebateWrite,db=Depends(get_db)
     elif data.payment_status=='full':paid=amounts.copy()
     elif not any(Decimal(value)>0 for value in paid.values()) or any(currency not in amounts or Decimal(value)>Decimal(amounts[currency]) for currency,value in paid.items()) or all(Decimal(paid.get(currency,0))==Decimal(value) for currency,value in amounts.items()):
         raise HTTPException(422,'部分支付须填写大于零且未付清的返点金额，不能超过应付返点金额')
-    result=dict(recipient=data.recipient.strip(),rate=str(data.rate),amounts=amounts,payment_status=data.payment_status,paid_amounts=paid,note=data.note.strip(),revision=data.revision+1,actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
+    remaining={currency:format(Decimal(value)-Decimal(paid.get(currency,'0')),'.2f') for currency,value in amounts.items()}
+    result=dict(recipient=recipient,recipient_contact_id=str(data.recipient_contact_id) if data.recipient_contact_id else None,rate=str(data.rate),amounts=amounts,payment_status=data.payment_status,paid_amounts=paid,remaining_amounts=remaining,note=data.note.strip(),revision=data.revision+1,actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
     records[data.unit_id]=result
     save(db,user,client_id,row,before,payload,'登记返点',dict(unit_id=data.unit_id,before=current,after=result))
     return result

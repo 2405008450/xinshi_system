@@ -47,9 +47,34 @@ def test_presets_apply_ef_and_g_rules(environment):
     assert '合同签署' in catalog['人事工作::全职人员招聘::入职手续']
     assert '发帖' in catalog['项目支持与质控::社交媒体协助']
     assert '店铺运营与咨询转接' not in catalog['市场推广与运营']
+    assert catalog['个人总结与思考'] == ['填写工作报告', '个人思考']
+    assert '填写工作报告' not in catalog['管理工作']
+    assert '查看工作报告' in catalog['管理工作']
+    assert '工作报告填写' not in catalog['项目支持与质控']
     validate_type_selection(['沟通与协作::电话沟通','沟通与协作::口头沟通'])
     with pytest.raises(ValueError):validate_type_selection(['沟通与协作::电话沟通','沟通与协作::问题协调与反馈'])
     with pytest.raises(ValueError):validate_type_selection(['客户与销售::客户拓展与联系人维护::发朋友圈','客户与销售::客户拓展与联系人维护::店铺运营与咨询转接'])
+
+
+def test_retired_report_categories_stay_out_of_catalog(environment):
+    from work_report_categories import WorkReportCategory
+    db,(owner,_,_)=environment
+    db.add(WorkReportCategory(scope='*',parent='管理工作',name='填写工作报告'))
+    db.add(ReportCustomCategory(user_id=owner.id,path_key='项目支持与质控::工作报告填写::旧明细'))
+    db.commit()
+    catalog=category_catalog(db,owner)['work_categories']
+    assert '填写工作报告' not in catalog['管理工作']
+    assert '工作报告填写' not in catalog['项目支持与质控']
+    assert '项目支持与质控::工作报告填写' not in catalog
+    for parent,name in [('管理工作','填写工作报告'),('项目支持与质控','工作报告填写')]:
+        with pytest.raises(ValueError,match='个人总结与思考'):save_path(db,owner,parent,name)
+    for name in ['填写工作报告','个人思考']:
+        assert save_path(db,owner,'个人总结与思考',name)['selected_path']==f'个人总结与思考::{name}'
+    for value in ['个人总结与思考::填写工作报告','个人总结与思考::个人思考',
+                  '管理工作::填写工作报告','项目支持与质控::工作报告填写']:
+        row=SimpleNamespace(source_type='manual',display_metadata={'report_types':[value]})
+        validate_categories(db,owner,[row])
+        assert row.display_metadata['report_types']==[value]
 
 def test_private_migration_is_repeatable_and_preserves_existing_data():
     from sqlalchemy import create_engine,text,inspect

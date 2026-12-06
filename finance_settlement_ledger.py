@@ -76,7 +76,7 @@ def statement_root_ids(db,fields,months):
     return result
 
 
-def build(db,all_nodes,matched,*,months=None):
+def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     from customer_statement_workspace import StatementWorkspace,display_data
     from statement_document_status import normalize,months as board_months
     from translation_statement_number import numbers,ready as number_ready
@@ -96,7 +96,7 @@ def build(db,all_nodes,matched,*,months=None):
             if board.get('status')=='void':continue
             roots={line['root_id'] for task in payload['tasks'].values() if task.get('board_id')==board['id'] and not task.get('pending') for line in task['rows']}
             represented.update(roots)
-            if months and not set(months)&set(board_months(payload,board)):continue
+            if not project_period_months and months and not set(months)&set(board_months(payload,board)):continue
             if not roots&wanted:continue
             members=[by_id[key] for key in sorted(roots) if key in by_id]
             if not members:continue

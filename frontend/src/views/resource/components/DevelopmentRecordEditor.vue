@@ -36,7 +36,7 @@
                       <el-descriptions-item label="业务日期" :span="2">{{ duplicateDate(item.work_date) }}</el-descriptions-item>
                     </el-descriptions>
                   </div>
-                  <el-pagination v-if="recordTotal > 0" small layout="sizes, prev, pager, next" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="checkRecordName(1)" :total="recordTotal" :current-page="recordPage" @current-change="checkRecordName" />
+                  <el-pagination :teleported="false" v-if="recordTotal > 0" small layout="sizes, prev, pager, next" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="checkRecordName(1)" :total="recordTotal" :current-page="recordPage" @current-change="checkRecordName" />
                   <div class="record-name-duplicates-footer"><span>同名仅作提醒，请人工核实是否为同一人。</span><el-button link type="primary" @click="recordPopover = false">关闭</el-button></div>
                 </el-popover>
               </template>

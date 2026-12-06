@@ -130,7 +130,7 @@
       </OrderedTableColumns>
 </el-table>
       </div>
-      <el-pagination class="pagination" v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="arrangementMode ? [5, 10, 20, 50] : [10, 20, 50, 100]" :total="pagination.total" layout="total, sizes, prev, pager, next" @size-change="pageSizeChanged" @current-change="pageChanged" />
+      <el-pagination class="pagination" v-model:current-page="pagination.page" v-model:page-size="pagination.limit" :page-sizes="[10, 20, 50]" :total="pagination.total" layout="total, sizes, prev, pager, next" @size-change="pageSizeChanged" @current-change="pageChanged" />
     </component>
 
     <ResourceDemandSettings v-model="demandSettingsVisible" />
@@ -425,7 +425,7 @@ const {
   locateDialogField,
   clearFieldSearch,
 } = useDialogFieldSearch(editorBodyRef)
-const pagination = reactive({ page: 1, limit: props.arrangementMode ? 5 : 10, total: 0 })
+const pagination = reactive({ page: 1, limit: 10, total: 0 })
 useFilterSession("views/resource/ResourceRequests.vue", { pagination })
 
 const tableRef = ref(null)

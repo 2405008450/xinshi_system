@@ -59,6 +59,59 @@ def test_revenue_batches_charge_metadata_queries(context):
     assert len(statements)<=100, len(statements)
 
 
+def test_all_project_revenue_batches_missing_statement_subjects(context):
+    from sqlalchemy import event
+    from tests.test_project_customer_finance import project as other_project
+
+    http, db, clients, _, _ = context
+    http.app.include_router(revenue.router)
+    for index in range(24):
+        for module, prefix in [('annotation', 'AP'), ('recruitment', 'HP')]:
+            row = other_project(db, module, clients[index % 2], str(index))
+            row.order_no = f'{prefix}-261110-{index:03}'
+    db.commit()
+    db.expunge_all()
+    statements = []
+    def track(_conn, _cursor, statement, *args):
+        statements.append(statement)
+    event.listen(db.bind, 'before_cursor_execute', track)
+    try:
+        response = http.get('/translation-revenue', params={
+            'anchor': '2026-11-15', 'currency': 'ALL', 'project_type': 'all',
+        })
+    finally:
+        event.remove(db.bind, 'before_cursor_execute', track)
+    assert response.status_code == 200, response.text
+    report = next(row for row in response.json()['currency_reports'] if row['currency'] == 'CNY')
+    assert report['overall']['amount'] == '2376.00'
+    # 48 个项目共用两个无工作区客户，负向结果也必须批量缓存。
+    assert len(statements) < 100, len(statements)
+    assert not db.new and not db.dirty and not db.deleted
+
+
+def test_preloaded_subjects_keep_customer_scope_and_refresh_after_write(context):
+    from customer_statement_workspace import StatementWorkspace
+    from statement_subject_sync import KEY, preload, read
+    from annotation_progress_time import business_now
+
+    _, db, clients, _, actor = context
+    preload(db, [row.id for row in clients])
+    assert read(db, clients[0].id) is None
+    child = uuid4()
+    workspace = StatementWorkspace(client_id=clients[0].id, revision=1, updated_by=actor.id,
+                                   updated_at=business_now(), payload={KEY: {'client': 'a', str(child): 'b'}})
+    db.add(workspace)
+    db.commit()
+    preload(db, [row.id for row in clients])
+    assert read(db, clients[0].id) == 'a'
+    assert read(db, clients[0].id, child) == 'b'
+    assert read(db, clients[1].id) is None
+    workspace.payload = {KEY: {'client': 'c'}}
+    db.flush()
+    assert read(db, clients[0].id) == 'c'
+    assert read(db, clients[0].id, child) is None
+
+
 def test_revenue_keeps_order_month_after_statement_moves_to_another_month(context):
     from customer_statement_workspace import StatementWorkspace
     http,db,clients,_,_=context;http.app.include_router(revenue.router)

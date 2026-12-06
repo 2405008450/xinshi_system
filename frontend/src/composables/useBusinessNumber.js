@@ -1,6 +1,6 @@
 import {onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
-import {businessNumberLeases,registerBusinessNumberField,newNumberWindowId} from '@/utils/businessNumberLeases'
+import {businessNumberLeases,registerBusinessNumberField,newNumberWindowId,registerBusinessNumberController} from '@/utils/businessNumberLeases'
 
 export function useBusinessNumber(options) {
   const error=ref('')
@@ -76,6 +76,24 @@ export function useBusinessNumber(options) {
       return false
     }
   }
+  async function changeSequence(sequence, reason) {
+    if (!await ensure() || !lease) throw new Error(error.value || '项目编号占用尚未就绪，请稍后重试')
+    const old = lease, current = generation
+    const result = await api.post(`/business-numbers/${old.token}/sequence`, {sequence, reason, expected_order_no: old.number})
+    const item = {...result, kind: options.kind(), owner: old.owner, authToken: old.authToken}
+    if (current !== generation || lease !== old || old.owner !== localStorage.getItem('user_id')) {
+      releaseItem(item)
+      throw new Error('项目窗口或账号已切换，未应用旧窗口的编号')
+    }
+    businessNumberLeases.delete(old.token)
+    lease = item
+    businessNumberLeases.set(item.token, item)
+    options.model()[options.field()] = item.number
+    error.value = ''
+    return item.number
+  }
+  const unregisterController = registerBusinessNumberController(options.model(), options.field(), changeSequence)
+  onBeforeUnmount(unregisterController)
   const resume=()=>{if(document.visibilityState!=='hidden'&&options.active())void renew()}
   window.addEventListener('focus',resume);window.addEventListener('online',resume)
   document.addEventListener('visibilitychange',resume)

@@ -1,9 +1,11 @@
 <template>
   <div>
-    <template v-if="referenceOnly||!fixed"><p v-if="referenceOnly">同一口译方向可添加多行，分别登记月、周、天、半天、小时的客户参考单价。</p><p v-else>同一口译方向可添加多行，组合月、周、天、半天、小时；金额按单价 × 数量累计，币种分别统计。</p>
-    <InterpretationCombinationRates v-model="model.rates" :directions="directions" :reference-only="referenceOnly" />
-    <p v-if="!referenceOnly&&!directions.length">请先在项目表单选择完整的口译方向。</p>
-    </template>
+    <section v-if="referenceOnly||!fixed" class="combination-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="组合单价">
+      <InterpretationCombinationRates v-model="model.rates" :directions="directions" :reference-only="referenceOnly">
+        <template #hint><p v-if="referenceOnly">同一口译方向可添加多行，分别登记月、周、天、半天、小时的客户参考单价。</p><p v-else>同一口译方向可添加多行，组合月、周、天、半天、小时；金额按单价 × 数量累计，币种分别统计。</p></template>
+      </InterpretationCombinationRates>
+      <p v-if="!referenceOnly&&!directions.length">请先在项目表单选择完整的口译方向。</p>
+    </section>
     <template v-if="!referenceOnly&&!fixed">
       <section class="overtime-region"><h3>加班费</h3><el-checkbox v-model="model.has_overtime">有加班费</el-checkbox><InterpretationOvertimeFields v-if="model.has_overtime" v-model="model.overtime" :rates="model.rates" :directions="directions"/></section>
     </template>
@@ -89,4 +91,4 @@ function unitChanged(row){row.hours=row.unit==='天'?8:row.unit==='半天'?3:nul
 @media(max-width:700px){.settlement-compact-notes{grid-template-columns:minmax(0,1fr)}}
 </style>
 
-<style scoped>.overtime-region{border:1px solid var(--el-border-color);border-radius:8px;margin:16px 0;padding:14px}.overtime-region h3{margin:0 0 12px}</style>
+<style scoped>.overtime-region,.combination-pricing-region{border:1px solid var(--el-border-color);border-radius:8px;margin:16px 0;padding:14px}.overtime-region h3{margin:0 0 12px}</style>

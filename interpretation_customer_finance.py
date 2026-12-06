@@ -60,6 +60,8 @@ def overtime_lines(payload):
 
 
 def calculate(payload):
+    from additional_service_fees import fee_rates
+    service_rates=fee_rates(payload)
     settlement_adjustments=payload.get('settlement_adjustments',[])
     fixed = settlement(payload).pricing_mode == 'fixed'
     if fixed:
@@ -86,6 +88,16 @@ def calculate(payload):
             if value is not None: values[row['currency']]=Decimal(str(value))
     totals = {key: str(value.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)) for key, value in totals.items()}
     adjusted = {**totals, **{row['currency']: row['amount'] for row in payload.get('adjusted_totals', [])}}
+    for basis,targets in [('legacy',[totals,adjusted]),('excl_tax',[tax_totals['excl_tax']]),('incl_tax',[tax_totals['incl_tax']])]:
+        missing=set()
+        for fee in service_rates:
+            currency=fee['currency'];unit=fee['amount'] if basis=='legacy' else (fee.get('tax_prices') or {}).get('unit_price_'+basis)
+            if fee['quantity'] is None or unit is None:missing.add(currency);continue
+            value=cents(Decimal(str(unit))*Decimal(str(fee['quantity'])))
+            for target in targets:target[currency]=str(Decimal(str(target.get(currency,0)))+value)
+        for currency in missing:
+            for target in targets:target.pop(currency,None)
+
     for row in settlement_adjustments:
         currency=row['currency']
         for prefix,values in [('legacy',adjusted),('excl',tax_totals['excl_tax']),('incl',tax_totals['incl_tax'])]:
@@ -166,6 +178,9 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
     payload.pop('_oral_settlement_settings', None)
     payload={key:value for key,value in payload.items() if not key.startswith('_')}
     result = dict(ready=available, revision=row.revision if row else 0, payload=payload, **calculate(payload))
+    from additional_service_fees import payload_lines
+    result['additional_fee_lines']=payload_lines(payload)
+    result['additional_fee_pending']=any(line['total'] is None for line in result['additional_fee_lines'])
     if scope == 'project':
         from business_finance_payment import registration
         payload['payment_registration'] = registration(payload)
@@ -263,6 +278,8 @@ def save(db, user, scope, target, data, *, commit=True):
         promote_payment_proofs(db,payload['payment_registration'])
     row = record(db, scope, target)
     before = row.payload if row else {}
+    for key in ('additional_fees','workload_counts'):
+        if key not in data.model_fields_set:payload[key]=before.get(key)
     if scope=='project' and row:
         from project_billing_periods import legacy_payload
         before=legacy_payload(db,'interpretation',entity,before,row.id)
@@ -402,12 +419,8 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
         query=query.filter(func.coalesce(InterpretationProject.client_id,SubClient.parent_client_id).in_(client_ids))
     if isinstance(sub_client_ids,list) and sub_client_ids:
         query=query.filter(InterpretationProject.sub_client_id.in_(sub_client_ids))
-    from project_client_manager import manager_self_expression, manager_name_expression
-    fallback = func.coalesce(SubClient.client_manager, Client.client_manager)
-    if only_mine:
-        query = query.filter(manager_self_expression('interpretation', InterpretationProject.id, user.id, [user.full_name, user.username], fallback))
-    elif client_manager.strip():
-        query = query.filter(keyword_contains(manager_name_expression('interpretation', InterpretationProject.id, fallback), client_manager.strip()))
+    from client_primary_managers import financial_query
+    query=financial_query(db,query,InterpretationProject,user,only_mine=only_mine,client_manager=client_manager)
     query = query.filter(keyword_any([InterpretationProject.order_no, InterpretationProject.project_name, Client.client_name, Client.client_short_name, SubClient.client_name, SubClient.client_short_name], keyword))
     projects = project_directions(query).order_by(InterpretationProject.created_at.desc(), InterpretationProject.id).all()
     available = ready(db)

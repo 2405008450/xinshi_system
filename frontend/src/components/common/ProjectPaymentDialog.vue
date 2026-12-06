@@ -41,15 +41,14 @@
         :manager-query="specialInvoiceManagerQuery" @invoice-saved="emit('invoice-saved',$event)" />
       <FinanceProcessQuery v-else-if="ledgerOnly&&activeTab==='process'" module="translation" :query="specialInvoiceManagerQuery" @price="openPaymentRow" @statement="openInvoiceStatement"/>
       <template v-else>
-      <CollectionFollowupPanel v-if="ledgerOnly&&activeTab==='collection'" module="translation" :query="specialInvoiceManagerQuery"/>
-      <AppForm data-auto-draft="off" v-if="showFilters" :model="paymentFilters" inline class="payment-filter-bar" @submit.prevent="applyPaymentFilters">
+      <AppForm data-auto-draft="off" v-if="showFilters&&activeTab!=='collection'" :model="paymentFilters" inline class="payment-filter-bar" @submit.prevent="applyPaymentFilters">
         <el-form-item label="账单月份"><ReadonlyField v-if="scopeOrder" :model-value="scopeBillingPeriod" source="auto" style="width:195px" /><el-date-picker v-else v-model="paymentFilters.months" :disabled="mismatchView" type="months" value-format="YYYY-MM" placeholder="全部时间（可多选月份）" clearable style="width:230px" @change="changeMonths" /></el-form-item>
         <el-form-item v-if="activeTab==='invoice'&&!scopeOrder&&paymentFilters.months?.length===1" label="账期">
           <StatementPeriodSelect v-model="paymentFilters.period" :month="paymentFilters.months[0]" :client-id="invoiceClientId"
             :settlement-scope="embedded?'special':'standard'" @update:model-value="applyPaymentFilters" />
         </el-form-item>
-        <el-form-item label="客户"><ReadonlyField v-if="scopeOrder || invoiceClientId" :model-value="formatClientWithSubClient(scopeOrder, scopeOrder?.clientShortName || scopeOrder?.clientName || invoiceClientName || '当前客户')" source="auto" style="width:190px" /><el-input v-else v-model="paymentFilters.client" :disabled="mismatchView" placeholder="客户或子客户名称" clearable style="width:190px" @input="queueClientSearch" @keyup.enter="applyPaymentFilters" /></el-form-item>
-        <el-form-item v-if="activeTab!=='invoice'" label="付款状态"><el-select v-model="paymentFilters.status" clearable placeholder="全部状态" style="width:205px" @change="applyPaymentFilters"><el-option v-for="option in statusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item>
+        <el-form-item :label="ledgerOnly?'客户简称':'客户'"><ReadonlyField v-if="scopeOrder || invoiceClientId" :model-value="formatClientWithSubClient(scopeOrder, scopeOrder?.clientShortName || scopeOrder?.clientName || invoiceClientName || '当前客户')" source="auto" style="width:190px" /><el-input v-else v-model="paymentFilters.client" :disabled="mismatchView" :placeholder="ledgerOnly?'客户简称':'客户或子客户名称'" clearable style="width:190px" @input="queueClientSearch" @keyup.enter="applyPaymentFilters" /></el-form-item>
+        <el-form-item v-if="activeTab!=='invoice'" label="付款状态"><el-select v-model="paymentFilters.status" multiple collapse-tags collapse-tags-tooltip clearable placeholder="全部状态（可多选）" style="width:205px" @change="applyPaymentFilters"><el-option v-for="option in statusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item>
         <el-form-item v-if="activeTab==='invoice'" label="是否需发票">
           <el-select v-model="paymentFilters.invoiceRequired" aria-label="是否需发票" clearable placeholder="全部开票需求" style="width:145px" @change="applyPaymentFilters">
             <el-option label="需" value="yes" />
@@ -58,6 +57,7 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="activeTab==='invoice'" label="发票状态"><el-select v-model="paymentFilters.invoiceStatus" clearable placeholder="全部状态" style="width:155px" @change="applyPaymentFilters"><el-option v-for="option in invoiceStatusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item>
+        <el-form-item v-if="activeTab==='invoice'" label="项目状态"><el-select v-model="paymentFilters.projectStatuses" multiple collapse-tags collapse-tags-tooltip clearable aria-label="发票项目状态" placeholder="全部项目状态" style="width:205px" @change="applyPaymentFilters"><el-option v-for="option in invoiceProjectStatusOptions" :key="option.value" :label="option.label" :value="option.value"/></el-select></el-form-item>
         <el-form-item v-if="activeTab==='invoice'">
           <el-popover v-if="!scopeOrder && !invoiceClientId" v-model:visible="invoiceCustomerPickerVisible" trigger="click" placement="bottom-start" title="客户筛选" :width="325" @show="searchInvoiceCustomers('')">
             <template #reference>
@@ -85,29 +85,33 @@
         </AdvancedFilterPopover></el-form-item>
         <el-form-item><el-button :loading="searching" @click="applyPaymentFilters">查询</el-button><el-button @click="resetPaymentFilters">重置</el-button></el-form-item>
       </AppForm>
-      <p v-if="showFilters" class="payment-filter-summary">匹配 {{displayedProjectTotal}} {{ledgerOnly?'个结算单元':'个项目'}}<span v-if="displayedProjectTotal>100">，可输入订单号或项目名称继续搜索</span></p>
-      <section v-if="ledgerOnly&&activeTab==='overview'&&auditSummary" class="ledger-audit-summary"><p>匹配 {{auditSummary.projectCount}} 个项目 · {{auditSummary.clientCount}} 个客户；需开票金额 {{formatTotals(auditSummary.invoiceTotals)}}；未开票金额 {{formatTotals(auditSummary.unissuedTotals)}}</p><details><summary>按客户汇总查看</summary><el-table :data="auditSummary.clients" border max-height="240"><el-table-column prop="name" label="客户" /><el-table-column prop="projectCount" label="项目数" width="100" /><el-table-column label="需开票金额"><template #default="{row}">{{formatTotals(row.invoiceTotals)}}</template></el-table-column></el-table></details></section>
+      <p v-if="showFilters&&!ledgerOnly" class="payment-filter-summary">匹配 {{displayedProjectTotal}} {{ledgerOnly&&activeTab==='overview'?'个客户':ledgerOnly?'个结算单元':'个项目'}}<span v-if="displayedProjectTotal>100">，可输入订单号或项目名称继续搜索</span></p>
+
       <section class="payment-overview">
-        <div class="payment-overview-search"><el-input v-model="projectKeyword"  :placeholder="ledgerOnly?'搜索对账单编号、多单合并序号、项目名称':'搜索订单号、项目名称'" clearable style="width:280px" @input="queueProjectSearch" @keyup.enter="searchProjects(projectKeyword)" /><span v-if="mismatchView" class="payment-help">{{scopeOrder?'在当前客户及账单月份内核对。':'此选项覆盖账单月份和客户筛选。'}}币种不同或金额缺失的项目也列入。</span><span v-if="collectionDefaultView" class="payment-help">未选择付款状态时，仅列未付款、已付定金及已付进度款的项目。</span></div>
+        <div v-if="activeTab!=='collection'" class="payment-overview-search" :class="{'ledger-search-toolbar':ledgerOnly}"><el-input v-model="projectKeyword"  :placeholder="ledgerOnly?'搜索对账单编号、多单合并序号、项目名称':'搜索订单号、项目名称'" clearable style="width:280px" @input="queueProjectSearch" @keyup.enter="searchProjects(projectKeyword)" /><div v-if="ledgerOnly&&activeTab==='overview'" class="ledger-toolbar-settings"><TableColumnSettings v-if="ledgerOnly&&activeTab==='overview'" v-model="auditSelectedKeys" :columns="auditColumnChoices" :settings-key="auditSettingsKey" @reset="resetAuditColumns"/></div><span v-if="mismatchView" class="payment-help">{{scopeOrder?'在当前客户及账单月份内核对。':'此选项覆盖账单月份和客户筛选。'}}币种不同或金额缺失的项目也列入。</span><span v-if="collectionDefaultView" class="payment-help">未选择付款状态时，仅列未付款、已付定金及已付进度款的项目。</span></div>
         <div v-if="activeTab==='invoice' && canWrite" class="invoice-request-toolbar">
           <el-button type="primary" :loading="openingRequest"
             :disabled="searching || (!scopeOrder && !selectedProjects.length)" @click="openInvoiceRequest">开票需求</el-button>
           <span v-if="scopeOrder">自动带入当前结算范围内的需开票项目</span>
           <span v-else-if="selectedProjects.length">已选 {{ selectedProjects.length }} 个项目</span>
         </div>
-        <el-table ref="projectTable" v-loading="searching" :data="displayedOptions" border row-key="id" max-height="460" empty-text="暂无匹配项目" @selection-change="selectedProjects = $event" @sort-change="sortProjects">
+        <FinanceAuditTable v-if="ledgerOnly&&activeTab==='overview'" v-loading="searching" :rows="auditTableRows" :columns="auditVisibleColumns" :settings-key="auditSettingsKey" module="translation" :can-write="canWrite" :offset="(projectPage-1)*projectPageSize" :column-filters="auditFieldFilters" @filter="changeAuditField" @sort="changeAuditSort" @price="openPaymentRow" @statement="openInvoiceStatement"/>
+        <CollectionLedgerTable v-else-if="ledgerOnly&&activeTab==='collection'" module="translation" :query="specialInvoiceManagerQuery" :rows="collectionTableRows" :can-write="canWrite" @price="openPaymentRow" @statement="openInvoiceStatement"/>
+        <el-table v-else ref="projectTable" v-loading="searching" :data="displayedOptions" border row-key="id" max-height="460" empty-text="暂无匹配项目" @selection-change="selectedProjects = $event" @sort-change="sortProjects">
+          <el-table-column v-if="ledgerOnly" type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(projectPage-1)*projectPageSize+index+1"/>
           <el-table-column v-if="activeTab==='invoice' && canWrite && !scopeOrder" type="selection" width="46" reserve-selection :selectable="canSelectInvoice" />
           <el-table-column label="账单月份／账期" min-width="220"><template #default="{row}"><ProjectBillingPeriods :value="row" :editable="canWrite" @saved="searchProjects(projectKeyword)"/></template></el-table-column>
           <el-table-column v-if="!ledgerOnly" prop="orderNo" label="订单号" min-width="160">
             <template #default="{row}"><TranslationOrderDetailPopover :order="row" /></template>
           </el-table-column>
+          <el-table-column v-if="ledgerOnly" label="订单号" min-width="190"><template #default="{row}"><LedgerOrderNumbers :row="row"/></template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='overview'" label="填写情况" min-width="175"><template #default="{row}">工作量：{{row.ledgerWordCountFilled?'已填':'未填'}} · 单价：{{row.ledgerUnitPriceFilled?'已填':'未填'}}</template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='overview'" label="计价／结算" min-width="170"><template #default="{row}">{{({fixed:'固定收费',metric:'按工作量',aggregate:'子订单汇总'})[row.pricingMode]||row.pricingMode}} · {{translationSettlementModeLabels[row.paymentMethod]||row.paymentMethod}}</template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="对账单／多单合并／项目名称" min-width="260"><template #default="{row}"><LedgerOrdersPopover :label="row.ledgerLabel||row.projectName" :title="`${row.ledgerLabel||row.projectName} · 订单明细`" :orders="row.ledgerOrders||[]" /></template></el-table-column>
           <el-table-column v-if="!ledgerOnly" prop="projectName" label="项目名称" min-width="200" show-overflow-tooltip />
           <el-table-column prop="clientShortName" label="客户简称" show-sub-client min-width="185" sortable="custom">
             <template #default="{row}">
-              <LedgerOrdersPopover v-if="ledgerOnly&&row.clientId" :label="row.clientShortName||row.clientName" :title="`${row.clientShortName||row.clientName} · 所选月份订单`" :client-id="row.clientId" :months="paymentFilters.months" :manager-query="ledgerManagerQuery" /><span v-else>{{row.clientShortName}}</span>
+              <LedgerOrdersPopover v-if="ledgerOnly&&row.clientId" :label="financeClientShortName(row)" :title="`${financeClientShortName(row)} · 所选月份订单`" :client-id="row.clientId" :months="paymentFilters.months" :manager-query="ledgerManagerQuery" /><span v-else>{{row.clientShortName}}</span>
             </template>
           </el-table-column>
           <el-table-column prop="clientManager" label="客户经理" min-width="120" sortable="custom" show-overflow-tooltip>
@@ -161,7 +165,7 @@
                 <template v-if="!mergedOrderNumbers.length">
                   <span v-if="hasFixedInvoice && inlineInvoice?.orderId===row.id" aria-current="true">当前发票</span>
                   <el-button v-else link type="primary" :aria-expanded="inlineInvoice?.orderId===row.id"
-                    @click="toggleInvoice(row)">{{hasFixedInvoice?'切换发票':inlineInvoice?.orderId===row.id?'收起发票':'发票'}}</el-button>
+                    @click="toggleInvoice(row)">{{hasFixedInvoice?'切换发票':inlineInvoice?.orderId===row.id?'收起发票':'开具'}}</el-button>
                 </template>
                 <el-button v-if="embedded" link type="primary" @click="originalInvoice=invoiceContextFor(row)">查看原发票</el-button>
                 <template v-if="scopeOrder || embedded">
@@ -173,8 +177,9 @@
             </template>
           </el-table-column>
         </el-table>
-        <p v-if="ledgerOnly&&settlementSummary" class="ledger-total"><strong>项目计费金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>客户实际付款小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatTotals(settlementSummary.paymentDifferenceTotals)}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p>
-        <el-pagination v-model:current-page="projectPage" v-model:page-size="projectPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;searchProjects(projectKeyword)" :total="displayedProjectTotal" layout="sizes, total,prev,pager,next" @current-change="searchProjects(projectKeyword)" />
+        <FinanceAuditStatistics v-if="ledgerOnly&&activeTab==='overview'&&auditSummary" :counts="auditSummary.collectionCounts" :invoice-totals="auditSummary.invoiceTotals" :unissued-totals="auditSummary.unissuedTotals" :clients="auditSummary.clients"><p v-if="settlementSummary" class="ledger-total"><strong>项目计费金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>客户实际付款小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatTotals(settlementSummary.paymentDifferenceTotals)}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p></FinanceAuditStatistics>
+        <p v-else-if="ledgerOnly&&activeTab!=='collection'&&settlementSummary" class="ledger-total"><strong>项目计费金额小计（全部筛选结果）：{{formatTotals(settlementSummary.billingTotals)}}</strong><span v-if="settlementSummary.pendingCount"> · {{settlementSummary.pendingCount}} 个结算单元金额待补，小计尚不完整</span><br><strong>客户实际付款小计：{{formatTotals(settlementSummary.receivedTotals)}}　付款差额小计：{{formatTotals(settlementSummary.paymentDifferenceTotals)}}</strong><small>（负数为尚欠，正数为超付；按币种分别统计）</small></p>
+        <el-pagination v-if="activeTab!=='collection'" v-model:current-page="projectPage" v-model:page-size="projectPageSize" :page-sizes="[10, 20, 50]" @size-change="projectPage=1;searchProjects(projectKeyword)" :total="displayedProjectTotal" layout="sizes, total,prev,pager,next" @current-change="searchProjects(projectKeyword)" />
       </section>
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="reloadPayment">重新加载付款情况</el-button></el-alert>
       </template>
@@ -188,21 +193,33 @@
     </div>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" width="min(560px, calc(100vw - 32px))" top="10vh" append-to-body>
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="payment-manager-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
+      <CustomerDepartmentManagerSelect :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <template v-if="!embedded" #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
   </component>
   <ProjectInvoiceDialog v-if="originalInvoice" :model-value="true" :context="originalInvoice"
     readonly @update:model-value="originalInvoice=null" />
-  <SpecialInvoiceStatement v-if="invoiceStatement" :model-value="true" settlement-scope="special" title="特殊结算"
+  <SpecialInvoiceStatement v-if="invoiceStatement" :model-value="true" :settlement-scope="invoiceStatement.scope" :title="invoiceStatement.scope==='special'?'特殊结算':'对账单'"
     :client-context="invoiceStatement" @update:model-value="invoiceStatement=null" />
   <InvoiceRequestDialog v-if="requestVisible" :project-ids="requestProjectIds" :merged-settlement="requestMergedSettlement"
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+
+import '@/styles/financeLedger.css'
+import {financeClientShortName} from '@/utils/financeClientShortName'
+import LedgerOrderNumbers from './LedgerOrderNumbers.vue'
 import FinanceProcessQuery from './FinanceProcessQuery.vue'
-import CollectionFollowupPanel from './CollectionFollowupPanel.vue'
+import CollectionLedgerTable from './CollectionLedgerTable.vue'
+import {getProjectStatusOptions} from '@/utils/projectStatus'
+import {ledgerPaymentStatuses} from '@/utils/ledgerPaymentStatus'
+import FinanceAuditTable from './FinanceAuditTable.vue'
+import TableColumnSettings from './TableColumnSettings.vue'
+import {useFinanceAuditColumns} from '@/composables/useFinanceAuditColumns'
+import {buildFinanceAuditRows,arrangeFinanceAuditRows} from '@/utils/financeAuditRows'
+import FinanceAuditStatistics from './FinanceAuditStatistics.vue'
 import DelegatedInvoiceWorkspace from './DelegatedInvoiceWorkspace.vue'
 import {useDelegatedInvoiceAccess} from '@/composables/useDelegatedInvoiceAccess'
 
@@ -246,17 +263,20 @@ const emit=defineEmits(['update:modelValue','edit','invoice-saved','review-invoi
 const canWrite=hasPermission('projects:write')||hasPermission('finance:write')
 const delegatedAllowed=useDelegatedInvoiceAccess(()=>props.modelValue&&!props.embedded&&!props.ledgerOnly&&!props.scopeOrder&&!props.lockProject&&!props.initialProjectId&&!props.invoiceClientId)
 const body=ref(),options=ref([]),loading=ref(false),searching=ref(false),error=ref('')
-const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,class:'project-payment-dialog',
+const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,class:props.ledgerOnly?'project-payment-dialog ledger-compact-dialog':'project-payment-dialog',
   width:'min(1100px, calc(100vw - 32px))',top:'5vh',appendToBody:true,destroyOnClose:true,
   closeOnClickModal:false,beforeClose})
 const specialInvoiceWorkspace=ref(),originalInvoice=ref(null),invoiceStatement=ref(null)
 const SpecialInvoiceStatement=defineAsyncComponent(()=>import('./CustomerStatementDialog.vue'))
 function openInvoiceStatement(row){
-  if(!props.embedded){emit('statement',row);return}
+  if(!props.embedded&&!props.ledgerOnly){emit('statement',row);return}
   const month=row.billingMonth||orderStatementMonth(row.orderNo)
-  if(!row.clientId||!month){ElMessage.warning('请先确认客户及账单月份');return}
-  invoiceStatement.value={id:row.clientId,name:row.clientShortName,manager:row.clientManager,
-    month,period:row.settlementPeriodNumber??row.billingPeriod?.number}
+  const clientId=row.statementBoardClientId||row.clientId
+  if(!clientId||!month){ElMessage.warning('请先确认客户及账单月份');return}
+  invoiceStatement.value={id:clientId,name:row.clientShortName,manager:row.clientManager,
+    month,period:row.settlementPeriodNumber??row.billingPeriod?.number,boardId:row.statementBoardId,
+    scope:props.embedded||row.auditStatementMode==='special'?'special':'standard',
+    ...(row.settlementParty==='sub_client'?{subClientId:row.subClientId,subClientName:row.subClientShortName}:{})}
 }
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const activeTab=ref(props.ledgerOnly?'overview':'invoice'),projectPage=ref(1),showFilters=computed(()=>!props.lockProject)
@@ -273,7 +293,7 @@ const scopeBillingPeriod=computed(()=>{
 useFilterSession("components/common/ProjectPaymentDialog.vue", { scopeBillingPeriod })
 
 const dialogTitle=computed(()=>{
-  const title=props.ledgerOnly?'查账追账':'发票'
+  const title=props.ledgerOnly?'查账追账':'发票开具'
   if(!props.scopeOrder || mergedOrderNumbers.value.length)return title
   const level=financeOrderLevel(props.scopeOrder)
   return `${title} · ${props.scopeOrder.orderNo}${level ? `（${level}）` : ''}`
@@ -412,8 +432,10 @@ const auditFields=[
 ].map(([key,label,options])=>({key,label,type:'select',multiple:false,teleported:false,options:options.map(([value,label])=>({value,label}))}))
 const auditFilterCount=computed(()=>Object.values(auditFilters).filter(Boolean).length)
 function clearAuditFilters(){Object.keys(auditFilters).forEach(key=>auditFilters[key]='');paymentFilters.invoiceStatus='';void applyPaymentFilters()}
-const paymentFilters=reactive({months:[],period:undefined,client:'',status:'',invoiceStatus:'',invoiceRequired:''}),projectKeyword=ref(''),projectTotal=ref(0)
+const invoiceProjectStatusOptions=getProjectStatusOptions('translation')
+const paymentFilters=reactive({projectStatuses:[],months:[],period:undefined,client:'',status:[],invoiceStatus:'',invoiceRequired:''}),projectKeyword=ref(''),projectTotal=ref(0)
 useFilterSession("components/common/ProjectPaymentDialog.vue", { paymentFilters, projectKeyword })
+paymentFilters.status=ledgerPaymentStatuses(paymentFilters.status)
 
 const statementCustomerMode = ref('')
 const completeInvoiceScope = ref(false)
@@ -422,6 +444,12 @@ const displayedOptions = computed(()=>locallyFiltered.value && statementCustomer
   ? options.value.filter(row=>!!(row.statementRequired || row.hasStatementRequiredOrders)===(statementCustomerMode.value==='include'))
   : options.value)
 const displayedProjectTotal = computed(()=>locallyFiltered.value?displayedOptions.value.length:projectTotal.value)
+const {auditColumnChoices,auditSelectedKeys,auditSettingsKey,auditVisibleColumns,resetAuditColumns}=useFinanceAuditColumns('translation')
+const auditFieldFilters=reactive({}),auditSort=ref({})
+function changeAuditField({key,value}){auditFieldFilters[key]=value;clearTimeout(filterTimer);projectPage.value=1;if(!value||value?.op==='is_empty')void searchProjects(projectKeyword.value);else filterTimer=setTimeout(()=>searchProjects(projectKeyword.value),400)}
+function changeAuditSort(value){auditSort.value={prop:value.prop,order:value.order};projectPage.value=1;void searchProjects(projectKeyword.value)}
+const collectionTableRows=computed(()=>buildFinanceAuditRows(options.value))
+const auditTableRows=computed(()=>arrangeFinanceAuditRows(buildFinanceAuditRows(options.value,{months:paymentFilters.months||[]}),{},auditSort.value))
 const invoiceClientIds = ref([])
 useFilterSession("components/common/ProjectPaymentDialog.vue", { invoiceClientIds })
 
@@ -462,9 +490,9 @@ function clearInvoiceCustomerFilters() {
   invoiceClientIds.value = []
   statementCustomerMode.value = ''
 }
-const mismatchView=computed(()=>activeTab.value!=='invoice'&&paymentFilters.status===fullPaymentMismatchOption.value)
-const collectionDefaultView=computed(()=>activeTab.value==='collection'&&!paymentFilters.status)
-const statusOptions=[...paymentStatusFilterOptions,fullPaymentMismatchOption]
+const mismatchView=computed(()=>activeTab.value!=='invoice'&&ledgerPaymentStatuses(paymentFilters.status).length===1&&ledgerPaymentStatuses(paymentFilters.status)[0]===fullPaymentMismatchOption.value)
+const collectionDefaultView=computed(()=>activeTab.value==='collection'&&!ledgerPaymentStatuses(paymentFilters.status).length)
+const statusOptions=paymentStatusFilterOptions
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const managerPicker=ref()
 const managerScope=ref('self'),managerIds=ref([]),managerNames=ref({})
@@ -509,10 +537,11 @@ watch(invoiceCustomerPickerVisible, visible => {
 
 })
 function initPaymentFilters(){
+  for(const key of Object.keys(auditFieldFilters))delete auditFieldFilters[key];auditSort.value={};
   Object.keys(auditFilters).forEach(key=>auditFilters[key]='');auditSummary.value=null;
   invoiceCustomerPickerVisible.value=false
   clearInvoiceCustomerFilters()
-  Object.assign(paymentFilters,{months:props.initialMonth?[props.initialMonth]:[],period:props.periodNumber,client:'',status:'',invoiceStatus:'',invoiceRequired:''})
+  Object.assign(paymentFilters,{projectStatuses:[],months:props.initialMonth?[props.initialMonth]:[],period:props.periodNumber,client:'',status:[],invoiceStatus:'',invoiceRequired:''})
   projectKeyword.value=''
   managerIds.value=[]
   managerScope.value=defaultManagerScope()
@@ -525,14 +554,15 @@ function paymentQuery(keyword){
   const assignedManagerId=scoped?order.clientManagerId:undefined
   const requestedManagerIds=!order&&managerScope.value==='name'?managerIds.value:undefined
   const audit=props.ledgerOnly&&activeTab.value==='overview'
+  const collection=props.ledgerOnly&&activeTab.value==='collection'
   return {
-    ledger_view:props.ledgerOnly||undefined,ledger_audit:audit||undefined,word_count_state:audit?auditFilters.wordCountState||undefined:undefined,unit_price_state:audit?auditFilters.unitPriceState||undefined:undefined,document_type:audit?auditFilters.documentType||undefined:undefined,document_requirement:audit?auditFilters.documentRequirement||undefined:undefined,document_presence:audit?auditFilters.documentPresence||undefined:undefined,pricing_mode:audit?auditFilters.pricingMode||undefined:undefined,settlement_mode:audit?auditFilters.settlementMode||undefined:undefined,
+    ledger_view:props.ledgerOnly||undefined,ledger_audit:audit||undefined,audit_customer_groups:audit||undefined,audit_filters:audit?JSON.stringify(auditFieldFilters):undefined,audit_sort:audit&&auditSort.value?.prop&&auditSort.value?.order?auditSort.value.prop+':'+auditSort.value.order:undefined,word_count_state:audit?auditFilters.wordCountState||undefined:undefined,unit_price_state:audit?auditFilters.unitPriceState||undefined:undefined,document_type:audit?auditFilters.documentType||undefined:undefined,document_requirement:audit?auditFilters.documentRequirement||undefined:undefined,document_presence:audit?auditFilters.documentPresence||undefined:undefined,pricing_mode:audit?auditFilters.pricingMode||undefined:undefined,settlement_mode:audit?auditFilters.settlementMode||undefined:undefined,
     sort:projectSort.value,
-    keyword:keyword?.trim()||undefined,
+    keyword:collection?undefined:keyword?.trim()||undefined,
     billing_month:scoped?scopeMonth.value:undefined,
-    billing_months:!order&&!mismatchView.value&&paymentFilters.months?.length?paymentFilters.months:undefined,
-    client:!order&&!mismatchView.value?paymentFilters.client.trim()||undefined:undefined,
-    payment_status:invoice||(!order&&mismatchView.value)?undefined:paymentFilters.status||undefined,
+    billing_months:!collection&&!order&&!mismatchView.value&&paymentFilters.months?.length?paymentFilters.months:undefined,
+    client:!collection&&!order&&!mismatchView.value?paymentFilters.client.trim()||undefined:undefined,
+    payment_statuses:collection||invoice||(!order&&mismatchView.value)?undefined:ledgerPaymentStatuses(paymentFilters.status).length?ledgerPaymentStatuses(paymentFilters.status):undefined,
     manager_ids:assignedManagerId?[assignedManagerId]:requestedManagerIds,
     fixed_manager_name:scoped&&!assignedManagerId?order.clientManager||'':undefined,
     only_mine:!order&&managerScope.value==='self',
@@ -541,18 +571,19 @@ function paymentQuery(keyword){
     settlement_scope:invoice?(props.embedded?'special':'standard'):undefined,
     special_invoice_tracking:props.embedded||undefined,
     period_number:invoice&&!order&&paymentFilters.months?.length===1?paymentFilters.period:undefined,
+    project_statuses:invoice&&paymentFilters.projectStatuses?.length?paymentFilters.projectStatuses:undefined,
     invoice_status:invoice||audit?paymentFilters.invoiceStatus||undefined:undefined,
     invoice_required:invoice?paymentFilters.invoiceRequired||undefined:undefined,
     client_ids:props.invoiceClientId?[props.invoiceClientId]:scoped?[order.clientId]:invoice&&!order&&invoiceClientIds.value.length?invoiceClientIds.value:undefined,
     sub_client_id:scoped?order.subClientId:undefined,
     statement_customers:invoice&&!order?statementCustomerMode.value||undefined:undefined,
     statement_required:invoice&&order&&!completeInvoiceScope.value&&statementCustomerMode.value?statementCustomerMode.value==='include':undefined,
-    payment_amount_mismatch:!order&&mismatchView.value,
-    exclude_full:collectionDefaultView.value,
+    payment_amount_mismatch:!collection&&!order&&mismatchView.value,
+    exclude_full:activeTab.value==='collection'?false:collectionDefaultView.value,
     settlement_project_id:invoice&&order?(order.rootId||order.id):undefined,
     payment_project_id:order&&!invoice&&!scoped?(order.rootId||order.id):props.lockProject?props.initialProjectId||undefined:undefined,
-    skip:(projectPage.value-1)*projectPageSize.value,
-    limit:projectPageSize.value,
+    skip:activeTab.value==='collection'?0:(projectPage.value-1)*projectPageSize.value,
+    limit:activeTab.value==='collection'?100:projectPageSize.value,
     ...props.managerQuery,
   }
 }
@@ -569,7 +600,13 @@ async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=+
     selectedProjects.value = []
     previousSelectionScope = scope
   }
-  try{const data=await getCustomerFinancePage(query,{signal:controller.signal});if(seq===searchSequence){if(activeTab.value==='invoice'&&data.invoiceFilterApplied!==true){options.value=[];projectTotal.value=0;error.value='后端发票功能尚未更新，请更新后端服务后重试';return}if(mismatchView.value&&(data.paymentAmountMismatchFilterApplied!==true||(data.items||[]).some(item=>item.paymentStatus!=='full'||item.paymentAmountMismatch!==true))){options.value=[];projectTotal.value=0;error.value='后端未正确执行已付全款金额核对，请更新后端服务后重试';return}
+  try{const request=controller;const data=await getCustomerFinancePage(query,{signal:request.signal});
+    if(props.ledgerOnly&&activeTab.value==='collection'){
+      const items=[...(data.items||[])];let skip=items.length
+      while(skip<(data.total||0)&&seq===searchSequence&&!request.signal.aborted){const next=await getCustomerFinancePage({...query,skip,limit:100},{signal:request.signal});if(!(next.items||[]).length)break;items.push(...next.items);skip=items.length}
+      data.items=items
+    }
+    if(seq===searchSequence){if(activeTab.value==='invoice'&&data.invoiceFilterApplied!==true){options.value=[];projectTotal.value=0;error.value='后端发票功能尚未更新，请更新后端服务后重试';return}if(mismatchView.value&&(data.paymentAmountMismatchFilterApplied!==true||(data.items||[]).some(item=>item.paymentStatus!=='full'||item.paymentAmountMismatch!==true))){options.value=[];projectTotal.value=0;error.value='后端未正确执行已付全款金额核对，请更新后端服务后重试';return}
     auditSummary.value=data.ledgerSummary||null;settlementSummary.value=data.settlementSummary||null;for(const key of Object.keys(paymentTermsDraft))if(!termsSaving.has(key))delete paymentTermsDraft[key]
     const projects=data.items||[]
     const order=props.scopeOrder
@@ -609,7 +646,7 @@ function sortProjects(change){
   projectPage.value=1
   void searchProjects(projectKeyword.value)
 }
-function openPaymentRow(row){beforeClose(()=>{emit('edit',row.ledgerAnchorId?{...row,id:row.ledgerAnchorId}:row);emit('update:modelValue',false)})}
+function openPaymentRow(row){const target=row.ledgerAnchorId?{...row,id:row.ledgerAnchorId}:row;if(props.ledgerOnly){emit('edit',target);return}beforeClose(()=>{emit('edit',target);emit('update:modelValue',false)})}
 function reloadPayment(){void searchProjects(projectKeyword.value)}
 function confirmClose(){
   return (specialInvoiceWorkspace.value || inlineInvoiceForm.value)?.confirmClose() ?? true
@@ -640,11 +677,12 @@ watch(()=>props.modelValue,visible=>{
   void searchProjects()
 },{immediate:true})
 onBeforeUnmount(()=>{requestController?.abort();invoiceCustomerSearch?.abort();clearTimeout(filterTimer);clearTimeout(projectTimer);window.removeEventListener(paymentChangeEvent,onExternalPayment);window.removeEventListener('translation-invoice-changed',onExternalPayment);window.removeEventListener(invoicePartiesEvent,onSpecialInvoiceChange);searchSequence++;controller?.abort()})
+usePrimaryManagerRefresh(()=>searchProjects(),()=>props.modelValue)
 </script>
 <style scoped>
 .payment-merged-order-numbers{margin:0;padding-inline-start:20px;max-height:240px;overflow:auto;line-height:1.75;user-select:text}
 .invoice-request-toolbar { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
 .invoice-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.invoice-row-actions .el-button{margin-left:0;padding-inline:0}
 :global(.project-payment-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.project-payment-dialog>.el-dialog__header),:global(.project-payment-dialog>.el-dialog__footer){flex:none}:global(.project-payment-dialog>.el-dialog__body){flex:1;min-height:0;overflow:auto}.project-payment-row{padding:14px;border:1px solid var(--el-border-color);border-radius:6px;margin:12px 0}.payment-row-heading{display:flex;justify-content:space-between;margin-bottom:10px}.project-payment-row .el-input-number{width:100%}.payment-summary{margin-bottom:14px}.payment-help{font-size:12px;color:var(--el-text-color-secondary)}
-.payment-overview-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.payment-overview .el-pagination{margin-top:10px}.payment-filter-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.payment-filter-bar :deep(.el-form-item){margin-right:0;margin-bottom:8px}.payment-filter-summary{font-size:12px;color:var(--el-text-color-secondary);margin:0 0 8px}.payment-manager-label{font-size:14px;font-weight:400;color:var(--el-text-color-secondary)}.payment-manager-label .el-button{max-width:300px;white-space:normal;height:auto;min-height:30px}.payment-manager-choices{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.payment-overview-search.ledger-search-toolbar{justify-content:flex-start}.payment-overview-search.ledger-search-toolbar :deep(.el-input){width:min(420px,100%)!important}.ledger-toolbar-settings{margin-left:auto}.payment-overview-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.payment-overview .el-pagination{margin-top:10px}.payment-filter-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.payment-filter-bar :deep(.el-form-item){margin-right:0;margin-bottom:8px}.payment-filter-summary{font-size:12px;color:var(--el-text-color-secondary);margin:0 0 8px}.payment-manager-label{font-size:14px;font-weight:400;color:var(--el-text-color-secondary)}.payment-manager-label .el-button{max-width:300px;white-space:normal;height:auto;min-height:30px}.payment-manager-choices{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 </style>

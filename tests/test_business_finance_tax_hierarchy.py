@@ -23,6 +23,48 @@ def test_independent_tax_totals_and_zero():
     assert finance.totals(payload)['totals_incl_tax']=={'CNY':'5.00'}
 
 
+@pytest.mark.parametrize('missing',[False,True])
+def test_parent_and_child_service_fees_roll_up_once_and_preserve_pending(environment,missing):
+    db,users=environment;client,parent,_=seed(db)
+    child=AnnotationProject(id=uuid4(),order_no='AP-SERVICE-CHILD',project_name='fee child',client_id=client.id,parent_project_id=parent.id,child_sequence_no=1,project_types=['text'])
+    db.add(child);db.commit()
+    for entity,price in [(child,10),(parent,999)]:
+        payload=finance.record(db,'annotation',entity.id).payload
+        payload['rates']=[{'direction':'base','currency':'CNY','unit':'条','amount':str(price),'quantity':2,'tax_prices':{'unit_price_excl_tax':None if missing and entity==child else str(price)}}]
+        payload['additional_fees']={'sorting':{'amount':'2','unit':'pages','currency':'CNY','tax_basis':'excl_tax'}}
+        payload['workload_counts']={'pages':3}
+        payload['settlement']['tax_basis']='excl_tax'
+        finance.append(db,'annotation',entity,payload,users[0])
+    db.commit()
+    value=finance.context(db,'annotation',parent)
+    assert value['totals_excl_tax']==({} if missing else {'CNY':'32.00'})
+    assert value['children'][0]['totals_excl_tax']==({} if missing else {'CNY':'26.00'})
+    token=sources.MODULE.set('annotation')
+    try:
+        rows=sources.lines(parent,finance.record(db,'annotation',parent.id).payload,'excl_tax')
+        assert len([row for row in rows if row['language_pair']=='整理单价'])==2
+        if not missing:assert sum(Decimal(row['subtotal']) for row in rows if row.get('counted_in_total',True))==Decimal('32')
+    finally:sources.MODULE.reset(token)
+
+
+@pytest.mark.parametrize('module',['annotation','recruitment'])
+def test_service_fee_currency_is_included_in_context_and_statement(environment,module):
+    db,users=environment;_,annotation,recruitment=seed(db)
+    owner=annotation if module=='annotation' else recruitment
+    payload=finance.record(db,module,owner.id).payload
+    payload['rates']=[];payload['additional_fees']={'layout':{'amount':'4','unit':'documents','currency':'USD','tax_basis':'excl_tax'}}
+    payload['workload_counts']={'documents':2};payload['settlement']['tax_basis']='excl_tax'
+    finance.append(db,module,owner,payload,users[0]);db.commit()
+    value=finance.context(db,module,owner)
+    assert value['amount_currencies']==['USD']
+    assert value['billing_totals']=={'USD':'8.00'}
+    token=sources.MODULE.set(module)
+    try:
+        rows=sources.lines(owner,payload,'excl_tax')
+        assert len(rows)==1 and rows[0]['language_pair']=='排版单价' and rows[0]['subtotal']=='8.00'
+    finally:sources.MODULE.reset(token)
+
+
 @pytest.mark.parametrize('module',['annotation','recruitment'])
 def test_typed_prices_roundtrip_without_conversion(environment,monkeypatch,module):
     db,users=environment;monkeypatch.setattr('permission_service.user_has_permission',lambda *_:True)
@@ -99,13 +141,13 @@ def test_missing_child_manual_total_and_independent_billing(environment,monkeypa
     payload['rates']=[{'direction':'missing','currency':'CNY','unit':'条','quantity':2,'tax_prices':{'unit_price_incl_tax':None}}]
     finance.append(db,'annotation',child,payload,actor)
     payload=finance.record(db,'annotation',parent.id).payload
-    payload['settlement'].update(tax_basis='incl_tax',billing_month='2026-11')
+    payload['settlement'].update(payment_method='individual',tax_basis='incl_tax',billing_month='2026-11')
     payload['settlement_adjustments']=[{'currency':'CNY','incl_amount':0}]
     finance.append(db,'annotation',parent,payload,actor);db.commit()
     assert finance.context(db,'annotation',parent)['billing_totals']=={'CNY':'0.00'}
     token=sources.MODULE.set('annotation')
     try:
-        statement=workspace.preview(parent.id,'individual',['2026-11'],None,db,actor)['statement']
+        statement=workspace.preview(parent.id,None,['2026-11'],None,db,actor)['statement']
         assert statement['totals']=={'CNY':'0.00'}
         assert not statement['pending']
     finally:sources.MODULE.reset(token)

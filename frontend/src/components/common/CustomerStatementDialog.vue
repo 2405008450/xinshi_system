@@ -47,7 +47,7 @@
       <el-radio value="all">不指定人（全部订单）</el-radio>
       <el-radio value="name">指定客户经理</el-radio>
     </el-radio-group>
-    <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" v-model="managerDraftIds"
+    <CustomerDepartmentManagerSelect :scope-key="settlementScope==='special'?'translation.special':'translation.statement'" v-if="managerDraftScope==='name'" v-model="managerDraftIds"
       data-auto-draft="off" @options="cacheManagers" />
     <template #footer>
       <el-button @click="cancelManagerPicker">取消</el-button>

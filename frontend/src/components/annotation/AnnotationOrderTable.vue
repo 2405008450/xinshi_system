@@ -41,8 +41,8 @@
           <template #order="scope"><slot name="order" v-bind="scope" /></template>
           <template #actions="scope"><slot name="actions" v-bind="scope" /></template>
         </AnnotationOrderTable>
-        <el-pagination v-if="(totals[row.id] || 0) > 10" :current-page="pages[row.id] || 1" :page-size="10" :total="totals[row.id]" small :pager-count="5"
-          layout="prev, pager, next" @current-change="page => { pages[row.id] = page; load(row) }" />
+        <el-pagination :page-sizes="[10,20,50]" v-if="(totals[row.id] || 0) > 0" :current-page="pages[row.id] || 1" :page-size="pageSizes[row.id]||10" @update:page-size="size=>{pageSizes[row.id]=size;pages[row.id]=1;load(row)}" :total="totals[row.id]" small :pager-count="5"
+          layout="sizes, prev, pager, next" @current-change="page => { pages[row.id] = page; load(row) }" />
       </div>
     </article>
   </div>
@@ -68,7 +68,7 @@
             <template #order="scope"><slot name="order" v-bind="scope" /></template>
             <template #actions="scope"><slot name="actions" v-bind="scope" /></template>
           </AnnotationOrderTable>
-          <el-pagination v-if="(totals[row.id] || 0) > 0" :current-page="pages[row.id] || 1"  :page-size="pageSizes[row.id]||10" :page-sizes="[10, 20, 50]" @update:page-size="size=>{pageSizes[row.id]=size;pages[row.id]=1;load(row)}" :total="totals[row.id]" small
+          <el-pagination :page-sizes="[10,20,50]" v-if="(totals[row.id] || 0) > 0" :current-page="pages[row.id] || 1"  :page-size="pageSizes[row.id]||10"  @update:page-size="size=>{pageSizes[row.id]=size;pages[row.id]=1;load(row)}" :total="totals[row.id]" small
             layout="total, sizes, prev, pager, next" @current-change="page => { pages[row.id] = page; load(row) }" />
         </div>
       </template>

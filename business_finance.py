@@ -1,3 +1,4 @@
+from additional_service_fees import ServiceFees,ServiceWorkload,fee_rates,payload_lines
 """标注与招聘财务账簿；复用已有审计表，项目报价只读，财务保存不改项目管理。"""
 from typing import Annotated
 from copy import deepcopy
@@ -32,6 +33,8 @@ class Price(StrictInput):
 
 
 class Write(StrictInput):
+    additional_fees: ServiceFees | None = None
+    workload_counts: ServiceWorkload | None = None
     billing_periods_state: dict | None = Field(default=None,alias='_billing_periods',exclude=True)
     revision: int = Field(ge=0)
     rates: list[Price] = Field(default_factory=list, max_length=100)
@@ -129,7 +132,7 @@ def totals(payload):
     result={}
     for basis,key in [('legacy','totals'),('excl_tax','totals_excl_tax'),('incl_tax','totals_incl_tax')]:
         values={};missing=set()
-        for row in payload.get('rates',[]):
+        for row in [*payload.get('rates',[]),*fee_rates(payload)]:
             currency=row['currency'];value=rate_amount(row,basis)
             if value is None:missing.add(currency)
             else:values[currency]=values.get(currency,Decimal(0))+value
@@ -200,7 +203,7 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
                 client_id=str(client.id) if client else None,sub_client_id=str(project.sub_client_id) if project.sub_client_id else None,
                 client_name=(client.client_short_name or client.client_name) if client else '-',client_full_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',client_code=client.client_code if client else '',sub_client_full_name=project.sub_client.client_name if project.sub_client else '',sub_client_short_name=project.sub_client.client_short_name if project.sub_client else '',sub_client_code=project.sub_client.sub_client_code if project.sub_client else '',sub_client_name=(project.sub_client.client_short_name or project.sub_client.client_name) if project.sub_client else '',client_manager_name=project.client_manager_name,
                 project_status=project.project_status,billing_month=month(project,payload),settlement_mode=payload['settlement']['payment_method'],
-                revision=stored.revision,payload=payload,price_lines=actual['rates'],amount_currencies=sorted({rate['currency'] for rate in actual['rates']}|{row['currency'] for row in payload.get('settlement_adjustments',[])}),source_price=source.snapshot(module,project),
+                revision=stored.revision,payload=payload,price_lines=actual['rates'],amount_currencies=sorted({rate['currency'] for rate in [*actual['rates'],*fee_rates(actual)]}|{row['currency'] for row in payload.get('settlement_adjustments',[])}),source_price=source.snapshot(module,project),
                 service_fee_type=getattr(project,'service_fee_type',None),service_fee_rate=str(project.service_fee_rate) if getattr(project,'service_fee_rate',None) is not None else None,
                 service_fee_multiplier=str(project.service_fee_multiplier) if getattr(project,'service_fee_multiplier',None) is not None else None,
                 position_title=getattr(project,'position_title',None),**amounts,billing_totals=billing,
@@ -209,7 +212,10 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
                 payment_difference={code:format(received.get(code,Decimal(0))-Decimal(value),'.2f') for code,value in billing.items()})
     from project_billing_periods import fields,payload_view
     value.update(fields(payload_view(project.order_no,payload)))
+    value['additional_fee_lines']=payload_lines(payload)
+    value['additional_fee_pending']=any(line['total'] is None for line in value['additional_fee_lines'])
     if module=='annotation':
+        value['language_directions']=[{'source_language_id':item['source_language_id'],'target_language_id':item['target_language_id'],'label':item['language_display']} for item in source.prices(project) if item['source_language_id'] or item['target_language_id']]
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
     return value
@@ -240,12 +246,10 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
     if client_id:query=query.filter(Client.id==client_id)
-    if only_mine:query=query.filter(model.client_manager_id==user.id)
+    from client_primary_managers import financial_query
+    query=financial_query(db,query,model,user,only_mine=only_mine,client_manager=client_manager)
     query=query.filter(keyword_any([model.order_no,model.project_name,Client.client_name,Client.client_short_name],keyword))
     projects=query.order_by(model.order_no.desc(),model.id.desc()).all()
-    if client_manager:
-        from search_matching import matches_keywords
-        projects=[row for row in projects if matches_keywords(row.client_manager_name or '',client_manager)]
     if module=='annotation':
         from business_finance_hierarchy import display_roots
         projects=display_roots(db,projects)
@@ -270,6 +274,8 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     if module=='annotation' and data.aggregate_version is not None:
         if context(db,module,project)['aggregate_version']!=data.aggregate_version:raise HTTPException(409,'子订单财务已变化，请重新加载母订单后保存')
     payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
+    for key in ('additional_fees','workload_counts'):
+        if key not in data.model_fields_set:payload[key]=previous.payload.get(key)
     if data.payment_registration is not None:
         amounts=totals(normalized(module,project,payload))
         basis=payload['settlement'].get('tax_basis','legacy')
@@ -473,16 +479,9 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     Model=InterpretationProject if module=='interpretation' else source.MODELS[module]
     query=db.query(Model).outerjoin(SubClient,Model.sub_client_id==SubClient.id)
     if client_id:query=query.filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
-    if module=='interpretation':
-        from project_client_manager import manager_self_expression,manager_name_expression
-        from search_matching import keyword_contains
-        query=query.outerjoin(Client,Model.client_id==Client.id)
-        fallback=func.coalesce(SubClient.client_manager,Client.client_manager)
-        if only_mine:query=query.filter(manager_self_expression(module,Model.id,user.id,[user.full_name,user.username],fallback))
-        elif client_manager:query=query.filter(keyword_contains(manager_name_expression(module,Model.id,fallback),client_manager))
-    elif only_mine:query=query.filter(Model.client_manager_id==user.id)
+    from client_primary_managers import financial_query
+    query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager)
     projects=query.order_by(Model.order_no).all()
-    if client_manager and module!='interpretation':projects=[item for item in projects if matches_keywords(item.client_manager_name or '',client_manager)]
     saved=oral.finance_records(db,projects,True)[0] if module=='interpretation' else records(db,module,projects)
     result=[]
     for project in projects:
@@ -490,8 +489,9 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
         item=oral.finance_context('project',project,True,row) if module=='interpretation' else context(db,module,project,stored=row)
         result.append(item)
     from interpretation_board_payments import ledger_units
-    units,covered=ledger_units(db,result,module)
-    return {'items':result,'units':units,'covered_project_ids':covered}
+    units,covered=ledger_units(db,result,module,include_individual=True)
+    from finance_audit_presentation import business_units
+    return {'items':result,'units':units,'covered_project_ids':covered,'audit_units':business_units(result,units,covered)}
 
 from business_document_workspace import router as document_workspace_router
 router.include_router(document_workspace_router)
