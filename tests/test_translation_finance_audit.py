@@ -12,7 +12,11 @@ def test_price_adjustment_and_inherited_changes_are_audited(environment):
     db,(owner,_,_)=environment;client,root,child,third=context(db,owner)
     write(db,owner,root,root,[item()],billing_month='2026-11')
     first=audit.history(db,root.id)
-    assert first['total']==3
+    # 同步客户参考价会另记来源ID/版本变化；本处核对三个订单实际价格、口径与金额的变更。
+    def values(snapshot):
+        return [{key:item.get(key) for key in ('amount','currency','metric','unit_size','quantity','total','tax_prices')} for item in snapshot.get('prices',[])]
+    priced=[row for row in first['items'] if values(row['before'])!=values(row['after'])]
+    assert len(priced)==3
     assert {row['order_no'] for row in first['items']}=={root.order_no,child.sub_order_no,third.sub_order_no}
     assert first['items'][0]['created_at'].endswith('+08:00')
     write(db,owner,root,third,[item(amount='.5')],adjusted_total='8.88',explanation='客户确认调价')
@@ -30,9 +34,14 @@ def test_price_adjustment_and_inherited_changes_are_audited(environment):
 def test_adjustment_clear_and_history_pagination(environment):
     db,(owner,_,_)=environment;_,root,_,third=context(db,owner)
     for index in range(12):write(db,owner,root,third,[item(amount='.2')],adjusted_total=str(index))
-    assert audit.history(db,root.id,third.id,1)['total']==12
-    assert len(audit.history(db,root.id,third.id,1)['items'])==10
-    assert len(audit.history(db,root.id,third.id,2)['items'])==2
+    all_items=audit.history(db,root.id,third.id,page_size=100)['items']
+    adjustments=[row for row in all_items if row['before'].get('adjusted_total')!=row['after'].get('adjusted_total')]
+    assert len(adjustments)==12
+    first=audit.history(db,root.id,third.id,1);second=audit.history(db,root.id,third.id,2)
+    assert first['total']==second['total']==len(all_items)
+    assert len(first['items'])==10
+    assert len(second['items'])==len(all_items)-10
+    assert {row['id'] for row in first['items']}.isdisjoint(row['id'] for row in second['items'])
     write(db,owner,root,third,[item(amount='.2')],adjusted_total=None)
     assert audit.history(db,root.id,third.id)['items'][0]['after']['adjusted_total'] is None
 
