@@ -5,6 +5,22 @@ import {businessAmounts} from '../src/utils/businessFinanceAmounts.js'
 import {interpretationFinanceTotals} from '../src/utils/interpretationCustomerFinance.js'
 import {calculateTaxOrderPriceTree} from '../src/utils/translationQuantityBasis.js'
 const fees={sorting:{amount:2,unit:'pages',currency:'CNY',tax_basis:'excl_tax',tax_prices:{unit_price_incl_tax:3}}}
+
+test('人工计费数量独立保存，零有效；留空待补，切回自动后取最新工作量',()=>{
+ const manual={sorting:{...fees.sorting,quantity_mode:'manual',quantity_override:5}}
+ assert.equal(serviceFeesForm().sorting.quantity_mode,'auto')
+ assert.equal(additionalFeeLines(manual,{counts:{pages:3}})[0].total,'10.00')
+ assert.equal(additionalFeeLines(manual,{counts:{pages:9}})[0].quantitySource,'人工调整')
+ assert.equal(additionalFeeLines({sorting:{...manual.sorting,quantity_override:0}})[0].total,'0.00')
+ assert.equal(additionalFeeLines({sorting:{...manual.sorting,quantity_override:null}},{counts:{pages:3}})[0].total,null)
+ assert.equal(additionalFeeLines({sorting:{...manual.sorting,quantity_mode:'auto'}},{counts:{pages:9}})[0].total,'18.00')
+ const model={rates:[],additional_fees:manual,workload_counts:{pages:3},settlement:{pricing_mode:'time',tax_basis:'excl_tax'},settlement_adjustments:[],fixed_totals:[],adjusted_totals:[]}
+ assert.deepEqual(businessAmounts(model,'excl_tax'),{CNY:'10.00'})
+ assert.deepEqual(interpretationFinanceTotals(model,'incl_tax'),{CNY:'15.00'})
+ const translated=calculateTaxOrderPriceTree({prices:[],wordCountMatrix:{customer:{pages:3}},additionalFees:manual})
+ assert.deepEqual(translated.excl.totals,{CNY:'10.00'})
+ assert.deepEqual(translated.incl.totals,{CNY:'15.00'})
+})
 test('默认页及CNY；取量客户优先，0有效，未填数量不算零',()=>{
  assert.equal(serviceFeesForm().sorting.unit,'pages');assert.equal(serviceFeesForm().layout.currency,'CNY')
  assert.equal(additionalFeeLines(fees,{matrix:{customer:{pages:0},company:{pages:100}}})[0].total,'0.00')

@@ -83,7 +83,8 @@ def renumber_subtree(db, task_id):
         value = next_child(db, mapping[row.parent_id].task_no)
     else:
         day = now().strftime('%y%m%d')
-        prefix = f'DT-{day}-'
+        from technical_research import prefix as task_prefix
+        prefix = f'{task_prefix(db,task_id)}-{day}-'
         used = [int(item.task_no[len(prefix):]) for item in mapping.values() if item.task_no.startswith(prefix) and item.task_no[len(prefix):].isdigit()]
         value = prefix + f'{max(used,default=0)+1:03d}'
     old = mapping[task_id].task_no
@@ -127,6 +128,8 @@ def swap_tasks(db, user, task_id, data):
     if task_id == data.target_id: raise HTTPException(422,'请选择另一任务')
     first=tasks.get_task(db,task_id,data.revision)
     second=tasks.get_task(db,data.target_id,data.target_revision)
+    from technical_research import validate_parent as validate_scope, category
+    validate_scope(db,second.id,category(db,first.id))
     import technical_task_allocations as allocations
     hidden=allocations.executions(db)
     if task_id in hidden or data.target_id in hidden: raise HTTPException(422,'分工执行记录不参与层级互换')

@@ -168,6 +168,7 @@
             :always-enabled="chatWindow.projectType === 'annotation'"
             @unread="incrementUnread(chatWindow.key)"
             @timeline-ready="ready => setTimelineReady(chatWindow.key, ready)"
+            @access-confirmed="chatWindow.accessConfirmed = true"
           >
             <template v-if="chatWindow.projectType === 'annotation' && mentionSession(chatWindow).mentionHistoryCount" #mention-navigation>
               <ProjectMentionCorner :ref="el => setMentionRef(chatWindow.key, el)" :session="mentionSession(chatWindow)"

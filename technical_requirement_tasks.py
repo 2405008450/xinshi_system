@@ -93,14 +93,14 @@ def save(db, user, room_id, payload):
     instant = now()
     if existing:
         row = existing
-        for field, item in value.model_dump(exclude={'allocations'}).items(): setattr(row, field, item)
+        for field, item in value.model_dump(exclude={'allocations','research'}).items(): setattr(row, field, item)
         collaboration.apply(db,user,row,value.allocations)
         import technical_task_incentives as incentives
         incentives.sync_task(db, user, row)
         row.revision += 1; row.updated_by = user.id; row.updated_at = instant
         link.suffix = payload.suffix.strip(); link.source_revision = room.revision; link.updated_by = user.id; link.updated_at = instant
     else:
-        row = tasks.DevelopmentTask(id=uuid4(), **value.model_dump(exclude={'allocations'}), created_by=user.id, updated_by=user.id, created_at=instant, updated_at=instant)
+        row = tasks.DevelopmentTask(id=uuid4(), **value.model_dump(exclude={'allocations','research'}), created_by=user.id, updated_by=user.id, created_at=instant, updated_at=instant)
         db.add(row); db.flush(); tasks.allocate_number(db, row.id, instant)
         db.add(RequirementTaskLink(room_id=room_id, task_id=row.id, base_name=base, suffix=payload.suffix.strip(), source_revision=room.revision, created_by=user.id, updated_by=user.id))
         collaboration.apply(db,user,row,value.allocations)

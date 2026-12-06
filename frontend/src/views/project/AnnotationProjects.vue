@@ -78,7 +78,7 @@
             <div class="order-cell-secondary">
               <el-tag v-if="row.parentProjectId" size="small" type="warning">{{ row.orderLevel === 2 ? '三级订单' : '子订单' }}</el-tag>
               <el-button v-if="row.orderLevel < (supportsGrandchildOrders ? 2 : 1) && (!props.conversationPicker || Number(row.childCount) > 0)" link type="primary" @click="props.conversationPicker ? toggle() : goChildManagement(row.id, row.orderLevel)">{{ row.orderLevel === 1 ? '三级订单' : '子订单' }}{{ Number(row.childCount) > 0 ? ` ${row.childCount}` : '管理' }}</el-button>
-              <AnnotationMaterialPopover :project-id="row.id" />
+              <AnnotationMaterialPopover :project-id="row.id" :file-count="row.materialFileCount??0" />
               <PathActionButtons class="annotation-copy-path" :show-open="false" @copy="copyProjectPath(row)" />
             </div>
           </div>

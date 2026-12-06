@@ -99,7 +99,8 @@ def test_deadline_and_executor_changes_invalidate_assessment_and_are_audited(set
 def test_permissions_stale_versions_missing_deadline_and_migration(setup):
     db, (owner, executor, outsider) = setup
     row = tasks.create_task(db, owner, payload(owner, executor))
-    with pytest.raises(HTTPException): completed(db, owner, row, '2026-10-30')
+    pending = completed(db, owner, row, '2026-10-30')
+    assert pending['completed_on'].isoformat() == '2026-10-30' and pending['on_time'] is None
     row = task(db, owner, executor)
     with pytest.raises(HTTPException): service.read(db, outsider, row['id'])
     with pytest.raises(HTTPException): service.statistics(db, owner)
@@ -116,3 +117,15 @@ def test_permissions_stale_versions_missing_deadline_and_migration(setup):
 @pytest.mark.parametrize('number',['-1','1.234','NaN','Infinity','1000000000000'])
 def test_decimal_amount_validation(number):
     with pytest.raises(ValidationError): service.AmountWrite(request_id=uuid4(),completion_revision=1,amount=number)
+
+
+@pytest.mark.parametrize('finished,expected',[('2026-10-29',True),('2026-10-30',True),('2026-10-31',False)])
+def test_progress_completion_calendar_comparison(setup,finished,expected):
+    db,(owner,executor,_)=setup
+    row=task(db,owner,executor)
+    updated=tasks.update_task(db,owner,row['id'],tasks.ProgressWrite(percentage=100,revision=row['revision'],content='完成'))
+    assert updated['completed_on'] is None
+    state=completed(db,owner,updated,finished,'确认进度完成日期')
+    assert state['on_time'] is expected
+    assert service.read(db,owner,row['id'])['changes'][0]['reason']=='确认进度完成日期'
+    assert tasks.detail(db,owner,row['id'])['completed_on'].isoformat()==finished

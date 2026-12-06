@@ -9,6 +9,7 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import {hasPermission} from '@/utils/permission'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import {chatRequest} from '@/api/projectChat'
+import {chatWorkReportPrompt,chatWorkReportContext} from '@/utils/chatWorkReportPrefill'
 const props=defineProps({projectId:String,projectType:String,title:String,orderNo:String})
 const emit=defineEmits(['opened'])
 const WorkReportDialog=defineAsyncComponent(()=>import('@/components/common/WorkReportDialog.vue'))
@@ -22,11 +23,11 @@ async function open(event){
   try{
     const result=await chatRequest(`conversations/${kind}/${id}/work-report-context`)
     if(id!==props.projectId||kind!==props.projectType)return
-    const project=result.project
     let fill=true
-    try{await ElMessageBox.confirm(project?'是否将本会话的订单号、项目名称和客户名称自动带入工作报告？也可选择空白填写。':'是否将本会话名称自动填入工作报告的“具体任务”？也可选择空白填写。','工作报告填写方式',{confirmButtonText:'自动带入',cancelButtonText:'空白填写',distinguishCancelAndClose:true,zIndex:dialogZIndex.value+2})}
+    try{await ElMessageBox.confirm(chatWorkReportPrompt(result),'工作报告填写方式',{confirmButtonText:'自动带入',cancelButtonText:'空白填写',distinguishCancelAndClose:true,zIndex:dialogZIndex.value+2})}
     catch(action){if(action==='cancel')fill=false;else return}
-    context.value=fill?(project?{id:project.id,type:project.type,name:project.name,orderNo:project.orderNo,clientName:project.clientName||''}:{conversationName:props.title||'当前会话'}):null
+    context.value=chatWorkReportContext(result,props.title,fill)
+    if(fill&&Array.from(result.technicalTask?.content||'').length>10000)ElMessage.warning('开发任务内容超过工作报告单项上限，已带入前10000字，请核对本次具体工作内容')
     if(id!==props.projectId||kind!==props.projectType)return
     visible.value=true;emit('opened')
   }catch(e){ElMessage.error(e.detail||e.message||'打开工作报告失败')}

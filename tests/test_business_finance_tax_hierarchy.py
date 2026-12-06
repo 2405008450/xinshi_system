@@ -48,20 +48,25 @@ def test_parent_and_child_service_fees_roll_up_once_and_preserve_pending(environ
 
 
 @pytest.mark.parametrize('module',['annotation','recruitment'])
-def test_service_fee_currency_is_included_in_context_and_statement(environment,module):
+@pytest.mark.parametrize('manual',[False,True])
+def test_service_fee_currency_is_included_in_context_and_statement(environment,module,manual):
     db,users=environment;_,annotation,recruitment=seed(db)
     owner=annotation if module=='annotation' else recruitment
     payload=finance.record(db,module,owner.id).payload
     payload['rates']=[];payload['additional_fees']={'layout':{'amount':'4','unit':'documents','currency':'USD','tax_basis':'excl_tax'}}
     payload['workload_counts']={'documents':2};payload['settlement']['tax_basis']='excl_tax'
+    if manual:payload['additional_fees']['layout'].update(quantity_mode='manual',quantity_override='5')
     finance.append(db,module,owner,payload,users[0]);db.commit()
     value=finance.context(db,module,owner)
     assert value['amount_currencies']==['USD']
-    assert value['billing_totals']=={'USD':'8.00'}
+    expected='20.00' if manual else '8.00'
+    assert value['billing_totals']=={'USD':expected}
+    assert value['payload']['workload_counts']['documents']==2
+    if manual:assert value['payload']['additional_fees']['layout']['quantity_override']=='5'
     token=sources.MODULE.set(module)
     try:
         rows=sources.lines(owner,payload,'excl_tax')
-        assert len(rows)==1 and rows[0]['language_pair']=='排版单价' and rows[0]['subtotal']=='8.00'
+        assert len(rows)==1 and rows[0]['language_pair']=='排版单价' and rows[0]['subtotal']==expected
     finally:sources.MODULE.reset(token)
 
 

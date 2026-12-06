@@ -20,38 +20,17 @@
         :collapse="isCollapse"
         :collapse-transition="false"
       >
-        <!-- 工作台 -->
-        <SidebarNavigationItem v-if="showWorkbench" index="/workbench" :icon="DataBoard" label="工作台" />
-        <SidebarNavigationItem index="/company-management" :icon="OfficeBuilding" label="公司管理" />
-        <el-tooltip :disabled="!isCollapse" :trigger="['hover','focus']" placement="right" :show-after="150" effect="dark">
+        <template v-for="group in sidebarGroups" :key="group.title">
+          <li v-if="group.title && group.items.some(item=>!sidebarHidden.isHidden(item.key)) && !isCollapse" class="menu-group-label" role="presentation"><span>{{group.title}}</span></li>
+          <template v-for="item in group.items.filter(item=>!sidebarHidden.isHidden(item.key))" :key="item.key">
+        <el-tooltip v-if="item.key==='chat'" :disabled="!isCollapse" :trigger="['hover','focus']" placement="right" :show-after="150" effect="dark">
           <template #content><span class="sidebar-session-title sidebar-session-collapsed-title"><span>会话</span><a :href="sessionNewTabHref" target="_blank" rel="noopener noreferrer" class="sidebar-session-open" title="在新标签页打开" aria-label="会话：在新标签页打开" @click.stop @keydown.stop><TopRight aria-hidden="true" /></a></span></template>
         <li class="el-menu-item sidebar-session-item" role="menuitem" tabindex="0" aria-label="会话" title="会话" @click="openHeaderChat" @keydown.enter.prevent="openHeaderChat" @keydown.space.prevent="openHeaderChat"><el-badge :value="chatMentionTotal" :max="99" :hidden="!chatMentionTotal"><el-icon><ChatDotRound /></el-icon></el-badge><button v-if="meetingBadge" type="button" class="sidebar-meeting-character" title="会议通知：点击查看会议安排与回执" aria-label="会：会议通知" @click.stop="openMeetingCenter" @keydown.stop>会</button><span v-show="!isCollapse" class="sidebar-session-title"><span>会话</span><a :href="sessionNewTabHref" target="_blank" rel="noopener noreferrer" class="sidebar-session-open" title="在新标签页打开" aria-label="会话：在新标签页打开" @click.stop @keydown.stop><TopRight aria-hidden="true" /></a></span></li>
         </el-tooltip>
-
-        <!-- 业务链路：从新咨询到项目执行 -->
-        <li v-if="showBusinessGroup && !isCollapse" class="menu-group-label" role="presentation"><span>业务管理</span></li>
-        <SidebarNavigationItem v-if="showConsultations" index="/consultations" :icon="Phone" label="新咨询管理" />
-
-        <SidebarNavigationItem v-if="canViewProjects" index="/translation-details" :icon="EditPen" label="笔译项目" />
-        <SidebarNavigationItem v-if="canViewProjects" index="/interpretation-details" :icon="SpeakingProfileIcon" label="口译项目" />
-        <SidebarNavigationItem v-if="canViewAnnotation" index="/annotation-details" :icon="Headset" label="标注项目" />
-        <SidebarNavigationItem v-if="canViewProjects" index="/recruitment-details" :icon="Suitcase" label="招聘项目" />
-        <SidebarNavigationItem v-if="canViewProjects" index="/finance-management/translation" :icon="Wallet" label="财务管理" />
-
-        <SidebarNavigationItem v-if="showTechnicalManagement" index="/technology-management" :icon="Cpu" label="技术管理" />
-
-        <!-- 协作资源：客户、资源需求与人才资源池 -->
-        <li v-if="showResourceGroup && !isCollapse" class="menu-group-label" role="presentation"><span>资源协作</span></li>
-        <SidebarNavigationItem v-if="showClients" index="/clients" :icon="Connection" label="客户管理" />
-        <SidebarNavigationItem v-if="showResourceManagement" :index="resourceManagementPath" :icon="Avatar" label="资源管理" />
-
-        <SidebarNavigationItem v-if="canViewHr" :index="hrEntryPath" :icon="Management" label="人事管理" />
-        <!-- 账户、扩展能力和管理员入口统一归入平台设置 -->
-        <li v-if="!isCollapse" class="menu-group-label" role="presentation"><span>平台设置</span></li>
-        <SidebarNavigationItem index="/profile" :icon="Postcard" label="个人中心" />
-        <SidebarNavigationItem v-if="showPendingModules" index="/pending-modules" :icon="QuestionFilled" label="更多模块" />
-
-        <SidebarNavigationItem v-if="showSystemMenu" :index="systemNavigation[0].path" :icon="Setting" label="系统管理" />
+            <SidebarNavigationItem v-else :index="item.path" :icon="item.icon" :label="item.label" />
+          </template>
+        </template>
+        <li class="sidebar-hidden-entry" role="none"><NavigationHiddenMenu :items="sidebarItems" :preferences="sidebarHidden" :compact="isCollapse" :active-key="sidebarActiveKey" label="系统隐藏导航" @select="openSidebarItem" /></li>
       </el-menu>
       <transition name="logo-text">
         <div v-show="!isCollapse" class="sidebar-version">{{ appVersion }} · 更新于 {{ appUpdatedAt }}</div>
@@ -180,6 +159,9 @@ import UiZoomControl from '../components/UiZoomControl.vue'
 import AutoDraftCenter from '../components/common/AutoDraftCenter.vue'
 import ScreenshotControl from '../components/ScreenshotControl.vue'
 import SidebarNavigationItem from '@/components/common/SidebarNavigationItem.vue'
+import NavigationHiddenMenu from '@/components/common/NavigationHiddenMenu.vue'
+import {useHiddenNavigation} from '@/composables/useHiddenNavigation'
+import {rememberedModulePath} from '@/utils/moduleNavigationMemory'
 import RouteSectionNavigation from '@/components/common/RouteSectionNavigation.vue'
 import SpeakingProfileIcon from '@/components/common/SpeakingProfileIcon.vue'
 import { useUiZoom } from '../composables/useUiZoom'
@@ -309,14 +291,39 @@ const showClients = computed(() => hasPermission('clients:read'))
 const showConsultations = computed(() => hasPermission('consultations:read'))
 const showResourceManagement = computed(() => canViewTalentResourceLibrary() || issueAccess.can_enter)
 const resourceManagementPath = computed(() => canViewTalentResourceLibrary() ? '/resource-management/talent-overview' : '/resource-management/resource-development?section=issues')
-const showBusinessGroup = computed(() => (
-  showConsultations.value || canViewProjects.value || canViewAnnotation.value
-))
-const showResourceGroup = computed(() => (
-  showClients.value || showResourceManagement.value
-))
 // 数据看板已移入待完善模块，因此所有登录用户都保留该入口。
 const showPendingModules = computed(() => true)
+const sidebarHidden=useHiddenNavigation('system')
+const sidebarGroups=computed(()=>[
+  {title:'',items:[
+    {key:'workbench',label:'工作台',path:'/workbench',icon:DataBoard,allowed:showWorkbench},
+    {key:'company',label:'公司管理',path:'/company-management',icon:OfficeBuilding},
+    {key:'chat',label:'会话',icon:ChatDotRound,badge:chatMentionTotal.value+(meetingBadge.value?1:0)},
+  ]},
+  {title:'业务管理',items:[
+    {key:'consultations',label:'新咨询管理',path:'/consultations',icon:Phone,allowed:showConsultations.value},
+    {key:'translation',label:'笔译项目',path:'/translation-details',icon:EditPen,allowed:canViewProjects.value},
+    {key:'interpretation',label:'口译项目',path:'/interpretation-details',icon:SpeakingProfileIcon,allowed:canViewProjects.value},
+    {key:'annotation',label:'标注项目',path:'/annotation-details',icon:Headset,allowed:canViewAnnotation.value},
+    {key:'recruitment',label:'招聘项目',path:'/recruitment-details',icon:Suitcase,allowed:canViewProjects.value},
+    {key:'finance',label:'财务管理',path:'/finance-management/translation',icon:Wallet,allowed:canViewProjects.value},
+    {key:'technology',label:'技术管理',path:'/technology-management',icon:Cpu,allowed:showTechnicalManagement.value},
+  ]},
+  {title:'资源协作',items:[
+    {key:'clients',label:'客户管理',path:'/clients',icon:Connection,allowed:showClients.value},
+    {key:'resources',label:'资源管理',path:resourceManagementPath.value,icon:Avatar,allowed:showResourceManagement.value},
+    {key:'hr',label:'人事管理',path:hrEntryPath.value,icon:Management,allowed:canViewHr.value},
+  ]},
+  {title:'平台设置',items:[
+    {key:'profile',label:'个人中心',path:'/profile',icon:Postcard},
+    {key:'pending',label:'更多模块',path:'/pending-modules',icon:QuestionFilled,allowed:showPendingModules.value},
+    {key:'system',label:'系统管理',path:systemNavigation.value[0]?.path,icon:Setting,allowed:showSystemMenu.value},
+  ]},
+].map(group=>({...group,items:group.items.filter(item=>item.allowed!==false)})))
+const sidebarItems=computed(()=>sidebarGroups.value.flatMap(group=>group.items))
+const sidebarActiveKey=computed(()=>sidebarItems.value.find(item=>item.path&&(activeMenu.value===item.path||route.path.startsWith(item.path.split('?')[0].split('/').slice(0,2).join('/')+'/')))?.key||'')
+function openSidebarItem(item){if(item.key==='chat')openHeaderChat();else router.push(rememberedModulePath(item.path));if(isMobileViewport.value)mobileNavOpen.value=false}
+
 
 /** 当前用户名（优先显示真实姓名，其次用户名，最后回退到用户） */
 const displayName = computed(() => {

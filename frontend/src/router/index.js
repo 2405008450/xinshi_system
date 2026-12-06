@@ -460,7 +460,9 @@ const routes = [
             name: 'TechnicalDevelopment',
             component: () => import('../views/technology/TechnicalDevelopment.vue'),
             meta: { title: '技术开发', technicalDevelopment: true }
-          }
+          },
+          { path: 'models-agents', name: 'TechnicalResearch', component: () => import('../views/technology/ModelAgentResearch.vue'), meta: { title: '模型与Agent', technicalDevelopment: true } },
+          { path: 'other-research', name: 'OtherTechnicalResearch', component: () => import('../views/technology/OtherResearch.vue'), meta: { title: '其他研究与测试', technicalDevelopment: true } }
         ]
       },
 

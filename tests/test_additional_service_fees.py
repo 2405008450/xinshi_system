@@ -1,5 +1,6 @@
 from decimal import Decimal
 from uuid import uuid4
+import main  # 注册完整 ORM 模型；不启动服务或连接业务库。
 import pytest
 from pydantic import ValidationError
 from additional_service_fees import ServiceFees,ServiceFee,lines,apply_translation
@@ -11,11 +12,28 @@ def test_fee_quantity_follows_customer_then_company_and_keeps_zero():
     assert [row['quantity_source'] for row in result]==['customer','company']
     assert result[1]['currency']=='USD'
 
-def test_missing_quantity_is_pending_and_invalid_units_or_manual_quantity_are_rejected():
+def test_missing_quantity_is_pending_and_invalid_units_are_rejected():
     assert lines({'sorting':{'amount':'2','unit':'pages','currency':'CNY'}})[0]['total'] is None
     with pytest.raises(ValidationError):ServiceFee(amount='-1')
     with pytest.raises(ValidationError):ServiceFee(unit='words')
     with pytest.raises(ValidationError):ServiceFee(amount=1,quantity=3)
+
+
+def test_manual_quantity_is_independent_preserves_zero_and_can_restore_auto():
+    matrix={'customer':{'pages':3,'documents':2}}
+    fees=ServiceFees(sorting=ServiceFee(amount=2,quantity_mode='manual',quantity_override=5),
+                     layout=ServiceFee(amount=3,unit='documents'))
+    result=lines(fees,matrix=matrix)
+    assert [(row['quantity'],row['total']) for row in result]==[('5','10.00'),('2','6.00')]
+    assert result[0]['quantity_source']=='manual' and matrix['customer']['pages']==3
+    fees.sorting.quantity_override=Decimal(0)
+    assert lines(fees,matrix=matrix)[0]['total']=='0.00'
+    fees.sorting.quantity_override=None
+    assert lines(fees,matrix=matrix)[0]['total'] is None
+    fees.sorting.quantity_mode='auto'
+    assert lines(fees,matrix=matrix)[0]['total']=='6.00'
+    for invalid in ['-1','1.00001','NaN','Infinity']:
+        with pytest.raises(ValidationError):ServiceFee(quantity_mode='manual',quantity_override=invalid)
 
 def test_translation_adds_fees_by_currency_and_respects_final_adjustment():
     node=dict(pricing_mode='metric',currency='CNY',word_count_matrix={'company':{'pages':3}},
@@ -42,7 +60,8 @@ def test_generic_calculators_include_fee_and_do_not_turn_missing_quantity_into_z
 
 
 @pytest.mark.parametrize('fixed',[False,True])
-def test_oral_statement_service_lines_equal_finance_total(fixed):
+@pytest.mark.parametrize('manual',[False,True])
+def test_oral_statement_service_lines_equal_finance_total(fixed,manual):
     from interpretation_customer_finance import calculate
     from interpretation_statements import project_rows
     from interpretation_models import InterpretationProject
@@ -51,8 +70,9 @@ def test_oral_statement_service_lines_equal_finance_total(fixed):
         settlement={'pricing_mode':'fixed' if fixed else 'time','tax_basis':'excl_tax'},
         fixed_totals=[dict(currency='CNY',amount='20',tax_prices={'total_excl_tax':'20'})],
         additional_fees={'sorting':{'amount':'2','unit':'pages','currency':'CNY','tax_basis':'excl_tax'}},workload_counts={'pages':3})
+    if manual:payload['additional_fees']['sorting'].update(quantity_mode='manual',quantity_override='5')
     rows=project_rows(owner,payload,'excl_tax')
-    assert any(row['language_pair']=='整理单价' and row['subtotal']=='6.00' for row in rows)
+    assert any(row['language_pair']=='整理单价' and row['subtotal']==('10.00' if manual else '6.00') for row in rows)
     assert sum(Decimal(row['subtotal']) for row in rows if row.get('counted_in_total',True))==Decimal(calculate(payload)['totals_excl_tax']['CNY'])
 
 
@@ -66,11 +86,12 @@ def test_translation_table_fee_save_preserves_base_price_and_can_clear(setup):
     original=finance.read(db,first.id)
     before=original['item']['totals_excl_tax'].copy()
     saved=finance.save_table_cell(db,actor,first.id,finance.TablePatch(version=original['version'],order_id=first.id,
-        additional_fees={'sorting':{'amount':'2','unit':'pages','currency':'CNY','tax_basis':'excl_tax'}}))
-    assert saved['item']['totals_excl_tax']['CNY']==format(Decimal(before['CNY'])+6,'.2f')
-    assert saved['item']['additional_fee_lines'][0]['quantity']=='3'
+        additional_fees={'sorting':{'amount':'2','unit':'pages','currency':'CNY','tax_basis':'excl_tax','quantity_mode':'manual','quantity_override':'5'}}))
+    assert saved['item']['totals_excl_tax']['CNY']==format(Decimal(before['CNY'])+10,'.2f')
+    assert saved['item']['additional_fee_lines'][0]['quantity']=='5'
+    assert finance.read(db,first.id)['item']['additional_fees']['sorting']['quantity_override']=='5'
     from customer_statements import build_statement
     statement=build_statement(db,first.id,first.id,'2026-10','project',group_directions=False)
-    assert any(row['language_pair']=='整理单价' and row['subtotal']=='6.00' for row in statement['rows'])
+    assert any(row['language_pair']=='整理单价' and row['subtotal']=='10.00' for row in statement['rows'])
     cleared=finance.save_table_cell(db,actor,first.id,finance.TablePatch(version=saved['version'],order_id=first.id,additional_fees={}))
     assert cleared['item']['totals_excl_tax']==before

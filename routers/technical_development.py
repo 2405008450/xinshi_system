@@ -27,8 +27,8 @@ def people(db=Depends(get_db), user=Depends(get_current_user)):
 
 
 @router.get('/tasks')
-def listing(db=Depends(get_db), user=Depends(get_current_user)):
-    return service.list_tasks(db, user)
+def listing(scope: str = 'all', db=Depends(get_db), user=Depends(get_current_user)):
+    return service.list_tasks(db, user, scope)
 
 
 @router.post('/tasks')

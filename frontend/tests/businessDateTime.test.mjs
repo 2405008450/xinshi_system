@@ -35,7 +35,7 @@ test('编辑时间为空或无效时显示占位符', () => {
 test('技术开发组件使用与实际文件名一致的日期工具路径', () => {
   const components = [
     '../src/components/common/TechnicalTaskReference.vue',
-    '../src/views/technology/AllocationProgressEditor.vue',
+    '../src/views/technology/TaskProgressSections.vue',
     '../src/views/technology/DevelopmentFeedback.vue',
     '../src/views/technology/TaskAllocationViewer.vue',
     '../src/views/technology/TaskCompletionHistory.vue',

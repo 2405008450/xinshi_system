@@ -63,6 +63,7 @@ def test_repeated_generation_keeps_exactly_one_active_document(setup):
         assert response.status_code==200,response.text
         state=response.json();revision=state['revision']
         assert len([item for item in state['documents'] if item['status']=='active'])==1
+        assert state['generated_board_ids']==[next(item['id'] for item in state['documents'] if item['status']=='active')]
 
 
 @pytest.mark.parametrize('module',['interpretation','annotation','recruitment'])
@@ -104,6 +105,7 @@ def test_other_modules_generate_by_first_month_and_supersede_prior_document(envi
             initial=workspace.write(projects[0].id,workspace.Write(revision=initial['revision'],mode=mode,action='generate',months=['2026-10','2026-11'],generation_source=source),db,actor)
             active=[item for item in initial['documents'] if item['status']=='active']
             assert len(active)==1
+            assert initial['generated_board_ids']==[active[0]['id']]
             assert active[0]['generation_source']==source
             assert len(active[0]['statement']['rows'])==2
             for line in active[0]['statement']['rows']:

@@ -61,22 +61,22 @@ createApp({render:()=>h('main',[h('h2','月份多选与操作区 · 演示数据
         page.screenshot(path=str(out/'generation-preview.png'))
         panel.get_by_role('button',name='按预览生成',exact=True).click()
         page.locator('.el-message-box:visible').get_by_role('button',name='确认并记录',exact=True).click()
-        expect(panel.get_by_role('button',name='再按预览生成',exact=True)).to_be_visible()
+        expect(panel.get_by_role('button',name='再次生成对账单',exact=True)).to_be_visible()
         page.screenshot(path=str(out/'generation-preview-again.png'))
         assert generated[-1]['generation_source']=='preview' and generated[-1]['order_ids']==['p2'],generated
-        panel.get_by_role('button',name='再按预览生成',exact=True).click()
+        panel.get_by_role('button',name='再次生成对账单',exact=True).click()
         page.locator('.el-message-box:visible').get_by_role('button',name='确认并记录',exact=True).click()
-        expect(panel.get_by_role('button',name='再按预览生成',exact=True)).to_be_visible()
+        expect(panel.get_by_role('button',name='再次生成对账单',exact=True)).to_be_visible()
         # Changing the selected months invalidates the preview and queries a new scope.
         picker=page.get_by_label('客户项目合并月份');picker.click()
         page.locator('.el-picker-panel:visible td').nth(9).click();page.locator('h2').click()
         expect(panel.get_by_role('button',name='生成对账单',exact=True)).to_be_visible()
         panel.get_by_role('button',name='生成对账单',exact=True).click()
         page.locator('.el-message-box:visible').get_by_role('button',name='确认并记录',exact=True).click()
-        expect(panel.get_by_role('button',name='再生成对账单',exact=True)).to_be_visible()
+        expect(panel.get_by_role('button',name='再次生成对账单',exact=True)).to_be_visible()
         assert generated[-1]['generation_source']=='direct' and set(generated[-1]['order_ids'])=={'p1','p2'},generated
         panel.get_by_role('button',name='对账单预览',exact=True).click()
-        expect(panel.get_by_role('button',name='再生成对账单',exact=True)).to_be_visible()
+        expect(panel.get_by_role('button',name='再次生成对账单',exact=True)).to_be_visible()
         out=ROOT/'tmp/statement-preview-generation';out.mkdir(parents=True,exist_ok=True)
         page.screenshot(path=str(out/'preview-generation.png'))
         assert not errors,errors

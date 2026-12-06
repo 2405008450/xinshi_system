@@ -122,7 +122,7 @@ function displayRow(row, index) {
   return {
     index: index + 1,
     order_no: metadata.order_no || '',
-    task_name: row.task_name || '',
+    task_name: (['meeting','technical_development'].includes(metadata.source)?metadata.selected_project_name:'') || row.task_name || '',
     client_name: metadata.client_name || metadata.client_short_name || '',
     task_type: row.task_type || '',
     progress_content: row.progress_content || '',

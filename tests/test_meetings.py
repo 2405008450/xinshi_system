@@ -48,6 +48,52 @@ def payload(users, **values):
         **values)
 
 
+@pytest.mark.parametrize('count', [0, 1, 2])
+def test_meeting_report_brings_all_project_identities_or_topic(setup, monkeypatch, count):
+    from task_models import DailyReportItem
+    import report_project_picker
+    import consultation_work_report
+    db, users = setup
+    owner, member, _ = users
+    projects = [{'id': str(uuid4()), 'project_type': kind, 'order_no': f'ORDER-{index}',
+                 'project_name': f'项目{index}', 'client_name': f'客户{index}'}
+                for index, kind in enumerate(['笔译项目', '标注项目'], 1)][:count]
+    monkeypatch.setattr(report_project_picker, 'resolve', lambda _db, kind, pid: next(item for item in projects if item['id'] == str(pid)))
+    monkeypatch.setattr(consultation_work_report, 'publish_report_update', lambda *args: None)
+    result = service.create(db, owner, payload(users, topic='会议主题应带入项目名称', task_name='多个',
+        projects=[{'project_type': p['project_type'], 'project_id': p['id']} for p in projects], agendas=[{'content': '汇报进度'}]))
+    start = now() - timedelta(hours=2)
+    data = ActualWrite(start_at=start, end_at=start+timedelta(minutes=60), user_ids=[member.id])
+    saved = confirm(db, owner, result['id'], data)
+    assert saved['written_count'] == 2
+    entries = db.query(DailyReportItem).all()
+    assert len(entries) == 2  # 多项目不复制会议工时。
+    for entry in entries:
+        meta = entry.display_metadata
+        assert entry.duration_minutes == 60
+        assert meta['order_no'] == '\n'.join(p['order_no'] for p in projects)
+        assert meta['client_name'] == '\n'.join(p['client_name'] for p in projects)
+        assert meta['selected_project_name'] == ('\n'.join(p['project_name'] for p in projects) if projects else '会议主题应带入项目名称')
+        assert entry.task_name == meta['selected_project_name']
+        assert len(meta['linked_projects']) == count
+    assert confirm(db, owner, result['id'], data)['already_confirmed']
+    assert db.query(DailyReportItem).count() == 2
+
+
+def test_legacy_single_project_report_brings_client(setup, monkeypatch):
+    from task_models import DailyReportItem
+    import consultation_work_report
+    db, users = setup
+    result = service.create(db, users[0], payload(users, topic='旧单项目会议'))
+    meeting = db.query(Meeting).filter_by(id=result['id']).one()
+    meeting.association = {**meeting.association, 'project': {'id': str(uuid4()), 'project_type': '笔译项目', 'order_no': 'TP-OLD', 'project_name': '旧项目', 'client_short_name': '客户简称'}}
+    db.commit()
+    monkeypatch.setattr(consultation_work_report, 'publish_report_update', lambda *args: None)
+    start = now()-timedelta(hours=2)
+    confirm(db, users[0], result['id'], ActualWrite(start_at=start, end_at=start+timedelta(minutes=30), user_ids=[users[1].id]))
+    assert all(item.display_metadata['client_name'] == '客户简称' for item in db.query(DailyReportItem).all())
+
+
 def test_invitation_idempotency_receipts_visibility_and_read_versions(setup):
     db,(owner,member,outsider)=setup
     data=payload([owner,member,outsider],agendas=[{'content':'检查进展','same_people':True}])

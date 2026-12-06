@@ -38,19 +38,20 @@
       </div>
       </div>
       <ChatWindowControls :project-id="projectId" :project-type="projectType" :show-entry="pane !== 'summary' && !listView" :show-search="pane !== 'summary' && !!activeKey && !listView" :show-resize="!mobile" :show-exit="!chatView" :maximized="maximized" :order-no="subtitle" @navigate="emit('project-navigate')" @search="emit('open-search')" @minimize="emit('minimize')" @maximize="emit('toggle-maximize')" @restore="emit('normal-size')" @exit="emit('exit-workspace')" />
-      <el-button v-if="developmentNotesAllowed && (!maximized || narrow)" link @mousedown.stop @click="developmentNotesVisible=true">开发笔记</el-button>
+      <el-button v-if="developmentNotesAllowed && !chatHidden.isHidden('development-notes') && (!maximized || narrow)" link @mousedown.stop @click="developmentNotesVisible=true">开发笔记</el-button>
     </header>
     <div class="chat-workspace__body">
       <nav v-if="maximized && !narrow" class="chat-workspace__rail" aria-label="沟通导航">
         <span class="chat-workspace__user-avatar" title="我的沟通">{{ chatAvatarText(currentUserName) }}</span>
-        <button v-if="developmentNotesAllowed" type="button" aria-label="开发笔记" title="开发笔记（仅赵震锋、黄运坚）" @click="developmentNotesVisible=true"><el-icon><EditPen /></el-icon><small>开发笔记</small></button>
-        <button type="button" class="chat-workspace__attendance-button" title="排班与考勤" aria-label="排班与考勤" @click="attendanceVisible=true"><el-icon><Calendar /></el-icon><small>排班与考勤</small></button>
-        <button v-for="item in panes" :key="item.key" type="button" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
+        <button v-if="developmentNotesAllowed && !chatHidden.isHidden('development-notes')" type="button" aria-label="开发笔记" title="开发笔记（仅赵震锋、黄运坚）" @click="developmentNotesVisible=true"><el-icon><EditPen /></el-icon><small>开发笔记</small></button>
+        <button v-if="!chatHidden.isHidden('attendance')" type="button" class="chat-workspace__attendance-button" title="排班与考勤" aria-label="排班与考勤" @click="attendanceVisible=true"><el-icon><Calendar /></el-icon><small>排班与考勤</small></button>
+        <button v-for="item in visiblePanes" :key="item.key" type="button" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
           <el-badge :value="item.key === 'meetings' ? meetingAttentionCount : item.key === 'notifications' ? notificationBadgeTotal : messageBadgeTotal" :max="99" :hidden="item.key === 'meetings' ? !meetingAttentionCount : item.key === 'notifications' ? !notificationBadgeTotal : item.key !== 'messages' || !messageBadgeTotal" @click.stop="badgeClick(item.key)"><el-icon><component :is="item.icon" /></el-icon></el-badge><small><b v-if="item.key === 'notifications' && meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b>{{ item.shortLabel || item.label }}</small>
         </button>
+        <NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" />
       </nav>
       <aside v-show="!['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && (!narrow || sidebarOpen)" class="chat-workspace__sessions" @dragover="sessionPanelDragOver" @drop="dropSessionPanel($event, 'bottom')" :style="{ width: `${sessionWidth}px` }">
-        <div v-if="!maximized || narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in panes" :key="item.key" type="button" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)"><span>{{ item.shortLabel || item.label }}</span><b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b><span v-if="item.key === 'notifications' && notificationBadgeTotal" class="chat-pane-count" @click.stop="badgeClick(item.key)">{{ notificationBadgeTotal > 99 ? '99+' : notificationBadgeTotal }}</span><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button></div>
+        <div v-if="!maximized || narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in visiblePanes" :key="item.key" type="button" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)"><span>{{ item.shortLabel || item.label }}</span><b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b><span v-if="item.key === 'notifications' && notificationBadgeTotal" class="chat-pane-count" @click.stop="badgeClick(item.key)">{{ notificationBadgeTotal > 99 ? '99+' : notificationBadgeTotal }}</span><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button><NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" /></div>
         <div v-else class="chat-workspace__brand">
           <div class="chat-workspace__brand-title">
             <strong>{{ pane === 'messages' && (showMentions || annotationMentionView) ? (annotationMode === 'mention-all' ? '@所有人' : showMentions ? '@我' : '提及') : panes.find(item => item.key === pane)?.label }}</strong>
@@ -206,7 +207,7 @@
         <div v-if="!narrow" class="chat-workspace__split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整会话列表与聊天区域宽度" :aria-valuenow="sessionWidth" :aria-valuemin="220" :aria-valuemax="splitMaximum" title="左右拖动调整分区；双击恢复默认；左右方向键微调" @pointerdown.stop="emit('split-start', $event)" @keydown="emit('split-keydown', $event)" @dblclick.stop="emit('split-reset')" />
       </aside>
       <div ref="middleHost" v-show="middleList || panelDragging" class="chat-session-middle-host" :style="{width:`${middleWidth}px`}" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'middle')"><span v-if="panelDragging && !middleList">放在分组与聊天之间</span><ChatRecentGroups v-if="middleList && annotationMode==='direct'" :sessions="sessions" :active-key="activeKey" :error="error" @open="activateRecentGroup" @select="activateRecentGroup" @scope="setSessionScope" @menu="({event,session})=>openSessionMenu(event,session)" @retry="emit('retry')"/><div v-if="middleList" class="chat-workspace__split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整中间会话列表与聊天区域宽度" :aria-valuenow="middleWidth" :aria-valuemin="220" :aria-valuemax="middleSplit.maximum.value" title="左右拖动调整宽度；双击复位；方向键微调" @pointerdown.stop="middleSplit.start" @keydown="middleSplit.keyboard" @dblclick.stop="middleSplit.reset" /></div>
-      <div class="chat-workspace__stage" @dragover="sessionPanelDragOver" @drop="dropSessionPanel($event, 'middle')"><template v-if="['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane)"><div v-if="!maximized||narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in panes" :key="item.key" :aria-label="item.label" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">{{ item.label }}<b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">@{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button></div><div class="chat-summary-content"><ChatRequestNotifications v-if="pane==='notifications'" :feed="notificationFeed" /><ChatAnnotationProjects v-else-if="pane==='annotation-projects'" :key="`annotation:${projectMine}`" :my-projects="projectMine" @navigate="emit('project-navigate')" @open-conversation="pane='messages'" /><ChatManagedProjects v-else-if="isProjectPane(pane)" :key="`${pane}:${projectMine}`" :module="projectModule(pane)" :my-projects="projectMine" /><DevelopmentIssuePanel v-else :open-issue-id="summaryIssueId" /></div></template><div v-else-if="!activeKey" class="chat-workspace__empty"><el-icon><ChatDotRound /></el-icon><strong>开始沟通</strong><span>选择会话，或从通讯录发起私聊</span></div></div>
+      <div class="chat-workspace__stage" @dragover="sessionPanelDragOver" @drop="dropSessionPanel($event, 'middle')"><template v-if="['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane)"><div v-if="!maximized||narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in visiblePanes" :key="item.key" :aria-label="item.label" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">{{ item.label }}<b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">@{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button><NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" /></div><div class="chat-summary-content"><ChatRequestNotifications v-if="pane==='notifications'" :feed="notificationFeed" /><ChatAnnotationProjects v-else-if="pane==='annotation-projects'" :key="`annotation:${projectMine}`" :my-projects="projectMine" @navigate="emit('project-navigate')" @open-conversation="pane='messages'" /><ChatManagedProjects v-else-if="isProjectPane(pane)" :key="`${pane}:${projectMine}`" :module="projectModule(pane)" :my-projects="projectMine" /><DevelopmentIssuePanel v-else :open-issue-id="summaryIssueId" /></div></template><div v-else-if="!activeKey" class="chat-workspace__empty"><el-icon><ChatDotRound /></el-icon><strong>开始沟通</strong><span>选择会话，或从通讯录发起私聊</span></div></div>
       <el-popover v-model:visible="projectMenuVisible" :virtual-ref="projectMenuAnchor" virtual-triggering :trigger="[]" placement="right-start" :width="150" :z-index="100050"><el-button text @click="selectMyProjects">我的项目</el-button></el-popover>
       <el-popover v-model:visible="sessionMenuVisible" :virtual-ref="sessionMenuAnchor" virtual-triggering :trigger="[]" placement="bottom-start" :width="156" :z-index="sessionMenuZ" popper-class="chat-session-popover chat-session-context-popover">
         <div v-if="sessionMenuSession" class="chat-session-groups">
@@ -225,6 +226,7 @@
       <ChatMentionSortMenu ref="mentionSortMenu" v-model="mentionSort" />
       <ChatSessionCategoryAssignment ref="categoryAssignment" @changed="emit('categories-changed', $event)" />
       <ChatAnnotationProjectPicker v-model="annotationPickerVisible" @joined="joinedAnnotation" />
+      <ChatTechnologyManagementDialog v-if="technologyAllowed && technologyVisible" @close="technologyVisible=false" />
       <DevelopmentNotesDialog v-if="developmentNotesAllowed && developmentNotesVisible" @close="developmentNotesVisible=false" />
     </div>
     <nav v-if="mobile && !chatView" class="chat-mobile-tabbar" aria-label="沟通导航">
@@ -237,6 +239,7 @@
         </template>
         <div class="chat-mobile-group"><button v-for="item in group.items" :key="item.key" type="button" :class="{ 'is-active': pane === item.key }" @click="mobileGroupVisible[group.label] = false; mobileSelectPane(item.key)">{{ item.label }}</button></div>
       </el-popover>
+      <NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" />
     </nav>
   </div>
 <ChatAttendanceDialog v-if="attendanceVisible" @close="attendanceVisible=false" @navigate="emit('project-navigate')" />
@@ -244,6 +247,10 @@
 
 <script setup>
 import { useFilterSession } from '@/composables/useFilterSession'
+import { canViewTechnicalDevelopment } from '@/utils/technicalDevelopmentAccess'
+import { useTechnicalDevelopmentAccess } from '@/composables/useTechnicalDevelopmentAccess'
+import NavigationHiddenMenu from '@/components/common/NavigationHiddenMenu.vue'
+import {useHiddenNavigation} from '@/composables/useHiddenNavigation'
 
 
 import {dragChatSession} from '@/utils/chatPersonalFolders'
@@ -275,6 +282,11 @@ import { chatOverlayZIndex } from '@/utils/chatOverlay'
 const DevelopmentIssuePanel=defineAsyncComponent(()=>import('@/views/resource/components/DevelopmentIssuePanel.vue'))
 const ChatAttendanceDialog=defineAsyncComponent(()=>import('./ChatAttendanceDialog.vue'))
 const attendanceVisible=ref(false)
+const ChatTechnologyManagementDialog=defineAsyncComponent(()=>import('./ChatTechnologyManagementDialog.vue'))
+const technologyVisible=ref(false)
+const technologyAllowed=computed(()=>canViewTechnicalDevelopment())
+useTechnicalDevelopmentAccess()
+watch(technologyAllowed,value=>{if(!value)technologyVisible.value=false})
 const DevelopmentNotesDialog=defineAsyncComponent(()=>import('./DevelopmentNotesDialog.vue'))
 const developmentNotesAllowed=ref(false),developmentNotesVisible=ref(false)
 onMounted(async()=>{try{developmentNotesAllowed.value=(await api.get('/development-notes/access')).allowed===true}catch{/* 无授权或离线时不显示私有入口。 */}})
@@ -347,7 +359,7 @@ const emit = defineEmits([
   'open-search', 'toggle-sidebar', 'header-mousedown', 'header-dblclick', 'retry', 'pin', 'resize', 'fullscreen', 'contact-opened',
 ])
 
-const panes = [{ key: 'messages', label: '消息', icon: ChatDotRound }, { key: 'contacts', label: '通讯录', icon: User }, { key: 'summary', label: '总结', icon: Collection }, { key: 'notifications', label: '通知', icon: Bell }, ...(hasPermission('projects:read') ? [{ key: 'annotation-projects', label: '标注项目', icon: Headset },{key:'translation-projects',label:'笔译项目',icon:EditPen},{key:'interpretation-projects',label:'口译项目',icon:Microphone},{key:'recruitment-projects',label:'招聘项目',icon:User}] : []), ...(hasPermission('consultations:read')?[{key:'consultations',label:'新咨询管理',icon:Phone}]:[]), { key: 'meetings', label: '会议', icon: Calendar }, { key: 'settings', label: '设置', icon: Setting }]
+const panes = [{ key: 'messages', label: '消息', icon: ChatDotRound }, { key: 'contacts', label: '通讯录', icon: User }, { key: 'summary', label: '总结', icon: Collection }, { key: 'notifications', label: '通知', icon: Bell }, ...(hasPermission('projects:read') ? [{ key: 'annotation-projects', label: '标注项目', icon: Headset },{key:'translation-projects',label:'笔译项目',icon:EditPen},{key:'interpretation-projects',label:'口译项目',icon:Microphone},{key:'recruitment-projects',label:'招聘项目',icon:User}] : []), {key:'technology-management',label:'技术管理',icon:Setting}, ...(hasPermission('consultations:read')?[{key:'consultations',label:'新咨询管理',icon:Phone}]:[]), { key: 'meetings', label: '会议', icon: Calendar }, { key: 'settings', label: '设置', icon: Setting }]
 const isUrgentPreview = text => /^\s*\*\*急\*\*/.test(String(text || ''))
 const cleanPreviewText = text => screenshotPreview(String(text || '').replace(/^\s*\*\*急\*\*\s*/, ''))
 const headerFiles=event=>handleChatHeaderFiles(event,files=>emit('add-files',files))
@@ -355,7 +367,7 @@ const paneStorageKey = `xinshi.chatPane.${localStorage.getItem('user_id') || 'an
 const currentUserName = localStorage.getItem('user_full_name') || localStorage.getItem('user_name') || '我'
 let savedPane = 'messages'
 try { savedPane = localStorage.getItem(paneStorageKey) || 'messages' } catch { /* 存储不可用时仍允许切换面板。 */ }
-const pane = ref(panes.some(item => item.key === savedPane && item.key !== 'meetings') ? savedPane : 'messages')
+const pane = ref(panes.some(item => item.key === savedPane && !['meetings','technology-management'].includes(item.key)) ? savedPane : 'messages')
 useFilterSession("components/chat/ChatWorkspace.vue", { pane })
 
 const notificationFeed = useChatRequestNotifications({
@@ -374,19 +386,28 @@ const listView = computed(() => props.mobile && props.sidebarOpen && !summaryPan
 const chatView = computed(() => props.mobile && !props.sidebarOpen && !summaryPaneKeys.includes(pane.value))
 const mobileListTitle = computed(() => (pane.value === 'messages' && showMentions.value ? '@我' : panes.find(item => item.key === pane.value)?.label || '沟通'))
 // 手机端底部导航：常用入口直接显示，项目类与其余入口收进弹出菜单。
-const mobileProjectKeys = ['annotation-projects', 'translation-projects', 'interpretation-projects', 'recruitment-projects', 'consultations']
+const chatHidden=useHiddenNavigation('chat')
+const allowedPanes=computed(()=>panes.filter(item=>item.key!=='technology-management'||technologyAllowed.value))
+const visiblePanes=computed(()=>allowedPanes.value.filter(item=>!chatHidden.isHidden(item.key)))
+const chatNavigationItems=computed(()=>[
+  ...allowedPanes.value.map(item=>({...item,badge:item.key==='messages'?messageBadgeTotal.value:item.key==='notifications'?notificationBadgeTotal.value:item.key==='meetings'?meetingAttentionCount.value:0})),
+  {key:'attendance',label:'排班与考勤',icon:Calendar},
+  ...(developmentNotesAllowed.value?[{key:'development-notes',label:'开发笔记',icon:EditPen}]:[]),
+])
+function openHiddenChatItem(item){if(item.key==='attendance')attendanceVisible.value=true;else if(item.key==='development-notes')developmentNotesVisible.value=true;else if(props.mobile)mobileSelectPane(item.key);else selectPane(item.key)}
+const mobileProjectKeys = ['technology-management','annotation-projects', 'translation-projects', 'interpretation-projects', 'recruitment-projects', 'consultations']
 const mobileTabs = computed(() => [
   { key: 'messages', label: '消息', icon: ChatDotRound, badge: messageBadgeTotal.value },
   { key: 'contacts', label: '通讯录', icon: User, badge: 0 },
   { key: 'notifications', label: '通知', icon: Bell, badge: notificationBadgeTotal.value },
-])
+].filter(item=>!chatHidden.isHidden(item.key)))
 const mobileGroups = computed(() => [
-  { label: '项目', icon: Headset, items: panes.filter(item => mobileProjectKeys.includes(item.key)) },
-  { label: '更多', icon: MoreFilled, items: panes.filter(item => ['summary', 'meetings', 'settings'].includes(item.key)) },
+  { label: '项目', icon: Headset, items: visiblePanes.value.filter(item => mobileProjectKeys.includes(item.key)) },
+  { label: '更多', icon: MoreFilled, items: visiblePanes.value.filter(item => ['summary', 'meetings', 'settings'].includes(item.key)) },
 ].filter(group => group.items.length))
 const mobileGroupVisible = reactive({})
 function mobileSelectPane(key) {
-  if (key === 'meetings') { selectPane(key); return }
+  if (['meetings','technology-management'].includes(key)) { selectPane(key); return }
   projectMine.value = false; projectMenuVisible.value = false
   if (key === 'summary') summaryIssueId.value = ''
   pane.value = key
@@ -432,6 +453,7 @@ const projectModule=key=>key==='translation-projects'?'translation':key==='inter
 function openProjectMenu(event,key){if(!isProjectPane(key))return;event.preventDefault();event.stopPropagation();projectMenuKey.value=key;projectMenuAnchor.value=event.currentTarget;projectMenuVisible.value=true}
 function selectMyProjects(){projectMenuVisible.value=false;projectMine.value=true;pane.value=projectMenuKey.value}
 function selectPane(key) {
+  if(key==='technology-management'){if(technologyAllowed.value)technologyVisible.value=true;return}
   if(key==='meetings'){window.dispatchEvent(new CustomEvent('meeting-open'));return}
   projectMine.value=false;projectMenuVisible.value=false
   if(key==='summary')summaryIssueId.value=''

@@ -44,8 +44,19 @@ def proposal(db,user,client_id,payload,data,scope=None):
     candidate['tasks']={key:task for key,task in candidate['tasks'].items() if task.get('board_id')!=uid}
     candidate['tasks'].update(source_tasks)
     activate(candidate,restored)
+    # 显式恢复旧版本也要替换同账期当前单；首账期生成标记不能绕过恢复确认。
+    restored_conflicts=[]
+    if restored.get('settlement_scope')!='special':
+        from statement_periods import periods
+        from statement_document_status import peers
+        restored_periods=periods(candidate,restored)
+        for peer in peers(candidate,restored):
+            if any(month==other_month and (period is None or other_period is None or period==other_period)
+                   for month,period in restored_periods for other_month,other_period in periods(candidate,peer)):
+                peer['status']='void'
+                restored_conflicts.append({'board_id':peer['id'],'name':peer.get('name',peer['id']),'before':'active','after':'void','reason':'恢复同账期历史版本，替换当前有效对账单'})
     changes=normalize(candidate)
-    conflicts=[change for change in changes if change['board_id']!=uid]
+    conflicts=restored_conflicts+[change for change in changes if change['board_id']!=uid]
     source_tasks={key:copy.deepcopy(task) for key,task in source['tasks'].items() if task.get('board_id')==uid}
     # 恢复单据是明确的版本切换；不能把当前其他有效账单内的项目悄悄移走。
     active={board['id'] for board in candidate['boards'] if board.get('status')!='void' and board['id']!=uid}

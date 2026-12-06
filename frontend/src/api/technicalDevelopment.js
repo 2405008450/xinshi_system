@@ -2,7 +2,7 @@ import api from './index'
 
 const root = '/technical-development'
 export const getDevelopmentPeople = () => api.get(`${root}/people`)
-export const getDevelopmentTasks = (signal) => api.get(`${root}/tasks`, { signal })
+export const getDevelopmentTasks = (signal, scope = 'all') => api.get(`${root}/tasks`, { signal, params: { scope } })
 export const getDevelopmentTask = (id) => api.get(`${root}/tasks/${id}`)
 export const createDevelopmentTask = (data) => api.post(`${root}/tasks`, data, { timeout: data.allocations ? 60000 : 10000 })
 export const updateDevelopmentTask = (id, data) => api.put(`${root}/tasks/${id}`, data, { timeout: data.allocations ? 60000 : 10000 })

@@ -3072,6 +3072,8 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - 创建脚本：tools/apply_meeting_migration.py，仅创建新表及必要约束/索引，无启动自动迁移、无历史回填。
 
 #### 会议议程、实际确认及任务安排补充
+- meeting_arrangement.association.projects 复用现有 JSON，保存最多50个去重的项目身份快照（id、project_type、order_no、project_name、client_name、client_short_name）；project 保留首项以兼容既有单项目会议。新增会议请求 projects 接受四类项目的类型与 ID，不接收客户端伪造的名称、订单或客户快照。无新增表、字段或历史回填。
+- 会议报告每人仍仅追加一条，关联多项目时 display_metadata.linked_projects 保存完整快照，order_no、selected_project_name、client_name 按同一项目顺序逐行展示；task_name 兼容现有255字上限，完整名称保留在 selected_project_name。未关联项目时 selected_project_name 使用会议主题，不用开发任务名称；会议耗时不随项目数量重复计算，已确认会议不重新生成历史报告。
 - meeting_arrangement.agendas JSON：多项议程的content、same_people、user_ids快照；实际确认actual_start_at/actual_end_at TIMESTAMPTZ、actual_user_ids JSON、confirmed_at TIMESTAMPTZ，单次原子写入报告，重复确认不重新插入。报告项source_type=manual，可删除；来源metadata.source=meeting。
 - association.actual_agenda_allocations复用JSON保存逐议程agenda_index、user_ids、统一minutes及个人user_minutes。实际人员自动包含召开人，每人须有议程且合计不超过实际时长；每人一条报告，duration_minutes为个人议程分钟数之和，display_metadata.meeting_agenda_minutes保留议程内容及分钟数。旧客户端不传分配时兼容原有整场时长。无需表结构迁移。
 - meeting_arrangement.record_content TEXT（最多30000字）、record_version INTEGER 并发版本：支持纯记录，或同事务创建多人任务。
@@ -3470,8 +3472,9 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 ### 2026-12-05 整理与排版计费（沿用现有 JSON，不新增数据表）
 
+- `sorting/layout.quantity_mode`：`auto`（默认，兼容历史数据）或 `manual`；`quantity_override`：可空、非负、最多四位小数，仅人工模式参与计费。人工数量为空时标记数量待补；0是有效数量。切回自动模式重新采用当前订单工作量。均沿用现有 JSON，无迁移。
 - 笔译：项目单据 `quotation_data._additional_service_fees` 按订单 ID 保存 `sorting`、`layout`；读取时订单节点返回 `additional_fees`、`additional_fee_lines`、`additional_fee_pending`。
-- 口译、标注、招聘：现有财务记录的 `payload.additional_fees` 保存同样结构；`payload.workload_counts.pages/documents` 保存本订单工作量，无独立的费用数量输入。
+- 口译、标注、招聘：现有财务记录的 `payload.additional_fees` 保存同样结构；`payload.workload_counts.pages/documents` 保存本订单工作量；整理／排版可分别保存独立的人工计费数量，不回写工作量。
 - 每项包含 `amount`（非负，最多6位小数）、`unit`（`pages`/`documents`，默认 `pages`）、`currency`（默认 `CNY`）、`tax_basis` 与 `tax_prices.unit_price_excl_tax/unit_price_incl_tax`。两个税口径各自计费，不推算税率。
 - 数量依次使用本订单客户统计、我司统计、订单工作量或相同单位的已有计费工作量；零数量有效，缺失数量不当作零。按币种取两位小数；子单费用随原层级汇总，原最终金额调整保持有效。
 - 保存沿用现有财务版本校验、权限和审计，不执行结构迁移或维护性数据修改。
@@ -3503,3 +3506,24 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 `currency_rate_audit`：id（uuid主键）、revision（integer唯一）、changes（JSON，逐币种currency/before/after完整快照）、reason（varchar500，修改原因）、actor_id（uuid，可空系统初始化）、actor_name（varchar255）、created_at（timestamptz，带时间索引）。不覆盖历史记录；汇率与审计同事务保存，版本冲突拒绝覆盖，人民币固定为1，无变更不新增记录。
 
 初始化脚本 `tools/apply_currency_rates_migration.py` 仅创建上述两张新表及首次参考值，不覆盖已有设置；启动自动迁移保持关闭。初值来源为2026-12-04国家外汇管理局中间价、BRL/IDR为2026-12-06中国银行中行折算价，均已换算成1单位外币。四类母项目统计读取同一版本汇率，用Decimal逐单折合人民币，再换算用户选定币种；混合币种同一母订单只计一单，单均排除计价不完整订单；缺失汇率时明确标记，不能静默遗漏该币种金额。原币单据、价格和历史记录不改写。
+
+
+### 2026-12-06 对账单生成后的当前展示（沿用现有 JSON）
+
+- 四类项目生成接口返回 `generated_board_ids`，明确本次新生成且有效的对账单；前端直接定位这些单据，不沿用原单焦点。原单状态废除并保留完整历史快照。
+- `customer_statement_workspace_history.changes.generation.sub_client_id` 保存生成范围的子客户ID（可空）。生成状态按客户／子客户、账单月份、账期及普通／特殊结算判断，忽略项目勾选和预览方式；成功一次后按钮为“再次生成对账单”。兼容既有历史，不执行迁移。
+
+
+### 模型与Agent任务（2026-12-06）
+
+新增 `technical_research_task`：`task_id` UUID 主键，外键指向 `technical_development_task.id`；`info` JSON 非空，保存 `vendor`（厂商，300字）、`subject_name`（模型/Agent名称，300字）、`parameters`（模型参数，10000字）及 `description`（简要说明，30000字）。任务名称限定为“模型研究与测试、模型研究、模型测试、Agent研究与测试、Agent研究、Agent测试”；Agent类别不保留模型参数。创建与编辑仍沿用原任务权限、树锁、版本和审计字段。附加资料与任务在同一事务保存。
+
+原任务表和原编号表不做结构修改。新任务使用 TT-YYMMDD-NNN；子任务/三级任务在母编号后追加 .001；多人分工执行记录继承 TT 编号类型和附加资料。DT 和 TT 各自列表通过 `scope=development|research` 隔离（`all`用于聊天跨任务选择），禁止跨模块拖动或互换层级。原编号表的 `number_date/sequence` 用作两类任务共同的插入序号，TT、DT业务流水分别分配，避免编号回收导致唯一约束冲突。
+
+文件、多人分工、完成日期、按时判定、奖励、反馈表、会话、工作报告及删除管理复用技术开发。技术管理页面和聊天快捷弹窗均提供独立“模型与Agent”选项卡；两类任务的列设置和筛选会话范围分开。两类任务统一“具体任务与进度”列，点击后在同一弹窗上方查看任务内容、下方填写进度并查看修改记录。
+
+幂等建表脚本：`tools/apply_technical_research_migration.py`。仅创建新表及其必要约束，不修改既有数据，启动自动迁移关闭。
+
+模型与Agent具体任务附加字段：technical_research_task.info 增加 subtask（子任务，300字，预设或自定义）、test_environment（测试环境，30000字）、test_notes（测试说明，30000字），均为空字符串默认值；复用现有 JSON 存储，无需结构迁移。仅模型与Agent窗口提供编辑，保存保留其他模型资料及进度。
+
+研究任务选项卡：technical_research_task.info.category 为 research（默认，模型与Agent）或 other（其他研究与测试）。原记录未含category时视为research。other允许任意非空任务名称，复用TT编号及研究资料；所属选项卡不可在编辑时更改，移动与互换均校验相同category。列表scope支持all/development/research/other。任务详情返回file_count（有效附件数量）以供进度弹窗及外部列表显示，无需结构迁移。

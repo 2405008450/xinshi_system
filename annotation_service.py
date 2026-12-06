@@ -245,6 +245,8 @@ def _attach_child_statistics(db: Session, projects) -> None:
     ids = [project.id for project in projects]
     if not ids:
         return
+    from annotation_material_counts import attach_material_counts
+    attach_material_counts(db, projects)
     from sqlalchemy import inspect as sa_inspect
     paired_ids = set()
     if sa_inspect(db.connection()).has_table("annotation_paired_workspace"):

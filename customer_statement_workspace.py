@@ -561,6 +561,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
         orders = sorted({line['order_no'] for task in selected.values() for line in task['rows']})
         changes = {**changes,'generation':{
             'source':data.generation_source,'key':generation_key(data),'settlement_scope':data.settlement_scope or '',
+            'sub_client_id':str(data.sub_client_id) if data.sub_client_id else None,
             'period_number':data.period_number,'months':sorted(set(data.months)),
             'orders':orders,'documents':documents,
         }}
@@ -1790,10 +1791,23 @@ def generation_records(db, client_id):
 def generation_status(client_id:UUID,data:ImportRequest,db=Depends(get_db),user=Depends(read_access)):
     workspace(db,client_id)
     model=StatementWorkspaceHistory
-    matches=generation_records(db,client_id).with_entities(model.changes).filter(
-        model.changes['generation']['key'].as_string()==generation_key(data),
-    ).all()
-    sources=[item[0]['generation'].get('source','direct') for item in matches]
+    generation=model.changes['generation']
+    # 状态查询只读轻量元数据，避免每次筛选把历史单据图片和明细全部传回。
+    fields=['source','months','period_number','settlement_scope','sub_client_id']
+    if data.sub_client_id:fields.append('documents')  # 仅兼容旧版子客户归属。
+    matches=generation_records(db,client_id).with_entities(*(generation[key] for key in fields)).all()
+    sources=[]
+    for values in matches:
+        generation=dict(zip(fields,values))
+        if sorted(set(generation.get('months',[])))!=sorted(set(data.months)):continue
+        if generation.get('period_number')!=data.period_number:continue
+        if (generation.get('settlement_scope') or 'standard')!=(data.settlement_scope or 'standard'):continue
+        sub_client=generation.get('sub_client_id')
+        if sub_client is None and data.sub_client_id:
+            children={line.get('sub_client_id') for doc in generation.get('documents',[]) for line in doc.get('statement',{}).get('rows',[])}
+            if children=={str(data.sub_client_id)}:sub_client=str(data.sub_client_id)
+        if sub_client!=(str(data.sub_client_id) if data.sub_client_id else None):continue
+        sources.append(generation.get('source','direct'))
     return {'exists':bool(sources),'preview_generated':'preview' in sources,'direct_generated':'direct' in sources}
 
 

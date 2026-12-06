@@ -8,6 +8,7 @@ import {projectDateHelp} from '@/utils/projectDateHelp'
 import {aiFileHelp} from '@/utils/aiFileHelp'
 import {customerTypeHelp} from '@/utils/customerTypeHelp'
 import {windowGeometryHelp} from '@/utils/windowGeometryHelp'
+import {hiddenNavigationHelp} from '@/utils/hiddenNavigationHelp'
 
 export const translationHelpUpdatedAt = '2026-12-03'
 
@@ -20,6 +21,7 @@ export const translationHelpSections = [
   aiFileHelp,
   customerTypeHelp,
   windowGeometryHelp,
+  hiddenNavigationHelp,
   consultationTranslationHelp,translationMotherHelp,
   ...customerManagementHelpSections.filter(section => ['customer-registration-source', 'customer-name-history'].includes(section.id)).map(section => ({ ...section, group: '先看这里：登记与补充' })),
   {

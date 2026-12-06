@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog v-model="visible" :title="mode === 'date' ? '调整完成日期' : amountTitle" width="min(650px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="close" @closed="$emit('close')">
+  <DraggableFormDialog v-model="visible" :title="mode === 'date' ? (requireDate ? '确认完成日期' : '调整完成日期') : amountTitle" width="min(650px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="close" @closed="$emit('close')">
     <div v-loading="loading"><el-alert v-if="error" :title="error" type="error" :closable="false" /><template v-if="task">
       <p>{{ task.task_no }} · {{ task.task_name }}</p><p>预定完成日期：{{ task.due_on || '-' }}；完成日期：{{ task.completed_on || '待完成' }}</p>
       <AppForm v-if="mode === 'date'" ref="dateForm" :model="date" :rules="dateRules" label-position="top"><el-form-item label="完成日期" prop="completed_on"><el-date-picker v-model="date.completed_on" type="date" value-format="YYYY-MM-DD" :automatic-dropdown="false" clearable /></el-form-item><el-form-item label="调整原因" prop="reason"><el-input v-model="date.reason" type="textarea" :rows="3" maxlength="3000" :placeholder="task.completed_on ? '请说明调整原因' : '可填写完成说明'" /></el-form-item></AppForm>
@@ -16,12 +16,12 @@ import { ElInput as PlainInput, ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { getTaskCompletion, saveTaskCompletion, saveTaskIncentive } from '@/api/technicalIncentives'
-const props = defineProps({ taskId: { type: String, required: true }, initialMode: { type: String, default: 'date' }, initialDate: { type: String, default: undefined } }), emit = defineEmits(['close', 'changed'])
+const props = defineProps({ taskId: { type: String, required: true }, initialMode: { type: String, default: 'date' }, initialDate: { type: String, default: undefined }, requireDate: Boolean }), emit = defineEmits(['close', 'changed'])
 const visible = ref(true), mode = ref(props.initialMode), task = ref(null), loading = ref(false), saving = ref(false), error = ref(''), dateForm = ref(null), amountForm = ref(null)
 const date = reactive({ completed_on: null, reason: '' }), amount = reactive({ value: '', reason: '' })
 let dateRequest = crypto.randomUUID(), amountRequest = crypto.randomUUID()
 const amountTitle = computed(() => task.value?.on_time ? '给予奖励' : '抵消奖金')
-const dateRules = computed(() => ({ reason: [{ validator: (_, value, done) => done(task.value?.completed_on && date.completed_on !== task.value.completed_on && !value.trim() ? new Error('调整完成日期必须填写原因') : undefined), trigger: 'blur' }] }))
+const dateRules = computed(() => ({ completed_on: [{ required: props.requireDate, message: '请确认完成日期', trigger: 'change' }], reason: [{ validator: (_, value, done) => done(task.value?.completed_on && date.completed_on !== task.value.completed_on && !value.trim() ? new Error('调整完成日期必须填写原因') : undefined), trigger: 'blur' }] }))
 const amountRules = computed(() => ({ value: [{ validator: (_, value, done) => done(!/^\d{1,12}(\.\d{1,2})?$/.test(value) ? new Error('请填写非负金额，最多两位小数') : undefined), trigger: 'blur' }], reason: [{ validator: (_, value, done) => done(task.value?.incentive && Number(amount.value) !== Number(task.value.incentive.amount) && !value.trim() ? new Error('调整金额必须填写原因') : undefined), trigger: 'blur' }] }))
 function initialize(value) { task.value = value; date.completed_on = value.completed_on; date.reason = ''; amount.value = value.incentive?.amount || ''; amount.reason = '' }
 function close(done) { if (!saving.value) done() }

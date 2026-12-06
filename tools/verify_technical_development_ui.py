@@ -84,7 +84,7 @@ with sync_playwright() as pw:
     assert len(writes) == before
     # 独立进度记录，回退原因校验且不影响父任务。
     page.get_by_role('button', name='子任务B：进度 90%，查看和修改进度', exact=True).click()
-    progress_dialog = page.get_by_role('dialog', name='任务进度与修改记录', exact=True)
+    progress_dialog = page.get_by_role('dialog', name='具体任务与进度', exact=True)
     expect(progress_dialog).to_be_visible()
     item(progress_dialog, '进度（1—100）').locator('input').fill('80')
     item(progress_dialog, '具体进度').locator('textarea').fill('重新测试')

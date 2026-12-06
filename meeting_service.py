@@ -93,6 +93,11 @@ class AgendaWrite(BaseModel):
         return self
 
 
+class MeetingProjectWrite(BaseModel):
+    project_type: Literal['笔译项目', '口译项目', '标注项目', '招聘项目']
+    project_id: UUID
+
+
 class MeetingWrite(PeopleSelection):
     client_id: UUID
     meeting_type: Literal['项目会议', '管理会议', '部门会议', '培训会议', '客户会议', '开发会议', '其他会议']
@@ -103,6 +108,7 @@ class MeetingWrite(PeopleSelection):
     note: str = Field(default='', max_length=10000)
     project_type: str = Field(default='', max_length=30)
     project_id: UUID | None = None
+    projects: list[MeetingProjectWrite] = Field(default_factory=list, max_length=50)
     client_ids: list[UUID] = Field(default_factory=list, max_length=50)
     technical_task_id: UUID | None = None
     task_name: str = Field(default='', max_length=255)
@@ -266,11 +272,18 @@ def create(db, user, data):
             raise HTTPException(422, '议程参与人员须在会议参与人员名单内')
         agendas.append({'content': agenda.content.strip(), 'same_people': agenda.same_people, 'user_ids': sorted(str(uid) for uid in ids)})
     association = {}
+    project_links = [(item.project_type, item.project_id) for item in data.projects]
     if data.meeting_type == '项目会议' and data.project_id:
+        project_links.insert(0, (data.project_type, data.project_id))
+    project_links = list(dict.fromkeys(project_links))
+    if len(project_links) > 50:
+        raise HTTPException(422, '最多关联50个项目')
+    if project_links:
         from report_project_picker import resolve
-        if data.project_type not in ('笔译项目', '口译项目', '标注项目', '招聘项目'):
+        if any(kind not in ('笔译项目', '口译项目', '标注项目', '招聘项目') for kind, _ in project_links):
             raise HTTPException(422, '请选择四类项目之一')
-        association['project'] = resolve(db, data.project_type, data.project_id)
+        association['projects'] = [resolve(db, kind, project_id) for kind, project_id in project_links]
+        association['project'] = association['projects'][0]  # 兼容既有单项目会议入口。
     if data.meeting_type == '客户会议':
         from models import Client
         if not data.client_ids:

@@ -4,9 +4,9 @@
   <el-card v-show="!props.dialogOnly" class="common-page-card technical-development" shadow="never">
     <template #header>
       <div class="page-header">
-        <span class="page-title">技术开发</span>
+        <span class="page-title">{{ moduleTitle }}</span>
         <div class="actions">
-          <TableColumnSettings v-if="!deleteMode" v-model="columnKeys" :columns="columns" settings-key="technical-development" @reset="resetColumns" />
+          <TableColumnSettings v-if="!deleteMode" v-model="columnKeys" :columns="columns" :settings-key="moduleKey" @reset="resetColumns" />
           <BatchDeleteToolbar :active="deleteMode" :selected-count="selectedRows.length" :loading="deleting" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteSelected" />
           <el-button :loading="loading" :disabled="deleting" @click="load">刷新</el-button>
           <el-button v-if="!deleteMode" type="primary" :disabled="!enabled" @click="openEditor()">新增任务</el-button>
@@ -22,8 +22,7 @@
     <CollapsibleHint><div class="tree-help" :class="{ 'is-dragging': draggingId }" @dragover.prevent @drop.prevent="dropTask(null)">
       拖动任务名称前的 ⠿ 到另一任务名称上，成为其子任务；拖到此处恢复为一级任务。最多支持三级。
     </div></CollapsibleHint>
-    <el-table ref="tableRef" @selection-change="handleDeleteSelectionChange" v-loading="loading || moving || deleting" :key="appliedKeyword" :data="pagedTree" @sort-change="sortTasks" row-key="id" border default-expand-all :tree-props="{ children: 'children', checkStrictly: true }">
-      <el-table-column label="上传文件" width="150"><template #default="{row}"><TechnicalTaskFiles :task-id="row.id" /></template></el-table-column>
+    <el-table ref="tableRef" @selection-change="handleDeleteSelectionChange" v-loading="loading || moving || deleting" :key="appliedKeyword" :data="pagedTree" :default-sort="{ prop: 'task_no', order: 'descending' }" @sort-change="sortTasks" row-key="id" border default-expand-all :tree-props="{ children: 'children', checkStrictly: true }">
       <el-table-column v-if="deleteMode" type="selection" width="48" />
       <el-table-column v-if="isVisible('task_no')" label="任务编号" min-width="230" prop="task_no" sortable="custom"><template #header><ColumnHeaderFilter label="任务编号" :active="!!columnFilters.task_no" @clear="columnFilters.task_no=''"><el-input v-model="columnFilters.task_no" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }">
           <el-popover trigger="click" placement="left" :width="760" title="技术开发任务详情" @before-enter="loadDetail(row.id)">
@@ -41,22 +40,17 @@
         <template #default="{ row }">
           <span class="task-name" :class="{ 'drop-target': dropTarget === row.id }" @dragover.prevent="dropTarget = row.id" @dragleave="dropTarget = null" @drop.stop.prevent="dropTask(row.id)">
             <button class="drag-handle" draggable="true" :disabled="moving || deleteMode" :aria-label="`拖动任务：${row.name}`" title="拖动调整任务层级" @dragstart="startDrag($event, row)" @dragend="endDrag">⠿</button>
-            <span>{{ row.name }}</span>
+            <span>{{ row.name }}<small v-if="row.research?.subject_name"> · {{ row.research.subject_name }}</small></span>
             <el-tag v-if="row.level > 1" size="small" type="info">{{ row.level === 2 ? '子任务' : '三级任务' }}</el-tag>
           </span>
         </template>
       </el-table-column>
-      <el-table-column v-if="isVisible('content')" prop="content" label="具体任务" min-width="230" show-overflow-tooltip sortable="custom"><template #header><ColumnHeaderFilter label="具体任务" :active="!!columnFilters.content" @clear="columnFilters.content=''"><el-input v-model="columnFilters.content" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
+      <el-table-column v-if="isVisible('content')" prop="content" label="具体任务与进度" min-width="230" sortable="custom"><template #header><ColumnHeaderFilter label="具体任务与进度" :active="!!columnFilters.content" @clear="columnFilters.content=''"><el-input v-model="columnFilters.content" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><button type="button" class="task-content-preview" aria-label="点击查看具体任务与进度" @click="openActivity(row, 'progress')">{{ row.content || '查看具体任务与进度' }}</button><small v-if="row.file_count" class="task-file-count">文件：{{ row.file_count }} 个</small><button class="progress-button" :aria-label="`${row.name}：进度 ${row.progress}%，查看和修改进度`" @click="openActivity(row, 'progress')"><el-progress :percentage="row.progress" /><small>修改于：{{ formatTime(row.progress_updated_at) }}</small></button></template></el-table-column>
       <el-table-column v-if="isVisible('arranger')" prop="arranger_name" label="安排人" width="110" sortable="custom"><template #header><ColumnHeaderFilter label="安排人" :active="!!columnFilters.arranger_name" @clear="columnFilters.arranger_name=''"><el-input v-model="columnFilters.arranger_name" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
       <el-table-column v-if="isVisible('executor')" label="执行人" min-width="180" prop="executor_name" sortable="custom"><template #header><ColumnHeaderFilter label="执行人" :active="!!columnFilters.executor_name" @clear="columnFilters.executor_name=''"><el-input v-model="columnFilters.executor_name" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }">{{ row.executor_name }}<el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">分工与完成情况</el-button></template></el-table-column>
       <el-table-column v-if="isVisible('due_at')" label="预定完成时间" width="185" prop="due_at" sortable="custom"><template #header><ColumnHeaderFilter label="预定完成时间" :active="!!columnFilters.due_at" @clear="columnFilters.due_at=''"><el-input v-model="columnFilters.due_at" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }">{{ formatTime(row.due_at) }}</template></el-table-column>
-      <el-table-column v-if="isVisible('completed_on')" label="完成日期" min-width="220" prop="completed_on" sortable="custom"><template #header><ColumnHeaderFilter label="完成日期" :active="!!columnFilters.completed_on" @clear="columnFilters.completed_on=''"><el-input v-model="columnFilters.completed_on" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按分工分别记录</el-button><el-date-picker v-else :ref="control => { if (control) completionPickers.set(row.id, control); else completionPickers.delete(row.id) }" :model-value="row.completed_on" type="date" value-format="YYYY-MM-DD" :automatic-dropdown="false" :disabled="!row.due_at || !row.completion_enabled" :placeholder="row.due_at ? '选择完成日期' : '请先设置预定完成时间'" @update:model-value="value => requestCompletionDate(row, value)" /><TaskCompletionHistory :task-id="row.id" /></template></el-table-column>
-      <el-table-column v-if="isVisible('on_time')" label="是否按时完成" min-width="190" prop="on_time" sortable="custom"><template #header><ColumnHeaderFilter label="是否按时完成" :active="!!columnFilters.on_time" @clear="columnFilters.on_time=''"><el-input v-model="columnFilters.on_time" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按人分别计算</el-button><span v-else-if="row.on_time == null">待完成</span><el-button v-else link :type="row.on_time ? 'success' : 'warning'" @click="completionEditor = { taskId: row.id, mode: 'amount' }">{{ row.on_time ? '是 · 给予奖励' : '否 · 抵消奖金' }}</el-button><small v-if="row.on_time != null">{{ row.incentive ? `当前金额：${row.incentive.amount}` : '待登记金额' }}</small></template></el-table-column>
-      <el-table-column v-if="isVisible('progress')" label="具体进度" min-width="220" prop="progress" sortable="custom"><template #header><ColumnHeaderFilter label="具体进度" :active="!!columnFilters.progress" @clear="columnFilters.progress=''"><el-input v-model="columnFilters.progress" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template>
-        <template #default="{ row }">
-          <button class="progress-button" :aria-label="`${row.name}：进度 ${row.progress}%，查看和修改进度`" @click="openActivity(row, 'progress')"><el-progress :percentage="row.progress" /><small>修改于：{{ formatTime(row.progress_updated_at) }}</small></button>
-        </template>
-      </el-table-column>
+      <el-table-column v-if="isVisible('completed_on')" label="完成日期" min-width="220" prop="completed_on" sortable="custom"><template #header><ColumnHeaderFilter label="完成日期" :active="!!columnFilters.completed_on" @clear="columnFilters.completed_on=''"><el-input v-model="columnFilters.completed_on" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按分工分别记录</el-button><el-date-picker v-else :ref="control => { if (control) completionPickers.set(row.id, control); else completionPickers.delete(row.id) }" :model-value="row.completed_on" type="date" value-format="YYYY-MM-DD" :automatic-dropdown="false" :disabled="!row.completion_enabled" placeholder="选择完成日期" @update:model-value="value => requestCompletionDate(row, value)" /><TaskCompletionHistory :task-id="row.id" /></template></el-table-column>
+      <el-table-column v-if="isVisible('on_time')" label="是否按时完成" min-width="190" prop="on_time" sortable="custom"><template #header><ColumnHeaderFilter label="是否按时完成" :active="!!columnFilters.on_time" @clear="columnFilters.on_time=''"><el-input v-model="columnFilters.on_time" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button v-if="row.has_allocations" link type="primary" @click="allocationViewerId = row.id">按人分别计算</el-button><span v-else-if="row.on_time == null">{{ row.completed_on ? '待设置预定完成时间' : '待完成' }}</span><el-button v-else link :type="row.on_time ? 'success' : 'warning'" @click="completionEditor = { taskId: row.id, mode: 'amount' }">{{ row.on_time ? '是 · 给予奖励' : '否 · 抵消奖金' }}</el-button><small v-if="row.on_time != null">{{ row.incentive ? `当前金额：${row.incentive.amount}` : '待登记金额' }}</small></template></el-table-column>
       <el-table-column v-if="isVisible('feedback')" label="反馈意见" width="140" prop="feedback" sortable="custom"><template #header><ColumnHeaderFilter label="反馈意见" :active="!!columnFilters.feedback" @clear="columnFilters.feedback=''"><el-input v-model="columnFilters.feedback" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template><template #default="{ row }"><el-button link type="primary" @click="openActivity(row, 'feedback')">查看 / 填写反馈</el-button></template></el-table-column>
       <el-table-column v-if="isVisible('adjustment')" prop="adjustment" label="反馈后调整" min-width="200" show-overflow-tooltip sortable="custom"><template #header><ColumnHeaderFilter label="反馈后调整" :active="!!columnFilters.adjustment" @clear="columnFilters.adjustment=''"><el-input v-model="columnFilters.adjustment" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
       <el-table-column v-if="isVisible('notes')" prop="notes" label="备注" min-width="180" show-overflow-tooltip sortable="custom"><template #header><ColumnHeaderFilter label="备注" :active="!!columnFilters.notes" @clear="columnFilters.notes=''"><el-input v-model="columnFilters.notes" clearable placeholder="多关键词模糊筛选" @keyup.enter="applyColumnFilters" /></ColumnHeaderFilter></template></el-table-column>
@@ -77,12 +71,19 @@
       <el-pagination :current-page="page" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="tree.length" :disabled="deleting || moving" layout="total, sizes, prev, pager, next" @update:current-page="changePage" @update:page-size="changePageSize" />
     </div>
 
-    <DraggableFormDialog v-model="editorVisible" :title="editing ? '编辑技术开发任务' : '新增技术开发任务'" class="technical-task-dialog" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body :before-close="closeEditor" :close-on-click-modal="false" @closed="props.dialogOnly && emit('close')">
-      <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editing ? '编辑技术开发任务' : '新增技术开发任务'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
+    <DraggableFormDialog v-model="editorVisible" :title="editing ? ('编辑' + moduleTitle + '任务') : ('新增' + moduleTitle + '任务')" class="technical-task-dialog" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body :before-close="closeEditor" :close-on-click-modal="false" @closed="props.dialogOnly && emit('close')">
+      <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editing ? ('编辑' + moduleTitle + '任务') : ('新增' + moduleTitle + '任务')" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editorBody">
-        <AppForm :number-scope="form.parent_id ? 'technical_subtask' : 'technical_task'" number-field="task_no" :number-active="editorVisible && !editing" :number-parent="form.parent_id || undefined" ref="editorForm" :model="form" :rules="rules" label-position="top" class="task-form">
-          <el-form-item label="任务编号" class="full"><ReadonlyField :model-value="editing?.task_no || form.task_no" source="auto" placeholder="正在占用编号" /></el-form-item>
-          <el-form-item :label="sourceBaseName ? '开发任务' : '任务名称'" prop="name" class="full"><template v-if="sourceBaseName"><ReadonlyField :model-value="sourceBaseName" source="auto" /><el-input v-model="sourceSuffix" maxlength="80" show-word-limit placeholder="可在项目名称后补充内容，最多80字" aria-label="任务名称补充内容" /></template><el-input v-else v-model="form.name" maxlength="300" show-word-limit /></el-form-item>
+        <AppForm :number-scope="researchMode ? undefined : form.parent_id ? 'technical_subtask' : 'technical_task'" number-field="task_no" :number-active="editorVisible && !editing" :number-parent="form.parent_id || undefined" ref="editorForm" :model="form" :rules="rules" label-position="top" class="task-form">
+          <el-form-item label="任务编号" class="full"><ReadonlyField :model-value="editing?.task_no || (researchMode ? '保存后自动生成 TT 编号' : form.task_no)" source="auto" placeholder="正在占用编号" /></el-form-item>
+          <el-form-item v-if="researchMode && !otherResearchMode" label="任务名称" prop="name" class="full"><el-select v-model="form.name" placeholder="选择模型／Agent任务类型"><el-option v-for="name in researchNames" :key="name" :label="name" :value="name" /></el-select></el-form-item>
+          <template v-if="researchMode">
+            <el-form-item :label="researchLabel + '厂商'" class="full"><el-input v-model="researchDraft.vendor" maxlength="300" /></el-form-item>
+            <el-form-item :label="researchLabel + '名称'" class="full"><el-input v-model="researchDraft.subject_name" maxlength="300" /></el-form-item>
+            <el-form-item v-if="researchLabel === '模型'" label="模型参数" class="full"><el-input v-model="researchDraft.parameters" type="textarea" :rows="3" maxlength="10000" /></el-form-item>
+            <el-form-item :label="researchLabel + '简要说明'" class="full"><el-input v-model="researchDraft.description" type="textarea" :rows="3" maxlength="30000" /></el-form-item>
+          </template>
+          <el-form-item v-if="!researchMode || otherResearchMode" :label="sourceBaseName ? '开发任务' : '任务名称'" prop="name" class="full"><template v-if="sourceBaseName"><ReadonlyField :model-value="sourceBaseName" source="auto" /><el-input v-model="sourceSuffix" maxlength="80" show-word-limit placeholder="可在项目名称后补充内容，最多80字" aria-label="任务名称补充内容" /></template><el-input v-else v-model="form.name" maxlength="300" show-word-limit /></el-form-item>
           <el-form-item label="上级任务" class="full"><el-select v-model="form.parent_id" clearable filterable placeholder="一级任务（无上级）" :disabled="!!editing"><el-option v-for="option in parentOptions" :key="option.id" :value="option.id" :label="option.name" /></el-select><small v-if="editing">调整层级请使用列表拖拽，或下方“调整层级”。</small></el-form-item>
           <el-form-item label="具体任务" class="full"><el-input v-model="form.content" type="textarea" :rows="4" maxlength="100000" /></el-form-item>
           <el-form-item label="安排人" prop="arranger_id"><el-select v-model="form.arranger_id" filterable clearable placeholder="公司全体人员，可留空"><el-option v-for="person in arrangerOptions" :key="person.id" :value="person.id" :label="person.name" /></el-select></el-form-item>
@@ -97,28 +98,36 @@
       <template #footer><el-button :disabled="saving" @click="editorVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTask">保存</el-button></template>
     </DraggableFormDialog>
 
-    <DraggableFormDialog v-model="activityVisible" @closed="props.dialogOnly&&props.progressMode&&emit('close')" :title="activityMode === 'progress' ? '任务进度与修改记录' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
+    <DraggableFormDialog v-model="activityVisible" :class="{ 'task-progress-tall-dialog': props.progressMode }" @closed="props.dialogOnly&&props.progressMode&&emit('close')" :title="activityMode === 'progress' ? '具体任务与进度' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
       <div v-if="props.progressMode" class="progress-task-picker">
         <el-input v-model="progressKeyword" clearable placeholder="多关键词搜索任务编号、项目/任务名称、具体任务" aria-label="搜索进度任务" />
         <el-select v-model="progressExecutor" clearable filterable placeholder="按执行人筛选" aria-label="筛选进度执行人"><el-option v-for="person in progressExecutors" :key="person.id" :value="person.id" :label="person.name" /></el-select>
         <el-select v-model="progressTarget" filterable clearable :filter-method="value=>progressKeyword=value" placeholder="选择项目/任务，直接在本窗口填写进度" aria-label="选择进度任务" @change="selectProgressTask"><el-option v-for="row in progressTaskOptions" :key="row.id" :value="row.id" :label="`${row.task_no} · ${row.name}`" /></el-select>
+
         <p v-if="!progressTaskOptions.length">没有符合条件的任务，请调整搜索或执行人。</p>
       </div>
       <div v-loading="activityLoading">
         <el-alert v-if="activityError" :title="activityError" type="error" :closable="false" class="notice" />
         <template v-if="activity">
-          <p class="activity-name">{{ activity.name }}</p>
-          <template v-if="activityMode === 'progress'">
-            <el-progress :percentage="activity.progress" />
-            <AppForm ref="progressForm" :model="progress" :rules="progressRules" label-position="top">
-              <el-form-item label="进度（1—100）" prop="percentage"><el-input-number v-model="progress.percentage" :min="1" :max="100" :precision="0" /></el-form-item>
-              <el-form-item label="具体进度" prop="content"><el-input v-model="progress.content" type="textarea" :rows="3" maxlength="30000" /></el-form-item>
-              <el-form-item label="修改原因" prop="reason"><el-input v-model="progress.reason" type="textarea" :rows="2" maxlength="3000" :placeholder="progress.percentage < activity.progress ? '进度回退必须填写修改原因' : '可填写本次修改原因'" /></el-form-item>
-            </AppForm>
-            <h4>进度修改记录</h4>
-            <el-empty v-if="!activity.progress_history.length" description="暂无修改记录" :image-size="60" />
-            <article v-for="record in activity.progress_history" :key="record.id" class="history-record"><div><strong>{{ record.previous_percentage }}% → {{ record.percentage }}%</strong><span>{{ record.author_name }} · {{ formatTime(record.created_at) }}</span></div><ChatSavedContent v-if="record.content" :text="record.content" :sources="record.chat_sources"/><p v-if="record.reason">修改原因：{{ record.reason }}</p></article>
-          </template>
+          <p v-if="activityMode !== 'progress'" class="activity-name">{{ activity.name }}</p>
+          <TaskProgressSections v-if="activityMode === 'progress'" ref="progressSectionsRef" :task="activity" @files-changed="updateFileCount">
+            <template v-if="researchMode" #task-details>
+              <AppForm :key="activity.id" :model="researchActivity" label-position="top">
+                <el-form-item label="子任务"><el-select v-model="researchActivity.subtask" filterable allow-create default-first-option clearable placeholder="选择或输入自定义子任务" style="width:100%"><el-option v-for="item in researchSubtasks" :key="item" :value="item" :label="item" /></el-select></el-form-item>
+                <el-form-item label="测试环境"><el-input v-model="researchActivity.test_environment" type="textarea" :rows="3" maxlength="30000" /></el-form-item>
+                <el-form-item label="测试说明"><el-input v-model="researchActivity.test_notes" type="textarea" :rows="4" maxlength="30000" /></el-form-item>
+              </AppForm>
+            </template>
+            <template #update>
+              <AppForm ref="progressForm" :model="progress" :rules="progressRules" label-position="top">
+                <el-form-item label="进度（1—100）" prop="percentage"><el-input-number v-model="progress.percentage" :min="1" :max="100" :precision="0" /></el-form-item>
+                <div class="progress-entry-row">
+                  <el-form-item label="具体进度" prop="content"><el-input v-model="progress.content" type="textarea" :rows="4" maxlength="30000" /></el-form-item>
+                  <el-form-item label="修改原因" prop="reason"><el-input v-model="progress.reason" type="textarea" :rows="4" maxlength="3000" :placeholder="progress.percentage < activity.progress ? '回退进度必填' : '可填写原因'" /></el-form-item>
+                </div>
+              </AppForm>
+            </template>
+          </TaskProgressSections>
           <template v-else>
             <AppForm ref="feedbackForm" :model="feedback" :rules="feedbackRules" label-position="top"><el-form-item label="反馈意见" prop="content"><el-input v-model="feedback.content" type="textarea" :rows="4" maxlength="30000" placeholder="填写反馈意见，保存后自动记录反馈人和时间" /></el-form-item></AppForm>
             <h4>全部反馈意见</h4>
@@ -127,7 +136,7 @@
           </template>
         </template>
       </div>
-      <template #footer><el-button :disabled="saving" @click="activityVisible = false">关闭</el-button><el-button type="primary" :loading="saving" :disabled="activityLoading || !activity" @click="saveActivity">{{ activityMode === 'progress' ? '保存进度' : '提交反馈' }}</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="activityVisible = false">关闭</el-button><el-button v-if="researchMode && activityMode === 'progress'" :loading="saving" :disabled="activityLoading || !activity" @click="saveResearchActivity">保存具体任务</el-button><el-button type="primary" :loading="saving" :disabled="activityLoading || !activity" @click="saveActivity">{{ activityMode === 'progress' ? '保存进度' : '提交反馈' }}</el-button></template>
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="moveVisible" title="调整任务层级" width="min(600px, calc(100vw - 32px))" :before-close="closeMove">
@@ -141,9 +150,9 @@
       <template #footer><el-button :disabled="moving" @click="swapVisible = false">取消</el-button><el-button type="primary" :loading="moving" :disabled="!swapTarget" @click="swapTasks">确认互换</el-button></template>
     </DraggableFormDialog>
     <DevelopmentReportDialog v-if="reportTaskId" :task-id="reportTaskId" @close="reportTaskId = null" />
-    <TaskAllocationEditor v-if="allocationEditorVisible" :people="executorOptions" :selected="selectedExecutorIds" :allocations="allocationDrafts" :default-due="form.due_at" @cancel="cancelAllocations" @confirmed="confirmAllocations" />
+    <TaskAllocationEditor v-if="allocationEditorVisible" :key="editing?.id || 'new-task'" :people="executorOptions" :selected="selectedExecutorIds" :allocations="allocationDrafts" :default-due="form.due_at" @cancel="cancelAllocations" @confirmed="confirmAllocations" />
     <TaskAllocationViewer v-if="allocationViewerTask" :task="allocationViewerTask" @close="allocationViewerId = null" @changed="load" />
-    <TaskCompletionEditor v-if="completionEditor" :key="completionEditor.taskId + ':' + completionEditor.mode" :task-id="completionEditor.taskId" :initial-mode="completionEditor.mode" :initial-date="completionEditor.date" @close="completionEditor = null" @changed="completionChanged" />
+    <TaskCompletionEditor v-if="completionEditor" :key="completionEditor.taskId + ':' + completionEditor.mode" :task-id="completionEditor.taskId" :initial-mode="completionEditor.mode" :initial-date="completionEditor.date" :require-date="!!completionEditor.requireDate" @close="completionEditor = null" @changed="completionChanged" />
   </el-card>
   </el-config-provider>
 </template>
@@ -157,7 +166,6 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { matchesSearchFields } from '@/utils/searchMatching'
 import ColumnHeaderFilter from '@/components/common/ColumnHeaderFilter.vue'
 import {filterAndSortRows} from '@/utils/mainTableTransforms'
-import TechnicalTaskFiles from '@/components/common/TechnicalTaskFiles.vue'
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -166,7 +174,7 @@ import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
-import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
+import TaskProgressSections from './TaskProgressSections.vue'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import DevelopmentReportDialog from './DevelopmentReportDialog.vue'
@@ -188,8 +196,13 @@ import { useChatSessionCategories } from '@/composables/useChatSessionCategories
 
 const WorkReportHelp=defineAsyncComponent(()=>import('@/views/schedule/components/WorkReportHelp.vue'))
 const reportHelpVisible=ref(false)
-const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean,initialChatSources:{type:Array,default:()=>[]}, initialContent: { type: String, default: '' } })
+const props = defineProps({ dialogOnly: Boolean, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean,researchMode:Boolean,otherResearchMode:Boolean,initialRoomId:{type:String,default:''},initialChatSources:{type:Array,default:()=>[]}, initialContent: { type: String, default: '' } })
 const emit = defineEmits(['close', 'saved'])
+const moduleKey=props.otherResearchMode?'technical-other-research':props.researchMode?'technical-research':'technical-development'
+const moduleTitle=props.otherResearchMode?'其他研究与测试':props.researchMode?'模型与Agent':'技术开发'
+const researchNames=['模型研究与测试','模型研究','模型测试','Agent研究与测试','Agent研究','Agent测试']
+const researchDraft=reactive({vendor:'',subject_name:'',parameters:'',description:'',subtask:'',test_environment:'',test_notes:''})
+const researchLabel=computed(()=>form.name.startsWith('Agent')?'Agent':'模型')
 
 function taskActions(row) {
   return [
@@ -235,7 +248,7 @@ async function generateFeedback(row) {
 }
 
 const rows = ref([]), loading = ref(false), enabled = ref(true), error = ref(''), keyword = ref(''), appliedKeyword = ref('')
-useFilterSession("views/technology/TechnicalDevelopment.vue", { keyword, appliedKeyword })
+useFilterSession("views/technology/" + moduleKey, { keyword, appliedKeyword })
 
 const people = reactive({ arrangers: [], executors: [] })
 const reportTaskId = ref(null)
@@ -263,10 +276,10 @@ function completionChanged(value) {
   detail.value = null
   void load()
 }
-const columns = [{ key: 'task_no', label: '任务编号' }, { key: 'name', label: '任务名称' }, { key: 'content', label: '具体任务' }, { key: 'arranger', label: '安排人' }, { key: 'executor', label: '执行人' }, { key: 'due_at', label: '预定完成时间' }, { key: 'completed_on', label: '完成日期' }, { key: 'on_time', label: '是否按时完成' }, { key: 'progress', label: '具体进度' }, { key: 'feedback', label: '反馈意见' }, { key: 'adjustment', label: '反馈后调整' }, { key: 'notes', label: '备注' }]
-const { selectedKeys: columnKeys, isVisible, reset: resetColumns } = useTableColumns('technical-development', columns, ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'completed_on', 'on_time', 'progress', 'feedback'], { legacyDefaultKeys: [['name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback'], ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback']] })
-const columnFilters=reactive({}), appliedColumnFilters=ref({}), taskSort=reactive({field:'',direction:'ascending'})
-useFilterSession("views/technology/TechnicalDevelopment.vue", { columnFilters, appliedColumnFilters })
+const columns = [{ key: 'task_no', label: '任务编号' }, { key: 'name', label: '任务名称' }, { key: 'content', label: '具体任务与进度' }, { key: 'arranger', label: '安排人' }, { key: 'executor', label: '执行人' }, { key: 'due_at', label: '预定完成时间' }, { key: 'completed_on', label: '完成日期' }, { key: 'on_time', label: '是否按时完成' }, { key: 'feedback', label: '反馈意见' }, { key: 'adjustment', label: '反馈后调整' }, { key: 'notes', label: '备注' }]
+const { selectedKeys: columnKeys, isVisible, reset: resetColumns } = useTableColumns(moduleKey, columns, ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'completed_on', 'on_time', 'feedback'], { legacyDefaultKeys: [['name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback'], ['task_no', 'name', 'content', 'arranger', 'executor', 'due_at', 'progress', 'feedback']] })
+const columnFilters=reactive({}), appliedColumnFilters=ref({}), taskSort=reactive({field:'task_no',direction:'descending'})
+useFilterSession("views/technology/" + moduleKey, { columnFilters, appliedColumnFilters })
 
 let columnTimer,lastColumnFilters={}
 function applyColumnFilters(){clearTimeout(columnTimer);appliedColumnFilters.value={...columnFilters};page.value=1}
@@ -282,7 +295,7 @@ const tree = computed(() => {
  return visit(taskTree(rows.value, appliedKeyword.value))
 })
 const page = ref(1), pageSize = ref(10)
-useFilterSession("views/technology/TechnicalDevelopment.vue", { page, pageSize })
+useFilterSession("views/technology/" + moduleKey, { page, pageSize })
 
 const pagedTree = computed(() => tree.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 function changePage(value) {
@@ -319,7 +332,7 @@ const message = (e, fallback) => typeof e?.detail === 'string' ? e.detail : e?.m
 async function load() {
   const current = ++sequence
   controller?.abort(); controller = new AbortController(); loading.value = true; error.value = ''
-  try { const result = await api.getDevelopmentTasks(controller.signal); if (alive && current === sequence) { rows.value = result.items; enabled.value = result.enabled } }
+  try { const result = await api.getDevelopmentTasks(controller.signal, props.progressMode ? 'all' : props.otherResearchMode ? 'other' : props.researchMode ? 'research' : 'development'); if (alive && current === sequence) { rows.value = result.items; enabled.value = result.enabled } }
   catch (e) { if (alive && current === sequence && e.code !== 'ERR_CANCELED') error.value = message(e, '加载任务失败') }
   finally { if (alive && current === sequence) loading.value = false }
 }
@@ -327,20 +340,22 @@ function search() { if (deleting.value) return; if (deleteMode.value) exitDelete
 watch(keyword, value => { clearTimeout(timer); if (!value) search(); else timer = setTimeout(search, 400) })
 async function loadPeople() { Object.assign(people, await api.getDevelopmentPeople()) }
 const progressKeyword=ref(''), progressExecutor=ref(''), progressTarget=ref('')
-useFilterSession("views/technology/TechnicalDevelopment.vue", { progressKeyword })
+useFilterSession("views/technology/" + moduleKey, { progressKeyword })
 
 const progressExecutors=computed(()=>{
  const people=new Map()
+ const currentUser=localStorage.getItem('user_id')
+ if(currentUser)people.set(currentUser,{id:currentUser,name:localStorage.getItem('full_name')||localStorage.getItem('user_name')||localStorage.getItem('username')||'本账号'})
  for(const row of rows.value){
   if(row.executor_id)people.set(row.executor_id,{id:row.executor_id,name:row.executor_name})
   for(const person of row.allocations||[])people.set(person.executor_id,{id:person.executor_id,name:person.executor_name})
  }
  return [...people.values()]
 })
-const progressTaskOptions=computed(()=>rows.value.filter(row=>
+const progressTaskOptions=computed(()=>rows.value.filter(row=>row.id===progressTarget.value||(
  matchesSearchFields([row.task_no,row.name,row.content,row.executor_name],progressKeyword.value)&&
  (!progressExecutor.value||row.executor_id===progressExecutor.value||(row.executor_ids||[]).includes(progressExecutor.value))
-))
+)))
 async function selectProgressTask(id){
  const row=rows.value.find(item=>item.id===id)
  if(!row){activitySequence++;activity.value=null;activityLoading.value=false;return}
@@ -350,7 +365,14 @@ async function selectProgressTask(id){
 }
 onMounted(async () => {
   await load()
-  if (props.dialogOnly) { if(props.progressMode){activityMode.value='progress';activityVisible.value=true;progress.content=props.initialContent;return}openEditor(); form.content = props.initialContent; return }
+  if (props.dialogOnly) { if(props.progressMode){
+    activityMode.value='progress';activityVisible.value=true;progress.content=props.initialContent
+    progressExecutor.value=localStorage.getItem('user_id')||''
+    progressKeyword.value=''
+    const linked=rows.value.find(row=>String(row.conversation?.room_id||'')===props.initialRoomId && props.initialRoomId)
+    if(linked){progressTarget.value=linked.id;await selectProgressTask(linked.id)}
+    return
+  }openEditor(); form.content = props.initialContent; return }
   try { await loadPeople() } catch (e) { error.value = message(e, '人员目录加载失败') }
 })
 onBeforeUnmount(() => { alive = false; sequence++; controller?.abort(); clearTimeout(timer); clearTimeout(columnTimer) })
@@ -374,8 +396,9 @@ const arrangerOptions = computed(() => historicalOptions(people.arrangers, 'arra
 const executorOptions = computed(() => { const values = [...(editing.value?.has_allocations ? people.executors : historicalOptions(people.executors, 'executor_id', 'executor_name'))]; for (const item of editing.value?.allocations || []) if (!values.some(person => person.id === item.executor_id)) values.push({ id:item.executor_id, name:item.executor_name + '（原人员）' }); return values })
 function openEditor(row = null, parent = null) {
   requirementContext.value = null; sourceSuffix.value = row?.source?.suffix || ''
+  Object.assign(researchDraft,{vendor:'',subject_name:'',parameters:'',description:'',subtask:'',test_environment:'',test_notes:''},row?.research||{})
   editing.value = row; saveError.value = ''; clearFieldSearch()
-  Object.assign(form, { name: row?.name || '', parent_id: row?.parent_id || parent?.id || null, content: row?.content || '', arranger_id: row?.arranger_id || '', executor_id: row?.executor_id || '', due_at: row?.due_at ? businessDateTimeInputValue(row.due_at) : '', adjustment: row?.adjustment || '', notes: row?.notes || '' })
+  Object.assign(form, { name: row?.name || (props.researchMode && !props.otherResearchMode ? researchNames[0] : ''), parent_id: row?.parent_id || parent?.id || null, content: row?.content || '', arranger_id: row?.arranger_id || '', executor_id: row?.executor_id || '', due_at: row?.due_at ? businessDateTimeInputValue(row.due_at) : '', adjustment: row?.adjustment || '', notes: row?.notes || '' })
   selectedExecutorIds.value = row?.has_allocations ? row.allocations.map(item => item.executor_id) : row?.executor_id ? [row.executor_id] : []
   confirmedExecutorIds.value = [...selectedExecutorIds.value]
   allocationDrafts.value = (row?.allocations || (row ? [row] : [])).map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? businessDateTimeInputValue(item.due_at) : '', completed_on:item.completed_on }))
@@ -387,6 +410,7 @@ async function saveTask() {
   saving.value = true; saveError.value = ''
   const { parent_id, task_no, ...fields } = form
   const payload = { ...fields, arranger_id: fields.arranger_id || null, name: sourceBaseName.value ? sourceBaseName.value + (sourceSuffix.value.trim() ? ' · ' + sourceSuffix.value.trim() : '') : fields.name, due_at: fields.due_at ? fields.due_at.replace(' ', 'T') + '+08:00' : null }
+  if(props.researchMode)payload.research={...researchDraft,category:props.otherResearchMode?'other':'research',parameters:researchLabel.value==='模型'?researchDraft.parameters:''}
   if (selectedExecutorIds.value.length > 1 || editing.value?.has_allocations) payload.allocations = allocationDrafts.value.map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? item.due_at.replace(' ', 'T') + '+08:00' : null }))
   try {
     let savedTask
@@ -422,26 +446,46 @@ async function loadDetail(id) {
   catch (e) { if (current === detailSequence) detailError.value = message(e, '详情加载失败') }
   finally { if (current === detailSequence) detailLoading.value = false }
 }
-const detailFields = computed(() => { const d = detail.value || {}; return [{ label: '任务编号', value: d.task_no }, { label: '任务名称', value: d.name }, { label: '上级任务', value: rows.value.find(row => row.id === d.parent_id)?.name || '一级任务' }, { label: '具体任务', value: d.content }, { label: '安排人', value: d.arranger_name }, { label: '执行人', value: d.executor_name }, { label: '预定完成时间', value: formatTime(d.due_at) }, { label: '完成日期', value: d.completed_on }, { label: '是否按时完成', value: d.on_time == null ? '待完成' : d.on_time ? '是' : '否' }, { label: '具体进度', value: `${d.progress}%` }, { label: '进度修改时间', value: formatTime(d.progress_updated_at) }, { label: '反馈后调整', value: d.adjustment }, { label: '备注', value: d.notes }, { label: '创建时间', value: formatTime(d.created_at) }, { label: '更新时间', value: formatTime(d.updated_at) }] })
+const detailFields = computed(() => { const d = detail.value || {}; return [{ label: '任务编号', value: d.task_no }, { label: '任务名称', value: d.name }, { label: '上级任务', value: rows.value.find(row => row.id === d.parent_id)?.name || '一级任务' }, ...(d.research ? [{label:(d.name?.startsWith('Agent')?'Agent':'模型')+'厂商',value:d.research.vendor},{label:(d.name?.startsWith('Agent')?'Agent':'模型')+'名称',value:d.research.subject_name},...(!d.name?.startsWith('Agent')?[{label:'模型参数',value:d.research.parameters}]:[]),{label:'简要说明',value:d.research.description}] : []), { label: '具体任务', value: d.content }, { label: '安排人', value: d.arranger_name }, { label: '执行人', value: d.executor_name }, { label: '预定完成时间', value: formatTime(d.due_at) }, { label: '完成日期', value: d.completed_on }, { label: '是否按时完成', value: d.on_time == null ? '待完成' : d.on_time ? '是' : '否' }, { label: '具体进度', value: `${d.progress}%` }, { label: '进度修改时间', value: formatTime(d.progress_updated_at) }, { label: '反馈后调整', value: d.adjustment }, { label: '备注', value: d.notes }, { label: '创建时间', value: formatTime(d.created_at) }, { label: '更新时间', value: formatTime(d.updated_at) }] })
 
 const activityVisible = ref(false), activity = ref(null), activityMode = ref('progress'), activityLoading = ref(false), activityError = ref(''), progressForm = ref(null), feedbackForm = ref(null)
+const progressSectionsRef=ref(null)
+function updateFileCount({id,count}) { if(activity.value?.id===id)activity.value.file_count=count; const row=rows.value.find(item=>item.id===id); if(row)row.file_count=count }
+const researchActivity = reactive({ subtask:'', test_environment:'', test_notes:'' })
+const researchSubtasks = computed(() => [...new Set(['不可编辑处理','PPT处理等子任务','笔译','口译',...rows.value.map(row=>row.research?.subtask),researchActivity.subtask].filter(Boolean))])
+async function saveResearchActivity() {
+  if (saving.value || !activity.value) return
+  saving.value = true; activityError.value = ''
+  try {
+    const task = activity.value
+    const payload = Object.fromEntries(['name','content','arranger_id','executor_id','due_at','adjustment','notes','revision'].map(key=>[key,task[key]]))
+    activity.value = await api.updateDevelopmentTask(task.id, { ...payload, research:{...task.research,...researchActivity} })
+    detail.value = null; await load(); ElMessage.success('具体任务已保存')
+  } catch (e) { activityError.value = message(e, '具体任务保存失败') } finally { saving.value = false }
+}
 const progress = reactive({ percentage: 1, content: '', reason: '' }), feedback = reactive({ content: '' })
 const progressRules = computed(() => ({ percentage: [{ required: true, type: 'number', min: 1, max: 100, message: '请输入1—100的整数', trigger: 'change' }], reason: [{ validator: (_, value, callback) => callback(progress.percentage < (activity.value?.progress || 0) && !value.trim() ? new Error('进度回退必须填写修改原因') : undefined), trigger: 'blur' }] }))
 const feedbackRules = { content: [{ required: true, whitespace: true, message: '请填写反馈意见', trigger: 'blur' }] }
 let activitySequence = 0
 async function openActivity(row, mode) {
   const current = ++activitySequence; activityMode.value = mode; activity.value = null; activityVisible.value = true; activityLoading.value = true; activityError.value = ''; feedback.content = ''; progress.content = ''; progress.reason = ''
-  try { const result = await api.getDevelopmentTask(row.id); if (current === activitySequence) { activity.value = result; progress.percentage = result.progress || 1 } }
+  try { const result = await api.getDevelopmentTask(row.id); if (current === activitySequence) { activity.value = result; Object.assign(researchActivity,{subtask:'',test_environment:'',test_notes:''},result.research||{}); progress.percentage = result.progress || 1 } }
   catch (e) { if (current === activitySequence) activityError.value = message(e, '记录加载失败') }
   finally { if (current === activitySequence) activityLoading.value = false }
 }
 function closeActivity(done) { if (!saving.value) done() }
 async function saveActivity() {
+  if(activityMode.value==='progress')await progressSectionsRef.value?.openUpdate()
   const target = activityMode.value === 'progress' ? progressForm : feedbackForm
   if (saving.value || !activity.value || !await target.value.validate().catch(() => false)) return
   saving.value = true; activityError.value = ''
   try {
+    const previousProgress = activity.value.progress
     const result = activityMode.value === 'progress' ? await api.saveDevelopmentProgress(activity.value.id, { ...progress, chat_sources:props.initialChatSources.map(source=>({project_type:source.projectType,project_id:source.projectId,message_id:source.messageId})),revision: activity.value.revision }) : await api.addDevelopmentFeedback(activity.value.id, { content: feedback.content })
+    if (activityMode.value === 'progress' && result.progress === 100 && (previousProgress !== 100 || !result.completed_on) && !result.has_allocations) {
+      activityVisible.value = false
+      completionEditor.value = { taskId: result.id, mode: 'date', date: result.completed_on || businessDateTimeInputValue().slice(0,10), requireDate: true }
+    }
     activity.value = result; progress.percentage = result.progress || 1; progress.content = ''; progress.reason = ''; feedback.content = ''; detail.value = null; ElMessage.success('记录已保存'); await load()
   } catch (e) { activityError.value = message(e, '记录保存失败') } finally { saving.value = false }
 }
@@ -463,7 +507,12 @@ async function performMove(row, parentId) {
 }
 </script>
 
+<style>
+.task-progress-tall-dialog.el-dialog{height:85vh;max-height:90vh;display:flex;flex-direction:column;overflow:hidden}.task-progress-tall-dialog>.el-dialog__header,.task-progress-tall-dialog>.el-dialog__footer{flex-shrink:0}.task-progress-tall-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}
+</style>
 <style scoped>
+.task-content-preview{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer}.task-content-preview:hover{color:var(--el-color-primary)}.task-content-preview:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}
+
 .progress-task-picker{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:16px}.progress-task-picker>.el-select:last-of-type,.progress-task-picker>p{grid-column:1/-1}@media(max-width:680px){.progress-task-picker{grid-template-columns:1fr}}
 .page-title{font-size:18px;font-weight:600}.page-header,.actions,.filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.page-header{justify-content:space-between}.filters{margin-bottom:12px}.filters>.el-input{width:450px;max-width:100%}.notice{margin-bottom:12px}.tree-help{padding:10px;margin-bottom:12px;border:1px dashed var(--el-border-color);color:var(--el-text-color-secondary);font-size:13px}.tree-help.is-dragging,.drop-target{background:var(--el-color-primary-light-9);outline:1px dashed var(--el-color-primary)}.task-name{display:inline-flex;align-items:center;gap:6px;min-width:120px;max-width:100%;overflow-wrap:anywhere}.drag-handle{border:0;background:transparent;color:var(--el-text-color-secondary);cursor:grab;font-size:20px;padding:0 4px}.drag-handle:active{cursor:grabbing}.progress-button{display:block;width:100%;border:0;background:transparent;cursor:pointer;text-align:left;padding:4px 0}.progress-button small{display:block;color:var(--el-text-color-secondary);margin-top:5px}.task-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;overflow-x:auto}.task-pagination .count{margin-top:0}.count{font-size:13px;color:var(--el-text-color-secondary);margin-top:12px}.task-detail{max-height:560px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}.task-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.full{grid-column:1/-1}.task-form :deep(.el-select),.task-form :deep(.el-date-editor){width:100%}.task-form small{color:var(--el-text-color-secondary)}.history-record{border:1px solid var(--el-border-color);border-radius:6px;padding:12px;margin:10px 0}.history-record>div{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.history-record span{color:var(--el-text-color-secondary);font-size:12px}.history-record p,.activity-name{white-space:pre-wrap;overflow-wrap:anywhere}.move-entry{margin-top:12px}@media(max-width:680px){.task-form{grid-template-columns:1fr}}
 </style>

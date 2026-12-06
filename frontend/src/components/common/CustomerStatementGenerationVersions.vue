@@ -27,8 +27,8 @@
           <el-table-column label="订单组合" min-width="260" show-overflow-tooltip>
             <template #default="{row}">{{row.orders.join('、')}}</template>
           </el-table-column>
-          <el-table-column label="操作" width="260" fixed="right">
-            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids)">返回当前对账单</el-button></template>
+          <el-table-column label="操作" width="420" fixed="right">
+            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids)">返回当前对账单</el-button><span v-if="isDisplayed(row)" class="history-displayed">正在主展示区展示</span><el-button v-else link type="primary" :disabled="loading" @click="showInMain(row.id)">在主展示区展示</el-button></template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
@@ -53,13 +53,15 @@ import {statementReturnIds} from '@/utils/statementReturnSelection'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
-const props=defineProps({modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean})
-const emit=defineEmits(['update:modelValue','changed','return-current'])
+const props=defineProps({modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean,displayedVersionIds:{type:Array,default:()=>[]},displayedBoardIds:{type:Array,default:()=>[]}})
+const emit=defineEmits(['update:modelValue','changed','return-current','show-history'])
 const items=ref([]),page=ref(1),total=ref(0),selected=ref(null),loading=ref(false),error=ref('')
 const returnTable=ref(),returnRows=ref([])
 const returnIds=computed(()=>statementReturnIds(returnRows.value,true))
 const selectedId=ref('')
 function returnCurrent(ids){emit('return-current',Array.isArray(ids)?ids:[ids])}
+function isDisplayed(row){return props.displayedVersionIds.includes(row.id)||(row.status==='active'&&(row.active_board_ids||[]).some(id=>props.displayedBoardIds.includes(id)))}
+function showInMain(id){return request(config=>getStatementHistoricalVersion(props.clientId,id,props.settlementScope,config),data=>emit('show-history',{...data,id}))}
 async function changeStatus(board,status){
   if(!props.canWrite||loading.value)return
   loading.value=true;error.value=''
@@ -116,6 +118,7 @@ onBeforeUnmount(()=>controller?.abort())
 
 <style scoped>
 .generation-version-paper{overflow-x:auto}
+.history-displayed{color:var(--el-color-primary);margin-left:12px}
 .el-pagination{margin-top:12px}
 :global(.statement-generation-versions){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 :global(.statement-generation-versions>.el-dialog__body){flex:1;min-height:0;overflow-y:auto}

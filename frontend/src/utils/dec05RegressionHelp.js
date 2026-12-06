@@ -36,10 +36,10 @@ export const financeProcessCompletenessHelp={id:'finance-process-completeness',g
  '工作量一致性分别检查选用的计量单位及同级子订单登记的统计口径。集合完全一致为全部相符；存在共同口径但集合不同为部分相符；没有共同口径为完全不符。不同层级分别比较，未填写按缺项处理。',
  '完全不符和部分相符可分别筛选，点击相应提示能查看具体子订单及各自的单位或口径，并点击修改；不将不同母订单或不同层级的子订单混在一起比较。',
 ]}
-export const additionalServicePricesHelp={id:'additional-service-prices',group:'价格与付款',title:'整理单价、排版单价与自动取量',images:[...fourShots('additional-fees-empty','财务主表单价入口：默认页、CNY'),...fourShots('additional-fees-filled','填写整理／排版单价后自动计算小计')],paragraphs:[
+export const additionalServicePricesHelp={id:'additional-service-prices',group:'价格与付款',title:'整理单价、排版单价与数量调整',images:[...['translation','interpretation','annotation','recruitment'].map((module,index)=>({src:'/help/20261206/additional-fees-manual-'+module+'.png',alt:['笔译','口译','标注','招聘'][index]+'整理与排版人工计费数量',caption:'取量方式选择人工调整，独立填写计费数量；自动取量保留参考'})),...fourShots('additional-fees-empty','财务主表单价入口：默认页、CNY'),...fourShots('additional-fees-filled','填写整理／排版单价后自动计算小计')],paragraphs:[
  '四类项目的价格与付款表单和财务主表单价区域均提供整理单价、排版单价。主表点击整理单价／排版单价打开填写小窗，保存后刷新当前项目。',
  '每项可填写单价金额、单位与货币；单位可选份／页，默认页，货币默认CNY。含税与不含税单价分别填写，不自动推算税率或换算货币；未填写的费用不计入。',
- '数量自动取当前订单工作量中对应的页数／份数，客户统计优先，无则采用我司统计；其他项目类型使用当前订单页数／份数或已有相应工作量。零数量按零计算，缺少数量显示数量待补，不当作零费用。',
+ '数量自动取当前订单工作量中对应的页数／份数，客户统计优先，无则采用我司统计；其他项目类型使用当前订单页数／份数或已有相应工作量。每项默认自动取量，也可将取量方式改为人工调整，填写独立计费数量；整理和排版可分别调整，不改订单工作量。切回自动取量后跟随最新工作量。零数量按零计算，缺少数量显示数量待补，不当作零费用。',
  '每项小计为单价乘对应数量，并按币种计入项目总价。子订单费用先计入本单，再随母订单正常汇总；不同币种分别累计。原有最终金额调整和折扣仍按原规则生效，整理、排版单价不覆盖翻译参考单价。',
  '返点人可选客户／子客户联系人，也可自行填写。返点选择已部分支付并登记已支付金额后，自动显示剩余未支付金额；按相同币种计算。',
 ]}

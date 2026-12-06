@@ -11,6 +11,21 @@ from discussion_chat_models import DiscussionMember,DiscussionMessage
 from chat_access_service import is_member,visible_ids
 
 
+def test_development_chat_report_context_uses_linked_task_and_department_scope(setup,monkeypatch):
+    from chat_project_views import work_report_context
+    from technical_task_management import numbers
+    db,(owner,executor,outsider)=setup
+    monkeypatch.setattr(discussion,'publish',lambda *_:None)
+    task=tasks.create_task(db,owner,payload(owner,executor,'完整任务名称'))
+    task_row=tasks.get_task(db,task['id']);task_row.content='实现权限校验与回归测试';db.commit()
+    room=service.open_conversation(db,owner,task['id'])['room_id']
+    result=work_report_context(db,executor,'discussion',room)
+    assert result['project'] is None
+    assert result['technical_task']==dict(id=str(task['id']),task_no=numbers(db)[task['id']],name='完整任务名称',content='实现权限校验与回归测试')
+    db.add(DiscussionMember(room_id=room,user_id=outsider.id));db.commit()
+    with pytest.raises(HTTPException):work_report_context(db,outsider,'discussion',room)
+
+
 def test_create_reopen_department_members_and_dynamic_title(setup,monkeypatch):
     db,(owner,executor,outsider)=setup
     monkeypatch.setattr(discussion,'publish',lambda *_:None)

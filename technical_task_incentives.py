@@ -129,7 +129,6 @@ def read(db, user, task_id):
 def apply_date(db, user, task, completed_on, reason, request_id):
     state = db.get(TaskCompletion, task.id)
     due_on = api_time(task.due_at).date() if task.due_at else None
-    if completed_on and not due_on: raise HTTPException(422, '请先填写预定完成时间，再填写完成日期')
     if not state:
         state = TaskCompletion(task_id=task.id, completed_on=None, due_on=due_on, executor_id=task.executor_id, revision=0)
         db.add(state)
@@ -151,7 +150,7 @@ def sync_task(db, user, task):
     state = db.get(TaskCompletion, task.id)
     if not state: return
     due_on = api_time(task.due_at).date() if task.due_at else None
-    if state.completed_on and due_on is None: raise HTTPException(422, '已填写完成日期的任务不能清空预定完成时间')
+    if state.completed_on and state.due_on is not None and due_on is None: raise HTTPException(422, '已填写完成日期的任务不能清空预定完成时间')
     if state.due_on != due_on or state.executor_id != task.executor_id:
         apply_date(db, user, task, state.completed_on, '调整预定完成时间或执行人，重新评定', uuid4())
 

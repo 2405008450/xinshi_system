@@ -99,7 +99,7 @@ import { hasPermission } from '@/utils/permission'
 import { openOfficePage } from '@/utils/officePage'
 
 const props = defineProps({ projectId: { type: String, default: '' }, readonly: Boolean, active: { type: Boolean, default: true }, disabled: Boolean })
-const emit = defineEmits(['busy'])
+const emit = defineEmits(['busy','file-count'])
 const { openHistory, openTrash } = useMaterialDialogs()
 const canManageSaved = computed(() => props.readonly && !!props.projectId && hasPermission('projects:write'))
 const canMutate = computed(() => !props.readonly || canManageSaved.value)
@@ -261,7 +261,7 @@ async function reload(options = {}) {
     const config = { signal: controller.signal }
     const [result, directories] = await Promise.all([api.listMaterials(props.projectId, config), api.listMaterialFolders(props.projectId, config)])
     if (serial === requestId) {
-      rows.value = result; savedFolders.value = directories; loadError.value = ''
+      rows.value = result; savedFolders.value = directories; loadError.value = ''; emit('file-count',new Set(result.map(row=>row.file_id)).size)
       // 只更新云端已保存资料，保留当前表单的待上传文件、移除标记和新建目录。
     }
   }

@@ -167,3 +167,14 @@ def test_http_contract_and_no_client_authorship(setup):
     assert feedback['author_id'] == str(owner.id) and feedback['created_at'].endswith('+08:00')
     owner.is_deleted = True; db.commit()
     assert client.get('/technical-development/tasks').status_code == 403
+
+
+def test_task_list_includes_attachment_count(setup):
+    from workflow_extension_models import TechnicalTaskAttachment
+    db,(owner,executor,_)=setup
+    first=service.create_task(db,owner,payload(owner,executor,'有附件'))
+    second=service.create_task(db,owner,payload(owner,executor,'无附件'))
+    db.add_all([TechnicalTaskAttachment(task_id=first['id'],file_name=name,storage_name=uuid4().hex,size=10,uploaded_by=owner.id) for name in ['说明.docx','需求.xlsx']])
+    db.commit()
+    values={row['id']:row['file_count'] for row in service.list_tasks(db,owner)['items']}
+    assert values[first['id']]==2 and values[second['id']]==0

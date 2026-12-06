@@ -116,6 +116,7 @@
         </div>
       </div>
     </div>
+    <HistoricalStatementDisplay :boards="historicalBoards" @remove="key=>historicalBoards=historicalBoards.filter(board=>board.displayKey!==key)" />
     <div ref="printSource" class="statement-print-source" aria-hidden="true"><div v-for="board in documents" :key="board.id" :data-statement-print="board.id"><CustomerStatementPaper :statement="board.statement" /></div></div>
 
     <DraggableFormDialog :model-value="!!maximizedBoard" default-maximized class="statement-maximized-view"
@@ -130,7 +131,7 @@
     <TranslationProjectEditor v-if="orderEditor" :key="`${orderEditor.rootId}:${orderEditor.orderNo}`" editor-only embedded :editor-project-id="orderEditor.rootId" :editor-order-no="orderEditor.orderNo" @editor-closed="orderEditor=null" />
     <CustomerStatementInlineEditor v-model="inlineVisible" :board="inlineBoard" :can-write="canEditContent" :materials-editable="!!state?.private_settings_available" :saving="saving" :error="error" @save="saveInline" @open-order="openOrder" />
     <CustomerStatementGenerationVersions v-if="state?.client_id" v-model="generationVersionsVisible"
-      :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" @return-current="returnToCurrentBoard" />
+      :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" @return-current="returnToCurrentBoard" :displayed-version-ids="historicalBoards.map(board=>board.versionId)" :displayed-board-ids="documents.map(board=>board.id)" @show-history="showHistoricalInMain" />
     <DraggableFormDialog v-model="editVisible" class="statement-edit-dialog" data-auto-draft="off" width="min(880px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEdit">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editType==='row'?'修改对账单项目':'修改对账单内容'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editBody"><AppForm ref="editForm" :model="draft" label-position="top" :disabled="saving">
@@ -202,7 +203,7 @@
 <script setup>
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {statementGenerationLabel} from '@/utils/statementGenerationLabel'
-import {resolveStatementReturn} from '@/utils/statementReturnSelection'
+import {resolveStatementReturn,generatedStatementIds,appendHistoricalStatements,refreshHistoricalStatementStatuses} from '@/utils/statementReturnSelection'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import StatementWorkloadDisplaySelect from './StatementWorkloadDisplaySelect.vue'
 import StatementDisplaySettings from './StatementDisplaySettings.vue'
@@ -226,6 +227,7 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
+import HistoricalStatementDisplay from './HistoricalStatementDisplay.vue'
 import StatementPendingNotice from './StatementPendingNotice.vue'
 import CustomerStatementInlineEditor from './CustomerStatementInlineEditor.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -255,7 +257,7 @@ const canWrite=hasPermission('projects:write')
 const progressPromptMonths=ref([])
 function closeGenerationProgress(){
   progressPromptMonths.value=[]
-  window.dispatchEvent(new CustomEvent('translation-statements-changed',{detail:{clientId:state.value?.client_id}}))
+  window.dispatchEvent(new CustomEvent('translation-statements-changed',{detail:{clientId:state.value?.client_id,preserveStatementPreview:true}}))
 }
 
 
@@ -299,6 +301,9 @@ const visiblePendingTasks=computed(()=>pendingStatementTasksInScope(state.value?
   periodNumber:effectivePeriodNumber.value,subClientId:props.subClientId,settlementScope:props.settlementScope,
 }))
 function boardProjects(board){return [...new Map(board.statement.rows.map(row=>[row.root_id,{...row,...state.value?.project_billing_periods?.[row.root_id],id:row.root_id}])).values()]}
+const historicalBoards=ref([])
+watch(()=>[props.clientId,props.projectId,props.subClientId,props.settlementScope],()=>{historicalBoards.value=[]})
+function showHistoricalInMain(version){historicalBoards.value=appendHistoricalStatements(historicalBoards.value,version);generationVersionsVisible.value=false;void nextTick(()=>workspaceElement.value?.querySelector('.historical-statement-display')?.scrollIntoView({behavior:'smooth',block:'start'}))}
 const returnedBoardIds=ref([...props.visibleBoardIds])
 const documents=computed(()=>{if(returnedBoardIds.value.length)return (state.value?.documents||[]).filter(board=>returnedBoardIds.value.includes(board.id)&&board.status==='active').map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}}));const all=(state.value?.documents||[]).map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=outputMonths.value;return all.filter(board=>statementBoardMatchesMonths(board,months))})
 const coverage=reactive({items:[],pending:[]}),coverageLoading=ref(false),coverageError=ref(''),coverageRefresh=ref(0)
@@ -325,7 +330,7 @@ const maximizedBoard=computed(()=>documents.value.find(board=>board.id===maximiz
 let sequence=0,controller,disposed=false,drag=null,suppressBoardClickUntil=0
 const frames=new Set()
 const printSource=ref(),downloading=ref(false)
-function apply(data){emit('loaded',data);exitDeleteMode();state.value=data;selected.value=[];for(const key of Object.keys(positions))delete positions[key]}
+function apply(data){emit('loaded',data);exitDeleteMode();state.value=data;historicalBoards.value=refreshHistoricalStatementStatuses(historicalBoards.value,data.documents);selected.value=[];for(const key of Object.keys(positions))delete positions[key]}
 async function returnToCurrentBoard(ids){
   await load()
   if(error.value)return
@@ -395,17 +400,18 @@ async function importMonths(){
   saving.value=true
   error.value=''
   try{
-    const previousIds=new Set(state.value.documents.map(board=>board.id))
+    const previousIds=state.value.documents.map(board=>board.id)
+    ++sequence;controller?.abort();loading.value=false
     const data=await importStatementMonths({...payload,confirmed:true},mode.value)
     if(!disposed){
       if(payload.generation_source==='preview')previewGenerated.value=true;else directGenerated.value=true
       apply(data)
-      const current=data.documents.find(board=>board.status!=='void'&&!previousIds.has(board.id))||data.documents.find(board=>board.status!=='void'&&board.id===payload.board_id)
-      if(current){returnedBoardIds.value=[current.id];emit('show-boards',[current.id])}
+      const ids=generatedStatementIds(data,previousIds,payload.board_id)
+      if(ids.length){returnedBoardIds.value=ids;generationVersionsVisible.value=false;emit('show-boards',[...ids]);await nextTick();canvasScroll.value?.scrollIntoView({behavior:'smooth',block:'start'})}
       // 普通项目可能因自动标记为“需对账单”移到另一栏，先保留进度提示，关闭后再刷新客户分组。
       if(props.settlementScope==='special')window.dispatchEvent(new CustomEvent('translation-statements-changed',{detail:{preserveStatementPreview:true}}))
     }
-    ElMessage.success(data.generation_saved?`已保存第 ${data.revision} 版，可在「生成版本」查看`:`新增 ${data.imported} 项，已有 ${data.existing} 项`)
+    ElMessage.success(data.generation_saved?`新对账单已显示，原版本可在「查看历史版本」查看`:`新增 ${data.imported} 项，已有 ${data.existing} 项`)
     if(!disposed && props.settlementScope!=='special')progressPromptMonths.value=[...payload.months]
 
   }catch(e){if(e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'生成对账单失败')}

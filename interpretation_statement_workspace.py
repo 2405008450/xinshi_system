@@ -380,7 +380,9 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                 if item['group']==group and item['status']=='active':item['statement'].update(deepcopy(values))
     validate(ws,group,mode)
     store(db,user,client,storage,payload,ws,group,action,before,material_board_ids={board['id']} if action in ('generate','add_projects') and board else None)
-    return result(client,ws,group,mode)
+    response=result(client,ws,group,mode)
+    if action=='generate':response['generated_board_ids']=[board['id']]
+    return response
 
 
 @router.get('/project/{target}/export/{board_id}')

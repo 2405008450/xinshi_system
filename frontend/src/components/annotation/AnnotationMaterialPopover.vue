@@ -12,18 +12,21 @@
     @before-enter="handleOpen"
     @before-leave="handleClose"
   >
-    <template #reference><slot name="reference"><el-button link type="primary">项目资料</el-button></slot></template>
+    <template #reference><slot name="reference"><el-button link type="primary">项目资料<span v-if="displayCount!==null">（{{displayCount}}）</span></el-button></slot></template>
     <div ref="contentRef" class="annotation-material-popover__content">
-      <AnnotationMaterialManager v-if="opened" :project-id="projectId" readonly @busy="busy = $event" />
+      <AnnotationMaterialManager v-if="opened" :project-id="projectId" readonly @busy="busy = $event" @file-count="loadedCount=$event" />
     </div>
   </el-popover>
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onDeactivated, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import AnnotationMaterialManager from './AnnotationMaterialManager.vue'
 
-defineProps({ projectId: { type: String, required: true }, placement: {type:String,default:'left'}, popperClass: {type:String,default:''} })
+const props=defineProps({ projectId: { type: String, required: true }, fileCount:{type:Number,default:null}, placement: {type:String,default:'left'}, popperClass: {type:String,default:''} })
+const loadedCount=ref(null)
+const displayCount=computed(()=>loadedCount.value??props.fileCount)
+watch(()=>[props.projectId,props.fileCount],()=>{loadedCount.value=null})
 const visible = ref(false), busy = ref(false)
 function updateVisible(value) {
   // 确认框及其退出动画的点击属于当前操作，不能触发父浮层销毁。

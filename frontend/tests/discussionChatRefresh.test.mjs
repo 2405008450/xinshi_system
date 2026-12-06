@@ -14,6 +14,7 @@ test('讨论断线跨过多页后按游标补齐消息', async () => {
   const cursors = []
   const refresh = runInNewContext(`let requestVersion = 0, controller, pendingFilterReset, searchTimer; ${refreshSource}; refresh`, {
     props: { active: true }, disposed: false, base: 'discussions/room', AbortController, messages,
+    window: { setTimeout, clearTimeout }, emit: () => {},
     messageFreshness: createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS),
     loading: { value: false }, loadingEarlier: { value: false }, pendingNew: { value: false },
     searchParams:()=>({}), searchFiltering:{value:false}, canRefresh:()=>true,

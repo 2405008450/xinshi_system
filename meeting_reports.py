@@ -80,7 +80,12 @@ def confirm(db, user, meeting_id, data):
     reports = []
     actor_name = user.full_name or user.username
     association = row.association or {}
-    project = association.get('project') or {}
+    projects = association.get('projects') or ([association['project']] if association.get('project') else [])
+    projects = list({(project.get('project_type'), project.get('id')): project for project in projects}.values())
+    project = projects[0] if len(projects) == 1 else {}
+    project_name = '\n'.join(item.get('project_name') or item.get('order_no') or '-' for item in projects) if projects else row.topic
+    order_no = '\n'.join(item.get('order_no') or '-' for item in projects) if projects else ''
+    client_name = '\n'.join(item.get('client_name') or item.get('client_short_name') or '-' for item in projects) if projects else ''
     for person in users:
         report = db.query(DailyReport).filter_by(user_id=person.id, report_date=day).with_for_update().first()
         if not report:
@@ -96,7 +101,9 @@ def confirm(db, user, meeting_id, data):
             content += '\n会议议程：\n' + '\n'.join(f'{i+1}. {text}' for i, text in enumerate(agendas))
         training = row.meeting_type == '培训会议'
         metadata = {'report_types': ['培训工作::培训会议' if training else '会议::'+row.meeting_type],
-                    'order_no': project.get('order_no') or association.get('technical_task_number') or '',
+                    'order_no': order_no, 'selected_project_name': project_name,
+                    'client_name': client_name, 'client_source': 'project' if projects else '',
+                    'linked_projects': projects,
                     'quantity': 1, 'quantity_unit': '次', 'source': 'meeting', 'meeting_id': str(row.id),
                     '_feedback_key': str(uuid4()), 'added_at': moment.isoformat(),
                     'actual_start_at': data.start_at.isoformat(), 'actual_end_at': data.end_at.isoformat()}
@@ -106,7 +113,7 @@ def confirm(db, user, meeting_id, data):
         if association.get('technical_task_id'):
             metadata['technical_task_id'] = association['technical_task_id']
         entry = DailyReportItem(id=uuid4(), report_id=report.id, source_type='manual', source_id=row.id,
-            task_type='培训工作' if training else '会议', task_name=(project.get('project_name') or association.get('task_name') or row.topic)[:255],
+            task_type='培训工作' if training else '会议', task_name=project_name[:255],
             progress_content=content, duration_minutes=personal_minutes, sort_order=max((i.sort_order for i in report.items),default=-1)+1,
             display_metadata=metadata, created_at=moment.replace(tzinfo=None))
         report.items.append(entry)

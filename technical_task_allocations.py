@@ -65,7 +65,10 @@ def new_execution(db, user, root, executor_id, content, due_at):
     person = db.get(AppUser, executor_id)
     stamp = now()
     row = tasks.DevelopmentTask(id=uuid4(), name=f'{root.name[:260]} · {person.full_name or person.username}'[:300], content=content, arranger_id=root.arranger_id, executor_id=executor_id, due_at=due_at, adjustment='',notes='',created_by=user.id,updated_by=user.id,created_at=stamp,updated_at=stamp)
-    db.add(row); db.flush(); tasks.allocate_number(db,row.id,stamp)
+    db.add(row); db.flush()
+    from technical_research import inherit
+    inherit(db,root.id,row.id)
+    tasks.allocate_number(db,row.id,stamp)
     return row
 
 
@@ -93,6 +96,10 @@ def apply(db, user, root, payload):
         link=links.get(item.executor_id)
         if link:
             execution=tasks.get_task(db,link.execution_task_id)
+            from technical_research import is_research, ResearchTask
+            if is_research(db,root.id):
+                saved_info=db.get(ResearchTask,execution.id)
+                if saved_info: saved_info.info=dict(db.get(ResearchTask,root.id).info)
             person=db.get(AppUser,item.executor_id)
             name=f'{root.name[:260]} · {person.full_name or person.username}'[:300]
             if execution.content != item.content or api_time(execution.due_at) != api_time(item.due_at) or execution.arranger_id != root.arranger_id or execution.name != name:

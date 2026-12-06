@@ -94,4 +94,4 @@ def generate(db,user,client,row,before,payload,data,statements,mode,excluded=0):
         generation=(data,mode,generated))
     return {**work.serialize(saved,mode,user=user,db=db,settlement_scope=data.settlement_scope),
         'imported':len(generated)-existing,'existing':existing,'excluded':excluded,
-        'accepted_pending_count':0,'generation_saved':True}
+        'accepted_pending_count':0,'generation_saved':True,'generated_board_ids':[board['id']]}

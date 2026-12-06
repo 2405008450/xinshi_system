@@ -1,4 +1,4 @@
-"""整理、排版单价；只读取当前订单数量，按币种精确累计。"""
+"""整理、排版单价；默认取当前订单数量，允许独立调整计费数量。"""
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,6 +17,8 @@ class ServiceFee(BaseModel):
     currency:str=Field(default='CNY',pattern=r'^[A-Z]{3}$')
     tax_basis:Literal['legacy','excl_tax','incl_tax']='excl_tax'
     tax_prices:ServiceFeeTaxPrices|None=None
+    quantity_mode:Literal['auto','manual']='auto'
+    quantity_override:Decimal|None=Field(default=None,ge=0,max_digits=16,decimal_places=4)
 
 class ServiceFees(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -48,7 +50,11 @@ def lines(fees,*,matrix=None,counts=None,rates=None):
     for kind,label in KINDS.items():
         fee=fees.get(kind)
         if not fee or fee.get('amount') is None:continue
-        value,source=quantity(fee.get('unit','pages'),matrix=matrix,counts=counts,rates=rates)
+        if fee.get('quantity_mode','auto')=='manual':
+            override=fee.get('quantity_override')
+            value,source=(Decimal(str(override)) if override is not None else None),'manual'
+        else:
+            value,source=quantity(fee.get('unit','pages'),matrix=matrix,counts=counts,rates=rates)
         prices=dict(fee.get('tax_prices') or {})
         if fee.get('tax_basis','excl_tax')!='legacy':prices['unit_price_'+fee.get('tax_basis','excl_tax')]=fee['amount']
         total=(Decimal(str(fee['amount']))*value).quantize(Decimal('.01'),rounding=ROUND_HALF_UP) if value is not None else None

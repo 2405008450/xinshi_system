@@ -1,6 +1,6 @@
 <template>
   <section class="discussion-chat" aria-label="资源讨论会话" @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop">
-    <ChatInitialLoad v-if="accessPending" :error="error" :loading="loading" @retry="refresh(true)" />
+    <ChatInitialLoad v-if="accessPending && !storageReady" :error="error" :loading="loading" @retry="refresh(true)" />
     <template v-else>
     <ChatFileDropOverlay :active="draggingFiles" />
     <TechnicalRequirementsPanel v-if="storageReady" ref="technicalPanel" :room-id="projectId" :active="active" @loaded="technicalRoom=$event" />
@@ -44,7 +44,7 @@
     </div>
     <ChatMessageContextMenu ref="messageMenu" :messages="messages" :current-user-id="currentUserId" :handlers="menuHandlers" project-type="discussion" :project-id="projectId" :progress-project-type="progressProject?.type" :progress-project-id="progressProject?.id" :active="active" />
     <ChatMessageReferences ref="references" :project-id="projectId" project-type="discussion" @locate="locate" />
-    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :progress-mode="taskDraft.progressMode||false" :initial-chat-sources="taskDraft.chatSources||[]" @close="taskDraft = null" />
+    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :progress-mode="taskDraft.progressMode||false" :initial-room-id="projectId" :initial-chat-sources="taskDraft.chatSources||[]" @close="taskDraft = null" />
     </template>
   </section>
 </template>
@@ -100,7 +100,7 @@ import { loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAu
 import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
 const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, active: Boolean, accessPending: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
-const emit = defineEmits(['timeline-ready'])
+const emit = defineEmits(['timeline-ready', 'access-confirmed'])
 const TechnicalTaskDialog = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const taskDraft = ref(null)
 const canCreateDevelopmentTask = computed(() => props.roomTitle.replace(/\s/g, '') === '技术/开发沟通' && canViewTechnicalDevelopment())
@@ -123,7 +123,7 @@ const technicalPanel=ref(),technicalRoom=ref(null)
 const messageInteractions=useChatMessageInteractions({projectId:computed(()=>props.projectId),projectType:computed(()=>'discussion'),messages,active:computed(()=>props.active)})
 const mentionsMe = message => !message?.recalledAt && (message?.mentions || []).some(item => String(item.mentionedUserId ?? item.mentioned_user_id) === String(currentUserId))
 const loading = ref(false), loadingEarlier = ref(false), hasEarlier = ref(false), storageReady = ref(false)
-watch(() => storageReady.value && !loading.value && !props.accessPending, ready => emit('timeline-ready', ready), { flush: 'post' })
+watch(() => storageReady.value && !loading.value, ready => emit('timeline-ready', ready), { flush: 'post' })
 watch(() => props.projectId, () => { progressProject.value = null })
 watch(() => props.active && storageReady.value ? props.projectId : '', (roomId, _, onCleanup) => {
   if (!roomId) return
@@ -258,6 +258,13 @@ async function refresh(reset = false, liveId) {
   if (!reset && searchFiltering.value) return
   controller?.abort(); controller = new AbortController(); const version = ++requestVersion
   const signal = controller.signal, params = searchParams(), signature = JSON.stringify(params)
+  const requestController = controller
+  const deadline = window.setTimeout(() => {
+    if (disposed || version !== requestVersion) return
+    error.value = '消息加载超时，请点击重试'
+    loading.value = false
+    requestController.abort()
+  }, 20000)
   if (reset) { pendingFilterReset = false; messageFreshness.invalidate() }
   const markFresh = messageFreshness.begin()
   const hasPendingLocate = Boolean(props.targetMessageId && locatedTarget !== `${props.targetMessageId}:${props.targetMessageSeq}`)
@@ -292,7 +299,7 @@ async function refresh(reset = false, liveId) {
         after = last
       }
     }
-    storageReady.value = true; error.value = ''; if (reset || !messages.value.length) hasEarlier.value = data.hasMore
+    storageReady.value = true; emit('access-confirmed'); error.value = ''; if (reset || !messages.value.length) hasEarlier.value = data.hasMore
     merge([...missed, ...data.items])
     markFresh()
     if (follow) await goBottom()
@@ -300,7 +307,7 @@ async function refresh(reset = false, liveId) {
   } catch (e) {
     if (disposed || version !== requestVersion || e.code === 'ERR_CANCELED') return
     error.value = e.message || '加载讨论消息失败'; if ([503, 403, 404].includes(e.status || e.response?.status)) storageReady.value = false
-  } finally { if (version === requestVersion) loading.value = false }
+  } finally { window.clearTimeout(deadline); if (version === requestVersion) loading.value = false }
 }
 async function loadEarlier() {
   const firstId = firstRealMessageId()
@@ -571,6 +578,7 @@ async function locate(id) {
       const markFresh = messageFreshness.begin()
       const data = await chatRequest(`${base}/messages`, { params: { around: target, limit: 50 } })
       storageReady.value = true
+      emit('access-confirmed')
       error.value = ''
       merge(data.items || [])
       if (!hadMessages) hasEarlier.value = Boolean(data.hasMore)

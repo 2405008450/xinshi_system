@@ -45,6 +45,11 @@ class ReportWrite(tasks.WriteModel):
     def complete_fields(self):
         from work_report_categories import DEFAULT_CATEGORIES
         allowed = set(DEFAULT_CATEGORIES['项目工作']) | set(DEFAULT_CATEGORIES)
+        # 兼容旧任务入口；报告新版将开发工作移为一级分类。
+        if '开发任务' not in allowed and '开发工作' in allowed:
+            self.report_type = '开发工作' if self.report_type == '开发任务' else self.report_type
+            if self.report_types:
+                self.report_types = ['开发工作' if value == '开发任务' else value for value in self.report_types]
         self.report_types = list(dict.fromkeys(self.report_types or [self.report_type]))
         if any(value not in allowed for value in self.report_types):
             raise ValueError('请选择有效的任务/项目类型')

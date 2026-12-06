@@ -9,6 +9,7 @@ from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Str
 from sqlalchemy.orm import mapped_column
 
 from models import Base, AppUser
+from technical_research import ResearchInfo
 from task_models import DailyReport
 from chat_time import now, api_time, BUSINESS_TIMEZONE
 from organization_service import department_condition
@@ -110,6 +111,7 @@ class TaskWrite(WriteModel):
     due_at: datetime | None = None
     adjustment: str = Field(default='', max_length=30000)
     notes: str = Field(default='', max_length=30000)
+    research: ResearchInfo | None = None
     allocations: list[ExecutorAllocation] | None = Field(default=None,min_length=1,max_length=100)
 
     @model_validator(mode='after')
@@ -226,16 +228,24 @@ def allocate_number(db, task_id, instant):
         return existing.task_no
     day = api_time(instant).date()
     sequence = (db.query(func.max(DevelopmentTaskNumber.sequence)).filter_by(number_date=day).scalar() or 0) + 1
-    value = f'DT-{day:%y%m%d}-{sequence:03d}'
+    from technical_research import prefix
+    code = prefix(db,task_id)
+    value = f'{code}-{day:%y%m%d}-{sequence:03d}'
     from technical_task_management import numbers
     used = set(numbers(db).values()) | {value for value, in db.query(DevelopmentTaskNumber.task_no)}
     suffix = sequence
     while value in used:
         suffix += 1
-        value = f'DT-{day:%y%m%d}-{suffix:03d}'
+        value = f'{code}-{day:%y%m%d}-{suffix:03d}'
     from business_numbering import allocate
-    value = allocate(db, 'technical_task', f'DT-{day:%y%m%d}-', suffix)
-    sequence = int(value.rsplit('-', 1)[1])
+    if code == 'TT':
+        prefix_value=f'TT-{day:%y%m%d}-'
+        suffix=max((int(number[len(prefix_value):]) for number in used if number.startswith(prefix_value) and number[len(prefix_value):].isdigit()),default=0)+1
+        value=allocate(db,'technical_research_task',prefix_value,suffix)
+    else:
+        value = allocate(db, 'technical_task', f'DT-{day:%y%m%d}-', suffix)
+        # number_date/sequence 是全表插入序号；TT 与 DT 共用原编号表，
+        # 回收旧 DT 流水时也不能覆盖 TT 已使用的插入序号。
     db.add(DevelopmentTaskNumber(task_id=task_id, task_no=value, number_date=day, sequence=sequence))
     db.flush()
     from technical_task_management import assign_number
@@ -278,8 +288,11 @@ def serialize_task(row, names, numbers):
     return api_time(result)
 
 
-def list_tasks(db, user):
+def list_tasks(db, user, scope='all'):
     require_user(user, db)
+    from technical_research import ready as research_ready
+    if scope in ('research','other') and not research_ready(db):
+        return dict(enabled=False,items=[])
     if not ready(db):
         return dict(enabled=False, items=[])
     names = {u.id: u.full_name or u.username for u in db.query(AppUser).all()}
@@ -296,10 +309,15 @@ def list_tasks(db, user):
     source_values = sources.snapshots(db)
     from technical_task_conversations import snapshots as conversation_snapshots
     conversations=conversation_snapshots(db)
+    from technical_research import snapshots as research_snapshots
+    research_values=research_snapshots(db)
+    if scope not in ('all','development','research','other'): raise HTTPException(422,'任务范围无效')
+    from workflow_extension_models import TechnicalTaskAttachment
+    file_counts = dict(db.query(TechnicalTaskAttachment.task_id, func.count(TechnicalTaskAttachment.id)).group_by(TechnicalTaskAttachment.task_id)) if inspect(db.connection()).has_table(TechnicalTaskAttachment.__tablename__) else {}
     feedback_text={}
     for entry in db.query(DevelopmentFeedback).order_by(DevelopmentFeedback.created_at,DevelopmentFeedback.id):
         feedback_text.setdefault(entry.task_id,[]).append(entry.content or '')
-    return dict(enabled=True, items=[{**serialize_task(row, names, numbers), **completions.get(row.id, default_completion), 'source': source_values.get(row.id), 'conversation': conversations.get(row.id), 'feedback_text':'\n'.join(feedback_text.get(row.id,[])), **groups.get(row.id,{})} for row in rows if row.id not in hidden])
+    return dict(enabled=True, items=[{**serialize_task(row, names, numbers), **completions.get(row.id, default_completion), 'source': source_values.get(row.id), 'research': research_values.get(row.id), 'conversation': conversations.get(row.id), 'file_count': file_counts.get(row.id, 0), 'feedback_text':'\n'.join(feedback_text.get(row.id,[])), **groups.get(row.id,{})} for row in rows if row.id not in hidden and (scope=='all' or (research_values[row.id].get('category','research') if row.id in research_values else 'development')==scope)])
 
 
 def detail(db, user, task_id):
@@ -310,6 +328,10 @@ def detail(db, user, task_id):
     from technical_task_management import numbers, deleted_ids
     result = serialize_task(row, names, numbers(db))
     result['deleted'] = task_id in deleted_ids(db)
+    from technical_research import snapshots as research_snapshots
+    result['research'] = research_snapshots(db).get(task_id)
+    from workflow_extension_models import TechnicalTaskAttachment
+    result['file_count'] = db.query(TechnicalTaskAttachment).filter_by(task_id=task_id).count() if inspect(db.connection()).has_table(TechnicalTaskAttachment.__tablename__) else 0
     import technical_requirement_tasks as sources
     result['source'] = sources.snapshots(db).get(task_id)
     import technical_task_incentives as incentives
@@ -343,9 +365,12 @@ def create_task(db, user, data):
     instant = now()
     import technical_task_allocations as collaboration
     collaboration.validate(db,data.allocations)
-    row=DevelopmentTask(id=task_id, **data.model_dump(exclude={'allocations'}), created_by=user.id, updated_by=user.id, created_at=instant, updated_at=instant)
+    from technical_research import validate_parent as validate_scope, save as save_research
+    validate_scope(db,data.parent_id,data.research.category if data.research else 'development')
+    row=DevelopmentTask(id=task_id, **data.model_dump(exclude={'allocations','research'}), created_by=user.id, updated_by=user.id, created_at=instant, updated_at=instant)
     db.add(row)
     db.flush()
+    save_research(db,task_id,data.name,data.research)
     allocate_number(db, task_id, instant)
     collaboration.apply(db,user,row,data.allocations)
     db.commit()
@@ -361,6 +386,8 @@ def update_task(db, user, task_id, data):
     execution=collaboration.executions(db).get(task_id)
     if execution and (not execution.active or not isinstance(data,ProgressWrite)): raise HTTPException(422,'请在原任务的分工窗口中维护此执行记录')
     if isinstance(data, TaskMove):
+        from technical_research import validate_parent as validate_scope, category
+        validate_scope(db,data.parent_id,category(db,task_id))
         if data.parent_id in collaboration.executions(db): raise HTTPException(422,'分工执行记录不能作为任务层级的上级')
         if data.parent_id is not None: get_task(db,data.parent_id)
         from technical_task_management import active_tasks
@@ -383,11 +410,15 @@ def update_task(db, user, task_id, data):
         attach(db,"technical-progress",progress_record.id,data.chat_sources,user.id)
     else:
         validate_people(db, data, row)
+        from technical_research import save as save_research, is_research, NAMES, category
+        if data.research is not None and not is_research(db,task_id): raise HTTPException(422,'不能将技术开发任务改为模型与Agent任务')
+        if category(db,task_id)=='research' and data.name not in NAMES: raise HTTPException(422,'请选择模型或Agent任务类型')
+        save_research(db,task_id,data.name,data.research)
         import technical_requirement_tasks as sources
         sources.protect_name(db, row.id, data.name, user)
         import technical_task_allocations as collaboration
         collaboration.validate(db,data.allocations,row)
-        for field, value in data.model_dump(exclude={'revision','allocations'}).items():
+        for field, value in data.model_dump(exclude={'revision','allocations','research'}).items():
             setattr(row, field, value)
         collaboration.apply(db,user,row,data.allocations)
         import technical_task_incentives as incentives

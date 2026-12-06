@@ -56,6 +56,17 @@ def work_report_context(db, user, kind, conversation_id):
     from chat_message_interactions import scope
     scope(db, kind, conversation_id, user)
     source = discussion_sources(db, [conversation_id]).get(str(conversation_id)) if kind == 'discussion' else (kind, conversation_id)
+    if kind == 'discussion' and not source:
+        from technical_task_conversations import TaskConversation, ready
+        if ready(db):
+            link = db.query(TaskConversation).filter_by(room_id=conversation_id).first()
+            if link:
+                import technical_development as tasks
+                from technical_task_management import numbers
+                tasks.require_user(user, db)
+                task = tasks.get_task(db, link.task_id)
+                return dict(project=None, technical_task=dict(id=str(task.id), task_no=numbers(db).get(task.id) or '',
+                                                             name=task.name, content=task.content or ''))
     if not source or source[0] not in MODELS:
         return dict(project=None)
     module, project_id = source
