@@ -33,6 +33,8 @@ def run():
         page.route(BASE+'/api/**',api);page.route(BASE+'/currency-settings-test',lambda r:r.fulfill(content_type='text/html',body=html));page.on('pageerror',lambda e:errors.append(str(e)));page.goto(BASE+'/currency-settings-test')
         page.get_by_role('button',name='系统设置',exact=True).click();settings=page.locator('.el-popover:visible')
         settings.get_by_role('tab',name='主要货币与人民币汇率',exact=True).click();expect(settings.get_by_role('button',name='保存汇率',exact=True)).to_be_visible()
+        expect(settings.get_by_label('USD人民币汇率',exact=True)).to_be_visible()
+        expect(settings.locator('.el-table:visible tbody tr')).to_have_count(len(DEFAULT_RATES))
         page.screenshot(path=str(ROOT/'frontend/public/help/20261206/currency-rates-settings.png'),animations='disabled')
         settings.get_by_label('USD人民币汇率',exact=True).fill('7.2');settings.locator('.el-form-item').filter(has_text='修改原因').locator('input').fill('演示修改原因')
         settings.get_by_role('button',name='保存汇率',exact=True).click();expect(settings.get_by_text('汇率已保存，修改记录已保留',exact=True)).to_have_count(0)
