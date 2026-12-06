@@ -6,7 +6,7 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-04'
+export const chatNavigationHelpUpdatedAt='2026-12-06'
 export const chatNavigationHelpSections=[
  {id:'chat-cloud-drafts',group:'消息与草稿',title:'未发送草稿：数据库同步与本机备份',paragraphs:[
   '聊天文字、提及、引用及已上传附件引用按当前账号和会话同步到数据库，本机仍保留断网恢复备份。另一设备以同一账号打开同一会话时可恢复草稿；草稿不会自动发送。',

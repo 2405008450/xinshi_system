@@ -10,7 +10,7 @@ import {customerTypeHelp} from '@/utils/customerTypeHelp'
 import {windowGeometryHelp} from '@/utils/windowGeometryHelp'
 import {hiddenNavigationHelp} from '@/utils/hiddenNavigationHelp'
 
-export const translationHelpUpdatedAt = '2026-12-03'
+export const translationHelpUpdatedAt = '2026-12-06'
 
 export const translationHelpSections = [
   currencyRateHelp,
