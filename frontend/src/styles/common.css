@@ -718,6 +718,29 @@
   background: var(--el-color-primary-light-9);
 }
 
+/* 主表格工具按钮融入上方筛选栏/操作栏右侧，避免在表格上方额外占满一整行。 */
+.app-table-tools-host--inline {
+  margin-left: auto;
+  flex: 0 0 auto;
+  align-self: center;
+  max-width: 100%;
+}
+
+.app-table-tools-host--header {
+  display: inline-flex;
+  align-items: center;
+}
+
+.project-list-search-form.el-form--inline:has(> .app-table-tools-host--inline) {
+  flex-wrap: wrap;
+}
+
+:is(.search-form, .search-bar, .search-area, .filter-bar, .filters, .workbench-search-form):has(> .app-table-tools-host--inline) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

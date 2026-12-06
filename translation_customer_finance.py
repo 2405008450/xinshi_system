@@ -218,8 +218,9 @@ def settlement_period_numbers(db, orders):
 
 
 def settlement_candidates(db, scopes):
+    scopes = tuple(dict.fromkeys(scopes))
     cache = db.info.setdefault('_settlement_candidates_cache', {})
-    missing_scopes = {scope: orders for scope, orders in scopes.items() if scope not in cache}
+    missing_scopes = set(scopes).difference(cache)
     if not missing_scopes:
         result = []
         for scope in scopes:

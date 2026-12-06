@@ -15,6 +15,7 @@ function setup() {
     isTranslationConsultationType: () => true, isSupportedProjectType: () => true,
     consultationTranslationReady: () => '',
     detailCache: {c1: {status: 'success'}}, tableData: {value: []},
+    pendingLinkProject: {value: null},
     buildPayload: () => ({consultation_type: 'translation', status: 'success'}),
     openConfirmationDialog: async options => confirmations.push(options),
     ElMessage: {warning: message => messages.push(message), error: message => messages.push(message)},

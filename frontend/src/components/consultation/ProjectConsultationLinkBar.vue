@@ -1,48 +1,64 @@
 <template>
-  <div
+  <span
     v-if="visible"
-    v-loading="statusLoading"
-    class="project-consultation-link-bar"
-    data-dialog-field-search-label="关联咨询"
-    data-dialog-field-search-aliases="关联新咨询 补录咨询 咨询编号"
+    class="project-consultation-link-tool"
+    @mousedown.stop
   >
-    <template v-if="linkStatus?.linked_consultation">
-      <div class="project-consultation-link-bar__info">
-        <el-tag type="success" size="small" effect="plain">已关联咨询</el-tag>
-        <el-button link type="primary" class="project-consultation-link-bar__code" @click="goToConsultation">
-          {{ linkStatus.linked_consultation.consultation_code }}
-        </el-button>
-        <span v-if="linkStatus.linked_consultation.consultation_time" class="project-consultation-link-bar__meta">
-          咨询时间：{{ formatDatetime(linkStatus.linked_consultation.consultation_time) }}
-        </span>
-      </div>
-      <div class="project-consultation-link-bar__actions">
-        <el-button link type="primary" size="small" @click="goToConsultation">查看咨询</el-button>
-        <el-button
-          v-if="canWriteConsultation"
-          link
-          type="danger"
-          size="small"
-          :loading="unlinking"
-          @click="handleUnlink"
-        >
-          解除关联
-        </el-button>
-      </div>
-    </template>
+    <el-dropdown
+      v-if="linkStatus?.linked_consultation"
+      trigger="click"
+      @command="handleDropdownCommand"
+    >
+      <el-button
+        :loading="statusLoading || unlinking"
+        class="consultation-link-trigger is-linked"
+        :title="`已关联咨询 ${linkStatus.linked_consultation.consultation_code}${linkStatus.linked_consultation.consultation_time ? `（${formatDatetime(linkStatus.linked_consultation.consultation_time)}）` : ''}`"
+      >
+        <span class="link-dot link-dot--linked" />
+        <span class="link-trigger-text">{{ linkStatus.linked_consultation.consultation_code }}</span>
+        <span class="link-trigger-caret">▾</span>
+      </el-button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item command="view">查看关联咨询</el-dropdown-item>
+          <el-dropdown-item v-if="canWriteConsultation" command="unlink" divided class="dropdown-item-danger">
+            解除关联
+          </el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
 
-    <template v-else-if="linkStatus && linkStatus.can_link">
-      <div class="project-consultation-link-bar__info">
-        <el-tag type="warning" size="small" effect="plain">未关联咨询</el-tag>
-        <span class="project-consultation-link-bar__hint">
-          该项目尚未关联新咨询记录，可直接一键补录并关联，或关联已有咨询单。
-        </span>
-      </div>
-      <div v-if="canWriteConsultation" class="project-consultation-link-bar__actions">
-        <el-button type="primary" size="small" @click="openQuickCreateDialog">一键补录咨询</el-button>
-        <el-button type="primary" plain size="small" @click="openSelectConsultationDialog">关联已有咨询</el-button>
-      </div>
-    </template>
+    <el-dropdown
+      v-else-if="linkStatus && linkStatus.can_link && canWriteConsultation"
+      trigger="click"
+      @command="handleDropdownCommand"
+    >
+      <el-button
+        :loading="statusLoading"
+        class="consultation-link-trigger is-unlinked"
+        title="该项目尚未关联新咨询记录，点击可一键补录或关联已有咨询"
+      >
+        <span class="link-dot link-dot--unlinked" />
+        <span class="link-trigger-text">关联咨询</span>
+        <span class="link-trigger-caret">▾</span>
+      </el-button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item command="quick-create">一键补录咨询</el-dropdown-item>
+          <el-dropdown-item command="bind-existing">关联已有咨询</el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
+
+    <el-tag
+      v-else-if="linkStatus && linkStatus.can_link"
+      type="warning"
+      size="small"
+      effect="plain"
+      title="当前账号仅可查看咨询状态"
+    >
+      未关联咨询
+    </el-tag>
 
     <!-- 一键补录咨询弹窗 -->
     <DraggableFormDialog
@@ -297,7 +313,7 @@
         </el-button>
       </template>
     </DraggableFormDialog>
-  </div>
+  </span>
 </template>
 
 <script setup>
@@ -390,6 +406,13 @@ const goToConsultation = () => {
   const code = linkStatus.value?.linked_consultation?.consultation_code
   if (!code) return
   router.push({ path: '/consultations', query: { keyword: code } })
+}
+
+const handleDropdownCommand = (command) => {
+  if (command === 'view') return goToConsultation()
+  if (command === 'unlink') return handleUnlink()
+  if (command === 'quick-create') return openQuickCreateDialog()
+  if (command === 'bind-existing') return openSelectConsultationDialog()
 }
 
 const handleUnlink = async () => {
@@ -662,44 +685,56 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.project-consultation-link-bar {
-  display: flex;
+.project-consultation-link-tool {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
 }
 
-.project-consultation-link-bar__info {
-  display: flex;
+.consultation-link-trigger {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 13px;
-  color: #334155;
+  gap: 6px;
 }
 
-.project-consultation-link-bar__code {
-  font-weight: 600;
-  padding: 0;
+.consultation-link-trigger.is-linked {
+  color: #0f766e;
+  border-color: #99f6e4;
+  background-color: #f0fdfa;
 }
 
-.project-consultation-link-bar__meta,
-.project-consultation-link-bar__hint {
-  font-size: 12px;
-  color: #64748b;
+.consultation-link-trigger.is-linked:hover {
+  color: #115e59;
+  border-color: #5eead4;
+  background-color: #ccfbf1;
 }
 
-.project-consultation-link-bar__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.link-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
+}
+
+.link-dot--linked {
+  background-color: #10b981;
+}
+
+.link-dot--unlinked {
+  background-color: #f59e0b;
+}
+
+.link-trigger-text {
+  line-height: 1;
+}
+
+.link-trigger-caret {
+  font-size: 11px;
+  opacity: 0.7;
+  margin-left: 1px;
+}
+
+:deep(.dropdown-item-danger) {
+  color: var(--el-color-danger);
 }
 
 .quick-create-body {

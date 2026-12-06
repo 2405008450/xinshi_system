@@ -56,7 +56,7 @@ defineExpose({ blur: () => autocompleteRef.value?.blur?.() })
 <style scoped>
 .is-copyable-title { user-select: text; cursor: text; }
 .has-tools > .dialog-field-search-header__heading { flex: 1; min-width: 0; }
-.has-tools > .dialog-field-search-header__extra { flex: none; }
+.has-tools > .dialog-field-search-header__extra { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 .has-tools .dialog-field-search-header__title { overflow: hidden; text-overflow: ellipsis; }
 .dialog-field-search-header {
   display: flex;

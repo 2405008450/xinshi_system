@@ -304,20 +304,13 @@
             <template v-if="form.id" #actions>
               <span class="project-editor-identity" @mousedown.stop>{{ form.orderNo }} · {{ form.projectName }}</span>
             </template>
-          <template #tools><ProjectDateAdjustment kind="translation" :model="form" :disabled="!canWriteProjects || submitLoading" @adjusted="form.id && fetchData()" /></template></DialogFieldSearchHeader>
+          <template #tools><ProjectDateAdjustment kind="translation" :model="form" :disabled="!canWriteProjects || submitLoading" @adjusted="form.id && fetchData()" /><ProjectConsultationLinkBar v-if="form.id" project-type="translation" :project-id="form.id" @linked="fetchData()" @unlinked="fetchData()" /></template></DialogFieldSearchHeader>
           <div class="project-editor-header__actions" @mousedown.stop>
             <ProjectShortNotes :project-id="form.id" :project-updated-at="form.updatedAt" :can-write="canWriteProjects" :disabled="submitLoading" @saved="onSimpleRequirementSaved" />
           </div>
         </div>
       </template>
       <div ref="editorBodyRef" class="editor-body">
-        <ProjectConsultationLinkBar
-          v-if="form.id"
-          project-type="translation"
-          :project-id="form.id"
-          @linked="fetchData()"
-          @unlinked="fetchData()"
-        />
         <AppForm :key="createClearGeneration" number-scope="translation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" :disabled="!canWriteProjects" :saved-sync-enabled="!!form.id" data-auto-draft="off" label-width="120px">
           <template #number-actions><el-button v-if="!form.id && canWriteProjects" :disabled="submitLoading" link type="warning" title="清空当前新增内容及草稿，不影响已保存项目" @click="clearNewProject">清空</el-button><el-button v-if="!form.id && canWriteProjects" link type="primary" title="目前只支持复用母订单（无论是否包含子订单）的信息。" @click="reuseProjectVisible=true">复用项目信息</el-button></template>
           <MotherSplitReviewNotice :review="form.motherSplitReview" @edit="editMotherAfterSplit" />
