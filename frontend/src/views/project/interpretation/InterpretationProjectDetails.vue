@@ -306,17 +306,10 @@
           :fetch-suggestions="fetchFieldSuggestions"
           @select="locateDialogField"
           @clear="clearFieldSearch"
-        ><template #tools><ProjectDateAdjustment kind="interpretation" :model="form" :disabled="!canWrite || submitLoading" @adjusted="form.id && fetchData()" /></template></DialogFieldSearchHeader>
+        ><template #tools><ProjectDateAdjustment kind="interpretation" :model="form" :disabled="!canWrite || submitLoading" @adjusted="form.id && fetchData()" /><ProjectConsultationLinkBar v-if="form.id" project-type="interpretation" :project-id="form.id" @linked="fetchData()" @unlinked="fetchData()" /></template></DialogFieldSearchHeader>
       </template>
       <template #header-meta><el-button link @click="formRef?.openNumberHistory()">编号删除记录</el-button></template>
       <div ref="dialogBodyRef" class="editor-body unified-editor-body">
-        <ProjectConsultationLinkBar
-          v-if="form.id"
-          project-type="interpretation"
-          :project-id="form.id"
-          @linked="fetchData()"
-          @unlinked="fetchData()"
-        />
         <AppForm :show-number-actions="false" number-scope="interpretation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
           <el-tabs v-model="editorTab">
             <el-tab-pane label="项目信息" name="project">

@@ -424,16 +424,9 @@
           :fetch-suggestions="fetchFieldSuggestions"
           @select="locateDialogField"
           @clear="clearFieldSearch"
-        ><template #actions><el-button v-if="!form.id" link type="primary" @click="creationDeliveryRef.openCreationDefaults()">设置默认@</el-button></template><template #tools><ProjectDateAdjustment kind="annotation" :model="form" :disabled="!canWrite || submitLoading" @adjusted="form.id && fetchData()" /></template></DialogFieldSearchHeader>
+        ><template #actions><el-button v-if="!form.id" link type="primary" @click="creationDeliveryRef.openCreationDefaults()">设置默认@</el-button></template><template #tools><ProjectDateAdjustment kind="annotation" :model="form" :disabled="!canWrite || submitLoading" @adjusted="form.id && fetchData()" /><ProjectConsultationLinkBar v-if="form.id && !form.parentProjectId" project-type="annotation" :project-id="form.id" @linked="fetchData()" @unlinked="fetchData()" /></template></DialogFieldSearchHeader>
       </template>
       <div ref="dialogBodyRef" class="editor-body unified-editor-body">
-        <ProjectConsultationLinkBar
-          v-if="form.id && !form.parentProjectId"
-          project-type="annotation"
-          :project-id="form.id"
-          @linked="fetchData()"
-          @unlinked="fetchData()"
-        />
         <el-alert v-if="form.parentProjectId" type="info" :closable="false"><template #title>{{ form.orderLevel === 2 ? '所属子订单' : '所属订单' }}：{{ form.parentOrderNo }} · {{ form.parentProjectName || '' }} <el-button link type="primary" @click="openParent(form)">查看上级订单</el-button></template></el-alert>
         <AnnotationInheritancePanel v-if="supportsGrandchildOrders && form.parentProjectId" :overrides="form.inheritanceOverrides" :custom-fields="visibleProjectCustomFields" v-model="form.restoreInheritance" />
         <el-tabs v-model="editorTab">

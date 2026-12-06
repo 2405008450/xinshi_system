@@ -1,10 +1,10 @@
 <template>
- <el-popover v-model:visible="visible" title="选择任务／项目类型" trigger="click" placement="right-start" :fallback-placements="['right-start','right-end']" :popper-options="sidePosition" :width="popoverWidth" :disabled="disabled" popper-class="report-type-selector-popover">
+ <el-popover ref="popoverRef" v-model:visible="visible" title="选择任务／项目类型" trigger="click" placement="right-start" :fallback-placements="['right-start','right-end','left-start','left-end']" :popper-options="sidePosition" :width="popoverWidth" :disabled="disabled" popper-class="report-type-selector-popover">
   <template #reference><div ref="trigger" role="button" :tabindex="disabled?-1:0" class="report-type-trigger" :aria-disabled="disabled" :aria-label="label" @keydown.enter.self.prevent="!disabled&&(visible=!visible)" @keydown.space.self.prevent="!disabled&&(visible=!visible)"><span v-if="!modelValue.length" class="type-placeholder">必填：选择任务类型</span><span v-for="value in modelValue" :key="value" class="type-chip"><span>{{display(value)}}</span><button v-if="!disabled" type="button" class="type-chip-remove" :aria-label="'移除类型：'+display(value)" title="移除此类型" @mousedown.stop @click.stop="removeType(value)">×</button></span><span v-if="!disabled">⌄</span></div></template>
   <section class="report-type-selector">
    <div class="type-picker-nav"><div class="type-group-tabs" role="tablist" aria-label="任务类型目录"><button type="button" role="tab" :aria-selected="activeGroup==='mine'" aria-label="我的常用任务/项目类型" @click="activeGroup='mine'">我的常用</button><button type="button" role="tab" :aria-selected="activeGroup==='all'" aria-label="全部常用任务/项目类型" @click="activeGroup='all'">全部常用</button></div><el-input v-model="keyword" clearable placeholder="跨级搜索，空格分隔多个词" aria-label="跨级搜索任务类型" @keyup.enter="locate" /></div>
    <div class="type-view-tools"><el-button size="small" :type="managing?'primary':'default'" @click="managing=!managing">{{managing?'完成整理':'整理选项'}}</el-button><el-checkbox v-model="showHidden">显示隐藏选项</el-checkbox></div>
-   <div v-if="keyword.trim()" ref="searchResults" class="report-type-search-results"><strong>搜索结果（{{searchRows.length}}）</strong><div v-for="option in searchRows" :key="option.value" class="type-option"><el-checkbox :model-value="draft.includes(option.value)" @update:model-value="value=>toggle(option.value,value)">{{option.label}}</el-checkbox></div><el-empty v-if="!searchRows.length" :description="activeGroup==='mine'?'我的常用中没有匹配，可切换全部常用':'未找到匹配类型'" /></div>
+   <div v-if="keyword.trim()" ref="searchResults" class="report-type-search-results"><strong>搜索结果（{{searchRows.length}}）</strong><div v-for="option in searchRows" :key="option.value" class="type-option"><el-checkbox :model-value="draft.includes(option.value)" @update:model-value="value=>toggle(option.value,value)">{{option.label}}</el-checkbox></div><el-empty v-if="!searchRows.length" :image-size="72" :description="activeGroup==='mine'?'我的常用中没有匹配，可切换全部常用':'未找到匹配类型'" /></div>
    <div v-show="!keyword.trim()" class="type-group-content" @scroll="lockHorizontalScroll">
     <div v-show="activeGroup==='mine'" class="type-favorite-drop" data-type-group="mine" @dragover.prevent @drop.prevent="drop"><p v-if="!myRows.length">从“全部常用”多选后加入，也可拖入所选类型。</p><ReportTypeCascade v-else ref="mineCascade" :options="myRows" :model-value="draft" :reset-key="openCount" :preferences="preferences.mine" :managing="managing" :show-hidden="showHidden" :initial-state="initialStates.mine" removable @toggle="toggle" @drag="drag" @remove="removeFavorite" @preferences-change="value=>changePreferences('mine',value)" /></div>
     <div v-show="activeGroup==='all'" data-type-group="all"><ReportTypeCascade ref="allCascade" :options="allRows" :model-value="draft" :reset-key="openCount" :preferences="preferences.all" :managing="managing" :show-hidden="showHidden" :initial-state="initialStates.all" @toggle="toggle" @drag="drag" @preferences-change="value=>changePreferences('all',value)" /></div>
@@ -18,7 +18,7 @@
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
 import {flattenReportTypes,filterReportTypes,reportTypeSelectionError,buildReportTypeTree} from '@/utils/reportTypeCatalog'
 import {defaultTypePreferences,readTypePreferences,writeTypePreferences,preferenceTree,visibleTypeValues} from '@/utils/reportTypePreferences'
 import {saveReportCommonTypes} from '@/api/tasks'
@@ -27,9 +27,19 @@ const props=defineProps({modelValue:{type:Array,default:()=>[]},categories:{type
 const emit=defineEmits(['commit','create','common-change'])
 const visible=ref(false),draft=ref([]),keyword=ref(''),activeGroup=ref('mine'),favorites=ref(props.commonTypes),saving=ref(false),error=ref(''),showHidden=ref(false),managing=ref(false)
 const preferences=ref(defaultTypePreferences()),initialStates=ref({}),mineCascade=ref(),allCascade=ref(),searchResults=ref(),openCount=ref(0)
-const trigger=ref(),popoverWidth=ref(560)
-const sidePosition={modifiers:[{name:'flip',enabled:false},{name:'preventOverflow',options:{padding:12,altAxis:true}}]}
-let preferenceOwner=''
+const popoverRef=ref(),trigger=ref(),popoverWidth=ref(560)
+const sidePosition={modifiers:[{name:'flip',enabled:false},{name:'preventOverflow',options:{padding:12,altAxis:true,tether:false}}]}
+let preferenceOwner='',repositionFrame=null
+function updatePopoverPosition(){
+ if(!visible.value)return
+ nextTick(()=>{
+  if(repositionFrame!==null)window.cancelAnimationFrame(repositionFrame)
+  repositionFrame=window.requestAnimationFrame(()=>{
+   repositionFrame=null
+   popoverRef.value?.popperRef?.popperInstanceRef?.update?.()
+  })
+ })
+}
 watch(()=>props.commonTypes,value=>favorites.value=value)
 const options=computed(()=>flattenReportTypes(props.categories,props.rows)),allRows=computed(()=>options.value.filter(row=>!row.historical)),myRows=computed(()=>options.value.filter(option=>!option.retired&&favorites.value.includes(option.value)))
 const searchRows=computed(()=>{const source=activeGroup.value==='mine'?myRows.value:allRows.value;const values=visibleTypeValues(preferenceTree(buildReportTypeTree(source),preferences.value[activeGroup.value],showHidden.value));const byValue=new Map(source.map(option=>[option.value,option]));return filterReportTypes(values.map(value=>byValue.get(value)).filter(Boolean),keyword.value)})
@@ -38,7 +48,8 @@ function persist(){try{writeTypePreferences(localStorage,preferenceOwner,prefere
 function open(){popoverWidth.value=Math.min(560,Math.max(280,window.innerWidth-(trigger.value?.getBoundingClientRect().right||0)-24));preferenceOwner=localStorage.getItem('user_id')||'anonymous';preferences.value=readTypePreferences(localStorage,preferenceOwner);const state=preferences.value.remember?preferences.value.snapshot:null;draft.value=[...props.modelValue];keyword.value=typeof state?.keyword==='string'?state.keyword:'';activeGroup.value=state?.activeGroup==='all'?'all':'mine';showHidden.value=state?.showHidden===true;managing.value=state?.managing===true;initialStates.value=state?.cascades||{};error.value='';openCount.value++}
 function saveCloseState(){if(preferences.value.remember)preferences.value.snapshot={activeGroup:activeGroup.value,keyword:keyword.value,showHidden:showHidden.value,managing:managing.value,cascades:{mine:mineCascade.value?.getState(),all:allCascade.value?.getState()}};else preferences.value.snapshot=null;persist()}
 function pageHide(){if(visible.value)saveCloseState()}
-watch(visible,value=>{if(value){open();window.addEventListener('pagehide',pageHide)}else{window.removeEventListener('pagehide',pageHide);saveCloseState()}},{flush:'sync'})
+watch(visible,value=>{if(value){open();window.addEventListener('pagehide',pageHide);updatePopoverPosition()}else{window.removeEventListener('pagehide',pageHide);saveCloseState()}},{flush:'sync'})
+watch([keyword,activeGroup,managing,showHidden,error],()=>{if(visible.value)updatePopoverPosition()})
 function changePreferences(group,value){preferences.value={...preferences.value,[group]:value};persist()}
 function rememberChanged(){if(!preferences.value.remember)preferences.value.snapshot=null;persist()}
 function toggle(value,checked){draft.value=checked?[...new Set([...draft.value,value])]:draft.value.filter(item=>item!==value)}
@@ -50,11 +61,13 @@ async function addFavorites(values){if(saving.value)return;saving.value=true;err
 async function removeFavorite(value){if(saving.value)return;saving.value=true;try{const result=await saveReportCommonTypes(favorites.value.filter(item=>item!==value));favorites.value=result.paths;emit('common-change',result.paths)}catch(e){error.value=e.detail||'更新常用类型失败'}finally{saving.value=false}}
 function drag(event,value){event.dataTransfer.setData('application/json',JSON.stringify(draft.value.includes(value)?draft.value:[value]))}
 function drop(event){try{const values=JSON.parse(event.dataTransfer.getData('application/json'));if(Array.isArray(values)&&values.every(value=>options.value.some(row=>row.value===value)))addFavorites(values)}catch{}}
-onBeforeUnmount(()=>{window.removeEventListener('pagehide',pageHide);if(visible.value)saveCloseState()})
+onBeforeUnmount(()=>{if(repositionFrame!==null)window.cancelAnimationFrame(repositionFrame);window.removeEventListener('pagehide',pageHide);if(visible.value)saveCloseState()})
 </script>
 <style>
-.report-type-selector-popover{max-width:calc(100vw - 32px)!important}.report-type-selector-popover .app-window-popover__body>.report-type-selector{max-height:min(620px,calc(100vh - 150px))!important;overflow:hidden}
+.el-popover.app-window-popover.report-type-selector-popover{max-width:calc(100vw - 24px);max-height:min(620px,calc(100vh - 24px))}
+.report-type-selector-popover .app-window-popover__body{display:flex;flex-direction:column;overflow:hidden}
+.report-type-selector-popover .app-window-popover__body>.report-type-selector{flex:1 1 auto;min-height:0;overflow:hidden}
 .report-type-selector{display:flex;flex-direction:column;min-width:0;gap:8px}.type-picker-nav{display:flex;align-items:center;gap:8px;flex:none}.type-group-tabs{display:flex;flex:none;border:1px solid #cbd5e1;border-radius:4px;overflow:hidden}.type-group-tabs button{padding:7px 9px;border:0;background:#fff;color:#475569;font-size:12px;cursor:pointer;white-space:nowrap}.type-group-tabs button[aria-selected="true"]{background:#334155;color:#fff}.type-picker-nav>.el-input{flex:1;min-width:0}.type-view-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex:none}.type-view-tools .el-checkbox{height:28px}
-.type-group-content{min-height:0;overflow-x:hidden;overflow-y:auto}.report-type-search-results{min-height:0;overflow:auto}.report-type-selector footer{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:6px;border-top:1px solid #dbe3ed;padding-top:8px}.report-type-selector footer>.el-checkbox{height:26px}.type-selection-summary,.type-picker-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.type-picker-actions{justify-content:flex-end}.type-selection-summary .el-button,.type-picker-actions .el-button{margin-left:0}.type-cascade-hint{margin:0;font-size:12px;color:#64748b}.type-option{display:flex;align-items:center;justify-content:space-between;padding:5px 8px}.type-option .el-checkbox{height:auto;min-height:30px;white-space:normal}.type-option .el-checkbox__label{white-space:normal;overflow-wrap:anywhere}.type-favorite-drop{min-height:70px;border:1px dashed #cbd5e1;padding:8px;box-sizing:border-box}.report-type-trigger{display:flex;align-items:center;flex-wrap:wrap;gap:5px;width:100%;min-height:36px;text-align:left;border:1px solid #cbd5e1;border-radius:4px;background:#fff;padding:5px;cursor:pointer}.report-type-trigger:disabled{background:#f1f5f9;cursor:default;color:#475569}.type-chip{font-size:12px;background:#eff6ff;color:#0369a1;padding:3px 5px;border-radius:3px}.type-placeholder{color:#94a3b8;font-size:12px}
+.type-group-content{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto}.report-type-search-results{flex:1 1 auto;min-height:0;overflow:auto}.report-type-search-results .el-empty{padding:16px 0}.report-type-selector footer{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:6px;border-top:1px solid #dbe3ed;padding-top:8px}.report-type-selector footer>.el-checkbox{height:26px}.type-selection-summary,.type-picker-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.type-picker-actions{justify-content:flex-end}.type-selection-summary .el-button,.type-picker-actions .el-button{margin-left:0}.type-cascade-hint{margin:0;font-size:12px;color:#64748b}.type-option{display:flex;align-items:center;justify-content:space-between;padding:5px 8px}.type-option .el-checkbox{height:auto;min-height:30px;white-space:normal}.type-option .el-checkbox__label{white-space:normal;overflow-wrap:anywhere}.type-favorite-drop{min-height:70px;border:1px dashed #cbd5e1;padding:8px;box-sizing:border-box}.report-type-trigger{display:flex;align-items:center;flex-wrap:wrap;gap:5px;width:100%;min-height:36px;text-align:left;border:1px solid #cbd5e1;border-radius:4px;background:#fff;padding:5px;cursor:pointer}.report-type-trigger:disabled{background:#f1f5f9;cursor:default;color:#475569}.type-chip{font-size:12px;background:#eff6ff;color:#0369a1;padding:3px 5px;border-radius:3px}.type-placeholder{color:#94a3b8;font-size:12px}
 </style>
 <style>.report-type-trigger[aria-disabled=true]{background:#f1f5f9;cursor:default;color:#475569}.report-type-trigger .type-chip{position:relative;max-width:100%;box-sizing:border-box;padding:5px 25px 5px 6px;white-space:normal;overflow-wrap:anywhere}.type-chip-remove{position:absolute;right:3px;top:3px;width:19px;height:20px;padding:0;border:0;border-radius:3px;background:transparent;color:#0369a1;font-size:18px;line-height:20px;cursor:pointer}.type-chip-remove:hover,.type-chip-remove:focus-visible{background:#dbeafe;outline:1px solid #93c5fd}</style>

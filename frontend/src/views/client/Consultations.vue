@@ -156,29 +156,8 @@
                       <span v-if="getDetailRow(row).linked_project_name" class="linked-project-detail-name">
                         {{ getDetailRow(row).linked_project_name }}
                       </span>
-                      <el-button
-                        v-if="canWrite && !deleteMode"
-                        link
-                        type="danger"
-                        size="small"
-                        :loading="linkingConsultationId === row.id"
-                        @click="handleUnlinkProject(getDetailRow(row))"
-                      >
-                        解除关联
-                      </el-button>
                     </template>
-                    <template v-else>
-                      <span class="detail-value">未关联</span>
-                      <el-button
-                        v-if="canWrite && !deleteMode"
-                        link
-                        type="primary"
-                        size="small"
-                        @click="openLinkDialogForRow(getDetailRow(row))"
-                      >
-                        关联已有项目
-                      </el-button>
-                    </template>
+                    <span v-else class="detail-value">未关联</span>
                   </div>
                 </el-descriptions-item>
                 <el-descriptions-item v-if="getDetailRow(row).failure_reason" label="未成交原因" :span="2">{{ failureReasonText(getDetailRow(row).failure_reason) }}</el-descriptions-item>
@@ -391,16 +370,6 @@
             >
               {{ row.linked_project_order_no || '查看项目' }}
             </el-button>
-            <el-button
-              v-else-if="canWrite && !deleteMode && isSupportedProjectType(row.consultation_type)"
-              link
-              type="primary"
-              size="small"
-              class="linked-project-bind-btn"
-              @click.stop="openLinkDialogForRow(row)"
-            >
-              关联已有项目
-            </el-button>
             <span v-else>-</span>
           </template>
           <span v-else>{{ row[column.key] ?? '-' }}</span>
@@ -445,10 +414,65 @@
           placeholder="搜索字段，如客户交稿时间"
           @select="handleLocateConsultationField"
           @clear="clearFieldSearch"
-        />
+        >
+          <template v-if="isSupportedProjectType(form.consultation_type)" #tools>
+            <el-dropdown
+              v-if="currentFormLinkedProject"
+              trigger="click"
+              @command="handleFormProjectLinkCommand"
+            >
+              <el-button
+                :loading="linkingConsultationId === form.id"
+                class="consultation-header-link-btn is-linked"
+                :title="`已关联项目 ${currentFormLinkedProject.linked_project_order_no || ''}${currentFormLinkedProject.linked_project_name ? ` · ${currentFormLinkedProject.linked_project_name}` : ''}`"
+              >
+                <span class="header-link-dot header-link-dot--linked" />
+                <span>{{ currentFormLinkedProject.linked_project_order_no || '已关联项目' }}</span>
+                <span class="header-link-caret">▾</span>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="open">查看关联项目</el-dropdown-item>
+                  <el-dropdown-item command="unlink" divided class="dropdown-item-danger">解除关联</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-dropdown
+              v-else-if="pendingLinkProject"
+              trigger="click"
+              @command="handleFormProjectLinkCommand"
+            >
+              <el-button
+                class="consultation-header-link-btn is-pending"
+                :title="`保存后将自动设为已确认并关联 ${pendingLinkProject.order_no}`"
+              >
+                <span class="header-link-dot header-link-dot--pending" />
+                <span>待关联 · {{ pendingLinkProject.order_no }}</span>
+                <span class="header-link-caret">▾</span>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="backfill">回填项目基础信息</el-dropdown-item>
+                  <el-dropdown-item command="change">更换关联项目</el-dropdown-item>
+                  <el-dropdown-item command="clear" divided>取消选择</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button
+              v-else
+              class="consultation-header-link-btn is-unlinked"
+              title="如已在对应板块提前新建项目，可直接关联，避免重复建单"
+              @click="openLinkDialogForForm"
+            >
+              <span class="header-link-dot header-link-dot--pending" />
+              <span>关联已有项目</span>
+            </el-button>
+          </template>
+        </DialogFieldSearchHeader>
       </template>
+      <template #header-meta><el-button link @click="formRef?.openNumberHistory()">编号删除记录</el-button></template>
       <div ref="consultationEditorRef" v-loading="editorLoading" class="consultation-editor">
-      <AppForm number-scope="consultation" number-field="consultation_code" :number-active="dialogVisible && dialogTitle === '新增咨询' && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
+      <AppForm :show-number-actions="false" number-scope="consultation" number-field="consultation_code" :number-active="dialogVisible && dialogTitle === '新增咨询' && !form.id"  ref="formRef" :model="form" :rules="rules" label-width="120px">
         <el-form-item label="咨询编号"><ReadonlyField :model-value="form.consultation_code" source="auto" :placeholder="form.id ? '咨询编号未登记' : '正在占用编号'" /></el-form-item>
         <section v-if="isSimpleConsultationType(form.consultation_type)" class="form-section consultation-form-section consultation-form-section--primary simple-consultation-form">
           <div class="consultation-form-section__header">
@@ -614,62 +638,6 @@
             show-icon
             :closable="false"
           />
-
-          <div
-            v-if="isSupportedProjectType(form.consultation_type)"
-            class="consultation-existing-link-banner"
-            data-dialog-field-search-label="关联已有项目"
-            data-dialog-field-search-aliases="关联项目 绑定项目 补录关联"
-          >
-            <template v-if="currentFormLinkedProject">
-              <div class="consultation-existing-link-banner__info">
-                <el-tag type="success" size="small" effect="plain">已关联项目</el-tag>
-                <el-button link type="primary" @click="openLinkedProject(currentFormLinkedProject)">
-                  {{ currentFormLinkedProject.linked_project_order_no || '查看项目' }}
-                </el-button>
-                <span v-if="currentFormLinkedProject.linked_project_name" class="consultation-existing-link-banner__name">
-                  {{ currentFormLinkedProject.linked_project_name }}
-                </span>
-              </div>
-              <div class="consultation-existing-link-banner__actions">
-                <el-button link type="primary" size="small" @click="openLinkedProject(currentFormLinkedProject)">打开项目</el-button>
-                <el-button
-                  link
-                  type="danger"
-                  size="small"
-                  :loading="linkingConsultationId === form.id"
-                  @click="handleUnlinkProject(currentFormLinkedProject)"
-                >
-                  解除关联
-                </el-button>
-              </div>
-            </template>
-            <template v-else-if="pendingLinkProject">
-              <div class="consultation-existing-link-banner__info">
-                <el-tag type="warning" size="small" effect="plain">保存后关联</el-tag>
-                <strong>{{ pendingLinkProject.order_no }}</strong>
-                <span v-if="pendingLinkProject.project_name" class="consultation-existing-link-banner__name">
-                  {{ pendingLinkProject.project_name }}
-                </span>
-                <span class="consultation-existing-link-banner__hint">保存时将自动设为已确认并绑定该项目，不重复建单</span>
-              </div>
-              <div class="consultation-existing-link-banner__actions">
-                <el-button link type="primary" size="small" @click="applyProjectBackfill(pendingLinkProject)">回填基础信息</el-button>
-                <el-button link type="primary" size="small" @click="openLinkDialogForForm">更换项目</el-button>
-                <el-button link type="info" size="small" @click="pendingLinkProject = null">取消选择</el-button>
-              </div>
-            </template>
-            <template v-else>
-              <div class="consultation-existing-link-banner__info">
-                <span class="consultation-existing-link-banner__hint">
-                  已在对应板块提前建好了项目？可直接关联已有项目，自动同步状态且避免重复建单。
-                </span>
-              </div>
-              <div class="consultation-existing-link-banner__actions">
-                <el-button type="primary" plain size="small" @click="openLinkDialogForForm">关联已有项目</el-button>
-              </div>
-            </template>
-          </div>
 
           <div
             v-if="isCoreFieldsRequiredProjectType(form.consultation_type)"
@@ -1748,7 +1716,6 @@ const defaultVisibleColumnKeys = [
   'customer_service_id',
   'consultation_method',
   'consultation_type',
-  'linked_project_order_no',
 ]
 const legacyDefaultVisibleColumnKeysList = [
   [
@@ -1772,6 +1739,7 @@ const legacyDefaultVisibleColumnKeysList = [
     'customer_service_id',
     'consultation_method',
     'consultation_type',
+    'linked_project_order_no',
   ],
 ]
 
@@ -2271,6 +2239,14 @@ const openLinkedProject = async (row) => {
   if (!row?.linked_project_id) return
   const targetType = row.linked_project_type || row.consultation_type
   await routeToProjectBoard(targetType, row.linked_project_id)
+}
+
+const handleFormProjectLinkCommand = (command) => {
+  if (command === 'open' && currentFormLinkedProject.value) return openLinkedProject(currentFormLinkedProject.value)
+  if (command === 'unlink' && currentFormLinkedProject.value) return handleUnlinkProject(currentFormLinkedProject.value)
+  if (command === 'backfill' && pendingLinkProject.value) return applyProjectBackfill(pendingLinkProject.value)
+  if (command === 'change') return openLinkDialogForForm()
+  if (command === 'clear') pendingLinkProject.value = null
 }
 
 const extractLinkErrorDetail = (error) => {
@@ -4543,15 +4519,19 @@ onBeforeUnmount(() => {
 :global(.consultation-dialog .el-dialog__header) {
   flex: none;
   margin-right: 0;
-  padding: 18px 24px;
+  padding: 12px 20px 8px;
   border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+:global(.consultation-dialog .app-window-header-meta) {
+  margin-top: 4px;
 }
 
 :global(.consultation-dialog .el-dialog__body) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px 4px;
+  padding: 12px 20px 4px;
 }
 
 :global(.consultation-dialog .el-dialog__footer) {
@@ -4637,42 +4617,53 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.consultation-existing-link-banner {
-  display: flex;
+.consultation-header-link-btn {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
+  gap: 6px;
 }
 
-.consultation-existing-link-banner__info {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 13px;
-  color: #334155;
+.consultation-header-link-btn.is-linked {
+  color: #0f766e;
+  border-color: #99f6e4;
+  background-color: #f0fdfa;
 }
 
-.consultation-existing-link-banner__name {
-  color: #475569;
+.consultation-header-link-btn.is-linked:hover {
+  color: #115e59;
+  border-color: #5eead4;
+  background-color: #ccfbf1;
 }
 
-.consultation-existing-link-banner__hint {
-  color: #64748b;
-  font-size: 12px;
+.consultation-header-link-btn.is-pending {
+  color: #b45309;
+  border-color: #fde68a;
+  background-color: #fffbeb;
 }
 
-.consultation-existing-link-banner__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.header-link-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
+}
+
+.header-link-dot--linked {
+  background-color: #10b981;
+}
+
+.header-link-dot--pending {
+  background-color: #f59e0b;
+}
+
+.header-link-caret {
+  font-size: 11px;
+  opacity: 0.7;
+  margin-left: 1px;
+}
+
+:deep(.dropdown-item-danger) {
+  color: var(--el-color-danger);
 }
 
 .confirmation-mode-switch {
