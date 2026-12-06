@@ -444,6 +444,9 @@ app.include_router(leave.router)
 app.include_router(consultations.router)
 from routers.customer_source_analysis import router as customer_source_analysis_router
 app.include_router(customer_source_analysis_router)
+# 固定账户路径须先于 /finance/{finance_id} 注册，避免被当作 UUID 校验。
+from finance_account_profiles import router as finance_account_profiles_router
+app.include_router(finance_account_profiles_router)
 app.include_router(finance.router)
 app.include_router(sub_orders.router)
 app.include_router(notifications.router)
@@ -2342,5 +2345,3 @@ from finance_delegated_invoice import router as finance_delegated_invoice_router
 app.include_router(finance_delegated_invoice_router)
 from business_options import router as business_options_router
 app.include_router(business_options_router)
-from finance_account_profiles import router as finance_account_profiles_router
-app.include_router(finance_account_profiles_router)

@@ -25,6 +25,22 @@ def data(**extra):
     return dict(revision=0,bank_name='隔离银行',account_name='隔离账户',account_number='DEMO-ONLY',notes='隔离备注',attachments=[{'name':'demo.txt','content':b64encode(b'test-only').decode()}],**extra)
 
 
+@pytest.mark.parametrize('path,endpoint',[
+    ('/finance/collection-accounts', accounts.overview),
+    ('/finance/collection-accounts/statement-options', accounts.statement_options),
+])
+def test_application_routes_collection_accounts_before_finance_uuid(path,endpoint):
+    import main  # 仅检查真实应用路由，不启动服务或访问业务库。
+    from starlette.routing import Match
+    scope={'type':'http','path':path,'method':'GET','root_path':''}
+    route=next(route for route in main.app.routes if route.matches(scope)[0]==Match.FULL)
+    # FastAPI 新版保留 IncludedRouter，旧版直接展开 APIRoute。
+    if hasattr(route,'original_router'):
+        assert route.original_router is accounts.router
+        route=next(item for item in accounts.router.routes if item.matches(scope)[0]==Match.FULL)
+    assert route.endpoint is endpoint
+
+
 def test_overview_three_companies_seven_personal_no_private_fields(workspace):
     http,db,*_=workspace
     result=http.get('/finance/collection-accounts').json()
