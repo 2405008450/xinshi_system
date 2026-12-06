@@ -15,6 +15,38 @@ def client(db, name):
     return row
 
 
+@pytest.mark.parametrize('module',MODELS)
+def test_default_dual_tax_totals_completeness_and_details_share_one_finance_load(environment,module,monkeypatch):
+    import project_statistics_finance
+    db,_=environment;c=client(db,'双口径')
+    add(db,module,c,date(2026,11,1),suffix='001')
+    add(db,module,c,date(2026,11,1),suffix='002')
+    db.commit();calls=[]
+    def attach(session,kind,selected):
+        calls.append(kind)
+        for row in selected:
+            row['finance']={'totals_incl_tax':{'CNY':'120.00'},'totals_excl_tax':{'CNY':'100.00'} if row['order_no'].endswith('001') else {}}
+    monkeypatch.setattr(project_statistics_finance,'attach_finance',attach)
+    result=report(db,module,start=date(2026,11,1),end=date(2026,11,30))
+    assert result['tax_basis']=='both' and calls==[module]
+    assert result['tax_summaries']['incl_tax']['amounts'][0]['total_amount']=='240.00'
+    assert result['tax_summaries']['excl_tax']['amounts'][0]['average_amount']=='100.00'
+    customer=result['customers'][0];period=result['periods'][0]
+    for row in (customer,period):
+        assert row['converted_incl_tax']['total_amount']=='240.00'
+        assert row['converted_incl_tax']['average_amount']=='120.00'
+        assert row['converted_excl_tax']['total_amount']=='100.00'
+        assert row['amounts_incl_tax'][0]['total_amount']=='240.00'
+        assert row['amounts_incl_tax'][0]['average_amount']=='120.00'
+        assert row['amounts_excl_tax'][0]['total_amount']=='100.00'
+        assert row['amounts_excl_tax'][0]['average_amount']=='100.00'
+    assert customer['missing_amount_orders_incl_tax']==0
+    assert customer['missing_amount_orders_excl_tax']==1
+    order=next(order for order in customer['orders'] if order['order_no'].endswith('002'))
+    assert order['amounts_excl_tax']=={} and order['amounts_incl_tax']=={'CNY':'120.00'}
+    assert order['amount_complete_incl_tax'] and not order['amount_complete_excl_tax']
+
+
 def add(db, module, c, day, *, suffix='001', **values):
     model,prefix=MODELS[module]
     if module=='translation' and 'customer_consultation_time' in values:values['customer_reception_time']=values.pop('customer_consultation_time')

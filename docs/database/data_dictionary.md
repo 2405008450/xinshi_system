@@ -3495,3 +3495,11 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 默认按四类母项目当前登记客户经理计数；笔译已迁移标注项目及标注下级子订单不重复计数，历史未绑定ID的姓名仅在唯一匹配账号时归并。并列最多人员共同列为默认主负责人。子客户独立统计，其有效负责人自动汇入母客户；母客户的手动名单只控制直属部分，不覆盖子客户名单。
 
 财务经理筛选按有效主负责关系查客户或子客户范围，母客户任一负责人可查该母客户全部项目，项目自身登记经理保持原样。主负责人调整不改项目；交接只转交明确勾选、仍未结束且原登记经理匹配的项目，与主负责人历史在一个事务保存。项目变更沿用各模块既有经理历史。新表幂等创建脚本 `tools/apply_client_primary_manager_migration.py`，启动仍不自动迁移。
+
+### 全局人民币汇率（2026-12-06）
+
+`currency_rate_settings`：id（integer，固定1）、rates（JSON，ISO货币代码对应name/rate/reference_date/source/manual；rate为十进制字符串，含义为1单位外币兑人民币）、revision（integer，全局乐观锁版本）、updated_at（timestamptz）、updated_by（uuid，可空系统初始化）、updated_by_name（varchar255，操作人快照）。
+
+`currency_rate_audit`：id（uuid主键）、revision（integer唯一）、changes（JSON，逐币种currency/before/after完整快照）、reason（varchar500，修改原因）、actor_id（uuid，可空系统初始化）、actor_name（varchar255）、created_at（timestamptz，带时间索引）。不覆盖历史记录；汇率与审计同事务保存，版本冲突拒绝覆盖，人民币固定为1，无变更不新增记录。
+
+初始化脚本 `tools/apply_currency_rates_migration.py` 仅创建上述两张新表及首次参考值，不覆盖已有设置；启动自动迁移保持关闭。初值来源为2026-12-04国家外汇管理局中间价、BRL/IDR为2026-12-06中国银行中行折算价，均已换算成1单位外币。四类母项目统计读取同一版本汇率，用Decimal逐单折合人民币，再换算用户选定币种；混合币种同一母订单只计一单，单均排除计价不完整订单；缺失汇率时明确标记，不能静默遗漏该币种金额。原币单据、价格和历史记录不改写。

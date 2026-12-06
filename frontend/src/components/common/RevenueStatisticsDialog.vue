@@ -85,7 +85,8 @@
                 <StatisticsOrderDetails v-else-if="column.key==='order_count'" :orders="row.orders||[]" :label="value" :show-money="false"/>
                 <el-button v-else-if="column.key==='operation'" link type="primary" @click="trackClient(row.key)">跟踪</el-button><span v-else>{{value}}</span>
               </template></StatisticsTable>
-              <StatisticsCustomerCharts :rows="rankingFiltered"/>
+              <section class="revenue-tax-data"><h3>含税/不含税</h3><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，不改变上方客户选择的营收统计口径。</p><StatisticsTaxOverview :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/></section>
+              <details :key="taxChartKey" class="revenue-distribution"><summary>客户分布饼图（展开查看）</summary><StatisticsCustomerCharts :rows="rankingFiltered"/></details>
             </el-tab-pane>
             <el-tab-pane label="周期趋势／客户跟踪" name="trend" lazy>
               <AppForm data-auto-draft="off" :model="filters" inline><el-form-item label="跟踪客户"><el-select v-model="focusClient" filterable clearable placeholder="全部客户汇总" style="width:320px;max-width:100%" @change="load"><el-option v-for="item in data.client_options" :key="item.key" :label="item.name" :value="item.key" /></el-select></el-form-item></AppForm>
@@ -120,6 +121,7 @@ import AdvancedFilterPopover from './AdvancedFilterPopover.vue'
 import StatisticsTable from './StatisticsTable.vue'
 import StatisticsOrderDetails from './StatisticsOrderDetails.vue'
 import StatisticsCustomerCharts from './StatisticsCustomerCharts.vue'
+import StatisticsTaxOverview from './StatisticsTaxOverview.vue'
 import AppForm from './AppForm.vue'
 import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import RevenueOrderDetails from './RevenueOrderDetails.vue'
@@ -129,7 +131,7 @@ defineEmits(['update:modelValue'])
 const body=ref(),{fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',label:'笔译'},{value:'interpretation',label:'口译'},{value:'annotation',label:'标注'},{value:'recruitment',label:'招聘'}]
 const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'ALL',paymentStatus:'all',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
-const response=ref(null),activeCurrency=ref('')
+const response=ref(null),activeCurrency=ref(''),taxChartRevision=ref(0)
 const currencyReports=computed(()=>response.value?.currency_reports||[])
 const data=computed(()=>currencyReports.value.length?(currencyReports.value.find(item=>item.currency===activeCurrency.value)||currencyReports.value[0]):response.value)
 function changeCurrencyReport(){if(page.value!==1){page.value=1;void load()}else orderDetailQuery.value={...orderDetailQuery.value,currency:data.value?.currency}}
@@ -138,6 +140,7 @@ useFilterSession("components/common/RevenueStatisticsDialog.vue", { filters, pag
 
 const displayedPeriod = ref('month')
 const rankingFiltered=ref([])
+const taxChartKey=computed(()=>`${taxChartRevision.value}:${data.value?.currency||''}`)
 const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'basis',label:'统计口径',width:170,format:row=>revenueBases.find(item=>item.value===row.basis)?.label||row.basis},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
 
 const orderDetailQuery = ref({})
@@ -185,6 +188,7 @@ async function load() {
       orderDetailQuery.value = detailQuery
     }
     response.value = result
+    taxChartRevision.value++
   } catch (e) {
     if (current === sequence && e.code !== 'ERR_CANCELED') {
       error.value = getLocalizedErrorMessage(e, '营收统计加载失败')
@@ -242,6 +246,7 @@ usePrimaryManagerRefresh(search,()=>props.modelValue)
 <style scoped>
 :global(.revenue-missing-popover){max-width:calc(100vw - 32px)}
 .revenue-shortcut-section>summary{width:fit-content;cursor:pointer;font-size:13px;color:var(--el-text-color-regular)}
+.revenue-distribution{margin-top:16px}.revenue-distribution>summary{cursor:pointer;font-size:14px;color:var(--el-text-color-regular)}.revenue-tax-data{margin-top:20px}.revenue-tax-data>h3{font-size:16px;margin-bottom:8px}
 .revenue-shortcuts .el-button[aria-pressed="true"]{background:#000;border-color:#000;color:#fff}
 .revenue-shortcuts .revenue-amount-shortcut { height: auto; padding: 8px 12px; }
 .revenue-amount-shortcut-content { display: grid; gap: 4px; line-height: 1.3; text-align: left; }

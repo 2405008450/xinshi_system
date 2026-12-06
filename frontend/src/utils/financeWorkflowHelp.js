@@ -1,3 +1,5 @@
+import {statisticsDualTaxHelp} from './statisticsDualTaxHelp.js'
+import {currencyRateHelp} from './currencyRateHelp.js'
 import {financeSubjectHelp} from './dec02AfternoonHelp.js'
 import {financeAlignedHelp} from './financeAlignedHelp.js'
 import {recruitmentSalaryHelpSection} from './nov30HelpContent.js'
@@ -114,6 +116,8 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+  currencyRateHelp,
+  statisticsDualTaxHelp,
   morningFinanceHelp,
   collapsibleHintsHelp,
   filterSessionHelp,
@@ -269,7 +273,7 @@ export const financeWorkflowSections = [
   ],shot:'overview'},
   {id:'business-statistics',title:'数据统计：订单数量、新老客户与单均金额',paragraphs:[
     '入口在笔译项目管理列表标题区、导出左侧。可选择每天、每周、每月，以及本周、上周、本月、上月；客户搜索支持全称、简称、编号和多关键词。',
-    '周期概览展示客户数、订单数、新老客户数量及占比、新老客户订单数及占比。客户明细按周期列出每个客户的订单数、订单占比、总金额和单均金额。高级筛选可选订单号日期或客户接单时间，以及不含税或含税金额。缺少所选日期时回退到创建日期，时间统一为UTC+8。',
+    '周期概览展示客户数、订单数、新老客户数量及占比、新老客户订单数及占比。客户明细按周期列出每个客户的订单数、订单占比、总金额和单均金额。默认同时显示含税与不含税金额，高级筛选仍可单独查看一种税价。含税/不含税页签分别展示金额、单均和填写情况，展开饼图后点击可查看对应订单。项目状态和周期概览的饼图直接显示，其他选项卡的饼图默认折叠。高级筛选可选订单号日期或客户接单时间。缺少所选日期时回退到创建日期，时间统一为UTC+8。',
     '每个母订单计一单；各级子订单的金额向上累计，不把父级和下级重复相加。统计包含全部已保存项目状态，未保存的表单内容不会纳入。',
     '新客户按全部历史笔译订单中的首次下单判断：首次落在该日／自然周／自然月即为该周期新客户；以前已有订单就是老客户。自然周为周一至周日。客户数量占比按本周期有订单的已关联客户计算，订单占比以本周期全部母订单计算；未关联客户订单单列。筛选客户后，占比以筛选结果为范围。',
     '总金额沿用价格与付款的实际计算和调整结果，各币种单独小计。单均金额＝该币种金额完整的母订单总金额÷对应订单数；未计价或部分缺失的订单不按零参与平均。总金额可包含部分已登记金额，需结合“金额未登记／部分待补订单”检查。',

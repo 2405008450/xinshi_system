@@ -78,6 +78,6 @@ def leaves(node):
     for child in node.get('children',[]):yield from leaves(child)
 
 
-def report(db,*,start,end,granularity='month',date_basis='order',tax_basis='excl_tax',client_keyword=''):
+def report(db,*,start,end,granularity='month',date_basis='order',tax_basis='both',client_keyword=''):
     from project_statistics import report as unified_report
     return unified_report(db,'translation',start=start,end=end,granularity=granularity,date_basis=date_basis,tax_basis=tax_basis,client_keyword=client_keyword)

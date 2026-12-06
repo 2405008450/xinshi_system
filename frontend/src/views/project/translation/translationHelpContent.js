@@ -1,3 +1,5 @@
+import {statisticsDualTaxHelp} from '../../../utils/statisticsDualTaxHelp.js'
+import {currencyRateHelp} from '../../../utils/currencyRateHelp.js'
 import { customerManagementAccess, customerManagementHelpSections } from '@/utils/customerManagementHelp'
 import {consultationTranslationHelp,translationMotherHelp} from '@/utils/dec01HelpContent'
 import {collapsibleHintsHelp} from '@/utils/collapsibleHintsHelp'
@@ -10,6 +12,8 @@ import {windowGeometryHelp} from '@/utils/windowGeometryHelp'
 export const translationHelpUpdatedAt = '2026-12-03'
 
 export const translationHelpSections = [
+  currencyRateHelp,
+  statisticsDualTaxHelp,
   collapsibleHintsHelp,
   filterSessionHelp,
   projectDateHelp,
@@ -103,7 +107,7 @@ export const translationHelpSections = [
   },
   {
     id:'business-statistics',group:'统计、价格与单据',title:'数据统计：客户数量、订单与金额',
-    steps:['在笔译项目管理列表标题处点击“数据统计”（位于导出左侧）。','选择统计日期及每天、每周或每月；可用本周、上周、本月、上月快捷键。输入客户全称、简称或编号可筛选客户。','在“周期概览”查看订单数、客户数、新老客户数量和占比，以及新老客户订单数及占比。','在“客户明细”查看每个周期、每个客户的订单数、总金额和单均金额；高级筛选可切换日期依据及含税／不含税口径。'],
+    steps:['在笔译项目管理列表标题处点击“数据统计”（位于导出左侧）。','选择统计日期及每天、每周或每月；可用本周、上周、本月、上月快捷键。输入客户全称、简称或编号可筛选客户。','在“周期概览”查看订单数、客户数、新老客户数量和占比，以及新老客户订单数及占比。','在“客户明细”查看每个周期、每个客户的订单数、总金额和单均金额；默认同时显示含税、不含税；高级筛选可切换为单独口径。新增“含税/不含税”选项卡查看两侧金额、单均及填写情况，展开饼图后点击查看订单。项目状态和周期概览的饼图直接显示，其他选项卡的饼图默认折叠。'],
     paragraphs:['订单量按已保存的母订单计数，子订单只参与逐级金额汇总，不重复计单。默认按订单号中的日期统计；也可按客户接单时间，缺少所选日期时回退到创建日期。统计包含全部项目状态。','新客户是该自然日／周／月首次产生笔译订单的客户，以全部历史笔译订单判断；老客户是在更早周期已有订单的客户。周一至周日为一周。客户占比按本周期有订单的已关联客户数计算；订单占比按本周期全部母订单数计算。未关联客户的订单单列。筛选客户后，占比在筛选结果内计算。','金额沿用价格与付款的计算和调整结果，各币种分别汇总。总金额只累计已登记金额；单均金额只采用该币种金额完整的订单，未计价或部分待补的订单不按零元参与平均。此金额不等于已收款或未收余额。'],
     image:{src:'/help/translation/statistics-report.png',alt:'数据统计周期概览中的新老客户及订单金额',caption:'测试示例：数量占比与金额统计使用不同口径，请结合说明查看。'}
   },

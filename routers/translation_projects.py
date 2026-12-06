@@ -185,7 +185,7 @@ def translation_statistics_endpoint(
     start: date, end: date,
     granularity: Literal['day','week','month']='month',
     date_basis: Literal['order','reception']='order',
-    tax_basis: Literal['excl_tax','incl_tax']='excl_tax',
+    tax_basis: Literal['both','excl_tax','incl_tax']='both',
     client_keyword: str=Query('',max_length=255),
     db: Session=Depends(get_db),
 ):

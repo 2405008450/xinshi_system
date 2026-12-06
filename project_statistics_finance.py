@@ -8,7 +8,7 @@ def attach_finance(db,module,selected):
  if module=='translation':
   from models import TranslationProject as Project,TranslationSubOrder as Child
   from sqlalchemy.orm import joinedload,selectinload
-  from translation_customer_finance import tree
+  from translation_customer_finance import tree,attach_customer_price_defaults
   from translation_document_requirements import load_order_pricing_modes
   import sub_client_finance
   import crud
@@ -18,6 +18,8 @@ def attach_finance(db,module,selected):
   load_order_pricing_modes(db,projects)
   sub_client_finance.load(db,{project.sub_client_id for project in projects if project.sub_client_id})
   crud._attach_word_count_matrices(db,projects=projects)
+  # 与财务树使用同一组有效参考价，避免自动计价订单被统计为金额未登记。
+  attach_customer_price_defaults(db,projects)
   metadata={str(item['id']):item for item in selected}
   for project in projects:
    project.client_name=metadata[str(project.id)]['client_name'];project.client_short_name=metadata[str(project.id)]['client_short_name']
@@ -47,10 +49,18 @@ def attach_finance(db,module,selected):
    item['finance']=finance.totals(payload)
 
 def attach_order_details(result,selected,bounds,basis):
+ from translation_statistics import leaves
  groups={}
  for item in selected:
   key=(bounds(item['day'])[0].isoformat(),item['client_key'])
   amounts=item['finance'].get('totals_'+basis,{})
-  groups.setdefault(key,[]).append(dict(id=str(item['id']),client_id=item['client_key'],client_name=item['client_name'],client_short_name=item['client_short_name'],cohort=item.get('cohort'),order_no=item['order_no'],project_name=item['project_name'],order_date=item['day'].isoformat(),status=item.get('status',''),amounts=amounts,amount_complete=bool(amounts) and not item.get('incomplete',False)))
+  order=dict(id=str(item['id']),client_id=item['client_key'],client_name=item['client_name'],client_short_name=item['client_short_name'],cohort=item.get('cohort'),order_no=item['order_no'],project_name=item['project_name'],order_date=item['day'].isoformat(),status=item.get('status',''),amounts=amounts)
+  for tax in ('excl_tax','incl_tax'):
+   values=item['finance'].get('totals_'+tax,{})
+   incomplete=item.get('incomplete_'+tax,not values or any(not leaf.get('totals_'+tax) for leaf in leaves(item['finance'])))
+   order['amounts_'+tax]=values
+   order['amount_complete_'+tax]=bool(values) and not incomplete
+  order['amount_complete']=order['amount_complete_'+basis]
+  groups.setdefault(key,[]).append(order)
  for row in result['customers']:row['orders']=groups.get((row['period_start'],row['client_id']),[])
  for row in result['periods']:row['orders']=[order for (period,_),orders in groups.items() if period==row['period_start'] for order in orders]

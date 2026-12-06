@@ -158,6 +158,38 @@ def amount_in_range(amount, minimum, maximum):
     return (minimum is None or amount >= minimum) and (maximum is None or amount <= maximum)
 
 
+def tax_breakdown(entries, keys, start, end, currency):
+    """复用已取回的财务金额；双税价不再查询项目或完整趋势。"""
+    orders=[];groups={}
+    for index,entry in enumerate(entries):
+        if entry['key'] not in keys or not start<=entry['day']<end:continue
+        known=set().union(*(set(entry.get(field,{}) or {}) for field in FIELDS.values()))
+        if known and currency not in known:continue
+        order=dict(id=entry.get('id') or f"{entry.get('module','project')}:{index}",module=entry.get('module'),
+                   client_id=entry['client_id'],client_name=entry['client_name'],client_short_name=entry['client_short_name'],
+                   order_no=entry.get('order_no') or '未登记订单号',project_name=entry.get('project_name') or '-',
+                   order_date=entry['day'].isoformat() if entry['day']!=date.min else None)
+        for basis in ('incl_tax','excl_tax'):
+            field='totals_'+basis;values=entry.get(field) or {}
+            amounts={currency:money(Decimal(str(values[currency])))} if currency in values else {}
+            complete=bool(amounts) and field not in entry.get('incomplete_fields',[])
+            order['amounts_'+basis]=amounts;order['amount_complete_'+basis]=complete
+            item=groups.setdefault((entry['key'],basis),dict(total=ZERO,complete_total=ZERO,priced=0,complete=0))
+            if amounts:
+                value=Decimal(amounts[currency]);item['total']+=value;item['priced']+=1
+                if complete:item['complete_total']+=value;item['complete']+=1
+        orders.append(order)
+    def amount_row(items):
+        total=sum((item['total'] for item in items),ZERO)
+        complete=sum(item['complete'] for item in items);priced=sum(item['priced'] for item in items)
+        complete_total=sum((item['complete_total'] for item in items),ZERO)
+        return [dict(currency=currency,total_amount=money(total),average_amount=money(complete_total/complete) if complete else None,
+                     complete_order_count=complete,priced_order_count=priced)] if priced else []
+    summaries={basis:{'amounts':amount_row([item for (key,tax),item in groups.items() if tax==basis])} for basis in ('incl_tax','excl_tax')}
+    clients={key:{basis:amount_row([groups[(key,basis)]]) if (key,basis) in groups else [] for basis in ('incl_tax','excl_tax')} for key in keys}
+    return orders,summaries,clients
+
+
 def project_type_totals(entries, start, end, currency, modes):
     summaries = {module: {'clients': set(), 'orders': 0, 'amount': ZERO} for module in PROJECT_TYPES}
     for entry in entries:
@@ -221,6 +253,9 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
             and (rank_max is None or row['rank'] <= rank_max)
             and amount_in_range(amount, amount_min, amount_max)]
     page = rows[skip:skip + limit]
+    tax_orders,tax_summaries,tax_clients=tax_breakdown(entries,{row['key'] for row in rows},start,shift(start,period,1),currency)
+    for row in rows:
+        for basis,amounts in tax_clients[row['key']].items():row['amounts_'+basis]=amounts
     for row in page:
         row['missing_orders'] = sorted(groups[0].get(row['key'], {}).get('missing_orders', []),
                                        key=lambda item: item['order_no'])
@@ -243,6 +278,7 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
             'yoy': comparison(overall, value(groups[2])), 'customers': sum(row['projects'] > 0 for row in groups[0].values()),
             'missing': sum(row['missing'] for row in groups[0].values())},
             'items': page, 'distribution_rows':rows, 'total': len(rows), 'ranked_customers': ranked_count,
+            'tax_orders':tax_orders,'tax_summaries':tax_summaries,
             'amount_shortcuts': amount_shortcuts, 'amount_shortcut_total': len(matching_rows),
             'filtered_amount': money(sum((Decimal(row['amount']) for row in rows), ZERO)),
             'timeline': timeline, 'trend_included':include_trend, 'focus_client': focus_client,
@@ -391,7 +427,7 @@ def other_entries(db, module, client_id, fields, earliest, end, detail_key=None,
                     from business_finance import context as business_context
                     value=value or business_context(db,module,project,stored=record)
                     if value.get('billed_by_parent'):continue
-                entry = dict(key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
+                entry = dict(id=f'{module}:{project.id}',key=uid or 'unlinked:' + str(project.id), client_id=uid, module=module,
                                     client_name=(client.client_name or client.client_short_name) if client else '未关联客户',
                                     client_short_name=(client.client_short_name or '') if client else '',
                                     day=dates[project.id], order_no=project.order_no or '未登记订单号', project_name=project.project_name,
@@ -487,6 +523,13 @@ def translation_missing_orders(node, field):
     return [{'order_no':node['order_no'] or '未登记订单号', 'project_name':node['project_name'], 'reasons':reasons}]
 
 
+def translation_tax_incomplete(node, field):
+    if not node.get(field):return True
+    tax=field.removeprefix('totals_')
+    if tax in (node.get('total_adjustment') or {}):return False
+    return not node.get('direct_pricing') and any(translation_tax_incomplete(child,field) for child in node.get('children',[]))
+
+
 @router.get('', dependencies=[Depends(require_module_access('projects:read', 'projects:write'))])
 def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month', anchor: date | None = None,
             currency: str = Query('CNY', pattern=r'^[A-Z]{3}$'), client_basis: str = Query('{}', max_length=100000),
@@ -580,11 +623,12 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             uid = str(parent.id) if parent else None
             field = FIELDS[modes.get(uid, 'billing')]
             missing = translation_missing_orders(node, field)
-            entry = {'key': uid or 'unlinked:' + str(project.id), 'client_id': uid, 'module': 'translation',
+            entry = {'id':f'translation:{project.id}','key': uid or 'unlinked:' + str(project.id), 'client_id': uid, 'module': 'translation',
                      'client_name': parent.client_name if parent else '未关联客户（未关联）',
                      'client_short_name': parent.client_short_name or '' if parent else '', 'day': dates[project.id],
                      'order_no': node['order_no'] or '未登记订单号', 'project_name': node['project_name'],
                      'missing_orders': missing,
+                     'incomplete_fields':[name for name in ('totals_incl_tax','totals_excl_tax') if translation_tax_incomplete(node,name)],
                      **{field: node.get(field) or {} for field in FIELDS.values()}}
             if not missing and not any(entry[field] for field in FIELDS.values()):
                 entry['priced_currencies'] = set(translation_priced_currencies(node))

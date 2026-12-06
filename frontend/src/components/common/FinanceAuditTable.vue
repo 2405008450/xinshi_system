@@ -1,5 +1,5 @@
 <template>
-  <el-table :data="rows" row-key="id" border max-height="560" class="finance-audit-table" :span-method="span" @sort-change="emit('sort',$event)" :row-class-name="({row})=>row.customerStart?'audit-customer-start':'audit-customer-continuation'">
+  <el-table :data="rows" row-key="id" border max-height="560" class="finance-audit-table" :span-method="span" :cell-style="cellBorder" @sort-change="emit('sort',$event)" :row-class-name="({row})=>row.customerStart?'audit-customer-start':'audit-customer-continuation'">
     <el-table-column type="index" label="序号" width="65" fixed="left" :index="index=>offset+index+1"/>
     <OrderedTableColumns :settings-key="settingsKey" preserve-fixed>
     <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
@@ -44,6 +44,7 @@
 <script setup>
 import {computed,reactive} from 'vue'
 import {auditNoteRows,auditCustomerSpans} from '@/utils/financeAuditRows'
+import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 import {settlementModeLabels as modes} from '@/utils/settlementModes'
 import {paymentStatusFilterOptions,paymentStatusLabels as labels} from '@/utils/paymentConfirmation'
 import {ledgerPaymentState} from '@/utils/ledgerPaymentStatus'
@@ -60,10 +61,11 @@ const get=(row,key)=>row[key]??row[key.replace(/[A-Z]/g,letter=>'_'+letter.toLow
 const money=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${value}`).join(' / ')||'待补'
 const customerSpans=computed(()=>auditCustomerSpans(props.rows))
 function span({row,rowIndex,column}){if(column.property==='customer')return [customerSpans.value[rowIndex],1];if(props.collection)return [1,1];if(column.property==='subClient')return [row.subClientSpan,1];return [1,1]}
+function cellBorder(context){return financeCustomerCellBorder(props.rows,context.rowIndex,span(context)[0])}
 function periods(row){return [...new Set(row.projects.map(project=>{const value=project.secondBillingPeriod||project.firstBillingPeriod;return value?.month?`${value.month} · ${value.number?'第'+value.number+'期':'未分账期'}`:'-'}))].join('、')}
 function statementTarget(row){const first=row.projects[0];return {...first,id:first.id,statementBoardId:row.boardId,billingMonth:row.months[0]||first.billingMonth,statementStatus:[{boardId:row.boardId,clientId:row.customerId,months:row.months}],statement_board_id:row.boardId,statementBoardClientId:row.customerId,auditStatementMode:get(row.unit,'paymentMethod')||row.unit.mode||first.paymentMethod,client_id:row.customerId,order_no:first.orderNo}}
 </script>
 <style scoped>
 .audit-projects{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:6px}.audit-projects .el-button+.el-button{margin-left:0}.audit-settlement .el-button{white-space:normal;text-align:left;line-height:1.6;height:auto}.audit-secondary{display:block;color:var(--el-text-color-secondary);font-size:12px}.audit-unbilled{color:#b45309;font-size:12px}.audit-details{max-height:560px;overflow:auto;overflow-wrap:anywhere}.audit-detail-project{margin-top:8px;overflow-wrap:anywhere}
-.finance-audit-table :deep(td.el-table__cell){border-bottom:1px dashed #cbd5e1;vertical-align:top}.finance-audit-table :deep(.audit-customer-start:not(:first-child)>td){border-top:1px solid var(--el-table-border-color)}.finance-audit-table :deep(.cell){white-space:normal;overflow-wrap:anywhere}
+.finance-audit-table :deep(td.el-table__cell){vertical-align:top}.finance-audit-table :deep(.cell){white-space:normal;overflow-wrap:anywhere}
 </style>

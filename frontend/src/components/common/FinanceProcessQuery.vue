@@ -9,7 +9,7 @@
     <el-alert v-if="error" type="error" :title="error" :closable="false"/>
     <el-alert v-if="progressError" type="warning" :title="progressError" :closable="false"/>
     <p>匹配 {{matched.length}} 个项目。<el-button link @click="filters.workload='missing';apply()">未填工作量 {{processed.filter(row=>!row.completion.workload).length}} 项</el-button><el-button link @click="filters.price='missing';apply()">未填单价 {{processed.filter(row=>!row.completion.price).length}} 项</el-button></p>
-    <el-table v-loading="loading" :data="matched.slice((page-1)*unifiedPageSize,page*unifiedPageSize)" border row-key="id">
+    <el-table v-loading="loading" :data="pageRows" :cell-style="cellBorder" @expand-change="expandRow" border row-key="id">
       <el-table-column type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(page-1)*unifiedPageSize+index+1"/>
       <el-table-column prop="order_no" label="订单号" min-width="165"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column prop="client_name" label="客户简称" min-width="180"/><el-table-column prop="manager_name" label="客户经理" min-width="120"/>
       <el-table-column label="工作量填写" width="125"><template #default="{row}"><FinanceProcessCompletionCell :module="module" :row="row" field="workload" @price="emit('price',$event)"/><FinanceWorkloadConsistencyCell :module="module" :row="row" @price="emit('price',$event)"/></template></el-table-column>
@@ -23,6 +23,7 @@
 </template>
 <script setup>
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
+import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 
 import {ref as paginationRef} from 'vue'
 const unifiedPageSize=paginationRef(20)
@@ -48,6 +49,12 @@ const advancedCount=computed(()=>advancedKeys.filter(key=>!!filters[key]).length
 const filters=reactive({manager:'scope',person:'',keyword:'',workload:'',price:'',statement:'',unitConsistency:'',statisticsConsistency:'',direction:'',quotation:'',statementRequirement:'',tax:'',months:[]}),rows=ref([]),documents=ref([]),loading=ref(false),error=ref(''),progressError=ref(''),known=ref(false),page=ref(1),keyword=ref('')
 const processed=computed(()=>normalizeFinanceProcessRows(rows.value.filter(row=>!row.billed_by_parent),props.module,row=>({...row,client_name:financeClientShortName(row),statement_required:props.module==='translation'?(row.statementRequired??row.statement_required)===true:row.payload?.settlement?.statement_required!==false,statement_known:props.module==='translation'?Array.isArray(row.statementStatus??row.statement_status):known.value,boards:props.module==='translation'?(row.statementStatus??row.statement_status??[]):documents.value.filter(board=>board.status==='active'&&board.project_ids.includes(row.billing_root_id||row.rootId||row.id))})))
 const matched=computed(()=>processed.value.filter(row=>matchesSearchFields(financeProcessSearchFields(row),keyword.value)&&(!filters.months.length||filters.months.includes(row.billing_month))&&financeWorkloadMatch(row,'units',filters.unitConsistency)&&financeWorkloadMatch(row,'statistics',filters.statisticsConsistency)&&requirementFilters.every(field=>!filters[field.key]||row.requirements[field.key]===(filters[field.key]==='filled'))&&(!filters.direction||row.directionFilled===(filters.direction==='filled'))&&(!filters.workload||row.completion.workload===(filters.workload==='filled'))&&(!filters.price||row.completion.price===(filters.price==='filled'))&&(!filters.statement||(filters.statement==='not_required'?!row.statement_required:row.statement_required&&row.statement_known&&(row.boards.length>0)===(filters.statement==='present')))))
+const pageRows=computed(()=>matched.value.slice((page.value-1)*unifiedPageSize.value,page.value*unifiedPageSize.value))
+const expandedRows=ref(new Set())
+function expandRow(row,expanded){const ids=new Set(expandedRows.value);if(expanded)ids.add(row.id);else ids.delete(row.id);expandedRows.value=ids}
+const visibleRows=computed(()=>{const result=[];function visit(row){result.push(row);if(expandedRows.value.has(row.id))for(const child of row.children||[])visit(child)}for(const row of pageRows.value)visit(row);return result})
+const rowPositions=computed(()=>new Map(visibleRows.value.map((row,index)=>[row.id,index])))
+function cellBorder({row}){return financeCustomerCellBorder(visibleRows.value,rowPositions.value.get(row.id)??0)}
 let controller,sequence=0,timer
 function apply(){keyword.value=filters.keyword;page.value=1}
 function queue(){clearTimeout(timer);if(!filters.keyword.trim())apply();else timer=setTimeout(apply,400)}

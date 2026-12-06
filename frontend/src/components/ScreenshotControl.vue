@@ -1,14 +1,16 @@
 <template>
   <div class="screenshot-control">
     <el-button text :loading="capturing" :title="`截图（${label}）`" :aria-label="`截图（${label}）`" @click="capture"><el-icon><Camera /></el-icon><span>截图</span></el-button>
-    <el-popover title="截图快捷键" trigger="click" placement="bottom-end" :width="320" @show="draft = shortcut">
-      <template #reference><el-button text aria-label="设置截图快捷键" title="设置截图快捷键"><el-icon><Setting /></el-icon></el-button></template>
+    <el-popover title="设置" trigger="click" placement="bottom-end" :width="720" :popper-style="{maxWidth:'calc(100vw - 32px)'}" @show="draft = shortcut">
+      <template #reference><el-button text aria-label="系统设置" title="设置"><el-icon><Setting /></el-icon></el-button></template>
+      <el-tabs v-model="settingsTab"><el-tab-pane label="截图快捷键" name="screenshot">
       <strong>截图快捷键</strong>
       <CollapsibleHint><p class="capture-help">点击下方输入框，再按下快捷键组合。</p></CollapsibleHint>
       <el-input :model-value="shortcutLabel(draft)" readonly aria-label="录制截图快捷键" @keydown.stop="record" />
       <CollapsibleHint><p class="capture-help">默认 Alt+A；仅在系统窗口获得焦点时生效。{{ nativeCapture ? '桌面版直接截取鼠标所在屏幕。' : '浏览器版需选择窗口或屏幕；免询问截屏请使用 Windows 桌面入口。' }}</p></CollapsibleHint>
       <el-button size="small" @click="draft = DEFAULT_SCREENSHOT_SHORTCUT">恢复默认</el-button>
       <el-button size="small" type="primary" @click="save">保存</el-button>
+      </el-tab-pane><el-tab-pane label="主要货币与人民币汇率" name="currencies" lazy><CurrencyRateSettings /></el-tab-pane></el-tabs>
     </el-popover>
   </div>
   <DraggableFormDialog v-model="preview" title="截图预览" width="min(1080px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close @closed="release">
@@ -45,11 +47,13 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ScreenshotAnnotator from '@/components/common/ScreenshotAnnotator.vue'
+import CurrencyRateSettings from '@/components/common/CurrencyRateSettings.vue'
 import { Camera, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { DEFAULT_SCREENSHOT_SHORTCUT, readScreenshotShortcut, shortcutFromEvent, shortcutLabel } from '@/utils/screenshotShortcut'
 
 const nativeCapture = typeof window.xinshiDesktop?.captureScreen === 'function'
+const settingsTab=ref('screenshot')
 const actor = () => localStorage.getItem('user_id') || localStorage.getItem('user_name') || 'anonymous'
 const shortcut = ref(readScreenshotShortcut(localStorage, actor())), draft = ref(shortcut.value)
 const label = computed(() => shortcutLabel(shortcut.value))

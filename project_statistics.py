@@ -48,7 +48,7 @@ def project_period_bounds(day, granularity, start, end):
     return period_bounds(day, granularity)
 
 
-def report(db, module, *, start, end, granularity='month', date_basis='order', client_keyword='', all_dates=False, merge_deal_statuses=False,tax_basis='excl_tax'):
+def report(db, module, *, start, end, granularity='month', date_basis='order', client_keyword='', all_dates=False, merge_deal_statuses=False,tax_basis='both'):
     if module not in MODELS or granularity not in ('day', 'week', 'month', 'quarter', 'all') or date_basis not in ('order', 'reception'):
         raise HTTPException(422, '无效的统计条件')
     if not all_dates and (start > end or (end-start).days > 1095):
@@ -91,9 +91,23 @@ def report(db, module, *, start, end, granularity='month', date_basis='order', c
     attach_finance(db,module,selected)
     for item in selected:
         item['cohort']=states.get(item['client_key'],{}).get('cohort','unknown')
-        if 'incomplete_'+tax_basis in item:item['incomplete']=item['incomplete_'+tax_basis]
-    result = summarize(selected, first_dates, start, end, granularity, tax_basis,period_bounds_fn=bounds)
-    attach_order_details(result,selected,bounds,tax_basis)
+    # 两种税价复用同一批项目和财务树，分别判断完整性，不重复查库。
+    tax_records={basis:[
+        {**item,**({'incomplete':item['incomplete_'+basis]} if 'incomplete_'+basis in item else {})}
+        for item in selected] for basis in ('excl_tax','incl_tax')}
+    tax_results={basis:summarize(records,first_dates,start,end,granularity,basis,period_bounds_fn=bounds)
+                 for basis,records in tax_records.items()}
+    selected_basis='incl_tax' if tax_basis=='incl_tax' else 'excl_tax'
+    result=tax_results[selected_basis]
+    for collection in ('periods','customers'):
+        for index,row in enumerate(result[collection]):
+            for basis,values in tax_results.items():
+                source=values[collection][index]
+                for field in ('amounts','missing_amount_orders','partial_amount_orders'):
+                    if field in source:row[field+'_'+basis]=source[field]
+    attach_order_details(result,selected,bounds,selected_basis)
+    result['tax_summaries']={basis:summarize(records,first_dates,start,end,'all',basis,
+        period_bounds_fn=lambda day:(start,end))['periods'][0] for basis,records in tax_records.items()}
     if True:
         if module=='interpretation':labels=dict(INTERPRETATION_STATUSES)
         elif module=='annotation':
@@ -168,14 +182,16 @@ def report(db, module, *, start, end, granularity='month', date_basis='order', c
             result['unconverted_projects']=[dict(id=item['id'],order_no=item['order_no'],project_name=item['project_name'],client_name=item['client_name'],client_short_name=item['client_short_name'],status=item['status'],status_label=labels['cancelled'],reason=latest[item['id']].note if item['id'] in latest and not latest[item['id']].is_system else '',reason_at=business_datetime(latest[item['id']].occurred_at).isoformat() if item['id'] in latest else None) for item in cancelled]
     clients_by_project={item['id']:item for item in selected}
     for item in result.get('unconverted_projects',[]):item['client_id']=clients_by_project[item['id']]['client_key']
+    from currency_settings import attach_statistics
+    attach_statistics(result,db)
     return dict(**result, module=module, generated_at=business_now().isoformat(), start=start.isoformat(), end=end.isoformat(),
-                granularity=granularity, date_basis=date_basis, all_dates=all_dates, merge_deal_statuses=merge_deal_statuses,
+                granularity=granularity, date_basis=date_basis, tax_basis=tax_basis, all_dates=all_dates, merge_deal_statuses=merge_deal_statuses,
                 order_count=len(selected), fallback_date_orders=fallback_count, undated_orders=undated)
 
 
 @router.get('/{module}')
 def statistics(module: Literal['translation','interpretation', 'annotation', 'recruitment'], start: date, end: date,
                granularity: Literal['day', 'week', 'month', 'quarter', 'all']='month', date_basis: Literal['order', 'reception']='order',
-               tax_basis:Literal['excl_tax','incl_tax']='excl_tax',client_keyword: str=Query('', max_length=255), all_dates: bool=False, merge_deal_statuses: bool=False, db=Depends(get_db)):
+               tax_basis:Literal['both','excl_tax','incl_tax']='both',client_keyword: str=Query('', max_length=255), all_dates: bool=False, merge_deal_statuses: bool=False, db=Depends(get_db)):
     return report(db, module, start=start, end=end, granularity=granularity, date_basis=date_basis, client_keyword=client_keyword,
                   all_dates=all_dates, merge_deal_statuses=merge_deal_statuses,tax_basis=tax_basis)
