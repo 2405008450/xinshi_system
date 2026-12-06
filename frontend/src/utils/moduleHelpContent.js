@@ -1,4 +1,5 @@
 import {dec05RegressionHelp} from './dec05RegressionHelp.js'
+import {customerRegionsHelp,oralInvoiceAlignmentHelp,statementToolbarAlignmentHelp,interpreterCostSummaryHelp} from './dec06EveningHelp.js'
 import {technicalManagementHelpSections,annotationMaterialCountHelp} from './technicalManagementHelp.js'
 import {dec02AfternoonModuleHelp} from './dec02AfternoonHelp.js'
 import {interpretationFreshStatusHelp} from './dec04AfternoonHelp.js'
@@ -12,6 +13,7 @@ import {aiFileHelp} from './aiFileHelp.js'
 import {customerTypeHelp} from './customerTypeHelp.js'
 import {windowGeometryHelp} from './windowGeometryHelp.js'
 import {hiddenNavigationHelp} from './hiddenNavigationHelp.js'
+import {projectConsultationHelp,interpretationEntryCleanupHelp} from './projectConsultationHelp.js'
 import {paginationHelpSection,consultationFollowUpHelpSection,consultationAnalysisHelpSection,chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection,invoiceTaxHelpSection,interpreterPricingHelpSection} from './nov30HelpContent.js'
 // 模块帮助按完整业务流程组织，不以某次版本变更作为章节。
 export const moduleHelpProfiles=[
@@ -68,5 +70,5 @@ export function buildModuleHelp(path,title,context={}){
  if(/口译/.test(currentTitle)&&!/interpretation/.test(path))sections.push(interpreterPricingHelpSection)
  if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(recruitmentSalaryHelpSection)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
- return [...(/technology-management|技术管理|技术开发|模型与Agent|其他研究与测试/.test(path+currentTitle)?technicalManagementHelpSections:[]),...(/annotation|标注项目/.test(path+currentTitle)?[annotationMaterialCountHelp]:[]),hiddenNavigationHelp,windowGeometryHelp,...dec05RegressionHelp(path,currentTitle),...(/interpretation|口译/.test(path+currentTitle)?[interpretationFreshStatusHelp]:[]),...(/translation|interpretation|annotation|recruitment|clients|consultations|subsidiary-clients/.test(path)?[customerTypeHelp]:[]),aiFileHelp,...(/translation|interpretation|annotation|recruitment|project/.test(path)||/笔译|口译|标注|招聘/.test(currentTitle)?[projectDateHelp]:[]),filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
+ return [...(/clients|subsidiary-clients|translation|interpretation|annotation|recruitment/.test(path)?[customerRegionsHelp]:[]),...(/finance|invoice|statement|interpretation/.test(path)||/发票|特殊结算|对账单/.test(currentTitle)?[oralInvoiceAlignmentHelp,statementToolbarAlignmentHelp]:[]),...(/interpretation|口译/.test(path+currentTitle)?[interpreterCostSummaryHelp]:[]),...(/translation|interpretation|annotation|recruitment|consultations/.test(path)?[projectConsultationHelp]:[]),...(/interpretation|口译/.test(path+currentTitle)?[interpretationEntryCleanupHelp]:[]),...(/technology-management|技术管理|技术开发|模型与Agent|其他研究与测试/.test(path+currentTitle)?technicalManagementHelpSections:[]),...(/annotation|标注项目/.test(path+currentTitle)?[annotationMaterialCountHelp]:[]),hiddenNavigationHelp,windowGeometryHelp,...dec05RegressionHelp(path,currentTitle),...(/interpretation|口译/.test(path+currentTitle)?[interpretationFreshStatusHelp]:[]),...(/translation|interpretation|annotation|recruitment|clients|consultations|subsidiary-clients/.test(path)?[customerTypeHelp]:[]),aiFileHelp,...(/translation|interpretation|annotation|recruitment|project/.test(path)||/笔译|口译|标注|招聘/.test(currentTitle)?[projectDateHelp]:[]),filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
 }

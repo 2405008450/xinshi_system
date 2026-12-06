@@ -50,7 +50,7 @@ RECRUITMENT_TYPE_VALUES = {"招聘项目", "recruitment", "招聘"}
 DEFAULT_CLIENT_MANAGER_NAME = "欧阳靖琳"
 DEFAULT_RESUME_SOURCES = ("BOSS", "智联", "小红书", "微信", "广外校友推荐")
 NESTED_FIELDS = {"client_manager_change_reason", "language_directions", "role_assignments", "cancellation_reason"}
-WRITE_ONLY_CLIENT_FIELDS = {"client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version"}
+WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version"}
 
 
 def is_recruitment_type(value: Optional[str]) -> bool:
@@ -277,6 +277,12 @@ def count_recruitment_projects(db: Session, **filters) -> int:
 
 
 def _resolve_client(db: Session, data: dict) -> None:
+    _resolve_client_identity(db, data)
+    from project_sub_client_input import resolve
+    resolve(db, data)
+
+
+def _resolve_client_identity(db: Session, data: dict) -> None:
     client_id = data.get("client_id")
     sub_client_id = data.get("sub_client_id")
     if sub_client_id:

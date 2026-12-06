@@ -2976,8 +2976,11 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - `interpretation_customer_finance.payload.settlement_adjustments`：按币种保存 excl/incl/legacy_discount（1–99，百分数）、excl/incl/legacy_amount（最终金额，允许零）。调整后金额优先于折扣，Decimal 四舍五入至分；项目原报价保留。
 - `payload.settlement.period_number`：可空账期 1–999；`payments[].stage_type` 为 deposit/mid/tail/full，历史空值不改写。实付差异按币种累计实付减最终应付计算。
 - `project_customer_finance_history.after._ledger`：标注／招聘独立财务快照，含 revision、rates（direction/currency/amount/unit/quantity）、settlement、settlement_adjustments、salary_basis、explanation、invoice。before._ledger 保存前态；序号锁定源项目后递增。原项目报价不被改写；缺少验收量或价格的币种不产生已确定金额。
-- `interpretation_customer_finance` 客户级行的 `payload._oral_workspace`：共享单据存储，group 按模块、结算模式、客户／子客户／项目隔离；含 revision、boards、pending、history。boards 保存独立 statement、months、period_number、active/void、removed_projects；移除项目可逐项恢复。普通结算校验有效月份／账期及项目有效归属冲突，特殊结算允许多单重复。单内修改不回写主表。
+- `interpretation_customer_finance` 客户级行的 `payload._oral_workspace`：共享单据存储，group 按模块、结算模式、客户／子客户／项目隔离；含 revision、boards、pending、history。boards 保存独立 statement、months、period_number、active/void、removed_projects；移除项目可逐项恢复。普通结算校验有效月份／账期及项目有效归属冲突；特殊结算同月可有多份有效单，同一项目仅归入一份有效单。单内修改不回写主表。
+- 特殊结算 `boards[].invoice` 保存本单的 `status`（unissued/partial/issued）、`proofs`、`subject_key`、`actor_name`、`updated_at`（+08:00）；可用 `invoice_required` 显式登记本单需求。合并单据时将原发票保存在 `original_invoices`，新单不沿用已开票状态；新增空白单不复制发票或付款。`statement.collection_company_choices=true` 表示可选择公司或个人收款快照，读取、预览和导出沿用相同规则。
+- 特殊结算放大编辑以 `line_id` 定位行，数量、单价、小计及文案独立保存；不自动覆盖小计，不回写源项目收费。工作区 `revision` 同时保护整单编辑、发票登记及批量导出。
 - `payload._oral_invoice_requests`：口译项目级／标注招聘客户级开票需求快照，以 UUID 为键，含 module、anchor_id、revision、recipients、submission、snapshot、request_receipts、completion_receipts、invoices。幂等发送并校验源财务版本、接收人配置版本；仅发送人与接收人可查看，只有接收人可登记开票及完成。通知 related_project_type 为 business_invoice_request，related_project_id 为空，避免错误关联笔译外键。
+- 特殊结算开票需求的 `submission.statement_refs` 保存 `board_id/revision`，`snapshot.mode='special_statement'`；此时 `snapshot.projects[].id` 为账单 ID，并保存 `anchor_id/project_ids`、客户及单据金额快照。回执上传按账单 ID 登记到对应 `boards[].invoice`，不覆盖源项目发票；原单废除或金额变化时拒绝登记并要求重新核对。既有非特殊结算需求仍按项目 ID 处理。
 - 工作区及需求变更写入既有口译财务历史；业务时间明确 `+08:00`。上述扩展均使用现有 JSON／审计字段，不新增或修改数据库结构。
 
 
@@ -3527,3 +3530,9 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 模型与Agent具体任务附加字段：technical_research_task.info 增加 subtask（子任务，300字，预设或自定义）、test_environment（测试环境，30000字）、test_notes（测试说明，30000字），均为空字符串默认值；复用现有 JSON 存储，无需结构迁移。仅模型与Agent窗口提供编辑，保存保留其他模型资料及进度。
 
 研究任务选项卡：technical_research_task.info.category 为 research（默认，模型与Agent）或 other（其他研究与测试）。原记录未含category时视为research。other允许任意非空任务名称，复用TT编号及研究资料；所属选项卡不可在编辑时更改，移动与互换均校验相同category。列表scope支持all/development/research/other。任务详情返回file_count（有效附件数量）以供进度弹窗及外部列表显示，无需结构迁移。
+
+### 结算模式切换提示（2026-12-06）
+
+笔译对账单响应新增 `settlement_mode_notices`，由既有 `translation_customer_finance_event` / `translation_customer_finance_event_item` 的结算模式变更审计与单据生成时间实时派生。提示包含订单号、变更前后模式、操作者及 UTC+8 变更时间。有效、废除、历史快照与导出均适用；不修改既有单据快照或新增数据库字段。模式保存响应的 `settlement_mode_notice` 列出仍含该项目的有效对账单，供保存后提示重新生成。
+
+口译财务 JSON 的 `_settlement_mode_explicit` 标识主动选择的结算模式；即使底层旧值与所选模式相同，主表主动选择仍保存显式标记，避免客户默认设置再次覆盖。项目价格窗口主动改为另一生效模式时同步标记；同模式的继承读取保持继承。

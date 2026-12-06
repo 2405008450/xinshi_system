@@ -25,11 +25,13 @@ import AppForm from './AppForm.vue'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 const props=defineProps({modelValue:Boolean,board:Object,canWrite:Boolean,saving:Boolean,error:String,materialsEditable:{type:Boolean,default:true}})
-const emit=defineEmits(['update:modelValue','save','open-order'])
+const emit=defineEmits(['update:modelValue','save','open-order','state-change'])
 const body=ref(),nameForm=ref(),dateForm=ref(),draft=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 let baseline=null,signature=''
 const dirty=computed(()=>draft.value&&JSON.stringify(draft.value)!==signature)
+watch(dirty,value=>emit('state-change',{dirty:!!value,busy:props.saving}))
+defineExpose({confirmClose:canClose})
 watch(()=>props.modelValue,visible=>{
   if(!visible)return
   draft.value=JSON.parse(JSON.stringify(props.board))
@@ -38,7 +40,7 @@ watch(()=>props.modelValue,visible=>{
   baseline=JSON.parse(JSON.stringify(draft.value))
   signature=JSON.stringify(draft.value)
   clearFieldSearch()
-})
+},{immediate:true})
 async function canClose(){if(props.saving)return false;if(!dirty.value)return true;try{await ElMessageBox.confirm('对账单有未保存修改，确定放弃？','关闭放大编辑',{type:'warning',confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'});return true}catch{return false}}
 async function close(){if(await canClose())emit('update:modelValue',false)}
 async function beforeClose(done){if(await canClose())done()}

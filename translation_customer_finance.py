@@ -2502,7 +2502,15 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
         or (payload.pricing_mode=='fixed' and order_pricing_modes(db,project).get(order_key)=='fixed')
     ):
         raise HTTPException(422,'有子订单的订单只能选择子订单汇总或固定收费')
+    mode_notice={}
     def commit_once():
+        mode_notice.clear()
+        if payload.payment_method is not None:
+            current=crud.get_translation_project(db,project_id,refresh=True)
+            if current and payment_method(current)!=payload.payment_method:
+                from translation_statement_mode_notice import active_boards
+                boards=active_boards(db,current)
+                if boards:mode_notice.update(boards=boards,message='已生成的有效对账单未相应调整，需要重新生成对账单。')
         _write_finance(db,user,project_id,payload)
         if payload.document_consistency_review is not None:
             save_document_consistency_review(db, user, project_id, payload.document_consistency_review)
@@ -2510,7 +2518,9 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
     _run_with_lock_retry(db, commit_once)
     rates.invalidate_metadata(db)
     quantity_basis.invalidate(db)
-    return read(db,project_id)
+    result=read(db,project_id)
+    if mode_notice:result['settlement_mode_notice']=mode_notice
+    return result
 
 
 class TableRateDraft(rates.RateInput):

@@ -373,7 +373,7 @@
                     </el-col>
                   </el-row>
                   <el-row :gutter="16">
-                    <el-col :xs="24" :md="8">
+                    <el-col :xs="24" :md="12">
                       <el-form-item label="客户简称" show-sub-client prop="clientShortName" data-field-key="clientShortName">
                         <div class="client-autocomplete-field">
                           <ExistingClientAutocomplete
@@ -399,48 +399,15 @@
                         </div>
                       <ClientNameGuidance />
 </el-form-item>
-                    </el-col><el-col :xs="24" :md="8"><el-form-item label="客户全称" prop="clientName" data-field-key="clientName">
+                    </el-col><el-col :xs="24" :md="12"><el-form-item label="客户全称" prop="clientName" data-field-key="clientName">
                         <ClientFullNameInput existing-only v-model="form.clientName" :client-id="form.clientId" @select="handleClientSelect" />
                       </el-form-item></el-col>
 
-                    <el-col v-if="form.subClientShortName" :xs="24" :md="12">
-                      <el-form-item label="子客户" prop="subClientShortName" data-field-key="subClientShortName">
-                        <div class="client-autocomplete-field">
-                          <el-autocomplete
-                            v-model="form.subClientShortName"
-                            :fetch-suggestions="fetchSubClientSuggestions"
-                            value-key="client_short_name"
-                            clearable
-                            :debounce="0"
-                            :trigger-on-focus="true"
-                            :disabled="!form.clientShortName"
-                            :placeholder="subClientPlaceholder"
-                            style="width: 100%"
-                            @select="handleSubClientSelect"
-                            @input="handleSubClientInput"
-                            @clear="clearSubClientSelection"
-                          >
-                            <template #default="{ item }">
-                              <div class="client-suggestion">
-                                <span>{{ item.client_short_name || item.client_name }}</span>
-                                <span class="client-suggestion__meta">{{ item.sub_client_code || '未生成编号' }} · {{ item.client_name }}</span>
-                              </div>
-                            </template>
-                          </el-autocomplete>
-                          <CollapsibleHint><div class="client-autocomplete-hint">没有匹配子客户时，保存项目会在当前客户下自动新增。</div></CollapsibleHint>
-                        </div>
-                      </el-form-item>
-                    </el-col>
-                  </el-row>
-<ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
-                  <el-row :gutter="16">
 
-                    <el-col :xs="24" :md="12">
-                      <el-form-item label="子客户全称" prop="subClientName" data-field-key="subClientName">
-                        <ReadonlyField :model-value="form.subClientName" :source="form.subClientId ? 'auto' : 'editable'" maxlength="255" placeholder="子客户全称（选填）" @update:model-value="form.subClientName = $event" />
-                      </el-form-item>
-                    </el-col>
                   </el-row>
+<ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" />
+<ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
+
                   <el-row :gutter="16">
                     <el-col :xs="24" :md="12">
                     <el-form-item label="服务内容" prop="serviceContent" data-field-key="serviceContent">
@@ -1022,6 +989,7 @@
 </template>
 
 <script setup>
+import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 

@@ -1574,6 +1574,10 @@ def _resolve_or_create_project_sub_client(
     if not parent_client_id:
         raise ValueError("请先选择或输入母客户")
 
+    # 同一母客户下的并发项目创建串行查重。
+    if not db.query(Client.id).filter(Client.id == parent_client_id).with_for_update().first():
+        raise ValueError("所选母客户不存在")
+
     name_key = normalized_name.lower()
     existing = (
         db.query(SubClient)

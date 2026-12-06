@@ -106,9 +106,9 @@
           <div style="padding: 10px 40px" v-if="row.sub_clients && row.sub_clients.length > 0">
             <el-table :data="row.sub_clients" border size="small">
               <el-table-column prop="sub_client_code" label="子客户编号" width="180" />
-              <el-table-column prop="client_name" label="客户全称" />
-              <el-table-column prop="client_short_name" label="客户简称" />
-              <el-table-column prop="client_manager" label="客户联系人" />
+              <el-table-column prop="client_name" label="子客户全称" />
+              <el-table-column prop="client_short_name" label="子客户简称" />
+              <el-table-column prop="client_manager" label="子客户联系人" />
               <el-table-column prop="manager_contact" label="联系方式" />
               <el-table-column v-if="canWrite" label="操作" width="100" fixed="right" align="center">
                 <template #default="{ row: subRow }">
@@ -316,13 +316,17 @@
         </el-descriptions>
         <el-tabs v-model="clientActiveTab" class="client-editor-tabs">
         <el-tab-pane label="基本信息" name="basic">
-        <ClientNameHistory v-if="form.id" :client-id="form.id" />
         <AppForm number-scope="client" number-field="client_code" :number-active="dialogVisible && !form.id"
           ref="formRef"
           :model="form"
           :rules="rules"
           label-width="120px"
         >
+        <details :key="String(dialogVisible) + ':' + (form.id || 'new')" open class="client-basic-region"
+          data-dialog-field-search-group data-dialog-field-search-group-title="基本信息">
+          <summary><strong>基本信息</strong></summary>
+          <div class="client-basic-region-body">
+            <ClientNameHistory v-if="form.id" :client-id="form.id" />
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="客户编号" prop="client_code">
@@ -347,8 +351,6 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <ClientCohortSettings v-if="form.id" :client-id="form.id" :can-write="canWrite"/>
-        <el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :model-value="peopleFor(form)" @update:model-value="rows=>setPeople(form,rows)" /></el-form-item>
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="客户状态" prop="client_status">
@@ -372,8 +374,6 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <CustomerRegionFields :model-value="form" @update:model-value="value=>Object.assign(form,value)" />
-
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="开始合作时间" prop="cooperation_start_date">
@@ -392,6 +392,12 @@
             </el-form-item>
           </el-col>
         </el-row>
+          </div>
+        </details>
+        <ClientCohortSettings :key="String(dialogVisible)+':'+form.id" v-if="form.id" :client-id="form.id" :can-write="canWrite"/>
+        <el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :key="String(dialogVisible)+':'+(form.id||'new')" :model-value="peopleFor(form)" @update:model-value="rows=>setPeople(form,rows)" /></el-form-item>
+        <CustomerRegionFields :model-value="form" @update:model-value="value=>Object.assign(form,value)" />
+
         <el-form-item label="备注" prop="remarks">
           <el-input v-model="form.remarks" type="textarea" :rows="3" />
         </el-form-item>
@@ -402,10 +408,10 @@
           <el-button v-if="canWrite" type="success" size="small" @click="handleAddSub">添加子客户</el-button>
           <el-table :data="form.sub_clients" border size="small" style="margin-top: 10px;">
             <el-table-column prop="sub_client_code" label="子客户编号" width="160" />
-            <el-table-column prop="client_name" label="客户全称" />
-            <el-table-column prop="client_short_name" label="客户简称" min-width="150" show-overflow-tooltip />
-            <el-table-column prop="customer_type" label="客户类型" min-width="120" />
-            <el-table-column label="客户联系人" min-width="150"><template #default="{row}">{{ contactNamesWithTitles(row) }}</template></el-table-column>
+            <el-table-column prop="client_name" label="子客户全称" />
+            <el-table-column prop="client_short_name" label="子客户简称" min-width="150" show-overflow-tooltip />
+            <el-table-column prop="customer_type" label="子客户类型" min-width="120" />
+            <el-table-column label="子客户联系人" min-width="150"><template #default="{row}">{{ contactNamesWithTitles(row) }}</template></el-table-column>
             <el-table-column label="联系方式" min-width="180"><template #default="{row}"><div v-for="(person,index) in peopleFor(row)" :key="index" class="contact-method-text">{{person.name}}：{{person.contact_method||'-'}}</div></template></el-table-column>
             <el-table-column label="说明" min-width="180"><template #default="{row}"><div v-for="(person,index) in peopleFor(row)" :key="index">{{person.description?`${person.name}：${person.description}`:''}}</div></template></el-table-column>
             <el-table-column label="详情" width="100" fixed="right"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" title="子客户详情"><template #reference><el-button link type="primary">查看详情</el-button></template><div style="max-height:560px;overflow-y:auto;overflow-wrap:anywhere"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="field in subDetailFields" :key="field.key" :label="field.label">{{subDetailValue(row,field.key)}}</el-descriptions-item><el-descriptions-item v-for="(person,index) in peopleFor(row)" :key="`person-${index}`" :label="`联系人${index+1}`">{{person.name}}　联系方式：{{person.contact_method||'-'}}　说明：{{person.description||'-'}}</el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
@@ -472,33 +478,35 @@
       </template>
       <div ref="subClientEditorBodyRef"><el-tabs v-model="subClientManagerTab"><el-tab-pane label="基本信息" name="basic">
         <AppForm number-scope="subclient" number-field="sub_client_code" :number-active="subDialogVisible && !subForm.id" :number-parent="subForm.parent_client_id || undefined" ref="subFormRef" :model="subForm" :rules="subRules" label-width="120px">
-        <div class="sub-client-section" data-dialog-field-search-group data-dialog-field-search-group-title="客户基本资料">
-          <h4>客户基本资料</h4>
+        <details :key="String(subDialogVisible) + ':' + (subForm.id || 'new')" open class="client-basic-region"
+          data-dialog-field-search-group data-dialog-field-search-group-title="基本信息">
+          <summary><strong>基本信息</strong></summary>
+          <div class="client-basic-region-body">
           <el-row :gutter="20">
-            <el-col :xs="24" :md="12"><el-form-item label="客户简称" prop="client_short_name"><ClientShortNameInput v-model="subForm.client_short_name" v-model:full-name="subForm.client_name" :parent-client-id="subForm.parent_client_id || ''" /><ClientNameGuidance /></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="客户全称" prop="client_name"><el-input v-model="subForm.client_name" placeholder="子客户全称（选填）" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户编号" prop="sub_client_code"><ReadonlyField v-if="!subForm.id" :model-value="subForm.sub_client_code" source="auto" placeholder="正在占用编号" /><el-input v-else v-model="subForm.sub_client_code" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户类型" prop="customer_type"><el-select v-model="subForm.customer_type" clearable style="width:100%" placeholder="请选择子客户类型" @clear="subForm.customer_type=null"><el-option v-for="item in customerTypes" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
+          </el-row>
+          <el-row :gutter="20">
+            <el-col :xs="24" :md="12"><el-form-item label="子客户简称" prop="client_short_name"><ClientShortNameInput placeholder="输入子客户简称搜索，或填写新子客户简称" v-model="subForm.client_short_name" v-model:full-name="subForm.client_name" :parent-client-id="subForm.parent_client_id || ''" /><ClientNameGuidance entity-label="子客户" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户简称" prop="client_short_name"><ClientShortNameInput placeholder="输入子客户简称搜索，或填写新子客户简称" v-model="subForm.client_short_name" v-model:full-name="subForm.client_name" :parent-client-id="subForm.parent_client_id || ''" /><ClientNameGuidance entity-label="子客户" /></el-form-item></el-col>
+          </el-row>
+          <el-row :gutter="20">
             <el-col :xs="24" :md="12"><el-form-item label="英文全称"><el-input v-model="subForm.english_name" /></el-form-item></el-col>
             <el-col :xs="24" :md="12"><el-form-item label="英文简称"><el-input v-model="subForm.english_short_name" /></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="子客户编号" prop="sub_client_code"><ReadonlyField v-if="!subForm.id" :model-value="subForm.sub_client_code" source="auto" placeholder="正在占用编号" /><el-input v-else v-model="subForm.sub_client_code" /></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="客户类型" prop="customer_type"><el-select v-model="subForm.customer_type" clearable style="width:100%" placeholder="请选择客户类型" @clear="subForm.customer_type=null"><el-option v-for="item in customerTypes" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
           </el-row>
-        </div>
-        <div class="sub-client-section">
-          <el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :model-value="peopleFor(subForm)" @update:model-value="rows=>setPeople(subForm,rows)" /></el-form-item>
-        </div>
-        <div class="sub-client-section" data-dialog-field-search-group data-dialog-field-search-group-title="业务与地区信息">
-          <h4>业务与地区信息</h4><el-row :gutter="20">
-            <el-col :xs="24" :md="12"><el-form-item label="客户领域一级"><el-input v-model="subForm.field_level1" /></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="客户领域二级"><el-input v-model="subForm.field_level2" /></el-form-item></el-col>
+          <el-row :gutter="20">
+            <el-col :xs="24" :md="12"><el-form-item label="子客户领域一级"><el-input v-model="subForm.field_level1" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户领域二级"><el-input v-model="subForm.field_level2" /></el-form-item></el-col>
           </el-row>
-          <CustomerRegionFields :model-value="subForm" @update:model-value="value=>Object.assign(subForm,value)" />
-        </div>
-        <div class="sub-client-section" data-dialog-field-search-group data-dialog-field-search-group-title="合作信息">
-          <h4>合作信息</h4><el-row :gutter="20">
-            <el-col :xs="24" :md="12"><el-form-item label="开始合作时间" prop="cooperation_start_date"><el-date-picker v-model="subForm.cooperation_start_date" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col>
+          <el-row :gutter="20">
             <el-col :xs="24" :md="12"><el-form-item label="状态" prop="client_status"><el-select v-model="subForm.client_status" style="width:100%"><el-option label="合作中" value="active" /><el-option label="已停止" value="inactive" /><el-option label="待合作" value="pending" /></el-select></el-form-item></el-col>
-          </el-row><el-form-item label="备注"><el-input v-model="subForm.remarks" type="textarea" :rows="3" /></el-form-item>
-        </div>
+            <el-col :xs="24" :md="12"><el-form-item label="开始合作时间" prop="cooperation_start_date"><el-date-picker v-model="subForm.cooperation_start_date" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col>
+          </el-row>
+          </div>
+        </details>
+        <el-form-item prop="contact_names" :rules="subRules.contact_names" label-width="0px"><ClientContactNamesEditor :key="String(subDialogVisible)+':'+(subForm.id||'new')" entity-label="子客户" :model-value="peopleFor(subForm)" @update:model-value="rows=>setPeople(subForm,rows)" /></el-form-item>
+        <CustomerRegionFields entity-label="子客户" :model-value="subForm" @update:model-value="value=>Object.assign(subForm,value)" />
+        <el-form-item label="备注"><el-input v-model="subForm.remarks" type="textarea" :rows="3" /></el-form-item>
       </AppForm>
       <SubClientFinancePreferences v-if="subForm.id && subDialogVisible" :sub-client-id="subForm.id" :can-write="canWrite" />
       <template v-if="subForm.id && subForm.parent_client_id && subDialogVisible">
@@ -797,7 +805,7 @@ const subForm = reactive({
   client_status: 'pending'
 })
 
-const subDetailFields=[['sub_client_code','子客户编号'],['client_name','客户全称'],['client_short_name','客户简称'],['english_name','英文全称'],['english_short_name','英文简称'],['customer_type','客户类型'],['field_level1','客户领域一级'],['field_level2','客户领域二级'],['country','国家'],['province','省份'],['city','地级市'],['district','区县'],['detailed_address','详细地址'],['full_address','完整地址'],['client_status','状态'],['cooperation_start_date','开始合作时间'],['remarks','备注']].map(([key,label])=>({key,label}))
+const subDetailFields=[['sub_client_code','子客户编号'],['client_name','子客户全称'],['client_short_name','子客户简称'],['english_name','英文全称'],['english_short_name','英文简称'],['customer_type','子客户类型'],['field_level1','子客户领域一级'],['field_level2','子客户领域二级'],['country','国家'],['province','省份'],['city','地级市'],['district','区县'],['detailed_address','详细地址'],['full_address','完整地址'],['client_status','状态'],['cooperation_start_date','开始合作时间'],['remarks','备注']].map(([key,label])=>({key,label}))
 function subDetailValue(row,key){if(key==='cooperation_start_date')return formatDatetime(row[key]);if(key==='client_status')return clientStatusOptions.find(item=>item.value===row[key])?.label||row[key]||'-';return row[key]||'-'}
 function peopleFor(model) {
   const stored = model.contact_people || []
@@ -833,6 +841,8 @@ for(const model of [form,subForm])watch(()=>[model.customer_type,model.client_sh
 const subRules = {
   ...rules,
   client_name: [],
+  client_short_name: [{ required: true, pattern: /\S/, message: '请输入子客户简称', trigger: 'blur' }],
+  contact_names: [{ required: true, type: 'array', min: 1, message: '请至少填写一位子客户联系人', trigger: 'change' }],
   cooperation_start_date: [{ required: true, message: '请选择开始合作时间', trigger: 'change' }]
 }
 
@@ -1167,8 +1177,7 @@ const handleEditSub = (subRow, parentRow = null) => {
   subDialogTitle.value = '编辑子客户'
   resetSubForm()
   Object.assign(subForm, { ...subRow, contact_names: subRow.contact_names?.length ? [...subRow.contact_names] : subRow.client_manager ? [subRow.client_manager] : [], cooperation_start_date: businessDateTimeInputValue(subRow.cooperation_start_date||'') })
-  if (parentRow) subForm.parent_client_id = parentRow.id
-  else subForm.parent_client_id = form.id
+  subForm.parent_client_id = parentRow?.id || subRow.parent_client_id || form.id
   subDialogVisible.value = true
 }
 
@@ -1517,4 +1526,16 @@ onBeforeUnmount(() => {
 .clients-list-layout > .search-bar,.clients-list-layout > .el-pagination{flex:none}
 .clients-list-layout > .el-pagination{flex-wrap:wrap;row-gap:6px}
 .clients-list-table-area{flex:1;min-height:120px;min-width:0;overflow:hidden}
+</style>
+
+<style scoped>
+.client-basic-region {
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+.client-basic-region > summary { cursor: pointer; color: var(--el-text-color-primary); }
+.client-basic-region-body { padding-top: 14px; }
+.client-basic-region-body > .el-button { margin-bottom: 12px; }
 </style>

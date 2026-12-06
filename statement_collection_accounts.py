@@ -8,7 +8,7 @@ from PIL import Image,UnidentifiedImageError
 
 def uses_personal(data):
     from customer_statements import tax_label
-    return tax_label(data)=='不含税'
+    return tax_label(data)=='不含税' or data.get('collection_company_choices') is True
 
 
 def wallet_image(profile):
@@ -26,7 +26,16 @@ def wallet_image(profile):
     return None
 
 
-def snapshot(db,choice):
+def snapshot(db,choice,*,allow_company=False):
+    if isinstance(choice,str) and choice.startswith('company:'):
+        from invoice_parties import SUBJECTS
+        import customer_statements as statements
+        key=choice.removeprefix('company:')
+        if not allow_company or key not in SUBJECTS:raise HTTPException(422,'请选择有效的收款账户')
+        statements.require_private_statement_settings()
+        row,company=statements.statement_company_settings(db,key)
+        if not row or not all(str(getattr(row,field) or '').strip() for field in statements.PAYMENT_ACCOUNT_FIELDS):raise HTTPException(422,'请先补齐该公司账户的开户行、账户名和账号')
+        return dict(kind='bank',name=company,subject_key=key,**{field:getattr(row,field) for field in statements.PAYMENT_ACCOUNT_FIELDS})
     if choice=='cash':return dict(kind='cash',name='现金')
     try:key=UUID(str(choice))
     except ValueError:raise HTTPException(422,'请选择有效的个人收款账户或现金')

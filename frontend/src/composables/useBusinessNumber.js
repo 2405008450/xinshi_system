@@ -99,7 +99,7 @@ export function useBusinessNumber(options) {
   document.addEventListener('visibilitychange',resume)
   watch(()=>[options.active(),options.kind(),options.parent(),options.date(),localStorage.getItem('user_id'),options.kind()==='greeting'?options.model()?.id:null],([active,kind,parent,date,owner,recordKey])=>{
     const key=JSON.stringify([kind,parent,date,owner,recordKey])
-    if(!active||!kind||!owner){release();inputKey='';return}
+    if(!active||!kind||!owner){release();inputKey='';error.value='';return}
     if(key!==inputKey||!lease){inputKey=key;void acquire()}
   },{immediate:true,flush:'post'})
   watch(()=>options.model()?.[options.field()],value=>{if(lease&&options.active()&&value!==lease.number)options.model()[options.field()]=lease.number},{flush:'sync'})

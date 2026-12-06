@@ -252,6 +252,9 @@ def pdf_bytes(statements):
             else:
                 notice=ParagraphStyle('personal-account-notice',parent=styles['text'],textColor=colors.red);account.append(StatementParagraph('请选择个人收款信息',notice))
             story.append(KeepTogether(account))
+        if data.get('settlement_mode_notices'):
+            notice_style=ParagraphStyle('settlement-mode-notice',parent=styles['text'],textColor=colors.HexColor('#dc2626'))
+            for notice in data['settlement_mode_notices']:story.extend([Spacer(1,3*mm),StatementParagraph(escape(notice['message']),notice_style)])
         if data['pending']:story.extend([Spacer(1,3*mm),paragraph('待补资料：'+'；'.join(data['pending']),'pending')])
     document.build(story,canvasmaker=StatementCanvas)
     return output.getvalue()

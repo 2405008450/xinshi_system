@@ -28,25 +28,30 @@ def request_storage(db,target,create=False):
     return row
 
 
-def preview(db,user,target,subject_key=None,project_ids=None):
+def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None):
     finance.permission(db,user,'project')
-    if MODULE.get()=='interpretation':scope=finance.get_invoice(target,db=db,user=user)
+    if statement_refs:
+        from business_special_statements import invoice_items
+        items=invoice_items(db,user,statement_refs)
+        scope={'mode':'special_statement','month':'、'.join(dict.fromkeys(item['month'] for item in items)),'client_name':'、'.join(dict.fromkeys(item['client_name'] for item in items))}
     else:
-        from business_finance import invoice_scope
-        scope=invoice_scope(db,MODULE.get(),target)
-    if project_ids:
-        ids=list(dict.fromkeys(project_ids))
-        if target not in ids or len(ids)!=len(project_ids) or len(ids)>500:raise HTTPException(422,'请选择不重复的开票项目，并包含当前项目')
-        items=[];scopes=[scope]
-        for uid in ids:
-            current=scope if uid==target else finance.get_invoice(uid,db=db,user=user) if MODULE.get()=='interpretation' else invoice_scope(db,MODULE.get(),uid)
-            item=next((item for item in current['items'] if item['id']==str(uid)),None)
-            if not item or not item['required']:raise HTTPException(422,'所选项目不需开票或随母订单结算，请重新选择')
-            items.append({**item,'settlement_mode':current['mode']});scopes.append(current)
-        clients=list(dict.fromkeys(value['client_name'] for value in scopes))
-        months=list(dict.fromkeys(value['month'] for value in scopes if value.get('month')))
-        scope={**scope,'mode':'batch','client_name':'、'.join(clients),'month':'、'.join(months)}
-    else:items=[item for item in scope['items'] if item['required']]
+        if MODULE.get()=='interpretation':scope=finance.get_invoice(target,db=db,user=user)
+        else:
+            from business_finance import invoice_scope
+            scope=invoice_scope(db,MODULE.get(),target)
+        if project_ids:
+            ids=list(dict.fromkeys(project_ids))
+            if target not in ids or len(ids)!=len(project_ids) or len(ids)>500:raise HTTPException(422,'请选择不重复的开票项目，并包含当前项目')
+            items=[];scopes=[scope]
+            for uid in ids:
+                current=scope if uid==target else finance.get_invoice(uid,db=db,user=user) if MODULE.get()=='interpretation' else invoice_scope(db,MODULE.get(),uid)
+                item=next((item for item in current['items'] if item['id']==str(uid)),None)
+                if not item or not item['required']:raise HTTPException(422,'所选项目不需开票或随母订单结算，请重新选择')
+                items.append({**item,'settlement_mode':current['mode']});scopes.append(current)
+            clients=list(dict.fromkeys(value['client_name'] for value in scopes))
+            months=list(dict.fromkeys(value['month'] for value in scopes if value.get('month')))
+            scope={**scope,'mode':'batch','client_name':'、'.join(clients),'month':'、'.join(months)}
+        else:items=[item for item in scope['items'] if item['required']]
     for item in items:
         if not item['client_id']:raise HTTPException(422,'请先为项目关联客户')
         info=profile(db,UUID(item['client_id']),UUID(item['sub_client_id']) if item['sub_client_id'] else None)
@@ -96,7 +101,13 @@ def notice(user_id,request,title,kind):
     return AppNotification(id=uuid4(),recipient_user_id=UUID(user_id),title=title,content=f"{request['snapshot']['client_name']} · {request['snapshot']['month']} · {request['snapshot']['sender']}，请打开核对。",notification_type=kind,related_project_id=None,related_project_type='business_invoice_request',related_entity_id=UUID(request['id']),is_read=False,created_at=business_now().replace(tzinfo=None))
 
 
+class StatementRef(BaseModel):
+    board_id:UUID
+    revision:int=Field(ge=0)
+
+
 class Send(BaseModel):
+    statement_refs:list[StatementRef]=Field(default_factory=list,max_length=100)
     project_ids:list[UUID]=Field(default_factory=list,max_length=500)
     subject_key:SubjectKey
     invoice_type:InvoiceType='electronic_normal'
@@ -110,8 +121,14 @@ class Send(BaseModel):
 
 
 @router.get('/project/{target}/preview')
-def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user),project_ids:list[UUID]|None=Query(None)):
-    return preview(db,user,target,project_ids=project_ids if isinstance(project_ids,list) else None)
+def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user),project_ids:list[UUID]|None=Query(None),statement_refs:str|None=None):
+    refs=None
+    if isinstance(statement_refs,str):
+        import json
+        try:refs=[StatementRef.model_validate(item) for item in json.loads(statement_refs)]
+        except (ValueError,TypeError):raise HTTPException(422,'特殊结算单选择无效')
+        if not refs or len(refs)>100:raise HTTPException(422,'请选择1至100份单据')
+    return preview(db,user,target,project_ids=project_ids if isinstance(project_ids,list) else None,statement_refs=refs)
 
 
 @router.post('/project/{target}/send')
@@ -120,19 +137,23 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     project=sources.owner(db,target)
     # 与收费保存保持同一客户→项目锁序。
     from models import Client
-    selected=[sources.owner(db,uid) for uid in (data.project_ids or [target])]
+    selected_ids=data.project_ids or [target]
+    if data.statement_refs:
+        from business_special_statements import invoice_items
+        selected_ids=[UUID(uid) for item in invoice_items(db,user,data.statement_refs) for uid in item['project_ids']]
+    selected=[sources.owner(db,uid) for uid in selected_ids]
     clients={item.client_id or (item.sub_client.parent_client_id if item.sub_client else None) for item in selected}-{None}
     db.query(Client).filter(Client.id.in_(clients)).order_by(Client.id).with_for_update().all()
     db.query(sources.model()).filter(sources.model().id.in_([item.id for item in selected])).order_by(sources.model().id).with_for_update().all()
     row=request_storage(db,target,True)
     if not row:raise HTTPException(422,'请先保存项目收费资料')
     before=deepcopy(row.payload);payload=deepcopy(before);requests=payload.setdefault('_oral_invoice_requests',{})
-    submission=data.model_dump(mode='json',exclude={'project_ids'} if not data.project_ids else set())
+    submission=data.model_dump(mode='json',exclude=({'project_ids'} if not data.project_ids else set())|({'statement_refs'} if not data.statement_refs else set()))
     existing=next((item for item in requests.values() if item['idempotency_key']==str(data.idempotency_key)),None)
     if existing:
         if existing['created_by']!=str(user.id) or existing['submission']!=submission:raise HTTPException(409,'发送标识不匹配')
         return value(existing,user,db)
-    snapshot=preview(db,user,target,data.subject_key,data.project_ids)
+    snapshot=preview(db,user,target,data.subject_key,data.project_ids,data.statement_refs)
     if not snapshot['projects']:raise HTTPException(422,'当前结算范围没有需开发票项目，请先确认发票需求')
     if data.settings_revision!=snapshot['settings_revision'] or {str(uid) for uid in data.expected_user_ids}!={item['id'] for item in snapshot['recipients']}:raise HTTPException(409,'开票接收人设置已变化，请重新加载')
     if data.project_revisions!={item['id']:item['revision'] for item in snapshot['projects']}:raise HTTPException(409,'项目开票资料已变化，请重新加载')
@@ -150,7 +171,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     request=dict(module=MODULE.get(),id=str(uuid4()),anchor_id=str(target),created_by=str(user.id),created_at=business_now().isoformat(),revision=1,recipients=[item['id'] for item in snapshot['recipients']],snapshot=snapshot,request_receipts={},completion_receipts={},completed_by=None,idempotency_key=str(data.idempotency_key),submission=submission)
     requests[request['id']]=request;save(db,user,row,before,payload)
     db.flush()
-    if snapshot['mode']!='special':
+    if snapshot['mode'] not in ('special','special_statement'):
         from finance_subject_sync import synchronize, scope as subject_scope
         synced=set()
         for item in snapshot['projects']:
@@ -205,17 +226,23 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
         if not data.project_id or str(data.project_id) not in {item['id'] for item in request['snapshot']['projects']}:raise HTTPException(422,'项目不属于该需求')
         from statement_special_documents import validate_invoice_proofs
         validate_invoice_proofs(db,data.proofs)
-        target_row=sources.record(db,data.project_id)
-        if not target_row:raise HTTPException(404,'项目收费资料不存在')
-        target_before=deepcopy(target_row.payload);target_payload=deepcopy(target_before)
-        invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=request['submission']['subject_key'],invoice_type=request['submission']['invoice_type'],buyer_index=request['submission']['buyer_choices'].get(next(item['buyer_group'] for item in request['snapshot']['projects'] if item['id']==str(data.project_id)),0))
-        target_payload['invoice']=invoice
-        if request.get('module','interpretation')!='interpretation':
-            import business_finance as business
-            target_entity=sources.owner(db,data.project_id)
-            business.append(db,MODULE.get(),target_entity,target_payload,user)
-        elif target_row.id==row.id:payload['invoice']=invoice
-        else:save(db,user,target_row,target_before,target_payload)
+        if request['snapshot'].get('mode')=='special_statement':
+            from business_special_statements import register_request_invoice
+            target_row=register_request_invoice(db,user,request,data.project_id,data)
+            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=request['submission']['subject_key'])
+            if target_row.id==row.id:payload=deepcopy(target_row.payload)
+        else:
+            target_row=sources.record(db,data.project_id)
+            if not target_row:raise HTTPException(404,'项目收费资料不存在')
+            target_before=deepcopy(target_row.payload);target_payload=deepcopy(target_before)
+            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=request['submission']['subject_key'],invoice_type=request['submission']['invoice_type'],buyer_index=request['submission']['buyer_choices'].get(next(item['buyer_group'] for item in request['snapshot']['projects'] if item['id']==str(data.project_id)),0))
+            target_payload['invoice']=invoice
+            if request.get('module','interpretation')!='interpretation':
+                import business_finance as business
+                target_entity=sources.owner(db,data.project_id)
+                business.append(db,MODULE.get(),target_entity,target_payload,user)
+            elif target_row.id==row.id:payload['invoice']=invoice
+            else:save(db,user,target_row,target_before,target_payload)
         request.setdefault('invoices',{})[str(data.project_id)]={**invoice,**who}
     elif data.action=='complete':
         if str(user.id) not in request['request_receipts']:raise HTTPException(409,'请先发送收到回执')

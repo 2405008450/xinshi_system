@@ -18,7 +18,7 @@
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
         <el-button v-if="loadFailed" link type="primary" @click="open({history:historyOnly})">重新加载财务信息</el-button>
         <CustomerFinanceModuleTabs v-model="financeModule" module="interpretation" :enabled="scope==='project'" :client-id="context.client_id"><template #interpretation>
-        <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready"><el-tabs model-value="order" aria-label="订单结算信息"><el-tab-pane :label="scope==='project'?'本订单情况':'客户参考价'" name="order">
+        <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready"><el-tabs v-model="settlementTab" aria-label="订单结算信息" :before-leave="leaveSettlementTab"><el-tab-pane :label="scope==='project'?'本订单情况':'客户参考价'" name="order">
           <div v-if="scope==='project'" class="interpretation-order-config">
             <section class="finance-region interpretation-settlement-region" data-dialog-field-search-group data-dialog-field-search-group-title="结算模式">
               <h3>结算模式</h3>
@@ -66,11 +66,16 @@
             </template>
           </InterpretationFinanceFields>
           <template v-if="scope==='project'">
-            <AdditionalServicePrices v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="!canWrite"/><InterpretationSettlementAmounts v-model="draft" />
+            <InterpretationSettlementAmounts v-model="draft" />
             <InterpretationPaymentRegistration v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
-            <p v-else class="finance-region">请在 <el-button link type="primary" :disabled="!targetId||deferSave||signature()!==original" @click="statementVisible=true">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 查看结算情况和登记付款。请先保存收费修改，再打开对应对账单。</p>
+            <p v-else class="finance-region">切换至 <el-button link type="primary" @click="settlementTab='merged'">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 选项卡查看结算情况和登记付款。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
           </template>
+        </el-tab-pane>
+        <el-tab-pane v-if="hasMergedSettlement" :label="settlementModeLabels[draft.settlement.payment_method]" name="merged" lazy>
+          <el-alert v-if="!targetId" title="请先保存项目，再查看合并结算情况。" type="info" :closable="false" />
+          <el-alert v-else-if="signature()!==original||(deferSave&&pending&&!pendingMatchesSaved)" title="请先保存当前收费修改，再查看对应结算范围。" type="info" :closable="false" />
+          <InterpretationMergedSettlement v-else-if="visible&&settlementTab==='merged'" :key="`${targetId}:${draft.settlement.payment_method}:${context.revision}`" :project-id="String(targetId)" :project="documentProjects[0]" :mode="draft.settlement.payment_method" :month="draft.settlement.billing_month||context.billing_month" :can-write="canWrite" @saved="refreshFinanceSubject" @invoice="invoiceVisible=true" @payment-state="mergedPaymentState=$event" />
         </el-tab-pane></el-tabs></AppForm>
         <p v-if="scope==='project'&&!historyOnly">对应税口径未填写的项目不参与该口径合计；未填写不代表零税率。</p>
 
@@ -89,7 +94,7 @@
         </section>
         </template></CustomerFinanceModuleTabs>
       </div>
-      <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="canWrite&&!historyOnly&&(scope==='client'||financeModule==='interpretation')" type="primary" :disabled="loading||!draft||!context.ready" :loading="saving" @click="save()">{{deferSave?'应用到项目':'保存'}}</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="canWrite&&!historyOnly&&(scope==='client'||financeModule==='interpretation')" type="primary" :disabled="loading||!draft||!context.ready||mergedPaymentState.dirty||mergedPaymentState.busy" :loading="saving" @click="save()">{{deferSave?'应用到项目':'保存'}}</el-button></template>
     </DraggableFormDialog>
     <DraggableFormDialog class="oral-customer-settings-dialog" v-model="customerSettingsVisible" title="客户管理 · 口译结算设置" width="min(960px,calc(100vw - 32px))" append-to-body>
       <InterpretationCustomerPreferences v-if="context.client_id" :client-id="context.client_id" :can-write="settingsWritable" />
@@ -111,7 +116,6 @@ import { translationSettlementModeLabels as settlementModeLabels } from '@/utils
 import FinanceSubjectSelect from './FinanceSubjectSelect.vue'
 import {notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
 import CustomerQuotationDialog from './CustomerQuotationDialog.vue'
-import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import TranslationDocumentRequirements from './TranslationDocumentRequirements.vue'
 import SubClientFinancePreferences from './SubClientFinancePreferences.vue'
 import SubClientPeriodProjects from './SubClientPeriodProjects.vue'
@@ -119,6 +123,7 @@ import InterpretationCustomerPreferences from './InterpretationCustomerPreferenc
 import InterpretationInvoiceDialog from './InterpretationInvoiceDialog.vue'
 import OrderBillingPeriodDialog from './OrderBillingPeriodDialog.vue'
 import InterpretationStatementDialog from './InterpretationStatementDialog.vue'
+import InterpretationMergedSettlement from './InterpretationMergedSettlement.vue'
 import ClientManagementLink from './ClientManagementLink.vue'
 import CustomerFinanceModuleTabs from './CustomerFinanceModuleTabs.vue'
 import {computed,ref,onBeforeUnmount,watch} from 'vue'
@@ -145,6 +150,9 @@ const props=defineProps({
 const emit=defineEmits(['saved','update:pending'])
 const canWriteClients=hasPermission('clients:write')
 const financeModule=ref('interpretation')
+const settlementTab=ref('order'),mergedPaymentState=ref({dirty:false,busy:false})
+async function allowMergedPaymentClose(){if(mergedPaymentState.value.busy)return false;if(!mergedPaymentState.value.dirty)return true;try{await ElMessageBox.confirm('合并结算付款尚未保存，是否放弃？','确认离开',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'});return true}catch{return false}}
+async function leaveSettlementTab(next,previous){return previous!=='merged'||next==='merged'||await allowMergedPaymentClose()}
 const customerSettingsVisible=ref(false),billingPeriodVisible=ref(false),invoiceVisible=ref(false)
 const settingsWritable=computed(()=>props.canWrite&&!props.deferSave&&!saving.value&&!!draft.value&&signature()===original.value)
 const documentModel=computed(()=>({id:String(props.targetId||''),rootId:String(props.targetId||''),clientId:context.value.client_id,subClientId:context.value.sub_client_id,settlementParty:context.value.settlement_party,
@@ -180,6 +188,9 @@ function validateSettlement(_rule,value,done){
 }
 const quotationVisible=ref(false),statementVisible=ref(false),quotationDraft=ref(null)
 const visible=ref(false),loading=ref(false),saving=ref(false),error=ref(''),context=ref({}),draft=ref(null),body=ref(),form=ref(),history=ref([]),historyTotal=ref(0),historyPage=ref(1)
+const hasMergedSettlement=computed(()=>props.scope==='project'&&['monthly','sub_client','special'].includes(draft.value?.settlement.payment_method))
+const pendingMatchesSaved=computed(()=>!props.pending||JSON.stringify(interpretationFinancePayload(financeDraft(props.pending)))===JSON.stringify(interpretationFinancePayload(financeDraft(context.value.payload))))
+watch(hasMergedSettlement,value=>{if(!value)settlementTab.value='order'})
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const activeDirections=computed(()=>props.deferSave ? props.project.directions||[] : context.value.directions||[])
 const documentProjects=computed(()=>props.targetId?[{id:props.targetId,order_no:context.value.order_no,
@@ -231,6 +242,7 @@ async function open({history:showHistory=false,snapshot}={}){
   const request=detailRequest=new AbortController()
   const target=props.targetId
   historyOnly.value=showHistory
+  settlementTab.value='order'
   financeModule.value='interpretation'
   visible.value=true;loading.value=true;loadFailed.value=false;error.value='';historyError.value=''
   context.value={};draft.value=null;quotationDraft.value=null;history.value=[];historyTotal.value=0;historyPage.value=1
@@ -265,6 +277,7 @@ async function open({history:showHistory=false,snapshot}={}){
     const {revision,update_library,sync_confirmed,library_revision,library_client_id,quotation_draft,...fields}=payload
     quotationDraft.value=quotation_draft||null
     draft.value=financeDraft(fields)
+    if(!props.pending&&['individual','monthly','sub_client','special'].includes(data.settlement_mode))draft.value.settlement.payment_method=data.settlement_mode
     if(!props.pending&&!data.revision&&props.scope==='project'&&!draft.value.rates.some(rate=>rate.taxPrices.unitPriceExclTax==null&&rate.taxPrices.unitPriceInclTax==null)){
       draft.value.settlement.tax_basis=draft.value.rates.length&&draft.value.rates.every(rate=>rate.taxPrices.unitPriceExclTax==null)?'incl_tax':'excl_tax'
     }
@@ -285,6 +298,7 @@ function adopt(){
   draft.value.rates=financeDraft({...draft.value,rates}).rates
 }
 async function close(done){
+  if(!await allowMergedPaymentClose())return
   if(saving.value||pricingModeSwitching.value)return
   if(draft.value&&signature()!==original.value&&props.canWrite){
     try{await ElMessageBox.confirm('存在未保存的财务调整，确定关闭？','关闭财务表单')}catch{return}
@@ -333,7 +347,7 @@ async function confirmPayment(paymentId){
 }
 async function refreshFinanceSubject(){
   notifyInvoiceParties({kind:'statement-subject',clientId:context.value.client_id})
-  if(signature()===original.value)await open()
+  if(signature()===original.value){const tab=settlementTab.value;await open();if(hasMergedSettlement.value)settlementTab.value=tab}
   else error.value='主体已更新，请保留当前修改并重新加载财务表单。'
   emit('saved')
 }

@@ -313,12 +313,12 @@
         </el-button>
       </template>
     </DraggableFormDialog>
+    <LinkedConsultationDialog v-if="linkedDetailVisible && linkStatus?.linked_consultation?.id" :key="linkStatus.linked_consultation.id" :consultation-id="linkStatus.linked_consultation.id" :consultation-code="linkStatus.linked_consultation.consultation_code" @close="linkedDetailVisible=false" />
   </span>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -352,7 +352,8 @@ const props = defineProps({
 
 const emit = defineEmits(['linked', 'unlinked'])
 
-const router = useRouter()
+const LinkedConsultationDialog=defineAsyncComponent(()=>import('./LinkedConsultationDialog.vue'))
+const linkedDetailVisible=ref(false)
 const canReadConsultation = computed(() => hasPermission('consultations:read') || hasPermission('consultations:write'))
 const canWriteConsultation = computed(() => hasPermission('consultations:write'))
 
@@ -403,9 +404,8 @@ const ensureUsersLoaded = async () => {
 }
 
 const goToConsultation = () => {
-  const code = linkStatus.value?.linked_consultation?.consultation_code
-  if (!code) return
-  router.push({ path: '/consultations', query: { keyword: code } })
+  if (!linkStatus.value?.linked_consultation?.id) return
+  linkedDetailVisible.value=true
 }
 
 const handleDropdownCommand = (command) => {
@@ -674,6 +674,7 @@ const submitBindExistingConsultation = async () => {
 watch(
   () => [props.projectType, props.projectId],
   () => {
+    linkedDetailVisible.value=false
     void loadLinkStatus()
   },
   { immediate: true },

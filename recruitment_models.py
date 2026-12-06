@@ -145,6 +145,10 @@ class RecruitmentProject(TaxPriceMixin, Base):
         return (self.client.client_short_name or self.client.client_name) if self.client else None
 
     @property
+    def sub_client_short_name(self):
+        return self.sub_client.client_short_name if self.sub_client else None
+
+    @property
     def sub_client_name(self) -> Optional[str]:
         return (self.sub_client.client_name or self.sub_client.client_short_name) if self.sub_client else None
 

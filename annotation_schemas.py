@@ -275,6 +275,8 @@ class AnnotationProjectWrite(BaseModel):
     task_description: Optional[str] = None
     client_id: Optional[UUID] = None
     sub_client_id: Optional[UUID] = None
+    sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
+    sub_client_name: Optional[str] = Field(default=None, max_length=255)
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None
     client_code: Optional[str] = None
@@ -561,6 +563,7 @@ class AnnotationProjectListResponse(BaseModel):
     sub_client_contact: Optional[str] = None
     parent_client_short_name: Optional[str] = None
     sub_client_name: Optional[str] = None
+    sub_client_short_name: Optional[str] = None
     language_items_display: Optional[str] = None
     customer_price_summary: Optional[str] = None
     assignee_summary: Optional[str] = None

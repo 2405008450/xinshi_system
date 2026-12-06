@@ -1043,6 +1043,10 @@ def write_excel_sheet(sheet,data):
             sheet.cell(sheet.max_row,1).font=Font(name='微软雅黑',size=11.25 if text=='收款账户信息' else 10,bold=text=='收款账户信息',color='FF0000' if text=='请选择个人收款信息' else '000000')
         if details['kind']=='wallet':
             sheet.append(['']);image=ExcelImage(BytesIO(base64.b64decode(details['image'].split(',',1)[1])));ratio=min(160/image.width,160/image.height);image.width*=ratio;image.height*=ratio;sheet.add_image(image,f'A{sheet.max_row}');sheet.row_dimensions[sheet.max_row].height=125
+    for notice in data.get('settlement_mode_notices',[]):
+        sheet.append([_safe_text(notice['message'])]);sheet.merge_cells(start_row=sheet.max_row,start_column=1,end_row=sheet.max_row,end_column=column_count)
+        sheet.cell(sheet.max_row,1).font=Font(name='微软雅黑',size=10,color='DC2626',bold=True)
+        sheet.cell(sheet.max_row,1).alignment=Alignment(wrap_text=True,vertical='center');sheet.row_dimensions[sheet.max_row].height=48
     if data['pending']:
         sheet.append([_safe_text('待补资料：'+'；'.join(data['pending']))]);sheet.merge_cells(start_row=sheet.max_row,start_column=1,end_row=sheet.max_row,end_column=column_count);sheet.cell(sheet.max_row,1).alignment=Alignment(wrap_text=True);sheet.row_dimensions[sheet.max_row].height=50
         sheet.cell(sheet.max_row,1).font=Font(name='微软雅黑',size=9,color='A54A21')

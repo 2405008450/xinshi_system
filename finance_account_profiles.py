@@ -90,11 +90,16 @@ def company_read(subject_key:SubjectKey,response:Response,db=Depends(get_db),use
 
 
 @router.get('/statement-options')
-def statement_options(response:Response,db=Depends(get_db),user=Depends(read_choices)):
+def statement_options(response:Response,db=Depends(get_db),user=Depends(read_choices),include_companies:bool=False):
     from statement_collection_accounts import wallet_image
     ready(db);response.headers['Cache-Control']='no-store'
     rows=db.query(options.BusinessOption,PaymentAccountProfile).outerjoin(PaymentAccountProfile,PaymentAccountProfile.option_id==options.BusinessOption.id).filter(options.BusinessOption.kind=='payment_account',options.BusinessOption.active.is_(True)).order_by(options.BusinessOption.created_at,options.BusinessOption.id).all()
     items=[]
+    if include_companies:
+        for key,(_,name) in SUBJECTS.items():
+            account,_=statements.statement_company_settings(db,key)
+            available=statements.private_statement_settings_available() and bool(account and all(str(getattr(account,field) or '').strip() for field in statements.PAYMENT_ACCOUNT_FIELDS))
+            items.append(dict(id='company:'+key,name=name,account_type='company',available=available))
     for option,profile in rows:
         if option.name in COMPANY_OPTIONS:continue
         kind=profile.account_type if profile else PRESET_TYPES.get(option.name)

@@ -1,11 +1,11 @@
 <template>
-  <section class="contact-names-editor" role="region" aria-label="客户联系人" data-dialog-field-search-group data-dialog-field-search-group-title="客户联系人">
+  <details class="contact-names-editor" role="region" :aria-label="entityLabel+'联系人'" data-dialog-field-search-group :data-dialog-field-search-group-title="entityLabel+'联系人'">
+    <summary class="contacts-region-summary"><strong>{{entityLabel}}联系人</strong></summary>
     <header class="contacts-region-heading">
-      <strong>客户联系人</strong>
-      <el-button link type="primary" @click="add">添加客户联系人</el-button>
+      <el-button link type="primary" @click="add">添加{{entityLabel}}联系人</el-button>
     </header>
     <section v-for="(row, index) in names" :key="index" class="contact-person-card"
-      data-dialog-field-search-group :data-dialog-field-search-group-title="`客户联系人${index+1}`">
+      data-dialog-field-search-group :data-dialog-field-search-group-title="`${entityLabel}联系人${index+1}`">
       <div class="contact-person-heading">
         <strong>联系人 {{ index+1 }}</strong>
         <div class="contact-person-actions">
@@ -17,7 +17,7 @@
       <div class="contact-person-fields">
         <el-form-item label="联系人" :prop="['contact_people',index,'name']" :rules="nameRules(row)">
           <el-input :model-value="row.name" maxlength="100" placeholder="请输入联系人姓名"
-            :aria-label="`客户联系人${index+1}`" @update:model-value="value=>update(index,'name',value)" />
+            :aria-label="`${entityLabel}联系人${index+1}`" @update:model-value="value=>update(index,'name',value)" />
         </el-form-item>
         <el-form-item label="职位" :prop="['contact_people',index,'job_title']">
           <el-input :model-value="row.job_title ?? ''" maxlength="100" placeholder="职位（选填）"
@@ -47,7 +47,7 @@
         </el-form-item>
       </div>
     </section>
-  </section>
+  </details>
 </template>
 <script setup>
 import { computed } from 'vue'
@@ -55,7 +55,7 @@ import ReadonlyField from './ReadonlyField.vue'
 import ClientContactMethods from './ClientContactMethods.vue'
 import {useClientContactAccess} from '@/composables/useClientContactAccess'
 const {canViewClientContacts}=useClientContactAccess()
-const props=defineProps({modelValue:{type:Array,default:()=>[]},required:{type:Boolean,default:true}})
+const props=defineProps({modelValue:{type:Array,default:()=>[]},required:{type:Boolean,default:true},entityLabel:{type:String,default:'客户'}})
 const emit=defineEmits(['update:modelValue'])
 const contactMethodRules = [{ type: 'string', max: 5000, message: '联系方式合计不能超过 5000 个字符' }]
 const nameRules=row=>[
@@ -83,7 +83,8 @@ function remove(index){emit('update:modelValue',names.value.filter((_,item)=>ite
   justify-content: space-between;
   gap: 12px;
 }
-.contacts-region-heading { padding-bottom: 10px; }
+.contacts-region-summary { cursor: pointer; }
+.contacts-region-heading { padding: 8px 0; justify-content: flex-end; }
 .contact-person-card {
   padding: 10px 0 0;
   border-top: 1px solid var(--el-border-color-lighter);

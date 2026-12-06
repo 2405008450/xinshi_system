@@ -71,6 +71,8 @@ class RecruitmentProjectBase(BaseModel):
     consultation_id: Optional[UUID] = None
     client_id: Optional[UUID] = None
     sub_client_id: Optional[UUID] = None
+    sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
+    sub_client_name: Optional[str] = Field(default=None, max_length=255)
     client_name: Optional[str] = Field(default=None, max_length=255)
     client_short_name: Optional[str] = Field(default=None, max_length=100)
     client_code: Optional[str] = Field(default=None, max_length=100)
@@ -189,6 +191,7 @@ class RecruitmentProjectResponse(RecruitmentProjectBase):
     client_short_name: Optional[str] = None
     parent_client_short_name: Optional[str] = None
     sub_client_name: Optional[str] = None
+    sub_client_short_name: Optional[str] = None
     client_code: Optional[str] = None
     client_name: Optional[str] = None
     client_domain: Optional[str] = None

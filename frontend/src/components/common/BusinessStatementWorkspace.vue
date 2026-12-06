@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" class="business-statement-workspace" width="min(1550px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
+  <component :class="{'business-statement-embedded':embedded}" :is="embedded?'section':DraggableFormDialog" :model-value="modelValue" class="business-statement-workspace" width="min(1550px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="special?'特殊结算':'对账单'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><div class="statement-manager" @mousedown.stop><span>客户经理：</span><el-select v-model="manager.mode" aria-label="对账单客户经理" @change="load"><el-option :label="'本人（'+selfName+'）'" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect :scope-key="module+(special?'.special':'.statement')" v-if="manager.mode==='name'" v-model="manager.name" @change="load"/></div></template></DialogFieldSearchHeader></template>
     <div ref="body" v-loading="loading||saving">
       <AppForm :model="filters" inline class="statement-client-filters" data-auto-draft="off" @submit.prevent="apply">
@@ -22,14 +22,14 @@
             <el-collapse-item v-for="group in groups.filter(group=>group.required===required)" :key="group.key" :name="group.key">
               <template #title><div class="statement-client-title" :draggable="canWrite&&!special" @dragstart="startDrag($event,group)"><strong>{{group.name}}</strong><span v-if="group.month">{{group.month}}</span><el-tag size="small" :type="group.progress==='generated'?'success':'info'">{{progressLabel(group.progress)}}</el-tag><small>{{group.items.length}} 个项目 · 客户经理：{{group.managers.join('、')||'未分配'}}</small></div></template>
               <div class="statement-client-actions"><span>项目金额：{{money(group.amounts)}}</span></div>
-              <template v-if="expanded.includes(group.key)"><section v-for="scope in statementScopes(group)" :key="scope.id+':'+scope.settlement_mode" class="statement-inline-scope"><h4 v-if="statementScopes(group).length>1">{{modes[scope.settlement_mode]}}<template v-if="scope.settlement_mode==='individual'"> · {{scope.order_no}}</template></h4><StatementDetail :model-value="true" embedded :module="module" :project-id="scope.id" :projects="group.items" :query="query" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':scope.settlement_mode" :initial-months="group.month?[group.month]:filters.months" @saved="saved"><template #client-actions><el-button v-if="!special&&canWrite" link :disabled="saving" @click="moveClient(group,!required)">{{required?'移至无需对账单':'移至需对账单'}}</el-button></template></StatementDetail></section></template>
+              <template v-if="expanded.includes(group.key)"><section v-for="scope in statementScopes(group)" :key="scope.id+':'+scope.settlement_mode" class="statement-inline-scope"><h4 v-if="statementScopes(group).length>1">{{modes[scope.settlement_mode]}}<template v-if="scope.settlement_mode==='individual'"> · {{scope.order_no}}</template></h4><StatementDetail :model-value="true" embedded :module="module" :project-id="scope.id" :projects="group.items" :query="query" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':scope.settlement_mode" :initial-months="group.month?[group.month]:filters.months" @saved="saved" @payment-state="value=>{paymentStates[group.key]=value;emitPaymentState()}"><template #client-actions><el-button v-if="!special&&canWrite" link :disabled="saving" @click="moveClient(group,!required)">{{required?'移至无需对账单':'移至需对账单'}}</el-button></template></StatementDetail></section></template>
             </el-collapse-item>
           </el-collapse>
         </section>
       </div>
     </div>
     <template #footer><el-button @click="load">重新加载</el-button><el-button @click="emit('update:modelValue',false)">关闭</el-button></template>
-  </DraggableFormDialog>
+  </component>
   <StatementDetail v-if="target" :model-value="true" :module="module" :project-id="target.id" :projects="[target]" :query="query" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':undefined" :initial-months="targetMonths" @update:model-value="value=>{if(!value)target=null}" @saved="saved"/>
 </template>
 
@@ -56,13 +56,13 @@ import AppForm from './AppForm.vue'
 import FinanceManagerNameSelect from './FinanceManagerNameSelect.vue'
 import FinanceNoteCell from './FinanceNoteCell.vue'
 const StatementDetail=defineAsyncComponent(()=>import('./InterpretationStatementDialog.vue'))
-const props=defineProps({modelValue:Boolean,module:{type:String,required:true},query:{type:Object,default:()=>({})},initialMode:String})
-const emit=defineEmits(['update:modelValue','saved'])
+const props=defineProps({modelValue:Boolean,module:{type:String,required:true},query:{type:Object,default:()=>({})},initialMode:String,embedded:Boolean})
+const emit=defineEmits(['update:modelValue','saved','payment-state'])
 const body=ref(),rows=ref([]),documents=ref([]),progressReady=ref(false),loading=ref(false),saving=ref(false),error=ref(''),expanded=ref([]),target=ref(null),targetMonths=ref([])
 const progressLoading=ref(false),progressError=ref('')
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户',special=computed(()=>props.initialMode==='special')
 const manager=reactive({mode:props.query.client_manager?'name':props.query.only_mine===false?'all':'self',name:props.query.client_manager||''})
-const filters=reactive({months:[businessDateTimeInputValue().slice(0,7)],kind:'required',layout:'month',progress:'',client:'',statuses:defaultInterpretationStatementStatuses()}),keyword=ref('')
+const filters=reactive({months:[props.query.month||businessDateTimeInputValue().slice(0,7)],kind:'required',layout:'month',progress:'',client:'',statuses:defaultInterpretationStatementStatuses()}),keyword=ref('')
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const visibleKinds=computed(()=>filters.kind==='both'?[true,false]:[filters.kind==='required'])
 const money=value=>formatFinanceMoney(value,props.module)
@@ -87,6 +87,8 @@ const groups=computed(()=>{
   }
   return [...result.values()].filter(group=>!filters.progress||group.progress===filters.progress).sort((a,b)=>(a.month||'').localeCompare(b.month||'')||a.name.localeCompare(b.name,'zh-CN'))
 })
+const paymentStates=reactive({})
+function emitPaymentState(){emit('payment-state',{dirty:Object.values(paymentStates).some(item=>item.dirty),busy:Object.values(paymentStates).some(item=>item.busy)})}
 let controller,timer,sequence=0
 function apply(){clearTimeout(timer);if(!filters.months?.length)filters.months=[businessDateTimeInputValue().slice(0,7)];keyword.value=filters.client}
 function queue(){clearTimeout(timer);if(!filters.client.trim())apply();else timer=setTimeout(apply,400)}
@@ -104,7 +106,7 @@ async function moveClient(group,required){
 }
 async function load(){
   controller?.abort();const request=controller=new AbortController(),seq=++sequence;loading.value=true;progressReady.value=false;progressError.value='';documents.value=[];error.value='';let listLoaded=false
-  try{const values=[];let skip=0,total=0;const limit=props.module==='interpretation'?100:1000;do{const data=await api.get(props.module==='interpretation'?'/interpretation-customer-finance/page':`/business-finance/${props.module}/page`,{params:{...props.query,only_mine:manager.mode==='self',client_manager:manager.mode==='name'?manager.name:'',skip,limit},signal:request.signal,timeout:60000});values.push(...data.items);total=data.total;skip+=limit}while(skip<total&&seq===sequence);if(seq!==sequence)return;rows.value=values;listLoaded=true;loading.value=false;progressLoading.value=true
+  try{const values=[];let skip=0,total=0;const limit=props.module==='interpretation'?100:1000;do{const data=await api.get(props.module==='interpretation'?'/interpretation-customer-finance/page':`/business-finance/${props.module}/page`,{params:{...props.query,...(props.embedded?{}:{only_mine:manager.mode==='self',client_manager:manager.mode==='name'?manager.name:''}),skip,limit},signal:request.signal,timeout:60000});values.push(...data.items);total=data.total;skip+=limit}while(skip<total&&seq===sequence);if(seq!==sequence)return;rows.value=values;listLoaded=true;loading.value=false;progressLoading.value=true
     const clients=[...new Set(flattenDocumentRows(values).map(row=>row.client_id).filter(Boolean))],boards=[]
     const warningClients=[]
     for(let index=0;index<clients.length;index+=100){const data=await api.get(`/business-finance/document-workspace/${props.module}/progress`,{params:{client_ids:clients.slice(index,index+100)},paramsSerializer:{indexes:null},signal:request.signal,timeout:60000});boards.push(...data.documents);warningClients.push(...(data.warning_client_ids||[]))}
@@ -124,3 +126,5 @@ usePrimaryManagerRefresh(load,()=>props.modelValue)
 :global(.business-statement-workspace){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.business-statement-workspace>.el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.business-statement-workspace>.el-dialog__header),:global(.business-statement-workspace>.el-dialog__footer){flex:none}:global(.business-statement-workspace>.el-dialog__footer){border-top:1px solid var(--el-border-color)}
 @media(max-width:850px){.statement-client-panes.is-split{grid-template-columns:minmax(0,1fr)}}
 </style>
+
+<style scoped>.business-statement-embedded{display:block;max-height:none;overflow:visible}</style>

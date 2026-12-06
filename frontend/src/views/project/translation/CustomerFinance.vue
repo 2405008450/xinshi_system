@@ -317,6 +317,10 @@
               </el-form-item>
             </section>
           </div>
+            <details :key="`additional-fees:${editor.id}:${editorVisible}`" class="translation-additional-fees" data-dialog-field-search-group data-dialog-field-search-group-title="整理与排版费用">
+              <summary><strong>整理与排版费用</strong> · 展开 / 收起</summary>
+              <AdditionalServicePrices v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/>
+            </details>
           <section v-if="reviewApplicable || editor.priceAggregate || taxAmountPending || showMotherBillingTotal" class="finance-pricing-region finance-document-review" data-dialog-field-search-group>
             <h4 v-if="reviewApplicable || editor.priceAggregate || taxAmountPending" data-dialog-field-search-group-title>{{regionTitle(reviewApplicable ? '订单单据核对与收费明细' : editor.priceAggregate ? '子订单收费明细' : '收费核对')}}</h4>
             <el-form-item v-if="showMotherBillingTotal" :label="motherBillingTotal.label">
@@ -333,7 +337,7 @@
                 </div>
               </div>
             </el-alert>
-            <AdditionalServicePrices v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/>
+
             <details v-if="reviewApplicable || editor.priceAggregate" :key="editor.id" :open="!!reviewSnapshot.length">
               <summary>{{reviewApplicable ? '查看各级订单单据与价格' : '查看各级订单计价明细'}}</summary>
               <el-table :data="orderPricingReviewRows" row-key="id" size="small" border max-height="360"
@@ -1166,6 +1170,13 @@ function updateEditorDocuments(next) {
   editor.value=next
 }
 
+async function showSettlementModeNotice(result){
+ const notice=result?.settlementModeNotice
+ if(!notice?.boards?.length)return
+ const bills=notice.boards.map(board=>[board.number,board.name].filter(Boolean).join(' · ')).join('\n')
+ await ElMessageBox.alert(`结算模式已切换。\n已生成的有效对账单：\n${bills}\n\n上述有效对账单未相应调整，需要重新生成对账单。`,'请重新生成对账单',{type:'warning',confirmButtonText:'知道了',customClass:'settlement-mode-change-message',closeOnClickModal:false,closeOnPressEscape:false})
+}
+
 async function saveTablePaymentMethod(row, method) {
   if (method===paymentMethodFor(row)) return
   return saveTableDocument(row,{payment_method:method},'paymentMethod','结算模式')
@@ -1238,6 +1249,7 @@ async function saveTableDocument(row, patch, field, label) {
     }))
     notifyCustomerFinanceHistory(row.clientId)
     emit('saved',saved.item)
+    await showSettlementModeNotice(saved)
     return saved.item
   } catch (error) {
     ElMessage.error(getLocalizedErrorMessage(error,`${label}保存失败`))
@@ -2170,6 +2182,7 @@ async function save(){
     notifyPaymentChanged(draft.rootId,editor.value.paymentConfirmation,financePaymentSource)
     emit('saved')
     await load({fromTable:true})
+    await showSettlementModeNotice(savedFinance)
   }
   catch(e){
     const review=e.rawDetail||e.response?.data?.detail
@@ -2631,7 +2644,7 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 :global(.finance-manager-dialog .el-dialog__header),:global(.finance-manager-dialog .el-dialog__footer){flex-shrink:0}
 :global(.finance-manager-dialog .el-dialog__footer){border-top:1px solid #dbe3ec;background:#f8fafc}
 .manager-filter-choices{display:flex;flex-direction:column;align-items:flex-start}.manager-filter-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.manager-filter-active{background:#f1f5f9;border-color:#94a3b8}
-.customer-finance{min-width:0}.finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.finance-search{display:flex;flex-wrap:wrap;gap:8px}.finance-search :deep(.el-form-item){margin:0 8px 12px 0}.finance-search .el-input{width:220px;max-width:100%}.finance-billing-filters{display:flex;flex-wrap:wrap;gap:0 8px;max-width:100%}.finance-search .finance-keyword{width:220px}
+.customer-finance{min-width:0}.finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.finance-search{display:flex;flex-wrap:nowrap;align-items:center;gap:12px;max-width:100%;overflow-x:auto;padding-bottom:8px}.finance-search :deep(.el-form-item){flex:0 0 auto;margin:0}.finance-search :deep(.finance-billing-filters){display:contents}.finance-search :deep(.el-form-item__label){white-space:nowrap}.finance-search .el-input{width:220px;max-width:100%}.finance-billing-filters{display:flex;flex-wrap:wrap;gap:0 8px;max-width:100%}.finance-search .finance-keyword{width:220px}
 .finance-customer-filter-inputs{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;min-width:0}
 .finance-customer-filter-inputs>.el-input{flex:1 1 145px;min-width:0}
 .finance-sub-client-filter{display:flex;align-items:center;gap:8px;flex:1 1 205px;min-width:0}
@@ -2650,3 +2663,5 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 </style>
 
 <style scoped>.client-subtotals>summary{cursor:pointer;font-weight:600;padding:10px 0}.client-subtotals>summary small{font-weight:400}</style>
+
+<style>.settlement-mode-change-message .el-message-box__message{white-space:pre-line;overflow-wrap:anywhere}</style>

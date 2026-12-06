@@ -59,7 +59,7 @@
           <ProjectTaskPopover v-else-if="column.key==='jobDescription'" :row="row" module="recruitment"
             :editable="canWrite&&!deleteMode" @saved="updated=>Object.assign(row,updated)" />
           <el-popover title="客户关联信息" v-else-if="column.key === 'clientShortName'" trigger="click" placement="left" :width="420">
-            <template #reference><el-button type="primary" link class="business-clickable-cell">{{ row.clientShortName || '-' }}</el-button></template>
+            <template #reference><el-button type="primary" link class="business-clickable-cell">{{ row.parentClientShortName || row.clientShortName || '-' }}</el-button></template>
             <el-descriptions title="客户关联信息" :column="1" border size="small">
               <el-descriptions-item label="子客户/联系人">{{ displayValue(row.contactName) }}</el-descriptions-item>
               <el-descriptions-item label="客户单号/项目标识">{{ displayValue(row.customerOrderNo) }}</el-descriptions-item>
@@ -143,6 +143,7 @@
                   </div>
                 <ClientNameGuidance />
 </el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="客户全称" prop="clientName"><ClientFullNameInput existing-only v-model="form.clientName" :client-id="form.clientId" include-sub-clients @select="handleClientSelect" /></el-form-item></el-col></el-row>
+            <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" />
             <ProjectClientContactFields :active="editorVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
             <ProjectCustomerRequirements module="recruitment" :project="form" @apply="values => Object.assign(form, values)" />
             <el-form-item label="补充说明"><el-input v-model="form.remarks" type="textarea" :rows="3" /></el-form-item>
@@ -361,6 +362,7 @@
 </template>
 
 <script setup>
+import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -473,6 +475,7 @@ const tableColumns = [
   {key:'clientManagerName',label:'现客户经理',width:PROJECT_LIST_COLUMN_WIDTHS.personName},
   {key:'projectStatus',label:'项目状态',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus},
   {key:'clientShortName',label:'客户简称',width:PROJECT_LIST_COLUMN_WIDTHS.clientShortName,clickHint:'点击客户简称查看关联信息'},
+  {key:'subClientShortName',label:'子客户简称',width:150},
   {key:'clientCode',label:'客户编号',width:96},
   {key:'clientName',label:'客户全称',minWidth:135},
   {key:'clientDomain',label:'客户领域',width:110},
@@ -497,11 +500,11 @@ const tableColumns = [
   {key:'updatedAt',label:'更新时间',width:PROJECT_LIST_COLUMN_WIDTHS.dateTime},
 ]
 const defaultColumnKeys = [
-  'orderNo','projectName','jobDescription','headcount','projectStatus','clientShortName',
+  'orderNo','projectName','jobDescription','headcount','projectStatus','clientShortName','subClientShortName',
   'languageSummary','targetOnboard','employmentPeriod','workLocation','candidateCount',
 ]
 const dateTimeColumnKeys = new Set(['customerConsultationTime', 'customerConfirmationTime', 'createdAt', 'updatedAt'])
-const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns('recruitment-details-v5', tableColumns, defaultColumnKeys)
+const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns('recruitment-details-v5', tableColumns, defaultColumnKeys,{legacyDefaultKeys:defaultColumnKeys.filter(key=>key!=='subClientShortName')})
 const visibleColumns = computed(() => tableColumns.filter((item) => isVisible(item.key)))
 const summarizeDetail = (value, maxLength = 80) => {
   const text = String(value || '').replace(/\s+/g, ' ').trim()
@@ -591,7 +594,7 @@ const clearAdvanced = () => { resetFilterModel(searchForm,recruitmentAdvancedFil
 const handlePageChange = () => { exitDeleteMode(); fetchData() }
 const handleSizeChange = () => { exitDeleteMode(); pagination.page=1; fetchData() }
 
-const emptyForm = () => ({...emptyProjectContactDetails(),id:'',orderNo:'', projectDate:'', projectDateAdjustments:[],projectName:'',jobDescription:'',positionTitle:'',headcountMin:null,headcountMax:null,projectStatus:'pending_setup',clientId:'',subClientId:'',parentClientShortName:'',subClientName:'',clientSelection:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',contactName:'',customerOrderNo:'',clientManagerId:localStorage.getItem('user_id')||'',clientManagerChangeReason:'',managerContact:'',targetOnboardType:'date',targetOnboardDate:'',employmentRange:[],workLocation:'',serviceFeeType:'',serviceFeeCurrency:'CNY',serviceFeeAmount:null,taxPrices:taxPriceForm(),serviceFeeRate:null,serviceFeeMultiplier:null,serviceFeeNote:'',customerConsultationTime:'',customerConfirmationTime:'',projectPath:'',quotationPath:'',contractPath:'',remarks:'',subjectPrefix:'',emailSubjectPreview:'',socialPostRequest:'',resourceRequest:'',languageDirections:[],roleAssignments:[]})
+const emptyForm = () => ({...emptyProjectContactDetails(),id:'',orderNo:'', projectDate:'', projectDateAdjustments:[],projectName:'',jobDescription:'',positionTitle:'',headcountMin:null,headcountMax:null,projectStatus:'pending_setup',clientId:'',subClientId:'',parentClientShortName:'',subClientShortName:'',subClientName:'',clientSelection:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',contactName:'',customerOrderNo:'',clientManagerId:localStorage.getItem('user_id')||'',clientManagerChangeReason:'',managerContact:'',targetOnboardType:'date',targetOnboardDate:'',employmentRange:[],workLocation:'',serviceFeeType:'',serviceFeeCurrency:'CNY',serviceFeeAmount:null,taxPrices:taxPriceForm(),serviceFeeRate:null,serviceFeeMultiplier:null,serviceFeeNote:'',customerConsultationTime:'',customerConfirmationTime:'',projectPath:'',quotationPath:'',contractPath:'',remarks:'',subjectPrefix:'',emailSubjectPreview:'',socialPostRequest:'',resourceRequest:'',languageDirections:[],roleAssignments:[]})
 const form = reactive(emptyForm()); const formRef=ref(); const editorBodyRef=ref(); const editorVisible=ref(false); const jobDescriptionEditorVisible=ref(false); const saving=ref(false); const nameLoading=ref(false); const nameManuallyEdited=ref(false); const editorTitle=computed(()=>form.id?'编辑招聘项目':'新增招聘项目')
 const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({ namespace:'recruitment-project', form, createDefault:emptyForm, formRef, applyDraft:(draft)=>{Object.assign(form,emptyForm(),draft);nameManuallyEdited.value=Boolean(draft.projectName)} })
 const showManagerContactInput=computed(() => !form.clientId && Boolean(form.clientShortName?.trim() || form.clientName?.trim()))
@@ -618,11 +621,11 @@ const handleClientSelect = (item) => {
 }
 const handleClientShortNameInput = () => {
   const hadSelectedClient=Boolean(form.clientId||form.subClientId)
-  Object.assign(form,{clientId:'',subClientId:'',parentClientShortName:'',subClientName:'',clientCode:'',clientDomain:'',managerContact:''})
+  Object.assign(form,{clientId:'',subClientId:'',parentClientShortName:'',subClientShortName:'',subClientName:'',clientCode:'',clientDomain:'',managerContact:''})
   if(hadSelectedClient)form.clientName=''
 }
 const clearSelectedClient = () => {
-  Object.assign(form,{clientId:'',subClientId:'',parentClientShortName:'',subClientName:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',managerContact:''})
+  Object.assign(form,{clientId:'',subClientId:'',parentClientShortName:'',subClientShortName:'',subClientName:'',clientShortName:'',clientCode:'',clientName:'',clientDomain:'',managerContact:''})
 }
 const resetForm = () => { jobDescriptionEditorVisible.value=false; Object.assign(form,emptyForm()); nameManuallyEdited.value=false; namePreviewRequestId+=1; formRef.value?.clearValidate(); clearFieldSearch() }
 const onEditorClosed = () => { pauseDraft(); resetForm() }
@@ -643,7 +646,7 @@ const clearNewProject=async()=>{
 const openAdd = async () => { resetForm(); resetRecruitmentProjectIdempotency(); clientManagerBaseline.value=localStorage.getItem('user_id')||''; editorVisible.value=true; await resetEditorScroll(); await beginDraft('create') }
 const openEdit = async (row,useProvidedDetail=false) => { try { const item=useProvidedDetail?row:await getRecruitmentProject(row.id); const clientSelection=item.subClientId?`sub:${item.subClientId}`:(item.clientId?`client:${item.clientId}`:''); const selectedClient=clientOptions.value.find((option)=>option.value===clientSelection); Object.assign(form,emptyForm(),item,{taxPrices:taxPriceForm(item.taxPrices),employmentRange:item.employmentStart&&item.employmentEnd?[item.employmentStart,item.employmentEnd]:[],clientSelection,managerContact:selectedClient?.managerContact||item.managerContact||''}); form.clientManagerId=item.clientManagerId||'';form.clientManagerChangeReason='';clientManagerBaseline.value=form.clientManagerId;form.subjectPrefix=(extractSubjectPrefix(item.emailSubjectPreview,{...form,managerContact:''})||extractSubjectPrefix(item.emailSubjectPreview,form)); nameManuallyEdited.value=Boolean(item.projectName); activeProject.value=item; candidateRows.value=[]; editorVisible.value=true; await resetEditorScroll(); await beginDraft(`edit:${item.id}`); void loadCandidates() } catch(error){ElMessage.error(error?.detail||'项目详情加载失败')} }
 const clean = (value) => value===''?null:value
-const buildPayload = () => ({...projectContactPayload(form),projectName:clean(form.projectName),jobDescription:clean(form.jobDescription),positionTitle:clean(form.positionTitle),headcountMin:form.headcountMin,headcountMax:form.headcountMax??form.headcountMin,projectStatus:form.projectStatus,clientId:clean(form.clientId),subClientId:clean(form.subClientId),clientShortName:clean(form.clientShortName?.trim()),clientCode:clean(form.clientCode?.trim()),clientName:clean(form.clientName?.trim()),managerContact:clean(form.managerContact?.trim()),contactName:clean(form.contactName),customerOrderNo:clean(form.customerOrderNo),clientManagerId:clean(form.clientManagerId),clientManagerChangeReason:clean(form.clientManagerChangeReason),targetOnboardType:form.targetOnboardType,targetOnboardDate:form.targetOnboardType==='anytime'?null:clean(form.targetOnboardDate),employmentStart:form.employmentRange?.[0]||null,employmentEnd:form.employmentRange?.[1]||null,workLocation:clean(form.workLocation),taxPrices:form.taxPrices,serviceFeeType:clean(form.serviceFeeType),serviceFeeCurrency:clean(form.serviceFeeCurrency),serviceFeeAmount:form.serviceFeeType==='fixed'?form.serviceFeeAmount:null,serviceFeeRate:form.serviceFeeType==='annual_salary_rate'?form.serviceFeeRate:null,serviceFeeMultiplier:form.serviceFeeType==='monthly_salary_multiple'?form.serviceFeeMultiplier:null,serviceFeeNote:clean(form.serviceFeeNote),customerConsultationTime:clean(form.customerConsultationTime),customerConfirmationTime:clean(form.customerConfirmationTime),projectPath:clean(form.projectPath),quotationPath:clean(form.quotationPath),contractPath:clean(form.contractPath),remarks:clean(form.remarks),emailSubjectPreview:clean(form.emailSubjectPreview),expectedUpdatedAt:form.updatedAt||null,socialPostRequest:clean(form.socialPostRequest),resourceRequest:clean(form.resourceRequest),roleAssignments:form.roleAssignments,languageDirections:form.languageDirections.filter((item)=>item.sourceLanguageId).map((item)=>({...item,targetLanguageId:item.directionType==='translation'?item.targetLanguageId:null}))})
+const buildPayload = () => ({...projectContactPayload(form),projectName:clean(form.projectName),jobDescription:clean(form.jobDescription),positionTitle:clean(form.positionTitle),headcountMin:form.headcountMin,headcountMax:form.headcountMax??form.headcountMin,projectStatus:form.projectStatus,clientId:clean(form.clientId),subClientId:clean(form.subClientId),subClientShortName:clean(form.subClientShortName?.trim()),subClientName:clean(form.subClientName?.trim()),clientShortName:clean(form.clientShortName?.trim()),clientCode:clean(form.clientCode?.trim()),clientName:clean(form.clientName?.trim()),managerContact:clean(form.managerContact?.trim()),contactName:clean(form.contactName),customerOrderNo:clean(form.customerOrderNo),clientManagerId:clean(form.clientManagerId),clientManagerChangeReason:clean(form.clientManagerChangeReason),targetOnboardType:form.targetOnboardType,targetOnboardDate:form.targetOnboardType==='anytime'?null:clean(form.targetOnboardDate),employmentStart:form.employmentRange?.[0]||null,employmentEnd:form.employmentRange?.[1]||null,workLocation:clean(form.workLocation),taxPrices:form.taxPrices,serviceFeeType:clean(form.serviceFeeType),serviceFeeCurrency:clean(form.serviceFeeCurrency),serviceFeeAmount:form.serviceFeeType==='fixed'?form.serviceFeeAmount:null,serviceFeeRate:form.serviceFeeType==='annual_salary_rate'?form.serviceFeeRate:null,serviceFeeMultiplier:form.serviceFeeType==='monthly_salary_multiple'?form.serviceFeeMultiplier:null,serviceFeeNote:clean(form.serviceFeeNote),customerConsultationTime:clean(form.customerConsultationTime),customerConfirmationTime:clean(form.customerConfirmationTime),projectPath:clean(form.projectPath),quotationPath:clean(form.quotationPath),contractPath:clean(form.contractPath),remarks:clean(form.remarks),emailSubjectPreview:clean(form.emailSubjectPreview),expectedUpdatedAt:form.updatedAt||null,socialPostRequest:clean(form.socialPostRequest),resourceRequest:clean(form.resourceRequest),roleAssignments:form.roleAssignments,languageDirections:form.languageDirections.filter((item)=>item.sourceLanguageId).map((item)=>({...item,targetLanguageId:item.directionType==='translation'?item.targetLanguageId:null}))})
 const projectNamePayload = () => ({
   employmentStart: form.employmentRange?.[0] || null,
   employmentEnd: form.employmentRange?.[1] || null,

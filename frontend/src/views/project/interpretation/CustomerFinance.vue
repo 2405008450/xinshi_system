@@ -58,8 +58,8 @@
             </div>
           </template>
           <template v-else-if="column.key==='payment_status'"><span>{{cell(row,column.key)}}</span><el-button v-if="canWrite" link type="primary" @click="openPrice(row)">登记／修改付款</el-button></template>
-          <template v-else-if="column.key==='rates'&&row.pricing_mode==='fixed'"><span class="finance-text">{{cell(row,column.key)}}</span><AdditionalFeesPopover :row="row" module="interpretation" :disabled="!canWrite||!row.ready" @saved="saved"/></template>
-          <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><AdditionalFeesPopover :row="row" module="interpretation" :disabled="!canWrite||!row.ready" @saved="saved"/><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
+          <template v-else-if="column.key==='rates'&&row.pricing_mode==='fixed'"><span class="finance-text">{{cell(row,column.key)}}</span></template>
+          <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
           <template v-else-if="['rates','workload'].includes(column.key)&&row.pricing_mode!=='fixed'&&row.payload?.rates?.length">
             <div v-for="(rate,index) in row.payload.rates" :key="index" class="finance-rate">
               <strong>{{rate.direction}}</strong>
@@ -89,7 +89,6 @@
 <script setup>
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
-import AdditionalFeesPopover from '@/components/common/AdditionalFeesPopover.vue'
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -177,22 +176,16 @@ const documentProjects=computed(()=>actionRow.value?[actionRow.value]:rows.value
 function financeRowActions(row){
   const history={command:'history',label:'修改记录'}
   const mode=row.settlement_mode
-  if(mode==='special')return [{command:'statement',label:'特殊结算对账单'},{command:'invoice',label:'特殊结算发票'},{command:'price',label:'价格与付款'},history]
-  const labels={
-    monthly:['合并对账单','合并结算发票'],
-    sub_client:['子客户对账单','子客户结算发票'],
-  }
-  const [statement,invoice]=labels[mode]||['对账单','发票']
+  if(mode==='special')return [{command:'special',label:'特殊结算',disabled:!row.client_id},history]
   return [
     {command:'price',label:canWrite?'价格与付款':'查看价格与付款'},
-    {command:'quotation',label:'报价单'},
-    {command:'statement',label:statement,disabled:!row.billing_month},
-    {command:'invoice',label:invoice},
+    {command:'statement',label:'对账单',disabled:!row.billing_month},
+    {command:'invoice',label:'发票'},
     history,
   ]
 }
 function openDocument(command,row=null){
-  actionRow.value=row;specialEntry.value=row?.auditStatementMode==='special'
+  actionRow.value=row;specialEntry.value=row?.auditStatementMode==='special'||row?.settlement_mode==='special'
   if(command==='quotation')quotationVisible.value=true
   if(command==='statement')statementVisible.value=true
 }
@@ -202,6 +195,7 @@ async function openPrice(row,history=false){
   if(editorTarget.value===row.id)void financeEditor.value?.open({history,snapshot:row})
 }
 function handleRowAction(row,command){
+  if(command==='special')return openDocument('statement',row)
   if(command==='price'||command==='history')return openPrice(row,command==='history')
   if(command==='invoice'){
     actionRow.value=row

@@ -37,9 +37,11 @@ export default defineComponent({
         ]
       }
       // 覆盖新增、编辑及临时订单，后续新增同名字段也自动具有说明。
-      if (String(attrs.label || '').trim() === '客户类型') {
+      if (['客户类型', '子客户类型'].includes(String(attrs.label || '').trim())) {
         const content = fieldSlots.default
-        fieldSlots.default = () => [...(content?.() || []), h(CustomerTypeHint)]
+        fieldSlots.default = () => [...(content?.() || []), h(CustomerTypeHint, {
+          entityLabel: attrs.label === '子客户类型' ? '子客户' : '客户',
+        })]
       }
       return h(ElFormItem, { ...itemAttrs, ref: el => { item = el } }, fieldSlots)
     }

@@ -156,7 +156,7 @@
             popper-class="interpretation-client-popover"
           >
             <template #reference>
-              <el-button type="primary" link class="business-clickable-cell" @click.stop>{{ row.clientShortName }}</el-button>
+              <el-button type="primary" link class="business-clickable-cell" @click.stop>{{ row.parentClientShortName || row.clientShortName }}</el-button>
             </template>
             <el-descriptions :column="1" border size="small">
               <el-descriptions-item label="子客户/联系人">{{ textValue(row.subClientContact) }}</el-descriptions-item>
@@ -368,9 +368,9 @@
                   </div>
                 <ClientNameGuidance />
 </el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="客户全称" prop="clientFullName"><ClientFullNameInput existing-only v-model="form.clientFullName" :client-id="form.clientId" include-sub-clients @select="handleClientSelect" /></el-form-item></el-col></el-row>
+            <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" />
             <ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
             <el-form-item label="领域/行业/产品" prop="interpretationDomain" data-dialog-field-search-aliases="口译领域 领域 行业 产品"><el-input v-model="form.interpretationDomain" type="textarea" :autosize="{minRows:1,maxRows:4}" placeholder="请输入领域/行业/产品，如商务、医疗、法律等" /></el-form-item>
-            <el-form-item label="口译内容"><el-input v-model="form.interpretationContent" type="textarea" :rows="2" /></el-form-item>
             <el-form-item label="项目路径" prop="filePath"><PathInput v-model="form.filePath" placeholder="请输入项目路径" @open="openPathValue(form.filePath)" @copy="copyPathValue(form.filePath)" /></el-form-item>
             <div class="interpretation-task-remarks">
               <div class="interpretation-project-notes">
@@ -487,10 +487,6 @@
               <el-col :xs="24" :md="12"><el-form-item label="客户对信实评价"><el-select v-model="form.clientRating" clearable style="width: 100%"><el-option v-for="rating in ratingOptions" :key="rating.value" :label="rating.label" :value="rating.value" /></el-select></el-form-item></el-col>
               <el-col :xs="24" :md="12"><el-form-item label="评价备注"><el-input v-model="form.clientRatingNote" /></el-form-item></el-col>
             </el-row>
-            <el-row :gutter="16">
-              <el-col :xs="24" :md="12"><el-form-item label="发圈请求"><el-input v-model="form.socialPostRequest" type="textarea" :rows="2" /></el-form-item></el-col>
-              <el-col :xs="24" :md="12"><el-form-item label="资源请求"><el-input v-model="form.resourceRequest" type="textarea" :rows="2" /></el-form-item></el-col>
-            </el-row>
           </section>
           <InternalProjectRolesForm v-model="form.roleAssignments" />
             </el-tab-pane>
@@ -535,6 +531,7 @@
               </el-row>
             </div>
             <el-button class="interpreter-add-button" :icon="Plus" @click="addInterpreter">增加译员</el-button>
+            <InterpreterCostSummary :totals="allInterpreterPricingTotals" title="全部译员费用合计" amount-label="合计" description="各译员费用小计相加；小计已含加班费，此处不重复加计。" />
                           </section>
               </div>
             </el-tab-pane>
@@ -609,6 +606,7 @@
 </template>
 
 <script setup>
+import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -669,8 +667,9 @@ import InterpreterTalentSelect from './InterpreterTalentSelect.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import PartialCancellationReasonDialog from '@/components/common/PartialCancellationReasonDialog.vue'
 import ChatTalentText from '@/components/chat/ChatTalentText.vue'
-import {interpreterPricingForm,interpreterPricingPayload} from '@/utils/interpreterPricing'
+import {interpreterPricingForm,interpreterPricingPayload,interpreterAssignmentsTotals} from '@/utils/interpreterPricing'
 import {taxPricePayload,taxPriceForm} from '@/utils/taxPrices'
+import InterpreterCostSummary from '@/components/interpretation/InterpreterCostSummary.vue'
 import InterpreterArrangementFields from './InterpreterArrangementFields.vue'
 import {restoreInterpreterAssignments} from '@/utils/interpretationDraft'
 import {parseBusinessDateTime} from '@/utils/deadlineDisplay'
@@ -862,6 +861,7 @@ const tableColumns = [
   { key: 'currentClientManager', label: '现客户经理', width: 116 },
   { key: 'projectStatus', label: '项目状态', width: PROJECT_LIST_COLUMN_WIDTHS.projectStatus },
   { key: 'clientShortName', label: '客户简称', width: PROJECT_LIST_COLUMN_WIDTHS.clientShortName, clickHint: '点击客户简称查看关联信息' },
+  {key:'subClientShortName',label:'子客户简称',width:150},
   { key: 'clientCode', label: '客户编号', width: 96 },
   { key: 'clientFullName', label: '客户全称', minWidth: 150 },
   { key: 'clientDomain', label: '客户领域', width: 110 },
@@ -875,7 +875,6 @@ const tableColumns = [
   { key: 'customerConsultationTime', label: '客户咨询时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
   { key: 'customerConfirmationTime', label: '客户确认时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
   { key: 'interpretationDomain', label: '领域/行业/产品', minWidth: 120 },
-  { key: 'interpretationContent', label: '口译内容', minWidth: 150 },
   { key: 'requiredInterpreterCount', label: '总需求人数', width: 96 },
   { key: 'requiredInterpreterGender', label: '译员性别', width: 88 },
   { key: 'requiredInterpretationLevel', label: '口译水平', width: 88 },
@@ -893,17 +892,16 @@ const tableColumns = [
   { key: 'interpreterAssignments', label: '客户对译员评价', minWidth: 160 },
   { key: 'remarks', label: '备注', minWidth: 160 },
   { key: 'emailSubjectPreview', label: '邮件主题预览', minWidth: 180 },
-  { key: 'socialPostRequest', label: '发圈请求', minWidth: 140 },
-  { key: 'resourceRequest', label: '资源请求', minWidth: 140 },
+  { key: 'socialPostRequest', label: '需求发布', minWidth: 140 },
   { key: 'createdAt', label: '创建时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
   { key: 'updatedAt', label: '更新时间', width: PROJECT_LIST_COLUMN_WIDTHS.dateTime },
 ]
 const defaultColumns = [
-  'orderNo', 'projectName', 'taskDescription', 'currentClientManager', 'projectStatus', 'clientShortName',
+  'orderNo', 'projectName', 'taskDescription', 'currentClientManager', 'projectStatus', 'clientShortName','subClientShortName',
   'languageDirectionsDisplay', 'customerBudget', 'assignedInterpretersDisplay',
 ]
 const { selectedKeys: visibleColumnKeys, isVisible, reset: resetColumns } = useTableColumns(
-  'interpretation-details-v5', tableColumns, defaultColumns
+  'interpretation-details-v5', tableColumns, defaultColumns, {legacyDefaultKeys:defaultColumns.filter(key=>key!=='subClientShortName')}
 )
 const visibleTableColumns = computed(() => tableColumns.filter((item) => item.key !== 'orderNo' && isVisible(item.key)))
 
@@ -988,7 +986,7 @@ const defaultForm = () => ({
   ...emptyProjectContactDetails(),
   id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', socialPostRequest:'', demandReleaseKey:createRequestUuid(), projectTypes: [], taskDescription: '',
   financeDraft: null,
-  clientId: '', subClientId: '', parentClientShortName: '', subClientName: '', clientShortName: '', clientFullName: '', clientCode: '',
+  clientId: '', subClientId: '', parentClientShortName: '', subClientShortName: '', subClientName: '', clientShortName: '', clientFullName: '', clientCode: '',
   cancellationDetails:null,statusChangeReason:'',clientDomain: '', currentClientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', contactName: '', customerOrderNo: '', projectStatus: 'initial_follow_up',
   locations: [''], customerBudget: '', customerConsultationTime: '', customerConfirmationTime: '',
   requiredInterpreterGender: '', requiredInterpretationLevel: '', interpreterRequirements:emptyInterpreterRequirements(),
@@ -1005,6 +1003,7 @@ const normalizeScheduleRanges = (ranges, locations=[], directions=[]) => (ranges
 }))
 const form = reactive(defaultForm())
 const additionalRequirementsRef=ref(null)
+const allInterpreterPricingTotals=computed(()=>interpreterAssignmentsTotals(form.interpreterAssignments))
 const arrangementDirections=computed(()=>form.languageDirections.map(direction=>({languageIds:direction.languageIds,label:direction.languageIds.map(id=>languages.value.find(language=>language.id===id)?.label||'').filter(Boolean).join(' ↔ ')})))
 const requirementDirectionsText=computed(()=>interpreterRequirementDirections(form.languageDirections,languages.value))
 const groupDirectionTotal = item => item.languageDirections.reduce((total,direction)=>total+(Number(direction.requiredCount)||0),0)
@@ -1455,6 +1454,8 @@ const buildPayload = () => {
 
     clientId: form.clientId || null,
     subClientId: form.subClientId || null,
+    subClientShortName: form.subClientShortName?.trim() || null,
+    subClientName: form.subClientName?.trim() || null,
     clientName: form.clientFullName?.trim() || null,
     clientShortName: form.clientShortName?.trim() || null,
     clientCode: form.clientCode?.trim() || null,

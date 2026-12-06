@@ -1,5 +1,6 @@
 <template>
   <article class="statement-paper" data-native-table-scroll>
+    <div v-if="statement.settlement_mode_notices?.length" class="statement-settlement-mode-notice" role="alert"><strong>结算模式已变更：本对账单未相应调整，需要重新生成对账单。</strong><p v-for="(notice,index) in statement.settlement_mode_notices" :key="index">{{notice.message}}</p></div>
     <el-alert v-if="statement.private_settings_available===false" class="statement-ui statement-material-notice" type="warning" :closable="false" title="当前版本未加载正式印章及账户资料" description="该版本可能由本地环境生成。请从正式OA核对当前对账单后导出；历史快照保留生成时的内容。" />
     <img v-if="statement.logo_image" :src="statement.logo_image" alt="公司Logo" class="statement-logo" />
     <h2><StatementEditableCell v-if="editable" v-model="statement.company" label="公司抬头" /><template v-else>{{statement.company}}</template></h2><h3><StatementEditableCell v-if="editable" v-model="statement.title" label="对账单标题" /><template v-else>{{statementTitle(statement)}}</template></h3>
@@ -132,3 +133,5 @@ function startTaskDrag(event,row){if(!props.interactive||!props.canWrite){event.
 <style scoped>.statement-date-adjustment{display:block;margin:6px 0 0}.statement-date-adjustment :deep(.el-form-item__label){height:auto;line-height:1.4;white-space:normal;text-align:left;padding:0;margin:0 0 4px}.statement-date-adjustment :deep(.el-form-item__content){display:block;margin-left:0!important}.statement-date-adjustment :deep(textarea){font-size:12px;line-height:1.5}</style>
 
 <style scoped>.statement-table .statement-total-footer{padding:0;border:0}.statement-footer-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,3fr)}.statement-total-label{padding:8px}.statement-grand-total{padding:8px;border:1px solid #888;border-top:0;display:grid;align-content:center;overflow-wrap:anywhere}</style>
+
+<style scoped>.statement-settlement-mode-notice{color:#dc2626;border:1px solid #dc2626;padding:10px 12px;margin:0 0 14px;white-space:normal;font-size:13px;line-height:1.6}.statement-settlement-mode-notice p{margin:4px 0;color:inherit}</style>

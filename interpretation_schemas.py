@@ -246,6 +246,8 @@ class InterpretationProjectWrite(BaseModel):
     task_description: Optional[str] = None
     client_id: Optional[UUID] = None
     sub_client_id: Optional[UUID] = None
+    sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
+    sub_client_name: Optional[str] = Field(default=None, max_length=255)
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None
     client_code: Optional[str] = None
@@ -448,6 +450,7 @@ class InterpretationProjectListResponse(BaseModel):
     sub_client_contact: Optional[str] = None
     parent_client_short_name: Optional[str] = None
     sub_client_name: Optional[str] = None
+    sub_client_short_name: Optional[str] = None
     language_directions_display: Optional[str] = None
     language_direction_counts_complete: bool = False
     assigned_interpreters_display: Optional[str] = None

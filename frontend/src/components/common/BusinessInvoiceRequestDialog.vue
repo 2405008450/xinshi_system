@@ -50,7 +50,7 @@ import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
 import ScreenshotText from './ScreenshotText.vue'
-const props=defineProps({modelValue:Boolean,projectId:String,projectIds:{type:Array,default:()=>[]},requestId:String,module:{type:String,default:'interpretation'}}),emit=defineEmits(['update:modelValue','saved'])
+const props=defineProps({modelValue:Boolean,projectId:String,projectIds:{type:Array,default:()=>[]},statementRefs:{type:Array,default:()=>[]},requestId:String,module:{type:String,default:'interpretation'}}),emit=defineEmits(['update:modelValue','saved'])
 const body=ref(),loading=ref(false),sending=ref(false),acting=ref(false),uploading=ref(false),error=ref(''),preview=ref(null),request=ref(null),history=ref([])
 const canProcess=computed(()=>Boolean(request.value?.can_process??request.value?.is_recipient))
 const busy=computed(()=>loading.value||sending.value||acting.value)
@@ -92,7 +92,7 @@ async function load(){
     if(props.requestId){const data=await api.get(`${path}/request/${props.requestId}`,{signal:controller.signal});if(requestSequence===sequence)setRequest(data);return}
     if(!props.projectId)throw new Error('请先选择需要开票的项目')
     const results=await Promise.allSettled([
-      api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module,project_ids:props.projectIds.length?props.projectIds:undefined},paramsSerializer:{indexes:null},signal:controller.signal}),
+      api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module,project_ids:props.projectIds.length?props.projectIds:undefined,statement_refs:props.statementRefs.length?JSON.stringify(props.statementRefs):undefined},paramsSerializer:{indexes:null},signal:controller.signal}),
       api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module},signal:controller.signal})
     ])
     if(requestSequence!==sequence||controller.signal.aborted)return
@@ -113,7 +113,7 @@ async function send(){
   sending.value=true;error.value=''
   const currentSequence=sequence
   try{
-    const payload={...draft,...(props.projectIds.length?{project_ids:props.projectIds}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
+    const payload={...draft,...(props.projectIds.length?{project_ids:props.projectIds}:{}),...(props.statementRefs.length?{statement_refs:props.statementRefs}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
       settings_revision:preview.value.settings_revision,expected_user_ids:preview.value.recipients.map(row=>row.id),
       project_revisions:Object.fromEntries(preview.value.projects.map(row=>[row.id,row.revision]))}
     const signature=JSON.stringify(payload)

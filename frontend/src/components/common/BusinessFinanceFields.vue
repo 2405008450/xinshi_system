@@ -63,7 +63,7 @@
           <div class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
 
-        </template><AdditionalServicePrices v-model="model.additional_fees" v-model:workload-counts="model.workload_counts" :module="module" :rates="model.rates" :tax-basis="model.settlement.tax_basis" :readonly="disabled"/><section class="finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
+        </template><section class="finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
           <div class="region-heading"><h3 data-dialog-field-search-group-title>总价与说明</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small" aria-label="计费口径"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group></div></div>
           <div class="finance-settlement-row">
             <div class="tax-totals">
@@ -93,7 +93,6 @@
 
 <script setup>
 import {additionalFeeLines} from '@/utils/additionalServiceFees'
-import AdditionalServicePrices from './AdditionalServicePrices.vue'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'

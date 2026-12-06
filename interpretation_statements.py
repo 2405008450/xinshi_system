@@ -127,8 +127,10 @@ def settlement_projects(db, project, month, scope):
     if scope == 'customer' and not client:
         raise HTTPException(422, '请先为项目关联客户')
     target_record = finance.record(db, 'project', target)
-    mode = finance.settlement_mode(target_record.payload if target_record else {})
-    target_period=finance.settlement(target_record.payload if target_record else {}).period_number
+    from interpretation_settlement_settings import effective
+    target_payload=effective(db,project,target_record.payload if target_record else {})
+    mode = finance.settlement_mode(target_payload)
+    target_period=finance.settlement(target_payload).period_number
     grouped = scope == 'settlement' and mode in ('monthly', 'sub_client')
     projects = [project]
     if client and (scope == 'customer' or grouped):
@@ -141,7 +143,7 @@ def settlement_projects(db, project, month, scope):
     matching = []
     for item in projects:
         row = records.get(item.id)
-        payload = row.payload if row else {}
+        payload = effective(db,item,row.payload if row else {})
         if billing_month(item, payload) != month or (grouped and (finance.settlement_mode(payload) != mode or finance.settlement(payload).period_number!=target_period)):
             continue
         matching.append((item, row))

@@ -273,7 +273,8 @@ def display_data(payload,board,mode='children',issue_date='',*,group_directions=
         if settings_row is not None:
             resolved_settings={key:getattr(settings_row,key) or '' for key in source.PAYMENT_ACCOUNT_FIELDS}
             resolved_stamp=settings_row.stamp_image
-    return display(dict(company=company,title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
+    from translation_statement_mode_notice import board_notices
+    return display(dict(company=company,settlement_mode_notices=board_notices(db,board,rendered),collection_company_choices=board.get('settlement_scope')=='special',title='对账单' if fields['title']=='特殊结算单' else fields['title'],client_name=fields['client_name'],client_code=fields['client_code'],
                 hidden_columns=fields.get('hidden_columns',[]),collection_account_choice=fields.get('collection_account_choice'),personal_collection_account=copy.deepcopy(fields.get('personal_collection_account')),subject_key=subject_key,logo_image=fields.get('logo_image'),workload_display=fields.get('workload_display','all'),
                 amount_decimals=fields.get('amount_decimals',2),unit_price_decimals=fields.get('unit_price_decimals',4),subtotal_decimals=fields.get('subtotal_decimals',fields.get('amount_decimals',2)),total_decimals=fields.get('total_decimals',fields.get('amount_decimals',2)),client_name_mode=fields.get('client_name_mode','full'),sub_client_display=fields.get('sub_client_display','header'),client_short_name=fields.get('client_short_name',''),billing_periods=board.get('billing_periods',[]),periods_merged=board.get('periods_merged',False),sub_client_name=board.get('sub_client_name'),sub_client_code=board.get('sub_client_code'),
                 month=fields.get('billing_label') or period_label or '、'.join(months),issue_date=fields.get('issue_date') or issue_date,months=months,rows=rendered,totals={key:source.money(value) for key,value in totals.items()},pending=pending,
@@ -1353,9 +1354,9 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
         from statement_collection_accounts import snapshot
         board=board_by_id(payload,data.get('board_id'))
         if board.get('status')=='void':raise HTTPException(422,'废除对账单不能修改收款信息')
-        choice=data.get('choice');value=snapshot(db,choice)
+        choice=data.get('choice');value=snapshot(db,choice,allow_company=board.get('settlement_scope')=='special')
         changes={'before':copy.deepcopy(board['fields'].get('personal_collection_account')),'after':value}
-        board['fields'].update(collection_account_choice=choice,personal_collection_account=value);label='选择个人收款信息'
+        board['fields'].update(collection_account_choice=choice,personal_collection_account=value);label='选择收款账户信息'
     elif request.action=='set_special_invoice':
         board=board_by_id(payload,data.get('board_id'))
         if board.get('settlement_scope')!='special' or board.get('status')=='void':raise HTTPException(422,'请选择有效特殊结算对账单')
@@ -1622,7 +1623,7 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
     if request.action in ('edit_board','edit_document') and 'collection_account_choice' in data.get('fields',{}):
         from statement_collection_accounts import snapshot
         board=board_by_id(payload,data.get('board_id'))
-        board['fields']['personal_collection_account']=snapshot(db,data['fields']['collection_account_choice'])
+        board['fields']['personal_collection_account']=snapshot(db,data['fields']['collection_account_choice'],allow_company=board.get('settlement_scope')=='special')
     if request.action in ('edit_board','edit_document') and data.get('fields',{}).get('company'):
         board=board_by_id(payload,data.get('board_id'))
         if board.get('settlement_scope')!='special':
@@ -1836,6 +1837,8 @@ def generation_version(client_id:UUID,history_id:UUID,db=Depends(get_db),user=De
         raise HTTPException(404,'未找到对账单生成版本')
     result={'revision':row.revision,'created_at':business_datetime(row.created_at).isoformat(),
             'documents':row.changes['generation']['documents']}
+    from translation_statement_mode_notice import decorate_documents
+    result['documents']=decorate_documents(db,result['documents'])
     if source.private_statement_settings_available():
         return result
     result=without_private_fields(result)
@@ -1902,6 +1905,8 @@ def historical_version(client_id:UUID,version_id:str,settlement_scope:StatementS
             allowed={board['id'] for board in scoped_payload(db,row.after,settlement_scope)['boards']}|{board['id'] for board in scoped_payload(db,row.before,settlement_scope)['boards']}
             docs=[board for board in docs if board['id'] in allowed]
         result=dict(revision=row.revision,created_at=business_datetime(row.created_at).isoformat(),documents=[{**board,'status':'active' if current and any(item['id']==board['id'] and item.get('status')!='void' and item.get('active_history_id')==version_id for item in current.payload['boards']) else 'void'} for board in docs])
+    from translation_statement_mode_notice import decorate_documents
+    result['documents']=decorate_documents(db,result['documents'])
     if source.private_statement_settings_available():return result
     result=without_private_fields(result)
     for board in result['documents']:board['statement']['private_settings_available']=False

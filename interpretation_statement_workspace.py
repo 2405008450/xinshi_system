@@ -29,7 +29,7 @@ def context(db,target,mode=None,lock=False):
     client=project.client or (project.sub_client.parent_client if project.sub_client else None)
     if not client:raise HTTPException(422,'请先关联客户，再制作对账单')
     row=sources.record(db,project.id)
-    mode=mode or finance.settlement_mode(row.payload if row else {})
+    mode=mode or sources.context(db,project,row)['settlement_mode']
     if mode=='sub_client' and not project.sub_client_id:raise HTTPException(422,'请先选择已关联子客户的项目')
     if lock:db.query(Client).filter_by(id=client.id).with_for_update().one()
     storage=finance.record(db,'client',client.id)
@@ -41,6 +41,7 @@ def context(db,target,mode=None,lock=False):
 
 def rendered(board):
     value=deepcopy(board['statement']);totals={};pending=[];missing=set()
+    value['collection_company_choices']=board.get('mode')=='special'
     for row in value['rows']:
         if not row.get('counted_in_total',True):continue
         if row.get('subtotal') is None:pending.append(row['order_no']+'：金额待补');missing.add(row['currency'])
@@ -87,17 +88,18 @@ def candidates(db,project,client,mode,months):
         from business_finance import records
         saved=records(db,MODULE.get(),projects)
     for item in projects:
-        row=saved.get(item.id);payload=row.payload if row else {}
+        row=saved.get(item.id);value=sources.context(db,item,row);payload=value['payload']
         from project_billing_periods import payload_view
         if finance.settlement_mode(payload)!=mode or months and payload_view(item.order_no,payload)['first']['month'] not in months:continue
-        value=sources.context(db,item,row)
         if value.get('billed_by_parent'):continue
         rows.append(value)
     return rows
 
 
-def store(db,user,client,storage,payload,ws,group,action,before,*,material_board_ids=None):
+def store(db,user,client,storage,payload,ws,group,action,before,*,material_board_ids=None,commit=True):
     before_payload=deepcopy(payload)
+    for item in ws['boards']:
+        if item['group']==group:item['statement']['collection_company_choices']=item.get('mode')=='special'
     if action in ('generate','add_projects','new_board','merge'):
         from statement_materials import business_boards
         prior={item['id']:item for item in before['boards']}
@@ -113,7 +115,7 @@ def store(db,user,client,storage,payload,ws,group,action,before,*,material_board
     else:
         storage=finance.InterpretationCustomerFinance(client_id=client.id,revision=1,payload=payload);db.add(storage);db.flush()
     db.add(finance.InterpretationCustomerFinanceHistory(finance_id=storage.id,revision=storage.revision,actor_id=user.id,actor_name=user.full_name or user.username,before=before_payload,after=deepcopy(payload)))
-    db.commit()
+    if commit:db.commit()
 
 
 def validate(ws,group,mode):
@@ -141,7 +143,7 @@ class Write(BaseModel):
     generation_source:Literal['direct','preview']='direct'
     revision:int=Field(ge=0)
     mode:Mode
-    action:Literal['select_collection_account','generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
+    action:Literal['edit_document','set_special_invoice','select_collection_account','generate','new_board','set_status','set_period','merge','remove_projects','restore_project','add_projects','move_projects','schedule','cancel_pending','edit_row','edit_header','restore_version','reorder']
     months:list[str]=Field(default_factory=list,max_length=36)
     period_number:int|None=Field(default=None,ge=1,le=999)
     project_ids:list[UUID]=Field(default_factory=list,max_length=500)
@@ -150,10 +152,38 @@ class Write(BaseModel):
 
 
 @router.get('/project/{target}')
-def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user)):
+def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None):
     finance.permission(db,user,'project')
     project,client,_,_,ws,group,mode=context(db,target,mode)
-    return result(client,ws,group,mode,candidates(db,project,client,mode,months))
+    items=candidates(db,project,client,mode,months)
+    if only_mine or isinstance(manager_ids,list) and manager_ids or isinstance(client_manager,str) and client_manager:
+        from client_primary_managers import financial_query
+        Model=sources.model()
+        allowed={str(uid) for uid, in financial_query(db,db.query(Model.id),Model,user,manager_ids if isinstance(manager_ids,list) else None,only_mine,client_manager).all()}
+        items=[item for item in items if item['id'] in allowed]
+        ws=deepcopy(ws);ws['boards']=[board for board in ws['boards'] if any(row['root_id'] in allowed for row in board['statement']['rows'])]
+    return result(client,ws,group,mode,items)
+
+
+@router.get('/special-invoice-documents')
+def special_invoice_documents(client_id:UUID|None=None,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,db=Depends(get_db),user=Depends(get_current_user)):
+    finance.permission(db,user,'project')
+    from business_special_statements import documents
+    items=documents(db,user,client_id=client_id,months=months,manager_ids=manager_ids,only_mine=only_mine,client_manager=client_manager)
+    return dict(items=items,total=len(items))
+
+
+@router.get('/project/{target}/special-invoice-originals/{board_id}')
+def special_invoice_originals(target:UUID,board_id:str,db=Depends(get_db),user=Depends(get_current_user)):
+    finance.permission(db,user,'project')
+    *_,ws,group,_=context(db,target,'special')
+    board=next((item for item in ws['boards'] if item['id']==board_id and item['group']==group),None)
+    if not board:raise HTTPException(404,'特殊结算单不存在')
+    items=deepcopy(board.get('original_invoices',[]))
+    for uid in dict.fromkeys(row['root_id'] for row in board['statement']['rows']):
+        entity=sources.owner(db,UUID(uid));row=sources.record(db,entity.id);invoice=(row.payload if row else {}).get('invoice',{})
+        if invoice.get('proofs'):items.append(dict(order_no=entity.order_no,kind='原项目发票',status=invoice.get('invoice_status','unissued'),proofs=invoice['proofs']))
+    return dict(items=items)
 
 
 @router.get('/project/{target}/preview')
@@ -237,6 +267,8 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
         if len(items)<2 or len(items)!=len(ids):raise HTTPException(422,'请选择至少两份有效账单')
         if any(item.get('payment_registration',{}).get('confirmation',{}).get('is_paid') for item in items):raise HTTPException(409,'所选对账单已登记付款，请先核对并清除原单付款后再合并；原记录仍保留在历史中')
         board=deepcopy(items[0]);board.update(id=str(uuid4()),generated_at=business_now().isoformat(),number=f'IB-{business_now():%y%m%d}-{ws["revision"]+1:03d}',months=sorted({month for item in items for month in item['months']}),name='合并月份对账单',removed_projects=[])
+        board['original_invoices']=[deepcopy(original) for item in items for original in [*item.get('original_invoices',[]),*([dict(order_no=item['number'],kind='合并前对账单发票',status=item['invoice'].get('status','unissued'),proofs=item['invoice'].get('proofs',''))] if item.get('invoice',{}).get('proofs') else [])]]
+        board.pop('invoice',None)
         board['statement']['rows']=[deepcopy(line) for item in items for line in item['statement']['rows']]
         from statement_periods import merge as merge_periods
         merge_periods({},items,board)
@@ -268,7 +300,7 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                 for item in peers:
                     if not item.get('period_number'):item['period_number']=1
                 period=max([item.get('period_number') or 1 for item in peers],default=1)+1
-            new=deepcopy(board);new.update(id=str(uuid4()),generated_at=business_now().isoformat(),number=f'IB-{business_now():%y%m%d}-{ws["revision"]+1:03d}',period_number=period,removed_projects=[]);new.pop('payment_registration',None);new.pop('billing_periods',None);new.pop('periods_merged',None);new['statement']['rows']=[];ws['boards'].append(new)
+            new=deepcopy(board);new.update(id=str(uuid4()),generated_at=business_now().isoformat(),number=f'IB-{business_now():%y%m%d}-{ws["revision"]+1:03d}',period_number=period,removed_projects=[]);new.pop('invoice',None);new.pop('original_invoices',None);new.pop('payment_registration',None);new.pop('billing_periods',None);new.pop('periods_merged',None);new['statement']['rows']=[];ws['boards'].append(new)
         elif action in ('remove_projects','schedule','move_projects'):
             ids={str(uid) for uid in data.project_ids};lines=[line for line in board['statement']['rows'] if line['root_id'] in ids]
             if not lines:raise HTTPException(422,'请选择单内项目')
@@ -328,11 +360,18 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
                     if peer['status']!='active' or peer.get('mode')=='special' or not peer['group'].startswith(MODULE.get()+':'):continue
                     for member in peer['statement']['rows']:
                         if (member.get('source_project_id') or member['root_id'])==str(source_id):member['remarks']=line['remarks']
+        elif action=='edit_document':
+            if mode!='special' or board['status']!='active':raise HTTPException(422,'请选择有效特殊结算对账单')
+            from business_special_statements import edit_document
+            edit_document(db,board,details)
+        elif action=='set_special_invoice':
+            from business_special_statements import save_invoice
+            save_invoice(db,board,details,user)
         elif action=='select_collection_account':
             from statement_collection_accounts import snapshot
             if board['status']!='active':raise HTTPException(422,'请选择有效对账单')
             choice=details.get('choice')
-            board['statement'].update(collection_account_choice=choice,personal_collection_account=snapshot(db,choice))
+            board['statement'].update(collection_account_choice=choice,personal_collection_account=snapshot(db,choice,allow_company=mode=='special'))
         elif action=='edit_header':
             subject_key=details.get('subject_key')
             from statement_subjects import subject_key as resolve_subject
@@ -383,6 +422,34 @@ def write(target:UUID,data:Write,db=Depends(get_db),user=Depends(get_current_use
     response=result(client,ws,group,mode)
     if action=='generate':response['generated_board_ids']=[board['id']]
     return response
+
+
+@router.get('/project/{target}/export-batch')
+def export_batch(target:UUID,board_ids:list[str]=Query(...,min_length=1,max_length=100),format:Literal['excel','pdf']='pdf',revision:int|None=None,db=Depends(get_db),user=Depends(get_current_user),hidden_columns:str|None=None,client_name_mode:Literal['full','short','hidden']='full',sub_client_display:Literal['hidden','header','column']='header',amount_decimals:int=Query(2,ge=0,le=6),unit_price_decimals:int=Query(4,ge=0,le=6),subtotal_decimals:int=Query(2,ge=0,le=6),total_decimals:int=Query(2,ge=0,le=6),mode:Mode|None=None):
+    finance.permission(db,user,'project')
+    *_,ws,group,_=context(db,target,mode)
+    if revision is not None and revision!=ws['revision']:raise HTTPException(409,'对账单已变化，请重新加载')
+    selected=set(board_ids)
+    boards=[item for item in ws['boards'] if item['group']==group and item['id'] in selected and item['status']=='active']
+    if len(boards)!=len(selected) or not boards:raise HTTPException(422,'请选择当前结算范围内的有效对账单')
+    from statement_presentation import display
+    from statement_materials import redact_business
+    from statement_columns import hidden_columns as parse_columns
+    papers=[]
+    for board in boards:
+        paper=display(redact_business(rendered(board)['statement']),client_name_mode,sub_client_display)
+        paper.update(hidden_columns=parse_columns(hidden_columns),amount_decimals=amount_decimals if isinstance(amount_decimals,int) else 2,unit_price_decimals=unit_price_decimals if isinstance(unit_price_decimals,int) else 4,subtotal_decimals=subtotal_decimals if isinstance(subtotal_decimals,int) else 2,total_decimals=total_decimals if isinstance(total_decimals,int) else 2)
+        papers.append(paper)
+    if format=='pdf':
+        from statement_pdf import pdf_bytes
+        return Response(pdf_bytes(papers),media_type='application/pdf')
+    from io import BytesIO
+    from zipfile import ZipFile,ZIP_DEFLATED
+    from customer_statements import excel_bytes
+    output=BytesIO()
+    with ZipFile(output,'w',ZIP_DEFLATED) as archive:
+        for index,paper in enumerate(papers):archive.writestr(f'{index+1}-statement.xlsx',excel_bytes(paper))
+    return Response(output.getvalue(),media_type='application/zip')
 
 
 @router.get('/project/{target}/export/{board_id}')

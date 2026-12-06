@@ -286,6 +286,10 @@ def save(db, user, scope, target, data, *, commit=True):
     for key in before:
         if not key.startswith('_'):continue
         if key in before:payload[key]=before[key]
+    if scope=='project' and data.settlement is not None and 'payment_method' in data.settlement.model_fields_set:
+        from interpretation_settlement_settings import effective
+        previous_mode=settlement_mode(effective(db,entity,before))
+        if data.settlement.payment_method!=previous_mode:payload['_settlement_mode_explicit']=True
     if scope == 'project':
         if data.settlement is None and 'settlement' in before:
             payload['settlement'] = before['settlement']
@@ -398,6 +402,46 @@ def save(db, user, scope, target, data, *, commit=True):
 router = APIRouter(prefix='/interpretation-customer-finance', tags=['interpretation-customer-finance'])
 
 
+@router.get('/merged-settlement/project/{target}')
+def merged_settlement(target:UUID,db=Depends(get_db),user=Depends(get_current_user)):
+    """当前客户、结算模式及账期的只读费用汇总，付款仍使用既有账单登记。"""
+    permission(db,user,'project')
+    project=owner(db,'project',target);saved=record(db,'project',target)
+    from interpretation_statements import billing_month,settlement_projects
+    month=billing_month(project,saved.payload if saved else {})
+    mode,client,projects=settlement_projects(db,project,month,'settlement')
+    if mode not in ('monthly','sub_client','special'):raise HTTPException(422,'当前项目不是合并结算模式')
+    reference_client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
+    reference=record(db,'client',reference_client_id) if reference_client_id else None
+    orders=[finance_context('project',entity,True,row,reference) for entity,row in projects]
+    def currencies(item):
+        payload=item['payload']
+        return {row.get('currency','CNY') for key in ('rates','fixed_totals') for row in payload.get(key,[])}|set(item['billing_totals'])|set(item['totals_excl_tax'])|set(item['totals_incl_tax'])
+    totals={}
+    for field in ('billing_totals','totals_excl_tax','totals_incl_tax'):
+        values={};missing=set()
+        for item in orders:
+            for currency in currencies(item):
+                value=item[field].get(currency)
+                if value is None:missing.add(currency)
+                else:values[currency]=values.get(currency,Decimal(0))+Decimal(str(value))
+        totals[field]={key:format(value,'.2f') for key,value in values.items() if key not in missing}
+    import interpretation_statement_workspace as workspace
+    from statement_periods import periods
+    *_,ws,group,_=workspace.context(db,target,mode)
+    period=settlement(saved.payload if saved else {}).period_number
+    documents=[{key:board.get(key) for key in ('id','name','number')} for board in ws['boards']
+               if board['group']==group and board['status']=='active' and (month,period) in periods({},board)]
+    checks=[('quotation_required','报价单需求'),('statement_required','对账单需求'),('invoice_required','发票需求'),('tax_basis','计费口径')]
+    differences=[{'key':key,'label':label,'project_ids':[item['id'] for item in orders]} for key,label in checks if len({str(item['payload'].get('settlement',{}).get(key)) for item in orders})>1]
+    warnings=[]
+    for item in orders:
+        basis=item['payload'].get('settlement',{}).get('tax_basis','legacy')
+        if not item['billing_totals']:warnings.append({'id':item['id'],'order_no':item['order_no'],'reason':{'excl_tax':'缺少不含税单价或金额','incl_tax':'缺少含税单价或金额'}.get(basis,'缺少计费数量、单价或金额')})
+    return {**totals,'orders':orders,'documents':documents,'revision':ws['revision'],'month':month,'mode':mode,
+            'pending':bool(warnings),'warnings':warnings,'differences':differences,'tax_basis':orders[0]['payload'].get('settlement',{}).get('tax_basis') if orders else None}
+
+
 @router.get('/page')
 def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = True, client_manager: str = '', skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(get_current_user),
          month: str | None = None, pricing_mode: Literal['time', 'fixed'] | None = None,
@@ -405,7 +449,7 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
          payment_status: Literal['unrecorded', 'deposit', 'partial', 'full'] | None = None,
          missing_amount: bool = False, field_filters: str | None = None, customer_options: bool = False,
          client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
-         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False):
+         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False,manager_ids:list[UUID]|None=Query(None)):
     from interpretation_finance_filters import parse_filters, matches
     column_filters = parse_filters(field_filters)
     # 客户财务页只开放该客户的统计；项目财务页沿用项目权限。
@@ -420,7 +464,7 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
     if isinstance(sub_client_ids,list) and sub_client_ids:
         query=query.filter(InterpretationProject.sub_client_id.in_(sub_client_ids))
     from client_primary_managers import financial_query
-    query=financial_query(db,query,InterpretationProject,user,only_mine=only_mine,client_manager=client_manager)
+    query=financial_query(db,query,InterpretationProject,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager)
     query = query.filter(keyword_any([InterpretationProject.order_no, InterpretationProject.project_name, Client.client_name, Client.client_short_name, SubClient.client_name, SubClient.client_short_name], keyword))
     projects = project_directions(query).order_by(InterpretationProject.created_at.desc(), InterpretationProject.id).all()
     available = ready(db)
@@ -465,7 +509,7 @@ def change_settlement_mode(target: UUID, data: InterpretationSettlementModeWrite
     if data.revision != (current.revision if current else 0):
         raise HTTPException(409, '财务数据已变化，请刷新后修改结算模式')
     payload = current.payload if current else {}
-    if settlement_mode(payload) != data.mode:
+    if settlement_mode(payload) != data.mode or not payload.get('_settlement_mode_explicit'):
         from customer_finance_sync import store_oral
         setting = settlement(payload).model_copy(update={'payment_method': data.mode})
         store_oral(db, user, 'project', target, {**payload, '_settlement_mode_explicit':True, 'settlement': setting.model_dump(mode='json')}, current)
