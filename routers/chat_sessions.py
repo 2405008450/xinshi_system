@@ -310,9 +310,19 @@ def summaries(db, column, ids, baselines, user_id):
     from models import AppNotification, ChatProjectMessageAcknowledgement as Ack, ChatMentionNotificationTarget as Target
     if not ids:
         return {}
-    latest = db.query(column.label('scope_id'), func.max(ChatProjectMessage.sequence_no).label('seq')).filter(column.in_(ids), ChatProjectMessage.message_type == 'user').group_by(column).subquery()
     # direct_conversation_id 为延迟列，下方按会话归组时需要读取，随最新消息一次取回。
-    last = db.query(ChatProjectMessage).options(undefer(column)).join(latest, and_(column == latest.c.scope_id, ChatProjectMessage.sequence_no == latest.c.seq)).all()
+    if db.get_bind().dialect.name == 'postgresql':
+        last = (
+            db.query(ChatProjectMessage)
+            .options(undefer(column))
+            .filter(column.in_(ids), ChatProjectMessage.message_type == 'user')
+            .distinct(column)
+            .order_by(column, ChatProjectMessage.sequence_no.desc())
+            .all()
+        )
+    else:
+        latest = db.query(column.label('scope_id'), func.max(ChatProjectMessage.sequence_no).label('seq')).filter(column.in_(ids), ChatProjectMessage.message_type == 'user').group_by(column).subquery()
+        last = db.query(ChatProjectMessage).options(undefer(column)).join(latest, and_(column == latest.c.scope_id, ChatProjectMessage.sequence_no == latest.c.seq)).all()
     last_mentions = {mid for (mid,) in db.query(ChatProjectMention.message_id).filter(
         ChatProjectMention.message_id.in_([row.id for row in last]),
         ChatProjectMention.mentioned_user_id == user_id)} if last else set()

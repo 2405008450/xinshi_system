@@ -177,42 +177,26 @@ def effective_billing_month(project,owner=None):
 
 def settlement_period_numbers(db, orders):
     """Use the current numbered board, including orders assigned before the board was split."""
-    from customer_statement_workspace import StatementWorkspace
-    from statement_document_status import months as statement_months
+    from translation_statement_status import settlement_workspace_snapshot
 
     client_ids = {client for _, client, _, _ in orders if client}
-    linked_periods = {}
     if not client_ids:
         return {}
-    workspaces = {}
-    if inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
-        payload=StatementWorkspace.payload
-        for client,boards,tasks,parties,settings in db.query(StatementWorkspace.client_id,
-                payload['boards'],payload['tasks'],payload[sub_client_finance.PERIOD_PARTIES],
-                payload[sub_client_finance.DOCUMENT_SETTINGS]).filter(StatementWorkspace.client_id.in_(client_ids)):
-            workspaces[client]={'boards':boards or [],'tasks':tasks or {},
-                sub_client_finance.PERIOD_PARTIES:parties or {},sub_client_finance.DOCUMENT_SETTINGS:settings or {}}
-    db.info.setdefault('settlement_workspace_payloads', {}).update(workspaces)
-    boards_by_client = {}
-    for client, payload in workspaces.items():
-        boards = {board['id']: board for board in payload.get('boards', []) if board.get('period_number') and board.get('status')!='void'}
-        board_months={key:set(statement_months(payload,board)) for key,board in boards.items()}
-        boards_by_client[client] = boards
-        for task in payload.get('tasks', {}).values():
-            board = boards.get(task.get('board_id'))
-            if not board or task['month'] not in board_months[board['id']]:
-                continue
-            for line in task['rows']:
-                linked_periods.setdefault((client, line['root_id'], task['month']), set()).add(board['period_number'])
+    snapshots = settlement_workspace_snapshot(db, client_ids)
+    payload_cache = db.info.setdefault('settlement_workspace_payloads', {})
+    for client, entry in snapshots.items():
+        if client not in payload_cache:
+            payload_cache[client] = entry['payload_meta']
     numbers = {}
     for order_id, client, month, assignment in orders:
+        entry = snapshots.get(client)
         number = assignment.get('number') if assignment.get('month') == month else None
-        if assignment.get('month') == month and assignment.get('board_id'):
-            board = boards_by_client.get(client, {}).get(assignment['board_id'], {})
-            if board and month in statement_months(workspaces[client],board):
-                number = board.get('period_number')
-        if not number and not assignment.get('board_id'):
-            linked = linked_periods.get((client, str(order_id), month), set())
+        if assignment.get('month') == month and assignment.get('board_id') and entry:
+            board_info = entry['boards'].get(assignment['board_id'])
+            if board_info and month in board_info[1]:
+                number = board_info[0]
+        if not number and not assignment.get('board_id') and entry:
+            linked = entry['linked_periods'].get((str(order_id), month), ())
             number = next(iter(linked)) if len(linked) == 1 else None
             if len(linked) > 1:
                 number = str(order_id)
@@ -2031,6 +2015,8 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
             wanted.discard('full')
         projects=[project for project in projects if payment_states[str(project.id)][1] in wanted]
     load_charge_metadata(db,ledger_scope_projects if ledger_view else projects)
+    import project_billing_periods
+    project_billing_periods.prime_translation_periods(db, ledger_scope_projects if ledger_view else projects)
     from translation_statement_status import customer_boards
     client_ids={project.id:(project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)) for project in (ledger_scope_projects if ledger_view else projects)}
     def attach_boards(visible):
@@ -2381,7 +2367,8 @@ def statement_customers(keyword:str|None=None,required_only:bool=True,skip:int=Q
     query=db.query(Client).filter(Client.id.in_(candidates))
     if not required_only:
         from sqlalchemy import inspect
-        if inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
+        from chat_metadata_cache import cached_has_table
+        if cached_has_table(db, StatementWorkspace.__tablename__):
             query=db.query(Client).filter(or_(Client.id.in_(candidates),Client.id.in_(select(StatementWorkspace.client_id))))
     if include_sub_clients:
         from sqlalchemy import literal

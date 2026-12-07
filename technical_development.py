@@ -184,7 +184,8 @@ def require_user(user, db):
 
 
 def ready(db):
-    return all(inspect(db.connection()).has_table(table.name) for table in TABLES)
+    from chat_metadata_cache import cached_has_table
+    return all(cached_has_table(db, table.name) for table in TABLES)
 
 
 def require_ready(db):

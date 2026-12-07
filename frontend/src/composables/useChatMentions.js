@@ -16,19 +16,23 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
   let timer
   let eventTimer
   let refreshPending = false
+  let inflightKey = ''
   let cleanup = []
 
   async function load({ append = false, background = false } = {}) {
     if (!active.value || (append && (!hasMore.value || loading.value))) return
     if (background && loading.value) { refreshPending = true; return }
+    const params = { keyword: keyword.value, project_type: filters.value.projectType || undefined,
+      project_status: filters.value.projectStatus || undefined, project_id: filters.value.projectId || undefined, sort: filters.value.sort || undefined,
+      mention_kind: filters.value.mentionKind || undefined, sender_id: filters.value.senderId || undefined, sender_name: filters.value.senderName || undefined, sender_names: filters.value.senderNames?.length ? JSON.stringify(filters.value.senderNames) : undefined, include_senders: filters.value.includeSenders || undefined }
+    const paramsKey = JSON.stringify(params)
+    if (!append && !background && loading.value && inflightKey === paramsKey) return
     controller?.abort()
     const current = new AbortController()
     controller = current
     const version = ++generation
     const userId = localStorage.getItem('user_id')
-    const params = { keyword: keyword.value, project_type: filters.value.projectType || undefined,
-      project_status: filters.value.projectStatus || undefined, project_id: filters.value.projectId || undefined, sort: filters.value.sort || undefined,
-      mention_kind: filters.value.mentionKind || undefined, sender_id: filters.value.senderId || undefined, sender_name: filters.value.senderName || undefined, sender_names: filters.value.senderNames?.length ? JSON.stringify(filters.value.senderNames) : undefined, include_senders: filters.value.includeSenders || undefined }
+    inflightKey = paramsKey
     const target = background ? Math.max(50, items.value.length) : 50
     const collected = []
     let before = append ? nextBefore : null
@@ -56,6 +60,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
     } finally {
       if (version === generation) {
         loading.value = false
+        inflightKey = ''
         if (refreshPending) { refreshPending = false; refresh() }
       }
     }
@@ -65,7 +70,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
     clearTimeout(eventTimer)
     if (active.value) eventTimer = setTimeout(() => load({ background: true }), 100)
   }
-  function cancel() { ++generation; controller?.abort(); clearTimeout(eventTimer); refreshPending = false; loading.value = false }
+  function cancel() { ++generation; controller?.abort(); clearTimeout(eventTimer); refreshPending = false; loading.value = false; inflightKey = '' }
   watch(keyword, () => load())
   watch(filters, () => load(), { deep: true })
   watch(active, value => { if (value) load(); else cancel() })

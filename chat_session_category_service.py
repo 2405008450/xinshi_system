@@ -18,7 +18,8 @@ BUILTIN_INDEX = {row['id']: row for row in BUILTIN_FOLDERS}
 
 @catalog_cached
 def folder_schema_ready(db):
-    return inspect(db.connection()).has_table(Folder.__tablename__)
+    from chat_metadata_cache import cached_has_table
+    return cached_has_table(db, Folder.__tablename__)
 
 
 def can_manage_folders(db, user):
@@ -32,8 +33,8 @@ TARGETS = {'translation': Link.project_id, 'annotation': Link.annotation_project
 
 @catalog_cached
 def schema_ready(db):
-    inspector = inspect(db.connection())
-    return all(inspector.has_table(name) for name in ('chat_session_category', 'chat_session_category_link'))
+    from chat_metadata_cache import cached_has_table
+    return all(cached_has_table(db, name) for name in ('chat_session_category', 'chat_session_category_link'))
 
 
 @catalog_cached

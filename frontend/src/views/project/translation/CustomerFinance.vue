@@ -1002,8 +1002,9 @@ function applyManager(){
   managerPickerVisible.value=false
 }
 function clearRowFilters(){filters.clientShortName='';filters.languagePair=''}
-watch(()=>[filters.month,activeManagerQuery.value,props.clientId,props.clientIds],async ([month,manager,clientId,clientIds],_,onCleanup)=>{
+watch(()=>JSON.stringify([filters.month,activeManagerQuery.value,props.clientId,props.clientIds]),async (_key,_prev,onCleanup)=>{
   if(props.editorOnly||props.statementClientView)return
+  const month=filters.month,manager=activeManagerQuery.value,clientId=props.clientId,clientIds=props.clientIds
   const request=new AbortController()
   onCleanup(()=>request.abort())
   clientFilterOptions.value=[]

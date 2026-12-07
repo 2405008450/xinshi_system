@@ -9,7 +9,7 @@ import os
 from threading import RLock
 from time import monotonic
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
 _LOCK = RLock()
@@ -126,3 +126,18 @@ def invalidate(namespace: str | None = None, *, db=None) -> None:
         ]
         for k in to_delete:
             _STORE.pop(k, None)
+
+
+def cached_has_table(db, table_name: str, *, ttl: float = 300.0) -> bool:
+    """进程内缓存已存在表的探测结果；仅缓存 True，避免动态建表场景误命中 False。"""
+    full_key = (_bind_scope(db), 'schema_has_table', table_name)
+    now = monotonic()
+    with _LOCK:
+        hit = _STORE.get(full_key)
+        if hit is not None and hit[0] > now and hit[1] is True:
+            return True
+    exists = bool(inspect(db.connection()).has_table(table_name))
+    if exists and ttl > 0:
+        with _LOCK:
+            _STORE[full_key] = (monotonic() + ttl, True)
+    return exists

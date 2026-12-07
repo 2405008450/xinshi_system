@@ -9,8 +9,13 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from annotation_models import AnnotationProject
-from interpretation_models import InterpretationProject
-from recruitment_models import RecruitmentProject
+from interpretation_models import (
+    InterpretationLanguage,
+    InterpretationProject,
+    InterpretationProjectDirectionExtraLanguage,
+    InterpretationProjectLanguageDirection,
+)
+from recruitment_models import RecruitmentProject, RecruitmentProjectLanguageDirection
 from models import AppUser
 from project_roles import PROJECT_ROLE_NAME_BY_CODE, effective_role_assignees
 from workflow_models import ProjectWorkbenchResponsibility
@@ -355,29 +360,30 @@ def _language_pair(project_type: str, project) -> Optional[str]:
 
 def _load_responsibilities(db: Session):
     return db.query(ProjectWorkbenchResponsibility).options(
-        joinedload(ProjectWorkbenchResponsibility.assignee),
-        joinedload(ProjectWorkbenchResponsibility.interpretation_project)
+        selectinload(ProjectWorkbenchResponsibility.assignee),
+        selectinload(ProjectWorkbenchResponsibility.interpretation_project)
         .selectinload(InterpretationProject.time_ranges),
-        joinedload(ProjectWorkbenchResponsibility.interpretation_project)
-        .selectinload(InterpretationProject.language_directions),
-        joinedload(ProjectWorkbenchResponsibility.interpretation_project)
-        .joinedload(InterpretationProject.client),
-        joinedload(ProjectWorkbenchResponsibility.interpretation_project)
-        .joinedload(InterpretationProject.sub_client),
-        joinedload(ProjectWorkbenchResponsibility.annotation_project)
+        selectinload(ProjectWorkbenchResponsibility.interpretation_project)
+        .selectinload(InterpretationProject.language_directions)
+        .selectinload(InterpretationProjectLanguageDirection.extra_languages),
+        selectinload(ProjectWorkbenchResponsibility.interpretation_project)
+        .selectinload(InterpretationProject.client),
+        selectinload(ProjectWorkbenchResponsibility.interpretation_project)
+        .selectinload(InterpretationProject.sub_client),
+        selectinload(ProjectWorkbenchResponsibility.annotation_project)
         .selectinload(AnnotationProject.language_items),
-        joinedload(ProjectWorkbenchResponsibility.annotation_project)
-        .joinedload(AnnotationProject.parent_project),
-        joinedload(ProjectWorkbenchResponsibility.annotation_project)
-        .joinedload(AnnotationProject.client),
-        joinedload(ProjectWorkbenchResponsibility.annotation_project)
-        .joinedload(AnnotationProject.sub_client),
-        joinedload(ProjectWorkbenchResponsibility.recruitment_project)
+        selectinload(ProjectWorkbenchResponsibility.annotation_project)
+        .selectinload(AnnotationProject.parent_project),
+        selectinload(ProjectWorkbenchResponsibility.annotation_project)
+        .selectinload(AnnotationProject.client),
+        selectinload(ProjectWorkbenchResponsibility.annotation_project)
+        .selectinload(AnnotationProject.sub_client),
+        selectinload(ProjectWorkbenchResponsibility.recruitment_project)
         .selectinload(RecruitmentProject.language_directions),
-        joinedload(ProjectWorkbenchResponsibility.recruitment_project)
-        .joinedload(RecruitmentProject.client),
-        joinedload(ProjectWorkbenchResponsibility.recruitment_project)
-        .joinedload(RecruitmentProject.sub_client),
+        selectinload(ProjectWorkbenchResponsibility.recruitment_project)
+        .selectinload(RecruitmentProject.client),
+        selectinload(ProjectWorkbenchResponsibility.recruitment_project)
+        .selectinload(RecruitmentProject.sub_client),
     )
 
 
@@ -474,6 +480,8 @@ def get_responsibility_tasks(db: Session, user_id: UUID, roles: set[str], *, inc
 
 
 def get_management_responsibilities(db: Session, user_id: UUID, *, include_all: bool = False) -> list[dict]:
+    # 一次性把静态语种字典载入 Session identity_map 并保持强引用，避免口译/招聘语种方向序列化触发 80+ 次主键 N+1 查询。
+    _preloaded_languages = db.query(InterpretationLanguage).all()
     query = _load_responsibilities(db).filter(
         ProjectWorkbenchResponsibility.role_code == 'project_manager'
     )

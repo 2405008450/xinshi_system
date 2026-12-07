@@ -65,8 +65,8 @@ def visible_room_specs(db, user, rooms=None):
 
 @catalog_cached
 def schema_ready(db):
-    inspector = inspect(db.connection())
-    return all(inspector.has_table(table.__tablename__) for table in (Member, Message))
+    from chat_metadata_cache import cached_has_table
+    return all(cached_has_table(db, table.__tablename__) for table in (Member, Message))
 
 
 @catalog_cached

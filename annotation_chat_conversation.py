@@ -11,7 +11,8 @@ class AnnotationChatConversation(Base):
     created_at=mapped_column(DateTime(timezone=True),nullable=False,default=now)
 
 def ready(db):
-    return inspect(db.connection()).has_table(AnnotationChatConversation.__tablename__)
+    from chat_metadata_cache import cached_has_table
+    return cached_has_table(db, AnnotationChatConversation.__tablename__)
 
 def created_ids(db,ids):
     ids=set(ids)

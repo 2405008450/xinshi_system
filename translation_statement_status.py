@@ -1,31 +1,41 @@
 """列表按实际对账单任务归属展示状态，不以“需对账单”代替已入账。"""
-from sqlalchemy import inspect
+from chat_metadata_cache import cached_has_table
 
 
 def _build_workspace_index(db):
-    """一次性提取对账单工作区的轻量倒排索引（只保留 board 摘要、root_id、task_id、order_no 前缀）。"""
+    """一次性提取对账单工作区的轻量倒排索引（只保留 board 摘要、root_id、task_id、order_no 前缀及账期归属）。"""
     from customer_statement_workspace import StatementWorkspace
-    from statement_document_status import normalize
+    from statement_document_status import months as statement_months, normalize
+    import sub_client_finance
 
-    if not inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
-        return {}, {}, {}, {}
+    if not cached_has_table(db, StatementWorkspace.__tablename__):
+        return {}, {}, {}, {}, {}
 
     customer_map = {}
     by_root_id = {}
     by_task_id = {}
     by_order_prefix = {}
+    settlement_meta = {}
 
     rows = db.query(
         StatementWorkspace.client_id,
         StatementWorkspace.payload['boards'],
         StatementWorkspace.payload['tasks'],
+        StatementWorkspace.payload[sub_client_finance.PERIOD_PARTIES],
+        StatementWorkspace.payload[sub_client_finance.DOCUMENT_SETTINGS],
     ).all()
 
-    for client_id, board_rows, tasks in rows:
+    for client_id, board_rows, tasks, parties, doc_settings in rows:
         cid = str(client_id)
         board_list = board_rows or []
         task_map = tasks or {}
-        normalize({'boards': board_list, 'tasks': task_map})
+        raw_payload = {
+            'boards': board_list,
+            'tasks': task_map,
+            sub_client_finance.PERIOD_PARTIES: parties or {},
+            sub_client_finance.DOCUMENT_SETTINGS: doc_settings or {},
+        }
+        normalize(raw_payload)
 
         months_by_board = {}
         for task in task_map.values():
@@ -33,6 +43,7 @@ def _build_workspace_index(db):
 
         customer_boards_list = []
         active_boards = {}
+        numbered_boards = {}
         for board in board_list:
             if board.get('status') == 'void':
                 continue
@@ -45,6 +56,8 @@ def _build_workspace_index(db):
                 **({'period_number': board.get('period_number') or board.get('status_period_number')}
                    if board.get('period_number') or board.get('status_period_number') else {}),
             }
+            if board.get('period_number'):
+                numbered_boards[bid] = (board['period_number'], frozenset(statement_months(raw_payload, board)))
             if months_by_board.get(bid):
                 customer_boards_list.append({
                     'client_id': cid,
@@ -56,12 +69,14 @@ def _build_workspace_index(db):
         if customer_boards_list:
             customer_map[cid] = customer_boards_list
 
+        linked_periods = {}
         for task in task_map.values():
             bid = task.get('board_id')
             board_meta = active_boards.get(bid)
             if not board_meta:
                 continue
             month = task['month']
+            numbered = numbered_boards.get(bid)
             task_id_str = str(task.get('id'))
             by_task_id.setdefault(task_id_str, []).append((board_meta, month))
             seen_roots = set()
@@ -71,6 +86,8 @@ def _build_workspace_index(db):
                 if root_id and root_id not in seen_roots:
                     seen_roots.add(root_id)
                     by_root_id.setdefault(str(root_id), []).append((board_meta, month))
+                if numbered and month in numbered[1] and root_id:
+                    linked_periods.setdefault((str(root_id), month), set()).add(numbered[0])
                 order_no = str(line.get('order_no', ''))
                 if order_no:
                     parts = order_no.split('.')
@@ -80,7 +97,16 @@ def _build_workspace_index(db):
                             seen_prefixes.add(prefix)
                             by_order_prefix.setdefault(prefix, []).append((board_meta, month))
 
-    return customer_map, by_root_id, by_task_id, by_order_prefix
+        settlement_meta[client_id] = {
+            'boards': numbered_boards,
+            'linked_periods': {k: frozenset(v) for k, v in linked_periods.items()},
+            'payload_meta': {
+                sub_client_finance.PERIOD_PARTIES: parties or {},
+                sub_client_finance.DOCUMENT_SETTINGS: doc_settings or {},
+            },
+        }
+
+    return customer_map, by_root_id, by_task_id, by_order_prefix, settlement_meta
 
 
 def _workspace_index(db):
@@ -88,11 +114,19 @@ def _workspace_index(db):
     return get_or_load(db, 'statement_workspace_index', 'all', lambda: _build_workspace_index(db), ttl=120.0)
 
 
+def settlement_workspace_snapshot(db, client_ids):
+    """复用对账单轻量索引缓存，返回指定客户的编号看板、项目账期归属及子客户主体/单据设置。"""
+    if not client_ids:
+        return {}
+    _, _, _, _, settlement_meta = _workspace_index(db)
+    return {cid: settlement_meta[cid] for cid in client_ids if cid in settlement_meta}
+
+
 def customer_boards(db, client_ids):
     """按客户与真实任务月份查询已生成账单，和当前项目是否入账分开。"""
     if not client_ids:
         return {}
-    customer_map, _, _, _ = _workspace_index(db)
+    customer_map, _, _, _, _ = _workspace_index(db)
     wanted = {str(cid) for cid in client_ids}
     return {
         cid: [dict(item, months=list(item['months'])) for item in boards]
@@ -109,7 +143,7 @@ def attach(db, projects):
     for owner in owners.values():
         owner.statement_status = []
 
-    _, by_root_id, by_task_id, by_order_prefix = _workspace_index(db)
+    _, by_root_id, by_task_id, by_order_prefix, _ = _workspace_index(db)
     by_id = {str(project.id): project for project in projects}
 
     # 按 (owner_id, client_id, board_id) 归并月份，保持与原逻辑完全一致的语义与排序。

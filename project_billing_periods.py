@@ -94,6 +94,39 @@ def translation_view(project):
     return translation_state(db,project,assignment)
 
 
+def prime_translation_periods(db, projects):
+    """列表一次批量查询最早对账单账期，避免逐单查询 StatementWorkspaceHistory N+1。"""
+    if db is None or not projects:
+        return
+    from chat_metadata_cache import cached_has_table
+    from customer_statement_workspace import StatementWorkspaceHistory
+
+    primed = db.info.setdefault('translation_first_period_numbers', {})
+    missing_order_nos = {
+        project.order_no
+        for project in projects
+        if getattr(project, 'order_no', None)
+        and (getattr(project, 'billing_period', None) or {})
+        and not (getattr(project, 'billing_period', None) or {}).get('billing_periods')
+        and project.order_no not in primed
+    }
+    if not missing_order_nos:
+        return
+    for order_no in missing_order_nos:
+        primed[order_no] = None
+    if not cached_has_table(db, StatementWorkspaceHistory.__tablename__):
+        return
+    order_col = StatementWorkspaceHistory.changes['order_no'].as_string()
+    number_col = StatementWorkspaceHistory.changes['after']['number'].as_integer()
+    rows = db.query(order_col, number_col).filter(
+        order_col.in_(missing_order_nos),
+        number_col.isnot(None),
+    ).order_by(StatementWorkspaceHistory.revision).all()
+    for order_no, number in rows:
+        if order_no in primed and primed[order_no] is None:
+            primed[order_no] = number
+
+
 def translation_state(db,project,assignment):
     if not assignment:return view(project.order_no)
     stored=assignment.get('billing_periods')
@@ -101,18 +134,24 @@ def translation_state(db,project,assignment):
     cache_key=(project.order_no,assignment.get('month'),assignment.get('number'))
     if not stored and cache_key in cache:return deepcopy(cache[cache_key])
     if not stored and db is not None:
-        from sqlalchemy import inspect
-        from customer_statement_workspace import StatementWorkspaceHistory
-        if inspect(db.connection()).has_table(StatementWorkspaceHistory.__tablename__):
-            first=db.query(StatementWorkspaceHistory.changes).filter(
-                StatementWorkspaceHistory.changes['order_no'].as_string()==project.order_no,
-                StatementWorkspaceHistory.changes['after']['number'].as_integer().isnot(None)
-            ).order_by(StatementWorkspaceHistory.revision).first()
-            if first:
-                number=first[0]['after']['number']
-                stored={'first':{'month':order_month(project.order_no),'number':number,'locked':True},'second':None}
-                current=(assignment.get('month') or stored['first']['month'],assignment.get('number'))
-                if current!=(stored['first']['month'],number):stored['second']={'month':current[0],'number':current[1]}
+        primed = db.info.get('translation_first_period_numbers')
+        if primed is not None and project.order_no in primed:
+            number = primed[project.order_no]
+        else:
+            from chat_metadata_cache import cached_has_table
+            from customer_statement_workspace import StatementWorkspaceHistory
+            number = None
+            if cached_has_table(db, StatementWorkspaceHistory.__tablename__):
+                first=db.query(StatementWorkspaceHistory.changes).filter(
+                    StatementWorkspaceHistory.changes['order_no'].as_string()==project.order_no,
+                    StatementWorkspaceHistory.changes['after']['number'].as_integer().isnot(None)
+                ).order_by(StatementWorkspaceHistory.revision).first()
+                if first:
+                    number=first[0]['after']['number']
+        if number is not None:
+            stored={'first':{'month':order_month(project.order_no),'number':number,'locked':True},'second':None}
+            current=(assignment.get('month') or stored['first']['month'],assignment.get('number'))
+            if current!=(stored['first']['month'],number):stored['second']={'month':current[0],'number':current[1]}
     result=view(project.order_no,stored,assignment.get('month'),assignment.get('number'))
     if not assignment.get('billing_periods'):cache[cache_key]=deepcopy(result)
     return result
