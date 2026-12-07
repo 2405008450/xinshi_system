@@ -65,6 +65,28 @@ def test_research_migration_idempotent(setup):
     assert research.ready(db)
 
 
+@pytest.mark.parametrize('category,name',[('research','模型研究与测试'),('other','其他方向研究')])
+def test_research_http_create_accepts_visible_form_fields(setup,category,name):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from database import get_db
+    from routers.auth import get_current_user
+    from routers.technical_development import router
+    db,(owner,executor,_)=setup
+    app=FastAPI();app.include_router(router)
+    app.dependency_overrides[get_db]=lambda:db
+    app.dependency_overrides[get_current_user]=lambda:owner
+    with TestClient(app) as client:
+        body=dict(name=name,executor_id=str(executor.id),arranger_id=None,due_at=None,parent_id=None,content='研究任务',adjustment='',notes='',research=dict(category=category,vendor='模型厂商一',subject_name='模型A',parameters='32B'))
+        response=client.post('/technical-development/tasks',json=body)
+        assert response.status_code==200,response.text
+        saved=response.json()
+        assert saved['task_no'].startswith('TT-') and saved['research']['parameters']==body['research']['parameters']
+        missing=client.post('/technical-development/tasks',json={key:value for key,value in body.items() if key!='executor_id'})
+        assert missing.status_code==422
+        assert missing.json()['detail'][0]['loc']==['body','executor_id']
+
+
 def test_other_research_free_name_scope_and_parent_isolation(setup):
     db,(owner,executor,_)=setup
     model=create(db,owner,executor)

@@ -29,6 +29,7 @@
           @more-project-mentions="mentionPreview.loadMore"
           @retry-project-mentions="mentionPreview.refresh"
           :active-key="activeWindow?.conversationKey || state.activeKey"
+          @project-status-updated="refreshFollowed"
           :error="followedError"
           :catalog-loading="followedLoading"
           :narrow="workspaceNarrow"
@@ -107,14 +108,14 @@
           <div class="project-chat-window__heading">
             <TranslationChatHeading v-if="chatWindow.projectType==='translation'" :project-id="chatWindow.projectId" :order-no="chatWindow.subtitle" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/>
             <div v-else class="chat-header-project-meta"><ChatProjectFields v-if="chatWindow.projectType!=='annotation'" :order-no="chatWindow.subtitle" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" />
-            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/></div>
+            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/><ChatConversationManagers v-if="chatWindow.projectType==='discussion'" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" /></div>
             <ChatOrderIdentity v-if="chatWindow.projectType==='annotation'" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" :show-managers="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)">
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
                 <ChatAnnotationFilters v-bind="annotationFilters" @change="applyAnnotationFilters($event, chatWindow.key)" />
               </template>
             </ChatOrderIdentity>
             <div v-else-if="chatWindow.projectType!=='translation'" class="project-chat-window__title-row">
-              <strong :title="chatWindow.title">{{ chatWindow.title }}</strong>
+              <ChatTechnicalTaskHeading :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"><strong :title="chatWindow.title">{{ chatWindow.title }}</strong></ChatTechnicalTaskHeading>
               <el-tag size="small" effect="plain" :type="chatWindow.projectType === 'annotation' ? 'success' : 'primary'">
                 {{ chatWindow.projectType === 'discussion' ? '讨论' : chatWindow.projectType === 'direct' ? '私聊' : chatWindow.projectType === 'annotation' ? '标注' : '笔译' }}
               </el-tag>
@@ -131,6 +132,7 @@
 
           <div class="project-chat-window__actions">
             <ChatSessionQuickActions :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
+            <ChatProjectStatusAction :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" @updated="refreshFollowed" />
             <ChatWorkReportEntry :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :title="chatWindow.title" :order-no="chatWindow.subtitle" />
             <ChatTopicNavigation v-if="chatWindow.projectType !== 'discussion'" compact icon-only :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
             <ChatConversationMore :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :can-duplicate="['annotation','translation'].includes(chatWindow.projectType)" @duplicate="duplicateChat(chatWindow.key)" @multiple="multiPicker.open(state.tileMode || 'small')">
@@ -210,12 +212,15 @@ import { ElMessage } from 'element-plus'
 import {openDesktopChat} from '@/utils/chatDesktopWindow'
 import DirectChat from './DirectChat.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import ChatConversationManagers from './ChatConversationManagers.vue'
 import TranslationChatHeading from './TranslationChatHeading.vue'
 import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 import ChatProjectFields from './ChatProjectFields.vue'
+import ChatTechnicalTaskHeading from './ChatTechnicalTaskHeading.vue'
 import DiscussionConversation from './DiscussionConversation.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
 import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
+import ChatProjectStatusAction from './ChatProjectStatusAction.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'
 import {chatGroupStyle} from '@/utils/chatGroupColors'
 import {useChatSessionCategories} from '@/composables/useChatSessionCategories'

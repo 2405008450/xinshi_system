@@ -5,13 +5,15 @@
       <div class="chat-workspace__heading" @mousedown.stop @dblclick.stop>
         <TranslationChatHeading v-if="!listView && pane==='messages' && projectType==='translation'" :project-id="projectId" :order-no="subtitle" :active="active && timelineReady"/>
         <div v-if="projectType!=='translation'" class="chat-header-project-meta"><ChatProjectFields v-if="!listView && pane==='messages' && projectType!=='annotation'" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" />
-        <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady"/></div>
+        <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady"/><ChatConversationManagers v-if="!listView && pane==='messages' && projectType==='discussion'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" /></div>
         <ChatOrderIdentity v-if="!listView && !(projectType==='translation' && pane==='messages') && !['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" :show-managers="timelineReady">
           <template v-if="projectType === 'annotation' && pane === 'messages'" #filters>
             <ChatAnnotationFilters v-bind="annotationFilters" @change="emit('annotation-filters', $event)" />
           </template>
         </ChatOrderIdentity>
-        <strong v-else-if="!(projectType==='translation' && pane==='messages' && !listView)" :title="title">{{ listView ? mobileListTitle : pane==='summary'?'总结':pane==='notifications'?'通知':isProjectPane(pane)?`${projectMine ? '我的' : ''}${panes.find(item=>item.key===pane)?.label || ''}`:title || '沟通' }}</strong>
+        <ChatTechnicalTaskHeading v-else-if="!(projectType==='translation' && pane==='messages' && !listView)" :project-id="projectId" :project-type="projectType" :active="!listView && pane === 'messages' && active && timelineReady">
+          <strong :title="title">{{ listView ? mobileListTitle : pane==='summary'?'总结':pane==='notifications'?'通知':isProjectPane(pane)?`${projectMine ? '我的' : ''}${panes.find(item=>item.key===pane)?.label || ''}`:title || '沟通' }}</strong>
+        </ChatTechnicalTaskHeading>
         <el-tag v-if="projectType && !narrow" size="small" effect="plain">{{ typeLabel(projectType) }}</el-tag>
         <span v-if="projectType === 'direct' && subtitle && subtitle !== '内部私聊'" class="chat-workspace__subtitle">{{ subtitle }}</span>
       </div>
@@ -19,6 +21,7 @@
 
       <div class="chat-workspace__actions">
         <ChatSessionQuickActions v-if="active && projectId && (!activeSession || narrow)" :project-id="projectId" :project-type="projectType" />
+        <ChatProjectStatusAction :project-id="projectId" :project-type="projectType" :active="active && timelineReady" @updated="emit('project-status-updated',$event)" />
         <ChatWorkReportEntry v-if="active&&projectId" :project-id="projectId" :project-type="projectType" :title="title" :order-no="subtitle" />
         <div v-if="activeSession && !narrow" class="chat-session-quick-actions">
           <el-button link class="chat-workspace__quick-action" :class="{ 'is-active': activeSession.pinned }" :aria-label="activeSession.pinned ? '取消置顶会话' : '置顶会话'" :title="activeSession.pinned ? '取消置顶' : '置顶当前会话'" @click="emit('preference', { session: activeSession, data: { pinned: !activeSession.pinned } })"><el-icon><Top /></el-icon></el-button>
@@ -262,9 +265,11 @@ import { matchesSearch } from '@/utils/searchMatching'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatDirectUnreadBadge from './ChatDirectUnreadBadge.vue'
 import ChatCustomerDeadline from './ChatCustomerDeadline.vue'
+import ChatConversationManagers from './ChatConversationManagers.vue'
 import TranslationChatHeading from './TranslationChatHeading.vue'
 import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
 import ChatProjectFields from './ChatProjectFields.vue'
+import ChatTechnicalTaskHeading from './ChatTechnicalTaskHeading.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
 import { chatRequest } from '@/api/projectChat'
 import api from '@/api'
@@ -312,6 +317,7 @@ import ChatListPagination from './ChatListPagination.vue'
 import ProjectMentionPopover from './ProjectMentionPopover.vue'
 import ChatConversationMore from './ChatConversationMore.vue'
 import ChatWorkReportEntry from './ChatWorkReportEntry.vue'
+import ChatProjectStatusAction from './ChatProjectStatusAction.vue'
 import ChatSessionQuickActions from './ChatSessionQuickActions.vue'
 import ChatPinIcon from './ChatPinIcon.vue'
 import ChatSessionFolderTree from './ChatSessionFolderTree.vue'
@@ -352,6 +358,7 @@ const props = defineProps({
   dragging: { type: Boolean, default: false },
 })
 const emit = defineEmits([
+  'project-status-updated',
   'header-height', 'annotation-filters', 'add-files',
   'split-start', 'split-keydown', 'split-reset',
   'remove-closed-history', 'clear-closed-history', 'restore-closed', 'browse-project-mentions', 'select-project-mention', 'more-project-mentions', 'retry-project-mentions',
