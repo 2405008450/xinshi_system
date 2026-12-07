@@ -28,7 +28,7 @@ for index in range(1, 8):
                     'word_count_parent_order_no':number+'.'+suffix, 'word_count_matches_parent':True}])
 root = dict(id='p1', order_no=number, source_file_name='文件夹项目', project_name='文件夹项目',
             client_short_name='演示客户', project_status='confirmed', sub_orders=children)
-calls, errors, draft_reads = [], [], []
+calls, errors, draft_reads, field_calls, child_calls = [], [], [], [], []
 state = {'drop_total': False}
 
 
@@ -36,7 +36,7 @@ def api(route):
     request = route.request
     parsed = urlparse(request.url)
     result = []
-    if parsed.path == '/api/projects/translation/page':
+    if parsed.path in ('/api/projects/translation/page', '/api/projects/translation/list-page'):
         params = parse_qs(parsed.query)
         skip = int(params.get('skip', ['0'])[0])
         limit = int(params.get('limit', ['10'])[0])
@@ -46,7 +46,17 @@ def api(route):
         items = [root] if skip == 0 else []
         if total == 1000:
             items = [root] + [{**root, 'id':f'p{skip+i+2}', 'order_no':f'TP-261119-{skip+i+12:03}', 'sub_orders':[]} for i in range(limit-1)]
+        fields = params.get('fields', [''])[0].split(',')
+        field_calls.append(fields)
+        selected = {re.sub(r'([A-Z])', lambda m: '_'+m[1].lower(), key) for key in fields}
+        items = [{**{key:value for key,value in item.items() if key in selected or key in {'id','order_no','project_status','updated_at'}},
+                  'list_projection':True, 'sub_order_count':len(children) if item['id']=='p1' else 0,
+                  'sub_order_status_counts':[{'status':'confirmed','count':len(children)}] if item['id']=='p1' else []} for item in items]
+        assert all('sub_orders' not in item and 'customer_charge_items' not in item for item in items)
         result = {'items':items, 'total':total}
+    elif parsed.path.startswith('/api/projects/translation/list-children/'):
+        child_calls.append(parsed.path)
+        result = children
     elif '/editor-drafts' in parsed.path:
         draft_reads.append(parsed.query)
         result = {'payload': None, 'revision': 0}
@@ -75,10 +85,23 @@ with sync_playwright() as playwright:
     expect(pager).to_contain_text('共 1 个母订单')
     expect(pager.get_by_role('spinbutton')).to_have_count(0)
     assert calls[-1] == (0, '1119-011'), calls
+    assert not child_calls, child_calls
+    assert 'clientFeedback' not in field_calls[-1]
+    page.get_by_role('button', name='字段设置', exact=True).click()
+    feedback = page.locator('.table-column-settings-popover:visible label.el-checkbox').filter(has_text='客户反馈')
+    feedback.click()
+    expect(page.locator('.project-table th').filter(has_text='客户反馈')).to_be_visible()
+    page.wait_for_function("!document.querySelector('.el-loading-mask') || document.querySelector('.el-loading-mask').style.display === 'none'")
+    assert 'clientFeedback' in field_calls[-1], field_calls
+    feedback.click()
+    page.get_by_role('button', name='字段设置', exact=True).click()
+    assert not child_calls, child_calls
+    page.get_by_role('button', name='子订单：收起', exact=True).click()
     nested = page.locator('.sub-order-table').first
     expect(nested).to_contain_text('1级 · 文件订单')
     expect(nested).to_contain_text('2级 · 方向子订单')
     expect(nested).to_contain_text(number+'.001.001')
+    assert len(child_calls) == 1, child_calls
     assert nested.bounding_box()['height'] <= 405
     rows = nested.locator('.el-table__body-wrapper tr.el-table__row:visible')
     assert rows.count() == 10, rows.count()
@@ -90,6 +113,10 @@ with sync_playwright() as playwright:
     nested.locator('.el-table__expand-icon').first.click()
     expect(nested.locator('.el-table__body-wrapper tr.el-table__row:visible')).to_have_count(9)
     page.screenshot(path=str(Path('tmp/translation-list-corrected.png')), animations='disabled')
+    page.get_by_role('button', name='子订单：展开', exact=True).click()
+    page.get_by_role('button', name='子订单：收起', exact=True).click()
+    expect(nested).to_be_visible()
+    assert len(child_calls) == 1, child_calls
     keyword.clear()
     expect(pager).to_contain_text('共 1000 个母订单')
     state['drop_total'] = True

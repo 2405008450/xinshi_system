@@ -24,6 +24,21 @@ def root_project(case):
     db.add(root);db.commit();return root
 
 
+def test_empty_project_only_folder_import_rejects_existing_children(case):
+    from models import TranslationSubOrder
+    db, user, _ = case
+    root = root_project(case)
+    payload = folder_payload(root).model_copy(update={'require_empty_project': True})
+    result = import_folders(db, payload, user.id)
+    assert result['created_count'] > 0
+    before_count = db.query(TranslationSubOrder).count()
+    before_name = root.project_name
+    with pytest.raises(ValueError, match='只有一级母订单'):
+        import_folders(db, payload, user.id)
+    assert db.query(TranslationSubOrder).count() == before_count
+    assert root.project_name == before_name
+
+
 def test_batch_replace_paths_requires_current_preview_and_preserves_relative_paths(case):
     from fastapi import HTTPException
     from models import TranslationSubOrder

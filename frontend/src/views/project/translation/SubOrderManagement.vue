@@ -147,6 +147,8 @@
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="subOrderEditorBodyRef">
       <AppForm number-scope="translation_suborder" number-field="subOrderNo" :number-active="dialogVisible && !subOrderForm.id" :number-parent="subOrderForm.parentSubOrderId || projectId" ref="subOrderFormRef" :model="subOrderForm" :rules="subOrderRules" label-width="130px">
+        <SmallOrderCreateHint v-if="dialogTitle === '小量新增'" />
+        <el-alert v-if="parentSplitNotice && parentSplitNotice.parentSubOrderId === subOrderForm.id" type="warning" :closable="false" show-icon :title="parentSplitMessage(parentSplitNotice)" />
         <OrderWordCountSource :order="subOrders.find(row => row.id === subOrderForm.id)" />
         <WordCountMatrixForm v-model="subOrderForm.wordCountMatrix" :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
                 <OriginalProjectInformation :value="subOrderForm.originalProjectInformation" />
@@ -250,7 +252,7 @@ import FolderImportRecords from './components/FolderImportRecords.vue'
 import SubOrderStatisticsGrid from './components/SubOrderStatisticsGrid.vue'
 import SubOrderStructureDialog from './components/SubOrderStructureDialog.vue'
 import { getProjectStatusOptions } from '@/utils/projectStatus'
-import { validateTranslationFileName } from '@/utils/translationFileName'
+import { translationFileNameError } from '@/utils/translationFileName'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, defineAsyncComponent } from 'vue'
 import { matchesSearchFields } from '@/utils/searchMatching'
 import { rollUpPendingRows } from '@/utils/translationChildSubmission'
@@ -276,6 +278,8 @@ import SubOrderBatchCreateDialog from './components/SubOrderBatchCreateDialog.vu
 import ReplaceSubOrderPathsDialog from './components/ReplaceSubOrderPathsDialog.vue'
 import WordCountMatrixForm from '@/components/common/WordCountMatrixForm.vue'
 import MotherSplitReviewNotice from './components/MotherSplitReviewNotice.vue'
+import SmallOrderCreateHint from './components/SmallOrderCreateHint.vue'
+import { parentSplitMessage } from '@/utils/translationSmallCreate'
 import OriginalProjectInformation from './components/OriginalProjectInformation.vue'
 const MotherEditor=defineAsyncComponent(()=>import('./ProjectDetails.vue'))
 const motherEditorVisible=ref(false)
@@ -308,6 +312,7 @@ const batchDialogMode=ref('quantity')
 const inlineChanges = ref(new Map())
 const inlineSaving = ref(false)
 const dialogTitle = ref('小量新增')
+const parentSplitNotice = ref(null)
 const subOrderFormRef = ref(null)
 const subOrderEditorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(subOrderEditorBodyRef)
@@ -358,7 +363,11 @@ const createSubOrderForm = () => ({ serviceContent:'', customerRequirementProfes
 const subOrderForm = reactive(createSubOrderForm())
 const projectStatusOptions = getProjectStatusOptions('translation')
 const priorityOptions = ['低', '中', '高', '紧急']
-const subOrderRules = { subProjectName: [{ required: true, validator: (rule,value,callback)=>subOrderForm.folderInfo?callback(value?.trim()?undefined:new Error('请填写文件夹名称')):validateTranslationFileName(rule,value,callback), trigger: ['blur','change'] }] }
+const subOrderRules = { subProjectName: [{ required: true, validator: (_rule,value,callback)=>{
+  const hasChildren = !!subOrderForm.id && subOrders.value.some(row => row.subOrderNo?.startsWith(subOrderForm.subOrderNo + '.'))
+  const message = subOrderForm.folderInfo ? (value?.trim() ? '' : '请填写文件夹名称') : translationFileNameError(value, {allowMissingExtension:hasChildren})
+  callback(message ? new Error(message) : undefined)
+}, trigger: ['blur','change'] }] }
 const NULLABLE_FIELDS = ['subProjectName', 'fileTypeSecondary', 'languagePair', 'priority', 'customerDeadlineTime', 'sentToClientTime', 'clientFeedback', 'translatorId', 'translatorAssignmentTime', 'translatorDeliveryProgress', 'preReviewQcProgress', 'review1Progress', 'review2Progress', 'postReviewQcProgress', 'layoutProgress', 'consolidationProgress', 'networkFilePath', 'remarks']
 const formatTranslatorReturnTimes = (items) => {
   if (!Array.isArray(items) || !items.length) return '-'
@@ -417,7 +426,12 @@ const openEditDialog = (row) => {
   dialogVisible.value = true
 }
 const buildPayload = (source) => cleanPayload({ serviceContent:source.serviceContent||null, customerRequirementProfessional:source.customerRequirementProfessional||null, customerRequirementSpecial:source.customerRequirementSpecial||null, parentSubOrderId: source.parentSubOrderId || null, parentProjectId: projectId, subProjectName: source.subProjectName || '', fileTypeSecondary: source.fileTypeSecondary || '', languagePair: source.languagePair || '', priority: source.priority || '', wordCountMatrix: source.wordCountMatrix, customerChargeItems: source.customerChargeItems || [], customerDeadlineTime: source.customerDeadlineTime || '', sentToClientTime: source.sentToClientTime || '', clientFeedback: source.clientFeedback || '', translatorId: source.translatorId || '', translatorAssignmentTime: source.translatorAssignmentTime || '', status: normalizeStatus(source.status) || 'pending_confirmation', translatorDeliveryProgress: source.translatorDeliveryProgress || '', preReviewQcProgress: source.preReviewQcProgress || '', review1Progress: source.review1Progress || '', review2Progress: source.review2Progress || '', postReviewQcProgress: source.postReviewQcProgress || '', layoutProgress: source.layoutProgress || '', consolidationProgress: source.consolidationProgress || '', networkFilePath: source.networkFilePath || '', remarks: source.remarks || '' })
-const handleSubmit = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { const payload = projectFinanceFields(buildPayload(subOrderForm),!!subOrderForm.id); let saved; if (dialogTitle.value === '小量新增') { saved = await createSubOrder({...payload,preserveOriginalFile:true}); ElMessage.success('子订单创建成功') } else { saved = await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (saved?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${saved.autoCreatedChildCount} 个子订单`); dialogVisible.value = false; await loadData();if(saved?.motherSplitReview?.required)editMother() } catch (error) {
+const handleSubmit = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { const payload = projectFinanceFields(buildPayload(subOrderForm),!!subOrderForm.id); let saved; if (dialogTitle.value === '小量新增') { saved = await createSubOrder({...payload,preserveOriginalFile:true}); ElMessage.success('子订单创建成功') } else { saved = await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (saved?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${saved.autoCreatedChildCount} 个子订单`); dialogVisible.value = false; if(saved?.id===parentSplitNotice.value?.parentSubOrderId)parentSplitNotice.value=null; await loadData();if(saved?.parentSplitNotice){
+  parentSplitNotice.value=saved.parentSplitNotice
+  ElMessage.warning({message:parentSplitMessage(saved.parentSplitNotice),duration:10000,showClose:true})
+  const parent=subOrders.value.find(row=>row.id===saved.parentSplitNotice.parentSubOrderId)
+  if(parent)openEditDialog(parent)
+}else if(saved?.motherSplitReview?.required)editMother() } catch (error) {
         await subOrderFormRef.value?.applyServerErrors(error)
  ElMessage.error(getLocalizedErrorMessage(error, '保存失败')) } }
 const { deleteMode, deleting, selectedRows, enterDeleteMode, exitDeleteMode, handleDeleteSelectionChange, confirmBatchDelete } = useBatchDelete({

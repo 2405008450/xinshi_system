@@ -1149,6 +1149,7 @@ class ProjectAssignedTranslatorResponse(BaseModel):
 
 # TranslationSubOrderResponse 鍓嶇疆澹版槑锛圱ranslationProjectResponse 渚濊禆瀹冿級
 class TranslationSubOrderResponse(BaseModel):
+    parent_split_notice: Optional[dict] = None
     mother_split_review: Optional[dict] = None
     original_project_information: Optional[dict] = None
     service_content: Optional[str] = None

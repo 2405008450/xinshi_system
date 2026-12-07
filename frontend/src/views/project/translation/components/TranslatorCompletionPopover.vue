@@ -7,8 +7,8 @@
       :width="680"
       popper-class="translator-completion-popover"
       :disabled="!normalizedTranslators.length"
-      @show="resetDraft"
-      @hide="resetDraft"
+      @show="loadDraft"
+      @hide="closeDraft"
     >
       <template #reference>
         <button
@@ -32,7 +32,7 @@
         </button>
       </template>
 
-      <AppForm ref="completionFormRef" :model="{ draft }" :disabled="saving" class="translator-completion-panel">
+      <AppForm ref="completionFormRef" :model="{ draft }" :disabled="saving || detailLoading || detailFailed" v-loading="detailLoading" class="translator-completion-panel">
         <div class="translator-completion-panel__header">
 
           <span>修改会同步回写当前项目对应的稿件安排，并影响回稿提醒和紧急度排序</span>
@@ -117,7 +117,7 @@
 
         <div class="translator-completion-panel__footer">
           <el-button :disabled="saving" @click="visible = false">{{ editable ? '取消' : '关闭' }}</el-button>
-          <el-button v-if="editable" type="primary" :loading="saving" @click="handleSave">保存</el-button>
+          <el-button v-if="editable" type="primary" :loading="saving" :disabled="detailLoading || detailFailed" @click="handleSave">保存</el-button>
         </div>
       </AppForm>
     </el-popover>
@@ -135,8 +135,9 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import DeadlineHintCell from '@/components/common/DeadlineHintCell.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
@@ -153,6 +154,7 @@ const props = defineProps({
   status: { type: String, default: '' },
   editable: { type: Boolean, default: false },
   save: { type: Function, default: null },
+  load: { type: Function, default: null },
   placement: { type: String, default: 'left' },
 })
 
@@ -160,10 +162,12 @@ const emit = defineEmits(['saved'])
 const visible = ref(false)
 const saving = ref(false)
 const draft = ref([])
+const loadedTranslators = ref(null), detailLoading = ref(false), detailFailed = ref(false)
+let loadSequence = 0
 const DEADLINE_PREVIEW_COUNT = 2
 const deadlinesExpanded = ref(false)
 
-const normalizedTranslators = computed(() => normalizeTranslatorAssignmentDetails(props.translators))
+const normalizedTranslators = computed(() => normalizeTranslatorAssignmentDetails(loadedTranslators.value || props.translators))
 
 const deadlineItems = computed(() => normalizedTranslators.value.filter((item) => item.returnTime))
 const visibleDeadlineItems = computed(() => (
@@ -179,9 +183,24 @@ const formatDateTime = (value) => value ? formatBusinessDateTime(value) : '-'
 const resetDraft = () => {
   draft.value = normalizedTranslators.value.map((item) => ({ ...item }))
 }
+function closeDraft() { loadSequence++; loadedTranslators.value = null; detailLoading.value = false; resetDraft() }
+onBeforeUnmount(closeDraft)
+async function loadDraft() {
+  const sequence = ++loadSequence
+  detailFailed.value = false
+  if (!props.load) { resetDraft(); return }
+  detailLoading.value = true; draft.value = []
+  try {
+    const details = await props.load()
+    if (sequence !== loadSequence || !visible.value) return
+    loadedTranslators.value = details; resetDraft()
+  } catch (error) {
+    if (sequence === loadSequence) { detailFailed.value = true; ElMessage.error(getLocalizedErrorMessage(error, '加载译员详情失败')) }
+  } finally { if (sequence === loadSequence) detailLoading.value = false }
+}
 
 const handleSave = async () => {
-  if (!props.save || saving.value) return
+  if (!props.save || saving.value || detailLoading.value || detailFailed.value) return
   const originalById = new Map(
     normalizedTranslators.value.map((item) => [String(item.arrangementId), item.returnTime || '']),
   )

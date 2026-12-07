@@ -3,8 +3,8 @@
     <div class="counter-heading"><strong>从文件统计字数</strong><span>统计结果先预览，回填后仍需保存项目统计。</span></div>
     <el-radio-group v-model="source" :disabled="busy" size="small"><el-radio-button value="upload">选择本机文件</el-radio-button><el-radio-button value="unc">UNC 共享路径</el-radio-button></el-radio-group>
     <div v-if="source === 'upload'" class="counter-input">
-      <input ref="fileInput" type="file" multiple accept=".docx,.xlsx,.pptx,.doc,.xls,.ppt,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" :disabled="busy" aria-label="选择待统计文件" @change="pickFiles" />
-      <small>支持 Office、PDF、TXT 及图片；图片和扫描 PDF 使用本地 OCR。每批最多 50 份，单文件 50 MB，合计 200 MB。</small>
+      <input ref="fileInput" type="file" multiple accept=".docx,.xlsx,.pptx,.doc,.xls,.ppt,.wps,.et,.dps,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" :disabled="busy" aria-label="选择待统计文件" @change="pickFiles" />
+      <small>支持 Office、WPS（.wps／.et／.dps）、PDF、TXT 及图片；WPS 专有格式需可用转换组件，图片和扫描 PDF 使用本地 OCR。Excel／ET 返回可见工作表数量，非打印页数。每批最多 50 份，单文件 50 MB，合计 200 MB。</small>
     </div>
     <div v-else class="counter-input">
       <el-input v-model="path" :disabled="busy" placeholder="例如 \\Win-server\共享目录\项目文件" aria-label="统计共享路径" @input="clearDiscovery" />

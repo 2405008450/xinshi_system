@@ -13,9 +13,10 @@ export function documentCountValues(result) {
     .filter(([, value]) => Number.isSafeInteger(value) && value >= 0))
 }
 
-export function uploadDocumentCount(files, signal) {
+export function uploadDocumentCount(files, signal, options = {}) {
   const form = new FormData()
   files.forEach(file => form.append('files', file))
+  if (options.extraction_mode) form.append('extraction_mode', options.extraction_mode)
   return api.post('/document-word-count/upload', form, {
     signal, timeout: 120000, headers: { 'Content-Type': 'multipart/form-data' },
   })
@@ -25,14 +26,18 @@ export const cancelDocumentCount = (id) =>
   api.post('/document-word-count/jobs/' + id + '/cancel', null, { timeout: 10000 })
 
 export async function waitForDocumentCount(id, signal, onProgress) {
-  while (!signal.aborted) {
-    const job = await api.get('/document-word-count/jobs/' + id, { signal })
-    onProgress?.(job)
-    if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') return job.files || []
-    await new Promise(resolve => setTimeout(resolve, 800))
-  }
-  cancelDocumentCount(id).catch(() => {})
-  return []
+  const cancel = () => { cancelDocumentCount(id).catch(() => {}) }
+  if (signal.aborted) { cancel(); return [] }
+  signal.addEventListener('abort', cancel, {once:true})
+  try {
+    while (!signal.aborted) {
+      const job = await api.get('/document-word-count/jobs/' + id, { signal })
+      onProgress?.(job)
+      if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') return job.files || []
+      await new Promise(resolve => setTimeout(resolve, 800))
+    }
+    return []
+  } finally { signal.removeEventListener('abort', cancel) }
 }
 
 export const inspectSingleSharedSource = (path, signal) =>

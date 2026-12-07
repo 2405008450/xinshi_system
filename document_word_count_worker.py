@@ -17,10 +17,12 @@ from file_word_counter import count_text
 from file_word_extractors import _extract_docx_content, _extract_xlsx_content, _extract_pptx_content, _extract_txt_content
 
 from document_local_ocr import IMAGE_EXTENSIONS
+from wps_document_conversion import TARGETS, copy_compatible_package, convert_with_wps
+from document_page_counts import page_metadata
 
-EXTENSIONS = IMAGE_EXTENSIONS | {'.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt', '.pdf', '.txt'}
-LEGACY_OFFICE_EXTENSIONS = {'.doc', '.xls', '.ppt'}
-POLICY = 'file-text-v4-local-3-ocr'
+EXTENSIONS = IMAGE_EXTENSIONS | {'.docx', '.xlsx', '.pptx', '.pdf', '.txt'} | TARGETS.keys()
+LEGACY_OFFICE_EXTENSIONS = set(TARGETS)
+POLICY = 'file-text-v5-pages-wps'
 DEFER_OCR_STATUS = '__defer_ocr__'
 
 STATISTIC_FIELDS = ('words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words', 'characters_with_spaces')
@@ -139,22 +141,30 @@ def _count_pdf_file(path, allow_ocr=True):
     )
 
 
-def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr=True):
+def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full'):
     suffix = path.suffix.lower()
     if suffix not in EXTENSIONS:
         raise ValueError('不支持的文件类型')
+    if extraction_mode not in {'full', 'pages_only'}:
+        raise ValueError('无效的提取模式')
+    if extraction_mode == 'pages_only' and suffix not in LEGACY_OFFICE_EXTENSIONS:
+        metadata = page_metadata(path)
+        return dict(status='counted', words=None, policy=POLICY, extraction_mode=extraction_mode,
+                    ocr_used=False, message=metadata['page_note'], **metadata)
     if suffix in IMAGE_EXTENSIONS:
         if not allow_ocr:
             return dict(status=DEFER_OCR_STATUS)
         return count_ocr_file(path)
     if suffix in LEGACY_OFFICE_EXTENSIONS:
         executable = find_libreoffice()
-        if not executable:
-            raise ValueError('旧版 Office 文件需要 LibreOffice，请安装或先另存为 DOCX/XLSX/PPTX')
         with tempfile.TemporaryDirectory(prefix='xinshi-count-convert-') as temporary:
             directory = Path(temporary)
-            target_suffix = {'.doc': '.docx', '.xls': '.xlsx', '.ppt': '.pptx'}[suffix]
+            target_suffix = TARGETS[suffix]
             target = directory / (path.stem + target_suffix)
+            if copy_compatible_package(path, target) or (not executable and convert_with_wps(path, target)):
+                return count_file(target, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode)
+            if not executable:
+                raise ValueError('WPS／旧版 Office 文件需要 LibreOffice 或可用的 Windows WPS 转换组件；请安装 LibreOffice，或另存为 DOCX/XLSX/PPTX 后重试')
             conversion = subprocess.run(
                 [
                     executable,
@@ -172,7 +182,7 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
             )
             if conversion.returncode or not target.exists():
                 raise ValueError('旧格式转换失败，请检查文件是否损坏或被加密')
-            return _count_local_file(target, include_hidden, include_extra, allow_ocr=allow_ocr)
+            return count_file(target, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode)
     if suffix in {'.docx', '.xlsx', '.pptx'}:
         with ZipFile(path) as archive:
             if sum(info.file_size for info in archive.infolist()) > 512 * 1024 * 1024:
@@ -230,25 +240,40 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
     return dict(
         status='counted',
         **statistics,
-        pages=content.page_count or None,
+        **page_metadata(path),
         hidden_words=hidden_words,
         extra_words=extra_statistics['words'],
         policy=POLICY,
     )
 
 
-def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True):
+def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full'):
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix not in EXTENSIONS:
         raise ValueError('不支持的文件类型')
+    def inspect(local):
+        result = _count_local_file(local, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode)
+        suffix = local.suffix.lower()
+        if suffix not in LEGACY_OFFICE_EXTENSIONS and 'page_note' not in result:
+            if suffix == '.pdf' and result.get('pages') is not None:
+                metadata = dict(pages=result['pages'], page_unit='pages', page_note='PDF 页数')
+            elif suffix in IMAGE_EXTENSIONS and result.get('pages') is not None:
+                metadata = dict(pages=result['pages'], page_unit='image_frames', page_note='图片帧数／TIFF 页数')
+            else:
+                metadata = page_metadata(local)
+            if result.get('pages') is None:
+                result['pages'] = metadata['pages']
+            result.setdefault('page_unit', metadata['page_unit'])
+            result.setdefault('page_note', metadata['page_note'])
+        return result
     # UNC 共享文件先单次顺序拷贝到本地临时目录，避免 ZipFile/openpyxl/pymupdf 在 SMB 上反复随机 seek。
     if str(path).startswith('\\\\') and suffix != '.txt':
         with tempfile.TemporaryDirectory(prefix='xinshi-unc-stage-') as temporary:
             staged = Path(temporary) / ('source' + suffix)
             shutil.copyfile(path, staged)
-            return _count_local_file(staged, include_hidden, include_extra, allow_ocr=allow_ocr)
-    return _count_local_file(path, include_hidden, include_extra, allow_ocr=allow_ocr)
+            return inspect(staged)
+    return inspect(path)
 
 
 def _serve_forever():
@@ -269,6 +294,7 @@ def _serve_forever():
                     bool(request.get('include_hidden', False)),
                     bool(request.get('include_extra', False)),
                     allow_ocr=bool(request.get('allow_ocr', True)),
+                    extraction_mode=request.get('extraction_mode', 'full'),
                 )
             except Exception as exc:
                 result = dict(status='failed', message=str(exc), words=None)

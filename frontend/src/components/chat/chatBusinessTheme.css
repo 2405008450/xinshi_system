@@ -1,5 +1,7 @@
 /* 会话区域：保留简约蓝白方案的浅蓝背景，正文与操作使用深灰蓝；保留业务状态和分组标识。 */
 .project-chat-dock {
+  --chat-session-pinned-bg: #e6edf5;
+  --chat-session-selected-bg: #edf7f5;
   --chat-navy: #111827;
   --chat-blue: #334155;
   --chat-teal: #475569;
@@ -55,10 +57,11 @@ body .project-chat-dock .chat-workspace__recent-closed { background: #e6f2fd; bo
 body .project-chat-dock .chat-workspace__recent-closed .el-button[aria-pressed="true"] { background: #d2eaff; color: #1e293b; }
 body .project-chat-dock .chat-workspace__session { background: #fff; border: 1px solid transparent; }
 body .project-chat-dock .chat-workspace__session:hover { background: #f1f5f9; border-color: #dce6ef; }
-body .project-chat-dock .chat-workspace__session.is-pinned { background: #fff; }
+body .project-chat-dock .chat-workspace__session.is-pinned,
+body .project-chat-dock .chat-workspace__session.is-pinned:hover { background: var(--chat-session-pinned-bg); box-shadow: none; }
 body .project-chat-dock .chat-workspace__session.is-active,
 body .project-chat-dock .chat-workspace__session.is-active:hover,
-body .project-chat-dock .chat-workspace__session.is-active:focus-visible { background: #edf7f5; border-color: #88bdb6; box-shadow: inset 3px 0 0 #88bdb6; }
+body .project-chat-dock .chat-workspace__session.is-active:focus-visible { background: var(--chat-session-selected-bg); border-color: #88bdb6; box-shadow: inset 3px 0 0 #88bdb6; }
 body .project-chat-dock .chat-workspace__session:focus-visible { outline-color: #88bdb6; }
 body .project-chat-dock .chat-workspace__session.is-active .chat-workspace__session-title strong { color: #111827; }
 body .project-chat-dock .chat-workspace__session.has-unread-mention .chat-workspace__session-title strong { color: #b91c1c; }

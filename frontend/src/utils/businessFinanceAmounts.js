@@ -1,5 +1,6 @@
 import {additionalFeeRates} from './additionalServiceFees.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
+import {salaryUnit} from './recruitmentSalaryPricing.js'
 
 const amountKey={legacy:'adjusted_totals',excl_tax:'totals_excl_tax',incl_tax:'totals_incl_tax'}
 const adjustmentPrefix={legacy:'legacy',excl_tax:'excl',incl_tax:'incl'}
@@ -17,10 +18,11 @@ export function businessAmounts(model,basis='legacy',aggregate=null,adjust=true)
   }else{
     for(const row of model.rates||[]){
       const tax=row.taxPrices||{},suffix=basis==='incl_tax'?'InclTax':'ExclTax'
-      const manual=basis==='legacy'?null:tax['total'+suffix]
+      let manual=basis==='legacy'?null:tax['total'+suffix]
       let unit=basis==='legacy'?row.amount:tax['unitPrice'+suffix]
-      if(basis==='legacy'&&model.salary_pricing){
-        unit=model.salary_basis==null||model.salary_multiplier==null?undefined:Number(model.salary_basis)*Number(model.salary_multiplier)
+      if(model.salary_pricing){
+        manual=null
+        unit=basis==='legacy'||basis===(model.settlement?.tax_basis||'legacy')?salaryUnit(row,model):undefined
       }
       const cents=quotationLineCents({quantity:manual!=null?1:row.quantity,unit_price:manual??unit},6)
       if(cents==null)missing.add(row.currency)

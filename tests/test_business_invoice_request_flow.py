@@ -11,7 +11,8 @@ from tests.test_chat_participant_access import environment
 from tests.test_business_finance_workspace import seed
 
 
-def test_request_sender_recipient_receipts_and_invoice_snapshot(environment,monkeypatch):
+@pytest.mark.parametrize('module,label',[('recruitment','招聘'),('annotation','标注')])
+def test_request_sender_recipient_receipts_and_invoice_snapshot(environment,monkeypatch,module,label):
     db,(sender,receiver,outsider)=environment
     monkeypatch.setattr(oral,'user_has_permission',lambda *_:True)
     monkeypatch.setattr(requests,'profile',lambda *_:{'party':{'title':'客户开票全称'},'parties':[{'title':'客户开票全称'}],'subject_key':'guangzhou','invoice_type':'electronic_normal'})
@@ -20,13 +21,14 @@ def test_request_sender_recipient_receipts_and_invoice_snapshot(environment,monk
     monkeypatch.setattr(requests,'batch_settings',lambda *args:recipients)
     monkeypatch.setattr('invoice_workflow.recipient_settings_by_subject',lambda *_:{})
     monkeypatch.setattr(requests,'commit_notices',lambda db,notices:db.commit())
-    _,_,project=seed(db)
-    payload=business.record(db,'recruitment',project.id).payload
+    _,annotation,recruitment=seed(db)
+    project=annotation if module=='annotation' else recruitment
+    payload=business.record(db,module,project.id).payload
     payload.update(salary_pricing=False,explanation='内部说明')
     payload['rates'][0].update(amount='100',quantity='1')
     payload['settlement'].update(invoice_required=True,tax_basis='incl_tax',customer_explanation='客户说明')
-    business.append(db,'recruitment',project,payload,sender);db.commit()
-    token=sources.MODULE.set('recruitment')
+    business.append(db,module,project,payload,sender);db.commit()
+    token=sources.MODULE.set(module)
     try:
         draft=requests.Send(subject_key='guangzhou',expected_user_ids=[receiver.id],settings_revision=1,project_revisions={str(project.id):1},idempotency_key=uuid4(),note='请核对附件')
         sent=requests.send(project.id,draft,db,sender);uid=UUID(sent['id'])
@@ -50,7 +52,10 @@ def test_request_sender_recipient_receipts_and_invoice_snapshot(environment,monk
         assert sent['invoices'][str(project.id)]['proofs']=='测试发票附件'
         sent=requests.update(uid,requests.Action(revision=4,action='receive_completion'),db,sender)
         assert sent['has_received_completion']
-        final=business.record(db,'recruitment',project.id).payload
+        from models import AppNotification
+        notices=db.query(AppNotification).filter_by(related_entity_id=uid).all()
+        assert len(notices)==4 and all(row.title.startswith(label) for row in notices)
+        final=business.record(db,module,project.id).payload
         assert final['explanation']=='内部说明' and final['settlement']['customer_explanation']=='客户说明'
         assert final['invoice']['invoice_status']=='issued'
         with pytest.raises(HTTPException) as denied:requests.read(uid,db,outsider)

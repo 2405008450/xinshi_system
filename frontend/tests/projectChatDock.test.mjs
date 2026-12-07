@@ -956,8 +956,8 @@ test('全部会话、我的项目、收藏夹与最近关闭均内联展示且�
   assert.match(workspace, /@click="setSessionScope\('closed'\)"/)
   assert.match(workspace, /v-else-if="sessionScope === 'favorites'"/)
   assert.match(workspace, /v-else-if="sessionScope === 'closed'"/)
-  assert.match(workspace, /\.chat-workspace__session\.is-pinned\{background:var\(--chat-bubble-mention-bg,#fef9ec\)/)
-  assert.match(workspace, /\.chat-workspace__session\.is-pinned:hover\{background:#fef3c7\}/)
+  assert.match(workspace, /\.chat-workspace__session\.is-pinned\{background:var\(--chat-session-pinned-bg,#e6edf5\)/)
+  assert.match(workspace, /\.chat-workspace__session\.is-pinned:hover\{background:var\(--chat-session-pinned-bg,#e6edf5\)\}/)
 })
 
 test('独立小窗可逐个打开并分别最小化，切换模式保留多个底部会话', () => {

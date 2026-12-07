@@ -3,6 +3,21 @@ import assert from 'node:assert/strict'
 import {emptyTranslationDraft,temporaryTranslationNumber,draftToForm,formToDraft,consultationTranslationReady,translationDraftSignature,syncTranslationDraftForm} from '../src/utils/consultationTranslationDraft.js'
 import {pendingChildRows} from '../src/utils/translationChildSubmission.js'
 
+test('临时母子订单提取模式往返保留，旧草稿默认完整提取',()=>{
+  assert.equal(draftToForm({mode:'folder'}).fileExtractionMode,'full')
+  const form=draftToForm({...emptyTranslationDraft(),mode:'folder',extraction_mode:'pages_only',
+    sub_order_details:{'001':{word_count_matrix:{company:{pages:3}}}}})
+  assert.equal(form.fileExtractionMode,'pages_only')
+  const saved=formToDraft(form)
+  assert.equal(saved.extraction_mode,'pages_only')
+  assert.equal(saved.sub_order_details['001'].word_count_matrix.company.pages,3)
+  assert.equal(saved.sub_order_details['001'].word_count_matrix.company.words,undefined)
+  assert.equal(draftToForm(saved).fileExtractionMode,'pages_only')
+  const legacy={version:1,mode:'folder',source_file_name:'资料'}
+  assert.equal(translationDraftSignature(legacy),translationDraftSignature({...legacy,extraction_mode:'full'}))
+  assert.notEqual(translationDraftSignature(legacy),translationDraftSignature({...legacy,extraction_mode:'pages_only'}))
+})
+
 test('临时编号由咨询编号派生，保留层级且不使用正式项目ID',()=>{
   assert.equal(temporaryTranslationNumber('EQ-261201-001'),'EQ/TP-261201-001')
   const form=draftToForm({...emptyTranslationDraft(),source_file_name:'a.pdf'},{code:'EQ-261201-001',languagePair:'中文→英语；中文→法语',matrix:{company:{words:100}}})

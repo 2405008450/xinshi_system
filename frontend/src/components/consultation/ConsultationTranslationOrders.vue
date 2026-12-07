@@ -6,7 +6,8 @@
       <el-tab-pane label="新增（临时）母订单" name="single" />
       <el-tab-pane label="新增（临时）母子订单" name="folder" />
     </el-tabs>
-    <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>读取根路径，提取目录、文件名及工作量；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
+    <FolderExtractionOptions v-if="form.mode==='folder'" v-model="form.fileExtractionMode" :disabled="converted" />
+    <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>先选择 A 完整提取或 B 仅提取页数，再读取根路径；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
     <el-row :gutter="16">
       <el-col :xs="24" :md="12"><el-form-item label="原文路径"><el-input v-model="form.originalStoragePath" :disabled="converted" clearable placeholder="单文件可留空；文件夹建项前需读取路径并提取至少两个文件名" /><SingleSourceExtraction v-if="form.mode==='single'" :path="form.originalStoragePath" :disabled="converted" :can-apply-counts="()=>true" @extracted="applySingle" /></el-form-item></el-col>
       <el-col :xs="24" :md="12"><el-form-item label="项目名称（文件名）"><ReadonlyField v-if="form.mode==='folder'||converted" :model-value="form.sourceFileName" source="auto" placeholder="读取路径后自动填写" /><el-input v-else v-model="form.sourceFileName" maxlength="255" clearable placeholder="可手工填写项目名称，或提取后再修改" /></el-form-item></el-col>
@@ -25,7 +26,7 @@
     </el-row>
     <el-form-item label="项目报价"><el-button :disabled="converted&&!form.quotationDraft" @click="quotationVisible=true">{{converted?'查看报价明细、合计及备注':form.quotationDraft?'编辑报价明细、合计及备注':'填写报价明细、合计及备注'}}</el-button><span v-if="form.quotationDraft">已登记 {{form.quotationDraft.items.length}} 条明细</span></el-form-item>
     <el-form-item label="补充说明"><el-input v-model="form.remarks" :disabled="converted" type="textarea" :rows="3" placeholder="随临时订单保存，确认建项后带入项目及邮件/会话" /></el-form-item>
-    <SubOrderBatchCreateDialog v-model="folderVisible" :project="form" initial-mode="unc" folder-only :inspect-tree="inspectTree" @created="applyFolder" />
+    <SubOrderBatchCreateDialog v-model="folderVisible" v-model:extraction-mode="form.fileExtractionMode" :project="form" initial-mode="unc" folder-only :inspect-tree="inspectTree" @created="applyFolder" />
     <PendingSubOrderManager v-model="managerVisible" :form="form" :initial-order-id="selectedOrderId" :require-statistics="false" @confirmed="persist" />
     <CustomerQuotationDialog v-model="quotationVisible" :draft="form.quotationDraft" :draft-project="form" defer-save :read-only="converted" write-permission="consultations:write" @update:draft="value=>form.quotationDraft=value" />
   </section>
@@ -44,6 +45,7 @@ import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
 import SingleSourceExtraction from '@/views/project/translation/components/SingleSourceExtraction.vue'
 import SubOrderBatchCreateDialog from '@/views/project/translation/components/SubOrderBatchCreateDialog.vue'
+import FolderExtractionOptions from '@/views/project/translation/components/FolderExtractionOptions.vue'
 import PendingSubOrderManager from '@/views/project/translation/components/PendingSubOrderManager.vue'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
 const props=defineProps({modelValue:Object,matrix:Object,pendingMatrix:{type:Object,default:null},consultationCode:String,languagePair:String,serviceContent:String,deadline:String,professional:String,special:String,clientName:String,clientId:String,subClientId:String,customerType:String})

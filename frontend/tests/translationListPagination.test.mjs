@@ -10,6 +10,7 @@ function setup(load, page=1, cache=null) {
     props:{editorOnly:false},loading:{value:false},listRefreshing:{value:false},
     pagination:{page,limit:20,total:2000},tableData:{value:[{id:'previous'}]},
     sortMode:{value:'order_no_desc'},buildFilterParams:()=>({keyword:'1119-011'}),
+    listFields:{value:'orderNo,sourceFileName'},isProjectExpanded:()=>false,ensureListSubOrders:()=>{},
     listResultTicket:(_key,params)=>({read:()=>cache,write:()=>{}}),
     getProjectPage:(params,config)=>{calls.push({...params});return load(params,config)},
     normalizeProject:row=>row,linkSavedCollection:(_raw,rows)=>rows,
@@ -39,4 +40,16 @@ test('上一请求迟到不会覆盖最新列表与总数', async () => {
   pending[1]({items:[{id:'new'}],total:1});await second
   pending[0]({items:[{id:'old'}],total:1000});await first
   assert.equal(h.tableData.value[0].id,'new');assert.equal(h.pagination.total,1)
+})
+
+test('字段组合进入缓存参数，切换字段后旧响应不能覆盖新列数据', async () => {
+  const pending=[]
+  const h=setup(()=>new Promise(resolve=>pending.push(resolve)))
+  const first=h.fetch()
+  h.listFields.value='clientFeedback,orderNo'
+  const second=h.fetch()
+  assert.notEqual(h.calls[0].fields,h.calls[1].fields)
+  pending[1]({items:[{id:'same',clientFeedback:'最新反馈'}],total:1});await second
+  pending[0]({items:[{id:'same'}],total:1});await first
+  assert.equal(h.tableData.value[0].clientFeedback,'最新反馈')
 })

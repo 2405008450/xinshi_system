@@ -5,7 +5,7 @@
       <div class="chat-workspace__heading" @mousedown.stop @dblclick.stop>
         <TranslationChatHeading v-if="!listView && pane==='messages' && projectType==='translation'" :project-id="projectId" :order-no="subtitle" :active="active && timelineReady"/>
         <div v-if="projectType!=='translation'" class="chat-header-project-meta"><ChatProjectFields v-if="!listView && pane==='messages' && projectType!=='annotation'" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" />
-        <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady"/><ChatConversationManagers v-if="!listView && pane==='messages' && projectType==='discussion'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" /></div>
+        <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady"/><ChatConversationManagers :annotation-filters="annotationFilters" @annotation-filters="emit('annotation-filters',$event)" v-if="!listView && pane==='messages' && projectType==='discussion'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" /></div>
         <ChatOrderIdentity v-if="!listView && !(projectType==='translation' && pane==='messages') && !['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" :show-managers="timelineReady">
           <template v-if="projectType === 'annotation' && pane === 'messages'" #filters>
             <ChatAnnotationFilters v-bind="annotationFilters" @change="emit('annotation-filters', $event)" />
@@ -120,7 +120,7 @@
             <section v-else-if="sessionScope === 'favorites'" class="chat-inline-scope" aria-label="收藏夹">
               <p class="chat-inline-scope__status" role="status">收藏夹 · {{ favoriteSessions.length }} 个会话</p>
               <el-empty v-if="!favoriteSessions.length" description="在会话列表右键或点击 ⋯ 选择“收藏”，即可把常用群聊保存到这里" :image-size="48" />
-              <div v-for="session in pagedFavoriteSessions" :key="session.key" :data-session-key="session.key" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned && (sessionScope!=='recent' || session.projectType==='direct'), 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
+              <div v-for="session in pagedFavoriteSessions" :key="session.key" :data-session-key="session.key" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned, 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
                 <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="`chat-workspace__avatar--${session.projectType}`" aria-hidden="true">{{ chatAvatarText(session.title || session.subtitle || '会') }}</span></span>
                 <span class="chat-workspace__session-main">
                   <span class="chat-workspace__session-title"><strong>{{ session.title || session.subtitle || '未命名会话' }}</strong><el-icon v-if="session.starred" title="已收藏" class="chat-session-star"><StarFilled /></el-icon><time v-if="sessionDisplayTime(session)" :title="formatBusinessDateTime(sessionDisplayTime(session))">{{ chatDateLabel(sessionDisplayTime(session)) }}</time></span>
@@ -168,7 +168,7 @@
             </div>
             <p v-if="catalogLoading && !sessions.length" role="status" class="chat-workspace__unread-explanation">正在加载会话目录…</p>
             <el-empty v-else-if="!visibleSessions.length && !error" :description="annotationMode === 'group' && annotationFiltersActive ? '没有符合筛选条件的标注会话' : annotationMentionView ? '当前筛选中没有提及消息的会话' : tab === 'unread' ? '没有未读消息' : '暂无会话'" :image-size="48" />
-            <div v-for="session in pagedSessions" draggable="true" @dragstart="dragChatSession($event,session)" :key="session.key" :data-session-key="session.key" :style="chatGroupStyle(session,folderNodes)" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned && (sessionScope!=='recent' || session.projectType==='direct'), 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
+            <div v-for="session in pagedSessions" draggable="true" @dragstart="dragChatSession($event,session)" :key="session.key" :data-session-key="session.key" :style="chatGroupStyle(session,folderNodes)" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned, 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
               <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="`chat-workspace__avatar--${session.projectType}`" aria-hidden="true">{{ chatAvatarText(session.title) }}</span></span>
               <span class="chat-workspace__session-main">
                 <span class="chat-workspace__session-title"><strong>{{ session.title || '未命名项目' }}</strong><el-icon v-if="isSessionFavorite(session)" title="已收藏" class="chat-session-star"><StarFilled /></el-icon><time v-if="sessionDisplayTime(session)" :title="formatBusinessDateTime(sessionDisplayTime(session))">{{ chatDateLabel(sessionDisplayTime(session)) }}</time></span>
@@ -282,7 +282,7 @@ import {chatGroupStyle,chatAvatarStyle} from '@/utils/chatGroupColors'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, Collection, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
+import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, Collection, Cpu, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 const DevelopmentIssuePanel=defineAsyncComponent(()=>import('@/views/resource/components/DevelopmentIssuePanel.vue'))
 const ChatAttendanceDialog=defineAsyncComponent(()=>import('./ChatAttendanceDialog.vue'))
@@ -366,7 +366,7 @@ const emit = defineEmits([
   'open-search', 'toggle-sidebar', 'header-mousedown', 'header-dblclick', 'retry', 'pin', 'resize', 'fullscreen', 'contact-opened',
 ])
 
-const panes = [{ key: 'messages', label: '消息', icon: ChatDotRound }, { key: 'contacts', label: '通讯录', icon: User }, { key: 'summary', label: '总结', icon: Collection }, { key: 'notifications', label: '通知', icon: Bell }, ...(hasPermission('projects:read') ? [{ key: 'annotation-projects', label: '标注项目', icon: Headset },{key:'translation-projects',label:'笔译项目',icon:EditPen},{key:'interpretation-projects',label:'口译项目',icon:Microphone},{key:'recruitment-projects',label:'招聘项目',icon:User}] : []), {key:'technology-management',label:'技术管理',icon:Setting}, ...(hasPermission('consultations:read')?[{key:'consultations',label:'新咨询管理',icon:Phone}]:[]), { key: 'meetings', label: '会议', icon: Calendar }, { key: 'settings', label: '设置', icon: Setting }]
+const panes = [{ key: 'messages', label: '消息', icon: ChatDotRound }, { key: 'contacts', label: '通讯录', icon: User }, { key: 'summary', label: '总结', icon: Collection }, { key: 'notifications', label: '通知', icon: Bell }, ...(hasPermission('projects:read') ? [{ key: 'annotation-projects', label: '标注项目', icon: Headset },{key:'translation-projects',label:'笔译项目',icon:EditPen},{key:'interpretation-projects',label:'口译项目',icon:Microphone},{key:'recruitment-projects',label:'招聘项目',icon:User}] : []), {key:'technology-management',label:'技术管理',icon:Cpu}, ...(hasPermission('consultations:read')?[{key:'consultations',label:'新咨询管理',icon:Phone}]:[]), { key: 'meetings', label: '会议', icon: Calendar }, { key: 'settings', label: '设置', icon: Setting }]
 const isUrgentPreview = text => /^\s*\*\*急\*\*/.test(String(text || ''))
 const cleanPreviewText = text => screenshotPreview(String(text || '').replace(/^\s*\*\*急\*\*\s*/, ''))
 const headerFiles=event=>handleChatHeaderFiles(event,files=>emit('add-files',files))
@@ -1074,11 +1074,11 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 /* 会话列表卡片：铺满右侧空间，悬停时操作按钮平滑覆盖右上角时间，无斑马纹、无右侧空列 */
 .chat-workspace__list{flex:1;min-height:0;overflow-y:auto;padding:6px 8px 10px}
 .chat-workspace__session{position:relative;display:flex;box-sizing:border-box;width:100%;min-height:64px;padding:9px 10px;align-items:center;gap:10px;border-radius:8px;color:var(--chat-text);cursor:pointer;font:inherit;transition:background-color .14s ease,border-color .14s ease}
-.chat-workspace__session.is-pinned{background:var(--chat-bubble-mention-bg,#fef9ec);box-shadow:inset 3px 0 0 var(--chat-bubble-mention-accent,#d97706)}
+.chat-workspace__session.is-pinned{background:var(--chat-session-pinned-bg,#e6edf5);box-shadow:none}
 .chat-workspace__session:hover{background:var(--chat-hover-bg)}
-.chat-workspace__session.is-pinned:hover{background:#fef3c7}
-.chat-workspace__session.is-active{background:var(--chat-active-bg)}
-.chat-workspace__session.is-pinned.is-active{background:#fff9e6;box-shadow:inset 3px 0 0 #e7ca83}
+.chat-workspace__session.is-pinned:hover{background:var(--chat-session-pinned-bg,#e6edf5)}
+.chat-workspace__session.is-active{background:var(--chat-session-selected-bg,#edf7f5);box-shadow:inset 0 0 0 1px #88bdb6,inset 3px 0 0 #88bdb6}
+.chat-workspace__session.is-active:hover,.chat-workspace__session.is-pinned.is-active{background:var(--chat-session-selected-bg,#edf7f5);box-shadow:inset 0 0 0 1px #88bdb6,inset 3px 0 0 #88bdb6}
 .chat-workspace__session:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
 .chat-session-mention{flex:none;font-size:11px;white-space:nowrap}
 .chat-mention-broadcast{color:#334155;background:#e8f2fc;border-radius:3px;padding:0 3px}
@@ -1216,8 +1216,9 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace--mobile .chat-recent-closed-button{display:none}
 .chat-workspace--mobile .chat-workspace__list{padding:0 0 6px;background:#fff}
 .chat-workspace--mobile .chat-workspace__session{min-height:72px;padding:10px 12px;gap:12px;border-bottom:1px solid #f1f3f6;border-radius:0}
-.chat-workspace--mobile .chat-workspace__session:hover,.chat-workspace--mobile .chat-workspace__session.is-active{background:transparent}
-.chat-workspace--mobile .chat-workspace__session.is-pinned{background:var(--chat-bubble-mention-bg,#fef9ec);box-shadow:inset 3px 0 0 var(--chat-bubble-mention-accent,#d97706)}
+.chat-workspace--mobile .chat-workspace__session:hover{background:transparent}
+.chat-workspace--mobile .chat-workspace__session.is-active,.chat-workspace--mobile .chat-workspace__session.is-pinned.is-active{background:var(--chat-session-selected-bg,#edf7f5);box-shadow:inset 0 0 0 1px #88bdb6,inset 3px 0 0 #88bdb6}
+.chat-workspace--mobile .chat-workspace__session.is-pinned{background:var(--chat-session-pinned-bg,#e6edf5);box-shadow:none}
 .chat-workspace--mobile .chat-workspace__session:active{background:#eceef2}
 .chat-workspace--mobile .chat-workspace__session-left{width:48px;padding-top:0;align-self:center}
 .chat-workspace--mobile .chat-session-member-count{display:none}
@@ -1268,4 +1269,4 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 
 <style scoped>.chat-direct-list-heading{flex:none;padding:10px 12px 6px;color:#64748b;font-size:12px}.chat-session-panel--direct{flex:1;min-height:0;border-top:0}.chat-session-panel--direct .chat-workspace__list{flex:1;min-height:0}</style>
 
-<style scoped>.chat-workspace__session:not(.is-active){background:#fff}</style>
+<style scoped>.chat-workspace__session:not(.is-active):not(.is-pinned){background:#fff}</style>

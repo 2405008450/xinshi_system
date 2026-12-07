@@ -59,7 +59,7 @@ test('没有命中项或子订单数据异常时返回空列表', () => {
 test('笔译项目列表以状态命中集合统一驱动展开、数量和预览数据', () => {
   assert.match(
     projectDetailsSource,
-    /const getSubOrderCount = \(row\) => getFilteredSubOrders\(row\)\.length/,
+    /const getSubOrderCount = \(row\) => row\?\.listProjection && !row.subOrdersLoaded/,
   )
   assert.match(projectDetailsSource, /v-if="getSubOrderCount\(row\)"/)
   assert.match(

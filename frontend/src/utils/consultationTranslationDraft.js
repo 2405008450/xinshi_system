@@ -3,6 +3,8 @@ import {pendingChildRows,initialChildDetails,inheritPendingField,reindexDirectio
 export const temporaryTranslationNumber=code=>code?'EQ/TP-'+code.replace(/^EQ-/,''):'咨询编号生成后显示'
 // 接口对象和本地草稿键顺序可能不同；相同内容不重复回写响应式表单。
 export function translationDraftSignature(value){
+  // 旧咨询没有提取模式字段时等同于默认 A，回显不能因此被误标为未保存修改。
+  if(value?.version===1&&['single','folder'].includes(value.mode))value={...value,extraction_mode:value.extraction_mode||'full'}
   return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)
     ?Object.fromEntries(Object.keys(item).sort().filter(key=>item[key]!==undefined).map(key=>[key,item[key]])):item)
 }
@@ -38,10 +40,10 @@ export function mapDraftKeys(value,camel=false){
   if(!value||typeof value!=='object')return value
   return Object.fromEntries(Object.entries(value).map(([key,item])=>[camel?key.replace(/_([a-z])/g,(_,letter)=>letter.toUpperCase()):key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase()),mapDraftKeys(item,camel)]))
 }
-export const emptyTranslationDraft=()=>({version:1,mode:'single',source_path:'',source_file_name:'',extracted:false,folder_import:null,sub_order_details:{},customer_type:null,statement_required:true,statement_explicit:false,quotation_draft:null,remarks:'',conversion:null})
+export const emptyTranslationDraft=()=>({version:1,mode:'single',extraction_mode:'full',source_path:'',source_file_name:'',extracted:false,folder_import:null,sub_order_details:{},customer_type:null,statement_required:true,statement_explicit:false,quotation_draft:null,remarks:'',conversion:null})
 export function draftToForm(draft={},context={}){
   const data={...emptyTranslationDraft(),...draft}
-  return {id:'',orderNo:temporaryTranslationNumber(context.code),mode:data.mode,extracted:data.extracted,
+  return {id:'',orderNo:temporaryTranslationNumber(context.code),mode:data.mode,extracted:data.extracted,fileExtractionMode:data.extraction_mode||'full',
     originalStoragePath:data.source_path,sourceFileName:data.source_file_name,projectName:data.source_file_name,
     pendingFolderImport:mapDraftKeys(data.folder_import,true),pendingSubOrderDetails:mapDraftKeys(data.sub_order_details,true),
     initialSubOrderNamesText:'',pendingSubOrderDefaults:{},createWithSubOrders:false,
@@ -56,7 +58,7 @@ export function draftToForm(draft={},context={}){
 export function formToDraft(form){
   const folder=form.pendingFolderImport?{...form.pendingFolderImport}:null
   if(folder)delete folder.selectedRootPath
-  return {version:1,mode:form.mode,source_path:form.originalStoragePath||'',source_file_name:form.sourceFileName||'',extracted:!!form.extracted,
+  return {version:1,mode:form.mode,extraction_mode:form.fileExtractionMode||'full',source_path:form.originalStoragePath||'',source_file_name:form.sourceFileName||'',extracted:!!form.extracted,
     folder_import:mapDraftKeys(folder),sub_order_details:mapDraftKeys(form.pendingSubOrderDetails||{}),
     customer_type:form.customerType||null,statement_required:form.statementRequired!==false,statement_explicit:!!form.statementExplicit,
     quotation_draft:form.quotationDraft||null,remarks:form.remarks||'',conversion:form.conversion||null}

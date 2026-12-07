@@ -6,6 +6,20 @@ from tests.test_translation_direction_children import case
 from consultation_translation_draft import KEY,normalize,preserve,rows,require_ready,project_values,attach_conversion,mail_values
 
 
+def test_extraction_mode_keeps_pages_only_data_and_old_drafts_default_full():
+    assert normalize({'source_file_name':'旧资料'})['extraction_mode']=='full'
+    data=intake(True)
+    data[KEY]['extraction_mode']='pages_only'
+    data[KEY]['sub_order_details']={'001':{'word_count_matrix':{'company':{'pages':3}}}}
+    saved=preserve({},data)
+    assert saved[KEY]['extraction_mode']=='pages_only'
+    assert saved[KEY]['sub_order_details']['001']['word_count_matrix']['company']=={'pages':3}
+    values=project_values(saved)
+    assert values['initial_sub_order_details']['001']['word_count_matrix']['company']=={'pages':3}
+    assert 'extraction_mode' not in values
+    with pytest.raises(ValueError):normalize({'extraction_mode':'invalid'})
+
+
 def intake(folder=False):
     draft={'source_path':r'D:\资料' if folder else r'D:\原文.pdf','source_file_name':'资料' if folder else '原文.pdf','mode':'folder' if folder else 'single','extracted':True,'customer_type':'企业客户','statement_required':False,'remarks':'补充说明',
            'quotation_draft':{'title':'报价单','items':[{'description':'翻译','language_pair':'中文→英语','quantity':10,'unit':'页','unit_price':20,'currency':'CNY'}],'notes':'报价备注'}}

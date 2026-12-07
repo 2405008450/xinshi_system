@@ -32,6 +32,34 @@ def test_small_creation_preserves_original_and_independent_parent_statistics(cas
     assert third.sub_order_no.endswith('.003')
 
 
+@pytest.mark.parametrize('extension', ['doc', 'xlsx', 'wps', 'et', 'dps'])
+def test_small_creation_under_file_child_preserves_001_and_renames_parent(case, extension):
+    from schemas import TranslationSubOrderUpdate
+    db, user, crud = case
+    project = root(case, '汇总项目')
+    parent = crud.create_sub_order(db, TranslationSubOrderCreate(parent_project_id=project.id,
+        sub_project_name='原资料.' + extension, language_pair='中文→英语',
+        network_file_path='D:\\原资料.' + extension, word_count_matrix={'company':{'words':100}},
+        remarks='原备注', created_by=user.id))
+    added = crud.create_sub_order(db, TranslationSubOrderCreate(parent_project_id=project.id,
+        parent_sub_order_id=parent.id, sub_project_name='新文件.pdf',
+        word_count_matrix={'company':{'words':20}}, preserve_original_file=True, created_by=user.id))
+    assert added.sub_order_no == parent.sub_order_no + '.002'
+    assert added.parent_split_notice['original_name'] == '原资料.' + extension
+    first = next(row for row in crud.get_sub_orders_by_project(db, project.id)
+                 if row.sub_order_no == parent.sub_order_no + '.001')
+    assert first.sub_project_name == '原资料.' + extension
+    assert first.word_count_matrix['company']['words'] == 100
+    assert first.network_file_path == 'D:\\原资料.' + extension
+    assert first.remarks == '原备注'
+    assert crud.get_sub_order(db, parent.id).sub_project_name == '原资料'
+    crud.update_sub_order(db, parent.id, TranslationSubOrderUpdate(sub_project_name='新的汇总名称'))
+    third = crud.create_sub_order(db, TranslationSubOrderCreate(parent_project_id=project.id,
+        parent_sub_order_id=parent.id, sub_project_name='第三个.pdf',
+        preserve_original_file=True, created_by=user.id))
+    assert third.sub_order_no == parent.sub_order_no + '.003'
+
+
 def test_bulk_creation_offsets_all_new_files(case):
     db,user,crud=case;parent=root(case)
     children,_=crud.create_sub_orders_bulk(db,TranslationSubOrderBulkCreate(parent_project_id=parent.id,sub_project_names=['第二个.pdf','第三个.txt'],preserve_original_file=True),user.id)

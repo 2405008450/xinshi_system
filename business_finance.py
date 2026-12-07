@@ -23,6 +23,10 @@ router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
 
 
 class Price(StrictInput):
+    salary_group: bool = False
+    salary_period: Literal['monthly','annual'] | None = None
+    salary_basis: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=2)
+    salary_multiplier: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=6)
     project_type: str | None = Field(default=None,max_length=50)
     direction: str = Field(default='客户收费', max_length=500)
     amount: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=6)
@@ -115,8 +119,10 @@ def normalized(module,project,payload):
         basis=payload.get('salary_basis')
         factor=payload.get('salary_multiplier')
         if factor is None and payload.get('salary_period') is None:factor=Decimal(str(project.service_fee_rate))/100 if project.service_fee_type=='annual_salary_rate' and project.service_fee_rate is not None else project.service_fee_multiplier
+        from recruitment_salary_pricing import unit_price
         for row in result['rates']:
-            row['amount']=str(Decimal(str(basis))*Decimal(str(factor))) if basis is not None and factor is not None else None
+            value=unit_price(payload,row) if row.get('salary_group') else Decimal(str(basis))*Decimal(str(factor)) if basis is not None and factor is not None else None
+            row['amount']=str(value) if value is not None else None
             # 薪资/倍数是本次单价来源，不能继续采用之前手工录入的税价或总价。
             row['tax_prices']=None
             row['unit']='人'

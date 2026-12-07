@@ -1,6 +1,6 @@
 <template>
   <main class="desktop-chat project-chat-dock">
-    <header @dragover="headerFiles" @drop.capture="headerFiles"><div><strong>{{ title }}</strong><small>{{ subtitle }}</small><ChatConversationManagers :project-id="projectId" :project-type="kind" /></div><ChatProjectStatusAction :project-id="projectId" :project-type="kind" /><el-button text @click="panel?.openSearch?.()">聊天记录</el-button><el-button text @click="minimize">最小化</el-button><el-button text @click="close">关闭置顶</el-button></header>
+    <header @dragover="headerFiles" @drop.capture="headerFiles"><div><TranslationChatHeading v-if="kind==='translation'" :project-id="projectId" :order-no="subtitle"/><template v-else><strong>{{ title }}</strong><small>{{ subtitle }}</small><ChatCustomerDeadline v-if="kind==='discussion'" :project-id="projectId" :project-type="kind"/></template><ChatConversationManagers :project-id="projectId" :project-type="kind" :annotation-filters="annotationFilters" @annotation-filters="filterAnnotation" /></div><ChatProjectStatusAction :project-id="projectId" :project-type="kind" /><el-button text @click="panel?.openSearch?.()">聊天记录</el-button><el-button text @click="minimize">最小化</el-button><el-button text @click="close">关闭置顶</el-button></header>
     <component :is="conversation" ref="panel" :project-id="projectId" :project-type="kind" :room-title="title" active conversation-mode compact :always-enabled="kind==='annotation'"/>
     <FilePreviewHost/>
   </main>
@@ -13,11 +13,14 @@ import AnnotationGroupChat from '@/components/chat/AnnotationGroupChat.vue'
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue'
 import DiscussionConversation from '@/components/chat/DiscussionConversation.vue'
 import DirectChat from '@/components/chat/DirectChat.vue'
+import TranslationChatHeading from '@/components/chat/TranslationChatHeading.vue'
+import ChatCustomerDeadline from '@/components/chat/ChatCustomerDeadline.vue'
 import ChatConversationManagers from '@/components/chat/ChatConversationManagers.vue'
 import ChatProjectStatusAction from '@/components/chat/ChatProjectStatusAction.vue'
 import FilePreviewHost from '@/components/common/FilePreviewHost.vue'
 import {handleChatHeaderFiles} from '@/utils/chatFileDrop'
-const route=useRoute(),panel=ref()
+const route=useRoute(),panel=ref(),annotationFilters=ref({mine:false,statuses:[]})
+function filterAnnotation(filters){annotationFilters.value={...annotationFilters.value,...filters};window.parent.postMessage({type:'xinshi-desktop-chat-annotation-filter',mine:!!filters.mine},location.origin)}
 const headerFiles=event=>handleChatHeaderFiles(event,files=>panel.value?.addFiles?.(files))
 const kind=computed(()=>route.params.kind),projectId=computed(()=>route.params.id)
 const title=computed(()=>String(route.query.title||'会话')),subtitle=computed(()=>String(route.query.subtitle||''))

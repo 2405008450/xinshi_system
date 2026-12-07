@@ -108,7 +108,7 @@
           <div class="project-chat-window__heading">
             <TranslationChatHeading v-if="chatWindow.projectType==='translation'" :project-id="chatWindow.projectId" :order-no="chatWindow.subtitle" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/>
             <div v-else class="chat-header-project-meta"><ChatProjectFields v-if="chatWindow.projectType!=='annotation'" :order-no="chatWindow.subtitle" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" />
-            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/><ChatConversationManagers v-if="chatWindow.projectType==='discussion'" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" /></div>
+            <ChatCustomerDeadline :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)"/><ChatConversationManagers :annotation-filters="annotationFilters" @annotation-filters="applyAnnotationFilters($event,chatWindow.key)" v-if="chatWindow.projectType==='discussion'" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :active="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)" /></div>
             <ChatOrderIdentity v-if="chatWindow.projectType==='annotation'" :title="chatWindow.title" :order-no="chatWindow.subtitle" :project-type="chatWindow.projectType" :project-id="chatWindow.projectId" :show-managers="isChatWindowVisible(chatWindow) && timelineReadyWindows.has(chatWindow.key)">
               <template v-if="chatWindow.projectType === 'annotation' && state.layout !== 'workspace'" #filters>
                 <ChatAnnotationFilters v-bind="annotationFilters" @change="applyAnnotationFilters($event, chatWindow.key)" />
@@ -305,7 +305,7 @@ const multiPicker = ref(null)
 async function pinDesktopChat(key=state.activeKey){
   const chat=state.windows.find(item=>item.key===key)
   if(!chat)return
-  try{await openDesktopChat({...chat,width:state.latestFloatRect?.width,height:state.latestFloatRect?.height,onMinimize:()=>{if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))minimizeSingleChat(chat.key)}})}
+  try{await openDesktopChat({...chat,width:state.latestFloatRect?.width,height:state.latestFloatRect?.height,onAnnotationFilters:filters=>applyAnnotationFilters(filters,chat.key),onMinimize:()=>{if(!state.minimizedTasks.some(task=>task.keys.includes(chat.key)))minimizeSingleChat(chat.key)}})}
   catch(error){ElMessage.warning(error.message||'桌面置顶窗口未能打开，请重试')}
 }
 const minimizedTaskRows=computed(()=>getMinimizedTasks().map(task=>{

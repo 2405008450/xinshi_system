@@ -96,3 +96,39 @@ def review(db,root,actor):
     record=db.get(TranslationMotherSplit,root.id)
     if record and record.needs_review:
         record.needs_review=False;record.reviewed_by=actor;record.reviewed_at=business_now()
+
+
+def preserve_parent_file(db, root, parent_id, actor):
+    """小量新增下级订单时，原文件先占用直属 .001；调用方持有母订单行锁。"""
+    from schemas import TranslationSubOrderCreate, TranslationSubOrderChargeItemInput
+    from crud import _create_sub_order_in_transaction, get_sub_order
+    from translation_file_name_rules import normalize_single_file_name
+    from translation_order_inheritance import TranslationOrderInheritance, values
+    parent = db.query(TranslationSubOrder).filter_by(id=parent_id, parent_project_id=root.id).first()
+    if not parent:
+        raise ValueError('上级子订单不存在或不属于本项目')
+    try:
+        name = normalize_single_file_name(parent.sub_project_name)
+    except ValueError:
+        return None
+    prefix = parent.sub_order_no + '.'
+    if db.query(TranslationSubOrder.id).filter(
+        TranslationSubOrder.parent_project_id == root.id,
+        TranslationSubOrder.sub_order_no.startswith(prefix),
+    ).first():
+        return None
+    parent = get_sub_order(db, parent.id)
+    data = {key: getattr(parent, key) for key in TranslationSubOrderCreate.model_fields
+            if hasattr(parent, key) and key not in {'sub_order_no', 'folder_info', 'customer_charge_items', 'created_by'}}
+    data.update(parent_sub_order_id=parent.id, sub_order_no=prefix + '001', sub_project_name=name,
+                created_by=actor, preserve_original_file=False,
+                customer_charge_items=[TranslationSubOrderChargeItemInput.model_validate(item, from_attributes=True)
+                                       for item in parent.customer_charge_items])
+    child = _create_sub_order_in_transaction(db, TranslationSubOrderCreate(**data))
+    state = db.get(TranslationOrderInheritance, child.id)
+    if state:
+        state.overrides = {**(state.overrides or {}), **values(parent)}
+    parent.sub_project_name = name.rpartition('.')[0]
+    db.flush()
+    return {'parent_sub_order_id': str(parent.id), 'parent_order_no': parent.sub_order_no,
+            'original_name': name, 'first_sub_order_no': child.sub_order_no}

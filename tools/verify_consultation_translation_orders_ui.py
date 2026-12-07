@@ -101,7 +101,7 @@ with sync_playwright() as p:
    editor.get_by_role('button',name='保存',exact=True).click()
    confirm=page.locator('.consultation-confirmation-dialog:visible')
    expect(confirm).to_be_visible()
-   expect(confirm.get_by_role('textbox',name=re.compile('项目名称$'))).to_have_value('手工项目名称')
+   expect(confirm.get_by_role('textbox',name=re.compile('(项目名称|文件名称)$'))).to_have_value('手工项目名称')
    expect(editor.locator('.el-form-item.is-error')).to_have_count(0)
    if case=='chat-only':
     page.wait_for_function('()=>!consultationState.confirmationPreviewLoading')
@@ -182,7 +182,7 @@ with sync_playwright() as p:
    after=confirm.bounding_box();footer=confirm.locator('.el-dialog__footer').bounding_box()
    assert after['y']!=before['y'] and after['x']>=0 and footer['y']+footer['height']<=1002,(before,after,footer)
    expect(confirm).to_contain_text('不需要')
-   expect(confirm.get_by_role('textbox',name=re.compile('项目名称$'))).to_have_value('原文修订.pdf')
+   expect(confirm.get_by_role('textbox',name=re.compile('(项目名称|文件名称)$'))).to_have_value('原文修订.pdf')
    confirm.get_by_role('textbox',name='客户专业要求',exact=True).fill('专业要求')
    confirm.get_by_role('textbox',name='客户特殊要求',exact=True).fill('特殊要求')
    confirm.get_by_role('button',name='会话补充 @',exact=True).click()

@@ -36,7 +36,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['extracted'])
 const wrongFolder = '本选项卡只提取一级文件夹里的一个文件。目录有多个文件或包含子文件夹时，请到「新增母子订单」选项卡处理。'
-const countableFile = /\.(docx?|xlsx?|pptx?|pdf|txt)$/i
+const countableFile = /\.(docx?|xlsx?|pptx?|wps|et|dps|pdf|txt)$/i
 const ignoredFile = /^(?:\.ds_store|desktop\.ini|thumbs\.db|~\$.*)$/i
 const fileInput = ref(null)
 const busy = ref(false)

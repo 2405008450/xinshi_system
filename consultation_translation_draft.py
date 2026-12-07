@@ -14,6 +14,7 @@ class Draft(BaseModel):
     model_config = ConfigDict(extra='forbid')
     version: Literal[1] = 1
     mode: Literal['single','folder'] = 'single'
+    extraction_mode: Literal['full', 'pages_only'] = 'full'
     source_path: str = Field(default='',max_length=2000)
     source_file_name: str = Field(default='',max_length=255)
     extracted: bool = False

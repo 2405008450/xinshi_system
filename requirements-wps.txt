@@ -1,0 +1,2 @@
+# Windows 本机已安装 WPS 时使用的可选转换适配器；Linux 使用 LibreOffice。
+pywin32>=308,<400; sys_platform == "win32"

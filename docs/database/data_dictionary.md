@@ -3536,3 +3536,9 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 笔译对账单响应新增 `settlement_mode_notices`，由既有 `translation_customer_finance_event` / `translation_customer_finance_event_item` 的结算模式变更审计与单据生成时间实时派生。提示包含订单号、变更前后模式、操作者及 UTC+8 变更时间。有效、废除、历史快照与导出均适用；不修改既有单据快照或新增数据库字段。模式保存响应的 `settlement_mode_notice` 列出仍含该项目的有效对账单，供保存后提示重新生成。
 
 口译财务 JSON 的 `_settlement_mode_explicit` 标识主动选择的结算模式；即使底层旧值与所选模式相同，主表主动选择仍保存显式标记，避免客户默认设置再次覆盖。项目价格窗口主动改为另一生效模式时同步标记；同模式的继承读取保持继承。
+
+### 招聘薪资组合计价与开票通知（2026-12-08）
+
+招聘财务既有 JSON `rates[]` 增加 `salary_group`（默认 false，兼容项目级旧设置）、`salary_period`（monthly/annual）、`salary_basis`（非负薪资金额，2位小数）、`salary_multiplier`（非负倍数，6位小数）。`salary_group=true` 时每组独立取值，单价为薪资×倍数，再乘该组人数；按货币分别汇总，按所选含税/不含税口径计费。未填写的组不回退到旧全局薪资，零值有效。客户参考价仅保存类型和倍数，不保存实际薪资。使用现有 JSON 存储，无结构迁移。
+
+业务开票需求通知按关联需求的 module（interpretation/annotation/recruitment）生成口译/标注/招聘标题。旧通知列表读取时根据关联需求修正展示，不回写历史记录。

@@ -1,5 +1,6 @@
 """笔译项目中的本地文件工作量统计，不写项目或计费数据。"""
 from pathlib import Path
+from typing import Literal
 import shutil
 import tempfile
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -17,6 +18,7 @@ class PathSelection(BaseModel):
     relative_paths: list[str] = Field(default_factory=list,max_length=50)
     include_hidden: bool = False
     include_extra: bool = False
+    extraction_mode: Literal['full', 'pages_only'] = 'full'
 
 class SinglePathSelection(BaseModel):
     path: str = Field(min_length=1, max_length=2048)
@@ -49,11 +51,11 @@ def discover(payload:PathSelection):
 def submit_paths(payload:PathSelection,user=Depends(get_current_user)):
     try:
         files=jobs.selected_paths(payload.path,payload.relative_paths)
-        return dict(job_id=jobs.submit(user.id,files,payload.include_hidden,payload.include_extra))
+        return dict(job_id=jobs.submit(user.id,files,payload.include_hidden,payload.include_extra,extraction_mode=payload.extraction_mode))
     except (ValueError,OSError) as exc:raise HTTPException(400,str(exc)) from exc
 
 @router.post('/upload')
-async def upload(files:list[UploadFile]=File(...),include_hidden:bool=Form(False),include_extra:bool=Form(False),user=Depends(get_current_user)):
+async def upload(files:list[UploadFile]=File(...),include_hidden:bool=Form(False),include_extra:bool=Form(False),extraction_mode:Literal['full','pages_only']=Form('full'),user=Depends(get_current_user)):
     if not 1<=len(files)<=jobs.MAX_FILES:raise HTTPException(400,'每批请选择 1 至 50 份文件')
     directory=Path(tempfile.mkdtemp(prefix='xinshi-word-count-')); selected=[];total=0
     try:
@@ -68,7 +70,7 @@ async def upload(files:list[UploadFile]=File(...),include_hidden:bool=Form(False
                     if size>jobs.MAX_BYTES or total>jobs.MAX_TOTAL:raise ValueError('单文件限 50 MB，每批合计限 200 MB')
                     stream.write(chunk)
             selected.append((name,path))
-        identity=jobs.submit(user.id,selected,include_hidden,include_extra,directory)
+        identity=jobs.submit(user.id,selected,include_hidden,include_extra,directory,extraction_mode=extraction_mode)
         return dict(job_id=identity)
     except ValueError as exc:
         shutil.rmtree(directory,ignore_errors=True)

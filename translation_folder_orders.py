@@ -57,6 +57,7 @@ class FolderDraft(BaseModel):
     entries:list[FolderEntry]=Field(min_length=1,max_length=500)
 
 class FolderImport(BaseModel):
+    require_empty_project:bool=False
     preserve_original_file:bool=False
     empty_detection_complete:bool=True
     parent_project_id:UUID|None=None
@@ -161,6 +162,8 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
     else:
         root=db.query(TranslationProject).filter_by(id=payload.parent_project_id).with_for_update().first()
         if not root:raise ValueError('母订单不存在')
+        if payload.require_empty_project and db.query(TranslationSubOrder.id).filter_by(parent_project_id=root.id).first():
+            raise ValueError('批量新增子订单仅适用于只有一级母订单的项目（即只有母订单，下面没有子订单）；已有子订单的项目不能使用此选项卡。')
         if payload.preserve_original_file:
             from translation_mother_split import preserve_original
             preserve_original(db,root,actor)

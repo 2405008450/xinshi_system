@@ -98,6 +98,8 @@ def locate(db,uid,user):
 
 
 def notice(user_id,request,title,kind):
+    from business_invoice_notification_titles import title as module_title
+    title=module_title(request,title)
     return AppNotification(id=uuid4(),recipient_user_id=UUID(user_id),title=title,content=f"{request['snapshot']['client_name']} · {request['snapshot']['month']} · {request['snapshot']['sender']}，请打开核对。",notification_type=kind,related_project_id=None,related_project_type='business_invoice_request',related_entity_id=UUID(request['id']),is_read=False,created_at=business_now().replace(tzinfo=None))
 
 

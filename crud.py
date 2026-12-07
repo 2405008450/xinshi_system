@@ -2380,6 +2380,7 @@ def get_translation_projects(
     sort: Optional[str] = None,
     field_filters: Optional[dict] = None,
     finance_only: bool = False,
+    list_fields: Optional[set[str]] = None,
 ) -> List[TranslationProject]:
     loaders = [
         joinedload(TranslationProject.client), joinedload(TranslationProject.sub_client),
@@ -2393,6 +2394,9 @@ def get_translation_projects(
             joinedload(TranslationProject.project_file),
             selectinload(TranslationProject.sub_orders).joinedload(TranslationSubOrder.translator),
         ])
+    if list_fields is not None:
+        from translation_list_projection import query_options
+        loaders = query_options(list_fields)
     query = (
         db.query(TranslationProject)
         .options(*loaders)
@@ -2507,6 +2511,8 @@ def get_translation_projects(
     for project, page_total in rows:
         project.__dict__["_page_total"] = int(page_total or 0)
         projects.append(project)
+    if list_fields is not None:
+        return projects
     from project_client_manager import attach as attach_client_managers
     attach_client_managers(db, 'translation', projects)
     for project in projects:
@@ -4195,15 +4201,24 @@ def create_sub_order(
     db: Session, sub_order: TranslationSubOrderCreate,
     idempotency_key: Optional[str] = None,
 ) -> TranslationSubOrder:
-    if sub_order.preserve_original_file and not sub_order.parent_sub_order_id:
+    parent_split_notice = None
+    if sub_order.preserve_original_file:
         from translation_mother_split import preserve_original
         root=db.query(TranslationProject).filter_by(id=sub_order.parent_project_id).with_for_update().first()
         if not root:raise ValueError('母订单不存在')
-        original=preserve_original(db,root,sub_order.created_by)
+        if sub_order.parent_sub_order_id:
+            from translation_mother_split import preserve_parent_file
+            parent_split_notice = preserve_parent_file(db, root, sub_order.parent_sub_order_id, sub_order.created_by)
+            original = parent_split_notice
+        else:
+            original=preserve_original(db,root,sub_order.created_by)
         if original:sub_order=sub_order.model_copy(update={'sub_order_no':None})
     db_sub = _create_sub_order_in_transaction(db, sub_order, idempotency_key=idempotency_key)
     db.commit()
-    return get_sub_order(db, db_sub.id)
+    result = get_sub_order(db, db_sub.id)
+    if parent_split_notice:
+        result.parent_split_notice = {**parent_split_notice, 'added_sub_order_no': result.sub_order_no}
+    return result
 
 
 def normalize_sub_project_name(value: Optional[str]) -> str:
@@ -4314,7 +4329,8 @@ def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: Translat
     if 'sub_project_name' in update_data:
         from translation_file_name_rules import normalize_single_file_name
         from translation_folder_orders import info, folder_name
-        update_data['sub_project_name'] = folder_name(update_data['sub_project_name']) if info(db,db_sub.id) else normalize_single_file_name(update_data['sub_project_name'])
+        has_children = db.query(TranslationSubOrder.id).filter(TranslationSubOrder.parent_project_id == db_sub.parent_project_id, TranslationSubOrder.sub_order_no.startswith(db_sub.sub_order_no + '.')).first() is not None
+        update_data['sub_project_name'] = folder_name(update_data['sub_project_name']) if info(db,db_sub.id) else normalize_single_file_name(update_data['sub_project_name'], allow_missing_extension=has_children)
     if 'language_pair' in update_data:
         update_data['language_pair'] = _normalize_catalog_language_pairs(
             db, update_data.get('language_pair')

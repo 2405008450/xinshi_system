@@ -22,6 +22,7 @@ from schemas import NotificationResponse
 from notification_channels import NotificationChannel
 from notification_categories import NotificationCategory, SummaryCategory
 from pagination_schemas import PageResponse
+from business_invoice_notification_titles import present as present_invoice_notifications
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -62,7 +63,7 @@ def notification_page(
     filters = dict(keyword=keyword, read_status=read_status, channel=channel,
                    notification_type=notification_type, notification_types=notification_types,
                    category=category, summary_category=summary_category, sender_user_id=sender_user_id, execution_status=execution_status)
-    return {'items': get_notifications(db, current_user.id, skip=skip, limit=limit, include_classification=True, **filters),
+    return {'items': present_invoice_notifications(db,get_notifications(db, current_user.id, skip=skip, limit=limit, include_classification=True, **filters)),
             'total': count_notifications(db, current_user.id, **filters)}
 
 
@@ -78,7 +79,7 @@ def list_notifications(
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
-    return get_notifications(
+    return present_invoice_notifications(db,get_notifications(
         db,
         recipient_user_id=current_user.id,
         skip=skip,
@@ -88,7 +89,7 @@ def list_notifications(
         notification_type=notification_type,
         notification_types=notification_types,
         notification_ids=notification_ids,
-    )
+    ))
 
 
 @router.get("/unread-count")

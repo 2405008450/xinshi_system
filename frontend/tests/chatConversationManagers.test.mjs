@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm'
 const source=readFileSync(new URL('../src/components/chat/ChatConversationManagers.vue',import.meta.url),'utf8').match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*\r?\n/gm,'')
 function create(props,request=async()=>({project:null})){
  return runInNewContext(`${source};({resolve,target,error})`,{
-  defineProps:()=>props,ref:value=>({value}),watch(){},onBeforeUnmount(){},
+  defineProps:()=>props,defineEmits:()=>()=>{},ref:value=>({value}),watch(){},onBeforeUnmount(){},
   loadChatProjectContext:(_key,load)=>load(),chatRequest:request,
  })
 }

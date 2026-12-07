@@ -22,7 +22,10 @@ def key(module, row, payload=None):
         direction = row.get('project_type') or next((code for code, label in ANNOTATION_PROJECT_TYPE_LABELS.items() if label == direction), direction)
         unit = {'个':'item','项':'project'}.get(unit,UNIT_ALIASES.get(unit, unit))
     salary = bool((payload or {}).get('salary_pricing')) if module == 'recruitment' else False
-    return direction, row.get('currency', 'CNY'), unit, salary, (payload or {}).get('salary_period') if salary else None
+    from recruitment_salary_pricing import terms
+    values=terms(payload or {},row)
+    variant=str(Decimal(str(values['salary_multiplier'])).normalize()) if salary and row.get('salary_group') and values['salary_multiplier'] is not None else None
+    return direction, row.get('currency', 'CNY'), unit, salary, values['salary_period'] if salary else None, variant
 
 
 def library(db, module, uid):
@@ -47,8 +50,9 @@ def apply(module, payload, refs):
         ref = matches[0]
         def number(value):return Decimal(str(value)) if value is not None else None
         if ref.get('salary_pricing'):
-            if number(result.get('salary_multiplier'))!=number(ref.get('salary_multiplier')):
-                result['salary_multiplier']=ref.get('salary_multiplier')
+            target=row if row.get('salary_group') else result
+            if number(target.get('salary_multiplier'))!=number(ref.get('salary_multiplier')):
+                target['salary_multiplier']=ref.get('salary_multiplier')
             continue  # 实际薪资、据此计算的单价及本项目税价不进入薪资倍数参考库。
         same=number(row.get('amount'))==number(ref.get('amount')) and all(number((row.get('tax_prices') or {}).get(name))==number((ref.get('tax_prices') or {}).get(name)) for name in ('unit_price_excl_tax','unit_price_incl_tax'))
         if not same:row['amount'] = ref.get('amount')
@@ -134,23 +138,27 @@ def project_saved(db, user, module, project, before, payload):
         if module == 'annotation' and (k[0] not in ANNOTATION_PROJECT_TYPE_LABELS or row.get('amount') is None or Decimal(str(row['amount'])) <= 0):
             continue
         salary = module == 'recruitment' and payload.get('salary_pricing')
-        if salary and payload.get('salary_multiplier') is None or not salary and row.get('amount') is None:
+        from recruitment_salary_pricing import terms
+        salary_values=terms(payload,row)
+        if salary and salary_values['salary_multiplier'] is None or not salary and row.get('amount') is None:
             continue
         item = {**row, 'tax_prices': reference_tax_prices(row.get('tax_prices'))}
         item.pop('quantity', None)
         if module == 'recruitment':
-            item.update({name: payload.get(name) for name in ('salary_pricing', 'salary_period', 'salary_multiplier')})
-            if salary:item.update(amount=None,tax_prices=None)
+            item.update(salary_pricing=payload.get('salary_pricing'),salary_period=salary_values['salary_period'],salary_multiplier=salary_values['salary_multiplier'])
+            if salary:item.update(amount=None,tax_prices=None,salary_basis=None)
         previous=references.get(k)
         def number(value):return Decimal(str(value)) if value is not None else None
         if previous and all(number(previous.get(name))==number(item.get(name)) for name in ('amount','salary_multiplier')) and all(number((previous.get('tax_prices') or {}).get(name))==number((item.get('tax_prices') or {}).get(name)) for name in ('unit_price_excl_tax','unit_price_incl_tax')):
             continue
         items.append(item)
     if items:
+        items=list({key(module,row,row):row for row in items}.values())
         save_library(db, user, module, uid, items, old['version'], merge=True)
 
 
 class ReferencePrice(BaseModel):
+    salary_group: bool = False
     direction: str = Field(min_length=1,max_length=500)
     amount: Decimal | None = Field(default=None,ge=0,max_digits=18,decimal_places=6)
     currency: str = Field(default='CNY',pattern=r'^[A-Z]{3}$')
@@ -191,8 +199,8 @@ def install(router):
             if not price.direction.strip() or period not in ('monthly', 'annual') or salary and (multiplier is None or not Decimal(str(multiplier)).is_finite() or Decimal(str(multiplier)) < 0):
                 raise HTTPException(422, '请补全有效的职位、薪资类型及倍数')
             if not salary and price.amount is None:raise HTTPException(422, '请填写参考单价')
-            item={**price.model_dump(mode='json', exclude={'quantity'}), 'salary_pricing': salary, 'salary_period': period, 'salary_multiplier': str(multiplier) if salary else None}
-            if salary:item.update(amount=None,tax_prices=None)
+            item={**price.model_dump(mode='json', exclude={'quantity'}), 'salary_pricing': salary, 'salary_period': period, 'salary_multiplier': str(multiplier) if salary else None,'salary_group':row.get('salary_group',False)}
+            if salary:item.update(amount=None,tax_prices=None,salary_basis=None)
             items.append(item)
         try:
             result = save_library(db, user, 'recruitment', uid, items, data.version)

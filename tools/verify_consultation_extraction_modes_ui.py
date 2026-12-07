@@ -1,0 +1,95 @@
+"""新增咨询的真实表单与提取弹窗，业务和文件接口全部模拟，不写业务数据库。"""
+import json,re
+from pathlib import Path
+from urllib.parse import parse_qs,urlparse
+from urllib.request import urlopen
+from playwright.sync_api import expect,sync_playwright
+
+BASE='http://localhost:3000'
+ROOT=Path(__file__).resolve().parents[1]
+source=(ROOT/'tools/verify_consultation_pagination_ui.py').read_text(encoding='utf-8')
+setup=source[source.index('    compiled ='):source.index('    with sync_playwright() as playwright:')]
+scope=dict(urlopen=urlopen,re=re,json=json,BASE=BASE,urlparse=urlparse,parse_qs=parse_qs)
+exec('def prepare():\n'+setup+'\n    return locals()\n',scope)
+state=scope['prepare']()
+
+with sync_playwright() as playwright:
+    browser=playwright.chromium.launch(channel='msedge',headless=True)
+    for extraction,location in [('full','unc'),('pages_only','unc'),('pages_only','local')]:
+        rows=[];writes=[];modes=[];errors=[];calls=[]
+        def api(route):
+            request=route.request;path=urlparse(request.url).path;calls.append(path);data=[]
+            if path=='/api/consultations/page':data={'items':rows,'total':len(rows)}
+            elif path=='/api/business-numbers/reserve':data={'token':'qa-consultation','number':'EQ-261208-999'}
+            elif path.startswith('/api/business-numbers/'):data={}
+            elif path=='/api/users/':data=[{'id':'qa','full_name':'测试人员','is_active':True,'email':'qa@example.test'}]
+            elif '/editor-drafts' in path:data={'payload':None,'revision':0}
+            elif path.endswith('/statement-preference'):data={'statement_default':'unknown'}
+            elif path=='/api/consultations/translation-folder/tree':data={'storage_path':r'\\qa-server\share\资料','folder_entries':[{'relative_path':'资料','files':['sample.et','sample.wps']}]}
+            elif path=='/api/document-word-count/discover':data={'files':[{'relative_path':name,'size':3} for name in ['sample.et','sample.wps']]}
+            elif path in ['/api/document-word-count/paths','/api/document-word-count/upload']:
+                mode=request.post_data_json['extraction_mode'] if path.endswith('/paths') else ('pages_only' if b'pages_only' in request.post_data_buffer else 'full')
+                modes.append(mode);data={'job_id':str(len(modes))}
+            elif '/api/document-word-count/jobs/' in path:
+                mode=modes[int(path.rsplit('/',1)[1])-1]
+                data={'status':'completed','completed':2,'files':[{'name':name,'file_index':index,'status':'counted',
+                    'pages':2+index,'words':(20+index) if mode=='full' else None,
+                    'characters_no_spaces':30 if mode=='full' else None,'cjk_chars_korean_words':0 if mode=='full' else None,
+                    'page_note':'Excel 返回可见工作表数量，非打印页数' if index==0 else 'Word 页数读取文档属性'} for index,name in enumerate(['sample.et','sample.wps'])]}
+            elif path=='/api/consultations/' and request.method=='POST':
+                writes.append(request.post_data_json);data={**writes[-1],'id':'c1','consultation_code':'EQ-261208-999'};rows[:]=[data]
+            elif path=='/api/consultations/c1':data=rows[0]
+            elif path.endswith('/work-report'):data={'consultation_id':'c1','completed':True}
+            route.fulfill(json=data)
+        context=browser.new_context(viewport={'width':1550,'height':1000})
+        context.add_init_script("localStorage.setItem('user_id','qa');localStorage.setItem('user_permissions','[\"consultations:read\",\"consultations:write\"]');localStorage.setItem('user_roles','[]')")
+        context.route(BASE+'/api/**',api)
+        context.route(BASE+'/consultation-pagination-test',lambda route:route.fulfill(content_type='text/html',body=state['html']))
+        page=context.new_page();page.on('pageerror',lambda error:errors.append(str(error)))
+        page.goto(BASE+'/consultation-pagination-test')
+        page.get_by_role('button',name='新增咨询',exact=True).click()
+        editor=page.locator('.consultation-dialog:visible')
+        page.evaluate("""()=>{let c=document.querySelector('.consultation-dialog').__vueParentComponent;while(c&&!c.setupState?.form)c=c.parent;window.consultationState=c.setupState;Object.assign(c.setupState.form,{client_name:'测试客户全称',client_short_name:'客户',consultation_type:'口译项目',consultation_method:'email',client_source:'邮件',consultation_description:'咨询需求',status:'following',contact_people:[{name:'联系人',contact_method:'',description:''}]});}""")
+        expect(editor.locator('.folder-extraction-options')).to_have_count(0)
+        page.evaluate("()=>{consultationState.form.consultation_type='笔译项目';Object.assign(consultationState.form.project_intake,{service_content:'翻译',language_pair:'中文→英语'})}")
+        draft=editor.locator('.consultation-translation-orders')
+        draft.get_by_role('tab',name='新增（临时）母子订单',exact=True).click()
+        expect(draft).to_contain_text('非打印页数')
+        if extraction=='pages_only':draft.locator('label.el-radio').filter(has_text='B：文件夹名').click()
+        draft.get_by_role('button',name='读取路径',exact=True).click()
+        folder=page.locator('.suborder-batch-create-dialog:visible')
+        expect(folder.get_by_role('radio',name=re.compile('^B：' if extraction=='pages_only' else '^A：'))).to_be_checked()
+        if location=='unc':
+            folder.get_by_placeholder('请输入企业 UNC 共享文件夹路径',exact=True).fill(r'\\qa-server\share\资料')
+            folder.get_by_role('button',name='读取共享文件夹',exact=True).click()
+        else:
+            folder.get_by_role('tab',name='本地',exact=True).click()
+            page.evaluate("""window.xinshiDesktop={chooseTranslationFolder:async()=>({rootPath:'D:\\\\资料',folderId:'qa',entries:[{relativePath:'资料',files:['sample.et','sample.wps']}]}),translationFolderFileSize:async()=>3,readTranslationFolderFile:async()=>new Uint8Array([1,2,3])}""")
+            folder.get_by_role('button',name='选择本地文件夹',exact=True).click()
+        expect(folder.locator('.pending-file-counts:visible')).to_contain_text('已完成')
+        assert modes==[extraction],modes
+        folder.get_by_role('button',name='应用到新增表单',exact=True).click()
+        expect(folder).not_to_be_visible()
+        saved=page.evaluate('()=>consultationState.form.project_intake.translation_draft')
+        assert saved['extraction_mode']==extraction,saved
+        company=saved['sub_order_details']['001']['word_count_matrix']['company']
+        assert company['pages']==2 and company.get('words')==(None if extraction=='pages_only' else 20),company
+        editor.get_by_role('button',name='保存',exact=True).click()
+        expect(editor).not_to_be_visible(timeout=15000)
+        assert len(writes)==1 and writes[0]['project_intake']['translation_draft']['extraction_mode']==extraction,writes
+        page.get_by_role('button',name='编辑',exact=True).first.click()
+        expect(editor).to_be_visible()
+        expect(draft.get_by_role('tab',name='新增（临时）母子订单',exact=True)).to_have_attribute('aria-selected','true')
+        expect(draft.get_by_role('radio',name=re.compile('^B：' if extraction=='pages_only' else '^A：'))).to_be_checked()
+        page.set_viewport_size({'width':900,'height':700})
+        draft.locator('.folder-extraction-options').scroll_into_view_if_needed()
+        expect(draft.locator('.folder-extraction-options')).to_be_in_viewport()
+        expect(editor.locator('.el-dialog__footer')).to_be_in_viewport()
+        page.evaluate("()=>{const value=JSON.parse(JSON.stringify(consultationState.form.project_intake.translation_draft));value.conversion={order_no:'TP-261208-999',orders:[]};consultationState.form.project_intake.translation_draft=value}")
+        expect(draft.get_by_role('radio',name=re.compile('^B：' if extraction=='pages_only' else '^A：'))).to_be_disabled()
+        expect(draft.get_by_role('button',name='读取路径',exact=True)).to_be_disabled()
+        assert not any(path.startswith('/api/projects/translation') or path.startswith('/api/sub-orders/folders/import') for path in calls),calls
+        assert not errors,errors
+        context.close()
+        print(extraction,location,'PASS',flush=True)
+    browser.close()

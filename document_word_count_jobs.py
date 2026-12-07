@@ -228,12 +228,12 @@ def shutdown_workers():
 atexit.register(shutdown_workers)
 
 
-def _cache_key(path, hidden, extra):
+def _cache_key(path, hidden, extra, extraction_mode="full"):
     try:
         stat_info = os.stat(path)
     except OSError:
         return None
-    return (str(path).casefold(), stat_info.st_size, stat_info.st_mtime_ns, bool(hidden), bool(extra), POLICY)
+    return (str(path).casefold(), stat_info.st_size, stat_info.st_mtime_ns, bool(hidden), bool(extra), POLICY, extraction_mode)
 
 
 def _cache_get(key):
@@ -407,7 +407,9 @@ def selected_paths(value, relative_paths):
     return result
 
 
-def submit(owner, files, include_hidden=False, include_extra=False, temporary=None):
+def submit(owner, files, include_hidden=False, include_extra=False, temporary=None, extraction_mode="full"):
+    if extraction_mode not in {"full", "pages_only"}:
+        raise ValueError("无效的提取模式")
     now = time.monotonic()
     with _lock:
         for key in list(_jobs):
@@ -428,10 +430,11 @@ def submit(owner, files, include_hidden=False, include_extra=False, temporary=No
             policy=POLICY,
             include_hidden=include_hidden,
             include_extra=include_extra,
+            extraction_mode=extraction_mode,
             cancel_event=threading.Event(),
             active_workers=set(),
         )
-    _pool.submit(_execute, identity, files, include_hidden, include_extra, temporary)
+    _pool.submit(_execute, identity, files, include_hidden, include_extra, temporary, extraction_mode)
     return identity
 
 
@@ -468,7 +471,8 @@ def _batch_convert_legacy_office(files, work_dir):
     if not executable:
         return converted
 
-    target_map = {'.doc': '.docx', '.xls': '.xlsx', '.ppt': '.pptx'}
+    from wps_document_conversion import TARGETS
+    target_map = TARGETS
     for suffix, items in groups.items():
         if len(items) < 2:
             continue
@@ -513,11 +517,11 @@ def _batch_convert_legacy_office(files, work_dir):
     return converted
 
 
-def _count_single_file(file_index, name, original_path, target_path, hidden, extra, use_cache, cancel_event=None, on_worker_start=None, on_worker_end=None):
+def _count_single_file(file_index, name, original_path, target_path, hidden, extra, use_cache, cancel_event=None, on_worker_start=None, on_worker_end=None, extraction_mode="full"):
     if cancel_event is not None and cancel_event.is_set():
         return dict(status='cancelled', words=None, message='已取消统计', name=name, file_index=file_index)
 
-    cache_key = _cache_key(original_path, hidden, extra) if use_cache else None
+    cache_key = _cache_key(original_path, hidden, extra, extraction_mode) if use_cache else None
     cached = _cache_get(cache_key)
     if cached is not None:
         cached['name'] = name
@@ -525,7 +529,19 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
         return cached
 
     suffix = Path(target_path).suffix.lower()
-    if suffix in IMAGE_EXTENSIONS:
+    # WPS COM 可能复用桌面实例。取消时允许单次转换完成 finally 清理，
+    # 不强杀正在持有隐藏文档的 Python，避免遗留文档或应用设置。
+    cooperative_conversion = suffix in LEGACY_OFFICE_EXTENSIONS and not find_libreoffice()
+    worker_cancel = None if cooperative_conversion else cancel_event
+    worker_start = None if cooperative_conversion else on_worker_start
+    worker_end = None if cooperative_conversion else on_worker_end
+    if extraction_mode == "pages_only":
+        row = _doc_pool.execute(
+            dict(path=str(target_path), extraction_mode=extraction_mode, allow_ocr=False),
+            timeout=SINGLE_FILE_TIMEOUT, cancel_event=worker_cancel,
+            on_worker_start=worker_start, on_worker_end=worker_end,
+        )
+    elif suffix in IMAGE_EXTENSIONS:
         row = _ocr_pool.execute(
             dict(path=str(target_path), include_hidden=hidden, include_extra=extra, allow_ocr=True),
             timeout=SINGLE_FILE_TIMEOUT,
@@ -537,9 +553,9 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
         row = _doc_pool.execute(
             dict(path=str(target_path), include_hidden=hidden, include_extra=extra, allow_ocr=False),
             timeout=SINGLE_FILE_TIMEOUT,
-            cancel_event=cancel_event,
-            on_worker_start=on_worker_start,
-            on_worker_end=on_worker_end,
+            cancel_event=worker_cancel,
+            on_worker_start=worker_start,
+            on_worker_end=worker_end,
         )
         if row.get('status') == DEFER_OCR_STATUS:
             row = _ocr_pool.execute(
@@ -557,7 +573,7 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
     return row
 
 
-def _execute(identity, files, hidden, extra, temporary):
+def _execute(identity, files, hidden, extra, temporary, extraction_mode="full"):
     with _lock:
         job = _jobs.get(identity)
         if not job:
@@ -598,7 +614,7 @@ def _execute(identity, files, hidden, extra, temporary):
                 target = converted_map.get(file_index, path)
                 row = _count_single_file(
                     file_index, name, path, target, hidden, extra, use_cache,
-                    cancel_event=cancel_event, on_worker_start=_register_worker, on_worker_end=_unregister_worker,
+                    cancel_event=cancel_event, on_worker_start=_register_worker, on_worker_end=_unregister_worker, extraction_mode=extraction_mode,
                 )
                 if row.get('status') == 'cancelled' or cancel_event.is_set():
                     break
@@ -621,6 +637,7 @@ def _execute(identity, files, hidden, extra, temporary):
                         cancel_event,
                         _register_worker,
                         _unregister_worker,
+                        extraction_mode,
                     )
                     for file_index, (name, path) in enumerate(files)
                 ]

@@ -11,6 +11,7 @@
   >
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="editorBodyRef">
+    <FolderExtractionOptions v-if="!project.id && workflow === 'paths'" v-model="selectedExtractionMode" :disabled="submitting" />
     <el-form-item :label="!project.id?'母订单号':'本窗口预留的首个子订单号'"><ReadonlyField :model-value="!project.id?project.orderNo:numberForm.orderNo" source="auto" placeholder="正在占用编号" /></el-form-item>
     <el-alert v-if="numbering.error.value" :title="numbering.error.value" type="error" :closable="false" />
     <el-tabs v-if="workflow==='paths'" v-model="mode">
@@ -92,7 +93,7 @@
     <SubOrderListImport v-if="modelValue && workflow==='copy'" @plan="importPlan=$event" />
 
     <CollapsibleHint v-if="workflow==='paths'"><el-alert  type="info" :closable="false" show-icon
-      title="根文件夹作为母订单，根目录文件作为一级子订单。读取路径时会自动提取工作量，包括字数、字符数（不计空格）和中朝统计，应用后带入对应子订单的我司统计。" /></CollapsibleHint>
+      :title="selectedExtractionMode === 'pages_only' ? '根文件夹作为母订单，按层级提取文件夹、文件名和页数；不提取字数、不运行 OCR。' : '根文件夹作为母订单，按层级提取文件夹、文件名、页数和字数，应用后带入对应子订单的我司统计。'" /></CollapsibleHint>
     <div v-if="workflow === 'paths' && (pathLoading || treeEntries.length)" class="import-summary" role="status">
       <strong>路径读取</strong>
       <span>{{ pathLoading ? '正在读取文件夹和文件路径…' : '已读取 ' + treeEntries.length + ' 个文件夹、' + treeFileCount + ' 个文件' }}</span>
@@ -114,6 +115,7 @@
     <template v-if="modelValue">
       <PendingOrderFileCounts v-for="job in countJobs" v-show="mode === job.mode" :key="job.id"
         :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
+        :extraction-mode="selectedExtractionMode"
         @state="fileCountStates[job.mode] = { id: job.id, ...$event }" />
     </template>
     <template v-if="!treeEntries.length && !folderOnly && !(workflow==='copy' && importPlan?.kind==='tree')">
@@ -171,6 +173,7 @@ import {givenLocalRootPath,localFolderCandidates} from '@/utils/localRootPath'
 import {compareFolderRoot, normalizeFolderRootInput, selectedFolderName} from '@/utils/translationFolderPaths'
 import FolderRootComparison from './FolderRootComparison.vue'
 import PendingOrderFileCounts from './PendingOrderFileCounts.vue'
+import FolderExtractionOptions from './FolderExtractionOptions.vue'
 import { pendingFolderRows } from '@/utils/translationChildSubmission'
 
 const props = defineProps({
@@ -180,8 +183,12 @@ const props = defineProps({
   folderOnly:Boolean,
   inspectTree:Function,
   initialMode: { type: String, default: 'quantity' },
+  extractionMode: { type: String, default: 'full' },
 })
-const emit = defineEmits(['update:modelValue', 'created'])
+const emit = defineEmits(['update:modelValue', 'update:extractionMode', 'created'])
+const selectedExtractionMode = ref(props.extractionMode || 'full')
+watch(() => props.extractionMode, value => { selectedExtractionMode.value = value || 'full' })
+watch(selectedExtractionMode, value => emit('update:extractionMode', value))
 const workflow=computed(()=>['unc','localfiles','paths','directory'].includes(props.initialMode)||props.folderOnly?'paths':props.initialMode==='filenames'?'copy':'quantity')
 const dialogTitle=computed(()=>({quantity:'按数量批量新增',paths:'读取路径',copy:'复制/文件导入'})[workflow.value])
 const importPlan=ref(null),editorBodyRef=ref(null)
@@ -417,7 +424,7 @@ const jobIds = new WeakMap()
 function createCountJob(mode, plan, files, listing) {
   if (!plan.entries.some(entry => entry.files.length)) return null
   if (!jobIds.has(plan.entries)) jobIds.set(plan.entries, ++countJobSequence)
-  return { id: jobIds.get(plan.entries), mode, plan, files, listing, rows: pendingFolderRows({
+  return { id: `${jobIds.get(plan.entries)}:${selectedExtractionMode.value}`, mode, plan, files, listing, rows: pendingFolderRows({
     orderNo: props.project.orderNo, pendingFolderImport: plan,
   }) }
 }
@@ -580,7 +587,7 @@ const submit = async () => {
         emit('update:modelValue', false)
         return
       }
-      const result=await importSubOrderFolders({parentProjectId:props.project.id||null,orderNo:!props.project.id?props.project.orderNo:null,sourceKind:mode.value==='unc'?'unc':'local',rootPath,entries:treeEntries.value,emptyDetectionComplete:mode.value==='unc'||folderDetectionComplete.value},{headers:numbering.headers()})
+      const result=await importSubOrderFolders({parentProjectId:props.project.id||null,requireEmptyProject:props.folderOnly,orderNo:!props.project.id?props.project.orderNo:null,sourceKind:mode.value==='unc'?'unc':'local',rootPath,entries:treeEntries.value,emptyDetectionComplete:mode.value==='unc'||folderDetectionComplete.value},{headers:numbering.headers()})
       ElMessage.success(`按目录导入完成：新增${result.createdCount}单，跳过${result.skippedCount}项；空文件夹已记录`)
       emit('created',{...result,rootPath});emit('update:modelValue',false);return
     }

@@ -42,7 +42,9 @@ export async function openDesktopChat(chat,browser=window) {
     desktopFrame=doc.createElement('iframe');desktopFrame.title='桌面置顶会话';desktopFrame.setAttribute('allow','clipboard-read; clipboard-write')
     doc.body.appendChild(desktopFrame)
     const message=event=>{
-      if(event.origin!==browser.location?.origin||event.source!==desktopFrame?.contentWindow||event.data?.type!=='xinshi-desktop-chat-minimize')return
+      if(event.origin!==browser.location?.origin||event.source!==desktopFrame?.contentWindow)return
+      if(event.data?.type==='xinshi-desktop-chat-annotation-filter'){desktopContext?.onAnnotationFilters?.({mine:event.data.mine===true});return}
+      if(event.data?.type!=='xinshi-desktop-chat-minimize')return
       desktopContext?.onMinimize?.();owner.close()
     }
     owner.addEventListener('message',message)

@@ -37,8 +37,11 @@ export const getProjectCount = (params, config = {}) => {
 }
 
 export const getProjectPage = (params, config = {}) => {
-    return api.get('/projects/translation/page', { ...config, params }).then(res => convertKeys(res, toCamelCase))
+    return api.get(params?.fields !== undefined ? '/projects/translation/list-page' : '/projects/translation/page', { ...config, params }).then(res => convertKeys(res, toCamelCase))
 }
+export const getProjectListChildren = (id, fields, config = {}) => api.get(`/projects/translation/list-children/${id}`, {
+    ...config, params: { fields },
+}).then(res => convertKeys(res, toCamelCase))
 
 // 兼容原有 API 导出名称，下载与错误处理统一使用公共能力。
 export const exportTranslationProjects = (params) => exportProjectWorkbook('translation', 'projects', params)

@@ -31,7 +31,8 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import api from '@/api'
-import { documentCountMetrics as metrics, documentCountValues, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
+import { documentCountMetrics, documentCountValues, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
+import { folderPageMetric, folderCountableFile, folderExtractionValues } from '@/utils/folderExtraction'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { selectedFolderName } from '@/utils/translationFolderPaths'
 import { countFileBatches, countPathKey, orderFileTargets } from '@/utils/translationFileCounts'
@@ -41,6 +42,7 @@ const props = defineProps({
   rows: { type: Array, required: true },
   localFolderFiles: Map,
   uncListing: Promise,
+  extractionMode: {type:String,default:'full'},
 })
 const emit = defineEmits(['state'])
 const folderInput = ref(null)
@@ -54,6 +56,7 @@ const targets = computed(() => orderFileTargets(props.rows, props.plan.rootPath)
 const canStart = computed(() => targets.value.length > 0 && (props.plan.sourceKind === 'unc' || sources.value.size > 0))
 const successful = computed(() => results.value.filter(row => row.values))
 const partialCount = computed(() => successful.value.filter(row => row.status === 'partial').length)
+const metrics = computed(() => props.extractionMode === 'pages_only' ? [folderPageMetric] : [folderPageMetric, ...documentCountMetrics])
 
 function localSources(files) {
   return new Map(Array.from(files, ([path, file]) => [countPathKey(path.slice(path.indexOf('/') + 1)), file]))
@@ -77,7 +80,7 @@ watch(canStart, ready => { if (ready) start() }, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
 async function countBatch(batch, unc, signal, done) {
-  const options = { include_hidden: false, include_extra: false }
+  const options = { include_hidden: false, include_extra: false, extraction_mode: props.extractionMode }
   const config = { signal, timeout: 120000 }
   let request
   if (unc) {
@@ -85,7 +88,7 @@ async function countBatch(batch, unc, signal, done) {
       path: props.plan.rootPath, relative_paths: batch.map(item => item.sourcePath), ...options,
     }, config)
   } else {
-    request = uploadDocumentCount(batch.map(item => item.file), signal)
+    request = uploadDocumentCount(batch.map(item => item.file), signal, options)
   }
   const { job_id: id } = await request
   return waitForDocumentCount(id, signal, job => {
@@ -120,7 +123,7 @@ async function start() {
     const shared = new Map(listing.map(file => [countPathKey(file.relative_path), file]))
     for (const item of currentTargets) {
       if (signal.aborted) return
-      if (!/\.(docx?|xlsx?|pptx?|pdf|txt)$/i.test(item.path)) {
+      if (!folderCountableFile.test(item.path)) {
         fail(item, '该格式暂不支持自动统计')
         continue
       }
@@ -160,13 +163,13 @@ async function start() {
         const counts = new Map(files.map(file => [unc ? countPathKey(file.name) : file.file_index, file]))
         inputs.forEach((item, index) => {
           const statistics = counts.get(unc ? countPathKey(item.sourcePath) : index)
-          const values = documentCountValues(statistics)
+          const values = folderExtractionValues(statistics, props.extractionMode, documentCountValues)
           const available = Object.keys(values).length
           if (available) {
             const { id, orderNo, path, fullPath } = item
-            const complete = available === metrics.length
+            const complete = available === metrics.value.length
             output.set(id, { id, orderNo, path, fullPath, values,
-              status: complete ? 'counted' : 'partial', message: complete ? '完成' : '部分口径无法统计' })
+              status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计', statistics?.page_note].filter(Boolean).join('；') })
           } else {
             fail(item, statistics?.message || '没有收到有效统计结果')
           }

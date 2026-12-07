@@ -1,13 +1,17 @@
 <template>
 <div v-if="column.key === 'orderNo'" class="order-no-actions">
             <BusinessDetailPopover
-              :row="row"
+              :row="detailRow"
               title="项目详情"
-              :items="context.getTranslationClientDetailItems(context.projectDetailItems, row)"
+              :items="context.getTranslationClientDetailItems(context.projectDetailItems, detailRow)"
+              :loading="detailLoading"
+              :disabled="detailLoading || detailFailed"
+              @show="loadDetails"
+              @hide="cancelDetailLoad"
               :status-label="context.getStatusLabel"
               :status-type="context.getStatusType"
               :editable="context.canWriteProjects && !context.deleteMode"
-              :save-field="(field, value) => context.saveProjectTextField(row, field, value)"
+              :save-field="saveDetailField"
               @conflict="context.fetchData"
             >
               <template #reference>
@@ -32,6 +36,7 @@
           <TranslatorCompletionPopover
             v-else-if="column.key === 'translatorReturnTime'"
             :translators="row.assignedTranslators"
+            :load="row.listProjection ? loadTranslatorDetails : null"
             :status="row.projectStatus"
             :editable="context.canWriteProjects && !context.deleteMode"
             :save="(completions) => context.saveProjectTranslatorCompletions(row, completions)"
@@ -80,7 +85,10 @@
           <span v-else>{{ context.formatTableColumnValue(row, column) }}</span>
 </template>
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, onBeforeUnmount } from 'vue'
+import { getProject } from '@/api/projects'
+import { ElMessage } from 'element-plus'
+import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
 import TranslationClientManagerCell from './TranslationClientManagerCell.vue'
 import {CaretBottom,Check} from '@element-plus/icons-vue'
@@ -89,6 +97,27 @@ import DeadlineHintCell from '@/components/common/DeadlineHintCell.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
 import TranslatorCompletionPopover from './TranslatorCompletionPopover.vue'
 const props = defineProps({row:{type:Object,required:true},column:{type:Object,required:true},context:{type:Object,required:true}})
+const detailRow = ref({}), detailLoading = ref(false), detailFailed = ref(false)
+let detailSequence = 0
+function cancelDetailLoad() { detailSequence++; detailLoading.value = false }
+onBeforeUnmount(cancelDetailLoad)
+async function loadDetails() {
+  const sequence = ++detailSequence, id = props.row.id
+  detailRow.value = {}; detailLoading.value = true; detailFailed.value = false
+  try {
+    const detail = await getProject(id)
+    if (sequence === detailSequence && id === props.row.id) detailRow.value = detail
+  } catch (error) {
+    if (sequence === detailSequence) { detailFailed.value = true; ElMessage.error(getLocalizedErrorMessage(error, '加载项目详情失败')) }
+  } finally { if (sequence === detailSequence) detailLoading.value = false }
+}
+async function saveDetailField(field, value) {
+  const updated = await props.context.saveProjectTextField(detailRow.value, field, value)
+  Object.assign(detailRow.value, updated)
+  Object.assign(props.row, updated)
+  return updated
+}
+async function loadTranslatorDetails() { return (await getProject(props.row.id)).assignedTranslators || [] }
 const wordCountSummary = computed(() => props.context.getWordCountListSummary(props.row))
 </script>
 <style scoped>
