@@ -1,5 +1,6 @@
 <template>
-  <div class="task-progress-heading"><strong>{{ task.task_no }} · {{ task.name }}</strong><p v-if="task.research?.subject_name">{{ task.research.subject_name }}<template v-if="task.research.parameters"> · {{ task.research.parameters }}</template></p></div>
+  <div class="task-progress-heading"><strong>{{ task.task_no }} · {{ task.name }}</strong><p v-if="task.research?.subject_name && task.research.category !== 'other'">{{ task.research.subject_name }}<template v-if="task.research.parameters"> · {{ task.research.parameters }}</template></p></div>
+  <slot name="task-selector" />
   <el-collapse v-model="sections" class="task-progress-sections">
     <el-collapse-item name="task" title="具体任务">
       <div class="task-progress-description"><ChatSavedContent v-if="task.content" :text="task.content" :sources="task.chat_sources || []" /><span v-else>-</span></div>
@@ -43,6 +44,7 @@ defineExpose({ openUpdate })
 </script>
 <style scoped>
 .task-progress-heading{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 16px}.task-progress-heading p{margin:6px 0 0;color:var(--el-text-color-secondary)}
+.task-progress-sections :deep(.el-collapse-item__header){font-weight:700}
 .task-progress-description{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow-y:auto;padding:8px 0}
 .task-progress-summary{margin:8px 0 16px}.task-progress-subsections{border:0}
 .task-progress-timeline{margin:14px 0 0;padding-left:8px}

@@ -4,14 +4,25 @@ import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 const source=readFileSync(new URL('../src/composables/useBusinessNumber.js',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace('export function ','function ')
 const flush=async()=>{for(let i=0;i<15;i++)await Promise.resolve()}
-function harness(){
+function harness(overrides={}){
  const model={orderNo:'',projectName:'未保存内容'},store=new Map([['user_id','actor'],['token','isolated']]),requests=[],timers=new Map(),timeouts=new Map(),events=new Map(),documentEvents=new Map(),unmounts=[],leases=new Map();let next=0,sequenceController
- const options={model:()=>model,field:()=>'orderNo',kind:()=>'translation',parent:()=>null,date:()=>null,active:()=>true}
+ const options={model:()=>model,field:()=>'orderNo',kind:()=>'translation',parent:()=>null,date:()=>null,active:()=>true,...overrides}
  const context={ref:value=>({value}),watch:(getter,callback,config)=>{if(config?.immediate)callback(getter())},onBeforeUnmount:fn=>unmounts.push(fn),localStorage:{getItem:key=>store.get(key)},api:{post:(url,data)=>new Promise((resolve,reject)=>requests.push({url,data,resolve,reject}))},businessNumberLeases:leases,registerBusinessNumberField:()=>{},registerBusinessNumberController:(_model,_field,fn)=>{sequenceController=fn;return()=>{}},newNumberWindowId:()=>`window-${++next}`,fetch:()=>Promise.resolve(),setInterval:fn=>{timers.set(++next,fn);return next},clearInterval:id=>timers.delete(id),setTimeout:(fn,delay)=>{timeouts.set(++next,{fn,delay});return next},clearTimeout:id=>timeouts.delete(id),window:{addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:name=>events.delete(name)},document:{visibilityState:'visible',addEventListener:(name,fn)=>documentEvents.set(name,fn),removeEventListener:name=>documentEvents.delete(name)},options}
  runInNewContext(source+';this.result=useBusinessNumber(options)',context)
  return {model,requests,timers,timeouts,changeSequence:(...args)=>sequenceController(...args),retry:()=>{for(const [id,item] of [...timeouts]){timeouts.delete(id);item.fn()}},events,documentEvents,leases,store,result:context.result,tick:()=>[...timers.values()].forEach(fn=>fn()),unmount:()=>unmounts.forEach(fn=>fn())}
 }
 async function opened(){const h=harness();h.requests[0].resolve({token:'lease-a',number:'TP-261108-001'});await flush();return h}
+
+test('未配置编号类型的表单保存及回到前台都跳过预占，保留录入内容',async()=>{
+ const h=harness({kind:()=>undefined})
+ const ready=h.result.ensure();await flush()
+ assert.equal(h.requests.length,0)
+ assert.equal(await ready,true)
+ h.events.get('focus')();h.events.get('online')();h.documentEvents.get('visibilitychange')();await flush()
+ assert.equal(h.requests.length,0)
+ assert.equal(h.model.projectName,'未保存内容');assert.equal(h.result.error.value,'')
+ h.unmount()
+})
 
 test('指定流水号原子替换当前窗口租约，保存请求携带新凭据',async()=>{
  const h=await opened(),change=h.changeSequence(17,'业务核对')

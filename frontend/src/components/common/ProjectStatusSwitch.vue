@@ -10,7 +10,8 @@
       :disabled="saving"
       @command="changeStatus"
     >
-      <el-tag
+      <el-button v-if="triggerLabel" size="small" :loading="saving" :title="`当前项目状态：${statusLabel}`" :aria-label="triggerLabel" class="status-switch-button">{{ triggerLabel }}<el-icon><CaretBottom /></el-icon></el-button>
+      <el-tag v-else
         :type="statusType"
         size="small"
         class="status-switch-tag"
@@ -76,6 +77,7 @@ const props = defineProps({
   projectId: { type: [String, Number], default: '' },
   status: { type: String, default: '' },
   writable: { type: Boolean, default: false },
+  triggerLabel: { type: String, default: '' },
 })
 
 const emit = defineEmits(['updated'])
@@ -112,7 +114,7 @@ async function persistStatus(projectType, projectId, nextStatus) {
 
 async function changeStatus(value) {
   const nextStatus = normalizeProjectStatus(props.projectType, value)
-  if (!props.projectId || !nextStatus || nextStatus === normalizedStatus.value || saving.value) return
+  if (!canSwitch.value || !nextStatus || nextStatus === normalizedStatus.value || saving.value) return
   saving.value = true
   try {
     const updated = await persistStatus(props.projectType, props.projectId, nextStatus)

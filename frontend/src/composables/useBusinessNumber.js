@@ -29,7 +29,7 @@ export function useBusinessNumber(options) {
     return pending
   }
   async function renew(){
-    if(!options.active()||!localStorage.getItem('user_id'))return false
+    if(!options.active()||!options.kind()||!localStorage.getItem('user_id'))return false
     if(request)return request
     if(!lease)return acquire()
     const item=lease,current=generation
@@ -108,6 +108,6 @@ export function useBusinessNumber(options) {
   window.addEventListener('auth-session-clearing',logout);window.addEventListener('pagehide',release)
   window.addEventListener('storage',accountChanged)
   onBeforeUnmount(()=>{release();window.removeEventListener('pagehide',release);window.removeEventListener('auth-session-clearing',logout);window.removeEventListener('storage',accountChanged);window.removeEventListener('focus',resume);window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)})
-  async function ensure(){if(!options.active())return true;const valid=await renew();return Boolean(valid&&lease)&&lease.owner===localStorage.getItem('user_id')&&!error.value}
+  async function ensure(){if(!options.active()||!options.kind())return true;const valid=await renew();return Boolean(valid&&lease)&&lease.owner===localStorage.getItem('user_id')&&!error.value}
   return {error,ensure,skip,headers:()=>lease?{'X-Business-Number-Leases':JSON.stringify([lease.token])}:{}}
 }

@@ -1,4 +1,5 @@
 import {chatRecoveryWindowHelp} from './dec05RegressionHelp.js'
+import {technicalManagementHelpSections} from './technicalManagementHelp.js'
 import {savedChatHelp,imageCopyHelp,headerHelp} from './dec02AfternoonHelp.js'
 import {chatTaskbarHelp,chatFolderCollapseHelp,teamAttendanceHelp,chatLoadingHelp,chatProjectFieldsHelp} from './dec02HelpContent.js'
 import {morningProjectContextHelp} from './dec02MorningHelp.js'
@@ -6,8 +7,18 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-06'
+export const chatNavigationHelpUpdatedAt='2026-12-07'
 export const chatNavigationHelpSections=[
+ {id:'chat-project-header-actions',group:'通知与协作',title:'会话中查看经理、添加项目经理与调整项目状态',images:[
+  {src:'/help/20261207/chat-project-managers-status.png',alt:'关联标注项目会话的经理与状态入口',caption:'项目经理、直接添加入口和调整项目状态并列显示（实际组件、演示数据）'},
+  {src:'/help/20261207/chat-add-project-manager.png',alt:'从会话打开项目经理编辑表单',caption:'添加或移除项目经理，已有分配的调整须说明原因（实际组件、演示数据）'},
+  {src:'/help/20261207/chat-adjust-project-status.png',alt:'在会话中选择项目状态',caption:'状态选项沿用该项目类型的现有规则（实际组件、演示数据）'}
+ ],paragraphs:[
+  '标注、笔译项目会话可显示客户经理及项目经理；关联这些项目的讨论群按真实关联订单显示经理信息，不根据会话标题猜测，普通讨论群不显示无关项目操作。多人经理可展开查看。',
+  '标注项目经理旁的添加项目经理按钮直接打开当前订单的人员编辑窗口。可增减项目经理，已有分配的调整需填写原因，点击保存并同步后才正式生效；取消不会保存。母订单、子订单和下级订单独立管理，编辑入口按当前账号权限提供。',
+  '笔译、口译、标注、招聘四类项目及真实关联的讨论群提供调整项目状态入口，需具备项目修改权限。状态选项、必要说明和调整记录沿用对应模块原有规则；保存失败时保留原状态。普通群或无修改权限时不显示该操作。'
+ ]},
+ technicalManagementHelpSections.find(section=>section.id==='technical-chat-edit-progress'),
  {id:'chat-cloud-drafts',group:'消息与草稿',title:'未发送草稿：数据库同步与本机备份',paragraphs:[
   '聊天文字、提及、引用及已上传附件引用按当前账号和会话同步到数据库，本机仍保留断网恢复备份。另一设备以同一账号打开同一会话时可恢复草稿；草稿不会自动发送。',
   '延迟返回的草稿不会覆盖当前刚输入的内容；另一窗口保存导致版本冲突时保留本机内容并提示，不直接覆盖云端。发送成功或清空输入后同步清除对应草稿。未上传文件、设备待发重试队列及已撤回消息的个人恢复区保持原有设备范围。',
