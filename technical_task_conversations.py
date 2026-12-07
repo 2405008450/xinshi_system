@@ -21,7 +21,9 @@ class TaskConversation(Base):
     created_at = mapped_column(DateTime(timezone=True), nullable=False, default=now)
 
 @catalog_cached
-def ready(db): return inspect(db.connection()).has_table(TaskConversation.__tablename__)
+def ready(db):
+    from chat_metadata_cache import cached_has_table
+    return cached_has_table(db, TaskConversation.__tablename__)
 
 def can_access(db,user): return isinstance(user,AppUser) and tasks.can_enter(db,user)
 

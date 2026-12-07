@@ -52,6 +52,21 @@ export function compareOptimisticLast(a, b, compareReal) {
   return compareReal(a, b)
 }
 
+function versionTime(row) {
+  const value = Math.max(
+    Date.parse(row?.updatedAt || row?.updated_at || '') || 0,
+    Date.parse(row?.editedAt || row?.edited_at || '') || 0,
+  )
+  return value
+}
+
+export function isStaleSnapshot(existing, incoming) {
+  if (!existing || !incoming || isOptimisticMessage(existing)) return false
+  const current = versionTime(existing)
+  const next = versionTime(incoming)
+  return Boolean(current && next && next < current)
+}
+
 export function mergeWithOptimistic(existingList, incomingRows, { replaceTempId = '', compareReal } = {}) {
   const merged = new Map()
   for (const row of existingList) {
@@ -64,6 +79,8 @@ export function mergeWithOptimistic(existingList, incomingRows, { replaceTempId 
         merged.delete(key)
       }
     }
+    // 延迟到达的旧快照（如重连回放的原始发送事件）不得覆盖已编辑的新内容。
+    if (isStaleSnapshot(merged.get(row.id), row)) continue
     merged.set(row.id, row)
   }
   return [...merged.values()].sort((a, b) => compareOptimisticLast(a, b, compareReal))

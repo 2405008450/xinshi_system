@@ -433,9 +433,18 @@ async function recall(message) {
   } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(detail(e)) }
 }
 const editingMessageId = ref(''), editingSaving = ref(false), editingError = ref('')
-function startEdit(message) {
+async function startEdit(message) {
   if (!message || message.recalledAt || !message.canEdit) return
-  editingMessageId.value = message.id
+  // 编辑器只在挂载时读取一次内容，打开前先向服务端取最新版本，避免使用本地旧快照。
+  try {
+    const data = await request(props.projectId, 'refresh', { method: 'post', data: { messageIds: [message.id] } })
+    if (disposed) return
+    const fresh = (data.items || []).find(row => String(row.id) === String(message.id))
+    if (fresh) merge([fresh])
+  } catch (e) { /* 取最新失败时退回本地数据 */ }
+  const latest = messages.value.find(row => String(row.id) === String(message.id))
+  if (!latest || latest.recalledAt || !latest.canEdit) return
+  editingMessageId.value = latest.id
   editingError.value = ''
 }
 function cancelEdit() {

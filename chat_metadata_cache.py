@@ -9,7 +9,7 @@ import os
 from threading import RLock
 from time import monotonic
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
 _LOCK = RLock()
@@ -23,6 +23,7 @@ _ROOM_TABLES = frozenset({
     'annotation_technical_room',
     'technical_task_conversation',
     'translation_project_conversation',
+    'project_chat_dispatch',
 })
 _MEMBER_TABLES = frozenset({'chat_discussion_member', 'chat_project_member_pref', 'annotation_chat_member'})
 _STATEMENT_TABLES = frozenset({'customer_statement_workspace'})
@@ -125,3 +126,8 @@ def invalidate(namespace: str | None = None, *, db=None) -> None:
         ]
         for k in to_delete:
             _STORE.pop(k, None)
+
+
+def cached_has_table(db, table_name: str) -> bool:
+    """复用数据库引擎的结构探测缓存及其失效规则。"""
+    return inspect(db.connection()).has_table(table_name)

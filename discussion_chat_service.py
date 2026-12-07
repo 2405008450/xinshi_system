@@ -65,8 +65,8 @@ def visible_room_specs(db, user, rooms=None):
 
 @catalog_cached
 def schema_ready(db):
-    inspector = inspect(db.connection())
-    return all(inspector.has_table(table.__tablename__) for table in (Member, Message))
+    from chat_metadata_cache import cached_has_table
+    return all(cached_has_table(db, table.__tablename__) for table in (Member, Message))
 
 
 @catalog_cached
@@ -213,10 +213,21 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
         ids = [UUID(row['id']) for row in rooms]
         maxima = db.query(Message.room_id, func.max(Message.id).label('last_id')).filter(Message.room_id.in_(ids)).group_by(Message.room_id).subquery()
         latest = {str(row.room_id): row for row in db.query(Message).join(maxima, Message.id == maxima.c.last_id)}
-        baselines = [and_(Message.room_id == UUID(row['id']), Message.id > (members[row['id']].last_read_id if row['id'] in members else 0)) for row in rooms]
         from chat_receipt_read import received as is_received
-        unread = {str(room): count for room, count in db.query(Message.room_id, func.count(Message.id)).filter(
-            or_(*baselines), Message.sender_id != user.id, Message.recalled_at.is_(None), ~is_received(db, Message, user.id, discussion=True)).group_by(Message.room_id)} if baselines else {}
+        # 使用 JOIN chat_discussion_member 按 last_read_id 过滤，避免拼接数百个 OR 触发 PostgreSQL JIT（3~4 秒慢查询）。
+        unread = {
+            str(room): count
+            for room, count in db.query(Message.room_id, func.count(Message.id))
+            .join(Member, and_(Member.room_id == Message.room_id, Member.user_id == user.id))
+            .filter(
+                Message.room_id.in_(ids),
+                Message.id > Member.last_read_id,
+                Message.sender_id != user.id,
+                Message.recalled_at.is_(None),
+                ~is_received(db, Message, user.id, discussion=True),
+            )
+            .group_by(Message.room_id)
+        } if ids else {}
     from chat_receipt_read import received
     from discussion_mentions import ready as mentions_ready
     from discussion_chat_models import DiscussionMention

@@ -26,7 +26,8 @@ def mine_condition(db, kind, model, user):
         fallback = func.coalesce(
             select(SubClient.client_manager).where(SubClient.id == model.sub_client_id).correlate(model).scalar_subquery(),
             select(Client.client_manager).where(Client.id == model.client_id).correlate(model).scalar_subquery())
-        if inspect(db.connection()).has_table(ProjectClientManagerChange.__tablename__):
+        from chat_metadata_cache import cached_has_table
+        if cached_has_table(db, ProjectClientManagerChange.__tablename__):
             conditions.append(manager_self_expression(kind, model.id, user.id, names, fallback))
         else:
             conditions.append(func.lower(func.trim(fallback)).in_(names))
@@ -36,20 +37,25 @@ def mine_condition(db, kind, model, user):
 def discussion_sources(db, room_ids):
     if not room_ids:
         return {}
-    ids = [UUID(str(value)) for value in room_ids]
-    inspector = inspect(db.connection())
-    result = {}
-    from project_delivery import ProjectChatDispatch
-    from translation_chat_delivery import TranslationProjectConversation
-    from technical_requirement_models import TechnicalRoom
-    if inspector.has_table(ProjectChatDispatch.__tablename__):
-        for room_id, kind, project_id in db.query(ProjectChatDispatch.room_id, ProjectChatDispatch.module, ProjectChatDispatch.project_id).filter(ProjectChatDispatch.room_id.in_(ids)):
-            result[str(room_id)] = (kind, project_id)
-    for model, kind in ((TranslationProjectConversation, 'translation'), (TechnicalRoom, 'annotation')):
-        if inspector.has_table(model.__tablename__):
-            for room_id, project_id in db.query(model.room_id, model.project_id).filter(model.room_id.in_(ids)):
+    from chat_metadata_cache import get_or_load
+    ids = sorted({UUID(str(value)) for value in room_ids}, key=str)
+
+    def _load():
+        from chat_metadata_cache import cached_has_table
+        result = {}
+        from project_delivery import ProjectChatDispatch
+        from translation_chat_delivery import TranslationProjectConversation
+        from technical_requirement_models import TechnicalRoom
+        if cached_has_table(db, ProjectChatDispatch.__tablename__):
+            for room_id, kind, project_id in db.query(ProjectChatDispatch.room_id, ProjectChatDispatch.module, ProjectChatDispatch.project_id).filter(ProjectChatDispatch.room_id.in_(ids)):
                 result[str(room_id)] = (kind, project_id)
-    return result
+        for model, kind in ((TranslationProjectConversation, 'translation'), (TechnicalRoom, 'annotation')):
+            if cached_has_table(db, model.__tablename__):
+                for room_id, project_id in db.query(model.room_id, model.project_id).filter(model.room_id.in_(ids)):
+                    result[str(room_id)] = (kind, project_id)
+        return result
+
+    return dict(get_or_load(db, 'room_specs', ('discussion_sources', tuple(map(str, ids))), _load, ttl=30.0))
 
 
 def work_report_context(db, user, kind, conversation_id):

@@ -13,8 +13,9 @@ x-backend-environment: &backend-environment
   AUTH_LOGIN_ESCALATION_RESET_SECONDS: "${AUTH_LOGIN_ESCALATION_RESET_SECONDS:-3600}"
   AUTH_LOGIN_AUDIT_RETENTION_DAYS: "${AUTH_LOGIN_AUDIT_RETENTION_DAYS:-90}"
   AUTH_TRUSTED_PROXY_CIDRS: "${AUTH_TRUSTED_PROXY_CIDRS:-127.0.0.1/32,::1/128,172.16.0.0/12}"
-  DB_HOST: postgres
-  DB_PORT: 5432
+  DB_HOST: "${BACKEND_DB_HOST:-pgbouncer}"
+  DB_PORT: "${BACKEND_DB_PORT:-6432}"
+  DB_USE_PGBOUNCER: "${DB_USE_PGBOUNCER:-true}"
   DB_USER: postgres
   DB_PASSWORD: "${DB_PASSWORD:?请在 .env 中配置高强度 DB_PASSWORD}"
   DB_NAME: xinshi_system
@@ -55,7 +56,7 @@ x-backend-environment: &backend-environment
 services:
   postgres:
     image: postgres:18-alpine
-    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-150}"]
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-150}", "-c", "timezone=Asia/Hong_Kong"]
     container_name: xinshi_prod_postgres
     environment:
       POSTGRES_USER: postgres
@@ -74,6 +75,34 @@ services:
       timeout: 5s
       retries: 10
 
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.23.1-p3
+    container_name: xinshi_prod_pgbouncer
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: "${DB_PASSWORD:?请在 .env 中配置高强度 DB_PASSWORD}"
+      DB_NAME: xinshi_system
+      LISTEN_PORT: 6432
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "${PGBOUNCER_MAX_CLIENT_CONN:-400}"
+      DEFAULT_POOL_SIZE: "${PGBOUNCER_DEFAULT_POOL_SIZE:-25}"
+      RESERVE_POOL_SIZE: "${PGBOUNCER_RESERVE_POOL_SIZE:-10}"
+      MAX_DB_CONNECTIONS: "${PGBOUNCER_MAX_DB_CONNECTIONS:-35}"
+      IGNORE_STARTUP_PARAMETERS: "extra_float_digits,options"
+      SERVER_RESET_QUERY: "DISCARD ALL"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U postgres -d xinshi_system"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   backend:
     image: xinshi_prod-backend:latest
     build:
@@ -83,8 +112,9 @@ services:
     environment:
       <<: *backend-environment
       APP_ROLE: "${BACKEND_APP_ROLE:-business}"
-      DB_POOL_SIZE: "${DB_POOL_SIZE:-12}"
-      DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-6}"
+      UVICORN_WORKERS: "${BACKEND_WORKERS:-2}"
+      DB_POOL_SIZE: "${DB_POOL_SIZE:-8}"
+      DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-4}"
       CHAT_DISCUSSION_ASYNC_DELIVERY: "false"
     volumes:
       - chat_uploads:/app/data/chat_uploads
@@ -95,6 +125,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
     restart: unless-stopped
 
   backend-chat:
@@ -103,13 +135,16 @@ services:
     environment:
       <<: *backend-environment
       APP_ROLE: "chat"
-      DB_POOL_SIZE: "${CHAT_DB_POOL_SIZE:-12}"
-      DB_MAX_OVERFLOW: "${CHAT_DB_MAX_OVERFLOW:-6}"
+      UVICORN_WORKERS: "${CHAT_WORKERS:-3}"
+      DB_POOL_SIZE: "${CHAT_DB_POOL_SIZE:-8}"
+      DB_MAX_OVERFLOW: "${CHAT_DB_MAX_OVERFLOW:-4}"
       CHAT_DISCUSSION_ASYNC_DELIVERY: "${CHAT_DISCUSSION_ASYNC_DELIVERY:-true}"
     volumes:
       - chat_uploads:/app/data/chat_uploads
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       backend:
         condition: service_started

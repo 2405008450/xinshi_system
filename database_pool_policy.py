@@ -28,6 +28,7 @@ def pool_options(role='business'):
 
 def install_idle_session_timeout(engine):
     if engine.dialect.name!='postgresql':return
+    if os.getenv('DB_USE_PGBOUNCER','').strip().lower() in {'1','true','yes','on'}:return
     timeout=integer_setting('DB_IDLE_SESSION_TIMEOUT_MS',120000,0,86400000)
     @event.listens_for(engine,'connect')
     def configure(connection,record):

@@ -177,42 +177,26 @@ def effective_billing_month(project,owner=None):
 
 def settlement_period_numbers(db, orders):
     """Use the current numbered board, including orders assigned before the board was split."""
-    from customer_statement_workspace import StatementWorkspace
-    from statement_document_status import months as statement_months
+    from translation_statement_status import settlement_workspace_snapshot
 
     client_ids = {client for _, client, _, _ in orders if client}
-    linked_periods = {}
     if not client_ids:
         return {}
-    workspaces = {}
-    if inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
-        payload=StatementWorkspace.payload
-        for client,boards,tasks,parties,settings in db.query(StatementWorkspace.client_id,
-                payload['boards'],payload['tasks'],payload[sub_client_finance.PERIOD_PARTIES],
-                payload[sub_client_finance.DOCUMENT_SETTINGS]).filter(StatementWorkspace.client_id.in_(client_ids)):
-            workspaces[client]={'boards':boards or [],'tasks':tasks or {},
-                sub_client_finance.PERIOD_PARTIES:parties or {},sub_client_finance.DOCUMENT_SETTINGS:settings or {}}
-    db.info.setdefault('settlement_workspace_payloads', {}).update(workspaces)
-    boards_by_client = {}
-    for client, payload in workspaces.items():
-        boards = {board['id']: board for board in payload.get('boards', []) if board.get('period_number') and board.get('status')!='void'}
-        board_months={key:set(statement_months(payload,board)) for key,board in boards.items()}
-        boards_by_client[client] = boards
-        for task in payload.get('tasks', {}).values():
-            board = boards.get(task.get('board_id'))
-            if not board or task['month'] not in board_months[board['id']]:
-                continue
-            for line in task['rows']:
-                linked_periods.setdefault((client, line['root_id'], task['month']), set()).add(board['period_number'])
+    snapshots = settlement_workspace_snapshot(db, client_ids)
+    payload_cache = db.info.setdefault('settlement_workspace_payloads', {})
+    for client, entry in snapshots.items():
+        if client not in payload_cache:
+            payload_cache[client] = entry['payload_meta']
     numbers = {}
     for order_id, client, month, assignment in orders:
+        entry = snapshots.get(client)
         number = assignment.get('number') if assignment.get('month') == month else None
-        if assignment.get('month') == month and assignment.get('board_id'):
-            board = boards_by_client.get(client, {}).get(assignment['board_id'], {})
-            if board and month in statement_months(workspaces[client],board):
-                number = board.get('period_number')
-        if not number and not assignment.get('board_id'):
-            linked = linked_periods.get((client, str(order_id), month), set())
+        if assignment.get('month') == month and assignment.get('board_id') and entry:
+            board_info = entry['boards'].get(assignment['board_id'])
+            if board_info and month in board_info[1]:
+                number = board_info[0]
+        if not number and not assignment.get('board_id') and entry:
+            linked = entry['linked_periods'].get((str(order_id), month), ())
             number = next(iter(linked)) if len(linked) == 1 else None
             if len(linked) > 1:
                 number = str(order_id)
@@ -1868,7 +1852,7 @@ def apply_order_page(node,selection):
 
 
 @router.get('/page',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
+def page(manager_basis:str=Query('customer',pattern='^(customer|project)$'),skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None=None,project_status:str|None=None,billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),client:str|None=None,client_manager:str|None=None,client_id:UUID|None=None,db:Session=Depends(get_db),only_mine:bool=False,user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None,max_length=2000),statement_required:bool|None=None,sort:Literal['client_short_name_asc','client_short_name_desc','client_manager_asc','client_manager_desc']|None=None,missing_word_count:bool=False,missing_unit_price:bool=False,missing_total:Literal['excl','incl','both','either','fixed']|None=None,project_statuses:list[str]|None=Query(None,max_length=100),client_order_count:Literal['single','multiple']|None=None,group_clients:bool=True,selected_client_ids:list[UUID]|None=Query(None,alias='client_ids',max_length=100),payment_status:Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']|None=None,include_payment_status:bool=False,exclude_full:bool=False,payment_project_id:UUID|None=None,include_invoice_status:bool=False,invoice_status:Literal['unissued','partial','issued','not_required']|None=None,invoice_required:Literal['yes','no','unknown']|None=None,statement_customers:Literal['include','exclude']|None=None,payment_amount_mismatch:bool=False,pricing_mode:Literal['metric','fixed','aggregate']|None=None,billing_months:list[Annotated[str,Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')]]|None=Query(None,max_length=1200),paginate_children:bool=False,count_parent_orders:bool=False,expand_all_orders:bool=True,order_expansion_ids:list[UUID]|None=Query(None), settlement_project_id:UUID|None=None, settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None, unassigned_period:bool=False, quotation_required:bool|None=None, settlement_mode:SettlementMode|None=None, language_direction:str|None=Query(None,max_length=200), fixed_manager_name:str|None=Query(None,max_length=255),sub_client_id:UUID|None=None,sub_client:str|None=None,statement_presence:Literal['present','absent']|None=None,statement_period_state:Literal['assigned','unassigned']|None=None,statement_board_ids:list[UUID]|None=Query(None,max_length=100),first_billing_months:bool=False,ledger_view:bool=False,ledger_audit:bool=False,word_count_state:Literal['filled','missing']|None=None,unit_price_state:Literal['filled','missing']|None=None,document_type:Literal['quotation','statement','invoice']|None=None,document_requirement:Literal['yes','no','unknown']|None=None,document_presence:Literal['present','absent']|None=None,
          blank_fields:list[Literal['client_short_name','language_pair','payment_status','statement_required','payment_method','project_status','pricing_mode']]|None=Query(None,max_length=7),customer_options:bool=False,filter_client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
          payment_statuses:list[Literal['unpaid','deposit','mid','partial','full','paid','full_mismatch']]|None=Query(None,max_length=7),audit_customer_groups:bool=False,audit_filters:str=Query('{}',max_length=20000),audit_sort:str=Query('',max_length=100)):
     special_invoice_tracking=special_invoice_tracking and settlement_scope=='special'
@@ -1929,7 +1913,7 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
     elif first_billing_months is True and 'finance_billing_month' in fields:
         fields['finance_first_billing_month']=fields.pop('finance_billing_month')
     from finance_manager_scope import manager_fields
-    fields.update(manager_fields(db,user,manager_ids,only_mine,client_manager))
+    fields.update(manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis))
     if isinstance(fixed_manager_name,str):
         fields['finance_manager_exact']={'value':fixed_manager_name.strip().lower()}
     if client and client.strip(): fields['finance_client']={'value':client.strip()}
@@ -2031,6 +2015,8 @@ def page(skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),keyword:str|None
             wanted.discard('full')
         projects=[project for project in projects if payment_states[str(project.id)][1] in wanted]
     load_charge_metadata(db,ledger_scope_projects if ledger_view else projects)
+    import project_billing_periods
+    project_billing_periods.prime_translation_periods(db, ledger_scope_projects if ledger_view else projects)
     from translation_statement_status import customer_boards
     client_ids={project.id:(project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)) for project in (ledger_scope_projects if ledger_view else projects)}
     def attach_boards(visible):
@@ -2220,7 +2206,7 @@ def manager_options(db:Session=Depends(get_db),department_scope:Literal['both','
 
 
 @router.get('/row-filter-options',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def row_filter_options(billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+def row_filter_options(manager_basis:str=Query('customer',pattern='^(customer|project)$'),billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
                        manager_ids:list[UUID]|None=Query(None,max_length=2000),only_mine:bool=False,
                        client_id:UUID|None=None,client_ids:list[UUID]|None=Query(None,max_length=100),
                        db:Session=Depends(get_db),user=Depends(get_current_user)):
@@ -2229,7 +2215,7 @@ def row_filter_options(billing_month:str|None=Query(None,pattern=r'^\d{4}-(0[1-9
     from translation_direction_service import stored_directions
 
     customer=func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)
-    query=project_query(db,billing_month,manager_fields(db,user,manager_ids,only_mine,None))
+    query=project_query(db,billing_month,manager_fields(db,user,manager_ids,only_mine,None,manager_basis))
     if client_id:
         query=query.filter(customer==client_id)
     if client_ids:
@@ -2352,10 +2338,10 @@ def update_statement_required(project_id:UUID,payload:StatementRequiredWrite,db:
 
 
 @router.get('/statement-customer-groups',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
-def statement_customer_groups(billing_month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),statement_required:bool=True,keyword:str|None=None,skip:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=100),manager_ids:list[UUID]|None=Query(None,max_length=2000),only_mine:bool=False,client_manager:str|None=None,db:Session=Depends(get_db),user=Depends(get_current_user),progress:Progress|None=None,settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None):
+def statement_customer_groups(manager_basis:str=Query('customer',pattern='^(customer|project)$'),billing_month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),statement_required:bool=True,keyword:str|None=None,skip:int=Query(0,ge=0),limit:int=Query(50,ge=1,le=100),manager_ids:list[UUID]|None=Query(None,max_length=2000),only_mine:bool=False,client_manager:str|None=None,db:Session=Depends(get_db),user=Depends(get_current_user),progress:Progress|None=None,settlement_scope:StatementScope|None=None,period_number:int|None=Query(None,ge=1),special_invoice_tracking:bool=False,special_invoice_project_id:UUID|None=None):
     from statement_customer_groups import customers
     from finance_manager_scope import manager_fields
-    return customers(db,billing_month,statement_required,keyword,skip,limit,manager_fields(db,user,manager_ids,only_mine,client_manager),progress,settlement_scope,period_number if isinstance(period_number,int) else None)
+    return customers(db,billing_month,statement_required,keyword,skip,limit,manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis),progress,settlement_scope,period_number if isinstance(period_number,int) else None)
 
 
 @router.put('/statement-customer-groups/{client_id}',dependencies=[Depends(require_permission('projects:write'))])
@@ -2381,7 +2367,8 @@ def statement_customers(keyword:str|None=None,required_only:bool=True,skip:int=Q
     query=db.query(Client).filter(Client.id.in_(candidates))
     if not required_only:
         from sqlalchemy import inspect
-        if inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
+        from chat_metadata_cache import cached_has_table
+        if cached_has_table(db, StatementWorkspace.__tablename__):
             query=db.query(Client).filter(or_(Client.id.in_(candidates),Client.id.in_(select(StatementWorkspace.client_id))))
     if include_sub_clients:
         from sqlalchemy import literal

@@ -15,7 +15,8 @@ IT_NAMES = {'it','it部','技术部','信息技术部'}
 
 @catalog_cached
 def ready(db):
-    return inspect(db.connection()).has_table(TechnicalRoom.__tablename__)
+    from chat_metadata_cache import cached_has_table
+    return cached_has_table(db, TechnicalRoom.__tablename__)
 
 
 @catalog_cached

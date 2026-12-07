@@ -186,6 +186,7 @@ def edit_message(db, project_id, message_id, user, payload):
     if next_content != message.content:
         stamp = now().replace(tzinfo=None)
         message.content = next_content
+        message.content_json = None
         message.edited_at = stamp
         message.updated_at = stamp
         db.commit()

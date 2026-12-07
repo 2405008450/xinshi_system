@@ -40,15 +40,19 @@ const aiVisible = ref(false)
 const projectMenu = ref(null)
 const linkedProjectId=ref('')
 const annotationProjectId=computed(()=>props.projectType==='annotation'?props.projectId:linkedProjectId.value)
-let contextVersion=0
-watch(()=>[props.projectId,props.projectType],async()=>{
+let contextVersion=0,contextTimer
+watch(()=>[props.projectId,props.projectType],()=>{
+ clearTimeout(contextTimer)
  const version=++contextVersion
  editRequest.value=0;aiVisible.value=false;source.value=null;progressProjectId.value='';trialsProjectId.value='';linkedProjectId.value=''
  projectMenu.value?.handleClose()
  if(props.projectType!=='discussion'||!props.projectId)return
- try{const path=`conversations/discussion/${props.projectId}/project-context`;const data=await loadChatProjectContext(path,()=>chatRequest(path));if(version===contextVersion&&data.project?.type==='annotation')linkedProjectId.value=data.project.id}catch{}
+ const roomId=props.projectId
+ contextTimer=setTimeout(async()=>{
+  try{const path=`conversations/discussion/${roomId}/project-context`;const data=await loadChatProjectContext(path,()=>chatRequest(path));if(version===contextVersion&&data.project?.type==='annotation')linkedProjectId.value=data.project.id}catch{}
+ },400)
 },{immediate:true})
-onBeforeUnmount(()=>{contextVersion++})
+onBeforeUnmount(()=>{clearTimeout(contextTimer);contextVersion++})
 function openAiHistory() {
   projectMenu.value?.handleClose()
   aiVisible.value = true

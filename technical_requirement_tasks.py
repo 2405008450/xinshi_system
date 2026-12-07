@@ -41,7 +41,9 @@ class SourceWrite(tasks.WriteModel):
     allocations: list[tasks.ExecutorAllocation] | None = Field(default=None,min_length=1,max_length=100)
 
 
-def ready(db): return inspect(db.connection()).has_table(RequirementTaskLink.__tablename__)
+def ready(db):
+    from chat_metadata_cache import cached_has_table
+    return cached_has_table(db, RequirementTaskLink.__tablename__)
 
 
 def snapshots(db):

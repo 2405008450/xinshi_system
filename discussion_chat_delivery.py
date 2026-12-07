@@ -21,8 +21,9 @@ def enabled():
 
 
 def ready(db):
+    from chat_metadata_cache import cached_has_table
     return (enabled() and db.get_bind().dialect.name == 'postgresql'
-            and inspect(db.connection()).has_table(DiscussionDelivery.__tablename__))
+            and cached_has_table(db, DiscussionDelivery.__tablename__))
 
 
 def lock_read_delivery(db, room_id, user_id):

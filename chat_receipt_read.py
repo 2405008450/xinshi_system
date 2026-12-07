@@ -27,7 +27,8 @@ def settle_received(db, message, user_id, discussion=False):
     from models import AppNotification
     from chat_time import BUSINESS_TIMEZONE
     from chat_message_notifications import mark_notifications_read
-    if not inspect(db.connection()).has_table(AppNotification.__tablename__):
+    from chat_metadata_cache import cached_has_table
+    if not cached_has_table(db, AppNotification.__tablename__):
         return False
     if discussion:
         from discussion_mentions import ready

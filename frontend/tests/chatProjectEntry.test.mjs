@@ -7,8 +7,8 @@ const source=readFileSync(new URL('../src/components/chat/ChatProjectEntry.vue',
 const resolution=source.slice(source.indexOf("const linkedProjectId="),source.indexOf('function openAiHistory'))
 function setup(initial,request){
  const scope=effectScope(),props=reactive(initial)
- const result=scope.run(()=>new Function('props','computed','ref','watch','onBeforeUnmount','loadChatProjectContext','chatRequest','editRequest','aiVisible','source','progressProjectId','trialsProjectId','projectMenu',resolution+';return {annotationProjectId}')(
-  props,computed,ref,watch,()=>{},(_key,load)=>load(),request,ref(0),ref(false),ref(null),ref(''),ref(''),ref(null)))
+ const result=scope.run(()=>new Function('props','computed','ref','watch','onBeforeUnmount','loadChatProjectContext','chatRequest','editRequest','aiVisible','source','progressProjectId','trialsProjectId','projectMenu','setTimeout','clearTimeout',resolution+';return {annotationProjectId}')(
+  props,computed,ref,watch,()=>{},(_key,load)=>load(),request,ref(0),ref(false),ref(null),ref(''),ref(''),ref(null),(fn)=>{fn();return 1},()=>{}))
  return {props,...result,stop:()=>scope.stop()}
 }
 test('标注会话直接保留项目入口，普通笔译不误显示标注操作',()=>{
