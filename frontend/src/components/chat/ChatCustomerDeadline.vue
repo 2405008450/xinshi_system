@@ -17,7 +17,7 @@ async function load(){
 function clearTimers(){clearInterval(timer);clearTimeout(activation);version++}
 watch(()=>[props.projectId,props.projectType,props.active],()=>{
   clearTimers();applicable.value=false;deadline.value=null
-  if(props.active){activation=setTimeout(load,250);timer=setInterval(load,60000)}
+  if(props.active){activation=setTimeout(load,400);timer=setInterval(load,60000)}
 },{immediate:true})
 onBeforeUnmount(clearTimers)
 </script>

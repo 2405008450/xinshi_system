@@ -47,7 +47,7 @@ async function resolve(){
 watch(()=>[props.projectId,props.projectType,props.active],()=>{
   visible.value=false;loader.cancel();clearTimeout(activation);sequence++
   target.value=null;resolving.value=false;contextError.value=''
-  if(props.active)activation=setTimeout(resolve,250)
+  if(props.active)activation=setTimeout(resolve,400)
 },{immediate:true})
 const observer=new ResizeObserver(()=>nextTick(()=>{if(visible.value)popover.value?.popperRef?.popperInstanceRef?.update()}))
 watch(panel,node=>{observer.disconnect();if(node)observer.observe(node)},{flush:'post'})

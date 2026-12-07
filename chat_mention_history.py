@@ -236,24 +236,36 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
     from datetime import datetime
     from uuid import UUID
     from fastapi import HTTPException
+    if sort not in ('time_desc', 'time_asc', 'customer_asc', 'customer_desc'):
+        raise HTTPException(422, '无效的提及排序')
     table=history_query(db,user,keyword,project_type=project_type,project_status=project_status,project_id=project_id)
-    senders = _aggregate_senders(db, table, mention_kind=mention_kind)
-    from sqlalchemy import String, cast, select
-    from models import Client
-    # 关联真实客户字段；无客户的讨论和私聊排在客户项目之后。
-    names = []
-    for kind, model in [('annotation', AnnotationProject), ('translation', TranslationProject)]:
-        name = select(func.coalesce(func.nullif(Client.client_short_name, ''), Client.client_name, '')).select_from(model).outerjoin(
-            Client, Client.id == model.client_id).where(cast(model.id, String) == table.c.project_id).scalar_subquery()
-        names.append((table.c.kind == kind, name))
-    table = db.query(table, func.coalesce(case(*names, else_=''), '').label('customer_name')).subquery()
+    ascending = sort == 'time_asc'
+    customer_sort = sort.startswith('customer_')
+    if customer_sort:
+        from sqlalchemy import String, cast, select
+        from models import Client
+        # 仅在按客户排序时关联真实客户字段；默认时间排序无需为每行跑关联标量子查询。
+        names = []
+        for kind, model in [('annotation', AnnotationProject), ('translation', TranslationProject)]:
+            name = select(func.coalesce(func.nullif(Client.client_short_name, ''), Client.client_name, '')).select_from(model).outerjoin(
+                Client, Client.id == model.client_id).where(cast(model.id, String) == table.c.project_id).scalar_subquery()
+            names.append((table.c.kind == kind, name))
+        table = db.query(table, func.coalesce(case(*names, else_=''), '').label('customer_name')).subquery()
     query=db.query(table)
     if mention_kind is not None:
         query = query.filter(table.c.mention_all.is_(mention_kind == 'all'))
-    # 发送人数量以全部匹配消息统计，不能仅统计第一页；切换人员不改变其他人员按钮。
-    senders=[dict(name=name or '未知发送人',count=count,unread=int(unread or 0)) for name,count,unread in query.with_entities(
-        table.c.sender_name,func.count(),func.sum(case((table.c.unread,1),else_=0))).group_by(table.c.sender_name).order_by(
-        func.sum(case((table.c.unread,1),else_=0)).desc(),func.count().desc(),table.c.sender_name).all()] if include_senders else senders
+    # 仅在需要时聚合发送人；无关键词时复用 10 秒短缓存，避免前端并发调 /mentions 和 /mentions/senders 重复扫描。
+    if include_senders:
+        senders = [
+            dict(name=name or '未知发送人', count=count, unread=int(unread or 0))
+            for name, count, unread in query.with_entities(
+                table.c.sender_name, func.count(), func.sum(case((table.c.unread, 1), else_=0))
+            ).group_by(table.c.sender_name).order_by(
+                func.sum(case((table.c.unread, 1), else_=0)).desc(), func.count().desc(), table.c.sender_name
+            ).all()
+        ]
+    else:
+        senders = _aggregate_senders(db, table, mention_kind=mention_kind)
     if sender_names:
         query=query.filter(table.c.sender_name.in_(sender_names))
     elif sender_name is not None:
@@ -262,10 +274,6 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
         sender_uuid = sender_id if isinstance(sender_id, UUID) else UUID(str(sender_id))
         query = query.filter(table.c.sender_id.in_([str(sender_uuid), sender_uuid.hex]))
     total=query.count()
-    ascending = sort == 'time_asc'
-    customer_sort = sort.startswith('customer_')
-    if sort not in ('time_desc', 'time_asc', 'customer_asc', 'customer_desc'):
-        raise HTTPException(422, '无效的提及排序')
     # 未读始终优先；仅在未读/已读分区内部改变客户与时间排序。
     unread_order = case((table.c.unread, 1), else_=0)
     columns = [unread_order, table.c.stamp, table.c.kind, table.c.sequence_no]

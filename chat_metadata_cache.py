@@ -23,6 +23,7 @@ _ROOM_TABLES = frozenset({
     'annotation_technical_room',
     'technical_task_conversation',
     'translation_project_conversation',
+    'project_chat_dispatch',
 })
 _MEMBER_TABLES = frozenset({'chat_discussion_member', 'chat_project_member_pref', 'annotation_chat_member'})
 _STATEMENT_TABLES = frozenset({'customer_statement_workspace'})

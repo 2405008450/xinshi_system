@@ -68,12 +68,17 @@ def test_realtime_bus_relays_business_broadcasts_between_containers():
 def test_cloud_compose_splits_chat_and_business_within_pg_budget():
     compose = yaml.safe_load((ROOT / 'deploy/docker-compose.cloud.yml').read_text(encoding='utf-8'))
     services = compose['services']
-    assert 'backend' in services and 'backend-chat' in services
+    assert 'backend' in services and 'backend-chat' in services and 'pgbouncer' in services
+    pgb_env = services['pgbouncer']['environment']
+    assert pgb_env['POOL_MODE'] == 'transaction'
+    assert pgb_env['MAX_DB_CONNECTIONS'] == '${PGBOUNCER_MAX_DB_CONNECTIONS:-35}'
     backend_env = services['backend']['environment']
     chat_env = services['backend-chat']['environment']
     assert backend_env['APP_ROLE'] == '${BACKEND_APP_ROLE:-business}'
+    assert backend_env['UVICORN_WORKERS'] == '${BACKEND_WORKERS:-2}'
     assert backend_env['CHAT_DISCUSSION_ASYNC_DELIVERY'] == 'false'
     assert chat_env['APP_ROLE'] == 'chat'
+    assert chat_env['UVICORN_WORKERS'] == '${CHAT_WORKERS:-3}'
     assert chat_env['CHAT_DISCUSSION_ASYNC_DELIVERY'] == '${CHAT_DISCUSSION_ASYNC_DELIVERY:-true}'
     assert 'backend-chat' in services['frontend']['depends_on']
 
