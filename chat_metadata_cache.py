@@ -128,16 +128,6 @@ def invalidate(namespace: str | None = None, *, db=None) -> None:
             _STORE.pop(k, None)
 
 
-def cached_has_table(db, table_name: str, *, ttl: float = 300.0) -> bool:
-    """进程内缓存已存在表的探测结果；仅缓存 True，避免动态建表场景误命中 False。"""
-    full_key = (_bind_scope(db), 'schema_has_table', table_name)
-    now = monotonic()
-    with _LOCK:
-        hit = _STORE.get(full_key)
-        if hit is not None and hit[0] > now and hit[1] is True:
-            return True
-    exists = bool(inspect(db.connection()).has_table(table_name))
-    if exists and ttl > 0:
-        with _LOCK:
-            _STORE[full_key] = (monotonic() + ttl, True)
-    return exists
+def cached_has_table(db, table_name: str) -> bool:
+    """复用数据库引擎的结构探测缓存及其失效规则。"""
+    return inspect(db.connection()).has_table(table_name)

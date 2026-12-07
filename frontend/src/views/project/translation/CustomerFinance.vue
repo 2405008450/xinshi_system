@@ -67,6 +67,7 @@
     </AppForm>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
+      <div v-if="managerDraftScope!=='all'" class="manager-basis-choice"><el-radio-group data-auto-draft="off" v-model="managerDraftBasis"><el-radio value="customer">按客户主负责人（含登记给他人的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group></div>
       <CustomerDepartmentManagerSelect scope-key="translation.main" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <CollapsibleHint><p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
@@ -982,20 +983,25 @@ async function discardTableDrafts(){try{await ElMessageBox.confirm('放弃尚未
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const defaultManagerScope=()=>props.clientScope?'all':'self'
 const managerPicker=ref()
-const managerScope=ref(defaultManagerScope()),managerIds=ref([]),managerNames=ref({})
-useFilterSession('views/project/translation/CustomerFinance.vue', { managerScope, managerIds, managerNames })
+const managerScope=ref(defaultManagerScope()),managerIds=ref([]),managerNames=ref({}),managerBasis=ref('customer'),managerDraftBasis=ref('customer')
+useFilterSession('views/project/translation/CustomerFinance.vue', { managerScope, managerIds, managerNames, managerBasis })
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`]))}}
-const managerLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
+const managerBasisSuffix=computed(()=>managerScope.value!=='all'&&managerBasis.value==='project'?'｜仅项目登记经理':'')
+const managerLabel=computed(()=>managerBaseLabel.value+managerBasisSuffix.value)
+const managerBaseLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
 const activeManagerQuery = computed(() => ({
   manager_ids: managerScope.value === 'name' ? managerIds.value : undefined,
   only_mine: managerScope.value === 'self',
+  manager_basis: managerScope.value !== 'all' && managerBasis.value === 'project' ? 'project' : undefined,
 }))
 const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => activeManagerQuery.value)
+watch(managerPickerVisible,visible=>{if(visible)managerDraftBasis.value=managerBasis.value})
 function applyManager(){
   const { scope, ids } = getManagerSelection()
-  if(scope!==managerScope.value||ids.length!==managerIds.value.length||ids.some(id=>!managerIds.value.includes(id)))clearRowFilters()
+  if(scope!==managerScope.value||managerDraftBasis.value!==managerBasis.value||ids.length!==managerIds.value.length||ids.some(id=>!managerIds.value.includes(id)))clearRowFilters()
   managerScope.value=scope
   managerIds.value=ids
+  managerBasis.value=scope==='all'?'customer':managerDraftBasis.value
   resetManagerDraft()
   filters.manager=''
   search()
