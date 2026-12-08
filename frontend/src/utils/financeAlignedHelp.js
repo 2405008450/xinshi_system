@@ -1,8 +1,11 @@
+import {dec08FinanceHelp,recruitmentLinkedSalaryHelp} from './dec08FinanceHelp.js'
 import {dualBillingHelp} from './dualBillingHelp.js'
 import {dec04FinanceOperationsHelp} from './dec04FinanceOperationsHelp.js'
 const image=(name,caption)=>({src:`/help/20261203/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 
 export const financeAlignedHelp=[
+ ...dec08FinanceHelp,
+ {...recruitmentLinkedSalaryHelp,id:'finance-recruitment-linked-salary'},
  ...dec04FinanceOperationsHelp,
  ...dualBillingHelp,
  {id:'finance-statement-date-workload',group:'对账与结算',title:'调整来稿日期、填写事由与工作量显示',images:[image('statement-date-editor-0','笔译放大编辑中调整日期并填写事由'),image('statement-business-date-editor','口译、标注、招聘共用单内日期编辑结构'),image('statement-date-editor-1','特殊结算的单内日期编辑'),image('statement-date-reason-0','普通对账单：调整后的来稿日期及事由'),image('statement-date-reason-1','特殊结算：独立调整单内来稿日期并显示事由'),image('statement-workload-display-0','工作量仅显示统计方式，隐藏数字'),image('statement-workload-display-1','特殊结算同样可切换工作量显示')],steps:[
@@ -30,7 +33,7 @@ export const financeAlignedHelp=[
  ]},
  {id:'finance-aligned-price',group:'价格与付款',title:'四类项目的价格与付款：结算、计价和客户设置',images:[image('finance-price-regions','招聘价格与付款：三块设置及含税／不含税价格'),image('finance-price-totals-notes','总价、调整金额、内部说明和客户说明')],steps:[
   '从财务主表的操作或编辑单价／工作量进入价格与付款。先核对标题中的订单、项目、客户及客户经理，再依次检查结算模式、计价方式和客户结算设置。口译、标注、招聘沿用笔译的分区结构，保留各自的工作量或薪资规则。',
-  '招聘可选薪资倍数或固定金额，薪资倍数按月薪／年薪金额乘倍数计算每人费用，再核对实际人数；口译按对应时长与单位登记，标注按验收工作量登记。含税／不含税单价和总价分别填写，各自留空的总价才按对应单价乘数量计算，不自动推算另一税价。',
+  '招聘可选薪资倍数或固定金额，薪资倍数引用已入职候选人的月薪／年薪与货币，按薪资类型分组，倍数可分别填写、人数自动计数；口译按对应时长与单位登记，标注按验收工作量登记。含税／不含税单价和总价分别填写，各自留空的总价才按对应单价乘数量计算，不自动推算另一税价。',
   '在总价与说明核对各币种计费口径、折扣和调整后金额。调整为0是有效金额；内部说明用于公司协作，客户说明用于对外展示。保存并记录后，主表及其他窗口读取已保存内容；修改记录可追溯前后变化。',
   '标注母订单选择子订单汇总时逐级采用下级收费，主表和对账单保留层级，汇总不重复计入子订单。随母订单结算的子订单显示其实际结算归属。项目状态来自项目记录，需要调整时在项目管理处理。',
  ]},

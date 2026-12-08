@@ -77,10 +77,17 @@ def lines(project,payload,basis):
         else:
             normalized=business.normalized(MODULE.get(),entity,value['payload'])
             for index,item in enumerate(normalized['rates']):
+                label=item['direction'];pricing_basis=item['unit']
+                if MODULE.get()=='recruitment' and value['payload'].get('salary_pricing'):
+                    period='年薪' if item.get('salary_period',value['payload'].get('salary_period'))=='annual' else '月薪'
+                    multiple=item.get('salary_multiplier',value['payload'].get('salary_multiplier'))
+                    multiplier=format(Decimal(str(multiple)),'f').rstrip('0').rstrip('.') if multiple is not None and Decimal(str(multiple))%1 else str(int(Decimal(str(multiple)))) if multiple is not None else '待填写'
+                    pricing_basis=f'{period} × {multiplier}倍'
+                    label+=f" · 薪资类型{index+1 if len(normalized['rates'])>1 else ''}（{period}）"
                 prices=item.get('tax_prices') or {}
                 unit=item.get('amount') if basis=='legacy' else prices.get('unit_price_'+basis)
                 amount=business.rate_amount(item,basis)
-                rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:{index}',order_no=entity.order_no,customer_order_no=getattr(entity,'customer_order_no','') or '',project_name=entity.project_name,received_date=None,language_pair=item['direction'],quantity=item.get('quantity'),basis=item['unit'],unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
+                rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:{index}',order_no=entity.order_no,customer_order_no=getattr(entity,'customer_order_no','') or '',project_name=(getattr(entity,'position_title',None) or entity.project_name) if MODULE.get()=='recruitment' else entity.project_name,received_date=None,language_pair=label,quantity=item.get('quantity'),basis=pricing_basis,unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
         from additional_service_fees import fee_rates
         for index,item in enumerate(fee_rates(value['payload'])):
             amount=business.rate_amount(item,basis)

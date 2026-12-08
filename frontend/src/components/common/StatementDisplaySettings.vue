@@ -26,7 +26,7 @@ const props=defineProps({modelValue:{type:Object,required:true},module:{type:Str
 const emit=defineEmits(['update:modelValue'])
 const visible=ref(false)
 const metadataLabels={statement_number:'对账单编号',billing_month:'账单月份',tax_label:'含税／不含税',issue_date:'账单日期',account_information:'收款账户信息'}
-const labels=computed(()=>({sequence:'序号',received_date:props.module==='interpretation'?'订单日期':'来稿日期',project_name:'项目名称',language_pair:({interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[props.module]||'翻译方向'),workload:'工作量',unit_price:'单价',subtotal:'小计',remarks:'备注'}))
+const labels=computed(()=>({sequence:'序号',received_date:props.module==='interpretation'?'订单日期':props.module==='recruitment'?'需求日期':'来稿日期',project_name:props.module==='recruitment'?'职位名称':'项目名称',language_pair:({interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[props.module]||'翻译方向'),workload:props.module==='recruitment'?'入职人数／计价方式':'工作量',unit_price:'单价',subtotal:'小计',remarks:'备注'}))
 function update(key,value){emit('update:modelValue',{...props.modelValue,[key]:value})}
 function toggle(key,show){const hidden=new Set(props.modelValue.hiddenColumns||[]);show?hidden.delete(key):hidden.add(key);update('hiddenColumns',[...hidden])}
 </script>

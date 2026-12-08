@@ -21,6 +21,7 @@ def validate_date_change(row,fields):
 
 
 def workload_heading(data):
+    if data.get('module')=='recruitment':return '入职人数／计价方式'
     return {'all':'工作量（计价方式）','quantity':'工作量','basis':'计价方式','hidden':'工作量'}.get(data.get('workload_display','all'),'工作量（计价方式）')
 
 

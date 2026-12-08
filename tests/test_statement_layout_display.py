@@ -43,7 +43,7 @@ def test_serials_month_footer_border_and_internal_time_in_exports(module,special
     data['rows']=[{**data['rows'][0],'project_name':f'序号测试{i}'} for i in range(1,4)]
     sheet=load_workbook(BytesIO(excel_bytes(data))).active
     headings=[cell.value for cell in sheet[5]]
-    assert headings[:2]==['序号','订单日期' if module=='interpretation' else '来稿日期']
+    assert headings[:2]==['序号','订单日期' if module=='interpretation' else '需求日期' if module=='recruitment' else '来稿日期']
     assert headings[3]=={'translation':'翻译方向','interpretation':'口译方向','annotation':'收费类型','recruitment':'职位／服务费类型'}[module]
     assert [str(sheet.cell(row,1).value) for row in range(6,9)]==['1','2','3']
     assert getattr(sheet['A9'].border.left,'style',None) is None and getattr(sheet['A9'].border.bottom,'style',None) is None

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
-from statement_columns import COLUMNS,hidden_columns
+from statement_columns import COLUMNS,INFORMATION,hidden_columns
 from customer_statements import excel_bytes
 from statement_pdf import pdf_bytes
 from tests.test_statement_branding_presentation import paper
@@ -24,7 +24,7 @@ def test_independent_and_all_hidden_columns_in_pdf_and_excel(module,special,hidd
     data['rows'][0].update(project_name='单列隐藏项目XYZ',remarks='单列隐藏备注XYZ',unit_price='123.4567')
     original=deepcopy(data)
     sheet=load_workbook(BytesIO(excel_bytes(data))).active
-    labels=['序号','订单日期' if module=='interpretation' else '来稿日期','项目名称',{'translation':'翻译方向','interpretation':'口译方向','annotation':'收费类型','recruitment':'职位／服务费类型'}[module],'工作量（计价方式）','单价','小计','备注']
+    labels=['序号','订单日期' if module=='interpretation' else '需求日期' if module=='recruitment' else '来稿日期','职位名称' if module=='recruitment' else '项目名称',{'translation':'翻译方向','interpretation':'口译方向','annotation':'收费类型','recruitment':'职位／服务费类型'}[module],'入职人数／计价方式' if module=='recruitment' else '工作量（计价方式）','单价','小计','备注']
     assert [cell.value for cell in sheet[5] if cell.value is not None]==[label for key,label in zip(COLUMNS,labels) if key not in hidden]
     content=str([[cell.value for cell in row] for row in sheet])
     text=''.join(page.extract_text() for page in PdfReader(BytesIO(pdf_bytes([data]))).pages)
@@ -36,7 +36,7 @@ def test_independent_and_all_hidden_columns_in_pdf_and_excel(module,special,hidd
     assert data==original
 
 
-@pytest.mark.parametrize('value',['{}','null','["unknown"]',['unknown'],['sequence']*9])
+@pytest.mark.parametrize('value',['{}','null','["unknown"]',['unknown'],['sequence']*(len(COLUMNS+INFORMATION)+1)])
 def test_invalid_column_settings_rejected(value):
     with pytest.raises(HTTPException):hidden_columns(value)
 

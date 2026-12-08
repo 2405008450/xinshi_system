@@ -175,7 +175,7 @@ const advancedCount=computed(()=>Number(filters.missingAmount)+Number(filters.se
 const documentProjects=computed(()=>actionRow.value?[actionRow.value]:rows.value)
 function financeRowActions(row){
   const history={command:'history',label:'修改记录'}
-  const mode=row.settlement_mode
+  const mode=row.effective_settlement_mode||row.settlement_mode
   if(mode==='special')return [{command:'special',label:'特殊结算',disabled:!row.client_id},history]
   return [
     {command:'price',label:canWrite?'价格与付款':'查看价格与付款'},
@@ -185,7 +185,7 @@ function financeRowActions(row){
   ]
 }
 function openDocument(command,row=null){
-  actionRow.value=row;specialEntry.value=row?.auditStatementMode==='special'||row?.settlement_mode==='special'
+  actionRow.value=row;specialEntry.value=row?.auditStatementMode==='special'||(row?.effective_settlement_mode||row?.settlement_mode)==='special'
   if(command==='quotation')quotationVisible.value=true
   if(command==='statement')statementVisible.value=true
 }

@@ -54,4 +54,5 @@ def save(candidate_id:UUID,payload:SalaryWrite,db:Session=Depends(get_db),user:A
     row.revision+=1;row.updated_by=user.id;row.updated_at=business_now()
     row.history=[*(row.history or []),dict(before=before,after=payload.model_dump(mode='json'),actor_id=str(user.id),at=row.updated_at.isoformat())]
     db.commit()
+    db.info.pop('recruitment_pricing_candidates',None)
     return serialize(row)

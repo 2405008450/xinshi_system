@@ -144,6 +144,7 @@ def project_saved(db, user, module, project, before, payload):
             continue
         item = {**row, 'tax_prices': reference_tax_prices(row.get('tax_prices'))}
         item.pop('quantity', None)
+        item.pop('salary_candidate_ids',None)
         if module == 'recruitment':
             item.update(salary_pricing=payload.get('salary_pricing'),salary_period=salary_values['salary_period'],salary_multiplier=salary_values['salary_multiplier'])
             if salary:item.update(amount=None,tax_prices=None,salary_basis=None)

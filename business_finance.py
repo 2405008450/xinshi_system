@@ -23,6 +23,7 @@ router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
 
 
 class Price(StrictInput):
+    salary_candidate_ids: list[UUID] = Field(default_factory=list,max_length=10000)
     salary_group: bool = False
     salary_period: Literal['monthly','annual'] | None = None
     salary_basis: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=2)
@@ -174,6 +175,9 @@ def raw_records(db,module,projects):
 
 
 def records(db,module,projects):
+    if module=='recruitment':
+        from recruitment_candidate_pricing import candidates
+        candidates(db,[project.id for project in projects])
     values=raw_records(db,module,projects)
     from business_reference_prices import library,apply,client_id
     from interpretation_settlement_settings import effective
@@ -197,6 +201,9 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
     payload=payload or stored.payload
     from project_billing_periods import legacy_payload
     payload=legacy_payload(db,module,project,payload)
+    if module=='recruitment':
+        from recruitment_candidate_pricing import resolve,candidates
+        payload=resolve(db,project,payload)
     payload['payment_registration']=registration(payload)
     actual=normalized(module,project,payload)
     amounts=totals(actual)
@@ -224,6 +231,7 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
         value['language_directions']=[{'source_language_id':item['source_language_id'],'target_language_id':item['target_language_id'],'label':item['language_display']} for item in source.prices(project) if item['source_language_id'] or item['target_language_id']]
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
+    if module=='recruitment':value['candidate_salaries']=candidates(db,[project.id])[project.id]
     return value
 
 
@@ -280,6 +288,10 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     if module=='annotation' and data.aggregate_version is not None:
         if context(db,module,project)['aggregate_version']!=data.aggregate_version:raise HTTPException(409,'子订单财务已变化，请重新加载母订单后保存')
     payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
+    if module=='recruitment':
+        from recruitment_candidate_pricing import resolve
+        try:payload=resolve(db,project,payload)
+        except ValueError as exc:raise HTTPException(422,str(exc))
     for key in ('additional_fees','workload_counts'):
         if key not in data.model_fields_set:payload[key]=previous.payload.get(key)
     if data.payment_registration is not None:

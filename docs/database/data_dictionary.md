@@ -3542,3 +3542,9 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 招聘财务既有 JSON `rates[]` 增加 `salary_group`（默认 false，兼容项目级旧设置）、`salary_period`（monthly/annual）、`salary_basis`（非负薪资金额，2位小数）、`salary_multiplier`（非负倍数，6位小数）。`salary_group=true` 时每组独立取值，单价为薪资×倍数，再乘该组人数；按货币分别汇总，按所选含税/不含税口径计费。未填写的组不回退到旧全局薪资，零值有效。客户参考价仅保存类型和倍数，不保存实际薪资。使用现有 JSON 存储，无结构迁移。
 
 业务开票需求通知按关联需求的 module（interpretation/annotation/recruitment）生成口译/标注/招聘标题。旧通知列表读取时根据关联需求修正展示，不回写历史记录。
+
+### 招聘候选人薪资与收费关联（2026-12-08）
+
+招聘财务 `rates[].salary_candidate_ids` 为所计费候选人的 UUID 列表，复用现有财务 JSON。仅已填实际入职日期或 stage=onboarded 的候选人参与计费；每位候选人只选择 monthly 或 annual 一次，薪资及货币从既有 `recruitment_candidate_salary` 读取；按类型、金额、货币与倍数组合派生分组及人数。相同候选人重复绑定拒绝保存，未填薪资保持待补，零值有效。旧无候选人关联的记录保留兼容读取；有候选人时自动建立引用，删除全部关联候选人后移除派生收费行。客户参考价不保存候选人标识或实际薪资。财务响应 `candidate_salaries` 提供姓名、onboarded入职判定及已填薪资供分组展示、个人计费类型选择和跟进弹窗使用。不新增数据表或修改既有表结构。
+
+招聘对账单使用“需求日期”“职位名称”“入职人数／计价方式”列名，职位名称引用项目position_title，按薪资类型分行，计价方式显示月薪或年薪倍数；预览、Excel与PDF一致，沿用既有received_date/quantity字段。

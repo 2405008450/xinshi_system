@@ -1,3 +1,5 @@
+import {translationExtractionModesHelp} from './dec08TranslationHelp.js'
+import {recruitmentSourceHelp} from './dec08FinanceHelp.js'
 import {dec05RegressionHelp} from './dec05RegressionHelp.js'
 import {customerRegionsHelp,oralInvoiceAlignmentHelp,statementToolbarAlignmentHelp,interpreterCostSummaryHelp} from './dec06EveningHelp.js'
 import {technicalManagementHelpSections,annotationMaterialCountHelp} from './technicalManagementHelp.js'
@@ -63,12 +65,12 @@ export function buildModuleHelp(path,title,context={}){
  {id:'detail',group:'查询与查看',title:'详情、字段设置与导出',paragraphs:['列表优先显示常用字段；有查看详情入口时按需展开完整资料。字段设置只控制本人列表显示，不修改原始业务数据或其他人的配置。','导出前核对当前筛选、所选范围及页面提示。项目路径可查看或复制，不等于文件已成功读取；本机或共享目录权限仍须单独满足。']},
  {id:'permissions',group:'权限与操作边界',title:'权限、删除与结果核对',paragraphs:['查询、查看、编辑、删除、导出和配置可能分别授权。入口不显示或禁用时不能靠更换筛选或打开帮助绕过权限。','支持删除管理的列表应先进入删除模式、选择并确认。删除与清空表单不是同一操作；执行前核对对象及是否可恢复。保存后核对结果提示和业务状态，不把草稿、本地显示或按钮点击当作已经提交成功。']})
  sections.push(paginationHelpSection)
- if(/consultations/.test(path)||/新咨询/.test(currentTitle))sections.push(consultationFollowUpHelpSection,consultationAnalysisHelpSection)
+ if(/consultations/.test(path)||/新咨询/.test(currentTitle))sections.push(translationExtractionModesHelp,consultationFollowUpHelpSection,consultationAnalysisHelpSection)
  if(/data-analysis/.test(path)&&!/consultations/.test(path))sections.push(consultationAnalysisHelpSection)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection)
  if(/发票|开票/.test(currentTitle)&&!/finance|statement/.test(path))sections.push(invoiceTaxHelpSection)
  if(/口译/.test(currentTitle)&&!/interpretation/.test(path))sections.push(interpreterPricingHelpSection)
- if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(recruitmentSalaryHelpSection)
+ if(/recruitment/.test(path)||/招聘/.test(currentTitle))sections.push(...(/finance|invoice|statement|对账|发票|价格与付/.test(path+currentTitle)?[]:[recruitmentSalaryHelpSection]),recruitmentSourceHelp)
  if(/会话|消息|沟通/.test(currentTitle)||/chat/.test(path))sections.push(translationDeadlineHelpSection)
  return [...(/clients|subsidiary-clients|translation|interpretation|annotation|recruitment/.test(path)?[customerRegionsHelp]:[]),...(/finance|invoice|statement|interpretation/.test(path)||/发票|特殊结算|对账单/.test(currentTitle)?[oralInvoiceAlignmentHelp,statementToolbarAlignmentHelp]:[]),...(/interpretation|口译/.test(path+currentTitle)?[interpreterCostSummaryHelp]:[]),...(/translation|interpretation|annotation|recruitment|consultations/.test(path)?[projectConsultationHelp]:[]),...(/interpretation|口译/.test(path+currentTitle)?[interpretationEntryCleanupHelp]:[]),...(/technology-management|技术管理|技术开发|模型与Agent|其他研究与测试/.test(path+currentTitle)?technicalManagementHelpSections:[]),...(/annotation|标注项目/.test(path+currentTitle)?[annotationMaterialCountHelp]:[]),hiddenNavigationHelp,windowGeometryHelp,...dec05RegressionHelp(path,currentTitle),...(/interpretation|口译/.test(path+currentTitle)?[interpretationFreshStatusHelp]:[]),...(/translation|interpretation|annotation|recruitment|clients|consultations|subsidiary-clients/.test(path)?[customerTypeHelp]:[]),aiFileHelp,...(/translation|interpretation|annotation|recruitment|project/.test(path)||/笔译|口译|标注|招聘/.test(currentTitle)?[projectDateHelp]:[]),filterSessionHelp,collapsibleHintsHelp,...alignedModuleHelp(path,currentTitle),...dec02AfternoonModuleHelp(path,currentTitle),...dec01ModuleHelp(path,currentTitle).filter(section=>section.id!==collapsibleHintsHelp.id),...sections]
 }

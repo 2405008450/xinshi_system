@@ -16,8 +16,8 @@
               <PathActionButtons @open="openResumeFolder(row.resumePath)" @copy="copyResumePath(row.resumePath)" />
             </div>
           </el-popover>
-          <TableActionButton v-if="canWrite" action="edit" @click="$emit('edit', row)" />
-          <TableActionButton v-if="canWrite" action="delete" @click="$emit('delete', row)" />
+          <TableActionButton v-if="canWrite&&!financeFocus" action="edit" @click="$emit('edit', row)" />
+          <TableActionButton v-if="canWrite&&!financeFocus" action="delete" @click="$emit('delete', row)" />
           <el-button link type="primary" @click="toggleCandidateCard(row.id)">{{ isCandidateCardExpanded(row.id) ? '收起' : '展开填写' }}</el-button>
         </div>
       </header>
@@ -52,7 +52,7 @@
           </div>
         </section>
 
-        <RecruitmentCandidateSalary :candidate-id="row.id" :can-write="canWrite"/><details><summary>沟通记录</summary>
+        <RecruitmentCandidateSalary :candidate-id="row.id" :can-write="canWrite" :initial-open="financeFocus" @saved="emit('salary-saved')"/><details><summary>沟通记录</summary>
         <section class="candidate-detail-section">
           <div class="candidate-detail-section__heading">
             <strong>沟通记录（{{ row.communications?.length || 0 }}）</strong>
@@ -250,8 +250,9 @@ const props = defineProps({
   canWrite: Boolean,
   resumeSources: { type: Array, default: () => [] },
   layout: { type: String, default: 'table' },
+  financeFocus:Boolean,
 })
-const emit = defineEmits(['edit', 'delete', 'refresh', 'row-updated', 'source-created'])
+const emit = defineEmits(['edit', 'delete', 'refresh', 'row-updated', 'source-created','salary-saved'])
 
 const communicationsExpanded = ref(false)
 const tableRef = ref()
@@ -262,7 +263,7 @@ const updateIdSet = (target, id, enabled) => {
   if (enabled) next.add(id); else next.delete(id)
   target.value = next
 }
-const isCandidateCardExpanded = (id) => expandedCandidateIds.value.has(id)
+const isCandidateCardExpanded = (id) => props.financeFocus || expandedCandidateIds.value.has(id)
 const toggleCandidateCard = (id) => updateIdSet(expandedCandidateIds, id, !isCandidateCardExpanded(id))
 const isNewCommunicationOpen = (id) => newCommunicationOpenIds.value.has(id)
 const toggleNewCommunication = (row) => {

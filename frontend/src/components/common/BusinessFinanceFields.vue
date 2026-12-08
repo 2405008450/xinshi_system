@@ -19,18 +19,18 @@
               <el-radio-button :value="false">固定金额</el-radio-button>
             </el-radio-group>
           </el-form-item>
-          <template v-if="model.salary_pricing">
-            <section v-for="(price,index) in model.rates" :key="index" class="salary-combination" data-dialog-field-search-group :data-dialog-field-search-group-title="model.rates.length>1?'组合单价'+(index+1):'组合单价'">
-            <h4 data-dialog-field-search-group-title>{{model.rates.length>1?'组合单价'+(index+1):'组合单价'}}</h4>
-            <el-form-item label="薪资类型" :prop="`rates.${index}.salary_period`"><el-radio-group v-model="price.salary_period" :aria-label="`组合单价${index+1}薪资类型`"><el-radio value="monthly">月薪</el-radio><el-radio value="annual">年薪</el-radio></el-radio-group></el-form-item>
+          <template v-if="model.salary_pricing"><el-alert v-if="salaryCandidates.length&&!model.rates.length" title="暂无已入职候选人，请先登记实际入职日期或将候选人状态设为已入职。" type="info" :closable="false"/>
+            <section v-for="(price,index) in model.rates" :key="index" class="salary-combination" data-dialog-field-search-group :data-dialog-field-search-group-title="salaryTitle(index)">
+            <div class="salary-group-heading"><h4 data-dialog-field-search-group-title>{{salaryTitle(index)}}</h4><div v-for="person in salaryPeople(price)" :key="person.id" class="salary-person"><el-button link type="primary" @click="openSalaryPerson(person)">{{person.name}}</el-button><el-select v-if="person.monthly_salary!=null&&person.annual_salary!=null" :model-value="price.salary_period" :aria-label="person.name+'计费薪资类型'" :disabled="disabled" @change="changePersonPeriod(person.id,$event)"><el-option label="月薪" value="monthly"/><el-option label="年薪" value="annual"/></el-select></div></div>
+            <el-form-item :prop="`rates.${index}.salary_period`"><el-radio-group v-model="price.salary_period" :aria-label="`薪资类型${index+1}`" @change="regroupSalaries"><el-radio value="monthly">月薪</el-radio><el-radio value="annual">年薪</el-radio></el-radio-group></el-form-item>
             <div class="salary-fields">
-              <el-form-item :label="price.salary_period==='annual'?'年薪金额':'月薪金额'" :prop="`rates.${index}.salary_basis`"><el-input-number v-model="price.salary_basis" :min="0" :precision="2" :controls="false" /></el-form-item>
+              <el-form-item :label="price.salary_period==='annual'?'年薪金额':'月薪金额'" :prop="`rates.${index}.salary_basis`"><ReadonlyField :model-value="price.salary_basis==null?'候选人薪资待填写':formatFinanceAmount(price.salary_basis,module)" source="auto" /></el-form-item>
               <el-form-item label="倍数" :prop="`rates.${index}.salary_multiplier`"><el-input-number v-model="price.salary_multiplier" :min="0" :precision="6" :controls="false" placeholder="如1.5" /></el-form-item>
             </div>
-            <el-button v-if="model.rates.length>1" link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除组合单价</el-button>
+            <el-button v-if="model.rates.length>1&&!salaryCandidates.length" link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除薪资类型</el-button>
             </section>
-            <el-button class="add-salary-combination" :disabled="disabled||model.rates.length>=100" @click="addRate">添加组合单价</el-button>
-            <small>每组可选月薪或年薪及不同倍数，按对应收费明细的人数、货币计算后汇总。</small>
+            <el-button v-if="!salaryCandidates.length" class="add-salary-combination" :disabled="disabled||model.rates.length>=100" @click="addRate">添加薪资类型</el-button>
+            <small>薪资、货币及人数引用候选人已保存资料；仅已填实际入职日期或状态为已入职的候选人计费，每人选用月薪或年薪计费一次。点击姓名可查看和修改薪资，倍数可分别填写。</small>
           </template>
           </template><template v-else><el-form-item label="计价方式"><el-radio-group v-if="project.children?.length" v-model="model.aggregate_children"><el-radio-button :value="true">子订单汇总</el-radio-button><el-radio-button :value="false">工作量</el-radio-button></el-radio-group><ReadonlyField v-else model-value="工作量／独立总价" source="auto"/></el-form-item></template><el-form-item label="项目客户报价"><ReadonlyField :model-value="recruitment&&model.salary_pricing?salaryQuote(model):sourcePrice||'未填写'" source="auto" /></el-form-item>
         </section>
@@ -50,15 +50,15 @@
 
       <section class="finance-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="单价与人数">
         <p class="reference-sync-warning">保存单价后自动同步客户参考价及匹配项目；人数、工作量、折扣和调整后总价保留。</p>
-        <div class="region-heading"><h3 data-dialog-field-search-group-title>{{recruitment?'单价与人数':aggregating?'子订单收费明细':'单价与工作量'}}</h3><el-button :disabled="disabled||aggregating||model.rates.length>=100" @click="addRate">新增收费明细</el-button></div>
-        <p v-if="recruitment" class="finance-help">项目登记人数：{{project.headcount_min??project.headcount_max??'未填写'}}<template v-if="project.headcount_max!=null&&project.headcount_max!==project.headcount_min">～{{project.headcount_max}}</template>人，可按实际情况调整。含税与不含税分别填写；总价留空时按对应单价乘人数计算。</p>
+        <div class="region-heading"><h3 data-dialog-field-search-group-title>{{recruitment?'单价与人数':aggregating?'子订单收费明细':'单价与工作量'}}</h3><el-button v-if="!(recruitment&&model.salary_pricing&&salaryCandidates.length)" :disabled="disabled||aggregating||model.rates.length>=100" @click="addRate">新增收费明细</el-button></div>
+        <p v-if="recruitment&&model.salary_pricing&&salaryCandidates.length" class="finance-help">每组人数为对应候选人数量，货币与薪资引用同一份候选人资料。</p><p v-else-if="recruitment" class="finance-help">项目登记人数：{{project.headcount_min??project.headcount_max??'未填写'}}<template v-if="project.headcount_max!=null&&project.headcount_max!==project.headcount_min">～{{project.headcount_max}}</template>人，可按实际情况调整。含税与不含税分别填写；总价留空时按对应单价乘人数计算。</p>
         <el-table v-if="aggregating" :data="project.children||[]" row-key="id" border default-expand-all><el-table-column prop="order_no" label="订单号" min-width="180"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column label="不含税总价" min-width="160"><template #default="{row}">{{money(row.totals_excl_tax)}}</template></el-table-column><el-table-column label="含税总价" min-width="160"><template #default="{row}">{{money(row.totals_incl_tax)}}</template></el-table-column><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" :disabled="documentDisabled||disabled" @click="emit('project',row)">打开订单</el-button></template></el-table-column></el-table><template v-else><p v-if="!recruitment" class="finance-help">含税与不含税分别填写；总价留空时按对应单价乘验收工作量计算。</p><section v-for="(price,index) in model.rates" :key="index" class="recruitment-rate" data-dialog-field-search-group :data-dialog-field-search-group-title="'收费明细 '+(index+1)">
-          <h4 data-dialog-field-search-group-title>{{recruitment&&model.salary_pricing?'组合单价'+(model.rates.length>1?index+1:'')+' · ':''}}收费明细 {{index+1}}</h4>
+          <h4 data-dialog-field-search-group-title>{{recruitment&&model.salary_pricing?salaryTitle(index)+' · ':''}}收费明细 {{index+1}}</h4>
           <div class="rate-fields">
             <el-form-item v-if="!recruitment" label="标注类型" :prop="`rates.${index}.project_type`"><el-select v-model="price.project_type" filterable clearable><el-option v-for="option in annotationTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
             <el-form-item :label="recruitment?'职位／服务费类型':'收费类型'" :prop="`rates.${index}.direction`"><el-input v-model="price.direction" maxlength="500" /></el-form-item>
-            <el-form-item label="货币" :prop="`rates.${index}.currency`"><el-select v-model="price.currency" filterable><el-option v-for="code in currencies" :key="code" :value="code" /></el-select></el-form-item>
-            <el-form-item :label="recruitment?'人数':'验收工作量'" :prop="`rates.${index}.quantity`"><el-input-number v-model="price.quantity" :min="0" :precision="recruitment?0:4" :controls="false" /></el-form-item>
+            <el-form-item label="货币" :prop="`rates.${index}.currency`"><ReadonlyField v-if="recruitment&&model.salary_pricing&&salaryCandidates.length" :model-value="price.currency" source="auto"/><el-select v-else v-model="price.currency" filterable><el-option v-for="code in currencies" :key="code" :value="code" /></el-select></el-form-item>
+            <el-form-item :label="recruitment?'人数':'验收工作量'" :prop="`rates.${index}.quantity`"><ReadonlyField v-if="recruitment&&model.salary_pricing&&salaryCandidates.length" :model-value="String(price.quantity)" source="auto"/><el-input-number v-else v-model="price.quantity" :min="0" :precision="recruitment?0:4" :controls="false" /></el-form-item>
             <el-form-item label="单位"><ReadonlyField v-if="recruitment" model-value="人" source="auto" /><el-select v-else v-model="price.unit" filterable allow-create><el-option v-for="unit in units" :key="unit" :value="unit"/></el-select></el-form-item>
           </div>
           <el-form-item v-if="recruitment&&model.salary_pricing" :label="'每人费用（'+({incl_tax:'含税',excl_tax:'不含税',legacy:'税口径未确认'}[model.settlement.tax_basis])+ '）'"><ReadonlyField :model-value="salaryUnit(price,model)==null?'待填写薪资及倍数':formatFinanceUnitPrice(salaryUnit(price,model),module)" source="auto" /></el-form-item>
@@ -95,9 +95,13 @@
     </el-tab-pane>
     <el-tab-pane v-if="grouped" :label="modes[model.settlement.payment_method]" name="merged"><el-alert v-if="documentDisabled" title="请先保存本订单修改，再查看结算情况及登记付款。" type="info" :closable="false"/><StatementDetail v-else :model-value="true" embedded :project-id="project.billing_root_id||project.id" :projects="[project]" :module="module" :initial-mode="model.settlement.payment_method" @payment-state="emit('payment-state',$event)"/></el-tab-pane>
   </el-tabs>
+  <RecruitmentCandidateFinanceDialog v-if="salaryDialog" v-model="salaryDialog" :project-id="project.id" :project-name="project.project_name" :candidate-id="salaryCandidateId" :can-write="!disabled" @salary-saved="reloadSalaries"/>
 </template>
 
 <script setup>
+import api from '@/api'
+import {ElMessage} from 'element-plus'
+import RecruitmentCandidateFinanceDialog from '@/views/project/recruitment/RecruitmentCandidateFinanceDialog.vue'
 import {additionalFeeLines} from '@/utils/additionalServiceFees'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import ClientSettlementSettings from './ClientSettlementSettings.vue'
@@ -109,7 +113,7 @@ import {interpretationCurrencies as currencies} from '@/utils/interpretationCust
 import {getProjectStatusLabel} from '@/utils/projectStatus'
 import {businessAmounts} from '@/utils/businessFinanceAmounts'
 import {taxPriceForm} from '@/utils/taxPrices'
-import {initializeSalaryGroups,salaryQuote,salaryUnit} from '@/utils/recruitmentSalaryPricing'
+import {initializeSalaryGroups,salaryQuote,salaryUnit,candidateSalaryGroups} from '@/utils/recruitmentSalaryPricing'
 import FinanceSubjectSelect from './FinanceSubjectSelect.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import TaxPriceFields from './TaxPriceFields.vue'
@@ -121,6 +125,14 @@ const StatementDetail=defineAsyncComponent(()=>import('./InterpretationStatement
 const model=defineModel({type:Object,required:true})
 const props=defineProps({project:{type:Object,required:true},sourcePrice:String,disabled:Boolean,documentDisabled:Boolean,module:{type:String,default:'recruitment'},aggregating:Boolean,aggregateChildren:Array})
 const emit=defineEmits(['statement','invoice','project','payment-state'])
+const salaryCandidates=ref([]),salaryDialog=ref(false),salaryCandidateId=ref('')
+watch(()=>props.project,project=>{salaryCandidates.value=project.candidate_salaries||[]},{immediate:true})
+const salaryTitle=index=>'薪资类型'+(model.value.rates.length>1?index+1:'')
+const salaryPeople=price=>salaryCandidates.value.filter(person=>(price.salary_candidate_ids||[]).includes(person.id))
+function regroupSalaries(){if(salaryCandidates.value.length)model.value.rates=candidateSalaryGroups(model.value,salaryCandidates.value)}
+function changePersonPeriod(id,period){model.value.rates=model.value.rates.flatMap(row=>{if(!(row.salary_candidate_ids||[]).includes(id))return [row];return [{...row,salary_candidate_ids:row.salary_candidate_ids.filter(uid=>uid!==id)},{...row,salary_period:period,salary_candidate_ids:[id]}]});regroupSalaries()}
+function openSalaryPerson(person){salaryCandidateId.value=person.id;salaryDialog.value=true}
+async function reloadSalaries(){const id=props.project.id;try{const current=await api.get(`/business-finance/recruitment/project/${id}`);if(props.project.id!==id)return;salaryCandidates.value=current.candidate_salaries||[];regroupSalaries()}catch(error){ElMessage.error(error.detail||'薪资刷新失败，请重新打开价格与付款窗口')}}
 const activeTab=ref('order')
 watch(()=>props.project,()=>activeTab.value='order')
 const grouped=computed(()=>['monthly','sub_client','special'].includes(model.value.settlement.payment_method))
@@ -128,7 +140,7 @@ const recruitment=computed(()=>props.module==='recruitment')
 const units=['个','条','份','页','字','次','人','秒','分钟','小时','天','月','周','项','其他']
 const money=value=>formatFinanceMoney(value,props.module)
 const modeHints={individual:'每个项目单独结算。',monthly:'同客户、同月份项目合并制作对账单。',sub_client:'按当前子客户合并制作对账单。',special:'对账单保留独立设置，单内调整不回写项目收费。'}
-watch(()=>[model.value,model.value.salary_pricing],()=>{if(recruitment.value&&model.value.salary_pricing)initializeSalaryGroups(model.value)},{immediate:true})
+watch(()=>[model.value,model.value.salary_pricing],()=>{if(recruitment.value&&model.value.salary_pricing){initializeSalaryGroups(model.value);regroupSalaries()}},{immediate:true})
 const taxBases=computed(()=>[{key:'excl',value:'excl_tax',label:'不含税'},{key:'incl',value:'incl_tax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])
 const amountCurrencies=computed(()=>[...new Set([...(model.value.rates||[]).map(row=>row.currency),...additionalFeeLines(model.value.additional_fees,{counts:model.value.workload_counts,rates:model.value.rates}).map(row=>row.currency),...(model.value.settlement_adjustments||[]).map(row=>row.currency),...(props.aggregateChildren||[]).flatMap(row=>row.amount_currencies||[])])])
 const amounts=(basis,adjust=true)=>businessAmounts(model.value,basis,props.aggregating?props.aggregateChildren:null,adjust)
@@ -156,3 +168,5 @@ function addRate(){model.value.rates.push({direction:recruitment.value?(props.pr
 <style scoped>.recruitment-rate>h4{margin:0 0 14px;font-size:13px;font-weight:500}.reference-sync-warning{color:var(--el-color-danger);font-size:13px;line-height:1.6}</style>
 
 <style scoped>.salary-combination{border:1px solid var(--el-border-color-light);border-radius:8px;padding:14px;margin:12px 0}.salary-combination h4{margin:0 0 12px;font-weight:700}.add-salary-combination{font-weight:700;margin:8px 0}.salary-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}@media(max-width:600px){.salary-fields{grid-template-columns:minmax(0,1fr)}}</style>
+
+<style scoped>.salary-group-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.salary-group-heading h4{margin:0}.salary-person{display:flex;align-items:center;gap:6px}.salary-person .el-select{width:88px}.salary-person .el-button{margin:0}</style>

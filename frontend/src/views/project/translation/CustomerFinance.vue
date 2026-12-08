@@ -24,7 +24,7 @@
     <ProjectPaymentDialog v-model="paymentVisible" :scope-order="paymentScopeOrder" :can-review-invoice="canWrite" @edit="editPaymentProject" @invoice-saved="onInvoiceSaved" @review-invoice="reviewInvoicePricing" @statement="openInvoiceStatement" />
     <ProjectPaymentDialog v-model="ledgerVisible" ledger-only @edit="editPaymentProject" @statement="openInvoiceStatement" />
     <ProjectPaymentDialog v-model="linkedPaymentVisible" :initial-project-id="editor.rootId" lock-project :can-review-invoice="canWrite" @edit="editPaymentProject" @invoice-saved="onInvoiceSaved" @review-invoice="reviewInvoicePricing" />
-    <ProjectInvoiceDialog v-model="invoiceVisible" :context="invoiceContext" @saved="onInvoiceSaved" />
+    <ProjectInvoiceDialog v-model="invoiceVisible" :context="invoiceContext" :special="invoiceSpecial" @saved="onInvoiceSaved" />
     <CustomerQuotationDialog v-model="quotationVisible" :projects="rows" :query="financeParams()" />
     <CustomerQuotationDialog v-model="linkedQuotationVisible" :draft="editor.quotationDraft" :draft-project="editorDocumentProject" defer-save @update:draft="value=>{editor.quotationDraft=value;editor.quotationDraftDirty=true}" />
     <CustomerStatementDialog v-model="statementVisible" settlement-scope="standard" :client-context="statementContext" :billing-month="filters.month"
@@ -195,6 +195,7 @@
           </div>
         </template>
       </el-table-column>
+      <el-table-column v-if="statementClientView" label="操作" width="90" align="center" fixed="right"><template #default="{row}"><el-button v-if="!row._clientGroup" link type="primary" @click="openStatementProjectInvoice(row)">发票</el-button></template></el-table-column>
       <el-table-column v-if="!statementClientView" label="操作" width="68" align="center" fixed="right">
         <template #default="{row}">
           <ProjectListRowActions v-if="!row._clientGroup" :editable="false" :show-start-request="false"
@@ -762,7 +763,7 @@ const paymentVisible=ref(false),quotationVisible=ref(false),statementVisible=ref
 const ledgerVisible=ref(false)
 const specialStatementVisible=ref(false),specialStatementContext=ref(null)
 const backupStatementVisible=ref(false)
-const invoiceVisible=ref(false),invoiceContext=ref({})
+const invoiceVisible=ref(false),invoiceContext=ref({}),invoiceSpecial=ref(false)
 const paymentScopeOrder=ref(null)
 const structureVisible = ref(false)
 const structureProjectId = ref('')
@@ -803,8 +804,14 @@ function handleFinanceRowAction(row,command){
   if(command==='statement')return openRowStatement(row)
   if(command==='invoice'){paymentScopeOrder.value=row;paymentVisible.value=true}
 }
+function openStatementProjectInvoice(row){
+  invoiceSpecial.value=specialSettlementView.value||paymentMethodFor(row)==='special'
+  invoiceContext.value={projectId:row.rootId||row.id,orderId:row.id,order:row,level:financeOrderLevel(row),preview:{orderNo:row.orderNo,clientName:row.clientShortName||row.clientName}}
+  invoiceVisible.value=true
+}
 function openEditorInvoice(){
   const order=editor.value
+  invoiceSpecial.value=paymentMethodFor(order)==='special'
   invoiceContext.value={
     projectId:order.rootId,orderId:localTarget.value?undefined:order.id,
     order:localTarget.value?undefined:order,level:financeOrderLevel(order),

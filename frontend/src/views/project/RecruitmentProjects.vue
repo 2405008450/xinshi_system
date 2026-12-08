@@ -334,7 +334,7 @@
         <el-form-item label="候选人姓名" prop="candidateName"><el-input v-model="candidateForm.candidateName" /></el-form-item>
         <el-form-item label="联系方式" prop="contactInfo"><el-input v-model="candidateForm.contactInfo" placeholder="至少填写一种联系方式" /></el-form-item>
         <el-form-item label="简历路径" prop="resumePath"><el-input v-model="candidateForm.resumePath" placeholder="填写以个人名字命名的文件夹路径" /><small>这里填写以个人名字命名的文件夹路径。</small></el-form-item>
-        <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="简历来源"><el-select v-model="candidateForm.resumeSourceId" filterable clearable style="width:100%"><el-option v-for="source in resumeSources" :key="source.id" :label="source.label" :value="source.id" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="入职日期"><el-date-picker v-model="candidateForm.actualOnboardDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col></el-row>
+        <el-row :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="简历来源"><el-select :model-value="candidateForm.resumeSourceId" filterable clearable :loading="candidateSourceSaving" :disabled="candidateSourceSaving" style="width:100%" @update:model-value="selectCandidateResumeSource"><el-option v-for="source in resumeSources" :key="source.id" :label="source.label" :value="source.id" /><el-option label="自定义添加" value="__add_resume_source__" /></el-select></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="入职日期"><el-date-picker v-model="candidateForm.actualOnboardDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col></el-row>
         <div v-for="(interview, index) in candidateForm.interviews" :key="interview.localKey" class="candidate-interview-editor">
           <div class="candidate-interview-editor__heading">
             <span>{{ candidateInterviewLabel(interview.roundNo) }}日期与详情</span>
@@ -438,7 +438,7 @@ import projectApi from '@/api'
 import InterpreterTalentSelect from './interpretation/InterpreterTalentSelect.vue'
 import { getProjectLanguages } from '@/api/projectLanguages'
 import {
-  createRecruitmentCandidate, createRecruitmentProject,
+  createRecruitmentCandidate, createRecruitmentProject, createRecruitmentResumeSource,
   deleteRecruitmentCandidate, deleteRecruitmentProject, getRecruitmentCandidates,
   getRecruitmentProgress, getRecruitmentProject, getRecruitmentProjectPage,
   getRecruitmentProjects, getRecruitmentResumeSources, patchRecruitmentProjectStatus, previewRecruitmentProjectName, updateRecruitmentCandidate,
@@ -777,6 +777,19 @@ const saveCandidate=async()=>{const valid=await candidateFormRef.value?.validate
 const removeCandidate=async(row)=>{try{await ElMessageBox.confirm(`确认删除候选人 ${row.candidateName} 吗？`,'提示',{type:'warning'});await deleteRecruitmentCandidate(row.id);await loadCandidates();await fetchData()}catch(error){if(error!=='cancel'&&error!=='close')ElMessage.error('删除失败')}}
 const replaceCandidate=(updated)=>{const index=candidateRows.value.findIndex((item)=>item.id===updated.id);if(index>=0)candidateRows.value.splice(index,1,updated)}
 const addResumeSource=(source)=>{if(!resumeSources.value.some((item)=>item.id===source.id))resumeSources.value.push(source);resumeSources.value.sort((a,b)=>Number(a.isCustom)-Number(b.isCustom)||a.label.localeCompare(b.label,'zh-CN'))}
+const candidateSourceSaving=ref(false)
+async function selectCandidateResumeSource(value){
+  if(value!=='__add_resume_source__'){candidateForm.resumeSourceId=value||'';return}
+  let result
+  try{result=await ElMessageBox.prompt('请输入简历来源名称，保存后可在来源下拉中继续选用。','自定义添加简历来源',{confirmButtonText:'保存并选用',cancelButtonText:'取消',inputValidator:value=>!!value?.trim()&&value.trim().length<=100&&!/[\x00-\x1f]/.test(value)&&value.trim()!=='__add_resume_source__'||'请输入1～100字的有效来源名称'})}catch{return}
+  candidateSourceSaving.value=true
+  try{
+    const label=result.value.trim()
+    const source=resumeSources.value.find(item=>item.label.trim().toLowerCase()===label.toLowerCase())||await createRecruitmentResumeSource(label)
+    addResumeSource(source);candidateForm.resumeSourceId=source.id
+    ElMessage.success('简历来源已保存并选用')
+  }catch(error){ElMessage.error(error?.detail||'简历来源添加失败')}finally{candidateSourceSaving.value=false}
+}
 
 const displayValue=(value)=>value===null||value===undefined||value===''?'-':value
 const openPath=(path)=>{if(!path?.trim())return ElMessage.warning('该项目暂无路径');if(!launchOpenPath(path.trim()))ElMessage.error('该路径不在企业允许的网络目录中，已阻止打开')}
