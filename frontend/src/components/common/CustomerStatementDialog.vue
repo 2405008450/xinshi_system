@@ -13,8 +13,8 @@
         <el-tab-pane label="特殊结算发票" name="invoice" />
       </el-tabs>
       <InvoiceWorkspace v-if="modelValue&&settlementScope==='special'&&activeTab==='invoice'" ref="invoiceWorkspace" model-value embedded
-        :invoice-client-id="clientContext?.id" :invoice-client-name="clientContext?.name||clientName"
-        :initial-month="clientContext?clientFilters.month:billingMonth" :period-number="clientContext?clientFilters.period:undefined"
+        :invoice-client-id="invoiceClient?.id||clientContext?.id" :invoice-client-name="invoiceClient?.name||clientContext?.name||clientName"
+        :initial-month="invoiceClient?.month||(clientContext?clientFilters.month:billingMonth)" :period-number="clientContext?clientFilters.period:undefined"
         :manager-query="selectedManagerQuery" @invoice-saved="emit('invoice-saved',$event)" />
       <template v-else>
       <div class="statement-section-heading"><strong>{{title}}管理</strong><el-dropdown trigger="click" @command="refreshData"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">{{settlementScope==='special'?'刷新特殊结算记录':'刷新历史对账单'}}</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
@@ -25,17 +25,18 @@
           </el-form-item>
           <el-form-item v-if="settlementScope && settlementScope!=='special'" label="账期"><StatementPeriodSelect v-model="clientFilters.period" :month="clientFilters.month" :client-id="clientContext.id" :settlement-scope="settlementScope" /></el-form-item>
         </AppForm>
-        <h4 class="statement-client-context">{{[clientContext.name||clientName,clientContext.subClientName,clientFilters.month].filter(Boolean).join(' · ')}}</h4>
+        <div v-if="settlementScope==='special'" style="display:flex;justify-content:flex-end"><el-button @click="openClientInvoice({...clientContext,month:clientFilters.month})">发票</el-button></div><h4 class="statement-client-context">{{[clientContext.name||clientName,clientContext.subClientName,clientFilters.month].filter(Boolean).join(' · ')}}</h4>
         <CustomerStatementWorkspace :key="`${clientContext.id}:${clientContext.subClientId||''}:${clientFilters.month}`" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" :billing-month="clientFilters.month" :focus-board-id="focusedBoardId" :visible-board-ids="focusedBoardId?[focusedBoardId]:[]" lock-month :enforce-statement-requirement="settlementScope!=='special'" :project-selection="options=>contextProjects?.statementSelection(options)" :project-reload="()=>contextProjects?.reloadProjects()" :project-preview="()=>contextProjects?.previewProjects()" @loaded="clientName=$event.client_name||clientName">
           <template #customer-projects="{months,mode,reload,selectionChanged,previewChanged}">
-            <StatementClientFinance ref="contextProjects" :manager-query="selectedManagerQuery" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" client-scope statement-client-view hide-statement-preview :require-statement-for-selection="settlementScope!=='special'" :initial-month="clientFilters.month" :preview-months="months" :preview-mode="mode" @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" @saved="$event?.id && emit('saved',$event)" />
+            <StatementClientFinance ref="contextProjects" :manager-query="selectedManagerQuery" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" hide-special-payment client-scope statement-client-view hide-statement-preview :require-statement-for-selection="settlementScope!=='special'" :initial-month="clientFilters.month" :preview-months="months" :preview-mode="mode" @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" @saved="$event?.id && emit('saved',$event)" />
           </template>
+          <template v-if="settlementScope==='special'" #payment-region="{reload}"><SpecialSettlementPayment :client-id="clientContext.id" :month="clientFilters.month" :period-number="clientFilters.period" :original-totals="contextProjects?.specialOriginalTotals" @saved="reload" /></template>
           <template #client-actions="{reload}">
             <CustomerStatementActions :client="clientContext" :settlement-scope="settlementScope" @merged="reload" />
           </template>
         </CustomerStatementWorkspace>
       </template>
-      <CustomerStatementClients ref="clientsRef" v-else-if="modelValue" :billing-month="billingMonth" :settlement-scope="settlementScope" :manager-query="selectedManagerQuery" @saved="emit('saved',$event)" />
+      <CustomerStatementClients @invoice="openClientInvoice" ref="clientsRef" v-else-if="modelValue" :billing-month="billingMonth" :settlement-scope="settlementScope" :manager-query="selectedManagerQuery" @saved="emit('saved',$event)" />
       </template>
     </div>
     <template #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
@@ -56,6 +57,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import SpecialSettlementPayment from './SpecialSettlementPayment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 import {computed,defineAsyncComponent,reactive,ref,watch} from 'vue'
@@ -76,7 +78,8 @@ const props=defineProps({modelValue:Boolean,billingMonth:String,clientContext:Ob
   settlementScope:String,title:{type:String,default:'对账单'},
   managerLabel:{type:String,default:'全部'},managerQuery:{type:Object,default:()=>({})}})
 const clientsRef=ref(),contextProjects=ref(),clientName=ref('')
-const activeTab=ref('settlement')
+const activeTab=ref('settlement'),invoiceClient=ref(null)
+async function openClientInvoice(client){if(!await confirmClose())return;invoiceClient.value=client;activeTab.value='invoice'}
 useFilterSession("components/common/CustomerStatementDialog.vue", { activeTab })
 
 const invoiceWorkspace=ref()
@@ -129,7 +132,7 @@ function refreshHistory(){window.dispatchEvent(new CustomEvent('customer-stateme
 const emit=defineEmits(['update:modelValue','saved','invoice-saved'])
 const body=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
-watch(()=>props.modelValue,visible=>{clearFieldSearch();if(visible)activeTab.value='settlement'})
+watch(()=>props.modelValue,visible=>{clearFieldSearch();if(visible){activeTab.value='settlement';invoiceClient.value=null}})
 </script>
 <style scoped>
 .statement-manager-button{max-width:min(460px,42vw);height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left}

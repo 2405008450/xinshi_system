@@ -952,6 +952,8 @@ def read(db, project_id):
     attach_monthly_payment_peers(db,[project])
     attach_customer_price_defaults(db,[project])
     result=tree(project)
+    from client_primary_managers import attach_finance_manager_roles
+    attach_finance_manager_roles(db,[result['item']])
     from customer_statements import CustomerStatementPreference
     client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
     if client_id:
@@ -1866,6 +1868,8 @@ def page(manager_basis:str=Query('customer',pattern='^(customer|project)$'),skip
     invoice_scope_ids=None
     ledger_summary=None
     def finish(result):
+        from client_primary_managers import attach_finance_manager_roles
+        attach_finance_manager_roles(db,result.get('items',[]))
         if ledger_summary is not None:result['ledger_summary']=ledger_summary
         if settlement_scope=='special':
             result['client_subtotals']=original_subtotals

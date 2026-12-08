@@ -49,3 +49,34 @@ test('无需报价单及无需对账单属于已填写；税口径默认推算�
  assert.deepEqual(rows[0].requirements,{quotation:true,statementRequirement:true,tax:false})
  assert.equal(rows[1].requirements.tax,true)
 })
+
+import {financeProcessTaxPriceCompletion,financeProcessPriceMatch} from '../src/utils/financeProcessStatus.js'
+test('四类项目按税价筛选，零值已填，两种已填可分别命中',()=>{
+ for(const module of ['translation','interpretation','annotation','recruitment']){
+  const price={tax_prices:{unit_price_incl_tax:0,unit_price_excl_tax:12}}
+  const row=module==='translation'?{prices:[price]}:{payload:{rates:[price]}}
+  for(const state of ['incl_tax','excl_tax','both'])assert.equal(financeProcessPriceMatch(row,module,state),true,module+state)
+  assert.equal(financeProcessPriceMatch(row,module,'missing'),false)
+  price.tax_prices.unit_price_excl_tax=null
+  assert.equal(financeProcessPriceMatch(row,module,'incl_tax'),true)
+  assert.equal(financeProcessPriceMatch(row,module,'both'),false)
+  assert.equal(financeProcessPriceMatch(row,module,'excl_tax'),false)
+ }
+})
+test('对应税价要求全部收费行填写，汇总订单递归核对',()=>{
+ const a={prices:[{taxPrices:{unitPriceInclTax:2,unitPriceExclTax:1}}]}
+ const b={prices:[{taxPrices:{unitPriceInclTax:3}}]}
+ const root={priceAggregate:true,children:[a,b]}
+ assert.deepEqual(financeProcessTaxPriceCompletion(root,'translation'),{incl_tax:true,excl_tax:false})
+ assert.equal(financeProcessPriceMatch(root,'translation','both'),false)
+ b.prices.push({taxPrices:{unitPriceExclTax:4}})
+ assert.equal(financeProcessPriceMatch(root,'translation','missing'),true)
+})
+test('固定收费与薪资倍数使用对应税口径，不把旧单价视为两种税价',()=>{
+ assert.equal(financeProcessPriceMatch({pricingMode:'fixed',adjustedTotal:0,adjustedTotalInclTax:1},'translation','both'),true)
+ assert.equal(financeProcessPriceMatch({payload:{settlement:{pricing_mode:'fixed'},fixed_totals:[{tax_prices:{total_incl_tax:0}}]}},'interpretation','incl_tax'),true)
+ const row={payload:{salary_pricing:true,salary_basis:5000,salary_multiplier:0,settlement:{tax_basis:'excl_tax'},rates:[{}]}}
+ assert.deepEqual(financeProcessTaxPriceCompletion(row,'recruitment'),{incl_tax:false,excl_tax:true})
+ row.payload.salary_multiplier=null
+ assert.equal(financeProcessPriceMatch(row,'recruitment','missing'),true)
+})

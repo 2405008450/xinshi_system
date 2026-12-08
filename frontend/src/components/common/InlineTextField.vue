@@ -4,6 +4,7 @@
       <el-input
         ref="inputRef"
         v-model="draft"
+        :collapse-screenshot-hint="collapseScreenshotHint"
         :type="multiline ? 'textarea' : 'text'"
         :maxlength="maxlength || undefined"
         :show-word-limit="Boolean(maxlength)"
@@ -75,6 +76,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   label: { type: String, default: '字段' },
   multiline: { type: Boolean, default: false },
+  collapseScreenshotHint: Boolean,
   maxlength: { type: Number, default: 0 },
   required: { type: Boolean, default: false },
   emptyAsNull: { type: Boolean, default: true },

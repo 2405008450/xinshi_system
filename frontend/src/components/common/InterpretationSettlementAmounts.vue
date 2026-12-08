@@ -2,9 +2,9 @@
   <section class="finance-region total-notes-region" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
     <div class="total-notes-heading"><h3>{{fixed?'固定收费与说明':'总价与说明'}}</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group><small>用于本订单计费及新生成的对账单</small></div></div>
     <div class="total-notes-body">
-      <div class="tax-totals">
+      <FinanceAmountCell :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}"><div class="tax-totals">
         <div v-for="currency in currencies" :key="currency" class="currency-totals">
-          <div v-for="basis in bases" :key="basis.key" class="tax-total">
+          <div v-for="basis in bases.filter(item=>item.key===shownBasis||item.key==='legacy')" :key="basis.key" class="tax-total">
             <h4 :class="{'total-filled':hasAmount(currency,basis)}">{{basis.label}}{{fixed?'固定收费':'总价'}} <small>{{currency}}</small></h4>
             <div class="amount-inputs">
               <el-form-item v-if="!fixed" label="自动计算" :data-dialog-field-search-aliases="basis.label+'总价'"><ReadonlyField :model-value="baseTotal(currency,basis.value)" source="auto" /></el-form-item>
@@ -14,12 +14,13 @@
           </div>
         </div>
         <el-form-item v-if="fixed" label="固定收费金额" prop="fixed_totals" :rules="[{type:'array',required:true,min:1,message:'请填写至少一项固定收费'}]"><el-button link @click="addCurrency">添加币种</el-button></el-form-item>
-      </div>
+      </div></template></FinanceAmountCell>
       <div class="notes-grid"><el-form-item label="内部说明"><el-input v-model="model.explanation" type="textarea" :rows="3" maxlength="5000" show-word-limit /></el-form-item><el-form-item label="客户说明"><el-input v-model="model.settlement.customer_explanation" type="textarea" :rows="3" maxlength="5000" show-word-limit /></el-form-item></div>
     </div>
   </section>
 </template>
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {formatFinanceAmount} from '@/utils/financeAmountDisplay'
 import {computed} from 'vue'
 import {ElMessageBox} from 'element-plus'
@@ -32,7 +33,7 @@ const fixed=computed(()=>model.value.settlement.pricing_mode==='fixed')
 const bases=computed(()=>[{key:'excl',value:'excl_tax',field:'totalExclTax',label:'不含税'},{key:'incl',value:'incl_tax',field:'totalInclTax',label:'含税'},...(model.value.settlement.tax_basis==='legacy'?[{key:'legacy',value:'legacy',label:'税口径未确认'}]:[])])
 const currencies=computed(()=>{const keys=new Set([...(model.value.settlement_adjustments||[]),...(model.value.fixed_totals||[]),...(model.value.adjusted_totals||[])].map(row=>row.currency));for(const basis of bases.value)Object.keys(interpretationFinanceTotals(model.value,basis.value,false,false)).forEach(key=>keys.add(key));return keys.size?[...keys].sort():['CNY']})
 const adjustment=currency=>(model.value.settlement_adjustments||[]).find(row=>row.currency===currency)||{}
-const baseTotal=(currency,basis)=>formatFinanceAmount(interpretationFinanceTotals(model.value,basis,false,false)[currency],'interpretation',2,'—（待补充）')
+const baseTotal=(currency,basis)=>formatFinanceAmount(interpretationFinanceTotals(model.value,basis,false,false)[currency],'interpretation',2,'待计算')
 const fixedRow=currency=>model.value.fixed_totals.find(row=>row.currency===currency)
 const manualAmount=(currency,basis)=>fixed.value?(basis.value==='legacy'?fixedRow(currency)?.amount:fixedRow(currency)?.taxPrices?.[basis.field]):adjustment(currency)[basis.key+'_amount']
 const hasAmount=(currency,basis)=>manualAmount(currency,basis)!=null||interpretationFinanceTotals(model.value,basis.value,false,false)[currency]!=null

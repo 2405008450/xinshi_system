@@ -1,3 +1,4 @@
+import {dec08FinanceIntegrationHelp} from './dec08FinanceIntegrationHelp.js'
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（真实组件、演示数据，点击放大）`})
 
 export const recruitmentSourceHelp={id:'recruitment-custom-resume-source',group:'招聘与候选人',title:'在新增、编辑候选人时自定义简历来源',images:[shot('resume-source-editor','候选人编辑窗口中的简历来源'),shot('resume-source-custom','自定义添加来源：保存并选用')],steps:[
@@ -16,9 +17,10 @@ export const recruitmentLinkedSalaryHelp={id:'recruitment-salary-pricing',group:
 ],paragraphs:['固定金额模式保留原有方式。旧项目未建立候选人关联的历史收费保持兼容读取；建立候选人关联后按上述已入职人选资料派生，不把候选人姓名、实际薪资或标识同步到客户参考价库。']}
 
 export const dec08FinanceHelp=[
+ ...dec08FinanceIntegrationHelp,
  {id:'finance-mode-exclusive-actions',group:'财务入口',title:'按结算模式显示特殊结算或普通单据入口',images:[shot('finance-menu-translation-individual','笔译普通结算行菜单'),shot('finance-menu-translation-special','笔译特殊结算行菜单'),shot('finance-menu-interpretation-individual','口译普通结算行菜单'),shot('finance-menu-interpretation-special','口译特殊结算行菜单'),shot('finance-menu-annotation-individual','标注普通结算行菜单'),shot('finance-menu-annotation-special','标注特殊结算行菜单'),shot('finance-menu-recruitment-individual','招聘普通结算行菜单'),shot('finance-menu-recruitment-special','招聘特殊结算行菜单')],steps:[
   '在四类项目财务主表的对应行点击操作。普通模式提供对账单和发票／开票需求，不显示特殊结算。',
-  '实际生效模式为特殊结算时，该行只显示特殊结算入口，不再并列普通对账单、发票入口。随母订单结算的项目按继承后的实际模式判断。',
+  '实际生效模式为特殊结算时，该行只显示特殊结算入口，不再并列普通价格与付款、对账单、发票入口；付款在特殊结算窗口维护。随母订单结算的项目按继承后的实际模式判断。',
   '进入特殊结算后，在特殊结算及特殊结算发票页签维护各自内容。页面顶部用于查看多个项目的统一管理入口仍保留，不受单行模式互斥影响。',
  ]},
  {id:'statement-customer-project-invoice',group:'对账与开票',title:'在对账单的客户项目行直接打开发票',images:[shot('statement-invoice-entry-translation','笔译客户项目：右侧操作列发票按钮'),shot('statement-invoice-window-translation','笔译对应项目的发票开具窗口'),shot('statement-invoice-entry-interpretation','口译客户项目：价格与付款旁的发票按钮'),shot('statement-invoice-window-interpretation','口译对应项目的开票窗口'),shot('statement-invoice-entry-annotation','标注客户项目发票入口'),shot('statement-invoice-window-annotation','标注对应项目的开票窗口'),shot('statement-invoice-entry-recruitment','招聘客户项目发票入口'),shot('statement-invoice-window-recruitment','招聘对应项目的开票窗口')],steps:[
@@ -31,6 +33,6 @@ export const dec08FinanceHelp=[
   '不同薪资类型分成不同的行，显示本组入职人数、月薪×倍数或年薪×倍数、对应每人单价及小计。Excel、PDF和预览使用同一分行数据；跨货币不直接相加。',
   '修改候选人薪资或计费类型后先保存并核对；已经生成且保留快照的单据，应重新生成后再核对新分组，历史版本保留原生成内容。',
  ]},
- {id:'business-finance-tax-total-column',group:'财务主表',title:'标注、招聘的单价、总价与价格窗口同步',images:[shot('finance-price-edit-annotation','标注价格与付款：编辑含税／不含税单价'),shot('finance-price-main-annotation','标注主表读取保存后的税价与总价'),shot('finance-price-edit-recruitment','招聘固定金额：编辑单价与人数'),shot('finance-price-main-recruitment','招聘主表显示对应单价及总价')],paragraphs:['标注、招聘财务主表的含税／不含税总价列只展示相应总价，不再重复展示单价。单价仍在客户单价细化、编辑单价／工作量和价格与付款窗口查看维护。字段设置及该列筛选名称同步更新。主表单价细化采用实际保存的税价，编辑窗口保存后刷新主表；再次打开窗口读取同一份记录，不能把旧基础价当成已更新税价。']},
+ {id:'business-finance-tax-total-column',group:'财务主表',title:'标注、招聘的单价、总价与价格窗口同步',images:[shot('latest-inline-price-annotation','标注主表直接编辑客户单价'),shot('latest-inline-price-window-annotation','标注价格窗口读取对应税价'),shot('latest-inline-price-recruitment','招聘固定金额明细'),shot('latest-amount-recruitment','招聘总价与项目金额')],paragraphs:['客户单价细化已改名客户单价，主表内直接维护明细；对应数量在工作量统计列填写。主表与价格与付款窗口使用同一收费记录，自动保存完成后同步显示。含税和不含税总价合并为总价／项目金额区域，切换只控制展示，不改变实际计费口径。']},
  {id:'business-invoice-notification-module',group:'开票通知',title:'标注、招聘开票通知按实际项目类型显示',paragraphs:['开票需求发送、收到、开票完成及发票收讫的标题，分别显示口译、标注或招聘，不再把标注／招聘统称为口译。打开通知后仍核对客户、账单月份、订单及处理内容。','旧通知按关联需求的实际模块修正展示，不因此重写历史通知或重复发送开票需求。']},
 ]

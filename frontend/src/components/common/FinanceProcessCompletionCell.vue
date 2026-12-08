@@ -3,7 +3,7 @@
     <template #reference><el-button link type="warning" :aria-label="`查看${row.order_no}未填写${label}的子订单`">{{missing.length}} 个子订单未填写</el-button></template>
     <div class="missing-process-orders"><el-table :data="missing" border size="small"><el-table-column prop="order_no" label="子订单号" min-width="170"/><el-table-column prop="project_name" label="项目名称" min-width="230"/><el-table-column label="操作" width="140"><template #default="{row:child}"><FinanceProcessWorkloadEditor v-if="module==='translation'&&field==='workload'" :row="child"/><el-button v-else link type="primary" @click="emit('price',child)">填写{{label}}</el-button></template></el-table-column></el-table></div>
   </el-popover>
-  <FinanceProcessWorkloadEditor v-else-if="module==='translation'&&field==='workload'&&!row.children.length" :row="row" :label="isFilled?'已填写':'未填写'"/><el-button v-else link :type="isFilled?'primary':'warning'" @click="emit('price',row)">{{display}}</el-button>
+  <FinanceProcessWorkloadEditor v-else-if="module==='translation'&&field==='workload'&&!row.children?.length" :row="row" :label="isFilled?'已填写':'未填写'"/><el-button v-else link :type="isFilled?'primary':'warning'" @click="emit('price',row)">{{display}}</el-button>
 </template>
 <script setup>
 import {computed} from 'vue'

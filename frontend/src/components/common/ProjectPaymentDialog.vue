@@ -148,17 +148,12 @@
           </el-table-column>
           <el-table-column v-if="activeTab!=='invoice'" label="付款状态" min-width="175"><template #default="{row}">{{ledgerOnly&&row.ledgerPaymentLabel?row.ledgerPaymentLabel:paymentStatusLabel(row)}}</template></el-table-column>
           <el-table-column v-if="activeTab!=='invoice'" :label="ledgerOnly?'客户实际付款（各期累计）':'已付金额'" min-width="180"><template #default="{row}">{{ledgerOnly?formatTotals(row.ledgerReceivedTotals):row.paymentActualTotal==null?'未登记金额':`${row.paymentCurrency||'CNY'} ${row.paymentActualTotal}`}}</template></el-table-column>
-          <el-table-column v-if="ledgerOnly" label="金额／项目计费金额" min-width="260"><template #default="{row}"><div>不含税 {{formatTotals(row.totalsExclTax)}}</div><div>含税 {{formatTotals(row.totalsInclTax)}}</div><strong>项目计费金额 {{formatTotals(row.ledgerAmounts)}}</strong><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="金额／项目计费金额" min-width="260"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.ledgerAmounts"/><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="付款差额（累计实付－应付）" min-width="235"><template #default="{row}">{{formatTotals(row.ledgerPaymentDifference)}}<small v-if="row.ledgerPending"> · 应付金额待补，差额待核实</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="返点" width="130"><template #default="{row}"><LedgerRebate :row="row" :can-write="canWrite" @saved="value=>row.ledgerRebate=value" /></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="说明" min-width="280"><template #default="{row}"><FinanceNotesList :rows="row.ledgerNotes||[row]" module="translation" /></template></el-table-column><el-table-column v-if="ledgerOnly" label="毛利率" width="115"><template #default><span title="后续开发，暂不计算">待开发</span></template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='collection'" label="客户付款账期" min-width="265"><template #default="{row}"><template v-if="row.clientId"><el-select :model-value="paymentTermOptions.includes(termValue(row))?termValue(row):''" placeholder="选择付款账期" :disabled="!canWrite||termsSaving.has(row.clientId)" @change="value=>setTerm(row,value,true)"><el-option v-for="value in paymentTermOptions" :key="value" :value="value" :label="value" /></el-select><el-input :model-value="termValue(row)" :disabled="!canWrite||termsSaving.has(row.clientId)" placeholder="可自由填写付款账期" maxlength="300" @update:model-value="value=>setTerm(row,value,false)" @blur="saveTerm(row)" @keyup.enter="saveTerm(row)" /></template><span v-else>未关联客户</span></template></el-table-column>
-          <el-table-column v-if="!ledgerOnly" label="不含税总价" min-width="175">
-            <template #default="{row}">{{formatPaymentTotals(row.totalsExclTax, row.adjustedTotalsExclTax, row.billingCurrencies.excl_tax)}}<OrderPriceDetails :order="row" side="excl" /></template>
-          </el-table-column>
-          <el-table-column v-if="!ledgerOnly" label="含税总价" min-width="175">
-            <template #default="{row}">{{formatPaymentTotals(row.totalsInclTax, row.adjustedTotalsInclTax, row.billingCurrencies.incl_tax)}}<OrderPriceDetails :order="row" side="incl" /></template>
-          </el-table-column>
+          <el-table-column v-if="!ledgerOnly" label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatPaymentTotals(row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'],row.billingCurrencies[basis==='incl'?'incl_tax':'excl_tax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
           <el-table-column label="操作" :width="embedded?210:activeTab==='invoice'&&scopeOrder?160:120" fixed="right">
             <template #default="{row}">
               <div v-if="activeTab==='invoice'" class="invoice-row-actions">
@@ -206,6 +201,7 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import '@/styles/financeLedger.css'

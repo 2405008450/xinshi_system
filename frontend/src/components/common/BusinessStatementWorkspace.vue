@@ -21,7 +21,7 @@
           <el-collapse v-model="expanded">
             <el-collapse-item v-for="group in groups.filter(group=>group.required===required)" :key="group.key" :name="group.key">
               <template #title><div class="statement-client-title" :draggable="canWrite&&!special" @dragstart="startDrag($event,group)"><strong>{{group.name}}</strong><span v-if="group.month">{{group.month}}</span><el-tag size="small" :type="group.progress==='generated'?'success':'info'">{{progressLabel(group.progress)}}</el-tag><small>{{group.items.length}} 个项目 · 客户经理：{{group.managers.join('、')||'未分配'}}</small></div></template>
-              <div class="statement-client-actions"><span>项目金额：{{money(group.amounts)}}</span></div>
+              <div class="statement-client-actions"><el-button v-if="special" @click="emit('invoice',{id:group.clientId,name:group.name,month:group.month||filters.months[0]})">发票</el-button><span>项目金额：{{money(group.amounts)}}</span></div>
               <template v-if="expanded.includes(group.key)"><section v-for="scope in statementScopes(group)" :key="scope.id+':'+scope.settlement_mode" class="statement-inline-scope"><h4 v-if="statementScopes(group).length>1">{{modes[scope.settlement_mode]}}<template v-if="scope.settlement_mode==='individual'"> · {{scope.order_no}}</template></h4><StatementDetail :model-value="true" embedded :module="module" :project-id="scope.id" :projects="group.items" :query="query" :initial-project-statuses="filters.statuses" :initial-mode="special?'special':scope.settlement_mode" :initial-months="group.month?[group.month]:filters.months" @saved="saved" @payment-state="value=>{paymentStates[group.key]=value;emitPaymentState()}"><template #client-actions><el-button v-if="!special&&canWrite" link :disabled="saving" @click="moveClient(group,!required)">{{required?'移至无需对账单':'移至需对账单'}}</el-button></template></StatementDetail></section></template>
             </el-collapse-item>
           </el-collapse>
@@ -57,7 +57,7 @@ import FinanceManagerNameSelect from './FinanceManagerNameSelect.vue'
 import FinanceNoteCell from './FinanceNoteCell.vue'
 const StatementDetail=defineAsyncComponent(()=>import('./InterpretationStatementDialog.vue'))
 const props=defineProps({modelValue:Boolean,module:{type:String,required:true},query:{type:Object,default:()=>({})},initialMode:String,embedded:Boolean})
-const emit=defineEmits(['update:modelValue','saved','payment-state'])
+const emit=defineEmits(['update:modelValue','saved','payment-state','invoice'])
 const body=ref(),rows=ref([]),documents=ref([]),progressReady=ref(false),loading=ref(false),saving=ref(false),error=ref(''),expanded=ref([]),target=ref(null),targetMonths=ref([])
 const progressLoading=ref(false),progressError=ref('')
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户',special=computed(()=>props.initialMode==='special')

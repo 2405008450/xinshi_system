@@ -3,11 +3,11 @@
   <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="特殊结算" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><el-button @mousedown.stop @click="managerPickerVisible=true">客户经理：{{managerLabel}}</el-button></template></DialogFieldSearchHeader></template>
   <div ref="body">
    <el-tabs v-model="activeTab" :before-leave="allowLeave"><el-tab-pane label="特殊结算" name="settlement"/><el-tab-pane label="特殊结算发票" name="invoice"/></el-tabs>
-   <SpecialStatementInvoices v-if="activeTab==='invoice'" ref="invoiceWorkspace" :module="module" :invoice-client-id="clientId" :initial-month="resolvedMonths[0]" :manager-query="appliedQuery" @saved="emit('saved')"/>
+   <SpecialStatementInvoices v-if="activeTab==='invoice'" ref="invoiceWorkspace" :module="module" :invoice-client-id="invoiceClient?.id||clientId" :initial-month="invoiceClient?.month||resolvedMonths[0]" :manager-query="appliedQuery" @saved="emit('saved')"/>
    <template v-else>
-    <div class="special-heading"><strong>特殊结算管理</strong><el-dropdown trigger="click" @command="reload"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">刷新特殊结算记录</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
+    <div v-if="projectId&&clientId" style="display:flex;justify-content:flex-end"><el-button @click="openClientInvoice({id:clientId,month:resolvedMonths[0]})">发票</el-button></div><div class="special-heading"><strong>特殊结算管理</strong><el-dropdown trigger="click" @command="reload"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">刷新特殊结算记录</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
     <StatementDetail v-if="projectId" ref="statementDetail" :key="reloadKey" :model-value="true" embedded :module="module" :project-id="projectId" :projects="projects" :query="appliedQuery" initial-mode="special" :initial-months="resolvedMonths" :focus-board-id="focusBoardId" @loaded="loadedClientId=$event.client_id" @saved="emit('saved')" @payment-state="paymentState=$event"/>
-    <BusinessStatementWorkspace v-else :key="reloadKey" embedded :model-value="true" :module="module" :query="appliedQuery" initial-mode="special" @saved="emit('saved')" @payment-state="paymentState=$event"/>
+    <BusinessStatementWorkspace @invoice="openClientInvoice" v-else :key="reloadKey" embedded :model-value="true" :module="module" :query="appliedQuery" initial-mode="special" @saved="emit('saved')" @payment-state="paymentState=$event"/>
    </template>
   </div>
   <template #footer><el-button @click="close">关闭</el-button></template>
@@ -19,7 +19,7 @@
  </DraggableFormDialog>
 </template>
 <script setup>
-import {computed,defineAsyncComponent,ref} from 'vue'
+import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
@@ -31,6 +31,9 @@ const StatementDetail=defineAsyncComponent(()=>import('./InterpretationStatement
 const BusinessStatementWorkspace=defineAsyncComponent(()=>import('./BusinessStatementWorkspace.vue'))
 const props=defineProps({modelValue:Boolean,module:{type:String,default:'interpretation'},projectId:String,projects:{type:Array,default:()=>[]},query:{type:Object,default:()=>({})},initialMonths:{type:Array,default:()=>[]},focusBoardId:String})
 const emit=defineEmits(['update:modelValue','saved'])
+const invoiceClient=ref(null)
+watch(()=>props.modelValue,visible=>{if(visible){invoiceClient.value=null;activeTab.value='settlement'}})
+async function openClientInvoice(client){if(!await allowLeave())return;invoiceClient.value=client;activeTab.value='invoice'}
 const body=ref(),activeTab=ref('settlement'),reloadKey=ref(0),invoiceWorkspace=ref(),statementDetail=ref(),loadedClientId=ref(''),paymentState=ref({dirty:false,busy:false}),override=ref(null),people=ref([])
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const resolvedMonths=computed(()=>props.initialMonths.length?props.initialMonths:[props.projects.find(row=>String(row.id)===String(props.projectId))?.billing_month||props.query.month].filter(Boolean))

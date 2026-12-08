@@ -34,9 +34,7 @@
       </el-table-column>
       <el-table-column label="总价" min-width="198">
         <template #default="{ row: order }">
-          <div>不含税 {{ moneyText(order.totals_excl_tax) }}</div>
-          <div>含税 {{ moneyText(order.totals_incl_tax) }}</div>
-          <div>项目计费金额 {{ moneyText(order.billing_totals) }}</div>
+          <FinanceAmountCell :excl="order.totals_excl_tax" :incl="order.totals_incl_tax" :project="order.billing_totals"/>
         </template>
       </el-table-column>
     </el-table>
@@ -44,6 +42,7 @@
 </template>
 
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { getTranslationRevenue } from '@/api/translationRevenue'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'

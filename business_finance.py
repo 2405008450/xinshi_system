@@ -38,6 +38,7 @@ class Price(StrictInput):
 
 
 class Write(StrictInput):
+    quotation: dict | None = Field(default=None,exclude=True)
     additional_fees: ServiceFees | None = None
     workload_counts: ServiceWorkload | None = None
     billing_periods_state: dict | None = Field(default=None,alias='_billing_periods',exclude=True)
@@ -139,8 +140,12 @@ def totals(payload):
     result={}
     for basis,key in [('legacy','totals'),('excl_tax','totals_excl_tax'),('incl_tax','totals_incl_tax')]:
         values={};missing=set()
-        for row in [*payload.get('rates',[]),*fee_rates(payload)]:
-            currency=row['currency'];value=rate_amount(row,basis)
+        for row in [*payload.get('rates',[]),*([] if payload.get('settlement',{}).get('pricing_mode')=='fixed' else fee_rates(payload))]:
+            currency=row['currency']
+            if payload.get('settlement',{}).get('pricing_mode')=='fixed':
+                fixed_value=(row.get('tax_prices') or {}).get('total_'+basis) if basis!='legacy' else None
+                value=Decimal(str(fixed_value)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP) if fixed_value is not None else None
+            else:value=rate_amount(row,basis)
             if value is None:missing.add(currency)
             else:values[currency]=values.get(currency,Decimal(0))+value
         for currency in missing:values.pop(currency,None)
@@ -228,10 +233,14 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
     value['additional_fee_lines']=payload_lines(payload)
     value['additional_fee_pending']=any(line['total'] is None for line in value['additional_fee_lines'])
     if module=='annotation':
+        value['language_items_display']=project.language_items_display
         value['language_directions']=[{'source_language_id':item['source_language_id'],'target_language_id':item['target_language_id'],'label':item['language_display']} for item in source.prices(project) if item['source_language_id'] or item['target_language_id']]
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
-    if module=='recruitment':value['candidate_salaries']=candidates(db,[project.id])[project.id]
+    if module=='recruitment':
+        value['candidate_salaries']=candidates(db,[project.id])[project.id]
+        value['language_directions']=[{'id':str(item.id),'direction_type':item.direction_type,'source_language_id':str(item.source_language_id),'target_language_id':str(item.target_language_id) if item.target_language_id else None,'source_language_label':item.source_language_label,'target_language_label':item.target_language_label,'label':item.label} for item in project.language_directions]
+        value['language_items_display']='；'.join(item.label for item in project.language_directions)
     return value
 
 
@@ -268,12 +277,49 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
         from business_finance_hierarchy import display_roots
         projects=display_roots(db,projects)
     selected=projects[skip:skip+limit];saved=records(db,module,selected)
-    return dict(items=[context(db,module,project,stored=saved[project.id]) for project in selected],total=len(projects))
+    from client_primary_managers import attach_finance_manager_roles
+    items=[context(db,module,project,stored=saved[project.id]) for project in selected]
+    attach_finance_manager_roles(db,items)
+    return dict(items=items,total=len(projects))
 
 
 @router.get('/{module}/project/{uid}')
 def read(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
     return context(db,module,source.owner(db,module,uid))
+
+
+@router.get('/{module}/project/{uid}/merged-settlement')
+def merged_settlement(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
+    """合并结算第二页签的费用参考；收款仍归属有效对账单，避免重复登记。"""
+    import business_finance_source as sources
+    import interpretation_statement_workspace as workspace
+    from statement_periods import periods
+    token=sources.MODULE.set(module)
+    try:
+        project,client,_,_,ws,group,mode=workspace.context(db,uid)
+        if mode not in ('monthly','sub_client','special'):raise HTTPException(422,'当前项目不是合并结算模式')
+        current=context(db,module,project)
+        billing_month=current['billing_month'];period=current['payload']['settlement'].get('period_number')
+        orders=[item for item in workspace.candidates(db,project,client,mode,[]) if
+                item['billing_month']==billing_month and item['payload']['settlement'].get('period_number')==period]
+        amounts={}
+        for field in ('billing_totals','totals_excl_tax','totals_incl_tax'):
+            values={};missing=set()
+            for item in orders:
+                currencies=set(item.get('amount_currencies',[]))|set(item['billing_totals'])|set(item['totals_excl_tax'])|set(item['totals_incl_tax'])
+                for currency in currencies:
+                    value=item[field].get(currency)
+                    if value is None:missing.add(currency)
+                    else:values[currency]=values.get(currency,Decimal(0))+Decimal(str(value))
+            amounts[field]={code:format(value,'.2f') for code,value in values.items() if code not in missing}
+        documents=[{key:board.get(key) for key in ('id','name','number')} for board in ws['boards']
+                   if board['group']==group and board['status']=='active' and (billing_month,period) in periods({},board)]
+        checks=[('quotation_required','报价单需求'),('statement_required','对账单需求'),('invoice_required','发票需求'),('tax_basis','计费口径')]
+        differences=[{'key':key,'label':label} for key,label in checks if len({str(item['payload']['settlement'].get(key)) for item in orders})>1]
+        warnings=[{'id':item['id'],'order_no':item['order_no'],'reason':'缺少计费数量、单价或金额'} for item in orders if not item['billing_totals']]
+        return {**amounts,'orders':orders,'documents':documents,'revision':ws['revision'],'month':billing_month,'mode':mode,
+                'pending':bool(warnings),'warnings':warnings,'differences':differences,'tax_basis':orders[0]['payload']['settlement'].get('tax_basis') if orders else None}
+    finally:sources.MODULE.reset(token)
 
 
 @router.put('/{module}/project/{uid}')
@@ -288,6 +334,7 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     if module=='annotation' and data.aggregate_version is not None:
         if context(db,module,project)['aggregate_version']!=data.aggregate_version:raise HTTPException(409,'子订单财务已变化，请重新加载母订单后保存')
     payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
+    if previous.payload.get('quotation') is not None:payload['quotation']=previous.payload['quotation']
     if module=='recruitment':
         from recruitment_candidate_pricing import resolve
         try:payload=resolve(db,project,payload)
@@ -515,3 +562,5 @@ from business_document_workspace import router as document_workspace_router
 router.include_router(document_workspace_router)
 from business_reference_prices import install as install_reference_prices
 install_reference_prices(router)
+from business_quotations import install as install_quotations
+install_quotations(router)

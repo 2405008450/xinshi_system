@@ -60,7 +60,7 @@ def billing_root(db,project):
         visited.add(project.id)
         loaded=db.info.get('revenue_annotation_hierarchy')
         parent=loaded['entities'].get(project.parent_project_id) if loaded else db.get(AnnotationProject,project.parent_project_id)
-        if not parent or party(parent)!=party(project) or stored_record(db,parent.id).payload.get('aggregate_children') is False:break
+        if not parent or party(parent)!=party(project) or (stored_record(db,parent.id).payload.get('aggregate_children') is False or stored_record(db,parent.id).payload.get('settlement',{}).get('pricing_mode')=='fixed'):break
         project=parent
     return project
 
@@ -90,7 +90,7 @@ def attach(db,project,value,ancestors):
     root=billing_root(db,project)
     value.update(parent_project_id=str(project.parent_project_id) if project.parent_project_id else None,
                  billing_root_id=str(root.id),billed_by_parent=root.id!=project.id,
-                 children=values,has_children=bool(values),price_aggregate=bool(values) and value['payload'].get('aggregate_children') is not False)
+                 children=values,has_children=bool(values),price_aggregate=bool(values) and value['payload'].get('aggregate_children') is not False and value['payload'].get('settlement',{}).get('pricing_mode')!='fixed')
     value['effective_settlement_mode']=stored_record(db,root.id).payload['settlement']['payment_method'] if root.id!=project.id else value['settlement_mode']
     root_payload=stored_record(db,root.id).payload if root.id!=project.id else value['payload']
     value['effective_period_number']=root_payload['settlement'].get('period_number')

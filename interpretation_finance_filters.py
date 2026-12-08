@@ -8,7 +8,7 @@ from typing import Literal
 from search_matching import matches_keywords
 
 TEXT_FIELDS = {'order_no', 'project_name', 'client_short_name', 'directions',
-               'workload', 'rates', 'billing_month', 'explanation'}
+               'workload', 'rates', 'billing_month', 'explanation','manager_roles'}
 ENUM_FIELDS = {
     'project_status': {'initial_follow_up', 'deal_pending_execution', 'in_progress', 'cancelled', 'partially_cancelled', 'ended', 'settled'},
     'pricing_mode': {'time', 'fixed'},

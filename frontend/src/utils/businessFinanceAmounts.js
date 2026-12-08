@@ -7,7 +7,8 @@ const adjustmentPrefix={legacy:'legacy',excl_tax:'excl',incl_tax:'incl'}
 
 export function businessAmounts(model,basis='legacy',aggregate=null,adjust=true){
   const totals={},missing=new Set(),key=amountKey[basis]
-  if(aggregate){
+  const fixed=model.settlement?.pricing_mode==='fixed'
+  if(aggregate&&!fixed){
     for(const child of aggregate){
       const currencies=child.amount_currencies||(child.payload.rates||[]).map(row=>row.currency)
       for(const code of currencies)if(child[key]?.[code]==null)missing.add(code)
@@ -20,16 +21,16 @@ export function businessAmounts(model,basis='legacy',aggregate=null,adjust=true)
       const tax=row.taxPrices||{},suffix=basis==='incl_tax'?'InclTax':'ExclTax'
       let manual=basis==='legacy'?null:tax['total'+suffix]
       let unit=basis==='legacy'?row.amount:tax['unitPrice'+suffix]
-      if(model.salary_pricing){
+      if(model.salary_pricing&&!fixed){
         manual=null
         unit=basis==='legacy'||basis===(model.settlement?.tax_basis||'legacy')?salaryUnit(row,model):undefined
       }
-      const cents=quotationLineCents({quantity:manual!=null?1:row.quantity,unit_price:manual??unit},6)
+      const cents=quotationLineCents({quantity:fixed?1:manual!=null?1:row.quantity,unit_price:fixed?manual:manual??unit},6)
       if(cents==null)missing.add(row.currency)
       else totals[row.currency]=(totals[row.currency]||0n)+cents
     }
   }
-  for(const row of additionalFeeRates(model)){
+  for(const row of fixed?[]:additionalFeeRates(model)){
     const unit=basis==='legacy'?row.amount:row.taxPrices?.[basis==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax']
     const value=quotationLineCents({quantity:row.quantity,unit_price:unit},6)
     if(value==null)missing.add(row.currency);else totals[row.currency]=(totals[row.currency]||0n)+value

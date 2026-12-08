@@ -13,9 +13,7 @@
         <el-table-column label="是否需发票" width="110">
           <template #default="{row}">{{ documentRequirementLabel(special?row.specialInvoiceRequired:invoiceRequirement(row)) }}</template>
         </el-table-column>
-        <el-table-column v-for="side in amountColumns" :key="side.total" :label="side.label" min-width="135">
-          <template #default="{row}">{{ formatTotals(row[side.total], row[side.adjusted]) }}<OrderPriceDetails :order="row" :side="side.kind" /></template>
-        </el-table-column>
+        <el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{basis}"><ReadonlyField :model-value="formatTotals(row[basis==='incl'?'totalsInclTax':'totalsExclTax'],row[basis==='incl'?'adjustedTotalsInclTax':'adjustedTotalsExclTax'])" source="auto"/><OrderPriceDetails :order="row" :side="basis"/></template></FinanceAmountCell></template></el-table-column>
         <el-table-column v-if="allowOpen||allowStatement" label="操作" :width="allowStatement?150:100">
           <template #default="{row}">
             <el-button v-if="allowOpen&&!row.fixedPricingFrom" link type="primary" @click="emit('invoice',row)">开具</el-button>
@@ -31,6 +29,7 @@
 </template>
 
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getCustomerFinanceProject } from '@/api/translationCustomerFinance'
 import { documentRequirementLabel, invoiceRequirement } from '@/utils/documentRequirements'

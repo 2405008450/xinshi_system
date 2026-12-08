@@ -1,5 +1,5 @@
 <template>
-  <section class="sub-client-finance-preferences" v-loading="loading">
+  <section v-if="subClientId" class="sub-client-finance-preferences" v-loading="loading">
     <div class="sub-client-settlement-heading">
       <h4>子客户结算设置 <small v-if="settings">{{ settings.sub_client_name }} · {{ settings.sub_client_code }}</small></h4>
       <div v-if="month" class="sub-client-settlement-party" data-dialog-field-search-label="账期结算对象">

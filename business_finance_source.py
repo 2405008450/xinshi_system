@@ -66,7 +66,11 @@ def lines(project,payload,basis):
     context=business.context(db,MODULE.get(),project,payload)
     def collect(entity,value,root):
         rows=[]
-        if value.get('price_aggregate'):
+        fixed=value['payload'].get('settlement',{}).get('pricing_mode')=='fixed'
+        if fixed:
+            for code,total in value['adjusted_totals' if basis=='legacy' else 'totals_'+basis].items():
+                rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:fixed:{code}',order_no=entity.order_no,project_name=(getattr(entity,'position_title',None) or entity.project_name),received_date=None,language_pair='固定收费',quantity=None,basis='固定收费',unit_price=None,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=code,subtotal=total,remarks=value['payload']['settlement'].get('customer_explanation','')))
+        elif value.get('price_aggregate'):
             for child in value['children']:
                 if child.get('billing_root_id')!=value.get('billing_root_id'):continue
                 target=db.get(model(),UUID(child['id']))
@@ -89,7 +93,7 @@ def lines(project,payload,basis):
                 amount=business.rate_amount(item,basis)
                 rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:{index}',order_no=entity.order_no,customer_order_no=getattr(entity,'customer_order_no','') or '',project_name=(getattr(entity,'position_title',None) or entity.project_name) if MODULE.get()=='recruitment' else entity.project_name,received_date=None,language_pair=label,quantity=item.get('quantity'),basis=pricing_basis,unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))
         from additional_service_fees import fee_rates
-        for index,item in enumerate(fee_rates(value['payload'])):
+        for index,item in enumerate([] if fixed else fee_rates(value['payload'])):
             amount=business.rate_amount(item,basis)
             unit=item['amount'] if basis=='legacy' else (item.get('tax_prices') or {}).get('unit_price_'+basis)
             rows.append(dict(root_id=root,task_id=str(entity.id),source_project_id=str(entity.id),line_id=f'{entity.id}:service:{index}',order_no=entity.order_no,project_name=entity.project_name,received_date=None,language_pair=item['direction'],quantity=item.get('quantity'),basis='页' if item['unit']=='pages' else '份',unit_price=unit,unit_label={'legacy':'税口径未确认','incl_tax':'含税','excl_tax':'不含税'}[basis],currency=item['currency'],subtotal=format(amount,'.2f') if amount is not None else None,remarks=value['payload']['settlement'].get('customer_explanation','')))

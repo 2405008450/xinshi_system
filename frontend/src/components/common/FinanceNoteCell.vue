@@ -3,7 +3,7 @@
     <el-select v-model="selected" size="small" :aria-label="`${row.order_no||row.orderNo||row.project_name||row.projectName||'项目'} 说明类型`" style="width:130px">
       <el-option v-for="(label,key) in financeNoteKinds" :key="key" :value="key" :label="label" />
     </el-select>
-    <InlineTextField :model-value="financeNoteValue(row,selected)" :label="financeNoteKinds[selected]" :editable="editable" :disabled="disabled" multiline :maxlength="5000" :empty-as-null="false" :save-field="value=>saveField(selected,value)" @saved="$emit('saved',$event)" @conflict="$emit('conflict',$event)" />
+    <InlineTextField :model-value="financeNoteValue(row,selected)" :label="financeNoteKinds[selected]" :editable="editable" :disabled="disabled" multiline collapse-screenshot-hint :maxlength="5000" :empty-as-null="false" :save-field="value=>saveField(selected,value)" @saved="$emit('saved',$event)" @conflict="$emit('conflict',$event)" />
   </div>
 </template>
 <script setup>

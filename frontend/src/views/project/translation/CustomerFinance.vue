@@ -10,7 +10,7 @@
             <el-button @click="quotationVisible=true">报价单</el-button>
             <el-button @click="openStandardStatement()">对账单</el-button>
             <el-button @click="openStatementVariant('backup')">对账单（备份）</el-button>
-            <el-button @click="openPaymentManagement">开具</el-button>
+            <el-button @click="openPaymentManagement">发票</el-button>
             <el-button @click="openStatementVariant('special')">特殊结算</el-button>
             <el-button @click="ledgerVisible=true">查账追账</el-button>
             <TableColumnSettings v-model="selectedKeys" settings-key="translation-customer-finance" :columns="columns" @reset="resetColumns" />
@@ -63,11 +63,17 @@
         </el-form-item>
         <el-form-item label="选择客户"><FinanceCustomerMultiSelect v-model="filters.selectedClientIds" :options="customerChoices.clients" :loading="customerChoicesLoading" @change="search" /></el-form-item>
         <el-form-item label="选择子客户"><FinanceCustomerMultiSelect v-model="filters.selectedSubClientIds" :options="customerChoices.subClients" :loading="customerChoicesLoading" placeholder="选择当前筛选结果中的子客户（可多选）" @change="search" /></el-form-item>
-        <el-form-item label="工作量统计"><el-checkbox v-model="filters.missingWordCount" @change="search">我司、客户统计均未填写</el-checkbox></el-form-item><el-form-item label="单价"><el-checkbox v-model="filters.missingUnitPrice" @change="search">未填写单价（固定收费除外）</el-checkbox></el-form-item><el-form-item label="总价"><el-select v-model="filters.missingTotal" clearable placeholder="全部" @change="search"><el-option label="不含税总价为空" value="excl" /><el-option label="含税总价为空" value="incl" /><el-option label="两种总价均为空" value="both" /><el-option label="任一种总价为空" value="either" /><el-option label="固定收费金额为空" value="fixed" /></el-select></el-form-item><CollapsibleHint><p class="finance-help">按母订单汇总结果筛选；零值视为已填写，预统计不视为我司或客户统计。</p></CollapsibleHint></AdvancedFilterPopover></el-form-item>
+        <el-form-item label="工作量统计"><el-checkbox v-model="filters.missingWordCount" @change="search">我司、客户统计均未填写</el-checkbox></el-form-item><el-form-item label="客户单价"><el-checkbox v-model="filters.missingUnitPrice" @change="search">未填写单价（固定收费除外）</el-checkbox></el-form-item><el-form-item label="总价"><el-select v-model="filters.missingTotal" clearable placeholder="全部" @change="search"><el-option label="不含税总价为空" value="excl" /><el-option label="含税总价为空" value="incl" /><el-option label="两种总价均为空" value="both" /><el-option label="任一种总价为空" value="either" /><el-option label="固定收费金额为空" value="fixed" /></el-select></el-form-item><CollapsibleHint><p class="finance-help">按母订单汇总结果筛选；零值视为已填写，预统计不视为我司或客户统计。</p></CollapsibleHint></AdvancedFilterPopover></el-form-item>
     </AppForm>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <div v-if="managerDraftScope!=='all'" class="manager-basis-choice"><el-radio-group data-auto-draft="off" v-model="managerDraftBasis"><el-radio value="customer">按客户主负责人（含登记给他人的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group></div>
+      <div v-if="managerDraftScope!=='all'" class="manager-basis-choice"><el-radio-group data-auto-draft="off" v-model="managerDraftBasis"><el-radio value="customer">按客户主负责人（含非客户主负责人登记的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group></div>
+      <div v-if="managerDraftScope!=='all'" class="manager-basis-help">
+        <p>主表“客户经理/项目登记经理”列中，<strong>客户经理就是客户主负责人</strong>；项目登记经理是订单原登记的客户经理，按角色分别展示。</p>
+        <p><strong>项目登记经理</strong>是订单中登记的客户经理；<strong>客户主负责人</strong>是客户档案中设置的主负责客户经理，两者可以是同一人，也可以不同。</p>
+        <p><strong>非客户主负责人</strong>指未列入该客户主负责人名单的项目登记经理，是相对于该客户的关系，并非独立的人员角色。</p>
+        <p>例如：甲主负责客户A，项目登记经理是乙，且乙不在客户A的主负责人名单中。按客户主负责人筛选甲时仍包含该项目；仅按项目登记经理筛选时，该项目归入乙。</p>
+      </div>
       <CustomerDepartmentManagerSelect scope-key="translation.main" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <CollapsibleHint><p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
@@ -153,7 +159,6 @@
               <span>发票</span><el-select :model-value="row.invoiceRequired==null?'unknown':row.invoiceRequired?'yes':'no'" :disabled="!canWrite||savingTableDocuments.has(row.rootId)" @change="value=>changeSpecialSettlement(row,{invoice_required:value==='yes'})"><el-option label="需" value="yes" /><el-option label="无需" value="no" /><el-option v-if="row.invoiceRequired==null" label="待判断" value="unknown" disabled /></el-select>
             </div>
             <template v-if="!statementClientView">
-              <el-button v-if="row.statementRequired && row.clientId" link type="primary" @click="openPaymentProjects(row,'statement')">对账单项目</el-button>
               <div class="finance-document-flag finance-document-flag--invoice">
                 <span>发票：</span>
                 <el-select v-if="canWrite&&row.id===row.rootId" :model-value="(usesSubClientDocumentSettings(row)?row.subClientInvoiceRequired:row.invoiceRequirementOverride) ?? 'auto'" size="small"
@@ -169,7 +174,8 @@
               <el-button v-if="row.clientId&&row.id===row.rootId" link type="primary" @click="openCustomerFinanceSettings('settings',row.clientId)">客户单据设置</el-button>
             </template>
           </div>
-          <CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
+          <FinanceAmountCell v-else-if="column.key==='totalPrice'" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
+          <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
           <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
         </WordCountMatrixPopover>
           <div v-else-if="column.key==='languagePair'" class="finance-language-directions">
@@ -195,7 +201,7 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-if="statementClientView" label="操作" width="90" align="center" fixed="right"><template #default="{row}"><el-button v-if="!row._clientGroup" link type="primary" @click="openStatementProjectInvoice(row)">发票</el-button></template></el-table-column>
+      <el-table-column v-if="statementClientView&&!specialSettlementView" label="操作" width="90" align="center" fixed="right"><template #default="{row}"><el-button v-if="!row._clientGroup" link type="primary" @click="openStatementProjectInvoice(row)">发票</el-button></template></el-table-column>
       <el-table-column v-if="!statementClientView" label="操作" width="68" align="center" fixed="right">
         <template #default="{row}">
           <ProjectListRowActions v-if="!row._clientGroup" :editable="false" :show-start-request="false"
@@ -214,19 +220,14 @@
         <CustomerStatementPaper :statement="presentStatementPreview(preview)" />
       </div>
     </section>
-    <SpecialSettlementPayment v-if="specialSettlementView" :client-id="String(clientId)" :month="initialMonth"
+    <SpecialSettlementPayment v-if="specialSettlementView&&!hideSpecialPayment" :client-id="String(clientId)" :month="initialMonth"
       :period-number="periodNumber" :original-totals="subtotals[0]" @saved="emit('special-payment-saved')" />
     <details v-if="!statementClientView" class="client-subtotals">
       <summary>客户金额小计 <small>当前筛选条件下的全部匹配母订单；不重复累加下级订单</small></summary>
       <el-table :data="subtotalPageRows" border row-key="clientId" empty-text="暂无客户金额">
         <el-table-column prop="clientName" label="客户" min-width="180" />
         <el-table-column prop="projectCount" label="母订单数" width="110" />
-        <el-table-column label="不含税总价小计" min-width="180">
-          <template #default="{row}"><span class="finance-cell">{{formatAmounts(row.totalsExclTax)}}</span></template>
-        </el-table-column>
-        <el-table-column label="含税总价小计" min-width="180">
-          <template #default="{row}"><span class="finance-cell">{{formatAmounts(row.totalsInclTax)}}</span></template>
-        </el-table-column>
+        <el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
         <el-table-column label="统计情况" min-width="180">
           <template #default="{row}">{{row.incomplete?'部分订单缺少数量或单价，当前为已计算金额小计':'完整'}}</template>
         </el-table-column>
@@ -278,8 +279,14 @@
                 <el-button link type="primary" @click="openCustomerFinanceSettings('settings')">{{editor.customerDocumentSources?.paymentMethod && !changedPaymentMethod()?'来自客户管理 → 财务信息 → 笔译 → 对账单设置':'查看客户结算模式设置'}}</el-button>
                 <el-tag v-if="editor.customerDocumentSources?.paymentMethod && !changedPaymentMethod()" size="small" type="info">已从客户管理带入</el-tag>
               </div>
-            </section>
-            <section class="finance-pricing-region" data-dialog-field-search-group>
+                          <el-form-item label="账单月份">
+                <div class="finance-billing-period">
+                  <ReadonlyField :model-value="billingPeriodLabel(editor)" source="auto" />
+                  <el-button v-if="canWrite && editor.rootId && editor.clientId && !localTarget" @click="billingPeriodVisible=true">调整账期</el-button>
+                </div>
+                <small>按母订单设置，适用于各级子订单。</small>
+              </el-form-item>
+            <section class="finance-pricing-controls" data-dialog-field-search-group>
               <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{regionTitle('计价方式')}}</h3>
               <el-form-item data-dialog-field-search-label="计价方式">
                 <el-radio-group aria-label="计价方式" :model-value="editor.priceAggregate ? 'aggregate' : editor.pricingMode" :disabled="pricingModeSwitching||!!editor.fixedPricingFrom" @update:model-value="changePricingMode">
@@ -290,6 +297,8 @@
                 <small v-if="editor.fixedPricingFrom">随上级订单 {{editor.fixedPricingFrom}} 固定收费</small>
               </el-form-item>
             </section>
+            </section>
+
             <section class="finance-pricing-region" data-dialog-field-search-group>
               <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{regionTitle('客户结算设置')}}</h3>
               <TranslationFinanceSubject v-if="editor.rootId&&!localTarget&&editor.paymentMethod!=='special'" :project-id="String(editor.rootId)" :disabled="!canWrite||saving" />
@@ -310,13 +319,7 @@
                   </div>
                 </template>
               </SubClientFinancePreferences>
-              <el-form-item label="账单月份">
-                <div class="finance-billing-period">
-                  <ReadonlyField :model-value="billingPeriodLabel(editor)" source="auto" />
-                  <el-button v-if="canWrite && editor.rootId && editor.clientId && !localTarget" @click="billingPeriodVisible=true">调整账期</el-button>
-                </div>
-                <small>按母订单设置，适用于各级子订单。</small>
-              </el-form-item>
+
             </section>
           </div>
             <details :key="`additional-fees:${editor.id}:${editorVisible}`" class="translation-additional-fees" data-dialog-field-search-group data-dialog-field-search-group-title="整理与排版费用">
@@ -359,7 +362,7 @@
                     <span v-else>{{billingTaxLabel(row.tax)}}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="单价" min-width="200">
+                <el-table-column label="客户单价" min-width="200">
                   <template #default="{row}">
                     <span v-if="row.fixedPricingFrom">随上级收费</span>
                     <span v-else-if="row.pricingMode==='fixed'">固定收费</span>
@@ -371,8 +374,7 @@
                     <span v-else class="finance-pricing-review-unit">{{reviewUnitPrice(row)}}</span>
                   </template>
                 </el-table-column>
-                <el-table-column :label="serverDocumentReview ? '拟保存不含税总价' : '已保存不含税总价'" min-width="150"><template #default="{row}">{{formatAmounts(row.totalsExclTax)}}</template></el-table-column>
-                <el-table-column :label="serverDocumentReview ? '拟保存含税总价' : '已保存含税总价'" min-width="150"><template #default="{row}">{{formatAmounts(row.totalsInclTax)}}</template></el-table-column>
+                <el-table-column :label="serverDocumentReview?'拟保存总价／项目金额':'已保存总价／项目金额'" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
                 <el-table-column label="操作" min-width="100">
                   <template #default="{row}">
                     <span v-if="row.id===editor.id">当前订单</span>
@@ -416,12 +418,12 @@
           <section class="finance-settlement-section">
             <div class="finance-settlement-heading"><h4>{{regionTitle(editor.pricingMode==='fixed'?'固定收费':'总价与说明')}}</h4><BillingTaxModeField :model-value="editor.billingTaxMode" :order="editor" :disabled="saving || !!editor.fixedPricingFrom || (editor.subClientId && editor.settlementParty==='client')" @update:model-value="changeEditorBillingTax" /></div>
             <div class="finance-settlement-row" :class="{'finance-settlement-row--fixed':editor.pricingMode==='fixed'}">
-            <div class="finance-settlement-grid" :class="{'finance-settlement-grid--fixed':editor.pricingMode==='fixed'}">
+            <FinanceAmountCell :excl="editor.totalsExclTax" :incl="editor.totalsInclTax" :project="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('billing:')).map(item=>[item.currency,item.amount]))"><template #default="{basis}"><div class="finance-settlement-grid" :class="{'finance-settlement-grid--fixed':editor.pricingMode==='fixed'}">
               <el-form-item v-if="editor.pricingMode==='fixed'" label="货币"><el-select v-model="editor.currency" :disabled="!!editor.fixedPricingFrom"><el-option v-for="currency in ['CNY','USD','HKD','EUR','GBP','JPY']" :key="currency" :value="currency" /></el-select></el-form-item>
-              <el-form-item :label="projectTotalLabel('不含税')" prop="adjustedTotal" :rules="[{validator:(_rule,_value,callback)=>callback(!editor.fixedPricingFrom&&editor.pricingMode==='fixed'&&!isClearedFinanceForm(editor)&&!hasFixedFeeAmount(editor)&&editor.totalAdjustmentExcl==null&&editor.totalAdjustmentIncl==null?new Error('请填写不含税或含税固定收费'):undefined),trigger:'change'}]"><template #label><span class="finance-total-heading" :class="{'finance-total-heading--filled':hasTotalAmount('excl')}">{{projectTotalLabel('不含税')}}<small>{{editor.pricingMode==='fixed'?editor.currency:calculatedCurrency('excl')}}</small></span></template><div class="finance-total-line"><div v-if="editor.pricingMode!=='fixed'" class="finance-calculated-amount"><small>自动计算</small><ReadonlyField :class="{'finance-amount-filled':Object.keys(calculatedTotals.excl.totals).length>0}" :model-value="calculatedTotal('excl')" source="auto" /></div><div v-if="editor.pricingMode!=='fixed' && !localTarget"><small>折扣</small><OrderDiscountField v-model="editor.discountExcl" label="不含税折扣" :disabled="saving" /></div><div class="finance-adjusted-amount"><small v-if="editor.pricingMode!=='fixed'">调整后金额</small><el-input-number v-model="editor.adjustedTotal" :class="{'finance-amount-filled':editor.adjustedTotal!=null&&editor.adjustedTotal!==''}" :disabled="!!editor.fixedPricingFrom || editor.pricingMode!=='fixed' && new Set((editor.prices||[]).map(row=>row.currency)).size>1" :min="0" :precision="2" :controls="false" :placeholder="editor.pricingMode==='fixed'?'请输入不含税固定收费':'选填'" /></div></div></el-form-item>
-              <el-form-item :label="projectTotalLabel('含税')"><template #label><span class="finance-total-heading" :class="{'finance-total-heading--filled':hasTotalAmount('incl')}">{{projectTotalLabel('含税')}}<small>{{editor.pricingMode==='fixed'?editor.currency:calculatedCurrency('incl')}}</small></span></template><div class="finance-total-line"><div v-if="editor.pricingMode!=='fixed'" class="finance-calculated-amount"><small>自动计算</small><ReadonlyField :class="{'finance-amount-filled':Object.keys(calculatedTotals.incl.totals).length>0}" :model-value="calculatedTotal('incl')" source="auto" /></div><div v-if="editor.pricingMode!=='fixed' && !localTarget"><small>折扣</small><OrderDiscountField v-model="editor.discountIncl" label="含税折扣" :disabled="saving" /></div><div class="finance-adjusted-amount"><small v-if="editor.pricingMode!=='fixed'">调整后金额</small><el-input-number v-model="editor.adjustedTotalInclTax" :disabled="!!editor.fixedPricingFrom" :class="{'finance-amount-filled':editor.adjustedTotalInclTax!=null&&editor.adjustedTotalInclTax!==''}" :min="0" :precision="2" :controls="false" :placeholder="editor.pricingMode==='fixed'?'请输入含税固定收费':'选填'" /></div></div></el-form-item>
+              <el-form-item v-show="basis==='excl'" :label="projectTotalLabel('不含税')" prop="adjustedTotal" :rules="[{validator:(_rule,_value,callback)=>callback(!editor.fixedPricingFrom&&editor.pricingMode==='fixed'&&!isClearedFinanceForm(editor)&&!hasFixedFeeAmount(editor)&&editor.totalAdjustmentExcl==null&&editor.totalAdjustmentIncl==null?new Error('请填写不含税或含税固定收费'):undefined),trigger:'change'}]"><template #label><span class="finance-total-heading" :class="{'finance-total-heading--filled':hasTotalAmount('excl')}">{{projectTotalLabel('不含税')}}<small>{{editor.pricingMode==='fixed'?editor.currency:calculatedCurrency('excl')}}</small></span></template><div class="finance-total-line"><div v-if="editor.pricingMode!=='fixed'" class="finance-calculated-amount"><small>自动计算</small><ReadonlyField :class="{'finance-amount-filled':Object.keys(calculatedTotals.excl.totals).length>0}" :model-value="calculatedTotal('excl')" source="auto" /></div><div v-if="editor.pricingMode!=='fixed' && !localTarget"><small>折扣</small><OrderDiscountField v-model="editor.discountExcl" label="不含税折扣" :disabled="saving" /></div><div class="finance-adjusted-amount"><small v-if="editor.pricingMode!=='fixed'">调整后金额</small><el-input-number v-model="editor.adjustedTotal" :class="{'finance-amount-filled':editor.adjustedTotal!=null&&editor.adjustedTotal!==''}" :disabled="!!editor.fixedPricingFrom || editor.pricingMode!=='fixed' && new Set((editor.prices||[]).map(row=>row.currency)).size>1" :min="0" :precision="2" :controls="false" :placeholder="editor.pricingMode==='fixed'?'请输入不含税固定收费':'选填'" /></div></div></el-form-item>
+              <el-form-item v-show="basis==='incl'" :label="projectTotalLabel('含税')"><template #label><span class="finance-total-heading" :class="{'finance-total-heading--filled':hasTotalAmount('incl')}">{{projectTotalLabel('含税')}}<small>{{editor.pricingMode==='fixed'?editor.currency:calculatedCurrency('incl')}}</small></span></template><div class="finance-total-line"><div v-if="editor.pricingMode!=='fixed'" class="finance-calculated-amount"><small>自动计算</small><ReadonlyField :class="{'finance-amount-filled':Object.keys(calculatedTotals.incl.totals).length>0}" :model-value="calculatedTotal('incl')" source="auto" /></div><div v-if="editor.pricingMode!=='fixed' && !localTarget"><small>折扣</small><OrderDiscountField v-model="editor.discountIncl" label="含税折扣" :disabled="saving" /></div><div class="finance-adjusted-amount"><small v-if="editor.pricingMode!=='fixed'">调整后金额</small><el-input-number v-model="editor.adjustedTotalInclTax" :disabled="!!editor.fixedPricingFrom" :class="{'finance-amount-filled':editor.adjustedTotalInclTax!=null&&editor.adjustedTotalInclTax!==''}" :min="0" :precision="2" :controls="false" :placeholder="editor.pricingMode==='fixed'?'请输入含税固定收费':'选填'" /></div></div></el-form-item>
             </div>
-            <div class="finance-notes-grid"><el-form-item label="内部说明"><el-input v-model="editor.explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item><el-form-item label="客户说明"><el-input v-model="editor.customerExplanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item></div>
+            </template></FinanceAmountCell><div class="finance-notes-grid"><el-form-item label="内部说明"><el-input v-model="editor.explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item><el-form-item label="客户说明"><el-input v-model="editor.customerExplanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item></div>
             </div>
           </section>
 
@@ -484,9 +486,7 @@
               </el-alert>
               <div class="finance-merged-summary-row">
                 <div class="finance-settlement-grid finance-payment-totals">
-                  <el-form-item :label="mergedTotalLabel" class="finance-merged-total"><ReadonlyField type="textarea" autosize :model-value="formatAmounts(paymentSummary?.billingTotals)" source="auto" /></el-form-item>
-                  <el-form-item :label="`${paymentSummaryTitle}不含税总价`"><ReadonlyField type="textarea" autosize :model-value="formatAmounts(paymentSummary?.totalsExclTax)" source="auto" /></el-form-item>
-                  <el-form-item :label="`${paymentSummaryTitle}含税总价`"><ReadonlyField type="textarea" autosize :model-value="formatAmounts(paymentSummary?.totalsInclTax)" source="auto" /></el-form-item>
+                  <FinanceAmountCell :excl="paymentSummary?.totalsExclTax" :incl="paymentSummary?.totalsInclTax" :project="paymentSummary?.billingTotals"/>
                 </div>
                 <div class="finance-merged-summary-actions">
                   <el-button :disabled="!editor.rootId || saving" @click="openLinkedPayment">打开发票</el-button>
@@ -543,9 +543,7 @@
                   </template>
                 </template>
               </el-table-column>
-              <el-table-column v-for="column in settlementAmountColumns" :key="column.key" :label="column.label" min-width="130">
-                <template #default="{row}">{{formatAmounts(row[column.key])}}</template>
-              </el-table-column>
+              <el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
               <el-table-column label="付款状态" min-width="105"><template #default="{row}">{{row.id===row.rootId ? paymentStatusLabel(row) : '—'}}</template></el-table-column>
               <el-table-column label="实付金额" min-width="130">
                 <template #default="{row}">{{row.id!==row.rootId||row.paymentStatus==='unpaid'||row.paymentActualTotal==null?'—':`${row.paymentCurrency} ${row.paymentActualTotal}`}}</template>
@@ -591,6 +589,9 @@
 </template>
 
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
+import FinanceManagerRolesCell from '@/components/common/FinanceManagerRolesCell.vue'
+import {financeManagerRoleText} from '@/utils/financeManagerRoles'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
@@ -694,15 +695,26 @@ import {basisLabel,calculateOrderPriceTree,resolveRateQuantity} from '@/utils/tr
 import {newCustomerRate,ratePayload,referenceDraft,defaultRateMetric} from '@/utils/customerTranslationRates'
 
 const columns = [
-  {key:'orderNo',label:'订单号',width:124},{key:'projectName',label:'项目名称',width:240},
-  {key:'clientShortName',label:'客户简称',width:185},{key:'clientManager',label:'客户经理',width:105},{key:'projectStatus',label:'项目状态',width:110},
-  {key:'languagePair',label:'翻译方向',width:136},{key:'wordCount',label:'工作量统计',width:140},
-  {key:'pricingMode',label:'计价方式',width:110},{key:'billingMonth',label:'账单月份',width:96},{key:'unitPrice',label:'单价',width:160},{key:'totalPrice',label:'不含税总价',width:120},{key:'totalInclTax',label:'含税总价',width:120},
-  {key:'paymentMethod',label:'结算模式',width:170},{key:'statementRequired',label:'报价单/对账单',width:148},{key:'explanation',label:'说明',width:150},{key:'paymentStatus',label:'付款状态',width:88},
+  {key:'orderNo',label:'订单号',width:124},
+  {key:'clientShortName',label:'客户简称',width:185},
+  {key:'clientManager',label:'客户经理/项目登记经理',width:230},
+  {key:'projectName',label:'项目名称',width:240},
+  {key:'projectStatus',label:'项目状态',width:110},
+  {key:'languagePair',label:'翻译方向',width:136},
+  {key:'pricingMode',label:'计价方式',width:110},
+  {key:'paymentMethod',label:'结算模式',width:170},
+  {key:'statementRequired',label:'客户单据',width:148},
+  {key:'billingMonth',label:'账单月份',width:96},
+  {key:'unitPrice',label:'客户单价',width:160},
+  {key:'wordCount',label:'工作量统计',width:140},
+  {key:'totalPrice',label:'总价／项目金额',width:230},
+  {key:'explanation',label:'内部/客户说明',width:150},
+  {key:'paymentStatus',label:'付款状态',width:88},
 ]
 const defaultColumnKeys=columns.map(item=>item.key)
 const previousColumnKeys=defaultColumnKeys.filter(key=>!['clientManager','paymentMethod'].includes(key))
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns('translation-customer-finance',columns,defaultColumnKeys,{
+  keyAliases:{totalInclTax:'totalPrice'},
   legacyDefaultKeys:[
     defaultColumnKeys.filter(key=>key!=='paymentMethod'),
     previousColumnKeys,
@@ -718,7 +730,7 @@ function toggleFixedColumn(key){fixedColumns.value=fixedColumns.value.includes(k
 
 const statuses=getProjectStatusOptions('translation'),canWrite=hasPermission('projects:write'),canWriteClients=hasPermission('clients:write')
 const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change','statement-preview-change'])
-const props=defineProps({clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
+const props=defineProps({hideSpecialPayment:Boolean,clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
 const statementTableRef=ref(),statementSelected=ref([]),projectPreview=ref(null),previewLoading=ref(false)
 const statementDisplay=useStatementDisplayOptions('translation',()=>props.clientId)
 const presentStatementPreview=statement=>({...statementPresentation(statement,statementDisplay.clientNameMode,statementDisplay.subClientDisplay),hidden_columns:statementDisplay.hiddenColumns,...statementPrecisionParams('translation',statementDisplay)})
@@ -878,7 +890,7 @@ const headerFilterDefinitions={
     languagePair:{key:'languagePair',label:'翻译方向',type:'select',multiple:false,headerWidth:320,options:()=>directionFilterOptions.value},
   }:{}),
   paymentStatus:{key:'paymentStatus',label:'付款状态',type:'select',multiple:false,options:paymentStatusFilterOptions},
-  statementRequired:{key:'statementRequired',label:props.statementClientView?'对账单':'报价单/对账单',type:'select',allowEmpty:!props.statementClientView,options:()=>[
+  statementRequired:{key:'statementRequired',label:props.statementClientView?'对账单':'客户单据',type:'select',allowEmpty:!props.statementClientView,options:()=>[
     {value:'required',label:'需对账单'},{value:'not_required',label:'无需对账单'},
     ...(props.statementClientView?[{value:'has_statement',label:'已入对账单'},{value:'no_statement',label:'未入对账单'},{value:'has_period',label:'已分账期'},{value:'no_period',label:'未分账期'}]:[]),
     ...(props.statementClientView?statementBoardOptions.value:[]),
@@ -1148,7 +1160,7 @@ function resetSearch(){filters.selectedClientIds=[];filters.selectedSubClientIds
 const formatAmounts=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-'
 const languageDirections=value=>String(value||'').split('；').map(direction=>direction.trim()).filter(Boolean)
 function cell(row,key){
-  if(key==='clientManager')return row.clientManager||'未分配'
+  if(key==='clientManager')return financeManagerRoleText(row)
   if(key==='paymentStatus')return paymentStatusLabel(row)
   if(key==='pricingMode')return row.priceAggregate?'子订单汇总':row.pricingMode==='fixed'?'固定收费':'工作量'
   if(key==='projectName')return row.sourceFileName||row.projectName||'-'
@@ -2463,7 +2475,7 @@ let preservePreviewRefresh=false
 watch(rows,(value,old)=>{if(!preservePreviewRefresh&&JSON.stringify(value)!==JSON.stringify(old))projectPreview.value=null},{flush:'sync'})
 watch([statementSelected,rows],()=>{if(props.statementClientView)emit('statement-selection-change')},{flush:'post'})
 watch(()=>props.clientIds.join(','),()=>{if(props.statementClientView)search()})
-defineExpose({openForForm,persistForForm,openOrderPricing:openEditor,statementSelection,previewProjects,reloadProjects:load,flushTableEdits:()=>tableEditing.flush()})
+defineExpose({specialOriginalTotals:computed(()=>subtotals.value[0]),openForForm,persistForForm,openOrderPricing:openEditor,statementSelection,previewProjects,reloadProjects:load,flushTableEdits:()=>tableEditing.flush()})
 
 watch(()=>[props.clientId,props.subClientId],search)
 watch(()=>JSON.stringify([props.initialMonth,props.periodNumber,props.previewMonths||[],props.managerQuery]),()=>{if(props.statementClientView){filters.month=props.initialMonth||'';search()}})
@@ -2567,7 +2579,7 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 .finance-pricing-region{margin:16px 0;padding:16px;border:1px solid var(--el-border-color);border-radius:8px}.finance-pricing-region-title{font-size:14px;font-weight:700;margin:0 0 12px}
 .finance-order-config{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px;margin:16px 0}
 .finance-order-config>.finance-pricing-region{margin:0;min-width:0}
-.finance-order-config>.finance-pricing-region:first-child{grid-row:span 2}
+
 .finance-order-config :deep(.el-form-item:last-child){margin-bottom:0}
 @media(max-width:880px){.finance-order-config{grid-template-columns:minmax(0,1fr)}.finance-order-config>.finance-pricing-region:first-child{grid-row:auto}}
 .finance-statement-payment{display:flex;flex-direction:column;align-items:flex-start}
@@ -2658,6 +2670,7 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 :global(.finance-manager-dialog .el-dialog__header),:global(.finance-manager-dialog .el-dialog__footer){flex-shrink:0}
 :global(.finance-manager-dialog .el-dialog__footer){border-top:1px solid #dbe3ec;background:#f8fafc}
 .manager-filter-choices{display:flex;flex-direction:column;align-items:flex-start}.manager-filter-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.manager-filter-active{background:#f1f5f9;border-color:#94a3b8}
+.manager-basis-choice{margin-top:12px}.manager-basis-choice :deep(.el-radio-group){display:flex;flex-wrap:wrap;gap:12px 20px}.manager-basis-choice :deep(.el-radio){height:auto;min-height:24px;margin-right:0;white-space:normal;align-items:flex-start}.manager-basis-choice :deep(.el-radio__label){white-space:normal;line-height:1.6}.manager-basis-choice :deep(.el-radio__input){margin-top:4px}.manager-basis-help{margin-top:10px;font-size:12px;line-height:1.7;color:var(--el-text-color-secondary)}.manager-basis-help p{margin:6px 0}
 .customer-finance{min-width:0}.finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.finance-search{display:flex;flex-wrap:nowrap;align-items:center;gap:12px;max-width:100%;overflow-x:auto;padding-bottom:8px}.finance-search :deep(.el-form-item){flex:0 0 auto;margin:0}.finance-search :deep(.finance-billing-filters){display:contents}.finance-search :deep(.el-form-item__label){white-space:nowrap}.finance-search .el-input{width:220px;max-width:100%}.finance-billing-filters{display:flex;flex-wrap:wrap;gap:0 8px;max-width:100%}.finance-search .finance-keyword{width:220px}
 .finance-customer-filter-inputs{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;min-width:0}
 .finance-customer-filter-inputs>.el-input{flex:1 1 145px;min-width:0}
@@ -2678,4 +2691,6 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 
 <style scoped>.client-subtotals>summary{cursor:pointer;font-weight:600;padding:10px 0}.client-subtotals>summary small{font-weight:400}</style>
 
-<style>.settlement-mode-change-message .el-message-box__message{white-space:pre-line;overflow-wrap:anywhere}</style>
+<style>.settlement-mode-change-message .el-message-box__message{white-space:pre-line;overflow-wrap:anywhere}
+.finance-pricing-controls{min-width:0;margin-top:20px;padding-top:16px;border-top:1px solid var(--el-border-color-lighter)}
+</style>

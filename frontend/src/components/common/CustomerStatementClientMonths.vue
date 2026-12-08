@@ -20,7 +20,7 @@
                 </div>
               </template>
               <CustomerStatementSubClientWorkspaces v-if="expandedMonths.includes(monthKey(client,entry))&&required&&settlementScope!=='special'" :client="entry.client" :month="entry.month" :period-number="periodNumber" :manager-query="managerQuery" />
-              <CustomerStatementClientWorkspace v-if="expandedMonths.includes(monthKey(client,entry))" :client="entry.client" :month="entry.month" :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving" :manager-query="managerQuery" @move-client="emit('move-client',$event)" />
+              <CustomerStatementClientWorkspace v-if="expandedMonths.includes(monthKey(client,entry))" :client="entry.client" :month="entry.month" :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving" :manager-query="managerQuery" @invoice="emit('invoice',$event)" @move-client="emit('move-client',$event)" />
             </el-collapse-item>
           </el-collapse>
         </el-collapse-item>
@@ -43,7 +43,7 @@ import {hasPermission} from '@/utils/permission'
 import {groupStatementClientsByMonth} from '@/utils/statementClientMonths'
 const props=defineProps({months:{type:Array,default:()=>[]},keywordValue:{type:String,default:''},periodNumber:Number,
   settlementScope:String,required:Boolean,progressFilter:String,moving:Boolean,managerQuery:{type:Object,default:()=>({})}})
-const emit=defineEmits(['drop-client','move-client','managers','keyword-change'])
+const emit=defineEmits(['drop-client','move-client','managers','keyword-change','invoice'])
 const groupLabel=computed(()=>props.settlementScope==='special'?(props.required?'特殊结算客户':'非特殊结算客户'):(props.required?'需对账单客户':'无需对账单客户'))
 const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
 const canWrite=hasPermission('projects:write'),pageSize=ref(20)

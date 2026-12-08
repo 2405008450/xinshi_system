@@ -30,8 +30,10 @@
                   </div>
                 </el-radio-group>
               </el-form-item>
-            </section>
-            <section class="finance-region" data-dialog-field-search-group data-dialog-field-search-group-title="计价方式">
+                          <ProjectBillingPeriods :value="context" module="interpretation"/>
+              <el-form-item label="账单月份"><div class="interpretation-billing-period"><ReadonlyField :model-value="[draft.settlement.billing_month||context.billing_month||'保存后自动生成',draft.settlement.period_number?'第'+draft.settlement.period_number+'期':'整月（不分期）'].join(' · ')" source="auto" /><el-button :disabled="!settingsWritable||!targetId" @click="billingPeriodVisible=true">调整账期</el-button></div></el-form-item>
+              <small v-if="!settingsWritable&&canWrite">请先保存当前收费修改，再调整共享设置或账期。</small>
+            <section class="finance-pricing-controls" data-dialog-field-search-group data-dialog-field-search-group-title="计价方式">
               <h3>计价方式</h3>
               <el-form-item data-dialog-field-search-label="计价方式">
                 <el-radio-group :model-value="draft.settlement.pricing_mode" :disabled="pricingModeSwitching" aria-label="计价方式" @update:model-value="changePricingMode">
@@ -47,6 +49,8 @@
             </el-form-item>
           </div>
             </section>
+            </section>
+
             <section class="finance-region interpretation-document-region" data-dialog-field-search-group data-dialog-field-search-group-title="客户结算设置">
               <h3>客户结算设置</h3>
               <FinanceSubjectSelect v-if="scope==='project'" v-model="draft.settlement.statement_subject_key" :special="draft.settlement.payment_method==='special'" /><TranslationDocumentRequirements module="interpretation" :model-value="documentModel" editable-invoice @update:model-value="updateDocuments" @customer-settings="customerSettingsVisible=true" @quotation="quotationVisible=true" @statement="statementVisible=true" @invoice="invoiceVisible=true" />
@@ -54,9 +58,7 @@
                 <template #document-action="{kind}"><el-button v-if="kind==='quotation'&&draft.settlement.quotation_required" link @click="quotationVisible=true">打开报价单</el-button><el-button v-if="kind==='statement'&&draft.settlement.statement_required" link @click="statementVisible=true">打开对账单</el-button><el-button v-if="kind==='invoice'&&documentModel.invoiceRequired" link @click="invoiceVisible=true">开具</el-button></template>
                 <template #settings-link><el-button link @click="customerSettingsVisible=true">客户管理 · 子客户结算设置</el-button><small>修改后自动同步</small></template>
               </SubClientFinancePreferences>
-              <ProjectBillingPeriods :value="context" module="interpretation"/>
-              <el-form-item label="账单月份"><div class="interpretation-billing-period"><ReadonlyField :model-value="[draft.settlement.billing_month||context.billing_month||'保存后自动生成',draft.settlement.period_number?'第'+draft.settlement.period_number+'期':'整月（不分期）'].join(' · ')" source="auto" /><el-button :disabled="!settingsWritable||!targetId" @click="billingPeriodVisible=true">调整账期</el-button></div></el-form-item>
-              <small v-if="!settingsWritable&&canWrite">请先保存当前收费修改，再调整共享设置或账期。</small>
+
             </section>
           </div>
           <InterpretationFinanceFields v-model="draft" :directions="activeDirections" :reference-only="scope==='client'" :compact="scope==='project'" :hide-totals="scope==='project'">
@@ -83,15 +85,15 @@
           <p v-if="signature()!==original" class="finance-text">请先保存或放弃当前修改，再引入项目单价。</p>
           <CustomerRateDifferences module="interpretation" :client-id="targetId" :revision="context.revision||0" :disabled="saving || signature()!==original" @saved="open" />
         </template>
-        <section v-if="targetId" :aria-busy="historyLoading">
-          <h4>调整记录（{{historyTotal}}）</h4>
+        <details v-if="targetId" :key="`history:${targetId}:${visible}`" :open="historyOnly" :aria-busy="historyLoading" class="finance-adjustment-history">
+          <summary><strong>调整记录（{{historyTotal}}）</strong></summary>
           <p v-if="historyLoading">正在加载调整记录…</p>
           <el-alert v-else-if="historyError" :title="historyError" type="warning" :closable="false">
             <el-button link type="primary" @click="loadHistory">重新加载调整记录</el-button>
           </el-alert>
           <el-collapse><el-collapse-item v-for="item in history" :key="item.id" :title="`第${item.revision}次 · ${item.actor_name} · ${formatTime(item.created_at)}`"><el-descriptions :column="1" border><el-descriptions-item label="调整前"><span class="finance-text">{{financeSummary(item.before)}}</span></el-descriptions-item><el-descriptions-item label="调整后"><span class="finance-text">{{financeSummary(item.after)}}</span></el-descriptions-item></el-descriptions></el-collapse-item></el-collapse>
           <el-pagination v-model:current-page="historyPage" :total="historyTotal" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" layout="total, sizes, prev, pager, next" @current-change="loadHistory" />
-        </section>
+        </details>
         </template></CustomerFinanceModuleTabs>
       </div>
       <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="canWrite&&!historyOnly&&(scope==='client'||financeModule==='interpretation')" type="primary" :disabled="loading||!draft||!context.ready||mergedPaymentState.dirty||mergedPaymentState.busy" :loading="saving" @click="save()">{{deferSave?'应用到项目':'保存'}}</el-button></template>
@@ -373,6 +375,8 @@ defineExpose({open})
 </script>
 <style scoped>
 .finance-region{margin:16px 0;padding:16px;border:1px solid var(--el-border-color);border-radius:8px}.finance-identifiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.finance-reference-actions{display:flex;flex-wrap:wrap;gap:0 12px}.finance-documents{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:20px}.finance-documents h3{width:100%}.finance-region h3{margin:0 0 12px;font-size:14px}.settlement-options{display:grid}.settlement-options small{color:var(--el-text-color-secondary)}.finance-receipt{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;border:1px solid var(--el-border-color);padding:12px;margin-bottom:8px}.finance-receipt .el-date-editor{max-width:100%}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}:global(.interpretation-finance-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.interpretation-finance-dialog .el-dialog__header),:global(.interpretation-finance-dialog .el-dialog__footer){flex-shrink:0}:global(.interpretation-finance-dialog .el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.interpretation-finance-dialog .el-dialog__footer){border-top:1px solid #e2e8f0;background:#f8fafc}
+
+.finance-adjustment-history>summary{cursor:pointer;margin:16px 0;font-size:14px}
 </style>
 
 <style scoped>
@@ -385,7 +389,7 @@ defineExpose({open})
 <style scoped>
 .interpretation-order-config{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px;margin:16px 0}
 .interpretation-order-config>.finance-region{margin:0;min-width:0}
-.interpretation-settlement-region{grid-row:span 2}
+
 .interpretation-settlement-options{display:flex;flex-direction:column;align-items:stretch;gap:10px;width:100%}
 .interpretation-settlement-options>div{min-width:0}
 .interpretation-settlement-options p{margin:0;line-height:1.5;color:var(--el-text-color-secondary);font-size:12px;overflow-wrap:anywhere}
@@ -395,4 +399,6 @@ defineExpose({open})
 
 <style scoped>.interpretation-billing-period{display:flex;align-items:center;gap:12px;width:100%}.interpretation-billing-period>.el-input{flex:1}.interpretation-document-region>small{font-size:12px;color:var(--el-text-color-secondary)}</style>
 
-<style>.oral-customer-settings-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.oral-customer-settings-dialog>.el-dialog__body{flex:1;min-height:0;overflow:auto}.oral-customer-settings-dialog>.el-dialog__header,.oral-customer-settings-dialog>.el-dialog__footer{flex:none}</style>
+<style>.oral-customer-settings-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.oral-customer-settings-dialog>.el-dialog__body{flex:1;min-height:0;overflow:auto}.oral-customer-settings-dialog>.el-dialog__header,.oral-customer-settings-dialog>.el-dialog__footer{flex:none}
+.finance-pricing-controls{min-width:0;margin-top:20px;padding-top:16px;border-top:1px solid var(--el-border-color-lighter)}
+</style>

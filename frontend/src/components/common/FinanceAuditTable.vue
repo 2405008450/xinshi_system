@@ -22,7 +22,7 @@
           </template>
           <el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
         </div>
-        <template v-else-if="column.key==='amount'"><div>不含税 {{money(row.excl)}}</div><div>含税 {{money(row.incl)}}</div><strong>项目计费金额 {{money(row.amounts)}}</strong><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
+        <template v-else-if="column.key==='amount'"><FinanceAmountCell :excl="row.excl" :incl="row.incl" :project="row.amounts"/><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
         <span v-else-if="column.key==='paymentStatus'">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</span>
         <span v-else-if="column.key==='received'">{{money(row.received)}}</span>
         <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
@@ -37,11 +37,12 @@
     </el-table-column>
     </OrderedTableColumns>
     <slot name="operations"/>
-    <el-table-column v-if="!collection" label="操作" fixed="right" width="130"><template #default="{row}"><el-button link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
+    <el-table-column v-if="!collection" label="操作" fixed="right" width="130"><template #default="{row}"><el-button v-if="row.methods.includes('special')" link type="primary" @click="emit('statement',statementTarget(row))">特殊结算</el-button><el-button v-else link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
     <el-table-column v-if="!collection" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
   </el-table>
 </template>
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {computed,reactive} from 'vue'
 import {auditNoteRows,auditCustomerSpans} from '@/utils/financeAuditRows'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'

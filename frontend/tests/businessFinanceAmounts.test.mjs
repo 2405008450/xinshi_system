@@ -20,3 +20,13 @@ test('母单按子单汇总及手动调整，保留独立子单',()=>{
 
 import {statementTaxLabel} from '../src/utils/statementFormatting.js'
 test('标注招聘账单税口径以实际行金额口径为准',()=>{for(const module of ['annotation','recruitment']){assert.equal(statementTaxLabel({module,tax_included:false,rows:[{unit_label:'含税'}]}),'含税');assert.equal(statementTaxLabel({module,rows:[{unit_label:'税口径未确认'}]}),'税口径未确认')}})
+
+test('固定收费不乘工作量或薪资，两个税价独立手工填写',()=>{
+ const model={rates:[{currency:'CNY',quantity:99,amount:10,taxPrices:{unitPriceExclTax:10,unitPriceInclTax:11}}],settlement:{pricing_mode:'fixed',tax_basis:'incl_tax'},settlement_adjustments:[{currency:'CNY',excl_amount:0,incl_amount:300}]}
+ assert.deepEqual(businessAmounts(model,'excl_tax'),{CNY:'0.00'})
+ assert.deepEqual(businessAmounts(model,'incl_tax'),{CNY:'300.00'})
+ model.settlement_adjustments=[]
+ assert.deepEqual(businessAmounts(model,'incl_tax'),{})
+ model.rates[0].taxPrices.totalInclTax=25
+ assert.deepEqual(businessAmounts(model,'incl_tax'),{CNY:'25.00'})
+})

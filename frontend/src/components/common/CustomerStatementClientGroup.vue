@@ -14,7 +14,7 @@
           <CustomerStatementSubClientWorkspaces v-if="expanded.includes(client.id)&&required&&settlementScope!=='special'" :client="client" :month="month" :period-number="periodNumber" :manager-query="managerQuery" />
           <CustomerStatementClientWorkspace v-if="expanded.includes(client.id)" :client="client" :month="month"
             :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving"
-            :manager-query="managerQuery" @move-client="emit('move-client',$event)" />
+            :manager-query="managerQuery" @invoice="emit('invoice',$event)" @move-client="emit('move-client',$event)" />
         </el-collapse-item>
       </el-collapse>
     </div>
@@ -32,7 +32,7 @@ import {getStatementCustomerGroups,setStatementProgress} from '@/api/translation
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 const props=defineProps({keywordValue:{type:String,default:''},periodNumber:Number,settlementScope:String,required:Boolean,month:String,progressFilter:String,moving:Boolean,managerQuery:{type:Object,default:()=>({})}})
-const emit=defineEmits(['drop-client','move-client','managers','keyword-change'])
+const emit=defineEmits(['drop-client','move-client','managers','keyword-change','invoice'])
 const groupLabel=computed(()=>props.settlementScope==='special'
   ? (props.required?'特殊结算客户':'非特殊结算客户')
   : (props.required?'需对账单客户':'无需对账单客户'))

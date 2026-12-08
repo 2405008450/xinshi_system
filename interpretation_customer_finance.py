@@ -471,6 +471,8 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
     records, references = finance_records(db, projects, available, include_references=True)
     items = [finance_context('project', item, available, records.get(item.id), references.get(item.client_id))
              for item in projects]
+    from client_primary_managers import attach_finance_manager_roles
+    attach_finance_manager_roles(db,items)
     items = [item for item in items if
              (not month or item['billing_month'] == month)
              and (not pricing_mode or item['pricing_mode'] == pricing_mode)

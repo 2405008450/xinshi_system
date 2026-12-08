@@ -130,3 +130,39 @@ export function financeWorkloadMatch(row,kind,match){
   const issues=(row.workloadIssues||[]).filter(issue=>issue.kind===kind)
   return match==='same'?!issues.length:issues.some(issue=>issue.match===match)
 }
+
+// 税价分别核对；多行及下级汇总必须全部填写对应税价，零值有效。
+export function financeProcessTaxPriceCompletion(row,module){
+  const children=row.children||[]
+  const payload=row.payload||{},settings=payload.settlement||{}
+  const aggregate=row.price_aggregate??row.priceAggregate??payload.aggregate_children
+  if(aggregate&&children.length){
+    const states=children.map(child=>financeProcessTaxPriceCompletion(child,module))
+    return {incl_tax:states.every(s=>s.incl_tax),excl_tax:states.every(s=>s.excl_tax)}
+  }
+  const fixed=(row.pricingMode??row.pricing_mode??settings.pricing_mode)==='fixed'
+  const lines=module==='translation'?(fixed?[{taxPrices:{totalExclTax:row.adjustedTotal,totalInclTax:row.adjustedTotalInclTax}}]:row.prices||[]):fixed?payload.fixed_totals||[]:payload.rates||[]
+  const basis=row.billingTaxMode??row.billing_tax_mode??settings.tax_basis
+  const complete=tax=>lines.length>0&&lines.every(line=>{
+    const prices=line.taxPrices||line.tax_prices||{}
+    const incl=tax==='incl_tax'
+    const key=fixed?(incl?'totalInclTax':'totalExclTax'):(incl?'unitPriceInclTax':'unitPriceExclTax')
+    const snake=fixed?(incl?'total_incl_tax':'total_excl_tax'):(incl?'unit_price_incl_tax':'unit_price_excl_tax')
+    if(filled(prices[key]??prices[snake]))return true
+    const explicit=['unitPriceInclTax','unitPriceExclTax','unit_price_incl_tax','unit_price_excl_tax','totalInclTax','totalExclTax','total_incl_tax','total_excl_tax'].some(k=>filled(prices[k]))
+    if(explicit||basis!==tax)return false
+    if(module==='recruitment'&&payload.salary_pricing){const salary=line.salary_group?line:payload;return filled(salary.salary_basis)&&filled(salary.salary_multiplier)}
+    return filled(line.amount)
+  })
+  let state={incl_tax:complete('incl_tax'),excl_tax:complete('excl_tax')}
+  if(children.length){const childStates=children.map(child=>financeProcessTaxPriceCompletion(child,module));state={incl_tax:state.incl_tax&&childStates.every(s=>s.incl_tax),excl_tax:state.excl_tax&&childStates.every(s=>s.excl_tax)}}
+  return state
+}
+export function financeProcessPriceMatch(row,module,filter){
+  if(!filter)return true
+  if(filter==='filled')return row.completion?.price===true
+  const state=financeProcessTaxPriceCompletion(row,module)
+  if(filter==='both')return state.incl_tax&&state.excl_tax
+  if(filter==='missing')return !state.incl_tax&&!state.excl_tax
+  return state[filter]===true
+}

@@ -2976,6 +2976,7 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - `interpretation_customer_finance.payload.settlement_adjustments`：按币种保存 excl/incl/legacy_discount（1–99，百分数）、excl/incl/legacy_amount（最终金额，允许零）。调整后金额优先于折扣，Decimal 四舍五入至分；项目原报价保留。
 - `payload.settlement.period_number`：可空账期 1–999；`payments[].stage_type` 为 deposit/mid/tail/full，历史空值不改写。实付差异按币种累计实付减最终应付计算。
 - `project_customer_finance_history.after._ledger`：标注／招聘独立财务快照，含 revision、rates（direction/currency/amount/unit/quantity）、settlement、settlement_adjustments、salary_basis、explanation、invoice。before._ledger 保存前态；序号锁定源项目后递增。原项目报价不被改写；缺少验收量或价格的币种不产生已确定金额。
+- `_ledger.quotation`：标注／招聘独立报价快照，字段为 title、client_name、items（description、language_pair 业务计价说明、quantity、unit、unit_price、currency）、notes。标注带入实际类型与工作量；招聘带入职位、月薪／年薪倍数和分组人数或固定金额。单价最多保留八位小数以兼容薪资乘倍数结果；按币种合计，缺价不作零。保存沿用财务修订号与审计，后续财务保存保留报价，不从报价回写项目收费或付款；不新增表或列。
 - `interpretation_customer_finance` 客户级行的 `payload._oral_workspace`：共享单据存储，group 按模块、结算模式、客户／子客户／项目隔离；含 revision、boards、pending、history。boards 保存独立 statement、months、period_number、active/void、removed_projects；移除项目可逐项恢复。普通结算校验有效月份／账期及项目有效归属冲突；特殊结算同月可有多份有效单，同一项目仅归入一份有效单。单内修改不回写主表。
 - 特殊结算 `boards[].invoice` 保存本单的 `status`（unissued/partial/issued）、`proofs`、`subject_key`、`actor_name`、`updated_at`（+08:00）；可用 `invoice_required` 显式登记本单需求。合并单据时将原发票保存在 `original_invoices`，新单不沿用已开票状态；新增空白单不复制发票或付款。`statement.collection_company_choices=true` 表示可选择公司或个人收款快照，读取、预览和导出沿用相同规则。
 - 特殊结算放大编辑以 `line_id` 定位行，数量、单价、小计及文案独立保存；不自动覆盖小计，不回写源项目收费。工作区 `revision` 同时保护整单编辑、发票登记及批量导出。
@@ -3502,6 +3503,8 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 财务经理筛选按有效主负责关系查客户或子客户范围，母客户任一负责人可查该母客户全部项目，项目自身登记经理保持原样。主负责人调整不改项目；交接只转交明确勾选、仍未结束且原登记经理匹配的项目，与主负责人历史在一个事务保存。项目变更沿用各模块既有经理历史。新表幂等创建脚本 `tools/apply_client_primary_manager_migration.py`，启动仍不自动迁移。
 
+四类财务主表接口附加只读 `client_primary_manager_names`（有效客户主负责人姓名列表，含子客户负责人汇入）和 `manager_roles`（带角色说明的文本）。原 `client_manager`／`client_manager_name` 仍表示项目登记经理，不改写其值；主表以“客户经理/项目登记经理”列分角色展示，同一人兼任可合并显示。姓名按请求内客户集合批量读取并缓存，不新增表或列。
+
 ### 全局人民币汇率（2026-12-06）
 
 `currency_rate_settings`：id（integer，固定1）、rates（JSON，ISO货币代码对应name/rate/reference_date/source/manual；rate为十进制字符串，含义为1单位外币兑人民币）、revision（integer，全局乐观锁版本）、updated_at（timestamptz）、updated_by（uuid，可空系统初始化）、updated_by_name（varchar255，操作人快照）。
@@ -3548,3 +3551,8 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 招聘财务 `rates[].salary_candidate_ids` 为所计费候选人的 UUID 列表，复用现有财务 JSON。仅已填实际入职日期或 stage=onboarded 的候选人参与计费；每位候选人只选择 monthly 或 annual 一次，薪资及货币从既有 `recruitment_candidate_salary` 读取；按类型、金额、货币与倍数组合派生分组及人数。相同候选人重复绑定拒绝保存，未填薪资保持待补，零值有效。旧无候选人关联的记录保留兼容读取；有候选人时自动建立引用，删除全部关联候选人后移除派生收费行。客户参考价不保存候选人标识或实际薪资。财务响应 `candidate_salaries` 提供姓名、onboarded入职判定及已填薪资供分组展示、个人计费类型选择和跟进弹窗使用。不新增数据表或修改既有表结构。
 
 招聘对账单使用“需求日期”“职位名称”“入职人数／计价方式”列名，职位名称引用项目position_title，按薪资类型分行，计价方式显示月薪或年薪倍数；预览、Excel与PDF一致，沿用既有received_date/quantity字段。
+
+
+### 财务主表计价方式（2026-12-08）
+
+口译、标注、招聘复用财务快照 `settlement.pricing_mode`：`time` 为工作量，`fixed` 为固定收费。标注存在子订单时，`aggregate_children=true` 且非固定收费表示子订单汇总；固定收费不汇总下级，不以单价乘数量，使用对应税价总额／结算调整金额。切换继续使用既有版本锁与财务调整记录，不新增数据库字段或表。招聘工作量以“人”展示，候选人分组按已入职口径展示。

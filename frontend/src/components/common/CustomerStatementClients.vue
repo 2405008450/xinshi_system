@@ -13,12 +13,12 @@
     <section v-for="month in selectedMonths" :key="month" class="statement-month-group">
       <h3 v-if="selectedMonths.length>1">{{month}}</h3>
       <div class="client-panes" :class="{'is-split':filters.mode==='both'}">
-        <CustomerStatementClientGroup v-for="required in visibleGroups" :key="`${month}:${required}`" :ref="el=>setGroup(`${month}:${required}`,el)" :manager-query="managerQuery" :required="required" :settlement-scope="settlementScope" :month="month" :period-number="filters.period" :progress-filter="filters.progress" :moving="moving" :keyword-value="keywords[String(required)]" @keyword-change="keywords[String(required)]=$event" @drop-client="moveClient($event,required,month)" @move-client="moveClient($event,!required,month)" @managers="updateManagers(`${month}:${required}`,$event)" />
+        <CustomerStatementClientGroup @invoice="emit('invoice',$event)" v-for="required in visibleGroups" :key="`${month}:${required}`" :ref="el=>setGroup(`${month}:${required}`,el)" :manager-query="managerQuery" :required="required" :settlement-scope="settlementScope" :month="month" :period-number="filters.period" :progress-filter="filters.progress" :moving="moving" :keyword-value="keywords[String(required)]" @keyword-change="keywords[String(required)]=$event" @drop-client="moveClient($event,required,month)" @move-client="moveClient($event,!required,month)" @managers="updateManagers(`${month}:${required}`,$event)" />
       </div>
     </section>
     </template>
     <div v-else class="client-panes" :class="{'is-split':filters.mode==='both'}">
-      <CustomerStatementClientMonths v-for="required in visibleGroups" :key="`client:${required}`" :ref="el=>setGroup(`client:${required}`,el)"
+      <CustomerStatementClientMonths @invoice="emit('invoice',$event)" v-for="required in visibleGroups" :key="`client:${required}`" :ref="el=>setGroup(`client:${required}`,el)"
         :months="selectedMonths" :required="required" :settlement-scope="settlementScope" :manager-query="managerQuery"
         :period-number="filters.period" :progress-filter="filters.progress" :moving="moving" :keyword-value="keywords[String(required)]"
         @keyword-change="keywords[String(required)]=$event" @managers="updateManagers(`client:${required}`,$event)"
@@ -46,7 +46,7 @@ import {currentStatementMonth} from '@/utils/statementRequirementMonth'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {connectInvoiceParties,invoicePartiesEvent} from '@/api/invoiceParties'
 const props=defineProps({settlementScope:String,billingMonth:String,managerQuery:{type:Object,default:()=>({})}})
-const emit=defineEmits(['managers','saved'])
+const emit=defineEmits(['managers','saved','invoice'])
 const special=computed(()=>props.settlementScope==='special')
 const filters=reactive({months:[props.billingMonth||currentStatementMonth()],mode:'required',layout:'month',progress:'',period:undefined})
 useFilterSession("components/common/CustomerStatementClients.vue", { filters })

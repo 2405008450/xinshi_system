@@ -37,7 +37,6 @@
     </div>
     <p v-if="!enforceStatementRequirement" class="statement-help workspace-hint">未勾选时使用全部筛选项目；修改仅影响对账单。</p>
       <div v-if="$slots['customer-projects']" class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="periodNumber" :mode="mode" :reload="load" :selection-changed="queueGenerationStatus" :preview-changed="setGenerationPreview" /></div>
-    </component>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div v-if="visiblePendingTasks.length||coverage.items.length||coverage.pending.length||coverageLoading||coverageError" class="statement-project-queues">
@@ -117,6 +116,8 @@
       </div>
     </div>
     <HistoricalStatementDisplay :boards="historicalBoards" @remove="key=>historicalBoards=historicalBoards.filter(board=>board.displayKey!==key)" />
+    </component>
+    <section v-if="$slots['payment-region']" class="statement-payment-region"><slot name="payment-region" :reload="load" /></section>
     <div ref="printSource" class="statement-print-source" aria-hidden="true"><div v-for="board in documents" :key="board.id" :data-statement-print="board.id"><CustomerStatementPaper :statement="board.statement" /></div></div>
 
     <DraggableFormDialog :model-value="!!maximizedBoard" default-maximized class="statement-maximized-view"
@@ -687,6 +688,8 @@ watch(()=>[props.clientId,props.projectId,props.focusBoardId,props.focusMonth,pr
 onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abort();clearTimeout(generationTimer);generationRequest?.abort();cancelBoardDrag();stopTaskPointer();for(const cleanup of frames)cleanup()})
 </script>
 <style scoped>
+.statement-payment-region{border:1px solid var(--el-border-color);border-radius:8px;padding:16px;margin:16px 0;min-width:0}
+
 .statement-project-queues{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:10px 0}.statement-missing-projects,.statement-pending{min-width:0;border:1px solid var(--el-border-color);border-radius:6px;padding:10px;background:#fff}.statement-missing-projects h4,.statement-pending h4{margin:0 0 8px}.statement-project-queues p{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6}.statement-pending{grid-column:2}.statement-queue-handle{border:0;background:transparent;cursor:grab;touch-action:none;font-size:20px}.statement-queue-handle:active{cursor:grabbing}@media(max-width:850px){.statement-project-queues{grid-template-columns:minmax(0,1fr)}.statement-pending{grid-column:1;grid-row:1}}
 .statement-cross-month-projects{flex:none;margin:4px 10px;border:1px solid var(--el-border-color);border-radius:4px;background:var(--el-color-warning-light-9);max-height:220px;overflow:auto}.statement-cross-month-projects>summary{cursor:pointer;padding:8px;font-size:12px;font-weight:600;user-select:none}
 .statement-board-header{cursor:grab;touch-action:none}

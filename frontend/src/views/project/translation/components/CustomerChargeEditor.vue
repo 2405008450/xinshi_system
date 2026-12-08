@@ -69,7 +69,7 @@
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="compactPriceFields" label="单价" min-width="360">
+      <el-table-column v-if="compactPriceFields" label="客户单价" min-width="360">
         <template #default="{row}"><template v-if="row.pricingMode==='metric'">
           <CustomerPriceFields v-model:amount="row.unitPriceExclTax" v-model:currency="row.currency" v-model:unit-size="row.unitSize" :metric-type="row.metricType" tax-label="不含税" @change="fillSuggestedTotals(row)" />
           <CustomerPriceFields v-model:amount="row.unitPriceInclTax" v-model:currency="row.currency" v-model:unit-size="row.unitSize" :metric-type="row.metricType" tax-label="含税" @change="fillSuggestedTotals(row)" />
@@ -87,7 +87,7 @@
           />
         </template>
       </el-table-column>
-      <el-table-column v-if="!compactPriceFields" label="不含税单价" width="120">
+      <el-table-column v-if="!compactPriceFields" label="不含税客户单价" width="120">
         <template #default="{ row }">
           <el-input-number
             v-model="row.unitPriceExclTax"
@@ -99,7 +99,7 @@
           />
         </template>
       </el-table-column>
-      <el-table-column v-if="!compactPriceFields" label="含税单价" width="120">
+      <el-table-column v-if="!compactPriceFields" label="含税客户单价" width="120">
         <template #default="{ row }">
           <el-input-number
             v-model="row.unitPriceInclTax"
@@ -111,28 +111,7 @@
           />
         </template>
       </el-table-column>
-      <el-table-column :label="compactPriceFields ? '调整后总价（不含税）' : '不含税总价'" width="120">
-        <template #default="{ row }">
-          <el-input-number
-            v-model="row.totalExclTax"
-            :min="0"
-            :precision="2"
-            :controls="false"
-            :placeholder="suggestedText(row, 'excl')"
-          />
-        </template>
-      </el-table-column>
-      <el-table-column :label="compactPriceFields ? '调整后总价（含税）' : '含税总价'" width="120">
-        <template #default="{ row }">
-          <el-input-number
-            v-model="row.totalInclTax"
-            :min="0"
-            :precision="2"
-            :controls="false"
-            :placeholder="suggestedText(row, 'incl')"
-          />
-        </template>
-      </el-table-column>
+      <el-table-column label="总价／项目金额" width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalExclTax" :incl="row.totalInclTax" :project="row.billingTotals"><template #default="{basis}"><el-input-number :model-value="basis==='incl'?row.totalInclTax:row.totalExclTax" :min="0" :precision="2" :controls="false" :placeholder="suggestedText(row,basis)" @update:model-value="value=>row[basis==='incl'?'totalInclTax':'totalExclTax']=value"/></template></FinanceAmountCell></template></el-table-column>
       <el-table-column v-if="!compactPriceFields" label="币种" width="92">
         <template #default="{ row }">
           <el-input v-model="row.currency" maxlength="3" @blur="row.currency = String(row.currency || 'CNY').toUpperCase()" />
@@ -151,6 +130,7 @@
 </template>
 
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import { computed, watch } from 'vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
 import CustomerPriceFields from './CustomerPriceFields.vue'
@@ -257,7 +237,7 @@ function quantityText(row) {
 const metricLabel = (key) => WORD_COUNT_METRICS.find((metric) => metric.key === key)?.label || '字数'
 function suggestedText(row, kind) {
   const value = suggestedTotal(row, kind)
-  return value == null ? '请输入金额' : `建议 ${value.toFixed(2)}`
+  return value == null ? '待计算' : `自动计算 ${value.toFixed(2)}`
 }
 
 const totalSummary = computed(() => {

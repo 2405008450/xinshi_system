@@ -11,12 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Column, DateTime, ForeignKey, JSON, String, Uuid, or_, func
 from sqlalchemy.orm import selectinload
 
-from annotation_models import AnnotationProject, AnnotationProjectPriceItem
+from annotation_models import AnnotationProject, AnnotationProjectPriceItem, AnnotationProjectLanguageItem
 from annotation_schemas import AnnotationPriceItemInput
 from annotation_progress_time import business_now, business_datetime
 from database import get_db
 from models import Base, Client, SubClient
-from recruitment_models import RecruitmentProject
+from recruitment_models import RecruitmentProject, RecruitmentProjectLanguageDirection
 from routers.auth import require_module_access
 from search_matching import keyword_any
 from tax_prices import TaxPrices
@@ -56,6 +56,10 @@ def project_query(db, module):
     if module == 'annotation':
         query = query.options(*[selectinload(model.price_items).selectinload(relation) for relation in (
             AnnotationProjectPriceItem.tax_record, AnnotationProjectPriceItem.source_language, AnnotationProjectPriceItem.target_language)])
+        query = query.options(*[selectinload(model.language_items).selectinload(relation) for relation in (
+            AnnotationProjectLanguageItem.source_language, AnnotationProjectLanguageItem.target_language)])
+    if module == 'recruitment':
+        query = query.options(*[selectinload(model.language_directions).selectinload(relation) for relation in (RecruitmentProjectLanguageDirection.source_language, RecruitmentProjectLanguageDirection.target_language)])
     return query
 
 

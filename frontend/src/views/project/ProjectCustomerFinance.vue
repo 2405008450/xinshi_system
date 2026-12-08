@@ -5,17 +5,18 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-loading="loading" :data="rows" border row-key="id">
       <el-table-column type="index" label="序号" width="64" :index="index=>(page-1)*limit+index+1" />
-      <el-table-column v-for="column in visibleColumns" :key="column.key" :label="column.label" :min-width="column.width"><template #default="{row}"><span class="finance-text">{{cell(row,column.key)}}</span></template></el-table-column>
-      <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="`${moduleLabel}客户财务详情`"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="finance-detail"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label"><span class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
+      <el-table-column v-for="column in visibleColumns" :key="column.key" :label="column.label" :min-width="column.width"><template #default="{row}"><FinanceAmountCell v-if="column.key==='totals_excl_tax'" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/><span v-else class="finance-text">{{cell(row,column.key)}}</span></template></el-table-column>
+      <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="`${moduleLabel}客户财务详情`"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="finance-detail"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label"><FinanceAmountCell v-if="column.key==='totals_excl_tax'" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/><span v-else class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
       <el-table-column label="操作" fixed="right" width="150"><template #default="{row}"><el-button link type="primary" @click="editor.open(row.id)">{{canWrite?'编辑财务':'查看财务'}}</el-button></template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="limit" :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="search" @current-change="load" />
-    <el-descriptions title="当前筛选金额小计（按币种区分）" :column="2" border><el-descriptions-item label="不含税总价">{{formatAmounts(totalsExcl)}}</el-descriptions-item><el-descriptions-item label="含税总价">{{formatAmounts(totalsIncl)}}</el-descriptions-item></el-descriptions>
+    <FinanceAmountCell :excl="totalsExcl" :incl="totalsIncl"/>
     <p v-if="missingTotals.excl_tax||missingTotals.incl_tax" class="finance-hint">未填写的对应税口径金额不参与小计，不视为零税率。</p>
     <ProjectCustomerFinanceEditor ref="editor" :module="module" @saved="load" />
   </el-card>
 </template>
 <script setup>
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -37,8 +38,8 @@ import {hasPermission} from '@/utils/permission'
 const props=defineProps({module:{type:String,required:true},clientId:{type:[String,Number],default:''},clientScope:Boolean})
 const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 const moduleLabel=computed(()=>props.module==='annotation'?'标注':'招聘')
-const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',label:'项目名称',width:220},{key:'client_name',label:'客户',width:150},{key:'project_status',label:'项目状态',width:150},{key:'unit_prices',label:'客户单价（按税口径）',width:300},{key:'totals_excl_tax',label:'不含税总价',width:170},{key:'totals_incl_tax',label:'含税总价',width:170}]
-const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(`${props.module}-customer-finance`,columns,columns.map(row=>row.key))
+const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',label:'项目名称',width:220},{key:'client_name',label:'客户',width:150},{key:'project_status',label:'项目状态',width:150},{key:'unit_prices',label:'客户单价（按税口径）',width:300},{key:'totals_excl_tax',label:'总价／项目金额',width:230}]
+const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(`${props.module}-customer-finance`,columns,columns.map(row=>row.key),{keyAliases:{totals_incl_tax:'totals_excl_tax'}})
 const visibleColumns=computed(()=>columns.filter(row=>isVisible(row.key)))
 const canWrite=hasPermission('projects:write'),editor=ref(),filters=reactive({keyword:''}),rows=ref([]),total=ref(0),page=ref(1),limit=ref(10),loading=ref(false),error=ref(''),totalsExcl=ref({}),totalsIncl=ref({}),missingTotals=ref({})
 useFilterSession("views/project/ProjectCustomerFinance.vue", { filters, page })

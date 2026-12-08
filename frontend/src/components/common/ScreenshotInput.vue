@@ -7,8 +7,10 @@
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
       </label>
       <label title="AI设计文件最大20MB，上传后以附件下载"><span>上传AI文件</span><input type="file" accept=".ai" multiple :disabled="uploading" aria-label="上传AI文件" @change="choose" /></label>
+      <component :is="collapseScreenshotHint ? CollapsibleHint : 'div'" :style="collapseScreenshotHint ? undefined : {display:'contents'}" title="截图／附件提示">
       <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '在输入框按 Ctrl+V 粘贴截图；聊天截图保留30天' : '在输入框按 Ctrl+V 粘贴截图，长期保存' }}</small>
       <small v-if="uploadHelp" class="app-screenshot-upload-help">{{ uploadHelp }}</small>
+      </component>
     </div>
     <small v-if="enabled && ids.length && !allowInvoiceFiles" class="app-screenshot-position">▧ 截图／附件占位</small>
     <ScreenshotText v-if="enabled && ids.length" :text="String(modelValue||'')" :show-text="!allowInvoiceFiles" :removable="!readonly&&!uploading"
@@ -19,6 +21,7 @@
   <component :is="autocomplete ? ElAutocomplete : BaseInput" v-else ref="control" v-bind="$attrs" :type="type" :model-value="modelValue" @update:model-value="value=>$emit('update:modelValue',value)" @input="value=>$emit('input',value)" @change="value=>$emit('change',value)"><template v-for="(_,name) in $slots" #[name]="data"><slot :name="name" v-bind="data" /></template></component>
 </template>
 <script setup>
+import CollapsibleHint from './CollapsibleHint.vue'
 import { computed,defineAsyncComponent,inject,nextTick,onBeforeUnmount,onMounted,ref,useAttrs } from 'vue'
 import { ElAutocomplete, ElInput as BaseInput,formContextKey } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
@@ -29,7 +32,7 @@ import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 import {isIllustratorFile} from '@/utils/illustratorFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
-const props=defineProps({modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
+const props=defineProps({modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
 const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')

@@ -14,7 +14,7 @@
       <AdditionalFeesPopover v-if="pricingMode==='fixed'" :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/><select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
       <template v-else>
         <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
-          <div class="sheet-price-heading"><small>{{price.languagePair||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
+          <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{price.languagePair||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
           <small v-if="price.referenceId">来自{{price.referenceScope === 'sub_client' ? '子客户参考价' : '客户参考价'}} <button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <div class="sheet-price-tax-fields">
             <label>未税<input :value="price.taxPrices?.unitPriceExclTax??''" type="number" min="0" step="0.0001" :aria-label="`不含税单价 ${index+1}`" @input="setPrice(price,'unitPriceExclTax',$event.target.value)" @blur="commitNumber($event,'prices')" @keydown.enter.prevent="$event.target.blur()" /></label>
@@ -36,7 +36,7 @@
       </template>
     </template>
     <template v-else-if="['totalPrice','totalInclTax','adjustedTotal'].includes(field)">
-      <small>{{pricingMode==='fixed'?'固定收费':'计算额'}}</small>
+
       <ReadonlyField :model-value="calculationText" source="auto" />
       <details class="sheet-disclosure">
         <summary>折扣</summary>
@@ -49,7 +49,7 @@
         <summary v-else>调整后金额</summary>
         <ReadonlyField v-if="readonly" :model-value="effectiveText" source="auto" />
         <span v-else-if="multipleCurrencies" class="sheet-calculated">{{effectiveText}}</span>
-        <input v-else :value="draft[amountKey]??''" type="number" min="0" step="0.01" :aria-label="amountLabel+'调整后金额'" :placeholder="draft.pricingMode==='fixed'?'填写固定收费':'采用计算额'" @input="draft[amountKey]=$event.target.value===''?null:Number($event.target.value)" @blur="commitNumber($event,amountKey)" @keydown.enter.prevent="$event.target.blur()" />
+        <input v-else :value="draft[amountKey]??''" type="number" min="0" step="0.01" :aria-label="amountLabel+'调整后金额'" :placeholder="draft.pricingMode==='fixed'?'填写固定收费':calculationText" @input="draft[amountKey]=$event.target.value===''?null:Number($event.target.value)" @blur="commitNumber($event,amountKey)" @keydown.enter.prevent="$event.target.blur()" />
         <small v-if="!readonly">{{draft.currency||row.currency||'CNY'}}</small>
       </component>
       <details v-if="usesOrderAdjustment" class="sheet-disclosure">
@@ -65,7 +65,7 @@
       <el-select v-model="noteKind" :disabled="notesBusy" size="small" style="width:130px;max-width:100%" aria-label="说明类型"><el-option label="内部说明" value="internal" /><el-option label="客户说明" value="customer" /></el-select><div v-for="(caption, key) in { explanation: '内部说明', customerExplanation: '客户说明' }" :key="key" v-show="key===(noteKind==='internal'?'explanation':'customerExplanation')">
         <ScreenshotText v-if="readonly && screenshotIds(draft[key]).length" :text="draft[key]" />
         <ReadonlyField v-else-if="readonly" :model-value="draft[key] || '—'" source="auto" />
-        <el-input v-else v-model="draft[key]" type="textarea" :rows="2" maxlength="5000" :aria-label="caption"
+        <el-input v-else v-model="draft[key]" type="textarea" collapse-screenshot-hint :rows="2" maxlength="5000" :aria-label="caption"
           @change="commitNotes(key)" @uploading-change="value => setNotesUploading(key, value)" />
       </div>
     </div>

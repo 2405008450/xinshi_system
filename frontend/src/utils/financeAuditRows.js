@@ -6,11 +6,11 @@ import {settlementModeLabels} from './settlementModes.js'
 import {paymentStatusLabels} from './paymentConfirmation.js'
 
 export const financeAuditColumns = [
-  {key:'customer',label:'客户简称',width:170},{key:'subClient',label:'子客户',width:170},
+  {key:'manager',label:'客户经理',width:130},{key:'customer',label:'客户简称',width:170},{key:'subClient',label:'子客户',width:170},
   {key:'pricing',label:'计价/结算',width:200},{key:'settlement',label:'对账单/合并/项目',width:310},
   {key:'amount',label:'金额／项目计费金额',width:220},{key:'paymentStatus',label:'付款状态',width:150},
   {key:'received',label:'客户实际付款（各期累计）',width:180},{key:'difference',label:'付款差额（累计实付－应付）',width:190},
-  {key:'manager',label:'客户经理',width:130},{key:'rebate',label:'返点',width:120},
+  {key:'rebate',label:'返点',width:120},
   {key:'notes',label:'说明',width:260},{key:'invoice',label:'发票情况',width:150},
   {key:'period',label:'账单月份／账期',width:210},{key:'filled',label:'填写情况',width:170},
   {key:'profit',label:'毛利率',width:100},

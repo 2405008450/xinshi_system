@@ -7,7 +7,7 @@
           <template v-if="canReadProjects">
             <el-button @click="openDocument('quotation')">报价单</el-button>
             <el-button @click="openDocument('statement')">对账单</el-button>
-            <el-button @click="openInvoice">开具</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
+            <el-button @click="openInvoice">发票</el-button><el-button @click="openSpecial">特殊结算</el-button><el-button @click="ledgerVisible=true">查账追账</el-button>
           </template>
           <TableColumnSettings v-model="selectedKeys" settings-key="interpretation-customer-finance" :columns="columns" @reset="resetColumns" />
         </div>
@@ -44,20 +44,21 @@
             @update:model-value="columnFilters[column.key]=$event" @change="search" @clear="search" />
         </template>
         <template #default="{row}">
-          <el-select v-if="column.key==='settlement_mode'&&canWrite&&row.ready" :model-value="row.settlement_mode||'individual'"
+          <template v-if="column.key==='order_no'"><el-popover trigger="click" placement="left" :width="760" title="口译客户财务详情"><template #reference><el-button link type="primary" :aria-label="row.order_no+' 查看订单详情'">{{row.order_no}}</el-button></template><div class="finance-detail" style="max-height:560px;overflow-y:auto;overflow-wrap:anywhere"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label" :client-row="row" show-sub-client><FinanceAmountCell v-if="column.key==='totals_excl_tax'" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/><span v-else class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template>
+          <InterpretationTableDocuments v-else-if="column.key==='documents'" :row="row" :disabled="!canWrite||settlementSaving.has(row.id)" @saved="saved"/>
+          <el-select v-else-if="column.key==='pricing_mode'&&canWrite&&row.ready" :model-value="row.pricing_mode==='fixed'?'fixed':'metric'" :disabled="settlementSaving.has(row.id)" :aria-label="row.order_no+' 计价方式'" @change="changeTablePricing(row,$event)"><el-option label="工作量" value="metric"/><el-option label="固定收费" value="fixed"/><el-option label="子订单汇总" value="aggregate" disabled/></el-select><FinanceManagerRolesCell v-else-if="column.key==='manager_roles'" :row="row"/><el-select v-else-if="column.key==='settlement_mode'&&canWrite&&row.ready" :model-value="row.settlement_mode||'individual'"
             :disabled="settlementSaving.has(row.id)" :aria-label="`${row.order_no} 结算模式`" @change="changeSettlement(row,$event)">
             <el-option v-for="(label,value) in settlementModeLabels" :key="value" :label="label" :value="value"
               :disabled="value==='sub_client'&&!row.sub_client_id" />
           </el-select>
-          <template v-else-if="['totals_excl_tax','totals_incl_tax'].includes(column.key)">
-            <div v-for="currency in amountCurrencies(row,column.key)" :key="currency" class="finance-amount-cell">
-              <strong>{{currency}}</strong><small>折扣前：{{baseAmount(row,currency,column.key)}}</small>
-              <template v-if="canWrite&&row.ready"><label>折扣（%）<el-input-number :model-value="amountAdjustment(row,currency)[amountPrefix(column.key)+'_discount']" :min="1" :max="99" :precision="0" :controls="false" placeholder="01–99" :disabled="settlementSaving.has(row.id)" @change="value=>saveAmountCell(row,currency,amountPrefix(column.key)+'_discount',value)" /></label><label>调整后价格<el-input-number :model-value="amountAdjustment(row,currency)[amountPrefix(column.key)+'_amount']" :min="0" :precision="2" :controls="false" placeholder="选填，优先于折扣" :disabled="settlementSaving.has(row.id)" @change="value=>saveAmountCell(row,currency,amountPrefix(column.key)+'_amount',value)" /></label></template>
-              <template v-else><small>折扣：{{amountAdjustment(row,currency)[amountPrefix(column.key)+'_discount']??'—'}}%</small><small>调整后价格：{{amountAdjustment(row,currency)[amountPrefix(column.key)+'_amount']??'—'}}</small></template>
-              <strong>结算总价：{{row[column.key]?.[currency]??'待填写'}}</strong>
+          <FinanceAmountCell v-else-if="column.key==='totals_excl_tax'" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"><template #default="{field}">            <div v-for="currency in amountCurrencies(row,field)" :key="currency" class="finance-amount-cell">
+              <strong>{{currency}}</strong><ReadonlyField :model-value="baseAmount(row,currency,field)" source="auto" />
+              <template v-if="canWrite&&row.ready"><label>折扣（%）<el-input-number :model-value="amountAdjustment(row,currency)[amountPrefix(field)+'_discount']" :min="1" :max="99" :precision="0" :controls="false" placeholder="01–99" :disabled="settlementSaving.has(row.id)" @change="value=>saveAmountCell(row,currency,amountPrefix(field)+'_discount',value)" /></label><label>调整后价格<el-input-number :model-value="amountAdjustment(row,currency)[amountPrefix(field)+'_amount']" :min="0" :precision="2" :controls="false" placeholder="选填，优先于折扣" :disabled="settlementSaving.has(row.id)" @change="value=>saveAmountCell(row,currency,amountPrefix(field)+'_amount',value)" /></label></template>
+              <template v-else><small>折扣：{{amountAdjustment(row,currency)[amountPrefix(field)+'_discount']??'—'}}%</small><small>调整后价格：{{amountAdjustment(row,currency)[amountPrefix(field)+'_amount']??'—'}}</small></template>
+              <strong>结算总价：{{row[field]?.[currency]??'待填写'}}</strong>
             </div>
-          </template>
-          <template v-else-if="column.key==='payment_status'"><span>{{cell(row,column.key)}}</span><el-button v-if="canWrite" link type="primary" @click="openPrice(row)">登记／修改付款</el-button></template>
+</template></FinanceAmountCell>
+          <template v-else-if="column.key==='payment_status'"><span>{{cell(row,column.key)}}</span><el-button v-if="canWrite" link type="primary" @click="(row.effective_settlement_mode||row.settlement_mode)==='special'?openDocument('statement',row):openPrice(row)">登记／修改付款</el-button></template>
           <template v-else-if="column.key==='rates'&&row.pricing_mode==='fixed'"><span class="finance-text">{{cell(row,column.key)}}</span></template>
           <template v-else-if="column.key==='rates'&&row.pricing_mode!=='fixed'"><span class="finance-text">{{financeSummary({rates:row.payload?.rates||[],has_overtime:row.payload?.has_overtime,overtime:row.payload?.overtime})}}</span><InlineInterpretationRates v-if="canWrite&&row.ready" :row="row" @saved="saved"/></template>
           <template v-else-if="['rates','workload'].includes(column.key)&&row.pricing_mode!=='fixed'&&row.payload?.rates?.length">
@@ -69,7 +70,7 @@
           <ProjectBillingPeriods v-else-if="column.key==='billing_month'" :value="row" :module="'interpretation'" :editable="canWrite" @saved="load"/><FinanceNoteCell v-else-if="column.key==='explanation'" :row="row" module="interpretation" /><span v-else class="finance-text">{{cell(row,column.key)}}</span>
         </template>
       </el-table-column>
-      <el-table-column label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" title="口译客户财务详情"><template #reference><el-button link type="primary">查看详情</el-button></template><div class="finance-detail"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="column in columns" :key="column.key" :label="column.label" :client-row="row" show-sub-client><span class="finance-text">{{cell(row,column.key)}}</span></el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
+
       <el-table-column v-if="canReadProjects" label="操作" fixed="right" align="center" width="68">
         <template #default="{row}">
           <ProjectListRowActions :editable="false" :show-start-request="false"
@@ -79,14 +80,18 @@
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
     <details><summary style="cursor:pointer;font-weight:600">当前筛选金额小计</summary><el-descriptions :column="3" border>
-      <el-descriptions-item label="不含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsExclTax)}}</span></el-descriptions-item>
-      <el-descriptions-item label="含税总价"><span class="finance-text">{{formatFinanceAmounts(totalsInclTax)}}</span></el-descriptions-item>
+      <el-descriptions-item label="总价／项目金额"><FinanceAmountCell :excl="totalsExclTax" :incl="totalsInclTax" :project="billingTotals"/></el-descriptions-item>
       <el-descriptions-item label="计费合计"><span class="finance-text">{{formatFinanceAmounts(billingTotals)}}</span></el-descriptions-item>
     </el-descriptions></details>
     <p v-if="incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
   </el-card>
 </template>
 <script setup>
+import InterpretationTableDocuments from '@/components/common/InterpretationTableDocuments.vue'
+import {requestInterpretationPricingModeSwitch} from '@/utils/interpretationPricingModeSwitch'
+import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
+import FinanceManagerRolesCell from '@/components/common/FinanceManagerRolesCell.vue'
+import {financeManagerRoleText} from '@/utils/financeManagerRoles'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import ProjectBillingPeriods from '@/components/common/ProjectBillingPeriods.vue'
@@ -104,7 +109,7 @@ import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import {useTableColumns} from '@/composables/useTableColumns'
 import {translationSettlementModeLabels as settlementModeLabels} from '@/utils/settlementModes'
 import {financeSummary,financeDraft,interpretationFinancePayload,interpretationFinanceTotals,formatFinanceAmounts,interpretationUnitPrice,interpretationWorkload} from '@/utils/interpretationCustomerFinance'
-import {ElMessage} from 'element-plus'
+import {ElMessage,ElMessageBox} from 'element-plus'
 import {getProjectStatusLabel,PROJECT_STATUS_OPTIONS} from '@/utils/projectStatus'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
@@ -127,30 +132,30 @@ function saved(){emit('saved');void load();void ledgerRef.value?.reload()}
 const props=defineProps({clientId:{type:[String,Number],default:''},clientScope:Boolean})
 const columns=[
   {key:'order_no',label:'订单号',width:155},
-  {key:'project_name',label:'项目名称',width:190},
   {key:'client_short_name',label:'客户简称',width:170},
+  {key:'manager_roles',label:'客户经理/项目登记经理',width:230},
+  {key:'project_name',label:'项目名称',width:190},
   {key:'project_status',label:'项目状态',width:112},
   {key:'directions',label:'口译方向',width:155},
-  {key:'workload',label:'工作量统计',width:155},
   {key:'pricing_mode',label:'计价方式',width:106},
-  {key:'billing_month',label:'账单月份',width:105},
-  {key:'rates',label:'单价',width:186},
-  {key:'totals_excl_tax',label:'不含税总价',width:220},
-  {key:'totals_incl_tax',label:'含税总价',width:220},
   {key:'settlement_mode',label:'结算模式',width:148},
-  {key:'documents',label:'单据需求',width:121},
+  {key:'documents',label:'客户单据',width:230},
+  {key:'billing_month',label:'账单月份',width:105},
+  {key:'rates',label:'客户单价',width:186},
+  {key:'workload',label:'工作量统计',width:155},
+  {key:'totals_excl_tax',label:'总价／项目金额',width:250},
+  {key:'explanation',label:'内部/客户说明',width:165},
   {key:'payment_status',label:'付款状态',width:140},
-  {key:'billing_totals',label:'项目计费金额',width:145},
   {key:'received_totals',label:'实际付款（各期累计）',width:155},
   {key:'payment_difference',label:'付款差额（实付－应付）',width:165},
-  {key:'explanation',label:'说明',width:165},
   {key:'totals',label:'原总价（税口径未确认）',width:185},
   {key:'adjusted_totals',label:'调整后总价',width:145},
 ]
 const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns('interpretation-customer-finance',columns,
-  ['order_no','project_name','client_short_name','project_status','directions','workload','pricing_mode','billing_month',
+  ['order_no','project_name','client_short_name','manager_roles','project_status','directions','workload','pricing_mode','billing_month',
     'rates','totals_excl_tax','totals_incl_tax','settlement_mode','documents','payment_status','billing_totals','received_totals','payment_difference','explanation'],{
-    legacyDefaultKeys:[['order_no','project_name','client_short_name','project_status','directions','pricing_mode','billing_month','settlement_mode','rates','totals_excl_tax','totals_incl_tax','billing_totals'],['order_no','project_name','client_short_name','project_status','directions','workload','pricing_mode','billing_month','rates','totals_excl_tax','totals_incl_tax','settlement_mode','documents','payment_status','billing_totals','received_totals','payment_difference']],
+    keyAliases:{totals_incl_tax:'totals_excl_tax',billing_totals:'totals_excl_tax'},
+    legacyDefaultKeys:[columns.filter(column=>!['manager_roles','totals','adjusted_totals'].includes(column.key)).map(column=>column.key),['order_no','project_name','client_short_name','project_status','directions','pricing_mode','billing_month','settlement_mode','rates','totals_excl_tax','totals_incl_tax','billing_totals'],['order_no','project_name','client_short_name','project_status','directions','workload','pricing_mode','billing_month','rates','totals_excl_tax','totals_incl_tax','settlement_mode','documents','payment_status','billing_totals','received_totals','payment_difference']],
   })
 const visibleColumns=computed(()=>columns.filter(col=>isVisible(col.key)))
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
@@ -173,6 +178,12 @@ filters.billingPeriod=undefined
 
 const advancedCount=computed(()=>Number(filters.missingAmount)+Number(filters.selectedClientIds.length>0)+Number(filters.selectedSubClientIds.length>0))
 const documentProjects=computed(()=>actionRow.value?[actionRow.value]:rows.value)
+async function changeTablePricing(row,mode){
+ const draft=financeDraft(row.payload)
+ if(!await requestInterpretationPricingModeSwitch(draft,mode==='fixed'?'fixed':'time',message=>ElMessageBox.confirm(message,'切换计价方式',{type:'warning',confirmButtonText:'继续并清空',cancelButtonText:'取消'})))return
+ settlementSaving.add(row.id)
+ try{await saveInterpretationFinance('project',row.id,{revision:row.revision,...interpretationFinancePayload(draft)});await load();ElMessage.success('计价方式已保存')}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'计价方式保存失败'))}finally{settlementSaving.delete(row.id)}
+}
 function financeRowActions(row){
   const history={command:'history',label:'修改记录'}
   const mode=row.effective_settlement_mode||row.settlement_mode
@@ -237,7 +248,7 @@ async function changeSettlement(row,mode){
 const amountPrefix=key=>key==='totals_incl_tax'?'incl':'excl'
 const amountAdjustment=(row,currency)=>(row.payload?.settlement_adjustments||[]).find(item=>item.currency===currency)||{}
 function amountCurrencies(row,key){const result=new Set([...Object.keys(row[key]||{}),...(row.payload?.settlement_adjustments||[]).map(item=>item.currency)]);return result.size?[...result]:['CNY']}
-function baseAmount(row,currency,key){return interpretationFinanceTotals(financeDraft(row.payload),key==='totals_incl_tax'?'incl_tax':'excl_tax',false,false)[currency]??'待填写'}
+function baseAmount(row,currency,key){return interpretationFinanceTotals(financeDraft(row.payload),key==='totals_incl_tax'?'incl_tax':'excl_tax',false,false)[currency]??'待计算'}
 async function saveAmountCell(row,currency,key,value){if(settlementSaving.has(row.id))return;const data=financeDraft(row.payload);const list=data.settlement_adjustments;let entry=list.find(item=>item.currency===currency);if(!entry){entry={currency};list.push(entry)}if(value==null||value==='')delete entry[key];else entry[key]=value;if(Object.keys(entry).length===1)list.splice(list.indexOf(entry),1);const payload=interpretationFinancePayload(data);const fields=['rates','has_overtime','overtime','adjusted_totals','fixed_totals','settlement_adjustments','explanation','settlement'];settlementSaving.add(row.id);try{const saved=await saveInterpretationFinance('project',row.id,{revision:row.revision,...Object.fromEntries(fields.map(field=>[field,payload[field]]))});Object.assign(row,saved);ElMessage.success('金额已保存并记录');emit('saved');void load()}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'金额保存失败'));void load()}finally{settlementSaving.delete(row.id)}}
 const paymentStatus={unrecorded:'未付款',deposit:'已付定金',partial:'已付进度款',full:'已付全款（含尾款）'}
 const enumOptions={
@@ -262,12 +273,13 @@ useFilterSession("views/project/interpretation/CustomerFinance.vue", { columnFil
 
 
 function cell(row,key){
+  if(key==='manager_roles')return financeManagerRoleText(row)
   if(key==='project_status')return getProjectStatusLabel('interpretation',row[key])
   if(key==='directions')return row.directions.map(x=>x.label).join('\n')||'-'
   if(key==='pricing_mode')return pricingModes[row.pricing_mode||'time']
   if(key==='settlement_mode')return settlementModeLabels[row.settlement_mode||'individual']
   if(key==='payment_status')return paymentStatus[row.payload?.settlement?.payment_status||'unrecorded']
-  if(key==='documents')return [row.payload?.settlement?.quotation_required?'需报价单':'',row.payload?.settlement?.invoice_required?'需发票':''].filter(Boolean).join('、')||'—'
+  if(key==='documents')return ['报价单：'+(row.payload?.settlement?.quotation_required?'需':'无需'),'对账单：'+(row.payload?.settlement?.statement_required===false?'无需':'需'),'发票：'+(row.payload?.settlement?.invoice_requirement_override??(row.payload?.settlement?.tax_basis==='incl_tax')?'需':'无需')].join('；')
   if(key==='rates'||key==='workload'){
     if(row.pricing_mode==='fixed')return '固定收费'
     const format=key==='rates'?interpretationUnitPrice:interpretationWorkload

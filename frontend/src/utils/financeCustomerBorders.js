@@ -6,5 +6,9 @@ export function financeCustomerCellBorder(rows, index, rowspan = 1) {
   const current = financeCustomerId(rows[end]), next = financeCustomerId(rows[end + 1])
   // 合并单元格以其实际末行判断，客户简称等跨行字段的组尾也必须是实线。
   const internal = current && next && String(current) === String(next)
-  return { borderBottom: `1px ${internal ? 'dashed' : 'solid'} #cbd5e1` }
+  return internal ? {
+    borderBottom: '1px solid transparent',
+    backgroundImage: 'repeating-linear-gradient(to right, #cbd5e1 0 4px, transparent 4px 16px)',
+    backgroundSize: '100% 1px', backgroundPosition: 'left bottom', backgroundRepeat: 'no-repeat',
+  } : { borderBottom: '1px solid #cbd5e1', backgroundImage: 'none' }
 }

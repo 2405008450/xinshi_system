@@ -1,3 +1,4 @@
+import {annotationFinanceTableHelp} from './annotationFinanceTableHelp.js'
 import {statisticsDualTaxHelp} from './statisticsDualTaxHelp.js'
 import {financeCustomerBorderHelp} from './financeCustomerBorderHelp.js'
 import {currencyRateHelp} from './currencyRateHelp.js'
@@ -20,11 +21,11 @@ const labels=['笔译','口译','标注','招聘']
 const fourShots=(prefix,caption)=>modules.map((module,index)=>shot(prefix+'-'+module,labels[index]+caption))
 export const financeLedgerFiltersHelp={id:'finance-ledger-advanced-and-orders',group:'查账追款',title:'查账与追账：字段设置、筛选排序及分页',images:[{src:'/help/20261206/finance-search-single-row.png',alt:'财务主表单行查询条件',caption:'关键词、账单月份、客户经理及查询按钮同一行；窄屏横向滚动（演示数据）'},...fourShots('audit-table','查账：子客户、结算单元和金额对齐'),...fourShots('audit-fields','右侧字段设置：勾选显示字段并调整左右顺序'),...fourShots('notes-collapsed','查账／追账说明默认只显示一个订单'),...fourShots('notes-expanded','展开其余订单后查看说明'),...fourShots('collection-table','追账：结算金额与跟进次数合并展示'),...fourShots('subtotals-collapsed','财务主表金额小计默认折叠')],paragraphs:[
  '财务主表的关键词、账单月份、显示账期、客户经理及查询操作合并到同一行；窄窗口可横向滚动查看其余条件，勾选显示账期后仍保持单行。',
- '查账默认依次显示客户简称、子客户、计价/结算、对账单/合并/项目等字段。金额／项目计费金额沿用原有字段并放在付款状态之前；结算模式在计价方式之前。查账与追账不再单列订单号，财务流程查询仍显示实际订单号。',
+ '查账默认依次显示序号、客户经理、客户简称、子客户、计价/结算、对账单/合并/项目等字段。金额／项目计费金额沿用原有字段并放在付款状态之前；结算模式在计价方式之前。查账与追账不再单列订单号，财务流程查询仍显示实际订单号。',
  '同一客户内部的子客户、对账单/合并/项目和金额用灰色虚线逐项对齐，不同客户之间使用实线。一张有效对账单涉及多个子客户时只列一次，子客户栏列出涉及的子客户，金额显示整单金额，避免重复累计。',
  '需对账单的客户显示所选账期内的有效对账单；第一账期在范围内且未包含在任何有效对账单的项目也会显示，并标注提示，超过两个默认折叠。特殊结算按需对账单处理。子客户合并、多单合并可展开项目；独立项目直接显示。没有子客户时沿用相同规则。',
- '点击对账单可打开对应单据，点击项目或价格与付款会在当前查账追账窗口上方打开价格弹窗，关闭后继续查看原列表。四类项目一致。',
- '追账依次显示客户经理、客户简称、子客户、对账单/合并/项目、金额／项目计费金额、付款状态、客户实际付款（各期累计）、付款差额（累计实付－应付）、说明、跟进次数、各跟进人次数和操作。跟进次数按客户累计，同一客户的多个结算单元会显示相同次数。',
+ '点击对账单可打开对应单据，点击项目或价格与付款会在当前查账追账窗口上方打开价格弹窗；特殊结算项目改为打开特殊结算，关闭后继续查看原列表。四类项目一致。',
+ '追账依次显示序号、客户经理、客户简称、子客户、计价/结算、对账单/合并/项目、金额／项目计费金额、付款状态、客户实际付款（各期累计）、付款差额（累计实付－应付）、说明、跟进次数、各跟进人次数和操作。跟进次数按客户累计，同一客户的多个结算单元会显示相同次数。',
  '字段设置可控制显示、隐藏及左右顺序；也可拖动表头。查账的账单月份／账期、填写情况默认隐藏。配置按模块和当前用户保存，恢复默认可还原。序号、操作等结构列始终保留。',
  '各业务字段表头提供筛选与排序；多个字段同时生效。付款状态支持多选。已部分付款包括定金与进度款；已付款（含部分）还包含全款；已付全款（仅有差额）只匹配确认全款但实付与应付有差额的记录，已付全款（含有差额）同时包含无差额和有差额的全款记录。进度款并不要求先付定金。',
  '项目搜索框位于表格上方左侧，右侧提供字段设置。说明列默认只显示第一个订单号及其说明；点击展开其余×个订单可查看其他订单，再点击收起其他订单恢复。查账与追账采用相同规则。客户金额小计默认折叠，点击标题查看明细。匹配客户、项目、结算单元、付款分类及开票金额与原金额小计统一放到表格下方，默认折叠；展开查看详情，币种分别统计，金额待补时显示不完整提示。',
@@ -71,5 +72,5 @@ export const interpretationCombinationLayoutHelp={id:'interpretation-combination
 ]}
 export function dec05RegressionHelp(path,title=''){
  const text=path+' '+title
- return [...(/设置|workbench|project|finance|统计/.test(text)?[currencyRateHelp]:[]),...(/统计|project/.test(text)?[statisticsDualTaxHelp]:[]),...(/finance|对账|价格|结算|查账|追账/.test(text)?[financeCustomerBorderHelp,financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp,financeAuditPeriodHelp,financeManagerDepartmentHelp,customerPrimaryManagerHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
+ return [...(/annotation|标注/.test(text)?[annotationFinanceTableHelp]:[]),...(/设置|workbench|project|finance|统计/.test(text)?[currencyRateHelp]:[]),...(/统计|project/.test(text)?[statisticsDualTaxHelp]:[]),...(/finance|对账|价格|结算|查账|追账/.test(text)?[financeCustomerBorderHelp,financialWindowControlsHelp,financeLedgerFiltersHelp,financeProcessCompletenessHelp,additionalServicePricesHelp,interpretationCombinationLayoutHelp,statementClassificationLayoutHelp,invoiceWorkspaceHelp,financeAuditPeriodHelp,financeManagerDepartmentHelp,customerPrimaryManagerHelp]:[]),...(/chat|会话|聊天|消息/.test(text)?[chatRecoveryWindowHelp]:[])]
 }

@@ -214,6 +214,7 @@ def save(db,kind,uid,data,user):
     record=ClientPrimaryManagerChange(owner_type=kind,owner_id=uid,revision=data.revision+1,action=data.action,previous_manager_key=old['key'] if old else None,previous_manager_name=old['name'] if old else None,previous_managers=before['primaries'],new_managers=new_managers,new_manager_id=UUID(new_managers[0]['id']) if new_managers and new_managers[0]['id'] else None,new_manager_name=new_managers[0]['name'] if new_managers else None,actor_id=user.id,actor_name=user.full_name or user.username,reason=data.reason.strip(),projects=snapshots,changed_at=business_now())
     db.add(record);db.flush()
     db.info.pop('client_primary_manager_ownership',None)
+    db.info.pop('finance_manager_display',None)
     return summary(db,kind,uid)
 
 def owned_scopes(db,user,manager_ids=None,only_mine=False,client_manager=None):
@@ -234,6 +235,38 @@ def scope_condition(model,scope):
 def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None):
     scope=owned_scopes(db,user,manager_ids,only_mine,client_manager)
     return query.filter(scope_condition(model,scope)) if scope is not None else query
+
+def attach_finance_manager_roles(db,rows):
+    """批量附加客户主负责人；项目登记经理仍保留原字段。"""
+    if not rows:return rows
+    missing_subs=set();client_ids=set()
+    def collect(items):
+        for item in items:
+            if item.get('client_id'):client_ids.add(str(item['client_id']))
+            if not item.get('client_id') and item.get('sub_client_id'):missing_subs.add(UUID(str(item['sub_client_id'])))
+            collect(item.get('children') or [])
+    collect(rows)
+    parents={str(uid):str(parent) for uid,parent in db.query(SubClient.id,SubClient.parent_client_id).filter(SubClient.id.in_(missing_subs)).all()} if missing_subs else {}
+    client_ids.update(parents.values())
+    states=db.info.get('client_primary_manager_ownership')
+    if states is None:
+        cache=db.info.setdefault('finance_manager_display',{'clients':set(),'states':{}})
+        pending=client_ids-cache['clients']
+        if pending:
+            cache['states'].update(responsibility_states(db,[UUID(uid) for uid in pending])[0])
+            cache['clients'].update(pending)
+        states=cache['states']
+    def visit(items,parent_id=None):
+        for item in items:
+            uid=item.get('client_id') or parents.get(str(item.get('sub_client_id'))) or parent_id
+            names=list(dict.fromkeys(person['name'] for person in states.get(('client',str(uid)),{}).get('primaries',[]) if person.get('name')))
+            item['client_primary_manager_names']=names
+            registered=item.get('client_manager_name') or item.get('client_manager') or ''
+            item['manager_roles']='\n'.join(filter(None,['客户经理：'+'、'.join(names) if names else '', '项目登记经理：'+registered if registered else '']))
+            visit(item.get('children') or [],uid)
+    visit(rows)
+    return rows
+
 
 router=APIRouter(prefix='/primary-managers',tags=['client_primary_managers'])
 Kind=Literal['client','sub_client']
