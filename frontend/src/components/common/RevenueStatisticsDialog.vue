@@ -81,7 +81,7 @@
               <CollapsibleHint><p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p></CollapsibleHint>
               <StatisticsTable :rows="data.distribution_rows||data.items" :columns="rankingColumns" @filtered="rankingFiltered=$event"><template #cell="{row,column,value}">
                 <el-select v-if="column.key==='basis'" :model-value="row.basis" :disabled="!row.client_id" @change="next=>setBasis(row.client_id,next)"><el-option v-for="item in revenueBases" :key="item.value" :value="item.value" :label="item.label"/></el-select>
-                <span v-else-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><el-popover title="金额待补明细" v-if="row.missing" trigger="click" placement="left" :width="560"><template #reference><el-button link type="warning">待补 {{row.missing}}</el-button></template><el-table :data="row.missing_orders||[]" border max-height="360"><el-table-column prop="order_no" label="订单号"/><el-table-column prop="project_name" label="项目名称"/><el-table-column label="待补内容"><template #default="{row:order}">{{order.reasons.join('、')}}</template></el-table-column></el-table></el-popover></span>
+                <span v-else-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><RevenuePendingOrderDetails :row="row"/></span>
                 <StatisticsOrderDetails v-else-if="column.key==='order_count'" :orders="row.orders||[]" :label="value" :show-money="false"/>
                 <el-button v-else-if="column.key==='operation'" link type="primary" @click="trackClient(row.key)">跟踪</el-button><span v-else>{{value}}</span>
               </template></StatisticsTable>
@@ -125,6 +125,7 @@ import StatisticsTaxOverview from './StatisticsTaxOverview.vue'
 import AppForm from './AppForm.vue'
 import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import RevenueOrderDetails from './RevenueOrderDetails.vue'
+import RevenuePendingOrderDetails from './RevenuePendingOrderDetails.vue'
 
 const props=defineProps({modelValue:Boolean,clientId:[String,Number]})
 defineEmits(['update:modelValue'])

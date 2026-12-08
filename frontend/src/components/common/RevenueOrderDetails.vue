@@ -10,44 +10,17 @@
     <el-alert v-if="error" type="error" :closable="false" :title="error">
       <el-button link @click="load">重试</el-button>
     </el-alert>
-    <el-table v-else v-loading="loading" :data="orders || []" row-key="id" border size="small"
-      max-height="min(540px, calc(100vh - 140px))" :empty-text="loading ? '正在加载订单…' : '该客户本期没有订单'">
-      <el-table-column label="订单" min-width="190">
-        <template #default="{ row: order }">
-          <div class="revenue-order-cell" :style="{ paddingInlineStart: `${Math.min(order.depth, 4) * 10}px` }">
-            <strong>{{ order.order_no || '未登记订单号' }}</strong>
-            <div>{{ order.project_name || '—' }}</div>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column prop="date" label="归属日期" width="100" />
-      <el-table-column label="单价" min-width="190">
-        <template #default="{ row: order }">
-          <div v-for="(price, index) in order.prices" :key="index" class="revenue-order-rate">
-            <strong v-if="price.label">{{ price.label }}</strong>
-            <div v-if="price.excl != null">不含税 {{ formatUnitPrice(price.excl, price) }}</div>
-            <div v-if="price.incl != null">含税 {{ formatUnitPrice(price.incl, price) }}</div>
-            <div v-if="price.legacy != null">{{ formatUnitPrice(price.legacy, price) }}</div>
-          </div>
-          <span v-if="!order.prices.length">{{ order.pricing_mode === 'fixed' ? '固定收费' : '—' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="总价" min-width="198">
-        <template #default="{ row: order }">
-          <FinanceAmountCell :excl="order.totals_excl_tax" :incl="order.totals_incl_tax" :project="order.billing_totals"/>
-        </template>
-      </el-table-column>
-    </el-table>
+    <RevenueOrderTree :key="openSequence" v-else v-loading="loading" :orders="orders||[]" height="min(540px, calc(100vh - 140px))" :empty-text="loading?'正在加载订单…':'该客户本期没有订单'"/>
+
   </el-popover>
 </template>
 
 <script setup>
-import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
+import RevenueOrderTree from './RevenueOrderTree.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { getTranslationRevenue } from '@/api/translationRevenue'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { revenueAmount } from '@/utils/revenueStatistics'
-import { metricName } from '@/utils/translationQuantityBasis'
 
 const props = defineProps({
   row: { type: Object, required: true },
@@ -55,22 +28,11 @@ const props = defineProps({
   periodLabel: { type: String, required: true },
 })
 const orders = ref(null)
+const openSequence = ref(0)
 const loading = ref(false)
 const error = ref('')
-const unitPriceFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 8 })
 let visible = false
 let controller
-
-function formatUnitPrice(value, price) {
-  const unit = price.unit ? ` / ${price.unit_size === '1' ? '' : price.unit_size}${metricName(price.unit)}` : ''
-  return `${price.currency} ${unitPriceFormatter.format(value)}${unit}`
-}
-
-function moneyText(amounts) {
-  return Object.entries(amounts || {})
-    .map(([currency, amount]) => `${currency} ${revenueAmount(amount)}`)
-    .join('、') || '—'
-}
 
 async function load() {
   controller?.abort()
@@ -89,6 +51,7 @@ async function load() {
 }
 
 function show() {
+  openSequence.value++
   visible = true
   if (!orders.value) void load()
 }

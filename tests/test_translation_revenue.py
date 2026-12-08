@@ -359,3 +359,17 @@ def test_other_modules_load_finance_only_for_selected_dates(context, monkeypatch
     assert set(processed) == {selected.id, fallback.id}
     assert {entry['day'] for entry in entries} == {date(2026, 11, 10), date(2026, 11, 12)}
     assert fallback_count == 1
+
+
+def test_pending_order_groups_keep_mother_and_nested_children_without_changing_missing_rows():
+    root={'id':'mother','order_no':'TP-1','project_name':'母单','children':[
+        {'id':'branch','order_no':'TP-1.001','project_name':'分组','children':[
+            {'id':'leaf','order_no':'TP-1.001.001','project_name':'待补文件','children':[]}]},
+        {'id':'complete','order_no':'TP-1.002','project_name':'已补文件','children':[]}]}
+    missing=[{'order_no':'TP-1.001.001','project_name':'待补文件','reasons':['未填写单价']}]
+    [group]=revenue.translation_missing_order_groups(root,missing)
+    assert group['id']=='mother' and group['has_pending']
+    assert group['children'][0]['children'][0]['reasons']==['未填写单价']
+    assert group['children'][1]['has_pending'] is False
+    assert len(missing)==1 and 'has_pending' not in root
+    assert revenue.translation_missing_order_groups(root,[])==[]

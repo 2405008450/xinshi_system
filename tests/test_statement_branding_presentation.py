@@ -95,3 +95,13 @@ def test_selected_digits_round_half_up_in_both_exports(digits,expected):
     pdf=PdfReader(BytesIO(pdf_bytes([data])))
     assert f'CNY {expected}' in ''.join(page.extract_text() for page in pdf.pages)
     assert data['rows'][0]['subtotal']=='10.555'
+
+
+def test_annotation_statement_date_heading_in_excel_and_pdf():
+    data=paper();data['module']='annotation'
+    workbook=load_workbook(BytesIO(statements.excel_bytes(data)))
+    values=[cell.value for row in workbook.active for cell in row]
+    assert '需求日期' in values and '来稿日期' not in values
+    from statement_pdf import pdf_bytes
+    text='\n'.join(page.extract_text() for page in PdfReader(BytesIO(pdf_bytes([data]))).pages)
+    assert '需求日期' in text and '来稿日期' not in text

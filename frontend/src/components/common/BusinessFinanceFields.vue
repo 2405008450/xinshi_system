@@ -43,9 +43,7 @@
         </section>
         <section class="finance-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="客户结算设置">
           <h3 data-dialog-field-search-group-title>客户结算设置</h3>
-          <ClientSettlementSettings :client-id="project.client_id" :module="module" />
-          <FinanceSubjectSelect v-model="model.settlement.statement_subject_key" :special="model.settlement.payment_method==='special'" />
-          <el-form-item label="单据需求"><el-checkbox v-model="model.settlement.quotation_required">需报价单</el-checkbox><el-checkbox v-model="model.settlement.statement_required">需对账单</el-checkbox><el-checkbox v-model="model.settlement.invoice_required">需发票</el-checkbox><div class="document-actions"><el-button link type="primary" :disabled="documentDisabled" @click="emit('statement')">打开对账单窗口</el-button><el-button link type="primary" :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></div><small v-if="documentDisabled">保存后可查看最新单据。</small></el-form-item>
+          <BusinessCustomerSettlementSettings v-model="model.settlement" :project="project" :module="module" :disabled="disabled" :actions-disabled="documentDisabled" @quotation="emit('quotation')" @statement="emit('statement')" @invoice="emit('invoice')"/>
           <div class="customer-setting-fields">
             <el-form-item label="项目状态"><ReadonlyField :model-value="getProjectStatusLabel(module,project.project_status)" source="auto" /></el-form-item>
           </div>
@@ -96,7 +94,7 @@
       <el-alert v-if="grouped" type="info" :closable="false">请在 <el-button link type="primary" @click="activeTab='merged'">{{modes[effectiveMode]}}</el-button> 查看结算情况和登记付款。</el-alert>
       <el-alert v-else-if="project.billed_by_parent" type="info" :closable="false" title="子订单随母订单登记付款，请打开母订单的价格与付款窗口。"/>
       <PaymentRegistrationFields v-else v-model="model" class="finance-pricing-region" :draft-totals="paymentTotals" :currency-options="currencies" :history-url="`/business-finance/${module}/project/${project.id}/payment-history`"><template #actions><el-button :disabled="documentDisabled" @click="emit('invoice')">打开发票</el-button></template></PaymentRegistrationFields>
-      <BusinessFinanceHistory :module="module" :project-id="project.id" :revision="project.revision"/>
+      <BusinessFinanceHistory :module="module" :project-id="project.id" :order-no="project.order_no" :revision="project.revision"/>
     </el-tab-pane>
     <el-tab-pane v-if="grouped" :label="modes[effectiveMode]" name="merged"><el-alert v-if="documentDisabled" title="请先保存本订单修改，再查看结算情况及登记付款。" type="info" :closable="false"/><InterpretationMergedSettlement v-else-if="activeTab==='merged'" :module="module" :project-id="project.billing_root_id||project.id" :project="project" :mode="effectiveMode" :month="project.billing_month" :can-write="!disabled" @project="emit('project',$event)" @invoice="emit('invoice')" @saved="emit('saved')" @payment-state="setPaymentState"/></el-tab-pane>
   </el-tabs>
@@ -110,7 +108,6 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import RecruitmentCandidateFinanceDialog from '@/views/project/recruitment/RecruitmentCandidateFinanceDialog.vue'
 import {additionalFeeLines} from '@/utils/additionalServiceFees'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
-import ClientSettlementSettings from './ClientSettlementSettings.vue'
 import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'
 import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice} from '@/utils/financeAmountDisplay'
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
@@ -120,7 +117,7 @@ import {getProjectStatusLabel} from '@/utils/projectStatus'
 import {businessAmounts} from '@/utils/businessFinanceAmounts'
 import {taxPriceForm} from '@/utils/taxPrices'
 import {initializeSalaryGroups,salaryQuote,salaryUnit,candidateSalaryGroups} from '@/utils/recruitmentSalaryPricing'
-import FinanceSubjectSelect from './FinanceSubjectSelect.vue'
+import BusinessCustomerSettlementSettings from './BusinessCustomerSettlementSettings.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import TaxPriceFields from './TaxPriceFields.vue'
 import OrderDiscountField from './OrderDiscountField.vue'
@@ -130,7 +127,7 @@ const InterpretationMergedSettlement=defineAsyncComponent(()=>import('./Interpre
 
 const model=defineModel({type:Object,required:true})
 const props=defineProps({project:{type:Object,required:true},sourcePrice:String,disabled:Boolean,documentDisabled:Boolean,module:{type:String,default:'recruitment'},aggregating:Boolean,aggregateChildren:Array})
-const emit=defineEmits(['statement','invoice','project','payment-state','saved'])
+const emit=defineEmits(['quotation','statement','invoice','project','payment-state','saved'])
 const salaryCandidates=ref([]),salaryDialog=ref(false),salaryCandidateId=ref('')
 watch(()=>props.project,project=>{salaryCandidates.value=project.candidate_salaries||[]},{immediate:true})
 const salaryTitle=index=>'薪资类型'+(model.value.rates.length>1?index+1:'')

@@ -446,7 +446,7 @@ def merged_settlement(target:UUID,db=Depends(get_db),user=Depends(get_current_us
 
 
 @router.get('/page')
-def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = True, client_manager: str = '', skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(get_current_user),
+def page(manager_basis:Literal['customer','project']='customer',keyword: str = '', client_id: UUID | None = None, only_mine: bool = True, client_manager: str = '', skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(get_current_user),
          month: str | None = None, pricing_mode: Literal['time', 'fixed'] | None = None,
          payment_method: Literal['individual', 'monthly', 'sub_client', 'special'] | None = None,
          payment_status: Literal['unrecorded', 'deposit', 'partial', 'full'] | None = None,
@@ -467,7 +467,7 @@ def page(keyword: str = '', client_id: UUID | None = None, only_mine: bool = Tru
     if isinstance(sub_client_ids,list) and sub_client_ids:
         query=query.filter(InterpretationProject.sub_client_id.in_(sub_client_ids))
     from client_primary_managers import financial_query
-    query=financial_query(db,query,InterpretationProject,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager)
+    query=financial_query(db,query,InterpretationProject,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager,manager_basis=manager_basis)
     query = query.filter(keyword_any([InterpretationProject.order_no, InterpretationProject.project_name, Client.client_name, Client.client_short_name, SubClient.client_name, SubClient.client_short_name], keyword))
     projects = project_directions(query).order_by(InterpretationProject.created_at.desc(), InterpretationProject.id).all()
     available = ready(db)

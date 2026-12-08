@@ -232,7 +232,22 @@ def scope_condition(model,scope):
     children=select(SubClient.id).where(SubClient.parent_client_id.in_([UUID(uid) for uid in scope['client']]))
     return or_(model.client_id.in_([UUID(uid) for uid in scope['client']]),model.sub_client_id.in_(children),model.sub_client_id.in_([UUID(uid) for uid in scope['sub_client']]))
 
-def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None):
+def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):
+    if manager_basis=='project':
+        ids=list(manager_ids) if isinstance(manager_ids,list) else []
+        if only_mine and not ids:ids=[user.id]
+        if ids:
+            if hasattr(model,'client_manager_id'):return query.filter(model.client_manager_id.in_(ids))
+            from project_client_manager import manager_ids_expression
+            return query.filter(manager_ids_expression('interpretation',model.id,ids,[],''))
+        if not (client_manager or '').strip():return query
+        from search_matching import keyword_any
+        if hasattr(model,'client_manager_id'):
+            from models import AppUser
+            people=select(AppUser.id).where(keyword_any([AppUser.full_name,AppUser.username],client_manager))
+            return query.filter(model.client_manager_id.in_(people))
+        from project_client_manager import manager_name_expression
+        return query.filter(keyword_any([manager_name_expression('interpretation',model.id,'')],client_manager))
     scope=owned_scopes(db,user,manager_ids,only_mine,client_manager)
     return query.filter(scope_condition(model,scope)) if scope is not None else query
 

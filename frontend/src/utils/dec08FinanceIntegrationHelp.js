@@ -60,6 +60,6 @@ export const dec08FinanceIntegrationHelp=[
  {id:'dec08-price-window-layout-history',group:'价格与付款',title:'价格窗口布局与默认折叠调整记录',paragraphs:[
   '四类项目价格窗口中，账单月份／账期信息移到计价方式上方；计价方式放在结算模式的下方。先核对结算范围和账期，再填写单价及工作量。',
   '项目没有关联子客户时不显示空的子客户结算设置；有关联时按对应子客户显示设置，不将客户及子客户的参数混用。',
-  '价格窗口调整记录默认折叠，点击标题查看历史，再次点击收起。专门打开修改记录时仍可直接查看，不因默认折叠规则看不到记录。',
+  '笔译价格窗口调整记录默认折叠；口译、标注、招聘点击“修改记录”打开独立财务修改记录窗口，展开每条记录对照修改前后内容。',
  ],images:[...four('latest-price-layout','账期、结算模式和计价方式布局'),...['interpretation','annotation','recruitment'].map((module,index)=>shot(`latest-history-collapsed-${module}`,`${names[index+1]}调整记录默认折叠`))]},
 ]

@@ -3,7 +3,7 @@
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="`${canWrite?'对账单放大编辑':'对账单放大查看'} · ${board?.name||''}`" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div v-if="draft" ref="body">
       <CollapsibleHint><p class="inline-help">客户编号：{{draft.statement.client_code||'—'}}（仅系统可见）</p></CollapsibleHint>
-      <p v-if="canWrite" class="inline-help">点击单元格修改。调整来稿日期时必须填写事由，事由显示在对账单及导出文件中。订单号不可修改；单内调整只影响本份对账单，保存时记录修改前后内容。</p>
+      <p v-if="canWrite" class="inline-help">点击单元格修改。调整{{['annotation','recruitment'].includes(board?.statement.module)?'需求日期':board?.statement.module==='interpretation'?'订单日期':'来稿日期'}}时必须填写事由，事由显示在对账单及导出文件中。订单号不可修改；单内调整只影响本份对账单，保存时记录修改前后内容。</p>
       <p v-if="!canWrite" class="inline-help">当前未获该账单所涉及客户的内容修改授权，仅可查看。项目调配、合并与分拆请返回账单管理操作。</p>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <AppForm ref="nameForm" :model="draft" label-position="top"><el-form-item label="对账单名称" prop="name" :rules="[{required:true,whitespace:true,message:'请填写对账单名称',trigger:'blur'}]"><el-input v-model="draft.name" :disabled="!canWrite||saving" maxlength="100" /></el-form-item></AppForm>

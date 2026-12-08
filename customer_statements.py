@@ -983,6 +983,7 @@ def write_excel_sheet(sheet,data):
         headings[1:4] = ['订单日期', '项目名称', '口译方向']
     elif data.get('module') in ('annotation','recruitment'):
         headings[3]={'annotation':'收费类型','recruitment':'职位／服务费类型'}[data['module']]
+    if data.get('module')=='annotation':headings[1]='需求日期'
     if data.get('module')=='recruitment':headings[1:3]=['需求日期','职位名称']
     headings[4]=workload_heading(data)
     headings.extend(['单价','小计'] if show_unit else ['固定价格'])

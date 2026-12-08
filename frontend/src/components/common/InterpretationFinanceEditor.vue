@@ -85,15 +85,8 @@
           <p v-if="signature()!==original" class="finance-text">请先保存或放弃当前修改，再引入项目单价。</p>
           <CustomerRateDifferences module="interpretation" :client-id="targetId" :revision="context.revision||0" :disabled="saving || signature()!==original" @saved="open" />
         </template>
-        <details v-if="targetId" :key="`history:${targetId}:${visible}`" :open="historyOnly" :aria-busy="historyLoading" class="finance-adjustment-history">
-          <summary><strong>调整记录（{{historyTotal}}）</strong></summary>
-          <p v-if="historyLoading">正在加载调整记录…</p>
-          <el-alert v-else-if="historyError" :title="historyError" type="warning" :closable="false">
-            <el-button link type="primary" @click="loadHistory">重新加载调整记录</el-button>
-          </el-alert>
-          <el-collapse><el-collapse-item v-for="item in history" :key="item.id" :title="`第${item.revision}次 · ${item.actor_name} · ${formatTime(item.created_at)}`"><el-descriptions :column="1" border><el-descriptions-item label="调整前"><span class="finance-text">{{financeSummary(item.before)}}</span></el-descriptions-item><el-descriptions-item label="调整后"><span class="finance-text">{{financeSummary(item.after)}}</span></el-descriptions-item></el-descriptions></el-collapse-item></el-collapse>
-          <el-pagination v-model:current-page="historyPage" :total="historyTotal" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" layout="total, sizes, prev, pager, next" @current-change="loadHistory" />
-        </details>
+        <div v-if="targetId" class="finance-adjustment-history"><el-button @click="historyDialogVisible=true">修改记录</el-button><FinanceChangeHistoryDialog v-model="historyDialogVisible" module="interpretation" :scope="scope" :project-id="String(targetId)" :order-no="context.order_no"/></div>
+
         </template></CustomerFinanceModuleTabs>
       </div>
       <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="canWrite&&!historyOnly&&(scope==='client'||financeModule==='interpretation')" type="primary" :disabled="loading||!draft||!context.ready||mergedPaymentState.dirty||mergedPaymentState.busy" :loading="saving" @click="save()">{{deferSave?'应用到项目':'保存'}}</el-button></template>
@@ -133,6 +126,8 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import CustomerRateDifferences from './CustomerRateDifferences.vue'
 import InterpretationFinanceFields from './InterpretationFinanceFields.vue'
+import FinanceChangeHistoryDialog from './FinanceChangeHistoryDialog.vue'
+const historyDialogVisible=ref(false)
 import InterpretationSettlementAmounts from './InterpretationSettlementAmounts.vue'
 import InterpretationPaymentRegistration from './InterpretationPaymentRegistration.vue'
 import ReadonlyField from './ReadonlyField.vue'
@@ -286,7 +281,7 @@ async function open({history:showHistory=false,snapshot}={}){
     if(props.deferSave&&!props.pending&&!data.revision&&!draft.value.rates.length&&matchingRates().length)adopt()
     original.value=signature()
     if(!data.ready)error.value='口译财务数据表尚未初始化'
-    if(target)void loadHistory()
+    if(target)historyOnly.value&&void loadHistory()
   }catch(e){if(seq===sequence){loadFailed.value=true;error.value=getLocalizedErrorMessage(e,'财务信息加载失败')}}
   finally{if(seq===sequence)loading.value=false}
 }
@@ -331,7 +326,7 @@ async function save(syncToClient=false){
   try{
     const data=await saveInterpretationFinance(props.scope,props.targetId,payload)
     context.value=data;draft.value=financeDraft(data.payload);original.value=signature();historyPage.value=1
-    void loadHistory()
+    historyOnly.value&&void loadHistory()
     emit('saved')
     notifyInvoiceParties({kind:'statement-subject',clientId:data.client_id})
     ElMessage.success('财务调整已保存并记录')
@@ -343,7 +338,7 @@ async function confirmPayment(paymentId){
   saving.value=true;error.value=''
   try{
     const data=await api.post(`/interpretation-customer-finance/project/${props.targetId}/confirm-payment`,{revision:context.value.revision,payment_id:paymentId})
-    context.value=data;draft.value=financeDraft(data.payload);original.value=signature();void loadHistory();emit('saved')
+    context.value=data;draft.value=financeDraft(data.payload);original.value=signature();historyOnly.value&&void loadHistory();emit('saved')
     ElMessage.success('付款已确认并记录')
   }catch(e){error.value=getLocalizedErrorMessage(e,'确认付款失败')}finally{saving.value=false}
 }
@@ -362,7 +357,7 @@ async function refreshQuotationRevision(){
     // prices and settlement the editor opened with are still current.
     if(JSON.stringify(data.payload)===JSON.stringify(context.value.payload)){
       context.value={...context.value,revision:data.revision,quotation:data.quotation}
-      void loadHistory()
+      historyOnly.value&&void loadHistory()
     }
     if(signature()===original.value){context.value=data;draft.value=financeDraft(data.payload);original.value=signature()}
     notifyInvoiceParties({kind:'statement-subject',clientId:data.client_id})

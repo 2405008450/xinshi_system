@@ -181,7 +181,7 @@ def pdf_bytes(statements):
         show_sub=data.get('sub_client_display')=='column'
         trailing_columns=3 if show_sub else 2
         from statement_row_presentation import workload_heading,workload_text,received_date_text
-        headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['序号','需求日期' if data.get('module')=='recruitment' else '来稿日期','职位名称' if data.get('module')=='recruitment' else '项目名称','翻译方向',workload_heading(data)]
+        headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['序号','需求日期' if data.get('module') in ('annotation','recruitment') else '来稿日期','职位名称' if data.get('module')=='recruitment' else '项目名称','翻译方向',workload_heading(data)]
         if data.get('module') == 'interpretation':
             offset = int(origin) + int(customer_order) + 1
             headings[offset:offset + 3] = ['订单日期', '项目名称', '口译方向']

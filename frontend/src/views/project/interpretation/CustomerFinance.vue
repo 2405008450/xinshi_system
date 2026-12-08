@@ -85,6 +85,7 @@
     </el-descriptions></details>
     <p v-if="incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
   </el-card>
+<FinanceChangeHistoryDialog v-model="historyVisible" module="interpretation" :project-id="historyOrder?.id" :order-no="historyOrder?.order_no"/>
 </template>
 <script setup>
 import InterpretationTableDocuments from '@/components/common/InterpretationTableDocuments.vue'
@@ -105,6 +106,8 @@ import {saveInterpretationFinance,getInterpretationFinancePage,saveInterpretatio
 import FinanceNoteCell from '@/components/common/FinanceNoteCell.vue'
 import InlineInterpretationRates from '@/components/common/InlineInterpretationRates.vue'
 import InterpretationFinanceEditor from '@/components/common/InterpretationFinanceEditor.vue'
+import FinanceChangeHistoryDialog from '@/components/common/FinanceChangeHistoryDialog.vue'
+const historyVisible=ref(false),historyOrder=ref(null)
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import {useTableColumns} from '@/composables/useTableColumns'
 import {translationSettlementModeLabels as settlementModeLabels} from '@/utils/settlementModes'
@@ -207,7 +210,8 @@ async function openPrice(row,history=false){
 }
 function handleRowAction(row,command){
   if(command==='special')return openDocument('statement',row)
-  if(command==='price'||command==='history')return openPrice(row,command==='history')
+  if(command==='history'){historyOrder.value=row;historyVisible.value=true;return}
+  if(command==='price')return openPrice(row)
   if(command==='invoice'){
     actionRow.value=row
     invoiceVisible.value=true

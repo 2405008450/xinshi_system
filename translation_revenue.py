@@ -151,6 +151,7 @@ def aggregate_periods(entries, starts, period, currency, modes, *, details_start
                     'reasons': [f'{AMOUNT_LABELS[field]}待补'],
                 }] if entry.get('order_no') else [])
                 group.setdefault('missing_orders', []).extend(details)
+                group.setdefault('missing_order_groups', []).extend(entry.get('missing_order_groups') or [dict(item,id=f"{entry.get('id','order')}:{index}") for index,item in enumerate(details)])
     return result
 
 
@@ -259,6 +260,7 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
     for row in page:
         row['missing_orders'] = sorted(groups[0].get(row['key'], {}).get('missing_orders', []),
                                        key=lambda item: item['order_no'])
+        row['missing_order_groups'] = sorted(groups[0].get(row['key'], {}).get('missing_order_groups', []),key=lambda item:item.get('order_no') or '')
     timeline = []
     for point, previous, last_year in comparisons if include_trend else []:
         current_group = by_period[point]
@@ -523,6 +525,18 @@ def translation_missing_orders(node, field):
     return [{'order_no':node['order_no'] or '未登记订单号', 'project_name':node['project_name'], 'reasons':reasons}]
 
 
+def translation_missing_order_groups(node, missing):
+    """待补母单及其原始层级；补齐的兄弟订单也可展开核对，不重复计入待补数。"""
+    if not missing:return []
+    reasons={item['order_no']:item['reasons'] for item in missing}
+    def build(current):
+        children=[build(child) for child in current.get('children',[])]
+        own=reasons.get(current.get('order_no') or '未登记订单号',[])
+        return {'id':current['id'],'order_no':current.get('order_no'),'project_name':current.get('project_name'),
+                'reasons':own,'has_pending':bool(own) or any(child['has_pending'] for child in children),'children':children}
+    return [build(node)]
+
+
 def translation_tax_incomplete(node, field):
     if not node.get(field):return True
     tax=field.removeprefix('totals_')
@@ -627,7 +641,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
                      'client_name': parent.client_name if parent else '未关联客户（未关联）',
                      'client_short_name': parent.client_short_name or '' if parent else '', 'day': dates[project.id],
                      'order_no': node['order_no'] or '未登记订单号', 'project_name': node['project_name'],
-                     'missing_orders': missing,
+                     'missing_orders': missing, 'missing_order_groups':translation_missing_order_groups(node,missing),
                      'incomplete_fields':[name for name in ('totals_incl_tax','totals_excl_tax') if translation_tax_incomplete(node,name)],
                      **{field: node.get(field) or {} for field in FIELDS.values()}}
             if not missing and not any(entry[field] for field in FIELDS.values()):

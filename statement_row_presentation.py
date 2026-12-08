@@ -6,17 +6,18 @@ from fastapi import HTTPException
 WORKLOAD_MODES={'all','quantity','basis','hidden'}
 
 
-def validate_date_change(row,fields):
+def validate_date_change(row,fields,module=None):
+    label={'annotation':'需求日期','recruitment':'需求日期','interpretation':'订单日期'}.get(module,'来稿日期')
     if 'received_date' in fields and fields['received_date']:
         value=fields['received_date']
         try:
             if not isinstance(value,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',value):raise ValueError()
             date.fromisoformat(value)
-        except ValueError:raise HTTPException(422,'来稿日期格式应为YYYY-MM-DD，且为有效日期')
+        except ValueError:raise HTTPException(422,label+'格式应为YYYY-MM-DD，且为有效日期')
     changed='received_date' in fields and (fields['received_date'] or '')!=(row.get('received_date') or '')
     reason=fields.get('received_date_reason',row.get('received_date_reason',''))
-    if not isinstance(reason,str) or len(reason)>500:raise HTTPException(422,'来稿日期调整事由最多500字')
-    if (changed or row.get('received_date_reason')) and not reason.strip():raise HTTPException(422,'调整来稿日期必须填写事由，事由将显示在对账单中')
+    if not isinstance(reason,str) or len(reason)>500:raise HTTPException(422,label+'调整事由最多500字')
+    if (changed or row.get('received_date_reason')) and not reason.strip():raise HTTPException(422,'调整'+label+'必须填写事由，事由将显示在对账单中')
     if 'received_date_reason' in fields:fields['received_date_reason']=reason.strip()
 
 

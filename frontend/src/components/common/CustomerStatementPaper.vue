@@ -77,7 +77,7 @@ const formatFinanceSubtotal=(value,module)=>formatAmountDecimals(value,displayDi
 const showSubClient=computed(()=>props.statement.sub_client_display==='column')
 const showQuantity=computed(()=>!['basis','hidden'].includes(props.statement.workload_display))
 const showBasis=computed(()=>!['quantity','hidden'].includes(props.statement.workload_display))
-const dateHeading=computed(()=>({interpretation:'订单日期',recruitment:'需求日期'}[props.statement.module]||'来稿日期'))
+const dateHeading=computed(()=>({interpretation:'订单日期',annotation:'需求日期',recruitment:'需求日期'}[props.statement.module]||'来稿日期'))
 const workloadHeading=computed(()=>props.statement.module==='recruitment'?'入职人数／计价方式':({quantity:'工作量',basis:'计价方式',hidden:'工作量'}[props.statement.workload_display]||'工作量（计价方式）'))
 const dateReasonRules=row=>[{required:Boolean((row.received_date||'')!==(row._original_received_date??row.received_date??'')||row._original_received_date_reason),validator:(_rule,value,callback)=>callback(((row.received_date||'')!==(row._original_received_date??row.received_date??'')||row._original_received_date_reason)&&!String(value||'').trim()?new Error('请填写'+dateHeading.value+'调整事由'):undefined),trigger:'blur'}]
 const hasCustomerOrder=computed(()=>props.statement.rows.some(row=>String(row.customer_order_no||'').trim()))

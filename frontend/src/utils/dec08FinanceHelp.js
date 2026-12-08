@@ -1,3 +1,4 @@
+import {dec08StatementAlignmentHelp} from './dec08StatementAlignmentHelp.js'
 import {dec08FinanceIntegrationHelp} from './dec08FinanceIntegrationHelp.js'
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（真实组件、演示数据，点击放大）`})
 
@@ -17,6 +18,7 @@ export const recruitmentLinkedSalaryHelp={id:'recruitment-salary-pricing',group:
 ],paragraphs:['固定金额模式保留原有方式。旧项目未建立候选人关联的历史收费保持兼容读取；建立候选人关联后按上述已入职人选资料派生，不把候选人姓名、实际薪资或标识同步到客户参考价库。']}
 
 export const dec08FinanceHelp=[
+ ...dec08StatementAlignmentHelp,
  ...dec08FinanceIntegrationHelp,
  {id:'finance-mode-exclusive-actions',group:'财务入口',title:'按结算模式显示特殊结算或普通单据入口',images:[shot('finance-menu-translation-individual','笔译普通结算行菜单'),shot('finance-menu-translation-special','笔译特殊结算行菜单'),shot('finance-menu-interpretation-individual','口译普通结算行菜单'),shot('finance-menu-interpretation-special','口译特殊结算行菜单'),shot('finance-menu-annotation-individual','标注普通结算行菜单'),shot('finance-menu-annotation-special','标注特殊结算行菜单'),shot('finance-menu-recruitment-individual','招聘普通结算行菜单'),shot('finance-menu-recruitment-special','招聘特殊结算行菜单')],steps:[
   '在四类项目财务主表的对应行点击操作。普通模式提供对账单和发票／开票需求，不显示特殊结算。',

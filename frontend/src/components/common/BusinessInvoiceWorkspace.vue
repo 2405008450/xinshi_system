@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" class="business-invoice-workspace" invoice-guidance width="min(1680px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
-    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="发票开具" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><div class="document-manager" @mousedown.stop><span>客户经理：</span><el-select v-model="manager.mode" aria-label="发票客户经理" @change="load"><el-option :label="'本人（'+selfName+'）'" value="self"/><el-option label="全部客户经理" value="all"/><el-option label="指定客户经理" value="name"/></el-select><FinanceManagerNameSelect :scope-key="module+'.invoice'" v-if="manager.mode==='name'" v-model="manager.name" @change="load"/></div></template></DialogFieldSearchHeader></template>
+    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="发票开具" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><div class="document-manager" @mousedown.stop><FinanceManagerFilterButton v-model="managerQuery" :scope-key="module+'.invoice'" @change="load"/></div></template></DialogFieldSearchHeader></template>
     <div ref="body">
       <el-tabs v-if="delegatedAllowed" v-model="workspaceTab"><el-tab-pane name="invoice" label="发票"/><el-tab-pane name="delegated" label="代开发票"/></el-tabs>
       <DelegatedInvoiceWorkspace v-if="delegatedAllowed&&workspaceTab==='delegated'" :module="module"/>
@@ -58,7 +58,7 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
 import ClientManagementLink from './ClientManagementLink.vue'
-import FinanceManagerNameSelect from './FinanceManagerNameSelect.vue'
+import FinanceManagerFilterButton from './FinanceManagerFilterButton.vue'
 import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
 const InvoiceDetail=defineAsyncComponent(()=>import('./InterpretationInvoiceDialog.vue'))
 const props=defineProps({modelValue:Boolean,module:{type:String,required:true},query:{type:Object,default:()=>({})}})
@@ -67,7 +67,7 @@ const workspaceTab=ref('invoice'),delegatedAllowed=useDelegatedInvoiceAccess(()=
 watch(()=>props.modelValue,()=>workspaceTab.value='invoice')
 const body=ref(),table=ref(),rows=ref([]),loading=ref(false),error=ref(''),selected=ref([]),page=ref(1),pageSize=ref(20),expanded=ref(true),detailId=ref(''),requestVisible=ref(false),requestIds=ref([]),clientKeyword=ref(''),sort=ref({})
 const canWrite=hasPermission('projects:write'),selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
-const manager=reactive({mode:props.query.client_manager?'name':props.query.only_mine===false?'all':'self',name:props.query.client_manager||''})
+const managerQuery=ref({only_mine:props.query.only_mine!==false,manager_ids:props.query.manager_ids||[],client_manager:props.query.client_manager||'',manager_basis:props.query.manager_basis||'customer'})
 const projectStatusOptions=computed(()=>getProjectStatusOptions(props.module))
 const defaultProjectStatuses=()=>props.module==='interpretation'?defaultInterpretationStatementStatuses():[]
 const filters=reactive({projectStatuses:defaultProjectStatuses(),months:[],client:'',required:'',status:'',clients:[],statementMode:'',keyword:''}),applied=ref({...filters})
@@ -88,7 +88,7 @@ function reset(){Object.assign(filters,{projectStatuses:defaultProjectStatuses()
 function openRequest(){requestIds.value=selected.value.filter(canSelectInvoiceRow).map(row=>row.id);if(requestIds.value.length)requestVisible.value=true}
 async function load(){
   controller?.abort();const request=controller=new AbortController(),seq=++sequence;loading.value=true;error.value='';clearSelection()
-  try{const values=[];let skip=0,total=0;const limit=props.module==='interpretation'?100:1000;do{const data=await api.get(props.module==='interpretation'?'/interpretation-customer-finance/page':`/business-finance/${props.module}/page`,{params:{...props.query,only_mine:manager.mode==='self',client_manager:manager.mode==='name'?manager.name:'',skip,limit},signal:request.signal});values.push(...data.items);total=data.total;skip+=limit}while(skip<total&&seq===sequence);if(seq===sequence){rows.value=values;page.value=1}}
+  try{const values=[];let skip=0,total=0;const limit=props.module==='interpretation'?100:1000;do{const data=await api.get(props.module==='interpretation'?'/interpretation-customer-finance/page':`/business-finance/${props.module}/page`,{params:{...props.query,...managerQuery.value,skip,limit},paramsSerializer:{indexes:null},signal:request.signal,timeout:60000});values.push(...data.items);total=data.total;skip+=limit}while(skip<total&&seq===sequence);if(seq===sequence){rows.value=values;page.value=1}}
   catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'发票项目加载失败')}
   finally{if(seq===sequence)loading.value=false}
 }

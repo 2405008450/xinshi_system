@@ -192,7 +192,7 @@ def sync_project(db,user,project,before,after,module='interpretation'):
     if not client_id:return
     previous=_finance().settlement(effective(db,project,before,module)).model_dump(mode='json')
     setting=after.get('settlement') or {}
-    if module!='interpretation' and setting.get('invoice_required')!=previous.get('invoice_required'):
+    if module!='interpretation' and 'invoice_requirement_override' not in setting and setting.get('invoice_required')!=previous.get('invoice_required'):
         setting['invoice_requirement_override']=setting.get('invoice_required')
     if setting.get('payment_method')!=previous.get('payment_method'):
         after['_settlement_mode_explicit']=True

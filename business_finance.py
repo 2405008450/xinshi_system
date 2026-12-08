@@ -276,14 +276,14 @@ def append(db,module,project,payload,user):
 
 
 @router.get('/{module}/page')
-def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',
+def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',manager_basis:Literal['customer','project']='customer',
          skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None)):
     from search_matching import keyword_any
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
     if client_id:query=query.filter(Client.id==client_id)
     from client_primary_managers import financial_query
-    query=financial_query(db,query,model,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager)
+    query=financial_query(db,query,model,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager,manager_basis=manager_basis)
     query=query.filter(keyword_any([model.order_no,model.project_name,Client.client_name,Client.client_short_name],keyword))
     projects=query.order_by(model.order_no.desc(),model.id.desc()).all()
     if module=='annotation':
@@ -355,6 +355,8 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
         for rate in data.rates:
             if rate.project_type and rate.project_type not in (project.project_types or []):raise HTTPException(422,'收费明细的项目子类型不在当前项目登记范围内')
             if rate.source_language_id and (str(rate.source_language_id),str(rate.target_language_id or '')) not in scopes:raise HTTPException(422,'收费明细的语种不在当前项目登记范围内')
+    if 'invoice_requirement_override' not in data.settlement.model_fields_set and 'invoice_required' in data.settlement.model_fields_set and data.settlement.invoice_required!=previous.payload.get('settlement',{}).get('invoice_required'):
+        data.settlement.invoice_requirement_override=data.settlement.invoice_required
     payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
     if previous.payload.get('quotation') is not None:payload['quotation']=previous.payload['quotation']
     if module=='recruitment':

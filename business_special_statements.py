@@ -38,7 +38,7 @@ def edit_document(db,board,data):
     for item in rows:
         uid=item.get('row_id');changes=item.get('fields')
         if uid not in members or uid in seen or not isinstance(changes,dict):raise HTTPException(422,'项目行不存在或重复')
-        seen.add(uid);row=members[uid];validate_date_change(row,changes)
+        seen.add(uid);row=members[uid];validate_date_change(row,changes,board['statement'].get('module'))
         for key,value in changes.items():
             if key in numbers:
                 if value in (None,''):row[key]=None;continue

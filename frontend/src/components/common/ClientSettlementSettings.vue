@@ -1,6 +1,6 @@
 <template>
   <section v-if="clientId" class="client-settlement-settings">
-    <header><strong>客户结算设置</strong><el-button v-if="canRead" link type="primary" @click="openSettings">客户管理 · 客户结算设置</el-button></header>
+    <header><strong>{{heading}}</strong><el-button v-if="canRead" link type="primary" :disabled="disabled" @click="openSettings">客户管理 · 客户结算设置</el-button></header>
     <details v-if="canRead">
       <summary>查看客户自身设置</summary>
       <p>以下为客户自身的设置；子客户的独立设置另行显示，不会相互覆盖。</p>
@@ -24,7 +24,7 @@ import CustomerStatementTaxPreference from './CustomerStatementTaxPreference.vue
 import InterpretationCustomerPreferences from './InterpretationCustomerPreferences.vue'
 import {clientManagementTarget} from '@/utils/clientManagementWindow'
 import {hasPermission} from '@/utils/permission'
-const props=defineProps({clientId:[String,Number],module:{type:String,default:'translation'}})
+const props=defineProps({clientId:[String,Number],module:{type:String,default:'translation'},disabled:Boolean,heading:{type:String,default:'客户结算设置'}})
 const DraggableFormDialog=defineAsyncComponent(()=>import('./DraggableFormDialog.vue'))
 const readonlyVisible=ref(false),revision=ref(0)
 function changed(event){if(!event.detail?.clientId||String(event.detail.clientId)===String(props.clientId))revision.value++}
