@@ -97,6 +97,13 @@ def locate(db,uid,user):
     return row,deepcopy(request)
 
 
+LABELS={'interpretation':'口译','annotation':'标注','recruitment':'招聘'}
+
+
+def label(request=None):
+    return LABELS.get((request or {}).get('module') or MODULE.get(),'口译')
+
+
 def notice(user_id,request,title,kind):
     from business_invoice_notification_titles import title as module_title
     title=module_title(request,title)
@@ -183,7 +190,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
             client_id,sub_id=subject_scope(db,MODULE.get(),project,finance_row.payload if finance_row else {})
             if (client_id,sub_id) not in synced:
                 synchronize(db,user,client_id,data.subject_key,sub_id);synced.add((client_id,sub_id))
-    notices=[notice(uid,request,f"口译开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]
+    notices=[notice(uid,request,f"{label(request)}开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user,db)
 
@@ -222,7 +229,7 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
     notices=[]
     if data.action=='receive':
         request['request_receipts'][str(user.id)]=who
-        notices=[notice(request['created_by'],request,'口译开票需求已收到','invoice_request_received')]
+        notices=[notice(request['created_by'],request,f'{label(request)}开票需求已收到','invoice_request_received')]
     elif data.action=='upload':
         if str(user.id) not in request['request_receipts']:raise HTTPException(409,'请先发送收到回执')
         if not data.project_id or str(data.project_id) not in {item['id'] for item in request['snapshot']['projects']}:raise HTTPException(422,'项目不属于该需求')
@@ -249,10 +256,10 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
     elif data.action=='complete':
         if str(user.id) not in request['request_receipts']:raise HTTPException(409,'请先发送收到回执')
         if any(request.get('invoices',{}).get(item['id'],{}).get('invoice_status')!='issued' or not request.get('invoices',{}).get(item['id'],{}).get('proofs') for item in request['snapshot']['projects']):raise HTTPException(422,'请先登记所有项目的已开发票及附件')
-        request['completed_by']=who;notices=[notice(request['created_by'],request,'口译开票完成','invoice_completed')]
+        request['completed_by']=who;notices=[notice(request['created_by'],request,f'{label(request)}开票完成','invoice_completed')]
     else:
         if not sender or not request.get('completed_by'):raise HTTPException(403,'仅需求人可在开票完成后回执')
-        request['completion_receipts'][str(user.id)]=who;notices=[notice(uid,request,'口译发票已收到','invoice_received') for uid in request['recipients']]
+        request['completion_receipts'][str(user.id)]=who;notices=[notice(uid,request,f'{label(request)}发票已收到','invoice_received') for uid in request['recipients']]
     request['revision']+=1;payload.setdefault('_oral_invoice_requests',{})[str(uid)]=request;save(db,user,row,before,payload)
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user,db)
