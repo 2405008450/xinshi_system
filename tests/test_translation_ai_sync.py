@@ -45,6 +45,8 @@ class Remote:
         if path == '/api/translation-memory/collections': return httpx.Response(200, json=[])
         if path == '/api/term-bases': return httpx.Response(200, json=[])
         if path == '/api/file-records/upload-capabilities': return httpx.Response(200, json={'document_parse_modes': ['auto'], 'supported_extensions': ['.docx']})
+        if path == '/api/projects' and request.method == 'GET':
+            return httpx.Response(200, json={'items': []})
         if path == '/api/projects' and request.method == 'POST':
             self.project.update(json.loads(request.content)); return httpx.Response(200, json=self.project)
         if path == f'/api/projects/{self.identifier}':
@@ -281,3 +283,98 @@ def test_unc_ancestor_reparse_and_executable_rejected(monkeypatch):
         routes._assert_plain_unc_path(root+r'\linked\source.docx')
     with pytest.raises(ValueError,match='可执行'):
         routes._assert_plain_unc_path(root+r'\source.exe')
+
+
+def test_sync_auto_binds_unique_remote_project_without_creating_draft(case, monkeypatch):
+    existing_id = str(uuid4())
+    draft_id = str(uuid4())
+    remote_items = [
+        {'id': draft_id, 'name': '[TP-AI-ISOLATED] 旧草稿', 'status': 'draft', 'progress': 0, 'file_count': 0},
+        {
+            'id': existing_id,
+            'name': 'TPAI_ISOLATED_吉利_中译英'.replace('TPAI_ISOLATED', 'TP-AI-ISOLATED'),
+            'status': 'in_progress',
+            'progress': 42,
+            'file_count': 3,
+            'creator': '译员甲',
+            'source_language': 'zh-CN',
+            'target_language': 'en-US',
+        },
+    ]
+    monkeypatch.setattr(case.remote.client, 'list_projects', lambda search=None, page=1, page_size=50: {'items': remote_items})
+    monkeypatch.setattr(
+        case.remote.client,
+        'get_project',
+        lambda project_id: {
+            'id': existing_id,
+            'name': 'TP-AI-ISOLATED_吉利_中译英',
+            'status': 'in_progress',
+            'progress': 42,
+            'source_language': 'zh-CN',
+            'target_language': 'en-US',
+        },
+    )
+    synced = case.client.post(case.url + '/project', json={})
+    assert synced.status_code == 200, synced.text
+    assert synced.json()['binding']['ai_project_id'] == existing_id
+    assert synced.json()['binding']['ai_project_name'] == 'TP-AI-ISOLATED_吉利_中译英'
+    assert not case.remote.matching('POST', '/api/projects')
+    assert not case.remote.matching('PATCH', f'/api/projects/{existing_id}')
+
+
+def test_sync_blocks_duplicate_creation_when_multiple_active_remote_projects_exist(case, monkeypatch):
+    first_id, second_id = str(uuid4()), str(uuid4())
+    remote_items = [
+        {'id': first_id, 'name': 'TP-AI-ISOLATED_项目A', 'status': 'in_progress', 'progress': 40, 'file_count': 2},
+        {'id': second_id, 'name': 'TP-AI-ISOLATED_项目B', 'status': 'in_progress', 'progress': 80, 'file_count': 5},
+    ]
+    monkeypatch.setattr(case.remote.client, 'list_projects', lambda search=None, page=1, page_size=50: {'items': remote_items})
+    status_res = case.client.get(case.url)
+    assert status_res.status_code == 200, status_res.text
+    candidates = status_res.json()['remote_candidates']
+    assert len(candidates) == 2 and candidates[0]['id'] == second_id
+
+    blocked = case.client.post(case.url + '/project', json={})
+    assert blocked.status_code == 409, blocked.text
+    assert not case.remote.matching('POST', '/api/projects')
+
+    forced = case.client.post(case.url + '/project', json={'force_create': True})
+    assert forced.status_code == 200, forced.text
+    assert len(case.remote.matching('POST', '/api/projects')) == 1
+
+
+def test_bind_existing_remote_project_preserves_remote_name(case, monkeypatch):
+    existing_id = str(uuid4())
+    monkeypatch.setattr(
+        case.remote.client,
+        'get_project',
+        lambda project_id: {
+            'id': existing_id,
+            'name': 'TP-202604-001_吉利_中译英',
+            'status': 'in_progress',
+            'progress': 55,
+            'source_language': 'zh-CN',
+            'target_language': 'en-US',
+        },
+    )
+    response = case.client.post(case.url + '/bind', json={'ai_project_id': existing_id})
+    assert response.status_code == 200, response.text
+    binding = response.json()['binding']
+    assert binding['ai_project_id'] == existing_id
+    assert binding['ai_project_name'] == 'TP-202604-001_吉利_中译英'
+    assert not case.remote.matching('POST', '/api/projects')
+    assert not case.remote.matching('PATCH', f'/api/projects/{existing_id}')
+
+
+def test_search_remote_candidates_returns_items(case, monkeypatch):
+    existing_id = str(uuid4())
+    monkeypatch.setattr(
+        case.remote.client,
+        'list_projects',
+        lambda search=None, page=1, page_size=50: {
+            'items': [{'id': existing_id, 'name': f'检索-{search}', 'status': 'draft', 'progress': 0, 'file_count': 0}]
+        },
+    )
+    response = case.client.get(case.url + '/remote-candidates', params={'search': '吉利'})
+    assert response.status_code == 200, response.text
+    assert response.json()['items'][0]['name'] == '检索-吉利'

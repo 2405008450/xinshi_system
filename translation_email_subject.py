@@ -30,10 +30,13 @@ def build_translation_email_subject(source: dict) -> dict:
         minute_text = f"{deadline.minute}分" if deadline.minute else ""
         deadline_text = f"{deadline.month}月{deadline.day}日{deadline.hour}点{minute_text}回稿"
     direction = compact_translation_direction(source.get("language_pair"))
+    if str(source.get("service_content") or "").strip() == "校对":
+        direction = f"{direction}校对"
     fields = [
         ("标题前缀", source.get("subject_prefix")),
         ("订单号", source.get("order_no")),
         ("客户简称", source.get("client_short_name")),
+        ("子客户全称", source.get("sub_client_name")),
         ("翻译方向", direction),
         ("客户交稿时间", deadline_text),
     ]
@@ -41,6 +44,6 @@ def build_translation_email_subject(source: dict) -> dict:
     if count:
         fields.append(("批次", f"{count}批"))
     parts = [str(value).strip() for _, value in fields if str(value or "").strip()]
-    optional = {"标题前缀", "批次"}
+    optional = {"标题前缀", "子客户全称", "批次"}
     missing = [label for label, value in fields if label not in optional and not str(value or "").strip()]
     return {"parts": parts, "subject": "，".join(parts), "missing_fields": missing}

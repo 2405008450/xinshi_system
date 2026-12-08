@@ -51,3 +51,15 @@ test('项目名称及客户单号变化不进入主题', () => {
   const source = camel(cases[0].source)
   assert.equal(buildTranslationEmailSubject({ ...source, sourceFileName: '新的文件.xlsx', projectName: '新的文件.xlsx', customerOrderNo: 'PO-99' }).subject, cases[0].subject)
 })
+
+test('子客户全称为可选字段且仅服务内容为校对时追加校对', () => {
+  const result = buildTranslationEmailSubject({
+    orderNo: 'TP-261208-003',
+    clientShortName: '客户',
+    serviceContent: '校对',
+    languagePair: '中文（简体）→英语（美国）',
+    customerDeadlineTime: '2026-12-08 18:00:00',
+  })
+  assert.equal(result.subject, 'TP-261208-003，客户，中译英校对，12月8日18点回稿')
+  assert.deepEqual(result.missingFields, [])
+})

@@ -15,6 +15,37 @@
       </div>
       <el-alert v-if="state.remote_error || binding?.last_sync_error" :title="state.remote_error || binding.last_sync_error" type="warning" :closable="false" />
     </el-card>
+    <el-card v-if="!binding && options.configured && options.available !== false" shadow="never">
+      <template #header>
+        <div class="ai-candidate-header">
+          <span>AI 平台已有项目（按单号匹配）</span>
+          <div class="ai-candidate-search">
+            <el-input v-model="candidateSearch" size="small" clearable placeholder="输入单号或项目名称搜索" @keyup.enter="searchCandidates" />
+            <el-button size="small" :loading="searchingCandidates" @click="searchCandidates">搜索</el-button>
+          </div>
+        </div>
+      </template>
+      <el-alert v-if="state.remote_candidates_error" :title="state.remote_candidates_error" type="warning" :closable="false" />
+      <el-alert v-else-if="remoteCandidates.length" title="检测到 AI 翻译平台已存在相关项目，建议直接点击「关联此项目」，避免重复生成草稿。" type="info" :closable="false" show-icon />
+      <el-table v-if="remoteCandidates.length" :data="remoteCandidates" max-height="260" size="small">
+        <el-table-column label="项目名称" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <a v-if="row.ai_project_url" :href="row.ai_project_url" target="_blank" rel="noopener noreferrer" class="ai-link">{{ row.name }}</a>
+            <span v-else>{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90"><template #default="{ row }">{{ remoteStatusLabel(row.status) }}</template></el-table-column>
+        <el-table-column label="进度" width="80"><template #default="{ row }">{{ percent(row.progress) }}%</template></el-table-column>
+        <el-table-column prop="file_count" label="文件数" width="75" />
+        <el-table-column prop="creator" label="创建人" width="110" show-overflow-tooltip />
+        <el-table-column v-if="canWrite" label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button type="primary" link size="small" :loading="busy" @click="bindRemote(row)">关联此项目</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p v-else class="ai-empty-hint">暂未匹配到 AI 平台已有项目，可修改关键词搜索或直接点击上方「同步项目」新建。</p>
+    </el-card>
     <el-collapse v-model="expanded">
       <el-collapse-item title="项目基础信息" name="project">
         <AppForm ref="formRef" :model="form" :rules="rules" label-position="top" :disabled="!canWrite || busy">
@@ -77,16 +108,18 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { formatBusinessDateTime, businessDateTimeInputValue } from '@/utils/dateTime'
-import { getAiSyncOptions, getAiSync, syncAiProject, uploadAiLocalFiles, uploadAiUncFiles, getAiImportTask, unbindAiProject } from '@/api/translationAiSync'
+import { getAiSyncOptions, getAiSync, syncAiProject, searchAiRemoteProjects, bindAiProject, uploadAiLocalFiles, uploadAiUncFiles, getAiImportTask, unbindAiProject } from '@/api/translationAiSync'
 const props = defineProps({ projectId: { type: String, required: true }, canWrite: Boolean })
 const emit = defineEmits(['changed'])
 const state = ref({}), options = ref({}), error = ref(''), loading = ref(false), busy = ref(false), expanded = ref(['project']), uploadTab = ref('unc')
 const formRef = ref(null), selectedUnc = ref([]), localFiles = ref([]), task = ref(null), pollError = ref('')
+const candidateSearch = ref(''), searchedCandidates = ref(null), searchingCandidates = ref(false)
 const form = reactive({ name: '', source_language: '', target_language: '', deadline: '', workflow_template_id: '', access_level: 'team', translation_guidelines: '' })
 const uploadForm = reactive({ document_parse_mode: 'full', target_languages: [], collection_ids: [], term_base_id: '', threshold: 0.75 })
 const rules = { name: [{ required: true, message: '请输入项目名称', trigger: 'blur' }], source_language: [{ required: true, message: '请选择源语种', trigger: 'change' }], target_language: [{ required: true, message: '请选择目标语种', trigger: 'change' }], deadline: [{ validator: (_, value, callback) => callback(!value || /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(value) ? undefined : new Error('请输入 YYYY-MM-DD HH:mm:ss 格式')), trigger: 'blur' }] }
 const asList = value => Array.isArray(value) ? value : value?.items || value?.collections || value?.templates || value?.term_bases || []
 const binding = computed(() => state.value.binding), remote = computed(() => state.value.remote_project?.project || state.value.remote_project || {})
+const remoteCandidates = computed(() => searchedCandidates.value ?? state.value.remote_candidates ?? [])
 const remoteFiles = computed(() => asList(state.value.remote_project?.files || remote.value.files || remote.value.documents))
 const languages = computed(() => asList(options.value.languages)), templates = computed(() => asList(options.value.workflow_templates)), termBases = computed(() => asList(options.value.term_bases))
 const writable = computed(() => props.canWrite && options.value.configured && options.value.available !== false)
@@ -98,6 +131,8 @@ const parseModes = computed(() => {
   return Array.isArray(modes) && modes.length ? modes.map(m => typeof m === 'string' ? { value: m, label: m } : { value: m.value || m.mode || m.code || m.id, label: m.label || m.name || m.value }) : [{ value: 'full', label: '完整解析' }]
 })
 const percent = value => Math.min(100, Math.max(0, Number(value) || 0))
+const remoteStatusLabel = status => ({ draft: '草稿', in_progress: '处理中', completed: '已完成', archived: '已归档' }[status] || status || '-')
+const isConflictError = e => (e?.response?.status ?? e?.status) === 409
 const languageName = code => languages.value.find(l => l.code === code)?.name || code || '-'
 const sizeLabel = size => size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB` : `${Math.ceil((size || 0) / 1024)} KB`
 const duplicate = name => remoteFiles.value.some(file => file.filename?.toLocaleLowerCase() === name?.toLocaleLowerCase())
@@ -111,7 +146,7 @@ async function refresh(prefill = false) {
     const [settings, data] = await Promise.all([getAiSyncOptions({ signal: controller.signal }), getAiSync(props.projectId, { signal: controller.signal })])
     if (version !== generation) return
     if (!state.value.binding && data.binding) expanded.value = []
-    options.value = settings; state.value = data
+    options.value = settings; state.value = data; searchedCandidates.value = null
     if (prefill) {
       const defaults = data.defaults || {}, source = data.binding ? { ...defaults, ...remote.value, ...data.binding, name: remote.value.name || data.binding.ai_project_name } : defaults
       Object.keys(form).forEach(key => { if (source[key] !== undefined && source[key] !== null) form[key] = source[key] })
@@ -131,27 +166,64 @@ async function projectOptions() {
   if (!(await formRef.value?.validate().catch(() => false))) return null
   return { ...form, deadline: form.deadline ? form.deadline.replace(' ', 'T') + '+08:00' : null, workflow_template_id: form.workflow_template_id || null }
 }
+async function confirmForceCreate(err) {
+  try {
+    await ElMessageBox.confirm(`${message(err)}。是否仍要新建一个草稿项目？`, '检测到 AI 平台已有项目', {
+      confirmButtonText: '仍要新建',
+      cancelButtonText: '取消，去关联已有项目',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+async function searchCandidates() {
+  searchingCandidates.value = true; error.value = ''
+  try { const res = await searchAiRemoteProjects(props.projectId, candidateSearch.value.trim()); searchedCandidates.value = res.items || [] }
+  catch (e) { error.value = message(e) }
+  finally { searchingCandidates.value = false }
+}
+async function bindRemote(row) {
+  busy.value = true; error.value = ''
+  try { await bindAiProject(props.projectId, row.id); ElMessage.success(`已关联项目：${row.name}`); emit('changed'); await refresh(true) }
+  catch (e) { error.value = message(e) }
+  finally { busy.value = false }
+}
 async function saveProject() {
   const data = await projectOptions(); if (!data) return
-  busy.value = true
-  try { await syncAiProject(props.projectId, data); ElMessage.success('项目已同步'); emit('changed'); await refresh(true) } catch (e) { error.value = message(e) } finally { busy.value = false }
+  busy.value = true; error.value = ''
+  try { await syncAiProject(props.projectId, data); ElMessage.success('项目已同步'); emit('changed'); await refresh(true) }
+  catch (e) {
+    if (!binding.value && isConflictError(e) && await confirmForceCreate(e)) {
+      try { await syncAiProject(props.projectId, { ...data, force_create: true }); ElMessage.success('项目已同步'); emit('changed'); await refresh(true); return }
+      catch (err2) { error.value = message(err2) }
+    } else { error.value = message(e) }
+  } finally { busy.value = false }
 }
 async function unbind() {
   try { await ElMessageBox.confirm('仅解除本系统关联，AI 平台项目和文件将保留。', '解除关联', { type: 'warning' }) } catch { return }
   busy.value = true
   try { await unbindAiProject(props.projectId); stopPolling(); task.value = null; activeTaskId = ''; emit('changed'); await refresh(true) } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
-async function upload(source) {
+async function upload(source, forceCreate = false) {
   const data = await projectOptions(); if (!data) return
   if (source === 'unc' ? !selectedUnc.value.length : !localFiles.value.length) return
   busy.value = true; error.value = ''
   try {
+    const projectOpts = forceCreate ? { ...data, force_create: true } : data
     const params = { ...uploadForm, source_language: form.source_language, target_language: form.target_language, collection_ids: multiTarget.value ? [] : uploadForm.collection_ids, term_base_id: multiTarget.value ? null : uploadForm.term_base_id || null }
-    const result = source === 'unc' ? await uploadAiUncFiles(props.projectId, { ...params, project_options: data, file_names: selectedUnc.value.map(f => f.name), files: selectedUnc.value.map(f => f.path) }) : await uploadAiLocalFiles(props.projectId, localFiles.value.map(f => f.raw), params, data)
+    const result = source === 'unc' ? await uploadAiUncFiles(props.projectId, { ...params, project_options: projectOpts, file_names: selectedUnc.value.map(f => f.name), files: selectedUnc.value.map(f => f.path) }) : await uploadAiLocalFiles(props.projectId, localFiles.value.map(f => f.raw), params, projectOpts)
     if (source === 'local') localFiles.value = []
     selectedUnc.value = []; activeTaskId = result.task_id; emit('changed'); await refresh(false)
     if (activeTaskId) { task.value = { status: 'queued', progress: 0 }; resumePolling() } else ElMessage.success('文件已推送')
-  } catch (e) { error.value = message(e) } finally { busy.value = false }
+  } catch (e) {
+    if (!forceCreate && !binding.value && isConflictError(e) && await confirmForceCreate(e)) {
+      busy.value = false
+      return upload(source, true)
+    }
+    error.value = message(e)
+  } finally { busy.value = false }
 }
 async function poll() {
   const id = activeTaskId, projectId = props.projectId
@@ -167,7 +239,7 @@ async function poll() {
   } catch (e) { if (!disposed) pollError.value = message(e) }
 }
 function resumePolling() { stopPolling(); pollError.value = ''; if (activeTaskId) void poll() }
-watch(() => props.projectId, () => { stopPolling(); activeTaskId = ''; task.value = null; localFiles.value = []; selectedUnc.value = []; void refresh(true) }, { immediate: true })
+watch(() => props.projectId, () => { stopPolling(); activeTaskId = ''; task.value = null; localFiles.value = []; selectedUnc.value = []; candidateSearch.value = ''; searchedCandidates.value = null; void refresh(true) }, { immediate: true })
 watch(() => [form.source_language, form.target_language, ...uploadForm.target_languages], () => { uploadForm.collection_ids = uploadForm.collection_ids.filter(id => filteredCollections.value.some(c => c.id === id)); if (uploadForm.term_base_id && !filteredTermBases.value.some(t => t.id === uploadForm.term_base_id)) uploadForm.term_base_id = ''; if (multiTarget.value) { uploadForm.collection_ids = []; uploadForm.term_base_id = '' } })
 onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stopPolling() })
 </script>
@@ -182,5 +254,10 @@ onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stop
 .ai-warning { color:var(--el-color-warning); }
 .ai-sync-panel .el-alert { margin:0 0 10px; }
 .ai-sync-panel .el-table + .el-button { margin-top:12px; }
+.ai-candidate-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.ai-candidate-search { display:flex; align-items:center; gap:8px; width:min(320px, 100%); }
+.ai-link { color:var(--el-color-primary); text-decoration:none; }
+.ai-link:hover { text-decoration:underline; }
+.ai-empty-hint { margin:0; color:var(--el-text-color-secondary); font-size:13px; }
 @media(max-width:640px) { .ai-grid { grid-template-columns:minmax(0,1fr); } .ai-actions .el-button { margin-left:0; } }
 </style>

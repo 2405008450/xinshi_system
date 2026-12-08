@@ -329,3 +329,57 @@ def test_download_thumbnail_variant_and_etag_304(environment):
     assert full.status_code == 200
     assert full.headers['etag'] != thumb.headers['etag']
     assert full.content == original_bytes
+
+
+def test_direct_chat_screenshot_reference_allows_participants_and_isolates_outsider(environment):
+    db, (owner, member, outsider) = environment
+    from uuid import uuid4
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from database import get_db
+    from models import ChatDirectConversation, ChatDirectMember, ChatProjectMessage
+    from routers.auth import get_current_user
+    from routers.editor_screenshots import router
+
+    current_user = {'user': owner}
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: current_user['user']
+    client = TestClient(app)
+
+    uploaded = client.post('/editor-screenshots', files={'file': ('dm.png', png(), 'image/png')}, data={'retention': 'chat'})
+    assert uploaded.status_code == 201
+    uid = uploaded.json()['id']
+    reference = uploaded.json()['reference']
+
+    low, high = sorted((owner.id, member.id))
+    conv = ChatDirectConversation(id=uuid4(), user_low_id=low, user_high_id=high)
+    db.add(conv)
+    db.flush()
+    db.add_all([ChatDirectMember(conversation_id=conv.id, user_id=low), ChatDirectMember(conversation_id=conv.id, user_id=high)])
+    from chat_time import now
+    msg = ChatProjectMessage(
+        id=uuid4(),
+        direct_conversation_id=conv.id,
+        sender_user_id=owner.id,
+        sender_name=owner.full_name or owner.username,
+        content=reference,
+        message_type='user',
+        created_at=now().replace(tzinfo=None),
+    )
+    db.add(msg)
+    db.commit()
+
+    for chat_kind in ('project', 'direct'):
+        for viewer in (owner, member):
+            current_user['user'] = viewer
+            thumb = client.get(f'/editor-screenshots/{uid}', params={'chat_message_id': str(msg.id), 'chat_kind': chat_kind, 'variant': 'thumb'})
+            assert thumb.status_code == 200
+            full = client.get(f'/editor-screenshots/{uid}', params={'chat_message_id': str(msg.id), 'chat_kind': chat_kind})
+            assert full.status_code == 200
+
+    current_user['user'] = outsider
+    denied = client.get(f'/editor-screenshots/{uid}', params={'chat_message_id': str(msg.id), 'chat_kind': 'direct', 'variant': 'thumb'})
+    assert denied.status_code == 404
+

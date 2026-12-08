@@ -152,14 +152,18 @@ def check_chat_reference(db,user,image_id,message_id,kind=None):
         try:message=db.get(ChatProjectMessage,UUID(str(message_id)))
         except ValueError:message=None
     if message is None:raise HTTPException(404,'会话消息不存在')
-    from chat_access_service import require_member
     if kind=='discussion':project_id=message.room_id
     else:
         kind='annotation' if message.annotation_project_id else 'direct' if message.direct_conversation_id else 'translation'
         project_id=message.annotation_project_id or message.direct_conversation_id or message.project_id
-    require_member(db,kind,project_id,user)
+    if kind=='direct':
+        import direct_chat_service
+        direct_chat_service.require_project(db,project_id,user)
+    else:
+        from chat_access_service import require_member
+        require_member(db,kind,project_id,user)
     if message.recalled_at or image_id not in (valid_references(message.content)|valid_references(getattr(message,'content_json',None))):raise HTTPException(404,'截图不属于该消息')
-    if api_time(message.created_at)<=now()-timedelta(days=30):raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
+    if message.created_at and api_time(message.created_at)<=now()-timedelta(days=30):raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
 
 
 def clean_expired_grants(db):

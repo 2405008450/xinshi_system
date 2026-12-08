@@ -29,6 +29,7 @@ def test_shared_translation_subject_matches_confirmation_and_mail_window(case, m
     parts, subject, _ = _build_subject_preview(
         project_type='translation', subject_prefix=source.get('subject_prefix'),
         order_no=source['order_no'], client_short_name=source['client_short_name'],
+        sub_client_name=source.get('sub_client_name'), service_content=source.get('service_content'),
         manager_contact=source.get('manager_contact'), customer_order_no='不进入主题',
         project_name='不进入主题.docx', language_pair=source.get('language_pair'),
         customer_deadline_time=source.get('customer_deadline_time'), sub_order_count=source.get('sub_order_count', 0),

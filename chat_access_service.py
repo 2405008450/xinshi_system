@@ -12,6 +12,9 @@ MEMBERS = {
 
 
 def visible_ids(db, kind, user):
+    if kind == 'direct':
+        from models import ChatDirectMember
+        return db.query(ChatDirectMember.conversation_id).filter(ChatDirectMember.user_id == user.id)
     model, column = MEMBERS[kind]
     query=db.query(column).filter(model.user_id == user.id)
     if kind=='discussion':
@@ -28,6 +31,10 @@ def _cached_restricted_ids(db):
 
 
 def member_ids(db, kind, conversation_id):
+    if kind == 'direct':
+        from models import ChatDirectConversation
+        row = db.get(ChatDirectConversation, conversation_id)
+        return {row.user_low_id, row.user_high_id} if row else set()
     from chat_metadata_cache import get_or_load
 
     def _load():

@@ -16,7 +16,7 @@ from crud import (
     build_auto_project_name, create_translation_project, get_translation_projects
 )
 from schemas import ConsultationCreate, ConsultationUpdate, ConsultationResponse, TranslationProjectCreate, TranslationProjectResponse
-from models import AppUser, Client, Consultation, TranslationProject
+from models import AppUser, Client, Consultation, SubClient, TranslationProject
 from utils import generate_order_no
 from interpretation_models import InterpretationProject
 from interpretation_service import (
@@ -410,6 +410,8 @@ def _build_subject_preview(
     manager_contact: Optional[str],
     customer_order_no: Optional[str],
     project_name: Optional[str],
+    sub_client_name: Optional[str] = None,
+    service_content: Optional[str] = None,
     language_pair: Optional[str] = None,
     customer_deadline_time: Optional[datetime | str] = None,
     sub_order_count: int = 0,
@@ -434,7 +436,8 @@ def _build_subject_preview(
     if project_type == "translation":
         result = build_translation_email_subject({
             "subject_prefix": subject_prefix, "order_no": order_no,
-            "client_short_name": client_short_name, "manager_contact": manager_contact,
+            "client_short_name": client_short_name, "sub_client_name": sub_client_name,
+            "manager_contact": manager_contact, "service_content": service_content,
             "language_pair": language_pair, "customer_deadline_time": customer_deadline_time,
             "sub_order_count": sub_order_count,
         })
@@ -491,11 +494,27 @@ def _confirmation_preview_values(
         generate_order_no(db)
     )
     intake_values = validated_intake(project_type, payload.project_intake)
-    translation_mail_values = {
-        "language_pair": intake_values.get("language_pair", getattr(existing_project, "language_pair", None)),
-        "customer_deadline_time": intake_values.get("customer_deadline_time", getattr(existing_project, "customer_deadline_time", None)),
-        "sub_order_count": len(getattr(existing_project, "sub_orders", []) or []),
-    } if project_type == "translation" else {}
+    translation_mail_values = {}
+    if project_type == "translation":
+        sub_client_id = payload.sub_client_id or getattr(consultation, "sub_client_id", None) or getattr(existing_project, "sub_client_id", None)
+        sub_client = (
+            db.query(SubClient).filter(SubClient.id == sub_client_id).first()
+            if (isinstance(db, Session) and sub_client_id)
+            else None
+        )
+        sub_client_name = (
+            _clean_text(payload.sub_client_name)
+            or (getattr(sub_client, "client_name", None) if sub_client else None)
+            or getattr(consultation, "sub_client_name", None)
+            or (getattr(getattr(existing_project, "sub_client", None), "client_name", None) if existing_project else None)
+        )
+        translation_mail_values = {
+            "sub_client_name": _clean_text(sub_client_name) or None,
+            "service_content": intake_values.get("service_content") or getattr(existing_project, "service_content", None),
+            "language_pair": intake_values.get("language_pair", getattr(existing_project, "language_pair", None)),
+            "customer_deadline_time": intake_values.get("customer_deadline_time", getattr(existing_project, "customer_deadline_time", None)),
+            "sub_order_count": len(getattr(existing_project, "sub_orders", []) or []),
+        }
     project_name = _clean_text(payload.project_name) or _clean_text(
         getattr(existing_project, "project_name", None)
     ) or build_auto_project_name(

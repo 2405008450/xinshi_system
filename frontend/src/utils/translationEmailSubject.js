@@ -14,17 +14,20 @@ function formatSubjectDeadline(value) {
 
 export function buildTranslationEmailSubject(source = {}) {
   const deadline = formatSubjectDeadline(source.customerDeadlineTime)
+  const rawDirection = formatProjectNameLanguagePair(source.languagePair)
+  const direction = String(source.serviceContent || '').trim() === '校对' ? `${rawDirection}校对` : rawDirection
   const fields = [
     ['标题前缀', source.subjectPrefix],
     ['订单号', source.orderNo],
     ['客户简称', source.clientShortName],
-    ['翻译方向', formatProjectNameLanguagePair(source.languagePair)],
+    ['子客户全称', source.subClientName],
+    ['翻译方向', direction],
     ['客户交稿时间', deadline ? `${deadline}回稿` : ''],
   ]
   const count = Math.max(0, Number(source.subOrderCount) || 0)
   if (count) fields.push(['批次', `${count}批`])
   const values = fields.map(([label, value]) => [label, String(value || '').trim()])
-  const optional = new Set(['标题前缀', '批次'])
+  const optional = new Set(['标题前缀', '子客户全称', '批次'])
   const parts = values.map(([, value]) => value).filter(Boolean)
   return {
     parts,

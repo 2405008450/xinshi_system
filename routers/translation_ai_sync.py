@@ -1,6 +1,7 @@
 """笔译项目与 AI 平台对接，共享文件只读访问。"""
 from __future__ import annotations
 import ntpath
+import re
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
@@ -110,6 +111,11 @@ class ProjectOptions(BaseModel):
     access_level: Literal["team", "private", "public"] = "team"
     workflow_template_id: str | None = None
     translation_guidelines: str | None = None
+    force_create: bool = False
+
+
+class BindRemoteProject(BaseModel):
+    ai_project_id: UUID
 
 
 class UncUpload(BaseModel):
@@ -138,6 +144,97 @@ def _ensure_configured(client):
         raise HTTPException(503, status.get("message") or "AI 翻译平台尚未配置")
 
 
+def _order_no_score(order_no, candidate_name):
+    raw = (order_no or "").strip().casefold()
+    name = (candidate_name or "").strip().casefold()
+    if not raw or not name:
+        return 0
+    if raw in name:
+        return 100
+    compact_raw = re.sub(r"[^a-z0-9]", "", raw)
+    compact_name = re.sub(r"[^a-z0-9]", "", name)
+    if len(compact_raw) >= 6 and compact_raw in compact_name:
+        return 90
+    core = re.sub(r"^[a-z]+", "", compact_raw)
+    if len(core) >= 6 and core in compact_name:
+        return 75
+    return 0
+
+
+def _candidate_summary(item, client, match_score=0):
+    project_id = item.get("id")
+    return {
+        "id": str(project_id) if project_id else "",
+        "name": item.get("name") or "",
+        "status": item.get("status") or "",
+        "progress": item.get("progress") or 0,
+        "file_count": item.get("file_count") or 0,
+        "creator": item.get("creator") or "",
+        "source_language": item.get("source_language") or "",
+        "target_language": item.get("target_language") or "",
+        "created_at": item.get("created_at"),
+        "match_score": match_score,
+        "ai_project_url": client.project_url(project_id) if project_id else None,
+    }
+
+
+def _find_remote_candidates(client, keyword, *, strict_contains=True):
+    search = (keyword or "").strip()
+    if not search or not callable(getattr(client, "list_projects", None)):
+        return []
+    raw_items = _items(client.list_projects(search=search, page=1, page_size=50))
+    if strict_contains and not raw_items:
+        core_dash = re.sub(r"^[A-Za-z]+-?", "", search).strip()
+        if core_dash and core_dash != search and len(re.sub(r"[^a-z0-9]", "", core_dash.casefold())) >= 6:
+            raw_items = _items(client.list_projects(search=core_dash, page=1, page_size=50))
+    matched, seen_ids = [], set()
+    for item in raw_items:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        item_id = str(item.get("id"))
+        if item_id in seen_ids:
+            continue
+        score = _order_no_score(search, item.get("name") or "")
+        if strict_contains and score <= 0:
+            continue
+        seen_ids.add(item_id)
+        matched.append(_candidate_summary(item, client, match_score=score))
+    matched.sort(key=lambda item: (-item["match_score"], item["status"] == "draft", -(item["file_count"] or 0), -(item["progress"] or 0)))
+    return matched
+
+
+def _pick_auto_match(matches):
+    strong = [item for item in matches if item["match_score"] >= 90]
+    active_strong = [item for item in strong if item["status"] != "draft"]
+    if len(active_strong) == 1:
+        return active_strong[0]
+    if not active_strong and len(strong) == 1:
+        return strong[0]
+    return None
+
+
+def _bind_remote_detail(db, project, remote, user):
+    detail = remote.get("project") if isinstance(remote, dict) and isinstance(remote.get("project"), dict) else remote
+    if not isinstance(detail, dict) or not detail.get("id"):
+        raise HTTPException(502, "AI 翻译平台未返回有效的项目信息")
+    defaults = _defaults(project)
+    source_language = resolve_language(detail.get("source_language") or "") or resolve_language(defaults.get("source_language") or "") or "zh-CN"
+    target_language = resolve_language(detail.get("target_language") or "") or resolve_language(defaults.get("target_language") or "") or "en-US"
+    binding = TranslationProjectAiSync(
+        translation_project_id=project.id,
+        ai_project_id=UUID(str(detail["id"])),
+        ai_project_name=str(detail.get("name") or defaults.get("name") or project.project_name)[:255],
+        source_language=source_language,
+        target_language=target_language,
+        last_synced_by=user.id,
+        last_synced_at=datetime.now(BUSINESS_TIMEZONE),
+        sync_status="synced",
+    )
+    db.add(binding)
+    db.commit()
+    return binding
+
+
 def _sync(db, project, options, user, client, *, update_existing=True):
     _ensure_configured(client)
     binding = _binding(db, project.id, required=True)
@@ -154,6 +251,18 @@ def _sync(db, project, options, user, client, *, update_existing=True):
     if isinstance(payload.get("deadline"), datetime):
         payload["deadline"] = business_iso(payload["deadline"])
     if binding is None:
+        if not options.force_create and callable(getattr(client, "list_projects", None)) and (project.order_no or "").strip():
+            matches = _call(_find_remote_candidates, client, project.order_no.strip(), strict_contains=True)
+            if matches:
+                auto_match = _pick_auto_match(matches)
+                if auto_match is not None:
+                    remote = _call(client.get_project, auto_match["id"])
+                    binding = _bind_remote_detail(db, project, remote, user)
+                    return binding, remote
+                raise HTTPException(
+                    409,
+                    f"AI 翻译平台已存在包含单号 {project.order_no} 的项目（共 {len(matches)} 个），请直接关联已有项目或确认新建",
+                )
         if not payload.get("source_language") or not payload.get("target_language"):
             raise HTTPException(422, "无法自动识别项目语言对，请先选择源语种和目标语种")
         for key in ("source_language", "target_language"):
@@ -173,7 +282,7 @@ def _sync(db, project, options, user, client, *, update_existing=True):
             else:
                 if template_ids:
                     payload["workflow_template_id"] = template_ids[0]
-        remote = _call(client.create_project, {key: value for key, value in payload.items() if key != "translation_guidelines"})
+        remote = _call(client.create_project, {key: value for key, value in payload.items() if key not in {"translation_guidelines", "force_create"}})
         binding = TranslationProjectAiSync(translation_project_id=project.id, ai_project_id=UUID(str(remote["id"])),
             ai_project_name=payload["name"], source_language=payload["source_language"], target_language=payload["target_language"],
             last_synced_by=user.id, last_synced_at=datetime.now(BUSINESS_TIMEZONE), sync_status="synced")
@@ -347,13 +456,45 @@ async def sync_status(project_id: UUID, db: Session = Depends(get_db), client=De
     except HTTPException as error:
         listing = {"files": [], "errors": [str(error.detail)]}
     result = {"binding": binding_payload(binding, client), "defaults": _defaults(project), "unc_files": listing["files"],
-              "unc_errors": listing["errors"], "remote_project": None, "remote_error": None}
+              "unc_errors": listing["errors"], "remote_project": None, "remote_error": None,
+              "remote_candidates": [], "remote_candidates_error": None}
     if binding:
         try:
             result["remote_project"] = await run_in_threadpool(client.get_project, binding.ai_project_id)
         except AIPlatformError as error:
             result["remote_error"] = error.message
+    elif client.configuration_status().get("configured") and (project.order_no or "").strip():
+        try:
+            result["remote_candidates"] = await run_in_threadpool(
+                _find_remote_candidates, client, project.order_no.strip(), strict_contains=True
+            )
+        except AIPlatformError as error:
+            result["remote_candidates_error"] = error.message
     return result
+
+
+@router.get("/{project_id}/ai-sync/remote-candidates")
+async def list_remote_candidates(project_id: UUID, search: str | None = None,
+                                 db: Session = Depends(get_db), client=Depends(get_client)):
+    project = _project(db, project_id)
+    _ensure_configured(client)
+    keyword = (search or "").strip() or (project.order_no or "").strip()
+    if not keyword:
+        return {"items": []}
+    items = await run_in_threadpool(_find_remote_candidates, client, keyword, strict_contains=False)
+    return {"items": items}
+
+
+@router.post("/{project_id}/ai-sync/bind")
+def bind_remote_project(project_id: UUID, payload: BindRemoteProject, db: Session = Depends(get_db),
+                        user: AppUser = Depends(get_current_user), client=Depends(get_client)):
+    _ensure_configured(client)
+    project = _project(db, project_id, lock=True)
+    if _binding(db, project.id, required=True) is not None:
+        raise HTTPException(409, "当前项目已关联 AI 翻译平台项目，如需更换请先解除关联")
+    remote = _call(client.get_project, payload.ai_project_id)
+    binding = _bind_remote_detail(db, project, remote, user)
+    return {"binding": binding_payload(binding, client), "remote_project": remote}
 
 
 @router.post("/{project_id}/ai-sync/project")

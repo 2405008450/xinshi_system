@@ -112,6 +112,12 @@ class AITranslationPlatformClient:
 
     get_upload_capabilities = upload_capabilities
 
+    def list_projects(self, search=None, page=1, page_size=50):
+        params = {'page': page, 'page_size': page_size}
+        if search and str(search).strip():
+            params['search'] = str(search).strip()
+        return self._request('GET', '/api/projects', params=params)
+
     def create_project(self, payload):
         return self._request('POST', '/api/projects', json=payload)
 

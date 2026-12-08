@@ -5,6 +5,8 @@ const projectPath = id => `${root}/${encodeURIComponent(id)}/ai-sync`
 export const getAiSyncOptions = (config = {}) => api.get(`${root}/ai-sync/options`, { timeout: 150000, ...config })
 export const getAiSync = (id, config = {}) => api.get(projectPath(id), { timeout: 120000, ...config })
 export const syncAiProject = (id, data) => api.post(`${projectPath(id)}/project`, data, { timeout: 120000 })
+export const searchAiRemoteProjects = (id, search, config = {}) => api.get(`${projectPath(id)}/remote-candidates`, { params: search ? { search } : {}, timeout: 45000, ...config })
+export const bindAiProject = (id, aiProjectId) => api.post(`${projectPath(id)}/bind`, { ai_project_id: aiProjectId }, { timeout: 60000 })
 export const uploadAiLocalFiles = (id, files, params, projectOptions) => {
   const body = new FormData()
   files.forEach(file => body.append('files', file))
