@@ -1,3 +1,4 @@
+import {chatMentionReplyHelp,annotationUnifiedChatHelp} from './dec08LateHelp.js'
 import {chatRecoveryWindowHelp} from './dec05RegressionHelp.js'
 import {technicalManagementHelpSections} from './technicalManagementHelp.js'
 import {savedChatHelp,imageCopyHelp,headerHelp} from './dec02AfternoonHelp.js'
@@ -7,8 +8,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-07'
+export const chatNavigationHelpUpdatedAt='2026-12-08'
 export const chatNavigationHelpSections=[
+ chatMentionReplyHelp,annotationUnifiedChatHelp,
  {id:'chat-project-header-actions',group:'通知与协作',title:'会话中查看经理、添加项目经理与调整项目状态',images:[
   {src:'/help/20261207/chat-project-managers-status.png',alt:'关联标注项目会话的经理与状态入口',caption:'项目经理、直接添加入口和调整项目状态并列显示（实际组件、演示数据）'},
   {src:'/help/20261207/chat-add-project-manager.png',alt:'从会话打开项目经理编辑表单',caption:'添加或移除项目经理，已有分配的调整须说明原因（实际组件、演示数据）'},

@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { computed, ref } from 'vue'
 import { createCoalescedRefresh } from '../src/utils/coalescedRefresh.js'
+import { settleMentionReply } from '../src/utils/chatMentionReply.js'
 import { isChatNotification, isChatMentionNotification, isChatAttentionNotification } from '../src/utils/notificationChannels.js'
 
 function events(extra = {}) {
@@ -127,7 +128,7 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 function lifecycle() {
   const mounts = [], unmounts = [], subscribers = new Map(), requests = []
   return {
-    mounts, unmounts, subscribers, requests, chatLoadDeadline,
+    mounts, unmounts, subscribers, requests, chatLoadDeadline, settleMentionReply,
     onMounted: fn => mounts.push(fn), onBeforeUnmount: fn => unmounts.push(fn),
     localStorage: { getItem: key => ({ token: 'test-only', user_id: 'actor' })[key] },
     window: { setInterval: () => 1, clearInterval() {}, setTimeout() {}, clearTimeout() {} }, AbortController, console,
@@ -157,7 +158,7 @@ test('新消息只合并更新受影响的会话，连接恢复保留全量校�
     await flush()
   }
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
-  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
+  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;useAnnotationFollowed', {
     ...h, ref, computed, document, Date: { now: () => 100000 + time },
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     window: { ...h.window, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
@@ -219,7 +220,7 @@ test('前台恢复立即补查会话，旧挂起请求迟到也不能覆盖新�
     await flush()
   }
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
-  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
+  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;useAnnotationFollowed', {
     ...h, ref, computed, chatRequest: (_path, options) => h.request(options),
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     Date: { now: () => 100000 + time },
@@ -270,7 +271,7 @@ test('会话接口暂时繁忙时保留未读数，遵循节流补查且仅重�
     await flush()
   }
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
-  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
+  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;useAnnotationFollowed', {
     ...h, ref, computed,
     Date: { now: () => time + 1 },
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
@@ -314,7 +315,7 @@ test('会话接口暂时繁忙时保留未读数，遵循节流补查且仅重�
 test('恢复补查未读提醒，忽略旧响应并避免实时事件和补查重复弹窗', async () => {
   const h = lifecycle(), displayed = []
   const source = readFileSync(new URL('../src/composables/useChatNotifications.js', import.meta.url), 'utf8')
-  const useNotifications = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useChatNotifications', {
+  const useNotifications = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;useChatNotifications', {
     CHAT_NOTIFICATION_TYPES, CONVERSATION_NOTIFICATION_TYPES, createChatNotificationFeed, isPersistentChatNotification, isVisibleConversation,
     isChatWindowVisible: () => false, document: { visibilityState: 'hidden', hasFocus: () => false },
     createVisiblePolling: () => ({ start() {}, stop() {}, trigger() {} }),
@@ -354,7 +355,7 @@ test('群聊事件风暴合并为一次目录刷新，后台暂停，前台立�
     await flush()
   }
   const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
-  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replace('export function ', 'function ') + '\n;useAnnotationFollowed', {
+  const useStore = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;useAnnotationFollowed', {
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     Date: { now: () => 100000 + time },
     ...h, document, ref, computed, chatRequest: (_path, options) => h.request(options),
@@ -387,4 +388,34 @@ test('群聊事件风暴合并为一次目录刷新，后台暂停，前台立�
   assert.equal(h.requests.length, 3)
   h.unmounts.forEach(fn => fn())
   assert.equal(timers.size, 0)
+})
+
+
+test('引用回复保留未展示会话的提及总数，迟到目录不恢复已回复提醒', async () => {
+  const h = lifecycle()
+  const room = { key: 'discussion:demo', kind: 'discussion', unread: 9, mentionUnread: 2, mentionMessageIds: ['a', 'b'] }
+  let response = { items: [room], mentionTotal: 5 }
+  const source = readFileSync(new URL('../src/composables/useAnnotationFollowed.js', import.meta.url), 'utf8')
+  const api = runInNewContext(source.replace(/^import .*\r?\n/gm, '').replaceAll('export function ', 'function ') + '\n;({useAnnotationFollowed,settleRepliedMention})', {
+    ...h, ref, computed, document: { visibilityState: 'visible' },
+    createCoalescedRefresh: run => ({ schedule: () => run(), stop() {} }),
+    chatRequest: async () => response, ensureConnected() {}, applySessionCategories() {},
+    useChatTopics: () => ({ refresh: async () => {} }), useProjectChatDock: () => ({ state: { windows: [] } }),
+    refreshOpenAnnotationStatuses: async () => {},
+  })
+  const store = api.useAnnotationFollowed(); h.mounts.forEach(fn => fn())
+  await store.refresh(); await flush()
+  assert.equal(store.mentionTotal.value, 5)
+  api.settleRepliedMention('discussion', 'demo', 'a')
+  assert.equal(store.mentionTotal.value, 4)
+  api.settleRepliedMention('discussion', 'demo', 'a')
+  assert.equal(store.mentionTotal.value, 4)
+  await store.refresh(); await flush()
+  assert.equal(store.mentionTotal.value, 4)
+  assert.equal(store.sessions.value[0].unread, 9)
+  assert.deepEqual([...store.sessions.value[0].mentionMessageIds], ['b'])
+  response = { items: [{ ...room, mentionUnread: 1, mentionMessageIds: ['b'] }], mentionTotal: 4 }
+  await store.refresh(); await flush()
+  assert.equal(store.mentionTotal.value, 4)
+  h.unmounts.forEach(fn => fn())
 })

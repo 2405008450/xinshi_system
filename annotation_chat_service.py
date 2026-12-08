@@ -71,6 +71,10 @@ def add_member(db, project_id, user_id, *, following=True, baseline=None):
         project_id=project_id, user_id=user_id, following=following,
         last_read_sequence=latest_sequence(db, project_id) if baseline is None else baseline,
     ).on_conflict_do_nothing())
+    # Core INSERT 不触发 ORM after_flush；显式邀请后必须立即更新成员权限缓存。
+    from chat_metadata_cache import invalidate
+    invalidate('members', db=db)
+    invalidate('room_specs', db=db)
     return db.get(AnnotationChatMember, (project_id, user_id), populate_existing=True)
 
 

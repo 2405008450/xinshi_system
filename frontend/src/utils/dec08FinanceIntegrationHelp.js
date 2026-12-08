@@ -1,9 +1,11 @@
+import {financeManagerLoadingHelp} from './dec08LateHelp.js'
 const modules=['translation','interpretation','annotation','recruitment']
 const names=['笔译','口译','标注','招聘']
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 const four=(name,caption)=>modules.map((module,index)=>shot(`${name}-${module}`,`${names[index]}：${caption}`))
 
 export const dec08FinanceIntegrationHelp=[
+ financeManagerLoadingHelp,
  {id:'dec08-finance-table-layout',group:'财务主表',title:'新版财务主表：字段顺序、客户单据与订单详情',paragraphs:[
   '四类财务主表将客户简称及客户经理／项目登记经理提前到订单号之后，随后显示项目名称、状态、语言方向、计价方式、结算模式、客户单据或单据需求、账单月份、客户单价、工作量统计、总价／项目金额、内部／客户说明、付款和操作。标注另保留客户单价（项目管理）作为报价来源。字段设置可恢复默认字段组合；已自行选择的栏目仍保留。',
   '口译、标注、招聘点击蓝色订单号打开详情小窗；不再需要独立的查看详情列。小窗内可核对两种经理、语言方向、单据需求、金额及付款，长内容在小窗内滚动。序号跨页连续。',

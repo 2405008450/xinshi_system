@@ -53,7 +53,7 @@ import { useFilterSession } from '@/composables/useFilterSession'
 
 
 import { useChatAutoScroll } from '@/composables/useChatAutoScroll'
-import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
+import { useAnnotationFollowed, settleRepliedMention } from '@/composables/useAnnotationFollowed'
 import {useChatDraft} from '@/composables/useChatDraft'
 import ChatRecalledMessage from './ChatRecalledMessage.vue'
 import ChatMessageInlineEditor from './ChatMessageInlineEditor.vue'
@@ -347,6 +347,7 @@ async function deliverOptimisticMessage(tempMessage) {
   markOutboxInFlight(tempMessage.clientMessageId)
   try {
     const row = await sendWithAutoRetry(() => chatRequest(`${base}/messages`, { method: 'post', data: payload }))
+    if (payload.replyToId) settleRepliedMention('discussion', scope.projectId, payload.replyToId, !!tempMessage.reply?.metadata?.mentionAll)
     removeOutboxMessage(scope, tempMessage.id)
     if (disposed) {
       if (payload.replyToId) void refreshSessions({ projectType: 'discussion', projectId: props.projectId })

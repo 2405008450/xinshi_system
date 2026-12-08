@@ -94,6 +94,54 @@ def interpretation_editor_extras(db,project,existing_body=''):
     return '\n'.join(lines)
 
 
+def send_annotation(db, actor, project, request_key, subject, body, audience, mention_override):
+    """标注通知复用原生订单会话，不能再创建一套 discussion 群。"""
+    import annotation_chat_service as chat
+    from models import ChatProjectMessage, AnnotationChatMember
+    from schemas import AnnotationProjectChatMessageCreate
+    from translation_chat_delivery import resolve_audience
+    from automatic_project_notice import mark_automatic
+    existing = db.query(ChatProjectMessage).filter_by(client_message_id=request_key).first()
+    if existing:
+        if existing.annotation_project_id != project.id or existing.sender_user_id != actor.id:
+            raise HTTPException(409, '发送请求标识已用于其他操作')
+        return {'room_id': str(project.id), 'project_type': 'annotation', 'sent': True}
+    chat.require_project_record(db, project.id, actor)
+    members = chat.eligible_users(db)
+    eligible = {str(person.id): person.id for person in members}
+    targets = {str(project.client_manager_id)} if project.client_manager_id else set()
+    for assignment in project.role_assignments or []:
+        if assignment.get('assignee_id'):
+            targets.add(str(assignment['assignee_id']))
+        targets.update(str(value) for value in assignment.get('assignee_ids', []))
+    targets.update(resolve_audience(db, audience, set(eligible)))
+    if mention_override is not None:
+        targets = {str(value) for value in mention_override}
+    # 保持发送概览时的全体有效项目人员范围，沿用已有阅读基线。
+    baseline = chat.latest_sequence(db, project.id)
+    if members:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+        insert_member = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
+        db.execute(insert_member(AnnotationChatMember).values([
+            dict(project_id=project.id, user_id=person.id, following=True, last_read_sequence=baseline)
+            for person in members
+        ]).on_conflict_do_nothing())
+        from chat_metadata_cache import invalidate
+        invalidate('members', db=db)
+        invalidate('room_specs', db=db)
+    class DeliveryMessage(AnnotationProjectChatMessageCreate):
+        content: str = Field(default='', max_length=100032)
+        mentioned_user_ids: list[UUID] = Field(default_factory=list, max_length=2000)
+    payload = DeliveryMessage(
+        client_message_id=request_key, content=mark_automatic(subject+'\n\n'+body),
+        mention_all='all' in audience and mention_override is None,
+        mentioned_user_ids=[eligible[value] for value in sorted(targets) if value in eligible and eligible[value] != actor.id],
+    )
+    chat.send_message(db, project.id, actor, payload, max_mentions=2000)
+    return {'room_id': str(project.id), 'project_type': 'annotation', 'sent': True}
+
+
 def send(db,actor,module,project_id,request_key,*,emergency=False,mail_id=None,audience=(),status_change_id=None,progress_notice=None,mention_override=None):
     require_ready(db)
     if module not in LABELS:raise HTTPException(422,'不支持的项目类型')
@@ -129,6 +177,8 @@ def send(db,actor,module,project_id,request_key,*,emergency=False,mail_id=None,a
     contact=str(_project_source(module,project).get('manager_contact') or '').strip()
     if contact:
         subject=subject.replace(contact,'[联系方式受限]');body=body.replace(contact,'[联系方式受限]')
+    if module == 'annotation':
+        return send_annotation(db, actor, project, request_key, subject, body, audience, mention_override)
     if module=='interpretation' and not status_only and not mail_id:
         body=interpretation_chat_body(body)
         extra=interpretation_editor_extras(db,project,body)

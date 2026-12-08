@@ -45,6 +45,20 @@ def test_send_idempotent_own_folder_all_members_policy_mentions_and_private_cont
     first=service.send(db,users[0],module,project.id,key)
     again=service.send(db,users[0],module,project.id,key)
     assert first==again
+    if module == 'annotation':
+        from models import ChatProjectMessage, ChatProjectMention, AnnotationChatMember
+        assert first['project_type'] == 'annotation' and first['room_id'] == str(project.id)
+        assert db.query(DiscussionMessage).count() == 0
+        message = db.query(ChatProjectMessage).one()
+        assert '13800001234' not in message.content and '[联系方式受限]' in message.content
+        assert db.query(AnnotationChatMember).filter_by(project_id=project.id).count() == 3
+        assert db.query(ChatProjectMention).one().mentioned_user_id == users[1].id
+        service.send(db,users[0],module,project.id,uuid4())
+        assert db.query(ChatProjectMessage).count() == 2
+        assert db.query(service.ProjectChatDispatch).count() == 0
+        with pytest.raises(HTTPException,match='发送请求标识'):
+            service.send(db,users[1],module,project.id,key)
+        return
     assert db.query(DiscussionMessage).count()==1
     message=db.query(DiscussionMessage).one()
     assert '13800001234' not in message.content and '[联系方式受限]' in message.content
@@ -69,6 +83,13 @@ def test_later_days_continue_in_original_order_conversation(delivery,monkeypatch
     monkeypatch.setattr(service,'business_now',lambda:datetime(2026,11,30,10,tzinfo=BUSINESS_TIMEZONE))
     second=service.send(db,users[0],module,projects[module].id,uuid4())
     assert first['room_id']==second['room_id']
+    if module == 'annotation':
+        from models import ChatProjectMessage
+        assert db.query(DiscussionMessage).count() == 0
+        assert db.query(ChatProjectMessage).count() == 2
+        assert {row.annotation_project_id for row in db.query(ChatProjectMessage)} == {projects[module].id}
+        assert all(row.content.count('【登记时自动发送】') == 1 for row in db.query(ChatProjectMessage))
+        return
     assert db.query(DiscussionMessage).count()==2
     assert len({row.room_id for row in db.query(DiscussionMessage)})==1
     assert all(row.content.count('【登记时自动发送】')==1 for row in db.query(DiscussionMessage))
@@ -156,7 +177,12 @@ def test_supplementary_audience_creates_real_mentions(delivery,module,selection)
     db,users,projects,service=delivery
     audience=['all' if selection=='all' else 'user:'+str(users[2].id)]
     service.send(db,users[0],module,projects[module].id,uuid4(),audience=audience)
-    assert {row.user_id for row in db.query(DiscussionMention)}=={users[1].id,users[2].id}
+    if module == 'annotation':
+        from models import ChatProjectMention
+        assert {row.mentioned_user_id for row in db.query(ChatProjectMention)} == {users[1].id,users[2].id}
+        assert db.query(DiscussionMention).count() == 0
+    else:
+        assert {row.user_id for row in db.query(DiscussionMention)}=={users[1].id,users[2].id}
 
 
 @pytest.mark.parametrize('module',['annotation','recruitment'])
@@ -165,6 +191,23 @@ def test_chat_does_not_require_mail_policy_or_recipients_email(delivery,module,m
     db,users,projects,service=delivery
     monkeypatch.setattr(mail,'policy_recipients',lambda *_:(_ for _ in ()).throw(ValueError('邮件组未配置')))
     assert service.send(db,users[0],module,projects[module].id,uuid4())['sent']
+
+
+def test_annotation_creation_notice_and_delivery_share_native_conversation(delivery):
+    from annotation_creation_chat import send_creation
+    from annotation_progress_chat import ProgressChatDelivery, after_commit
+    from models import ChatProjectMessage
+    from discussion_chat_models import DiscussionMessage
+    from annotation_chat_conversation import created_ids
+    db, users, projects, service = delivery
+    project = projects['annotation']
+    send_creation(db, project, users[0].id, ProgressChatDelivery(send_to_chat=True))
+    db.commit(); after_commit(db)
+    service.send(db, users[0], 'annotation', project.id, uuid4())
+    assert db.query(DiscussionMessage).count() == 0
+    assert db.query(ChatProjectMessage).count() == 2
+    assert {row.annotation_project_id for row in db.query(ChatProjectMessage)} == {project.id}
+    assert created_ids(db, [project.id]) == {project.id}
 
 
 @pytest.mark.parametrize('module',['interpretation','annotation','recruitment'])
@@ -180,8 +223,10 @@ def test_mail_link_only_after_smtp_success_full_body_and_idempotent_retry(delive
     service.complete_mail_intent(db,mail,users[0]);assert db.query(DiscussionMessage).count()==0
     mail.status='sent';db.commit()
     service.complete_mail_intent(db,mail,users[0]);service.complete_mail_intent(db,mail,users[0])
-    assert db.query(DiscussionMessage).count()==1
-    assert db.query(DiscussionMessage).one().content=='项目邮件\n\n'+body+'\n\n【登记时自动发送】'
+    from models import ChatProjectMessage
+    message_type = ChatProjectMessage if module == 'annotation' else DiscussionMessage
+    assert db.query(message_type).count()==1
+    assert db.query(message_type).one().content=='项目邮件\n\n'+body+'\n\n【登记时自动发送】'
     assert db.get(service.ProjectMailChatIntent,mail.id).error is None
 
 

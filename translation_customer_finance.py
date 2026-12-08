@@ -2205,7 +2205,7 @@ def page(manager_basis:str=Query('customer',pattern='^(customer|project)$'),skip
 def manager_options(db:Session=Depends(get_db),department_scope:Literal['both','customer','sales']='both'):
     from organization_service import department_condition
     departments={'both':['客户部','销售部','销售'],'customer':['客户部'],'sales':['销售部','销售']}[department_scope]
-    people=db.query(AppUser).filter(AppUser.is_deleted.is_(False),department_condition(db,departments)).order_by(AppUser.full_name,AppUser.username,AppUser.id).all()
+    people=db.query(AppUser.id,AppUser.full_name,AppUser.username,AppUser.is_active).filter(AppUser.is_deleted.is_(False),department_condition(db,departments)).order_by(AppUser.full_name,AppUser.username,AppUser.id).all()
     return {'items':[{'id':str(person.id),'name':person.full_name or person.username,'username':person.username,'active':bool(person.is_active)} for person in people]}
 
 

@@ -55,7 +55,7 @@ import { Paperclip, User, Star, StarFilled, Search } from '@element-plus/icons-v
 import { annotationChatRequest, directChatRequest, chatRequest, createProjectChatMessage, favoriteProjectChatMessage, unfavoriteProjectChatMessage,
   acknowledgeProjectChatMessage, unacknowledgeProjectChatMessage, getProjectChatAttachmentBlob } from '@/api/projectChat'
 import { useProjectChatDock } from '@/composables/useProjectChatDock'
-import { useAnnotationFollowed } from '@/composables/useAnnotationFollowed'
+import { useAnnotationFollowed, settleRepliedMention } from '@/composables/useAnnotationFollowed'
 import ChatTimeline from './ChatTimeline.vue'
 import ChatFileDropOverlay from './ChatFileDropOverlay.vue'
 import {createChatFileDrop} from '@/utils/chatFileDrop'
@@ -615,6 +615,7 @@ async function deliverOptimisticMessage(tempMessage) {
   markOutboxInFlight(tempMessage.clientMessageId)
   try {
     const message = await sendWithAutoRetry(() => createProjectChatMessage(scope.projectId, payload, scope.projectType))
+    if (payload.replyToMessageId) settleRepliedMention(scope.projectType, scope.projectId, payload.replyToMessageId, !!tempMessage.reply?.metadata?.mentionAll)
     removeOutboxMessage(scope, tempMessage.id)
     if (disposed) {
       void refreshSessions({ projectType: scope.projectType, projectId: scope.projectId })

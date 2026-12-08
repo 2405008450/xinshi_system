@@ -32,7 +32,8 @@ def test_saved_path_shared_by_mail_preview_and_chat(delivery,monkeypatch,module,
         assert '项目 A&amp;B' in preview['body_html']
     else:assert '项目路径：' not in preview['body']
     service.send(db,users[0],module,project.id,uuid4())
-    content=db.query(DiscussionMessage).one().content
+    from models import ChatProjectMessage
+    content=db.query(ChatProjectMessage if module == 'annotation' else DiscussionMessage).one().content
     assert content.count('【登记时自动发送】')==1
     if path:assert content.count('项目路径：'+path)==1
     else:assert '项目路径：' not in content

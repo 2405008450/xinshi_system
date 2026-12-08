@@ -7,6 +7,7 @@ import { applySessionCategories } from '@/composables/useChatSessionCategories'
 import { useChatTopics } from '@/composables/useChatTopics'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import { isChatNotification } from '@/utils/notificationChannels'
+import { settleMentionReply } from '@/utils/chatMentionReply'
 const { refresh: refreshTopics } = useChatTopics()
 
 const sessions = ref([])
@@ -41,6 +42,19 @@ const SESSION_UPDATE_MIN_INTERVAL_MS = 8000
 const SESSION_UPDATE_DELAY_MS = 1000
 const SESSION_UPDATE_JITTER_MS = 2000
 const SESSION_FULL_CALIBRATION_MS = 180000
+const settledReplies = new Map()
+
+export function settleRepliedMention(projectType, projectId, messageId, mentionAll = false) {
+  if (catalogUserId !== localStorage.getItem('user_id')) return
+  const key = `${projectType}:${projectId}`
+  const replies = settledReplies.get(key) || new Map()
+  replies.set(String(messageId), mentionAll)
+  settledReplies.set(key, replies)
+  const previousTotal = mentionTotal.value
+  const previousVisible = sessions.value.reduce((sum, row) => sum + (Number(row.mentionUnread) || 0), 0)
+  applySessions(sessions.value, new Set([key]))
+  mentionTotal.value = Math.max(0, previousTotal - (previousVisible - mentionTotal.value))
+}
 
 function refresh(options = {}) {
   if (!refreshScheduler) return Promise.resolve()
@@ -96,7 +110,19 @@ function transientFailure(cause) {
     ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(cause.code)
 }
 
-function applySessions(rows, updatedKeys) {
+function applySessions(rows, updatedKeys, authoritative = false) {
+  rows = rows.map(row => {
+    if (updatedKeys && !updatedKeys.has(row.key)) return row
+    const replies = settledReplies.get(row.key)
+    if (!replies) return row
+    if (authoritative) {
+      const ids = new Set((row.mentionMessageIds || []).map(String))
+      for (const id of replies.keys()) if (!ids.has(id)) replies.delete(id)
+      if (!replies.size) settledReplies.delete(row.key)
+    }
+    for (const [id, mentionAll] of replies) row = settleMentionReply(row, id, mentionAll)
+    return row
+  })
   sessions.value = rows
   mentionTotal.value = rows.reduce((sum, item) => sum + (item.mentionUnread || 0), 0)
   total.value = followed.value.reduce((sum, item) => sum + (item.unread || 0), 0)
@@ -157,7 +183,7 @@ async function fetchSessionUpdates() {
       if (returned.has(key)) merged.set(key, returned.get(key))
       else merged.delete(key)
     }
-    applySessions([...merged.values()], keys)
+    applySessions([...merged.values()], keys, true)
     applyMentionCounts(data.mentionSessionCounts, keys)
   } catch (cause) {
     if (!current.signal.aborted && transientFailure(cause) && userId === localStorage.getItem('user_id')) {
@@ -187,10 +213,14 @@ async function fetchSessions() {
     const data = await chatLoadDeadline(() => chatRequest('sessions', { signal: current.signal, timeout: 20000 }), current)
     if (version !== generation || userId !== localStorage.getItem('user_id')) return
     lastSuccessfulRefresh = Date.now()
-    if (catalogUserId && catalogUserId !== userId) pendingSessions.clear()
+    if (catalogUserId && catalogUserId !== userId) { pendingSessions.clear(); settledReplies.clear() }
     catalogUserId = userId
-    applySessions(data.items || [])
-    mentionTotal.value = data.mentionTotal || 0
+    const rows = data.items || []
+    const mentionsBefore = rows.reduce((sum, row) => sum + (Number(row.mentionUnread) || 0), 0)
+    applySessions(rows, undefined, true)
+    // 服务端总数还可能包含列表未展开的会话；只扣除本机已成功回复、尚未校准的提醒。
+    const mentionsAfter = sessions.value.reduce((sum, row) => sum + (Number(row.mentionUnread) || 0), 0)
+    mentionTotal.value = Math.max(0, (data.mentionTotal ?? mentionsBefore) - (mentionsBefore - mentionsAfter))
     applySessionCategories(data.sessionCategories)
     phaseOneEnabled.value = !!data.phaseOneEnabled
     mentionHistoryTotal.value = data.mentionHistoryTotal || 0
@@ -282,6 +312,7 @@ function start() {
 
 function stop() {
   if (users !== 0) return
+  settledReplies.clear()
   ++generation
   refreshScheduler?.stop()
   refreshScheduler = null

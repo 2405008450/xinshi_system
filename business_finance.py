@@ -180,6 +180,9 @@ def raw_records(db,module,projects):
 
 
 def records(db,module,projects):
+    from statement_subject_sync import preload as preload_subjects
+    from business_reference_prices import client_id
+    preload_subjects(db,{client_id(project) for project in projects})
     if module=='recruitment':
         from recruitment_candidate_pricing import candidates
         candidates(db,[project.id for project in projects])
@@ -274,11 +277,15 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
     query=query.filter(keyword_any([model.order_no,model.project_name,Client.client_name,Client.client_short_name],keyword))
     projects=query.order_by(model.order_no.desc(),model.id.desc()).all()
     if module=='annotation':
-        from business_finance_hierarchy import display_roots
+        from business_finance_hierarchy import display_roots,preload
         projects=display_roots(db,projects)
-    selected=projects[skip:skip+limit];saved=records(db,module,selected)
+        selected=projects[skip:skip+limit]
+        with preload(db,selected) as saved:
+            items=[context(db,module,project,stored=saved[project.id]) for project in selected]
+    else:
+        selected=projects[skip:skip+limit];saved=records(db,module,selected)
+        items=[context(db,module,project,stored=saved[project.id]) for project in selected]
     from client_primary_managers import attach_finance_manager_roles
-    items=[context(db,module,project,stored=saved[project.id]) for project in selected]
     attach_finance_manager_roles(db,items)
     return dict(items=items,total=len(projects))
 
