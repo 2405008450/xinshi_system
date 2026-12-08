@@ -1,12 +1,13 @@
 <template>
   <DraggableFormDialog v-model="visible" :title="activeSubClientId ? '子客户笔译报价 · 选择参考价' : '客户笔译报价 · 选择参考价'" append-to-body width="min(1120px, calc(100vw - 32px))" top="5vh" class="reference-price-picker" :close-on-click-modal="false" :before-close="cancel">
     <div v-loading="loading">
-      <p>{{library?.client?.name||clientName||'当前客户'}} · 只可采用语种方向、计量单位、币种及单价对应数量全部匹配的报价。</p>
+      <p>{{library?.client?.name||clientName||'当前客户'}} · 只可采用项目子类型、语种方向、计量单位、币种及单价对应数量全部匹配的报价。</p>
       <CustomerTranslationRates :key="activeSubClientId || clientId" :client-id="clientId" :sub-client-id="activeSubClientId" :can-write="canWrite" button-label="查看／编辑客户笔译报价" @saved="librarySaved" />
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-alert v-else-if="!rows.some(row=>row.match.matched)" title="暂无完整匹配的报价，可查看并编辑客户报价，或先明确项目计量单位。" type="warning" :closable="false" />
       <el-table :data="rows" border max-height="400" row-key="id">
         <el-table-column label="选择" width="65"><template #default="{row}"><el-radio v-model="selected" :value="row.id" :disabled="!row.match.matched" :aria-label="`选用报价 ${row.languagePair} ${unitLabel(row)}`"><span /></el-radio></template></el-table-column>
+        <el-table-column prop="projectSubtype" label="项目子类型" min-width="120"/>
         <el-table-column prop="languagePair" label="语种方向" min-width="140" />
         <el-table-column label="计量单位" min-width="110"><template #default="{row}">{{unitLabel(row)}}</template></el-table-column>
         <el-table-column prop="currency" label="币种" width="70" /><el-table-column label="单价对应数量" width="115"><template #default="{row}">{{ Number(row.unitSize) }}</template></el-table-column>

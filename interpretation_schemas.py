@@ -315,7 +315,7 @@ class InterpretationProjectWrite(BaseModel):
         normalized = []
         for value in values:
             if value not in PROJECT_TYPE_LABELS:
-                raise ValueError(f"不支持的项目类型：{value}")
+                raise ValueError(f"不支持的项目子类型：{value}")
             if value not in normalized:
                 normalized.append(value)
         return normalized
@@ -557,7 +557,7 @@ class InterpretationNamePreviewRequest(BaseModel):
     def validate_types(cls, values):
         for value in values:
             if value not in PROJECT_TYPE_LABELS:
-                raise ValueError(f"不支持的项目类型：{value}")
+                raise ValueError(f"不支持的项目子类型：{value}")
         return list(dict.fromkeys(values))
 
     @field_validator("locations")

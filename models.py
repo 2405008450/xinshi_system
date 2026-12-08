@@ -806,6 +806,8 @@ class TranslationSubOrderChargeItem(Base):
     """母/子订单客户收费明细；物理表名保留以兼容历史版本。"""
 
     __tablename__ = 'translation_sub_order_charge_item'
+    from pricing_scope_metadata import subtype_property as _subtype_property
+    project_subtype = _subtype_property('translation_charge')
     __table_args__ = (
         ForeignKeyConstraint(
             ['sub_order_id'], ['translation_sub_order.id'], ondelete='CASCADE',

@@ -1,10 +1,11 @@
+import {pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp,projectSubtypeSelectionHelp,chatHeadingIdentityHelp} from '../src/utils/dec08PricingScopeHelp.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,readFileSync} from 'node:fs'
 import {dec08FinanceHelp,recruitmentSourceHelp,recruitmentLinkedSalaryHelp} from '../src/utils/dec08FinanceHelp.js'
 import {dec08TranslationHelp} from '../src/utils/dec08TranslationHelp.js'
 test('新增帮助的截图全部可访问且标明演示数据',()=>{
- const sections=[...dec08FinanceHelp,recruitmentSourceHelp,recruitmentLinkedSalaryHelp,...dec08TranslationHelp]
+ const sections=[pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp,projectSubtypeSelectionHelp,chatHeadingIdentityHelp,...dec08FinanceHelp,recruitmentSourceHelp,recruitmentLinkedSalaryHelp,...dec08TranslationHelp]
  const ids=sections.map(section=>section.id)
  assert.equal(new Set(ids).size,ids.length)
  const images=sections.flatMap(section=>section.images||[])

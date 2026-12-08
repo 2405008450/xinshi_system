@@ -51,6 +51,7 @@ import ReportIdleStatistics from './ReportIdleStatistics.vue'
 import ReportDinnerStatistics from './ReportDinnerStatistics.vue'
 import ReportCategoryAudit from './ReportCategoryAudit.vue'
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
+const props=defineProps({pageActive:{type:Boolean,default:true}})
 const helpVisible=ref(false)
 const contentKeyword=ref(''),appliedContentKeyword=ref('')
 useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { contentKeyword })
@@ -86,14 +87,19 @@ function selectDepartmentRows(name,selection){
 }
 function changeReportDates(){query()}
 function params(){return {content_keyword:appliedContentKeyword.value||undefined,sender_id:senderId.value||undefined,department_id:departmentId.value||undefined,keyword:appliedKeyword.value||undefined,date_from:dates.value?.[0],date_to:dates.value?.[1],page:page.value,page_size:pageSize.value}}
-async function load(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';selectedRows.value=[];departmentSelections.clear();try{const result=await getReceivedReports(params(),{signal:controller.signal});if(current===sequence){rows.value=result.items;total.value=result.total;idleOverLimitCount.value=result.idle_over_limit_count||0}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){rows.value=[];total.value=0;idleOverLimitCount.value=0;error.value=e.detail||'读取报告失败'}}finally{if(current===sequence)loading.value=false}}
+let lastLoadedAt=0,needsRefresh=true,refreshTimer
+const pageVisible=()=>props.pageActive&&active.value==='reports'&&!document.hidden
+async function load(){needsRefresh=true;if(!pageVisible())return;controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';selectedRows.value=[];departmentSelections.clear();try{const result=await getReceivedReports(params(),{signal:controller.signal});if(current===sequence){rows.value=result.items;total.value=result.total;idleOverLimitCount.value=result.idle_over_limit_count||0;lastLoadedAt=Date.now();needsRefresh=false}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){rows.value=[];total.value=0;idleOverLimitCount.value=0;error.value=e.detail||'读取报告失败'}}finally{if(current===sequence)loading.value=false}}
+function queueRefresh(){needsRefresh=true;clearTimeout(refreshTimer);if(pageVisible())refreshTimer=setTimeout(load,400)}
+function resumeRefresh(){if(pageVisible()&&(needsRefresh||Date.now()-lastLoadedAt>30000)&&!loading.value)void load()}
+watch(()=>props.pageActive&&active.value==='reports',visible=>{if(visible)resumeRefresh();else{clearTimeout(refreshTimer);if(loading.value){needsRefresh=true;sequence++;controller?.abort();loading.value=false}}})
 function query(){clearTimeout(timer);appliedKeyword.value=keyword.value.trim();appliedContentKeyword.value=contentKeyword.value.trim();page.value=1;load()}
 watch([keyword,contentKeyword],(values,previous)=>{clearTimeout(timer);if(values.some((value,index)=>!value.trim()&&previous[index]?.trim()))query();else timer=setTimeout(query,400)})
 function reset(){contentKeyword.value='';senderId.value='';departmentId.value='';keyword.value='';dates.value=defaultReceivedReportDateRange();query()}
 function open(row,match){const target=(match||row.search_matches?.[0])?.target;const existing=windows.value.find(item=>item.id===row.id);const focus={target,request:Date.now()};if(existing)existing.searchFocus=focus;else windows.value.push({...row,searchFocus:focus})}
-onMounted(async()=>{window.addEventListener('work-report-lunch-changed',load);window.addEventListener('focus',load);load();try{Object.assign(directory,await getReportReviewDirectory())}catch{directory.people=[]}})
-const stopUpdates=subscribe('daily_report_updated',load)
-onBeforeUnmount(()=>{window.removeEventListener('work-report-lunch-changed',load);window.removeEventListener('focus',load);stopUpdates();sequence++;controller?.abort();clearTimeout(timer)})
+onMounted(async()=>{window.addEventListener('work-report-lunch-changed',queueRefresh);window.addEventListener('focus',resumeRefresh);document.addEventListener('visibilitychange',resumeRefresh);load();try{Object.assign(directory,await getReportReviewDirectory())}catch{directory.people=[]}})
+const stopUpdates=subscribe('daily_report_updated',queueRefresh)
+onBeforeUnmount(()=>{window.removeEventListener('work-report-lunch-changed',queueRefresh);window.removeEventListener('focus',resumeRefresh);document.removeEventListener('visibilitychange',resumeRefresh);stopUpdates();sequence++;controller?.abort();clearTimeout(timer);clearTimeout(refreshTimer)})
 </script>
 <style scoped>.received-reports{display:flex;flex-direction:column;gap:14px}.filters,.report-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.filters>.el-input{width:280px}.filters>.el-select{width:180px}.report-actions{margin-bottom:14px}.report-actions :deep(.el-date-editor){max-width:100%}.report-detail{max-height:560px;min-height:80px;overflow-y:auto}.received-reports :deep(.el-pagination){margin-top:14px}</style>
 

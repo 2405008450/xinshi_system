@@ -191,6 +191,7 @@ def finance_context(scope, entity, available, row, reference=None, *, include_qu
                       sub_client_name=entity.sub_client_name,
                       project_status=entity.project_status,
                       client_manager=entity.current_client_manager,
+                      project_types=entity.project_types or [],
                       directions=[{'id': str(item.id), 'label': ' ↔ '.join(item.language_labels)} for item in entity.language_directions])
         if include_quotation and quotation is not None:
             result['quotation'] = quotation
@@ -270,6 +271,8 @@ def save(db, user, scope, target, data, *, commit=True):
         directions = {' ↔ '.join(item.language_labels) for item in entity.language_directions}
         if (not data.settlement or data.settlement.pricing_mode != 'fixed') and any(rate.direction not in directions for rate in data.rates):
             raise HTTPException(422, '口译方向已变更，请重新打开财务表单')
+        if any(rate.project_subtype and rate.project_subtype not in (entity.project_types or []) for rate in data.rates):
+            raise HTTPException(422, '单价的项目子类型不属于当前项目，请重新选择')
         if data.settlement and data.settlement.payment_method == 'sub_client' and not entity.sub_client_id:
             raise HTTPException(422, '子客户合并结算需要先关联子客户')
     payload = data.model_dump(mode='json', exclude={'revision','update_library','library_revision','sync_confirmed','quotation_draft','library_client_id'})

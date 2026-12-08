@@ -75,14 +75,14 @@ def test_project_supplementary_notes_after_order_number_before_project_type_in_m
     preview=mail.build_preview(db,'translation',project_id=root.id,current_user=actor,source={'sub_order_hierarchy':[{'level':1,'orders':2,'files':2}]})
     body=preview['body']
     assert '补充说明：\n补充说明第一行\n补充说明第二行' in body
-    assert body.index('订单号：')<body.index('补充说明：')<body.index('项目类型：')
+    assert body.index('订单号：')<body.index('补充说明：')<body.index('项目子类型：')
     assert body.count('补充说明：')==1
     assert '补充说明第一行' in preview['body_html'] and '补充说明第二行' in preview['body_html']
     assert '备注：' not in body
     service.send(db,actor,root.id,uuid4())
     message=db.query(DiscussionMessage).one()
     assert '补充说明：\n补充说明第一行\n补充说明第二行' in message.content
-    assert message.content.index('订单号：')<message.content.index('补充说明：')<message.content.index('项目类型：')
+    assert message.content.index('订单号：')<message.content.index('补充说明：')<message.content.index('项目子类型：')
     root.remarks='  '
     db.commit()
     assert '补充说明：' not in mail.build_preview(db,'translation',project_id=root.id,current_user=actor)['body']
@@ -276,13 +276,28 @@ def test_full_email_body_is_preserved_and_failed_mail_never_dispatches(chat_case
     db.add(mail);db.flush()
     db.add(service.TranslationMailChatIntent(mail_id=mail.id,audience=[]));db.commit()
     service.complete_mail_intent(db,mail,actor)
-    assert db.query(DiscussionMessage).one().content=='测试主题\n\n服务内容：翻译\n\n'+body+'\n\n【登记时自动发送】'
+    assert db.query(DiscussionMessage).one().content=='测试主题\n\n项目子类型：翻译\n\n'+body+'\n\n【登记时自动发送】'
     assert mail.subject=='测试主题，33批'
     service.complete_mail_intent(db,mail,actor)
     assert db.query(DiscussionMessage).count()==1
     mail.status='failed';db.commit()
     service.complete_mail_intent(db,mail,actor)
     assert db.query(DiscussionMessage).count()==1
+
+
+def test_multiselect_services_are_in_mail_preview_and_project_chat(chat_case):
+    from business_mail_service import build_preview
+    from discussion_chat_models import DiscussionMessage
+    db,actor,staff,root,service=chat_case
+    root.service_content='翻译；InDesign排版；盖章'
+    db.commit()
+    preview=build_preview(db,'translation',project_id=root.id,current_user=actor)
+    assert '项目子类型：'+root.service_content in preview['body']
+    assert root.service_content in preview['body_html']
+    service.send(db,actor,root.id,uuid4())
+    content=db.query(DiscussionMessage).one().content
+    assert '项目子类型：'+root.service_content in content
+    assert content.count('项目子类型：')==1
 
 
 def test_settings_validation_permission_and_department_order(chat_case,monkeypatch):

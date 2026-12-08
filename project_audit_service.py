@@ -45,6 +45,8 @@ def record_project_operation(
 
     actor = db.get(AppUser, actor_user_id) if actor_user_id and hasattr(db, "get") else None
     project_snapshot = _project_snapshot(project)
+    if project_type == "recruitment":
+        project_snapshot["project_subtype"] = getattr(project, "project_subtype", None)
     if snapshot_extra:
         project_snapshot.update(jsonable_encoder(snapshot_extra))
 

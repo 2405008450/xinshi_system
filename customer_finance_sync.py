@@ -28,7 +28,7 @@ def has_registered_unit_price(row):
 def oral_key(row):
     return (row['direction'], row['currency'], row['unit'],
             number(row.get('hours')) if row['unit'] in ('天', '半天') else None,
-            bool(row.get('includes_lunch')) if row['unit'] == '天' else False)
+            bool(row.get('includes_lunch')) if row['unit'] == '天' else False, row.get('project_subtype') or None)
 
 
 def tax_signature(row):
@@ -87,13 +87,14 @@ def with_resolved_quantity_basis(rows, matrix):
 
 def oral_defaults(project, rows):
     directions = {' ↔ '.join(item.language_labels) for item in project.language_directions}
-    return [{**deepcopy(row), 'quantity': '1'} for row in rows if row['direction'] in directions]
+    return [{**deepcopy(row), 'quantity': '1'} for row in rows if row['direction'] in directions and (not row.get('project_subtype') or row['project_subtype'] in (project.project_types or []))]
 
 
 def translation_defaults(owner, project, rows):
     from translation_rate_matching import references_for_new_prices
+    from translation_service_content import project_subtypes
     return [dict(row, id=None, reference_id=row['id'], reference_revision=row['revision'])
-            for row in references_for_new_prices(rows, owner.language_pair or project.language_pair, owner.word_count_matrix)]
+            for row in references_for_new_prices(rows, owner.language_pair or project.language_pair, owner.word_count_matrix, project_subtypes(getattr(owner,"service_content",None) or getattr(project,"service_content",None)))]
 
 
 def auto_translation(db, user, client_id, before, after, project_id=None, *, changed_only=False, sub_client_id=None, overwrite=False):
@@ -197,6 +198,8 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
                 if meta is None:
                     meta = rates.TranslationChargeDirection(charge_id=charge.id); db.add(meta)
                 meta.language_pair = ref['language_pair']; meta.reference_id = UUID(ref['id']); meta.reference_revision = ref['revision']
+                from pricing_scope_metadata import write as write_scope
+                write_scope(db,'translation_charge',charge.id,{'project_subtype':ref.get('project_subtype')})
                 changed = True
             if changed:
                 changed_orders.append((owner, rows))

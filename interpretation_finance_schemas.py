@@ -46,6 +46,7 @@ class StrictInput(BaseModel):
 
 
 class Rate(StrictInput):
+    project_subtype: str | None = Field(default=None,max_length=100)
     group_adjustments: list['SettlementAmountAdjustment'] = Field(default_factory=list, max_length=20)
     combined_adjustments: list['SettlementAmountAdjustment'] = Field(default_factory=list, max_length=20)
     tax_prices: TaxPrices | None = None

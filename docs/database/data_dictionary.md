@@ -3556,3 +3556,24 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 ### 财务主表计价方式（2026-12-08）
 
 口译、标注、招聘复用财务快照 `settlement.pricing_mode`：`time` 为工作量，`fixed` 为固定收费。标注存在子订单时，`aggregate_children=true` 且非固定收费表示子订单汇总；固定收费不汇总下级，不以单价乘数量，使用对应税价总额／结算调整金额。切换继续使用既有版本锁与财务调整记录，不新增数据库字段或表。招聘工作量以“人”展示，候选人分组按已入职口径展示。
+
+
+### 标注初步报价与带语种的客户参考价（2026-12-08）
+
+标注项目原 `price_items` 继续使用既有 `project_type/source_language_id/target_language_id`：每条初步报价关联上方已登记的一组项目子类型与语种，币种和单位独立。财务收费 JSON `rates[]` 增加同名语种 UUID 字段，匹配键为项目子类型、源语种、目标语种、币种、单位。
+
+客户带语种参考价复用 `interpretation_customer_finance.payload._annotation_scoped_reference_rates`，以参考价 UUID 为键，记录项目子类型、语种 UUID、币种、单位、税价、revision、updated_by 及明确 +08:00 的 updated_at；deleted=true 为该条覆盖的删除标记。旧 `customer_annotation_rate` 未限定语种的历史记录继续读取，不自动复制到各语种。旧参考价被明确编辑为带语种时保留原 UUID，以 JSON 覆盖旧表展示，不直接迁移或删除原表数据。新旧记录一起参与版本校验及匹配，客户 JSON 写入使用客户锁及财务行锁、既有财务审计记录。不新增表、字段或启动迁移。
+
+
+### 单价关联信息附表 `pricing_scope_metadata`
+
+仅新增本附表，不变更已有业务表。由 `tools/apply_pricing_scope_metadata_migration.py` 显式初始化，启动不自动迁移。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| kind | varchar(40)，联合主键 | `translation_reference` 客户笔译参考价、`translation_charge` 笔译订单收费项、`recruitment_project` 招聘项目 |
+| entity_id | UUID，联合主键 | 对应业务对象 ID |
+| payload | JSON | `project_subtype`：笔译项目子类型名称，或招聘 `全职外派` / `兼职猎头` / `全职猎头`；空值保留历史未关联语义 |
+| updated_at | timestamptz | UTC+8 业务时间 |
+
+笔译参考价完整匹配键增加项目子类型；原未关联参考价保留旧键。口译在原财务 JSON 的 `rates[].project_subtype` 存项目子类型代码，匹配键增加此字段。招聘原财务 JSON 与客户参考价 JSON 的单价明细增加 `project_subtype`，按职位、项目子类型、币种、单位及薪资计价口径匹配。候选人薪资和人数不写回客户参考价。招聘新增/编辑/列表接口公开 `project_subtype`，旧客户端省略该字段时不清空既有值。

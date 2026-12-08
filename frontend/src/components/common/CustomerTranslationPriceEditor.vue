@@ -7,6 +7,7 @@
       <div class="language-price-heading"><strong>{{sectionPrefix}}客户单价 {{index+1}}</strong><el-button v-if="!readonly" link type="danger" :disabled="disabled || confirmingRemoval" @click="removePrice(row)">移除单价</el-button></div>
       <slot name="before-prices" :row="row" :index="index" />
       <div class="price-fields-grid price-fields-grid--config">
+        <el-form-item label="项目子类型" :prop="`${fieldPrefix}.${index}.projectSubtype`"><ReadonlyField v-if="readonly" :model-value="row.projectSubtype||'未关联（历史单价）'" source="auto"/><el-select v-else v-model="row.projectSubtype" :disabled="disabled" clearable placeholder="选择项目子类型" @change="changeBasis(row)"><el-option v-for="kind in (projectSubtypes.length?projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></el-select></el-form-item>
         <el-form-item label="语种方向" :prop="`${fieldPrefix}.${index}.languagePair`" :rules="readonly?[]:[{required:true,message:'请选择语种方向',trigger:'change'}]"><ReadonlyField v-if="readonly" :model-value="row.languagePair||'-'" source="auto" /><LanguagePairSelect v-else :model-value="row.languagePair" single :allow-create="false" :show-hint="false" placeholder="每条单价选择一个语种方向" @update:model-value="setDirection(row,$event)" /></el-form-item>
         <el-form-item label="货币" :prop="`${fieldPrefix}.${index}.currency`" :rules="readonly?[]:[{required:true,message:'请选择货币',trigger:'change'}]">
           <ReadonlyField v-if="readonly" :model-value="row.currency" source="auto" />
@@ -48,8 +49,9 @@ import {settlementCurrencyOptions as currencies} from '@/utils/talentSettlement'
 import {newCustomerRate,nextCustomerRateDirection,hasCustomerRateContent} from '@/utils/customerTranslationRates'
 import {calculateCustomerPrice} from '@/utils/translationCustomerFinance'
 import {resolveRateQuantity,metricName,projectQuantityChoices,validQuantityBasis,basisLabel} from '@/utils/translationQuantityBasis'
+import {TRANSLATION_SERVICE_CONTENT_OPTIONS} from '@/utils/translationServiceContent'
 import {fillCustomerReferencePrice} from '@/utils/customerRateMatching'
-const props=defineProps({sectionPrefix:{type:String,default:''},modelValue:{type:Array,default:()=>[]},languagePair:String,fieldPrefix:{type:String,default:'prices'},matrix:Object,disabled:Boolean,readonly:Boolean,referenceMode:Boolean,hideCalculationSummary:Boolean,compactActions:Boolean,referencePrices:Array})
+const props=defineProps({sectionPrefix:{type:String,default:''},modelValue:{type:Array,default:()=>[]},languagePair:String,projectSubtypes:{type:Array,default:()=>[]},fieldPrefix:{type:String,default:'prices'},matrix:Object,disabled:Boolean,readonly:Boolean,referenceMode:Boolean,hideCalculationSummary:Boolean,compactActions:Boolean,referencePrices:Array})
 const emit=defineEmits(['update:modelValue','price-edit-finished'])
 const editedPrices=new WeakSet()
 const confirmingRemoval=ref(false)
@@ -70,6 +72,7 @@ async function removePrice(row){
 function addPrice(){
   const direction=nextCustomerRateDirection(props.languagePair,props.modelValue)
   const price=newCustomerRate(direction)
+  if(props.projectSubtypes.length===1)price.projectSubtype=props.projectSubtypes[0]
   if(props.referencePrices)fillCustomerReferencePrice(price,props.referencePrices,props.matrix)
   emit('update:modelValue',[...props.modelValue,price])
 }

@@ -145,9 +145,13 @@ def conversation_deadline_context(kind:Literal['annotation','translation','discu
     from annotation_progress_time import business_datetime
     context=work_report_context(db,user,kind,conversation_id).get('project')
     if not context or context['type']!='translation':return dict(applicable=False)
-    project=db.get(TranslationProject,UUID(context['id']))
+    from sqlalchemy.orm import joinedload
+    project=db.query(TranslationProject).options(joinedload(TranslationProject.client),joinedload(TranslationProject.sub_client)).filter(TranslationProject.id==UUID(context['id'])).one()
+    client,sub_client=project.client,project.sub_client
     return dict(applicable=True,deadline=business_datetime(project.customer_deadline_time).isoformat() if project.customer_deadline_time else None,
-                order_no=project.order_no,project_name=project.project_name,language_pair=project.language_pair)
+                order_no=project.order_no,project_name=project.project_name,language_pair=project.language_pair,service_content=project.service_content,
+                client_name=client.client_name if client else None,client_short_name=client.client_short_name if client else None,
+                sub_client_short_name=sub_client.client_short_name if sub_client else None)
 
 
 @router.post('/conversations/{kind}/{conversation_id}/invitations')

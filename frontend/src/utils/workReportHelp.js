@@ -1,10 +1,11 @@
+import {workReportLoadingHelp} from './dec08PricingScopeHelp.js'
 import {reportSubmissionHelp,commonTypesHelp,screenshotInputHelp} from './dec02AfternoonHelp.js'
 import {batchImage} from './nov30HelpContent.js'
 import {morningDevelopmentHelp,morningDepartmentHelp} from './dec02MorningHelp.js'
 const screenshotSizes={"tertiary-entry":[1468,400],"tertiary-create":[560,442],"dinner":[1452,52],"dinner-report-entry":[1452,39],"dinner-attendance-entry":[1460,50],"dinner-statistics":[1468,460],"content-search":[1468,265],"amendment":[1684,812],"clear-type":[420,176],"copy-unfinished":[115,104],"copy":[520,311],"date":[1784,60],"development-create":[960,990],"development-picker":[960,331],"toolbar":[1784,24],"unfinished":[1784,355],"validation":[1784,892]}
 const screenshot=(name,caption)=>({src:'/help/20261129/work-report-'+name+'.png',width:screenshotSizes[name]?.[0],height:screenshotSizes[name]?.[1],alt:caption,caption:caption+'（演示数据，点击可放大）'})
 const currentScreenshot=(name,caption)=>({src:'/help/20261130/work-report-'+name+'.png',alt:caption,caption:caption+'（当前界面，演示数据，点击可放大）'})
-export const workReportHelpUpdatedAt='2026-12-06'
+export const workReportHelpUpdatedAt='2026-12-08'
 export const workReportHelpSections=[
  morningDevelopmentHelp,morningDepartmentHelp,
  {id:'report-draft-conflict',group:'保存与复制',title:'另一窗口已更新草稿：处理冲突并恢复保存',images:[{src:'/help/20261201/report-draft-conflict-entry.png',alt:'工作报告草稿冲突提示及处理入口',caption:'自动保存提示下方→处理草稿冲突（隔离演示）'},{src:'/help/20261201/report-draft-conflict-choice.png',alt:'同一任务两边修改时选择冲突项版本',caption:'核对冲突：采用本机或云端版本；关闭提示则暂不保存（隔离演示）'},{src:'/help/20261201/report-draft-conflict-recovered.png',alt:'冲突合并后任务保留并同步云端',caption:'恢复保存后核对全部任务；可下载冲突前备份（隔离演示）'}],steps:['出现另一窗口已更新此草稿时，表示云端版本比本窗口新。本机内容保留，旧版本不会直接覆盖云端。不要反复刷新。','点击处理草稿冲突；项目或会话报告弹窗中再次点击保存，也会进入冲突恢复。系统读取最新云端版本，合并独立新增的任务和单边修改。','两边同时修改或删除同一项时，系统提示选择冲突项采用本机版本或云端版本。选择仅影响冲突项，其他独立任务合并保留；关闭提示不执行保存。','系统在处理前保存双方原始内容，可通过下载冲突前备份取得JSON备份核对。网络失败时合并内容继续保留，恢复网络后重试同步。','云端草稿已清除时不自动复活旧草稿，应保留本机内容并重新打开，核对报告是否已确认或取消修订。恢复草稿不等于正式确认报告。']},
@@ -39,3 +40,5 @@ workReportHelpSections.push({id:'report-default-row-remove-type',group:'填写�
 workReportHelpSections.push(reportSubmissionHelp,commonTypesHelp,screenshotInputHelp)
 
 workReportHelpSections.push({id:'report-dec05-tabs-and-types',group:'入口与查看',title:'未完成任务独立页签与任务分类更新',images:[{src:'/help/20261205/report-review-tabs.png',alt:'工作明细右侧的未完成任务页签',caption:'查看工作报告：未完成任务（×项）放在工作明细右侧（演示数据）'},{src:'/help/20261205/report-review-unfinished.png',alt:'独立页签查看未完成任务',caption:'点击未完成任务页签查看具体任务，不计入实际工作耗时（演示数据）'},{src:'/help/20261205/report-type-categories.png',alt:'填写工作报告与查看工作报告分类',caption:'全部常用中搜索工作报告，区分填写与查看（演示数据）'}],paragraphs:['查看报告时，未完成任务（×项）位于工作明细右侧，点击可独立查看；工作明细内不再重复显示同一块未完成任务。报告列表的搜索结果仍可定位并高亮对应任务。','个人总结与思考下包含填写工作报告、个人思考；管理工作下保留查看工作报告。此前撤下的重复分类不再供新增选择，历史报告仍按原记录显示。']})
+
+workReportHelpSections.push(workReportLoadingHelp)

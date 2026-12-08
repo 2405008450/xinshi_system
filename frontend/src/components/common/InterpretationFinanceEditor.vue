@@ -61,7 +61,7 @@
 
             </section>
           </div>
-          <InterpretationFinanceFields v-model="draft" :directions="activeDirections" :reference-only="scope==='client'" :compact="scope==='project'" :hide-totals="scope==='project'">
+          <InterpretationFinanceFields v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" :reference-only="scope==='client'" :compact="scope==='project'" :hide-totals="scope==='project'">
             <template v-if="scope==='project'" #notes>
               <el-form-item label="内部说明"><el-input v-model="draft.explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item>
               <el-form-item label="客户说明"><el-input v-model="draft.settlement.customer_explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item>

@@ -62,8 +62,8 @@
               </el-select>
             </label>
             <label>
-              <span>项目类型</span>
-              <el-select v-model="filters.projectType" clearable placeholder="全部项目类型" @change="runSearch">
+              <span>项目子类型</span>
+              <el-select v-model="filters.projectType" clearable placeholder="全部项目子类型" @change="runSearch">
                 <el-option v-for="item in projectTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </label>
@@ -356,7 +356,7 @@ const arrangementStaticColumns = [
   {key:'orderNo',label:'订单号',width:145},
   {key:'clientShortName',label:'客户简称',width:130},
   {key:'projectName',label:'项目名称',minWidth:190},
-  {key:'projectTypes',label:'项目类型',minWidth:115},
+  {key:'projectTypes',label:'项目子类型',minWidth:115},
   {key:'taskDescription',label:'具体任务',minWidth:210},
   {key:'projectStatus',label:'项目进度',width:125},
   {key:'priority',label:'优先次序',width:96},

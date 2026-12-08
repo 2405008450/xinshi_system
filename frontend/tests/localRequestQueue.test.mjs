@@ -26,6 +26,22 @@ test('reports do not block option lists or ordinary queries', async () => {
   release('report');await report
 })
 
+test('slow finance and notifications do not block reports; finance pages stay serialized across tabs', async () => {
+  const locks=lockManager()
+  const tabs=Array.from({length:2},()=>createLocalRequestQueue({locks,hostname:'localhost',canceledError,slots:1}))
+  let releaseFinance,releaseNotifications,financeStarted=0
+  const finance=tabs[0]({url:'/translation-customer-finance/page'},()=>new Promise(resolve=>{financeStarted++;releaseFinance=resolve}))
+  const notifications=tabs[0]({url:'/notifications/unread-count'},()=>new Promise(resolve=>{releaseNotifications=resolve}))
+  await new Promise(resolve=>setImmediate(resolve))
+  const nextFinance=tabs[1]({url:'/business-finance/annotation/page'},async()=>{financeStarted++;return 'finance'})
+  assert.equal(await tabs[0]({url:'/daily-reports/received'},async()=> 'reports'),'reports')
+  assert.equal(await tabs[1]({url:'/projects'},async()=> 'projects'),'projects')
+  assert.equal(financeStarted,1)
+  releaseFinance();releaseNotifications()
+  await Promise.all([finance,notifications,nextFinance])
+  assert.equal(financeStarted,2)
+})
+
 test('localhost tabs share two business slots and keep authentication independent', async () => {
   const locks = lockManager()
   const tabs = Array.from({ length: 3 }, () => createLocalRequestQueue({ locks, hostname: 'localhost', canceledError }))

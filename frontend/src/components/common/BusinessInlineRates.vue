@@ -5,9 +5,10 @@
   <template v-else>
    <div v-for="(rate,index) in state.draft.rates" :key="index" class="inline-business-rate">
     <template v-if="field==='price'">
+     <ReadonlyField v-if="module==='recruitment'" :model-value="(row.position_title||'职位待填写')+' · '+(row.project_subtype||'项目子类型待填写')" source="auto"/>
      <strong v-if="module==='recruitment'&&state.draft.salary_pricing">薪资类型{{state.draft.rates.length>1?index+1:''}}</strong>
-     <el-select v-if="module==='annotation'" v-model="rate.project_type" size="small" aria-label="标注类型" placeholder="标注类型" :disabled="locked" @change="saveRate(rate)"><el-option v-for="option in types" :key="option.value" v-bind="option"/></el-select>
-     <el-input v-model="rate.direction" size="small" :aria-label="'收费类型 '+(index+1)" placeholder="收费类型" :disabled="locked" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/>
+     <el-select v-if="module==='annotation'&&row.pricing_scope_choices?.length" :model-value="scopeKey(rate)" size="small" aria-label="项目子类型及语种" :disabled="locked" @change="bindScope(rate,$event)"><el-option v-for="scope in row.pricing_scope_choices" :key="scopeKey(scope)" :value="scopeKey(scope)" :label="scope.label"/></el-select><el-select v-else-if="module==='annotation'" v-model="rate.project_type" size="small" aria-label="项目子类型" placeholder="项目子类型" :disabled="locked" @change="saveRate(rate)"><el-option v-for="option in types" :key="option.value" v-bind="option"/></el-select>
+     <ReadonlyField v-if="module==='annotation'&&row.pricing_scope_choices?.length" :model-value="rate.direction" source="auto"/><ReadonlyField v-else-if="module==='recruitment'" :model-value="row.position_title||rate.direction" source="auto"/><el-input v-else v-model="rate.direction" size="small" :aria-label="'收费类型 '+(index+1)" placeholder="收费类型" :disabled="locked" @blur="saveRate(rate)" @keyup.enter="saveRate(rate)"/>
      <template v-if="module==='recruitment'&&state.draft.salary_pricing">
       <el-select v-model="rate.salary_period" size="small" aria-label="薪资类型" :disabled="locked" @change="saveRate(rate)"><el-option label="月薪" value="monthly"/><el-option label="年薪" value="annual"/></el-select>
       <ReadonlyField :model-value="rate.salary_basis??'候选人薪资待填写'" source="auto"/>
@@ -39,9 +40,11 @@ const emit=defineEmits(['commit','reload','candidates'])
 const locked=computed(()=>props.disabled||props.state.saving)
 const currencies=['CNY','USD','EUR','HKD','GBP','JPY','KRW','AUD','CAD','SGD'],units=['条','个','项','字','页','份','秒','分钟','小时','天','人']
 const people=rate=>(props.row.candidate_salaries||[]).filter(person=>rate.salary_candidate_ids?.includes(person.id))
+const scopeKey=row=>JSON.stringify([row.project_type||'',row.source_language_id||'',row.target_language_id||''])
+function bindScope(rate,key){const scope=props.row.pricing_scope_choices.find(item=>scopeKey(item)===key);if(scope){Object.assign(rate,scope,{direction:scope.label});delete rate.label;delete rate.language_display;saveRate(rate)}}
 function save(){emit('commit')}
 function saveRate(rate){const previous=JSON.parse(props.state.baseline).rates[props.state.draft.rates.indexOf(rate)];if(previous&&(['quantity','amount','currency','unit'].some(key=>previous[key]!==rate[key])||['unitPriceExclTax','unitPriceInclTax'].some(key=>previous.taxPrices?.[key]!==rate.taxPrices?.[key]))){delete rate.taxPrices.totalExclTax;delete rate.taxPrices.totalInclTax}save()}
-function add(){props.state.draft.rates.push({project_type:null,direction:props.module==='recruitment'?'招聘服务费':'标注服务费',currency:'CNY',unit:props.module==='recruitment'?'人':'条',quantity:null,amount:null,taxPrices:{}});save()}
+function add(){props.state.draft.rates.push({project_type:null,direction:props.module==='recruitment'?'招聘服务费':'标注服务费',currency:'CNY',unit:props.module==='recruitment'?'人':'条',quantity:null,amount:null,taxPrices:{},...(props.module==='annotation'&&props.row.pricing_scope_choices?.length?{project_type:props.row.pricing_scope_choices[0].project_type,source_language_id:props.row.pricing_scope_choices[0].source_language_id,target_language_id:props.row.pricing_scope_choices[0].target_language_id,direction:props.row.pricing_scope_choices[0].label}:{})});save()}
 function remove(index){props.state.draft.rates.splice(index,1);save()}
 </script>
 <style scoped>.business-inline-rates{display:grid;gap:8px;min-width:0}.inline-business-rate{display:grid;gap:6px;padding:8px 0;border-bottom:1px dashed var(--el-border-color)}.inline-business-rate label{display:grid;gap:4px;font-size:12px}.inline-business-rate :deep(.el-input-number),.inline-business-rate :deep(.el-select){width:100%}.inline-business-error{color:var(--el-color-danger);font-size:12px;white-space:normal}</style>

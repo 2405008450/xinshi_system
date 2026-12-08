@@ -198,7 +198,7 @@
                   <InlineTextField :model-value="getDetailRow(row).remarks" :editable="canWrite && !deleteMode" label="备注" multiline :save-field="(value) => saveConsultationTextField(row, 'remarks', value)" @conflict="loadConsultationDetail(row.id, true)" />
                 </el-descriptions-item>
                 <template v-if="isTranslationConsultationType(getDetailRow(row).consultation_type)">
-                  <el-descriptions-item label="服务内容"><InlineTextField :model-value="getDetailRow(row).project_intake?.service_content" :editable="canWrite && !deleteMode" label="服务内容" :maxlength="255" :save-field="(value) => saveConsultationTextField(row, 'service_content', value, true)" @conflict="loadConsultationDetail(row.id, true)" /></el-descriptions-item>
+                  <el-descriptions-item label="项目子类型"><InlineTextField :model-value="getDetailRow(row).project_intake?.service_content" :editable="canWrite && !deleteMode" label="项目子类型" :maxlength="255" :save-field="(value) => saveConsultationTextField(row, 'service_content', value, true)" @conflict="loadConsultationDetail(row.id, true)" /></el-descriptions-item>
                   <el-descriptions-item label="文本类型"><InlineTextField :model-value="getDetailRow(row).project_intake?.file_type_secondary" :editable="canWrite && !deleteMode" label="文本类型" :maxlength="100" :save-field="(value) => saveConsultationTextField(row, 'file_type_secondary', value, true)" @conflict="loadConsultationDetail(row.id, true)" /></el-descriptions-item>
                   <el-descriptions-item label="合同类型"><InlineTextField :model-value="getDetailRow(row).project_intake?.project_contract_type" :editable="canWrite && !deleteMode" label="合同类型" :maxlength="100" :save-field="(value) => saveConsultationTextField(row, 'project_contract_type', value, true)" @conflict="loadConsultationDetail(row.id, true)" /></el-descriptions-item>
                   <el-descriptions-item label="合同状态"><InlineTextField :model-value="getDetailRow(row).project_intake?.project_contract_status" :editable="canWrite && !deleteMode" label="合同状态" :maxlength="100" :save-field="(value) => saveConsultationTextField(row, 'project_contract_status', value, true)" @conflict="loadConsultationDetail(row.id, true)" /></el-descriptions-item>
@@ -710,7 +710,7 @@
             </div>
             <el-row :gutter="20">
               <el-col :span="12">
-                <el-form-item label="服务内容" required>
+                <el-form-item label="项目子类型" required>
                   <el-select
                     v-model="form.project_intake.service_content"
                     filterable
@@ -959,7 +959,7 @@
           </template>
 
           <template v-else-if="isInterpretationConsultationType(form.consultation_type)">
-            <el-form-item label="项目类型" prop="project_intake.project_types"><div style="display:flex;align-items:center;gap:12px;width:100%"><el-select v-model="form.project_intake.project_types" multiple style="flex:1;min-width:0"><el-option v-if="form.project_intake.project_types?.includes('escort')" label="陪同口译（历史类型）" value="escort" disabled /><el-option v-for="item in interpretationTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select><InterpretationTypeHelp /></div></el-form-item>
+            <el-form-item label="项目子类型" prop="project_intake.project_types"><div style="display:flex;align-items:center;gap:12px;width:100%"><el-select v-model="form.project_intake.project_types" multiple style="flex:1;min-width:0"><el-option v-if="form.project_intake.project_types?.includes('escort')" label="陪同口译（历史类型）" value="escort" disabled /><el-option v-for="item in interpretationTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select><InterpretationTypeHelp /></div></el-form-item>
             <el-form-item label="具体任务"><el-input v-model="form.project_intake.task_description" type="textarea" :rows="2" /></el-form-item>
             <el-form-item label="地点" prop="project_intake.locations">
               <el-input v-model="interpretationLocationText" clearable placeholder="请输入地点，如：广州" />
@@ -1009,7 +1009,7 @@
           </template>
 
           <template v-else-if="isAnnotationConsultationType(form.consultation_type)">
-            <el-form-item label="项目类型" prop="project_intake.project_types"><el-select v-model="form.project_intake.project_types" multiple filterable allow-create style="width:100%"><el-option v-for="item in annotationTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
+            <el-form-item label="项目子类型" prop="project_intake.project_types"><el-select v-model="form.project_intake.project_types" multiple filterable allow-create style="width:100%"><el-option v-for="item in annotationTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
             <el-form-item label="具体任务" prop="project_intake.task_description"><el-input v-model="form.project_intake.task_description" type="textarea" :rows="2" /></el-form-item>
             <el-form-item label="潜在需求量"><el-input v-model="form.project_intake.potential_demand" /></el-form-item>
             <el-form-item label="语言范围" prop="project_intake.language_items">
@@ -1332,9 +1332,9 @@
               />
             </el-form-item>
             <el-form-item
-              label="服务内容"
+              label="项目子类型"
               prop="serviceContent"
-              :rules="[{ required: true, message: '请选择或输入服务内容', trigger: 'change' }]"
+              :rules="[{ required: true, message: '请选择或输入项目子类型', trigger: 'change' }]"
             >
               <el-select
                 v-model="confirmationForm.serviceContent"
@@ -2673,10 +2673,10 @@ const rules = {
   }],
   'project_intake.project_types': [{
     required: true,
-    message: '请选择项目类型',
+    message: '请选择项目子类型',
     validator: validateWhen(
       () => isInterpretationConsultationType(form.consultation_type) || isAnnotationConsultationType(form.consultation_type),
-      requireIntakeArray('请选择项目类型'),
+      requireIntakeArray('请选择项目子类型'),
     ),
     trigger: 'change',
   }],

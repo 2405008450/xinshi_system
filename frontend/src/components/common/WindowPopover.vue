@@ -131,6 +131,8 @@ defineExpose({
   overflow: hidden;
 }
 .app-window-popover--maximized .el-popper__arrow { display: none; }
+/* 下拉面板挂到所属浮窗后，允许其越过窗口边缘；正文仍独立滚动。 */
+.el-popover.app-window-popover:has(> .el-select__popper) { overflow: visible; }
 .app-window-popover--maximized .app-window-popover__header { cursor: default; }
 .app-window-popover__header {
   position: relative;

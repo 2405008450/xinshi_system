@@ -336,7 +336,7 @@ class AnnotationProjectWrite(BaseModel):
         normalized = []
         for value in values:
             if value not in ANNOTATION_PROJECT_TYPE_LABELS:
-                raise ValueError(f"不支持的项目类型：{value}")
+                raise ValueError(f"不支持的项目子类型：{value}")
             if value not in normalized:
                 normalized.append(value)
         return normalized
@@ -371,7 +371,7 @@ class AnnotationProjectWrite(BaseModel):
         language_key_set = set(language_keys)
         for item in self.price_items:
             if item.project_type and item.project_type not in project_types:
-                raise ValueError("价格明细引用了当前项目未选择的项目类型")
+                raise ValueError("价格明细引用了当前项目未选择的项目子类型")
             if item.language_key and item.language_key not in language_key_set:
                 raise ValueError("价格明细引用了当前项目未选择的语言项")
         assignee_keys = [
@@ -617,7 +617,7 @@ class AnnotationNamePreviewRequest(BaseModel):
     def validate_types(cls, values):
         for value in values:
             if value not in ANNOTATION_PROJECT_TYPE_LABELS:
-                raise ValueError(f"不支持的项目类型：{value}")
+                raise ValueError(f"不支持的项目子类型：{value}")
         return list(dict.fromkeys(values))
 
 

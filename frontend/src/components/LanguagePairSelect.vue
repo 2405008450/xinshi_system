@@ -243,7 +243,7 @@ const handleCreateDirection = async () => {
   const targetLabel = normalizeLanguageLabel(newDirection.value.target)
   if (!sourceLabel || !targetLabel) return ElMessage.warning('请选择或输入原文语种和译文语种')
   if ([sourceLabel, targetLabel].some(label => TRANSLATION_SERVICE_TASKS.includes(label))) {
-    return ElMessage.warning('校对、盖章、润色、审核请在服务内容中选择')
+    return ElMessage.warning('校对、盖章、润色、审核请在项目子类型中选择')
   }
   if (isSameLanguage(sourceLabel, targetLabel)) return ElMessage.warning('原文语种和译文语种不能相同')
   if (/[→；;,，、\r\n]/.test(sourceLabel) || /[→；;,，、\r\n]/.test(targetLabel)) {

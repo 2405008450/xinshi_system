@@ -112,4 +112,5 @@ def test_statement_membership_does_not_download_saved_order_roots(environment):
     assert project.statement_status[0]['board_id'] == 'board'
     assert boards[str(client.id)][0]['months'] == ['2026-11']
     reads = [sql for sql in queries if 'FROM customer_statement_workspace' in sql]
-    assert len(reads) == 2 and all('JSON_EXTRACT' in sql for sql in reads)
+    # 归属状态和客户看板共用同一份轻量索引，不重复读取工作区。
+    assert len(reads) == 1 and all('JSON_EXTRACT' in sql for sql in reads)

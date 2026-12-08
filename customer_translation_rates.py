@@ -22,6 +22,8 @@ METRICS={'characters_no_spaces','words','foreign_words','cjk_chars_korean_words'
 
 class CustomerTranslationRate(TaxPriceMixin, Base):
     __tablename__='customer_translation_rate'
+    from pricing_scope_metadata import subtype_property as _subtype_property
+    project_subtype = _subtype_property('translation_reference')
     __table_args__=(UniqueConstraint('client_id','rate_key',name='uq_customer_translation_rate_key'),CheckConstraint('amount >= 0 AND unit_size > 0 AND revision >= 1',name='ck_customer_translation_rate_values'))
     id=Column(Uuid,primary_key=True,default=uuid4)
     client_id=Column(Uuid,ForeignKey('client.id',ondelete='CASCADE'),nullable=False,index=True)
@@ -132,7 +134,9 @@ def order_rates(db,owner,language_pair=None,meta=None):
     charges=sorted([row for row in owner.customer_charge_items if row.pricing_mode=='metric' and row.item_name!='财务信息'],key=lambda row:row.sequence_no or 0)
     meta=metadata(db,[row.id for row in charges]) if meta is None else meta
     bases=quantity_basis.metadata(db,[row.id for row in charges])
-    return [{'id':str(row.id),'language_pair':meta[row.id].language_pair if row.id in meta else language_pair or owner.language_pair or '',
+    from pricing_scope_metadata import read_many
+    scopes=read_many(db,'translation_charge',[row.id for row in charges])
+    return [{'id':str(row.id),'project_subtype':scopes.get(row.id,{}).get('project_subtype'),'language_pair':meta[row.id].language_pair if row.id in meta else language_pair or owner.language_pair or '',
              'amount':str(amount) if (amount:=order_unit_amount(row)) is not None else None,
              'currency':row.currency or 'CNY','metric':bases.get(row.id,row.metric_type),'unit_size':str(Decimal(str(row.unit_size or 1)).normalize()),
              'reference_id':str(meta[row.id].reference_id) if row.id in meta and meta[row.id].reference_id else None,
@@ -158,6 +162,7 @@ def direction(db,value):
 
 
 class RateInput(BaseModel):
+    project_subtype: str | None = Field(default=None,max_length=100)
     tax_prices: TaxPrices | None = None
     model_config=ConfigDict(extra='forbid')
     id:UUID|None=None
@@ -183,11 +188,12 @@ def normalize(db,item):
 
 def rate_key(data):
     value=[data['language_pair'].casefold(),data['currency'],data['metric'],str(Decimal(str(data['unit_size'])).normalize())]
+    if data.get('project_subtype'):value.append(data['project_subtype'])
     return hashlib.sha256(json.dumps(value,ensure_ascii=False).encode()).hexdigest()
 
 
 def serialize(row):
-    return {'id':str(row.id),'language_pair':row.language_pair,'amount':str(row.amount),'currency':row.currency,'metric':row.metric,
+    return {'id':str(row.id),'project_subtype':row.project_subtype,'language_pair':row.language_pair,'amount':str(row.amount),'currency':row.currency,'metric':row.metric,
             'unit_size':str(row.unit_size),'revision':row.revision,'active':row.active,'updated_at':business_datetime(row.updated_at).isoformat(),'tax_prices':row.tax_prices}
 
 
@@ -257,6 +263,7 @@ def write_library(db,user,client_id,items,expected,origin='client',merge=False,*
             row=CustomerTranslationRate(id=uuid4(),client_id=client_id,rate_key=key,revision=0);db.add(row)
             if sub_client_id:
                 new_scopes.append(SubClientTranslationRate(rate_id=row.id, sub_client_id=sub_client_id))
+        row.project_subtype=data.get('project_subtype')
         row.language_pair=data['language_pair'];row.amount=data['amount'];row.currency=data['currency'];row.metric=data['metric'];row.unit_size=data['unit_size']
         row.tax_prices=reference_tax_prices(data.get('tax_prices'));row.active=True;row.revision+=1;row.updated_by=user.id;row.updated_at=business_now()
     if not merge:

@@ -10,10 +10,10 @@
             <el-form-item label="客户"><ReadonlyField :model-value="context.client_name||'-'" source="auto" /></el-form-item>
             <template v-if="module==='annotation'">
               <el-button v-if="canWrite" :disabled="!projectTypes.length||saving" @click="addPrice">新增客户报价</el-button>
-              <small v-if="!projectTypes.length">请先在项目管理中设置项目类型</small>
+              <small v-if="!projectTypes.length">请先在项目管理中设置项目子类型</small>
               <section v-for="(row,index) in draft.prices" :key="row.id||row._key" class="finance-price-card" data-dialog-field-search-group :data-dialog-field-search-group-title="`客户报价 ${index+1}`">
                 <div class="price-heading"><strong>客户报价 {{index+1}}</strong><el-button v-if="canWrite" link type="danger" @click="draft.prices.splice(index,1)">移除此项</el-button></div>
-                <el-form-item label="标注类型" :prop="`prices.${index}.project_type`" :rules="row.id?[]:[{required:true,message:'请选择标注类型',trigger:'change'}]"><el-select v-model="row.project_type" clearable><el-option v-for="option in projectTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
+                <el-form-item label="项目子类型" :prop="`prices.${index}.project_type`" :rules="row.id?[]:[{required:true,message:'请选择项目子类型',trigger:'change'}]"><el-select v-model="row.project_type" clearable><el-option v-for="option in projectTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
                 <p v-if="row.language_display">语言范围：{{row.language_display}}</p>
                 <p v-if="!taxPriceSummary(row.taxPrices)&&row.amount!=null">原单价（税口径未确认）：{{row.currency}} {{formatFinanceUnitPrice(row.amount,module)}}/{{row.unit}}</p>
                 <el-form-item label="客户报价" :prop="`prices.${index}.amount`" :rules="[{required:true,type:'number',min:0.000001,message:'请填写大于零的不含税或含税单价',trigger:'change'}]">

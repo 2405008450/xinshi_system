@@ -199,8 +199,8 @@ def test_translation_preview_shows_missing_core_fields_in_body(monkeypatch):
         "project_name": "待补核心字段项目",
     })
 
-    assert preview["missing_fields"] == ["服务内容", "翻译方向"]
-    assert "服务内容：（待填写）" in preview["body"]
+    assert preview["missing_fields"] == ["项目子类型", "翻译方向"]
+    assert "项目子类型：（待填写）" in preview["body"]
     assert "翻译方向：（待填写）" in preview["body"]
     assert "文本类型：（待填写）" not in preview["body"]
 
@@ -266,7 +266,7 @@ def test_translation_preview_includes_both_customer_requirements(monkeypatch):
     assert "客户特殊要求：\n无" in preview["body"]
     assert "客户专业要求" in preview["body_html"]
     assert "客户特殊要求" in preview["body_html"]
-    assert preview['body'].index('订单号：') < preview['body'].index('补充说明：') < preview['body'].index('项目类型：')
+    assert preview['body'].index('订单号：') < preview['body'].index('补充说明：') < preview['body'].index('项目子类型：')
     assert '补充说明：\n保留现有项目内容' in preview['body']
     assert '13800000000' not in preview['subject']
     assert '13800000000' not in preview['body']
@@ -351,12 +351,12 @@ def test_interpretation_preview_uses_business_labels_instead_of_internal_values(
     })
 
     assert "项目类型：口译" in preview["body"]
-    assert "口译类型：现场口译" in preview["body"]
+    assert "项目子类型：现场口译" in preview["body"]
     assert "预定时段：2026-08-28 00:00 至 2026-08-30 00:00" in preview["body"]
     assert "口译方向：英语 ↔ 中文（简体） ↔ 日语" in preview["body"]
     assert "英语 ↔ 中文（简体） ↔ 日语（1人）" in preview["body"]
     assert "总需求人数：1" in preview["body"]
-    assert preview["body"].count("项目类型：") == 1
+    assert preview["body"].count("项目子类型：") == 1
     assert "onsite" not in preview["body"]
     assert "datetime.datetime" not in preview["body"]
     assert str(source_language_id) not in preview["body"]
@@ -408,7 +408,7 @@ def test_annotation_preview_uses_chinese_types_and_readable_languages(monkeypatc
         "language_items": [{"source_language_id": source_language_id}],
     })
 
-    assert "项目类型：音频采集；文本标注" in preview["body"]
+    assert "项目子类型：音频采集；文本标注" in preview["body"]
     assert "语言范围：泉州闽南语" in preview["body"]
     assert "audio_collection" not in preview["body"]
     assert "source_language_id" not in preview["body"]

@@ -68,7 +68,7 @@ COMMON_FIELDS = [
 ]
 PROJECT_FIELDS = {
     "interpretation": [
-        ("project_types", "项目类型"), ("task_description", "任务描述"),
+        ("project_types", "项目子类型"), ("task_description", "任务描述"),
         ("locations", "地点"), ("customer_budget", "客户预算原文"),
         ("required_interpreter_count", "所需译员人数", "integer"),
         ("required_interpreter_gender", "所需译员性别"),
@@ -86,7 +86,7 @@ PROJECT_FIELDS = {
     "annotation": [
         ("parent_order_no", "上级订单号", "identifier"), ("parent_project_name", "上级项目名称"),
         ("area_labels", "片区"),
-        ("project_types", "项目类型"), ("task_description", "任务描述"),
+        ("project_types", "项目子类型"), ("task_description", "任务描述"),
         ("priority", "优先次序"), ("language_region", "语言地区"),
         ("potential_demand", "潜在需求量原文"), ("client_manager_name", "客户经理"),
         ("project_path", "项目路径"), ("task_dispatched_at", "任务派发时间", "datetime"),
@@ -127,7 +127,7 @@ LANGUAGE_FIELDS = {
     "recruitment": [("direction_type", "语言需求类型"), ("label", "语言需求")],
 }
 PRICE_FIELDS = [
-    ("sequence_no", "报价序号", "integer"), ("project_type", "报价项目类型"),
+    ("sequence_no", "报价序号", "integer"), ("project_type", "报价项目子类型"),
     ("language_display", "报价语言"), ("amount", "客户单价", "decimal"),
     ("currency", "报价币种"), ("unit", "客户计价单位"), ("remarks", "报价备注"),
 ]

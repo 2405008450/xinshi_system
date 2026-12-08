@@ -2041,7 +2041,13 @@ def _apply_translation_project_filters(
                              '反馈后发客户':'feedback_sent_to_client', '已暂停':'paused', '已取消':'cancelled'},
                             value=status_value, else_=status_value)
         query = query.filter(status_value.notin_(excluded_statuses))
-    query = apply_scalar_specs(query, field_filters, {
+    service_descriptor = field_filters.get('service_content')
+    scalar_filters = field_filters
+    if service_descriptor and service_descriptor.get('op') == 'in':
+        from translation_service_content import service_selection_condition
+        query = query.filter(service_selection_condition(TranslationProject.service_content, service_descriptor.get('value', []), query.session.get_bind().dialect.name))
+        scalar_filters = {key: value for key, value in field_filters.items() if key != 'service_content'}
+    query = apply_scalar_specs(query, scalar_filters, {
         "client_id": (TranslationProject.client_id, "uuid"),
         "order_no": (TranslationProject.order_no, "string"),
         "project_name": (TranslationProject.project_name, "string"),

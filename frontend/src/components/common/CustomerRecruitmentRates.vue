@@ -1,10 +1,11 @@
 <template>
   <section v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <p class="sync-warning">保存客户参考价后，自动更新同客户、同职位、同币种、同计价方式的招聘财务项目；项目保存单价后也会回写这里。人数、实际薪资和总价调整保留。</p>
+    <p class="sync-warning">保存客户参考价后，自动更新同客户、同职位、同项目子类型、同币种、同计价方式的招聘财务项目；项目保存单价后也会回写这里。人数、实际薪资和总价调整保留。</p>
     <AppForm :model="draft" label-position="top" :disabled="!canWrite||saving" data-auto-draft="off">
       <section v-for="(price,index) in draft.items" :key="index" class="reference-price">
         <div class="reference-fields">
+          <el-form-item label="项目子类型"><el-select v-model="price.project_subtype" clearable><el-option v-for="label in ['全职外派','兼职猎头','全职猎头']" :key="label" :value="label"/></el-select></el-form-item>
           <el-form-item label="职位／服务费类型"><el-input v-model="price.direction" maxlength="500" /></el-form-item>
           <el-form-item label="货币"><el-select v-model="price.currency"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></el-form-item>
           <el-form-item label="计价方式"><el-select v-model="price.salary_pricing"><el-option label="固定金额" :value="false"/><el-option label="薪资倍数" :value="true"/></el-select></el-form-item>

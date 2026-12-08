@@ -33,6 +33,9 @@ from resource_models import ResourcePerson
 class RecruitmentProject(TaxPriceMixin, Base):
     __tablename__ = "recruitment_project"
 
+    from pricing_scope_metadata import subtype_property as _subtype_property
+    project_subtype = _subtype_property("recruitment_project")
+
     from project_customer_sources import customer_source_property as _source_property
     client_source = _source_property('recruitment')
 

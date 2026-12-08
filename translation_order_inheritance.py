@@ -18,7 +18,7 @@ FIELDS = ('service_content', 'language_pair', 'customer_deadline_time',
           'customer_requirement_professional', 'customer_requirement_special',
           'remarks', 'file_type_secondary', 'status')
 EXTRA = {'service_content', 'customer_requirement_professional', 'customer_requirement_special'}
-LABELS = dict(zip(FIELDS, ('服务内容', '翻译方向', '客户交稿时间', '客户专业要求', '客户特殊要求', '补充说明', '文本类型', '项目状态')))
+LABELS = dict(zip(FIELDS, ('项目子类型', '翻译方向', '客户交稿时间', '客户专业要求', '客户特殊要求', '补充说明', '文本类型', '项目状态')))
 
 
 def ready(db):

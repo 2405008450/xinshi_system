@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator,model_validator
 from sqlalchemy import Column, ForeignKey, Integer, Numeric, String, Uuid, DateTime, UniqueConstraint, CheckConstraint
 from sqlalchemy.exc import IntegrityError
 
@@ -35,11 +35,18 @@ class CustomerAnnotationRate(TaxPriceMixin, Base):
 
 
 class RateInput(BaseModel):
+    source_language_id: UUID | None = None
+    target_language_id: UUID | None = None
     tax_prices: TaxPrices | None = None
     project_type: str
     amount: Decimal = Field(gt=0, le=Decimal('99999999.999999'), max_digits=14, decimal_places=6)
     currency: Literal['CNY', 'USD', 'HKD', 'EUR', 'GBP'] = 'CNY'
     unit: Literal['word', 'thousand_words', 'hour', 'work_hour', 'effective_hour', 'day', 'occurrence', 'item', 'second', 'minute', 'page', 'image', 'project']
+
+    @model_validator(mode='after')
+    def language_scope(self):
+        if self.target_language_id and not self.source_language_id:raise ValueError('请先选择源语种')
+        return self
 
     @field_validator('project_type')
     @classmethod
@@ -68,16 +75,17 @@ def ensure_client(db, client_id, lock=False):
 def serialize(row):
     return dict(id=str(row.id), project_type=row.project_type, amount=str(row.amount),
                 currency=row.currency, unit=row.unit, revision=row.revision,
-                updated_at=business_datetime(row.updated_at).isoformat(), tax_prices=row.tax_prices)
+                updated_at=business_datetime(row.updated_at).isoformat(), tax_prices=row.tax_prices,
+                source_language_id=str(getattr(row,'source_language_id',None) or '') or None,
+                target_language_id=str(getattr(row,'target_language_id',None) or '') or None,
+                language_display=getattr(row,'language_display','未限定语种（历史参考价）'))
 
 
 @router.get('')
 def read_rates(client_id: UUID, db=Depends(get_db), user=Depends(access)):
     ensure_client(db, client_id)
-    rows = db.query(CustomerAnnotationRate).filter_by(client_id=client_id).order_by(
-        CustomerAnnotationRate.project_type, CustomerAnnotationRate.currency, CustomerAnnotationRate.unit,
-    ).all()
-    return {'items': [serialize(row) for row in rows]}
+    from annotation_scoped_rates import rows,language_fields
+    return {'items': [{**serialize(row),**language_fields(db,row)} for row in rows(db,client_id)]}
 
 
 def commit_rate(db, row, user=None):
@@ -97,7 +105,10 @@ def commit_rate(db, row, user=None):
 @router.post('', status_code=201)
 def create_rate(client_id: UUID, payload: RateInput, db=Depends(get_db), user=Depends(access)):
     ensure_client(db, client_id, lock=True)
-    values=payload.model_dump();values['tax_prices']=reference_tax_prices(values.get('tax_prices'))
+    if payload.source_language_id:
+        return save_scoped_rate(db,user,client_id,payload.model_dump(mode='json'))
+    if payload.target_language_id:raise HTTPException(422,'请先选择源语种')
+    values=payload.model_dump(exclude={'source_language_id','target_language_id'});values['tax_prices']=reference_tax_prices(values.get('tax_prices'))
     row = CustomerAnnotationRate(client_id=client_id, **values, revision=1,
                                  updated_by=user.id, updated_at=business_now())
     db.add(row)
@@ -116,8 +127,12 @@ def locked_rate(db, client_id, rate_id, revision):
 
 @router.put('/{rate_id}')
 def update_rate(client_id: UUID, rate_id: UUID, payload: RateUpdate, db=Depends(get_db), user=Depends(access)):
+    ensure_client(db,client_id,lock=True)
+    from annotation_scoped_rates import state
+    if payload.source_language_id or str(rate_id) in state(db,client_id):
+        return save_scoped_rate(db,user,client_id,payload.model_dump(mode='json'),rate_id,payload.revision)
     row = locked_rate(db, client_id, rate_id, payload.revision)
-    for key, value in payload.model_dump(exclude={'revision'}).items():
+    for key, value in payload.model_dump(exclude={'revision','source_language_id','target_language_id'}).items():
         setattr(row, key, reference_tax_prices(value) if key=='tax_prices' else value)
     row.revision += 1
     row.updated_by, row.updated_at = user.id, business_now()
@@ -126,9 +141,25 @@ def update_rate(client_id: UUID, rate_id: UUID, payload: RateUpdate, db=Depends(
 
 @router.delete('/{rate_id}', status_code=204)
 def delete_rate(client_id: UUID, rate_id: UUID, revision: int = Query(ge=1), db=Depends(get_db), user=Depends(access)):
+    ensure_client(db,client_id,lock=True)
+    from annotation_scoped_rates import state,save
+    if str(rate_id) in state(db,client_id):
+        save(db,user,client_id,{},rate_id,revision,delete=True);db.commit();return
     row = locked_rate(db, client_id, rate_id, revision)
     db.delete(row)
     db.commit()
+
+
+def save_scoped_rate(db,user,client_id,values,rate_id=None,revision=None):
+    from annotation_scoped_rates import save,rows,language_fields
+    from business_reference_prices import propagate
+    try:
+        result=save(db,user,client_id,values,rate_id,revision)
+        propagate(db,user,'annotation',client_id)
+        db.commit()
+        row=next(row for row in rows(db,client_id) if str(row.id)==result['id'])
+        return {**serialize(row),**language_fields(db,row)}
+    except Exception:db.rollback();raise
 
 
 class CustomerAnnotationRateTax(TaxFieldsMixin, Base):

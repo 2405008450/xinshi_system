@@ -1,3 +1,4 @@
+import {pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp} from './dec08PricingScopeHelp.js'
 import { customerTypeHelp } from './customerTypeHelp.js'
 import {customerPrimaryManagerHelp} from './customerPrimaryManagerHelp.js'
 import { windowGeometryHelp } from './windowGeometryHelp.js'
@@ -114,3 +115,5 @@ customerManagementHelpSections.push({id:'customer-dec04-layout',title:'客户资
  '新老客户判断方式与调整原因放在同一行。手动设为新客户、老客户或恢复自动判断，均须填写原因并保存；调整记录可查看前后变化。',
  '地区搜索采用已填上级范围：省份按国家，地级市按国家＋省份，区县按国家＋省份＋地级市搜索。上级尚未填写时仍可直接搜索；目录未覆盖的内容可手工填写。',
 ]})
+
+customerManagementHelpSections.push(pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp)

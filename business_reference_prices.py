@@ -1,4 +1,5 @@
 """标注、招聘客户参考价与财务项目双向同步；不改验收量、调价和单据快照。"""
+from typing import Literal
 from copy import deepcopy
 from decimal import Decimal
 from uuid import UUID
@@ -25,7 +26,8 @@ def key(module, row, payload=None):
     from recruitment_salary_pricing import terms
     values=terms(payload or {},row)
     variant=str(Decimal(str(values['salary_multiplier'])).normalize()) if salary and row.get('salary_group') and values['salary_multiplier'] is not None else None
-    return direction, row.get('currency', 'CNY'), unit, salary, values['salary_period'] if salary else None, variant
+    base=(direction,row.get('currency','CNY'),unit,salary,values['salary_period'] if salary else None,variant)
+    return base+tuple(str(row.get(field) or '') for field in ('source_language_id','target_language_id')) if module=='annotation' else base+(row.get('project_subtype') or None,)
 
 
 def library(db, module, uid):
@@ -34,7 +36,7 @@ def library(db, module, uid):
         from customer_annotation_rate_sync import library as annotation_library
         rows, version = annotation_library(db, uid)
         return dict(version=version, items=[dict(direction=row.project_type, amount=str(row.amount), currency=row.currency,
-            unit=row.unit, tax_prices=row.tax_prices) for row in rows])
+            unit=row.unit, tax_prices=row.tax_prices,source_language_id=str(getattr(row,'source_language_id',None) or '') or None,target_language_id=str(getattr(row,'target_language_id',None) or '') or None) for row in rows])
     stored = oral.record(db, 'client', uid)
     return deepcopy((stored.payload if stored else {}).get('_recruitment_reference_prices') or {'version': 0, 'items': []})
 
@@ -102,12 +104,17 @@ def save_library(db, user, module, uid, items, version, *, merge=False):
         from annotation_progress_time import business_now
         for item in items:
             k = key(module, item)
-            values = RateInput(project_type=k[0], currency=k[1], unit=k[2], amount=item['amount'], tax_prices=item.get('tax_prices'))
+            values = RateInput(project_type=k[0],currency=k[1],unit=k[2],amount=item['amount'],tax_prices=item.get('tax_prices'),source_language_id=item.get('source_language_id'),target_language_id=item.get('target_language_id'))
+            if values.source_language_id:
+                from annotation_scoped_rates import rows as scoped_rows,save
+                previous=next((row for row in scoped_rows(db,uid) if key(module,dict(project_type=row.project_type,currency=row.currency,unit=row.unit,source_language_id=getattr(row,'source_language_id',None),target_language_id=getattr(row,'target_language_id',None)))==k),None)
+                save(db,user,uid,values.model_dump(mode='json'),previous.id if previous else None,previous.revision if previous else None)
+                continue
             row = db.query(CustomerAnnotationRate).filter_by(client_id=uid, project_type=k[0], currency=k[1], unit=k[2]).first()
             if row is None:
                 row = CustomerAnnotationRate(client_id=uid, revision=0)
                 db.add(row)
-            for name, value in values.model_dump().items():
+            for name, value in values.model_dump(exclude={'source_language_id','target_language_id'}).items():
                 setattr(row, name, reference_tax_prices(value) if name == 'tax_prices' else value)
             row.revision += 1
             row.updated_by, row.updated_at = user.id, business_now()
@@ -159,6 +166,7 @@ def project_saved(db, user, module, project, before, payload):
 
 
 class ReferencePrice(BaseModel):
+    project_subtype: Literal['全职外派','兼职猎头','全职猎头'] | None = None
     salary_group: bool = False
     direction: str = Field(min_length=1,max_length=500)
     amount: Decimal | None = Field(default=None,ge=0,max_digits=18,decimal_places=6)

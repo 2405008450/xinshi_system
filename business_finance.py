@@ -23,6 +23,9 @@ router = APIRouter(prefix='/business-finance', tags=['标注招聘财务'])
 
 
 class Price(StrictInput):
+    project_subtype: str | None = Field(default=None,max_length=100)
+    source_language_id: UUID | None = None
+    target_language_id: UUID | None = None
     salary_candidate_ids: list[UUID] = Field(default_factory=list,max_length=10000)
     salary_group: bool = False
     salary_period: Literal['monthly','annual'] | None = None
@@ -74,9 +77,9 @@ def initial(module, project):
     rates=[]
     if module == 'annotation':
         rates=[dict(direction=row['language_display'] or row['project_type'] or '标注', project_type=row['project_type'], amount=row['amount'],
-                    currency=row['currency'], unit=row['unit'] or '个', quantity=None,tax_prices=row.get('tax_prices')) for row in source.prices(project)]
+                    currency=row['currency'],unit=row['unit'] or '个',quantity=None,tax_prices=row.get('tax_prices'),source_language_id=row.get('source_language_id'),target_language_id=row.get('target_language_id')) for row in source.prices(project)]
     else:
-        rates=[dict(direction=project.position_title or '招聘服务费', amount=str(project.service_fee_amount) if project.service_fee_type=='fixed' and project.service_fee_amount is not None else None,
+        rates=[dict(direction=project.position_title or '招聘服务费', project_subtype=getattr(project,'project_subtype',None), amount=str(project.service_fee_amount) if project.service_fee_type=='fixed' and project.service_fee_amount is not None else None,
                     currency=project.service_fee_currency or 'CNY', unit='人', quantity=getattr(project,'headcount_min',None) if getattr(project,'headcount_min',None) is not None else getattr(project,'headcount_max',None),tax_prices=source.tax_snapshot(project.tax_prices))]
     result=dict(revision=0, rates=rates, settlement=InterpretationSettlement().model_dump(mode='json'), settlement_adjustments=[], explanation='', salary_basis=None)
     if module=='recruitment':
@@ -92,6 +95,9 @@ def record(db,module,uid):
     if row is None:
         from business_reference_prices import defaults
         payload=defaults(db,module,project,payload)
+    if module=='recruitment':
+        for rate in payload.get('rates',[]):
+            rate.update(direction=project.position_title or '招聘服务费', project_subtype=getattr(project,'project_subtype',None))
     from interpretation_settlement_settings import effective
     payload=effective(db,project,payload,module=module)
     return SimpleNamespace(payload=subject_defaults(db,project,payload),revision=row.after['_ledger']['revision'] if row else 0)
@@ -237,10 +243,14 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
     value['additional_fee_pending']=any(line['total'] is None for line in value['additional_fee_lines'])
     if module=='annotation':
         value['language_items_display']=project.language_items_display
+        from annotation_schemas import ANNOTATION_PROJECT_TYPE_LABELS
+        value['pricing_scope_choices']=[dict(project_type=kind,source_language_id=str(language.source_language_id),target_language_id=str(language.target_language_id) if language.target_language_id else None,language_display=language.display,label=ANNOTATION_PROJECT_TYPE_LABELS.get(kind,kind)+' · '+language.display) for kind in project.project_types or [] for language in project.language_items]
         value['language_directions']=[{'source_language_id':item['source_language_id'],'target_language_id':item['target_language_id'],'label':item['language_display']} for item in source.prices(project) if item['source_language_id'] or item['target_language_id']]
         from business_finance_hierarchy import attach
         attach(db,project,value,_ancestors or set())
     if module=='recruitment':
+        value['project_subtype']=getattr(project,'project_subtype',None)
+        value['position_title']=project.position_title
         value['candidate_salaries']=candidates(db,[project.id])[project.id]
         value['language_directions']=[{'id':str(item.id),'direction_type':item.direction_type,'source_language_id':str(item.source_language_id),'target_language_id':str(item.target_language_id) if item.target_language_id else None,'source_language_label':item.source_language_label,'target_language_label':item.target_language_label,'label':item.label} for item in project.language_directions]
         value['language_items_display']='；'.join(item.label for item in project.language_directions)
@@ -340,9 +350,16 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
     if data.revision!=previous.revision:raise HTTPException(409,'财务数据已更新，请重新加载')
     if module=='annotation' and data.aggregate_version is not None:
         if context(db,module,project)['aggregate_version']!=data.aggregate_version:raise HTTPException(409,'子订单财务已变化，请重新加载母订单后保存')
+    if module=='annotation':
+        scopes={(str(item.source_language_id),str(item.target_language_id or '')) for item in project.language_items}
+        for rate in data.rates:
+            if rate.project_type and rate.project_type not in (project.project_types or []):raise HTTPException(422,'收费明细的项目子类型不在当前项目登记范围内')
+            if rate.source_language_id and (str(rate.source_language_id),str(rate.target_language_id or '')) not in scopes:raise HTTPException(422,'收费明细的语种不在当前项目登记范围内')
     payload=data.model_dump(mode='json',exclude={'aggregate_version'});payload['invoice']=previous.payload.get('invoice',{})
     if previous.payload.get('quotation') is not None:payload['quotation']=previous.payload['quotation']
     if module=='recruitment':
+        for rate in payload['rates']:
+            rate.update(direction=project.position_title or '招聘服务费',project_subtype=getattr(project,'project_subtype',None))
         from recruitment_candidate_pricing import resolve
         try:payload=resolve(db,project,payload)
         except ValueError as exc:raise HTTPException(422,str(exc))

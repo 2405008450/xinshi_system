@@ -1,7 +1,7 @@
 <template>
   <div>
     <section v-if="referenceOnly||!fixed" class="combination-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="组合单价">
-      <InterpretationCombinationRates v-model="model.rates" :directions="directions" :reference-only="referenceOnly">
+      <InterpretationCombinationRates v-model="model.rates" :directions="directions" :project-types="projectTypes" bind-project-subtype :reference-only="referenceOnly">
         <template #hint><p v-if="referenceOnly">同一口译方向可添加多行，分别登记月、周、天、半天、小时的客户参考单价。</p><p v-else>同一口译方向可添加多行，组合月、周、天、半天、小时；金额按单价 × 数量累计，币种分别统计。</p></template>
       </InterpretationCombinationRates>
       <p v-if="!referenceOnly&&!directions.length">请先在项目表单选择完整的口译方向。</p>
@@ -59,7 +59,7 @@ import TaxPriceFields from './TaxPriceFields.vue'
 import {taxPriceForm,taxUnitAmount} from '@/utils/taxPrices'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 const model=defineModel({type:Object,required:true})
-const props=defineProps({directions:{type:Array,default:()=>[]},referenceOnly:Boolean,compact:Boolean,hideTotals:Boolean})
+const props=defineProps({directions:{type:Array,default:()=>[]},projectTypes:{type:Array,default:()=>[]},referenceOnly:Boolean,compact:Boolean,hideTotals:Boolean})
 const fixed=computed(()=>!props.referenceOnly&&model.value.settlement.pricing_mode==='fixed')
 const amountKey=computed(()=>fixed.value?'fixed_totals':'adjusted_totals')
 const amountRows=computed(()=>model.value[amountKey.value])

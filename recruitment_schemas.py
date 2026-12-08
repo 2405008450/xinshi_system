@@ -58,6 +58,7 @@ class RecruitmentLanguageDirectionResponse(RecruitmentLanguageDirectionInput):
 
 
 class RecruitmentProjectBase(BaseModel):
+    project_subtype: Literal["全职外派", "兼职猎头", "全职猎头"] | None = None
     cancellation_reason: Optional[str] = Field(default=None, max_length=10000)
     client_source: Optional[str] = Field(default=None, max_length=500)
     tax_prices: TaxPrices | None = None

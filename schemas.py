@@ -807,6 +807,7 @@ class ProjectRoleAssignmentResponse(ProjectRoleAssignmentInput):
 class TranslationSubOrderChargeItemInput(BaseModel):
     """母/子订单共用的客户收费项；旧字段保留用于兼容既有调用方。"""
 
+    project_subtype: Optional[str] = Field(default=None,max_length=100)
     id: Optional[UUID] = None
     language_pair: Optional[str] = Field(default=None, max_length=255)
     quantity_basis: Optional[str] = Field(default=None, max_length=40)

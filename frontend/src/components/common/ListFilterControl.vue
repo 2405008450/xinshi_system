@@ -24,9 +24,12 @@
   </template>
   <el-select
     v-else-if="definition.type === 'select' || definition.type === 'boolean'"
+    ref="selectRef"
     :model-value="modelValue"
     :multiple="definition.multiple !== false && definition.type !== 'boolean'"
     :teleported="definition.teleported !== false"
+    :append-to="selectPopperTarget"
+    :popper-options="selectPopperTarget ? nestedFilterPopperOptions : undefined"
     :filterable="definition.filterable !== false"
     clearable
     collapse-tags
@@ -36,6 +39,7 @@
     size="small"
     @update:model-value="update"
     @change="$emit('change', $event)"
+    @visible-change="syncSelectPopperTarget"
   >
     <el-option
       v-for="option in resolvedOptions"
@@ -47,7 +51,7 @@
   <div v-else-if="definition.type === 'date-range'" ref="dateRangeRef" class="list-filter-date-range">
     <el-date-picker
       :append-to="datePickerTarget"
-      :popper-options="datePickerTarget ? datePickerPopperOptions : undefined"
+      :popper-options="datePickerTarget ? nestedFilterPopperOptions : undefined"
       :model-value="modelValue"
       type="daterange"
       value-format="YYYY-MM-DD"
@@ -112,11 +116,18 @@ const changeEmpty = (checked) => {
 }
 
 const dateRangeRef = ref()
+const selectRef = ref(), selectPopperTarget = ref()
+function syncSelectPopperTarget(visible) {
+  if (!visible) return
+  // 下拉选项属于当前筛选窗，不能因传送到 body 而被判定为外部点击。
+  // 每次打开重新定位，以兼容将筛选字段移到查询栏的场景。
+  selectPopperTarget.value = selectRef.value?.$el?.closest('.el-popover') || undefined
+}
 // 保留面板的传送与定位能力，但挂载到所属浮窗根节点，避免翻月被判定为外部点击。
 // 不挂到内部滚动区，防止日期面板被裁切；非浮窗场景沿用默认挂载位置。
 const datePickerTarget = computed(() => dateRangeRef.value?.closest('.el-popover') || undefined)
 // 以视口为边界翻转和避让，固定定位避免被所属浮窗的 overflow 裁切。
-const datePickerPopperOptions = {
+const nestedFilterPopperOptions = {
   strategy: 'fixed',
   modifiers: [
     { name: 'flip', options: { boundary: 'viewport' } },

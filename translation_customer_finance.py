@@ -572,6 +572,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             pricing_mode=row.pricing_mode if row else 'metric',
             direct_pricing=False, fixed_pricing_from=None, _has_fixed_charge=bool(row and row.pricing_mode=='fixed'),
             client_short_name=project.client_short_name or project.client_name or '-',project_status=project.project_status if owner is project else owner.status,
+            project_subtypes=__import__("translation_service_content").project_subtypes(getattr(owner,"service_content",None) or project.service_content),
             language_pair=owner.language_pair or project.language_pair, children=[], amount=str(rate[0]) if rate and rate[0] is not None else None,
             currency=rate[1] if rate else 'CNY',metric=rate[2] if rate else 'characters_no_spaces',unit_size=str(rate[3] or 1) if rate else '1',
             adjusted_total=str(row.total_excl_tax) if row and row.total_excl_tax is not None else None,
@@ -691,7 +692,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             node['prices']=[
                 {**row,'id':None,'reference_id':row['id'],'reference_revision':row['revision'],
                  'tax_prices':reference_tax(row) or {'unit_price_excl_tax':row['amount']}}
-                for row in rate_matching.references_for_new_prices(references,node['language_pair'],node['word_count_matrix'])
+                for row in rate_matching.references_for_new_prices(references,node['language_pair'],node['word_count_matrix'],node.get('project_subtypes'))
             ]
         elif use_defaults:
             for price in node['prices']:
@@ -1200,6 +1201,9 @@ def save_prices(db,user,project,owners,parents,key,payload):
     if len(set(keys))!=len(keys):raise HTTPException(422,'同语种、货币、计价口径的单价不能重复')
     if payload.adjusted_total is not None and len({item['currency'] for item in values})>1:raise HTTPException(422,'存在多个币种时请分别在下级订单调整金额')
     target=owners[key]
+    from translation_service_content import project_subtypes
+    allowed=project_subtypes(getattr(target,"service_content",None) or project.service_content)
+    if allowed and any(item.get("project_subtype") and item["project_subtype"] not in allowed for item in values):raise HTTPException(422,"单价的项目子类型不属于当前订单登记范围")
     own_ids={row.id for row in target.customer_charge_items if row.pricing_mode=='metric'}
     submitted_ids=[item.id for item in payload.prices if item.id]
     if len(set(submitted_ids))!=len(submitted_ids):raise HTTPException(422,'同一收费项不能重复提交，请删除重复单价')
@@ -1281,6 +1285,8 @@ def save_prices(db,user,project,owners,parents,key,payload):
             meta=db.get(rates.TranslationChargeDirection,row.id)
             if meta is None:meta=rates.TranslationChargeDirection(charge_id=row.id);db.add(meta)
             meta.language_pair=data['language_pair'];meta.reference_id=data.get('reference_id');meta.reference_revision=data.get('reference_revision')
+            from pricing_scope_metadata import write as write_scope
+            write_scope(db,'translation_charge',row.id,{'project_subtype':data.get('project_subtype')})
         for row in existing:
             if row.id not in kept:
                 if quantity_basis.ready(db):

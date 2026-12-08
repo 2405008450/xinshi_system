@@ -14,7 +14,7 @@ def apply_adjustments(values, adjustments, basis):
 
 def rate_totals(rows,basis,adjust=True):
     groups={}
-    for row in rows:groups.setdefault(row['direction'],[]).append(row)
+    for row in rows:groups.setdefault((row['direction'],row.get('project_subtype') or None),[]).append(row)
     result={}
     for group in groups.values():
         values={}

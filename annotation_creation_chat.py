@@ -7,7 +7,7 @@ from business_time import business_iso
 
 def creation_card(project,db=None):
     pairs=[('订单号',project.order_no),('项目名称',project.project_name),
-        ('项目类型','、'.join(ANNOTATION_PROJECT_TYPE_LABELS.get(code,code) for code in project.project_types or [])),
+        ('项目子类型','、'.join(ANNOTATION_PROJECT_TYPE_LABELS.get(code,code) for code in project.project_types or [])),
         ('项目状态/进度',ANNOTATION_PROJECT_STATUS_LABELS.get(project.project_status,project.project_status)),
         ('客户简称',project.client_short_name),('语言方向',project.language_items_display),
         ('任务提交时间',business_iso(project.task_submitted_at) if project.task_submitted_at else '待定'),

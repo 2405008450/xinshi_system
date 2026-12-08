@@ -4,7 +4,7 @@ import {referenceDraft} from './customerTranslationRates.js'
 
 export function preferredCustomerRates(parent = [], child = []) {
   const key = row => JSON.stringify([
-    row.languagePair, row.currency, Number(row.unitSize || 1),
+    row.projectSubtype||null, row.languagePair, row.currency, Number(row.unitSize || 1),
     String(row.metric).replace(/^customer_auto:/, ''),
   ])
   const childKeys = new Set(child.map(key))
@@ -16,6 +16,7 @@ export function pricingUnit(mode,matrix,reference=false){
 }
 export function priceMatch(reference,price,matrix){
   const reasons=[]
+  if((reference.projectSubtype||null)!==(price.projectSubtype||null))reasons.push('项目子类型不同')
   if(reference.languagePair!==price.languagePair)reasons.push('语种方向不同')
   const left=pricingUnit(reference.metric,null,true),right=pricingUnit(price.metric,matrix)
   if(!left)reasons.push('客户报价尚未明确计量单位')
@@ -41,12 +42,12 @@ export function fillCustomerReferencePrice(price,references,matrix){
   Object.assign(price,{amount,taxPrices,referenceId,referenceRevision})
   return true
 }
-export function customerPricesForDirections(languagePair,references,matrix){
+export function customerPricesForDirections(languagePair,references,matrix,projectSubtypes=[]){
   const {quantity,dimension,metric}=resolveRateQuantity(matrix,'customer_auto')
   if(quantity==null)return []
   const directions=new Set(String(languagePair||'').split('；').map(direction=>direction.trim()).filter(Boolean))
   return [...directions].flatMap(direction=>{
-    const matching=references.filter(row=>row.languagePair===direction&&
+    const matching=references.filter(row=>row.languagePair===direction&&(!row.projectSubtype||projectSubtypes.includes(row.projectSubtype))&&
       (row.metric.startsWith('company_')?'company':'customer')===dimension&&pricingUnit(row.metric,null,true)===metric)
     if(matching.length!==1)return []
     const price=referenceDraft(matching[0])

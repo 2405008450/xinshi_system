@@ -12,7 +12,7 @@
       <span class="chat-mention-inbox__content">
         <span class="chat-mention-inbox__title"><strong>{{ item.title }}</strong><time :title="formatBusinessDateTime(item.createdAt)">{{ chatDateLabel(item.createdAt) }}</time></span>
         <span class="chat-mention-inbox__sender">{{ item.senderName }}<b v-if="item.unread">未读</b></span>
-        <span class="chat-mention-inbox__preview"><mark :class="{ 'is-broadcast': item.mentionAll }">{{ item.mentionAll ? '@所有人' : '@我' }}</mark> {{ screenshotPreview(item.preview) }}</span>
+        <span class="chat-mention-inbox__preview"><mark :class="{ 'is-broadcast': item.mentionAll }">{{ item.mentionAll ? '@所有人' : '[@我]' }}</mark> {{ screenshotPreview(item.preview) }}</span>
         <small class="chat-mention-inbox__source">{{ ({annotation:'标注项目群',translation:'笔译项目群',discussion:'讨论会话',direct:'私聊'})[item.projectType] || '会话' }}<template v-if="item.subtitle"> · {{ item.subtitle }}</template></small>
       </span>
     </button>
@@ -75,12 +75,12 @@ function select(item) { selectedMessageId.value = item.messageId; emit('locate',
 .chat-mention-inbox__avatar{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;background:#e4ebf4;color:#334155;border:1px solid #d7e1ee;font-size:14px;font-weight:600}
 .chat-mention-inbox__content{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
 .chat-mention-inbox__title{display:flex;align-items:center;gap:6px}
-.chat-mention-inbox__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#1e293b}
+.chat-mention-inbox__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#b91c1c}
 .chat-mention-inbox__title time{flex:none;font-size:10.5px;color:#94a3b8;font-variant-numeric:tabular-nums}
 .chat-mention-inbox__sender{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b}
 .chat-mention-inbox__sender b{color:#dc2626;font-size:10px;font-weight:500}
 .chat-mention-inbox__preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.6}
-.chat-mention-inbox__preview mark{border-radius:3px;background:#deeeff;color:#334155;padding:0 3px}
+.chat-mention-inbox__preview mark{border-radius:3px;background:transparent;color:#dc2626;padding:0;font-weight:700}
 .chat-mention-inbox__preview mark.is-broadcast{background:#e8f2fc;color:#334155}
 .chat-mention-inbox__source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#94a3b8;font-size:10px}
 .chat-mention-inbox__status{padding:16px;text-align:center;color:#94a3b8;font-size:12px}

@@ -2,6 +2,54 @@
 from chat_metadata_cache import cached_has_table
 
 
+def _postgres_workspace_query():
+    """JSON 文本只解析一次，在数据库内裁剪状态索引不需要的存档和明细。"""
+    from sqlalchemy import text
+    return text("""
+        SELECT w.client_id,
+          (SELECT jsonb_agg(COALESCE(
+              (SELECT jsonb_object_agg(f.key, f.value) FROM jsonb_each(b.value) f
+               WHERE f.key = ANY(:board_fields)), '{}'::jsonb) ORDER BY b.position)
+           FROM jsonb_array_elements(COALESCE(NULLIF(p.boards, 'null'::jsonb), '[]'::jsonb))
+                WITH ORDINALITY AS b(value, position)) AS boards,
+          (SELECT jsonb_object_agg(t.key,
+              COALESCE((SELECT jsonb_object_agg(f.key, f.value) FROM jsonb_each(t.value) f
+                        WHERE f.key = ANY(:task_fields)), '{}'::jsonb)
+              || jsonb_build_object('rows', COALESCE(
+                  (SELECT jsonb_agg(COALESCE(
+                      (SELECT jsonb_object_agg(f.key, f.value) FROM jsonb_each(r.value) f
+                       WHERE f.key IN ('root_id', 'order_no')), '{}'::jsonb) ORDER BY r.position)
+                   FROM jsonb_array_elements(COALESCE(NULLIF(t.value->'rows', 'null'::jsonb), '[]'::jsonb))
+                        WITH ORDINALITY AS r(value, position)), '[]'::jsonb)))
+           FROM jsonb_each(COALESCE(NULLIF(p.tasks, 'null'::jsonb), '{}'::jsonb)) t) AS tasks,
+          p.sub_client_settlement_parties, p.sub_client_document_settings
+        FROM customer_statement_workspace w
+        CROSS JOIN LATERAL json_to_record(w.payload) AS p(
+            boards jsonb, tasks jsonb,
+            sub_client_settlement_parties json, sub_client_document_settings json)
+    """).bindparams(
+        board_fields=['id', 'name', 'status', 'activation_order', 'sub_client_id',
+                      'settlement_scope', 'first_period_selection', 'billing_periods',
+                      'periods_merged', 'billing_months', 'months', 'period_number',
+                      'status_period_number', 'period_month', 'status_period_month'],
+        task_fields=['id', 'month', 'board_id', 'pending'],
+    )
+
+
+def _workspace_rows(db):
+    from customer_statement_workspace import StatementWorkspace
+    import sub_client_finance
+    if db.get_bind().dialect.name == 'postgresql':
+        return db.execute(_postgres_workspace_query()).all()
+    return db.query(
+        StatementWorkspace.client_id,
+        StatementWorkspace.payload['boards'],
+        StatementWorkspace.payload['tasks'],
+        StatementWorkspace.payload[sub_client_finance.PERIOD_PARTIES],
+        StatementWorkspace.payload[sub_client_finance.DOCUMENT_SETTINGS],
+    ).all()
+
+
 def _build_workspace_index(db):
     """一次性提取对账单工作区的轻量倒排索引（只保留 board 摘要、root_id、task_id、order_no 前缀及账期归属）。"""
     from customer_statement_workspace import StatementWorkspace
@@ -17,13 +65,7 @@ def _build_workspace_index(db):
     by_order_prefix = {}
     settlement_meta = {}
 
-    rows = db.query(
-        StatementWorkspace.client_id,
-        StatementWorkspace.payload['boards'],
-        StatementWorkspace.payload['tasks'],
-        StatementWorkspace.payload[sub_client_finance.PERIOD_PARTIES],
-        StatementWorkspace.payload[sub_client_finance.DOCUMENT_SETTINGS],
-    ).all()
+    rows = _workspace_rows(db)
 
     for client_id, board_rows, tasks, parties, doc_settings in rows:
         cid = str(client_id)

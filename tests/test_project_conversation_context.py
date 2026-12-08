@@ -33,8 +33,8 @@ def add_child(db,project):
     return child
 
 
-def assert_context(body):
-    for expected in ['客户单号/项目标识：CUSTOMER-PO-001','服务内容：','子客户编号：CHILD-001','子客户全称：子客户全称',
+def assert_context(body,kind_label='服务内容'):
+    for expected in ['客户单号/项目标识：CUSTOMER-PO-001',kind_label+'：','子客户编号：CHILD-001','子客户全称：子客户全称',
                      '子客户简称：子简称','子客户英文全称：Child & <Company>','子客户英文简称：Child','子客户类型：企业客户',
                      '子客户一级领域：科技','子客户二级领域：软件','子客户国家：中国','子客户省份：广东',
                      '子客户城市：深圳','子客户区县：南山','子客户完整地址：广东省深圳市南山区','子客户详细地址：科技园1号',
@@ -54,11 +54,13 @@ def test_each_project_dispatch_includes_complete_sub_client(delivery,module):
     else:project.project_types=['audio_annotation' if module=='annotation' else 'business_escort'];project.task_description='完整服务要求'
     db.commit()
     service.send(db,users[0],module,project.id,uuid4())
-    message=db.query(DiscussionMessage).one()
+    from models import ChatProjectMessage
+    message_model=ChatProjectMessage if module=='annotation' else DiscussionMessage
+    message=db.query(message_model).one()
     assert_context(message.content)
     child.remarks='更新后的子客户备注';db.commit()
     service.send(db,users[0],module,project.id,uuid4())
-    assert any('子客户备注：更新后的子客户备注' in item.content for item in db.query(DiscussionMessage))
+    assert any('子客户备注：更新后的子客户备注' in item.content for item in db.query(message_model))
     assert '子客户专属备注' in message.content
 
 
@@ -67,7 +69,7 @@ def test_translation_dispatch_and_html_snapshot_include_complete_sub_client(chat
     db,actor,_,project,service=chat_case
     add_child(db,project)
     key=uuid4();service.send(db,actor,project.id,key)
-    assert_context(db.query(DiscussionMessage).one().content)
+    assert_context(db.query(DiscussionMessage).one().content,'项目子类型')
     html=db.query(service.TranslationChatDispatch).filter_by(request_key=key).one().snapshot['body_html']
     assert 'Child &amp; &lt;Company&gt;' in html and '<Company>' not in html
     assert '子客户备注' in html

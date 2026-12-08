@@ -9,8 +9,8 @@
       <el-button link type="primary" @click="load">重新加载</el-button>
     </el-alert>
     <el-table v-if="clientId" :data="items" border size="small" row-key="id" max-height="360" empty-text="暂无客户标注单价">
-      <el-table-column label="标注类型" min-width="150"><template #default="{ row }">{{ label(projectTypes, row.project_type) }}</template></el-table-column>
-      <el-table-column label="不含税单价" min-width="140"><template #default="{row}">{{row.tax_prices?.unit_price_excl_tax ?? '-'}}</template></el-table-column><el-table-column label="含税单价" min-width="140"><template #default="{row}">{{row.tax_prices?.unit_price_incl_tax ?? '-'}}</template></el-table-column>
+      <el-table-column label="项目子类型" min-width="150"><template #default="{ row }">{{ label(projectTypes, row.project_type) }}</template></el-table-column>
+      <el-table-column prop="language_display" label="语种／语言方向" min-width="170"/><el-table-column label="不含税单价" min-width="140"><template #default="{row}">{{row.tax_prices?.unit_price_excl_tax ?? '-'}}</template></el-table-column><el-table-column label="含税单价" min-width="140"><template #default="{row}">{{row.tax_prices?.unit_price_incl_tax ?? '-'}}</template></el-table-column>
       <el-table-column label="货币" min-width="130"><template #default="{ row }">{{ label(currencies, row.currency) }}</template></el-table-column>
       <el-table-column label="单位" min-width="110"><template #default="{ row }">{{ label(units, row.unit) }}</template></el-table-column>
       <el-table-column v-if="canWrite" label="操作" width="120" fixed="right">
@@ -30,11 +30,13 @@
       <div ref="body">
         <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" />
         <AppForm ref="form" :model="draft" :rules="rules" :disabled="saving" label-position="top">
-          <el-form-item label="标注类型" prop="project_type">
-            <el-select v-model="draft.project_type" placeholder="请选择标注类型" filterable clearable>
+          <el-form-item label="项目子类型" prop="project_type">
+            <el-select v-model="draft.project_type" placeholder="请选择项目子类型" filterable clearable>
               <el-option v-for="option in projectTypes" :key="option.value" v-bind="option" />
             </el-select>
           </el-form-item>
+          <el-form-item label="语种" prop="source_language_id"><el-select v-model="draft.source_language_id" filterable clearable placeholder="选择语种"><el-option v-for="language in languages" :key="language.id" :value="language.id" :label="language.label"/></el-select></el-form-item>
+          <el-form-item label="目标语种（语言方向时填写）"><el-select v-model="draft.target_language_id" filterable clearable placeholder="单语种留空"><el-option v-for="language in languages" :key="language.id" :value="language.id" :label="language.label"/></el-select></el-form-item>
           <p v-if="draft.amount!=null && !taxPriceSummary(draft.taxPrices)">原单价（税口径未确认）：{{draft.amount}}</p>
           <TaxPriceFields v-model="draft.taxPrices" prefix="taxPrices" :show-totals="false" @change="value=>draft.amount=taxUnitAmount(value,draft.amount)" />
           <el-form-item label="货币" prop="currency">
@@ -65,6 +67,7 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { annotationProjectTypeOptions as projectTypes } from '@/utils/annotationCatalog'
 import { settlementCurrencyOptions as currencies, settlementUnitOptions as units, settlementLabel as label } from '@/utils/talentSettlement'
+import {getProjectLanguages} from '@/api/projectLanguages'
 import {notifyInvoiceParties} from '@/api/invoiceParties'
 import { hasPermission } from '@/utils/permission'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
@@ -72,14 +75,16 @@ import { getCustomerAnnotationRates, createCustomerAnnotationRate, updateCustome
 
 const props = defineProps({ clientId: { type: [String, Number], default: '' }, canWrite: Boolean })
 const canReadProjects = hasPermission('projects:read') || hasPermission('projects:write')
+const languages=ref([])
 const items = ref([]), loading = ref(false), saving = ref(false), visible = ref(false)
 const revision = ref(0)
 const error = ref(''), saveError = ref(''), form = ref(), body = ref()
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, locateDialogFieldByLabel, clearFieldSearch } = useDialogFieldSearch(body)
-const empty = () => ({ id: '', project_type: '', amount: null, taxPrices: taxPriceForm(), currency: 'CNY', unit: '', revision: 1 })
+const empty = () => ({ id: '', project_type:'',source_language_id:null,target_language_id:null,amount:null, taxPrices: taxPriceForm(), currency: 'CNY', unit: '', revision: 1 })
 const draft = reactive(empty())
 const rules = {
-  project_type: [{ required: true, message: '请选择标注类型', trigger: 'change' }],
+  source_language_id:[{validator:(_rule,value,done)=>!draft.id&&!value?done(new Error('请选择语种')):done(),trigger:'change'}],
+  project_type: [{ required: true, message: '请选择项目子类型', trigger: 'change' }],
   amount: [{ required: true, type: 'number', min: 0.000001, message: '请输入大于零的单价金额', trigger: 'blur' }],
   currency: [{ required: true, message: '请选择货币', trigger: 'change' }],
   unit: [{ required: true, message: '请选择计价单位', trigger: 'change' }],
@@ -105,6 +110,7 @@ async function load() {
 async function openEditor(row) {
   if (!props.canWrite || !props.clientId || saving.value) return
   editorClientId = props.clientId
+  try{languages.value=await getProjectLanguages()}catch{ElMessage.error('语种列表加载失败，请稍后重试');return}
   Object.assign(draft, empty(), row ? { ...row, amount: Number(row.amount), taxPrices: taxPriceForm(row.tax_prices) } : {})
   saveError.value = ''; clearFieldSearch(); visible.value = true
   await nextTick(); form.value?.clearValidate()
@@ -119,7 +125,7 @@ async function save() {
   const target = editorClientId
   saving.value = true; saveError.value = ''
   try {
-    const payload = { project_type: draft.project_type, amount: String(draft.amount), tax_prices: taxPricePayload(draft.taxPrices), currency: draft.currency, unit: draft.unit }
+    const payload={source_language_id:draft.source_language_id||null,target_language_id:draft.target_language_id||null,project_type:draft.project_type, amount: String(draft.amount), tax_prices: taxPricePayload(draft.taxPrices), currency: draft.currency, unit: draft.unit }
     if (draft.id) await updateCustomerAnnotationRate(target, draft.id, { ...payload, revision: draft.revision })
     else await createCustomerAnnotationRate(target, payload)
     if (!alive || props.clientId !== target) return

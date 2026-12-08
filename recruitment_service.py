@@ -472,6 +472,7 @@ def update_recruitment_project(
     if old_status != payload.project_status and payload.project_status == 'cancelled' and not (payload.cancellation_reason or '').strip():
         raise ValueError('项目取消时请填写原因')
     data = payload.model_dump(exclude=NESTED_FIELDS | {VERSION_FIELD})
+    if "project_subtype" not in payload.model_fields_set:data.pop("project_subtype",None)
     # 来源咨询一经建项即不可通过普通编辑解绑或换绑。
     data.pop("consultation_id", None)
     _resolve_client(db, data)

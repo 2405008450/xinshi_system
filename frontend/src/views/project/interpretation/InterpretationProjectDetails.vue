@@ -323,7 +323,7 @@
                 <el-form-item label="项目名称" prop="projectName">
                   <GeneratedProjectNameInput
                     v-model="form.projectName"
-                    hint="填齐后，按「预定时间 + 城市 + 口译方向 + 项目类型 + 项目」生成。"
+                    hint="填齐后，按「预定时间 + 城市 + 口译方向 + 项目子类型 + 项目」生成。"
                     :loading="nameLoading"
                     @manual-input="handleProjectNameInput"
                     @regenerate="generateProjectName"
@@ -333,7 +333,7 @@
             </el-row>
             <el-row :gutter="16">
               <el-col :xs="24" :md="12">
-                <el-form-item label="项目类型" prop="projectTypes">
+                <el-form-item label="项目子类型" prop="projectTypes" data-dialog-field-search-aliases="项目类型">
                   <div class="interpretation-type-field">
                     <el-select v-model="form.projectTypes" multiple clearable collapse-tags collapse-tags-tooltip style="flex: 1; min-width: 0">
                       <el-option v-if="form.projectTypes.includes('escort')" label="陪同口译（历史类型）" value="escort" disabled />
@@ -856,7 +856,7 @@ const ratingMap = Object.fromEntries(ratingOptions.map((item) => [item.value, it
 const tableColumns = [
   { key: 'orderNo', label: '订单号', width: PROJECT_LIST_COLUMN_WIDTHS.orderNo },
   { key: 'projectName', label: '项目名称', minWidth: PROJECT_LIST_COLUMN_WIDTHS.projectName },
-  { key: 'projectTypes', label: '项目类型', width: 130 },
+  { key: 'projectTypes', label: '项目子类型', width: 130 },
   { key: 'taskDescription', label: '工作内容', minWidth: PROJECT_LIST_COLUMN_WIDTHS.longText },
   { key: 'currentClientManager', label: '现客户经理', width: 116 },
   { key: 'projectStatus', label: '项目状态', width: PROJECT_LIST_COLUMN_WIDTHS.projectStatus },
@@ -933,7 +933,7 @@ const searchForm = reactive({
 const interpretationFilterFields = [
   { key: 'orderNo', label: '订单号', type: 'text' },
   { key: 'projectName', label: '项目名称', type: 'text' },
-  { key: 'projectTypes', label: '项目类型', type: 'select', options: projectTypeOptions },
+  { key: 'projectTypes', label: '项目子类型', type: 'select', options: projectTypeOptions },
   { key: 'taskDescription', label: '工作内容', type: 'text' },
   { key: 'currentClientManager', label: '客户经理', type: 'text' },
   { key: 'projectStatus', label: '项目状态', type: 'select', options: statusOptions },
@@ -1076,7 +1076,7 @@ const requiredScheduledEndRule = [{ required: true, message: '请选择预定结
 const rules = {
   clientFullName: [{ required: true, validator: requiredTextValidator('请输入客户全称'), trigger: ['blur','change'] }],
   projectName: [{ validator: requiredTextValidator('请输入项目名称'), trigger: ['blur', 'change'] }],
-  projectTypes: [{ type: 'array', required: true, min: 1, message: '请至少选择一个项目类型', trigger: 'change' }],
+  projectTypes: [{ type: 'array', required: true, min: 1, message: '请至少选择一个项目子类型', trigger: 'change' }],
   interpretationDomain: [{required:true,validator:requiredTextValidator('请输入领域/行业/产品'),trigger:['blur','change']}],
   filePath: [{required:true,validator:requiredTextValidator('请输入项目路径'),trigger:['blur','change']}],
   taskDescription: [{ validator: requiredTextValidator('请输入工作内容'), trigger: ['blur', 'change'] }],

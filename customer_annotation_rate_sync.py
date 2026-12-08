@@ -23,9 +23,10 @@ def digest(value):
 
 
 def library(db, client_id):
-    rows = db.query(CustomerAnnotationRate).filter_by(client_id=client_id).order_by(CustomerAnnotationRate.id).all()
+    from annotation_scoped_rates import rows as scoped_rows
+    rows = sorted(scoped_rows(db,client_id),key=lambda row:str(row.id))
     values = [dict(id=str(row.id), project_type=row.project_type, amount=str(row.amount), currency=row.currency,
-                   unit=row.unit, revision=row.revision, tax_prices=row.tax_prices) for row in rows]
+                   unit=row.unit, revision=row.revision, tax_prices=row.tax_prices,source_language_id=str(getattr(row,'source_language_id',None) or '') or None,target_language_id=str(getattr(row,'target_language_id',None) or '') or None) for row in rows]
     return rows, digest(values)
 
 
@@ -40,7 +41,7 @@ def source_query(db, client_id):
 def source_value(price, project):
     unit = price._normalize_display_unit().strip()
     value = dict(project_type=price.project_type or (project.project_types[0] if len(project.project_types or []) == 1 else ''),
-                 amount=str(price.amount), currency=price.currency or 'CNY', unit=UNIT_ALIASES.get(unit, unit), tax_prices=reference_tax_prices(price.tax_prices))
+                 amount=str(price.amount), currency=price.currency or 'CNY', unit=UNIT_ALIASES.get(unit, unit), tax_prices=reference_tax_prices(price.tax_prices),source_language_id=str(price.source_language_id) if price.source_language_id else None,target_language_id=str(price.target_language_id) if price.target_language_id else None)
     blocked = ''
     try:
         RateInput(**value)
@@ -51,7 +52,7 @@ def source_value(price, project):
 
 
 def key(value):
-    return value['project_type'], value['currency'], value['unit']
+    return tuple(str(value.get(field) or '') for field in ('project_type','currency','unit','source_language_id','target_language_id'))
 
 
 def differences(db, user, client_id, page, page_size=10):
@@ -64,8 +65,8 @@ def differences(db, user, client_id, page, page_size=10):
     result = []
     for price, project in source_query(db, client_id).order_by(AnnotationProject.order_no.desc(), AnnotationProjectPriceItem.sequence_no).all():
         value, version, blocked = source_value(price, project)
-        matching = [dict(project_type=row.project_type, amount=str(row.amount), currency=row.currency, unit=row.unit,tax_prices=row.tax_prices)
-                    for row in refs if (row.project_type, row.currency, row.unit) == key(value)]
+        matching = [dict(project_type=row.project_type, amount=str(row.amount), currency=row.currency, unit=row.unit,tax_prices=row.tax_prices,source_language_id=getattr(row,'source_language_id',None),target_language_id=getattr(row,'target_language_id',None))
+                    for row in refs if key(vars(row)) == key(value)]
         if matching and number(matching[0]['amount']) == number(value['amount']) and (matching[0].get('tax_prices') or {}) == (value.get('tax_prices') or {}):
             continue
         result.append(dict(project_id=str(project.id), order_id=str(price.id), order_no=project.order_no,
@@ -93,11 +94,16 @@ def synchronize(db, user, client_id, data):
             raise HTTPException(409, '客户或项目单价已变化，请刷新后重新确认')
         if blocked:
             raise HTTPException(422, blocked)
-        row = next((row for row in refs if (row.project_type, row.currency, row.unit) == key(value)), None)
+        row = next((row for row in refs if key(vars(row)) == key(value)), None)
+        if value.get('source_language_id'):
+            from annotation_scoped_rates import save
+            save(db,user,client_id,value,row.id if row else None,row.revision if row else None)
+            from business_reference_prices import propagate
+            propagate(db,user,'annotation',client_id);db.commit();return dict(success=True)
         if row is None:
             row = CustomerAnnotationRate(id=uuid4(), client_id=client_id, revision=0)
             db.add(row)
-        for field, field_value in RateInput(**value).model_dump().items():
+        for field, field_value in RateInput(**value).model_dump(exclude={'source_language_id','target_language_id'}).items():
             setattr(row, field, field_value)
         row.revision += 1
         row.updated_at, row.updated_by = business_now(), user.id

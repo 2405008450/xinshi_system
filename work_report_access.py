@@ -197,7 +197,9 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
         raise HTTPException(422, '开始日期不能晚于结束日期')
     allowed = sender_ids_for_rules(db, receiving_rules(db, user))
     allowed=filter_people_ids(db,allowed,department_id,keyword)
-    query = db.query(DailyReport).options(joinedload(DailyReport.user), joinedload(DailyReport.idle_declaration), selectinload(DailyReport.items)).filter(DailyReport.user_id.in_(allowed), DailyReport.status == 'finalized')
+    query = db.query(DailyReport).options(joinedload(DailyReport.user), joinedload(DailyReport.idle_declaration)).filter(DailyReport.user_id.in_(allowed), DailyReport.status == 'finalized')
+    if content_keyword and content_keyword.strip():
+        query = query.options(selectinload(DailyReport.items))
     if date_from:
         query = query.filter(DailyReport.report_date >= date_from)
     if date_to:
@@ -206,13 +208,15 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
         query = query.filter(DailyReport.user_id == sender_id)
     from work_report_search import filter_report_content
     query = filter_report_content(db, query, content_keyword)
-    total = query.count()
     from task_models import DailyReportIdleDeclaration
     from work_report_idle_statistics import IDLE_WARNING_MINUTES, declared_minutes, totals_for_reports
-    over_limit_count = query.join(DailyReport.idle_declaration).filter(
-        DailyReportIdleDeclaration.confirmed.is_(True),
-        DailyReportIdleDeclaration.idle_minutes > IDLE_WARNING_MINUTES,
-    ).count()
+    total, over_limit_count = query.outerjoin(DailyReport.idle_declaration).with_entities(
+        func.count(DailyReport.id),
+        func.coalesce(func.sum(case((
+            DailyReportIdleDeclaration.confirmed.is_(True) &
+            (DailyReportIdleDeclaration.idle_minutes > IDLE_WARNING_MINUTES), 1,
+        ), else_=0)), 0),
+    ).one()
     from department_service import alias_map
     aliases = alias_map(db)
     primary_department = func.coalesce(func.nullif(func.trim(AppUser.department), ''), '未分配部门')
@@ -224,8 +228,13 @@ def received_reports(db, user, date_from, date_to, sender_id, page, page_size, d
     people_by_day = {}
     for row in rows:
         people_by_day.setdefault(row.report_date, {})[row.user_id] = row.user
+    from attendance_recalculation import ScheduleInputs
+    schedule = ScheduleInputs(db)
+    if rows:
+        schedule.prefetch(people_by_day)
+        schedule.prefetch_adjustments({(row.user_id, row.report_date) for row in rows})
     report_shifts = {
-        day: shifts_for(db, list(people.values()), day)
+        day: shifts_for(db, list(people.values()), day, schedule=schedule)
         for day, people in people_by_day.items()
     }
     report_clocks = report_clock_times_for(db, {(row.user_id, row.report_date) for row in rows})

@@ -53,6 +53,7 @@ import api from '@/api'
 import {taxPriceForm,taxPricePayload,taxPriceSummary} from '@/utils/taxPrices'
 import {businessAmounts,flattenFinance} from '@/utils/businessFinanceAmounts'
 import {getProjectStatusLabel} from '@/utils/projectStatus'
+import {annotationProjectTypeOptions as annotationTypes} from '@/utils/annotationCatalog'
 import BusinessFinanceFields from '@/components/common/BusinessFinanceFields.vue'
 import FinanceNoteCell from '@/components/common/FinanceNoteCell.vue'
 import {notifyInvoiceParties,invoicePartiesEvent,connectInvoiceParties} from '@/api/invoiceParties'
@@ -88,7 +89,7 @@ filters.selectedClientIds=Array.isArray(filters.selectedClientIds)?filters.selec
 filters.selectedSubClientIds=Array.isArray(filters.selectedSubClientIds)?filters.selectedSubClientIds:[]
 filters.billingPeriod=undefined
 
-const existingColumns=[{key:'order_no',label:'订单号'},{key:'project_name',label:'项目名称',width:250},{key:'client_name',label:'客户名称'},{key:'client_manager_name',label:'客户经理/项目登记经理',width:230},{key:'source_price',label:'客户单价（项目管理）',width:220},{key:'pricing_mode',label:'计价方式',width:150},{key:'pricing',label:'客户单价',width:220},{key:'quantity',label:module.value==='recruitment'?'入职人数':'验收工作量'},{key:'tax_prices',label:'总价／项目金额',width:270},{key:'project_status',label:'项目状态'},{key:'notes',label:'说明',width:260},{key:'settlement_mode',label:'结算模式'},{key:'billing_month',label:'账单月份'},{key:'received_totals',label:'实际付款累计'},{key:'payment_difference',label:'实付－应付差异'},{key:'invoice',label:'发票需求／状态'}]
+const existingColumns=[{key:'order_no',label:'订单号'},{key:'project_name',label:'项目名称',width:250},{key:'client_name',label:'客户名称'},{key:'client_manager_name',label:'客户经理/项目登记经理',width:230},{key:'source_price',label:module.value==='annotation'?'客户单价（初步）':'客户单价（项目管理）',width:220},{key:'pricing_mode',label:'计价方式',width:150},{key:'pricing',label:'客户单价',width:220},{key:'quantity',label:module.value==='recruitment'?'入职人数':'验收工作量'},{key:'tax_prices',label:'总价／项目金额',width:270},{key:'project_status',label:'项目状态'},{key:'notes',label:'说明',width:260},{key:'settlement_mode',label:'结算模式'},{key:'billing_month',label:'账单月份'},{key:'received_totals',label:'实际付款累计'},{key:'payment_difference',label:'实付－应付差异'},{key:'invoice',label:'发票需求／状态'}]
 const annotationColumns=[
  {key:'order_no',label:'订单号',width:170},
  {key:'client_name',label:'客户简称'},
@@ -100,7 +101,7 @@ const annotationColumns=[
  {key:'settlement_mode',label:'结算模式'},
  {key:'documents',label:'单据需求',width:160},
  {key:'billing_month',label:'账单月份',width:200},
- {key:'source_price',label:'客户单价（项目管理）',width:220},
+ {key:'source_price',label:module.value==='annotation'?'客户单价（初步）':'客户单价（项目管理）',width:220},
  {key:'pricing',label:'客户单价',width:220},
  {key:'quantity',label:'工作量统计'},
  {key:'tax_prices',label:'总价／项目金额',width:270},
@@ -135,7 +136,7 @@ const {selectedKeys,isVisible,reset:resetColumns}=useTableColumns(financeTableKe
 const visibleColumns=computed(()=>columns.filter(row=>isVisible(row.key)))
 const feeLabels={fixed:'固定金额',annual_salary_rate:'年薪比例',monthly_salary_multiple:'月薪倍数',other:'其他'}
 const query=computed(()=>({only_mine:filters.manager==='self',client_manager:filters.manager==='name'?filters.name:undefined}))
-function sourcePrice(row){if(module.value==='recruitment'&&row.payload?.salary_pricing)return salaryQuote(row.payload);return row.module==='annotation'?(row.source_price?.prices||[]).map(price=>`${price.currency} ${price.amount}/${price.unit||'未填单位'}`).join('；'):[feeLabels[row.service_fee_type],row.source_price?.legacy_amount,row.service_fee_rate?row.service_fee_rate+'%':'',row.service_fee_multiplier?row.service_fee_multiplier+'倍':''].filter(Boolean).join(' ')}
+function sourcePrice(row){if(module.value==='recruitment'&&row.payload?.salary_pricing)return salaryQuote(row.payload);return row.module==='annotation'?(row.source_price?.prices||[]).map(price=>`${annotationTypes.find(type=>type.value===price.project_type)?.label||price.project_type||'未关联类型'} · ${price.language_display||'未关联语种'} · ${price.currency} ${price.amount}/${price.unit||'未填单位'}`).join('；'):[feeLabels[row.service_fee_type],row.source_price?.legacy_amount,row.service_fee_rate?row.service_fee_rate+'%':'',row.service_fee_multiplier?row.service_fee_multiplier+'倍':''].filter(Boolean).join(' ')}
 const money=value=>formatFinanceMoney(value,module.value)
 function noteValue(row,key){return key==='explanation'?row.payload.explanation||'':row.payload.settlement?.customer_explanation||''}
 async function changeTablePricing(row,mode){

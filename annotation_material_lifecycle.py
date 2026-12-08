@@ -59,8 +59,10 @@ async def material_lifespan(app):
     from discussion_chat_delivery import discussion_delivery_lifespan
 
     role = app_role()
-    run_business_jobs = role in ('all', 'business')
-    run_chat_delivery = role in ('all', 'chat')
+    # 多台开发机共享业务库时，可只在本机关闭维护/调度任务，保留 API 和实时通知。
+    jobs_enabled = os.getenv('APP_BACKGROUND_JOBS_ENABLED', 'true').strip().lower() in {'1', 'true', 'yes', 'on'}
+    run_business_jobs = jobs_enabled and role in ('all', 'business')
+    run_chat_delivery = jobs_enabled and role in ('all', 'chat')
     stop = asyncio.Event()
     task = None
 

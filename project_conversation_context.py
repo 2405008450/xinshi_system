@@ -78,13 +78,14 @@ def service_content(module, project):
 
 def project_fields(module, project, db=None):
     values = [('客户单号/项目标识', text(getattr(project, 'customer_order_no', None))),
-              ('服务内容', service_content(module, project)), *sub_client_fields(project, db)]
+              ('项目子类型' if module == 'translation' else '服务内容', service_content(module, project)), *sub_client_fields(project, db)]
     return [(label, value) for label, value in values if value]
 
 
 def complete_chat_body(db, module, project, body):
     # 已在邮件正文中的字段保留一次；带入会话只补充未带出的字段。
     labels = {line.partition('：')[0].strip() for line in body.splitlines() if '：' in line}
+    if module == 'translation' and {'服务内容','项目类型'} & labels:labels.add('项目子类型')
     additions = [f'{label}：{value}' for label, value in project_fields(module, project, db) if label not in labels]
     if not additions:
         return body

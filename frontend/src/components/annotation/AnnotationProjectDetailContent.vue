@@ -18,7 +18,7 @@
         <el-descriptions-item label="语言地区"><InlineTextField :model-value="displayRow.languageRegion" :editable="editable" label="语言地区" :maxlength="255" :save-field="(value) => saveText('languageRegion', value)" @conflict="emit('conflict')" /></el-descriptions-item>
         <el-descriptions-item label="项目名称" :span="2">{{ textValue(displayRow.projectName) }}</el-descriptions-item>
         <el-descriptions-item label="内部协作角色" :span="2">{{ internalRolesText(displayRow) }}</el-descriptions-item>
-        <el-descriptions-item label="项目类型" :span="2">{{ projectTypesText(displayRow.projectTypes) }}</el-descriptions-item>
+        <el-descriptions-item label="项目子类型" :span="2">{{ projectTypesText(displayRow.projectTypes) }}</el-descriptions-item>
         <el-descriptions-item label="具体任务" :span="2"><InlineTextField :model-value="displayRow.taskDescription" :editable="editable" label="具体任务" multiline :save-field="(value) => saveText('taskDescription', value)" @conflict="emit('conflict')" /></el-descriptions-item>
         <el-descriptions-item label="语言方向" :span="2"><LanguageTalentReservePopover v-if="allowNestedDetails && displayRow.languageItems?.length" :language-items="displayRow.languageItems" /><span v-else>{{ textValue(displayRow.languageItemsDisplay || (displayRow.languageItems || []).map(item => item.display || item.sourceLanguageLabel).filter(Boolean).join('；')) }}</span></el-descriptions-item>
         <el-descriptions-item label="（潜在）需求量" :span="2"><InlineTextField :model-value="displayRow.potentialDemand" :editable="editable" label="（潜在）需求量" multiline :save-field="(value) => saveText('potentialDemand', value)" @conflict="emit('conflict')" /></el-descriptions-item>
@@ -28,7 +28,7 @@
         <el-descriptions-item label="子客户/联系人"><InlineTextField :model-value="displayRow.contactName" :display-value="displayRow.contactName || displayRow.subClientContact" :editable="editable" label="子客户/联系人" :maxlength="255" :save-field="(value) => saveText('contactName', value)" @conflict="emit('conflict')" /></el-descriptions-item>
         <el-descriptions-item label="客户单号/项目标识"><InlineTextField :model-value="displayRow.customerOrderNo" :editable="editable" label="客户单号/项目标识" :maxlength="150" :save-field="(value) => saveText('customerOrderNo', value)" @conflict="emit('conflict')" /></el-descriptions-item>
         <el-descriptions-item label="邮件主题预览" :span="2"><InlineTextField :model-value="displayRow.emailSubjectPreview" :editable="editable" label="邮件主题预览" multiline :maxlength="1000" :save-field="(value) => saveText('emailSubjectPreview', value)" @conflict="emit('conflict')" /></el-descriptions-item>
-        <el-descriptions-item label="客户单价" :span="2">
+        <el-descriptions-item label="客户单价（初步）" :span="2">
           <div v-if="displayRow.priceItems?.length" class="annotation-project-detail__list"><div v-for="item in displayRow.priceItems" :key="item.id">{{ item.display }}<span v-if="item.remarks">（{{ item.remarks }}）</span></div></div><span v-else>-</span>
         </el-descriptions-item>
         <el-descriptions-item label="标注人员安排" :span="2">

@@ -1,6 +1,6 @@
 <template>
   <el-popover trigger="click" placement="bottom-end" width="min(700px, calc(100vw - 32px))"
-    title="口译项目类型说明" :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { altAxis: true, tether: false, padding: 16 } }] }">
+    title="口译项目子类型说明" :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { altAxis: true, tether: false, padding: 16 } }] }">
     <template #reference><el-button link type="primary" size="small" @click.stop>类型说明</el-button></template>
     <div class="interpretation-type-help">
       <section class="interpretation-type-comparison">

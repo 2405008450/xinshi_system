@@ -161,7 +161,7 @@
           <DailyReportPanel v-if="!fieldWorkReport" :report-date="dailyReportDate" :annotation-project="reportAnnotationProject"
             @annotation-project-applied="clearReportProject" @update:report-date="dailyReportDate = $event" @status-change="onDailyReportStatus" />
         </el-tab-pane>
-        <el-tab-pane v-if="canViewReports && canReceiveReports" name="received-reports" label="查看工作报告" lazy><ReceivedWorkReports /></el-tab-pane>
+        <el-tab-pane v-if="canViewReports && canReceiveReports" name="received-reports" label="查看工作报告" lazy><ReceivedWorkReports :page-active="activeSection === 'received-reports'" /></el-tab-pane>
       </el-tabs>
     </div>
 

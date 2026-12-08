@@ -418,36 +418,14 @@
 
                   <el-row :gutter="16">
                     <el-col :xs="24" :md="12">
-                    <el-form-item label="服务内容" prop="serviceContent" data-field-key="serviceContent">
-                      <div class="service-content-field">
-                        <el-select
-                          v-model="serviceContentSelection"
-                          filterable
-                          allow-create
-                          default-first-option
-                          clearable
-                          placeholder="请选择服务内容"
-                        >
-                          <el-option
-                            v-for="item in serviceContentOptions"
-                            :key="item"
-                            :label="item"
-                            :value="item"
-                          />
-                        </el-select>
-                        <el-input
-                          v-if="customServiceContentOption"
-                          v-model="serviceContentCustomText"
-                          clearable
-                          maxlength="200"
-                          :placeholder="`请补充${customServiceContentOption}的具体内容`"
-                        />
-                      </div>
+                    <el-form-item label="项目子类型" prop="serviceContent" data-dialog-field-search-aliases="服务内容 项目类型" data-field-key="serviceContent">
+                      <TranslationServiceContentSelect v-model="form.serviceContent" />
+                      <TranslationProjectTypeHint />
                     <OrderFieldHint :order="form" field="serviceContent" /></el-form-item>
                     </el-col>
                     <el-col :xs="24" :md="12">
                       <el-form-item label="翻译方向" prop="languagePair" data-field-key="languagePair">
-                        <div class="language-pair-history-row"><LanguagePairSelect v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。服务内容中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
+                        <div class="language-pair-history-row"><LanguagePairSelect v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。项目子类型中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
                       <OrderFieldHint :order="form" field="languagePair" /></el-form-item>
                     </el-col>
                   </el-row>
@@ -851,7 +829,7 @@
         <el-button v-if="canWriteProjects && !form.id" :loading="submitLoading && syncAfterSave" :disabled="submitLoading" @click="saveAndOpenAiSync">保存并同步到 AI 平台</el-button>
         <el-button v-if="canWriteProjects" type="primary" :loading="submitLoading && submitAction === 'save'" :disabled="submitLoading" @click="handleSubmit(false)">保存</el-button>
         <el-button v-if="canWriteProjects" :loading="submitLoading && submitAction === 'mail'" :disabled="submitLoading" @click="handleSubmit(true)">保存并发送邮件{{ deliveryMailCount ? `（${deliveryMailCount}次）` : '' }}</el-button>
-        <el-tooltip v-if="projectDialogTab === 'parentchildren'" content="须完成本页其余必填项：项目名称、客户全称与简称、联系人、服务内容、翻译方向、客户类型、对账单选项、接单与交稿时间、原文路径、专业及特殊要求（无要求填“无”）。仅可跳过子订单工作量统计与汇总。" placement="top">
+        <el-tooltip v-if="projectDialogTab === 'parentchildren'" content="须完成本页其余必填项：项目名称、客户全称与简称、联系人、项目子类型、翻译方向、客户类型、对账单选项、接单与交稿时间、原文路径、专业及特殊要求（无要求填“无”）。仅可跳过子订单工作量统计与汇总。" placement="top">
           <span class="emergency-notice-hint">预告知：其余必填项须完成，可跳过工作量统计与汇总</span>
         </el-tooltip>
         <ConversationAudiencePicker v-model="chatAudience" :disabled="submitLoading" />
@@ -1006,7 +984,9 @@ import { useFilterSession } from '@/composables/useFilterSession'
 
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
+import { TRANSLATION_SERVICE_CONTENT_OPTIONS } from '@/utils/translationServiceContent'
+import TranslationServiceContentSelect from './components/TranslationServiceContentSelect.vue'
+import TranslationProjectTypeHint from './components/TranslationProjectTypeHint.vue'
 import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
 import TranslationProjectProgressDialog from '@/components/common/TranslationProjectProgressDialog.vue'
 import { listResultTicket } from '@/utils/listResultCache'
@@ -1236,23 +1216,7 @@ const projectBasicExpandedSections = ref(['project', 'business', 'execution'])
 const subOrderDialogTab = ref('basic')
 const projectStatusOptions = getProjectStatusOptions('translation')
 const priorityOptions = ['低', '中', '高', '紧急']
-const serviceContentOptions = [
-  '翻译',
-  ...TRANSLATION_SERVICE_TASKS,
-  'Word排版',
-  'PPT排版',
-  'InDesign排版',
-  'CorelDRAW排版',
-  'Illustrator排版',
-  'CAD排版',
-  '翻译+InDesign排版',
-  '翻译+CorelDRAW排版',
-  '翻译+Illustrator排版',
-  '翻译+CAD排版',
-  '其他排版',
-  '翻译+其他排版',
-]
-const customServiceContentOptions = ['其他排版', '翻译+其他排版']
+const serviceContentOptions = TRANSLATION_SERVICE_CONTENT_OPTIONS
 const projectRoleFieldConfigs = [
   { roleCode: 'project_specialist', label: '项目专员', formKey: 'projectSpecialistId', fieldKey: 'projectSpecialistId' },
   { roleCode: 'project_assistant', label: '项目助理', formKey: 'projectAssistantId', fieldKey: 'projectAssistantId' },
@@ -1429,7 +1393,7 @@ const advancedVisible = ref(false)
 const translationFilterFields = [
   { key: 'orderNo', label: '订单号', type: 'text' },
   { key: 'sourceFileName', label: '项目名称', type: 'text' },
-  { key: 'serviceContent', label: '服务内容', type: 'select', options: serviceContentOptions },
+  { key: 'serviceContent', label: '项目子类型', type: 'select', options: serviceContentOptions },
   { key: 'taskType', label: '任务类型', type: 'select', options: taskTypeOptions },
   { key: 'clientShortName', label: '客户简称', type: 'text' },
   { key: 'clientName', label: '客户全称', type: 'text' },
@@ -1684,27 +1648,6 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
     form.subjectPrefix = extractTranslationSubjectPrefix(form.emailSubjectPreview, translationMailSource())
   },
 })
-const customServiceContentOption = computed(() => customServiceContentOptions.find((option) => (
-  form.serviceContent === option
-  || form.serviceContent?.startsWith(`${option}：`)
-  || form.serviceContent?.startsWith(`${option}:`)
-)) || '')
-const serviceContentSelection = computed({
-  get: () => customServiceContentOption.value || form.serviceContent,
-  set: (value) => { form.serviceContent = value || '' },
-})
-const serviceContentCustomText = computed({
-  get: () => {
-    const option = customServiceContentOption.value
-    if (!option || form.serviceContent === option) return ''
-    return form.serviceContent.slice(option.length).replace(/^[：:]\s*/, '')
-  },
-  set: (value) => {
-    const option = customServiceContentOption.value
-    if (!option) return
-    form.serviceContent = value ? `${option}：${value}` : option
-  },
-})
 const showManagerContactInput = computed(() => !form.clientId && Boolean(form.clientShortName?.trim()))
 const subOrderForm = reactive(createEmptySubOrderForm())
 const requiredTextValidator = (message) => (_rule, value, callback) => {
@@ -1732,7 +1675,7 @@ const rules = {
   clientName: [{ required: true, validator: requiredTextValidator('请输入客户全称'), trigger: ['blur', 'change'] }],
   subClientName: [],
   clientShortName: [{ required: true, validator: requiredTextValidator('请在 新咨询管理/客户管理 先输入客户名称，再选择已有客户'), trigger: ['blur', 'change'] }],
-  serviceContent: [{ required: true, validator: requiredTextValidator('请选择或输入服务内容'), trigger: ['blur', 'change'] }],
+  serviceContent: [{ required: true, validator: requiredTextValidator('请选择或输入项目子类型'), trigger: ['blur', 'change'] }, { max: 255, message: '项目子类型合计不能超过255个字符', trigger: ['blur', 'change'] }],
   customerType: [{ required: true, message: '请选择客户类型', trigger: 'change' }],
   statementRequired: [{ required: true, type: 'boolean', message: '请选择是否需对账单', trigger: 'change' }],
   originalStoragePath: [{ required: canReadProjectFiles && canWriteProjectFiles, validator: (_rule,value,done) => { if(canReadProjectFiles && canWriteProjectFiles && !String(value||'').trim())return done(new Error('请填写原文路径'));done() }, trigger: ['blur','change'] }],
@@ -3173,9 +3116,6 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
 }
 .editor-tabs :deep(.el-tabs__content) { padding-top: 8px; }
 .form-section { padding: 4px 2px 12px; }
-.service-content-field { display: flex; width: 100%; gap: 12px; }
-.service-content-field > .el-select { flex: 1; min-width: 0; }
-.service-content-field > .el-input { flex: 1; min-width: 0; }
 .project-key-fields { margin-bottom: 16px; padding: 18px 16px 4px; border: 1px solid var(--el-color-primary-light-7); border-radius: 10px; background: var(--el-color-primary-light-9); }
 .project-key-fields__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
 .project-key-fields__header h3 { margin: 0; color: var(--el-text-color-primary); font-size: 16px; line-height: 1.5; }
@@ -3229,8 +3169,6 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
 .index-cell { display: inline-flex; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 4px; min-height: 20px; line-height: 20px; white-space: nowrap; }
 
 @media (max-width: 768px) {
-  .service-content-field { flex-direction: column; }
-  .service-content-field > .el-select { flex-basis: auto; width: 100%; }
 
   .search-form :deep(.el-form-item),
   .search-form :deep(.el-form-item__content),

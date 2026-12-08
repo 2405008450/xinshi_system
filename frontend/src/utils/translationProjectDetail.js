@@ -41,7 +41,7 @@ export const translationProjectDetailItems = [
   { label: '订单号', key: 'orderNo' },
   { label: '项目名称', key: 'sourceFileName', span: 2, editable: true, required: true, maxlength: 255 },
   { label: '邮件主题预览', key: 'emailSubjectPreview', span: 2, editable: true, multiline: true },
-  { label: '服务内容', key: 'serviceContent', span: 2, editable: true, maxlength: 255 },
+  { label: '项目子类型', key: 'serviceContent', span: 2, editable: true, maxlength: 255 },
   { label: '任务类型', key: 'taskType', editable: true, maxlength: 50 },
   { label: '来源咨询 ID', key: 'consultationId' },
   { label: '客户全称', key: 'clientName' },

@@ -14,7 +14,7 @@ export function hasOvertimeContent(row){
 export function meaningfulRates(rows){return (rows||[]).filter(hasRateContent)}
 export function groupRates(rows=[]){
  const groups=new Map()
- rows.forEach((rate,index)=>{const key=rate.direction||'';if(!groups.has(key))groups.set(key,{key,direction:key,rows:[]});groups.get(key).rows.push({rate,index})})
+ rows.forEach((rate,index)=>{const direction=rate.direction||'';const key=rate.project_subtype?JSON.stringify([direction,rate.project_subtype]):direction;if(!groups.has(key))groups.set(key,{key,direction,rows:[]});groups.get(key).rows.push({rate,index})})
  return [...groups.values()]
 }
 export function hasMultiplePricedRateGroups(rows=[]) {

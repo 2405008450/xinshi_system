@@ -1,7 +1,8 @@
 <template>
  <div class="translation-chat-heading">
-  <div class="translation-chat-heading__title"><ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/><strong :title="data.project_name||''">{{data.project_name|| (loading?'加载中…':'—')}}</strong></div>
+  <div class="translation-chat-heading__title"><ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/><strong :title="headingTitle">{{headingTitle|| (loading?'加载中…':'—')}}</strong></div>
   <div class="translation-chat-heading__meta">
+   <span class="translation-chat-heading__service">项目子类型：{{serviceContent}}</span>
    <ChatTranslationDirections :value="data.language_pair || ''" />
    <time :title="'客户交稿时间：'+deadline">{{deadline}}</time>
    <el-button v-if="error" link type="danger" @click="load">加载失败，重试</el-button>
@@ -15,9 +16,16 @@ import ChatProjectFields from './ChatProjectFields.vue'
 import {loadChatProjectContext} from '@/utils/chatProjectContext'
 import {formatBusinessDateTimeMinute} from '@/utils/dateTime'
 import ChatTranslationDirections from './ChatTranslationDirections.vue'
+import {translationChatTitle} from '@/utils/translationChatIdentity'
+import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
 const props=defineProps({projectId:String,orderNo:String,active:{type:Boolean,default:true}})
 const data=ref({}),loading=ref(false),error=ref(false)
+const headingTitle=computed(()=>translationChatTitle({clientShortName:data.value.client_short_name,clientName:data.value.client_name,subClientShortName:data.value.sub_client_short_name,projectName:data.value.project_name}))
 const deadline=computed(()=>data.value.deadline?formatBusinessDateTimeMinute(data.value.deadline):'—')
+const serviceContent=computed(()=>{
+ const {selected,customText}=parseTranslationServiceContent(data.value.service_content)
+ return selected.map(value=>value==='其他排版'&&customText?`${value}：${customText}`:value).join('、')||'—'
+})
 let version=0,timer,activation
 async function load(){
  if(!props.active||!props.projectId)return
@@ -33,3 +41,4 @@ onBeforeUnmount(()=>{version++;clearTimeout(activation);clearInterval(timer)})
 .translation-chat-heading{min-width:0;display:flex;flex-direction:column;gap:6px;user-select:text;cursor:text}.translation-chat-heading__title{display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:nowrap;font-size:14px;font-weight:700;line-height:24px}.translation-chat-heading__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit}.translation-chat-heading__title :deep(.chat-project-fields-entry){font:inherit!important;line-height:24px;height:auto;min-height:24px;color:inherit;padding:0}.translation-chat-heading__meta{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:12px;line-height:22px;color:#475569}.translation-chat-heading__direction{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.translation-chat-heading__meta time{white-space:nowrap}.translation-chat-heading__meta .el-button{padding:0;margin:0;height:auto;min-height:22px;font-size:12px}
 </style>
 <style>.translation-chat-directions{max-width:calc(100vw - 32px);box-sizing:border-box}.translation-chat-directions ul{max-height:320px;overflow:auto;margin:0;padding-left:20px;line-height:1.8;overflow-wrap:anywhere}</style>
+<style scoped>.translation-chat-heading__service{max-width:100%;overflow-wrap:anywhere;white-space:normal}</style>

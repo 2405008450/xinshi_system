@@ -3,12 +3,13 @@
   <el-button class="add-combination-rate" :disabled="!canAddGroup" @click="addGroup"><strong>添加组合单价</strong></el-button>
   <slot name="hint"/>
   <section v-for="(group,groupIndex) in groups" :key="group.key" class="combination-rate-group" data-dialog-field-search-group :data-dialog-field-search-group-title="groupTitle(groupIndex)">
+   <el-form-item v-if="bindProjectSubtype" label="项目子类型" :prop="`${prefix}.${group.rows[0].index}.project_subtype`"><el-select :model-value="group.rows[0].rate.project_subtype" clearable placeholder="选择项目子类型" @change="value=>group.rows.forEach(({rate})=>rate.project_subtype=value||null)"><el-option v-for="kind in subtypeOptions" :key="kind.value" :label="kind.label" :value="kind.value"/></el-select></el-form-item>
    <h3 class="combination-rate-title">{{groupTitle(groupIndex)}}</h3>
    <div v-for="({rate,index},lineIndex) in group.rows" :key="index" class="combination-unit-row">
     <div class="combination-direction-prices">
      <el-form-item v-if="lineIndex===0" label="口译方向" :prop="`${prefix}.${index}.direction`" :rules="[{required:hasRateContent(rate),message:'请选择口译方向',trigger:'change'}]">
       <LanguagePairSelect v-if="referenceOnly" :model-value="group.direction.replace(/\s*↔\s*/g,'→')" single :show-hint="false" @update:model-value="changeDirection(group,$event.replace(/→/g,' ↔ '))"/>
-      <el-select v-else :model-value="group.direction" placeholder="请选择新组合的口译方向" @update:model-value="changeDirection(group,$event)"><el-option v-for="item in directions" :key="item.label" :label="item.label" :value="item.label" :disabled="groups.some(other=>other!==group&&other.direction===item.label)"/></el-select>
+      <el-select v-else :model-value="group.direction" placeholder="请选择新组合的口译方向" @update:model-value="changeDirection(group,$event)"><el-option v-for="item in directions" :key="item.label" :label="item.label" :value="item.label" :disabled="groups.some(other=>other!==group&&other.direction===item.label&&other.rows[0].rate.project_subtype===group.rows[0].rate.project_subtype)"/></el-select>
      </el-form-item>
      <div v-else class="same-direction">同方向单价 {{lineIndex+1}}</div>
      <el-form-item label="不含税单价" :prop="`${prefix}.${index}.taxPrices.unitPriceExclTax`" ><el-input-number v-model="rate.taxPrices.unitPriceExclTax" :min="0" :precision="6" :controls="false" placeholder="填写不含税单价" @update:model-value="priceChanged(rate)"/></el-form-item>
@@ -23,7 +24,7 @@
     </div>
    </div>
    <InterpretationRateTotals v-if="!referenceOnly" class="combination-subtotals" :rows="group.rows.map(item=>item.rate)" title="小计" :adjustments="group.rows[0].rate.group_adjustments||[]" :totals="basis=>rateGroupTotals(group.rows.map(item=>item.rate),basis,false)" @update:adjustments="group.rows[0].rate.group_adjustments=$event"/>
-   <el-button plain @click="add(group.direction)">新增不同单位单价</el-button>
+   <el-button plain @click="add(group.direction,group.rows[0].rate.project_subtype)">新增不同单位单价</el-button>
   </section>
   <small v-if="!canAddGroup&&groups.length">请先选定新组合的方向；同一方向请使用“新增不同单位单价”。</small>
   <section v-if="!referenceOnly&&hasMultiplePricedRateGroups(rows)" class="combination-grand-total-card" data-dialog-field-search-group data-dialog-field-search-group-title="不同组合单价合计">
@@ -34,23 +35,25 @@
 </template>
 <script setup>
 import {computed} from 'vue'
+import {projectTypeOptions as interpretationProjectTypeOptions} from '@/utils/interpretationProjectDetail'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import InterpretationRateTotals from './InterpretationRateTotals.vue'
 import {taxPriceForm} from '@/utils/taxPrices'
 import {interpretationUnits as units,interpretationCurrencies as currencies} from '@/utils/interpretationCustomerFinance'
 import {groupRates,rateGroupTotals,combinedRateTotals,hasRateContent,hasMultiplePricedRateGroups} from '@/utils/interpretationRateGroups'
-const props=defineProps({modelValue:{type:Array,default:()=>[]},directions:{type:Array,default:()=>[]},referenceOnly:Boolean,prefix:{type:String,default:'rates'},defaultUnit:{type:String,default:'天'}})
+const props=defineProps({modelValue:{type:Array,default:()=>[]},directions:{type:Array,default:()=>[]},referenceOnly:Boolean,bindProjectSubtype:Boolean,projectTypes:{type:Array,default:()=>[]},prefix:{type:String,default:'rates'},defaultUnit:{type:String,default:'天'}})
 const emit=defineEmits(['update:modelValue'])
 const rows=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
+const subtypeOptions=computed(()=>props.projectTypes.length?interpretationProjectTypeOptions.filter(kind=>props.projectTypes.includes(kind.value)):interpretationProjectTypeOptions)
 const groups=computed(()=>groupRates(rows.value))
 const groupTitle=index=>groups.value.length===1?'组合单价':'组合单价'+(index+1)
-const canAddGroup=computed(()=>!groups.value.some(group=>!group.direction)&&(props.referenceOnly||props.directions.some(direction=>!groups.value.some(group=>group.direction===direction.label))))
+const canAddGroup=computed(()=>!groups.value.some(group=>!group.direction)&&(props.referenceOnly||props.directions.length>0))
 function clearOverride(rate){rate.taxPrices={...rate.taxPrices,totalExclTax:undefined,totalInclTax:undefined}}
 function priceChanged(rate){rate.amount=rate.taxPrices.unitPriceExclTax??rate.taxPrices.unitPriceInclTax;clearOverride(rate)}
 function unitChanged(rate){rate.hours=rate.unit==='天'?8:rate.unit==='半天'?3:null;if(rate.unit!=='天')rate.includes_lunch=false}
-function add(direction){const used=rows.value.filter(row=>row.direction===direction).map(row=>row.unit),unit=[props.defaultUnit,...units].find(value=>!used.includes(value))||props.defaultUnit;rows.value.push({direction,amount:undefined,currency:'CNY',taxPrices:taxPriceForm(),unit,quantity:1,hours:unit==='天'?8:unit==='半天'?3:null,includes_lunch:false})}
+function add(direction,subtype){const used=rows.value.filter(row=>row.direction===direction).map(row=>row.unit),unit=[props.defaultUnit,...units].find(value=>!used.includes(value))||props.defaultUnit;rows.value.push({direction,...(props.bindProjectSubtype?{project_subtype:subtype||(props.projectTypes.length===1?props.projectTypes[0]:null)}:{}),amount:undefined,currency:'CNY',taxPrices:taxPriceForm(),unit,quantity:1,hours:unit==='天'?8:unit==='半天'?3:null,includes_lunch:false})}
 function addGroup(){const unused=props.directions.filter(item=>!groups.value.some(group=>group.direction===item.label));add(!groups.value.length&&unused.length===1?unused[0].label:'')}
-function changeDirection(group,value){if(groups.value.some(other=>other!==group&&other.direction===value))return;group.rows.forEach(({rate})=>rate.direction=value)}
+function changeDirection(group,value){if(groups.value.some(other=>other!==group&&other.direction===value&&other.rows[0].rate.project_subtype===group.rows[0].rate.project_subtype))return;group.rows.forEach(({rate})=>rate.direction=value)}
 function remove(group,index){const first=rows.value[0],groupFirst=group.rows[0].rate;rows.value.splice(index,1);if(rows.value.length&&first!==rows.value[0]&&first.combined_adjustments)rows.value[0].combined_adjustments=first.combined_adjustments;const remaining=rows.value.find(row=>row.direction===group.direction);if(remaining&&groupFirst!==remaining&&groupFirst.group_adjustments)remaining.group_adjustments=groupFirst.group_adjustments}
 </script>
 <style scoped>

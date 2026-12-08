@@ -37,7 +37,7 @@ const fields=computed(()=>{
     ['子客户/联系人',row.contact_name],['客户单号/标识',row.customer_order_no],['客户经理',person(row.customer_service_id)],['销售人员',person(row.sales_person_id)],['跟进人',person(row.follow_up_person_id)],
     ['处理方式',row.handling_method],['跟进次数',row.follow_up_count??0],['跟进时间',date(row.follow_up_time)],['跟进状态',row.follow_up_status,true],
     ['咨询描述',row.consultation_description,true],['跟进备注',row.follow_up_remarks,true],['备注',row.remarks,true],
-    ...Object.entries({service_content:'服务内容',file_type_secondary:'文本类型',project_contract_type:'合同类型',language_pair:'翻译方向',original_storage_path:'原文路径',customer_requirement_professional:'客户专业要求',customer_requirement_special:'客户特殊要求'}).filter(([key])=>intake[key]).map(([key,label])=>[label,intake[key],true]),
+    ...Object.entries({service_content:'项目子类型',file_type_secondary:'文本类型',project_contract_type:'合同类型',language_pair:'翻译方向',original_storage_path:'原文路径',customer_requirement_professional:'客户专业要求',customer_requirement_special:'客户特殊要求'}).filter(([key])=>intake[key]).map(([key,label])=>[label,intake[key],true]),
     ['创建时间',date(row.created_at)],['更新时间',date(row.updated_at)],
   ].map(([label,value,wide])=>({label,value:value===''?'-':value,wide}))
 })

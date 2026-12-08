@@ -74,3 +74,21 @@ def test_deadline_uses_conversation_scope_and_utc8(environment,monkeypatch):
     assert result['language_pair']=='英语→中文；日语→中文'
     monkeypatch.setattr(chat_project_views,'work_report_context',lambda *_:{'project':None})
     assert conversation_deadline_context('discussion',uuid4(),db,user)=={'applicable':False}
+
+
+def test_translation_heading_loads_parent_and_subclient_short_names(environment, monkeypatch):
+    from models import Client, SubClient, TranslationProject
+    from routers.chat_sessions import conversation_deadline_context
+    import chat_project_views
+    db, (user, *_) = environment
+    client = Client(id=uuid4(), client_code='C-HEADER', client_name='母客户全称', client_short_name='母客户')
+    sub = SubClient(id=uuid4(), parent_client_id=client.id, sub_client_code='SC-HEADER', client_name='子客户全称', client_short_name='子客户')
+    row = TranslationProject(id=uuid4(), order_no='TP-HEADER', project_name='标题测试', client_id=client.id, sub_client_id=sub.id)
+    db.add_all([client, sub, row]); db.commit()
+    monkeypatch.setattr(chat_project_views, 'work_report_context', lambda *_: {'project': {'type': 'translation', 'id': str(row.id)}})
+    for kind in ['translation', 'discussion']:
+        result = conversation_deadline_context(kind, row.id, db, user)
+        assert result['client_short_name'] == '母客户'
+        assert result['sub_client_short_name'] == '子客户'
+    row.sub_client_id = None; db.commit(); db.expire(row, ['sub_client'])
+    assert conversation_deadline_context('translation', row.id, db, user)['sub_client_short_name'] is None

@@ -197,6 +197,27 @@ def test_multi_day_reports_stay_together_by_department_person_then_date_across_p
     assert len({item['id'] for item in items})==5
 
 
+def test_multiday_report_page_bounds_database_reads(environment):
+    from sqlalchemy import event
+    db,(owner,viewer,sender)=environment
+    configure_user(db,owner)
+    access.save_rule(db,owner,access.AccessRuleWrite(name='分页查询预算',viewer_ids=[viewer.id],sender_ids=[sender.id]))
+    for day in range(1,21):
+        report(db,sender,date(2026,11,day))
+    db.expire_all()
+    reads=[]
+    def record(_conn,_cursor,statement,_params,_context,_many):
+        if statement.lstrip().upper().startswith('SELECT'):
+            reads.append(statement)
+    event.listen(db.bind,'before_cursor_execute',record)
+    try:
+        result=access.received_reports(db,viewer,None,None,None,1,20)
+    finally:
+        event.remove(db.bind,'before_cursor_execute',record)
+    assert result['total']==20 and len(result['items'])==20
+    assert len(reads)<=45, f'20天报告不应逐日重新查询全部班次配置，实际执行 {len(reads)} 条 SELECT'
+
+
 def test_finalized_reports_only_and_revoke_detail_access(environment):
     db,(owner,viewer,sender)=environment
     configure_user(db,owner)
