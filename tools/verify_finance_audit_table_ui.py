@@ -66,7 +66,7 @@ createApp({setup(){const clicked=ref('');return()=>h('div',[h('output',{id:'clic
             assert '客户简称' in headers[1] and '子客户' in headers[2] and '计价/结算' in headers[3],headers
             assert not any('订单号' in text for text in headers)
             assert not any('账单月份' in text or '填写情况' in text for text in headers)
-            assert next(i for i,text in enumerate(headers) if '金额／项目计费金额' in text)<next(i for i,text in enumerate(headers) if text.strip()=='付款状态')
+            assert next(i for i,text in enumerate(headers) if '总价/项目计费金额' in text)<next(i for i,text in enumerate(headers) if text.strip()=='付款状态')
             stats=page.locator('.ledger-audit-summary');assert not stats.evaluate('el=>el.open')
             assert stats.bounding_box()['y']>table.bounding_box()['y']
             search=page.locator('.payment-overview-search input' if module=='translation' else '.business-ledger-search input')
@@ -99,11 +99,11 @@ createApp({setup(){const clicked=ref('');return()=>h('div',[h('output',{id:'clic
             page.get_by_role('button',name='字段设置',exact=True).click();settings=page.locator('.table-column-settings-popover:visible')
             settings.locator('label').filter(has_text='账单月份／账期').click();settings.locator('label').filter(has_text='填写情况').click()
             settings.screenshot(path=str(ROOT/f'frontend/public/help/20261205/audit-fields-{module}.png'))
-            handle=settings.get_by_role('button',name='拖动排序：金额／项目计费金额',exact=True);handle.focus();handle.press('ArrowUp')
+            handle=settings.get_by_role('button',name='拖动排序：总价/项目计费金额',exact=True);handle.focus();handle.press('ArrowUp')
             page.keyboard.press('Escape');page.locator('body').click(position={'x':5,'y':5})
             expect(table.get_by_role('columnheader',name=re.compile('账单月份／账期'))).to_be_visible()
             page.reload();expect(table.get_by_role('columnheader',name=re.compile('填写情况'))).to_be_visible()
-            headers=table.locator('thead th').all_text_contents();assert next(i for i,text in enumerate(headers) if '金额／项目计费金额' in text)<next(i for i,text in enumerate(headers) if '对账单/合并/项目' in text)
+            headers=table.locator('thead th').all_text_contents();assert next(i for i,text in enumerate(headers) if '总价/项目计费金额' in text)<next(i for i,text in enumerate(headers) if '对账单/合并/项目' in text)
             table.get_by_role('button',name='子客户筛选',exact=True).click();panel=page.locator('.el-popover:visible').last
             panel.get_by_role('textbox').fill('子客户B');panel.get_by_role('button',name='确定',exact=True).click()
             expect(table.get_by_role('button',name='项目individual',exact=True)).to_have_count(0)

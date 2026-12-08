@@ -9,10 +9,14 @@ def project(row):
     first=row.get('first_billing_period') or {'month':row.get('billing_month'),'number':None}
     return {key:row.get(key) for key in (
         'id','order_no','project_name','client_id','client_short_name','client_name','sub_client_id',
-        'sub_client_short_name','sub_client_name','client_manager','client_manager_name',
-        'billing_month','first_billing_period','second_billing_period','statement_status',
+        'sub_client_short_name','sub_client_name','client_manager','client_manager_name','client_primary_manager_names',
+        'invoice_required','invoice_status','invoice_proofs','invoice_customer_sent',
+        'billing_month','first_billing_period','second_billing_period','statement_status','project_status',
     )} | dict(first_billing_period=first,client_short_name=row.get('parent_client_short_name') or row.get('client_short_name'),
              payment_method=row.get('payment_method') or row.get('settlement_mode') or setting.get('payment_method') or 'individual',
+             invoice_required=row.get('invoice_required',setting.get('invoice_required')),
+             invoice_status=row.get('invoice_status') or (row.get('invoice') or (row.get('payload') or {}).get('invoice') or {}).get('invoice_status','unissued'),
+             invoice_proofs=row.get('invoice_proofs') or (row.get('invoice') or (row.get('payload') or {}).get('invoice') or {}).get('proofs',''),
              pricing_mode=row.get('pricing_mode') or setting.get('pricing_mode') or 'metric',
              statement_required=bool(row.get('statement_required') or row.get('has_statement_required_orders') or setting.get('statement_required')),
              billing_totals=row.get('billing_totals') or {},
@@ -28,7 +32,7 @@ def attach(units, rows, db=None):
         from project_billing_periods import order_month
         from sqlalchemy import func
         query=db.query(TranslationProject.id,TranslationProject.order_no,TranslationProject.project_name,
-                       TranslationProject.sub_client_id,SubClient.client_short_name.label('sub_client_short_name'),
+                       TranslationProject.sub_client_id,TranslationProject.client_manager,SubClient.client_short_name.label('sub_client_short_name'),
                        func.coalesce(TranslationProject.client_id,SubClient.parent_client_id).label('client_id'),
                        Client.client_short_name).outerjoin(SubClient,SubClient.id==TranslationProject.sub_client_id).outerjoin(
                            Client,Client.id==func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)).filter(TranslationProject.id.in_([UUID(uid) for uid in missing]))
@@ -36,6 +40,9 @@ def attach(units, rows, db=None):
             value=dict(row._mapping);value.update(id=str(row.id),client_id=str(row.client_id) if row.client_id else None,
                 sub_client_id=str(row.sub_client_id) if row.sub_client_id else None,first_billing_period={'month':order_month(row.order_no),'number':None})
             by_id[str(row.id)]=project(value)
+    if db is not None:
+        from client_primary_managers import attach_finance_manager_roles
+        attach_finance_manager_roles(db,list(by_id.values()))
     for unit in units:
         members=[by_id[str(uid)] for uid in unit.get('ledger_root_ids',[]) if str(uid) in by_id]
         unit['audit_projects']=members
@@ -113,7 +120,7 @@ def filter_units(units, raw_filters='{}', sort=''):
             amount=' '.join(money(unit.get(key)) for key in ('ledger_amounts','totals_excl_tax','totals_incl_tax')),
             paymentStatus=unit.get('ledger_payment_label') or unit.get('payment_status',''),
             received=money(unit.get('ledger_received_totals')),difference=money(unit.get('ledger_payment_difference')),
-            manager=' '.join(row.get('client_manager') or row.get('client_manager_name') or '' for row in projects),
+            manager=' '.join(name for row in projects for name in row.get('client_primary_manager_names',[])),
             period=' '.join((row.get('second_billing_period') or row.get('first_billing_period') or {}).get('month','') for row in projects),
             filled='工作量：'+('已填' if all(row['word_count_filled'] for row in projects) else '未填')+' 单价：'+('已填' if all(row['unit_price_filled'] for row in projects) else '未填'),
             rebate=str(unit.get('ledger_rebate') or ''),notes=' '.join(str(row.get('explanation') or '')+' '+str(row.get('customer_explanation') or '') for row in unit.get('ledger_notes',[])),

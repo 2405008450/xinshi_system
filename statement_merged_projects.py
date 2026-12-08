@@ -23,6 +23,7 @@ class MergedProjects(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
+    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
 
 def prepare(db,user,data,*,group_directions=True):
     from statement_project_preview import build
@@ -43,7 +44,7 @@ def prepare(db,user,data,*,group_directions=True):
     owners={row.id:row for row in [*roots,*children]}
     if set(owners)!=orders:raise HTTPException(422,'所选项目已变化，请重新加载')
     root_ids={row.id if isinstance(row,TranslationProject) else row.parent_project_id for row in owners.values()}
-    scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager)
+    scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager,data.manager_basis)
     allowed={row.id for row in project_query(db,None,scope).filter(TranslationProject.id.in_(root_ids)).all()} if root_ids else set()
     if allowed!=root_ids:raise HTTPException(422,'所选项目已不属于当前客户经理筛选范围，请重新加载')
     selected={uid:[] for uid in ids}

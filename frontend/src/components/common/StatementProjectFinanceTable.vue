@@ -1,7 +1,7 @@
 <template>
   <div class="statement-project-finance">
     <div class="statement-tree-actions"><span>已选 {{selectedCount}} 项；未勾选时使用全部筛选结果。</span><TableColumnSettings v-model="selectedKeys" :settings-key="module+'-statement-project-finance'" :columns="columns" @reset="resetColumns"/><el-button v-if="module!=='interpretation'" :type="expanded?'primary':undefined" :plain="expanded" :aria-pressed="expanded" @click="toggleExpand">{{expanded?'折叠子订单／子编号':'展开子订单／子编号'}}</el-button></div>
-    <el-table ref="table" data-manual-tree-tools="true" :data="roots" row-key="id" border max-height="440"  @selection-change="selection">
+    <el-table data-native-table-scroll scrollbar-always-on ref="table" data-manual-tree-tools="true" :data="roots" row-key="id" border max-height="440"  @selection-change="selection">
       <el-table-column type="selection" width="44" :selectable="row=>!row.billed_by_parent"/>
       <el-table-column label="序号／账期" width="210"><template #default="{row,$index}"><span>{{$index+1}}</span><el-button v-if="row.children?.length" link @click="table?.toggleRowExpansion(row)">子订单 {{descendants(row)}}</el-button><ProjectBillingPeriods :value="row" :module="module" :editable="canWrite&&!row.billed_by_parent" @saved="emit('saved')"/></template></el-table-column>
       <el-table-column prop="order_no" v-if="isVisible('order_no')" label="订单号" min-width="170" sortable/>

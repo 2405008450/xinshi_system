@@ -1,5 +1,5 @@
 import { defineComponent, h, Text, cloneVNode } from 'vue'
-import { ElTableColumn, ElDescriptions, ElDescriptionsItem } from 'element-plus'
+import { ElTable, ElTableColumn, ElDescriptions, ElDescriptionsItem } from 'element-plus'
 import ScreenshotText from './ScreenshotText.vue'
 import { screenshotIds } from '@/utils/screenshotReferences'
 import ClientManagementLink from './ClientManagementLink.vue'
@@ -8,6 +8,9 @@ import { isCopyableBusinessField } from '@/utils/fieldCopy'
 
 const fieldValue = (row, prop) => String(prop || '').split('.').reduce((value, key) => value?.[key], row)
 const subClientField = (label, prop) => label === '子客户简称' || /^sub_?client/i.test(prop || '')
+
+// 首次展开后保留组件和输入；未展开过的行由列插槽挡住，不挂载明细。
+ElTable.props.preserveExpandedContent={type:Boolean,default:true}
 
 function descriptionText(nodes) {
   return nodes.map(node => {
@@ -50,6 +53,7 @@ function renderNodes(nodes) {
 export const ScreenshotTableColumn=defineComponent({
   inheritAttrs:false,
   setup(_, {attrs,slots}) {
+    const visitedRows=new WeakSet()
     return ()=>{
       const { 'show-sub-client': showSubClient, ...columnAttrs } = attrs
       if(isCopyableBusinessField(attrs.label,attrs.prop)){
@@ -58,6 +62,10 @@ export const ScreenshotTableColumn=defineComponent({
       return h(ElTableColumn,columnAttrs,{
         ...slots,
         ...(slots.default || attrs.prop || isClientShortName(attrs.label) ? {default:scope=>{
+          if(attrs.type==='expand'){
+            if(scope.expanded)visitedRows.add(scope.row)
+            if(!visitedRows.has(scope.row))return []
+          }
           const value = fieldValue(scope.row, attrs.prop)
           if (isClientShortName(attrs.label, attrs.prop)) {
             const name = value ?? scope.row.clientShortName ?? scope.row.client_short_name ?? scope.row.shortName

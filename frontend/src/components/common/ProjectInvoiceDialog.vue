@@ -10,7 +10,6 @@
       </DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
-      <ProjectBillingPeriods v-if="!requestId&&context.projectId" :value="display" :project-id="String(context.projectId)" :editable="!readonly&&canWrite" :version="display.version" @saved="load"/>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <CustomerInvoiceProfile v-if="info.clientId && !requestId && !compactOrder"
         :client-id="info.clientId" :sub-client-id="info.subClientId" :can-write="canWriteClient" collapsible default-collapsed />

@@ -8,7 +8,7 @@ import {paymentStatusLabels} from './paymentConfirmation.js'
 export const financeAuditColumns = [
   {key:'manager',label:'客户经理',width:130},{key:'customer',label:'客户简称',width:170},{key:'subClient',label:'子客户',width:170},
   {key:'pricing',label:'计价/结算',width:200},{key:'settlement',label:'对账单/合并/项目',width:310},
-  {key:'amount',label:'金额／项目计费金额',width:220},{key:'paymentStatus',label:'付款状态',width:150},
+  {key:'amount',label:'总价/项目计费金额',width:220},{key:'paymentStatus',label:'付款状态',width:150},
   {key:'received',label:'客户实际付款（各期累计）',width:180},{key:'difference',label:'付款差额（累计实付－应付）',width:190},
   {key:'rebate',label:'返点',width:120},
   {key:'notes',label:'说明',width:260},{key:'invoice',label:'发票情况',width:150},
@@ -30,6 +30,7 @@ function project(row){
     projectName:get(row,'projectName')||'-',clientId:get(row,'clientId'),clientShortName:get(row,'clientShortName')||'—',
     subClientId:get(row,'subClientId'),subClientName:get(row,'subClientShortName')||get(row,'subClientName')||'子客户',
     subClientShortName:get(row,'subClientShortName')||get(row,'subClientName'),settlementParty:get(row,'settlementParty'),
+    clientPrimaryManagerNames:get(row,'clientPrimaryManagerNames')||[],
     clientManager:get(row,'clientManager')||get(row,'clientManagerName')||'',
     paymentMethod:get(row,'paymentMethod')||get(row,'settlementMode')||'individual',pricingMode:get(row,'pricingMode')||'metric',
     firstBillingPeriod:get(row,'firstBillingPeriod')||{month:get(row,'billingMonth')},secondBillingPeriod:get(row,'secondBillingPeriod'),
@@ -38,7 +39,7 @@ function project(row){
     wordCountFilled:get(row,'wordCountFilled')!==false,unitPriceFilled:get(row,'unitPriceFilled')!==false,
   }
 }
-export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mode='',issue=''}={}){
+export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mode='',issue='',combineUnbilled=true}={}){
   const customers=new Map()
   for(const unit of units){
     const kind=get(unit,'ledgerKind')||'project'
@@ -73,7 +74,7 @@ export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mo
       boardId:get(unit,'ledgerBoardId')||unit.id,months:unitMonths,
     }
     // 未入有效单的项目同客户、同子客户归为一组，默认只展开前两项。
-    const existing=type==='unbilled'&&customer.entries.find(item=>item.type===type&&item.subKey===subKey)
+    const existing=combineUnbilled&&type==='unbilled'&&customer.entries.find(item=>item.type===type&&item.subKey===subKey)
     if(existing){
       existing.units.push(unit)
       existing.projects.push(...projects)
@@ -124,7 +125,7 @@ export function auditFieldValue(row,key){
     settlement:[row.label,...row.projects.map(project=>project.projectName)].join(' '),
     amount:[row.amounts,row.excl,row.incl].map(money).join(' '),received:money(row.received),difference:money(row.difference),
     paymentStatus:row.statusLabel||get(row.unit,'ledgerPaymentLabel')||paymentStatusLabels[ledgerPaymentState(row.statusRow)]||'',
-    manager:[...new Set(row.projects.map(project=>project.clientManager))].filter(Boolean).join('、'),
+    manager:[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]))].filter(Boolean).join('、'),
     period:row.projects.map(project=>{const period=project.secondBillingPeriod||project.firstBillingPeriod;return period?.month?`${period.month} ${period.number?'第'+period.number+'期':'未分账期'}`:''}).join('、'),
     filled:`工作量：${row.projects.every(project=>project.wordCountFilled)?'已填':'未填'} 单价：${row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}`,
     notes:auditNoteRows(row).map(item=>financeNoteValue(item,'internal')+' '+financeNoteValue(item,'customer')).join(' '),

@@ -2,8 +2,8 @@
   <DraggableFormDialog :model-value="modelValue" class="customer-statement-dialog" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close
     :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="clientContext?.subClientId && settlementScope==='standard' ? `${title} · 子客户合并结算` : title" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions>
-      <span v-if="clientContext&&settlementScope!=='special'" class="statement-manager-label" @mousedown.stop>客户经理：{{clientContext.manager || '未分配'}}</span>
-      <el-button v-else class="statement-manager-button" @mousedown.stop @click="openManagerPicker">
+      <FinanceWindowManagers :rows="clientContext?[clientContext]:managerRows"/>
+      <el-button class="statement-manager-button" @mousedown.stop @click="openManagerPicker">
         客户经理：{{selectedManagerLabel}}
       </el-button>
     </template></DialogFieldSearchHeader></template>
@@ -26,7 +26,7 @@
           <el-form-item v-if="settlementScope && settlementScope!=='special'" label="账期"><StatementPeriodSelect v-model="clientFilters.period" :month="clientFilters.month" :client-id="clientContext.id" :settlement-scope="settlementScope" /></el-form-item>
         </AppForm>
         <div v-if="settlementScope==='special'" style="display:flex;justify-content:flex-end"><el-button @click="openClientInvoice({...clientContext,month:clientFilters.month})">发票</el-button></div><h4 class="statement-client-context">{{[clientContext.name||clientName,clientContext.subClientName,clientFilters.month].filter(Boolean).join(' · ')}}</h4>
-        <CustomerStatementWorkspace :key="`${clientContext.id}:${clientContext.subClientId||''}:${clientFilters.month}`" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" :billing-month="clientFilters.month" :focus-board-id="focusedBoardId" :visible-board-ids="focusedBoardId?[focusedBoardId]:[]" lock-month :enforce-statement-requirement="settlementScope!=='special'" :project-selection="options=>contextProjects?.statementSelection(options)" :project-reload="()=>contextProjects?.reloadProjects()" :project-preview="()=>contextProjects?.previewProjects()" @loaded="clientName=$event.client_name||clientName">
+        <CustomerStatementWorkspace :key="`${clientContext.id}:${clientContext.subClientId||''}:${clientFilters.month}`" :client-id="clientContext.id" :manager-query="selectedManagerQuery" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" :billing-month="clientFilters.month" :focus-board-id="focusedBoardId" :visible-board-ids="focusedBoardId?[focusedBoardId]:[]" lock-month :enforce-statement-requirement="settlementScope!=='special'" :project-selection="options=>contextProjects?.statementSelection(options)" :project-reload="()=>contextProjects?.reloadProjects()" :project-preview="()=>contextProjects?.previewProjects()" @loaded="clientName=$event.client_name||clientName">
           <template #customer-projects="{months,mode,reload,selectionChanged,previewChanged}">
             <StatementClientFinance ref="contextProjects" :manager-query="selectedManagerQuery" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" hide-special-payment client-scope statement-client-view hide-statement-preview :require-statement-for-selection="settlementScope!=='special'" :initial-month="clientFilters.month" :preview-months="months" :preview-mode="mode" @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" @saved="$event?.id && emit('saved',$event)" />
           </template>
@@ -36,7 +36,7 @@
           </template>
         </CustomerStatementWorkspace>
       </template>
-      <CustomerStatementClients @invoice="openClientInvoice" ref="clientsRef" v-else-if="modelValue" :billing-month="billingMonth" :settlement-scope="settlementScope" :manager-query="selectedManagerQuery" @saved="emit('saved',$event)" />
+      <CustomerStatementClients @manager-rows="managerRows=$event" @invoice="openClientInvoice" ref="clientsRef" v-else-if="modelValue" :billing-month="billingMonth" :settlement-scope="settlementScope" :manager-query="selectedManagerQuery" @saved="emit('saved',$event)" />
       </template>
     </div>
     <template #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
@@ -48,6 +48,7 @@
       <el-radio value="all">不指定人（全部订单）</el-radio>
       <el-radio value="name">指定客户经理</el-radio>
     </el-radio-group>
+      <el-radio-group v-if="managerDraftScope!=='all'" v-model="draftManagerBasis" data-auto-draft="off"><el-radio value="customer">按客户主负责人（含非客户主负责人登记的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group><p>客户经理即客户主负责人；项目登记经理为订单登记的经理，两者可以不同。按客户主负责人筛选会包含其他经理登记的该客户项目。</p>
     <CustomerDepartmentManagerSelect :scope-key="settlementScope==='special'?'translation.special':'translation.statement'" v-if="managerDraftScope==='name'" v-model="managerDraftIds"
       data-auto-draft="off" @options="cacheManagers" />
     <template #footer>
@@ -57,6 +58,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import FinanceWindowManagers from './FinanceWindowManagers.vue'
 import SpecialSettlementPayment from './SpecialSettlementPayment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -87,6 +89,8 @@ const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('use
 const managerNames=ref({})
 useFilterSession("components/common/CustomerStatementDialog.vue", { managerNames })
 
+const draftManagerBasis=ref('customer')
+const managerRows=ref([])
 const managerOverride=ref(null)
 const selectedManagerQuery=computed(()=>managerOverride.value?.query ?? props.managerQuery)
 const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => selectedManagerQuery.value)
@@ -96,7 +100,7 @@ function cacheManagers(people) {
     person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`,
   ]))}
 }
-function openManagerPicker() {
+function openManagerPicker() {draftManagerBasis.value=selectedManagerQuery.value.manager_basis||'customer';
   managerPickerVisible.value=true
 }
 async function applyManager() {
@@ -104,7 +108,7 @@ async function applyManager() {
   const { scope, ids } = getManagerSelection()
   const label=scope==='self'?`本人（${selfName}）`:scope==='all'?'不指定人（全部订单）':
     `指定（${ids.length}人）：${ids.map(id=>managerNames.value[id]||'已选人员').join('、')}`
-  managerOverride.value={query:{manager_ids:scope==='name'?ids:undefined,only_mine:scope==='self'},label}
+  managerOverride.value={query:{manager_ids:scope==='name'?ids:undefined,only_mine:scope==='self',manager_basis:draftManagerBasis.value},label}
   resetManagerDraft()
   managerPickerVisible.value=false
 }

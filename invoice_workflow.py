@@ -118,19 +118,27 @@ class RequestWrite(BaseModel):
 
 from statement_invoice_documents import StatementInvoiceRef
 
+from invoice_settlement_units import UnitRef
+
 class BatchSelection(BaseModel):
+    unit_ref:UnitRef|None=None
+    unit_refs:list[UnitRef]=Field(default_factory=list,max_length=100)
     project_ids: list[UUID] = Field(default_factory=list, max_length=100)
     statement_refs:list[StatementInvoiceRef]=Field(default_factory=list,max_length=100)
     client_party_choices:dict[UUID,int]=Field(default_factory=dict)
     settlement_scope: Literal['special'] | None = None
 
 
+from invoice_issuer_groups import IssuerChoice, freeze_issuers
+
 class BatchWrite(BatchSelection):
+    issuer_mode: Literal['one','multiple'] = 'one'
+    buyer_issuers: dict[str,IssuerChoice] = Field(default_factory=dict)
     subject_key: Literal['guangzhou','shenzhen','shanghai']
     invoice_type: InvoiceType = 'electronic_normal'
     tax_rate: Literal[1, 3, 6] | None = None
     settings_revision: int
-    expected_user_ids: list[UUID] = Field(min_length=1, max_length=500)
+    expected_user_ids: list[UUID] = Field(default_factory=list, max_length=500)
     idempotency_key: UUID
     note: str = Field(default='', max_length=2000)
     selection_revisions: dict[UUID,int] | None = None
@@ -171,7 +179,9 @@ def latest_invoice_selections(db, ids):
                  if 'projects' in snapshot else {str(request.project_id)})
         invoice_type=(snapshot.get('submission') or {}).get('invoice_type') or labels.get(snapshot.get('invoice_type'))
         for uid in requested & members:
-            found.setdefault(uid,{'subject_key':request.subject_key,'invoice_type':invoice_type,'revision':0})
+            item=next((row for row in snapshot.get('projects',[]) if row.get('project_id')==uid),{})
+            issuer=item.get('issuer',{})
+            found.setdefault(uid,{'subject_key':issuer.get('subject_key',request.subject_key),'invoice_type':issuer.get('invoice_type',invoice_type),'revision':0})
         if requested <= found.keys():
             break
     return found
@@ -318,32 +328,40 @@ def send_batch(db, actor, payload):
     documents=read_documents(db,payload.statement_refs) if payload.statement_refs else []
     if documents and not special:raise HTTPException(422,'对账单开票请使用特殊结算发票')
     if not documents and not payload.project_ids:raise HTTPException(422,'请选择项目或对账单')
-    projects = invoice_projects(db,documents) if documents else batch_projects(db, payload.project_ids, special=special)
+    projects = unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs) if payload.unit_ref or payload.unit_refs else invoice_projects(db,documents) if documents else batch_projects(db, payload.project_ids, special=special)
+    if payload.unit_ref or payload.unit_refs:
+        projects=unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs)
+        allowed={uid for row in projects for uid in row['settlement_unit']['project_ids']}
+        if not {str(uid) for uid in payload.project_ids}<=allowed:raise HTTPException(422,'原项目不属于所选开票单元')
     apply_party_choices(projects,payload.client_party_choices)
-    if payload.invoice_type.endswith('_special'):
+    if payload.issuer_mode=='multiple':pass
+    elif payload.invoice_type.endswith('_special'):
         allowed = {6} if payload.subject_key == 'guangzhou' else {1, 3}
         if payload.tax_rate not in allowed:
             raise HTTPException(422, '专票税率须匹配开票主体：广州 6%，深圳或上海 1% / 3%')
     elif payload.tax_rate is not None:
         raise HTTPException(422, '普票无需选择专票税率')
     config = batch_settings(db,payload.subject_key)
-    if config['revision'] != payload.settings_revision or set(config['user_ids']) != {str(uid) for uid in payload.expected_user_ids}:
+    if payload.issuer_mode=='one' and (config['revision'] != payload.settings_revision or set(config['user_ids']) != {str(uid) for uid in payload.expected_user_ids}):
         raise HTTPException(409, '开票接收人设置已更新，请重新打开后核对')
+    frozen={}
+    if payload.issuer_mode=='multiple':
+        config,frozen=freeze_issuers(db,projects,payload.buyer_issuers,invoice_group_identity)
     issuer = subject(db, payload.subject_key)
     first = projects[0]
     names = {person['id']: person['name'] for person in config['users']}
-    snapshot = {'statements':documents,'projects': projects, 'subject': issuer, 'invoice_type': INVOICE_TYPES[payload.invoice_type],
+    snapshot = {'issuer_mode':payload.issuer_mode,'buyer_issuers':frozen,'statements':documents,'projects': projects, 'subject': issuer, 'invoice_type': INVOICE_TYPES[payload.invoice_type],
                 'tax_rate': payload.tax_rate, 'note': payload.note, 'sender': actor.full_name or actor.username,
                 'recipient_names': [names[uid] for uid in config['user_ids']], 'submission': submission}
-    row = InvoiceRequest(id=uuid4(), idempotency_key=key, project_id=UUID(first.get('root_id',first['project_id'])),
+    row = InvoiceRequest(id=uuid4(), idempotency_key=key, project_id=UUID(first.get('anchor_id') or first.get('root_id',first['project_id'])),
         client_id=UUID(first['client_id']), subject_key=payload.subject_key, recipients=config['user_ids'],
         snapshot=snapshot, created_by=actor.id, created_at=business_now())
     db.add(row)
-    if payload.selection_revisions is not None and payload.selection_revisions.keys()!=set(payload.project_ids):
+    if not (payload.unit_ref or payload.unit_refs) and payload.selection_revisions is not None and payload.selection_revisions.keys()!=set(payload.project_ids):
         raise HTTPException(422,'请重新加载所有订单的开票选择')
-    for project in ([] if documents else projects):
+    for project in ([] if documents or payload.unit_ref or payload.unit_refs else projects):
         project_id=UUID(project['project_id'])
-        store_order_invoice_selection(db,project_id,payload.subject_key,payload.invoice_type,actor.id,
+        store_order_invoice_selection(db,project_id,project.get('issuer',{}).get('subject_key',payload.subject_key),project.get('issuer',{}).get('invoice_type',payload.invoice_type),actor.id,
                                       revision=payload.selection_revisions[project_id] if payload.selection_revisions is not None else None,
                                       special_root=roots.get(project_id))
     if not documents and not roots:
@@ -351,12 +369,12 @@ def send_batch(db, actor, payload):
         from translation_document_requirements import attach, payment_method
         synced=set()
         for item in projects:
-            project=db.get(TranslationProject,UUID(item['project_id']))
+            project=db.get(TranslationProject,UUID(item.get('anchor_id') or item['project_id']))
             attach(db,[project])
             client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
             identity=(client_id,project.sub_client_id)
             if client_id and payment_method(project)!='special' and identity not in synced:
-                synchronize(db,actor,client_id,payload.subject_key,project.sub_client_id);synced.add(identity)
+                synchronize(db,actor,client_id,item.get('issuer',{}).get('subject_key',payload.subject_key),project.sub_client_id);synced.add(identity)
     title = f"开票需求 · {first['order_no']}" + (f' 等 {len(projects)} 个项目' if len(projects) > 1 else '')
     notices = [create_notice(db, row, UUID(uid), 'invoice_request', title,
                              f"{snapshot['sender']}发来{snapshot['invoice_type']}开票需求，请确认收到。")
@@ -419,6 +437,13 @@ def invoice_identity(project):
 
 def group_invoice(db, projects, *, lock=False):
     from translation_project_invoices import read
+    if projects[0].get('settlement_unit'):
+        from invoice_settlement_units import current_request_unit
+        unit=current_request_unit(db,None,projects[0]['settlement_unit'])
+        record={**read(db,UUID(projects[0].get('anchor_id') or projects[0]['project_id'])),'version':unit['invoice_version'],
+                'required':unit['invoice_required'],'totals':unit['ledger_amounts'],
+                'proofs':unit['unit_invoice'].get('proofs',''),'invoice_status':unit['unit_invoice'].get('invoice_status','unissued')}
+        return record,[record]
     identities = [invoice_identity(project) for project in projects]
     if lock:
         roots = {root for root, _, _ in identities}
@@ -550,6 +575,10 @@ def preview_batch(payload: BatchSelection, db=Depends(get_db), actor=Depends(BAT
     if documents and payload.settlement_scope!='special':raise HTTPException(422,'对账单开票请使用特殊结算发票')
     if not documents and not payload.project_ids:raise HTTPException(422,'请选择项目或对账单')
     projects = invoice_projects(db,documents) if documents else batch_projects(db, payload.project_ids, special=payload.settlement_scope=='special')
+    if payload.unit_ref or payload.unit_refs:
+        projects=unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs)
+        allowed={uid for row in projects for uid in row['settlement_unit']['project_ids']}
+        if not {str(uid) for uid in payload.project_ids}<=allowed:raise HTTPException(422,'原项目不属于所选开票单元')
     apply_party_choices(projects,payload.client_party_choices)
     return {'statements':documents,'projects': projects, 'customer_groups': customer_groups(projects),
             'subjects': [subject(db, key) for key in SUBJECTS],
@@ -657,7 +686,11 @@ def save_request_invoice(request_id: UUID, project_id: UUID, payload: InvoiceWri
     current, records = group_invoice(db, projects, lock=True)
     if current['version'] != payload.version:
         raise HTTPException(409, '发票信息已更新，请重新加载后核对')
-    for project, record in zip(projects, records):
+    if projects[0].get('settlement_unit'):
+        from invoice_settlement_units import save_unit,UnitWrite
+        scope=projects[0]['settlement_unit']
+        save_unit(db,actor,'translation',UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=payload.version,invoice_status=payload.invoice_status,proofs=payload.proofs),commit=False)
+    for project, record in ([] if projects[0].get('settlement_unit') else zip(projects, records)):
         root, order, special = invoice_identity(project)
         save(db, root, payload.model_copy(update={'version':record['version']}), actor.id, order, special=special, commit=False)
     uploaded = dict(row.snapshot.get('uploaded_invoices', {}))
@@ -735,6 +768,7 @@ def complete_deliveries(db, rows, project_id, actor, version, *, projects=None):
         notices.append(create_notice(db, row, row.created_by, 'invoice_delivered',
                        f"开票完成 · {project['order_no']}", f"{delivery['sender']}已开票并发送发票，请确认收到。"))
     for item in projects:
+        if item.get('settlement_unit'):continue
         root, order, special = invoice_identity(item)
         record_completion_notice(db, root, actor, moment, order_id=order, special=special)
     commit_notices(db, notices)
@@ -764,3 +798,20 @@ def download_attachment(attachment_id:UUID,db=Depends(get_db),actor=Depends(READ
         history=db.query(TranslationFinanceEventItem).join(TranslationFinanceEvent,TranslationFinanceEvent.id==TranslationFinanceEventItem.event_id).filter(TranslationFinanceEvent.project_id==row.project_id).all() if audit.ready(db) else []
         if not any(str(row.id) in str(item.before_snapshot) or str(row.id) in str(item.after_snapshot) for item in history):raise HTTPException(403,'附件尚未保存到发票记录')
     return Response(content=bytes(row.content),media_type='application/octet-stream',headers={'Content-Disposition':f"attachment; filename*=UTF-8''{quote(row.name,safe='')}",'X-Content-Type-Options':'nosniff'})
+
+
+def unit_request_projects(db,user,ref=None,refs=None):
+    from uuid import uuid5,NAMESPACE_URL
+    from invoice_settlement_units import resolve_ref,request_scope
+    selections=[ref] if ref else refs or []
+    if len({item.unit_id for item in selections})!=len(selections):raise HTTPException(422,'开票结算单元不能重复选择')
+    result=[]
+    for selected in selections:
+        unit=resolve_ref(db,user,'translation',selected)
+        rows=batch_projects(db,[UUID(uid) for uid in unit['ledger_root_ids']])
+        if not rows or not unit['invoice_required']:raise HTTPException(422,'请先确认该结算单元需开票')
+        result.append({**rows[0],'project_id':str(uuid5(NAMESPACE_URL,'invoice-unit:translation:'+unit['id'])),
+                       'anchor_id':rows[0]['project_id'],'project_name':unit.get('ledger_label') or rows[0]['project_name'],
+                       'totals':unit['ledger_amounts'],'settlement_group':'unit:'+unit['id'],
+                       'settlement_unit':request_scope(unit,'translation')})
+    return result

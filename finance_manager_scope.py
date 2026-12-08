@@ -14,6 +14,8 @@ def _project_basis_fields(db,user,manager_ids,only_mine):
     return {'finance_manager_ids':{'value':{'ids':sorted(ids),'names':names}}}
 
 def manager_fields(db,user,manager_ids=None,only_mine=False,client_manager=None,basis='customer'):
+    if basis=='project' and client_manager and not (manager_ids or only_mine):
+        return {'finance_manager_ids':{'value':{'ids':[],'names':[client_manager]}}}
     if basis=='project' and (manager_ids or only_mine):
         return _project_basis_fields(db,user,manager_ids,only_mine)
     from client_primary_managers import owned_scopes

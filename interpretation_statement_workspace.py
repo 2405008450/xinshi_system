@@ -173,24 +173,24 @@ class Write(BaseModel):
 
 
 @router.get('/project/{target}')
-def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None):
+def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer'):
     finance.permission(db,user,'project')
     project,client,_,_,ws,group,mode=context(db,target,mode)
     items=candidates(db,project,client,mode,months)
     if only_mine or isinstance(manager_ids,list) and manager_ids or isinstance(client_manager,str) and client_manager:
         from client_primary_managers import financial_query
         Model=sources.model()
-        allowed={str(uid) for uid, in financial_query(db,db.query(Model.id),Model,user,manager_ids if isinstance(manager_ids,list) else None,only_mine,client_manager).all()}
+        allowed={str(uid) for uid, in financial_query(db,db.query(Model.id),Model,user,manager_ids if isinstance(manager_ids,list) else None,only_mine,client_manager,manager_basis=manager_basis).all()}
         items=[item for item in items if item['id'] in allowed]
         ws=deepcopy(ws);ws['boards']=[board for board in ws['boards'] if any(row['root_id'] in allowed for row in board['statement']['rows'])]
     return result(client,ws,group,mode,items)
 
 
 @router.get('/special-invoice-documents')
-def special_invoice_documents(client_id:UUID|None=None,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,db=Depends(get_db),user=Depends(get_current_user)):
+def special_invoice_documents(client_id:UUID|None=None,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer',db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project')
     from business_special_statements import documents
-    items=documents(db,user,client_id=client_id,months=months,manager_ids=manager_ids,only_mine=only_mine,client_manager=client_manager)
+    items=documents(db,user,client_id=client_id,months=months,manager_ids=manager_ids,only_mine=only_mine,client_manager=client_manager,manager_basis=manager_basis)
     return dict(items=items,total=len(items))
 
 

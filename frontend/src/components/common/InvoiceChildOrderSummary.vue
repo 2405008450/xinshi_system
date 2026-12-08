@@ -1,5 +1,5 @@
 <template>
-  <component :is="expanded?'section':'details'" v-if="hasChildren" class="invoice-child-orders" @toggle="load($event.currentTarget.open)">
+  <component ref="disclosureRoot" :is="expanded?'section':'details'" v-if="hasChildren" class="invoice-child-orders" @toggle="load($event.currentTarget.open)">
     <summary v-if="!expanded">子订单汇总</summary>
     <div v-loading="loading" class="invoice-child-orders-body">
       <el-alert v-if="error" :title="error" type="error" :closable="false">
@@ -30,7 +30,7 @@
 
 <script setup>
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCustomerFinanceProject } from '@/api/translationCustomerFinance'
 import { documentRequirementLabel, invoiceRequirement } from '@/utils/documentRequirements'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
@@ -42,6 +42,7 @@ const hasChildren = computed(() => Boolean(props.order.hasChildren || props.orde
 const children = ref([])
 const loading = ref(false)
 const error = ref('')
+const disclosureRoot=ref(),loaded=ref(false)
 let controller
 const amountColumns = [
   {label:'不含税总价',kind:'excl',total:'totalsExclTax',adjusted:'adjustedTotalsExclTax'},
@@ -60,7 +61,7 @@ function findOrder(node,id) {
   }
 }
 async function load(open) {
-  if (!open || loading.value) return
+  if (!open || loading.value || loaded.value) return
   controller = new AbortController()
   loading.value = true
   error.value = ''
@@ -71,6 +72,7 @@ async function load(open) {
     const order = findOrder(item,props.order.id)
     if (!order) throw new Error('该订单已变更，请重新打开窗口')
     children.value = order.children || []
+    loaded.value=true
   } catch (e) {
     if (!controller.signal.aborted) error.value = getLocalizedErrorMessage(e,'下一级订单加载失败')
   } finally {
@@ -78,7 +80,10 @@ async function load(open) {
   }
 }
 onMounted(()=>{if(props.expanded)void load(true)})
-onBeforeUnmount(() => controller?.abort())
+function invalidate(event){const id=event?.detail?.projectId;if(id&&![props.order.id,props.order.rootId].map(String).includes(String(id)))return;loaded.value=false;if(props.expanded||disclosureRoot.value?.open)void load(true)}
+watch(()=>[props.order.id,props.order.updatedAt,props.order.updated_at,props.order.childOrderCount,props.special],()=>invalidate())
+onMounted(()=>window.addEventListener('translation-finance-changed',invalidate))
+onBeforeUnmount(() => {controller?.abort();window.removeEventListener('translation-finance-changed',invalidate)})
 </script>
 
 <style scoped>

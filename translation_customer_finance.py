@@ -2691,10 +2691,10 @@ def update_table(project_id:UUID,payload:TablePatch,db:Session=Depends(get_db),u
 
 @router.get('/statement-customer-groups/{client_id}/progress',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
 def get_statement_progress(client_id:UUID,billing_month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
-                           manager_ids:list[UUID]|None=Query(None,max_length=2000),only_mine:bool=False,client_manager:str|None=None,
+                           manager_ids:list[UUID]|None=Query(None,max_length=2000),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer',
                            db:Session=Depends(get_db),user=Depends(get_current_user)):
     from customer_statement_progress import read
-    return read(db,user,client_id,billing_month,manager_ids,only_mine,client_manager)
+    return read(db,user,client_id,billing_month,manager_ids,only_mine,client_manager,manager_basis)
 
 
 @router.put('/statement-customer-groups/{client_id}/progress',dependencies=[Depends(require_permission('projects:write'))])

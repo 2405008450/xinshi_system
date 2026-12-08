@@ -13,13 +13,13 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import {useManagerFilterDraft} from '@/composables/useManagerFilterDraft'
 const query=defineModel({type:Object,required:true})
-defineProps({scopeKey:{type:String,required:true}})
+const props=defineProps({scopeKey:{type:String,required:true},beforeChange:Function})
 const emit=defineEmits(['change'])
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户',names=ref({}),draftBasis=ref('customer')
 const {managerPickerVisible,managerDraftScope,managerDraftIds,resetManagerDraft,cancelManagerPicker,getManagerSelection}=useManagerFilterDraft(()=>query.value)
 const label=computed(()=>query.value.only_mine?`本人（${selfName}）`:query.value.manager_ids?.length?'指定：'+query.value.manager_ids.map(id=>names.value[id]||'已选人员').join('、'):query.value.client_manager||'不指定人（全部订单）')
 function cacheNames(items){names.value={...names.value,...Object.fromEntries(items.map(item=>[item.id,item.name||item.username]))}}
 function open(){resetManagerDraft();draftBasis.value=query.value.manager_basis||'customer';managerPickerVisible.value=true}
-function apply(){const {scope,ids}=getManagerSelection();query.value={only_mine:scope==='self',manager_ids:scope==='name'?ids:[],manager_basis:scope==='all'?'customer':draftBasis.value,client_manager:''};managerPickerVisible.value=false;emit('change')}
+async function apply(){if(props.beforeChange&&await props.beforeChange()===false)return;const {scope,ids}=getManagerSelection();query.value={only_mine:scope==='self',manager_ids:scope==='name'?ids:[],manager_basis:scope==='all'?'customer':draftBasis.value,client_manager:''};managerPickerVisible.value=false;emit('change')}
 </script>
 <style scoped>.manager-choices{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:14px}.manager-help{font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)}</style>

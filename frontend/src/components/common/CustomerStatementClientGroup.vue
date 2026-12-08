@@ -11,8 +11,8 @@
       <el-collapse v-model="expanded">
         <el-collapse-item v-for="client in items" :key="client.id" :name="client.id" :disabled="!canExpand">
           <template #title><div class="client-title" :draggable="canWrite&&!moving&&settlementScope!=='special'" @dragstart="startDrag($event,client)" @dragend="dragOver=false"><div class="client-name-line"><strong>{{client.shortName||client.name}}</strong><el-select v-if="canExpand" :model-value="client.progress||'not_started'" :disabled="!canWrite||progressSaving.has(client.id)" size="small" :aria-label="settlementScope==='special'?'特殊结算进度':'对账单进度'" style="width:115px" @click.stop @mousedown.stop @dragstart.prevent.stop @change="saveProgress(client,$event)"><el-option label="未开始" value="not_started" /><el-option label="部分完成" value="partial" /><el-option label="全部完成" value="completed" /></el-select></div><small>{{client.code}} · {{client.projectCount}} 个项目<span v-if="client.pendingCount"> · 待入账 {{client.pendingCount}} 项</span> · 客户经理：{{client.clientManagers?.join('、')||'未分配'}}</small></div></template>
-          <CustomerStatementSubClientWorkspaces v-if="expanded.includes(client.id)&&required&&settlementScope!=='special'" :client="client" :month="month" :period-number="periodNumber" :manager-query="managerQuery" />
-          <CustomerStatementClientWorkspace v-if="expanded.includes(client.id)" :client="client" :month="month"
+          <CustomerStatementSubClientWorkspaces v-if="required&&settlementScope!=='special'" :client="client" :month="month" :period-number="periodNumber" :manager-query="managerQuery" />
+          <CustomerStatementClientWorkspace :client="client" :month="month"
             :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving"
             :manager-query="managerQuery" @invoice="emit('invoice',$event)" @move-client="emit('move-client',$event)" />
         </el-collapse-item>
@@ -32,7 +32,7 @@ import {getStatementCustomerGroups,setStatementProgress} from '@/api/translation
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 const props=defineProps({keywordValue:{type:String,default:''},periodNumber:Number,settlementScope:String,required:Boolean,month:String,progressFilter:String,moving:Boolean,managerQuery:{type:Object,default:()=>({})}})
-const emit=defineEmits(['drop-client','move-client','managers','keyword-change','invoice'])
+const emit=defineEmits(['drop-client','move-client','manager-rows','managers','keyword-change','invoice'])
 const groupLabel=computed(()=>props.settlementScope==='special'
   ? (props.required?'特殊结算客户':'非特殊结算客户')
   : (props.required?'需对账单客户':'无需对账单客户'))
@@ -59,7 +59,7 @@ function startDrag(event,client){if(!canWrite||props.moving||props.settlementSco
 function over(event){if(!canWrite||props.moving||props.settlementScope==='special'||!Array.from(event.dataTransfer?.types||[]).includes('application/x-statement-client'))return;event.preventDefault();event.dataTransfer.dropEffect='move';dragOver.value=true}
 function drop(event){dragOver.value=false;if(!canWrite||props.moving||props.settlementScope==='special')return;try{const value=JSON.parse(event.dataTransfer.getData('application/x-statement-client'));emit('drop-client',value)}catch{}}
 function leave(event){if(!event.currentTarget.contains(event.relatedTarget))dragOver.value=false}
-watch([items,expanded],()=>{const shown=expanded.value.length?items.value.filter(client=>expanded.value.includes(client.id)):items.value;emit('managers',[...new Set(shown.flatMap(client=>client.clientManagers||[]))])},{deep:true})
+watch([items,expanded],()=>{const shown=expanded.value.length?items.value.filter(client=>expanded.value.includes(client.id)):items.value;emit('manager-rows',shown);emit('managers',[...new Set(shown.flatMap(client=>client.clientManagers||[]))])},{deep:true})
 watch(()=>[props.month,props.periodNumber,props.progressFilter,JSON.stringify(props.managerQuery)],()=>{expanded.value=[];search()},{immediate:true})
 watch(()=>props.keywordValue,value=>{if(value!==keyword.value){keyword.value=value;queueSearch(value)}})
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer);controller?.abort()})

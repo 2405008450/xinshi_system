@@ -267,9 +267,21 @@ async function download(ids,format='excel'){
   finally{downloading.value=false}
 }
 function filePrintHtml(id){const element=printSource.value?.querySelector(`[data-statement-print="${CSS.escape(id)}"]`);return `<style>${statementPrintStyles}.statement-ui{display:none}</style>${element?.innerHTML||''}`}
-function printBoards(ids){const elements=[...(printSource.value?.querySelectorAll('[data-statement-print]')||[])].filter(element=>ids.includes(element.dataset.statementPrint));if(!elements.length)return;const frame=document.createElement('iframe');frame.style.cssText='position:fixed;width:0;height:0;border:0;right:0;bottom:0';frame.title='对账单打印';frames.add(frame);const cleanup=()=>{frames.delete(frame);frame.remove()};frame.srcdoc=`<!doctype html><meta charset="utf-8"><title>对账单</title><style>${statementPrintStyles}.statement-paper{break-after:page;min-width:0}.statement-paper:last-child{break-after:auto}.statement-ui{display:none}</style>${elements.map(element=>element.innerHTML).join('')}`;frame.onload=async()=>{try{await Promise.all([...frame.contentDocument.images].map(image=>image.decode().catch(()=>{})));frame.contentWindow.addEventListener('afterprint',cleanup,{once:true});frame.contentWindow.focus();frame.contentWindow.print()}catch{cleanup();ElMessage.error('打印窗口打开失败')}};document.body.appendChild(frame)}
+async function printBoards(ids){
+  if(!ids.length||!state.value||downloading.value)return
+  downloading.value=true
+  try{
+    const blob=await exportStatementWorkspacePdf(state.value.client_id,{board_ids:ids,revision:state.value.revision,mode:mode.value,settlement_scope:props.settlementScope})
+    const url=URL.createObjectURL(blob),frame=document.createElement('iframe')
+    frame.style.cssText='position:fixed;width:1px;height:1px;border:0;right:0;bottom:0';frame.title='对账单打印';frames.add(frame)
+    const cleanup=()=>{frames.delete(frame);frame.remove();URL.revokeObjectURL(url)};frame.cleanup=cleanup
+    frame.onload=()=>{try{frame.contentWindow.addEventListener('afterprint',cleanup,{once:true});frame.contentWindow.focus();frame.contentWindow.print()}catch{cleanup();ElMessage.error('打印窗口打开失败')}}
+    frame.src=url;document.body.appendChild(frame)
+  }catch(e){error.value=getLocalizedErrorMessage(e,'打印文件生成失败')}
+  finally{downloading.value=false}
+}
 watch(()=>[props.clientId,props.projectId,props.focusBoardId,props.focusMonth,props.periodNumber],()=>{exitDeleteMode();inlineVisible.value=false;selected.value=[];editVisible.value=false;historyVisible.value=false;void load()},{immediate:true})
-onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abort();window.removeEventListener('pointermove',moveBoard);window.removeEventListener('pointerup',endBoard);for(const frame of frames)frame.remove()})
+onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abort();window.removeEventListener('pointermove',moveBoard);window.removeEventListener('pointerup',endBoard);for(const frame of frames){if(frame.cleanup)frame.cleanup();else frame.remove()}})
 </script>
 <style scoped>
 .workspace-generation{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 2px}.workspace-generation :deep(.el-form-item){margin:0 0 8px}.workspace-toolbar :deep(.el-button + .el-button){margin-left:0}.workspace-toolbar{padding-top:10px;border-top:1px solid var(--el-border-color-lighter)}.workspace-hint{margin:6px 0 12px}.workspace-toolbar :deep(.el-select){flex-shrink:0}

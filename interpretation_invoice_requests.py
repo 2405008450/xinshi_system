@@ -28,7 +28,7 @@ def request_storage(db,target,create=False):
     return row
 
 
-def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None):
+def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None,unit_ref=None,unit_refs=None):
     finance.permission(db,user,'project')
     if statement_refs:
         from business_special_statements import invoice_items
@@ -52,6 +52,25 @@ def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None
             months=list(dict.fromkeys(value['month'] for value in scopes if value.get('month')))
             scope={**scope,'mode':'batch','client_name':'、'.join(clients),'month':'、'.join(months)}
         else:items=[item for item in scope['items'] if item['required']]
+    if unit_ref or unit_refs:
+        from uuid import uuid5,NAMESPACE_URL
+        from invoice_settlement_units import resolve_ref,request_scope
+        refs=[unit_ref] if unit_ref else unit_refs
+        if len({ref.unit_id for ref in refs})!=len(refs):raise HTTPException(422,'开票结算单元不能重复选择')
+        transformed=[]
+        for ref in refs:
+            unit=resolve_ref(db,user,MODULE.get(),ref)
+            anchor=unit['ledger_root_ids'][0]
+            selected=next((item for item in items if item['id']==anchor),None)
+            if not selected:
+                current=finance.get_invoice(UUID(anchor),db=db,user=user) if MODULE.get()=='interpretation' else invoice_scope(db,MODULE.get(),UUID(anchor))
+                selected=next((item for item in current['items'] if item['id']==anchor),None)
+            if not selected or not unit['invoice_required']:raise HTTPException(422,'请先确认该结算单元需开票')
+            transformed.append({**selected,'id':str(uuid5(NAMESPACE_URL,'invoice-unit:'+MODULE.get()+':'+unit['id'])),
+                    'anchor_id':anchor,'project_name':unit.get('ledger_label') or selected['project_name'],
+                    'totals':unit['ledger_amounts'],'settlement_unit':request_scope(unit,MODULE.get()),'required':True})
+        if not any(str(target) in row['settlement_unit']['project_ids'] for row in transformed):raise HTTPException(422,'当前项目不属于所选结算单元')
+        items=transformed
     for item in items:
         if not item['client_id']:raise HTTPException(422,'请先为项目关联客户')
         info=profile(db,UUID(item['client_id']),UUID(item['sub_client_id']) if item['sub_client_id'] else None)
@@ -115,7 +134,14 @@ class StatementRef(BaseModel):
     revision:int=Field(ge=0)
 
 
+from invoice_issuer_groups import IssuerChoice, freeze_issuers
+from invoice_settlement_units import UnitRef
+
 class Send(BaseModel):
+    unit_ref:UnitRef|None=None
+    unit_refs:list[UnitRef]=Field(default_factory=list,max_length=100)
+    issuer_mode:Literal['one','multiple']='one'
+    buyer_issuers:dict[str,IssuerChoice]=Field(default_factory=dict)
     statement_refs:list[StatementRef]=Field(default_factory=list,max_length=100)
     project_ids:list[UUID]=Field(default_factory=list,max_length=500)
     subject_key:SubjectKey
@@ -123,21 +149,30 @@ class Send(BaseModel):
     tax_rate:Literal[1,3,6]|None=None
     buyer_choices:dict[str,int]=Field(default_factory=dict)
     settings_revision:int=Field(ge=0)
-    expected_user_ids:list[UUID]=Field(min_length=1,max_length=500)
+    expected_user_ids:list[UUID]=Field(default_factory=list,max_length=500)
     project_revisions:dict[str,int]
     idempotency_key:UUID
     note:str=Field(default='',max_length=2000)
 
 
 @router.get('/project/{target}/preview')
-def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user),project_ids:list[UUID]|None=Query(None),statement_refs:str|None=None):
+def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user),project_ids:list[UUID]|None=Query(None),statement_refs:str|None=None,unit_ref:str|None=None,unit_refs:str|None=None):
     refs=None
     if isinstance(statement_refs,str):
         import json
         try:refs=[StatementRef.model_validate(item) for item in json.loads(statement_refs)]
         except (ValueError,TypeError):raise HTTPException(422,'特殊结算单选择无效')
         if not refs or len(refs)>100:raise HTTPException(422,'请选择1至100份单据')
-    return preview(db,user,target,project_ids=project_ids if isinstance(project_ids,list) else None,statement_refs=refs)
+    if unit_ref:
+        import json
+        try:unit_ref=UnitRef.model_validate(json.loads(unit_ref))
+        except (ValueError,TypeError):raise HTTPException(422,'开票结算范围无效')
+    if unit_refs:
+        import json
+        try:unit_refs=[UnitRef.model_validate(item) for item in json.loads(unit_refs)]
+        except (ValueError,TypeError):raise HTTPException(422,'开票结算范围无效')
+        if not unit_refs or len(unit_refs)>100:raise HTTPException(422,'请选择1至100个开票单元')
+    return preview(db,user,target,unit_ref=unit_ref,unit_refs=unit_refs,project_ids=project_ids if isinstance(project_ids,list) else None,statement_refs=refs)
 
 
 @router.post('/project/{target}/send')
@@ -150,6 +185,9 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     if data.statement_refs:
         from business_special_statements import invoice_items
         selected_ids=[UUID(uid) for item in invoice_items(db,user,data.statement_refs) for uid in item['project_ids']]
+    if data.unit_ref or data.unit_refs:
+        from invoice_settlement_units import resolve_ref
+        selected_ids=list({UUID(uid) for ref in ([data.unit_ref] if data.unit_ref else data.unit_refs) for uid in resolve_ref(db,user,MODULE.get(),ref)['ledger_root_ids']})
     selected=[sources.owner(db,uid) for uid in selected_ids]
     clients={item.client_id or (item.sub_client.parent_client_id if item.sub_client else None) for item in selected}-{None}
     db.query(Client).filter(Client.id.in_(clients)).order_by(Client.id).with_for_update().all()
@@ -162,11 +200,15 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     if existing:
         if existing['created_by']!=str(user.id) or existing['submission']!=submission:raise HTTPException(409,'发送标识不匹配')
         return value(existing,user,db)
-    snapshot=preview(db,user,target,data.subject_key,data.project_ids,data.statement_refs)
+    snapshot=preview(db,user,target,data.subject_key,data.project_ids,data.statement_refs,data.unit_ref,data.unit_refs)
     if not snapshot['projects']:raise HTTPException(422,'当前结算范围没有需开发票项目，请先确认发票需求')
-    if data.settings_revision!=snapshot['settings_revision'] or {str(uid) for uid in data.expected_user_ids}!={item['id'] for item in snapshot['recipients']}:raise HTTPException(409,'开票接收人设置已变化，请重新加载')
+    if data.issuer_mode=='multiple':
+        configs,frozen=freeze_issuers(db,snapshot['projects'],data.buyer_issuers,lambda item:item['buyer_group'])
+        snapshot['recipients']=configs['users'];snapshot['buyer_issuers']=frozen
+    if data.issuer_mode=='one' and (data.settings_revision!=snapshot['settings_revision'] or {str(uid) for uid in data.expected_user_ids}!={item['id'] for item in snapshot['recipients']}):raise HTTPException(409,'开票接收人设置已变化，请重新加载')
     if data.project_revisions!={item['id']:item['revision'] for item in snapshot['projects']}:raise HTTPException(409,'项目开票资料已变化，请重新加载')
-    if data.invoice_type.endswith('_special'):
+    if data.issuer_mode=='multiple':rate=None
+    elif data.invoice_type.endswith('_special'):
         rate=data.tax_rate or (6 if data.subject_key=='guangzhou' else None)
         if rate not in ({6} if data.subject_key=='guangzhou' else {1,3}):raise HTTPException(422,'请按开票主体选择专票税率')
     else:rate=None
@@ -176,6 +218,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
         item['buyer']=item['buyer_options'][index]
         if not item['buyer'].get('title'):raise HTTPException(422,'请先填写客户开票抬头')
         if not item['totals']:raise HTTPException(422,'请先补全含税结算金额，再发送开票需求')
+    snapshot['issuer_mode']=data.issuer_mode
     snapshot.update(subject=subject(db,data.subject_key),invoice_type=INVOICE_TYPES[data.invoice_type],tax_rate=rate,note=data.note,sender=user.full_name or user.username)
     request=dict(module=MODULE.get(),id=str(uuid4()),anchor_id=str(target),created_by=str(user.id),created_at=business_now().isoformat(),revision=1,recipients=[item['id'] for item in snapshot['recipients']],snapshot=snapshot,request_receipts={},completion_receipts={},completed_by=None,idempotency_key=str(data.idempotency_key),submission=submission)
     requests[request['id']]=request;save(db,user,row,before,payload)
@@ -185,11 +228,11 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
         synced=set()
         for item in snapshot['projects']:
             if item.get('settlement_mode')=='special':continue
-            project=sources.owner(db,UUID(item['id']))
+            project=sources.owner(db,UUID(item.get('anchor_id') or item['id']))
             finance_row=sources.record(db,project.id)
             client_id,sub_id=subject_scope(db,MODULE.get(),project,finance_row.payload if finance_row else {})
             if (client_id,sub_id) not in synced:
-                synchronize(db,user,client_id,data.subject_key,sub_id);synced.add((client_id,sub_id))
+                synchronize(db,user,client_id,item.get('issuer',{}).get('subject_key',data.subject_key),sub_id);synced.add((client_id,sub_id))
     notices=[notice(uid,request,f"{label(request)}开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user,db)
@@ -235,16 +278,23 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
         if not data.project_id or str(data.project_id) not in {item['id'] for item in request['snapshot']['projects']}:raise HTTPException(422,'项目不属于该需求')
         from statement_special_documents import validate_invoice_proofs
         validate_invoice_proofs(db,data.proofs)
-        if request['snapshot'].get('mode')=='special_statement':
+        selected=next(item for item in request['snapshot']['projects'] if item['id']==str(data.project_id))
+        issuer=selected.get('issuer') or request['submission']
+        if selected.get('settlement_unit'):
+            from invoice_settlement_units import current_request_unit,save_unit,UnitWrite
+            scope=selected['settlement_unit'];unit=current_request_unit(db,user,scope)
+            save_unit(db,user,scope['module'],UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=unit['invoice_version'],invoice_status=data.invoice_status,proofs=data.proofs),commit=False)
+            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=issuer['subject_key'])
+        elif request['snapshot'].get('mode')=='special_statement':
             from business_special_statements import register_request_invoice
             target_row=register_request_invoice(db,user,request,data.project_id,data)
-            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=request['submission']['subject_key'])
+            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=issuer['subject_key'])
             if target_row.id==row.id:payload=deepcopy(target_row.payload)
         else:
             target_row=sources.record(db,data.project_id)
             if not target_row:raise HTTPException(404,'项目收费资料不存在')
             target_before=deepcopy(target_row.payload);target_payload=deepcopy(target_before)
-            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=request['submission']['subject_key'],invoice_type=request['submission']['invoice_type'],buyer_index=request['submission']['buyer_choices'].get(next(item['buyer_group'] for item in request['snapshot']['projects'] if item['id']==str(data.project_id)),0))
+            invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=issuer['subject_key'],invoice_type=issuer['invoice_type'],buyer_index=request['submission']['buyer_choices'].get(next(item['buyer_group'] for item in request['snapshot']['projects'] if item['id']==str(data.project_id)),0))
             target_payload['invoice']=invoice
             if request.get('module','interpretation')!='interpretation':
                 import business_finance as business

@@ -12,7 +12,6 @@
       <div v-if="scope">
         <el-alert v-if="scope.pending_currencies?.length" type="warning" :closable="false" :title="scope.pending_currencies.join('、')+' 有项目尚未填写含税金额，合计待补充。'"/>
 
-        <ProjectBillingPeriods v-if="current&&!compactOrder" :value="current" :module="module" :project-id="String(current.id)" :editable="canWrite&&!busy" @saved="load"/>
         <div v-if="scope.mode==='special'" class="invoice-actions">
           <el-button :disabled="!scope.month||busy" @click="navigate('statement')">特殊结算对账单</el-button>
           <el-button :disabled="busy" @click="navigate('price')">价格与付款</el-button>

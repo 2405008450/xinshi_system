@@ -314,7 +314,7 @@ watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.m
   coverage.items=[];coverage.pending=[];coverageError.value='';coverageLoading.value=false
   if(!state.value?.client_id||!filters.months?.length)return
   coverageLoading.value=true
-  timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:props.periodNumber,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
+  timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:props.periodNumber,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager,manager_basis:query.manager_basis},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
 },{immediate:true})
 watch(()=>documents.value.length,count=>{scale.value=count>=3?.4:count===2?.5:.75})
 const focusMissing=computed(()=>!!(props.focusBoardId||props.focusMonth)&&!!state.value&&!documents.value.length)
@@ -723,3 +723,5 @@ onBeforeUnmount(()=>{disposed=true;sequence++;historySequence++;controller?.abor
 <style scoped>.statement-system-meta-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}</style>
 
 <style scoped>.statement-missing-projects summary{cursor:pointer;user-select:none}.statement-missing-projects summary span{float:right;font-size:12px;color:var(--el-text-color-secondary)}.statement-missing-projects[open] summary{margin-bottom:8px}</style>
+
+<style scoped>.customer-projects-scroll:has(.finance-project-table[data-native-table-scroll]){max-height:none;overflow:visible}</style>

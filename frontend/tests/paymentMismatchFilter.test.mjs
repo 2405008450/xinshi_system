@@ -9,7 +9,7 @@ const source=readFileSync(new URL('../src/components/common/ProjectPaymentDialog
 
 function harness(response){
   const ctx={ledgerPaymentStatuses,paymentFilters:reactive({months:['2020-01'],client:'其他客户',status:fullPaymentMismatchOption.value}),
-    activeTab:ref('overview'),managerScope:ref('self'),managerIds:ref([]),projectPage:ref(2),projectPageSize:ref(20),props:{},selectedId:ref(''),scopeMonth:ref('2020-02'),
+    activeTab:ref('overview'),managerScope:ref('self'),managerBasis:ref('customer'),managerIds:ref([]),projectPage:ref(2),projectPageSize:ref(20),props:{},selectedId:ref(''),scopeMonth:ref('2020-02'),
     projectSort:ref(),invoiceClientIds:ref([]),statementCustomerMode:ref(''),collectionDefaultView:ref(false),
     completeInvoiceScope:ref(false),
     auditSummary:ref(null),settlementSummary:ref(null),paymentTermsDraft:{},termsSaving:new Set(),

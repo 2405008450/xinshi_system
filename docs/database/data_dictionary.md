@@ -3577,3 +3577,14 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 | updated_at | timestamptz | UTC+8 业务时间 |
 
 笔译参考价完整匹配键增加项目子类型；原未关联参考价保留旧键。口译在原财务 JSON 的 `rates[].project_subtype` 存项目子类型代码，匹配键增加此字段。招聘原财务 JSON 与客户参考价 JSON 的单价明细增加 `project_subtype`，按职位、项目子类型、币种、单位及薪资计价口径匹配。候选人薪资和人数不写回客户参考价。招聘新增/编辑/列表接口公开 `project_subtype`，旧客户端省略该字段时不清空既有值。
+
+
+## 2026-12-08：结算单元发票与多主体开票快照（既有 JSON 扩展，无新表）
+
+`customer_statement_workspace.payload._financial_invoice_units` 以“项目大类＋结算单元 ID 的 SHA-256”定位发票；值包括 `unit_id`、`project_ids`、`label`、分币种 `amounts`、`invoice_status`、`proofs`、`customer_sent`、`actor_name`、带 `+08:00` 的 `updated_at`。原单据 `boards/tasks/roots` 保持原结构。发票保存递增工作区修订并写入既有工作区历史，操作为 `save_settlement_invoice`。版本校验同时覆盖单元 ID、成员、金额与原发票内容；不同拆分单据独立保存。
+
+既有笔译需求快照及口译/标注/招聘需求 JSON 增加 `issuer_mode`（`one`/`multiple`）、`buyer_issuers` 和每个项目的 `issuer`：记录各客户对应的 `subject_key`、`invoice_type`、`tax_rate`、`note`、主体资料快照和接收设置修订。多主体配置必须完整覆盖所选买方，不接受外来买方；接收人按主体验证并去重。省略新增字段的旧请求保持单主体行为。
+
+按结算单元发送的需求在原项目快照中增加 `settlement_unit`：项目大类、客户、单元 ID、原项目 ID 清单及金额。需求金额、通知查看和附件登记均核对该范围；原单据范围或金额发生变化时拒绝沿用旧需求登记。以上字段仅扩展既有 JSON，不要求结构迁移。
+
+批量请求的 `unit_refs` 最多 100 个，兼容原 `unit_ref`。每个结算单元在需求快照中使用由项目大类和单元 ID 派生的稳定 UUID，`anchor_id` 保留原项目 ID；同一原项目拆到不同单据时不复用发票身份，接收与附件登记按独立单元进行。

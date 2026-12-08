@@ -48,7 +48,7 @@ createApp({setup(){const clicked=ref('');return()=>h('div',[h('output',{id:'clic
             page.screenshot(path=str(ROOT/f'frontend/public/help/20261205/collection-table-{module}.png'))
             page.get_by_role('button',name='还原窗口',exact=True).click();page.wait_for_timeout(250)
             headers=table.locator('thead th').all_text_contents()
-            expected=['客户经理','客户简称','子客户','对账单/合并/项目','金额／项目计费金额','付款状态','客户实际付款（各期累计）','付款差额（累计实付－应付）','说明','跟进次数','各跟进人次数','操作']
+            expected=['客户经理','客户简称','子客户','对账单/合并/项目','总价/项目计费金额','付款状态','客户实际付款（各期累计）','付款差额（累计实付－应付）','说明','跟进次数','各跟进人次数','操作']
             assert len(headers)==13,headers
             for actual,label in zip(headers[1:],expected):assert label in actual,(actual,label)
             expect(page.locator('.payment-filter-bar')).to_have_count(0)
@@ -67,7 +67,7 @@ createApp({setup(){const clicked=ref('');return()=>h('div',[h('output',{id:'clic
             dialog.locator('.el-pagination .el-select').click();page.get_by_role('option',name=re.compile(r'^50\D')).click();expect(dialog.locator('tbody tr')).to_have_count(50)
             assert any(path.endswith('/c2') and params.get('limit')==['50'] and params.get('skip')==['0'] for path,params in calls),calls[-3:]
             dialog.get_by_role('button',name='关闭',exact=True).click()
-            page.get_by_role('button',name='字段设置',exact=True).click();settings=page.locator('.table-column-settings-popover:visible');settings.locator('label').filter(has_text='客户经理').click();settings.get_by_role('button',name='拖动排序：金额／项目计费金额',exact=True).press('ArrowUp');page.keyboard.press('Escape');page.locator('body').click(position={'x':5,'y':5})
+            page.get_by_role('button',name='字段设置',exact=True).click();settings=page.locator('.table-column-settings-popover:visible');settings.locator('label').filter(has_text='客户经理').click();settings.get_by_role('button',name='拖动排序：总价/项目计费金额',exact=True).press('ArrowUp');page.keyboard.press('Escape');page.locator('body').click(position={'x':5,'y':5})
             expect(table.get_by_role('columnheader',name=re.compile('客户经理'))).to_have_count(0)
             page.reload();page.get_by_role('tab',name='追账',exact=True).click();expect(table.get_by_role('columnheader',name=re.compile('客户经理'))).to_have_count(0)
             page.close();print('PASS',module,flush=True)

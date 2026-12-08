@@ -8,7 +8,7 @@
             <span class="interpretation-finance-meta" @mousedown.stop>
               <span class="interpretation-finance-project-name">{{context.project_name||'-'}}</span>
               <span>客户简称：<ClientManagementLink :value="context.client_short_name" :row="context" show-sub-client /></span>
-              <span>客户经理：{{context.client_manager||'未分配'}}</span>
+              <FinanceWindowManagers :rows="[context]"/>
             </span>
             <SubClientPeriodProjects v-if="visible&&targetId&&context.sub_client_id" module="interpretation" :project-id="String(targetId)" :period-key="`${draft?.settlement.billing_month||context.billing_month}:${draft?.settlement.period_number||0}`" />
           </template>
@@ -105,6 +105,8 @@
   </span>
 </template>
 <script setup>
+import FinanceWindowManagers from './FinanceWindowManagers.vue'
+
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 const listPageSize=ref(10)
 import { translationSettlementModeLabels as settlementModeLabels } from '@/utils/settlementModes'

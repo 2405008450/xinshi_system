@@ -277,7 +277,7 @@ def append(db,module,project,payload,user):
 
 @router.get('/{module}/page')
 def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',manager_basis:Literal['customer','project']='customer',
-         skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None)):
+         skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
     from search_matching import keyword_any
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
@@ -297,12 +297,18 @@ def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=Fa
         items=[context(db,module,project,stored=saved[project.id]) for project in selected]
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,items)
+    if summary_only:
+        from finance_disclosure_summary import finance_disclosure_summary
+        items = [finance_disclosure_summary(item) for item in items]
     return dict(items=items,total=len(projects))
 
 
 @router.get('/{module}/project/{uid}')
 def read(module:Module,uid:UUID,db=Depends(get_db),user=Depends(source.access)):
-    return context(db,module,source.owner(db,module,uid))
+    value=context(db,module,source.owner(db,module,uid))
+    from client_primary_managers import attach_finance_manager_roles
+    attach_finance_manager_roles(db,[value])
+    return value
 
 
 @router.get('/{module}/project/{uid}/merged-settlement')
@@ -563,7 +569,7 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
 
 
 @router.get('/{module}/ledger')
-def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',db=Depends(get_db),user=Depends(source.access)):
+def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',manager_basis:Literal['customer','project']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
     import interpretation_customer_finance as oral
     from interpretation_models import InterpretationProject
     from search_matching import matches_keywords
@@ -571,7 +577,7 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     query=db.query(Model).outerjoin(SubClient,Model.sub_client_id==SubClient.id)
     if client_id:query=query.filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
     from client_primary_managers import financial_query
-    query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager)
+    query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager,manager_ids=manager_ids if isinstance(manager_ids,list) else None,manager_basis=manager_basis)
     projects=query.order_by(Model.order_no).all()
     saved=oral.finance_records(db,projects,True)[0] if module=='interpretation' else records(db,module,projects)
     result=[]
@@ -579,6 +585,8 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
         row=saved.get(project.id)
         item=oral.finance_context('project',project,True,row) if module=='interpretation' else context(db,module,project,stored=row)
         result.append(item)
+    from client_primary_managers import attach_finance_manager_roles
+    attach_finance_manager_roles(db,result)
     from interpretation_board_payments import ledger_units
     units,covered=ledger_units(db,result,module,include_individual=True)
     from finance_audit_presentation import business_units

@@ -9,7 +9,7 @@
       <el-collapse v-model="expanded">
         <el-collapse-item v-for="client in pagedItems" :key="client.id" :name="client.id" :disabled="!canExpand">
           <template #title><div class="client-heading"><strong>{{client.shortName||client.name}}</strong><small>{{client.code}} · {{client.months.length}} 个月份 · {{client.projectCount}} 个项目 · 客户经理：{{client.clientManagers.join('、')||'未分配'}}</small></div></template>
-          <el-collapse v-if="expanded.includes(client.id)" v-model="expandedMonths" class="client-months">
+          <el-collapse v-model="expandedMonths" class="client-months">
             <el-collapse-item v-for="entry in client.months" :key="entry.month" :name="monthKey(client,entry)">
               <template #title>
                 <div class="month-heading" :draggable="canWrite&&!moving&&settlementScope!=='special'" @dragstart="startDrag($event,entry)" @dragend="dragOver=false">
@@ -19,8 +19,8 @@
                   </el-select>
                 </div>
               </template>
-              <CustomerStatementSubClientWorkspaces v-if="expandedMonths.includes(monthKey(client,entry))&&required&&settlementScope!=='special'" :client="entry.client" :month="entry.month" :period-number="periodNumber" :manager-query="managerQuery" />
-              <CustomerStatementClientWorkspace v-if="expandedMonths.includes(monthKey(client,entry))" :client="entry.client" :month="entry.month" :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving" :manager-query="managerQuery" @invoice="emit('invoice',$event)" @move-client="emit('move-client',$event)" />
+              <CustomerStatementSubClientWorkspaces v-if="required&&settlementScope!=='special'" :client="entry.client" :month="entry.month" :period-number="periodNumber" :manager-query="managerQuery" />
+              <CustomerStatementClientWorkspace :client="entry.client" :month="entry.month" :period-number="periodNumber" :settlement-scope="settlementScope" :required="required" :moving="moving" :manager-query="managerQuery" @invoice="emit('invoice',$event)" @move-client="emit('move-client',$event)" />
             </el-collapse-item>
           </el-collapse>
         </el-collapse-item>
@@ -43,7 +43,7 @@ import {hasPermission} from '@/utils/permission'
 import {groupStatementClientsByMonth} from '@/utils/statementClientMonths'
 const props=defineProps({months:{type:Array,default:()=>[]},keywordValue:{type:String,default:''},periodNumber:Number,
   settlementScope:String,required:Boolean,progressFilter:String,moving:Boolean,managerQuery:{type:Object,default:()=>({})}})
-const emit=defineEmits(['drop-client','move-client','managers','keyword-change','invoice'])
+const emit=defineEmits(['drop-client','move-client','manager-rows','managers','keyword-change','invoice'])
 const groupLabel=computed(()=>props.settlementScope==='special'?(props.required?'特殊结算客户':'非特殊结算客户'):(props.required?'需对账单客户':'无需对账单客户'))
 const canExpand=computed(()=>props.settlementScope!=='special'||props.required)
 const canWrite=hasPermission('projects:write'),pageSize=ref(20)
@@ -100,7 +100,7 @@ function startDrag(event,entry){if(!canWrite||props.moving||props.settlementScop
 function over(event){if(!canWrite||props.moving||props.settlementScope==='special'||!Array.from(event.dataTransfer?.types||[]).includes('application/x-statement-client'))return;event.preventDefault();event.dataTransfer.dropEffect='move';dragOver.value=true}
 function drop(event){dragOver.value=false;if(!canWrite||props.moving||props.settlementScope==='special')return;try{emit('drop-client',JSON.parse(event.dataTransfer.getData('application/x-statement-client')))}catch{}}
 function leave(event){if(!event.currentTarget.contains(event.relatedTarget))dragOver.value=false}
-watch([items,expanded],()=>{const shown=expanded.value.length?items.value.filter(client=>expanded.value.includes(client.id)):items.value;emit('managers',[...new Set(shown.flatMap(client=>client.clientManagers))])},{deep:true})
+watch([items,expanded],()=>{const shown=expanded.value.length?items.value.filter(client=>expanded.value.includes(client.id)):items.value;emit('manager-rows',shown);emit('managers',[...new Set(shown.flatMap(client=>client.clientManagers))])},{deep:true})
 watch(()=>[JSON.stringify(props.months),props.periodNumber,props.progressFilter,JSON.stringify(props.managerQuery)],()=>{expanded.value=[];expandedMonths.value=[];search()},{immediate:true})
 watch(()=>props.keywordValue,value=>{if(value!==keyword.value){keyword.value=value;queueSearch(value)}})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})

@@ -26,7 +26,7 @@
         <span class="order-card__spacer" />
         <div v-if="!deleteMode" class="order-card__actions"><slot name="actions" :row="row" /></div>
       </footer>
-      <div v-if="canExpand(row) && expanded.includes(row.id)" class="order-children order-children--card" v-loading="loadingIds.has(row.id)">
+      <div v-if="canExpand(row) && visited.has(row.id)" v-show="expanded.includes(row.id)" class="order-children order-children--card" v-loading="loadingIds.has(row.id)">
         <div class="order-children-toolbar">
           <span>{{ row.orderLevel === 1 ? '三级订单' : '子订单' }} · 共 {{ totals[row.id] ?? row.childCount ?? 0 }} 条</span>
           <el-button v-if="editable && !deleteMode" size="small" @click="$emit('create', row, true)">新增</el-button>
@@ -109,18 +109,25 @@ watch(()=>tableRef.value?.$el,element=>{
 const children = reactive({}), totals = reactive({}), pages = reactive({}), errors = reactive({})
 const pageSizes=reactive({})
 const requests = new Map()
+const visited=reactive(new Set()),pageCache=new Map()
 const load = async row => {
-  requests.get(row.id)?.abort(); const controller = new AbortController(); requests.set(row.id, controller)
+  visited.add(row.id)
+  requests.get(row.id)?.abort();requests.delete(row.id);loadingIds.delete(row.id);errors[row.id]=''
+  const cacheKey=JSON.stringify([row.id,pages[row.id]||1,pageSizes[row.id]||10,props.revision,props.areaIds,props.conversationPicker,row.childCount,row.updatedAt])
+  const cached=pageCache.get(cacheKey)
+  if(cached){children[row.id]=cached.items;totals[row.id]=cached.total;return}
+  const controller = new AbortController(); requests.set(row.id, controller)
   loadingIds.add(row.id); errors[row.id] = ''
   try {
     const page = await getAnnotationChildren(row.id, {conversation_picker:props.conversationPicker ? '1' : undefined,skip:((pages[row.id] || 1)-1)*(pageSizes[row.id]||10),limit:pageSizes[row.id]||10,area_ids:props.areaIds?.length ? props.areaIds : undefined,area_is_empty:props.areaIds?.op==='is_empty'||undefined}, {signal:controller.signal})
     if (requests.get(row.id) !== controller) return
-    children[row.id] = page.items; totals[row.id] = page.total
+    children[row.id] = page.items; totals[row.id] = page.total;pageCache.set(cacheKey,page)
+    while(pageCache.size>200)pageCache.delete(pageCache.keys().next().value)
   } catch (error) { if (requests.get(row.id) === controller && error.code !== 'ERR_CANCELED') errors[row.id] = error.detail || '下级订单加载失败' }
   finally { if (requests.get(row.id) === controller) loadingIds.delete(row.id) }
 }
 const expandChanged = (row, rows) => { expanded.value = rows.filter(item=>item.orderLevel<2).map(item=>item.id); if (expanded.value.includes(row.id)) void load(row) }
-watch(()=>[props.revision, JSON.stringify(props.areaIds)],()=>{ for (const row of props.rows.filter(item=>expanded.value.includes(item.id))) { pages[row.id]=1; void load(row) } })
+watch(()=>[props.revision, JSON.stringify(props.areaIds)],()=>{pageCache.clear();visited.clear();for(const request of requests.values())request.abort();requests.clear();loadingIds.clear();for (const row of props.rows.filter(item=>expanded.value.includes(item.id))) { pages[row.id]=1; void load(row) } })
 watch(()=>props.rows,()=>{ expanded.value=expanded.value.filter(id=>props.rows.some(row=>row.id===id)) })
 onBeforeUnmount(()=>{resizeObserver?.disconnect();requests.forEach(controller=>controller.abort())})
 

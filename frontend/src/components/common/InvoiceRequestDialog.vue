@@ -5,7 +5,7 @@
     <div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <template v-if="preview">
-        <AppForm :model="form" label-position="top">
+        <el-tabs v-model="issuerMode"><el-tab-pane name="one" label="一主体多客户"/><el-tab-pane name="multiple" label="多主体多客户"/></el-tabs><AppForm v-if="issuerMode==='one'" :model="form" label-position="top">
           <div class="invoice-request-fields">
             <el-form-item label="发票类型">
               <el-select v-model="form.type" placeholder="请选择" @change="form.rate = null">
@@ -34,7 +34,7 @@
             </el-form-item>
           </div>
         </AppForm>
-        <el-alert v-if="mixedSelection" title="所选订单的开票主体或票种不同，请确认本次使用的统一选项。" type="warning" :closable="false" />
+        <el-alert v-if="issuerMode==='one'&&mixedSelection" title="所选订单的开票主体或票种不同，请确认本次使用的统一选项。" type="warning" :closable="false" />
         <el-collapse>
           <el-collapse-item title="查看三个开票主体的资料" name="subjects">
             <el-descriptions v-for="subject in preview.subjects" :key="subject.key" :title="subject.name" :column="2" border size="small">
@@ -45,7 +45,7 @@
       </template>
       <template v-if="request">
         <p>{{ request.snapshot.sender }} → {{ request.snapshot.recipient_names?.join('、') }}</p>
-        <p>{{ request.snapshot.invoice_type }}{{ request.snapshot.tax_rate ? ' · ' + request.snapshot.tax_rate + '%' : '' }} · {{ request.snapshot.subject?.name }}</p>
+        <p v-if="request.snapshot.issuer_mode!=='multiple'">{{ request.snapshot.invoice_type }}{{ request.snapshot.tax_rate ? ' · ' + request.snapshot.tax_rate + '%' : '' }} · {{ request.snapshot.subject?.name }}</p>
         <p v-if="request.snapshot.note" class="invoice-request-note">说明：{{ request.snapshot.note }}</p>
         <p v-if="receivedNames">已确认收到需求：{{ receivedNames }}</p>
         <el-button v-if="request.is_recipient && !received" :loading="busy" @click="receipt()">发送需求收到回执</el-button>
@@ -57,11 +57,12 @@
           </el-collapse-item>
         </el-collapse>
       </template>
-      <section v-for="group in customerGroups" :key="group.group_id || group.client_id" class="invoice-customer-group">
-        <header class="invoice-customer-heading">
+      <details :open="(preview?issuerMode:request?.snapshot.issuer_mode)!=='multiple'" v-for="group in customerGroups" :key="group.group_id || group.client_id" class="invoice-customer-group">
+        <summary class="invoice-customer-heading">
           <h3>{{ [group.customer.client_name,group.customer.sub_client_name,group.customer.sub_client_code].filter(Boolean).join(' · ') }}</h3>
           <span>本次开票金额 <strong>{{ amountText(group.totals) }}</strong></span>
-        </header>
+        </summary>
+        <AppForm v-if="preview&&issuerMode==='multiple'&&buyerIssuers[group.group_id||group.client_id]" :model="buyerIssuers[group.group_id||group.client_id]" label-position="top"><InvoiceIssuerFields v-model="buyerIssuers[group.group_id||group.client_id]" :subjects="preview.subjects" :recipients="preview.recipient_settings"/></AppForm><p v-if="request">开票主体：{{group.customer.issuer?.subject?.name||request.snapshot.subject?.name}} · {{group.customer.issuer?.invoice_type_label||request.snapshot.invoice_type}}<span v-if="group.customer.issuer?.note"> · {{group.customer.issuer.note}}</span></p>
         <el-collapse>
           <el-collapse-item title="客户开票信息" :name="group.client_id"><el-select v-if="preview&&group.customer.client_party_options?.length>1" :model-value="partyChoices[group.client_id]||0" @change="index=>selectParty(group,index)"><el-option v-for="(party,index) in group.customer.client_party_options" :key="index" :value="index" :label="party.title||`开票信息 ${index+1}`" /></el-select>
             <el-descriptions :column="2" border size="small">
@@ -107,12 +108,12 @@
             </template>
           </el-table-column>
         </el-table>
-      </section>
+      </details>
       <section v-for="document in invoiceStatements" :key="document.board_id"><el-button v-if="request" link type="primary" @click="statementInvoice=document">开具</el-button><details><summary>{{document.statement.statement_number||document.name}} · {{amountText(document.totals)}} · {{subjectNames[document.subject_key]||'开票主体待选择'}}</summary><div class="invoice-statement-scroll"><CustomerStatementPaper :statement="document.statement" /></div></details></section>
     </div>
     <template #footer>
       <el-button :disabled="busy" @click="close()">关闭</el-button>
-      <el-button v-if="preview&&!statementRefs.length" :loading="busy" :disabled="!canSaveSelection" @click="saveSelection">保存订单开票选择</el-button>
+      <el-button v-if="preview&&!statementRefs.length&&!unitRef&&!unitRefs.length" :loading="busy" :disabled="!canSaveSelection" @click="saveSelection">保存订单开票选择</el-button>
       <el-button v-if="preview" type="primary" :loading="busy" :disabled="!canSend" @click="send">发送开票需求</el-button>
     </template>
   </DraggableFormDialog>
@@ -123,6 +124,8 @@
 </template>
 
 <script setup>
+import InvoiceIssuerFields from './InvoiceIssuerFields.vue'
+import {issuerDraft,issuerPayload,issuersReady} from '@/utils/invoiceIssuerGroups'
 import {computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'
@@ -137,7 +140,7 @@ import ProjectInvoiceDialog from './ProjectInvoiceDialog.vue'
 import ScreenshotText from './ScreenshotText.vue'
 import ReadonlyField from './ReadonlyField.vue'
 
-const props = defineProps({projectIds:{type:Array,default:()=>[]}, requestId:String, mergedSettlement:Boolean, specialSettlement:Boolean,statementRefs:{type:Array,default:()=>[]}})
+const props = defineProps({projectIds:{type:Array,default:()=>[]}, requestId:String, unitRef:Object,unitRefs:{type:Array,default:()=>[]}, mergedSettlement:Boolean, specialSettlement:Boolean,statementRefs:{type:Array,default:()=>[]}})
 const settlementScope=computed(()=>props.specialSettlement?'special':undefined)
 const emit = defineEmits(['close','sent'])
 const preview = ref(), request = ref(), loading = ref(false), busy = ref(false), error = ref('')
@@ -150,6 +153,7 @@ const invoiceProject = ref()
 const invoiceGroup = ref()
 const invoiceContext = computed(() => ({projectId:invoiceProject.value?.project_id,
   merged:!!invoiceGroup.value, preview:{totals:invoiceGroup.value?.totals||invoiceProject.value?.totals, required:true}}))
+const issuerMode=ref('one'),buyerIssuers=reactive({})
 const form = reactive({type:'electronic_normal', subject:'', rate:null, note:''})
 let previousSubmission, loadedSelection=''
 let loadingSequence=0
@@ -159,7 +163,7 @@ const taxRate=computed(()=>special.value?(form.subject==='guangzhou'?6:form.rate
 const canSaveSelection=computed(()=>!loading.value&&!!form.type&&!!form.subject)
 function applyRecipientSubject(){const selected=preview.value?.recipient_settings?.[form.subject];if(selected){preview.value.recipients=selected.recipients;preview.value.settings_revision=selected.settings_revision}}
 watch(()=>form.subject,applyRecipientSubject)
-const canSend = computed(() => canSaveSelection.value && (!special.value || taxRate.value) && preview.value?.recipients.length)
+const canSend = computed(() => issuerMode.value==='multiple'?issuersReady(buyerIssuers,preview.value?.recipient_settings||{}):canSaveSelection.value && (!special.value || taxRate.value) && preview.value?.recipients.length)
 const mixedSelection=computed(()=>{
   const rows=preview.value?.projects||[]
   return new Set(rows.map(row=>row.default_subject)).size>1||new Set(rows.map(row=>row.invoice_selection?.invoice_type)).size>1
@@ -217,9 +221,10 @@ async function load({preserveSelection=false}={}) {
       const result=await api.get(`/invoice-workflow/requests/${props.requestId}`)
       if(sequence===loadingSequence)request.value=result
     } else {
-      const result=await api.post('/invoice-workflow/requests/preview', {project_ids:props.projectIds,statement_refs:props.statementRefs,settlement_scope:settlementScope.value}, {timeout:60000})
+      const result=await api.post('/invoice-workflow/requests/preview', {unit_ref:props.unitRef,unit_refs:props.unitRefs,project_ids:props.projectIds,statement_refs:props.statementRefs,settlement_scope:settlementScope.value}, {timeout:60000})
       if(sequence!==loadingSequence)return
       preview.value=result
+      if(!preserveSelection){for(const key of Object.keys(buyerIssuers))delete buyerIssuers[key];for(const row of result.projects)buyerIssuers[row.settlement_group||row.invoice_buyer_group||row.client_id]=issuerDraft(row.default_subject||'guangzhou',row.invoice_selection?.invoice_type||'electronic_normal')}
       applyRecipientSubject()
       if(!preserveSelection&&selectionSignature()===initialSelection){
         const subjects=new Set(preview.value.projects.map(row=>row.default_subject))
@@ -243,7 +248,7 @@ async function saveSelection(){
   try{
     await saveOrderInvoiceSelections(preview.value.projects.map(row=>({
       project_id:row.project_id,revision:row.invoice_selection?.revision??0,
-      subject_key:form.subject,invoice_type:form.type,
+      subject_key:issuerMode.value==='multiple'?buyerIssuers[row.settlement_group||row.invoice_buyer_group||row.client_id].subject_key:form.subject,invoice_type:issuerMode.value==='multiple'?buyerIssuers[row.settlement_group||row.invoice_buyer_group||row.client_id].invoice_type:form.type,
     })),settlementScope.value)
     publishSelections()
     await load({preserveSelection:true})
@@ -254,7 +259,8 @@ async function saveSelection(){
 }
 async function send() {
   if (busy.value || !canSend.value) return
-  const data = {project_ids:props.projectIds,statement_refs:props.statementRefs, settlement_scope:settlementScope.value, invoice_type:form.type, subject_key:form.subject, tax_rate:taxRate.value,
+  const fallback=Object.values(buyerIssuers)[0]||{}
+  const data = {unit_ref:props.unitRef,unit_refs:props.unitRefs,issuer_mode:issuerMode.value,buyer_issuers:issuerMode.value==='multiple'?issuerPayload(buyerIssuers,preview.value.recipient_settings||{}):{},project_ids:props.projectIds,statement_refs:props.statementRefs, settlement_scope:settlementScope.value, invoice_type:form.type||fallback.invoice_type, subject_key:form.subject||fallback.subject_key, tax_rate:form.type?taxRate.value:null,
     client_party_choices:partyChoices,selection_revisions:props.statementRefs.length?undefined:Object.fromEntries(preview.value.projects.map(row=>[row.project_id,row.invoice_selection?.revision??0])),
     note:form.note, settings_revision:preview.value.settings_revision,
     expected_user_ids:preview.value.recipients.map(person => person.id)}

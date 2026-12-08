@@ -16,7 +16,7 @@
               <li v-for="number in mergedOrderNumbers" :key="number">{{ number }}</li>
             </ul>
           </el-popover>
-          <span v-if="headerClientName" class="payment-manager-label">{{headerClientName}}</span>
+          <FinanceWindowManagers :rows="options"/><span v-if="headerClientName" class="payment-manager-label">{{headerClientName}}</span>
           <span v-if="showFilters" class="payment-manager-label">客户经理：
             <span v-if="scopeOrder">{{scopeOrder.clientManager || '未分配'}}</span>
             <el-button v-else :title="managerLabel" @click="openManagerPicker">{{managerLabel}}</el-button>
@@ -148,7 +148,7 @@
           </el-table-column>
           <el-table-column v-if="activeTab!=='invoice'" label="付款状态" min-width="175"><template #default="{row}">{{ledgerOnly&&row.ledgerPaymentLabel?row.ledgerPaymentLabel:paymentStatusLabel(row)}}</template></el-table-column>
           <el-table-column v-if="activeTab!=='invoice'" :label="ledgerOnly?'客户实际付款（各期累计）':'已付金额'" min-width="180"><template #default="{row}">{{ledgerOnly?formatTotals(row.ledgerReceivedTotals):row.paymentActualTotal==null?'未登记金额':`${row.paymentCurrency||'CNY'} ${row.paymentActualTotal}`}}</template></el-table-column>
-          <el-table-column v-if="ledgerOnly" label="金额／项目计费金额" min-width="260"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.ledgerAmounts"/><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="总价/项目计费金额" min-width="260"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.ledgerAmounts"/><small v-if="row.ledgerPending"> · 部分金额待补</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="付款差额（累计实付－应付）" min-width="235"><template #default="{row}">{{formatTotals(row.ledgerPaymentDifference)}}<small v-if="row.ledgerPending"> · 应付金额待补，差额待核实</small></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="返点" width="130"><template #default="{row}"><LedgerRebate :row="row" :can-write="canWrite" @saved="value=>row.ledgerRebate=value" /></template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="说明" min-width="280"><template #default="{row}"><FinanceNotesList :rows="row.ledgerNotes||[row]" module="translation" /></template></el-table-column><el-table-column v-if="ledgerOnly" label="毛利率" width="115"><template #default><span title="后续开发，暂不计算">待开发</span></template></el-table-column>
@@ -159,8 +159,8 @@
               <div v-if="activeTab==='invoice'" class="invoice-row-actions">
                 <template v-if="!mergedOrderNumbers.length">
                   <span v-if="hasFixedInvoice && inlineInvoice?.orderId===row.id" aria-current="true">当前发票</span>
-                  <el-button v-else link type="primary" :aria-expanded="inlineInvoice?.orderId===row.id"
-                    @click="toggleInvoice(row)">{{hasFixedInvoice?'切换发票':inlineInvoice?.orderId===row.id?'收起发票':'开具'}}</el-button>
+                  <el-button v-else link type="primary" :aria-expanded="inlineInvoice?.orderId===row.id" :class="{'invoice-action-muted':invoiceActionMuted(row.invoiceRequired===false?'not_required':row.invoiceStatus)}"
+                    @click="toggleInvoice(row)">{{invoiceActionLabel(row.invoiceRequired===false?'not_required':row.invoiceStatus,inlineInvoice?.orderId===row.id)}}</el-button>
                 </template>
                 <el-button v-if="embedded" link type="primary" @click="originalInvoice=invoiceContextFor(row)">查看原发票</el-button>
                 <template v-if="scopeOrder || embedded">
@@ -178,7 +178,7 @@
       </section>
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="reloadPayment">重新加载付款情况</el-button></el-alert>
       </template>
-      <div v-if="inlineInvoice" v-show="activeTab==='invoice'" ref="inlineInvoiceAnchor">
+      <div v-if="inlineInvoice" v-show="activeTab==='invoice'&&inlineInvoiceListed" ref="inlineInvoiceAnchor">
         <ProjectInvoiceDialog ref="inlineInvoiceForm" :key="inlineInvoice.orderId" inline
           :model-value="true" :context="inlineInvoice" :persistent-inline="hasFixedInvoice" :special="embedded"
           @update:model-value="closeInlineInvoice"
@@ -188,7 +188,8 @@
     </div>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" width="min(560px, calc(100vw - 32px))" top="10vh" append-to-body>
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="payment-manager-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <CustomerDepartmentManagerSelect :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
+        <el-radio-group v-if="managerDraftScope!=='all'" v-model="draftManagerBasis" data-auto-draft="off"><el-radio value="customer">按客户主负责人（含非客户主负责人登记的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group><p>客户经理即客户主负责人；项目登记经理为订单登记的经理，两者可以不同。按客户主负责人筛选会包含其他经理登记的该客户项目。</p>
+    <CustomerDepartmentManagerSelect :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <template v-if="!embedded" #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
@@ -201,7 +202,9 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import FinanceWindowManagers from './FinanceWindowManagers.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
+import {invoiceActionLabel,invoiceActionMuted,invoiceTargetInRows} from '@/utils/invoiceActions'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import '@/styles/financeLedger.css'
@@ -297,12 +300,13 @@ const dialogTitle=computed(()=>{
 const projectSort=ref()
 const InvoiceRequestDialog = defineAsyncComponent(() => import('./InvoiceRequestDialog.vue'))
 const specialInvoiceManagerQuery=computed(()=>({
-  only_mine:!props.scopeOrder && managerScope.value==='self',
+  manager_basis:managerBasis.value,only_mine:!props.scopeOrder && managerScope.value==='self',
   manager_ids:props.scopeOrder?.clientManagerId?[props.scopeOrder.clientManagerId]:
     !props.scopeOrder && managerScope.value==='name'?managerIds.value:undefined,
   fixed_manager_name:props.scopeOrder&&!props.scopeOrder.clientManagerId?props.scopeOrder.clientManager||'':undefined,
 }))
 const projectTable = ref()
+const inlineInvoiceListed=computed(()=>invoiceTargetInRows(displayedOptions.value,inlineInvoice.value?.orderId))
 const inlineInvoice=ref(null),inlineInvoiceForm=ref(null),inlineInvoiceAnchor=ref(null)
 const mergedOrderNumbers=ref([]),mergedOrdersVisible=ref(false)
 const mergedScopeInfo=ref(null)
@@ -408,7 +412,7 @@ async function changeCustomerSent(row, sent) {
 }
 const settlementSummary=ref(null),paymentTermsDraft=reactive({}),termsSaving=reactive(new Set())
 const paymentTermOptions=['月结','（验收后）月结',...Array.from({length:12},(_,index)=>`${index+1}月结`),...Array.from({length:12},(_,index)=>`（验收后）${index+1}月结`)]
-const ledgerManagerQuery=computed(()=>{const query=paymentQuery('');return{manager_ids:query.manager_ids,only_mine:query.only_mine}})
+const ledgerManagerQuery=computed(()=>{const query=paymentQuery('');return{manager_ids:query.manager_ids,only_mine:query.only_mine,manager_basis:query.manager_basis}})
 function termValue(row){return paymentTermsDraft[row.clientId]??row.paymentTerms??''}
 function setTerm(row,value,save){paymentTermsDraft[row.clientId]=value;if(save)void saveTerm(row)}
 async function saveTerm(row){const value=termValue(row).trim();if(!row.clientId||termsSaving.has(row.clientId)||value===(row.paymentTerms||''))return;termsSaving.add(row.clientId);try{const saved=await api.put(`/translation-statement-workspaces/${row.clientId}/collection-terms`,{revision:row.paymentTermsRevision||0,value});for(const item of options.value)if(item.clientId===row.clientId){item.paymentTerms=saved.value;item.paymentTermsRevision=saved.revision}paymentTermsDraft[row.clientId]=saved.value;ElMessage.success('客户付款账期已保存')}catch(e){error.value=getLocalizedErrorMessage(e,'付款账期保存失败')}finally{termsSaving.delete(row.clientId)}}
@@ -491,6 +495,7 @@ const collectionDefaultView=computed(()=>activeTab.value==='collection'&&!ledger
 const statusOptions=paymentStatusFilterOptions
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const managerPicker=ref()
+const managerBasis=ref('customer'),draftManagerBasis=ref('customer')
 const managerScope=ref('self'),managerIds=ref([]),managerNames=ref({})
 const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => ({
   only_mine: managerScope.value === 'self', manager_ids: managerIds.value,
@@ -517,9 +522,10 @@ function collectBillingCurrencies(order, result = { excl_tax: new Set(), incl_ta
   return result
 }
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,person.name]))}}
-function openManagerPicker(){managerPickerVisible.value=true}
+function openManagerPicker(){draftManagerBasis.value=managerBasis.value;managerPickerVisible.value=true}
 async function applyManager(){
   const { scope, ids } = getManagerSelection()
+  managerBasis.value=draftManagerBasis.value
   managerScope.value=scope
   managerIds.value=ids
   resetManagerDraft()
@@ -561,7 +567,7 @@ function paymentQuery(keyword){
     payment_statuses:collection||invoice||(!order&&mismatchView.value)?undefined:ledgerPaymentStatuses(paymentFilters.status).length?ledgerPaymentStatuses(paymentFilters.status):undefined,
     manager_ids:assignedManagerId?[assignedManagerId]:requestedManagerIds,
     fixed_manager_name:scoped&&!assignedManagerId?order.clientManager||'':undefined,
-    only_mine:!order&&managerScope.value==='self',
+    only_mine:!order&&managerScope.value==='self',manager_basis:managerBasis.value,
     include_payment_status:!props.embedded,
     include_invoice_status:invoice||audit,
     settlement_scope:invoice?(props.embedded?'special':'standard'):undefined,
@@ -682,3 +688,5 @@ usePrimaryManagerRefresh(()=>searchProjects(),()=>props.modelValue)
 :global(.project-payment-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.project-payment-dialog>.el-dialog__header),:global(.project-payment-dialog>.el-dialog__footer){flex:none}:global(.project-payment-dialog>.el-dialog__body){flex:1;min-height:0;overflow:auto}.project-payment-row{padding:14px;border:1px solid var(--el-border-color);border-radius:6px;margin:12px 0}.payment-row-heading{display:flex;justify-content:space-between;margin-bottom:10px}.project-payment-row .el-input-number{width:100%}.payment-summary{margin-bottom:14px}.payment-help{font-size:12px;color:var(--el-text-color-secondary)}
 .payment-overview-search.ledger-search-toolbar{justify-content:flex-start}.payment-overview-search.ledger-search-toolbar :deep(.el-input){width:min(420px,100%)!important}.ledger-toolbar-settings{margin-left:auto}.payment-overview-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.payment-overview .el-pagination{margin-top:10px}.payment-filter-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.payment-filter-bar :deep(.el-form-item){margin-right:0;margin-bottom:8px}.payment-filter-summary{font-size:12px;color:var(--el-text-color-secondary);margin:0 0 8px}.payment-manager-label{font-size:14px;font-weight:400;color:var(--el-text-color-secondary)}.payment-manager-label .el-button{max-width:300px;white-space:normal;height:auto;min-height:30px}.payment-manager-choices{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 </style>
+
+<style scoped>.invoice-action-muted{color:var(--el-text-color-placeholder)!important}</style>

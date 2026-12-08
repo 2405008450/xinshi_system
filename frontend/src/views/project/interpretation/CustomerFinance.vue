@@ -16,14 +16,14 @@
     <CustomerQuotationDialog v-if="quotationVisible" v-model="quotationVisible" module="interpretation" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" @saved="saved" />
     <BusinessFinanceLedgerDialog ref="ledgerRef" @price="openPrice" @statement="row=>openDocument('statement',row)" @invoice="row=>openDocument('invoice',row)" v-if="ledgerVisible" v-model="ledgerVisible" module="interpretation" :query="queryParams()" />
     <InterpretationStatementDialog v-if="statementVisible" v-model="statementVisible" :project-id="actionRow?.id" :projects="documentProjects" :focus-board-id="actionRow?.statementBoardId" :query="queryParams()" :initial-mode="specialEntry?'special':undefined" />
-    <InterpretationInvoiceDialog v-if="invoiceVisible" v-model="invoiceVisible" :project-id="actionRow?.id" :query="queryParams()"
+    <FinanceInvoiceWorkspace module="interpretation" v-if="invoiceVisible" v-model="invoiceVisible" :scope-order="actionRow?{id:actionRow.billing_root_id||actionRow.id,clientId:actionRow.client_id}:undefined" :query="queryParams()"
       :can-write="canWrite" @saved="saved" @statement="openDocument('statement',actionRow)" @price="openPrice(actionRow)" />
     <InterpretationFinanceEditor ref="financeEditor" :target-id="editorTarget" :can-write="canWrite" hide-trigger @saved="saved" />
     <OrderBillingPeriodDialog v-if="billingTarget" module="interpretation" :project-id="String(billingTarget.id)" :month="billingTarget.billing_month" @close="billingTarget=null" @saved="billingTarget=null;saved()" />
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search">
       <el-form-item label="关键词"><el-input v-model="filters.keyword" placeholder="订单号、项目名称、客户名称" clearable @input="queueSearch" @keyup.enter="search" /></el-form-item>
       <FinanceBillingFilters v-model:month="filters.month" v-model:period="filters.billingPeriod" :periods="periods" @change="search" />
-      <el-form-item label="客户经理"><el-select v-model="filters.manager" placeholder="选择或输入客户经理" @change="search"><el-option :label="`本人（${selfName}）`" value="self" /><el-option label="全部客户经理" value="all" /><el-option label="指定客户经理" value="name" /></el-select><FinanceManagerNameSelect scope-key="interpretation.main" v-if="filters.manager==='name'" v-model="filters.managerName" @change="search" /></el-form-item>
+      <el-form-item label="客户经理"><FinanceManagerFilterButton v-model="managerSelection" scope-key="interpretation.main" @change="search"/></el-form-item>
       <el-form-item>
         <el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button>
         <AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="reset">
@@ -88,6 +88,7 @@
 <FinanceChangeHistoryDialog v-model="historyVisible" module="interpretation" :project-id="historyOrder?.id" :order-no="historyOrder?.order_no"/>
 </template>
 <script setup>
+import FinanceManagerFilterButton from '@/components/common/FinanceManagerFilterButton.vue'
 import InterpretationTableDocuments from '@/components/common/InterpretationTableDocuments.vue'
 import {requestInterpretationPricingModeSwitch} from '@/utils/interpretationPricingModeSwitch'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
@@ -120,7 +121,7 @@ import FinanceManagerNameSelect from '@/components/common/FinanceManagerNameSele
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
 import BusinessFinanceLedgerDialog from '@/components/common/BusinessFinanceLedgerDialog.vue'
 import InterpretationStatementDialog from '@/components/common/InterpretationStatementDialog.vue'
-import InterpretationInvoiceDialog from '@/components/common/InterpretationInvoiceDialog.vue'
+import FinanceInvoiceWorkspace from '@/components/common/FinanceInvoiceWorkspace.vue'
 import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
 import {createFilterModel,resetFilterModel,serializeFieldFilters} from '@/utils/listFieldFilters'
@@ -229,12 +230,13 @@ watch(advancedVisible,async visible=>{
 })
 onBeforeUnmount(()=>{customerChoicesSequence++;customerChoicesRequest?.abort()})
 let sequence=0,controller,timer
-function queryParams(){return {month:filters.month||undefined,period_number:typeof filters.billingPeriod==='number'?filters.billingPeriod:undefined,unassigned_period:filters.billingPeriod==='unassigned'||undefined,client_ids:filters.selectedClientIds.length?filters.selectedClientIds:undefined,sub_client_ids:filters.selectedSubClientIds.length?filters.selectedSubClientIds:undefined,field_filters:serializeFieldFilters(columnFilters,headerFields),client_id:props.clientId||undefined,missing_amount:filters.missingAmount||undefined,only_mine:filters.manager==='self',client_manager:filters.manager==='name'?filters.managerName:undefined}}
+const managerSelection=ref({only_mine:!props.clientScope,manager_ids:[],manager_basis:'customer',client_manager:''})
+function queryParams(){return {...managerSelection.value,month:filters.month||undefined,period_number:typeof filters.billingPeriod==='number'?filters.billingPeriod:undefined,unassigned_period:filters.billingPeriod==='unassigned'||undefined,client_ids:filters.selectedClientIds.length?filters.selectedClientIds:undefined,sub_client_ids:filters.selectedSubClientIds.length?filters.selectedSubClientIds:undefined,field_filters:serializeFieldFilters(columnFilters,headerFields),client_id:props.clientId||undefined,missing_amount:filters.missingAmount||undefined,}}
 async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await getInterpretationFinancePage({...queryParams(),keyword:filters.keyword,skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},controller.signal);if(seq===sequence){periods.value=data.periods||[];totalsExclTax.value=data.totals_excl_tax||{};totalsInclTax.value=data.totals_incl_tax||{};billingTotals.value=data.billing_totals||{};rows.value=data.items;total.value=data.total;incomplete.value=data.incomplete}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'口译财务加载失败')}finally{if(seq===sequence)loading.value=false}}
 function search(){clearTimeout(timer);page.value=1;void load()}
 function queueSearch(){clearTimeout(timer);controller?.abort();sequence++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function clearAdvanced(){Object.assign(filters,defaultAdvanced());search()}
-function reset(){resetFilterModel(columnFilters,headerFields);Object.assign(filters,defaultAdvanced());filters.month='';filters.billingPeriod=undefined;filters.keyword='';filters.manager=props.clientScope?'all':'self';filters.managerName='';search()}
+function reset(){managerSelection.value={only_mine:!props.clientScope,manager_ids:[],manager_basis:'customer',client_manager:''};resetFilterModel(columnFilters,headerFields);Object.assign(filters,defaultAdvanced());filters.month='';filters.billingPeriod=undefined;filters.keyword='';filters.manager=props.clientScope?'all':'self';filters.managerName='';search()}
 async function changeSettlement(row,mode){
   if(settlementSaving.has(row.id)||mode===row.settlement_mode)return
   settlementSaving.add(row.id)

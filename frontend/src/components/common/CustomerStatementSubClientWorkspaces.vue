@@ -4,7 +4,7 @@
     <el-collapse v-model="expanded">
       <el-collapse-item v-for="child in children" :key="child.id" :name="child.id">
         <template #title><div class="sub-client-heading"><strong>{{child.name}}</strong><small>{{child.code}} · {{child.statementProjectCount}} 个项目<span v-if="child.pendingCount"> · 待入账 {{child.pendingCount}} 项</span> · 子客户合并结算</small></div></template>
-        <slot v-if="expanded.includes(child.id)" name="workspace" :child="child"><CustomerStatementClientWorkspace :client="client" :sub-client-id="child.id" :month="month" :period-number="periodNumber" settlement-scope="standard" required :manager-query="managerQuery" /></slot>
+        <slot name="workspace" :child="child"><CustomerStatementClientWorkspace :client="client" :sub-client-id="child.id" :month="month" :period-number="periodNumber" settlement-scope="standard" required :manager-query="managerQuery" /></slot>
       </el-collapse-item>
     </el-collapse>
   </section>

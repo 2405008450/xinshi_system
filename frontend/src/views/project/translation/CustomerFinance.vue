@@ -21,10 +21,10 @@
     </template>
     <MonthlyPaymentProjectsDialog v-if="paymentProjectsContext" :context="paymentProjectsContext" :can-write="canWrite"
       :save-method="saveTablePaymentMethod" :prepare="tableEditing.flush" @close="paymentProjectsContext=null" />
-    <ProjectPaymentDialog v-model="paymentVisible" :scope-order="paymentScopeOrder" :can-review-invoice="canWrite" @edit="editPaymentProject" @invoice-saved="onInvoiceSaved" @review-invoice="reviewInvoicePricing" @statement="openInvoiceStatement" />
+    <FinanceInvoiceWorkspace module="translation" v-model="paymentVisible" :scope-order="paymentScopeOrder" :can-review-invoice="canWrite" @edit="editPaymentProject" @invoice-saved="onInvoiceSaved" @review-invoice="reviewInvoicePricing" @statement="openInvoiceStatement" />
     <ProjectPaymentDialog v-model="ledgerVisible" ledger-only @edit="editPaymentProject" @statement="openInvoiceStatement" />
-    <ProjectPaymentDialog v-model="linkedPaymentVisible" :initial-project-id="editor.rootId" lock-project :can-review-invoice="canWrite" @edit="editPaymentProject" @invoice-saved="onInvoiceSaved" @review-invoice="reviewInvoicePricing" />
-    <ProjectInvoiceDialog v-model="invoiceVisible" :context="invoiceContext" :special="invoiceSpecial" @saved="onInvoiceSaved" />
+    <FinanceInvoiceWorkspace module="translation" v-model="linkedPaymentVisible" :scope-order="{id:editor.rootId,clientId:editor.clientId}" :can-review-invoice="canWrite" @edit="editPaymentProject" @invoice-saved="onInvoiceSaved" @review-invoice="reviewInvoicePricing" />
+    <FinanceInvoiceWorkspace v-if="invoiceVisible&&!invoiceSpecial" v-model="invoiceVisible" module="translation" :scope-order="invoiceContext.order" @saved="onInvoiceSaved"/><ProjectInvoiceDialog v-else-if="invoiceVisible" v-model="invoiceVisible" :context="invoiceContext" :special="invoiceSpecial" @saved="onInvoiceSaved"/>
     <CustomerQuotationDialog v-model="quotationVisible" :projects="rows" :query="financeParams()" />
     <CustomerQuotationDialog v-model="linkedQuotationVisible" :draft="editor.quotationDraft" :draft-project="editorDocumentProject" defer-save @update:draft="value=>{editor.quotationDraft=value;editor.quotationDraftDirty=true}" />
     <CustomerStatementDialog v-model="statementVisible" settlement-scope="standard" :client-context="statementContext" :billing-month="filters.month"
@@ -86,7 +86,7 @@
     <el-alert v-if="tableError" type="error" :closable="false" :title="tableError"><el-button link type="primary" @click="tableEditing.flush()">重试保存</el-button><el-button link type="primary" @click="discardTableDrafts">放弃未保存内容并重新加载</el-button></el-alert>
     <div v-if="filters.clientOrderCount==='multiple'" class="finance-client-group-toolbar"><span>按当前筛选结果统计：{{total}} 个多订单客户，共 {{groupOrderTotal}} 个母订单；每页 10 个客户。</span><el-button link @click="collapseClientGroups(false)">全部展开</el-button><el-button link @click="collapseClientGroups(true)">全部收起</el-button></div>
     <AppForm :model="tableEditing.states" label-position="top" class="finance-sheet-form" data-auto-draft="off">
-    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
+    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" :data-native-table-scroll="statementClientView?true:undefined" :height="statementClientView?'min(440px, 50vh)':undefined" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
       <el-table-column type="index" :label="statementClientView?'序号 / 账期':'序号'" class-name="finance-order-index-cell" :fixed="fixedColumns.length?'left':false" :width="statementClientView?142:orderTree.width" :index="index => (page-1)*listPageSize+index+1">
@@ -246,7 +246,7 @@
               <span class="finance-editor-manager" @mousedown.stop>
                 客户简称：<ClientManagementLink :value="editor.clientShortName || editor.clientName" :row="editor" show-sub-client />
               </span>
-              <span class="finance-editor-manager">客户经理：{{ editor.clientManager || '未分配' }}</span>
+              <FinanceWindowManagers :rows="[editor]"/>
             </span>
             <ProjectBillingPeriods v-if="editor" :value="editor"/>
             <SubClientPeriodProjects v-if="editorVisible && editor.subClientId && editor.rootId && !localTarget"
@@ -589,6 +589,7 @@
 </template>
 
 <script setup>
+import FinanceWindowManagers from '@/components/common/FinanceWindowManagers.vue'
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import FinanceManagerRolesCell from '@/components/common/FinanceManagerRolesCell.vue'
@@ -625,6 +626,7 @@ import {calculateTaxOrderPriceTree} from '@/utils/translationQuantityBasis'
 import CustomerFinanceModuleTabs from '@/components/common/CustomerFinanceModuleTabs.vue'
 import SubClientPeriodProjects from '@/components/common/SubClientPeriodProjects.vue'
 import PublishTranslationOrderRates from '@/components/common/PublishTranslationOrderRates.vue'
+import FinanceInvoiceWorkspace from '@/components/common/FinanceInvoiceWorkspace.vue'
 import ProjectPaymentDialog from '@/components/common/ProjectPaymentDialog.vue'
 import ProjectInvoiceDialog from '@/components/common/ProjectInvoiceDialog.vue'
 import TranslationOrderDetailPopover from '@/components/common/TranslationOrderDetailPopover.vue'
@@ -1297,7 +1299,7 @@ function documentDraft(root,order=root){
     statementUpdatedAt:root.updatedAt,quotationDraft:copySavedValue(root.quotationDraft||null),
     statementRequiredDirty:false,quotationDraftDirty:false,documentNotes:documentNotesForm(root.documentNotes),
     documentNotesDirty:false,documentOrderNo:root.orderNo,documentClientShortName:root.clientShortName,
-    clientManager:root.clientManager,subClientShortName:root.subClientShortName,subClientName:root.subClientName,
+    clientManager:root.clientManager,clientPrimaryManagerNames:root.clientPrimaryManagerNames||[],subClientShortName:root.subClientShortName,subClientName:root.subClientName,
     settlementParty:root.settlementParty,documentSubClientId:root.documentSubClientId,settlementPeriodNumber:root.settlementPeriodNumber,
     paymentMethod:paymentMethodFor(root),customerDocumentDefaults:root.customerDocumentDefaults||{},
     customerDocumentSources:root.customerDocumentSources||{},customerPreferenceRevision:root.customerPreferenceRevision}
@@ -2694,4 +2696,11 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 
 <style>.settlement-mode-change-message .el-message-box__message{white-space:pre-line;overflow-wrap:anywhere}
 .finance-pricing-controls{min-width:0;margin-top:20px;padding-top:16px;border-top:1px solid var(--el-border-color-lighter)}
+</style>
+
+<style scoped>
+.statement-client-finance .finance-project-table{overflow:hidden}
+.statement-client-finance .finance-project-table :deep(.el-table__body-wrapper),.statement-client-finance .finance-project-table :deep(.el-table__body-wrapper>.el-scrollbar){overflow:hidden}
+.statement-client-finance .finance-project-table :deep(.el-table__body-wrapper>.el-scrollbar>.el-scrollbar__bar.is-horizontal){position:absolute;bottom:2px;width:auto;left:2px;right:2px}
+.statement-client-finance .finance-project-table :deep(.el-table__header-wrapper){position:relative;top:auto;transform:none}
 </style>

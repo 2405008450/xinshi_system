@@ -229,7 +229,11 @@ def context(db, scope, target):
     available = ready(db)
     row = record(db, scope, target) if available else None
     reference = record(db, 'client', entity.client_id) if available and scope == 'project' and entity.client_id else None
-    return finance_context(scope, entity, available, row, reference, include_quotation=True)
+    value=finance_context(scope, entity, available, row, reference, include_quotation=True)
+    if scope=='project':
+        from client_primary_managers import attach_finance_manager_roles
+        attach_finance_manager_roles(db,[value])
+    return value
 
 
 def project_directions(query):
@@ -452,7 +456,7 @@ def page(manager_basis:Literal['customer','project']='customer',keyword: str = '
          payment_status: Literal['unrecorded', 'deposit', 'partial', 'full'] | None = None,
          missing_amount: bool = False, field_filters: str | None = None, customer_options: bool = False,
          client_ids:list[UUID]|None=Query(None,max_length=100),sub_client_ids:list[UUID]|None=Query(None,max_length=100),
-         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False,manager_ids:list[UUID]|None=Query(None)):
+         period_number:int|None=Query(None,ge=1),unassigned_period:bool=False,manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
     from interpretation_finance_filters import parse_filters, matches
     column_filters = parse_filters(field_filters)
     # 客户财务页只开放该客户的统计；项目财务页沿用项目权限。
@@ -494,7 +498,11 @@ def page(manager_basis:Literal['customer','project']='customer',keyword: str = '
                            ('totals_incl_tax', incl), ('billing_totals', billed)]:
             for currency, amount in item[field].items():
                 acc[currency] = acc.get(currency, Decimal(0)) + Decimal(amount)
-    return dict(items=items[skip:skip+limit], periods=periods, total=len(items), totals={k:str(v) for k,v in totals.items()},
+    selected_items=items[skip:skip+limit]
+    if summary_only:
+        from finance_disclosure_summary import finance_disclosure_summary
+        selected_items=[finance_disclosure_summary(item) for item in selected_items]
+    return dict(items=selected_items, periods=periods, total=len(items), totals={k:str(v) for k,v in totals.items()},
                 adjusted_totals={k:str(v) for k,v in adjusted.items()}, totals_excl_tax={k:str(v) for k,v in excl.items()},
                 totals_incl_tax={k:str(v) for k,v in incl.items()}, billing_totals={k:str(v) for k,v in billed.items()},
                 incomplete=sum(not row['billing_totals'] for row in items))

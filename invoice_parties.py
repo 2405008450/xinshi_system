@@ -456,3 +456,7 @@ def read_order_subject(project_id:UUID,db=Depends(get_db),actor=Depends(require_
             if stored:default=stored.subject_key
     return {**effective_invoice_selection(selected,default or resolve_subject(statement_company_settings(db)[1]),None),
             'client_id':str(client_id) if client_id else None,'sub_client_id':str(project.sub_client_id) if project.sub_client_id else None}
+
+
+from invoice_settlement_units import install as install_settlement_invoice_units
+install_settlement_invoice_units(router)

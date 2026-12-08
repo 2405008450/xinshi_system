@@ -7,21 +7,22 @@
       <el-empty v-if="!loading&&!error&&!preview&&!request" description="尚未加载开票资料"><el-button @click="load">加载开票资料</el-button></el-empty>
       <template v-if="preview&&!request">
         <p>{{preview.client_name}} · {{preview.month}}；接收人：{{preview.recipients.map(row=>row.full_name||row.name||row.username).join('、')||'尚未配置'}}</p>
-        <AppForm :model="draft" label-position="top" data-auto-draft="off">
-          <el-form-item label="开票主体"><el-select v-model="draft.subject_key"><el-option v-for="row in preview.subjects" :key="row.key" :value="row.key" :label="row.title||row.company||row.name||row.key" /></el-select></el-form-item>
+        <el-tabs v-model="issuerMode"><el-tab-pane name="one" label="一主体多客户"/><el-tab-pane name="multiple" label="多主体多客户"/></el-tabs><AppForm :model="draft" label-position="top" data-auto-draft="off">
+          <template v-if="issuerMode==='one'"><el-form-item label="开票主体"><el-select v-model="draft.subject_key"><el-option v-for="row in preview.subjects" :key="row.key" :value="row.key" :label="row.title||row.company||row.name||row.key" /></el-select></el-form-item>
           <el-form-item label="发票类型"><el-select v-model="draft.invoice_type"><el-option v-for="row in types" :key="row.value" v-bind="row" /></el-select></el-form-item>
           <el-form-item v-if="draft.invoice_type.endsWith('_special')" label="税率"><el-select v-model="draft.tax_rate"><el-option v-for="rate in draft.subject_key==='guangzhou'?[6]:[1,3]" :key="rate" :value="rate" :label="rate+'%'" /></el-select></el-form-item>
-          <el-form-item v-for="row in buyers" :key="row.buyer_group" :label="row.project_name+' · 客户开票信息'"><el-select v-model="draft.buyer_choices[row.buyer_group]"><el-option v-for="(buyer,index) in row.buyer_options" :key="index" :value="index" :label="buyer.title||'未填写抬头'" /></el-select></el-form-item>
-          <el-form-item label="需求说明"><el-input v-model="draft.note" type="textarea" maxlength="2000" /></el-form-item>
+</template><template v-if="issuerMode==='one'"><el-form-item v-for="row in buyers" :key="row.buyer_group" :label="row.project_name+' · 客户开票信息'"><el-select v-model="draft.buyer_choices[row.buyer_group]"><el-option v-for="(buyer,index) in row.buyer_options" :key="index" :value="index" :label="buyer.title||'未填写抬头'" /></el-select></el-form-item>
+</template><el-form-item v-if="issuerMode==='one'" label="需求说明"><el-input v-model="draft.note" type="textarea" maxlength="2000" /></el-form-item>
+          <template v-if="issuerMode==='multiple'"><details v-for="row in buyers" :key="row.buyer_group"><summary>{{row.client_name||row.project_name}} · 开票主体及客户开票信息</summary><InvoiceIssuerFields v-if="buyerIssuers[row.buyer_group]" v-model="buyerIssuers[row.buyer_group]" :subjects="preview.subjects" :recipients="preview.recipient_settings"/><el-form-item label="客户开票抬头"><el-select v-model="draft.buyer_choices[row.buyer_group]"><el-option v-for="(buyer,index) in row.buyer_options" :key="index" :value="index" :label="buyer.title||'未填写抬头'"/></el-select></el-form-item></details></template>
         </AppForm>
         <el-table :data="preview.projects" border max-height="280"><el-table-column prop="order_no" label="订单号" min-width="150" /><el-table-column prop="project_name" label="项目名称" min-width="240" /><el-table-column label="含税开票金额" min-width="170"><template #default="{row}">{{money(row.totals)}}</template></el-table-column></el-table>
         <p>发送后保留本次主体、客户开票信息及金额快照；接收人可发送回执并登记发票附件。</p>
       </template>
       <template v-if="request">
         <p>{{request.snapshot.client_name}} · {{request.snapshot.month}} · {{request.snapshot.sender}} · {{formatBusinessDateTime(request.created_at)}}</p>
-        <p>开票主体：{{request.snapshot.subject.title||request.snapshot.subject.name}}；{{request.snapshot.invoice_type}}；{{request.completed_by?'已完成开票':'办理中'}}</p>
+        <p v-if="request.snapshot.issuer_mode!=='multiple'">开票主体：{{request.snapshot.subject.title||request.snapshot.subject.name}}；{{request.snapshot.invoice_type}}；{{request.completed_by?'已完成开票':'办理中'}}</p>
         <p v-if="request.snapshot.note">需求说明：{{request.snapshot.note}}</p>
-        <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150" /><el-table-column prop="project_name" label="项目名称" min-width="200" /><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180"><template #default="{row}">{{row.buyer?.title||'-'}}</template></el-table-column><el-table-column label="已开发票及附件" min-width="220"><template #default="{row}"><ScreenshotText v-if="request.invoices?.[row.id]?.proofs" :text="request.invoices[row.id].proofs" /><span v-else>尚未登记</span></template></el-table-column></el-table>
+        <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150"/><el-table-column label="开票主体／票种" min-width="220"><template #default="{row}">{{row.issuer?.subject?.title||row.issuer?.subject?.name||request.snapshot.subject.title||request.snapshot.subject.name}} · {{row.issuer?.invoice_type_label||request.snapshot.invoice_type}}<p v-if="row.issuer?.note">{{row.issuer.note}}</p></template></el-table-column><el-table-column prop="project_name" label="项目名称" min-width="200"/><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180"><template #default="{row}">{{row.buyer?.title||'-'}}</template></el-table-column><el-table-column label="已开发票及附件" min-width="220"><template #default="{row}"><ScreenshotText v-if="request.invoices?.[row.id]?.proofs" :text="request.invoices[row.id].proofs" /><span v-else>尚未登记</span></template></el-table-column></el-table>
         <AppForm v-if="canProcess&&!request.completed_by" :model="upload" :disabled="busy" label-position="top" data-auto-draft="off">
           <el-form-item label="登记项目发票"><el-select v-model="upload.project_id"><el-option v-for="row in request.snapshot.projects" :key="row.id" :value="row.id" :label="row.order_no+' · '+row.project_name" /></el-select></el-form-item>
           <el-form-item label="发票附件"><ScreenshotInput v-model="upload.proofs" type="textarea" allow-invoice-files :invoice-order-no="request.snapshot.projects.find(row=>row.id===upload.project_id)?.order_no" @uploading-change="uploading=$event" /></el-form-item>
@@ -39,6 +40,8 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import InvoiceIssuerFields from './InvoiceIssuerFields.vue'
+import {issuerDraft,issuerPayload,issuersReady} from '@/utils/invoiceIssuerGroups'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,reactive,ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/api'
@@ -50,11 +53,12 @@ import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
 import ScreenshotText from './ScreenshotText.vue'
-const props=defineProps({modelValue:Boolean,projectId:String,projectIds:{type:Array,default:()=>[]},statementRefs:{type:Array,default:()=>[]},requestId:String,module:{type:String,default:'interpretation'}}),emit=defineEmits(['update:modelValue','saved'])
+const props=defineProps({modelValue:Boolean,projectId:String,unitRef:Object,unitRefs:{type:Array,default:()=>[]},projectIds:{type:Array,default:()=>[]},statementRefs:{type:Array,default:()=>[]},requestId:String,module:{type:String,default:'interpretation'}}),emit=defineEmits(['update:modelValue','saved'])
 const body=ref(),loading=ref(false),sending=ref(false),acting=ref(false),uploading=ref(false),error=ref(''),preview=ref(null),request=ref(null),history=ref([])
 const canProcess=computed(()=>Boolean(request.value?.can_process??request.value?.is_recipient))
 const busy=computed(()=>loading.value||sending.value||acting.value)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
+const issuerMode=ref('one'),buyerIssuers=reactive({})
 const draft=reactive({subject_key:'guangzhou',invoice_type:'electronic_normal',tax_rate:6,buyer_choices:{},note:''}),upload=reactive({project_id:'',proofs:'',invoice_status:'issued'})
 function applyRecipientSubject(){const selected=preview.value?.recipient_settings?.[draft.subject_key];if(selected){preview.value.recipients=selected.recipients||[];preview.value.settings_revision=selected.settings_revision}}
 watch(()=>draft.subject_key,key=>{draft.tax_rate=key==='guangzhou'?6:null;applyRecipientSubject()})
@@ -65,9 +69,10 @@ const blockedReason=computed(()=>{
   if(!props.projectId&&!props.requestId)return '请先选择需要开票的项目'
   if(!preview.value)return error.value?'开票资料加载失败，请重新加载':'请先加载开票资料'
   if(!preview.value.projects?.length)return '当前结算范围没有需开票项目，请先在财务表单确认发票需求'
-  if(!preview.value.subjects?.some(row=>row.key===draft.subject_key))return '请选择已配置的开票主体'
-  if(!preview.value.recipients?.length)return '该开票主体尚未配置接收人，请在财务管理 → 设置 → 开票接收人中配置'
-  if(draft.invoice_type.endsWith('_special')&&!(draft.subject_key==='guangzhou'?[6]:[1,3]).includes(draft.tax_rate))return '请选择与开票主体对应的专票税率'
+  if(issuerMode.value==='multiple'&&!issuersReady(buyerIssuers,preview.value.recipient_settings||{}))return '请补全每位客户的开票主体、税率及接收人'
+  if(issuerMode.value==='one'&&!preview.value.subjects?.some(row=>row.key===draft.subject_key))return '请选择已配置的开票主体'
+  if(issuerMode.value==='one'&&!preview.value.recipients?.length)return '该开票主体尚未配置接收人，请在财务管理 → 设置 → 开票接收人中配置'
+  if(issuerMode.value==='one'&&draft.invoice_type.endsWith('_special')&&!(draft.subject_key==='guangzhou'?[6]:[1,3]).includes(draft.tax_rate))return '请选择与开票主体对应的专票税率'
   for(const row of buyers.value)if(!row.buyer_options?.[draft.buyer_choices[row.buyer_group]??0]?.title?.trim())return '请先填写并选择客户开票抬头'
   if(preview.value.projects.some(row=>!row.totals||!Object.keys(row.totals).length))return '请先补全项目的含税结算金额'
   return ''
@@ -92,7 +97,7 @@ async function load(){
     if(props.requestId){const data=await api.get(`${path}/request/${props.requestId}`,{signal:controller.signal});if(requestSequence===sequence)setRequest(data);return}
     if(!props.projectId)throw new Error('请先选择需要开票的项目')
     const results=await Promise.allSettled([
-      api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module,project_ids:props.projectIds.length?props.projectIds:undefined,statement_refs:props.statementRefs.length?JSON.stringify(props.statementRefs):undefined},paramsSerializer:{indexes:null},signal:controller.signal}),
+      api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module,unit_ref:props.unitRef?JSON.stringify(props.unitRef):undefined,unit_refs:props.unitRefs.length?JSON.stringify(props.unitRefs):undefined,project_ids:props.projectIds.length?props.projectIds:undefined,statement_refs:props.statementRefs.length?JSON.stringify(props.statementRefs):undefined},paramsSerializer:{indexes:null},signal:controller.signal}),
       api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module},signal:controller.signal})
     ])
     if(requestSequence!==sequence||controller.signal.aborted)return
@@ -102,6 +107,7 @@ async function load(){
     preview.value={...data,recipients:data.recipients||[]}
     draft.subject_key=data.projects[0]?.subject_key||data.projects[0]?.default_subject||data.subjects[0]?.key||'guangzhou'
     draft.invoice_type=data.projects[0]?.invoice_type||'electronic_normal';draft.tax_rate=draft.subject_key==='guangzhou'?6:null
+    issuerMode.value='one';for(const key of Object.keys(buyerIssuers))delete buyerIssuers[key];for(const row of data.projects)buyerIssuers[row.buyer_group]=issuerDraft(row.subject_key||row.default_subject||'guangzhou',row.invoice_type||'electronic_normal')
     draft.buyer_choices=Object.fromEntries(data.projects.map(row=>[row.buyer_group,0]));draft.note='';applyRecipientSubject()
     if(results[1].status==='fulfilled')history.value=results[1].value.items||[]
     else error.value='开票历史加载失败，当前开票资料已加载，可继续发送或重新加载。'
@@ -113,7 +119,7 @@ async function send(){
   sending.value=true;error.value=''
   const currentSequence=sequence
   try{
-    const payload={...draft,...(props.projectIds.length?{project_ids:props.projectIds}:{}),...(props.statementRefs.length?{statement_refs:props.statementRefs}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
+    const payload={...draft,unit_ref:props.unitRef,unit_refs:props.unitRefs,issuer_mode:issuerMode.value,buyer_issuers:issuerMode.value==='multiple'?issuerPayload(buyerIssuers,preview.value.recipient_settings||{}):{},...(props.projectIds.length?{project_ids:props.projectIds}:{}),...(props.statementRefs.length?{statement_refs:props.statementRefs}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
       settings_revision:preview.value.settings_revision,expected_user_ids:preview.value.recipients.map(row=>row.id),
       project_revisions:Object.fromEntries(preview.value.projects.map(row=>[row.id,row.revision]))}
     const signature=JSON.stringify(payload)

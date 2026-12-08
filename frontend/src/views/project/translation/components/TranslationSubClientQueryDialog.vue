@@ -32,7 +32,7 @@
       border @expand-change="onExpandChange" empty-text="没有符合条件的客户项目">
       <el-table-column type="expand" width="46">
         <template #default="{ row }">
-          <TranslationSubClientOrders v-if="expanded.includes(row.key)" :client="row.key" :filters="applied" />
+          <TranslationSubClientOrders :client="row.key" :filters="applied" />
         </template>
       </el-table-column>
       <el-table-column label="客户简称" min-width="160" show-overflow-tooltip>

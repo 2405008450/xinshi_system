@@ -10,7 +10,7 @@
       <el-table-column prop="name" :label="`${documentLabel}名称`" min-width="220" show-overflow-tooltip />
       <el-table-column label="账单月份" min-width="180"><template #default="{row}">{{(row.statement?.months||[]).join('、')||'未登记'}}</template></el-table-column>
       <el-table-column label="账期" min-width="240"><template #default="{row}">{{statementPeriodLabel(row)}}<el-tag v-if="row.periods_merged" size="small">合并账期</el-tag></template></el-table-column>
-      <el-table-column label="项目数" width="90"><template #default="{row}">{{row.statement?.rows?.length||0}}</template></el-table-column>
+      <el-table-column label="项目数" width="90"><template #default="{row}">{{row.statement?.row_count??row.statement?.rows?.length??0}}</template></el-table-column>
       <el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button link type="primary" @click="selectedId=row.id">打开</el-button></template></el-table-column>
     </el-table>
     <CustomerStatementWorkspace v-else :key="`${clientId}:${selectedId}:${displayIds.join(',')}`" :client-id="clientId" :sub-client-id="subClientId" :settlement-scope="settlementScope" :focus-board-id="selectedId" :visible-board-ids="displayIds" @show-boards="ids=>{selectedId='';displayIds=ids}" :billing-month="documents.find(board=>board.id===selectedId)?.statement?.months?.[0]" @loaded="onWorkspaceLoaded" />
@@ -69,7 +69,7 @@ async function merge(){
 }
 window.addEventListener('customer-statement-history-refresh',load)
 onBeforeUnmount(()=>window.removeEventListener('customer-statement-history-refresh',load))
-async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';try{const data=await getClientStatementWorkspace(props.clientId,'children',{signal:controller.signal,params:{settlement_scope:props.settlementScope}});if(seq===sequence)onWorkspaceLoaded(data)}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'历史对账单加载失败')}finally{if(seq===sequence)loading.value=false}}
+async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';try{const data=await getClientStatementWorkspace(props.clientId,'children',{signal:controller.signal,params:{settlement_scope:props.settlementScope,summary_only:true}});if(seq===sequence)onWorkspaceLoaded(data)}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'历史对账单加载失败')}finally{if(seq===sequence)loading.value=false}}
 watch(()=>[props.clientId,props.settlementScope,props.subClientId],()=>{documents.value=[];selectedId.value='';displayIds.value=[];selected.value=[];search();void load()},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
 </script>

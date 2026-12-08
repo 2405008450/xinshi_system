@@ -1,0 +1,131 @@
+from copy import deepcopy
+from tests.test_chat_participant_access import environment
+from tests.test_customer_statements import context
+from tests.test_customer_statement_workspace import setup, imported
+import invoice_parties
+import customer_statement_workspace as workspace
+
+
+def test_statement_invoice_keeps_whole_unit_and_rejects_stale_write(setup):
+    http,db,clients,*_=setup
+    imported(setup)
+    http.app.include_router(invoice_parties.router)
+    response=http.get('/invoice-parties/settlement-units/translation')
+    assert response.status_code==200,response.text
+    unit=response.json()['items'][0]
+    assert unit['ledger_kind']=='statement' and len(unit['ledger_root_ids'])==2
+    previous=deepcopy(db.get(workspace.StatementWorkspace,clients[0].id).payload)
+    data={'unit_id':unit['id'],'version':unit['invoice_version'],'invoice_status':'issued','proofs':'测试发票说明','customer_sent':True}
+    url=f'/invoice-parties/settlement-units/translation/{clients[0].id}'
+    saved=http.put(url,json=data)
+    assert saved.status_code==200,saved.text
+    assert saved.json()['unit_invoice']['project_ids']==unit['ledger_root_ids']
+    after=db.get(workspace.StatementWorkspace,clients[0].id).payload
+    assert after['tasks']==previous['tasks'] and after['boards']==previous['boards']
+    assert http.put(url,json=data).status_code==409
+    read=http.get('/invoice-parties/settlement-units/translation').json()['items'][0]
+    assert read['unit_invoice']['invoice_status']=='issued'
+    assert read['unit_invoice']['customer_sent']
+
+
+def test_version_changes_for_membership_amount_and_invoice():
+    from invoice_settlement_units import version
+    unit={'id':'board','ledger_root_ids':['a','b'],'ledger_amounts':{'CNY':'100'}}
+    first=version(unit,{})
+    assert first==version({**unit,'ledger_root_ids':['b','a']},{})
+    assert first!=version({**unit,'ledger_amounts':{'CNY':'200'}},{})
+    assert first!=version({**unit,'ledger_root_ids':['a']},{})
+    assert first!=version(unit,{'proofs':'new'})
+
+
+def test_invoice_request_uses_statement_amount_instead_of_root_totals(monkeypatch):
+    from uuid import uuid4
+    import invoice_workflow as workflow
+    import invoice_settlement_units as units
+    ids=[str(uuid4()),str(uuid4())]
+    unit={'id':'statement-1','client_id':str(uuid4()),'ledger_root_ids':ids,
+          'ledger_amounts':{'CNY':'75.00'},'invoice_required':True,'ledger_label':'拆分对账单'}
+    monkeypatch.setattr(units,'resolve_ref',lambda *args:unit)
+    monkeypatch.setattr(workflow,'batch_projects',lambda *args:[{'project_id':uid,'project_name':'原项目','totals':{'CNY':'100.00'}} for uid in ids])
+    rows=workflow.unit_request_projects(None,None,__import__('types').SimpleNamespace(unit_id='statement-1'))
+    assert len(rows)==1 and rows[0]['totals']=={'CNY':'75.00'}
+    assert rows[0]['settlement_unit']['project_ids']==ids
+    assert rows[0]['settlement_group']=='unit:statement-1'
+
+
+def test_two_statement_units_can_share_one_original_project_without_sharing_invoice_identity(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+    import invoice_workflow as workflow
+    import invoice_settlement_units as units
+    root=str(uuid4());client=str(uuid4())
+    monkeypatch.setattr(units,'resolve_ref',lambda db,user,module,ref:{'id':ref.unit_id,'client_id':client,'ledger_root_ids':[root], 'ledger_amounts':{'CNY':'40.00' if ref.unit_id=='first' else '60.00'},'invoice_required':True})
+    monkeypatch.setattr(workflow,'batch_projects',lambda *_:[{'project_id':root,'project_name':'原项目','totals':{'CNY':'100.00'}}])
+    rows=workflow.unit_request_projects(None,None,refs=[SimpleNamespace(unit_id='first'),SimpleNamespace(unit_id='second')])
+    assert len({row['project_id'] for row in rows})==2
+    assert {row['anchor_id'] for row in rows}=={root}
+    assert [row['totals']['CNY'] for row in rows]==['40.00','60.00']
+
+
+def test_statement_request_upload_writes_the_same_invoice_unit(setup,monkeypatch):
+    from uuid import UUID,uuid4
+    import invoice_workflow as workflow
+    import invoice_settlement_units as service
+    from translation_project_invoices import InvoiceWrite
+    http,db,clients,_,actor,*_=setup
+    response=http.put(f'/clients/{clients[0].id}/statement-preference',json={'revision':0,'tax_included':True})
+    assert response.status_code==200,response.text
+    imported(setup)
+    unit=service.present(db,'translation',service.ledger(db,actor,'translation'))[0]
+    config={'revision':0,'user_ids':[str(actor.id)],'users':[{'id':str(actor.id),'name':'演示接收人'}]}
+    monkeypatch.setattr(workflow,'batch_settings',lambda *args:config)
+    monkeypatch.setattr('invoice_parties.subject',lambda db,key:{'key':key,'name':'演示开票主体','party':{}})
+    monkeypatch.setattr(workflow,'commit_notices',lambda db,notices:db.commit())
+    ref=service.UnitRef(client_id=clients[0].id,unit_id=unit['id'],version=unit['invoice_version'])
+    payload=workflow.BatchWrite(unit_ref=ref,project_ids=[UUID(unit['ledger_root_ids'][0])],subject_key='guangzhou',settings_revision=0,expected_user_ids=[actor.id],idempotency_key=uuid4())
+    sent=workflow.send_batch(db,actor,payload)
+    assert len(sent['snapshot']['projects'])==1
+    assert sent['snapshot']['projects'][0]['totals']==unit['ledger_amounts']
+    uid=UUID(sent['id']);anchor=UUID(sent['snapshot']['projects'][0]['project_id'])
+    workflow.confirm_receipt(uid,workflow.ReceiptWrite(),db,actor)
+    invoice=workflow.read_request_invoice(uid,anchor,db,actor)
+    saved=workflow.save_request_invoice(uid,anchor,InvoiceWrite(version=invoice['version'],invoice_status='issued',proofs='测试单据发票'),db,actor)
+    assert saved['invoice_status']=='issued'
+    actual=service.present(db,'translation',service.ledger(db,actor,'translation'))[0]
+    assert actual['unit_invoice']['proofs']=='测试单据发票'
+
+
+def test_oral_monthly_request_upload_keeps_both_members(environment,monkeypatch):
+    from uuid import UUID,uuid4
+    from models import Client
+    from interpretation_models import InterpretationProject
+    from interpretation_finance_schemas import FinanceWrite
+    import interpretation_customer_finance as finance
+    import interpretation_invoice_requests as requests
+    import business_finance_source as source
+    import invoice_settlement_units as units
+    db,(actor,receiver,*_)=environment
+    monkeypatch.setattr(finance,'user_has_permission',lambda *_:True)
+    monkeypatch.setattr(requests,'profile',lambda *_:{'party':{'title':'演示买方'},'parties':[{'title':'演示买方'}],'subject_key':'guangzhou','invoice_type':'electronic_normal'})
+    monkeypatch.setattr(requests,'subject',lambda db,key:{'key':key,'name':'演示主体','party':{}})
+    monkeypatch.setattr(requests,'batch_settings',lambda *_:{'revision':0,'user_ids':[str(receiver.id)],'users':[{'id':str(receiver.id),'name':'演示接收人'}]})
+    monkeypatch.setattr('invoice_workflow.recipient_settings_by_subject',lambda *_:{})
+    monkeypatch.setattr(requests,'commit_notices',lambda db,notices:db.commit())
+    client=Client(id=uuid4(),client_code='CL-UNIT',client_name='演示口译客户');db.add(client)
+    projects=[]
+    for index in range(2):
+        project=InterpretationProject(id=uuid4(),order_no=f'IP-261101-{index+1:03}',client_id=client.id)
+        data=FinanceWrite(revision=0,settlement={'payment_method':'monthly','pricing_mode':'fixed','tax_basis':'incl_tax','invoice_required':True},fixed_totals=[{'amount':100,'tax_prices':{'total_incl_tax':100}}])
+        db.add(project);db.add(finance.InterpretationCustomerFinance(project_id=project.id,revision=1,payload=data.model_dump(mode='json',exclude={'revision','update_library','library_revision','sync_confirmed'})));projects.append(project)
+    db.commit();token=source.MODULE.set('interpretation')
+    try:
+        unit=units.present(db,'interpretation',units.ledger(db,actor,'interpretation'))[0]
+        assert len(unit['ledger_root_ids'])==2 and unit['ledger_amounts']=={'CNY':'200.00'}
+        ref=units.UnitRef(client_id=client.id,unit_id=unit['id'],version=unit['invoice_version'])
+        sent=requests.send(projects[0].id,requests.Send(unit_ref=ref,subject_key='guangzhou',settings_revision=0,expected_user_ids=[receiver.id],project_revisions={item['id']:item['revision'] for item in requests.preview(db,actor,projects[0].id,unit_ref=ref)['projects']},idempotency_key=uuid4()),db,actor)
+        assert len(sent['snapshot']['projects'])==1 and sent['snapshot']['projects'][0]['totals']=={'CNY':'200.00'}
+        uid=UUID(sent['id']);requests.update(uid,requests.Action(revision=1,action='receive'),db,receiver)
+        requests.update(uid,requests.Action(revision=2,action='upload',project_id=UUID(sent['snapshot']['projects'][0]['id']),proofs='演示口译合并发票'),db,receiver)
+        actual=units.present(db,'interpretation',units.ledger(db,actor,'interpretation'))[0]
+        assert actual['unit_invoice']['proofs']=='演示口译合并发票' and len(actual['unit_invoice']['project_ids'])==2
+    finally:source.MODULE.reset(token)

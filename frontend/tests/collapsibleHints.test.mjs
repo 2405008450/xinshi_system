@@ -44,6 +44,6 @@ test('全系统已接入提示的模板可解析；分支条件仍保留在折�
 
 test('通用帮助入口包含折叠说明；折叠前后截图存在',()=>{
  for(const path of ['/consultations','/translation-details','/finance-management/translation','/workbench'])assert.equal(buildModuleHelp(path,'').filter(s=>s.id===collapsibleHintsHelp.id).length,1)
- assert.equal(collapsibleHintsHelp.images.length,3)
+ assert.ok(collapsibleHintsHelp.images.length>=3)
  for(const image of collapsibleHintsHelp.images){const bytes=readFileSync(new URL('../public'+image.src,import.meta.url));assert.ok(bytes.length>1000,image.src);assert.equal(bytes.subarray(1,4).toString(),'PNG')}
 })

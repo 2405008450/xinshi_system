@@ -31,9 +31,9 @@
               <TaxPriceFields v-model="draft.taxPrices" prefix="taxPrices" />
             </template>
           </AppForm>
-          <el-collapse v-if="context.id" class="finance-history"><el-collapse-item :title="`财务修改记录（${historyTotal}）`" name="history">
-            <el-collapse><el-collapse-item v-for="row in history" :key="row.id" :title="`${row.actor_name} · ${formatTime(row.created_at)}`"><p class="finance-text">变更前：{{snapshotText(row.before)}}</p><p class="finance-text">变更后：{{snapshotText(row.after)}}</p></el-collapse-item></el-collapse>
-            <el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" :total="historyTotal" layout="total, sizes, prev, pager, next" @current-change="loadHistory" />
+          <el-collapse v-if="context.id" v-model="historyExpanded" class="finance-history" @change="keys=>{if(keys.includes('history'))loadHistory()}"><el-collapse-item :title="`财务修改记录（${historyTotal}）`" name="history">
+            <el-collapse v-loading="historyLoading"><el-collapse-item v-for="row in history" :key="row.id" :title="`${row.actor_name} · ${formatTime(row.created_at)}`"><p class="finance-text">变更前：{{snapshotText(row.before)}}</p><p class="finance-text">变更后：{{snapshotText(row.after)}}</p></el-collapse-item></el-collapse>
+            <el-pagination v-model:current-page="historyPage" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" @size-change="historyPage=1;loadHistory()" :total="historyTotal" layout="total, sizes, prev, pager, next" @current-change="()=>loadHistory()" />
           </el-collapse-item></el-collapse>
         </template>
       </CustomerFinanceModuleTabs>
@@ -66,7 +66,9 @@ const moduleLabel=computed(()=>props.module==='annotation'?'标注':'招聘')
 const canWrite=hasPermission('projects:write')
 const visible=ref(false),loading=ref(false),saving=ref(false),error=ref(''),context=ref({}),body=ref(),form=ref(),activeModule=ref(props.module)
 const draft=reactive({prices:[],currency:'CNY',taxPrices:taxPriceForm()})
-const history=ref([]),historyTotal=ref(0),historyPage=ref(1)
+const history=ref([]),historyTotal=ref(0),historyPage=ref(1),historyExpanded=ref([]),historyLoading=ref(false)
+const historyCache=new Map()
+let historyRequest=0
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const projectTypes=computed(()=>annotationProjectTypeOptions.filter(option=>(context.value.project_types||[]).includes(option.value)))
 const currencyOptions=computed(()=>[...settlementCurrencyOptions,...[...new Set([draft.currency,...draft.prices.map(row=>row.currency)])].filter(value=>value&&!settlementCurrencyOptions.some(row=>row.value===value)).map(value=>({value,label:value}))])
@@ -77,9 +79,18 @@ function apply(data){context.value=data;draft.prices=(data.prices||[]).map(row=>
 function addPrice(){draft.prices.push({_key:crypto.randomUUID(),project_type:projectTypes.value[0]?.value||'',amount:null,currency:'CNY',unit:'条',taxPrices:taxPriceForm(),remarks:''})}
 const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 function snapshotText(value){return props.module==='annotation'?(value.prices||[]).map(row=>`${settlementLabel(annotationProjectTypeOptions,row.project_type)}：${taxPriceSummary(row.tax_prices,row.currency,row.unit)||`原单价 ${row.currency} ${row.amount}/${row.unit}`}`).join('\n')||'无报价':taxPriceSummary(value.tax_prices,value.currency)||'税口径未填写'}
-async function loadHistory(){const seq=sequence,page=historyPage.value;try{const data=await getProjectCustomerFinanceHistory(props.module,target,page,listPageSize.value);if(seq===sequence&&page===historyPage.value){history.value=data.items||[];historyTotal.value=data.total||0}}catch(e){if(seq===sequence)error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}}
-async function open(id){controller?.abort();controller=new AbortController();const seq=++sequence;target=id;context.value={};history.value=[];historyTotal.value=0;historyPage.value=1;error.value='';activeModule.value=props.module;visible.value=true;loading.value=true;clearFieldSearch();try{const data=await getProjectCustomerFinance(props.module,id,{signal:controller.signal});if(seq!==sequence)return;apply(data);await nextTick();form.value?.clearValidate();await loadHistory()}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'项目财务加载失败')}finally{if(seq===sequence)loading.value=false}}
-async function save(){if(saving.value||!canWrite||activeModule.value!==props.module||!await form.value?.validate().catch(()=>false))return;saving.value=true;error.value='';try{const payload=props.module==='annotation'?{version:context.value.version,prices:draft.prices.map(row=>({id:row.id||null,project_type:row.project_type||null,amount:row.amount,currency:row.currency,unit:row.unit,source_language_id:row.source_language_id||null,target_language_id:row.target_language_id||null,remarks:row.remarks||null,tax_prices:taxPricePayload(row.taxPrices)}))}:{version:context.value.version,currency:draft.currency,tax_prices:taxPricePayload(draft.taxPrices)};apply(await saveProjectCustomerFinance(props.module,target,payload));historyPage.value=1;await loadHistory();emit('saved');ElMessage.success('客户财务已保存并记录')}catch(e){await form.value?.applyServerErrors(e);error.value=getLocalizedErrorMessage(e,'保存失败，请重新打开后重试')}finally{saving.value=false}}
+async function loadHistory(summaryOnly=false){
+  const seq=sequence,page=historyPage.value,cacheKey=`${page}:${listPageSize.value}`
+  if(!summaryOnly&&historyCache.has(cacheKey)){history.value=historyCache.get(cacheKey);return}
+  const request=++historyRequest;historyLoading.value=true
+  try{const data=await getProjectCustomerFinanceHistory(props.module,target,page,listPageSize.value,{params:{summary_only:summaryOnly}});if(seq===sequence&&request===historyRequest&&page===historyPage.value){if(!summaryOnly){history.value=data.items||[];historyCache.set(cacheKey,history.value)}historyTotal.value=data.total||0}}
+  catch(e){if(seq===sequence&&request===historyRequest)error.value=getLocalizedErrorMessage(e,'修改记录加载失败')}
+  finally{if(seq===sequence&&request===historyRequest)historyLoading.value=false}
+}
+async function refreshHistory(){historyCache.clear();historyPage.value=1;await loadHistory(!historyExpanded.value.includes('history'))}
+
+async function open(id){controller?.abort();controller=new AbortController();const seq=++sequence;target=id;context.value={};historyExpanded.value=[];historyCache.clear();historyRequest++;history.value=[];historyTotal.value=0;historyPage.value=1;error.value='';activeModule.value=props.module;visible.value=true;loading.value=true;clearFieldSearch();try{const data=await getProjectCustomerFinance(props.module,id,{signal:controller.signal});if(seq!==sequence)return;apply(data);await nextTick();form.value?.clearValidate();await loadHistory(true)}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'项目财务加载失败')}finally{if(seq===sequence)loading.value=false}}
+async function save(){if(saving.value||!canWrite||activeModule.value!==props.module||!await form.value?.validate().catch(()=>false))return;saving.value=true;error.value='';try{const payload=props.module==='annotation'?{version:context.value.version,prices:draft.prices.map(row=>({id:row.id||null,project_type:row.project_type||null,amount:row.amount,currency:row.currency,unit:row.unit,source_language_id:row.source_language_id||null,target_language_id:row.target_language_id||null,remarks:row.remarks||null,tax_prices:taxPricePayload(row.taxPrices)}))}:{version:context.value.version,currency:draft.currency,tax_prices:taxPricePayload(draft.taxPrices)};apply(await saveProjectCustomerFinance(props.module,target,payload));await refreshHistory();emit('saved');ElMessage.success('客户财务已保存并记录')}catch(e){await form.value?.applyServerErrors(e);error.value=getLocalizedErrorMessage(e,'保存失败，请重新打开后重试')}finally{saving.value=false}}
 async function close(done){if(saving.value)return;if(context.value.id&&signature()!==original&&canWrite){try{await ElMessageBox.confirm('存在未保存的财务修改，确定放弃？','关闭客户财务',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑',type:'warning'})}catch{return}}sequence++;controller?.abort();if(typeof done==='function')done();else visible.value=false}
 async function guardClose(){if(!visible.value)return true;await close();return !visible.value}
 watch(()=>props.module,()=>{sequence++;controller?.abort();visible.value=false})

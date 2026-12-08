@@ -1,6 +1,6 @@
 <template>
   <el-table :data="rows" row-key="id" border max-height="560" class="finance-audit-table" :span-method="span" :cell-style="cellBorder" @sort-change="emit('sort',$event)" :row-class-name="({row})=>row.customerStart?'audit-customer-start':'audit-customer-continuation'">
-    <el-table-column type="index" label="序号" width="65" fixed="left" :index="index=>offset+index+1"/>
+    <el-table-column type="index" label="序号" width="85" fixed="left" :index="index=>offset+index+1"><template #header><slot name="index-header">序号</slot></template><template #default="{row,$index}"><slot name="index" :row="row" :index="offset+$index+1">{{offset+$index+1}}</slot></template></el-table-column>
     <OrderedTableColumns :settings-key="settingsKey" preserve-fixed>
     <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.width" sortable="custom">
       <template #header><ConfiguredColumnHeaderFilter :model-value="columnFilters[column.key]" :definition="filterDefinition(column)" @update:model-value="emit('filter',{key:column.key,value:$event})"/></template>
@@ -13,20 +13,20 @@
           <el-button v-if="row.type==='statement'" link type="primary" @click="emit('statement',statementTarget(row))">{{row.label}}</el-button>
           <template v-else-if="row.type==='merged'">
             <el-button link type="primary" :aria-expanded="!!expanded[row.id]" @click="expanded[row.id]=!expanded[row.id]">{{row.methods.includes('sub_client')?'子客户合并结算项目':'多单合并结算项目'}}（{{row.projects.length}}）</el-button>
-            <div v-if="expanded[row.id]" class="audit-projects"><el-button v-for="project in row.projects" :key="project.id" link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div>
+            <div v-if="expanded[row.id]" class="audit-projects"><template v-for="project in row.projects" :key="project.id"><span v-if="customOperations">{{project.orderNo}} · {{project.projectName}}</span><el-button v-else link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></template></div>
           </template>
           <template v-else-if="row.type==='unbilled'">
             <div class="audit-unbilled">未在任何有效对账单内</div>
-            <div class="audit-projects"><el-button v-for="project in expanded[row.id]?row.projects:row.projects.slice(0,2)" :key="project.id" link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div>
+            <div class="audit-projects"><template v-for="project in expanded[row.id]?row.projects:row.projects.slice(0,2)" :key="project.id"><span v-if="customOperations">{{project.orderNo}} · {{project.projectName}}</span><el-button v-else link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></template></div>
             <el-button v-if="row.projects.length>2" link @click="expanded[row.id]=!expanded[row.id]">{{expanded[row.id]?'收起':'展开其余 '+(row.projects.length-2)+' 个项目'}}</el-button>
           </template>
-          <el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
+          <span v-else-if="customOperations">{{row.projects[0].orderNo}} · {{row.projects[0].projectName}}</span><el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
         </div>
         <template v-else-if="column.key==='amount'"><FinanceAmountCell :excl="row.excl" :incl="row.incl" :project="row.amounts"/><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
         <span v-else-if="column.key==='paymentStatus'">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</span>
         <span v-else-if="column.key==='received'">{{money(row.received)}}</span>
         <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
-        <span v-else-if="column.key==='manager'">{{[...new Set(row.projects.map(project=>project.clientManager).filter(Boolean))].join('、')||'未分配'}}</span>
+        <span v-else-if="column.key==='manager'">{{[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]).filter(Boolean))].join('、')||'未分配'}}</span>
         <span v-else-if="column.key==='period'">{{periods(row)}}</span>
         <span v-else-if="column.key==='filled'">工作量：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
         <div v-else-if="column.key==='rebate'&&module==='translation'"><div v-for="unit in row.units" :key="unit.id"><LedgerRebate :row="unit" :can-write="canWrite" @saved="value=>unit.ledgerRebate=value"/></div></div>
@@ -37,8 +37,8 @@
     </el-table-column>
     </OrderedTableColumns>
     <slot name="operations"/>
-    <el-table-column v-if="!collection" label="操作" fixed="right" width="130"><template #default="{row}"><el-button v-if="row.methods.includes('special')" link type="primary" @click="emit('statement',statementTarget(row))">特殊结算</el-button><el-button v-else link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
-    <el-table-column v-if="!collection" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
+    <el-table-column v-if="!collection&&!customOperations" label="操作" fixed="right" width="130"><template #default="{row}"><el-button v-if="row.methods.includes('special')" link type="primary" @click="emit('statement',statementTarget(row))">特殊结算</el-button><el-button v-else link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button></template></el-table-column>
+    <el-table-column v-if="!collection&&!customOperations" label="详情" fixed="right" width="100"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" :title="row.customerName+'详情'"><template #reference><el-button link>查看详情</el-button></template><div class="audit-details"><el-descriptions :column="2" border size="small"><el-descriptions-item label="客户">{{row.customerName}}</el-descriptions-item><el-descriptions-item label="子客户">{{row.subClients.map(child=>child.name).join('、')||'-'}}</el-descriptions-item><el-descriptions-item label="对账单/合并/项目">{{row.label}}</el-descriptions-item><el-descriptions-item label="项目计费金额">{{money(row.amounts)}}</el-descriptions-item></el-descriptions><div v-for="project in row.projects" :key="project.id" class="audit-detail-project"><span>{{project.orderNo}} · </span><el-button link type="primary" @click="emit('price',project)">{{project.projectName}}</el-button></div></div></el-popover></template></el-table-column>
   </el-table>
 </template>
 <script setup>
@@ -53,7 +53,7 @@ import LedgerRebate from './LedgerRebate.vue'
 import OrderedTableColumns from './OrderedTableColumns.vue'
 import FinanceNotesList from './FinanceNotesList.vue'
 import ConfiguredColumnHeaderFilter from './ConfiguredColumnHeaderFilter.vue'
-const props=defineProps({rows:{type:Array,default:()=>[]},columns:{type:Array,default:()=>[]},module:{type:String,default:'translation'},canWrite:Boolean,collection:Boolean,offset:{type:Number,default:0},settingsKey:{type:String,required:true},columnFilters:{type:Object,default:()=>({})}})
+const props=defineProps({rows:{type:Array,default:()=>[]},columns:{type:Array,default:()=>[]},module:{type:String,default:'translation'},canWrite:Boolean,collection:Boolean,customOperations:Boolean,offset:{type:Number,default:0},settingsKey:{type:String,required:true},columnFilters:{type:Object,default:()=>({})}})
 const emit=defineEmits(['price','statement','filter','sort'])
 function filterDefinition(column){return {...column,type:props.collection&&column.key==='paymentStatus'?'select':'text',...(props.collection&&column.key==='paymentStatus'?{multiple:true,options:paymentStatusFilterOptions}:{})}}
 const expanded=reactive({})

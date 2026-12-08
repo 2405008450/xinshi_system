@@ -5,6 +5,7 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { fileURLToPath, URL } from 'node:url'
 import { transcriptionReportPlugin } from './tools/transcription-report-package.mjs'
 import localhostAlias from './plugins/localhostAlias.js'
+import lazyDisclosures from './plugins/lazyDisclosures.js'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -17,8 +18,10 @@ export default defineConfig(({ mode }) => {
     plugins: [
       transcriptionReportPlugin(),
       localhostAlias(),
+      lazyDisclosures(),
       vue(),
       Components({ resolvers: [
+        name => ({ElCollapseItem:'LazyCollapseItem',LazyDisclosureBody:'LazyDisclosureBody'}[name]?{name:'default',from:fileURLToPath(new URL(`./src/components/common/${name==='ElCollapseItem'?'LazyCollapseItem':'LazyDisclosureBody'}.js`,import.meta.url)).replaceAll('\\','/')}:undefined),
         name => name === 'ElFormItem' ? { name: 'default', from: fileURLToPath(new URL('./src/components/common/ClientLinkFormItem.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/form/style/css' } : undefined,
         name => name === 'ElCheckboxGroup' ? { name: 'SelectionCheckboxGroup', from: fileURLToPath(new URL('./src/components/common/selectionCheckboxGroup.js', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/checkbox-group/style/css' } : undefined,
         name => name === 'ElPopover' ? { name: 'default', from: fileURLToPath(new URL('./src/components/common/WindowPopover.vue', import.meta.url)).replaceAll('\\', '/'), sideEffects: 'element-plus/es/components/popover/style/css' } : undefined,

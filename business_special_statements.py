@@ -64,14 +64,14 @@ def save_invoice(db,board,data,user):
     board['invoice']=dict(status=status,proofs=proofs,subject_key=subject,actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
 
 
-def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=False,client_manager=None):
+def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):
     import interpretation_customer_finance as finance
     import business_finance_source as sources
     from client_primary_managers import financial_query
     from interpretation_statement_workspace import rendered
     from statement_materials import redact_business
     Model=sources.model()
-    query=financial_query(db,db.query(Model),Model,user,manager_ids,only_mine,client_manager)
+    query=financial_query(db,db.query(Model),Model,user,manager_ids,only_mine,client_manager,manager_basis=manager_basis)
     if client_id:
         from models import SubClient
         from sqlalchemy import func
@@ -118,6 +118,6 @@ def register_request_invoice(db,user,request,board_id,data):
     current=workspace.rendered(board)['statement']['totals']
     if current!=item['totals']:raise HTTPException(409,'特殊结算单金额已变化，请重新核对开票需求')
     before=deepcopy(ws)
-    save_invoice(db,board,dict(status=data.invoice_status,proofs=data.proofs,subject_key=request['submission']['subject_key']),user)
+    save_invoice(db,board,dict(status=data.invoice_status,proofs=data.proofs,subject_key=item.get('issuer',{}).get('subject_key') or request['submission']['subject_key']),user)
     workspace.store(db,user,client,storage,payload,ws,group,'set_special_invoice',before,commit=False)
     return storage

@@ -37,15 +37,16 @@ class ProgressWrite(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
+    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
 
 def ready(db):return inspect(db.connection()).has_table(StatementProgress.__tablename__)
 
-def read(db,user,client_id,month,manager_ids=None,only_mine=False,client_manager=None):
+def read(db,user,client_id,month,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):
     from statement_customer_groups import snapshot,pending_clients
     from finance_manager_scope import manager_fields
     if not ready(db):raise HTTPException(503,'对账单进度存储尚未初始化')
     if not db.get(Client,client_id):raise HTTPException(404,'客户不存在')
-    scope=manager_fields(db,user,manager_ids or [],only_mine,client_manager)
+    scope=manager_fields(db,user,manager_ids or [],only_mine,client_manager,manager_basis)
     projects,_=snapshot(db,client_id,month,scope)
     if not projects and client_id not in pending_clients(db,month,scope,client_ids={client_id}):
         raise HTTPException(422,'该客户不在当前月份和客户经理的项目范围内')
@@ -59,7 +60,7 @@ def write(db,user,client_id,data):
     if not ready(db):raise HTTPException(503,'对账单进度存储尚未初始化')
     try:
         if not db.query(Client).filter_by(id=client_id).with_for_update().first():raise HTTPException(404,'客户不存在')
-        scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager)
+        scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager,data.manager_basis)
         projects,_=snapshot(db,client_id,data.billing_month,scope)
         if not projects and client_id not in pending_clients(db,data.billing_month,scope,client_ids={client_id}):raise HTTPException(422,'该客户不在当前月份和客户经理的项目范围内')
         row=db.get(StatementProgress,(client_id,data.billing_month))

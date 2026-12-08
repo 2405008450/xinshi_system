@@ -148,6 +148,7 @@ class ProjectCoverageRequest(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
+    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
 
 
 class HistoricalStatusRequest(BaseModel):
@@ -430,6 +431,32 @@ def pending_periods(db,payload):
         if task['month']==assignment.get('month')==board.get('period_month') and board.get('period_number'):
             periods[key]=board['period_number']
     return periods
+
+
+def serialize_index(row,mode='children',db=None,settlement_scope=None):
+    """列表只读取单据索引；不渲染正文，不读取公司图片与单据附件。"""
+    payload=copy.deepcopy(row.payload) if row else empty_payload()
+    document_status.normalize(payload)
+    payload=scoped_payload(db,payload,settlement_scope)
+    generated_times=board_generated_times(db,row)
+    documents=[]
+    metadata=('id','name','status','settlement_scope','sub_client_id','sub_client_name','sub_client_code',
+              'period_number','status_period_number','period_month','status_period_month','periods_merged','billing_periods')
+    for board in payload['boards']:
+        tasks,lines=display_rows(payload,board,mode)
+        totals={}
+        for line in lines:
+            if line.get('counted_in_total',True) and line.get('subtotal') is not None:
+                currency=line['currency'];totals[currency]=totals.get(currency,Decimal(0))+Decimal(str(line['subtotal']))
+        months=sorted({task['month'] for task in tasks}|set(board.get('billing_months',[])))
+        if board.get('period_month') and board['period_month'] not in months:months=sorted([*months,board['period_month']])
+        documents.append({**{key:board[key] for key in metadata if key in board},
+            'name':board['name'].replace('特殊结算单','对账单'),
+            'generated_at':board.get('generated_at') or generated_times.get(board['id']),
+            'period_number':board.get('period_number') or board.get('status_period_number'),
+            'period_month':board.get('period_month') or board.get('status_period_month'),
+            'statement':{'months':months,'rows':[],'row_count':len(lines),'totals':{code:source.money(value) for code,value in totals.items()}},'_summary':True})
+    return {'client_id':str(row.client_id) if row else None,'revision':row.revision if row else 0,'documents':documents,'_summary':True}
 
 
 def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
@@ -939,14 +966,14 @@ def read_billing_period(project_id: UUID, month: str = Query(pattern=source.MONT
 
 
 @router.get('/special-invoice-documents')
-def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,db=Depends(get_db),user=Depends(read_access)):
+def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer',db=Depends(get_db),user=Depends(read_access)):
     from statement_invoice_documents import StatementInvoiceRef,read_documents
     from statement_customer_groups import project_query
     from finance_manager_scope import manager_fields
     from translation_special_settlement import apply_settings,settings_by_project,order_nodes
     query=db.query(StatementWorkspace)
     if client_id:query=query.filter_by(client_id=client_id)
-    allowed={str(uid) for uid, in project_query(db,None,manager_fields(db,user,manager_ids,only_mine,client_manager)).with_entities(TranslationProject.id).all()}
+    allowed={str(uid) for uid, in project_query(db,None,manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis)).with_entities(TranslationProject.id).all()}
     eligible=[];rows={};root_ids=set();board_lines={}
     for row in query:
         rows[row.client_id]=row
@@ -974,10 +1001,11 @@ def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|N
 
 
 @router.get('/{client_id}')
-def read_client_workspace(client_id:UUID,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None):
+def read_client_workspace(client_id:UUID,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,summary_only:bool=False):
     row=workspace(db,client_id)
     client_name=db.query(Client.client_name).filter(Client.id==client_id).scalar()
-    return {**serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope),'client_id':str(client_id),'client_name':client_name}
+    data=serialize_index(row,mode,db=db,settlement_scope=settlement_scope) if summary_only else serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope)
+    return {**data,'client_id':str(client_id),'client_name':client_name}
 
 
 class SpecialPaymentWrite(PaymentWrite):
@@ -1092,7 +1120,7 @@ def project_coverage(client_id:UUID,data:ProjectCoverageRequest,db=Depends(get_d
     document_status.normalize(payload)
     payload=scoped_payload(db,payload,settlement_scope)
     boards={board['id']:board for board in payload['boards'] if board.get('status')!='void'}
-    scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager)
+    scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager,data.manager_basis)
     items=[];waiting={}
     for month in dict.fromkeys(data.months):
         eligible_boards={uid for uid,board in boards.items() if month in document_status.months(payload,board) and (not data.period_number or (board.get('period_number') or board.get('status_period_number'))==data.period_number)}
@@ -1673,11 +1701,11 @@ def write_collection_terms(client_id:UUID,data:CollectionTermsWrite,db=Depends(g
     return result
 
 
-def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine=False):
+def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine=False,manager_basis='customer'):
     from finance_manager_scope import manager_fields
     from finance_settlement_ledger import build
     from translation_statement_status import attach
-    fields={'finance_client_ids':{'value':[str(client_id)]},**manager_fields(db,user,manager_ids,only_mine,None)}
+    fields={'finance_client_ids':{'value':[str(client_id)]},**manager_fields(db,user,manager_ids,only_mine,None,manager_basis)}
     if months:
         if any(not MONTH.fullmatch(month) for month in months):raise HTTPException(422,'请选择有效月份')
         fields['finance_billing_month']={'value':months}
@@ -1695,8 +1723,8 @@ def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine
 
 
 @router.get('/{client_id}/ledger-orders')
-def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,db=Depends(get_db),user=Depends(read_access)):
-    units,summary=client_ledger_units(db,user,client_id,months,manager_ids,only_mine)
+def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,manager_basis:Literal['customer','project']='customer',db=Depends(get_db),user=Depends(read_access)):
+    units,summary=client_ledger_units(db,user,client_id,months,manager_ids,only_mine,manager_basis)
     return dict(items=[{**order,'settlement_label':unit['ledger_label']} for unit in units for order in unit['ledger_orders']],summary=summary)
 
 

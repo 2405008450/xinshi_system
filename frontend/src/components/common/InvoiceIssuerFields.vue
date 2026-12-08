@@ -1,0 +1,7 @@
+<template><div class="invoice-issuer-fields"><el-form-item label="开票主体"><el-select v-model="value.subject_key" @change="value.tax_rate=value.subject_key==='guangzhou'?6:null"><el-option v-for="row in subjects" :key="row.key" :value="row.key" :label="row.title||row.company||row.name||row.key"/></el-select></el-form-item><el-form-item label="发票类型"><el-select v-model="value.invoice_type"><el-option v-for="(label,key) in invoiceTypeLabels" :key="key" :value="key" :label="label"/></el-select></el-form-item><el-form-item v-if="value.invoice_type?.endsWith('_special')" label="专票税率"><el-select v-model="value.tax_rate"><el-option v-for="rate in value.subject_key==='guangzhou'?[6]:[1,3]" :key="rate" :value="rate" :label="rate+'%'"/></el-select></el-form-item><el-form-item label="需求说明"><el-input v-model="value.note" type="textarea" maxlength="2000"/></el-form-item><p>接收人：{{(recipients[value.subject_key]?.recipients||[]).map(row=>row.name||row.full_name||row.username).join('、')||'请先配置接收人'}}</p></div></template>
+<script setup>
+import {invoiceTypeLabels} from '@/api/invoiceParties'
+const value=defineModel({type:Object,required:true})
+defineProps({subjects:{type:Array,default:()=>[]},recipients:{type:Object,default:()=>({})}})
+</script>
+<style scoped>.invoice-issuer-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;padding:12px;border:1px solid var(--el-border-color-light);border-radius:6px}.invoice-issuer-fields p{font-size:13px;margin:0}</style>

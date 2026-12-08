@@ -1,0 +1,129 @@
+"""四类项目复用查账结算单元开票；单据发票按单元保存，避免拆单互相覆盖。"""
+from copy import deepcopy
+import hashlib
+import inspect
+import json
+from typing import Literal
+from uuid import UUID
+from fastapi import Depends, HTTPException, Query
+from fastapi.params import Param
+from pydantic import BaseModel, Field
+from database import get_db
+from routers.auth import get_current_user, require_any_permission
+from annotation_progress_time import business_now
+
+Module=Literal['translation','interpretation','annotation','recruitment']
+
+
+def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None):
+    if module!='translation':
+        from business_finance import ledger as read
+        return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,db=db,user=user)['audit_units']
+    from translation_customer_finance import page
+    # Resolve FastAPI's declarative defaults for the same read-only service call.
+    defaults={key:(value.default.default if isinstance(value.default,Param) else value.default)
+              for key,value in inspect.signature(page).parameters.items()}
+    defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=True,
+                    manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,client_id=client_id,
+                    skip=0,limit=100000,settlement_scope='standard',audit_customer_groups=True)
+    return page(**defaults)['items']
+
+
+def storage_key(module,unit):
+    return module+':'+hashlib.sha256(str(unit['id']).encode()).hexdigest()
+
+
+def version(unit,invoice):
+    data={'id':unit['id'],'roots':sorted(unit.get('ledger_root_ids',[])),
+          'amounts':unit.get('ledger_amounts',{}),'invoice':invoice}
+    return hashlib.sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
+
+
+def present(db,module,units):
+    from customer_statement_workspace import StatementWorkspace
+    ids={UUID(str(row['client_id'])) for row in units if row.get('client_id')}
+    owners={str(row.client_id):row for row in db.query(StatementWorkspace).filter(StatementWorkspace.client_id.in_(ids))} if ids else {}
+    for unit in units:
+        owner=owners.get(str(unit.get('client_id')))
+        saved=((owner.payload or {}).get('_financial_invoice_units',{}) if owner else {}).get(storage_key(module,unit),{})
+        members=unit.get('audit_projects') or unit.get('items') or [unit]
+        needed=[row.get('invoice_required', (row.get('payload') or {}).get('settlement',{}).get('invoice_required')) for row in members]
+        unit['invoice_required']=True if True in needed else None if None in needed else False
+        states=[row.get('invoice_status') or (row.get('payload') or {}).get('invoice',{}).get('invoice_status','unissued') for row in members]
+        legacy={'invoice_status':'issued' if states and all(state=='issued' for state in states) else 'partial' if any(state in ('issued','partial') for state in states) else 'unissued',
+                'proofs':'\n'.join(dict.fromkeys(row.get('invoice_proofs') or (row.get('payload') or {}).get('invoice',{}).get('proofs','') for row in members if row.get('invoice_proofs') or (row.get('payload') or {}).get('invoice',{}).get('proofs'))),
+                'customer_sent':all(row.get('invoice_customer_sent',False) for row in members)}
+        unit['unit_invoice']=deepcopy(saved or legacy)
+        unit['invoice_version']=version(unit,saved)
+        unit['unit_invoice_key']=storage_key(module,unit)
+    return units
+
+
+class UnitWrite(BaseModel):
+    unit_id:str=Field(min_length=1,max_length=1000)
+    version:str=Field(min_length=64,max_length=64)
+    invoice_status:Literal['unissued','partial','issued']='issued'
+    proofs:str=Field(default='',max_length=20000)
+    customer_sent:bool=False
+
+
+def install(router):
+    @router.get('/settlement-units/{module}')
+    def read(module:Module,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,
+             manager_basis:Literal['customer','project']='customer',client_id:UUID|None=None,
+             db=Depends(get_db),user=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write'))):
+        return {'items':present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id))}
+
+    @router.put('/settlement-units/{module}/{client_id}')
+    def save(module:Module,client_id:UUID,data:UnitWrite,db=Depends(get_db),user=Depends(require_any_permission('projects:write','finance:write'))):
+        return save_unit(db,user,module,client_id,data)
+
+
+def save_unit(db,user,module,client_id,data,*,commit=True):
+    from models import Client
+    from customer_statement_workspace import StatementWorkspace, StatementWorkspaceHistory, empty_payload
+    from statement_special_documents import validate_invoice_proofs
+    validate_invoice_proofs(db,data.proofs)
+    if not db.query(Client).filter_by(id=client_id).with_for_update().first():raise HTTPException(404,'客户不存在')
+    units=present(db,module,ledger(db,user,module,client_id=client_id))
+    unit=next((row for row in units if str(row['id'])==data.unit_id),None)
+    if not unit or str(unit.get('client_id'))!=str(client_id):raise HTTPException(409,'结算范围已变化，请重新加载')
+    if unit['invoice_version']!=data.version:raise HTTPException(409,'单据、金额或发票已变化，请重新加载')
+    owner=db.query(StatementWorkspace).filter_by(client_id=client_id).with_for_update().first()
+    if not owner:owner=StatementWorkspace(client_id=client_id,payload=empty_payload(),revision=0);db.add(owner);db.flush()
+    before=deepcopy(owner.payload);after=deepcopy(before)
+    invoice={**data.model_dump(exclude={'version','unit_id'}),'project_ids':unit['ledger_root_ids'],
+             'unit_id':data.unit_id,'label':unit.get('ledger_label'),'amounts':unit.get('ledger_amounts'),
+             'actor_name':user.full_name or user.username,'updated_at':business_now().isoformat()}
+    after.setdefault('_financial_invoice_units',{})[storage_key(module,unit)]=invoice
+    owner.payload=after;owner.revision+=1;owner.updated_by=user.id;owner.updated_at=business_now()
+    db.add(StatementWorkspaceHistory(client_id=client_id,revision=owner.revision,actor_id=user.id,
+           actor_name=user.full_name or user.username,action='save_settlement_invoice',changes={'module':module,'unit_id':data.unit_id},before=before,after=after))
+    if commit:db.commit()
+    else:db.flush()
+    return present(db,module,[unit])[0]
+
+
+class UnitRef(BaseModel):
+    client_id:UUID
+    unit_id:str=Field(min_length=1,max_length=1000)
+    version:str=Field(min_length=64,max_length=64)
+
+
+def resolve_ref(db,user,module,ref):
+    unit=next((row for row in present(db,module,ledger(db,user,module,client_id=ref.client_id)) if str(row['id'])==ref.unit_id),None)
+    if not unit or unit['invoice_version']!=ref.version:raise HTTPException(409,'结算单据、范围或发票已变化，请重新加载')
+    return unit
+
+
+def request_scope(unit,module):
+    return {'module':module,'client_id':unit['client_id'],'unit_id':str(unit['id']),
+            'project_ids':unit['ledger_root_ids'],'amounts':unit.get('ledger_amounts',{}),
+            'label':unit.get('ledger_label') or unit.get('project_name')}
+
+
+def current_request_unit(db,user,scope):
+    unit=next((row for row in present(db,scope['module'],ledger(db,user,scope['module'],client_id=UUID(scope['client_id']))) if str(row['id'])==scope['unit_id']),None)
+    if not unit or set(unit['ledger_root_ids'])!=set(scope['project_ids']) or unit.get('ledger_amounts',{})!=scope['amounts']:
+        raise HTTPException(409,'开票需求对应的结算范围或金额已变化，请先核对单据')
+    return unit
