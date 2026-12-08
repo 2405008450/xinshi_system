@@ -2,6 +2,13 @@ const shot=(name,caption)=>({src:`/help/20261208/aligned-${name}.png`,alt:captio
 const modules=['annotation','recruitment','interpretation'],names=['标注','招聘','口译']
 const three=(suffix,title)=>modules.map((module,index)=>shot(`${module}-${suffix}`,`${names[index]}${title}`))
 export const dec08StatementAlignmentHelp=[
+ {id:'revenue-collapsed-demand-sections',group:'营收统计',title:'排名、税价与两组饼图默认折叠，展开才加载',paragraphs:[
+  '营收统计首次只展示顶部概览。“客户营收排名／周期趋势与客户跟踪”和“含税/不含税”区域默认折叠，展开对应区域时再请求明细。概览所需的金额仍正常计算。',
+  '新老客户比例、订单数量分布两个饼图放在营收排名区域下；含税、不含税项目金额分布两个饼图放在税价区域下。两组饼图各自默认折叠，点击组标题才加载和绘制。',
+  '同一筛选条件下再次展开已加载区域直接复用结果；重新查询、改变周期或筛选后，已折叠区域不加载，下一次展开按新条件查询。新请求取消旧请求，旧响应不会覆盖新结果。',
+  '点击本期营收金额打开客户的本期订单明细：有序号，默认只展示母订单，子订单数量按钮可逐级展开，重新打开恢复折叠。',
+ ],images:[shot('revenue-sections-collapsed','营收概览及两个默认折叠区域'),shot('revenue-sections-customer-charts','营收排名下的新老客户和订单数量饼图'),shot('revenue-sections-amount-charts','税价区域下的含税和不含税金额分布饼图')]},
+
  {id:'statement-aligned-board-controls',group:'对账单',title:'口译、标注、招聘：整单编辑、画布和单内项目管理',paragraphs:[
   '进入客户项目区域，生成的新对账单在主展示区显示。点击“放大 / 直接编辑”修改整份单据；单内修改保留前后历史，不回写源项目单价及项目金额。修改日期必须填写调整事由。',
   '使用“拖动整张”手柄在画布内移动单据；位置保存到当前单据。点击“最大化查看”查看完整单据。关闭放大编辑时若有未保存修改，会提示核对。',

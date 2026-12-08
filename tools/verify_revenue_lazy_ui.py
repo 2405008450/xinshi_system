@@ -1,4 +1,4 @@
-"""实组件验收：排名轻量查询，趋势按需加载；所有API均模拟。"""
+"""实组件验收：排名、税价、两组饼图与趋势按需加载；所有API均模拟。"""
 import json,re,sys
 from pathlib import Path
 from datetime import date,datetime,timezone
@@ -17,7 +17,7 @@ def run():
  def api(r):
   if '/translation-revenue' not in r.request.url:r.fulfill(json={'items':[],'total':0});return
   q=parse_qs(urlsplit(r.request.url).query);queries.append(q)
-  result=report(entries,q.get('period',['month'])[0],date.fromisoformat(q['anchor'][0]),'CNY',include_trend=q.get('include_trend')!=['false'])
+  result=report(entries,q.get('period',['month'])[0],date.fromisoformat(q['anchor'][0]),'CNY',**{flag:q.get(flag)!=['false'] for flag in ['include_trend','include_ranking','include_tax','include_customer_charts','include_amount_charts']})
   result.update(currencies=['CNY'],missing_date=0,fallback_date=0,generated_at='2026-11-10T12:00:00+08:00')
   r.fulfill(json={'currency':'ALL','currency_reports':[result],'currencies':['CNY']})
  with sync_playwright() as p:
@@ -27,14 +27,50 @@ def run():
   page.on('pageerror',lambda e:errors.append(str(e)));page.goto(BASE+'/revenue-lazy-test')
   dialog=page.locator('.revenue-statistics-dialog');expect(dialog.locator('.revenue-cards')).to_contain_text('1,000.00')
   assert len(queries)==1 and queries[0]['include_trend']==['false'],queries
-  expect(dialog.locator('.statistics-customer-charts')).to_be_visible()
-  dialog.screenshot(path=str(ROOT/'frontend/public/help/20261205/revenue-ranking-lazy.png'),animations='disabled')
-  dialog.get_by_role('tab',name='周期趋势／客户跟踪',exact=True).click()
-  expect(dialog.locator('.revenue-chart')).to_be_visible();assert queries[-1]['include_trend']==['true'],queries
-  count=len(queries);dialog.screenshot(path=str(ROOT/'frontend/public/help/20261205/revenue-trend-demand.png'),animations='disabled')
-  dialog.get_by_role('tab',name='客户营收排名',exact=True).click();page.wait_for_timeout(250)
-  assert len(queries)==count,queries
+  for flag in ['include_ranking','include_tax','include_customer_charts','include_amount_charts']:assert queries[0][flag]==['false'],queries
+  expect(dialog.locator('.statistics-customer-charts')).to_have_count(0)
+  expect(dialog.locator('.statistics-tax-overview')).to_have_count(0)
+  expect(dialog.get_by_role('tab',name='客户营收排名',exact=True)).to_have_count(0)
+  out=ROOT/'tmp/revenue-section-ui';out.mkdir(exist_ok=True)
+  dialog.screenshot(path=str(out/'collapsed.png'),animations='disabled')
+  rank=dialog.locator('.revenue-ranking-region');tax=dialog.locator('.revenue-tax-region')
+  rank.locator(':scope > summary').click()
+  expect(rank.locator('.revenue-ranking-toolbar')).to_be_visible()
+  expect(rank.locator('.el-table').first).to_be_visible()
+  assert queries[-1]['include_ranking']==['true'] and queries[-1]['include_tax']==['false'],queries
+  expect(rank.locator('.statistics-customer-charts')).to_have_count(0)
+  rank.locator('.revenue-distribution > summary').click()
+  customers=rank.locator('.statistics-customer-charts');expect(customers.locator('h4')).to_have_count(2)
+  expect(customers.get_by_role('heading',name='新老客户比例',exact=True)).to_be_visible()
+  expect(customers.get_by_role('heading',name='订单数量分布',exact=True)).to_be_visible()
+  assert queries[-1]['include_customer_charts']==['true'] and queries[-1]['include_amount_charts']==['false']
+  dialog.screenshot(path=str(out/'customer-charts.png'),animations='disabled')
+  tax.locator(':scope > summary').click()
+  expect(tax.locator('.statistics-tax-overview')).to_be_visible()
+  expect(tax.locator('.statistics-customer-charts')).to_have_count(0)
+  assert queries[-1]['include_tax']==['true'] and queries[-1]['include_amount_charts']==['false']
+  tax.locator('.revenue-distribution > summary').click()
+  amounts=tax.locator('.statistics-customer-charts');expect(amounts.locator('h4')).to_have_count(2)
+  expect(amounts.locator('h4').first).to_contain_text('含税项目金额分布')
+  expect(amounts.locator('h4').last).to_contain_text('不含税项目金额分布')
+  dialog.screenshot(path=str(out/'amount-charts.png'),animations='disabled')
+  count=len(queries);tax.locator('.revenue-distribution > summary').click();tax.locator('.revenue-distribution > summary').click()
+  expect(amounts.locator('h4')).to_have_count(2);assert len(queries)==count,queries
+  rank.get_by_role('tab',name='周期趋势／客户跟踪',exact=True).click()
+  expect(rank.locator('.revenue-chart')).to_be_visible();expect(rank.locator('.revenue-chart rect')).to_have_count(12);assert queries[-1]['include_trend']==['true'],queries
+  count=len(queries);rank.get_by_role('tab',name='客户营收排名',exact=True).click()
+  expect(rank.locator('.revenue-ranking-toolbar')).to_be_visible()
+  expect(rank.locator('.el-table').first).to_be_visible();assert len(queries)==count,queries
+  rank.locator(':scope > summary').click();tax.locator(':scope > summary').click()
+  # Exercise refresh with both regions closed, independent of Element Plus scrolling the query toolbar.
+  with page.expect_response(lambda response:'/api/translation-revenue?' in response.url and 'include_ranking=false' in response.url):
+   page.evaluate("()=>{let c=document.querySelector('.revenue-statistics-dialog').__vueParentComponent;while(c&&!c.type.__file?.endsWith('RevenueStatisticsDialog.vue'))c=c.parent;c.setupState.search()}")
+  assert queries[-1]['include_ranking']==['false'] and queries[-1]['include_tax']==['false'],queries
+  rank.locator(':scope > summary').click()
+  expect(rank.locator('.revenue-ranking-toolbar')).to_be_visible()
+  expect(rank.locator('.el-table').first).to_be_visible()
+  assert queries[-1]['include_ranking']==['true'] and queries[-1]['include_tax']==['false'],queries
   expect(dialog.locator('.revenue-cards')).to_contain_text('1,000.00')
   assert not errors,errors;browser.close()
- print('PASS: 排名仅发轻量请求、饼图保留、趋势切换按需查询、返回排名不重复加载、金额一致')
+ print('PASS: 默认折叠和轻量首屏、排名与税价独立加载、两组饼图各2张、重新展开复用、查询后失效、趋势按需、金额一致')
 if __name__=='__main__':run()

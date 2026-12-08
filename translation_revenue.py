@@ -208,14 +208,14 @@ def project_type_totals(entries, start, end, currency, modes):
 
 
 def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank_min=None,
-           rank_max=None, amount_min=None, amount_max=None, focus_client=None, skip=0, limit=20, include_trend=True):
+           rank_max=None, amount_min=None, amount_max=None, focus_client=None, skip=0, limit=20, include_trend=True, include_ranking=True, include_tax=True, include_customer_charts=True, include_amount_charts=True):
     modes = modes or {}
     start = start_of(anchor, period)
     timeline_starts = [shift(start, period, offset) for offset in range(-11, 1)] if period!='all' and include_trend else [start]
     comparisons = [(point, shift(point, period, -1), previous_year(point, period)) for point in timeline_starts] if period!='all' else [(start,None,None)]
     starts = comparisons[-1]
     report_starts = {point for comparison_dates in comparisons for point in comparison_dates}
-    by_period = aggregate_periods(entries, report_starts, period, currency, modes, details_start=start)
+    by_period = aggregate_periods(entries, report_starts, period, currency, modes, details_start=start if include_ranking else None)
     groups = [by_period.get(point) for point in starts]
     all_clients = {entry['key']: entry for entry in entries}
     keys = set(groups[0] or {})
@@ -254,10 +254,10 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
             and (rank_max is None or row['rank'] <= rank_max)
             and amount_in_range(amount, amount_min, amount_max)]
     page = rows[skip:skip + limit]
-    tax_orders,tax_summaries,tax_clients=tax_breakdown(entries,{row['key'] for row in rows},start,shift(start,period,1),currency)
+    tax_orders,tax_summaries,tax_clients=tax_breakdown(entries,{row['key'] for row in rows},start,shift(start,period,1),currency) if include_tax or include_amount_charts else ([],{}, {})
     for row in rows:
-        for basis,amounts in tax_clients[row['key']].items():row['amounts_'+basis]=amounts
-    for row in page:
+        for basis,amounts in tax_clients.get(row['key'],{}).items():row['amounts_'+basis]=amounts
+    for row in page if include_ranking else []:
         row['missing_orders'] = sorted(groups[0].get(row['key'], {}).get('missing_orders', []),
                                        key=lambda item: item['order_no'])
         row['missing_order_groups'] = sorted(groups[0].get(row['key'], {}).get('missing_order_groups', []),key=lambda item:item.get('order_no') or '')
@@ -279,8 +279,9 @@ def report(entries, period, anchor, currency='CNY', modes=None, keyword='', rank
             'currency': currency, 'overall': {'amount': money(overall), 'mom': comparison(overall, value(groups[1])),
             'yoy': comparison(overall, value(groups[2])), 'customers': sum(row['projects'] > 0 for row in groups[0].values()),
             'missing': sum(row['missing'] for row in groups[0].values())},
-            'items': page, 'distribution_rows':rows, 'total': len(rows), 'ranked_customers': ranked_count,
-            'tax_orders':tax_orders,'tax_summaries':tax_summaries,
+            'items': page if include_ranking else [], 'distribution_rows':rows if include_ranking or include_customer_charts or include_amount_charts else [], 'total': len(rows), 'ranked_customers': ranked_count,
+            'tax_orders':tax_orders if include_tax else [],'tax_summaries':tax_summaries if include_tax else {},
+            'ranking_included':include_ranking,'tax_included':include_tax,'customer_charts_included':include_customer_charts,'amount_charts_included':include_amount_charts,
             'amount_shortcuts': amount_shortcuts, 'amount_shortcut_total': len(matching_rows),
             'filtered_amount': money(sum((Decimal(row['amount']) for row in rows), ZERO)),
             'timeline': timeline, 'trend_included':include_trend, 'focus_client': focus_client,
@@ -555,7 +556,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             client_id: UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user),
             project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment'] = 'translation',
             detail_client: Annotated[str, Query(max_length=50)] = '',
-            payment_status: Literal['all','paid','full','unpaid'] = 'all', include_trend: bool = True):
+            payment_status: Literal['all','paid','full','unpaid'] = 'all', include_trend: bool = True, include_ranking:bool=True,include_tax:bool=True,include_customer_charts:bool=True,include_amount_charts:bool=True):
     anchor = anchor or business_now().date()
     if not 2000 <= anchor.year <= 2100:
         raise HTTPException(422, '统计年份须为2000至2100年')
@@ -666,12 +667,12 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
         return {'items': [{**order, 'date': entry['day'].isoformat() if entry['day']!=date.min else None}
                           for entry in entries for order in entry['order_details']]}
     report_currencies=sorted(currencies) if currency=='ALL' else [currency]
-    reports=[report(entries,period,anchor,code,modes,keyword,rank_min,rank_max,amount_min,amount_max,focus_client,skip,limit,include_trend=include_trend) for code in report_currencies]
+    reports=[report(entries,period,anchor,code,modes,keyword,rank_min,rank_max,amount_min,amount_max,focus_client,skip,limit,include_trend=include_trend,include_ranking=include_ranking,include_tax=include_tax,include_customer_charts=include_customer_charts,include_amount_charts=include_amount_charts) for code in report_currencies]
     # All currencies share the same authorized source scan and cohort query.
     from client_cohort import snapshots,order_records
-    cohort_ids=sorted({row['client_id'] for result in reports for row in result['distribution_rows'] if row.get('client_id')})
-    cohort_records=order_records(db,cohort_ids)
-    cohort_states=snapshots(db,cohort_ids,start=None if period=='all' else start,end=end-timedelta(days=1),records=cohort_records)
+    cohort_ids=sorted({row['client_id'] for result in reports for row in result['distribution_rows'] if row.get('client_id')}) if include_ranking or include_customer_charts else []
+    cohort_records=order_records(db,cohort_ids) if cohort_ids else []
+    cohort_states=snapshots(db,cohort_ids,start=None if period=='all' else start,end=end-timedelta(days=1),records=cohort_records) if cohort_ids else {}
     for code,result in zip(report_currencies,reports):
         for row in result['distribution_rows']:
             state=cohort_states.get(row['client_id'],{})

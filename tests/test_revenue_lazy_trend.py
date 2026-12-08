@@ -122,3 +122,29 @@ def test_batch_annotation_tree_matches_original_and_releases_cache(environment,i
             assert batched==original
         assert 'revenue_annotation_hierarchy' not in db.info
     finally:event.remove(db.bind,'before_cursor_execute',query)
+
+
+def test_collapsed_sections_skip_breakdown_and_preserve_totals(monkeypatch):
+    from tests.test_translation_revenue import entry
+    entries=[entry('a','2026-11-02','100'),entry('a','2026-10-02','50')]
+    full=revenue.report(entries,'month',date(2026,11,15),include_trend=False)
+    def unexpected(*args,**kwargs):raise AssertionError('collapsed sections must not build tax detail')
+    monkeypatch.setattr(revenue,'tax_breakdown',unexpected)
+    compact=revenue.report(entries,'month',date(2026,11,15),include_trend=False,include_ranking=False,include_tax=False,include_customer_charts=False,include_amount_charts=False)
+    assert compact['overall']==full['overall'] and compact['filtered_amount']==full['filtered_amount']
+    assert compact['items']==[] and compact['distribution_rows']==[] and compact['tax_orders']==[] and compact['tax_summaries']=={}
+    customers=revenue.report(entries,'month',date(2026,11,15),include_trend=False,include_ranking=True,include_tax=False,include_customer_charts=True,include_amount_charts=False)
+    assert len(customers['items'])==1 and customers['tax_orders']==[]
+
+
+def test_collapsed_endpoint_does_not_load_cohorts(context,monkeypatch):
+    http,db,clients,_,_=context
+    http.app.include_router(revenue.router)
+    project(db,clients[0],'LAZY',month='2026-11',fixed=True)
+    def unexpected(*args,**kwargs):raise AssertionError('collapsed sections must not query customer cohort details')
+    monkeypatch.setattr('client_cohort.order_records',unexpected)
+    response=http.get('/translation-revenue',params={'anchor':'2026-11-15','client_id':str(clients[0].id),'include_trend':False,'include_ranking':False,'include_tax':False,'include_customer_charts':False,'include_amount_charts':False})
+    assert response.status_code==200,response.text
+    data=response.json()
+    assert data['overall']['amount']!='0.00'
+    assert data['ranking_included'] is False and data['tax_included'] is False

@@ -75,18 +75,18 @@
           </section>
           <CollapsibleHint v-if="data.undated_included"><el-alert  type="info" :closable="false" :title="`历史全部范围已计入 ${data.undated_included} 个无可用日期的项目。`" /></CollapsibleHint>
           <el-alert v-if="data.overall.missing||data.missing_date||data.fallback_date" type="warning" :closable="false" :title="`本期 ${data.overall.missing} 个项目金额待补；范围内 ${data.fallback_date} 个项目采用备用业务日期，另有 ${data.missing_date} 个项目无可用日期而未计入。金额待补时统计可能不完整。`" />
-          <el-tabs v-model="activeTab" @tab-change="changeRevenueTab">
+          <details class="revenue-ranking-region" :open="sections.ranking" @toggle="toggleSection('ranking',$event)"><summary @click.prevent="setSection('ranking',!sections.ranking)">客户营收排名 / 周期趋势与客户跟踪</summary>
+          <el-tabs v-if="sections.ranking" v-model="activeTab" @tab-change="changeRevenueTab">
             <el-tab-pane label="客户营收排名" name="ranking">
               <div class="revenue-ranking-toolbar"><el-input v-model="filters.keyword" clearable placeholder="客户全称或简称，多关键词搜索" style="width:290px;max-width:100%" @input="queueSearch" @keyup.enter="search" /><span>匹配 {{data.total}} / {{data.ranked_customers}} 个客户 · 筛选后合计 {{data.currency}} {{revenueAmount(data.filtered_amount)}}</span></div>
               <CollapsibleHint><p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p></CollapsibleHint>
-              <StatisticsTable :rows="data.distribution_rows||data.items" :columns="rankingColumns" @filtered="rankingFiltered=$event"><template #cell="{row,column,value}">
+              <StatisticsTable v-if="data.ranking_included" :rows="data.distribution_rows||data.items" :columns="rankingColumns" @filtered="rankingFiltered=$event"><template #cell="{row,column,value}">
                 <el-select v-if="column.key==='basis'" :model-value="row.basis" :disabled="!row.client_id" @change="next=>setBasis(row.client_id,next)"><el-option v-for="item in revenueBases" :key="item.value" :value="item.value" :label="item.label"/></el-select>
                 <span v-else-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><RevenuePendingOrderDetails :row="row"/></span>
                 <StatisticsOrderDetails v-else-if="column.key==='order_count'" :orders="row.orders||[]" :label="value" :show-money="false"/>
                 <el-button v-else-if="column.key==='operation'" link type="primary" @click="trackClient(row.key)">跟踪</el-button><span v-else>{{value}}</span>
               </template></StatisticsTable>
-              <section class="revenue-tax-data"><h3>含税/不含税</h3><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，不改变上方客户选择的营收统计口径。</p><StatisticsTaxOverview :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/></section>
-              <details :key="taxChartKey" class="revenue-distribution"><summary>客户分布饼图（展开查看）</summary><StatisticsCustomerCharts :rows="rankingFiltered"/></details>
+              <details class="revenue-distribution" :open="sections.customerCharts" @toggle="toggleSection('customerCharts',$event)"><summary @click.prevent="setSection('customerCharts',!sections.customerCharts)">新老客户与订单数量分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.customerCharts&&data.customer_charts_included" :rows="rankingFiltered" chart-group="customers"/></details>
             </el-tab-pane>
             <el-tab-pane label="周期趋势／客户跟踪" name="trend" lazy>
               <AppForm data-auto-draft="off" :model="filters" inline><el-form-item label="跟踪客户"><el-select v-model="focusClient" filterable clearable placeholder="全部客户汇总" style="width:320px;max-width:100%" @change="load"><el-option v-for="item in data.client_options" :key="item.key" :label="item.name" :value="item.key" /></el-select></el-form-item></AppForm>
@@ -94,7 +94,10 @@
               <svg class="revenue-chart" viewBox="0 0 1000 210" role="img" :aria-label="`${focusName}营收趋势`"><line x1="30" :y1="chart.zero" x2="990" :y2="chart.zero" stroke="currentColor" opacity=".25" /><g v-for="(item,index) in chart.bars" :key="item.start"><title>{{item.label}}：{{data.currency}} {{revenueAmount(item.amount)}}</title><rect :x="42+index*79" :y="item.y" width="42" :height="Math.max(item.height,1)" rx="3" :fill="Number(item.amount)>=0?'#415a77':'#b45309'" /><text :x="63+index*79" y="199" text-anchor="middle" font-size="11">{{item.label.replace('年','/').replace('第','').replace('季度','季')}}</text></g></svg>
               <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
             </el-tab-pane>
-          </el-tabs>
+          </el-tabs></details>
+          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，不改变客户选择的营收统计口径。</p><StatisticsTaxOverview v-if="data.tax_included" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
+           <details class="revenue-distribution" :open="sections.amountCharts" @toggle="toggleSection('amountCharts',$event)"><summary @click.prevent="setSection('amountCharts',!sections.amountCharts)">含税与不含税项目金额分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.amountCharts&&data.amount_charts_included" :rows="data.distribution_rows||[]" chart-group="amounts"/></details>
+          </template></details>
         </template>
       </div>
     </div>
@@ -141,6 +144,9 @@ useFilterSession("components/common/RevenueStatisticsDialog.vue", { filters, pag
 
 const displayedPeriod = ref('month')
 const rankingFiltered=ref([])
+const sections=reactive({ranking:false,tax:false,customerCharts:false,amountCharts:false})
+function toggleSection(name,event){if(event.target===event.currentTarget)setSection(name,event.currentTarget.open)}
+function setSection(name,opened){if(sections[name]===opened)return;sections[name]=opened;if(opened){const flags={ranking:'ranking_included',tax:'tax_included',customerCharts:'customer_charts_included',amountCharts:'amount_charts_included'};if(!data.value?.[flags[name]])void load()}}
 const taxChartKey=computed(()=>`${taxChartRevision.value}:${data.value?.currency||''}`)
 const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'basis',label:'统计口径',width:170,format:row=>revenueBases.find(item=>item.value===row.basis)?.label||row.basis},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
 
@@ -160,7 +166,7 @@ const periodLabel=computed(()=>revenuePeriods.find(item=>item.value===displayedP
 const focusName=computed(()=>data.value?.client_options?.find(item=>item.key===data.value?.focus_client)?.name||'全部客户')
 const rangeLabel=computed(()=>{const [r1,r2]=normalizedRange(filters.rankMin,filters.rankMax),[a1,a2]=normalizedRange(filters.amountMin,filters.amountMax);return [r1!=null||r2!=null?`排名 ${r1??1}–${r2??'不限'}名`:'',a1!=null||a2!=null?`${filters.currency} ${a1??'不限'}–${a2??'不限'}`:''].filter(Boolean).join('；')})
 const chart=computed(()=>{const items=data.value?.timeline||[],values=items.map(item=>Number(item.amount)),max=Math.max(0,...values),min=Math.min(0,...values),span=max-min||1,zero=170*max/span+8;return {zero,bars:items.map(item=>{const amount=Number(item.amount);return {...item,y:amount>=0?zero-170*amount/span:zero,height:170*Math.abs(amount)/span}})}})
-function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_trend:activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
+function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_ranking:sections.ranking,include_tax:sections.tax,include_customer_charts:sections.ranking&&sections.customerCharts,include_amount_charts:sections.tax&&sections.amountCharts,include_trend:sections.ranking&&activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
 async function load() {
   clearTimeout(timer)
   const query = params()
@@ -239,7 +245,7 @@ function restoreFilterDefaults(){Object.assign(filters,initial());focusClient.va
 function reset(){restoreFilterDefaults();if(props.modelValue)search()}
 function setBasis(id,value){if(!id)return;if(value==='billing')delete modes.value[id];else modes.value[id]=value;try{localStorage.setItem(storageKey,JSON.stringify(modes.value))}catch{}search()}
 function trackClient(key){focusClient.value=key;activeTab.value='trend';void load()}
-watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;response.value=null;if(visible)load();else loading.value=false},{immediate:true})
+watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;Object.keys(sections).forEach(key=>sections[key]=false);response.value=null;if(visible)load();else loading.value=false},{immediate:true})
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
 usePrimaryManagerRefresh(search,()=>props.modelValue)
 </script>
@@ -247,7 +253,7 @@ usePrimaryManagerRefresh(search,()=>props.modelValue)
 <style scoped>
 :global(.revenue-missing-popover){max-width:calc(100vw - 32px)}
 .revenue-shortcut-section>summary{width:fit-content;cursor:pointer;font-size:13px;color:var(--el-text-color-regular)}
-.revenue-distribution{margin-top:16px}.revenue-distribution>summary{cursor:pointer;font-size:14px;color:var(--el-text-color-regular)}.revenue-tax-data{margin-top:20px}.revenue-tax-data>h3{font-size:16px;margin-bottom:8px}
+.revenue-ranking-region,.revenue-tax-region{margin-top:18px;border:1px solid var(--el-border-color-light);border-radius:8px;padding:12px}.revenue-ranking-region>summary,.revenue-tax-region>summary{cursor:pointer;font-weight:600;padding:6px 0}.revenue-distribution{margin-top:16px}.revenue-distribution>summary{cursor:pointer;font-size:14px;color:var(--el-text-color-regular)}.revenue-tax-data{margin-top:20px}.revenue-tax-data>h3{font-size:16px;margin-bottom:8px}
 .revenue-shortcuts .el-button[aria-pressed="true"]{background:#000;border-color:#000;color:#fff}
 .revenue-shortcuts .revenue-amount-shortcut { height: auto; padding: 8px 12px; }
 .revenue-amount-shortcut-content { display: grid; gap: 4px; line-height: 1.3; text-align: left; }
