@@ -4,13 +4,13 @@
     <el-alert v-if="options.message || options.configuration_message" :title="options.message || options.configuration_message" :type="options.available ? 'info' : 'warning'" :closable="false" show-icon />
     <el-alert v-for="(warning, index) in state.defaults?.warnings || []" :key="`language-${index}`" :title="warning" type="warning" :closable="false" show-icon />
     <el-card shadow="never">
-      <div class="ai-status"><el-tag :type="binding ? 'success' : 'info'">{{ binding ? '已同步 · ' + binding.sync_status : '尚未同步到 AI 翻译平台' }}</el-tag><span>最近同步：{{ formatBusinessDateTime(binding?.last_synced_at) }}</span></div>
-      <p v-if="!binding">确认项目及语种后同步，或直接上传文件自动创建 AI 项目。</p>
+      <div class="ai-status"><el-tag :type="!binding ? 'info' : binding.sync_status === 'error' ? 'danger' : 'success'">{{ bindingStatusText }}</el-tag><span>最近同步：{{ formatBusinessDateTime(binding?.last_synced_at) }}</span></div>
+      <el-alert v-if="!binding && options.configured && options.available !== false && !remoteCandidates.length && !state.remote_candidates_error" :title="`AI 翻译平台中暂未找到单号「${state.defaults?.order_no || ''}」对应的项目，请确认是否需要在 AI 平台新增该任务。`" type="warning" :closable="false" show-icon />
       <template v-if="binding"><p>整体句段翻译进度：{{ remote.translated_segments || 0 }} / {{ remote.total_segments || 0 }}</p><el-progress :percentage="percent(remote.progress)" /></template>
       <div class="ai-actions">
         <el-button v-if="binding?.ai_project_url" tag="a" :href="binding.ai_project_url" target="_blank" rel="noopener noreferrer" type="primary" plain>前往 AI 平台</el-button>
         <el-button :disabled="busy" @click="refresh(false)">刷新进度</el-button>
-        <el-button v-if="canWrite" :loading="busy" :disabled="!writable" type="primary" @click="saveProject">{{ binding ? '同步项目变更' : '同步项目' }}</el-button>
+        <el-button v-if="canWrite" :loading="busy" :disabled="!writable" type="primary" @click="saveProject">{{ binding ? '同步项目变更' : (remoteCandidates.length ? '仍要新建任务' : '在 AI 平台新建任务') }}</el-button>
         <el-button v-if="canWrite && binding" :disabled="busy" type="danger" plain @click="unbind">解除关联</el-button>
       </div>
       <el-alert v-if="state.remote_error || binding?.last_sync_error" :title="state.remote_error || binding.last_sync_error" type="warning" :closable="false" />
@@ -44,7 +44,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <p v-else class="ai-empty-hint">暂未匹配到 AI 平台已有项目，可修改关键词搜索或直接点击上方「同步项目」新建。</p>
+      <p v-else class="ai-empty-hint">暂未匹配到 AI 平台已有项目，可修改关键词搜索或点击上方「在 AI 平台新建任务」创建。</p>
     </el-card>
     <el-collapse v-model="expanded">
       <el-collapse-item title="项目基础信息" name="project">
@@ -96,7 +96,7 @@
       <el-table :data="remoteFiles" max-height="340">
         <el-table-column prop="filename" label="文件名" min-width="220" show-overflow-tooltip />
         <el-table-column label="语种" min-width="150"><template #default="{ row }">{{ languageName(row.source_language) }} → {{ languageName(row.target_language) }}</template></el-table-column>
-        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column label="状态" width="110"><template #default="{ row }">{{ remoteStatusLabel(row.status) }}</template></el-table-column>
         <el-table-column label="句段翻译进度" min-width="180"><template #default="{ row }"><el-progress :percentage="percent(row.progress)" /><span>{{ row.translated_segments || 0 }} / {{ row.total_segments || 0 }}</span></template></el-table-column>
       </el-table>
     </el-card>
@@ -131,7 +131,35 @@ const parseModes = computed(() => {
   return Array.isArray(modes) && modes.length ? modes.map(m => typeof m === 'string' ? { value: m, label: m } : { value: m.value || m.mode || m.code || m.id, label: m.label || m.name || m.value }) : [{ value: 'full', label: '完整解析' }]
 })
 const percent = value => Math.min(100, Math.max(0, Number(value) || 0))
-const remoteStatusLabel = status => ({ draft: '草稿', in_progress: '处理中', completed: '已完成', archived: '已归档' }[status] || status || '-')
+const remoteStatusLabel = status => ({
+  draft: '草稿',
+  pending: '排队中',
+  queued: '排队中',
+  waiting: '等待中',
+  parsing: '解析中',
+  importing: '导入中',
+  processing: '处理中',
+  in_progress: '处理中',
+  translating: '翻译中',
+  review: '审校中',
+  reviewing: '审校中',
+  completed: '已完成',
+  done: '已完成',
+  finished: '已完成',
+  success: '已完成',
+  succeeded: '已完成',
+  failed: '失败',
+  error: '异常',
+  canceled: '已取消',
+  cancelled: '已取消',
+  archived: '已归档',
+  synced: '已同步',
+}[String(status || '').toLowerCase()] || status || '-')
+const bindingStatusText = computed(() => {
+  if (!binding.value) return '尚未关联 AI 翻译平台'
+  if (binding.value.sync_status === 'error') return '同步异常'
+  return remote.value.status ? `已同步 · ${remoteStatusLabel(remote.value.status)}` : '已同步'
+})
 const isConflictError = e => (e?.response?.status ?? e?.status) === 409
 const languageName = code => languages.value.find(l => l.code === code)?.name || code || '-'
 const sizeLabel = size => size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB` : `${Math.ceil((size || 0) / 1024)} KB`
@@ -139,11 +167,14 @@ const duplicate = name => remoteFiles.value.some(file => file.filename?.toLocale
 const message = e => typeof e?.detail === 'string' ? e.detail : e?.message || '操作失败，请稍后重试'
 let generation = 0, controller, timer, activeTaskId = '', disposed = false
 function stopPolling() { clearTimeout(timer); timer = null }
-async function refresh(prefill = false) {
+async function refresh(prefill = false, autoBind = true) {
   const version = ++generation
   controller?.abort(); controller = new AbortController(); loading.value = true; error.value = ''
   try {
-    const [settings, data] = await Promise.all([getAiSyncOptions({ signal: controller.signal }), getAiSync(props.projectId, { signal: controller.signal })])
+    const [settings, data] = await Promise.all([
+      getAiSyncOptions({ signal: controller.signal }),
+      getAiSync(props.projectId, { signal: controller.signal, params: autoBind ? undefined : { auto_bind: false } }),
+    ])
     if (version !== generation) return
     if (!state.value.binding && data.binding) expanded.value = []
     options.value = settings; state.value = data; searchedCandidates.value = null
@@ -165,6 +196,21 @@ async function refresh(prefill = false) {
 async function projectOptions() {
   if (!(await formRef.value?.validate().catch(() => false))) return null
   return { ...form, deadline: form.deadline ? form.deadline.replace(' ', 'T') + '+08:00' : null, workflow_template_id: form.workflow_template_id || null }
+}
+async function confirmCreateIfMissing() {
+  if (binding.value || remoteCandidates.value.length) return true
+  const orderNo = state.value.defaults?.order_no
+  const tip = orderNo ? `AI 翻译平台中暂未找到单号「${orderNo}」对应的项目，确定要在 AI 平台新增该任务吗？` : 'AI 翻译平台中暂未找到对应项目，确定要在 AI 平台新增该任务吗？'
+  try {
+    await ElMessageBox.confirm(tip, '新增 AI 平台任务', {
+      confirmButtonText: '确认新增',
+      cancelButtonText: '取消',
+      type: 'info',
+    })
+    return true
+  } catch {
+    return false
+  }
 }
 async function confirmForceCreate(err) {
   try {
@@ -192,6 +238,7 @@ async function bindRemote(row) {
 }
 async function saveProject() {
   const data = await projectOptions(); if (!data) return
+  if (!(await confirmCreateIfMissing())) return
   busy.value = true; error.value = ''
   try { await syncAiProject(props.projectId, data); ElMessage.success('项目已同步'); emit('changed'); await refresh(true) }
   catch (e) {
@@ -204,11 +251,12 @@ async function saveProject() {
 async function unbind() {
   try { await ElMessageBox.confirm('仅解除本系统关联，AI 平台项目和文件将保留。', '解除关联', { type: 'warning' }) } catch { return }
   busy.value = true
-  try { await unbindAiProject(props.projectId); stopPolling(); task.value = null; activeTaskId = ''; emit('changed'); await refresh(true) } catch (e) { error.value = message(e) } finally { busy.value = false }
+  try { await unbindAiProject(props.projectId); stopPolling(); task.value = null; activeTaskId = ''; emit('changed'); await refresh(true, false) } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
 async function upload(source, forceCreate = false) {
   const data = await projectOptions(); if (!data) return
   if (source === 'unc' ? !selectedUnc.value.length : !localFiles.value.length) return
+  if (!forceCreate && !(await confirmCreateIfMissing())) return
   busy.value = true; error.value = ''
   try {
     const projectOpts = forceCreate ? { ...data, force_create: true } : data

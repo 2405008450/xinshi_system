@@ -343,7 +343,19 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 
 共享目录读取（`/project-files/source-path/inspect`、`/sub-orders/source-files`）以及稿件安排的新建、修改、确认、改派、选择文件、发送均为写请求，天然留在本机；稿件安排的列表与上下文查询走云端。响应头 `X-Xinshi-Api-Route` 显示 `lan`、`cloud` 或 `lan-fallback`，访问日志的 `upstream=` 记录实际上游。
 
-**维护约定**：新增读取共享目录、本机磁盘文件、本机环境配置（SMTP、密钥、字体等）或依赖进程内状态的 **GET** 接口时，必须在 map 中补充例外，并在 `tests/test_nginx_lan_api_routing.py` 增加用例；写接口无需处理。
+**维护约定**：新增读取共享目录、本机磁盘文件、本机环境配置（SMTP、密钥、字体等）或依赖进程内状态的 **GET** 接口时，必须在 map 中补充例外，并在 `tests/test_nginx_lan_api_routing.py` 增加用例；写接口无需处理。反之，在 `$xinshi_cloud_read_split` 仍为 `off` 期间，若合并或新增了**纯数据库高开销只读 GET 接口**（例如财务台账、开票结算单元、统计汇总等），必须在 `deploy/nginx-lan.conf` 的 `~^(?:on|off) GET ... cloud;` 白名单中同步纳入并在 `tests/test_nginx_lan_api_routing.py` 补齐测试，避免请求落回局域网 `127.0.0.1:8000` 经公网逐条查库放大为分钟级长事务。
+
+**双端发布顺序与局域网现场配置保留**（供负责更新、构建与部署的 Agent 严格遵循）：
+
+1. **发布顺序**：涉及新增/优化纯数据库只读接口及分流规则时，**先更新云端后端**并验证 `/api/health/db` 与目标接口正常，**再更新局域网后端并同步 `deploy/nginx-lan.conf`**，防止局域网先把流量切到尚未上线的云端接口。
+2. **保留局域网现场独有规则**：局域网 `192.168.31.144` 现场的 `deploy/nginx-lan.conf` 在 `$xinshi_cloud_read_split` 为 `off` 时额外保留了以下规则，拉取代码或同步配置时必须核对保留，不得直接覆盖丢失：
+   ```nginx
+   "~^off GET /api/(work-items/(project-tasks|my-projects)|chat/sessions(/history|/updates)?)/?$" cloud;
+   ```
+   同步配置后必须先执行 `nginx -t` 校验，再通过 `XinshiLanProductionFrontend` 计划任务重启 Nginx，并抽检关键接口响应头 `X-Xinshi-Api-Route` 确认为 `cloud`。
+3. **2026-12-09 生产止血与同步备忘**：
+   - 云端生产库已完成 `data/migrations/20261126_narrow_talent_review_lock_triggers.sql` 触发器收敛（`trg_talent_review_lock` 从 87 张表收敛为 32 个直接外键表触发器，已解除聊天/通知/草稿/标注主表等 63 张表的全局锁 `724092401` 阻塞；迁移前全量备份与触发器回滚 SQL 保存在云端 `backups/migrations/narrow-talent-lock-20261209-152548/`）。
+   - `business_finance.ledger` 批量预加载优化及 `business-finance` / `invoice-parties` 纯数据库只读分流规则已合入 `main`（提交 `f57236e3` / `37efa705`），双端从 `897993a9` 升级部署时应按上述顺序同步上线，并验证 `GET /api/invoice-parties/settlement-units/annotation` 与 `GET /api/business-finance/annotation/ledger` 走 `cloud` 且响应正常。
 
 **启用前置条件**（任一不满足都不得启用）。仓库中开关默认为 `off`：Nginx 直接读取仓库内的配置文件，拉取代码并重启 Nginx 不会自动切换，需由运维在局域网服务器把 `$xinshi_cloud_read_split` 改为 `on`：
 

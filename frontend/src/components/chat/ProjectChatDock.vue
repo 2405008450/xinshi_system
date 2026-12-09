@@ -141,7 +141,7 @@
             <ChatConversationParticipants menu-layout v-if="['translation', 'discussion'].includes(chatWindow.projectType)" :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" />
             </ChatConversationMore>
             <el-button v-if="!isCompactScreen" link aria-label="固定小窗" title="固定当前小窗，边聊边工作" @click="pinChat(chatWindow.key)"><el-icon><ChatPinIcon /></el-icon></el-button>
-            <div :id="`chat-close-${chatWindow.key.replaceAll(':', '-')}`" class="chat-header-session-close" />
+            <button type="button" class="chat-session-close-btn" aria-label="关闭当前会话" title="关闭当前会话，保留聊天记录" @mousedown.stop @dblclick.stop @click.stop="closeChat(chatWindow.key)"><el-icon><CircleClose /></el-icon></button>
             <span class="chat-header-divider" />
 
           </div>
@@ -149,9 +149,6 @@
           <ChatWindowControls :project-id="chatWindow.projectId" :project-type="chatWindow.projectType" :order-no="chatWindow.subtitle" @navigate="minimizeChat(chatWindow.key)" @search="openSearch(chatWindow.key)" @minimize="minimizeChat(chatWindow.key)" @maximize="maximizeChat(chatWindow.key)" @exit="closeAllChats" />
         </header>
         <div class="project-chat-window__body">
-          <Teleport :to="state.layout === 'workspace' ? '#chat-workspace-session-close' : `#chat-close-${chatWindow.key.replaceAll(':', '-')}`" :disabled="!dockReady || (state.layout === 'workspace' && !workspaceVisible)">
-            <button v-show="state.layout !== 'workspace' || chatWindow.key === state.activeKey" type="button" class="chat-session-close-btn" aria-label="关闭当前会话" title="关闭当前会话，保留聊天记录" @mousedown.stop @dblclick.stop @click.stop="state.layout === 'workspace' ? closeWorkspaceSession() : closeChat(chatWindow.key)"><el-icon><CircleClose /></el-icon></button>
-          </Teleport>
           <component
             :is="chatWindow.projectType === 'discussion' ? DiscussionConversation : chatWindow.projectType === 'direct' ? DirectChat : chatWindow.projectType === 'annotation' ? AnnotationGroupChat : ProjectChatPanel"
             :ref="(el) => setPanelRef(chatWindow.key, el)"
@@ -298,7 +295,6 @@ function resizeChatRect(chat,rect){if(tiled.value)state.tileMode='';focusChat(ch
 function normalWorkspace(){const active=state.activeKey;workspaceRect.value=null;if(state.workspaceMaximized)toggleWorkspaceMaximize();else setWorkspaceSize(state.workspaceSize);if(state.layout==='float'&&active)restoreChat(active)}
 watch(()=>state.workspaceMaximized,()=>{workspaceRect.value=null})
 watch(()=>state.workspaceSize,()=>{workspaceRect.value=null})
-const dockReady = ref(false)
 const isCompactScreen = ref(false)
 const viewportSize = ref({ width: window.innerWidth, height: window.innerHeight })
 const multiPicker = ref(null)
@@ -498,7 +494,7 @@ watch(() => route.fullPath, () => nextTick(updateTitle))
 watch(() => state.workspaceOpened && !state.workspaceMinimized, visible => {
   if (visible && !followed.value.length) void refreshFollowed({ immediate: true })
 })
-onMounted(() => { dockReady.value = true; window.addEventListener('focus', updateTitle); window.addEventListener('blur', updateTitle) })
+onMounted(() => { window.addEventListener('focus', updateTitle); window.addEventListener('blur', updateTitle) })
 onBeforeUnmount(() => { window.removeEventListener('focus', updateTitle); window.removeEventListener('blur', updateTitle); document.title = document.title.replace(/^\[(?:有人@我|有未读提及)\]\s*/, '') })
 const workspaceUnread = computed(() => mentionUnreadCount(sessions.value))
 const workspaceFrameMode = computed(() => (state.workspaceMaximized ? 'maximized' : state.workspaceSize))
@@ -1073,6 +1069,4 @@ onBeforeUnmount(() => {
 @media(max-width:600px){.project-chat-window__title-row .el-tag{display:none}.project-chat-window__header{gap:4px;padding:0 5px}}
 .project-chat-window__body{position:relative;display:flex;flex-direction:column;min-height:0}
 .project-chat-window__body>:deep(.annotation-group),.project-chat-window__body>:deep(.project-chat-panel),.project-chat-window__body>:deep(.project-chat),.project-chat-window__body>:deep(.discussion-chat){flex:1;min-height:0}
-.project-chat-window__body>.chat-session-close-btn{position:absolute;top:8px;right:10px;z-index:3;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--chat-border,#e2e8f0);border-radius:var(--chat-radius,6px);background:rgba(255,255,255,.92);color:var(--chat-text-muted,#64748b);cursor:pointer}
-.project-chat-window__body>.chat-session-close-btn:hover{background:var(--chat-danger-bg,#fee2e2);border-color:var(--chat-danger-border,#fecaca);color:var(--chat-danger,#dc2626)}
 </style>
