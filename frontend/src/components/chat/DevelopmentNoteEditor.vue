@@ -28,6 +28,7 @@
   </article>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {openFilePreview} from '@/utils/filePreview'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -71,7 +72,7 @@ async function save(){
   saving.value=true;emit('busy',true);error.value=''
   const values={revision:draft.revision,title:draft.title,document:clone(draft.document),attachment_ids:[...draft.attachment_ids]}
   const signature=JSON.stringify(values)
-  if(saveAttempt?.signature!==signature)saveAttempt={signature,id:crypto.randomUUID()}
+  if(saveAttempt?.signature!==signature)saveAttempt={signature,id:createUuid()}
   try{const result=await api.put(`/development-notes/blocks/${props.note.id}`,{...values,request_id:saveAttempt.id});await composer.value?.markImagesSaved(result.document);clearDraft();Object.assign(draft,result);emit('saved',result);saveAttempt=undefined;startFreshDraft(`edit:${props.note.id}`);ElMessage.success('笔记已保存，已记录保存时间')}catch(e){error.value=e.detail||'保存失败，当前内容保留。若版本冲突，请先复制当前内容再重新打开核对'}finally{saving.value=false;emit('busy',false)}
 }
 async function openHistory(){history.value=[];historyVisible.value=true;await loadHistory()}

@@ -13,6 +13,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -24,7 +25,7 @@ const owners=ref([]),loading=ref(false),adding=ref(false),error=ref(''),busyIds=
 let addRequest,controller
 function setBusy(id,value){const set=new Set(busyIds.value);if(value)set.add(id);else set.delete(id);busyIds.value=set}
 async function load(){controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{owners.value=(await api.get('/development-notes',{signal:controller.signal})).owners}catch(e){if(e.code!=='ERR_CANCELED')error.value=e.detail||'开发笔记加载失败'}finally{loading.value=false}}
-async function add(owner){if(adding.value)return;adding.value=true;error.value='';addRequest||=crypto.randomUUID();try{const note=await api.post('/development-notes/blocks',{request_id:addRequest});owner.blocks.push(note);addRequest=undefined}catch(e){error.value=e.detail||'增加编辑框失败'}finally{adding.value=false}}
+async function add(owner){if(adding.value)return;adding.value=true;error.value='';addRequest||=createUuid();try{const note=await api.post('/development-notes/blocks',{request_id:addRequest});owner.blocks.push(note);addRequest=undefined}catch(e){error.value=e.detail||'增加编辑框失败'}finally{adding.value=false}}
 function close(done){if(busyIds.value.size||adding.value){ElMessage.warning('正在保存或上传，请稍候');return}if(typeof done==='function')done();emit('close')}
 onMounted(load)
 onBeforeUnmount(()=>controller?.abort())

@@ -1,3 +1,4 @@
+import { createUuid } from './uuid.js'
 import {isEmptyReportRow,normalizeReportRow} from './workReportForm.js'
 import {ensureReportKeys,nestDuplicateOrder,syncReportChildren} from './workReportHierarchy.js'
 
@@ -6,7 +7,7 @@ export function appendCopiedReportRows(existing,source,{autoNest=true}={}){
  const target=JSON.parse(JSON.stringify(existing||[])),copies=[],keys=new Map()
  for(const row of source||[]){
   if(row.source_type==='system_event'||isEmptyReportRow(row))continue
-  const metadata=row.display_metadata||{},key=crypto.randomUUID()
+  const metadata=row.display_metadata||{},key=createUuid()
   keys.set(metadata._feedback_key||row.id,key)
   const copied=normalizeReportRow({...row,source_type:'manual',source_id:null,id:undefined,display_metadata:Object.fromEntries(copiedFields.filter(field=>metadata[field]!=null).map(field=>[field,JSON.parse(JSON.stringify(metadata[field]))]))})
   copied.display_metadata._feedback_key=key

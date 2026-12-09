@@ -7,6 +7,7 @@
   </AppForm>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {reactive,ref,watch} from 'vue'
@@ -23,7 +24,7 @@ async function reply(addToReport=false){
   sending.value=true;error.value=''
   try{
     const next=JSON.stringify([props.batchId,form.content.trim()])
-    if(next!==signature){signature=next;retryKey=crypto.randomUUID()}
+    if(next!==signature){signature=next;retryKey=createUuid()}
     const executionContent=form.content
     const result=await sendPublicDispatchExecution(props.batchId,{content:form.content,idempotency_key:retryKey})
     emit('replied',result);if(addToReport===true)emit('add-report',{content:executionContent,result});form.content='';signature='';retryKey=''

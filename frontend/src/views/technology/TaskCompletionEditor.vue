@@ -9,6 +9,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -19,7 +20,7 @@ import { getTaskCompletion, saveTaskCompletion, saveTaskIncentive } from '@/api/
 const props = defineProps({ taskId: { type: String, required: true }, initialMode: { type: String, default: 'date' }, initialDate: { type: String, default: undefined }, requireDate: Boolean }), emit = defineEmits(['close', 'changed'])
 const visible = ref(true), mode = ref(props.initialMode), task = ref(null), loading = ref(false), saving = ref(false), error = ref(''), dateForm = ref(null), amountForm = ref(null)
 const date = reactive({ completed_on: null, reason: '' }), amount = reactive({ value: '', reason: '' })
-let dateRequest = crypto.randomUUID(), amountRequest = crypto.randomUUID()
+let dateRequest = createUuid(), amountRequest = createUuid()
 const amountTitle = computed(() => task.value?.on_time ? '给予奖励' : '抵消奖金')
 const dateRules = computed(() => ({ completed_on: [{ required: props.requireDate, message: '请确认完成日期', trigger: 'change' }], reason: [{ validator: (_, value, done) => done(task.value?.completed_on && date.completed_on !== task.value.completed_on && !value.trim() ? new Error('调整完成日期必须填写原因') : undefined), trigger: 'blur' }] }))
 const amountRules = computed(() => ({ value: [{ validator: (_, value, done) => done(!/^\d{1,12}(\.\d{1,2})?$/.test(value) ? new Error('请填写非负金额，最多两位小数') : undefined), trigger: 'blur' }], reason: [{ validator: (_, value, done) => done(task.value?.incentive && Number(amount.value) !== Number(task.value.incentive.amount) && !value.trim() ? new Error('调整金额必须填写原因') : undefined), trigger: 'blur' }] }))
@@ -34,8 +35,8 @@ async function save() {
     if (mode.value === 'date') {
       const previous = task.value.completion_revision
       const value = await saveTaskCompletion(props.taskId, { request_id: dateRequest, task_revision: task.value.task_revision, completion_revision: previous, completed_on: date.completed_on || null, reason: date.reason })
-      initialize(value); dateRequest = crypto.randomUUID(); emit('changed', value)
-      if (value.on_time != null && value.completion_revision !== previous) { mode.value = 'amount'; amountRequest = crypto.randomUUID(); ElMessage.success('完成日期已保存，请填写金额') }
+      initialize(value); dateRequest = createUuid(); emit('changed', value)
+      if (value.on_time != null && value.completion_revision !== previous) { mode.value = 'amount'; amountRequest = createUuid(); ElMessage.success('完成日期已保存，请填写金额') }
       else visible.value = false
     } else {
       initialize(await saveTaskIncentive(props.taskId, { request_id: amountRequest, completion_revision: task.value.completion_revision, expected_latest_id: task.value.incentive?.id || null, amount: amount.value, reason: amount.reason }))

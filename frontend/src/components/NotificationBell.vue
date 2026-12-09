@@ -97,6 +97,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import NotificationQueryFilters from './common/NotificationQueryFilters.vue'
@@ -455,7 +456,7 @@ const handleEnableDesktopNotifications = async () => {
 const handleTestDesktopNotification = () => {
   syncDesktopNotificationState()
   desktopTestStatus.value = '已发起测试，等待浏览器展示反馈；若未看到，请检查 Windows 通知设置。'
-  const sent = showDesktopNotification({ id: `desktop-test-${crypto.randomUUID()}`, title: '新时系统测试通知', content: '业务和聊天桌面提醒使用同一通知通道。' }, undefined, {
+  const sent = showDesktopNotification({ id: `desktop-test-${createUuid()}`, title: '新时系统测试通知', content: '业务和聊天桌面提醒使用同一通知通道。' }, undefined, {
     onShow: () => { desktopTestStatus.value = '浏览器报告展示成功；请确认 Windows 中实际看到了通知。' },
     onError: () => { desktopTestStatus.value = '测试失败，请检查浏览器网站权限和 Windows 通知设置。' },
   })

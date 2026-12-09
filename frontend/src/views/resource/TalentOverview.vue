@@ -301,6 +301,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -488,13 +489,7 @@ const addRowRules = {
   languageId: [{ required: true, message: '请选择共享语种目录中的语种/方言', trigger: 'change' }],
 }
 
-function uuid() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, character => {
-    const random = Math.random() * 16 | 0
-    return (character === 'x' ? random : (random & 0x3 | 0x8)).toString(16)
-  })
-}
+const uuid = createUuid
 
 function todayValue() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {

@@ -16,6 +16,7 @@
  </DraggableFormDialog><PartialCancellationReasonDialog ref="cancellation" data-auto-draft="off"/>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
 import {nextTick,ref,reactive} from 'vue'
 import {ElMessage} from 'element-plus'
@@ -35,7 +36,7 @@ const entryKey=ref(0)
 const labels={project:'项目进度',customer:'客户进度',interpreter:'译员情况'},form=reactive({projectStatus:'',effectiveOn:'',changeNote:''})
 let chatSources=[],id='',previousStatus='',cancellationDetails=null,requestKey='',version=0
 function resetEntry(){version++;historyVersion++;entryKey.value++;uploading.value=false;form.changeNote=''}
-async function open(projectId,message=null,type='project',excerpt=''){entryKey.value++;uploading.value=false;Object.assign(form,{projectStatus:'',effectiveOn:'',changeNote:''});id=String(projectId);chatSources=message?.chatSources||[];const current=++version;visible.value=true;loading.value=true;project.value=null;error.value='';track.value=type==='annotator'?'interpreter':type;clearFieldSearch();requestKey=crypto.randomUUID();sendToChat.value=true;cancellationDetails=null
+async function open(projectId,message=null,type='project',excerpt=''){entryKey.value++;uploading.value=false;Object.assign(form,{projectStatus:'',effectiveOn:'',changeNote:''});id=String(projectId);chatSources=message?.chatSources||[];const current=++version;visible.value=true;loading.value=true;project.value=null;error.value='';track.value=type==='annotator'?'interpreter':type;clearFieldSearch();requestKey=createUuid();sendToChat.value=true;cancellationDetails=null
  try{const [item,context]=await Promise.all([getInterpretationProject(id),api.get(`/projects/interpretation/${id}/progress-context`)]);if(current!==version)return;project.value=item;users.value=context.users;statuses.value=context.statuses;userIds.value=users.value.map(person=>person.id);previousStatus=item.projectStatus;const draft=message?progressChatDraft([{...message,content:excerpt||message.content}]):{effectiveOn:businessDateTimeInputValue(),changeNote:''};Object.assign(form,{projectStatus:item.projectStatus,...draft});await nextTick();formRef.value?.clearValidate();await loadHistory()}catch(e){if(current===version)error.value=e.detail||e.message||'进度加载失败'}finally{if(current===version)loading.value=false}}
 let historyVersion=0
 async function loadHistory(){if(!id)return;const current=++historyVersion;try{const rows=await api.get(`/projects/interpretation/${id}/progress-records`,{params:{track:track.value}});if(current===historyVersion)history.value=rows}catch(e){error.value=e.detail||'进度记录加载失败'}}

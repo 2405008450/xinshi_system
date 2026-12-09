@@ -14,6 +14,7 @@
  <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="data.total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="page=1;load()"/>
 </section></template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'
@@ -21,7 +22,7 @@ import AppForm from '@/components/common/AppForm.vue'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'
 const props=defineProps({consultationId:{type:String,required:true},editable:Boolean,people:{type:Array,default:()=>[]}}),emit=defineEmits(['saved'])
 const data=ref({items:[],total:0,ready:true}),page=ref(1),pageSize=ref(10),addCount=ref(5),loading=ref(false),error=ref(''),saving=ref(false),formRef=ref(),form=reactive({rows:[]})
-const newRow=()=>({draft:true,key:crypto.randomUUID(),requestId:crypto.randomUUID(),time:businessDateTimeInputValue(),person_id:'',status:'',remarks:''})
+const newRow=()=>({draft:true,key:createUuid(),requestId:createUuid(),time:businessDateTimeInputValue(),person_id:'',status:'',remarks:''})
 if(props.editable)form.rows.push(newRow())
 const tableRows=computed(()=>[...(data.value.items||[]).map(row=>({...row,key:row.id})),...(props.editable?form.rows:[])])
 const draftIndex=row=>form.rows.findIndex(item=>item.key===row.key)
@@ -30,7 +31,7 @@ function add(count=1){if(form.rows.length+count>100)return ElMessage.warning('�
 function remove(row){form.rows.splice(draftIndex(row),1);if(!form.rows.length)add()}
 let controller,sequence=0
 async function load(){controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';try{const result=await api.get(`/consultations/${props.consultationId}/follow-ups`,{params:{page:page.value,page_size:pageSize.value},signal:controller.signal});if(current===sequence)data.value=result}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'跟进记录读取失败'}finally{if(current===sequence)loading.value=false}}
-async function save(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;const rows=form.rows.filter(meaningful);if(!rows.length)return ElMessage.info('请先填写跟进状态或备注');saving.value=true;try{const items=rows.map(row=>{const value={occurred_at:row.time+'+08:00',person_id:row.person_id||null,status:row.status.trim(),remarks:row.remarks.trim()},signature=JSON.stringify(value);if(row.signature&&row.signature!==signature)row.requestId=crypto.randomUUID();row.signature=signature;return {request_id:row.requestId,...value}});await api.post(`/consultations/${props.consultationId}/follow-ups/batch`,{items});form.rows=[newRow()];page.value=1;await load();emit('saved');ElMessage.success('跟进记录已保存')}catch(e){ElMessage.error(e.detail||'跟进保存失败，请重试')}finally{saving.value=false}}
+async function save(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;const rows=form.rows.filter(meaningful);if(!rows.length)return ElMessage.info('请先填写跟进状态或备注');saving.value=true;try{const items=rows.map(row=>{const value={occurred_at:row.time+'+08:00',person_id:row.person_id||null,status:row.status.trim(),remarks:row.remarks.trim()},signature=JSON.stringify(value);if(row.signature&&row.signature!==signature)row.requestId=createUuid();row.signature=signature;return {request_id:row.requestId,...value}});await api.post(`/consultations/${props.consultationId}/follow-ups/batch`,{items});form.rows=[newRow()];page.value=1;await load();emit('saved');ElMessage.success('跟进记录已保存')}catch(e){ElMessage.error(e.detail||'跟进保存失败，请重试')}finally{saving.value=false}}
 onMounted(load);onBeforeUnmount(()=>{sequence++;controller?.abort()})
 </script>
 <style scoped>.consultation-follow-ups{padding:16px;background:#f8fafc}.consultation-follow-ups>header,.consultation-follow-ups>footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.consultation-follow-ups>header>div{display:flex;align-items:center;gap:8px}.consultation-follow-ups>header .el-input-number{width:80px}.consultation-follow-ups>footer{margin:12px 0;font-size:12px;color:#64748b}.consultation-follow-ups :deep(.el-form-item){margin:0}.consultation-follow-ups :deep(.el-form-item__content){margin:0!important;min-width:0}.consultation-follow-ups :deep(.el-date-editor),.el-select{width:100%}.follow-up-note,.legacy-follow-up p{white-space:pre-wrap;overflow-wrap:anywhere}small{display:block;color:#64748b}.legacy-follow-up{padding:10px;background:white;border:1px solid #e2e8f0;margin-bottom:10px}</style>

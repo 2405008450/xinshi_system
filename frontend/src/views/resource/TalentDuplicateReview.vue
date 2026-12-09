@@ -157,6 +157,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -264,7 +265,7 @@ function customChanged(key, value) { let parsed = value; try { parsed = JSON.par
 function payload() { return buildReviewPayload(action.value, selectedIds.value, targetId.value, decisions.value, note.value, actionContext.value) }
 async function refreshPreview() {
   const sequence = ++previewSequence; previewLoading.value = true; actionError.value = ''; acknowledged.value = false
-  try { const result = await previewDuplicateReview(payload()); if (sequence !== previewSequence || !actionVisible.value) return; previewResult.value = result; previewDirty.value = false; idempotencyKey = crypto.randomUUID() }
+  try { const result = await previewDuplicateReview(payload()); if (sequence !== previewSequence || !actionVisible.value) return; previewResult.value = result; previewDirty.value = false; idempotencyKey = createUuid() }
   catch (error) { if (sequence === previewSequence) { actionError.value = errorText(error); previewDirty.value = true; if (previewResult.value?.conflicts.length) await locateDialogFieldByLabel(previewResult.value.conflicts[0].label) } }
   finally { if (sequence === previewSequence) previewLoading.value = false }
 }

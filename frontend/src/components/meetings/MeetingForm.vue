@@ -56,6 +56,7 @@
   <TechnicalDevelopment v-if="technicalVisible" dialog-only :initial-content="form.task_name" @close="technicalVisible=false" @saved="loadTechnical" />
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {getCurrentInstance,computed,defineAsyncComponent,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -73,8 +74,8 @@ import {meetingLeadMinutes,meetingStamp} from '@/utils/meetingTime'
 const TechnicalDevelopment=defineAsyncComponent(()=>import('@/views/technology/TechnicalDevelopment.vue'))
 const props=defineProps({modelValue:Boolean}),emit=defineEmits(['update:modelValue','saved'])
 const visible=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
-const agendaDefault=()=>({key:crypto.randomUUID(),content:'',same_people:true,user_ids:[]})
-const defaults=()=>({client_id:crypto.randomUUID(),meeting_type:'项目会议',location:'广州公司内会议室（+线上）',location_custom:'',start:'',end:'',all_people:false,department_ids:[],user_ids:[],excluded_user_ids:[],project_type:'',project_id:'',projects:[],client_ids:[],technical_task_id:'',task_name:'',topic:'',note:'',agendas:[agendaDefault()]})
+const agendaDefault=()=>({key:createUuid(),content:'',same_people:true,user_ids:[]})
+const defaults=()=>({client_id:createUuid(),meeting_type:'项目会议',location:'广州公司内会议室（+线上）',location_custom:'',start:'',end:'',all_people:false,department_ids:[],user_ids:[],excluded_user_ids:[],project_type:'',project_id:'',projects:[],client_ids:[],technical_task_id:'',task_name:'',topic:'',note:'',agendas:[agendaDefault()]})
 const form=reactive(defaults()),formRef=ref(),body=ref(),loading=ref(false),saving=ref(false),error=ref(''),directory=reactive({people:[],departments:[]})
 const instance=getCurrentInstance(),messageBoxContext={...instance.appContext,provides:instance.provides}
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,locateDialogFieldByLabel,clearFieldSearch}=useDialogFieldSearch(body)
@@ -119,7 +120,7 @@ async function loadTechnical(){if(!technicalAccess.value)return;try{const result
 function technicalSelected(id){const task=technicalTasks.value.find(t=>t.id===id);if(task)form.task_name=task.name.slice(0,255)}
 let openSequence=0
 watch(visible,async value=>{if(!value){pauseDraft();openSequence++;clearTimeout(conflictTimer);conflictController?.abort();conflictSequence++;return}const id=++openSequence;error.value='';loading.value=true;Object.assign(form,defaults());clearFieldSearch();try{const data=await meetingContext();if(id!==openSequence)return;Object.assign(directory,data);await beginDraft('new');searchClients('');if(form.project_type)searchProjects('');await loadAvailability();const access=await api.get('/technical-development/access');if(id===openSequence){technicalAccess.value=access.can_enter;if(access.can_enter)loadTechnical()}}catch(e){if(id===openSequence)error.value=e.detail||'会议目录加载失败，请关闭后重试'}finally{if(id===openSequence)loading.value=false}})
-function addMeetingProject(){(form.projects||= []).push({key:crypto.randomUUID(),project_type:'',project_id:'',project_label:''})}
+function addMeetingProject(){(form.projects||= []).push({key:createUuid(),project_type:'',project_id:'',project_label:''})}
 async function save(){if(saving.value||loading.value)return;try{await formRef.value.validate()}catch{return}if(['部门会议','培训会议'].includes(form.meeting_type)&&!departmentNames.value.length){error.value='所选人员未设置部门，请选择部门';await locateDialogFieldByLabel('参与人员');return}saving.value=true;error.value='';try{const payload={...form,projects:(form.projects||[]).map(link=>({project_type:link.project_type,project_id:link.project_id})),start_at:meetingStamp(form.start),end_at:meetingStamp(form.end),project_id:form.project_id||null,technical_task_id:form.technical_task_id||null};delete payload.start;delete payload.end;payload.location=resolvedLocation.value;delete payload.location_custom;const meeting=await createMeeting(payload);clearDraft();visible.value=false;emit('saved',meeting);window.dispatchEvent(new Event('meetings-changed'));ElMessage.success('会议安排已发送，请在会议安排中查看回执');if(meeting.location_conflicts?.length)ElMessage.warning({message:'会议已保存，但地点与时间存在重叠：'+meeting.location_conflicts.map(item=>item.meeting_no).join('、'),duration:8000})}catch(e){error.value=e.detail||'会议发送失败，请重试'}finally{saving.value=false}}
 onBeforeUnmount(()=>{openSequence++;conflictSequence++;clearTimeout(conflictTimer);conflictController?.abort();clearTimeout(availabilityTimer);clearTimeout(clientTimer);clearTimeout(projectTimer);availabilityController?.abort();clientController?.abort();projectController?.abort()})
 </script>

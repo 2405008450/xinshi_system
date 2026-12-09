@@ -31,6 +31,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(20)
@@ -95,7 +96,7 @@ async function execute() {
         let request = requests.get(row.key)
         if (!request) {
           const proposed = previews.get(row.key) || await previewNameMerge({ group_key: row.key, group_version: row.group_version })
-          request = { group_key: row.key, group_version: row.group_version, preview_token: proposed.preview_token, idempotency_key: crypto.randomUUID() }
+          request = { group_key: row.key, group_version: row.group_version, preview_token: proposed.preview_token, idempotency_key: createUuid() }
           requests.set(row.key, request)
         }
         const result = await commitNameMerge(request)

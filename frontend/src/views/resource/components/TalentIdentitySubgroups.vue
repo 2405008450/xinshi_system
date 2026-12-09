@@ -38,6 +38,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { crossDecisionPairs, pairRelation, validateIdentityDraft } from '@/utils/talentDuplicateReview'
@@ -67,7 +68,7 @@ function relationTitle(a,b) { const key = pairKey([a,b]); const pair = evidence.
 function addDraft() {
   const message = validateIdentityDraft(props.selectedIds, drafts.value)
   if (message) return ElMessage.warning(message)
-  drafts.value.push({ id: crypto.randomUUID(), person_ids: [...props.selectedIds], target_id: props.members.find(member => props.selectedIds.includes(member.id))?.id, manual: true, basis: [] })
+  drafts.value.push({ id: createUuid(), person_ids: [...props.selectedIds], target_id: props.members.find(member => props.selectedIds.includes(member.id))?.id, manual: true, basis: [] })
 }
 function editDraft(group, ids) {
   const message = validateIdentityDraft(ids, drafts.value, group.id)

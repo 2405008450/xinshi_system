@@ -23,6 +23,7 @@
   </section>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {getCurrentInstance,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -39,7 +40,7 @@ const instance=getCurrentInstance(),messageBoxContext={...instance.appContext,pr
 const {beginDraft,pauseDraft,clearDraft,flushDraft}=useFormDraft({namespace:'meeting-record',form,formRef,createDefault:()=>({content:'',version:0,actions:[]})})
 watch(()=>props.meeting.id,async id=>{pauseDraft();Object.assign(form,{content:props.meeting.record_content||'',version:props.meeting.record_version||0,actions:[]});if(props.meeting.is_organizer)await beginDraft(id)},{immediate:true})
 const projectTypes=['笔译项目','口译项目','标注项目','招聘项目']
-function add(){form.actions.push({client_id:crypto.randomUUID(),user_ids:[],category:'non_project',project_type:'',project_id:'',project_label:'',content:'',due:''})}
+function add(){form.actions.push({client_id:createUuid(),user_ids:[],category:'non_project',project_type:'',project_id:'',project_label:'',content:'',due:''})}
 async function remove(clientId){
   if(saving.value||removingId.value)return
   const meetingId=props.meeting.id

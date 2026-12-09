@@ -1,9 +1,10 @@
 <template><div class="office-file-preview"><el-alert v-if="error" :title="error" type="error" :closable="false"/><div v-loading="loading" :id="editorId" class="office-file-preview__surface"/></div></template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {onMounted,onBeforeUnmount,ref,nextTick} from 'vue'
 import api from '@/api'
 import {loadOfficeScript} from '@/utils/officeScript'
-const props=defineProps({blob:{type:Blob,required:true},name:{type:String,required:true}}),error=ref(''),loading=ref(true),editorId=`office-preview-${crypto.randomUUID()}`
+const props=defineProps({blob:{type:Blob,required:true},name:{type:String,required:true}}),error=ref(''),loading=ref(true),editorId=`office-preview-${createUuid()}`
 let editor,disposed=false,readyTimeout
 const controller=new AbortController()
 onMounted(async()=>{

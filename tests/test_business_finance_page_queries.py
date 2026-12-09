@@ -30,6 +30,29 @@ def test_annotation_page_batches_hierarchy_reads(environment):
     assert 'revenue_annotation_hierarchy' not in db.info
 
 
+def test_annotation_ledger_and_settlement_units_batch_hierarchy_reads(environment):
+    import invoice_settlement_units as units
+    db,users=environment
+    client,parent,_=seed(db)
+    for i in range(24):
+        db.add(AnnotationProject(id=uuid4(),order_no=f'AP-LEDGER-{i:03}',project_name='ledger child',client_id=client.id,parent_project_id=parent.id,child_sequence_no=i+1,project_types=['text']))
+    db.commit();db.expire_all()
+    statements=[]
+    def capture(connection,cursor,statement,parameters,context,many):
+        if statement.lstrip().upper().startswith('SELECT'):statements.append(statement)
+    event.listen(db.bind,'before_cursor_execute',capture)
+    try:
+        items=units.present(db,'annotation',units.ledger(db,users[0],'annotation'))
+    finally:event.remove(db.bind,'before_cursor_execute',capture)
+    assert items
+    history_reads=[s for s in statements if 'project_customer_finance_history' in s]
+    child_reads=[s for s in statements if 'annotation_project.parent_project_id =' in s]
+    assert len(statements)<60, f'Expected batched SELECTs (<60), got {len(statements)}'
+    assert len(history_reads)<=4, f'Expected batched history reads (<=4), got {len(history_reads)}'
+    assert len(child_reads)<=2, f'Expected batched child reads (<=2), got {len(child_reads)}'
+    assert 'revenue_annotation_hierarchy' not in db.info
+
+
 def test_finance_manager_options_keep_department_scope_and_inactive_people(environment):
     from models import AppUser
     from department_models import Department,DepartmentMember

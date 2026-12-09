@@ -60,6 +60,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 const formatFinanceAmounts=values=>formatFinanceMoney(values,props.module)
@@ -88,7 +89,7 @@ import ScreenshotText from './ScreenshotText.vue'
 import ScreenshotInput from './ScreenshotInput.vue'
 
 const props=defineProps({modelValue:Boolean,projectId:String,canWrite:Boolean,inline:Boolean,compactOrder:Boolean,eventSource:String,module:{type:String,default:'interpretation'},query:{type:Object,default:()=>({})}})
-const invoiceEventSource=props.eventSource||`business-invoice-${crypto.randomUUID()}`
+const invoiceEventSource=props.eventSource||`business-invoice-${createUuid()}`
 const emit=defineEmits(['update:modelValue','saved','statement','price'])
 const InlineInvoice=defineComponent({inheritAttrs:false,setup(_, {slots}){return()=>h('section',{class:'project-invoice-inline','aria-label':'发票详情'},[slots.header?h('header',slots.header()):null,slots.default?.(),h('footer',slots.footer?.())])}})
 const formRef=ref(),attachmentAdded=ref(false),openedMergedOrders=reactive(new Set()),mergedEditors=new Map()

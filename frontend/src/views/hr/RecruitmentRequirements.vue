@@ -34,6 +34,7 @@
   </el-card>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -69,7 +70,7 @@ let controller,sequence=0,timer,alive=true,clientId=''
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence;loading.value=true;error.value='';try{const value=await getRecruitmentRequirements({keyword:keyword.value,page:pagination.page,limit:pagination.limit},{signal:controller.signal});if(alive&&id===sequence){items.value=value.items;pagination.total=value.total}}catch(e){if(alive&&id===sequence&&e.code!=='ERR_CANCELED')error.value=typeof e.detail==='string'?e.detail:'读取招聘需求失败'}finally{if(alive&&id===sequence)loading.value=false}}
 function search(){clearTimeout(timer);if(deleteMode.value&&!deleting.value)exitDeleteMode();pagination.page=1;load()}
 function reset(){keyword.value='';search()}
-function open(row){target.value=row||null;Object.assign(form,{id:row?`hr-recruitment:${row.id}`:'hr-recruitment-new',demand_no:row?.demand_no||'',request_date:row?.request_date||businessDateTimeInputValue(new Date()).slice(0,10),recruitment_city:row?.recruitment_city||'',position:row?.position||'',reason:row?.reason||'',headcount:row?.headcount||1,planned_onboarding_date:row?.planned_onboarding_date||null,details:row?.details||''});clientId=crypto.randomUUID();expanded.value=false;saveError.value='';clearFieldSearch();visible.value=true}
+function open(row){target.value=row||null;Object.assign(form,{id:row?`hr-recruitment:${row.id}`:'hr-recruitment-new',demand_no:row?.demand_no||'',request_date:row?.request_date||businessDateTimeInputValue(new Date()).slice(0,10),recruitment_city:row?.recruitment_city||'',position:row?.position||'',reason:row?.reason||'',headcount:row?.headcount||1,planned_onboarding_date:row?.planned_onboarding_date||null,details:row?.details||''});clientId=createUuid();expanded.value=false;saveError.value='';clearFieldSearch();visible.value=true}
 function close(done){if(!saving.value)done()}
 async function save(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;saving.value=true;saveError.value='';const data={request_date:form.request_date,recruitment_city:form.recruitment_city||'',position:form.position,reason:form.reason,headcount:form.headcount,planned_onboarding_date:form.planned_onboarding_date||null,details:form.details};try{if(target.value)await updateRecruitmentRequirement(target.value.id,{...data,revision:target.value.revision});else await createRecruitmentRequirement({...data,client_id:clientId});ElMessage.success('招聘需求已保存');visible.value=false;emit('changed');search()}catch(e){saveError.value=typeof e.detail==='string'?e.detail:'招聘需求未确认保存，请重试'}finally{saving.value=false}}
 watch(keyword,value=>{clearTimeout(timer);if(!value)search();else timer=setTimeout(search,400)})
