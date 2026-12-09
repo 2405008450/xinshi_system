@@ -1,10 +1,11 @@
 <template>
   <span class="statement-editable-cell" :data-dialog-field-search-label="label">
-    <textarea v-if="multiline" :value="modelValue??''" :aria-label="label" rows="2" maxlength="5000" @input="emit('update:modelValue',$event.target.value)" />
+    <ScreenshotInput v-if="multiline" type="textarea" :model-value="modelValue??''" :aria-label="label" :rows="2" maxlength="5000" @update:model-value="emit('update:modelValue',$event)" />
     <input v-else :value="modelValue??''" :aria-label="label" :type="type" :maxlength="5000" @input="emit('update:modelValue',$event.target.value)" />
   </span>
 </template>
 <script setup>
+import ScreenshotInput from '../ScreenshotInput.vue'
 defineProps({modelValue:[String,Number],label:{type:String,required:true},type:{type:String,default:'text'},multiline:Boolean})
 const emit=defineEmits(['update:modelValue'])
 </script>

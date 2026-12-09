@@ -18,6 +18,14 @@ MAX_INVOICE_FILE_BYTES = 10 * 1024 * 1024
 MAX_DESIGN_FILE_BYTES = 20 * 1024 * 1024
 
 
+def save_file(db, user_id, content, filename, retention='business'):
+    from editor_attachment_files import pack_attachment, STORAGE_TYPE
+    require_ready(db)
+    if retention not in {'business', 'chat'}:
+        raise ValueError('附件保留类型无效')
+    return _save_attachment(db, user_id, pack_attachment(content, filename), STORAGE_TYPE, retention)
+
+
 def save_design_file(db, user_id, content, filename, retention='business'):
     require_ready(db)
     if not str(filename or '').lower().endswith('.ai') or not content or len(content) > MAX_DESIGN_FILE_BYTES:

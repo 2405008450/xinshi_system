@@ -41,13 +41,13 @@
           <div class="meeting-full meeting-agendas" data-dialog-field-search-label="会议议程">
             <div class="meeting-agenda-title"><strong>会议议程（可多项）</strong><el-button @click="addAgenda">新增议程</el-button></div>
             <div v-for="(agenda,index) in form.agendas" :key="agenda.key" class="meeting-agenda" data-dialog-field-search-group :data-dialog-field-search-group-title="`第${index+1}项议程`">
-              <el-form-item :label="`第${index+1}项议程`" :prop="`agendas.${index}.content`" :rules="[{required:true,whitespace:true,message:'请填写议程内容',trigger:'blur'}]"><el-input v-model="agenda.content" type="textarea" :rows="3" maxlength="10000" show-word-limit /></el-form-item>
+              <el-form-item :label="`第${index+1}项议程`" :prop="`agendas.${index}.content`" :rules="[{required:true,whitespace:true,message:'请填写议程内容',trigger:'blur'}]"><el-input v-model="agenda.content" allow-screenshots type="textarea" :rows="3" maxlength="10000" show-word-limit /></el-form-item>
               <el-checkbox v-model="agenda.same_people">与会议同一批参与人员</el-checkbox>
               <el-form-item v-if="!agenda.same_people" label="本议程参与人员" :prop="`agendas.${index}.user_ids`" :rules="[{type:'array',required:true,min:1,message:'请选择本议程参与人'}]"><el-select v-model="agenda.user_ids" multiple filterable collapse-tags collapse-tags-tooltip placeholder="从会议参与人员中选择"><el-option v-for="p in selectedPeople" :key="p.id" :value="p.id" :label="`${p.name} · ${availabilityText(p.id)}`" /></el-select></el-form-item>
               <el-button link type="danger" @click="removeAgenda(index)">删除议程</el-button>
             </div>
           </div>
-          <el-form-item class="meeting-full" label="补充说明 / 线上接入信息" prop="note"><el-input v-model="form.note" type="textarea" :rows="3" maxlength="10000" show-word-limit placeholder="填写补充说明、详细地点或线上会议链接" /></el-form-item>
+          <el-form-item class="meeting-full" label="补充说明 / 线上接入信息" prop="note"><el-input v-model="form.note" allow-screenshots type="textarea" :rows="3" maxlength="10000" show-word-limit placeholder="填写补充说明、详细地点或线上会议链接" /></el-form-item>
         </div>
       </AppForm>
     </div>

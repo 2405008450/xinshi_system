@@ -24,6 +24,7 @@ from mail_html_security import safe_css_color, safe_mail_href
 
 MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_INLINE_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024
+MAX_MAIL_ATTACHMENT_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_IMAGE_EDGE = 1920
 MAX_SOURCE_PIXELS = 40_000_000
 ALLOWED_INPUT_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -113,6 +114,33 @@ def save_uploaded_image(db: Session, *, uploaded_by: UUID, filename: Optional[st
     return record
 
 
+def save_uploaded_file(db, *, uploaded_by, filename, content):
+    from editor_attachment_files import pack_attachment
+    pack_attachment(content, filename)  # 复用扩展名、空文件及大小校验。
+    record = MailInlineImage(uploaded_by=uploaded_by, original_name=_safe_name(filename),
+        storage_name=uuid.uuid4().hex + Path(filename).suffix.lower(), content_type='application/octet-stream',
+        file_size=len(content), width=0, height=0)
+    destination = inline_image_path(record.storage_name)
+    destination.write_bytes(content)
+    db.add(record)
+    try:
+        db.commit()
+        db.refresh(record)
+    except Exception:
+        db.rollback()
+        destination.unlink(missing_ok=True)
+        raise
+    return record
+
+
+def validate_mail_resource_size(resources):
+    images = [item for item in resources if getattr(item,'content_type','image/png').startswith('image/')]
+    if sum(item.file_size for item in images) > MAX_INLINE_IMAGE_TOTAL_BYTES:
+        raise ValueError('正文图片合计不能超过 8MB')
+    if sum(item.file_size for item in resources) > MAX_MAIL_ATTACHMENT_TOTAL_BYTES:
+        raise ValueError('邮件图片及附件合计不能超过40MB')
+
+
 def serialize_inline_image(image: MailInlineImage) -> dict:
     return {
         "id": image.id,
@@ -137,8 +165,7 @@ def load_owned_images(db: Session, image_ids: Iterable[UUID], uploaded_by: UUID)
     ordered = [found[item_id] for item_id in ids]
     if any(item.uploaded_by != uploaded_by for item in ordered):
         raise PermissionError("无权使用其他用户上传的正文图片")
-    if sum(item.file_size for item in ordered) > MAX_INLINE_IMAGE_TOTAL_BYTES:
-        raise ValueError("正文图片合计不能超过 8MB")
+    validate_mail_resource_size(ordered)
     return ordered
 
 
@@ -169,8 +196,7 @@ def load_owned_or_bound_images(
     }
     if any(item.uploaded_by != uploaded_by and item.id not in bound_ids for item in ordered):
         raise PermissionError("无权使用其他用户上传的正文图片")
-    if sum(item.file_size for item in ordered) > MAX_INLINE_IMAGE_TOTAL_BYTES:
-        raise ValueError("正文图片合计不能超过 8MB")
+    validate_mail_resource_size(ordered)
     return ordered
 
 
@@ -285,9 +311,19 @@ class _SafeMailHtmlParser(HTMLParser):
                 return
             attributes = ""
             if tag == "a":
-                href = safe_mail_href(values.get("href", ""))
-                if href:
-                    attributes = f' href="{html.escape(href, quote=True)}" rel="noopener noreferrer"'
+                if values.get('data-mail-image-id'):
+                    try:
+                        file_id = UUID(values['data-mail-image-id'])
+                    except ValueError as error:
+                        raise ValueError('邮件附件引用无效') from error
+                    if file_id not in self.allowed_image_ids or file_id in self.referenced:
+                        raise ValueError('邮件附件引用未授权或重复')
+                    self.referenced.append(file_id)
+                    attributes = f' data-mail-image-id="{file_id}"'
+                else:
+                    href = safe_mail_href(values.get("href", ""))
+                    if href:
+                        attributes = f' href="{html.escape(href, quote=True)}" rel="noopener noreferrer"'
             elif tag in {"span", "p", "div"}:
                 style_values = {}
                 for item in (values.get("style") or "").split(";"):
@@ -347,7 +383,7 @@ def prepare_inline_mail(body_html: Optional[str], body: str, images: Iterable[Ma
         cid = f"mail-image-{image.id}@xinshi-system.local"
         safe_html = safe_html.replace(
             f'data-mail-image-id="{image.id}"',
-            f'src="cid:{cid}"',
+            f'{"src" if image.content_type.startswith("image/") else "href"}="cid:{cid}"',
         )
         path = inline_image_path(image.storage_name)
         if not path.is_file():
@@ -373,7 +409,7 @@ def prepare_trusted_mail_html(body_html: str, images: Iterable[MailInlineImage])
         cid = f"mail-image-{image.id}@xinshi-system.local"
         rendered = re.sub(
             rf'data-mail-image-id=["\']{re.escape(str(image.id))}["\']',
-            f'src="cid:{cid}"',
+            f'{"src" if image.content_type.startswith("image/") else "href"}="cid:{cid}"',
             rendered,
             count=1,
         )

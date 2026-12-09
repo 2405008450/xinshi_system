@@ -60,9 +60,11 @@
             <strong>{{ pane === 'messages' && (showMentions || annotationMentionView) ? (annotationMode === 'mention-all' ? '@所有人' : showMentions ? '@我' : '提及') : panes.find(item => item.key === pane)?.label }}</strong>
             <small>{{ pane === 'messages' ? showMentions ? `${filteredMentionTotal} 条提及` : '' : pane === 'contacts' ? '内部通讯录' : '' }}</small>
           </div>
-          <AnnotationChatInbox v-if="pane==='messages'" @conversation-opened="pane='messages'" @navigate="emit('project-navigate')" />
-          <ChatHelpEntry v-if="pane==='messages'" compact />
-          <button v-if="!narrow" type="button" class="chat-workspace__split-reset" title="恢复左右区域的默认宽度" @click="emit('split-reset')">默认宽</button>
+          <div class="chat-workspace__brand-actions">
+            <AnnotationChatInbox v-if="pane==='messages'" @conversation-opened="pane='messages'" @navigate="emit('project-navigate')" />
+            <ChatHelpEntry v-if="pane==='messages'" compact />
+            <button v-if="!narrow" type="button" class="chat-workspace__split-reset" title="恢复分组区域的默认宽度" aria-label="恢复分组区域默认宽度" @click="emit('split-reset')">默认宽</button>
+          </div>
         </div>
         <template v-if="pane === 'messages'">
           <div class="chat-workspace__session-tools">
@@ -103,7 +105,8 @@
           <Teleport :to="middleHost || 'body'" :disabled="annotationMode==='direct' || !middleList || !middleHost">
           <section class="chat-session-panel" :class="{'chat-session-panel--direct':annotationMode==='direct'}" :aria-label="annotationMode==='direct'?'私聊列表区域':'群聊列表区域'">
           <div v-if="!narrow && !mobile && annotationMode!=='direct'" class="chat-session-panel__grip" draggable="true" @dragstart="startSessionPanelDrag" @dragend="panelDragging = false" title="拖到分组与聊天之间，或拖回分组下方">
-            <span>⠿</span><button type="button" @click="setPanelPlacement(middleList ? 'bottom' : 'middle')">{{ middleList ? '移回下方' : '移至中间' }}</button>
+            <div class="chat-session-panel__placement"><span>⠿</span><button type="button" @mousedown.stop @click.stop="setPanelPlacement(middleList ? 'bottom' : 'middle')">{{ middleList ? '移回下方' : '移至中间' }}</button></div>
+            <button v-if="middleList" type="button" class="chat-workspace__split-reset chat-session-panel__width-reset" title="恢复会话列表的默认宽度" aria-label="恢复右侧会话列表默认宽度" @mousedown.stop @click.stop="middleSplit.reset">默认宽</button>
           </div>
           <div v-if="annotationMode!=='direct'" class="chat-workspace__recent-closed" role="group" aria-label="会话列表范围">
             <el-button text size="small" :type="sessionScope === 'all' ? 'primary' : ''" :aria-pressed="sessionScope === 'all'" @click="setSessionScope('all')">全部群聊</el-button>
@@ -993,7 +996,8 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace__body{display:flex;min-height:0;flex:1}
 .chat-workspace__sessions{display:flex;min-width:0;min-height:0;flex:none;flex-direction:column;overflow:hidden;box-sizing:border-box;border-right:1px solid var(--chat-border);background:var(--chat-sidebar-bg)}
 .chat-workspace__brand{display:flex;align-items:center;justify-content:space-between;gap:8px;height:46px;flex:none;padding:0 12px 0 14px;box-sizing:border-box;color:var(--color-text-primary)}
-.chat-workspace__brand-title{display:flex;align-items:baseline;gap:6px;min-width:0}
+.chat-workspace__brand-title{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1}
+.chat-workspace__brand-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:none}.chat-workspace__brand-actions :deep(.el-button){margin:0}
 .chat-workspace__brand small{font-size:11px;color:var(--chat-text-faint)}
 .chat-workspace__split-reset{flex:none;border:0;border-radius:5px;background:transparent;padding:3px 6px;font:inherit;font-size:11px;color:var(--chat-text-faint);cursor:pointer;transition:background-color .14s ease,color .14s ease}
 .chat-workspace__split-reset:hover{background:var(--chat-hover-bg);color:var(--chat-text)}
@@ -1158,7 +1162,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-session-panel{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;background:#f9fafc}
 .chat-session-panel>.chat-list-pagination{flex-shrink:0;position:relative;z-index:1}
 .chat-workspace__list--directory{overflow:hidden!important;padding:0!important}
-.chat-session-panel__grip{display:flex;align-items:center;justify-content:center;gap:10px;flex:none;height:24px;color:#64748b;cursor:grab;user-select:none}
+.chat-session-panel__grip{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:4px;flex:none;min-height:28px;padding:0 8px;box-sizing:border-box;color:#64748b;cursor:grab;user-select:none}.chat-session-panel__placement{grid-column:2;display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}.chat-session-panel__width-reset{grid-column:3;justify-self:end;white-space:nowrap}
 .chat-session-panel__grip:active{cursor:grabbing}.chat-session-panel__grip button{border:0;background:transparent;font:inherit;font-size:11px;color:inherit;cursor:pointer}
 .chat-session-panel .chat-workspace__recent-closed{flex:none;display:flex;align-items:center;justify-content:space-between;gap:2px;padding:4px}
 .chat-session-panel .chat-workspace__recent-closed :deep(.el-button){margin:0;padding:4px;height:24px;font-size:11px;white-space:nowrap}

@@ -17,8 +17,11 @@
       >
         <el-button size="small" :loading="uploading">插入图片</el-button>
       </el-upload>
-      <span>支持选择、粘贴或拖拽；单张 2MB，合计 8MB</span>
-      <strong>{{ images.length }} 张 · {{ formattedTotalSize }}</strong>
+      <el-upload :show-file-list="false" :http-request="({file})=>addFile(file)" :accept="editorAttachmentAccept" multiple :disabled="uploading">
+        <el-button size="small" :loading="uploading" :title="editorAttachmentHint">上传附件</el-button>
+      </el-upload>
+      <span>图片合计8MB；附件单个20MB；图片及附件合计40MB</span>
+      <strong>{{ images.length }} 个图片／附件 · {{ formattedTotalSize }}</strong>
     </div>
     <EditorContent
       v-if="editor"
@@ -36,6 +39,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
+import {Node,mergeAttributes} from '@tiptap/core'
+import api from '@/api'
+import {isEditorAttachment,checkEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 import { ElMessage } from 'element-plus'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import {
@@ -85,6 +91,25 @@ const MailImage = Image.extend({
   }
 }).configure({ inline: false, allowBase64: false })
 
+const MailFile=Node.create({
+  name:'mailFile',group:'block',atom:true,
+  addAttributes(){return {
+    mailImageId:{default:null,parseHTML:el=>el.getAttribute('data-mail-image-id'),renderHTML:attrs=>({'data-mail-image-id':attrs.mailImageId})},
+    filename:{default:'附件',parseHTML:el=>el.textContent,renderHTML:()=>({})},
+  }},
+  parseHTML(){return [{tag:'a[data-mail-image-id]'}]},
+  renderHTML({node,HTMLAttributes}){return ['a',mergeAttributes(HTMLAttributes,{class:'mail-file'}),node.attrs.filename]},
+  addNodeView(){return ({node})=>{
+    const dom=document.createElement('a');dom.className='mail-file';dom.textContent='下载附件 · '+node.attrs.filename;dom.href='#';dom.contentEditable='false'
+    dom.onclick=async event=>{event.preventDefault();try{
+      const key=String(node.attrs.mailImageId)
+      if(!objectUrls.has(key)){const blob=await getMailInlineImageContent(key);if(disposed)return;objectUrls.set(key,URL.createObjectURL(blob))}
+      const link=document.createElement('a');link.href=objectUrls.get(key);link.download=node.attrs.filename;link.click()
+    }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'附件下载失败'))}}
+    return {dom,stopEvent:()=>true}
+  }},
+})
+
 const textToHtml = (value) => (value || '').split('\n')
   .map(line => `<p>${escapeHtml(line) || '<br>'}</p>`).join('') || '<p><br></p>'
 const escapeHtml = (value) => String(value)
@@ -93,7 +118,7 @@ const escapeHtml = (value) => String(value)
 const editor = useEditor({
   content: props.htmlValue || (props.imageOnly ? '<p><br></p>' : textToHtml(props.modelValue)),
   editable: !props.readonly,
-  extensions: [StarterKit.configure({ heading: false, link: false }), MailImage],
+  extensions: [StarterKit.configure({ heading: false, link: false }), MailImage, MailFile],
   editorProps: {
     attributes: { class: 'mail-body-editor__prose' },
     handleTextInput: () => props.imageOnly,
@@ -121,7 +146,7 @@ const formattedTotalSize = computed(() => `${(totalSize.value / 1024 / 1024).toF
 
 function extractImageIds(node) {
   if (!node) return []
-  const own = node.type === 'image' && node.attrs?.mailImageId ? [String(node.attrs.mailImageId)] : []
+  const own = ['image','mailFile'].includes(node.type) && node.attrs?.mailImageId ? [String(node.attrs.mailImageId)] : []
   return [...own, ...(node.content || []).flatMap(extractImageIds)]
 }
 
@@ -172,8 +197,21 @@ async function addFile(file) {
     while (fileQueue.length) {
       const nextFile = fileQueue.shift()
       try {
+        if(isEditorAttachment(nextFile)){
+          checkEditorAttachment(nextFile)
+          if(totalSize.value+nextFile.size>40*1024*1024)throw new Error('邮件图片及附件合计不能超过40MB')
+          const data=new FormData();data.append('file',nextFile)
+          const saved=await api.post('/mail-inline-images/file',data,{headers:{'Content-Type':'multipart/form-data'},timeout:60000})
+          if(disposed)return
+          draftImageIds.add(String(saved.id))
+          emit('update:images',[...props.images,saved])
+          editor.value?.chain().focus().insertContent({type:'mailFile',attrs:{mailImageId:String(saved.id),filename:saved.original_name}}).run()
+          await nextTick()
+          continue
+        }
         const compressed = await compressImage(nextFile)
-        if (totalSize.value + compressed.size > MAX_TOTAL_BYTES) throw new Error('正文图片合计不能超过 8MB')
+        if (props.images.filter(item=>item.content_type?.startsWith('image/')).reduce((sum,item)=>sum+item.file_size,0) + compressed.size > MAX_TOTAL_BYTES) throw new Error('正文图片合计不能超过 8MB')
+        if(totalSize.value+compressed.size>40*1024*1024)throw new Error('邮件图片及附件合计不能超过40MB')
         const saved = await uploadMailInlineImage(compressed)
         const previewUrl = URL.createObjectURL(compressed)
         objectUrls.set(String(saved.id), previewUrl)
@@ -199,7 +237,7 @@ async function addFile(file) {
 function handlePaste(event) {
   if (props.readonly) return
   const files = [...(event.clipboardData?.items || [])]
-    .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+    .filter(item => item.kind === 'file')
     .map(item => item.getAsFile()).filter(Boolean)
   if (!files.length) return
   event.preventDefault()
@@ -209,7 +247,7 @@ function handlePaste(event) {
 function handleDrop(event) {
   dragging.value = false
   if (props.readonly) return
-  const files = [...(event.dataTransfer?.files || [])].filter(file => file.type.startsWith('image/'))
+  const files = [...(event.dataTransfer?.files || [])]
   files.forEach(addFile)
 }
 

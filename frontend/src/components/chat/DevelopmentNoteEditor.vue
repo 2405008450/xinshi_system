@@ -53,7 +53,7 @@ async function upload(file){
   return api.post(`/development-notes/blocks/${props.note.id}/files`,data,{timeout:120000,headers:{'Content-Type':'multipart/form-data'}})
 }
 const imageApi={
-  async upload(_section,file){const result=await upload(file);if(!result.content_type.startsWith('image/')&&result.content_type!=='application/postscript')throw new Error('请选择有效的图片或AI文件');return result},
+  async upload(_section,file){return upload(file)},
   read(src,signal){if(!/^\/api\/development-notes\/files\/[0-9a-f-]{36}$/.test(src))throw new Error('截图地址无效');return api.get(src.slice(4),{responseType:'blob',signal})},
   async removeDraft(){}
 }

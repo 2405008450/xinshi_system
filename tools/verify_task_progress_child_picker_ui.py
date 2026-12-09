@@ -33,7 +33,6 @@ with sync_playwright() as pw:
     expect(dialog.locator('.task-progress-heading')).to_contain_text('系统开发')
     expect(dialog.get_by_role('combobox',name='选择进度任务',exact=True)).to_have_count(0)
     def choose(name):
-        dialog.get_by_role('textbox',name='搜索进度任务',exact=True).fill('')
         dialog.get_by_role('combobox',name='选择进度子任务',exact=True).click()
         expect(page.get_by_role('option').filter(has_text='无关任务')).to_have_count(0)
         page.get_by_role('option').filter(has_text=name).click()
@@ -41,10 +40,9 @@ with sync_playwright() as pw:
     def edit_progress(value,text):
         if dialog.get_by_role('button',name='任务进度',exact=True).get_attribute('aria-expanded')=='false':dialog.get_by_role('button',name='任务进度',exact=True).click()
         dialog.get_by_role('spinbutton').fill(str(value))
-        dialog.locator('.el-form-item').filter(has=page.locator('.el-form-item__label').filter(has_text=re.compile('^具体进度$'))).locator('textarea').fill(text)
+        dialog.locator('.el-form-item').filter(has=page.locator('.el-form-item__label').filter(has_text=re.compile('^简要说明$'))).locator('textarea').fill(text)
     choose('接口测试');edit_progress(20,'接口工作草稿')
-    dialog.get_by_role('textbox',name='搜索进度任务',exact=True).fill('性能')
-    dialog.get_by_role('combobox',name='选择进度子任务',exact=True).click();page.get_by_role('option').filter(has_text='性能检测').click()
+    dialog.get_by_role('combobox',name='选择进度子任务',exact=True).click();dialog.get_by_role('combobox',name='选择进度子任务',exact=True).fill('性能');page.get_by_role('option').filter(has_text='性能检测').click()
     expect(dialog.locator('.task-progress-heading')).to_contain_text('性能检测');edit_progress(40,'性能检测已完成首轮')
     dialog.get_by_role('button',name='保存进度',exact=True).click()
     expect(dialog.get_by_role('button',name='保存进度',exact=True)).to_be_enabled()

@@ -46,6 +46,18 @@ async def upload_design_file(file: UploadFile = File(...), retention: str = Form
         await file.close()
 
 
+@router.post('/file', status_code=201)
+async def upload_file(file: UploadFile = File(...), retention: str = Form('business'), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    from editor_attachment_files import MAX_ATTACHMENT_BYTES
+    try:
+        content = await file.read(MAX_ATTACHMENT_BYTES + 1)
+        return await run_in_threadpool(service.save_file, db, user.id, content, file.filename, retention)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        await file.close()
+
+
 @router.post('/invoice-ofd', status_code=201)
 async def upload_invoice_ofd(file: UploadFile = File(...), request_id: UUID | None = Form(None), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     return await upload_invoice_file(file, request_id, db, user, 'ofd')
@@ -82,6 +94,14 @@ def download(image_id:UUID,request:Request,chat_message_id:str|None=Query(None),
     if if_none_match and (etag in {item.strip() for item in if_none_match.split(',')}):
         return Response(status_code=304, headers=headers)
     blob=db.get(Blob,row.blob_sha256)
+    from editor_attachment_files import STORAGE_TYPE, unpack_attachment
+    if blob.content_type == STORAGE_TYPE:
+        from urllib.parse import quote
+        body, media_type, filename = unpack_attachment(blob.content)
+        headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + quote(filename, safe='')
+        headers['X-Editor-Attachment-Name'] = quote(filename, safe='')
+        # 附件始终下载，不以内嵌页面执行 HTML/XML 等文档内容。
+        return Response(body, media_type=media_type, headers=headers)
     body, media_type = (
         make_chat_thumbnail(blob.content, blob.content_type, cache_key=row.blob_sha256)
         if want_thumb and blob.content_type.startswith('image/') else (blob.content, blob.content_type)

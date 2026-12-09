@@ -24,7 +24,7 @@
               </el-popover>
             </td>
           </tr>
-          <tr><td :colspan="3+Number(education)+Number(annotation)" class="experience-description"><strong>{{ education?label('学习说明','Study details'):label('任职说明','Responsibilities') }}</strong><div v-if="readonly" class="experience-description-text">{{ row[keys.description] || '-' }}<template v-if="canonicalEducation"><div v-for="field in extraFields.filter(field=>row[field.key])" :key="field.key">{{field.label}}：{{row[field.key]}}</div></template></div><el-form-item v-else :label="education?label('学习说明','Study details'):label('任职说明','Responsibilities')" :prop="path(index,keys.description)" class="experience-cell-field"><GridInput v-model="row[keys.description]" type="textarea" :autosize="{minRows:2,maxRows:8}" /></el-form-item></td></tr>
+          <tr><td :colspan="3+Number(education)+Number(annotation)" class="experience-description"><strong>{{ education?label('学习说明','Study details'):label('任职说明','Responsibilities') }}</strong><div v-if="readonly" class="experience-description-text"><ScreenshotText :text="row[keys.description] || '-'" /><template v-if="canonicalEducation"><div v-for="field in extraFields.filter(field=>row[field.key])" :key="field.key">{{field.label}}：{{row[field.key]}}</div></template></div><el-form-item v-else :label="education?label('学习说明','Study details'):label('任职说明','Responsibilities')" :prop="path(index,keys.description)" class="experience-cell-field"><GridInput v-model="row[keys.description]" type="textarea" :autosize="{minRows:2,maxRows:8}" /></el-form-item></td></tr>
         </tbody>
         <tbody v-if="!modelValue.length"><tr><td :colspan="4+Number(education)+Number(annotation)+(!readonly?1:0)" class="experience-empty">{{ bilingual?'暂无经历 / No entries':'暂无经历，点击添加经历填写' }}</td></tr></tbody>
       </table>
@@ -33,7 +33,8 @@
 </template>
 <script setup>
 import {computed} from 'vue'
-import {ElInput as GridInput} from 'element-plus'
+import GridInput from '@/components/common/ScreenshotInput.vue'
+import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import 'element-plus/es/components/input/style/css'
 import {educationDegreeOptions,newExperience,newEducation} from '@/utils/talentResumeProfile'
 import {handleTableArrowNavigation} from '@/utils/tableArrowNavigation'

@@ -77,6 +77,7 @@ export function createScreenshotCache({
       const record = {
         url,
         type: blob?.type || '',
+        name: blob?.attachmentName || '',
         blob: retainBlob ? blob : undefined,
       }
       if (currentEpoch !== epoch) {

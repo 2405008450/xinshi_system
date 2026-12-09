@@ -72,6 +72,8 @@
               :autosize="{ minRows: 1, maxRows: 3 }"
               resize="none"
               :maxlength="SUBJECT_MAX_LENGTH"
+              hide-screenshot-tools
+              data-screenshot-editor="own"
             />
             <div
               class="subject-character-count"

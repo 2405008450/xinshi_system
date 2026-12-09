@@ -7,11 +7,11 @@
       <slot name="task-details" />
     </el-collapse-item>
     <el-collapse-item name="progress" title="任务进度">
-      <TechnicalTaskFiles :task-id="task.id" :count="task.file_count || 0" @count-change="count => $emit('files-changed', { id:task.id, count })" />
       <el-progress :percentage="task.progress || 0" class="task-progress-summary" />
       <el-collapse v-model="progressSections" class="task-progress-subsections">
-        <el-collapse-item name="update" title="进度更新"><slot name="update" /></el-collapse-item>
+        <el-collapse-item name="update" title="进度更新"><template #title><span class="task-progress-subtitle">进度更新</span></template><slot name="update" /></el-collapse-item>
         <el-collapse-item name="history" :title="`更新情况（${task.progress_history?.length || 0}）`">
+          <template #title><span class="task-progress-subtitle">更新情况</span><span>（{{ task.progress_history?.length || 0 }}）</span></template>
           <el-empty v-if="!task.progress_history?.length" description="暂无更新记录" :image-size="60" />
           <el-timeline v-else class="task-progress-timeline">
             <el-timeline-item v-for="record in task.progress_history" :key="record.id" :timestamp="formatTime(record.created_at)" placement="top" :type="record.percentage < record.previous_percentage ? 'warning' : 'primary'">
@@ -19,6 +19,7 @@
                 <header><strong>{{ record.previous_percentage }}% → {{ record.percentage }}%</strong><span>{{ record.author_name || '-' }}</span></header>
                 <ChatSavedContent v-if="record.content" :text="record.content" :sources="record.chat_sources || []" /><p v-else>未填写具体进度</p>
                 <p v-if="record.reason" class="task-progress-update-reason">修改原因：{{ record.reason }}</p>
+                <el-button v-if="record.test_details?.length" link @click="testSnapshot=record.test_details">查看具体情况（{{ record.test_details.length }} 个项目）</el-button>
               </article>
             </el-timeline-item>
           </el-timeline>
@@ -26,15 +27,18 @@
       </el-collapse>
     </el-collapse-item>
   </el-collapse>
+  <DraggableFormDialog :model-value="!!testSnapshot" title="历史测试情况" width="min(1500px, calc(100vw - 32px))" class="test-history-dialog" append-to-body @update:model-value="value=>{if(!value)testSnapshot=null}"><ProgressTestTable :rows="testSnapshot || []" readonly /><template #footer><el-button @click="testSnapshot=null">关闭</el-button></template></DraggableFormDialog>
 </template>
 <script setup>
 import { nextTick, ref } from 'vue'
 import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
-import TechnicalTaskFiles from '@/components/common/TechnicalTaskFiles.vue'
+import ProgressTestTable from './ProgressTestTable.vue'
+import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { formatBusinessDateTimeMinute as formatTime } from '@/utils/dateTime'
 defineProps({ task: { type: Object, required: true } })
 defineEmits(['files-changed'])
 const sections = ref(['task']), progressSections = ref(['update'])
+const testSnapshot=ref(null)
 async function openUpdate() {
   if (!sections.value.includes('progress')) sections.value.push('progress')
   if (!progressSections.value.includes('update')) progressSections.value.push('update')
@@ -43,8 +47,10 @@ async function openUpdate() {
 defineExpose({ openUpdate })
 </script>
 <style scoped>
+.task-progress-subtitle{text-decoration:underline;text-underline-offset:3px}
 .task-progress-heading{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 16px}.task-progress-heading p{margin:6px 0 0;color:var(--el-text-color-secondary)}
 .task-progress-sections :deep(.el-collapse-item__header){font-weight:700}
+.task-progress-subsections :deep(.el-collapse-item__header){font-weight:400}
 .task-progress-description{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow-y:auto;padding:8px 0}
 .task-progress-summary{margin:8px 0 16px}.task-progress-subsections{border:0}
 .task-progress-timeline{margin:14px 0 0;padding-left:8px}

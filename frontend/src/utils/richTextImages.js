@@ -56,10 +56,10 @@ export function createAuthenticatedImage(readImage) {
             const blob = await readImage(currentNode.attrs.src, controller.signal)
             if (disposed || current !== sequence) return
             objectUrl = URL.createObjectURL(blob)
-            if(blob.type==='application/postscript'){
+            if(!['image/png','image/jpeg','image/webp','image/gif'].includes(blob.type)){
               image.hidden=true;download.hidden=false;download.href=objectUrl
-              const name=/\.ai$/i.test(currentNode.attrs.alt||'')?currentNode.attrs.alt:'设计文件.ai'
-              download.download=name;download.textContent='下载 AI设计文件 · '+name
+              const name=blob.attachmentName||currentNode.attrs.alt||(blob.type==='application/postscript'?'设计文件.ai':'附件')
+              download.download=name;download.textContent='下载附件 · '+name
             }else image.src = objectUrl
             status.hidden = true
           } catch {

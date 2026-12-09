@@ -26,7 +26,7 @@ const editor = props.document
       content: props.enableLinks ? linkifyDocument(props.document) : props.document,
       editable: false,
       extensions: [StarterKit.configure({ underline:false, link: props.enableLinks ? noticeLinkOptions : false }), TextColor, YellowHighlight, ColoredUnderline,
-        createAuthenticatedImage((src, signal) => props.imageApi
+        createAuthenticatedImage((src, signal) => props.imageApi && !src.startsWith('screenshot://')
           ? props.imageApi.read(src, signal)
           : screenshotImageApi.read(src, signal, props.chatMessageId ? { chat_message_id: props.chatMessageId } : undefined))]
     })

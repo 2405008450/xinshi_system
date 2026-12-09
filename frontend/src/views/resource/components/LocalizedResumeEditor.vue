@@ -13,7 +13,7 @@
         </div>
         <div v-else-if="section.key==='skills'" class="form-section"><h3 class="sr-only">语言与技能 / Languages and skills</h3>
           <el-form-item label="语言 / Languages" :prop="`${propPrefix}.languages`"><span v-if="readonly" class="localized-value">{{modelValue.languages.map(code=>languageOptions.find(item=>item.value===code)?.label||code).join(' · ')||'—'}}</span><el-select v-else v-model="modelValue.languages" multiple filterable placeholder="" no-data-text="—" no-match-text="—"><el-option v-for="item in languageOptions" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
-          <el-form-item v-for="field in textFields" :key="field.key" :label="field.label" :prop="`${propPrefix}.${field.key}`"><span v-if="readonly" class="localized-value">{{modelValue[field.key]||'—'}}</span><GridInput v-else v-model="modelValue[field.key]" type="textarea" :autosize="{minRows:2,maxRows:8}" maxlength="20000" /></el-form-item>
+          <el-form-item v-for="field in textFields" :key="field.key" :label="field.label" :prop="`${propPrefix}.${field.key}`"><ScreenshotText v-if="readonly" class="localized-value" :text="modelValue[field.key]||'—'" /><GridInput v-else v-model="modelValue[field.key]" type="textarea" :autosize="{minRows:2,maxRows:8}" maxlength="20000" /></el-form-item>
           <el-form-item label="专业领域 / Professional domains" :prop="`${propPrefix}.professionalDomains`"><span v-if="readonly">{{(modelValue.professionalDomains||[]).join(' · ')||'—'}}</span><el-select v-else v-model="modelValue.professionalDomains" multiple filterable allow-create default-first-option /></el-form-item>
           <el-form-item label="常用CAT经验 / CAT tools" :prop="`${propPrefix}.catTools`"><span v-if="readonly">{{modelValue.catTools.join(' · ')||'—'}}</span><el-select v-else v-model="modelValue.catTools" multiple filterable allow-create default-first-option placeholder="" no-data-text="—" no-match-text="—"><el-option v-for="item in catToolOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
         </div>
@@ -28,7 +28,8 @@
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed} from 'vue'
-import {ElInput as GridInput} from 'element-plus'
+import GridInput from '@/components/common/ScreenshotInput.vue'
+import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import CollapsibleSections from '@/components/common/CollapsibleSections.vue'
 import TalentResumeYear from './TalentResumeYear.vue'
 import ResumeSupplementSections from './ResumeSupplementSections.vue'

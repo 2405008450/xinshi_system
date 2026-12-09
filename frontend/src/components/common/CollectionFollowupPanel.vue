@@ -21,7 +21,7 @@
     </slot>
     <DraggableFormDialog v-model="historyVisible" :title="(financeClientShortName(selected||{})||'客户')+' · 跟进过程'" width="min(900px,calc(100vw - 32px))" top="5vh" append-to-body class="collection-followup-dialog">
       <el-alert v-if="historyError" :title="historyError" type="error" :closable="false"/>
-      <el-table v-loading="historyLoading" :data="history.items" border><el-table-column type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(historyPage-1)*historyPageSize+index+1"/><el-table-column prop="person_name" label="跟进人" width="130"/><el-table-column label="跟进时间" width="190"><template #default="{row}">{{formatBusinessDateTime(row.occurred_at)}}</template></el-table-column><el-table-column prop="content" label="跟进情况" min-width="300"><template #default="{row}"><div class="followup-content">{{row.content}}</div><small>录入人：{{row.actor_name}} · {{formatBusinessDateTime(row.created_at)}}</small></template></el-table-column></el-table>
+      <el-table v-loading="historyLoading" :data="history.items" border><el-table-column type="index" label="序号" width="65" align="center" fixed="left" :index="index=>(historyPage-1)*historyPageSize+index+1"/><el-table-column prop="person_name" label="跟进人" width="130"/><el-table-column label="跟进时间" width="190"><template #default="{row}">{{formatBusinessDateTime(row.occurred_at)}}</template></el-table-column><el-table-column prop="content" label="跟进情况" min-width="300"><template #default="{row}"><ScreenshotText class="followup-content" :text="row.content" /><small>录入人：{{row.actor_name}} · {{formatBusinessDateTime(row.created_at)}}</small></template></el-table-column></el-table>
       <el-pagination :page-sizes="[10,20,50]" v-model:current-page="historyPage" :total="history.total" v-model:page-size="historyPageSize" @size-change="historyPage=1;loadHistory()" layout="sizes, total,prev,pager,next" @current-change="loadHistory"/>
       <template #footer><el-button @click="historyVisible=false">关闭</el-button><el-button v-if="canWrite" type="primary" @click="add(selected)">新增跟进点</el-button></template>
     </DraggableFormDialog>
@@ -40,7 +40,9 @@ const historyPageSize=paginationRef(20)
 const listPageSize=paginationRef(20)
 
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
-import {ElInput as PlainInput,ElMessage} from 'element-plus'
+import {ElMessage} from 'element-plus'
+import PlainInput from './ScreenshotInput.vue'
+import ScreenshotText from './ScreenshotText.vue'
 import api from '@/api'
 import {getFinanceManagerOptions} from '@/api/translationCustomerFinance'
 import {hasPermission} from '@/utils/permission'

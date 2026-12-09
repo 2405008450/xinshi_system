@@ -67,7 +67,7 @@
           <el-form-item>
             <el-input
               v-model="report.supplemental_note"
-              data-screenshot-editor="own"
+              allow-screenshots
               type="textarea"
               :rows="3"
               maxlength="10000"

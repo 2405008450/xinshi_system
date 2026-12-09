@@ -1,6 +1,7 @@
 """公司管理正文图片：鉴权归属、文件验证及草稿生命周期。"""
 import io
 import logging
+from pathlib import Path
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -98,10 +99,12 @@ def _save_image(db: Session, section_id: UUID, upload: UploadFile, user_id: UUID
         expired = expired_drafts(db, section)
         if image_rows(db, section_id).count() - len(expired) >= MAX_IMAGES_PER_SECTION:
             raise HTTPException(status_code=400, detail="每个栏目最多保存50张正文图片，请先移除不需要的图片并保存")
-        if str(upload.filename or '').lower().endswith('.ai'):
+        from editor_attachment_files import ATTACHMENT_TYPES
+        suffix = Path(upload.filename or '').suffix.lower()
+        if suffix in ATTACHMENT_TYPES:
             if not content or len(content)>MAX_IMAGE_BYTES:
-                raise HTTPException(422, 'AI文件不能为空，且不能超过20MB')
-            normalized, mime, extension = bytes(content), 'application/postscript', '.ai'
+                raise HTTPException(422, '附件不能为空，且不能超过20MB')
+            normalized, mime, extension = bytes(content), ATTACHMENT_TYPES[suffix], suffix
         else:
             normalized, mime, extension = normalize_image(bytes(content), upload.content_type or "")
         name = (upload.filename or "粘贴图片").replace("\\", "/").rsplit("/", 1)[-1]

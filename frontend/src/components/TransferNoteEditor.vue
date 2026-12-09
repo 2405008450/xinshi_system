@@ -6,7 +6,7 @@
       @update:model-value="patch({ contentJson: $event })"
       @update:plain-text="patch({ content: $event })"
     />
-    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" accept="image/jpeg,image/png,image/gif,image/webp,.ai" label="交接截图与附件粘贴框" hint="支持图片及AI设计文件；图片10MB，AI文件20MB，最多9个附件" @files="addImages" />
+    <ScreenshotPasteArea :busy="uploading" :disabled="attachments.length>=9" :accept="chatFileAccept" button-text="上传截图或附件" label="交接截图与附件粘贴框" :hint="chatFileHint" @files="addImages" />
     <div v-if="attachments.length" class="attachment-tags">
       <el-tag
         v-for="attachment in attachments"
@@ -27,8 +27,7 @@ import RichTextComposer from '@/components/RichTextComposer.vue'
 import { uploadProjectChatAttachment } from '@/api/projectChat'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import ScreenshotPasteArea from '@/components/common/ScreenshotPasteArea.vue'
-import { screenshotFileError } from '@/utils/screenshotFiles'
-import {isIllustratorFile,checkIllustratorFile} from '@/utils/illustratorFiles'
+import {chatFileAccept,chatFileHint,chatFileSupported,chatFileMaxBytes} from '@/utils/chatFileTypes'
 
 const props = defineProps({
   modelValue: {
@@ -46,9 +45,7 @@ const patch = (value) => {
 }
 
 const handleUpload = async ({ file }) => {
-  let error=''
-  if(isIllustratorFile(file)){try{checkIllustratorFile(file)}catch(e){error=e.message}}
-  else error=screenshotFileError(file,['image/jpeg','image/png','image/gif','image/webp'],10*1024*1024)
+  const error=!chatFileSupported(file.name)?'不支持此附件格式':!file.size||file.size>chatFileMaxBytes(file.name)?'文件为空或超过附件大小限制':''
   if(error){ElMessage.warning(error);return}
   if (attachments.value.length >= 9) {
     ElMessage.warning('每次交接最多添加9个附件')

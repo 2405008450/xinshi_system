@@ -241,6 +241,13 @@ def send_text_email(
     config.validate()
     normalized_attachments = list(attachments)
     normalized_inline_images = list(inline_images)
+    # 正文中的文件链接转为真正的邮件附件，收件人无需登录系统即可下载。
+    for resource in list(normalized_inline_images):
+        if not resource.content_type.startswith('image/'):
+            normalized_attachments.append(MailAttachment(filename=resource.filename, content=resource.content, content_type=resource.content_type))
+            normalized_inline_images.remove(resource)
+            if html_body:
+                html_body = html_body.replace(f'cid:{resource.cid.strip("<>")}', '#')
     if normalized_inline_images and not html_body:
         raise MailConfigurationError("邮件包含正文图片时必须同时提供 HTML 正文")
 

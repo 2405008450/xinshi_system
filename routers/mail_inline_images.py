@@ -57,6 +57,21 @@ async def upload_inline_image(
         await file.close()
 
 
+@router.post('/file', response_model=MailInlineImageResponse, status_code=201)
+async def upload_mail_file(file: UploadFile = File(...), db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
+    from editor_attachment_files import MAX_ATTACHMENT_BYTES
+    from mail_inline_image_service import save_uploaded_file
+    from starlette.concurrency import run_in_threadpool
+    try:
+        content = await file.read(MAX_ATTACHMENT_BYTES + 1)
+        return serialize_inline_image(await run_in_threadpool(save_uploaded_file, db,
+            uploaded_by=current_user.id, filename=file.filename, content=content))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    finally:
+        await file.close()
+
+
 @router.get("/{image_id}/content")
 def read_inline_image(
     image_id: UUID,
@@ -74,7 +89,9 @@ def read_inline_image(
     path = inline_image_path(image.storage_name)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="正文图片文件不存在")
-    return FileResponse(path, media_type=image.content_type, filename=image.original_name, content_disposition_type="inline")
+    return FileResponse(path, media_type=image.content_type, filename=image.original_name,
+        content_disposition_type="inline" if image.content_type.startswith('image/') else 'attachment',
+        headers={'X-Content-Type-Options': 'nosniff'})
 
 
 @router.delete("/{image_id}", status_code=204)

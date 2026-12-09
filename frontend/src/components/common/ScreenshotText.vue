@@ -5,14 +5,14 @@
       <span v-else-if="part.id" class="screenshot-preview">
         <template v-for="id in [part.id]" :key="id">
         <a v-if="files[id]?.extension" class="screenshot-document" :class="{'invoice-drag-handle':invoiceDrag}" :href="files[id].url"
-          :download="invoiceFilename(id,ids.indexOf(id))" :draggable="invoiceDrag && files[id].extension!=='ai'" @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">{{invoiceDrag && files[id].extension!=='ai'?'下载或拖动':'下载'}} {{ files[id].extension==='ai'?'AI设计文件':files[id].extension.toUpperCase()+' 发票' }}</a>
+          :download="invoiceFilename(id,ids.indexOf(id))" :draggable="invoiceDrag && !files[id].name && files[id].extension!=='ai'" @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">下载 {{ files[id].name || (files[id].extension==='ai'?'AI设计文件':files[id].extension.toUpperCase()+' 发票') }}</a>
         <el-image v-else-if="files[id]" :src="files[id].url" :preview-src-list="imageUrls" :z-index="previewZIndex" :initial-index="imageUrls.indexOf(previewUrls[id] || files[id].url)" preview-teleported fit="contain" @click.stop />
         <span v-else-if="errors[id]" class="screenshot-error">{{ errors[id] }}</span>
         <span v-else :class="useThumbnail ? 'screenshot-placeholder' : ''">正在加载附件…</span>
         <el-button v-if="files[id]&&!files[id].extension" class="screenshot-copy-image" link size="small" @click.stop="copyImage(id)">复制图片</el-button>
-        <button v-if="removable" type="button" class="screenshot-remove-btn" :aria-label="files[id]?.extension==='ai'?'移除AI附件':files[id]?.extension ? '移除发票附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
-        <el-button v-if="files[id]?.extension && files[id].extension!=='ai'" link @click.stop="previewDocument(id)">查看</el-button>
-        <template v-if="invoiceDrag && files[id]?.fileExtension && files[id].extension!=='ai'">
+        <button v-if="removable" type="button" class="screenshot-remove-btn" :aria-label="files[id]?.extension ? '移除附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
+        <el-button v-if="['pdf','ofd'].includes(files[id]?.extension)" link @click.stop="previewDocument(id)">查看</el-button>
+        <template v-if="invoiceDrag && files[id]?.fileExtension && !files[id].name && files[id].extension!=='ai'">
           <a v-if="!files[id].extension" class="invoice-drag-handle" :href="files[id].url" :download="invoiceFilename(id,ids.indexOf(id))" draggable="true"
             @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">下载或拖动截图</a>
           <template v-if="desktopDrag">
@@ -120,6 +120,7 @@ async function previewDocument(id) {
 }
 
 function invoiceFilename(id, index) {
+  if(files.value[id]?.name)return files.value[id].name
   if(files.value[id]?.extension==='ai')return `设计文件-${index+1}.ai`
   return `${invoiceStem(index)}.${files.value[id].fileExtension}`
 }
@@ -208,9 +209,10 @@ watch([() => ids.value.join(','), () => props.chatMessageId, () => props.chatKin
     try {
       const entry = await fetchImageEntry(id, variant, { retainBlob: props.invoiceDrag })
       if (current === version) {
-        const extension = documentExtensions[entry.type]
+        const extension = entry.name ? entry.name.split('.').pop().toLowerCase() : documentExtensions[entry.type] || (!entry.type.startsWith('image/') ? 'file' : undefined)
         files.value[id] = {
           url: entry.url,
+          name: entry.name,
           blob: props.invoiceDrag ? entry.blob : undefined,
           extension,
           fileExtension: extension || imageExtensions[entry.type],

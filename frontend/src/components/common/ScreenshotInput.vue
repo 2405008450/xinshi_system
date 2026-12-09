@@ -6,7 +6,7 @@
         <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
       </label>
-      <label title="AI设计文件最大20MB，上传后以附件下载"><span>上传AI文件</span><input type="file" accept=".ai" multiple :disabled="uploading" aria-label="上传AI文件" @change="choose" /></label>
+      <label :title="editorAttachmentHint"><span>上传附件</span><input type="file" :accept="editorAttachmentAccept" multiple :disabled="uploading" aria-label="上传附件" @change="choose" /></label>
       <component :is="collapseScreenshotHint ? CollapsibleHint : 'div'" :style="collapseScreenshotHint ? undefined : {display:'contents'}" title="截图／附件提示">
       <small>{{ allowInvoiceFiles ? '支持拖入截图、PDF 或 OFD，发票文件最大 10 MB' : chat ? '在输入框按 Ctrl+V 粘贴截图；聊天截图保留30天' : '在输入框按 Ctrl+V 粘贴截图，长期保存' }}</small>
       <small v-if="uploadHelp" class="app-screenshot-upload-help">{{ uploadHelp }}</small>
@@ -29,7 +29,7 @@ import 'element-plus/es/components/input/style/css'
 import { insertScreenshot, invoiceDragType, screenshotEditorText, screenshotIds, screenshotMarker, screenshotParts, updateScreenshotText } from '@/utils/screenshotReferences'
 import { registerScreenshotUpload } from '@/utils/screenshotUploads'
 import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
-import {isIllustratorFile} from '@/utils/illustratorFiles'
+import {isEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
 const props=defineProps({modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
@@ -45,7 +45,7 @@ let pendingFiles = []
 let selection
 onBeforeUnmount(()=>{disposed=true})
 defineExpose(new Proxy({}, {get:(_,key)=>{if(key==='addScreenshots')return add;const value=control.value?.[key];return typeof value==='function'?value.bind(control.value):value},has:(_,key)=>key==='addScreenshots'||key in(control.value||{})}))
-onMounted(()=>{if(root.value){enabled.value=!root.value.closest('[data-screenshot-editor="own"]');chat.value=!!root.value.closest('.group-composer,.discussion-chat__composer,.chat-composer,.project-chat-panel')}})
+onMounted(()=>{if(root.value){enabled.value=props.allowScreenshots||!root.value.closest('[data-screenshot-editor="own"]');chat.value=!!root.value.closest('.group-composer,.discussion-chat__composer,.chat-composer,.project-chat-panel')}})
 function rememberSelection(event) {
   const field = event.target
   let start = field.selectionStart, end = field.selectionEnd
@@ -83,7 +83,7 @@ async function add(files) {
   registerScreenshotUpload(root.value, new Promise(resolve => { complete = resolve }))
   const limitMessage = '每个编辑框最多9个截图或附件'
   try {
-    const {uploadEditorScreenshot, uploadInvoiceFile, uploadEditorDesignFile} = await import('@/utils/uploadEditorScreenshot')
+    const {uploadEditorScreenshot, uploadInvoiceFile, uploadEditorFile} = await import('@/utils/uploadEditorScreenshot')
     for (const file of pendingFiles) {
       if (disposed) return
       if (ids.value.length >= props.screenshotLimit) throw new Error(limitMessage)
@@ -92,8 +92,8 @@ async function add(files) {
       }
       const extension = invoiceFileExtension(file)
       const currentValue = props.modelValue
-      const attachment = isIllustratorFile(file) ? await uploadEditorDesignFile(file,chat.value?'chat':'business') : extension
-        ? await uploadInvoiceFile(file, extension, props.invoiceRequestId)
+      const attachment = extension ? await uploadInvoiceFile(file, extension, props.invoiceRequestId)
+        : isEditorAttachment(file) ? await uploadEditorFile(file,chat.value?'chat':'business')
         : await uploadEditorScreenshot(file, chat.value ? 'chat' : 'business')
       if (disposed || props.modelValue !== currentValue) return
       if (ids.value.length >= props.screenshotLimit) throw new Error(limitMessage)
@@ -118,13 +118,13 @@ async function add(files) {
     complete(!error.value)
   }
 }
-function paste(event){if(!enabled.value||readonly.value)return;const files=clipboardScreenshotFiles(event.clipboardData);files.push(...Array.from(event.clipboardData?.files||[]).filter(isIllustratorFile));if(files.length){event.preventDefault();event.stopPropagation();void add(files)}}
+function paste(event){if(!enabled.value||readonly.value)return;const files=clipboardScreenshotFiles(event.clipboardData);files.push(...Array.from(event.clipboardData?.files||[]).filter(isEditorAttachment));if(files.length){event.preventDefault();event.stopPropagation();void add([...new Set(files)])}}
 async function drop(event) {
   if (!enabled.value) return
   const dropped = Array.from(event.dataTransfer?.files || [])
   const internalInvoice = event.dataTransfer?.getData(invoiceDragType)
   if (!dropped.length && !internalInvoice) return
-  const files = dropped.filter(file => file.type.startsWith('image/') || isIllustratorFile(file) || invoiceFileExtension(file))
+  const files = dropped
   if (!files.length && !props.allowInvoiceFiles) return
   event.preventDefault()
   event.stopPropagation()

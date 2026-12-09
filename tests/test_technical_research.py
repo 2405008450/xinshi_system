@@ -9,6 +9,32 @@ import technical_task_management as management
 def create(db,owner,executor,**extra):
     return tasks.create_task(db,owner,payload(owner,executor,name='模型研究与测试',research=research.ResearchInfo(vendor='厂商',subject_name='模型一',parameters='32B',description='说明'),**extra))
 
+def test_multiple_models_roundtrip_and_legacy_projection(setup):
+    db,(owner,executor,_)=setup
+    task=create(db,owner,executor)
+    models=[research.ResearchModel(vendor=f'厂商{i}',subject_name=f'模型{i}',parameters=f'{i}B',description=f'说明{i}') for i in range(1,7)]
+    updated=tasks.update_task(db,owner,task['id'],tasks.TaskUpdate(name=task['name'],executor_id=executor.id,revision=task['revision'],research=research.ResearchInfo(models=models,subtask='自定义类型')))
+    detail=tasks.detail(db,owner,task['id'])
+    assert len(detail['research']['models'])==6
+    assert detail['research']['models'][5]['subject_name']=='模型6'
+    assert detail['research']['subject_name']=='模型1'
+    assert detail['research']['subtask']=='自定义类型'
+    legacy=tasks.update_task(db,owner,task['id'],tasks.TaskUpdate(name=task['name'],executor_id=executor.id,revision=updated['revision'],research=research.ResearchInfo(subject_name='旧客户端修改')))
+    assert len(legacy['research']['models'])==6 and legacy['research']['models'][0]['subject_name']=='旧客户端修改'
+    emptied=tasks.update_task(db,owner,task['id'],tasks.TaskUpdate(name=task['name'],executor_id=executor.id,revision=legacy['revision'],research=research.ResearchInfo(models=[])))
+    assert emptied['research']['models']==[] and emptied['research']['subject_name']==''
+
+def test_custom_child_and_third_level_names_keep_research_type(setup):
+    db,(owner,executor,_)=setup
+    root=create(db,owner,executor)
+    child=tasks.create_task(db,owner,payload(owner,executor,'自定义二级',parent_id=root['id'],research=research.ResearchInfo(task_type='模型研究与测试',subtask='自定义三级')))
+    third=tasks.create_task(db,owner,payload(owner,executor,'自定义三级',parent_id=child['id'],research=research.ResearchInfo(task_type='模型研究与测试')))
+    assert child['task_no'].endswith('.001') and third['task_no'].endswith('.001.001')
+    updated=tasks.update_task(db,owner,child['id'],tasks.TaskUpdate(name='二级修改名称',executor_id=executor.id,revision=child['revision'],research=research.ResearchInfo(**child['research'])))
+    assert updated['name']=='二级修改名称' and updated['research']['task_type']=='模型研究与测试'
+    moved=tasks.update_task(db,owner,third['id'],tasks.TaskMove(parent_id=None,revision=third['revision']))
+    assert tasks.update_task(db,owner,third['id'],tasks.TaskUpdate(name='独立任务',executor_id=executor.id,revision=moved['revision'],research=research.ResearchInfo(**third['research'])))['name']=='独立任务'
+
 def test_tt_numbers_separate_scope_and_dt_unchanged(setup):
     db,(owner,executor,_)=setup
     a=create(db,owner,executor)

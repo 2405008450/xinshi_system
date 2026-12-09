@@ -59,6 +59,9 @@ api.interceptors.response.use(
     completeUnsavedSave(response.config?.windowUnsavedSubmission,response.data)
     completeDraftSubmit(response.config?.autoDraftSubmission)
     rememberScreenshotGrant(response)
+    if (response.data instanceof Blob && response.headers?.['x-editor-attachment-name']) {
+      try { response.data.attachmentName = decodeURIComponent(response.headers['x-editor-attachment-name']) } catch { /* 缺失名称仍允许下载。 */ }
+    }
     const scope = chatConversationScope(response.config?.url)
     if (scope) window.dispatchEvent(new CustomEvent('chat-conversation-access-granted', { detail: scope }))
     // 实时同步是附加能力，隐藏界面的收集异常不能让成功的业务请求变成失败。

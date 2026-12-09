@@ -28,6 +28,10 @@ from client_name_history import router as name_history_router
 router.include_router(name_history_router)
 from client_primary_managers import router as primary_manager_router
 router.include_router(primary_manager_router)
+from client_followups import router as followups_router
+router.include_router(followups_router)
+from client_followup_actions import router as followup_actions_router
+router.include_router(followup_actions_router)
 
 CLIENT_FILTER_FIELDS = {
     "client_code", "client_name", "client_short_name", "english_name", "english_short_name",

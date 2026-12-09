@@ -25,8 +25,10 @@
     <el-tabs v-model="listTab">
       <el-tab-pane name="clients" label="客户列表" />
       <el-tab-pane name="field-work" label="外勤管理" />
+      <el-tab-pane name="follow-ups" label="客户跟进" />
     </el-tabs>
     <FieldWorkPanel v-if="listTab === 'field-work'" customer-view />
+    <ClientFollowUpActions v-if="listTab === 'follow-ups'" :can-write="canWrite" />
     <div v-show="listTab === 'clients'" class="clients-list-layout">
     <div class="search-bar">
       <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form-inline">
@@ -444,6 +446,9 @@
           <CustomerCooperationProjects v-if="clientActiveTab === 'projects'" :client-id="form.id" />
         </el-tab-pane>
         <el-tab-pane label="销售经理／客户经理" name="primary-managers"><CustomerPrimaryManagers v-if="clientActiveTab==='primary-managers'" :client-id="form.id" :can-write="canWrite"/></el-tab-pane>
+        <el-tab-pane label="客户跟进" name="follow-ups">
+          <ClientFollowUps v-if="clientActiveTab==='follow-ups'" :key="form.id || 'new'" :client-id="form.id" :can-write="canWrite" />
+        </el-tab-pane>
         </el-tabs>
       </div>
       <template #footer>
@@ -536,6 +541,8 @@ import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import ClientCohortSettings from '@/components/common/ClientCohortSettings.vue'
 import ClientContactNamesEditor from '@/components/common/ClientContactNamesEditor.vue'
 import ClientNameHistory from '@/components/common/ClientNameHistory.vue'
+import ClientFollowUps from '@/components/common/ClientFollowUps.vue'
+import ClientFollowUpActions from '@/components/common/ClientFollowUpActions.vue'
 import { CUSTOMER_TYPES as customerTypes } from '@/utils/customerTypes'
 import CustomerPrimaryManagers from '@/components/common/CustomerPrimaryManagers.vue'
 import CustomerCooperationProjects from '@/components/common/CustomerCooperationProjects.vue'

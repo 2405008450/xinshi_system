@@ -57,34 +57,36 @@ with sync_playwright() as pw:
     field('任务名称').locator('.el-select').click()
     options=page.get_by_role('option');expect(options).to_have_count(6)
     page.get_by_role('option',name='模型研究与测试',exact=True).click()
-    field('模型厂商').locator('input').fill('模型厂商一');field('模型名称').locator('input').fill('模型A');field('模型参数').locator('input').fill('32B');field('模型简要说明').locator('textarea').fill('研究说明')
+    expect(field('模型厂商')).to_have_count(0)
     field('具体任务').locator('textarea').fill('研究推理效果')
     field('反馈后调整').locator('textarea').fill('按测试结果调整')
     field('备注').locator('textarea').fill('研究任务备注')
     field('安排人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
     field('预定完成时间').locator('input').fill('2026-12-31 10:00:00');field('预定完成时间').locator('input').press('Tab')
-    boxes=[field(label).bounding_box() for label in ['模型厂商','模型名称','模型参数']]
-    assert max(box['y'] for box in boxes)-min(box['y'] for box in boxes)<2 and boxes[0]['x']<boxes[1]['x']<boxes[2]['x']
-    if '--screenshots' in sys.argv:
-        target=Path('frontend/public/help/20261207');target.mkdir(parents=True,exist_ok=True);editor.screenshot(path=str(target/'model-fields-one-row.png'))
     field('执行人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
     dirty=page.evaluate("""async()=>{const {windowUnsavedItems}=await import('/src/utils/windowUnsavedState.js');return windowUnsavedItems(document.querySelector('.technical-task-dialog')).map(item=>item.label)}""")
-    for label in ['模型厂商','模型名称','模型参数','模型简要说明','具体任务','安排人','执行人','预定完成时间','反馈后调整','备注']:assert label in dirty,(label,dirty)
+    for label in ['具体任务','安排人','执行人','预定完成时间','反馈后调整','备注']:assert label in dirty,(label,dirty)
     editor.get_by_role('button',name='保存',exact=True).click();expect(editor).not_to_be_visible()
-    expect(panel.locator('.el-table__body')).to_contain_text('TT-261206-001');assert writes[0]['research']['vendor']=='模型厂商一' and writes[0]['research']['subject_name']=='模型A' and writes[0]['research']['parameters']=='32B'
+    expect(panel.locator('.el-table__body')).to_contain_text('TT-261206-001')
+    panel.locator('.task-name-edit').first.click();editor=page.get_by_role('dialog',name='编辑模型与Agent任务',exact=True)
+    editor.get_by_role('button',name='新增模型',exact=True).click()
+    field('模型厂商').locator('input').fill('模型厂商一');field('模型名称').locator('input').fill('模型A');field('模型参数').locator('textarea').fill('32B');field('模型简要说明').locator('textarea').fill('研究说明')
+    editor.get_by_role('button',name='保存',exact=True).click();expect(editor).not_to_be_visible()
+    assert saved['research']['models'][0]['subject_name']=='模型A'
     expect(panel.locator('.el-table__body')).not_to_contain_text('DT-261206-001')
     panel.get_by_role('button',name='更多操作',exact=True).first.click();page.get_by_role('menuitem',name='添加子任务',exact=True).click()
-    editor=page.get_by_role('dialog',name='新增模型与Agent任务',exact=True)
-    field('子任务').locator('.el-select').click()
+    editor=page.get_by_role('dialog',name='新增模型与Agent子任务',exact=True)
+    field('任务名称').locator('input').fill('二级自定义');page.get_by_role('option',name='二级自定义',exact=True).click()
+    field('三级任务名称').locator('.el-select').click()
     for label in ['不可编辑处理','PPT处理等子任务','笔译','口译']:expect(page.get_by_role('option',name=label,exact=True)).to_be_visible()
-    field('子任务').locator('input').fill('自定义任务');page.get_by_role('option',name='自定义任务',exact=True).click()
+    field('三级任务名称').locator('input').fill('自定义任务');page.get_by_role('option',name='自定义任务',exact=True).click()
     field('测试环境').locator('textarea').fill('Windows GPU');field('测试说明').locator('textarea').fill('对比测试结果')
     field('执行人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
     if '--screenshots' in sys.argv:editor.screenshot(path='frontend/public/help/20261207/research-add-child.png')
     editor.get_by_role('button',name='保存',exact=True).click();expect(editor).not_to_be_visible()
     assert children['tt-child']['research']['subtask']=='自定义任务' and children['tt-child']['research']['test_environment']=='Windows GPU'
     panel.get_by_role('button',name='更多操作',exact=True).nth(1).click();page.get_by_role('menuitem',name='编辑',exact=True).click()
-    editor=page.get_by_role('dialog',name='编辑模型与Agent任务',exact=True)
+    editor=page.get_by_role('dialog',name='编辑模型与Agent子任务',exact=True)
     expect(field('测试环境').locator('textarea')).to_have_value('Windows GPU');expect(field('测试说明').locator('textarea')).to_have_value('对比测试结果')
     editor.get_by_role('button',name='取消',exact=True).click();expect(editor).not_to_be_visible()
 
@@ -99,9 +101,9 @@ with sync_playwright() as pw:
     activity.screenshot(path=str(SHOTS/'technical-research-task.png'))
     activity.get_by_role('button',name='任务进度',exact=True).click()
     activity.screenshot(path=str(SHOTS/'technical-progress-update.png'))
-    for label in ['具体任务','任务进度','进度更新','更新情况（0）']:
+    for label in ['具体任务','任务进度']:
         assert activity.get_by_role('button',name=label,exact=True).evaluate('(element)=>getComputedStyle(element).fontWeight')=='700'
-    if '--screenshots' in sys.argv:activity.screenshot(path='frontend/public/help/20261207/technical-progress-bold.png')
+    for label in ['进度更新','更新情况（0）']:assert activity.get_by_role('button',name=label,exact=True).evaluate('(element)=>getComputedStyle(element).fontWeight')=='400'
     activity.get_by_role('button',name='上传文件 / 查看',exact=True).click()
     page.locator('input[type=file][hidden]').set_input_files(dict(name='测试.txt',mimeType='text/plain',buffer=b'test'))
     expect(panel.locator('.task-file-count').first).to_have_text('文件：1 个')
@@ -110,7 +112,7 @@ with sync_playwright() as pw:
     saved['progress_history']=[dict(id='history1',previous_percentage=0,percentage=50,author_name='演示人员',created_at='2026-12-06T14:00:00+08:00',content='已完成首轮测试',reason=''),dict(id='history2',previous_percentage=50,percentage=40,author_name='演示人员',created_at='2026-12-06T15:00:00+08:00',content='复查边界场景',reason='发现遗漏用例')]
     activity.get_by_role('button',name='关闭',exact=True).last.click()
     panel.get_by_role('button',name='更多操作',exact=True).first.click();page.get_by_role('menuitem',name='编辑',exact=True).click()
-    editor=page.get_by_role('dialog',name='编辑模型与Agent任务',exact=True);expect(field('模型厂商').locator('input')).to_have_value('模型厂商一');expect(field('模型名称').locator('input')).to_have_value('模型A');expect(field('模型参数').locator('input')).to_have_value('32B')
+    editor=page.get_by_role('dialog',name='编辑模型与Agent任务',exact=True);expect(field('模型厂商').locator('input')).to_have_value('模型厂商一');expect(field('模型名称').locator('input')).to_have_value('模型A');expect(field('模型参数').locator('textarea')).to_have_value('32B')
     field('任务名称').locator('.el-select').click();page.get_by_role('option',name='Agent测试',exact=True).click()
     expect(editor.get_by_text('模型参数',exact=True)).to_have_count(0)
     field('Agent厂商').locator('input').fill('Agent厂商');field('Agent名称').locator('input').fill('AgentA');field('Agent简要说明').locator('textarea').fill('Agent说明')
@@ -132,8 +134,8 @@ with sync_playwright() as pw:
     expect(other_panel.locator('.el-table__body')).to_contain_text('任意研究任务');expect(other_panel.locator('.el-table__body')).not_to_contain_text('TT-261206-001')
     other_panel.screenshot(path=str(SHOTS/'other-research-list.png'))
     other_panel.get_by_role('button',name='更多操作',exact=True).first.click();page.get_by_role('menuitem',name='添加子任务',exact=True).click()
-    editor=page.get_by_role('dialog',name='新增其他研究与测试任务',exact=True)
-    field('任务名称').locator('input').fill('其他研究子任务');field('子任务').locator('.el-select').click();page.get_by_role('option',name='笔译',exact=True).click()
+    editor=page.get_by_role('dialog',name='新增其他研究与测试子任务',exact=True)
+    field('任务名称').locator('input').fill('其他研究子任务');field('子任务类型').locator('.el-select').click();page.get_by_role('option',name='笔译',exact=True).click()
     field('测试环境').locator('textarea').fill('浏览器环境');field('测试说明').locator('textarea').fill('其他研究测试说明')
     field('执行人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
     if '--screenshots' in sys.argv:editor.screenshot(path='frontend/public/help/20261207/other-research-add-child.png')

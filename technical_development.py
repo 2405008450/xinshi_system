@@ -10,6 +10,7 @@ from sqlalchemy.orm import mapped_column
 
 from models import Base, AppUser
 from technical_research import ResearchInfo
+from technical_progress_tests import TestProjectResult
 from task_models import DailyReport
 from chat_time import now, api_time, BUSINESS_TIMEZONE
 from organization_service import department_condition
@@ -152,11 +153,19 @@ class TaskMove(WriteModel):
 from chat_saved_sources import ChatSourceWrite
 
 class ProgressWrite(WriteModel):
+    test_details:list[TestProjectResult]=Field(default_factory=list,max_length=100)
     chat_sources: list[ChatSourceWrite] = Field(default_factory=list,max_length=20)
     percentage: int = Field(ge=1, le=100, strict=True)
     content: str = Field(default='', max_length=30000)
     reason: str = Field(default='', max_length=3000)
     revision: int = Field(ge=1)
+
+    @field_validator('test_details')
+    @classmethod
+    def validate_test_details_size(cls,value):
+        import json
+        if len(json.dumps([item.model_dump() for item in value],ensure_ascii=False).encode('utf-8'))>1024*1024:raise ValueError('具体情况不能超过1MB')
+        return value
 
 
 class FeedbackWrite(WriteModel):
@@ -346,6 +355,9 @@ def detail(db, user, task_id):
     from chat_saved_sources import source_map
     sources=source_map(db,'technical-progress',[item['id'] for item in result['progress_history']])
     for item in result['progress_history']:item['chat_sources']=sources.get(item['id'],[])
+    from technical_progress_tests import snapshots as test_snapshots
+    test_details=test_snapshots(db,[item['id'] for item in result['progress_history']])
+    for item in result['progress_history']:item['test_details']=test_details.get(str(item['id']),[])
     import technical_task_allocations as collaboration
     groups,_=collaboration.snapshot(db,names,incentives.snapshots(db))
     result.update(groups.get(task_id,{}))
@@ -407,13 +419,17 @@ def update_task(db, user, task_id, data):
         row.progress_updated_at = now()
         progress_record=DevelopmentProgress(task_id=task_id, percentage=data.percentage, previous_percentage=previous, reason=data.reason.strip(), content=data.content.strip(), author_id=user.id, author_name=user.full_name or user.username, created_at=row.progress_updated_at)
         db.add(progress_record);db.flush()
+        from technical_progress_tests import save as save_test_details
+        save_test_details(db,progress_record.id,data.test_details)
         from chat_saved_sources import attach
         attach(db,"technical-progress",progress_record.id,data.chat_sources,user.id)
     else:
         validate_people(db, data, row)
         from technical_research import save as save_research, is_research, NAMES, category
         if data.research is not None and not is_research(db,task_id): raise HTTPException(422,'不能将技术开发任务改为模型与Agent任务')
-        if category(db,task_id)=='research' and data.name not in NAMES: raise HTTPException(422,'请选择模型或Agent任务类型')
+        if category(db,task_id)=='research' and data.name not in NAMES and not row.parent_id:
+            from technical_research import ResearchTask
+            if db.get(ResearchTask,task_id).info.get('task_type') not in NAMES: raise HTTPException(422,'请选择模型或Agent任务类型')
         save_research(db,task_id,data.name,data.research)
         import technical_requirement_tasks as sources
         sources.protect_name(db, row.id, data.name, user)

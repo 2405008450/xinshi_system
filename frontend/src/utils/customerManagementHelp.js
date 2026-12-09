@@ -105,6 +105,7 @@ customerManagementHelpSections.push({id:'oral-finance-preferences',title:'口译
 customerManagementHelpSections.push({id:'customer-cohort',title:'新老客户、跨项目订单数及手动调整',paragraphs:['在客户档案的新老客户区域查看系统判断、跨四类项目的母订单数量和首次订单日期。至少2个母订单，或首次订单距今满3个月，通常归为老客户。','有编辑权限时可以手动设为新客户、老客户或恢复自动判断，必须填写调整原因，历史记录保留。','在项目统计限定日期时按统计范围临时判断，不受客户档案手动设置影响；所以统计中的新老客户可能与日常档案不同，应同时核对日期范围。']})
 
 customerManagementHelpSections.push({id:'customer-list-scroll-report',title:'客户列表滚动与工作报告选择客户',paragraphs:['客户列表在表格内部纵向滚动，分页留在表格下方。数据较多时可使用右侧垂直滚动条查看本页最后一行，再使用分页切换。','工作报告的独立客户框从客户管理已有客户中搜索全称和简称，不受订单号或项目名称搜索限制。四类项目选定时客户自动带入；新客户请先在新咨询或客户管理登记。']})
+customerManagementHelpSections.push({id:'customer-followup-actions',title:'客户跟进行动与客户档案同步',images:[{src:'/help/20261209/client-followup-action.png',alt:'跟进行动的客户名单与编辑表格',caption:'维护行动负责人、客户情况、跟进情况、预定联系人及日期（实际组件、演示数据）'},{src:'/help/20261209/client-followup-profile-link.png',alt:'客户编辑窗口显示行动跟进信息',caption:'加入行动名单后自动关联客户档案，尚未填写内容也会显示（实际组件、演示数据）'}],paragraphs:['客户管理的客户跟进选项卡提供新增跟进行动，日期自动带入当天，行动负责人默认当前账号，可从公司人员中调整。进入行动后，搜索客户编号、全称或简称，逐个加入名单。','在名单内直接填写客户情况说明和跟进情况说明；预定联系人从公司全员下拉选择，跟进人和日期自动带入，也可修正。每行填写后点击保存；行动负责人调整后单独点击保存负责人。修改记录保留操作人、时间和前后内容。','客户加入行动名单后，客户编辑窗口的客户跟进立即显示该行动；即使尚未填写跟进内容也会显示。行动负责人、预定联系人及跟进内容按实际行动信息同步展示，不重复生成记录。列表支持每页10、20、50条。']})
 
 customerManagementHelpSections.push({id:'customer-dec04-layout',title:'客户资料布局、联系人与地区搜索',images:[
  {src:'/help/20261204/customer-contact-layout.png',alt:'客户联系人区域紧凑排布',caption:'姓名、职位、部门同一行，所在公司入口在联系人右上角（实际组件、演示数据）'},

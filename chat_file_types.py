@@ -9,6 +9,9 @@ FILE_TYPES = {'.ai': 'application/postscript', '.pdf': 'application/pdf', '.txt'
 MEDIA_TYPES = {'.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
                '.m4a': 'audio/mp4', '.webm': 'video/webm'}
 FILE_TYPES.update(MEDIA_TYPES)
+FILE_TYPES.update({'.rar': 'application/vnd.rar', '.7z': 'application/x-7z-compressed',
+    '.rtf': 'application/rtf', '.md': 'text/markdown', '.json': 'application/json',
+    '.xml': 'application/xml', '.ofd': 'application/ofd', '.psd': 'image/vnd.adobe.photoshop', '.eps': 'application/postscript'})
 MEDIA_MAX_BYTES = 100 * 1024 * 1024
 FILE_HINT = '支持图片、AI设计文件、PDF、Office、TXT、CSV、ZIP及MP4、MP3、WAV、M4A、WebM；图片最多20MB，音视频最多100MB，其他文件最多20MB'
 

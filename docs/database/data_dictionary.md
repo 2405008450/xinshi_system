@@ -3522,6 +3522,12 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 ### 模型与Agent任务（2026-12-06）
 
+2026-12-09 技术进度测试快照：新增 `technical_progress_test_details`，`progress_id` UUID主键及外键指向 `technical_development_progress.id`，`rows` JSON非空数组。每项保存 `model_name`（300字）、`vendor`（300字）、`parameters`（10000字）、`description`（30000字）、`test_project`（1000字）和 `performance`（受控Tiptap富文本JSON，可空）。每次更新最多100项、总计1MB；复用原进度记录的作者和UTC+8时间。测试情况与进度同一事务追加保存，历史读取快照，不随模型资料调整而改变。沿用原技术任务权限；附件及截图复用已有任务附件和统一编辑器存储。幂等创建脚本：`tools/apply_technical_progress_tests_migration.py`，只创建新表及必要约束，不更改已有表；启动自动迁移继续关闭。
+
+2026-12-09：`info.task_type`（300字）记录所属的六种模型／Agent任务类型，子任务、三级任务的 `name` 可自定义，`parent_id` 及编号继续表示真实层级；自定义子任务继承类型，以免名称改为“笔译”等后误判模型或Agent。`info.subtask` 在一级任务中表示建议的二级名称，在二级任务中表示建议的三级名称；添加下一层任务时带入名称，仍需保存才创建实际任务，不因下拉输入自动创建记录。旧记录按原任务名称或上级类型兼容解析。沿用JSON，无需结构迁移。
+
+2026-12-09：`info.models` 可空数组，每项包含 `vendor`（300字）、`subject_name`（300字）、`parameters`（10000字）、`description`（30000字），最多100项；未提供/null保留历史单模型语义，空数组明确表示移除全部模型。保存数组时将第一项同步到原四个字段，供原列表、会话与详情兼容展示；Agent数组的参数清空。沿用既有JSON字段，无需结构迁移。任务名称一级仍为原六项，二级选择及自定义值保存到原 `info.subtask`，不创建层级任务；层级任务仍由“添加子任务”的 `parent_id` 建立。
+
 新增 `technical_research_task`：`task_id` UUID 主键，外键指向 `technical_development_task.id`；`info` JSON 非空，保存 `vendor`（厂商，300字）、`subject_name`（模型/Agent名称，300字）、`parameters`（模型参数，10000字）及 `description`（简要说明，30000字）。任务名称限定为“模型研究与测试、模型研究、模型测试、Agent研究与测试、Agent研究、Agent测试”；Agent类别不保留模型参数。创建与编辑仍沿用原任务权限、树锁、版本和审计字段。附加资料与任务在同一事务保存。
 
 原任务表和原编号表不做结构修改。新任务使用 TT-YYMMDD-NNN；子任务/三级任务在母编号后追加 .001；多人分工执行记录继承 TT 编号类型和附加资料。DT 和 TT 各自列表通过 `scope=development|research` 隔离（`all`用于聊天跨任务选择），禁止跨模块拖动或互换层级。原编号表的 `number_date/sequence` 用作两类任务共同的插入序号，TT、DT业务流水分别分配，避免编号回收导致唯一约束冲突。
@@ -3588,3 +3594,24 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 按结算单元发送的需求在原项目快照中增加 `settlement_unit`：项目大类、客户、单元 ID、原项目 ID 清单及金额。需求金额、通知查看和附件登记均核对该范围；原单据范围或金额发生变化时拒绝沿用旧需求登记。以上字段仅扩展既有 JSON，不要求结构迁移。
 
 批量请求的 `unit_refs` 最多 100 个，兼容原 `unit_ref`。每个结算单元在需求快照中使用由项目大类和单元 ID 派生的稳定 UUID，`anchor_id` 保留原项目 ID；同一原项目拆到不同单据时不复用发票身份，接收与附件登记按独立单元进行。
+
+### 客户跟进（client_follow_up）
+
+- id UUID 主键，同时用作单次新增重试标识；client_id 外键关联客户，删除客户时级联删除。
+- content TEXT 保存跟进情况，最多10000字；followed_on DATE 保存仅年月日的业务日期；followed_by VARCHAR(100) 保存可修正的跟进人姓名。
+- 日期默认UTC+8当天，跟进人默认当前登录人。created_by/created_by_name/created_at 保存真实录入人和带时区的系统时间，与业务跟进人独立。
+- 索引 ix_client_follow_up_client_date 按客户、跟进日期及录入时间查询。接口 /clients/{client_id}/follow-ups 支持分页与新增，权限分别为clients:read和clients:write。
+- 初始化脚本 tools/apply_client_followups_migration.py，仅创建新表及必要索引外键，启动不自动迁移。
+
+### 客户跟进行动
+
+- client_follow_up_action 保存行动id、action_date（默认UTC+8当天）、登记人快照和created_at。
+- client_follow_up_action_item 保存行动内客户唯一关联、客户情况说明customer_description、跟进说明content、可修正的followed_on日期及followed_by姓名、revision版本。follow_up_id关联客户档案跟进记录，首次保存非空跟进说明时创建，后续修改保持同步。
+- client_follow_up_action_history 保存每次加入/修改的before/after JSON、实际actor_id/actor_name及UTC+8时间created_at。跟进日期/人员的业务修正不改变实际修改人和时间。
+- action_id+client_id唯一约束防止重复加入；行更新使用锁与revision，旧版本冲突返回409；重复保存相同内容不产生额外历史。
+- 客户管理主页面的客户跟进页调用 /clients/follow-up-actions，初始化脚本 tools/apply_client_followup_actions_migration.py仅创建上述三张表和必要约束、索引。
+
+- 行动负责人字段 responsible_id/responsible_name 默认当前登录人，可从公司全员名单修正；revision用于负责人变更的并发控制。
+- 客户行动行 planned_contact_id/planned_contact_name 保存“预定联系人”的人员ID和姓名快照，支持选取全公司未删除人员、清空与留痕。
+- client_follow_up_action_history.action_id 关联行动自身的新增/负责人变更，item_id关联客户行的修改，两种历史独立查询。
+- 客户档案「客户跟进」直接联合查询该客户的行动名单及独立登记记录：加入行动即展示（允许尚未填写说明），行动日期、负责人、预定联系人、客户情况和跟进情况读取原行动数据。已有 follow_up_id 同步副本从独立登记列表排除，避免重复；联合结果统一排序、分页和计数，不新增冗余关联或回填历史数据。
