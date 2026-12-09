@@ -19,7 +19,6 @@ PROJECT_STATUSES = {
     "offer_negotiation": "Offer谈判阶段",
     "pending_onboard": "候选人待入职",
     "probation": "已入职保用期",
-    "full_time_dispatch": "全职外派",
     "cancelled": "项目取消",
     "closed": "项目结案",
 }

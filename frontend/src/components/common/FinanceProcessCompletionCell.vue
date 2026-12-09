@@ -10,7 +10,7 @@ import {computed} from 'vue'
 import FinanceProcessWorkloadEditor from './FinanceProcessWorkloadEditor.vue'
 const props=defineProps({row:{type:Object,required:true},field:{type:String,required:true},module:{type:String,default:'translation'}})
 const emit=defineEmits(['price'])
-const label=computed(()=>({workload:'工作量',price:'单价',direction:'翻译方向',quotation:'报价单需求',statementRequirement:'对账单需求',tax:'含税设置'})[props.field])
+const label=computed(()=>({workload:props.module==='recruitment'?'人数':'工作量',price:'单价',direction:'翻译方向',quotation:'报价单需求',statementRequirement:'对账单需求',tax:'含税设置'})[props.field])
 const missing=computed(()=>props.row.missingChildren?.[props.field]||[])
 const isFilled=computed(()=>props.field==='direction'?props.row.directionFilled:['quotation','statementRequirement','tax'].includes(props.field)?props.row.requirements?.[props.field]:props.row.completion?.[props.field])
 const display=computed(()=>!isFilled.value?'未填写':props.field==='quotation'?(props.row.quotation_required?'需报价单':'无需报价单'):props.field==='statementRequirement'?(props.row.statement_requirement?'需对账单':'无需对账单'):props.field==='tax'?({incl_tax:'含税',excl_tax:'不含税'}[props.row.tax_mode]||'已填写'):'已填写')

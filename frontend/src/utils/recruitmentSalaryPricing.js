@@ -14,7 +14,7 @@ export function initializeSalaryGroups(model){
     Object.assign(row,{salary_group:true,salary_period:period,salary_basis:basis==null?undefined:Number(basis),salary_multiplier:multiplier==null?undefined:Number(multiplier)})
   }
 }
-export function salaryQuote(model){return (model.rates||[]).map((row,index)=>`${model.rates.length>1?'薪资类型'+(index+1)+'：':''}${salaryDescription(row,model)}`).join('；')||'未填写'}
+export function salaryQuote(model){return (model.rates||[]).map((row,index)=>`${model.rates.length>1?'薪资类型'+(index+1)+'：':''}${salaryDescription(row,model)}`).join('；')||(model.salary_pricing&&model.salary_multiplier!=null?salaryDescription({},{...model,salary_basis:undefined}):'未填写')}
 
 export function candidateSalaryGroups(model,people){
   if(!model.salary_pricing||!people?.length)return model.rates

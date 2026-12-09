@@ -53,6 +53,7 @@ def test_annotation_customer_price_and_finance_save_are_bidirectional(environmen
     from annotation_schemas import ANNOTATION_PROJECT_TYPE_LABELS
     db,(user,*_)=environment
     client,project,_=seed(db)
+    project.project_types=['audio_annotation']
     row=project.price_items[0];row.project_type='audio_annotation';row.unit='分钟';db.commit()
     create_rate(client.id,RateInput(project_type='audio_annotation',amount='.4',unit='minute',tax_prices={'unit_price_incl_tax':'.5'}),db,user)
     payload=business.record(db,'annotation',project.id).payload

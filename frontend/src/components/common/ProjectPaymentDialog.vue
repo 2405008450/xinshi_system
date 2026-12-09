@@ -159,7 +159,7 @@
               <div v-if="activeTab==='invoice'" class="invoice-row-actions">
                 <template v-if="!mergedOrderNumbers.length">
                   <span v-if="hasFixedInvoice && inlineInvoice?.orderId===row.id" aria-current="true">当前发票</span>
-                  <el-button v-else link type="primary" :aria-expanded="inlineInvoice?.orderId===row.id" :class="{'invoice-action-muted':invoiceActionMuted(row.invoiceRequired===false?'not_required':row.invoiceStatus)}"
+                  <el-button v-else link type="primary" :aria-expanded="inlineInvoice?.orderId===row.id" :disabled="invoiceActionDisabled(row.invoiceRequired===false?'not_required':row.invoiceStatus,inlineInvoice?.orderId===row.id)"
                     @click="toggleInvoice(row)">{{invoiceActionLabel(row.invoiceRequired===false?'not_required':row.invoiceStatus,inlineInvoice?.orderId===row.id)}}</el-button>
                 </template>
                 <el-button v-if="embedded" link type="primary" @click="originalInvoice=invoiceContextFor(row)">查看原发票</el-button>
@@ -204,7 +204,7 @@
 <script setup>
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
-import {invoiceActionLabel,invoiceActionMuted,invoiceTargetInRows} from '@/utils/invoiceActions'
+import {invoiceActionLabel,invoiceActionDisabled,invoiceTargetInRows} from '@/utils/invoiceActions'
 import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import '@/styles/financeLedger.css'
@@ -335,6 +335,7 @@ function openInitialInvoice(){
 }
 function closeInlineInvoice(){inlineInvoice.value=null}
 function toggleInvoice(row){
+  if(invoiceActionDisabled(row.invoiceRequired===false?'not_required':row.invoiceStatus,inlineInvoice.value?.orderId===row.id))return
   beforeClose(async ()=>{
     if(inlineInvoice.value?.orderId===row.id){closeInlineInvoice();return}
     inlineInvoice.value=invoiceContextFor(row)
@@ -688,5 +689,3 @@ usePrimaryManagerRefresh(()=>searchProjects(),()=>props.modelValue)
 :global(.project-payment-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.project-payment-dialog>.el-dialog__header),:global(.project-payment-dialog>.el-dialog__footer){flex:none}:global(.project-payment-dialog>.el-dialog__body){flex:1;min-height:0;overflow:auto}.project-payment-row{padding:14px;border:1px solid var(--el-border-color);border-radius:6px;margin:12px 0}.payment-row-heading{display:flex;justify-content:space-between;margin-bottom:10px}.project-payment-row .el-input-number{width:100%}.payment-summary{margin-bottom:14px}.payment-help{font-size:12px;color:var(--el-text-color-secondary)}
 .payment-overview-search.ledger-search-toolbar{justify-content:flex-start}.payment-overview-search.ledger-search-toolbar :deep(.el-input){width:min(420px,100%)!important}.ledger-toolbar-settings{margin-left:auto}.payment-overview-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.payment-overview .el-pagination{margin-top:10px}.payment-filter-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.payment-filter-bar :deep(.el-form-item){margin-right:0;margin-bottom:8px}.payment-filter-summary{font-size:12px;color:var(--el-text-color-secondary);margin:0 0 8px}.payment-manager-label{font-size:14px;font-weight:400;color:var(--el-text-color-secondary)}.payment-manager-label .el-button{max-width:300px;white-space:normal;height:auto;min-height:30px}.payment-manager-choices{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 </style>
-
-<style scoped>.invoice-action-muted{color:var(--el-text-color-placeholder)!important}</style>

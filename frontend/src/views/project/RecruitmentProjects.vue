@@ -459,20 +459,20 @@ const resourceRequestSource=ref(null)
 const startResourceRequest=row=>{if(!resourceRequestSource.value)resourceRequestSource.value={sourceType:'recruitment',sourceProjectId:row.id}}
 const highlightedProjectId = ref('')
 const statusOptions = [
-  ['pending_setup','新建待立项'],['sourcing','立项启动（寻访阶段）'],['recommending','简历推荐中'],['interviewing','面试进行中'],['offer_negotiation','Offer谈判阶段'],['pending_onboard','候选人待入职'],['probation','已入职保用期'],['full_time_dispatch','全职外派'],['cancelled','项目取消'],['closed','项目结案'],
+  ['pending_setup','新建待立项'],['sourcing','立项启动（寻访阶段）'],['recommending','简历推荐中'],['interviewing','面试进行中'],['offer_negotiation','Offer谈判阶段'],['pending_onboard','候选人待入职'],['probation','已入职保用期'],['cancelled','项目取消'],['closed','项目结案'],
 ].map(([value,label]) => ({ value,label }))
 const candidateStageOptions = [['screening','待筛选'],['recommended','已推荐'],['interviewing','面试中'],['offer','Offer阶段'],['pending_onboard','待入职'],['onboarded','已入职'],['rejected','已淘汰']].map(([value,label]) => ({value,label}))
-const statusLabel = (value) => statusOptions.find((item) => item.value === value)?.label || value || '-'
+const statusLabel = (value) => statusOptions.find((item) => item.value === value)?.label || (value === 'full_time_dispatch' ? '全职外派（历史状态）' : value) || '-'
 const statusType = (value) => ({ pending_setup:'info', sourcing:'primary', recommending:'warning', interviewing:'warning', offer_negotiation:'warning', pending_onboard:'primary', probation:'success', full_time_dispatch:'success', cancelled:'danger', closed:'success' }[value] || 'info')
 const candidateStageLabel = (value) => candidateStageOptions.find((item) => item.value === value)?.label || value || '-'
 
 // 顺序严格对应业务字段清单；序号、操作是结构列，不参与字段设置。
 const tableColumns = [
   {key:'orderNo',label:'订单号',width:PROJECT_LIST_COLUMN_WIDTHS.orderNo,tooltip:false,clickHint:'点击订单号查看项目详情'},
+  {key:'projectSubtype',label:'项目子类型',width:130},
   {key:'projectName',label:'项目名称',minWidth:PROJECT_LIST_COLUMN_WIDTHS.projectName,tooltip:false,clickHint:'点击项目名称查看项目进度'},
   {key:'jobDescription',label:'职位描述',minWidth:PROJECT_LIST_COLUMN_WIDTHS.longText,tooltip:false,clickHint:'点击职位描述查看完整内容'},
   {key:'positionTitle',label:'职位名称/类型',width:118},
-  {key:'projectSubtype',label:'项目子类型',width:130},
   {key:'headcount',label:'招聘人数',width:PROJECT_LIST_COLUMN_WIDTHS.shortCount},
   {key:'clientManagerName',label:'现客户经理',width:PROJECT_LIST_COLUMN_WIDTHS.personName},
   {key:'projectStatus',label:'项目状态',width:PROJECT_LIST_COLUMN_WIDTHS.projectStatus},
@@ -502,7 +502,7 @@ const tableColumns = [
   {key:'updatedAt',label:'更新时间',width:PROJECT_LIST_COLUMN_WIDTHS.dateTime},
 ]
 const defaultColumnKeys = [
-  'orderNo','projectName','projectSubtype','jobDescription','headcount','projectStatus','clientShortName','subClientShortName',
+  'orderNo','projectSubtype','projectName','jobDescription','headcount','projectStatus','clientShortName','subClientShortName',
   'languageSummary','targetOnboard','employmentPeriod','workLocation','candidateCount',
 ]
 const dateTimeColumnKeys = new Set(['customerConsultationTime', 'customerConfirmationTime', 'createdAt', 'updatedAt'])

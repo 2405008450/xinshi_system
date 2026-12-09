@@ -98,3 +98,13 @@ test('客户简称仅按客户ID合并，分页从分组中间开始仍显示，
   assert.deepEqual(auditCustomerSpans(rows.slice(1)),[1,2,0,1,1])
   assert.deepEqual(auditCustomerSpans([{customerId:'a'},{customerId:'b'},{customerId:'a'}]),[1,1,1])
 })
+
+
+test('子客户合并只依据当前可见连续行，筛选分页和交错排序不沿用旧跨度',async()=>{
+ const {auditSubClientSpans}=await import('../src/utils/financeAuditRows.js')
+ const rows=[{customerId:'a',subKey:'x',subClientSpan:4},{customerId:'a',subKey:'x',subClientSpan:0},{customerId:'a',subKey:'y',subClientSpan:0},{customerId:'a',subKey:'x',subClientSpan:0},{customerId:'b',subKey:'x',subClientSpan:0}]
+ assert.deepEqual(auditSubClientSpans(rows),[2,0,1,1,1])
+ assert.deepEqual(auditSubClientSpans(rows.slice(1)),[1,1,1,1])
+ assert.deepEqual(auditSubClientSpans([rows[0],rows[2],rows[1]]),[1,1,1])
+ assert.deepEqual(auditSubClientSpans([rows[1],rows[3]]),[2,0])
+})

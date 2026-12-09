@@ -29,7 +29,7 @@
     <template v-for="slotName in Object.keys($slots).filter(name=>!['header','header-meta','default'].includes(name))" #[slotName]="slotProps">
       <slot :name="slotName" v-bind="slotProps" />
     </template>
-    <template #default><InvoiceTaxGuidance v-if="showInvoiceGuidance && modelValue && invoiceNoticeReady" /><slot /><Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport></template>
+    <template #default><InvoiceTaxGuidance v-if="showInvoiceGuidance && invoiceGuidancePlacement === 'body' && modelValue && invoiceNoticeReady" /><slot /><Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport></template>
   </el-dialog>
   <WindowMinibar v-if="modelValue && minimized" :title="minimizedTitle" @restore="restoreMinimized" @close="closeMinimized" />
 </template>
@@ -61,6 +61,7 @@ const props = defineProps({
   defaultMaximized: { type: Boolean, default: false },
   maximizeTarget: { type: String, default: '' },
   invoiceGuidance: { type: Boolean, default: false },
+  invoiceGuidancePlacement: { type: String, default: 'body' },
 })
 
 const emit = defineEmits(['update:modelValue', 'open','opened','close','closed'])

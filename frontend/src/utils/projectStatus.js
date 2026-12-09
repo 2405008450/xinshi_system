@@ -84,7 +84,6 @@ export const PROJECT_STATUS_OPTIONS = {
     { value: 'offer_negotiation', label: 'Offer谈判阶段' },
     { value: 'pending_onboard', label: '候选人待入职' },
     { value: 'probation', label: '已入职保用期' },
-    { value: 'full_time_dispatch', label: '全职外派' },
     { value: 'cancelled', label: '项目取消' },
     { value: 'closed', label: '项目结案' },
   ],
@@ -189,6 +188,7 @@ export function getProjectStatusOptions(projectType) {
 
 export function getProjectStatusLabel(projectType, status) {
   const normalized = normalizeProjectStatus(projectType, status)
+  if (projectType === 'recruitment' && normalized === 'full_time_dispatch') return '全职外派（历史状态）'
   const typed = getProjectStatusOptions(projectType).find((item) => item.value === normalized)
   return typed?.label || LABEL_BY_VALUE[normalized] || status || '-'
 }

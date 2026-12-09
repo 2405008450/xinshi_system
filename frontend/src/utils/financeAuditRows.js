@@ -39,7 +39,7 @@ function project(row){
     wordCountFilled:get(row,'wordCountFilled')!==false,unitPriceFilled:get(row,'unitPriceFilled')!==false,
   }
 }
-export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mode='',issue='',combineUnbilled=true}={}){
+export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mode='',issue='',combineUnbilled=true,module=''}={}){
   const customers=new Map()
   for(const unit of units){
     const kind=get(unit,'ledgerKind')||'project'
@@ -64,7 +64,7 @@ export function buildFinanceAuditRows(units,{months=[],keyword='',statuses=[],mo
     const subKey=subClients.map(row=>row.id).sort().join('|')||(projects.some(row=>!row.subClientId)?'direct':'')
     const needsStatement=kind!=='statement'&&(get(unit,'auditRequiresStatement')||projects.some(row=>row.statementRequired||row.paymentMethod==='special'))
     const type=kind==='statement'?'statement':needsStatement?'unbilled':['monthly','statement','sub_client'].includes(method)?'merged':'project'
-    const entry={id:String(unit.id),customerId,customerName:customer.name,subClients,subKey,type,projects,unit,units:[unit],statusRow,
+    const entry={module:module||get(unit,'module')||'',id:String(unit.id),customerId,customerName:customer.name,subClients,subKey,type,projects,unit,units:[unit],statusRow,
       methods:[...new Set(projects.map(row=>row.paymentMethod))],pricingModes:[...new Set(projects.map(row=>row.pricingMode))],
       label:get(unit,'ledgerLabel')||get(unit,'name')||projects[0].projectName,
       amounts:get(unit,'ledgerAmounts')||get(unit,'billingTotals')||{},
@@ -115,19 +115,31 @@ export function auditCustomerSpans(rows){
   return spans
 }
 
+// 筛选、排序和分页后仅合并当前页连续的同客户、同子客户组合。
+export function auditSubClientSpans(rows){
+  const spans=rows.map(()=>1)
+  let start=0
+  rows.forEach((row,index)=>{
+    const previous=rows[index-1]
+    if(previous&&row.customerId&&row.customerId===previous.customerId&&row.subKey===previous.subKey){spans[start]++;spans[index]=0}
+    else start=index
+  })
+  return spans
+}
+
 export function auditFieldValue(row,key){
   const money=value=>Object.entries(value||{}).map(([currency,amount])=>`${currency} ${amount}`).join(' / ')
-  const pricing={fixed:'固定收费',metric:'按工作量',workload:'按工作量',aggregate:'子订单汇总'}
+  const pricing={fixed:'固定收费',metric:row.module==='recruitment'?'按人数':'按工作量',workload:row.module==='recruitment'?'按人数':'按工作量',aggregate:'子订单汇总'}
   if(key==='followupCount')return row.followupKnown?row.followup?.count||0:''
   if(key==='followupPeople')return (row.followup?.people||[]).map(person=>`${person.person_name} ${person.count} 次`).join('、')
   return {customer:row.customerName,subClient:row.subClients.map(item=>item.name).join('、'),
-    pricing:row.methods.map(mode=>settlementModeLabels[mode]||mode).join('／')+' · '+row.pricingModes.map(mode=>pricing[mode]||mode).join('／'),
+    pricing:row.pricingModes.map(mode=>pricing[mode]||mode).join('／')+' · '+row.methods.map(mode=>settlementModeLabels[mode]||mode).join('／'),
     settlement:[row.label,...row.projects.map(project=>project.projectName)].join(' '),
     amount:[row.amounts,row.excl,row.incl].map(money).join(' '),received:money(row.received),difference:money(row.difference),
     paymentStatus:row.statusLabel||get(row.unit,'ledgerPaymentLabel')||paymentStatusLabels[ledgerPaymentState(row.statusRow)]||'',
     manager:[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]))].filter(Boolean).join('、'),
     period:row.projects.map(project=>{const period=project.secondBillingPeriod||project.firstBillingPeriod;return period?.month?`${period.month} ${period.number?'第'+period.number+'期':'未分账期'}`:''}).join('、'),
-    filled:`工作量：${row.projects.every(project=>project.wordCountFilled)?'已填':'未填'} 单价：${row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}`,
+    filled:`${row.module==='recruitment'?'人数':'工作量'}：${row.projects.every(project=>project.wordCountFilled)?'已填':'未填'} 单价：${row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}`,
     notes:auditNoteRows(row).map(item=>financeNoteValue(item,'internal')+' '+financeNoteValue(item,'customer')).join(' '),
     rebate:get(row.unit,'ledgerRebate')?.rate||'',invoice:get(row.unit,'invoiceStatus')||'',profit:'待开发',
   }[key]??''

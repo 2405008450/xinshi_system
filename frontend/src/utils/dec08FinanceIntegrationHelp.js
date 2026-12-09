@@ -7,10 +7,10 @@ const four=(name,caption)=>modules.map((module,index)=>shot(`${name}-${module}`,
 export const dec08FinanceIntegrationHelp=[
  financeManagerLoadingHelp,
  {id:'dec08-finance-table-layout',group:'财务主表',title:'新版财务主表：字段顺序、客户单据与订单详情',paragraphs:[
-  '四类财务主表将客户简称及客户经理／项目登记经理提前到订单号之后，随后显示项目名称、状态、语言方向、计价方式、结算模式、客户单据或单据需求、账单月份、客户单价、工作量统计、总价／项目金额、内部／客户说明、付款和操作。标注另保留客户单价（项目管理）作为报价来源。字段设置可恢复默认字段组合；已自行选择的栏目仍保留。',
+  '四类财务主表将客户简称及客户经理／项目登记经理提前到订单号之后，随后显示项目名称、状态、语言方向、计价方式、结算模式、客户单据、账单月份、客户单价、工作量统计、总价／项目金额、内部／客户说明、付款和操作。标注另保留客户单价（初步）作为报价来源。字段设置可恢复默认字段组合；已自行选择的栏目仍保留。',
   '口译、标注、招聘点击蓝色订单号打开详情小窗；不再需要独立的查看详情列。小窗内可核对两种经理、语言方向、单据需求、金额及付款，长内容在小窗内滚动。序号跨页连续。',
   '招聘语言方向读取项目管理登记的外语／翻译方向，可同时显示单语种和翻译方向。招聘不再保留客户单价（项目管理）列，财务收费在客户单价列维护，工作量统计以人数展示。',
-  '口译客户单据采用与笔译相同的报价单、对账单需求勾选和发票口径选择；修改后保存到对应项目收费记录。是否需要单据与是否已经生成、开具单据是不同信息。',
+  '口译、标注、招聘客户单据采用与笔译相同的报价单、对账单需求勾选和发票口径选择；修改后保存到对应项目收费记录。是否需要单据与是否已经生成、开具单据是不同信息。',
   '内部／客户说明保留文字及截图、文件入口；粘贴截图的操作提示默认折叠。笔译只有一个翻译方向时，不再在客户单价上方重复显示方向标题；多个方向仍分别显示。',
  ],images:[shot('latest-translation-columns','笔译主表前部字段'),shot('latest-translation-columns-right','笔译客户单价、工作量与金额'),shot('latest-interpretation-columns','口译主表新顺序'),shot('latest-interpretation-order-detail','点击口译订单号查看详情'),shot('latest-interpretation-documents','口译客户单据直接填写'),shot('annotation-finance-columns','标注主表新顺序及报价来源'),shot('annotation-finance-order-detail','标注订单详情'),shot('recruitment-finance-columns','招聘语言方向及人数列'),shot('recruitment-finance-order-detail','招聘订单号详情')]},
  {id:'dec08-finance-inline-prices',group:'价格与付款',title:'标注、招聘直接在主表维护客户单价与工作量',steps:[
