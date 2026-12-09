@@ -3524,7 +3524,7 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 2026-12-09 技术进度测试快照：新增 `technical_progress_test_details`，`progress_id` UUID主键及外键指向 `technical_development_progress.id`，`rows` JSON非空数组。每项保存 `model_name`（300字）、`vendor`（300字）、`parameters`（10000字）、`description`（30000字）、`test_project`（1000字）和 `performance`（受控Tiptap富文本JSON，可空）。每次更新最多100项、总计1MB；复用原进度记录的作者和UTC+8时间。测试情况与进度同一事务追加保存，历史读取快照，不随模型资料调整而改变。沿用原技术任务权限；附件及截图复用已有任务附件和统一编辑器存储。幂等创建脚本：`tools/apply_technical_progress_tests_migration.py`，只创建新表及必要约束，不更改已有表；启动自动迁移继续关闭。
 
-2026-12-09：`info.task_type`（300字）记录所属的六种模型／Agent任务类型，子任务、三级任务的 `name` 可自定义，`parent_id` 及编号继续表示真实层级；自定义子任务继承类型，以免名称改为“笔译”等后误判模型或Agent。`info.subtask` 在一级任务中表示建议的二级名称，在二级任务中表示建议的三级名称；添加下一层任务时带入名称，仍需保存才创建实际任务，不因下拉输入自动创建记录。旧记录按原任务名称或上级类型兼容解析。沿用JSON，无需结构迁移。
+2026-12-09：`info.task_type`（300字）记录所属的六种模型／Agent任务类型，子任务、三级任务的 `name` 可自定义，`parent_id` 及编号继续表示真实层级；自定义子任务继承类型，以免名称改为“笔译”等后误判模型或Agent。名称级联的一级是模型／Agent研究类型，二级保存在 `info.subtask`，三级在新增子任务时作为该记录的 `name` 保存；子任务同时保留一级 `task_type` 和二级 `subtask`。名称分类与 `parent_id` 表示的实际任务树层级独立，仍需保存才创建实际任务，不因下拉输入自动创建记录。旧记录按原任务名称或上级类型兼容解析。沿用JSON，无需结构迁移。
 
 2026-12-09：`info.models` 可空数组，每项包含 `vendor`（300字）、`subject_name`（300字）、`parameters`（10000字）、`description`（30000字），最多100项；未提供/null保留历史单模型语义，空数组明确表示移除全部模型。保存数组时将第一项同步到原四个字段，供原列表、会话与详情兼容展示；Agent数组的参数清空。沿用既有JSON字段，无需结构迁移。任务名称一级仍为原六项，二级选择及自定义值保存到原 `info.subtask`，不创建层级任务；层级任务仍由“添加子任务”的 `parent_id` 建立。
 

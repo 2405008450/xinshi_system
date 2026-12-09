@@ -71,18 +71,15 @@
       <el-pagination :current-page="page" :page-size="pageSize" :page-sizes="[10, 20, 50]" :total="tree.length" :disabled="deleting || moving" layout="total, sizes, prev, pager, next" @update:current-page="changePage" @update:page-size="changePageSize" />
     </div>
 
-    <DraggableFormDialog v-model="editorVisible" :title="editorTitle" class="technical-task-dialog" :width="editing && researchMode && !otherResearchMode ? 'min(1600px, calc(100vw - 32px))' : 'min(960px, calc(100vw - 32px))'" top="5vh" append-to-body :before-close="closeEditor" :close-on-click-modal="false" @closed="props.dialogOnly && emit('close')">
+    <DraggableFormDialog ref="taskEditorDialog" v-model="editorVisible" :title="editorTitle" class="technical-task-dialog" :class="{'research-editor-compact':researchMode && !otherResearchMode && editing && (researchDraft.models?.length || 0)<2}" :width="editing && researchMode && !otherResearchMode ? modelWindowWidth(researchDraft.models?.length || 0) : 'min(960px, calc(100vw - 32px))'" top="5vh" append-to-body :before-close="closeEditor" :close-on-click-modal="false" @closed="props.dialogOnly && emit('close')">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editorTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editorBody">
-        <AppForm :number-scope="researchMode ? undefined : form.parent_id ? 'technical_subtask' : 'technical_task'" number-field="task_no" :number-active="!researchMode && editorVisible && !editing" :number-parent="form.parent_id || undefined" ref="editorForm" :model="form" :rules="rules" label-position="top" class="task-form">
+        <AppForm :saved-sync-enabled="false" :number-scope="researchMode ? undefined : form.parent_id ? 'technical_subtask' : 'technical_task'" number-field="task_no" :number-active="!researchMode && editorVisible && !editing" :number-parent="form.parent_id || undefined" ref="editorForm" :model="form" :rules="rules" label-position="top" class="task-form">
           <el-form-item label="任务编号" class="full"><ReadonlyField :model-value="editing?.task_no || (researchMode ? '保存后自动生成 TT 编号' : form.task_no)" source="auto" placeholder="正在占用编号" /></el-form-item>
-          <div v-if="researchMode && !otherResearchMode" class="research-name-levels full">
-            <el-form-item label="任务名称" prop="name"><el-select v-model="form.name" :filterable="researchChildName" :allow-create="researchChildName" default-first-option :placeholder="researchChildName ? '选择或输入自定义任务名称' : '选择模型／Agent任务类型'"><el-option v-for="name in researchNameOptions" :key="name" :label="name" :value="name" /></el-select></el-form-item>
-            <el-form-item v-if="editorTaskLevel < 3" :label="researchChildName ? '三级任务名称' : '子任务类型（二级）'" prop="research.subtask"><el-select v-model="researchDraft.subtask" filterable allow-create default-first-option clearable placeholder="选择或输入自定义子任务类型"><el-option v-for="item in researchSubtasks" :key="item" :value="item" :label="item" /></el-select></el-form-item>
-          </div>
+          <el-form-item v-if="researchMode && !otherResearchMode" label="任务名称" prop="name" class="full" data-dialog-field-search-aliases="一级任务 二级任务 三级任务"><ResearchTaskNamePicker :model-value="researchTaskPath" :primary="researchNames" :paths="researchTaskPaths" :fields="form.parent_id ? ['research.task_type','research.subtask','name'] : ['name','research.subtask']" :minimum-depth="form.parent_id ? 3 : 1" :max-depth="form.parent_id ? 3 : 2" :disabled="saving" @update:model-value="setResearchTaskPath" /></el-form-item>
           <section v-if="editing && researchMode && !otherResearchMode" class="full research-models-editor">
-            <div class="research-models-toolbar"><el-button @click="addResearchModel">新增{{ researchLabel }}</el-button><el-button v-if="researchDraft.models.length > 5" @click="moreModelsVisible = true">更多{{ researchLabel }}（{{ researchDraft.models.length - 5 }}）</el-button></div>
-            <ResearchModelCards :items="researchDraft.models.slice(0, 5)" :label="researchLabel" @remove="removeResearchModel" />
+            <div class="research-models-toolbar"><el-button @click="addResearchModel">新增{{ researchLabel }}</el-button></div>
+            <ResearchModelCards :items="researchDraft.models || []" :label="researchLabel" @remove="removeResearchModel" />
           </section>
           <el-form-item v-if="!researchMode || otherResearchMode" :label="sourceBaseName ? '开发任务' : '任务名称'" prop="name" class="full"><template v-if="sourceBaseName"><ReadonlyField :model-value="sourceBaseName" source="auto" /><el-input v-model="sourceSuffix" maxlength="80" show-word-limit placeholder="可在项目名称后补充内容，最多80字" aria-label="任务名称补充内容" /></template><el-input v-else v-model="form.name" maxlength="300" show-word-limit /></el-form-item>
           <el-form-item v-if="!researchMode" label="上级任务" prop="parent_id" class="full"><el-select v-model="form.parent_id" clearable filterable placeholder="一级任务（无上级）" :disabled="!!editing"><el-option v-for="option in parentOptions" :key="option.id" :value="option.id" :label="option.name" /></el-select><small v-if="editing">调整层级请使用列表拖拽，或下方“调整层级”。</small></el-form-item>
@@ -104,12 +101,6 @@
       </div>
       <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" />
       <template #footer><el-button :disabled="saving" @click="editorVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTask">保存</el-button></template>
-    </DraggableFormDialog>
-
-    <DraggableFormDialog v-if="editorVisible" v-model="moreModelsVisible" :title="'更多' + researchLabel" class="technical-task-dialog" width="min(1600px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false">
-      <template #header><DialogFieldSearchHeader ref="moreFieldSearchRef" v-model="moreFieldSearchKeyword" :title="'更多' + researchLabel" :fetch-suggestions="fetchMoreFieldSuggestions" @select="locateMoreField" @clear="clearMoreFieldSearch" /></template>
-      <div ref="moreModelsBody"><p>第6个及以后的{{ researchLabel }}，填写后请返回主编辑窗口保存任务。</p><el-button @click="addResearchModel">新增{{ researchLabel }}</el-button><AppForm :model="form" label-position="top"><ResearchModelCards :items="researchDraft.models.slice(5)" :offset="5" :label="researchLabel" @remove="removeResearchModel" /></AppForm></div>
-      <template #footer><el-button type="primary" @click="moreModelsVisible = false">完成并返回</el-button></template>
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="activityVisible" :class="{ 'task-progress-tall-dialog': props.progressMode }" @closed="props.dialogOnly&&props.progressMode&&emit('close')" :title="activityMode === 'progress' ? '具体任务与进度' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
@@ -187,6 +178,10 @@ import ProjectListRowActions from '@/components/common/ProjectListRowActions.vue
 import TaskProgressSections from './TaskProgressSections.vue'
 import TaskProgressTaskPicker from './TaskProgressTaskPicker.vue'
 import ResearchModelCards from './ResearchModelCards.vue'
+import ResearchTaskNamePicker from './ResearchTaskNamePicker.vue'
+import {beginUnsavedModel,pauseUnsavedModel,forgetUnsavedModel,acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
+import {manageSavedModelSync} from '@/utils/savedDataRegistry'
+import {getRawErrorDetail,safeUserMessage} from '@/utils/errorMessages'
 import ProgressTestTable from './ProgressTestTable.vue'
 import TechnicalTaskFiles from '@/components/common/TechnicalTaskFiles.vue'
 import BatchDeleteToolbar from '@/components/common/BatchDeleteToolbar.vue'
@@ -220,7 +215,6 @@ const researchLabel=computed(()=>(researchChildName.value ? researchDraft.value.
 const editorTaskLevel=computed(()=>editing.value?.level || (form.parent_id ? (rows.value.find(row=>row.id===form.parent_id)?.level || 1)+1 : 1))
 const researchChildName=computed(()=>!!form.parent_id || (!!editing.value?.research?.task_type && !researchNames.includes(editing.value.name)))
 const editorTitle=computed(()=>(editing.value?'编辑':'新增')+moduleTitle+(form.parent_id?'子任务':'任务'))
-const researchNameOptions=computed(()=>researchChildName.value ? [...new Set([...(editorTaskLevel.value===2?['不可编辑处理','PPT处理等子任务','笔译','口译']:[]),...rows.value.filter(row=>row.level===editorTaskLevel.value).map(row=>row.name),rows.value.find(row=>row.id===form.parent_id)?.research?.subtask,form.name].filter(Boolean))] : researchNames)
 
 function taskActions(row) {
   return [
@@ -401,18 +395,50 @@ onMounted(async () => {
   }openEditor(props.initialTask); if(!props.initialTask)form.content = props.initialContent; return }
   try { await loadPeople() } catch (e) { error.value = message(e, '人员目录加载失败') }
 })
-onBeforeUnmount(() => { alive = false; sequence++; controller?.abort(); clearTimeout(timer); clearTimeout(columnTimer) })
+onBeforeUnmount(() => { forgetUnsavedModel(form);saveController?.abort();alive = false; sequence++; controller?.abort(); clearTimeout(timer); clearTimeout(columnTimer) })
 
 const editorVisible = ref(false), editing = ref(null), editorForm = ref(null), editorBody = ref(null), saving = ref(false), saveError = ref('')
+let editingRevision=null
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, clearFieldSearch } = useDialogFieldSearch(editorBody)
 const form = reactive({ name: '', parent_id: null, content: '', arranger_id: '', executor_id: '', due_at: '', adjustment: '', notes: '', research:{vendor:'',subject_name:'',parameters:'',description:'',subtask:'',test_environment:'',test_notes:'',task_type:'',models:[]} })
-const moreModelsVisible=ref(false)
-const moreModelsBody=ref(null)
-const {fieldSearchRef:moreFieldSearchRef,fieldSearchKeyword:moreFieldSearchKeyword,fetchFieldSuggestions:fetchMoreFieldSuggestions,locateDialogField:locateMoreField,clearFieldSearch:clearMoreFieldSearch}=useDialogFieldSearch(moreModelsBody)
+const taskEditorDialog=ref(null)
+function modelWindowWidth(count){return `min(${440+280*Math.max(0,Math.min(5,count)-1)}px, calc(100vw - 32px))`}
+manageSavedModelSync(form)
+function ensureResearchDraft(){
+ if(!form.research || typeof form.research!=='object')form.research={}
+ const info=form.research
+ for(const key of ['vendor','subject_name','parameters','description','subtask','test_environment','test_notes','task_type'])if(typeof info[key]!=='string')info[key]=String(info[key]??'')
+ if(!Array.isArray(info.models))info.models=['vendor','subject_name','parameters','description'].some(key=>info[key])?[Object.fromEntries(['vendor','subject_name','parameters','description'].map(key=>[key,info[key]]))]:[]
+ delete info.task_path
+}
+watch(()=>form.research,ensureResearchDraft,{flush:'sync'})
+watch(editorVisible,visible=>{if(!visible)pauseUnsavedModel(form)})
+watch(()=>researchDraft.value.models?.length,()=>{if(editorVisible.value && !editorBody.value?.closest('.el-dialog')?.classList.contains('is-maximized'))taskEditorDialog.value?.resetPosition?.()})
+watch(()=>form.executor_id,id=>{if(!allocationEditorVisible.value && selectedExecutorIds.value.length<2)selectedExecutorIds.value=id?[id]:[]})
+watch(()=>[form.name,form.executor_id],([name,executor])=>{if(name?.trim() && executor && saveError.value.startsWith('请补充填写'))saveError.value=''})
+function rowResearchPath(row){
+ const info=row.research||{},parent=rows.value.find(item=>item.id===row.parent_id)
+ const type=info.task_type || (researchNames.includes(row.name)?row.name:parent?.research?.task_type||parent?.name||researchNames[0])
+ return row.parent_id?[type,parent?.research?.subtask||info.subtask||'',row.name].filter(Boolean):[row.name,info.subtask].filter(Boolean)
+}
+const researchTaskPath=computed(()=>{
+ const info=researchDraft.value,parent=rows.value.find(row=>row.id===form.parent_id)
+ if(!form.parent_id)return [form.name,info.subtask].filter(Boolean)
+ return [info.task_type||parent?.research?.task_type||parent?.name||researchNames[0],info.subtask||parent?.research?.subtask||'',form.name].filter(Boolean)
+})
+const researchTaskPaths=computed(()=>[
+ ...researchNames.flatMap(type=>['不可编辑处理','PPT处理等子任务','笔译','口译'].map(name=>[type,name])),
+ ...rows.value.filter(row=>row.research?.category!=='other').map(rowResearchPath)
+])
+function setResearchTaskPath(path){
+ ensureResearchDraft()
+ if(!form.parent_id){form.name=path[0]||'';researchDraft.value.subtask=path[1]||''}
+ else {researchDraft.value.task_type=path[0]||'';researchDraft.value.subtask=path[1]||'';form.name=path[2]||''}
+ void editorForm.value?.validateField('name')?.catch(()=>{})
+}
 function addResearchModel(){
   if(researchDraft.value.models.length>=100){ElMessage.warning('最多添加100个模型／Agent');return}
   researchDraft.value.models.push({vendor:'',subject_name:'',parameters:'',description:''})
-  if(researchDraft.value.models.length>5)moreModelsVisible.value=true
 }
 function removeResearchModel(index){researchDraft.value.models.splice(index,1)}
 const requirementContext = ref(null), sourceSuffix = ref('')
@@ -424,7 +450,7 @@ function executorsChanged(ids) {
 function confirmAllocations(items) { allocationDrafts.value = items; selectedExecutorIds.value = items.map(item => item.executor_id); confirmedExecutorIds.value = [...selectedExecutorIds.value]; form.executor_id = selectedExecutorIds.value[0] || ''; allocationEditorVisible.value = false }
 function cancelAllocations() { selectedExecutorIds.value = [...confirmedExecutorIds.value]; form.executor_id = selectedExecutorIds.value[0] || ''; allocationEditorVisible.value = false }
 const sourceBaseName = computed(() => requirementContext.value?.source_name || editing.value?.source?.base_name || '')
-const rules = { name: [{ required: true, whitespace: true, message: '请填写任务名称', trigger: 'blur' }], executor_id: [{ required: true, message: '请选择执行人', trigger: 'change' }] }
+const rules = { name: [{ required: true, whitespace: true, message: '请填写任务名称', trigger: 'blur' }], executor_id: [{ required: true, message: '请选择执行人', trigger: 'change' }],due_at:[{validator:(_,value,done)=>done(!value||businessDateTimeInputValue(value)?undefined:new Error('请重新选择有效的预定完成时间')),trigger:'change'}] }
 const parentOptions = computed(() => rows.value.filter(row => canMoveTask(rows.value, '__new__', row.id) && (!row.parent_id || !rows.value.find(parent => parent.id === row.parent_id)?.parent_id)))
 function historicalOptions(options, key, nameKey) { const row = editing.value; return row && !options.some(person => person.id === row[key]) ? [...options, { id: row[key], name: row[nameKey] + '（原人员）' }] : options }
 const arrangerOptions = computed(() => historicalOptions(people.arrangers, 'arranger_id', 'arranger_name'))
@@ -434,42 +460,61 @@ function openEditor(row = null, parent = null) {
   const research=JSON.parse(JSON.stringify(row?.research||{}))
   if(!Array.isArray(research.models))research.models=['vendor','subject_name','parameters','description'].some(key=>research[key])?[Object.fromEntries(['vendor','subject_name','parameters','description'].map(key=>[key,research[key]||'']))]:[]
   Object.assign(researchDraft.value,{vendor:'',subject_name:'',parameters:'',description:'',subtask:'',test_environment:'',test_notes:'',task_type:'',models:[]},research)
-  if(parent){researchDraft.value.task_type=parent.research?.task_type || parent.name;researchDraft.value.subtask=''}
-  moreModelsVisible.value=false
-  clearMoreFieldSearch()
-  editing.value = row; saveError.value = ''; clearFieldSearch()
-  Object.assign(form, { name: row?.name || (props.researchMode && !props.otherResearchMode ? (parent ? parent.research?.subtask || '' : researchNames[0]) : ''), parent_id: row?.parent_id || parent?.id || null, content: row?.content || '', arranger_id: row?.arranger_id || '', executor_id: row?.executor_id || '', due_at: row?.due_at ? businessDateTimeInputValue(row.due_at) : '', adjustment: row?.adjustment || '', notes: row?.notes || '' })
+  if(parent){researchDraft.value.task_type=parent.research?.task_type || parent.name;researchDraft.value.subtask=parent.research?.subtask || ''}
+  editing.value = row;editingRevision=row?.revision??null; saveError.value = ''; clearFieldSearch()
+  Object.assign(form, { name: row?.name || (props.researchMode && !props.otherResearchMode ? (parent ? '' : researchNames[0]) : ''), parent_id: row?.parent_id || parent?.id || null, content: row?.content || '', arranger_id: row?.arranger_id || '', executor_id: row?.executor_id || '', due_at: row?.due_at ? businessDateTimeInputValue(row.due_at) : '', adjustment: row?.adjustment || '', notes: row?.notes || '' })
   selectedExecutorIds.value = row?.has_allocations ? row.allocations.map(item => item.executor_id) : row?.executor_id ? [row.executor_id] : []
   confirmedExecutorIds.value = [...selectedExecutorIds.value]
   allocationDrafts.value = (row?.allocations || (row ? [row] : [])).map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? businessDateTimeInputValue(item.due_at) : '', completed_on:item.completed_on }))
   editorVisible.value = true; loadPeople().catch(e => { saveError.value = message(e, '人员目录加载失败') })
+  beginUnsavedModel(form,form,{creating:!row,trackAllChanges:true,excludeFields:['task_no'],root:()=>editorBody.value})
 }
 function closeEditor(done) { if (!saving.value) done() }
+let saveController
 async function saveTask() {
-  if (saving.value || !await editorForm.value.validate().catch(() => false)) return
-  saving.value = true; saveError.value = ''
-  const { parent_id, task_no, research, ...fields } = form
-  const payload = { ...fields, arranger_id: fields.arranger_id || null, name: sourceBaseName.value ? sourceBaseName.value + (sourceSuffix.value.trim() ? ' · ' + sourceSuffix.value.trim() : '') : fields.name, due_at: fields.due_at ? fields.due_at.replace(' ', 'T') + '+08:00' : null }
+  if(saving.value)return
+  saving.value=true;saveError.value='';let deadline,expired=false
+  try {
+  ensureResearchDraft()
+  form.executor_id=selectedExecutorIds.value[0]||''
+  if(!await editorForm.value.validate()){saveError.value='请补充填写必填项';return}
+  if(selectedExecutorIds.value.length>1 && allocationDrafts.value.length!==selectedExecutorIds.value.length){saveError.value='请完成并确认每位执行人的分工';allocationEditorVisible.value=true;return}
+  const {parent_id}=form
+  const payload={name:sourceBaseName.value ? sourceBaseName.value+(sourceSuffix.value.trim()?' · '+sourceSuffix.value.trim():'') : form.name,content:form.content,arranger_id:form.arranger_id||null,executor_id:form.executor_id,due_at:form.due_at?businessDateTimeInputValue(form.due_at).replace(' ','T')+'+08:00':null,adjustment:form.adjustment,notes:form.notes}
   if(props.researchMode){
-    payload.research={...researchDraft.value,category:props.otherResearchMode?'other':'research',parameters:researchLabel.value==='模型'?researchDraft.value.parameters:''}
+    payload.research={...Object.fromEntries(['vendor','subject_name','parameters','description','subtask','test_environment','test_notes','task_type'].map(key=>[key,researchDraft.value[key]||''])),category:props.otherResearchMode?'other':'research'}
     if(!props.otherResearchMode){
       payload.research.task_type=researchChildName.value ? researchDraft.value.task_type : form.name
-      payload.research.models=researchDraft.value.models.map(item=>({...item,parameters:researchLabel.value==='模型'?item.parameters:''}))
+      payload.research.models=researchDraft.value.models.map(item=>Object.fromEntries(['vendor','subject_name','parameters','description'].map(key=>[key,key==='parameters'&&researchLabel.value!=='模型'?'':item?.[key]||''])))
       for(const key of ['vendor','subject_name','parameters','description'])payload.research[key]=payload.research.models[0]?.[key]||''
     }else delete payload.research.models
   }
-  if (selectedExecutorIds.value.length > 1 || editing.value?.has_allocations) payload.allocations = allocationDrafts.value.map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? item.due_at.replace(' ', 'T') + '+08:00' : null }))
-  try {
+  if (selectedExecutorIds.value.length > 1 || editing.value?.has_allocations) payload.allocations = allocationDrafts.value.map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? businessDateTimeInputValue(item.due_at).replace(' ', 'T') + '+08:00' : null }))
+    saveController=new AbortController()
+    const requestController=saveController
+    const limit=new Promise((_,reject)=>{deadline=setTimeout(()=>{expired=true;requestController.abort();reject(new Error('保存请求超时'))},selectedExecutorIds.value.length>1?65000:30000)})
     let savedTask
     if (requirementContext.value) {
       const { name, ...sourceFields } = payload
-      savedTask = await saveRequirementTask(requirementContext.value.room_id, { ...sourceFields, source_revision: requirementContext.value.source_revision, task_revision: editing.value?.revision || null, suffix: sourceSuffix.value })
+      savedTask = await Promise.race([saveRequirementTask(requirementContext.value.room_id, { ...sourceFields, source_revision: requirementContext.value.source_revision, task_revision: editingRevision, suffix: sourceSuffix.value }),limit])
       await router.replace({ path: route.path, query: { ...route.query, technicalRoomId: undefined }, hash: route.hash })
     }
-    else if (editing.value) savedTask = await api.updateDevelopmentTask(editing.value.id, { ...payload, revision: editing.value.revision })
-    else savedTask = await api.createDevelopmentTask({ ...payload, parent_id: parent_id || null })
-    editorVisible.value = false; detail.value = null; ElMessage.success('任务已保存'); emit('saved',savedTask); if (!props.dialogOnly) await load()
-  } catch (e) { if (editorForm.value) await editorForm.value.applyServerErrors(e); else saveError.value = message(e, '保存任务失败') } finally { saving.value = false }
+    else if (editing.value) savedTask = await Promise.race([api.updateDevelopmentTask(editing.value.id, { ...payload, revision: editingRevision },{signal:requestController.signal}),limit])
+    else savedTask = await Promise.race([api.createDevelopmentTask({ ...payload, parent_id: parent_id || null },{signal:requestController.signal}),limit])
+    acknowledgeUnsavedModel(form);editorVisible.value = false; detail.value = null; ElMessage.success('任务已保存'); emit('saved',savedTask); if (!props.dialogOnly) void load()
+  } catch(e){
+    if(expired)saveError.value='保存请求超时，结果尚未确认，请刷新核对后再操作，避免重复新增。'
+    else if(e && typeof e==='object' && !e.message && !e.response && !e.detail){saveError.value='请补充填写：'+Object.keys(e).map(key=>({name:'任务名称',executor_id:'执行人',due_at:'预定完成时间'}[key]||'相关字段')).join('、')}
+    else {
+      saveError.value=message(e,'保存任务失败，请稍后重试')
+      const issues=getRawErrorDetail(e)
+      if(Array.isArray(issues))saveError.value=issues.map(issue=>{
+        const path=(issue.loc||[]).filter(part=>part!=='body'),labels={name:'任务名称',executor_id:'执行人',arranger_id:'安排人',content:'具体任务',research:'研究资料',models:'模型资料',vendor:'厂商',subject_name:'模型名称',parameters:'模型参数',description:'简要说明',subtask:'二级任务',task_type:'一级任务',test_environment:'测试环境',test_notes:'测试说明',due_at:'预定完成时间'}
+        return path.map(part=>typeof part==='number'?`第${part+1}项`:labels[part]||String(part)).join('／')+'：'+(issue.type==='extra_forbidden'?'包含不支持的旧版字段，请重新打开窗口后重试':issue.type==='missing'?'请补充填写':safeUserMessage(issue.msg,'请检查填写内容'))
+      }).join('；')
+      if(editorForm.value)await editorForm.value.applyServerErrors(e,{}, {message:saveError.value})
+    }
+  }finally{clearTimeout(deadline);saveController=null;saving.value=false}
 }
 async function openRequirement(roomId) {
   if (!roomId) return
@@ -570,7 +615,7 @@ async function performMove(row, parentId) {
 .task-progress-tall-dialog.el-dialog{height:85vh;max-height:90vh;display:flex;flex-direction:column;overflow:hidden}.task-progress-tall-dialog>.el-dialog__header,.task-progress-tall-dialog>.el-dialog__footer{flex-shrink:0}.task-progress-tall-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}
 </style>
 <style scoped>
-.research-name-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.research-name-levels>.el-form-item{min-width:0}.research-models-toolbar{display:flex;gap:12px;margin-bottom:12px}.task-name-edit.el-button{height:auto;white-space:normal;text-align:left;justify-content:flex-start}.task-name-edit :deep(>span){white-space:normal;overflow-wrap:anywhere}@media(max-width:680px){.research-name-levels{grid-template-columns:1fr}}
+.research-editor-compact .task-form{grid-template-columns:1fr}.research-editor-compact :deep(.dialog-field-search-header){flex-wrap:wrap;gap:10px}.research-editor-compact :deep(.dialog-field-search-header__search){flex-basis:100%;width:100%;max-width:none}.research-name-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.research-name-levels>.el-form-item{min-width:0}.research-models-toolbar{display:flex;gap:12px;margin-bottom:12px}.task-name-edit.el-button{height:auto;white-space:normal;text-align:left;justify-content:flex-start}.task-name-edit :deep(>span){white-space:normal;overflow-wrap:anywhere}@media(max-width:680px){.research-name-levels{grid-template-columns:1fr}}
 .task-content-preview{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer}.task-content-preview:hover{color:var(--el-color-primary)}.task-content-preview:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}
 
 .progress-task-picker{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:16px}.progress-task-picker>.el-select:last-of-type,.progress-task-picker>p{grid-column:1/-1}@media(max-width:680px){.progress-task-picker{grid-template-columns:1fr}}

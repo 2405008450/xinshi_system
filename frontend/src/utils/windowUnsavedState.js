@@ -16,7 +16,7 @@ const emptyInput=value=>value==null||typeof value==='string'&&!value.trim()||Arr
 const sameUnsavedValue=(path,a,b)=>(emptyInput(a)&&emptyInput(b))||sameSavedFieldValue(path,a,b)
 const hasTouched=(entry,path)=>[...entry.touched].some(item=>item==='*'||item===path||item.startsWith(path+'.')||path.startsWith(item+'.'))
 function baselineAtInteraction(entry,path,value){
-  if(hasTouched(entry,path))return
+  if(entry.trackAllChanges||hasTouched(entry,path))return
   const parts=pathParts(path);let target=entry.baseline
   for(const part of parts.slice(0,-1)){if(!target[part]||typeof target[part]!=='object')target[part]={};target=target[part]}
   target[parts.at(-1)]=copy(value)
@@ -40,9 +40,9 @@ function entryFor(model) {
   return entry
 }
 
-export function beginUnsavedModel(model,baseline,{creating=false,root}={}) {
+export function beginUnsavedModel(model,baseline,{creating=false,root,trackAllChanges=false,excludeFields=[]}={}) {
   const entry=entryFor(model);if(!entry)return
-  entry.touched.clear();entry.pendingSnapshot=null;entry.managed=true;entry.active=true;entry.creating=creating;entry.baseline=copy(baseline);entry.root=root;entry.generation++;entry.owner=owner();bump()
+  entry.touched.clear();entry.pendingSnapshot=null;entry.managed=true;entry.trackAllChanges=trackAllChanges;entry.excludeFields=new Set(excludeFields);entry.active=true;entry.creating=creating;entry.baseline=copy(baseline);entry.root=root;entry.generation++;entry.owner=owner();bump()
 }
 export function pauseUnsavedModel(model){const entry=models.get(identity(model));if(entry){entry.active=false;entry.generation++;bump()}}
 export function acknowledgeUnsavedModel(model){const entry=models.get(identity(model));if(entry){entry.baseline=copy(model);entry.touched.clear();entry.pendingSnapshot=null;entry.creating=false;bump()}}
@@ -86,16 +86,16 @@ function differences(entry,fields,root){
   for(const field of fields){
     if(!field.prop||!field.$el)continue
     const path=pathParts(field.prop).join('.'),key=pathParts(path)[0]
-    if(ignored(key))continue
+    if(ignored(key)||entry.excludeFields?.has(key))continue
     if(['rates','overtime'].includes(key)&&sameSavedFieldValue(key,entry.model[key],entry.baseline[key]))continue
     if(['has_overtime','hasOvertime'].includes(key)&&!hasOvertimeContent(entry.model.overtime)&&!hasOvertimeContent(entry.baseline.overtime))continue
     covered.add(key)
-    if(!entry.touched.has('*')&&![...entry.touched].some(item=>item===path||item.startsWith(path+'.')||path.startsWith(item+'.')))continue
+    if(!entry.trackAllChanges&&!entry.touched.has('*')&&![...entry.touched].some(item=>item===path||item.startsWith(path+'.')||path.startsWith(item+'.')))continue
     if(sameUnsavedValue(path,valueAt(entry.model,path),valueAt(entry.baseline,path)))continue
     result.push({entry,path,target:field.$el,label:field.label||field.$el.getAttribute?.('data-dialog-field-search-label')||field.$el.querySelector('.el-form-item__label')?.textContent?.trim()||'未保存字段'})
   }
-  const remaining=Object.keys(entry.model).filter(key=>!ignored(key)&&(!['has_overtime','hasOvertime'].includes(key)||hasOvertimeContent(entry.model.overtime)||hasOvertimeContent(entry.baseline.overtime))&&(!covered.has(key)||entry.touched.has(key)&&!result.some(item=>item.path===key||item.path.startsWith(key+'.')))&&
-    (entry.touched.has('*')||[...entry.touched].some(path=>path===key||path.startsWith(key+'.')))&&!sameUnsavedValue(key,entry.model[key],entry.baseline?.[key]))
+  const remaining=Object.keys(entry.model).filter(key=>!ignored(key)&&!entry.excludeFields?.has(key)&&(!['has_overtime','hasOvertime'].includes(key)||hasOvertimeContent(entry.model.overtime)||hasOvertimeContent(entry.baseline.overtime))&&(!covered.has(key)||entry.touched.has(key)&&!result.some(item=>item.path===key||item.path.startsWith(key+'.')))&&
+    (entry.trackAllChanges||entry.touched.has('*')||[...entry.touched].some(path=>path===key||path.startsWith(key+'.')))&&!sameUnsavedValue(key,entry.model[key],entry.baseline?.[key]))
   // 复合编辑器可能不使用el-form-item，仍保留可定位的分区入口。
   if(remaining.length){
     const section=root.matches('[data-unsaved-section]')?root:root.querySelector('[data-unsaved-section]')||root
@@ -116,7 +116,8 @@ export function windowUnsavedItems(root){
   for(const binding of forms.values()){
     const element=binding.root(),entry=binding.entry
     if(!element?.isConnected||element.closest('.el-dialog')!==root||binding.excluded()||!entry.active||entry.owner!==owner())continue
-    bound.add(entry);result.push(...differences(entry,binding.fields(),element))
+    const virtual=entry.trackAllChanges?[...(element.querySelectorAll?.('[data-unsaved-field]')||[])].map(target=>({prop:target.getAttribute('data-unsaved-field'),label:target.getAttribute('data-unsaved-label'),$el:target})):[]
+    bound.add(entry);result.push(...differences(entry,[...binding.fields(),...virtual],element))
   }
   for(const entry of models.values()){
     if(bound.has(entry)||!entry.managed||!entry.active||entry.owner!==owner())continue

@@ -54,9 +54,14 @@ with sync_playwright() as pw:
     editor=page.get_by_role('dialog',name='新增模型与Agent任务',exact=True)
     def field(label):return editor.locator('.el-form-item').filter(has=page.locator('.el-form-item__label').filter(has_text=re.compile('^'+re.escape(label)+'$')))
     expect(field('任务编号').locator('input')).to_have_value('保存后自动生成 TT 编号')
-    field('任务名称').locator('.el-select').click()
-    options=page.get_by_role('option');expect(options).to_have_count(6)
-    page.get_by_role('option',name='模型研究与测试',exact=True).click()
+    def select_research_path(parts):
+        editor.get_by_role('button',name='选择任务名称',exact=True).click()
+        cascade=page.locator('.research-task-cascade:visible');cascade.get_by_role('button',name=parts[0],exact=True).click()
+        for level,value in enumerate(parts[1:],2):
+            title='二级任务' if level==2 else '三级任务'
+            cascade.get_by_role('textbox',name='自定义'+title,exact=True).fill(value);cascade.get_by_role('button',name='添加'+title,exact=True).click()
+        page.locator('.task-cascade-footer:visible').get_by_role('button',name='确定',exact=True).click()
+    select_research_path(['模型研究与测试'])
     expect(field('模型厂商')).to_have_count(0)
     field('具体任务').locator('textarea').fill('研究推理效果')
     field('反馈后调整').locator('textarea').fill('按测试结果调整')
@@ -64,7 +69,7 @@ with sync_playwright() as pw:
     field('安排人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
     field('预定完成时间').locator('input').fill('2026-12-31 10:00:00');field('预定完成时间').locator('input').press('Tab')
     field('执行人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
-    dirty=page.evaluate("""async()=>{const {windowUnsavedItems}=await import('/src/utils/windowUnsavedState.js');return windowUnsavedItems(document.querySelector('.technical-task-dialog')).map(item=>item.label)}""")
+    dirty=page.evaluate("""async()=>{const {windowUnsavedItems}=await import(performance.getEntriesByType('resource').map(x=>x.name).find(x=>x.includes('/src/utils/windowUnsavedState.js?t='))||'/src/utils/windowUnsavedState.js');return windowUnsavedItems(document.querySelector('.technical-task-dialog')).map(item=>item.label)}""")
     for label in ['具体任务','安排人','执行人','预定完成时间','反馈后调整','备注']:assert label in dirty,(label,dirty)
     editor.get_by_role('button',name='保存',exact=True).click();expect(editor).not_to_be_visible()
     expect(panel.locator('.el-table__body')).to_contain_text('TT-261206-001')
@@ -76,15 +81,12 @@ with sync_playwright() as pw:
     expect(panel.locator('.el-table__body')).not_to_contain_text('DT-261206-001')
     panel.get_by_role('button',name='更多操作',exact=True).first.click();page.get_by_role('menuitem',name='添加子任务',exact=True).click()
     editor=page.get_by_role('dialog',name='新增模型与Agent子任务',exact=True)
-    field('任务名称').locator('input').fill('二级自定义');page.get_by_role('option',name='二级自定义',exact=True).click()
-    field('三级任务名称').locator('.el-select').click()
-    for label in ['不可编辑处理','PPT处理等子任务','笔译','口译']:expect(page.get_by_role('option',name=label,exact=True)).to_be_visible()
-    field('三级任务名称').locator('input').fill('自定义任务');page.get_by_role('option',name='自定义任务',exact=True).click()
+    select_research_path(['模型研究与测试','二级自定义','自定义任务'])
     field('测试环境').locator('textarea').fill('Windows GPU');field('测试说明').locator('textarea').fill('对比测试结果')
     field('执行人').locator('.el-select').click();page.get_by_role('option',name='本人',exact=True).last.click();page.keyboard.press('Escape')
     if '--screenshots' in sys.argv:editor.screenshot(path='frontend/public/help/20261207/research-add-child.png')
     editor.get_by_role('button',name='保存',exact=True).click();expect(editor).not_to_be_visible()
-    assert children['tt-child']['research']['subtask']=='自定义任务' and children['tt-child']['research']['test_environment']=='Windows GPU'
+    assert children['tt-child']['research']['subtask']=='二级自定义' and children['tt-child']['research']['test_environment']=='Windows GPU'
     panel.get_by_role('button',name='更多操作',exact=True).nth(1).click();page.get_by_role('menuitem',name='编辑',exact=True).click()
     editor=page.get_by_role('dialog',name='编辑模型与Agent子任务',exact=True)
     expect(field('测试环境').locator('textarea')).to_have_value('Windows GPU');expect(field('测试说明').locator('textarea')).to_have_value('对比测试结果')
@@ -113,7 +115,7 @@ with sync_playwright() as pw:
     activity.get_by_role('button',name='关闭',exact=True).last.click()
     panel.get_by_role('button',name='更多操作',exact=True).first.click();page.get_by_role('menuitem',name='编辑',exact=True).click()
     editor=page.get_by_role('dialog',name='编辑模型与Agent任务',exact=True);expect(field('模型厂商').locator('input')).to_have_value('模型厂商一');expect(field('模型名称').locator('input')).to_have_value('模型A');expect(field('模型参数').locator('textarea')).to_have_value('32B')
-    field('任务名称').locator('.el-select').click();page.get_by_role('option',name='Agent测试',exact=True).click()
+    select_research_path(['Agent测试'])
     expect(editor.get_by_text('模型参数',exact=True)).to_have_count(0)
     field('Agent厂商').locator('input').fill('Agent厂商');field('Agent名称').locator('input').fill('AgentA');field('Agent简要说明').locator('textarea').fill('Agent说明')
     editor.get_by_role('button',name='保存',exact=True).click();expect(editor).not_to_be_visible();assert saved['research']['parameters']==''

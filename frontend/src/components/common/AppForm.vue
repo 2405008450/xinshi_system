@@ -139,9 +139,9 @@ const resetFields = (...args) => {
   serverError.value = ''
   return innerFormRef.value?.resetFields(...args)
 }
-const applyServerErrors = async (error, aliases = {}) => {
+const applyServerErrors = async (error, aliases = {}, options = {}) => {
   const { matches, message } = resolveServerFieldErrors(error, innerFormRef.value?.fields || [], aliases)
-  serverError.value = message
+  serverError.value = options.message || message
   for (const { field, message: fieldMessage } of matches) {
     field.validateMessage = fieldMessage
     field.validateState = 'error'

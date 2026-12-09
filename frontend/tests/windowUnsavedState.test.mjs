@@ -19,6 +19,20 @@ function setup(){
 test('loading and automatic filling are not unsaved edits',()=>{const f=setup();f.model.name='loaded';f.model.remarks='auto';assert.equal(f.items().length,0)})
 test('editing then reverting uses the loaded value as baseline',()=>{const f=setup();f.model.name='loaded';f.touch('name');f.model.name='edited';assert.equal(f.items().length,1);f.model.name='loaded';assert.equal(f.items().length,0)})
 test('null and empty text do not produce false edits',()=>{const f=setup();f.touch('remarks');f.model.remarks='';assert.equal(f.items().length,0)})
+test('managed forms count restored draft and nested fields from their opening baseline',()=>{
+ const f=setup();f.model.research={test_environment:'',test_notes:''}
+ api.beginUnsavedModel(f.model,f.model,{creating:true,trackAllChanges:true})
+ f.model.name='恢复的任务';f.model.remarks='恢复的备注'
+ assert.equal(f.items().length,2)
+ f.touch('remarks');assert.equal(f.items().length,2)
+ f.model.name='saved';assert.equal(f.items().length,1)
+ api.acknowledgeUnsavedModel(f.model);assert.equal(f.items().length,0)
+})
+test('managed form system numbers are excluded from dirty count',()=>{
+ const f=setup();api.beginUnsavedModel(f.model,f.model,{trackAllChanges:true,excludeFields:['task_no']})
+ f.model.task_no='DT-261209-001';assert.equal(f.items().length,0)
+ f.model.remarks='新增说明';assert.equal(f.items().length,1)
+})
 
 test('opening an empty select and normalizing its empty array is not an edit',()=>{
  const f=setup();f.model.languageIds=undefined;api.beginUnsavedModel(f.model,f.model)
