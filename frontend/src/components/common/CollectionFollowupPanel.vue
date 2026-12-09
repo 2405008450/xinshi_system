@@ -33,6 +33,7 @@
   </section>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {ref as paginationRef} from 'vue'
 const historyPageSize=paginationRef(20)
 
@@ -76,7 +77,7 @@ async function load(){controller?.abort();const request=controller=new AbortCont
 async function loadSummary(){summaryController?.abort();const request=summaryController=new AbortController();summaryKnown.value=false;summary.value={};managerCounts.value=[];error.value='';try{const values={},counts=new Map();for(let i=0;i<clients.value.length;i+=100){const data=await api.get('/finance-collection-followups/summary',{params:{module:props.module,client_ids:clients.value.slice(i,i+100).map(row=>row.id),person_id:filters.person||undefined},paramsSerializer:{indexes:null},signal:request.signal});for(const row of data.items)values[row.client_id]=row;for(const person of data.people){const key=person.person_id||person.person_name;const previous=counts.get(key)||{...person,count:0};previous.count+=person.count;counts.set(key,previous)}}if(!request.signal.aborted){summaryKnown.value=true;summary.value=values;managerCounts.value=[...counts.values()];page.value=1}}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'跟进次数加载失败')}}
 function openHistory(row){selected.value=row;historyPage.value=1;history.value={items:[],total:0};historyVisible.value=true;void loadHistory()}
 async function loadHistory(){historyController?.abort();const request=historyController=new AbortController();historyLoading.value=true;historyError.value='';try{const data=await api.get(`/finance-collection-followups/${selected.value.id}`,{params:{module:props.module,person_id:filters.person||undefined,skip:(historyPage.value-1)*historyPageSize.value,limit:historyPageSize.value},signal:request.signal});if(!request.signal.aborted)history.value=data}catch(e){if(!request.signal.aborted)historyError.value=getLocalizedErrorMessage(e,'跟进过程加载失败')}finally{if(!request.signal.aborted)historyLoading.value=false}}
-function add(row){selected.value=row;Object.assign(form,{person_id:localStorage.getItem('user_id')||'',occurred_at:businessDateTimeInputValue(),content:'',request_id:crypto.randomUUID()});saveError.value='';clearFieldSearch();editVisible.value=true}
+function add(row){selected.value=row;Object.assign(form,{person_id:localStorage.getItem('user_id')||'',occurred_at:businessDateTimeInputValue(),content:'',request_id:createUuid()});saveError.value='';clearFieldSearch();editVisible.value=true}
 async function save(){if(saving.value||!await formRef.value?.validate().catch(()=>false))return;saving.value=true;saveError.value='';try{await api.post(`/finance-collection-followups/${selected.value.id}`,{...form,module:props.module,occurred_at:form.occurred_at.replace(' ','T')+'+08:00'});editVisible.value=false;await loadSummary();if(historyVisible.value)await loadHistory();ElMessage.success('跟进点已保存，次数已更新')}catch(e){saveError.value=getLocalizedErrorMessage(e,'保存跟进点失败')}finally{saving.value=false}}
 getFinanceManagerOptions().then(data=>people.value=data.items||[]).catch(()=>{})
 watch(()=>[props.module,JSON.stringify(props.query)],load,{immediate:true})

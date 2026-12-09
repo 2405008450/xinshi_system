@@ -18,6 +18,7 @@
  </DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {ref,reactive,onBeforeUnmount} from 'vue'
@@ -36,7 +37,7 @@ const rules={day:[{required:true,message:'请选择调整日期'}],shift_code:[{
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const shiftLabel=shift=>shift?`${shift.label} · ${shift.periods?.join(' / ')||'不设固定时间'}`:'未安排有效班次'
 let sequence=0,controller
-async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';data.value={};form.shift_code='';form.client_id=crypto.randomUUID();try{const result=await getTemporaryShift(form.day,{signal:controller.signal});if(seq===sequence){data.value=result;if(!result.ready)error.value='临时调班记录表尚未初始化'}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'读取班次失败'}finally{if(seq===sequence)loading.value=false}}
+async function load(){controller?.abort();controller=new AbortController();const seq=++sequence;loading.value=true;error.value='';data.value={};form.shift_code='';form.client_id=createUuid();try{const result=await getTemporaryShift(form.day,{signal:controller.signal});if(seq===sequence){data.value=result;if(!result.ready)error.value='临时调班记录表尚未初始化'}}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'读取班次失败'}finally{if(seq===sequence)loading.value=false}}
 function open(){form.day=businessDateTimeInputValue(new Date()).slice(0,10);form.reason='';clearFieldSearch();visible.value=true;load()}
 function close(done){if(!saving.value)done()}
 async function submit(){if(saving.value||loading.value||!await formRef.value.validate().catch(()=>false))return;const target=form.shift_code==='__restore__'?'当前正式排班':shiftLabel(data.value.choices.find(row=>row.code===form.shift_code));saving.value=true;error.value='';try{await ElMessageBox.confirm(`${form.day}：${shiftLabel(data.value.current_shift)} → ${target}。确认后立即生效，并重算本日考勤；原始打卡时间保留。`,'确认临时调班',{confirmButtonText:'确认调整',cancelButtonText:'返回核对',type:'warning'});const result=await saveTemporaryShift({client_id:form.client_id,day:form.day,shift_code:form.shift_code==='__restore__'?null:form.shift_code,reason:form.reason,expected_revision:data.value.revision||null});ElMessage.success(result.message);visible.value=false;emit('saved');window.dispatchEvent(new Event('attendance-clock-changed'))}catch(e){if(e!=='cancel'&&e!=='close')error.value=typeof e.detail==='string'?e.detail:'调整未确认成功，请刷新班次后核对'}finally{saving.value=false}}

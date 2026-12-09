@@ -16,6 +16,7 @@
   </section>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {ref as paginationRef} from 'vue'
 const unifiedPageSize=paginationRef(20)
 
@@ -37,7 +38,7 @@ let timer,controller,sequence=0,snapshot=''
 function search(){clearTimeout(timer);page.value=1;void load()}
 function queue(){clearTimeout(timer);if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 async function load(){controller?.abort();const request=controller=new AbortController(),seq=++sequence;loading.value=true;error.value='';try{const data=await api.get('/finance-delegated-invoices',{params:{module:props.module,keyword:filters.keyword,skip:(page.value-1)*unifiedPageSize.value,limit:unifiedPageSize.value},signal:request.signal});if(seq===sequence){items.value=data.items;total.value=data.total}}catch(e){if(!request.signal.aborted)error.value=getLocalizedErrorMessage(e,'代开发票列表加载失败')}finally{if(seq===sequence)loading.value=false}}
-function edit(row){Object.assign(form,row?JSON.parse(JSON.stringify(row)):{id:crypto.randomUUID(),revision:0,module:props.module,buyer:Object.fromEntries(buyerFields.map(field=>[field.key,''])),amount:null,currency:'CNY',service:'',invoice_notes:'',delegation_notes:''});if(row)form.amount=Number(row.amount);snapshot=JSON.stringify(form);saveError.value='';clearFieldSearch();editing.value=true}
+function edit(row){Object.assign(form,row?JSON.parse(JSON.stringify(row)):{id:createUuid(),revision:0,module:props.module,buyer:Object.fromEntries(buyerFields.map(field=>[field.key,''])),amount:null,currency:'CNY',service:'',invoice_notes:'',delegation_notes:''});if(row)form.amount=Number(row.amount);snapshot=JSON.stringify(form);saveError.value='';clearFieldSearch();editing.value=true}
 async function closeEditor(done){if(saving.value)return;if(JSON.stringify(form)!==snapshot){try{await ElMessageBox.confirm('尚有未保存的代开发票资料，确认放弃？','未保存内容',{type:'warning'})}catch{return}}done()}
 async function save(){if(saving.value||!await formRef.value?.validate().catch(()=>false))return;saving.value=true;saveError.value='';try{await api.post('/finance-delegated-invoices',form);editing.value=false;ElMessage.success('代开发票项目已保存');await load()}catch(e){saveError.value=getLocalizedErrorMessage(e,'代开发票保存失败')}finally{saving.value=false}}
 watch(()=>props.module,load,{immediate:true})

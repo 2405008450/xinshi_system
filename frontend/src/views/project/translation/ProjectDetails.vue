@@ -977,6 +977,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
@@ -1180,7 +1181,7 @@ async function loadDeliveryCounts(){if(!form.id){deliveryMailCount.value=0;deliv
 async function onDeliveryMailSent(){await loadDeliveryCounts()}
 const conversationError=ref(''),pendingConversation=ref(null)
 async function sendProjectConversation(projectId){
- if(pendingConversation.value?.projectId!==projectId)pendingConversation.value={projectId,requestKey:crypto.randomUUID(),audience:[...chatAudience.value]}
+ if(pendingConversation.value?.projectId!==projectId)pendingConversation.value={projectId,requestKey:createUuid(),audience:[...chatAudience.value]}
  const attempt=pendingConversation.value
  const result=await deliveryApi.post(`/translation-delivery/${projectId}/chat`,{request_key:attempt.requestKey,extra_audience:attempt.audience},{timeout:120000})
  if(!result.room_id)throw new Error('未收到生成的会话编号，请重试确认发送结果')

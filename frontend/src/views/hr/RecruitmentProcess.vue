@@ -19,6 +19,7 @@
   </el-card>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -58,7 +59,7 @@ async function loadOptions(keyword=''){optionController?.abort();optionControlle
 function queryOptions(value){clearTimeout(optionTimer);optionController?.abort();optionSequence++;if(!value)loadOptions();else optionTimer=setTimeout(()=>loadOptions(value),400)}
 function search(){clearTimeout(timer);pagination.page=1;load()}
 function localTime(value){return value?businessDateTimeInputValue(value).replace(' ','T'):null}
-function edit(row,show=true){linkedSource.value=row||null;target.value=row&&!row.is_placeholder?row:null;Object.assign(form,empty(),row?Object.fromEntries(Object.keys(empty()).map(key=>[key,row[key]??empty()[key]])):{},{id:row?`recruitment-process:${row.id}`:'recruitment-process-new'});form.first_interview_at=localTime(row?.first_interview_at);form.second_interview_at=localTime(row?.second_interview_at);clientId=crypto.randomUUID();saveError.value='';standalone.value=false;visible.value=show;loadOptions();nextTick(()=>formRef.value?.clearValidate())}
+function edit(row,show=true){linkedSource.value=row||null;target.value=row&&!row.is_placeholder?row:null;Object.assign(form,empty(),row?Object.fromEntries(Object.keys(empty()).map(key=>[key,row[key]??empty()[key]])):{},{id:row?`recruitment-process:${row.id}`:'recruitment-process-new'});form.first_interview_at=localTime(row?.first_interview_at);form.second_interview_at=localTime(row?.second_interview_at);clientId=createUuid();saveError.value='';standalone.value=false;visible.value=show;loadOptions();nextTick(()=>formRef.value?.clearValidate())}
 function close(done){if(!saving.value)done()}
 function openApplicant(){standalone.value=false;copyCandidate()}
 function copyCandidate(){Object.assign(candidate,form,{id:`candidate:${target.value?.id||clientId}`});candidateError.value='';clearFieldSearch();applicantVisible.value=true;nextTick(()=>candidateFormRef.value?.clearValidate())}

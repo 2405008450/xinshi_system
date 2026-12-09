@@ -31,6 +31,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize=ref(10),legacyPageSize=ref(10)
@@ -78,14 +79,14 @@ async function save(){
   if(saving.value||loading.value||!props.projectId||!props.canWrite||!await formRef.value?.validate().catch(()=>false))return
   if(saving.value)return;saving.value=true
   const projectId=props.projectId,payload={word_count_matrix:countPayload(),original_text:form.original_text.trim(),translated_text:form.translated_text.trim(),chargeable:form.chargeable,saved_status:normalizeProjectStatus('translation',currentStatus.value)||'simple_requirement',recipient_ids:[...form.recipient_ids],expected_project_status:currentStatus.value??null,expected_updated_at:props.projectUpdatedAt||null},signature=JSON.stringify({projectId,...payload})
-  if(attempt?.signature!==signature)attempt={signature,request_id:crypto.randomUUID()}
+  if(attempt?.signature!==signature)attempt={signature,request_id:createUuid()}
   try{const data=await api.post(`/translation-simple-requirements/projects/${projectId}`,{...payload,request_id:attempt.request_id});if(projectId!==props.projectId)return;emit('saved',data);form.original_text='';form.translated_text='';form.chargeable=null;form.wordCountMatrix=createEmptyWordCountMatrix();countVisible.value=false;attempt=undefined;ElMessage.success(data.word_count_added?'简单需求已保存并发送通知，已将简单需求工作量加入当前订单':'简单需求已保存并发送通知');await load(1);await nextTick();formRef.value?.clearValidate()}catch(error){if(projectId===props.projectId)ElMessage.error(error?.detail||error?.response?.data?.detail||'简单需求保存失败，请重试')}finally{saving.value=false}
 }
 async function saveSettings(values){
   if(saving.value||loading.value||!props.canWrite||!props.projectId)return
   saving.value=true
   const projectId=props.projectId,payload={...values,expected_updated_at:props.projectUpdatedAt||null},signature=JSON.stringify({projectId,...payload})
-  if(settingsAttempt?.signature!==signature)settingsAttempt={signature,request_id:crypto.randomUUID()}
+  if(settingsAttempt?.signature!==signature)settingsAttempt={signature,request_id:createUuid()}
   try{const data=await api.patch(`/translation-simple-requirements/projects/${projectId}/settings`,{...payload,request_id:settingsAttempt.request_id});if(projectId!==props.projectId)return;emit('saved',data);if('customer_deadline_time' in values)deadlineDirty.value=false;settingsAttempt=undefined;await load(page.value);await dispatchPanel.value?.reload();ElMessage.success('项目设置已保存并记录操作历史')}catch(error){ElMessage.error(error?.detail||error?.response?.data?.detail||'保存项目设置失败，请重试')}finally{saving.value=false}
 }
 const changeStatus=value=>saveSettings({project_status:value})

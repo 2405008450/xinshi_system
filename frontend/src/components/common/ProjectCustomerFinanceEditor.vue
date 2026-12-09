@@ -42,6 +42,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 const listPageSize=ref(10)
 import {computed,nextTick,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
@@ -76,7 +77,7 @@ const unitOptions=value=>{const choices=settlementUnitOptions.map(row=>({value:r
 let sequence=0,controller,original='',target=''
 const signature=()=>JSON.stringify(draft)
 function apply(data){context.value=data;draft.prices=(data.prices||[]).map(row=>({...row,amount:Number(row.amount),taxPrices:taxPriceForm(row.tax_prices)}));draft.currency=data.currency||'CNY';draft.taxPrices=taxPriceForm(data.tax_prices);original=signature()}
-function addPrice(){draft.prices.push({_key:crypto.randomUUID(),project_type:projectTypes.value[0]?.value||'',amount:null,currency:'CNY',unit:'条',taxPrices:taxPriceForm(),remarks:''})}
+function addPrice(){draft.prices.push({_key:createUuid(),project_type:projectTypes.value[0]?.value||'',amount:null,currency:'CNY',unit:'条',taxPrices:taxPriceForm(),remarks:''})}
 const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 function snapshotText(value){return props.module==='annotation'?(value.prices||[]).map(row=>`${settlementLabel(annotationProjectTypeOptions,row.project_type)}：${taxPriceSummary(row.tax_prices,row.currency,row.unit)||`原单价 ${row.currency} ${row.amount}/${row.unit}`}`).join('\n')||'无报价':taxPriceSummary(value.tax_prices,value.currency)||'税口径未填写'}
 async function loadHistory(summaryOnly=false){

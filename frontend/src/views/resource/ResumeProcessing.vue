@@ -12,6 +12,7 @@
  <DraggableFormDialog v-model="help" title="简历处理帮助" width="min(1120px, calc(100vw - 32px))" top="5vh" class="resume-help-dialog" append-to-body><ProjectOperationHelp title="简历处理帮助" module-label="简历处理" updated-at="2026-11-30" :sections="resumeWorkflowHelp"/><template #footer><el-button @click="help=false">关闭</el-button></template></DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {ref as paginationRef} from 'vue'
 const unifiedPageSize=paginationRef(20)
 
@@ -47,7 +48,7 @@ watch(keyword,value=>{clearTimeout(timer);controller?.abort();sequence++;if(!val
 async function loadActions(row){actionRows.value=await api.get(`/resume-processing/${row.id}/actions`)}
 async function edit(row){Object.assign(form,defaults(),row||{});contactRows.value=Object.entries(form.contacts).map(([kind,value])=>({kind,value}));if(!contactRows.value.length)contactRows.value=[{kind:'primary_phone',value:''}];actionRows.value=[];clearFieldSearch();visible.value=true;if(row)try{await loadActions(row)}catch(e){ElMessage.error(e.detail||'行动读取失败')}}
 async function save(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;saving.value=true;try{const contacts={};for(const c of contactRows.value){if(c.value.trim())contacts[c.kind]=[contacts[c.kind],c.value.trim()].filter(Boolean).join(' / ')}const payload={full_name:form.full_name,contacts,resume_path:form.resume_path,source_kind:form.source_kind,source_other:form.source_other,processed:form.processed,revision:form.revision};const result=form.id?await api.put('/resume-processing/'+form.id,payload):await api.post('/resume-processing',payload);Object.assign(form,result);await load();ElMessage.success('简历信息已保存')}catch(e){await formRef.value.applyServerErrors(e);ElMessage.error(e.detail||'保存失败')}finally{saving.value=false}}
-function newAction(){actionRows.value.push({key:crypto.randomUUID(),name:'',resume_path:form.resume_path,notes:'',processed:false,revision:0})}
+function newAction(){actionRows.value.push({key:createUuid(),name:'',resume_path:form.resume_path,notes:'',processed:false,revision:0})}
 async function saveAction(action){if(actionSaving.value)return;if(!await actionForms.get(action.id||action.key)?.validate().catch(()=>false))return;actionSaving.value=true;try{const payload={name:action.name,resume_path:action.resume_path,notes:action.notes,processed:action.processed,revision:action.revision};const saved=action.id?await api.put(`/resume-processing/${form.id}/actions/${action.id}`,payload):await api.post(`/resume-processing/${form.id}/actions`,payload);const drafts=actionRows.value.filter(item=>!item.id&&item.key!==action.key);actionRows.value=[...saved,...drafts];ElMessage.success('行动已保存')}catch(e){ElMessage.error(e.detail||'行动保存失败')}finally{actionSaving.value=false}}
 onMounted(load);onBeforeUnmount(()=>{controller?.abort();sequence++;clearTimeout(timer)})
 </script>

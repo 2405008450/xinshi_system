@@ -1,10 +1,11 @@
+import { createUuid } from './uuid.js'
 import {newReportRow,rowTypes} from './workReportForm.js'
 
 export const reportRowKey=row=>row.display_metadata?._feedback_key||row.id
 export const parentRowKey=row=>row.display_metadata?.parent_item_key||''
 const orderKey=row=>String(row.display_metadata?.order_no||'').trim().toLocaleLowerCase()
 function createFeedbackKey(){
- if(typeof globalThis.crypto?.randomUUID==='function')return globalThis.crypto.randomUUID()
+ if(typeof globalThis.crypto?.randomUUID==='function')return createUuid()
  if(typeof globalThis.crypto?.getRandomValues==='function'){
   const bytes=globalThis.crypto.getRandomValues(new Uint8Array(16))
   bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128

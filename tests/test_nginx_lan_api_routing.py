@@ -243,3 +243,33 @@ def test_websocket_and_internal_targets_stay_local():
         r"\s*rewrite \^/api/\(\.\*\)\$ /__xinshi_\$xinshi_selected_api_target/\$1 last;",
         dispatcher,
     )
+
+
+@pytest.mark.parametrize("split", ["on", "off"])
+@pytest.mark.parametrize("path", [
+    "/api/business-finance/annotation/ledger",
+    "/api/business-finance/interpretation/ledger",
+    "/api/business-finance/recruitment/ledger",
+    "/api/business-finance/annotation/page",
+    "/api/business-finance/annotation/project/550e8400-e29b-41d4-a716-446655440000",
+    "/api/business-finance/annotation/project/550e8400-e29b-41d4-a716-446655440000/invoice",
+    "/api/business-finance/annotation/project/550e8400-e29b-41d4-a716-446655440000/history",
+    "/api/invoice-parties/settlement-units/annotation",
+    "/api/invoice-parties/settlement-units/translation",
+    "/api/invoice-parties/settlement-units/interpretation",
+    "/api/invoice-parties/settlement-units/recruitment",
+    "/api/invoice-parties/subjects",
+    "/api/invoice-parties/clients/550e8400-e29b-41d4-a716-446655440000/buyers",
+    "/api/invoice-parties/orders/550e8400-e29b-41d4-a716-446655440000/subject",
+])
+def test_business_finance_and_invoice_party_reads_go_to_cloud(path, split):
+    assert route("GET", path, split) == route("GET", path + "/", split) == "cloud"
+
+
+@pytest.mark.parametrize("split", ["on", "off"])
+@pytest.mark.parametrize("method,path", [
+    ("PUT", "/api/invoice-parties/settlement-units/annotation/550e8400-e29b-41d4-a716-446655440000"),
+    ("PUT", "/api/business-finance/annotation/project/550e8400-e29b-41d4-a716-446655440000"),
+])
+def test_business_finance_and_invoice_party_writes_stay_on_lan(method, path, split):
+    assert route(method, path, split) == "lan"

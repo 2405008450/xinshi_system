@@ -1,3 +1,4 @@
+import { createUuid } from './uuid.js'
 export const settlementCategoryOptions = [{value:'interpretation',label:'口译'},{value:'written_translation',label:'笔译'},{value:'annotation',label:'标注'},{value:'collection',label:'采集'}]
 export const settlementCurrencyOptions = [{value:'CNY',label:'CNY 人民币'},{value:'USD',label:'USD 美元'},{value:'HKD',label:'HKD 港币'},{value:'EUR',label:'EUR 欧元'},{value:'GBP',label:'GBP 英镑'},{value:'BRL',label:'BRL 巴西雷亚尔'},{value:'IDR',label:'IDR 印尼盾'}]
 // 原有 word/thousand_words 保持“字”语义；新“词”使用独立键，避免改写历史计价口径。
@@ -12,7 +13,7 @@ export const settlementForm = value => ({...emptySettlement(),...(value||{}),pri
   ...row,amount:row.amount==null?null:Number(row.amount),amountMax:row.amountMax==null?null:Number(row.amountMax),
   currency:row.currency===undefined&&row.status===undefined?'CNY':row.currency??null,
 }))})
-export const newSettlementPrice = () => ({id:crypto.randomUUID(),category:null,amount:null,amountMax:null,unit:'',currency:null,status:'pending',priceType:'fixed',serviceType:null,languagePair:'',rawText:'',sourceFile:'',sourceSheet:'',sourceRow:null,sourceColumn:'',notes:''})
+export const newSettlementPrice = () => ({id:createUuid(),category:null,amount:null,amountMax:null,unit:'',currency:null,status:'pending',priceType:'fixed',serviceType:null,languagePair:'',rawText:'',sourceFile:'',sourceSheet:'',sourceRow:null,sourceColumn:'',notes:''})
 export const settlementPriceAmount = row => {
   const amount=row.amount==null?'-':String(row.amount)
   if(row.priceType==='range')return `${amount} ～ ${row.amountMax==null?'-':row.amountMax}`

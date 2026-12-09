@@ -24,6 +24,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { onMounted, onBeforeUnmount, reactive, ref } from 'vue'
@@ -48,7 +49,7 @@ const rules = {
   duration_minutes: [{ required: true, type: 'number', min: 1, max: 1440, message: '请选择耗时', trigger: 'change' }],
   quantity_unit_other: required,
 }
-const requestId = crypto.randomUUID()
+const requestId = createUuid()
 let active = true
 async function load() {
   loading.value = true; error.value = ''

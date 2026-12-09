@@ -31,6 +31,7 @@
   </el-card>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -83,7 +84,7 @@ async function load() {
 async function create(group) {
   if (creating.value) return
   creating.value = group.task_id
-  if (!requestIds.has(group.task_id)) requestIds.set(group.task_id, crypto.randomUUID())
+  if (!requestIds.has(group.task_id)) requestIds.set(group.task_id, createUuid())
   try { const row = await api.createFeedbackRow(group.task_id, requestIds.get(group.task_id)); if (!group.items.some(item => item.id === row.id)) group.items.push(row); requestIds.delete(group.task_id); ElMessage.success('已新增反馈，可直接填写表格') }
   catch (e) { ElMessage.error(typeof e.detail === 'string' ? e.detail : '新增失败，请重试') }
   finally { creating.value = '' }

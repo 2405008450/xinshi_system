@@ -38,6 +38,7 @@
 </template>
 
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import './channelDialog.css'
 import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -86,7 +87,7 @@ function openAccountDraft(account = null) {
   accountEditorRef.value.open(account, form.category, { name: form.name || '当前新增渠道', category: form.category })
 }
 function stageAccount(value) {
-  const id = value.id || `draft-${crypto.randomUUID()}`
+  const id = value.id || `draft-${createUuid()}`
   const previous = selectableAccounts.value.find(account => account.id === id)
   const people = (ids, role) => ids.map(id => [...peopleFor(role), ...(previous?.[role] || [])].find(person => person.id === id)).filter(Boolean)
   accountDrafts.value[id] = { ...accountCandidates.value.find(account => account.id === id), ...value, id,

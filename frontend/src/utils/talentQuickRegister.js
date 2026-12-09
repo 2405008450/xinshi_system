@@ -1,3 +1,4 @@
+import { createUuid } from './uuid.js'
 export const quickNameFields = [
   {key:'chineseName',label:'中文姓名'}, {key:'englishName',label:'外文姓名'},
   {key:'nickname',label:'昵称'}, {key:'otherName',label:'其他姓名'},
@@ -25,6 +26,6 @@ export function quickRegistrationPayload(form, allowDuplicate=false){
 }
 export function newQuickRegistrationRow(){
   return Object.assign(Object.fromEntries([...quickNameFields,...quickContactFields].map(field=>[field.key,''])),{
-    _key:crypto.randomUUID(),_createState:{key:'',signature:''},_error:'',_existing:null,punctualityLevel:null,cooperationLevel:null,
+    _key:createUuid(),_createState:{key:'',signature:''},_error:'',_existing:null,punctualityLevel:null,cooperationLevel:null,
   })
 }

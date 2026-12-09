@@ -572,19 +572,24 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
 def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',manager_basis:Literal['customer','project']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
     import interpretation_customer_finance as oral
     from interpretation_models import InterpretationProject
-    from search_matching import matches_keywords
+    from sqlalchemy.orm import joinedload,selectinload
     Model=InterpretationProject if module=='interpretation' else source.MODELS[module]
-    query=db.query(Model).outerjoin(SubClient,Model.sub_client_id==SubClient.id)
+    if module=='interpretation':
+        query=oral.project_directions(db.query(Model)).options(joinedload(Model.sub_client).joinedload(SubClient.parent_client))
+    else:
+        query=source.project_query(db,module).options(selectinload(Model.sub_client).joinedload(SubClient.parent_client))
+    query=query.outerjoin(SubClient,Model.sub_client_id==SubClient.id)
     if client_id:query=query.filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
     from client_primary_managers import financial_query
     query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager,manager_ids=manager_ids if isinstance(manager_ids,list) else None,manager_basis=manager_basis)
     projects=query.order_by(Model.order_no).all()
-    saved=oral.finance_records(db,projects,True)[0] if module=='interpretation' else records(db,module,projects)
-    result=[]
-    for project in projects:
-        row=saved.get(project.id)
-        item=oral.finance_context('project',project,True,row) if module=='interpretation' else context(db,module,project,stored=row)
-        result.append(item)
+    if module=='annotation':
+        from business_finance_hierarchy import preload
+        with preload(db,projects) as saved:
+            result=[context(db,module,project,stored=saved[project.id]) for project in projects]
+    else:
+        saved=oral.finance_records(db,projects,True)[0] if module=='interpretation' else records(db,module,projects)
+        result=[oral.finance_context('project',project,True,saved.get(project.id)) if module=='interpretation' else context(db,module,project,stored=saved.get(project.id)) for project in projects]
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,result)
     from interpretation_board_payments import ledger_units

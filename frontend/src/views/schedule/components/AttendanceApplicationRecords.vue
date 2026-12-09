@@ -21,6 +21,7 @@
  </section>
 </template>
 <script setup>
+import { createUuid } from '@/utils/uuid'
 import {ref,reactive,computed,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
@@ -39,7 +40,7 @@ const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField
 let controller,sequence=0,clientId=''
 const windowLabel=row=>row.requested_start?formatBusinessDateTime(row.requested_start):`${formatBusinessDateTime(row.start_at)} 至 ${formatBusinessDateTime(row.end_at)}`
 async function load(){controller?.abort();controller=new AbortController();const id=++sequence;loading.value=true;error.value='';try{const data=await getAttendanceApplicationRecords(props.kind,props.admin,{signal:controller.signal});if(id===sequence)rows.value=data.items}catch(e){if(id===sequence&&e.code!=='ERR_CANCELED')error.value=e.detail||'读取申请记录失败'}finally{if(id===sequence)loading.value=false}}
-function edit(row){current.value=row;Object.assign(form,{requested_start:row.requested_start?.slice(0,19)||'',start_at:row.start_at?.slice(0,19)||'',end_at:row.end_at?.slice(0,19)||'',reason:row.reason});clientId=crypto.randomUUID();saveError.value='';clearFieldSearch();visible.value=true}
+function edit(row){current.value=row;Object.assign(form,{requested_start:row.requested_start?.slice(0,19)||'',start_at:row.start_at?.slice(0,19)||'',end_at:row.end_at?.slice(0,19)||'',reason:row.reason});clientId=createUuid();saveError.value='';clearFieldSearch();visible.value=true}
 function close(done){if(!saving.value)done()}
 async function save(){if(saving.value||!await formRef.value.validate().catch(()=>false))return;saving.value=true;saveError.value='';try{const data={client_id:clientId,expected_revision:current.value.revision,reason:form.reason,...(props.kind==='delay'?{requested_start:form.requested_start+'+08:00'}:{start_at:form.start_at+'+08:00',end_at:form.end_at+'+08:00'})};const result=await amendAttendanceApplication(props.kind,current.value.id,data);ElMessage.success(result.message);visible.value=false;load();emit('saved');window.dispatchEvent(new Event('attendance-leave-changed'));window.dispatchEvent(new Event('attendance-clock-changed'));window.dispatchEvent(new Event('annual-leave-changed'))}catch(e){saveError.value=typeof e.detail==='string'?e.detail:'修改未保存，请核对后重试'}finally{saving.value=false}}
 onMounted(load);onBeforeUnmount(()=>{sequence++;controller?.abort()})
