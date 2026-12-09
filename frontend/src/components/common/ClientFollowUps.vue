@@ -42,6 +42,7 @@
   </section>
 </template>
 <script setup>
+import {createUuid} from '@/utils/uuid'
 import {ref,watch,onBeforeUnmount} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'
@@ -73,7 +74,7 @@ async function load(){
   finally{if(!current.signal.aborted)loading.value=false}
 }
 function begin(){
-  draft.value={id:crypto.randomUUID(),content:'',followed_on:businessDateTimeInputValue().slice(0,10),
+  draft.value={id:createUuid(),content:'',followed_on:businessDateTimeInputValue().slice(0,10),
     followed_by:defaults.value.followed_by||''}
   saveError.value='';editing.value=true
 }

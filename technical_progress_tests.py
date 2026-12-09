@@ -27,12 +27,14 @@ class TestProjectResult(BaseModel):
             if depth>30:raise ValueError('测试表现内容层级过多')
             if not isinstance(node,dict):raise ValueError('测试表现格式无效')
             marks=[]
+            if not isinstance(node.get('marks',[]),list):raise ValueError('测试表现文字格式无效')
             for mark in node.get('marks',[]):
                 if isinstance(mark,dict) and mark.get('type') in ('underline','highlight'):
                     attrs=mark.get('attrs') or {}
-                    if set(attrs)-{'color'} or not re.fullmatch(r'#[0-9a-fA-F]{6}',attrs.get('color') or '#fff59d'):raise ValueError('文字颜色格式无效')
+                    if not isinstance(attrs,dict) or set(attrs)-{'color'} or not re.fullmatch(r'#[0-9a-fA-F]{6}',str(attrs.get('color') or '#fff59d')):raise ValueError('文字颜色格式无效')
                 else:marks.append(mark)
             if 'marks' in node:node['marks']=marks
+            if not isinstance(node.get('content',[]),list):raise ValueError('测试表现内容格式无效')
             for child in node.get('content',[]):visit(child,depth+1)
         visit(checked)
         validate_tiptap_document(checked)

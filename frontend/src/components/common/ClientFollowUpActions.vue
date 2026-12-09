@@ -94,6 +94,7 @@
   </section>
 </template>
 <script setup>
+import {createUuid} from '@/utils/uuid'
 import {ref,onMounted,onBeforeUnmount} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import api from '@/api'
@@ -126,7 +127,7 @@ async function load(){
 async function create(){
   if(creating.value)return
   if(!await newForm.value?.validate().catch(()=>false))return
-  creating.value=true;newActionId ||= crypto.randomUUID()
+  creating.value=true;newActionId ||= createUuid()
   try{const data=await api.post(path,{id:newActionId,...newDraft.value})
     newActionId=null;newVisible.value=false;await open(data.id);page.value=1;void load()
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'新增跟进行动失败'))}

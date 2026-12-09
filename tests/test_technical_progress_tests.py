@@ -17,8 +17,9 @@ def test_progress_test_snapshots_are_append_only_and_task_scoped(setup):
     assert not other['progress_history']
     assert db.query(ProgressTestDetails).count()==1
 
-def test_rich_test_results_reject_unknown_nodes():
-    with pytest.raises(ValidationError):Result(performance={'type':'doc','content':[{'type':'script','text':'alert(1)'}]})
+@pytest.mark.parametrize('node',[{'type':'script','text':'alert(1)'},{'type':'paragraph','content':None},{'type':'text','text':'异常格式','marks':[{'type':'highlight','attrs':['color']}]}])
+def test_rich_test_results_reject_unknown_nodes(node):
+    with pytest.raises(ValidationError):Result(performance={'type':'doc','content':[node]})
 
 def test_progress_tests_migration_idempotent(setup):
     db,_=setup
