@@ -1,7 +1,7 @@
 <template>
   <div ref="panelRoot" class="daily-report-panel" data-auto-draft="off">
     <div class="report-identity">
-      <div class="report-date"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">前一日</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">后一日</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button></div>
+      <div class="report-date" :class="{ 'is-non-today': isNonTodayReport }"><span>日期</span><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,-1))">前一日</el-button><el-date-picker :model-value="reportDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :clearable="false" :disabled="saving||loading" aria-label="工作报告日期" @update:model-value="changeDate" /><strong>{{reportWeekday(reportDate)}}</strong><el-button :disabled="saving||loading" @click="changeDate(shiftReportDate(reportDate,1))">后一日</el-button><el-button :disabled="saving||loading" @click="changeDate(reportBusinessDate())">今天</el-button><el-tag v-if="isNonTodayReport" type="warning" effect="dark" size="small">非今日</el-tag></div>
       <div>姓名：<strong>{{editorContext.user_name||report.user_name||'-'}}</strong></div><div class="report-departments">部门：<el-tag v-for="name in editorContext.departments" :key="name" effect="plain">{{name}}</el-tag><span v-if="!editorContext.departments.length">未设置部门</span></div>
     </div>
     <div class="report-toolbar">
@@ -28,6 +28,17 @@
       </div>
     </div>
 
+    <el-alert v-if="isNonTodayReport" type="warning" show-icon :closable="false" class="non-today-alert">
+      <template #title>
+        <div class="non-today-alert__content">
+          <span>当前正在{{ editable ? '填写/修改' : '查看' }} <strong>{{ reportDate }}</strong>（非今日）的工作报告，系统当前日期为 <strong>{{ reportBusinessDate() }}</strong>。请确认无误后再继续操作。</span>
+          <div class="non-today-alert__actions">
+            <el-button size="small" type="primary" :disabled="saving || loading" @click="changeDate(reportBusinessDate())">切回今日</el-button>
+            <el-button v-if="report.items?.length" size="small" :disabled="saving || loading || copying" :loading="copying" @click="copyToToday(reportDate)">将当前内容复制到今日</el-button>
+          </div>
+        </div>
+      </template>
+    </el-alert>
     <CollapsibleHint v-if="amending"><el-alert  title="工作报告首次提交后，仅可再修改并提交一次。请核对本次修改内容后再提交。" type="info" :closable="false" /></CollapsibleHint>
     <div class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
     <el-button v-if="reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
@@ -169,6 +180,7 @@ watch(() => report.items, items => { hasLunchWork.value = items.some(item => ite
 
 const amending=ref(false)
 const loadedDate=ref('')
+const isNonTodayReport = computed(() => Boolean(props.reportDate && props.reportDate !== reportBusinessDate()))
 const editable = computed(() => (report.status !== 'finalized'||amending.value) && loadedDate.value===props.reportDate)
 const hasUnsavedChanges = computed(() => dirtyCount.value > 0 || supplementDirty.value)
 
@@ -588,7 +600,17 @@ async function save(finalize) {
       submissionNotice('尚未提交：请填写空闲时间并确认声明')
       return
     }
-    if (finalize) await ElMessageBox.confirm(`报告日期：${date}。`+(amending.value?'保存后将更新已提交的工作报告，并用完本日报告的一次修改机会，修改记录对查看人可见。是否保存？':'提交后将保存并发送该日期的工作报告，接收人可在系统「查看工作报告」中查看。首次提交后仅有一次修改机会，是否继续？'), '提交报告', { type: 'warning',confirmButtonText:amending.value?'提交修改':'提交报告',cancelButtonText:'返回核对' })
+    if (finalize) {
+      const currentToday = reportBusinessDate()
+      if (date !== currentToday) {
+        await ElMessageBox.confirm(
+          `您当前即将提交的是【${date}】的工作报告，与系统当前日期【${currentToday}】不一致！如果您是想提交今天的工作报告，请点击“返回核对”后使用“切回今日”或“将当前内容复制到今日”。确认要提交 ${date} 的报告吗？`,
+          '跨日期提交提醒',
+          { type: 'warning', confirmButtonText: `确认提交 ${date}`, cancelButtonText: '返回核对' }
+        )
+      }
+      await ElMessageBox.confirm(`报告日期：${date}。`+(amending.value?'保存后将更新已提交的工作报告，并用完本日报告的一次修改机会，修改记录对查看人可见。是否保存？':'提交后将保存并发送该日期的工作报告，接收人可在系统「查看工作报告」中查看。首次提交后仅有一次修改机会，是否继续？'), '提交报告', { type: 'warning',confirmButtonText:amending.value?'提交修改':'提交报告',cancelButtonText:'返回核对' })
+    }
     if (date !== props.reportDate) {
       submissionNotice('报告日期已变化，请核对当前日期后重新提交')
       return
@@ -654,3 +676,4 @@ defineExpose({prepareClose(){if(saving.value||validating.value)return false;cach
 <style scoped>.unfinished-content{padding:12px}.unfinished-content>.sheet-tip{margin-bottom:10px}</style>
 
 <style scoped>.report-dinner-with-status{display:flex;flex-direction:column;gap:10px;min-height:100%;height:100%;box-sizing:border-box}.report-submission-corner{display:flex;justify-content:flex-end;margin-top:auto;padding-top:4px}</style>
+<style scoped>.report-date.is-non-today :deep(.el-input__wrapper){box-shadow:0 0 0 1px var(--el-color-warning) inset;background-color:#fffbeb}.non-today-alert{margin-bottom:8px}.non-today-alert__content{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;width:100%}.non-today-alert__actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}</style>

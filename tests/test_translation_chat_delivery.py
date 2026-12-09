@@ -136,12 +136,20 @@ def test_missing_path_and_price_do_not_add_send_requirements(chat_case):
     assert not preview['missing_fields']
 
 
-def test_notification_uses_child_rollup_and_separates_currencies(chat_case):
+@pytest.mark.parametrize(
+    ('usd_excl_tax', 'expected_amount'),
+    [
+        (None, 'CNY 150.00（不含税）（部分金额待完善）'),
+        (20, 'CNY 150.00；USD 20.00（不含税）'),
+    ],
+    ids=['missing-selected-tax-price', 'separate-currencies-in-selected-tax-mode'],
+)
+def test_notification_uses_child_rollup_and_separates_currencies(chat_case, usd_excl_tax, expected_amount):
     import business_mail_service as mail
     from models import TranslationSubOrder, TranslationSubOrderChargeItem
     from translation_project_submission import apply
-    db, actor, staff, root, service = chat_case
-    for index, currency, excl, incl in [(1, 'CNY', 150, None), (2, 'USD', None, 25)]:
+    db, actor, _, root, service = chat_case
+    for index, currency, excl, incl in [(1, 'CNY', 150, None), (2, 'USD', usd_excl_tax, 25)]:
         child = TranslationSubOrder(parent_project_id=root.id,
             sub_order_no=f'{root.order_no}.{index:03}', sub_project_name=f'文件{index}.docx',
             language_pair=root.language_pair)
@@ -153,12 +161,12 @@ def test_notification_uses_child_rollup_and_separates_currencies(chat_case):
     apply(db, root, 'emergency_notice')
     db.commit()
     preview = mail.build_preview(db, 'translation', project_id=root.id, current_user=actor)
-    line = '项目金额：CNY 150.00；USD 25.00（混合税口径）'
-    assert line in preview['body']
+    line = f'项目金额：{expected_amount}'
+    assert line in preview['body'].splitlines()
     assert '（紧急）项目预告知' in preview['body']
     service.send(db, actor, root.id, uuid4())
     from discussion_chat_models import DiscussionMessage
-    assert line in db.query(DiscussionMessage).one().content
+    assert line in db.query(DiscussionMessage).one().content.splitlines()
 
 
 def test_sub_client_source_path_and_saved_quotation_in_mail_and_chat(chat_case):

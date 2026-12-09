@@ -462,9 +462,8 @@ async function loadMyWorkItems() {
 
 function onDateChange() {}
 
-watch(() => scheduleDate.value, (value, previous) => {
+watch(() => scheduleDate.value, (value) => {
   if (!value) return
-  if (previous) dailyReportDate.value = value
   loadMyShift(value)
   loadDayLeaveRecords(value)
 })
