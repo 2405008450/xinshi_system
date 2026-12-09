@@ -322,6 +322,32 @@ def test_sync_auto_binds_unique_remote_project_without_creating_draft(case, monk
     assert not case.remote.matching('PATCH', f'/api/projects/{existing_id}')
 
 
+def test_get_sync_status_auto_binds_unique_remote_and_respects_auto_bind_false(case, monkeypatch):
+    existing_id = str(uuid4())
+    monkeypatch.setattr(
+        case.remote.client,
+        'list_projects',
+        lambda search=None, page=1, page_size=50: {
+            'items': [{'id': existing_id, 'name': 'TP-AI-ISOLATED_自动关联', 'status': 'in_progress', 'progress': 66, 'file_count': 4}]
+        },
+    )
+    monkeypatch.setattr(
+        case.remote.client,
+        'get_project',
+        lambda project_id: {'id': existing_id, 'name': 'TP-AI-ISOLATED_自动关联', 'status': 'in_progress', 'progress': 66},
+    )
+    first = case.client.get(case.url)
+    assert first.status_code == 200, first.text
+    assert first.json()['binding']['ai_project_id'] == existing_id
+    assert first.json()['remote_project']['progress'] == 66
+
+    case.client.delete(case.url + '/binding')
+    after_unbind = case.client.get(case.url, params={'auto_bind': 'false'})
+    assert after_unbind.status_code == 200, after_unbind.text
+    assert after_unbind.json()['binding'] is None
+    assert len(after_unbind.json()['remote_candidates']) == 1
+
+
 def test_sync_blocks_duplicate_creation_when_multiple_active_remote_projects_exist(case, monkeypatch):
     first_id, second_id = str(uuid4()), str(uuid4())
     remote_items = [

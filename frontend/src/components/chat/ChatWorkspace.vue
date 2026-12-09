@@ -36,7 +36,7 @@
 
         </ChatConversationMore>
         <el-button v-if="activeKey && !narrow" link aria-label="固定小窗" title="固定当前小窗，边聊边工作" @click="emit('pin')"><el-icon><ChatPinIcon /></el-icon></el-button>
-        <div id="chat-workspace-session-close" class="chat-header-session-close" />
+        <button v-if="activeKey && projectId" type="button" class="chat-session-close-btn" aria-label="关闭当前会话" title="关闭当前会话，保留聊天记录" @mousedown.stop @dblclick.stop @click.stop="emit('close-active')"><el-icon><CircleClose /></el-icon></button>
         <span class="chat-header-divider" />
       </div>
       </div>
@@ -285,7 +285,7 @@ import {chatGroupStyle,chatAvatarStyle} from '@/utils/chatGroupColors'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, Collection, Cpu, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
+import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, CircleClose, Collection, Cpu, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 const DevelopmentIssuePanel=defineAsyncComponent(()=>import('@/views/resource/components/DevelopmentIssuePanel.vue'))
 const ChatAttendanceDialog=defineAsyncComponent(()=>import('./ChatAttendanceDialog.vue'))

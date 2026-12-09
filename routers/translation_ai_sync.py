@@ -96,7 +96,7 @@ def _project(db, project_id, lock=False):
 def _defaults(project):
     languages = parse_language_pair(project.language_pair or "")
     name = f"[{project.order_no}] {project.project_name}"
-    return {**languages, "default_name": name, "name": name,
+    return {**languages, "order_no": project.order_no, "default_name": name, "name": name,
             # 笔译截止时间现有字段按业务本地 UTC+8 保存。
             "deadline": business_iso(project.customer_deadline_time), "access_level": "team",
             "translation_guidelines": "\n\n".join(f"{label}：{value.strip()}" for label, value in [
@@ -448,7 +448,8 @@ def import_task(task_id: str, db: Session = Depends(get_db), client=Depends(get_
 
 
 @router.get("/{project_id}/ai-sync")
-async def sync_status(project_id: UUID, db: Session = Depends(get_db), client=Depends(get_client)):
+async def sync_status(project_id: UUID, auto_bind: bool = True, db: Session = Depends(get_db),
+                      user: AppUser = Depends(get_current_user), client=Depends(get_client)):
     project = _project(db, project_id)
     binding = _binding(db, project_id)
     try:
@@ -465,9 +466,26 @@ async def sync_status(project_id: UUID, db: Session = Depends(get_db), client=De
             result["remote_error"] = error.message
     elif client.configuration_status().get("configured") and (project.order_no or "").strip():
         try:
-            result["remote_candidates"] = await run_in_threadpool(
+            candidates = await run_in_threadpool(
                 _find_remote_candidates, client, project.order_no.strip(), strict_contains=True
             )
+            auto_match = _pick_auto_match(candidates) if auto_bind else None
+            if auto_match is not None:
+                remote = await run_in_threadpool(client.get_project, auto_match["id"])
+                try:
+                    with db.begin_nested():
+                        binding = _bind_remote_detail(db, project, remote, user)
+                except DBAPIError as error:
+                    if not _missing_table(error):
+                        raise
+                    binding = None
+                if binding is not None:
+                    result["binding"] = binding_payload(binding, client)
+                    result["remote_project"] = remote
+                else:
+                    result["remote_candidates"] = candidates
+            else:
+                result["remote_candidates"] = candidates
         except AIPlatformError as error:
             result["remote_candidates_error"] = error.message
     return result
