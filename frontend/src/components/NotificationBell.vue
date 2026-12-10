@@ -259,7 +259,7 @@ const markItemRead = async (item, showError = false) => {
   }
 }
 
-import {canManageHr} from '@/utils/permission'
+import {canManageDepartments, canManageHr} from '@/utils/permission'
 const projectNotificationRoutes = {
   translation: 'TranslationProjectDetails', interpretation: 'InterpretationProjectDetails',
   annotation: 'AnnotationProjectDetails', recruitment: 'RecruitmentProjectDetails',
@@ -269,6 +269,7 @@ const notificationEntityTargets = [
   'meeting_invitation', 'meeting_task',
   'translation_simple_dispatch', 'translation_simple_dispatch_receipt',
   'translation_simple_requirement', 'translation_simple_requirement_receipt', 'resource_request_dispatch', 'chat_summary',
+  'offboarding',
 ]
 function hasNotificationTarget(item) {
   if(item.notification_type==='work_report_feedback'&&item.related_entity_id)return true
@@ -302,6 +303,16 @@ async function openNotificationAndMarkRead(item, showError) {
 }
 const navigateToNotification = async (item) => {
   if(item.notification_type==='work_report_feedback'&&item.related_entity_id){popoverVisible.value=false;await router.push({path:'/workbench',query:{section:'received-reports',reportFeedbackId:String(item.related_entity_id)}});return}
+  if(item.notification_type==='offboarding'&&item.related_entity_id){
+    popoverVisible.value=false
+    const caseId=String(item.related_entity_id)
+    if(canManageHr()||canManageDepartments()){
+      await router.push({path:'/hr-management/organization',query:{tab:'offboarding',caseId}})
+    }else{
+      await router.push({path:'/profile',query:{offboardingCaseId:caseId}})
+    }
+    return
+  }
   if(item.notification_type==='meeting_task'){popoverVisible.value=false;await router.push({path:'/workbench',query:{section:'my-tasks'}});return}
   if(['meeting_invitation','meeting_task'].includes(item.notification_type)&&item.related_entity_id){popoverVisible.value=false;window.dispatchEvent(new CustomEvent('meeting-open',{detail:{meetingId:String(item.related_entity_id)}}));return}
   if(['business_invoice_request','interpretation_invoice_request'].includes(item.related_project_type)&&item.related_entity_id){popoverVisible.value=false;businessInvoiceRequestId.value=String(item.related_entity_id);return}

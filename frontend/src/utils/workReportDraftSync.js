@@ -30,8 +30,8 @@ function mergeRows(base = [], current = [], incoming = []) {
   const result = []
   for (const [key, row] of local) {
     const old = previous.get(key)
-    // 另一窗口删除的旧行不复活；当前窗口修改过的行仍保留。
-    if (old && !remote.has(key) && equal(old, row)) continue
+    // 另一窗口删除的旧行不复活；系统汇总行不可在前端删除，且当前窗口修改过的行仍保留。
+    if (row.source_type !== 'system_event' && old && !remote.has(key) && equal(old, row)) continue
     result.push(old && equal(old, row) && remote.has(key) ? remote.get(key) : row)
   }
   for (const [key, row] of remote) {

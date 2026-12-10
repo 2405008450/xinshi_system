@@ -69,13 +69,13 @@ def test_env():
         connect_args={'check_same_thread': False},
         poolclass=StaticPool,
     )
-    event.listen(
-        engine,
-        'connect',
-        lambda dbapi_conn, _: dbapi_conn.create_function(
+    def _register_sqlite_funcs(dbapi_conn, _):
+        dbapi_conn.create_function(
             'btrim', 1, lambda s: s.strip() if s is not None else None, deterministic=True
-        ),
-    )
+        )
+        dbapi_conn.create_function('gen_random_uuid', 0, lambda: uuid4().hex)
+
+    event.listen(engine, 'connect', _register_sqlite_funcs)
     tables = [
         AppUser.__table__,
         Role.__table__,
@@ -425,3 +425,196 @@ def test_business_scan_transfer_and_scheduled_auto_deactivation(test_env):
     assert db.query(EmployeeShiftOverride).filter(EmployeeShiftOverride.user_id == users['emp'].id).count() == 0
     refreshed_plan = db.get(WeekendDutyPlan, future_day.replace(day=1))
     assert refreshed_plan.assignments == []
+
+
+def test_hr_direct_immediate_deactivation_for_absconded_employee(test_env):
+    """管理人员直接对未走流程离岗员工发起离职并立即停用账号、释放邮箱，仍保留交接清单。"""
+    client = test_env['client']
+    db = test_env['db']
+    users = test_env['users']
+    tokens = test_env['tokens']
+
+    resp = client.post(
+        '/api/offboarding/cases',
+        headers=_auth(tokens['hr']),
+        json={
+            'initiate_source': 'hr_direct',
+            'employee_id': str(users['emp'].id),
+            'resignation_type': 'involuntary',
+            'last_working_date': hk_now().date().isoformat(),
+            'deactivate_immediately': True,
+            'resignation_reason': '员工未走流程直接离岗',
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    detail = resp.json()
+    assert detail['status'] == 'deactivated'
+    assert detail['account_deactivated_at'] is not None
+    assert detail['released_email'] == 'pm01@example.com'
+    assert len(detail['checklist_items']) >= 8
+
+    db.expire_all()
+    emp = db.get(AppUser, users['emp'].id)
+    assert emp.is_active is False
+    assert emp.email is None
+    assert get_user_from_token_value(db, tokens['emp']) is None
+
+
+def test_offboarding_manager_transfer_aligns_annotation_and_client_manager_logs(test_env):
+    """离职办理主责交接应统一覆盖标注项目经理/客户经理与笔译客户经理，并同步原生变更记录。"""
+    from annotation_manager_change_models import AnnotationManagerChangeLog
+    from annotation_models import AnnotationProject
+    from project_client_manager import ProjectClientManagerChange
+    from workflow_models import (
+        ProjectManagerHandoverItem,
+        ProjectManagerHandoverRequest,
+        ProjectWorkbenchResponsibility,
+    )
+
+    client = test_env['client']
+    db = test_env['db']
+    users = test_env['users']
+    tokens = test_env['tokens']
+
+    bind = db.get_bind()
+    saved_defaults = []
+    target_tables = (
+        AnnotationProject.__table__,
+        AnnotationManagerChangeLog.__table__,
+        ProjectClientManagerChange.__table__,
+        ProjectWorkbenchResponsibility.__table__,
+        ProjectManagerHandoverRequest.__table__,
+        ProjectManagerHandoverItem.__table__,
+    )
+    try:
+        for tbl in target_tables:
+            for col in tbl.columns:
+                if col.server_default is not None and '::' in str(getattr(col.server_default, 'arg', '')):
+                    saved_defaults.append((col, col.server_default))
+                    col.server_default = None
+            tbl.create(bind=bind, checkfirst=True)
+    finally:
+        for col, default in saved_defaults:
+            col.server_default = default
+
+    ann_active = AnnotationProject(
+        id=uuid4(),
+        order_no='AP-261210-901',
+        project_name='在途标注项目',
+        project_status='trial_preparation',
+        client_manager_id=users['emp'].id,
+    )
+    ann_ended = AnnotationProject(
+        id=uuid4(),
+        order_no='AP-261210-902',
+        project_name='历史已结束标注项目',
+        project_status='ended',
+        client_manager_id=users['emp'].id,
+    )
+    tp = TranslationProject(
+        id=uuid4(),
+        order_no='TP-261210-901',
+        project_name='笔译客户经理项目',
+        project_status='confirmed',
+        project_manager_id=users['manager'].id,
+    )
+    db.add_all([ann_active, ann_ended, tp])
+    db.flush()
+
+    ann_pm_resp = ProjectWorkbenchResponsibility(
+        id=uuid4(),
+        annotation_project_id=ann_active.id,
+        role_code='project_manager',
+        assignee_id=users['emp'].id,
+    )
+    tp_cm_change = ProjectClientManagerChange(
+        project_type='translation',
+        project_id=tp.id,
+        revision=1,
+        new_manager_id=users['emp'].id,
+        new_manager_name=users['emp'].full_name,
+        actor_user_id=users['hr'].id,
+        actor_name=users['hr'].full_name,
+        reason='初始客户经理',
+    )
+    db.add_all([ann_pm_resp, tp_cm_change])
+    db.commit()
+
+    resp = client.post(
+        '/api/offboarding/cases',
+        headers=_auth(tokens['hr']),
+        json={
+            'initiate_source': 'hr_direct',
+            'employee_id': str(users['emp'].id),
+            'manager_approver_id': str(users['manager'].id),
+            'resignation_type': 'voluntary',
+            'last_working_date': hk_now().date().isoformat(),
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    detail = resp.json()
+    case_id = detail['id']
+    scan = detail['business_scan']
+
+    # 标注项目经理应归入 manager_projects，不再重复出现在 project_responsibilities
+    assert scan['summary']['workflow_task_count'] == 0
+    keys = {(item['module'], item['role'], item['id']) for item in scan['manager_projects']}
+    assert ('annotation', 'project_manager', str(ann_active.id)) in keys
+    assert ('annotation', 'client_manager', str(ann_active.id)) in keys
+    assert ('translation', 'client_manager', str(tp.id)) in keys
+    assert ('annotation', 'client_manager', str(ann_ended.id)) not in keys
+
+    # 开启 include_terminal 后应包含已结束的标注项目
+    resp_all = client.get(
+        f'/api/offboarding/cases/{case_id}?include_terminal=true',
+        headers=_auth(tokens['hr']),
+    )
+    assert resp_all.status_code == 200
+    all_keys = {(item['module'], item['role'], item['id']) for item in resp_all.json()['business_scan']['manager_projects']}
+    assert ('annotation', 'client_manager', str(ann_ended.id)) in all_keys
+
+    # 精确勾选移交：标注项目经理 + 历史标注客户经理 + 笔译客户经理 -> bob
+    r_tr = client.post(
+        f'/api/offboarding/cases/{case_id}/transfer-managers',
+        headers=_auth(tokens['hr']),
+        json={
+            'target_user_id': str(users['bob'].id),
+            'transfer_all': False,
+            'include_terminal': True,
+            'note': '离职统一交接给 Bob',
+            'items': [
+                {'module': 'annotation', 'role': 'project_manager', 'project_id': str(ann_active.id)},
+                {'module': 'annotation', 'role': 'client_manager', 'project_id': str(ann_ended.id)},
+                {'module': 'translation', 'role': 'client_manager', 'project_id': str(tp.id)},
+            ],
+        },
+    )
+    assert r_tr.status_code == 200, r_tr.text
+    result = r_tr.json()['result']
+    assert result['transferred_annotation_project_managers'] == 1
+    assert result['transferred_annotation_client_managers'] == 1
+    assert result['transferred_translation_projects'] == 1
+    assert result['total_transferred'] == 3
+
+    # 未勾选的 ann_active 客户经理应保持原样（未误改）
+    remaining_keys = {(item['module'], item['role'], item['id']) for item in r_tr.json()['case']['business_scan']['manager_projects']}
+    assert remaining_keys == {('annotation', 'client_manager', str(ann_active.id))}
+
+    # 校验原生审计表：AnnotationManagerChangeLog 与 ProjectClientManagerChange 均已落库
+    db.expire_all()
+    ann_logs = db.query(AnnotationManagerChangeLog).filter(
+        AnnotationManagerChangeLog.change_mode == 'direct_transfer',
+        AnnotationManagerChangeLog.new_manager_id == users['bob'].id,
+    ).all()
+    assert {(row.project_id, row.manager_role) for row in ann_logs} == {
+        (ann_active.id, 'project_manager'),
+        (ann_ended.id, 'client_manager'),
+    }
+    latest_tp_cm = (
+        db.query(ProjectClientManagerChange)
+        .filter_by(project_type='translation', project_id=tp.id)
+        .order_by(ProjectClientManagerChange.revision.desc())
+        .first()
+    )
+    assert latest_tp_cm.new_manager_id == users['bob'].id
+    assert '离职统一交接给 Bob' in latest_tp_cm.reason

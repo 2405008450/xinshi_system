@@ -14,13 +14,20 @@ from datetime import date, datetime
 from typing import Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import inspect, or_
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from chat_time import api_time, now as hk_now
 from models import AppUser, EmployeeLeave, EmployeeShiftOverride, TranslationProject
 from workflow_models import ProjectWorkbenchResponsibility, WorkflowInstance, WorkflowLog
 
+
+MODULE_LABELS = {
+    'translation': '笔译项目',
+    'interpretation': '口译项目',
+    'annotation': '标注项目',
+    'recruitment': '招聘项目',
+}
 
 TERMINAL_PROJECT_STATUSES = {
     'ended',
@@ -51,16 +58,69 @@ def _user_label(user: Optional[AppUser]) -> str:
     return (user.full_name or user.username or '').strip()
 
 
+def _client_short_name(proj) -> str:
+    direct = getattr(proj, 'client_short_name', None)
+    if direct:
+        return str(direct).strip()
+    client = getattr(proj, 'client', None)
+    if client:
+        return (getattr(client, 'short_name', None) or getattr(client, 'full_name', None) or '').strip()
+    return ''
+
+
+def _latest_project_client_manager_ids(db: Session, project_type: str, employee_id: UUID) -> list[UUID]:
+    if not _has_table(db, 'project_client_manager_change'):
+        return []
+    from project_client_manager import ProjectClientManagerChange
+
+    row = ProjectClientManagerChange
+    ranked = (
+        select(
+            row.project_id,
+            row.new_manager_id,
+            func.row_number()
+            .over(partition_by=row.project_id, order_by=row.revision.desc())
+            .label('rank'),
+        )
+        .where(row.project_type == project_type)
+        .subquery()
+    )
+    return [
+        item[0]
+        for item in db.execute(
+            select(ranked.c.project_id).where(ranked.c.rank == 1, ranked.c.new_manager_id == employee_id)
+        ).all()
+    ]
+
+
+def _make_manager_entry(module: str, role: str, proj, status_val: Optional[str], fallback_title: str) -> dict:
+    order_no = getattr(proj, 'order_no', None) or str(proj.id)[:8]
+    title = getattr(proj, 'project_name', None) or getattr(proj, 'source_file_name', None) or order_no or fallback_title
+    status_str = status_val or 'active'
+    return {
+        'key': f'{module}:{role}:{proj.id}',
+        'id': str(proj.id),
+        'module': module,
+        'role': role,
+        'order_no': order_no,
+        'title': title,
+        'client_short_name': _client_short_name(proj),
+        'status': status_str,
+        'is_terminal': status_str in TERMINAL_PROJECT_STATUSES,
+    }
+
+
 def scan_employee_business(
     db: Session,
     employee_id: UUID,
     after_date: Optional[date] = None,
+    include_terminal: bool = False,
 ) -> dict:
-    """实时扫描目标员工名下在途业务、排班、考勤与邮箱绑定。"""
+    """实时扫描目标员工名下在途（或含历史）业务、排班、考勤与邮箱绑定。"""
     cutoff = after_date or hk_now().date()
     user = db.get(AppUser, employee_id)
 
-    # 1. 工作流执行任务
+    # 1. 工作流执行任务 & 非主责协作职责
     workflow_items: list[dict] = []
     if _has_table(db, 'workflow_instance'):
         rows = (
@@ -87,6 +147,20 @@ def scan_employee_business(
             })
 
     responsibility_items: list[dict] = []
+    manager_projects: list[dict] = []
+    seen_manager_keys: set[tuple[str, str, UUID]] = set()
+
+    def _append_manager(module: str, role: str, proj, status_val: Optional[str], fallback_title: str) -> None:
+        if proj is None:
+            return
+        if not include_terminal and status_val in TERMINAL_PROJECT_STATUSES:
+            return
+        dedup_key = (module, role, proj.id)
+        if dedup_key in seen_manager_keys:
+            return
+        seen_manager_keys.add(dedup_key)
+        manager_projects.append(_make_manager_entry(module, role, proj, status_val, fallback_title))
+
     if _has_table(db, 'project_workbench_responsibility'):
         resp_rows = (
             db.query(ProjectWorkbenchResponsibility)
@@ -95,7 +169,19 @@ def scan_employee_business(
         )
         for row in resp_rows:
             proj = row.project
+            if proj is None:
+                continue
             status_val = getattr(proj, 'project_status', None) or getattr(proj, 'status', None)
+            # 标注/口译/招聘的项目经理职责统一归入「项目经理 / 客户经理主责」，与各板块离职交接对齐
+            if row.role_code == 'project_manager' and row.project_type in ('annotation', 'interpretation', 'recruitment'):
+                _append_manager(
+                    row.project_type,
+                    'project_manager',
+                    proj,
+                    status_val,
+                    f"{MODULE_LABELS.get(row.project_type, row.project_type)}",
+                )
+                continue
             if status_val in TERMINAL_PROJECT_STATUSES:
                 continue
             responsibility_items.append({
@@ -103,79 +189,77 @@ def scan_employee_business(
                 'kind': 'project_responsibility',
                 'module': row.project_type,
                 'order_no': getattr(proj, 'order_no', None) or str(row.project_id)[:8],
-                'title': getattr(proj, 'project_name', None) or f'{row.project_type} 协作职责',
+                'title': getattr(proj, 'project_name', None) or f"{MODULE_LABELS.get(row.project_type, row.project_type)}协作职责",
                 'role_code': row.role_code,
                 'status': status_val or 'active',
             })
 
-    # 2. 项目经理 / 客户经理主责
-    manager_projects: list[dict] = []
+    # 2. 四大板块项目经理 / 客户经理主责
     if _has_table(db, 'translation_project'):
-        t_rows = (
-            db.query(TranslationProject)
-            .filter(
-                TranslationProject.project_manager_id == employee_id,
+        t_q = db.query(TranslationProject).filter(TranslationProject.project_manager_id == employee_id)
+        if not include_terminal:
+            t_q = t_q.filter(
                 or_(
                     TranslationProject.project_status.is_(None),
                     ~TranslationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
-                ),
+                )
             )
-            .all()
-        )
-        for row in t_rows:
-            manager_projects.append({
-                'id': str(row.id),
-                'module': 'translation',
-                'role': 'project_manager',
-                'order_no': row.order_no,
-                'title': getattr(row, 'project_name', None) or row.order_no,
-                'status': row.project_status or 'pending',
-            })
+        for row in t_q.all():
+            _append_manager('translation', 'project_manager', row, row.project_status or 'pending', '笔译项目')
+
+        t_cm_ids = _latest_project_client_manager_ids(db, 'translation', employee_id)
+        if t_cm_ids:
+            t_cm_q = db.query(TranslationProject).filter(TranslationProject.id.in_(t_cm_ids))
+            if not include_terminal:
+                t_cm_q = t_cm_q.filter(
+                    or_(
+                        TranslationProject.project_status.is_(None),
+                        ~TranslationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
+                    )
+                )
+            for row in t_cm_q.all():
+                _append_manager('translation', 'client_manager', row, row.project_status or 'pending', '笔译项目')
 
     if _has_table(db, 'annotation_project'):
         from annotation_models import AnnotationProject
 
-        a_rows = (
-            db.query(AnnotationProject)
-            .filter(
-                AnnotationProject.client_manager_id == employee_id,
-                ~AnnotationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
-            )
-            .all()
-        )
-        for row in a_rows:
-            manager_projects.append({
-                'id': str(row.id),
-                'module': 'annotation',
-                'role': 'client_manager',
-                'order_no': row.order_no,
-                'title': row.project_name or row.order_no,
-                'status': row.project_status,
-            })
+        a_q = db.query(AnnotationProject).filter(AnnotationProject.client_manager_id == employee_id)
+        if not include_terminal:
+            a_q = a_q.filter(~AnnotationProject.project_status.in_(TERMINAL_PROJECT_STATUSES))
+        for row in a_q.all():
+            _append_manager('annotation', 'client_manager', row, row.project_status, '标注项目')
+
+    if _has_table(db, 'interpretation_project'):
+        from interpretation_models import InterpretationProject
+
+        i_cm_ids = _latest_project_client_manager_ids(db, 'interpretation', employee_id)
+        if i_cm_ids:
+            i_cm_q = db.query(InterpretationProject).filter(InterpretationProject.id.in_(i_cm_ids))
+            if not include_terminal:
+                i_cm_q = i_cm_q.filter(
+                    or_(
+                        InterpretationProject.project_status.is_(None),
+                        ~InterpretationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
+                    )
+                )
+            for row in i_cm_q.all():
+                _append_manager('interpretation', 'client_manager', row, getattr(row, 'project_status', None) or 'active', '口译项目')
 
     if _has_table(db, 'recruitment_project'):
         from recruitment_models import RecruitmentProject
 
-        r_rows = (
-            db.query(RecruitmentProject)
-            .filter(
-                RecruitmentProject.client_manager_id == employee_id,
+        r_q = db.query(RecruitmentProject).filter(RecruitmentProject.client_manager_id == employee_id)
+        if not include_terminal:
+            r_q = r_q.filter(
                 or_(
                     RecruitmentProject.project_status.is_(None),
                     ~RecruitmentProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
-                ),
+                )
             )
-            .all()
-        )
-        for row in r_rows:
-            manager_projects.append({
-                'id': str(row.id),
-                'module': 'recruitment',
-                'role': 'client_manager',
-                'order_no': getattr(row, 'order_no', None) or str(row.id)[:8],
-                'title': getattr(row, 'project_name', None) or getattr(row, 'order_no', None) or '招聘项目',
-                'status': getattr(row, 'project_status', None) or 'active',
-            })
+        for row in r_q.all():
+            _append_manager('recruitment', 'client_manager', row, getattr(row, 'project_status', None) or 'active', '招聘项目')
+
+    manager_projects.sort(key=lambda item: (item['module'], item['role'], item['order_no']))
 
     # 3. 非项目个人任务与周期任务
     non_project_tasks: list[dict] = []
@@ -424,6 +508,8 @@ def transfer_workflow_and_tasks(
         if not transfer_all:
             q = q.filter(ProjectWorkbenchResponsibility.id.in_(responsibility_ids))
         for resp in q.all():
+            if resp.role_code == 'project_manager' and resp.project_type in ('annotation', 'interpretation', 'recruitment'):
+                continue
             proj = resp.project
             status_val = getattr(proj, 'project_status', None) or getattr(proj, 'status', None)
             if status_val in TERMINAL_PROJECT_STATUSES:
@@ -473,76 +559,481 @@ def transfer_workflow_and_tasks(
     }
 
 
+def _reject_pending_handover_requests(
+    db: Session,
+    *,
+    actor_id: Optional[UUID],
+    now_dt: datetime,
+    responsibility_ids: Optional[list[UUID]] = None,
+    annotation_project_ids: Optional[list[UUID]] = None,
+    manager_role: Optional[str] = None,
+    note: str,
+) -> None:
+    if not (_has_table(db, 'project_manager_handover_request') and _has_table(db, 'project_manager_handover_item')):
+        return
+    from workflow_models import ProjectManagerHandoverItem, ProjectManagerHandoverRequest
+
+    q = (
+        db.query(ProjectManagerHandoverRequest)
+        .join(ProjectManagerHandoverItem, ProjectManagerHandoverItem.request_id == ProjectManagerHandoverRequest.id)
+        .filter(ProjectManagerHandoverRequest.status == 'pending')
+    )
+    if manager_role:
+        q = q.filter(ProjectManagerHandoverRequest.manager_role == manager_role)
+    if responsibility_ids:
+        q = q.filter(ProjectManagerHandoverItem.project_responsibility_id.in_(responsibility_ids))
+    elif annotation_project_ids:
+        q = q.filter(ProjectManagerHandoverItem.annotation_project_id.in_(annotation_project_ids))
+    else:
+        return
+
+    for pending in q.all():
+        pending.status = 'rejected'
+        pending.decision_note = note
+        pending.decided_by = actor_id
+        pending.decided_at = now_dt
+
+
+def _create_direct_handover_request(
+    db: Session,
+    *,
+    actor_id: Optional[UUID],
+    target_user_id: UUID,
+    manager_role: str,
+    reason: str,
+    now_dt: datetime,
+    items_payload: list[dict],
+) -> Optional[UUID]:
+    if not items_payload or not (
+        _has_table(db, 'project_manager_handover_request') and _has_table(db, 'project_manager_handover_item')
+    ):
+        return None
+    from workflow_models import ProjectManagerHandoverItem, ProjectManagerHandoverRequest
+
+    req = ProjectManagerHandoverRequest(
+        id=uuid4(),
+        requester_id=actor_id or target_user_id,
+        target_manager_id=target_user_id,
+        handover_mode='admin_direct',
+        manager_role=manager_role,
+        reason=reason,
+        status='accepted',
+        decided_by=actor_id or target_user_id,
+        decided_at=now_dt,
+    )
+    req.items = [ProjectManagerHandoverItem(id=uuid4(), **item) for item in items_payload]
+    db.add(req)
+    db.flush()
+    return req.id
+
+
 def transfer_project_managers(
     db: Session,
     employee_id: UUID,
     target_user: AppUser,
     *,
-    translation_project_ids: list[UUID],
-    annotation_project_ids: list[UUID],
-    recruitment_project_ids: list[UUID],
+    translation_project_ids: Optional[list[UUID]] = None,
+    annotation_project_ids: Optional[list[UUID]] = None,
+    interpretation_project_ids: Optional[list[UUID]] = None,
+    recruitment_project_ids: Optional[list[UUID]] = None,
+    items: Optional[list[dict]] = None,
     transfer_all: bool = False,
+    include_terminal: bool = False,
+    actor: Optional[AppUser] = None,
+    reason: Optional[str] = None,
 ) -> dict:
-    """批量转交离职员工担任项目经理/客户经理的在途项目。"""
+    """批量转交离职员工在四大板块担任的项目经理 / 客户经理归属，对齐各板块原生审计与联动。"""
     local_now = hk_now().replace(tzinfo=None)
-    t_count = 0
-    a_count = 0
-    r_count = 0
+    actor_id = actor.id if actor else None
+    normalized_reason = (reason or '').strip() or '离职办理统一交接'
 
-    if _has_table(db, 'translation_project') and (transfer_all or translation_project_ids):
-        q = db.query(TranslationProject).filter(
-            TranslationProject.project_manager_id == employee_id,
-            or_(
-                TranslationProject.project_status.is_(None),
-                ~TranslationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
-            ),
-        )
-        if not transfer_all:
-            q = q.filter(TranslationProject.id.in_(translation_project_ids))
+    # 归类需要转交的 (module, role) -> set[UUID]
+    selected: dict[tuple[str, str], set[UUID]] = {}
+    if items:
+        for entry in items:
+            mod = entry['module'] if isinstance(entry, dict) else entry.module
+            role = entry['role'] if isinstance(entry, dict) else entry.role
+            pid = entry['project_id'] if isinstance(entry, dict) else entry.project_id
+            selected.setdefault((mod, role), set()).add(pid)
+    if translation_project_ids:
+        selected.setdefault(('translation', 'project_manager'), set()).update(translation_project_ids)
+        selected.setdefault(('translation', 'client_manager'), set()).update(translation_project_ids)
+    if annotation_project_ids:
+        selected.setdefault(('annotation', 'project_manager'), set()).update(annotation_project_ids)
+        selected.setdefault(('annotation', 'client_manager'), set()).update(annotation_project_ids)
+    if interpretation_project_ids:
+        selected.setdefault(('interpretation', 'project_manager'), set()).update(interpretation_project_ids)
+        selected.setdefault(('interpretation', 'client_manager'), set()).update(interpretation_project_ids)
+    if recruitment_project_ids:
+        selected.setdefault(('recruitment', 'project_manager'), set()).update(recruitment_project_ids)
+        selected.setdefault(('recruitment', 'client_manager'), set()).update(recruitment_project_ids)
+
+    def _want(module: str, role: str) -> tuple[bool, Optional[set[UUID]]]:
+        if transfer_all:
+            return True, None
+        ids = selected.get((module, role))
+        return (bool(ids), ids)
+
+    t_pm_count = 0
+    t_cm_count = 0
+    a_pm_count = 0
+    a_cm_count = 0
+    i_pm_count = 0
+    i_cm_count = 0
+    r_pm_count = 0
+    r_cm_count = 0
+
+    # 1. 笔译 · 项目经理
+    want, ids = _want('translation', 'project_manager')
+    if want and _has_table(db, 'translation_project'):
+        q = db.query(TranslationProject).filter(TranslationProject.project_manager_id == employee_id)
+        if not include_terminal:
+            q = q.filter(
+                or_(
+                    TranslationProject.project_status.is_(None),
+                    ~TranslationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
+                )
+            )
+        if ids is not None:
+            q = q.filter(TranslationProject.id.in_(ids))
         for proj in q.all():
             proj.project_manager_id = target_user.id
             proj.updated_at = local_now
-            t_count += 1
+            t_pm_count += 1
 
-    if _has_table(db, 'annotation_project') and (transfer_all or annotation_project_ids):
+    # 2. 笔译 · 客户经理（走 project_client_manager.apply 写入不可覆盖变更记录）
+    want, ids = _want('translation', 'client_manager')
+    if want and _has_table(db, 'translation_project') and _has_table(db, 'project_client_manager_change'):
+        from project_client_manager import apply as apply_project_client_manager
+
+        cm_ids = _latest_project_client_manager_ids(db, 'translation', employee_id)
+        if ids is not None:
+            cm_ids = [pid for pid in cm_ids if pid in ids]
+        if cm_ids:
+            q = db.query(TranslationProject).filter(TranslationProject.id.in_(cm_ids))
+            if not include_terminal:
+                q = q.filter(
+                    or_(
+                        TranslationProject.project_status.is_(None),
+                        ~TranslationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
+                    )
+                )
+            for proj in q.all():
+                apply_project_client_manager(db, 'translation', proj, target_user.id, normalized_reason, actor_id)
+                proj.updated_at = local_now
+                t_cm_count += 1
+
+    # 3. 标注 · 项目经理（对齐标注离职直接移交：去重 + 失效待确认 + 变更日志 + 群聊/审计同步）
+    want, ids = _want('annotation', 'project_manager')
+    if want and _has_table(db, 'project_workbench_responsibility') and _has_table(db, 'annotation_project'):
+        q = db.query(ProjectWorkbenchResponsibility).filter(
+            ProjectWorkbenchResponsibility.annotation_project_id.isnot(None),
+            ProjectWorkbenchResponsibility.role_code == 'project_manager',
+            ProjectWorkbenchResponsibility.assignee_id == employee_id,
+        )
+        if ids is not None:
+            q = q.filter(ProjectWorkbenchResponsibility.annotation_project_id.in_(ids))
+        rows = []
+        for row in q.all():
+            proj = row.project
+            if proj is None:
+                continue
+            status_val = getattr(proj, 'project_status', None)
+            if not include_terminal and status_val in TERMINAL_PROJECT_STATUSES:
+                continue
+            rows.append(row)
+
+        if rows:
+            rows.sort(key=lambda r: getattr(r.project, 'order_level', 0) or 0, reverse=True)
+            _reject_pending_handover_requests(
+                db,
+                actor_id=actor_id,
+                now_dt=local_now,
+                responsibility_ids=[r.id for r in rows],
+                note='离职办理已执行项目经理统一交接，原待确认交接自动失效',
+            )
+            existing_targets: dict[UUID, Optional[ProjectWorkbenchResponsibility]] = {}
+            snapshots = {}
+            can_inline_sync = _has_table(db, 'project_operation_audit')
+            if can_inline_sync:
+                from annotation_inheritance_service import snapshot as annotation_snapshot
+
+            for row in rows:
+                proj = row.project
+                existing_targets[row.id] = (
+                    db.query(ProjectWorkbenchResponsibility)
+                    .filter(
+                        ProjectWorkbenchResponsibility.annotation_project_id == row.annotation_project_id,
+                        ProjectWorkbenchResponsibility.role_code == 'project_manager',
+                        ProjectWorkbenchResponsibility.assignee_id == target_user.id,
+                    )
+                    .first()
+                )
+                if can_inline_sync:
+                    try:
+                        snapshots[proj.id] = annotation_snapshot(proj)
+                    except Exception:
+                        can_inline_sync = False
+
+            request_id = _create_direct_handover_request(
+                db,
+                actor_id=actor_id,
+                target_user_id=target_user.id,
+                manager_role='project_manager',
+                reason=normalized_reason,
+                now_dt=local_now,
+                items_payload=[
+                    {
+                        'project_responsibility_id': (
+                            existing_targets[row.id].id if existing_targets.get(row.id) else row.id
+                        ),
+                        'expected_manager_id': employee_id,
+                    }
+                    for row in rows
+                ],
+            )
+            has_change_log = _has_table(db, 'annotation_manager_change_log')
+            if has_change_log:
+                from annotation_manager_change_service import record_annotation_manager_change
+
+            for row in rows:
+                proj = row.project
+                if has_change_log:
+                    record_annotation_manager_change(
+                        db,
+                        project=proj,
+                        manager_role='project_manager',
+                        previous_manager_id=employee_id,
+                        new_manager_id=target_user.id,
+                        change_mode='direct_transfer',
+                        actor_user_id=actor_id,
+                        reason=normalized_reason,
+                        source_request_id=request_id,
+                    )
+                if existing_targets.get(row.id):
+                    db.delete(row)
+                else:
+                    row.assignee_id = target_user.id
+                    row.updated_at = local_now
+                proj.updated_at = local_now
+                if can_inline_sync and proj.id in snapshots:
+                    try:
+                        from annotation_inheritance_service import finish_inline_change
+
+                        db.flush()
+                        db.expire(proj, ['workbench_responsibilities'])
+                        finish_inline_change(
+                            db,
+                            proj,
+                            snapshots[proj.id],
+                            actor_id,
+                            manager_change_reason=normalized_reason,
+                        )
+                    except Exception:
+                        pass
+                a_pm_count += 1
+
+    # 4. 标注 · 客户经理（对齐标注离职直接移交：失效待确认 + 变更日志 + 子单共享字段同步）
+    want, ids = _want('annotation', 'client_manager')
+    if want and _has_table(db, 'annotation_project'):
         from annotation_models import AnnotationProject
 
-        q = db.query(AnnotationProject).filter(
-            AnnotationProject.client_manager_id == employee_id,
-            ~AnnotationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
-        )
-        if not transfer_all:
-            q = q.filter(AnnotationProject.id.in_(annotation_project_ids))
-        for proj in q.all():
-            proj.client_manager_id = target_user.id
-            proj.updated_at = local_now
-            a_count += 1
+        q = db.query(AnnotationProject).filter(AnnotationProject.client_manager_id == employee_id)
+        if not include_terminal:
+            q = q.filter(~AnnotationProject.project_status.in_(TERMINAL_PROJECT_STATUSES))
+        if ids is not None:
+            q = q.filter(AnnotationProject.id.in_(ids))
+        projects = q.all()
+        if projects:
+            _reject_pending_handover_requests(
+                db,
+                actor_id=actor_id,
+                now_dt=local_now,
+                annotation_project_ids=[p.id for p in projects],
+                manager_role='client_manager',
+                note='离职办理已执行客户经理统一交接，原待确认交接自动失效',
+            )
+            request_id = _create_direct_handover_request(
+                db,
+                actor_id=actor_id,
+                target_user_id=target_user.id,
+                manager_role='client_manager',
+                reason=normalized_reason,
+                now_dt=local_now,
+                items_payload=[
+                    {
+                        'annotation_project_id': proj.id,
+                        'expected_manager_id': employee_id,
+                    }
+                    for proj in projects
+                ],
+            )
+            has_change_log = _has_table(db, 'annotation_manager_change_log')
+            if has_change_log:
+                from annotation_manager_change_service import record_annotation_manager_change
 
-    if _has_table(db, 'recruitment_project') and (transfer_all or recruitment_project_ids):
+            for proj in projects:
+                if has_change_log:
+                    record_annotation_manager_change(
+                        db,
+                        project=proj,
+                        manager_role='client_manager',
+                        previous_manager_id=employee_id,
+                        new_manager_id=target_user.id,
+                        change_mode='direct_transfer',
+                        actor_user_id=actor_id,
+                        reason=normalized_reason,
+                        source_request_id=request_id,
+                    )
+                proj.client_manager_id = target_user.id
+                proj.updated_at = local_now
+                try:
+                    from annotation_service import _sync_child_shared_fields
+
+                    _sync_child_shared_fields(
+                        db,
+                        proj,
+                        employee_id,
+                        actor_id,
+                        manager_change_reason=normalized_reason,
+                    )
+                except Exception:
+                    pass
+                a_cm_count += 1
+
+    # 5. 口译 · 项目经理
+    want, ids = _want('interpretation', 'project_manager')
+    if want and _has_table(db, 'project_workbench_responsibility') and _has_table(db, 'interpretation_project'):
+        q = db.query(ProjectWorkbenchResponsibility).filter(
+            ProjectWorkbenchResponsibility.interpretation_project_id.isnot(None),
+            ProjectWorkbenchResponsibility.role_code == 'project_manager',
+            ProjectWorkbenchResponsibility.assignee_id == employee_id,
+        )
+        if ids is not None:
+            q = q.filter(ProjectWorkbenchResponsibility.interpretation_project_id.in_(ids))
+        for row in q.all():
+            proj = row.project
+            if proj is None:
+                continue
+            status_val = getattr(proj, 'project_status', None)
+            if not include_terminal and status_val in TERMINAL_PROJECT_STATUSES:
+                continue
+            dup = (
+                db.query(ProjectWorkbenchResponsibility)
+                .filter(
+                    ProjectWorkbenchResponsibility.interpretation_project_id == row.interpretation_project_id,
+                    ProjectWorkbenchResponsibility.role_code == 'project_manager',
+                    ProjectWorkbenchResponsibility.assignee_id == target_user.id,
+                )
+                .first()
+            )
+            if dup:
+                db.delete(row)
+            else:
+                row.assignee_id = target_user.id
+                row.updated_at = local_now
+            i_pm_count += 1
+
+    # 6. 口译 · 客户经理
+    want, ids = _want('interpretation', 'client_manager')
+    if want and _has_table(db, 'interpretation_project') and _has_table(db, 'project_client_manager_change'):
+        from interpretation_models import InterpretationProject
+        from project_client_manager import apply as apply_project_client_manager
+
+        cm_ids = _latest_project_client_manager_ids(db, 'interpretation', employee_id)
+        if ids is not None:
+            cm_ids = [pid for pid in cm_ids if pid in ids]
+        if cm_ids:
+            q = db.query(InterpretationProject).filter(InterpretationProject.id.in_(cm_ids))
+            if not include_terminal:
+                q = q.filter(
+                    or_(
+                        InterpretationProject.project_status.is_(None),
+                        ~InterpretationProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
+                    )
+                )
+            for proj in q.all():
+                apply_project_client_manager(db, 'interpretation', proj, target_user.id, normalized_reason, actor_id)
+                if hasattr(proj, 'updated_at'):
+                    proj.updated_at = local_now
+                i_cm_count += 1
+
+    # 7. 招聘 · 项目经理
+    want, ids = _want('recruitment', 'project_manager')
+    if want and _has_table(db, 'project_workbench_responsibility') and _has_table(db, 'recruitment_project'):
+        q = db.query(ProjectWorkbenchResponsibility).filter(
+            ProjectWorkbenchResponsibility.recruitment_project_id.isnot(None),
+            ProjectWorkbenchResponsibility.role_code == 'project_manager',
+            ProjectWorkbenchResponsibility.assignee_id == employee_id,
+        )
+        if ids is not None:
+            q = q.filter(ProjectWorkbenchResponsibility.recruitment_project_id.in_(ids))
+        for row in q.all():
+            proj = row.project
+            if proj is None:
+                continue
+            status_val = getattr(proj, 'project_status', None)
+            if not include_terminal and status_val in TERMINAL_PROJECT_STATUSES:
+                continue
+            dup = (
+                db.query(ProjectWorkbenchResponsibility)
+                .filter(
+                    ProjectWorkbenchResponsibility.recruitment_project_id == row.recruitment_project_id,
+                    ProjectWorkbenchResponsibility.role_code == 'project_manager',
+                    ProjectWorkbenchResponsibility.assignee_id == target_user.id,
+                )
+                .first()
+            )
+            if dup:
+                db.delete(row)
+            else:
+                row.assignee_id = target_user.id
+                row.updated_at = local_now
+            r_pm_count += 1
+
+    # 8. 招聘 · 客户经理（走 project_client_manager.apply + 更新快照）
+    want, ids = _want('recruitment', 'client_manager')
+    if want and _has_table(db, 'recruitment_project'):
         from recruitment_models import RecruitmentProject
 
-        q = db.query(RecruitmentProject).filter(
-            RecruitmentProject.client_manager_id == employee_id,
-            or_(
-                RecruitmentProject.project_status.is_(None),
-                ~RecruitmentProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
-            ),
-        )
-        if not transfer_all:
-            q = q.filter(RecruitmentProject.id.in_(recruitment_project_ids))
+        q = db.query(RecruitmentProject).filter(RecruitmentProject.client_manager_id == employee_id)
+        if not include_terminal:
+            q = q.filter(
+                or_(
+                    RecruitmentProject.project_status.is_(None),
+                    ~RecruitmentProject.project_status.in_(TERMINAL_PROJECT_STATUSES),
+                )
+            )
+        if ids is not None:
+            q = q.filter(RecruitmentProject.id.in_(ids))
+        has_cm_log = _has_table(db, 'project_client_manager_change')
+        if has_cm_log:
+            from project_client_manager import apply as apply_project_client_manager
         for proj in q.all():
-            proj.client_manager_id = target_user.id
+            if has_cm_log:
+                apply_project_client_manager(db, 'recruitment', proj, target_user.id, normalized_reason, actor_id)
+            else:
+                proj.client_manager_id = target_user.id
             if hasattr(proj, 'client_manager_name_snapshot'):
                 proj.client_manager_name_snapshot = _user_label(target_user)
             if hasattr(proj, 'updated_at'):
                 proj.updated_at = local_now
-            r_count += 1
+            r_cm_count += 1
 
     db.flush()
+    total_t = t_pm_count + t_cm_count
+    total_a = a_pm_count + a_cm_count
+    total_i = i_pm_count + i_cm_count
+    total_r = r_pm_count + r_cm_count
     return {
-        'transferred_translation_projects': t_count,
-        'transferred_annotation_projects': a_count,
-        'transferred_recruitment_projects': r_count,
+        'transferred_translation_projects': total_t,
+        'transferred_annotation_projects': total_a,
+        'transferred_interpretation_projects': total_i,
+        'transferred_recruitment_projects': total_r,
+        'transferred_annotation_project_managers': a_pm_count,
+        'transferred_annotation_client_managers': a_cm_count,
+        'total_transferred': total_t + total_a + total_i + total_r,
+        'reason': normalized_reason,
         'target_user_id': str(target_user.id),
         'target_user_name': _user_label(target_user),
     }

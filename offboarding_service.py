@@ -78,11 +78,24 @@ def _default_deactivate_time(last_working_date: date) -> datetime:
     return datetime.combine(last_working_date, time(18, 30, 0), tzinfo=HK_TZ)
 
 
+STATUS_LABELS = {
+    'pending_manager': '待主管审批',
+    'pending_hr': '待行政审批',
+    'handover_in_progress': '交接办理中',
+    'deactivated': '已停用待收尾',
+    'completed': '已办结离职',
+    'rejected': '已驳回',
+    'cancelled': '已取消',
+}
+
+
 def is_hr_admin(db: Session, user: AppUser) -> bool:
-    """行政部门成员或超级管理员具备全量离职管理权限。"""
+    """行政部门成员、组织架构管理员（ethan/jimmy）或超级管理员具备全量离职管理权限。"""
     if not user or not user.is_active or getattr(user, 'is_deleted', False):
         return False
     if can_manage_hr(db, user):
+        return True
+    if (user.username or '').strip().lower() in {'ethan', 'jimmy'}:
         return True
     role_names = {ur.role.role_name for ur in (user.user_role or []) if ur.role}
     return bool(role_names & SUPER_ROLE_NAMES)
@@ -378,7 +391,13 @@ def serialize_case_summary(case: OffboardingCase) -> dict:
     })
 
 
-def serialize_case_detail(db: Session, case: OffboardingCase, current_user: AppUser, include_scan: bool = True) -> dict:
+def serialize_case_detail(
+    db: Session,
+    case: OffboardingCase,
+    current_user: AppUser,
+    include_scan: bool = True,
+    include_terminal: bool = False,
+) -> dict:
     base = serialize_case_summary(case)
     hr_flag = is_hr_admin(db, current_user)
     base['manager_approved_at'] = case.manager_approved_at
@@ -450,6 +469,10 @@ def serialize_case_detail(db: Session, case: OffboardingCase, current_user: AppU
             and (hr_flag or case.employee_id == current_user.id)
         ),
         'can_manage_handover': bool(hr_flag and case.status in ('handover_in_progress', 'deactivated')),
+        'can_transfer_business': bool(
+            (hr_flag or case.manager_approver_id == current_user.id)
+            and case.status in ('handover_in_progress', 'deactivated')
+        ),
         'can_deactivate': bool(hr_flag and case.status == 'handover_in_progress' and case.account_deactivated_at is None),
         'can_release_email': bool(
             hr_flag
@@ -459,10 +482,15 @@ def serialize_case_detail(db: Session, case: OffboardingCase, current_user: AppU
         'can_complete': bool(hr_flag and case.status in ('handover_in_progress', 'deactivated')),
     }
     if include_scan:
-        if case.status == 'completed' and case.business_scan_snapshot:
+        if case.status == 'completed' and case.business_scan_snapshot and not include_terminal:
             base['business_scan'] = case.business_scan_snapshot
         else:
-            base['business_scan'] = scan_employee_business(db, case.employee_id, case.last_working_date)
+            base['business_scan'] = scan_employee_business(
+                db,
+                case.employee_id,
+                case.last_working_date,
+                include_terminal=include_terminal,
+            )
     return api_time(base)
 
 
@@ -567,13 +595,30 @@ def create_offboarding_case(db: Session, current_user: AppUser, payload: Offboar
                 db,
                 notify_targets,
                 f'离职交接已开启 · {case.employee_name_snapshot}',
-                f'离职单 {case.case_no} 已进入交接办理阶段，最后工作日 {case.last_working_date.isoformat()}，请及时核销负责的交接事项。',
+                f'离职单 {case.case_no} 已进入交接办理阶段，最后工作日 {case.last_working_date.isoformat()}，请及时办理负责的交接事项。',
                 case.id,
             )
         )
 
+    kicked_user_id = None
+    if initial_status == 'handover_in_progress' and payload.deactivate_immediately:
+        _, deact_events, kicked_user_id = execute_account_deactivation(
+            db,
+            case,
+            current_user,
+            mode='manual',
+            note='管理人员发起离职时选择立即停用账号',
+            force_ignore_blockers=True,
+            complete_immediately=False,
+        )
+        events.extend(deact_events)
+
     db.commit()
     _publish_notifications(events)
+    if kicked_user_id:
+        from notification_ws import dispatch_force_disconnect
+
+        dispatch_force_disconnect(kicked_user_id, '您的账号已被管理人员停用并进入离职交接程序')
     return serialize_case_detail(db, _load_case(db, case.id), current_user)
 
 
@@ -660,7 +705,7 @@ def approve_offboarding_case(
                 db,
                 notify_targets,
                 f'离职交接已开启 · {case.employee_name_snapshot}',
-                f'离职单 {case.case_no} 已通过终审并进入交接办理阶段，请相关责任人按期完成交接核销。',
+                f'离职单 {case.case_no} 已通过终审并进入交接办理阶段，请相关经办人按期完成交接事项。',
                 case.id,
             )
         )
@@ -838,7 +883,7 @@ def execute_account_deactivation(
         if blockers:
             raise HTTPException(
                 400,
-                f'尚有停用前必办交接项未核销：{", ".join(blockers[:5])}。请先核销或勾选忽略阻塞项强制停用。',
+                f'尚有停用前必办交接项未完成：{", ".join(blockers[:5])}。请先完成交接或勾选忽略阻塞项强制停用。',
             )
 
     moment = hk_now()
@@ -932,7 +977,7 @@ def execute_account_deactivation(
         db,
         notify_targets,
         f'离职账号已停用 · {case.employee_name_snapshot}',
-        f'员工 {case.employee_name_snapshot}（{case.case_no}）账号已通过{mode_label}生效，当前状态：{case.status}。',
+        f'员工 {case.employee_name_snapshot}（{case.case_no}）账号已通过{mode_label}生效，当前状态：{STATUS_LABELS.get(case.status, case.status)}。',
         case.id,
     )
     db.flush()
@@ -1011,7 +1056,7 @@ def complete_offboarding_case(
         if item.is_required_before_complete and item.status == 'pending'
     ]
     if pending_required:
-        raise HTTPException(400, f'尚有必办交接项未核销：{", ".join(pending_required[:5])}')
+        raise HTTPException(400, f'尚有必办交接项未完成：{", ".join(pending_required[:5])}')
 
     events: list[tuple[UUID, dict]] = []
     kicked_user_id = None
@@ -1107,8 +1152,8 @@ def add_checklist_item(db: Session, case_id: UUID, current_user: AppUser, payloa
         events = _queue_notifications(
             db,
             [item.assignee_user_id],
-            f'新增离职交接核销项 · {case.employee_name_snapshot}',
-            f'您被指派核销离职单 {case.case_no} 的交接项「{item.title}」。',
+            f'新增离职交接事项 · {case.employee_name_snapshot}',
+            f'您被指派办理离职单 {case.case_no} 的交接项「{item.title}」。',
             case.id,
         )
     db.commit()
@@ -1125,7 +1170,7 @@ def update_checklist_item(db: Session, item_id: UUID, current_user: AppUser, pay
         raise HTTPException(400, '当前离职单状态不可更新交接项')
     hr_flag = is_hr_admin(db, current_user)
     if not (hr_flag or item.assignee_user_id == current_user.id):
-        raise HTTPException(403, '仅该交接项责任人或行政部门可核销此项')
+        raise HTTPException(403, '仅该交接项经办人或行政部门可办理此项')
 
     data = payload.model_dump(exclude_unset=True)
     if not hr_flag:
@@ -1152,7 +1197,7 @@ def update_checklist_item(db: Session, item_id: UUID, current_user: AppUser, pay
 
     item.updated_at = moment
     case.updated_at = moment
-    status_map = {'pending': '重置为待处理', 'completed': '已核销确认', 'not_applicable': '标记不涉及'}
+    status_map = {'pending': '重置为待处理', 'completed': '已确认完成', 'not_applicable': '标记不涉及'}
     _add_log(
         db,
         case,
@@ -1223,14 +1268,20 @@ def handle_transfer_managers(db: Session, case_id: UUID, current_user: AppUser, 
     if not target or target.id == case.employee_id:
         raise HTTPException(422, '请选择有效的在职接收人')
 
+    reason_text = (payload.note or '').strip() or f'离职办理统一交接（{case.case_no}）'
     result = transfer_project_managers(
         db,
         case.employee_id,
         target,
         translation_project_ids=payload.translation_project_ids,
         annotation_project_ids=payload.annotation_project_ids,
+        interpretation_project_ids=payload.interpretation_project_ids,
         recruitment_project_ids=payload.recruitment_project_ids,
+        items=[item.model_dump() for item in payload.items],
         transfer_all=payload.transfer_all,
+        include_terminal=payload.include_terminal,
+        actor=current_user,
+        reason=reason_text,
     )
     _add_log(
         db,
@@ -1239,9 +1290,10 @@ def handle_transfer_managers(db: Session, case_id: UUID, current_user: AppUser, 
         current_user,
         (
             f'已批量转交项目主负责人至 {_user_name(target)}：'
+            f'标注 {result["transferred_annotation_projects"]} 个（项目经理 {result["transferred_annotation_project_managers"]} / 客户经理 {result["transferred_annotation_client_managers"]}），'
             f'笔译 {result["transferred_translation_projects"]} 个，'
-            f'标注 {result["transferred_annotation_projects"]} 个，'
-            f'招聘 {result["transferred_recruitment_projects"]} 个'
+            f'口译 {result["transferred_interpretation_projects"]} 个，'
+            f'招聘 {result["transferred_recruitment_projects"]} 个。原因：{reason_text}'
         ),
         metadata=result,
     )
@@ -1250,12 +1302,20 @@ def handle_transfer_managers(db: Session, case_id: UUID, current_user: AppUser, 
         db,
         [target.id],
         f'离职项目主责交接通知 · {case.employee_name_snapshot}',
-        f'{_user_name(current_user)} 已将 {case.employee_name_snapshot} 负责的在途项目转交给您。',
+        f'{_user_name(current_user)} 已将 {case.employee_name_snapshot} 负责的 {result["total_transferred"]} 项项目归属转交给您。交接原因：{reason_text}',
         case.id,
     )
     db.commit()
     _publish_notifications(events)
-    return {'result': result, 'case': serialize_case_detail(db, _load_case(db, case.id), current_user)}
+    return {
+        'result': result,
+        'case': serialize_case_detail(
+            db,
+            _load_case(db, case.id),
+            current_user,
+            include_terminal=payload.include_terminal,
+        ),
+    }
 
 
 def handle_clean_future_shifts(db: Session, case_id: UUID, current_user: AppUser, payload: CleanFutureShiftsPayload) -> dict:

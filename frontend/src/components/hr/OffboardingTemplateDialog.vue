@@ -8,7 +8,7 @@
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <div class="tpl-toolbar">
-      <span class="tpl-hint">配置后，新进入交接阶段的离职单将自动按以下启用模板生成交接核销项。</span>
+      <span class="tpl-hint">配置后，新进入交接阶段的离职单将自动按以下启用模板生成离职交接项。</span>
       <el-button type="primary" size="small" @click="openEdit(null)">新增模板项</el-button>
     </div>
 
@@ -18,7 +18,7 @@
         <template #default="{ row }">{{ CATEGORY_LABELS[row.category] || row.category }}</template>
       </el-table-column>
       <el-table-column prop="title" label="交接事项名称" min-width="180" show-overflow-tooltip />
-      <el-table-column label="默认核销人" width="150">
+      <el-table-column label="默认经办人" width="150">
         <template #default="{ row }">
           <span v-if="row.default_assignee_type === 'specific_user'">
             {{ row.default_assignee_name || '指定人员' }}
@@ -79,7 +79,7 @@
         </el-form-item>
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="默认核销人类型" prop="default_assignee_type">
+            <el-form-item label="默认经办人类型" prop="default_assignee_type">
               <el-select v-model="editForm.default_assignee_type" style="width: 100%">
                 <el-option label="行政跟进专员" value="hr_owner" />
                 <el-option label="直属主管" value="manager" />
@@ -95,7 +95,7 @@
         </el-row>
         <el-form-item
           v-if="editForm.default_assignee_type === 'specific_user'"
-          label="指定核销人"
+          label="指定经办人"
           prop="default_assignee_user_id"
         >
           <el-select v-model="editForm.default_assignee_user_id" filterable style="width: 100%">

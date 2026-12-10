@@ -1,3 +1,4 @@
+import logging
 from typing import List, Optional
 from uuid import uuid4
 from uuid import UUID
@@ -827,13 +828,16 @@ def _send_confirmation_deliveries(db,consultation,project,preview,confirmation,a
     mail=None;chat=None;errors=[]
     try:mail=_send_confirmation_mail(db,consultation,project,preview,confirmation,actor)
     except Exception:
+        logging.getLogger(__name__).exception('咨询确认建项后发送邮件失败')
         db.rollback();errors.append('项目已生成，邮件发送尚未确认，请在项目中查看发送记录后重试')
     if confirmation.send_project_chat:
         try:
             from translation_chat_delivery import send
-            chat=send(db,actor,project.id,confirmation.chat_request_key,confirmation.chat_audience,
-                UUID(mail['id']) if mail and mail.get('status')=='sent' else None)
+            raw_mail_id = mail.get('id') if mail and mail.get('status')=='sent' else None
+            mail_id = raw_mail_id if isinstance(raw_mail_id, UUID) else (UUID(str(raw_mail_id)) if raw_mail_id else None)
+            chat=send(db,actor,project.id,confirmation.chat_request_key,confirmation.chat_audience,mail_id)
         except Exception as exc:
+            logging.getLogger(__name__).exception('咨询确认建项后发送会话失败')
             db.rollback();errors.append('项目已生成，会话发送未完成：'+str(getattr(exc,'detail','请到笔译项目中重试发送')))
     return mail,chat,errors
 

@@ -98,6 +98,15 @@ DEFAULT_CHECKLIST_TEMPLATES = [
         'is_required_before_deactivate': True,
         'sort_order': 20,
     },
+    {
+        'category': 'admin_asset',
+        'title': '工作手机及工作号码归还',
+        'description': '核对并收回公司配发的工作手机、工作SIM卡及配件，确认工作微信与客户联系资料已移交（未配发可标记为不涉及）。',
+        'default_assignee_type': 'hr_owner',
+        'is_required_before_complete': True,
+        'is_required_before_deactivate': False,
+        'sort_order': 25,
+    },
     # IT 与外部账号
     {
         'category': 'it_account',

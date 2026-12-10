@@ -246,7 +246,30 @@ async function loadReport(refresh = false) {
       await nextTick();dirtyCount.value=1
       if(draft===local&&cloud)cacheDraft(date,true)
     }
-    if (sequence === loadSequence){await applyFieldWork(date);await applyPrefillRows(date);await nextTick();sharedDraftBase=copyDraft(autoDraftPayload(date))}
+    if (sequence === loadSequence){
+      await applyFieldWork(date)
+      await applyPrefillRows(date)
+      await nextTick()
+      const baseline = copyDraft(autoDraftPayload(date))
+      sharedDraftBase = baseline
+      if (editable.value) {
+        try {
+          const currentStored = JSON.parse(localStorage.getItem(draftKey(date)) || 'null')
+          const unchangedSinceLoad = !currentStored || (Boolean(local) && Number(currentStored._savedAt || 0) <= Number(local._savedAt || 0))
+          if (unchangedSinceLoad) {
+            if (draft && restoreAllowed) {
+              const baseRevision = cloudDraftRevision('work-report', date)
+              if (!currentStored || !draftContentEqual(currentStored, baseline) || currentStored._baseRevision !== baseRevision) {
+                const savedAt = draft._savedAt || Date.parse(cloud?.updated_at || '') || local?._savedAt || Date.now()
+                localStorage.setItem(draftKey(date), JSON.stringify({ ...baseline, _savedAt: savedAt, _baseRevision: baseRevision }))
+              }
+            } else if (currentStored?.report_date === date) {
+              localStorage.removeItem(draftKey(date))
+            }
+          }
+        } catch {/* 本地存储不可用时不影响当前会话编辑。 */}
+      }
+    }
   }catch(error){if(sequence===loadSequence&&error?.code!=='ERR_CANCELED'){loadedDate.value='';ElMessage.error(error?.detail||'加载工作报告失败')}}
   finally{if(sequence===loadSequence)loading.value=false}
 }

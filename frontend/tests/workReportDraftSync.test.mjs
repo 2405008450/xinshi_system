@@ -48,6 +48,16 @@ test('资源开拓的草稿行补上数据库ID后仍是同一行，合并不重
  assert.deepEqual(mergeReportDrafts(base,local,remote).items,[fresh,row('manual')])
 })
 
+test('资源开拓的系统汇总行在旧草稿缺失时不会被三方合并误删',()=>{
+ const resource={source_type:'system_event',source_id:'day-owner',duration_minutes:60,display_metadata:{source:'resource_development'}}
+ const manualBefore={...row('manual','手动任务'),duration_minutes:30}
+ const manualAfter={...row('manual','手动任务'),duration_minutes:45}
+ const base=draft([manualBefore,resource])
+ const current=draft([manualAfter,resource])
+ const staleLocal=draft([manualBefore])
+ assert.deepEqual(mergeReportDrafts(base,current,staleLocal).items,[manualAfter,resource])
+})
+
 test('JSONB键顺序重排与元数据差异不触发假冲突或重复重建',()=>{
  const base={dinner:null,report_date:'2026-12-03',amending:false,items:[{progress_content:'排版',display_metadata:{quantity:'1',_feedback_key:'k1',report_types:['笔译项目']}}],unfinished_tasks:[],supplemental_note:'',idle_minutes:60,idle_declaration_confirmed:true}
  const reordered={report_date:'2026-12-03',idle_declaration_confirmed:true,idle_minutes:60,supplemental_note:'',unfinished_tasks:[],items:[{display_metadata:{_feedback_key:'k1',report_types:['笔译项目'],quantity:'1'},progress_content:'排版'}],amending:false,dinner:null,_savedAt:999,_baseRevision:12}

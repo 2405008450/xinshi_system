@@ -164,6 +164,41 @@ def test_delivery_failure_is_not_reported_as_project_creation_failure(monkeypatc
     assert len(messages)==2 and all('项目已生成' in value for value in messages)
 
 
+def test_confirmation_deliveries_sends_chat_when_mail_id_is_uuid_or_str(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import UUID
+    from routers.consultations import _send_confirmation_deliveries,ConsultationConfirmationFields
+    for raw_type in ('uuid', 'str'):
+        mail_uuid=uuid4()
+        project_uuid=uuid4()
+        request_key=uuid4()
+        captured={}
+        db=SimpleNamespace(rollback=lambda:captured.setdefault('rollback',True))
+        monkeypatch.setattr(
+            'routers.consultations._send_confirmation_mail',
+            lambda *args, mid=(mail_uuid if raw_type=='uuid' else str(mail_uuid)): {'id':mid,'status':'sent'},
+        )
+        def fake_send(_db,_actor,project_id,chat_key,audience,mail_id):
+            captured.update(project_id=project_id,chat_key=chat_key,audience=audience,mail_id=mail_id)
+            return {'room_id':'room-1','mail_count':1,'chat_count':1,'warnings':[]}
+        monkeypatch.setattr('translation_chat_delivery.send',fake_send)
+        fields=ConsultationConfirmationFields(
+            expected_order_no='TP-261201-001',
+            send_project_chat=True,
+            chat_request_key=request_key,
+            chat_audience=['user:u1'],
+        )
+        mail,chat,messages=_send_confirmation_deliveries(db,None,SimpleNamespace(id=project_uuid),{},fields,None)
+        assert messages==[]
+        assert mail['status']=='sent'
+        assert chat['room_id']=='room-1'
+        assert captured['project_id']==project_uuid
+        assert captured['chat_key']==request_key
+        assert captured['audience']==['user:u1']
+        assert isinstance(captured['mail_id'], UUID) and captured['mail_id']==mail_uuid
+        assert 'rollback' not in captured
+
+
 def test_manual_project_name_without_optional_fields_can_create_and_send(case):
     from models import Client,Consultation,ProjectFile
     from routers.consultations import _confirm_consultation_project,ConsultationConfirmationFields
