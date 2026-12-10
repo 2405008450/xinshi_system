@@ -95,7 +95,7 @@ def _project(db, project_id, lock=False):
 
 def _defaults(project):
     languages = parse_language_pair(project.language_pair or "")
-    name = f"[{project.order_no}] {project.project_name}"
+    name = " ".join(part for part in (project.order_no, project.project_name) if part and str(part).strip())
     return {**languages, "order_no": project.order_no, "default_name": name, "name": name,
             # 笔译截止时间现有字段按业务本地 UTC+8 保存。
             "deadline": business_iso(project.customer_deadline_time), "access_level": "team",
