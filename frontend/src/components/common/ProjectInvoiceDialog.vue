@@ -10,7 +10,7 @@
       </DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :disabled="loading" @click="load">重新加载</el-button></el-alert>
       <CustomerInvoiceProfile v-if="info.clientId && !requestId && !compactOrder"
         :client-id="info.clientId" :sub-client-id="info.subClientId" :can-write="canWriteClient" collapsible default-collapsed />
       <section v-if="mergedInvoice && modelValue" :key="context.projectId" class="invoice-merged-summary">
@@ -190,7 +190,7 @@ watch(()=>[props.modelValue,props.context.projectId,props.requestId,scopeRefresh
 const formatTotals=totals=>Object.entries(totals||{}).map(([currency,amount])=>`${currency} ${Number(amount).toFixed(2)}`).join('；')||'-'
 let original='',version='',sequence=0,controller
 const signature=()=>JSON.stringify(form)
-async function load(){const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';version='';clearFieldSearch();Object.assign(form,{invoiceStatus:'unissued',proofs:''});info.value={};try{if(!props.context.projectId)return;const data=camel(await api.get(invoiceUrl.value,{params:invoiceParams.value,signal:controller.signal}));if(current!==sequence)return;info.value=data;version=data.version;Object.assign(form,{invoiceStatus:data.invoiceStatus,proofs:data.proofs||''})}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'发票信息加载失败')}finally{if(current===sequence){original=signature();loading.value=false}}}
+async function load(){const current=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';version='';clearFieldSearch();Object.assign(form,{invoiceStatus:'unissued',proofs:''});info.value={};try{if(!props.context.projectId)return;const data=camel(await api.get(invoiceUrl.value,{params:invoiceParams.value,signal:controller.signal,timeout:60000}));if(current!==sequence)return;info.value=data;version=data.version;Object.assign(form,{invoiceStatus:data.invoiceStatus,proofs:data.proofs||''})}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'发票信息加载失败')}finally{if(current===sequence){original=signature();loading.value=false}}}
 async function save(deliver = false, keepOpen = false) {
   if (!canWrite.value || loading.value || saving.value || uploading.value || !version) return
   if (!await formRef.value?.validate().catch(()=>false) || saving.value || uploading.value) return

@@ -39,6 +39,21 @@ def setup_discussion(db,users):
     db.add_all([DiscussionMember(room_id=room.id,user_id=user.id,last_read_id=0,pinned=False,starred=False) for user in users[:2]]);db.commit();return room.id
 
 
+def test_discussion_view_clears_red_but_keeps_last_message_mention_label(chat_env,monkeypatch):
+    db,users=chat_env
+    import discussion_chat_service as service
+    import chat_message_interactions as interactions
+    from routers.discussion_chat import MessageCreate
+    monkeypatch.setattr('notification_ws.broadcast_to_users',lambda *args:None)
+    room=setup_discussion(db,users)
+    message=service.send(db,users[0],room,MessageCreate(content='@所有人 请查看',mention_all=True,client_message_id=uuid4()))
+    interactions.mark_views(db,'discussion',room,users[1],[str(message['id'])])
+    row=next(row for row in service.catalog(db,users[1]) if row['project_id']==str(room))
+    assert row['mention_unread']==0
+    assert row['last_message']['mentions_me'] is True
+    assert row['last_message']['mention_all'] is True
+
+
 def test_discussion_mentions_all_and_explicit_invitation_idempotency_read_recall(chat_env):
     db,(sender,receiver,outsider)=chat_env
     from models import AppNotification

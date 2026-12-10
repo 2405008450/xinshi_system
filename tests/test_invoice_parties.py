@@ -193,6 +193,12 @@ def test_batch_invoice_delivery_and_receipts(context):
     assert created.status_code == 201, created.text
     test_account = db.query(AppUser).filter_by(username=workflow.TEST_RECIPIENT_USERNAME).one()
     assert test_account.department == '客户部'
+    # Creating a test account must not subscribe it to every invoice request.
+    assert workflow.batch_settings(db)['user_ids'] == [str(receiver.id)]
+    recipient_config = db.get(workflow.InvoiceSettings, 'invoice')
+    recipient_config.user_ids = [str(receiver.id), str(test_account.id)]
+    recipient_config.revision += 1
+    db.commit()
 
     project_ids = []
     for number, client, currency, amount in [
@@ -245,6 +251,12 @@ def test_batch_invoice_delivery_and_receipts(context):
     proof = f"![截图]({attachment.json()['reference']})"
     saved = http.put(invoice_url, json={'version':invoice['version'], 'invoice_status':'issued','proofs':proof})
     assert saved.status_code == 200, saved.text
+    http.app.dependency_overrides[auth.get_current_user] = lambda: receiver
+    other_recipient_view = http.get(invoice_url)
+    assert other_recipient_view.status_code == 200, other_recipient_view.text
+    assert other_recipient_view.json()['invoice_status'] == 'issued'
+    assert other_recipient_view.json()['proofs'] == proof
+    assert other_recipient_view.json()['version'] == saved.json()['version']
     http.app.dependency_overrides[auth.get_current_user] = lambda: sender
     requester_view = http.get(invoice_url)
     assert requester_view.status_code == 200 and requester_view.json()['proofs'] == proof

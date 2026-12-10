@@ -82,11 +82,8 @@ def settings(db,subject_key=None):
 
 
 def batch_settings(db,subject_key=None):
-    config = settings(db,subject_key)
-    if subject_key and not config['inherited']:return config
-    test_ids = [person['id'] for person in config['users'] if person['username'] == TEST_RECIPIENT_USERNAME]
-    config['user_ids'] = list(dict.fromkeys(config['user_ids'] + test_ids))
-    return config
+    # Test accounts follow the same explicit recipient configuration as everyone else.
+    return settings(db,subject_key)
 
 
 def recipient_settings_by_subject(db):
@@ -435,12 +432,12 @@ def invoice_identity(project):
     return (UUID(root_id) if root_id else order_id), order_id, bool(root_id)
 
 
-def group_invoice(db, projects, *, lock=False):
+def group_invoice(db, projects, *, lock=False, display_only=False):
     from translation_project_invoices import read
     if projects[0].get('settlement_unit'):
         from invoice_settlement_units import current_request_unit
         unit=current_request_unit(db,None,projects[0]['settlement_unit'])
-        record={**read(db,UUID(projects[0].get('anchor_id') or projects[0]['project_id'])),'version':unit['invoice_version'],
+        record={**read(db,UUID(projects[0].get('anchor_id') or projects[0]['project_id']),**({'invoice_only':True} if display_only else {})),'version':unit['invoice_version'],
                 'required':unit['invoice_required'],'totals':unit['ledger_amounts'],
                 'proofs':unit['unit_invoice'].get('proofs',''),'invoice_status':unit['unit_invoice'].get('invoice_status','unissued')}
         return record,[record]
@@ -449,7 +446,7 @@ def group_invoice(db, projects, *, lock=False):
         roots = {root for root, _, _ in identities}
         db.query(TranslationProject.id).filter(TranslationProject.id.in_(roots)).order_by(
             TranslationProject.id).with_for_update().all()
-    records = [read(db, root, order, special=special) for root, order, special in identities]
+    records = [read(db, root, order, special=special, **({'invoice_only':True} if display_only else {})) for root, order, special in identities]
     invoice = records[0]
     if len(records) == 1:
         return invoice, records
@@ -664,12 +661,12 @@ def read_request_invoice(request_id: UUID, project_id: UUID, db=Depends(get_db),
     shared = delivery or (uploaded if str(actor.id) not in row.recipients else None)
     if shared:
         project = projects[0]
-        current, _ = group_invoice(db, projects)
+        current, _ = group_invoice(db, projects,display_only=True)
         return {**current, 'required':True,
                 'order_no':project['order_no'],'client_name':project.get('client_name'),
                 'price_details':project.get('price_details') if len(projects)==1 else None,
                 'totals':customer_groups(projects)[0]['totals'] if len(projects)>1 else project.get('totals',{})}
-    invoice, _ = group_invoice(db, projects)
+    invoice, _ = group_invoice(db, projects,display_only=True)
     return invoice
 
 

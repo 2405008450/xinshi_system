@@ -7,12 +7,15 @@
         <template #followupPeople="{row}"><span v-for="person in row.followup?.people||[]" :key="person.person_id||person.person_name" class="collection-person-count">{{person.person_name}} {{person.count}} 次</span><span v-if="row.followupKnown&&!row.followup?.count">尚无跟进</span></template>
         <template #operations><el-table-column label="操作" fixed="right" width="240"><template #default="{row}"><el-button v-if="row.methods.includes('special')" link type="primary" @click="emit('statement',{...row.projects[0],client_id:row.customerId,auditStatementMode:'special'})">特殊结算</el-button><el-button v-else link type="primary" @click="emit('price',row.projects[0])">价格与付款</el-button><el-button v-if="canWrite" link type="primary" @click="context.add(client(row))">新增跟进点</el-button><el-button link @click="context.openHistory(client(row))">查看跟进过程</el-button></template></el-table-column></template>
       </FinanceAuditTable>
+      <StatisticsMoneySummary :rows="moneyRows(context)"/>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,50]" :total="filteredRows(context).length" layout="total,sizes,prev,pager,next" @size-change="page=1"/>
     </template>
   </CollectionFollowupPanel>
 </template>
 <script setup>
 import {computed,reactive,ref,watch} from 'vue'
+import StatisticsMoneySummary from './StatisticsMoneySummary.vue'
+import {sumAuditMoney} from '@/utils/financeAuditRows'
 import CollectionFollowupPanel from './CollectionFollowupPanel.vue'
 import FinanceAuditTable from './FinanceAuditTable.vue'
 import TableColumnSettings from './TableColumnSettings.vue'
@@ -34,6 +37,7 @@ function resetFilters(){for(const key of Object.keys(fieldFilters))delete fieldF
 function resetColumns(){reset();resetOrder()}
 function changeFilter({key,value}){fieldFilters[key]=value;page.value=1}
 function changeSort(value){sort.value={prop:value.prop,order:value.order};page.value=1}
+function moneyRows(context){const rows=filteredRows(context);return [{label:'项目计费金额',amounts:sumAuditMoney(rows.map(row=>row.amounts))},{label:'客户实际付款',amounts:sumAuditMoney(rows.map(row=>row.received))},{label:'付款差额',amounts:sumAuditMoney(rows.map(row=>row.difference))}]}
 function filteredRows(context){
   const ids=new Set(context.matchedClients.map(row=>row.id))
   return arrangeCollectionRows(props.rows.filter(row=>ids.has(row.customerId)).map(row=>({...row,followup:context.summary[row.customerId],followupKnown:context.summaryKnown})),fieldFilters,sort.value)

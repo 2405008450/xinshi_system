@@ -1,6 +1,19 @@
-"""单条收到确认或引用回复视为已读，不推进会话游标或清除其他消息。"""
-from sqlalchemy import inspect, or_, false, select
+"""实际阅读回执、单条收到确认或引用回复视为已读，不推进会话游标或清除其他消息。"""
+from sqlalchemy import inspect, or_, false, select, cast, String, func
 from sqlalchemy.orm import aliased
+
+
+def viewed(db, message, user_id, discussion=False):
+    from chat_message_view_models import ChatMessageView as View
+    from chat_metadata_cache import cached_has_table
+    if not cached_has_table(db, View.__tablename__):return false()
+    conversation = message.room_id if discussion else func.coalesce(message.annotation_project_id, message.project_id, message.direct_conversation_id)
+    match_id=View.message_id==cast(message.id,String)
+    if db.get_bind().dialect.name=='sqlite' and not discussion:
+        match_id=func.replace(View.message_id,'-','')==cast(message.id,String)
+    return select(View.message_id).where(View.user_id==user_id,match_id,
+        View.conversation_id==conversation,
+        View.conversation_kind=='discussion' if discussion else View.conversation_kind!='discussion').exists()
 
 
 def received(db, message, user_id, discussion=False):
@@ -20,7 +33,7 @@ def received(db, message, user_id, discussion=False):
         read = select(Target.message_id).join(AppNotification, AppNotification.id == Target.notification_id).where(Target.message_id == message.id, AppNotification.recipient_user_id == user_id, AppNotification.is_read.is_(True)).exists() if phase_one_ready(db) else false()
         Reply = aliased(ChatProjectMessage)
         replied = select(Reply.id).where(Reply.reply_to_message_id == message.id, Reply.sender_user_id == user_id, Reply.recalled_at.is_(None)).exists()
-    return or_(ack, read, replied)
+    return or_(ack, read, replied, viewed(db,message,user_id,discussion))
 
 
 def settle_received(db, message, user_id, discussion=False):

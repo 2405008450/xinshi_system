@@ -210,7 +210,7 @@ def records(db,module,projects):
     return result
 
 
-def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
+def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts_only=False):
     stored=stored or record(db,module,project.id)
     payload=payload or stored.payload
     from project_billing_periods import legacy_payload
@@ -226,6 +226,18 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None):
     billing=amounts['adjusted_totals' if kind=='legacy' else 'totals_'+kind]
     received={}
     for entry in payload['settlement'].get('payments',[]):received[entry['currency']]=received.get(entry['currency'],Decimal(0))+Decimal(str(entry['amount']))
+    if amounts_only:
+        value=dict(id=str(project.id),module=module,order_no=project.order_no,project_name=project.project_name,
+                   client_id=str(client.id) if client else None,payload=payload,revision=stored.revision,
+                   billing_month=month(project,payload),settlement_mode=payload['settlement']['payment_method'],
+                   price_lines=actual['rates'],aggregate_version='',
+                   amount_currencies=sorted({rate['currency'] for rate in [*actual['rates'],*fee_rates(actual)]}|{row['currency'] for row in payload.get('settlement_adjustments',[])}),
+                   **amounts,billing_totals=billing,
+                   received_totals={code:format(amount,'.2f') for code,amount in received.items()})
+        if module=='annotation':
+            from business_finance_hierarchy import attach
+            attach(db,project,value,_ancestors or set(),amounts_only=True)
+        return value
     value=dict(id=str(project.id),module=module,order_no=project.order_no,project_name=project.project_name,
                 client_id=str(client.id) if client else None,sub_client_id=str(project.sub_client_id) if project.sub_client_id else None,
                 client_name=(client.client_short_name or client.client_name) if client else '-',client_full_name=client.client_name if client else '',client_short_name=client.client_short_name if client else '',client_code=client.client_code if client else '',sub_client_full_name=project.sub_client.client_name if project.sub_client else '',sub_client_short_name=project.sub_client.client_short_name if project.sub_client else '',sub_client_code=project.sub_client.sub_client_code if project.sub_client else '',sub_client_name=(project.sub_client.client_short_name or project.sub_client.client_name) if project.sub_client else '',client_manager_name=project.client_manager_name,

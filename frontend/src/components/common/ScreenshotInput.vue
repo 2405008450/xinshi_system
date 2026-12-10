@@ -2,6 +2,7 @@
   <div v-if="(type==='textarea' || allowScreenshots) && !ownEditor" ref="root" class="app-screenshot-input" :data-screenshot-uploading="uploading" @beforeinput.capture="rememberSelection" @paste.capture="paste" @drop.capture="drop" @dragover.prevent>
     <component :is="autocomplete ? ElAutocomplete : BaseInput" ref="control" v-bind="$attrs" :type="type" :readonly="readonly || uploading" :maxlength="effectiveMax" :model-value="enabled?editorText:modelValue" @update:model-value="update" @input="inputChanged" @change="value=>$emit('change',outputValue(value))"><template v-for="(_,name) in $slots" #[name]="data"><slot :name="name" v-bind="data" /></template></component>
     <div v-if="enabled && !readonly && showScreenshotTools && !hideScreenshotTools" class="app-screenshot-tools">
+      <span v-if="screenshotToolsPrefix">{{screenshotToolsPrefix}}</span>
       <label>
         <span>{{ uploading ? '正在上传…' : allowInvoiceFiles ? '上传截图或发票文件' : '导入截图文件' }}</span>
         <input type="file" :accept="allowInvoiceFiles ? 'image/*,.pdf,application/pdf,.ofd,application/ofd' : 'image/*'" multiple :disabled="uploading" @change="choose" />
@@ -32,7 +33,7 @@ import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 import {isEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
-const props=defineProps({modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
+const props=defineProps({screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
 const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')

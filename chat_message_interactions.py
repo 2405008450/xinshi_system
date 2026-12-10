@@ -149,6 +149,8 @@ def mark_views(db, kind, conversation_id, user, values):
         from notification_ws import broadcast_to_users
         broadcast_to_users(list(recipients & authors), dict(type='chat_message_interactions', projectType=kind,
             projectId=str(conversation_id), messageIds=recorded))
+        from chat_receipt_read import notify_settled
+        notify_settled(user.id,kind,conversation_id)
     return dict(message_ids=[str(value) for value in ids])
 
 

@@ -37,6 +37,10 @@ def run():
   rank.locator(':scope > summary').click()
   expect(rank.locator('.revenue-ranking-toolbar')).to_be_visible()
   expect(rank.locator('.el-table').first).to_be_visible()
+  assert queries[-1]['client_basis']==['{}'],queries
+  expect(rank.get_by_role('columnheader',name='统计口径',exact=True)).to_have_count(0)
+  help_out=ROOT/'frontend/public/help/20261210';help_out.mkdir(parents=True,exist_ok=True)
+  dialog.screenshot(path=str(help_out/'revenue-project-amounts.png'),animations='disabled')
   assert queries[-1]['include_ranking']==['true'] and queries[-1]['include_tax']==['false'],queries
   expect(rank.locator('.statistics-customer-charts')).to_have_count(0)
   rank.locator('.revenue-distribution > summary').click()

@@ -10,7 +10,7 @@
       <FinanceAuditTable v-if="tab==='audit'" :rows="auditTableRows" :columns="auditVisibleColumns" :settings-key="auditSettingsKey" :module="module" :can-write="canWrite" :column-filters="auditFieldFilters" @filter="({key,value})=>auditFieldFilters[key]=value" @sort="auditSort={prop:$event.prop,order:$event.order}" @price="emit('price',$event)" @statement="openLedgerStatement"/>
       <CollectionLedgerTable v-else :module="module" :query="{...query,...managerSelection}" :rows="collectionTableRows" :can-write="canWrite" @price="emit('price',$event)" @statement="openLedgerStatement"/>
 
-      <FinanceAuditStatistics v-if="tab==='audit'" :counts="financeAuditCounts(auditTableRows)" :module="module"><p>项目金额小计：{{money(sum(groupAmounts,'billing_totals'))}}；实际付款小计：{{money(sum(groupAmounts,'received_totals'))}}；差异小计：{{money(sum(groupAmounts,'payment_difference'))}}</p></FinanceAuditStatistics>
+      <FinanceAuditStatistics v-if="tab==='audit'" :amount-rows="[{label:'项目计费金额',amounts:sum(groupAmounts,'billing_totals')},{label:'实际付款',amounts:sum(groupAmounts,'received_totals')},{label:'付款差额',amounts:sum(groupAmounts,'payment_difference')}]" :counts="financeAuditCounts(auditTableRows)" :module="module"><p>项目金额小计：{{money(sum(groupAmounts,'billing_totals'))}}；实际付款小计：{{money(sum(groupAmounts,'received_totals'))}}；差异小计：{{money(sum(groupAmounts,'payment_difference'))}}</p></FinanceAuditStatistics>
 
       </template>
     </div><template #footer><el-button @click="load">重新加载</el-button><el-button @click="emit('update:modelValue',false)">关闭</el-button></template>

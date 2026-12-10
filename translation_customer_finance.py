@@ -547,10 +547,16 @@ def sync_statement_customer(db, project, scope, value, user, locked_client, paym
     sync_project_statement_default(db, scope.client_id, scope.revision, value, user, payment_method, finance_values)
 
 
-def tree(project, billing_month=None, *, summary_only=False, include_billing_tax_mode=True, include_version=True):
+def tree(project, billing_month=None, *, summary_only=False, include_billing_tax_mode=True, include_version=True, amounts_only=False):
     from customer_finance_sync import reference_tax
     owners, numbers, parents = hierarchy(project)
     db=object_session(project)
+    amount_cache=db.info.get('revenue_project_amount_cache') if db is not None else None
+    amounts_only=amounts_only or amount_cache is not None
+    amount_key=(project.id,billing_month,include_billing_tax_mode)
+    if amount_cache is not None and amount_key in amount_cache:
+        from copy import deepcopy
+        return {'item':deepcopy(amount_cache[amount_key]),'version':None}
     method = payment_method(project)
     settlement_party = getattr(project, 'settlement_party', 'sub_client' if project.sub_client_id else 'client')
     uses_parent_settings = bool(project.sub_client_id and settlement_party == 'client')
@@ -791,7 +797,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         return node['child_order_count']
 
     count_children(root)
-    if root['children']:
+    if root['children'] and not amounts_only:
         order_directions={str(owner.id):owner.language_pair for owner in owners}
         root['missing_child_orders']=missing_child_order_fields(root,order_directions)
     if include_billing_tax_mode:
@@ -800,11 +806,21 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         default_mode='incl_tax' if db and load_customer_tax_preferences(db,[client_id]).get(client_id) else 'excl_tax'
         stored=billing_tax.modes(db,project.id)
         billing_tax.attach(root,stored,default_mode,unified_tax_mode(db,project,root,stored,default_mode))
+        if amounts_only:
+            if amount_cache is not None:
+                from copy import deepcopy
+                amount_cache[amount_key]=deepcopy(root)
+            return {'item':root,'version':None}
         from translation_project_invoices import invoice_required
         for node in nodes.values():
             if uses_parent_settings:
                 node['invoice_requirement_override'] = document_defaults.get('invoice_required')
             node['invoice_required'] = invoice_required(node)
+    if amounts_only:
+        if amount_cache is not None:
+            from copy import deepcopy
+            amount_cache[amount_key]=deepcopy(root)
+        return {'item':root,'version':None}
     # 对账单需求独立于计费税口径；完整详情及精简列表必须使用同一规则。
     # 没有客户/子客户明确设置时，沿用单据默认值（客户类型、付款状态及项目设置）。
     for node in nodes.values():
@@ -946,13 +962,17 @@ def missing_child_order_fields(root, order_directions):
     return missing
 
 
-def read(db, project_id):
+def read(db, project_id, *, invoice_only=False):
     # 保存后也会复用当前会话：通过公共查询批量刷新订单、收费及统计，避免逐个子单查询。
     project=crud.get_translation_project(db,project_id,refresh=True)
     if not project: raise HTTPException(404,'笔译项目不存在')
     attach_monthly_payment_peers(db,[project])
     attach_customer_price_defaults(db,[project])
-    result=tree(project)
+    result=tree(project,include_version=not invoice_only)
+    if invoice_only:
+        # 发票展示不使用价格编辑版本、经理名册、客户参考价库或付款明细。
+        # 发票自身的并发版本仍由 translation_project_invoices 根据实时状态生成。
+        return {**result,'payment':{'version':None}}
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,[result['item']])
     from customer_statements import CustomerStatementPreference
@@ -1136,11 +1156,13 @@ def payment_summary(db, project, method=None, *, include_orders=False):
 
 
 def load_charge_metadata(db,projects):
+    from pricing_scope_metadata import read_many
     ids=[charge.id for project in projects for owner in [project,*project.sub_orders] for charge in owner.customer_charge_items]
     for offset in range(0,len(ids),4000):
         batch=ids[offset:offset+4000]
         rates.metadata(db,batch)
         quantity_basis.metadata(db,batch)
+        read_many(db,'translation_charge',batch)
 
 
 def client_subtotals(db, filters):

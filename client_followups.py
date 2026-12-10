@@ -55,14 +55,14 @@ def read_followups(client_id: UUID, page: int = Query(1, ge=1), page_size: int =
     if not db.get(Client, client_id):
         raise HTTPException(404, '客户不存在')
     # 直接读取行动名单：尚未填写跟进内容的客户也显示，旧的同步副本不重复展示。
-    from client_followup_actions import FollowUpAction, FollowUpActionItem
+    from client_followup_actions import FollowUpAction, FollowUpActionItem, active_action_condition, action_snapshot, snapshot
     manual = db.query(ClientFollowUp.id.label('record_id'), literal('manual').label('source'),
                       ClientFollowUp.followed_on.label('followed_on'), ClientFollowUp.created_at.label('created_at')).filter(
         ClientFollowUp.client_id == client_id,
         ~db.query(FollowUpActionItem.id).filter(FollowUpActionItem.follow_up_id == ClientFollowUp.id).exists())
     actions = db.query(FollowUpActionItem.id.label('record_id'), literal('action').label('source'),
                        FollowUpActionItem.followed_on.label('followed_on'), FollowUpAction.created_at.label('created_at')).join(
-        FollowUpAction, FollowUpAction.id == FollowUpActionItem.action_id).filter(FollowUpActionItem.client_id == client_id)
+        FollowUpAction, FollowUpAction.id == FollowUpActionItem.action_id).filter(FollowUpActionItem.client_id == client_id, active_action_condition())
     combined = manual.union_all(actions).subquery()
     query = db.query(combined)
     total = query.count()
@@ -72,10 +72,7 @@ def read_followups(client_id: UUID, page: int = Query(1, ge=1), page_size: int =
     action_ids = [row.record_id for row in rows if row.source == 'action']
     records = {row.id: dict(serialize(row), source='manual') for row in db.query(ClientFollowUp).filter(ClientFollowUp.id.in_(manual_ids))}
     action_records = {item.id: dict(id=str(item.id), source='action', action_id=str(action.id),
-        action_date=action.action_date.isoformat(), responsible_name=action.responsible_name,
-        customer_description=item.customer_description, content=item.content,
-        planned_contact_name=item.planned_contact_name, followed_on=item.followed_on.isoformat(),
-        followed_by=item.followed_by, created_by_name=action.created_by_name,
+        **action_snapshot(action), **snapshot(item), revision=item.revision, created_by_name=action.created_by_name,
         created_at=business_datetime(action.created_at).isoformat())
         for item, action in db.query(FollowUpActionItem, FollowUpAction).join(
             FollowUpAction, FollowUpAction.id == FollowUpActionItem.action_id).filter(FollowUpActionItem.id.in_(action_ids))}

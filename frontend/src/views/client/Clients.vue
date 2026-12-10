@@ -28,7 +28,7 @@
       <el-tab-pane name="follow-ups" label="客户跟进" />
     </el-tabs>
     <FieldWorkPanel v-if="listTab === 'field-work'" customer-view />
-    <ClientFollowUpActions v-if="listTab === 'follow-ups'" :can-write="canWrite" />
+    <ClientFollowUpActions v-if="listTab === 'follow-ups'" :can-write="canWrite" @open-client="id=>handleEdit({id})" />
     <div v-show="listTab === 'clients'" class="clients-list-layout">
     <div class="search-bar">
       <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form-inline">

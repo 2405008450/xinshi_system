@@ -14,12 +14,12 @@
         <el-form-item><el-button :loading="loading" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearRanges" @reset="reset">
           <AppForm data-auto-draft="off" :model="filters" label-position="top" @submit.prevent="search">
             <div class="revenue-range-grid"><el-form-item label="排名区间"><div class="revenue-range"><el-input-number v-model="filters.rankMin" :min="1" :precision="0" :controls="false" placeholder="起始名次" aria-label="起始名次" @change="search" /><span>至</span><el-input-number v-model="filters.rankMax" :min="1" :precision="0" :controls="false" placeholder="结束名次" aria-label="结束名次" @change="search" /></div></el-form-item>
-            <el-form-item :label="`金额范围（${filters.currency==='ALL'?'各币种分别筛选':filters.currency}）`"><div class="revenue-range"><el-input-number v-model="filters.amountMin" :precision="2" :controls="false" placeholder="最低金额" aria-label="最低金额" @change="search" /><span>至</span><el-input-number v-model="filters.amountMax" :precision="2" :controls="false" placeholder="最高金额" aria-label="最高金额" @change="search" /></div></el-form-item></div>
+            <el-form-item :label="`金额范围（${filters.currency==='ALL'?(activeCurrency==='SUMMARY'?'CNY（汇总）':'各币种分别筛选'):filters.currency}）`"><div class="revenue-range"><el-input-number v-model="filters.amountMin" :precision="2" :controls="false" placeholder="最低金额" aria-label="最低金额" @change="search" /><span>至</span><el-input-number v-model="filters.amountMax" :precision="2" :controls="false" placeholder="最高金额" aria-label="最高金额" @change="search" /></div></el-form-item></div>
             <CollapsibleHint><p class="revenue-help">区间包含两端；起止值倒序时自动按大小归一。排名、金额条件同时生效。</p></CollapsibleHint>
           </AppForm>
         </AdvancedFilterPopover></el-form-item>
       </AppForm>
-      <CollapsibleHint><p class="revenue-help">收款状态按项目当前登记情况筛选，营收金额仍按所选计费／税价口径计算。按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。统计口径按客户选择后相加；选择仅影响本窗口并按当前用户记忆。</p></CollapsibleHint>
+      <CollapsibleHint><p class="revenue-help">收款状态按项目当前登记情况筛选，营收统一汇总财务主表的项目金额。按订单日期归属；无法识别订单日期时采用项目已有业务日期。周为周一至周日；按完整自然周期比较，当前周期可能尚未结束。币种分别统计。母单已汇总子单时只计一次，特殊结算采用单内改价前的项目金额，不再检查单价和工作量明细。</p></CollapsibleHint>
       <details class="revenue-shortcut-section">
         <summary>排名与金额快捷筛选</summary>
         <div class="revenue-shortcuts">
@@ -53,10 +53,13 @@
         </div>
         <template v-if="data">
           <section v-if="currencyReports.length" class="revenue-currency-reports">
-            <p class="revenue-help">全部货币按原币分别统计，不折算、不将不同币种相加。排名、金额筛选及同比环比分别在各币种内计算。</p>
+            <p class="revenue-help">原币选项卡分别统计；“汇总”包含人民币及外币折合人民币。排名、金额筛选及同比环比采用当前选项卡的币种口径。</p>
             <el-table :data="currencyReports" border size="small"><el-table-column prop="currency" label="币种" width="100" /><el-table-column label="本期营收"><template #default="{row}">{{row.currency}} {{revenueAmount(row.overall.amount)}}</template></el-table-column><el-table-column prop="overall.customers" label="有计费金额客户数" /></el-table>
-            <el-tabs v-model="activeCurrency" @tab-change="changeCurrencyReport"><el-tab-pane v-for="report in currencyReports" :key="report.currency" :name="report.currency" :label="report.currency" /></el-tabs>
+            <el-tabs v-model="activeCurrency" @tab-change="changeCurrencyReport"><el-tab-pane v-if="response.summary_report" name="SUMMARY" label="汇总" /><el-tab-pane v-for="report in currencyReports" :key="report.currency" :name="report.currency" :label="report.currency" /></el-tabs>
           </section>
+          <StatisticsExchangeRates v-if="data.exchange_rates" :settings="data.exchange_rates" :currencies="data.currencies" />
+          <el-alert v-if="data.conversion_error" type="warning" :closable="false" :title="data.conversion_error+'；汇总暂不可用，请补齐汇率后重新查询'" />
+          <template v-else>
           <h4 class="revenue-period">{{data.period.label}} · {{data.period.start}} 至 {{data.period.end}} <el-tag v-if="data.partial_period" type="warning" size="small">周期未结束</el-tag></h4>
           <div class="revenue-cards"><div><small>总营收 · {{data.currency}}</small><strong>{{revenueAmount(data.overall.amount)}}</strong><span>{{data.overall.customers}} 个有计费金额客户</span></div><div><small>同比 · {{data.last_year?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.yoy)}}</strong><span>基期 {{revenueAmount(data.overall.yoy.amount)}} · 增减 {{revenueAmount(data.overall.yoy.difference)}}</span></div><div><small>环比 · {{data.previous?.label||'无可比周期'}}</small><strong>{{revenueChange(data.overall.mom)}}</strong><span>基期 {{revenueAmount(data.overall.mom.amount)}} · 增减 {{revenueAmount(data.overall.mom.difference)}}</span></div></div>
           <section v-if="data.project_type_totals" class="revenue-project-comparison" aria-label="本期项目对比">
@@ -81,8 +84,7 @@
               <div class="revenue-ranking-toolbar"><el-input v-model="filters.keyword" clearable placeholder="客户全称或简称，多关键词搜索" style="width:290px;max-width:100%" @input="queueSearch" @keyup.enter="search" /><span>匹配 {{data.total}} / {{data.ranked_customers}} 个客户 · 筛选后合计 {{data.currency}} {{revenueAmount(data.filtered_amount)}}</span></div>
               <CollapsibleHint><p class="revenue-help">排名按本期金额降序，同额按客户名称及编号排列；区间筛选后保留原排名。仅列出所选统计周期和所属日期范围内有项目的客户；全年或历史全部请切换统计周期。上方总营收和趋势不受排名、金额、客户关键词筛选影响。</p></CollapsibleHint>
               <StatisticsTable v-if="data.ranking_included" :rows="data.distribution_rows||data.items" :columns="rankingColumns" @filtered="rankingFiltered=$event"><template #cell="{row,column,value}">
-                <el-select v-if="column.key==='basis'" :model-value="row.basis" :disabled="!row.client_id" @change="next=>setBasis(row.client_id,next)"><el-option v-for="item in revenueBases" :key="item.value" :value="item.value" :label="item.label"/></el-select>
-                <span v-else-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><RevenuePendingOrderDetails :row="row"/></span>
+                <span v-if="column.key==='amount'"><RevenueOrderDetails :row="row" :query="orderDetailQuery" :period-label="data.period.label"/><RevenuePendingOrderDetails :row="row"/></span>
                 <StatisticsOrderDetails v-else-if="column.key==='order_count'" :orders="row.orders||[]" :label="value" :show-money="false"/>
                 <el-button v-else-if="column.key==='operation'" link type="primary" @click="trackClient(row.key)">跟踪</el-button><span v-else>{{value}}</span>
               </template></StatisticsTable>
@@ -95,9 +97,10 @@
               <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
             </el-tab-pane>
           </el-tabs></details>
-          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，不改变客户选择的营收统计口径。</p><StatisticsTaxOverview v-if="data.tax_included" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
+          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，营收总额仍以项目金额为准。</p><StatisticsTaxOverview v-if="data.tax_included" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
            <details class="revenue-distribution" :open="sections.amountCharts" @toggle="toggleSection('amountCharts',$event)"><summary @click.prevent="setSection('amountCharts',!sections.amountCharts)">含税与不含税项目金额分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.amountCharts&&data.amount_charts_included" :rows="data.distribution_rows||[]" chart-group="amounts"/></details>
           </template></details>
+          </template>
         </template>
       </div>
     </div>
@@ -110,13 +113,14 @@ import {usePrimaryManagerRefresh} from '@/composables/usePrimaryManagerRefresh'
 
 import { useFilterSession } from '@/composables/useFilterSession'
 
+import StatisticsExchangeRates from './StatisticsExchangeRates.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {getTranslationRevenue} from '@/api/translationRevenue'
 import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-import {revenuePeriods,revenueBases,rankShortcuts,revenueAmount,revenueChange,normalizedRange} from '@/utils/revenueStatistics'
+import {revenuePeriods,rankShortcuts,revenueAmount,revenueChange,normalizedRange} from '@/utils/revenueStatistics'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
@@ -137,8 +141,8 @@ const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',la
 const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'ALL',paymentStatus:'all',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
 const response=ref(null),activeCurrency=ref(''),taxChartRevision=ref(0)
 const currencyReports=computed(()=>response.value?.currency_reports||[])
-const data=computed(()=>currencyReports.value.length?(currencyReports.value.find(item=>item.currency===activeCurrency.value)||currencyReports.value[0]):response.value)
-function changeCurrencyReport(){if(page.value!==1){page.value=1;void load()}else orderDetailQuery.value={...orderDetailQuery.value,currency:data.value?.currency}}
+const data=computed(()=>activeCurrency.value==='SUMMARY'&&response.value?.summary_report?response.value.summary_report:currencyReports.value.length?(currencyReports.value.find(item=>item.currency===activeCurrency.value)||currencyReports.value[0]):response.value)
+function changeCurrencyReport(){if(page.value!==1){page.value=1;void load()}else orderDetailQuery.value={...orderDetailQuery.value,currency:data.value?.report_key||data.value?.currency}}
 const filters=reactive(initial()),error=ref(''),loading=ref(false),page=ref(1),activeTab=ref('ranking'),advancedVisible=ref(false),focusClient=ref('')
 useFilterSession("components/common/RevenueStatisticsDialog.vue", { filters, page, activeTab })
 
@@ -147,12 +151,10 @@ const rankingFiltered=ref([])
 const sections=reactive({ranking:false,tax:false,customerCharts:false,amountCharts:false})
 function toggleSection(name,event){if(event.target===event.currentTarget)setSection(name,event.currentTarget.open)}
 function setSection(name,opened){if(sections[name]===opened)return;sections[name]=opened;if(opened){const flags={ranking:'ranking_included',tax:'tax_included',customerCharts:'customer_charts_included',amountCharts:'amount_charts_included'};if(!data.value?.[flags[name]])void load()}}
-const taxChartKey=computed(()=>`${taxChartRevision.value}:${data.value?.currency||''}`)
-const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'basis',label:'统计口径',width:170,format:row=>revenueBases.find(item=>item.value===row.basis)?.label||row.basis},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
+const taxChartKey=computed(()=>`${taxChartRevision.value}:${data.value?.report_key||data.value?.currency||''}`)
+const rankingColumns=[{key:'rank',label:'排名',width:90},{key:'client_name',label:'客户名称',width:180},{key:'amount',label:'本期营收',width:160,format:row=>revenueAmount(row.amount),sort:row=>Number(row.amount)},{key:'projects',label:'计费项目数',width:130},{key:'order_count',label:'订单数（全部项目）',width:160},{key:'cohort',label:'新老客户',format:row=>({new:'新客户',old:'老客户',unknown:'未关联客户'}[row.cohort]||'未关联客户')},{key:'yoy',label:'同比',format:row=>revenueChange(row.yoy),sort:row=>Number(row.yoy?.rate??-Infinity)},{key:'mom',label:'环比',format:row=>revenueChange(row.mom),sort:row=>Number(row.mom?.rate??-Infinity)},{key:'operation',label:'操作',filter:false,sortable:false}]
 
 const orderDetailQuery = ref({})
-const storageKey=`translation-revenue-client-basis:${localStorage.getItem('user_id')||localStorage.getItem('user_name')||'anonymous'}`
-const modes=ref((()=>{try{const value=JSON.parse(localStorage.getItem(storageKey)||'{}');return Object.fromEntries(Object.entries(value).filter(([key,value])=>/^[a-f\d-]{36}$/i.test(key)&&['billing','excl','incl'].includes(value)))}catch{return {}}})())
 let timer, controller, pendingKey, sequence = 0
 const currencies=computed(()=>[...new Set([filters.currency,...(response.value?.currencies||['CNY'])])].filter(code=>code!=='ALL'))
 const advancedCount=computed(()=>[filters.rankMin,filters.rankMax,filters.amountMin,filters.amountMax].filter(v=>v!=null&&v!=='').length)
@@ -166,7 +168,7 @@ const periodLabel=computed(()=>revenuePeriods.find(item=>item.value===displayedP
 const focusName=computed(()=>data.value?.client_options?.find(item=>item.key===data.value?.focus_client)?.name||'全部客户')
 const rangeLabel=computed(()=>{const [r1,r2]=normalizedRange(filters.rankMin,filters.rankMax),[a1,a2]=normalizedRange(filters.amountMin,filters.amountMax);return [r1!=null||r2!=null?`排名 ${r1??1}–${r2??'不限'}名`:'',a1!=null||a2!=null?`${filters.currency} ${a1??'不限'}–${a2??'不限'}`:''].filter(Boolean).join('；')})
 const chart=computed(()=>{const items=data.value?.timeline||[],values=items.map(item=>Number(item.amount)),max=Math.max(0,...values),min=Math.min(0,...values),span=max-min||1,zero=170*max/span+8;return {zero,bars:items.map(item=>{const amount=Number(item.amount);return {...item,y:amount>=0?zero-170*amount/span:zero,height:170*Math.abs(amount)/span}})}})
-function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_ranking:sections.ranking,include_tax:sections.tax,include_customer_charts:sections.ranking&&sections.customerCharts,include_amount_charts:sections.tax&&sections.amountCharts,include_trend:sections.ranking&&activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:JSON.stringify(modes.value),focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
+function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_ranking:sections.ranking,include_tax:sections.tax,include_customer_charts:sections.ranking&&sections.customerCharts,include_amount_charts:sections.tax&&sections.amountCharts,include_trend:sections.ranking&&activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:'{}',focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
 async function load() {
   clearTimeout(timer)
   const query = params()
@@ -181,8 +183,8 @@ async function load() {
   try {
     const result = await getTranslationRevenue(query, { signal: controller.signal })
     if (current !== sequence) return
-    const selected=result.currency_reports?.find(item=>item.currency===activeCurrency.value)||result.currency_reports?.[0]||result
-    activeCurrency.value=selected.currency
+    const selected=activeCurrency.value==='SUMMARY'&&result.summary_report?result.summary_report:result.currency_reports?.find(item=>item.currency===activeCurrency.value)||result.currency_reports?.[0]||result
+    activeCurrency.value=selected.report_key||selected.currency
     const lastPage = Math.max(1, Math.ceil(selected.total / query.limit))
     if (page.value > lastPage) {
       page.value = lastPage
@@ -190,7 +192,7 @@ async function load() {
     }
     displayedPeriod.value = query.period
     const { project_type, period, anchor, currency, manager_ids, client_id, payment_status } = query
-    const detailQuery = { project_type, period, anchor, currency:selected.currency, manager_ids, client_id, payment_status }
+    const detailQuery = { project_type, period, anchor, currency:selected.report_key||selected.currency, manager_ids, client_id, payment_status }
     if (JSON.stringify(orderDetailQuery.value) !== JSON.stringify(detailQuery)) {
       orderDetailQuery.value = detailQuery
     }
@@ -243,10 +245,12 @@ function clearAmount(){filters.amountMin=null;filters.amountMax=null;search()}
 function clearRanges(){filters.rankMin=null;filters.rankMax=null;filters.amountMin=null;filters.amountMax=null;search()}
 function restoreFilterDefaults(){Object.assign(filters,initial());focusClient.value='';activeTab.value='ranking'}
 function reset(){restoreFilterDefaults();if(props.modelValue)search()}
-function setBasis(id,value){if(!id)return;if(value==='billing')delete modes.value[id];else modes.value[id]=value;try{localStorage.setItem(storageKey,JSON.stringify(modes.value))}catch{}search()}
+
 function trackClient(key){focusClient.value=key;activeTab.value='trend';void load()}
 watch(()=>props.modelValue,visible=>{sequence++;controller?.abort();clearTimeout(timer);pendingKey=undefined;clearFieldSearch();advancedVisible.value=false;Object.keys(sections).forEach(key=>sections[key]=false);response.value=null;if(visible)load();else loading.value=false},{immediate:true})
-onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
+onMounted(()=>window.addEventListener('currency-rates-changed',refreshRates))
+function refreshRates(){if(props.modelValue)void load()}
+onBeforeUnmount(()=>{window.removeEventListener('currency-rates-changed',refreshRates);sequence++;controller?.abort();clearTimeout(timer)})
 usePrimaryManagerRefresh(search,()=>props.modelValue)
 </script>
 

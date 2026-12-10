@@ -40,6 +40,11 @@ def test_request_sender_recipient_receipts_and_invoice_snapshot(environment,monk
         sent=requests.send(project.id,draft,db,sender);uid=UUID(sent['id'])
         assert sent['is_sender'] and not sent['is_recipient'] and not sent['has_received_completion']
         assert requests.send(project.id,draft,db,sender)['id']==sent['id']
+        import invoice_settlement_units as service
+        history_unit=next(item for item in service.present(db,module,service.ledger(db,sender,module)) if str(project.id) in item['ledger_root_ids'])
+        service.attach_request_history(db,module,[history_unit])
+        assert [row['id'] for row in history_unit['invoice_request_records']]==[sent['id']]
+        assert history_unit['invoice_request_records'][0]['sender']==(sender.full_name or sender.username)
         invoice_target=UUID(sent['snapshot']['projects'][0]['id']) if unit_mode else project.id
         received=requests.read(uid,db,receiver)
         assert received['is_recipient'] and not received['has_received_request']

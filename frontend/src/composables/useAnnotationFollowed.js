@@ -56,6 +56,12 @@ export function settleRepliedMention(projectType, projectId, messageId, mentionA
   mentionTotal.value = Math.max(0, previousTotal - (previousVisible - mentionTotal.value))
 }
 
+// 仅在逐条阅读回执保存成功后移除对应提醒，不清除屏幕外的提及。
+export function settleViewedMessages(projectType,projectId,messages){
+  for(const message of messages)settleRepliedMention(projectType,projectId,message.id,
+    message.mentionAll===true||message.metadata?.mentionAll===true||message.metadata?.mention_all===true)
+}
+
 function refresh(options = {}) {
   if (!refreshScheduler) return Promise.resolve()
   if (queueSessionUpdate(options)) {

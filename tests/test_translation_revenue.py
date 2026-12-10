@@ -238,7 +238,7 @@ def test_order_dates_and_business_timezone_fallback():
     assert revenue.order_date(SimpleNamespace(order_no='TP-261332-001',customer_reception_time=fallback)) == (date(2026,11,1), True)
 
 
-def test_endpoint_tax_overrides_ranges_client_scope_and_read_only(context):
+def test_endpoint_project_amount_ignores_tax_overrides_and_keeps_scope_and_read_only(context):
     http, db, clients, grants, actor = context
     http.app.include_router(revenue.router)
     a = project(db, clients[0], '001', fixed=True)
@@ -248,12 +248,12 @@ def test_endpoint_tax_overrides_ranges_client_scope_and_read_only(context):
     response = http.get('/translation-revenue', params=base)
     assert response.status_code == 200, response.text
     data = response.json()
-    assert data['overall']['amount'] == '1030.00'
-    assert data['items'][0]['client_id'] == str(clients[1].id)
-    assert data['items'][0]['basis'] == 'incl'
+    assert data['overall']['amount'] == '1000.00'
+    assert {item['client_id'] for item in data['items']} == {str(client.id) for client in clients}
+    assert all(item['basis'] == 'billing' for item in data['items'])
     assert data['generated_at'].endswith('+08:00')
     filtered = http.get('/translation-revenue', params={**base,'amount_min':600,'amount_max':510}).json()
-    assert filtered['total'] == 1 and filtered['overall']['amount'] == '1030.00'
+    assert filtered['total'] == 0 and filtered['overall']['amount'] == '1000.00'
     scoped = http.get('/translation-revenue', params={**base,'client_id':str(clients[0].id)}).json()
     assert scoped['overall']['amount'] == '500.00'
     assert http.get('/translation-revenue',params={**base,'client_basis':'[]'}).status_code == 422
@@ -304,7 +304,7 @@ def test_current_period_order_details_and_project_type_comparison(context):
     assert http.get('/translation-revenue', params={**params, 'client_id': str(clients[1].id)}).json()['items'] == []
 
 
-def test_ranking_details_follow_current_period_and_selected_basis(context):
+def test_ranking_uses_project_amount_without_validating_unused_tax_price(context):
     http, db, clients, _, _ = context
     http.app.include_router(revenue.router)
     client = clients[0]
@@ -319,12 +319,11 @@ def test_ranking_details_follow_current_period_and_selected_basis(context):
     })
     assert response.status_code == 200, response.text
     row = response.json()['items'][0]
-    assert row['missing'] == 1
-    assert row['missing_orders'] == [{
-        'order_no':current.order_no, 'project_name':current.project_name,
-        'reasons':['固定收费的含税金额未填写'],
-    }]
-    assert http.get('/translation-revenue', params=params).json()['items'][0]['missing_orders'] == []
+    assert row['amount'] == '500.00'
+    assert row['missing'] == 0
+    assert row['missing_orders'] == []
+    assert http.get('/translation-revenue', params=params).json()['overall']['amount'] == '500.00'
+
 
 
 @pytest.mark.parametrize('module, prefix', [('interpretation', 'IP'), ('annotation', 'AP'), ('recruitment', 'HP')])

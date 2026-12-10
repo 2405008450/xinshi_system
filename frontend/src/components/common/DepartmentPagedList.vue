@@ -1,22 +1,25 @@
 <template>
   <div class="department-paged-list">
     <section v-for="group in result.groups" :key="group.name" class="department-paged-list__group">
-      <button v-if="collapsible" type="button" class="department-paged-list__heading department-paged-list__toggle" :aria-expanded="expandedGroups.includes(group.name)" @click="toggleGroup(group.name)"><span aria-hidden="true">{{expandedGroups.includes(group.name)?'▼':'▶'}}</span><strong>{{group.name}}</strong><span>本页 {{group.rows.length}} 条</span></button>
+      <button v-if="collapsible" type="button" class="department-paged-list__heading department-paged-list__toggle" :aria-expanded="expandedGroups.includes(group.name)" @click="toggleGroup(group.name)"><span aria-hidden="true">{{expandedGroups.includes(group.name)?'▼':'▶'}}</span><strong>{{group.name}}</strong><span>{{paginateDepartments?'共':'本页'}} {{paginateDepartments?group.total:group.rows.length}} 条</span></button>
       <header v-else-if="grouped" class="department-paged-list__heading"><strong>{{group.name}}</strong><span>本页 {{group.rows.length}} 条</span></header>
       <slot v-if="!collapsible||expandedGroups.includes(group.name)" :rows="group.rows" :department="group.name" />
+      <el-pagination v-if="paginateDepartments && !hidePagination && group.total>currentSize && (!collapsible||expandedGroups.includes(group.name))" :current-page="group.page" :page-size="currentSize" :total="group.total" layout="total,prev,pager,next" @update:current-page="value=>departmentPages[group.name]=value" />
     </section>
     <slot v-if="!result.groups.length" :rows="[]" :department="''" />
-    <el-pagination v-if="!hidePagination" v-model:current-page="currentPage" v-model:page-size="currentSize" :page-sizes="[10, 20, 50]" :total="rowTotal" layout="total,sizes,prev,pager,next" @current-change="changed" @size-change="sizeChanged" />
+    <el-pagination v-if="!hidePagination&&!paginateDepartments" v-model:current-page="currentPage" v-model:page-size="currentSize" :page-sizes="[10, 20, 50]" :total="rowTotal" layout="total,sizes,prev,pager,next" @current-change="changed" @size-change="sizeChanged" />
   </div>
 </template>
 <script setup>
 import {computed,inject,ref,watch} from 'vue'
 import {departmentPagedLists} from '@/utils/departmentPagedLists'
-const props=defineProps({items:{type:Array,default:()=>[]},grouped:Boolean,server:Boolean,hidePagination:Boolean,total:{type:Number,default:0},page:{type:Number,default:1},pageSize:{type:Number,default:20}})
+const props=defineProps({items:{type:Array,default:()=>[]},grouped:Boolean,perDepartment:Boolean,server:Boolean,hidePagination:Boolean,total:{type:Number,default:0},page:{type:Number,default:1},pageSize:{type:Number,default:20}})
 const emit=defineEmits(['update:page','update:pageSize','change'])
 const names=inject('attendance-department-names',computed(()=>({})))
 const attendanceDisplay=inject('attendance-department-display',null)
 const grouped=computed(()=>props.grouped&&(attendanceDisplay?attendanceDisplay.grouped.value:true))
+const paginateDepartments=computed(()=>props.perDepartment&&grouped.value&&!props.server)
+const departmentPages=ref({})
 const collapsible=computed(()=>grouped.value&&!!attendanceDisplay?.collapsible.value)
 const expandedGroups=ref([])
 function toggleGroup(name){expandedGroups.value=expandedGroups.value.includes(name)?expandedGroups.value.filter(value=>value!==name):[...expandedGroups.value,name]}
@@ -24,9 +27,9 @@ watch(grouped,()=>{expandedGroups.value=[]})
 const localPage=ref(1),localSize=ref(20)
 const currentPage=computed({get:()=>props.server?props.page:localPage.value,set:value=>props.server?emit('update:page',value):localPage.value=value})
 const currentSize=computed({get:()=>props.server?props.pageSize:localSize.value,set:value=>props.server?emit('update:pageSize',value):localSize.value=value})
-const result=computed(()=>departmentPagedLists(props.items,{names:names.value,grouped:grouped.value,page:currentPage.value,pageSize:currentSize.value,server:props.server}))
+const result=computed(()=>departmentPagedLists(props.items,{names:names.value,grouped:grouped.value,page:currentPage.value,pageSize:currentSize.value,server:props.server,perDepartment:paginateDepartments.value,departmentPages:departmentPages.value}))
 const rowTotal=computed(()=>props.server?props.total:result.value.total)
-watch(()=>props.items,()=>{if(!props.server)localPage.value=1})
+watch(()=>props.items,()=>{if(!props.server){localPage.value=1;departmentPages.value={}}})
 let queued=false
 function changed(){if(props.server&&!queued){queued=true;queueMicrotask(()=>{queued=false;emit('change')})}}
 function sizeChanged(){currentPage.value=1;changed()}

@@ -235,11 +235,11 @@ def catalog(db, user, *, recent_only=False, room_ids=None):
     broadcast_unread = {}
     latest_mentions = {}
     if mentions_ready(db):
-        for mid,room_id,is_all in db.query(DiscussionMention.message_id,Message.room_id,DiscussionMention.is_all).join(Message,Message.id==DiscussionMention.message_id).filter(DiscussionMention.user_id==user.id,~received(db,Message,user.id,discussion=True),Message.room_id.in_([UUID(room['id']) for room in rooms]),Message.recalled_at.is_(None)):
+        for mid,room_id,is_all,is_read in db.query(DiscussionMention.message_id,Message.room_id,DiscussionMention.is_all,received(db,Message,user.id,discussion=True)).join(Message,Message.id==DiscussionMention.message_id).filter(DiscussionMention.user_id==user.id,Message.room_id.in_([UUID(room['id']) for room in rooms]),Message.recalled_at.is_(None)):
             room_key = str(room_id)
             if latest.get(room_key) and latest[room_key].id == mid:
                 latest_mentions[room_key] = bool(is_all)
-            if mid > members[room_key].last_read_id:
+            if not is_read and mid > members[room_key].last_read_id:
                 mentioned.setdefault(room_key, []).append(str(mid))
                 if is_all:
                     broadcast_unread[room_key] = broadcast_unread.get(room_key, 0) + 1

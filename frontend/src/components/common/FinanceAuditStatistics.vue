@@ -8,14 +8,18 @@
       <p class="audit-count-note">各分类内客户和项目分别去重；同一客户可同时涉及已付款和未付款的结算单元。</p>
     </template>
     <p v-if="invoiceTotals">需开票金额 {{formatFinanceMoney(invoiceTotals,module)}}；未开票金额 {{formatFinanceMoney(unissuedTotals||{},module)}}</p>
+    <StatisticsMoneySummary v-if="summaryRows.length" :rows="summaryRows"/>
     <slot/>
     <details v-if="clients"><summary>按客户汇总查看</summary><FinanceAuditCustomerSummary :rows="clients"/></details>
   </details>
 </template>
 <script setup>
+import StatisticsMoneySummary from './StatisticsMoneySummary.vue'
+import {computed} from 'vue'
 import FinanceAuditCustomerSummary from './FinanceAuditCustomerSummary.vue'
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
-defineProps({counts:Object,invoiceTotals:Object,unissuedTotals:Object,clients:Array,module:{type:String,default:'translation'}})
+const props=defineProps({amountRows:{type:Array,default:()=>[]},counts:Object,invoiceTotals:Object,unissuedTotals:Object,clients:Array,module:{type:String,default:'translation'}})
+const summaryRows=computed(()=>[...props.amountRows,...(props.invoiceTotals?[{label:'需开票金额',amounts:props.invoiceTotals},{label:'未开票金额',amounts:props.unissuedTotals||{}}]:[])])
 const describe=value=>`${value?.clientCount||0} 个客户 · ${value?.projectCount||0} 个项目 · ${value?.unitCount||0} 个结算单元`
 </script>
 <style scoped>

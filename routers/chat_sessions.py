@@ -360,7 +360,8 @@ def summaries(db, column, ids, baselines, user_id):
             AppNotification.recipient_user_id == user_id, AppNotification.is_read.is_(True)).distinct().subquery()
         unread_query = unread_query.outerjoin(read_notifications,
             read_notifications.c.message_id == ChatProjectMessage.id).filter(read_notifications.c.message_id.is_(None))
-    unread_rows = unread_query.order_by(ChatProjectMessage.sequence_no).all()
+    from chat_receipt_read import viewed
+    unread_rows = unread_query.filter(~viewed(db,ChatProjectMessage,user_id)).order_by(ChatProjectMessage.sequence_no).all()
     result = {uid: {'unread': 0, 'mention_unread': 0, 'mention_all_unread': 0, 'mention_message_ids': [], 'last_message': None} for uid in ids}
     for uid, seq, mid, mentioned, mention_all in unread_rows:
         result[uid]['unread'] += 1

@@ -6,7 +6,7 @@
     <div v-if="loading && !items.length" class="chat-mention-inbox__status" role="status">正在加载提及消息…</div>
     <el-empty v-else-if="!items.length && !error" :description="keyword ? '没有匹配的提及消息' : senderNames.length ? '该用户暂无符合条件的提及消息' : filters.mentionKind === 'all' ? '暂无 @所有人 的消息' : '暂无提及我的消息'" :image-size="48" />
     <button v-for="item in items" :key="item.messageId" type="button" class="chat-mention-inbox__message"
-      :class="{ 'is-active': selectedMessageId === item.messageId }" :title="`${item.title} · ${item.senderName}：${screenshotPreview(item.preview)}`"
+      :class="{ 'is-active': selectedMessageId === item.messageId, 'is-unread': item.unread === true }" :title="`${item.title} · ${item.senderName}：${screenshotPreview(item.preview)}`"
       @click="select(item)">
       <span class="chat-mention-inbox__avatar" aria-hidden="true">{{ chatAvatarText(item.senderName) }}</span>
       <span class="chat-mention-inbox__content">
@@ -75,12 +75,14 @@ function select(item) { selectedMessageId.value = item.messageId; emit('locate',
 .chat-mention-inbox__avatar{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;background:#e4ebf4;color:#334155;border:1px solid #d7e1ee;font-size:14px;font-weight:600}
 .chat-mention-inbox__content{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
 .chat-mention-inbox__title{display:flex;align-items:center;gap:6px}
-.chat-mention-inbox__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#b91c1c}
+.chat-mention-inbox__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#334155}
+.chat-mention-inbox__message.is-unread .chat-mention-inbox__title strong{color:#b91c1c}
 .chat-mention-inbox__title time{flex:none;font-size:10.5px;color:#94a3b8;font-variant-numeric:tabular-nums}
 .chat-mention-inbox__sender{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b}
 .chat-mention-inbox__sender b{color:#dc2626;font-size:10px;font-weight:500}
 .chat-mention-inbox__preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.6}
-.chat-mention-inbox__preview mark{border-radius:3px;background:transparent;color:#dc2626;padding:0;font-weight:700}
+.chat-mention-inbox__preview mark{border-radius:3px;background:#fef3c7;color:#92400e;padding:0 3px;font-weight:400}
+.chat-mention-inbox__message.is-unread .chat-mention-inbox__preview mark{background:transparent;color:#dc2626;padding:0;font-weight:700}
 .chat-mention-inbox__preview mark.is-broadcast{background:#e8f2fc;color:#334155}
 .chat-mention-inbox__source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#94a3b8;font-size:10px}
 .chat-mention-inbox__status{padding:16px;text-align:center;color:#94a3b8;font-size:12px}

@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { chatRequest } from '@/api/projectChat'
 import { subscribe } from '@/utils/realtimeSocket'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
+import {settleViewedMessages} from './useAnnotationFollowed'
 
 const STATS_STALE_MS = 45000
 const STATS_BATCH_SIZE = 24
@@ -61,7 +62,11 @@ export function useChatMessageInteractions({ projectId, projectType, messages, a
     const requestedPath = base.value
     try {
       await chatRequest(`${requestedPath}/message-views`, { method: 'post', data: { messageIds: ids } })
-      if (!disposed && requestedPath === base.value) ids.forEach(id => recorded.add(id))
+      if (!disposed && requestedPath === base.value) {
+        ids.forEach(id => recorded.add(id))
+        const saved=new Set(ids)
+        settleViewedMessages(projectType.value,projectId.value,messages.value.filter(row=>saved.has(String(row.id))))
+      }
     } catch { /* 阅读回执失败不能伪装成功，下次可见时重试。 */ }
     finally { posting = false }
   }

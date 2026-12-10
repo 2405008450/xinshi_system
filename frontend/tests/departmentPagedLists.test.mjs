@@ -23,3 +23,15 @@ test('服务端已分页的明细不再截取或重排；空值和部门回退�
  assert.equal(departmentNameFor({name:'同事'},{'name:同事':'销售部'}),'销售部')
  assert.deepEqual(departmentPagedLists([]).groups,[])
 })
+
+test('部门内分页始终显示全体部门，独立翻页且优先使用记录的部门',()=>{
+ const items=Array.from({length:43},(_,index)=>({id:String(index),name:String(index),department_name:index<25?'客户部':index<42?'行政部':'财务部'}))
+ const result=departmentPagedLists(items,{grouped:true,perDepartment:true,pageSize:20,departmentPages:{客户部:2}})
+ assert.equal(result.groups.length,3)
+ const customer=result.groups.find(group=>group.name==='客户部')
+ assert.equal(customer.total,25)
+ assert.equal(customer.rows.length,5)
+ assert.equal(result.groups.find(group=>group.name==='财务部').rows.length,1)
+ assert.equal(departmentNameFor({user_id:'a',department_name:'行政部'},{a:'其他'}),'行政部')
+ assert.equal(departmentPagedLists(items,{grouped:true,perDepartment:true,pageSize:20,departmentPages:{客户部:99}}).groups.find(group=>group.name==='客户部').page,2)
+})

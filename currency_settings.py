@@ -83,14 +83,20 @@ def save(db,actor,payload):
     db.commit()
     return snapshot(db)
 
+def convert_to_cny(amounts,rates):
+    """整组金额原子折算；缺失汇率不能得到貌似完整的部分合计。"""
+    missing=sorted(code for code in amounts if code!='CNY' and not rates.get(code,{}).get('rate'))
+    if missing:raise ValueError('缺少人民币汇率：'+'、'.join(missing))
+    return sum((Decimal(str(value))*Decimal('1' if code=='CNY' else str(rates[code]['rate'])) for code,value in amounts.items()),Decimal(0))
+
+
 def converted_amounts(orders,basis,rates):
     total=Decimal(0);complete_total=Decimal(0);complete_count=0;priced_count=0;missing=set()
     for order in orders:
         amounts=order.get('amounts_'+basis) or {};amount=Decimal(0);unknown=set()
         for code,value in amounts.items():
-            rate=rates.get(code,{}).get('rate')
-            if not rate:unknown.add(code);continue
-            amount+=Decimal(str(value))*Decimal(rate)
+            try:amount+=convert_to_cny({code:value},rates)
+            except ValueError:unknown.add(code)
         missing.update(unknown)
         if amounts:priced_count+=1
         total+=amount

@@ -22,10 +22,16 @@ def test_subject_recipient_isolation_and_fallback(config):
     assert not shanghai['inherited']
     assert shanghai['scope_revision']==1
     shenzhen=service.batch_settings(config,'shenzhen')
-    assert shenzhen['user_ids']==['default','test']
+    assert shenzhen['user_ids']==['default']
     assert shenzhen['inherited'] and shenzhen['scope_revision']==0
     assert service.settings(config)['user_ids']==['default']
     assert service.settings(config,'shenzhen')['revision']==3
+
+
+def test_test_account_receives_only_when_explicitly_configured(config):
+    config.get(None,'invoice').user_ids=['default','test']
+    assert service.batch_settings(config,'shenzhen')['user_ids']==['default','test']
+    assert service.batch_settings(config,'shanghai')['user_ids']==['liu']
 
 
 def test_preview_subject_map_uses_independent_revisions(config):

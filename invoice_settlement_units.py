@@ -10,7 +10,7 @@ from fastapi.params import Param
 from pydantic import BaseModel, Field
 from database import get_db
 from routers.auth import get_current_user, require_any_permission
-from annotation_progress_time import business_now
+from annotation_progress_time import business_now, business_datetime
 
 Module=Literal['translation','interpretation','annotation','recruitment']
 
@@ -72,7 +72,9 @@ def install(router):
     def read(module:Module,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,
              manager_basis:Literal['customer','project']='customer',client_id:UUID|None=None,
              db=Depends(get_db),user=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write'))):
-        return {'items':present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id))}
+        units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id))
+        attach_request_history(db,module,units)
+        return {'items':units}
 
     @router.put('/settlement-units/{module}/{client_id}')
     def save(module:Module,client_id:UUID,data:UnitWrite,db=Depends(get_db),user=Depends(require_any_permission('projects:write','finance:write'))):
@@ -120,6 +122,44 @@ def request_scope(unit,module):
     return {'module':module,'client_id':unit['client_id'],'unit_id':str(unit['id']),
             'project_ids':unit['ledger_root_ids'],'amounts':unit.get('ledger_amounts',{}),
             'label':unit.get('ledger_label') or unit.get('project_name')}
+
+
+def match_request_history(module,units,requests):
+    """Match explicit settlement identities before falling back to legacy project scopes."""
+    for unit in units:
+        roots=set(map(str,unit.get('ledger_root_ids',[])))
+        records={}
+        for request in requests:
+            snapshot=request['snapshot'] or {}
+            projects=snapshot.get('projects') or [{'project_id':request.get('project_id')}]
+            scopes=[row['settlement_unit'] for row in projects if row.get('settlement_unit')]
+            matches=any(scope.get('module')==module and str(scope.get('unit_id'))==str(unit['id'])
+                        and str(scope.get('client_id'))==str(unit['client_id']) for scope in scopes)
+            if not scopes:
+                special=snapshot.get('settlement_scope')=='special' or snapshot.get('mode') in ('special','special_statement')
+                matches=not special and any(str(row.get('anchor_id') or row.get('project_id') or row.get('id')) in roots for row in projects)
+            if matches:
+                records[str(request['id'])]={'id':str(request['id']),'sender':snapshot.get('sender') or '未记录',
+                    'created_at':request['created_at']}
+        unit['invoice_request_records']=sorted(records.values(),key=lambda row:row['created_at'],reverse=True)
+
+
+def attach_request_history(db,module,units):
+    if not units:return
+    from sqlalchemy import inspect as db_inspect, String, cast
+    requests=[]
+    if module=='translation':
+        from invoice_workflow import InvoiceRequest
+        if db_inspect(db.connection()).has_table(InvoiceRequest.__tablename__):
+            requests=[{'id':row.id,'project_id':row.project_id,'snapshot':row.snapshot,
+                       'created_at':business_datetime(row.created_at).isoformat()}
+                      for row in db.query(InvoiceRequest)]
+    else:
+        from interpretation_customer_finance import InterpretationCustomerFinance
+        for row in db.query(InterpretationCustomerFinance).filter(cast(InterpretationCustomerFinance.payload,String).contains('_oral_invoice_requests')):
+            requests.extend(request for request in (row.payload or {}).get('_oral_invoice_requests',{}).values()
+                            if request.get('module','interpretation')==module)
+    match_request_history(module,units,requests)
 
 
 def current_request_unit(db,user,scope):

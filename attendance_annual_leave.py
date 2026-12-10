@@ -136,7 +136,13 @@ def overview(db,user,year,admin=False):
     if not user.is_active or user.is_deleted:raise HTTPException(403,'账号不可用')
     attendance.require_ready(db)
     users=db.query(AppUser).filter(AppUser.is_deleted.is_(False)).order_by(AppUser.full_name,AppUser.username).all() if admin else [user]
-    return {'year':year,'people':ledger(db,users,year)}
+    people=ledger(db,users,year)
+    from department_service import alias_map
+    aliases=alias_map(db)
+    departments={str(person.id):aliases.get(person.department,person.department) or '未分配部门' for person in users}
+    for person in people:
+        person['department_name']=departments[person['user_id']]
+    return {'year':year,'people':people}
 
 
 def adjustment(db,actor,payload):

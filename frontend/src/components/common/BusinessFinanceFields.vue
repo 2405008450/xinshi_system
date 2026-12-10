@@ -78,10 +78,10 @@
         </template></section><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
           <div class="region-heading"><h3 data-dialog-field-search-group-title>总价与说明</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small" aria-label="计费口径"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group></div></div>
           <div class="finance-settlement-row">
-            <FinanceAmountCell :excl="amounts('excl_tax')" :incl="amounts('incl_tax')" :project="amounts(model.settlement.tax_basis)"><template #default="{basis:shownBasis}"><div class="tax-totals">
+            <FinanceAmountCell tabs project-follows-basis :excl="amounts('excl_tax')" :incl="amounts('incl_tax')" :project="amounts(model.settlement.tax_basis)"><template #default="{basis:shownBasis}"><div class="tax-totals">
               <div v-for="currency in amountCurrencies" :key="currency" class="currency-totals">
                 <div v-for="basis in taxBases.filter(item=>item.key===shownBasis||item.key==='legacy')" :key="basis.value" class="tax-total">
-                  <h4 :class="{'total-filled':amounts(basis.value)[currency]!=null}">{{basis.label}}总价 <small>{{currency}}</small></h4>
+                  <h4 v-if="amountCurrencies.length>1" :class="{'total-filled':amounts(basis.value)[currency]!=null}">{{basis.label}}总价 <small>{{currency}}</small></h4>
                   <div class="total-inputs">
                     <el-form-item label="自动计算" :data-dialog-field-search-label="basis.label+'自动计算总价'"><ReadonlyField :model-value="formatFinanceAmount(amounts(basis.value,false)[currency],module,2,'待计算')" source="auto" /></el-form-item>
                     <el-form-item label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="setAdjustment(currency,basis.key+'_discount',$event)" /></el-form-item>

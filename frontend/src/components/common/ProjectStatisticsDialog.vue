@@ -6,7 +6,7 @@
     <el-alert v-if="failure" type="error" :closable="false" :title="failure" show-icon />
     <div v-loading="loading" class="statistics-results">
       <template v-if="data">
-        <div class="statistics-amount-currency"><label>统计与排序币种</label><el-select v-model="tableCurrency" aria-label="统计与排序币种" style="width:240px"><el-option label="全部货币（折合人民币）" value="ALL"/><el-option v-for="code in tableCurrencies" :key="code" :value="code" :label="code"/></el-select><small>全部货币参与折算；单均只计算金额完整的母订单。同一母订单含多币种只计一单。</small></div><div class="statistics-tabs-area"><div class="statistics-report-meta">共 {{ data.order_count }} 个母订单 · {{ data.periods.length }} 个周期<span v-if="data.fallback_date_orders"> · {{ data.fallback_date_orders }} 单采用创建日期</span><span v-if="data.undated_orders"> · {{ data.undated_orders }} 个历史项目缺少可识别日期，未纳入统计</span><span> · 更新于 {{ formatBusinessDateTimeMinute(data.generated_at) }}</span></div>
+        <StatisticsExchangeRates v-if="data.exchange_rates" :settings="data.exchange_rates" :currencies="statisticsCurrencies"/><div class="statistics-amount-currency"><label>统计与排序币种</label><el-select v-model="tableCurrency" aria-label="统计与排序币种" style="width:240px"><el-option label="全部货币（折合人民币）" value="ALL"/><el-option v-for="code in tableCurrencies" :key="code" :value="code" :label="code"/></el-select><small>全部货币参与折算；单均只计算金额完整的母订单。同一母订单含多币种只计一单。</small></div><div class="statistics-tabs-area"><div class="statistics-report-meta">共 {{ data.order_count }} 个母订单 · {{ data.periods.length }} 个周期<span v-if="data.fallback_date_orders"> · {{ data.fallback_date_orders }} 单采用创建日期</span><span v-if="data.undated_orders"> · {{ data.undated_orders }} 个历史项目缺少可识别日期，未纳入统计</span><span> · 更新于 {{ formatBusinessDateTimeMinute(data.generated_at) }}</span></div>
         <el-tabs v-model="tab">
           <el-tab-pane v-if="hasStatusStatistics" label="项目状态" name="statuses">
             <div v-if="canMergeDealStatuses" class="statistics-status-options"><el-switch v-model="mergeDealStatuses" aria-label="合并已成交的四个状态" active-text="合并已成交的四个状态" @change="query" /><span>已成交待执行、进行中、已结束、已结款</span></div>
@@ -35,6 +35,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import StatisticsExchangeRates from './StatisticsExchangeRates.vue'
 import {statisticsTaxBases,statisticsTaxLabel,statisticsAmounts,statisticsAmountCount} from '@/utils/statisticsMoney'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -95,6 +96,7 @@ function openStatusCustomers(slice){const rows=chartRows.value.flatMap(row=>row.
 async function reviewReason(row){try{const project=await api.get('/projects/interpretation/'+row.id);const interpreters=(project.interpreter_assignments||project.interpreterAssignments||[]).map(person=>({...person,translatorLabel:person.translator_name||person.translatorName}));const result=await reasonEditor.value.open(row.original_reason||row.reason||'',{status:row.status,details:row.classification_details,interpreters});if(result==null)return;await api.put('/projects/interpretation/'+row.id+'/cancellation-classification',{classification_id:row.classification_id,expected_details:row.classification_details,details:reasonEditor.value.getDetails()});ElMessage.success('原因分类已更新，原始说明已保留');await query()}catch(error){ElMessage.error(error.detail||error.message||'调整原因失败')}}
 const filteredCustomers=ref([]),tableCurrency=ref('ALL')
 const visibleTaxBases=computed(()=>statisticsTaxBases(taxBasis.value))
+const statisticsCurrencies=computed(()=>[...new Set((data.value?.periods||[]).flatMap(row=>(row.orders||[]).flatMap(order=>['incl_tax','excl_tax'].flatMap(basis=>Object.keys(order['amounts_'+basis]||{})))))])
 const tableCurrencies=computed(()=>[...new Set(['CNY',...Object.keys(data.value?.exchange_rates?.rates||{}),...(data.value?.customers||[]).flatMap(row=>visibleTaxBases.value.flatMap(basis=>statisticsAmounts(row,basis).map(item=>item.currency)))])].sort())
 const converted=(row,basis)=>convertedStatisticsMoney(row,basis,tableCurrency.value,data.value?.exchange_rates?.rates)
 const amountText=(row,basis,field='total_amount')=>{const item=converted(row,basis);return item.missing.length?'缺少汇率：'+item.missing.join('、'):item[field]==null?'未登记':item.currency+' '+money(item[field])}

@@ -18,6 +18,32 @@ def setup_messages(environment):
     return db, users, row, original
 
 
+def test_actual_view_clears_only_that_mention_from_catalog_and_history(environment, monkeypatch):
+    import chat_message_interactions as service
+    from models import AnnotationChatMember,ChatProjectMessage,ChatProjectMention
+    from routers.chat_sessions import summaries
+    from chat_mention_history import mention_query
+    monkeypatch.setattr('notification_ws.broadcast_to_users',lambda *args:None)
+    db,(owner,member,_),row,first=setup_messages(environment)
+    db.get(AnnotationChatMember,(row.id,member.id)).last_read_sequence=0
+    second=ChatProjectMessage(id=uuid4(),annotation_project_id=row.id,sender_user_id=owner.id,
+        sender_name=owner.username,content='屏幕外尚未读',message_type='user',sequence_no=2,created_at=first.created_at)
+    db.add(second);db.flush()
+    for message in (first,second):
+        db.add(ChatProjectMention(id=uuid4(),message_id=message.id,mentioned_user_id=member.id,mentioned_user_name=member.username))
+    db.commit()
+    before=summaries(db,ChatProjectMessage.annotation_project_id,[row.id],{row.id:0},member.id)[row.id]
+    assert before['mention_unread']==2
+    service.mark_views(db,'annotation',row.id,member,[str(first.id)])
+    after=summaries(db,ChatProjectMessage.annotation_project_id,[row.id],{row.id:0},member.id)[row.id]
+    assert after['mention_unread']==1
+    assert after['mention_message_ids']==[second.id]
+    assert db.get(AnnotationChatMember,(row.id,member.id)).last_read_sequence==0
+    history=mention_query(db,member).all()
+    assert len(history)==2  # 已读提及仍保留在历史列表。
+    assert {str(item[0].id):bool(item[-1]) for item in history}=={str(first.id):False,str(second.id):True}
+
+
 def test_views_are_explicit_idempotent_and_independent_of_follow_cursor_and_ack(environment, monkeypatch):
     import chat_message_interactions as service
     from chat_message_view_models import ChatMessageView

@@ -1,9 +1,9 @@
 export function departmentNameFor(row,names={}){
   const uid=row.user_id||row.person_id||row.userId||row.id
-  return names[uid]||row.department_name||row.primaryDepartment||names[`name:${row.name}`]||row.department||'未分配部门'
+  return row.department_name||names[uid]||row.primaryDepartment||names[`name:${row.name}`]||row.department||'未分配部门'
 }
 
-export function departmentPagedLists(items,{names={},grouped=false,page=1,pageSize=20,server=false}={}){
+export function departmentPagedLists(items,{names={},grouped=false,page=1,pageSize=20,server=false,perDepartment=false,departmentPages={}}={}){
   const rows=[...(items||[])]
   if(!server)rows.sort((a,b)=>{
     const department=grouped?departmentNameFor(a,names).localeCompare(departmentNameFor(b,names),'zh-CN'):0
@@ -11,11 +11,20 @@ export function departmentPagedLists(items,{names={},grouped=false,page=1,pageSi
     const date=row=>String(row.day||row.month||row.start_at||row.start_date||row.created_at||'')
     return department||(grouped?person:0)||date(b).localeCompare(date(a))
   })
-  const current=server?rows:rows.slice((page-1)*pageSize,page*pageSize),groups=new Map()
+  const paginateDepartments=perDepartment&&grouped&&!server
+  const current=server||paginateDepartments?rows:rows.slice((page-1)*pageSize,page*pageSize),groups=new Map()
   for(const row of current){
     const name=grouped?departmentNameFor(row,names):''
     if(!groups.has(name))groups.set(name,{name,rows:[]})
     groups.get(name).rows.push(row)
   }
-  return {total:rows.length,groups:[...groups.values()]}
+  const result=[...groups.values()]
+  if(paginateDepartments){
+    for(const group of result){
+      group.total=group.rows.length
+      group.page=Math.max(1,Math.min(departmentPages[group.name]||1,Math.ceil(group.total/pageSize)))
+      group.rows=group.rows.slice((group.page-1)*pageSize,group.page*pageSize)
+    }
+  }
+  return {total:rows.length,groups:result}
 }

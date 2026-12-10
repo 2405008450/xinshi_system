@@ -3611,7 +3611,42 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - action_id+client_id唯一约束防止重复加入；行更新使用锁与revision，旧版本冲突返回409；重复保存相同内容不产生额外历史。
 - 客户管理主页面的客户跟进页调用 /clients/follow-up-actions，初始化脚本 tools/apply_client_followup_actions_migration.py仅创建上述三张表和必要约束、索引。
 
-- 行动负责人字段 responsible_id/responsible_name 默认当前登录人，可从公司全员名单修正；revision用于负责人变更的并发控制。
+- 行动主负责人字段 responsible_id/responsible_name 默认当前登录人，可从公司全员名单修正；revision用于负责人变更的并发控制。
 - 客户行动行 planned_contact_id/planned_contact_name 保存“预定联系人”的人员ID和姓名快照，支持选取全公司未删除人员、清空与留痕。
 - client_follow_up_action_history.action_id 关联行动自身的新增/负责人变更，item_id关联客户行的修改，两种历史独立查询。
 - 客户档案「客户跟进」直接联合查询该客户的行动名单及独立登记记录：加入行动即展示（允许尚未填写说明），行动日期、负责人、预定联系人、客户情况和跟进情况读取原行动数据。已有 follow_up_id 同步副本从独立登记列表排除，避免重复；联合结果统一排序、分页和计数，不新增冗余关联或回填历史数据。
+
+### 客户跟进行动分配（client_follow_up_action_plan）
+
+- action_id UUID 主键/外键关联 client_follow_up_action，删除行动时级联删除；每行动最多一条分配配置。
+- nodes JSON 为负责人节点列表：id UUID、user_id（公司人员）、name姓名快照、parent_id（一级为空，二级指向一级）。只允许两级，同一父级下同一人员不可重复。
+- assignments JSON 为行动客户行ID到负责人节点ID的映射，每个客户只能分配至一处；未出现在映射中的客户属于待分配区。服务端核验客户行归属及负责人归属，移除负责人时将客户返回待分配区，不删除跟进记录。
+- revision INTEGER 用于并发控制，保存时锁定行动，旧版本返回409；相同请求重试不重复记录。历史写入 client_follow_up_action_history（kind=plan），保存负责人、分配前后值、客户名称快照及真实操作人和UTC+8时间。
+- PUT /clients/follow-up-actions/{action_id}/plan 保存层级及分配；新增行动可携带leaders一次创建层级。POST .../{action_id}/match 只做连续子串包含匹配（忽略大小写、保留内部空格、通配符按字面量），一次1至200行，匹配客户全称/简称并返回所有候选，不自动加入；每行由人工选定一个并调用已有加入客户接口确认。
+- 初始化脚本 tools/apply_client_followup_action_plan_migration.py，仅创建本新表；不修改既有表，不自动迁移。
+
+### 客户跟进行动删除记录（client_follow_up_action_deletion）
+
+- action_id UUID 主键，表示行动已删除；不设级联外键，防止后续清理业务记录影响审计留存。既有行动、明细、负责人分配和修改历史保留，正常列表/详情/修改接口排除已删除行动，客户档案跟进列表同时排除对应行动及其同步副本。
+- action_date DATE、responsible_name VARCHAR(255)、client_count INTEGER 保存删除时的概要。snapshot JSON 保存行动登记人/时间、客户名单及说明、人员与跟进日期、负责人层级及分配、完整修改历史；客户后续改名不改变快照。
+- deleted_by UUID、deleted_by_name VARCHAR(255)、deleted_at TIMESTAMPTZ 保存真实删除人及UTC+8时间；deleted_at索引支持分页查询。
+- DELETE /clients/follow-up-actions/{action_id} 在行动行锁内创建删除记录，重复删除返回原记录；clients:write权限。创建/修改/加入客户/分配均校验删除状态，同一行动使用行锁防止删除后继续写入。
+- GET /clients/follow-up-actions/deleted 分页列出删除记录；GET .../deleted/{action_id} 按需读取不可变快照，均要求clients:read。初始化脚本 tools/apply_client_followup_action_deletion_migration.py仅创建此新表及必要索引，不修改已有表、不回填或删除历史数据。
+
+### 客户跟进行动填写与列表展示
+
+- 行动列表接口增加first_level_names、second_level_names，按行动的负责人层级汇总姓名。界面默认显示行动、客户数、行动主负责人、一级负责人、二级负责人；登记人/登记时间由按模块及用户隔离的字段设置选配。
+- 新建行动默认主负责人为第一位一级负责人，显式设置层级时保留人工配置，主负责人已在一级中则排在首位；历史未配置层级的行动在读取时给出稳定的默认负责人节点，不回填业务数据。
+- 「添加客户与编辑」仅维护人员、客户加入及分配，不再放置跟进明细表。「填写跟进情况」复用行动详情和客户行更新接口，按10/20/50条分页填写客户情况及跟进说明，不增加操作列；负责人、客户及说明列均支持筛选和排序。筛选/排序作用于全名单，分页不清除草稿，保存遍历全部已修改行（包括筛选隐藏或其他页的行），失败保留尚未保存内容，实际修改仍进入既有历史及客户档案同步链路。
+
+### 客户跟进行动资料与时间扩展
+
+- 新表 client_follow_up_action_details：action_id UUID 主键及级联外键；action_name VARCHAR(255) 可留空；action_description TEXT 在新建时必填（拒绝空白），并在编辑时校验。旧行动无扩展记录时读取空值，不维护性回填。资料更新复用行动revision及行锁，名称/说明前后值进入既有修改历史及删除快照。
+- 新表 client_follow_up_item_time：item_id UUID 主键及级联外键；followed_at TIMESTAMPTZ 保存带时区的跟进时刻。加入客户时默认UTC+8当前时间，接口输出+08:00；历史仅有日期时以该日期00:00作为编辑显示值，不写回历史数据。人工修正必须提供带时区值，转换至UTC+8，followed_on与其业务日期保持一致。
+- 时间、跟进人、客户情况和跟进说明在同一客户行锁及revision保护下保存，before/after同时保留业务字段前后值；实际修改人及修改时刻仍独立保存。未传followed_at的旧调用保留已有时分秒，按传入followed_on调整日期，相同内容重试不额外生成历史。
+- 初始化脚本 tools/apply_client_followup_details_migration.py仅创建上述两张新表，不改动既有表及自动迁移开关。
+- 分配板按四区展示：待分配客户均分至1/4区，按一级及其二级顺序展开的负责人均分至2/3区。分区仅为显示布局，不改变持久分配含义；任意客户区可拖至任意负责人区，也可返回待分配区。卡片「客户情况」及填写表客户名直接打开嵌套客户管理编辑窗口（基本信息），不依赖外层列表事件。
+- 「我的跟进客户」筛选按当前跟进人姓名，或分配到当前人员/其一级负责人节点的客户判断；与各列筛选AND组合，排序和分页仍作用于全名单，保留全部草稿。
+
+- 客户档案跟进列表返回关联行动的名称、说明、主负责人，以及客户行revision、planned_contact_id、followed_at和两类说明原文。档案与主页面均调用同一客户行更新接口，保留附件引用，并通过同页事件刷新另一入口的已保存内容；未保存行保留原输入与revision，避免无提示覆盖。跨页草稿也参与档案「保存客户跟进」。
+- 行动详情与主负责人结构小窗按需读取当前行动，不缓存成另一份档案资料。客户档案结构以主负责人为第一层，下两层展示为二级/三级；沿用行动内既有一级/二级节点，不新建不同归属。截图及文件复用公共上传、授权、预览与下载机制，保存前等待正在进行的上传完成。

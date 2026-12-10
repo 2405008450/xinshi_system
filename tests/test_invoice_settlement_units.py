@@ -6,6 +6,32 @@ import invoice_parties
 import customer_statement_workspace as workspace
 
 
+def test_request_history_is_scoped_to_unit_and_counts_sends_not_recipients():
+    from invoice_settlement_units import match_request_history
+    units=[{'id':key,'client_id':'client','ledger_root_ids':['root']} for key in ('first','second')]
+    scope={'module':'translation','client_id':'client','unit_id':'first'}
+    request={'id':'send-1','created_at':'2026-12-10T10:00:00+08:00',
+             'snapshot':{'sender':'发送人甲','recipients':['a','b'],
+                         'projects':[{'settlement_unit':scope},{'settlement_unit':scope}]}}
+    match_request_history('translation',units,[request,request,
+        {'id':'send-2','created_at':'2026-12-10T11:00:00+08:00',
+         'snapshot':{'sender':'发送人乙','projects':[{'settlement_unit':scope}]}},
+        {'id':'special','created_at':'2026-12-10T12:00:00+08:00',
+         'snapshot':{'settlement_scope':'special','projects':[{'project_id':'root'}]}}])
+    assert [row['id'] for row in units[0]['invoice_request_records']]==['send-2','send-1']
+    assert units[0]['invoice_request_records'][0]['sender']=='发送人乙'
+    assert units[1]['invoice_request_records']==[]
+
+
+def test_request_history_legacy_project_matching_for_four_modules():
+    from invoice_settlement_units import match_request_history
+    for module in ('translation','interpretation','annotation','recruitment'):
+        units=[{'id':'unit','client_id':'client','ledger_root_ids':['root']}]
+        match_request_history(module,units,[{'id':'request','created_at':'2026-12-10T10:00:00+08:00',
+            'snapshot':{'sender':'经理','projects':[{'project_id':'root'},{'id':'root'}]}}])
+        assert len(units[0]['invoice_request_records'])==1
+
+
 def test_statement_invoice_keeps_whole_unit_and_rejects_stale_write(setup):
     http,db,clients,*_=setup
     imported(setup)
@@ -84,6 +110,10 @@ def test_statement_request_upload_writes_the_same_invoice_unit(setup,monkeypatch
     ref=service.UnitRef(client_id=clients[0].id,unit_id=unit['id'],version=unit['invoice_version'])
     payload=workflow.BatchWrite(unit_ref=ref,project_ids=[UUID(unit['ledger_root_ids'][0])],subject_key='guangzhou',settings_revision=0,expected_user_ids=[actor.id],idempotency_key=uuid4())
     sent=workflow.send_batch(db,actor,payload)
+    service.attach_request_history(db,'translation',[unit])
+    assert [record['id'] for record in unit['invoice_request_records']]==[sent['id']]
+    assert unit['invoice_request_records'][0]['sender']==(actor.full_name or actor.username)
+    assert unit['invoice_request_records'][0]['created_at'].endswith('+08:00')
     assert len(sent['snapshot']['projects'])==1
     assert sent['snapshot']['projects'][0]['totals']==unit['ledger_amounts']
     uid=UUID(sent['id']);anchor=UUID(sent['snapshot']['projects'][0]['project_id'])

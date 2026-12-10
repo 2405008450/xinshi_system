@@ -12,6 +12,21 @@ from PIL import Image
 from routers.editor_screenshots import router as attachment_router
 
 
+def test_invoice_display_omits_editor_queries_but_keeps_invoice_version_and_live_amounts(context,monkeypatch):
+    _,db,clients,_,actor=context
+    row=project(db,clients[0],'INV-DISPLAY-FAST',fixed=True)
+    original=invoices.read(db,row.id)
+    def unused(*args,**kwargs):raise AssertionError('发票展示不应读取价格编辑版本、参考价库或付款明细')
+    monkeypatch.setattr(finance,'version',unused)
+    monkeypatch.setattr(finance.rates,'library',unused)
+    import translation_payment_service
+    monkeypatch.setattr(translation_payment_service,'read',unused)
+    current=invoices.read(db,row.id,invoice_only=True)
+    assert {k:v for k,v in current.items() if k!='payment_version'}=={k:v for k,v in original.items() if k!='payment_version'}
+    assert current['totals']==original['totals']
+    assert current['version']==original['version']
+
+
 def test_special_invoice_manual_status_changes_keep_separate_history(context):
     _, db, clients, _, actor = context
     row = project(db, clients[0], 'INV-SPECIAL-HISTORY', fixed=True)

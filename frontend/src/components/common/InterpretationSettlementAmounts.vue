@@ -2,10 +2,10 @@
   <section class="finance-region total-notes-region" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
     <div class="total-notes-heading"><h3>{{fixed?'固定收费与说明':'总价与说明'}}</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group><small>用于本订单计费及新生成的对账单</small></div></div>
     <div class="total-notes-body">
-      <FinanceAmountCell :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}"><div class="tax-totals">
+      <FinanceAmountCell tabs project-follows-basis :excl="interpretationFinanceTotals(model,'excl_tax')" :incl="interpretationFinanceTotals(model,'incl_tax')" :project="interpretationFinanceTotals(model)"><template #default="{basis:shownBasis}"><div class="tax-totals">
         <div v-for="currency in currencies" :key="currency" class="currency-totals">
           <div v-for="basis in bases.filter(item=>item.key===shownBasis||item.key==='legacy')" :key="basis.key" class="tax-total">
-            <h4 :class="{'total-filled':hasAmount(currency,basis)}">{{basis.label}}{{fixed?'固定收费':'总价'}} <small>{{currency}}</small></h4>
+            <h4 v-if="currencies.length>1" :class="{'total-filled':hasAmount(currency,basis)}">{{basis.label}}{{fixed?'固定收费':'总价'}} <small>{{currency}}</small></h4>
             <div class="amount-inputs">
               <el-form-item v-if="!fixed" label="自动计算" :data-dialog-field-search-aliases="basis.label+'总价'"><ReadonlyField :model-value="baseTotal(currency,basis.value)" source="auto" /></el-form-item>
               <el-form-item v-if="!fixed" label="折扣" :data-dialog-field-search-label="basis.label+'折扣'"><OrderDiscountField :model-value="adjustment(currency)[basis.key+'_discount']" :label="currency+' '+basis.label+'折扣'" @update:model-value="set(currency,basis.key+'_discount',$event)" /></el-form-item>

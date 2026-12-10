@@ -79,14 +79,14 @@ def display_roots(db,projects):
     return sorted(roots.values(),key=lambda row:row.order_no or '',reverse=True)
 
 
-def attach(db,project,value,ancestors):
+def attach(db,project,value,ancestors,*,amounts_only=False):
     import business_finance as finance
     import project_customer_finance as source
     if project.id in ancestors or len(ancestors)>20:raise HTTPException(422,'标注母子订单层级异常')
     ancestors=ancestors|{project.id}
     loaded=db.info.get('revenue_annotation_hierarchy')
     children=loaded['children'].get(project.id,[]) if loaded else source.project_query(db,'annotation').filter(AnnotationProject.parent_project_id==project.id).order_by(AnnotationProject.child_sequence_no,AnnotationProject.id).all()
-    values=[finance.context(db,'annotation',child,stored=stored_record(db,child.id),_ancestors=ancestors) for child in children]
+    values=[finance.context(db,'annotation',child,stored=stored_record(db,child.id),_ancestors=ancestors,amounts_only=amounts_only) for child in children]
     root=billing_root(db,project)
     value.update(parent_project_id=str(project.parent_project_id) if project.parent_project_id else None,
                  billing_root_id=str(root.id),billed_by_parent=root.id!=project.id,
@@ -95,8 +95,9 @@ def attach(db,project,value,ancestors):
     root_payload=stored_record(db,root.id).payload if root.id!=project.id else value['payload']
     value['effective_period_number']=root_payload['settlement'].get('period_number')
     if root.id!=project.id:value['billing_month']=finance.month(root,root_payload)
-    signature=[(child['id'],child['revision'],child['aggregate_version'],child['price_lines'],child['billing_totals']) for child in values]
-    value['aggregate_version']=sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
+    if not amounts_only:
+        signature=[(child['id'],child['revision'],child['aggregate_version'],child['price_lines'],child['billing_totals']) for child in values]
+        value['aggregate_version']=sha256(json.dumps(signature,sort_keys=True).encode()).hexdigest()
     if not value['price_aggregate']:return
     values=[child for child,entity in zip(values,children) if party(entity)==party(project)]
     if not values:

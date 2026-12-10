@@ -77,10 +77,11 @@ def invoice_document(db, project_id):
     return row
 
 
-def read(db,project_id,order_id=None,*,special=False):
+def read(db,project_id,order_id=None,*,special=False,invoice_only=False):
     from translation_price_rollup import price_details
     from translation_customer_finance import read as read_finance
-    data=read_finance(db,project_id);root=data['item']
+    data=read_finance(db,project_id,invoice_only=True) if invoice_only else read_finance(db,project_id)
+    root=data['item']
     def find(node):return node if node['id']==str(order_id or project_id) else next((found for child in node.get('children',[]) if (found:=find(child))),None)
     node=find(root)
     if node is None:raise HTTPException(404,'订单不属于该笔译项目')

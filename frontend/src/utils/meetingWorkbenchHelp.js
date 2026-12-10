@@ -1,5 +1,5 @@
 import {reportSubmissionHelp,attendancePopoverHelp} from './dec02AfternoonHelp.js'
-export const meetingWorkbenchHelpUpdatedAt='2026-12-06'
+export const meetingWorkbenchHelpUpdatedAt='2026-12-10'
 const meetingShot=(name,caption)=>({src:`/help/20261202/${name}.jpg`,alt:caption,caption:caption+'（演示数据，点击放大）'})
 export const meetingWorkbenchHelpSections=[
  {id:'meeting-report-project-identities',group:'会议安排',title:'会议报告带入全部关联项目及客户',images:[{src:'/help/20261206/meeting-multiple-project-select.jpg',alt:'增加会议关联项目',caption:'选择项目类型后可逐项增加关联项目（演示数据）'},{src:'/help/20261206/meeting-report-projects.jpg',alt:'多项目与无项目的报告带入',caption:'多项目逐行对应订单号、项目名称和客户名；无项目时使用会议主题（演示数据）'}],paragraphs:['新增会议时可以增加多个关联项目，支持笔译、口译、标注、招聘四类，最多50项；同一项目重复选择时合并。项目会议原有首个项目入口仍保留，其他会议也可选填关联项目。','确认实际时间并填入报告后，每名实际参会人（含召开人）仍只生成一条会议工作项。所有关联项目按相同顺序逐行带入订单号、项目名称、客户名，会议耗时只计算一次。','没有关联项目时，项目名称带入会议主题，不再使用开发任务名称。已有单项目会议仍可带入客户名；本次规则用于之后的首次确认，已确认会议不会重写或重复生成历史报告。']},
@@ -100,3 +100,9 @@ meetingWorkbenchHelpSections.push(
  {id:'status-reminder',group:'我的任务与思考',title:'状态汇报提醒是网页弹窗',paragraphs:['状态汇报提醒在网页内弹出，可选择进入状态汇报或稍后填写，不是铃铛通知或Windows通知。','按UTC+8每天11:00、15:00、18:00、21:00，对符合条件且当时在岗的标注部门人员或本人负责标注项目的人员提醒。每账号、每日每时段最多一次。','离线或未打开页面时不会按时弹出；该时点后一小时内返回且符合条件可补提醒，超过则不补发。它不是面向所有账号的每日工作报告统一催报。']})
 
 meetingWorkbenchHelpSections.push(reportSubmissionHelp,attendancePopoverHelp)
+
+meetingWorkbenchHelpSections.push({id:'annual-all-departments-pagination',group:'考勤与安排',title:'年假汇总与请假明细：全部部门独立分页',paragraphs:[
+ '入口：排班与考勤 → 年假抵扣／年假汇总。管理员按主部门查看所有有人员的部门；列表不先截取前20人再分组，因此后面的部门也会出现。没有可查看人员的部门不单列。',
+ '每个部门独立翻页，翻动销售部不会切走行政部或项目部。下方每次请假明细沿用同样规则；分页只影响显示，不改变额度、抵扣和年度统计范围。',
+ '可用部门标题折叠或展开人员，按姓名、账号、事由搜索后核对各部门结果；年度调整记录入口保留实际调整人、时间及前后方式。'
+],images:[{src:'/help/20261210/annual-all-departments.png',alt:'年假汇总显示全部部门',caption:'实际年假组件：多个部门及其人数完整出现（演示数据）'},{src:'/help/20261210/annual-department-pagination.png',alt:'部门独立分页',caption:'展开销售部并切换部门内第二页，其他部门仍保留（演示数据）'}]})
