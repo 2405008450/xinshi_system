@@ -1,33 +1,27 @@
 <template>
   <el-card class="offboarding-page">
-    <template #header>
-      <div class="page-header">
-        <div class="header-left">
-          <span class="page-title">离职交接管理</span>
-          <span class="page-subtitle">审批、业务全景扫描、多部门核销、账号自动停用与企业邮箱释放</span>
-        </div>
-        <div class="header-actions">
-          <el-popover placement="bottom-end" :width="260" trigger="click">
-            <template #reference>
-              <el-button>字段设置</el-button>
-            </template>
-            <div class="column-popover">
-              <div class="column-popover-header">
-                <span>自定义显示字段</span>
-                <el-button link type="primary" size="small" @click="resetColumns">恢复默认</el-button>
-              </div>
-              <el-checkbox-group v-model="visibleColumnKeys" class="column-checkboxes">
-                <el-checkbox v-for="col in ALL_COLUMNS" :key="col.key" :value="col.key">
-                  {{ col.label }}
-                </el-checkbox>
-              </el-checkbox-group>
+    <div class="top-actions-bar">
+      <div class="header-actions">
+        <el-popover placement="bottom-end" :width="260" trigger="click">
+          <template #reference>
+            <el-button>字段设置</el-button>
+          </template>
+          <div class="column-popover">
+            <div class="column-popover-header">
+              <span>自定义显示字段</span>
+              <el-button link type="primary" size="small" @click="resetColumns">恢复默认</el-button>
             </div>
-          </el-popover>
-          <el-button @click="templateDialogVisible = true">交接模板配置</el-button>
-          <el-button type="primary" @click="createDialogVisible = true">发起离职办理</el-button>
-        </div>
+            <el-checkbox-group v-model="visibleColumnKeys" class="column-checkboxes">
+              <el-checkbox v-for="col in ALL_COLUMNS" :key="col.key" :value="col.key">
+                {{ col.label }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </div>
+        </el-popover>
+        <el-button @click="templateDialogVisible = true">交接模板配置</el-button>
+        <el-button type="primary" @click="createDialogVisible = true">发起离职办理</el-button>
       </div>
-    </template>
+    </div>
 
     <!-- 统计看板 -->
     <el-row :gutter="12" class="stats-row">
@@ -267,6 +261,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
 import { getOffboardingCases } from '@/api/offboarding'
@@ -455,10 +450,34 @@ const quickFilterStatus = (statusVal) => {
   triggerSearchImmediate()
 }
 
+const route = useRoute()
+const router = useRouter()
+
 const openDetail = (id) => {
   selectedCaseId.value = id
   detailDialogVisible.value = true
 }
+
+const syncCaseFromRoute = () => {
+  const qCaseId = typeof route.query.caseId === 'string' ? route.query.caseId.trim() : ''
+  if (qCaseId) {
+    openDetail(qCaseId)
+  }
+}
+
+watch(() => route.query.caseId, (val) => {
+  if (typeof val === 'string' && val.trim()) {
+    openDetail(val.trim())
+  }
+})
+
+watch(detailDialogVisible, (visible) => {
+  if (!visible && route.query.caseId) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.caseId
+    router.replace({ query: nextQuery })
+  }
+})
 
 const handleCaseCreated = (created) => {
   fetchData()
@@ -467,6 +486,7 @@ const handleCaseCreated = (created) => {
 
 onMounted(() => {
   fetchData()
+  syncCaseFromRoute()
 })
 
 onBeforeUnmount(() => {
@@ -476,64 +496,70 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.page-header {
+.top-actions-bar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.header-left {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-.page-subtitle {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
+  margin-bottom: 12px;
 }
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .stats-row {
   margin-bottom: 14px;
 }
 .stat-card {
-  padding: 12px 14px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
+  padding: 13px 16px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
   cursor: pointer;
-  transition: border-color 0.2s;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 .stat-card:hover {
-  border-color: var(--el-color-primary);
+  transform: translateY(-2px);
+  border-color: #93c5fd;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
 }
 .stat-value {
   font-size: 22px;
   font-weight: 700;
+  line-height: 1.2;
 }
-.stat-value.primary { color: var(--el-color-primary); }
-.stat-value.warning { color: var(--el-color-warning); }
-.stat-value.danger { color: var(--el-color-danger); }
-.stat-value.success { color: var(--el-color-success); }
-.stat-value.info { color: var(--el-color-info); }
+.stat-value.primary { color: #2563eb; }
+.stat-value.warning { color: #d97706; }
+.stat-value.danger { color: #dc2626; }
+.stat-value.success { color: #16a34a; }
+.stat-value.info { color: #475569; }
 .stat-label {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-top: 2px;
+  color: #64748b;
+  margin-top: 4px;
 }
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  padding: 10px 14px;
   margin-bottom: 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.offboarding-page :deep(.el-table) {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+}
+.offboarding-page :deep(.el-table th.el-table__cell) {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
 }
 .sub-text {
   font-size: 12px;

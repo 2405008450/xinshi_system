@@ -416,7 +416,7 @@ const routes = [
             path: 'offboarding',
             name: 'Offboarding',
             component: () => import('../views/hr/Offboarding.vue'),
-            meta: { title: '离职管理' }
+            meta: { title: '离职管理', offboardingManagement: true }
           }
         ]
       },

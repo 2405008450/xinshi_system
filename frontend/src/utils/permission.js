@@ -142,6 +142,7 @@ export function canAccessRoute(route) {
   if (route.meta?.invoiceReceiverTest) return isInvoiceReceiverTest()
   if (route.meta?.technicalDevelopment) return canViewTechnicalDevelopment()
   if (route.meta?.organizationManagement) return canManageDepartments() || hasPermission('system:users:read') || canConfigureWorkReports()
+  if (route.meta?.offboardingManagement) return canManageHr() || canManageDepartments()
   if (route.meta?.hrManagement) return canManageHr()
   if (route.meta?.departmentManagement) return canManageDepartments()
   const userRoles = getStoredRoles()

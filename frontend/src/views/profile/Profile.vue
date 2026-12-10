@@ -107,7 +107,7 @@
       <el-divider content-position="left">离职申请与交接待办</el-divider>
       <div class="offboarding-profile-section" v-loading="offboardingLoading">
         <div class="offboarding-header-row">
-          <span class="offboarding-tip">可在此发起本人离职申请，或处理指派给您的离职审批与交接核销待办。</span>
+          <span class="offboarding-tip">可在此发起本人离职申请，或处理指派给您的离职审批与交接办理待办。</span>
           <el-button
             type="warning"
             plain
@@ -158,15 +158,15 @@
         </div>
 
         <div v-if="myOffboarding.pending_checklist_items.length" class="offboarding-subblock">
-          <h4>待我核销的交接事项（{{ myOffboarding.pending_checklist_items.length }}）</h4>
+          <h4>待我办理的交接事项（{{ myOffboarding.pending_checklist_items.length }}）</h4>
           <el-table :data="myOffboarding.pending_checklist_items" size="small" border>
             <el-table-column prop="case_no" label="单号" width="150" />
             <el-table-column prop="employee_name" label="离职员工" width="110" />
-            <el-table-column prop="title" label="待核销事项" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="title" label="待办交接事项" min-width="180" show-overflow-tooltip />
             <el-table-column prop="last_working_date" label="最后工作日" width="115" />
             <el-table-column label="操作" width="90" align="center">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openOffboardingDetail(row.case_id)">去核销</el-button>
+                <el-button link type="primary" size="small" @click="openOffboardingDetail(row.case_id)">去办理</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -182,8 +182,8 @@
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { getCurrentSession, getPersonalMailAccount, changePersonalPassword } from '@/api/auth'
@@ -193,6 +193,7 @@ import { clearAuthSession } from '@/utils/authSession'
 import OffboardingFormDialog from '@/components/hr/OffboardingFormDialog.vue'
 import OffboardingDetailDialog from '@/components/hr/OffboardingDetailDialog.vue'
 
+const route = useRoute()
 const router = useRouter()
 const passwordFormRef = ref(null)
 const passwordSubmitting = ref(false)
@@ -277,6 +278,20 @@ function openOffboardingDetail(caseId) {
   selectedOffboardingCaseId.value = caseId
   offboardingDetailVisible.value = true
 }
+function syncOffboardingFromRoute() {
+  const qId = typeof route.query.offboardingCaseId === 'string' ? route.query.offboardingCaseId.trim() : ''
+  if (qId) openOffboardingDetail(qId)
+}
+watch(() => route.query.offboardingCaseId, (val) => {
+  if (typeof val === 'string' && val.trim()) openOffboardingDetail(val.trim())
+})
+watch(offboardingDetailVisible, (visible) => {
+  if (!visible && route.query.offboardingCaseId) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.offboardingCaseId
+    router.replace({ query: nextQuery })
+  }
+})
 async function loadOffboarding() {
   offboardingLoading.value = true
   try {
@@ -303,6 +318,7 @@ async function load() {
     ElMessage.error(error?.detail || '加载个人中心信息失败')
   }
   loadOffboarding()
+  syncOffboardingFromRoute()
 }
 
 onMounted(load)

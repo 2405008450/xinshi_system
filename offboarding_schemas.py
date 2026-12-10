@@ -36,6 +36,7 @@ class OffboardingCaseCreate(BaseModel):
     last_working_date: date
     scheduled_deactivate_at: Optional[datetime] = None
     auto_deactivate_enabled: bool = True
+    deactivate_immediately: bool = False
     release_email_on_deactivate: bool = True
     clean_future_shifts_on_deactivate: bool = True
     remarks: Optional[str] = Field(default=None, max_length=2000)
@@ -134,13 +135,21 @@ class TransferWorkflowTasksPayload(BaseModel):
     note: Optional[str] = Field(default=None, max_length=500)
 
 
+class ManagerTransferTarget(BaseModel):
+    module: Literal['translation', 'annotation', 'interpretation', 'recruitment']
+    role: Literal['project_manager', 'client_manager']
+    project_id: UUID
+
+
 class TransferManagersPayload(BaseModel):
     target_user_id: UUID
     translation_project_ids: list[UUID] = Field(default_factory=list)
     annotation_project_ids: list[UUID] = Field(default_factory=list)
     interpretation_project_ids: list[UUID] = Field(default_factory=list)
     recruitment_project_ids: list[UUID] = Field(default_factory=list)
+    items: list[ManagerTransferTarget] = Field(default_factory=list)
     transfer_all: bool = False
+    include_terminal: bool = False
     note: Optional[str] = Field(default=None, max_length=500)
 
 

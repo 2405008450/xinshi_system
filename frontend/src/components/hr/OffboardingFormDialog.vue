@@ -124,22 +124,36 @@
       </el-row>
 
       <el-row v-if="mode === 'hr'" :gutter="18">
-        <el-col :xs="24" :sm="8">
+        <el-col :xs="24" :sm="6">
           <el-form-item label="到期自动停用">
-            <el-switch v-model="form.auto_deactivate_enabled" />
+            <el-switch v-model="form.auto_deactivate_enabled" :disabled="form.deactivate_immediately" />
           </el-form-item>
         </el-col>
-        <el-col :xs="24" :sm="8">
+        <el-col :xs="24" :sm="6">
+          <el-form-item label="立即停用账号">
+            <el-switch v-model="form.deactivate_immediately" />
+          </el-form-item>
+        </el-col>
+        <el-col :xs="24" :sm="6">
           <el-form-item label="停用释放邮箱">
             <el-switch v-model="form.release_email_on_deactivate" />
           </el-form-item>
         </el-col>
-        <el-col :xs="24" :sm="8">
+        <el-col :xs="24" :sm="6">
           <el-form-item label="自动清理排班">
             <el-switch v-model="form.clean_future_shifts_on_deactivate" />
           </el-form-item>
         </el-col>
       </el-row>
+
+      <el-alert
+        v-if="mode === 'hr' && form.deactivate_immediately"
+        type="warning"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 14px"
+        title="已开启「立即停用账号」（适用于未走流程直接离岗/失联）：提交后将立刻禁止该员工登录并强制踢出在线会话，同时仍会生成交接清单供后续补办确认。"
+      />
 
       <el-form-item label="离职原因" prop="resignation_reason">
         <el-input
@@ -183,6 +197,7 @@ import { createOffboardingCase, getOffboardingPeopleOptions } from '@/api/offboa
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   mode: { type: String, default: 'hr' }, // 'hr' | 'self'
+  presetEmployeeId: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:modelValue', 'created'])
@@ -203,6 +218,7 @@ const form = reactive({
   last_working_date: '',
   scheduled_deactivate_at: '',
   auto_deactivate_enabled: true,
+  deactivate_immediately: false,
   release_email_on_deactivate: true,
   clean_future_shifts_on_deactivate: true,
   resignation_reason: '',
@@ -251,6 +267,7 @@ const resetForm = () => {
   form.last_working_date = ''
   form.scheduled_deactivate_at = ''
   form.auto_deactivate_enabled = true
+  form.deactivate_immediately = false
   form.release_email_on_deactivate = true
   form.clean_future_shifts_on_deactivate = true
   form.resignation_reason = ''
@@ -272,6 +289,7 @@ const handleSubmit = async () => {
       last_working_date: form.last_working_date,
       scheduled_deactivate_at: form.scheduled_deactivate_at || undefined,
       auto_deactivate_enabled: form.auto_deactivate_enabled,
+      deactivate_immediately: props.mode === 'hr' ? form.deactivate_immediately : false,
       release_email_on_deactivate: form.release_email_on_deactivate,
       clean_future_shifts_on_deactivate: form.clean_future_shifts_on_deactivate,
       resignation_reason: form.resignation_reason || undefined,
@@ -291,7 +309,18 @@ const handleSubmit = async () => {
 watch(
   () => props.modelValue,
   (visible) => {
-    if (visible) loadPeople()
+    if (visible) {
+      loadPeople()
+      if (props.mode === 'hr' && props.presetEmployeeId) {
+        form.employee_id = props.presetEmployeeId
+        if (!form.last_working_date) {
+          const d = new Date()
+          const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+          form.last_working_date = today
+          form.scheduled_deactivate_at = `${today}T18:30:00+08:00`
+        }
+      }
+    }
   }
 )
 </script>

@@ -150,13 +150,20 @@ def create_case(
 def get_case_detail(
     case_id: UUID,
     include_scan: bool = Query(True),
+    include_terminal: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
     case = _load_case(db, case_id)
     if not can_view_case(db, current_user, case):
         raise HTTPException(403, '无权查看此离职办理单')
-    return serialize_case_detail(db, case, current_user, include_scan=include_scan)
+    return serialize_case_detail(
+        db,
+        case,
+        current_user,
+        include_scan=include_scan,
+        include_terminal=include_terminal,
+    )
 
 
 @router.put('/cases/{case_id}')
@@ -202,13 +209,19 @@ def cancel_case(
 @router.get('/cases/{case_id}/business-scan')
 def get_case_business_scan(
     case_id: UUID,
+    include_terminal: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
     case = _load_case(db, case_id)
     if not can_view_case(db, current_user, case):
         raise HTTPException(403, '无权查看此离职单业务扫描数据')
-    return scan_employee_business(db, case.employee_id, case.last_working_date)
+    return scan_employee_business(
+        db,
+        case.employee_id,
+        case.last_working_date,
+        include_terminal=include_terminal,
+    )
 
 
 @router.post('/cases/{case_id}/transfer-tasks')

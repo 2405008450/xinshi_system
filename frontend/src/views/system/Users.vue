@@ -155,13 +155,14 @@
           </BusinessDetailPopover>
         </template>
       </el-table-column>
-      <el-table-column v-if="!deleteMode" label="操作" width="210" fixed="right" align="center">
+      <el-table-column v-if="!deleteMode" label="操作" width="260" fixed="right" align="center">
         <template #default="{ row }">
           <div class="user-row-actions">
             <el-button v-if="canWriteUsers" type="primary" link size="small" @click="handleEdit(row)">编辑</el-button>
             <el-button v-if="canAssignRoles" type="primary" link size="small" @click="handleAssignRoles(row)">角色</el-button>
             <el-button v-if="canResetPassword" type="primary" link size="small" @click="handleResetPassword(row)">改密</el-button>
             <el-button v-if="canManageSchedule" type="primary" link size="small" @click="handleShiftSettings(row)">排班设置</el-button>
+            <el-button v-if="canManageOffboarding && row.is_active" type="danger" link size="small" @click="handleStartOffboarding(row)">离职</el-button>
           </div>
         </template>
       </el-table-column>
@@ -432,6 +433,12 @@
       </template>
     </DraggableFormDialog>
     <EmployeeShiftTemplateDialog v-model="shiftDialogVisible" :employee="shiftEmployee" @saved="fetchData" />
+    <OffboardingFormDialog
+      v-model="offboardingDialogVisible"
+      mode="hr"
+      :preset-employee-id="offboardingEmployeeId"
+      @created="handleOffboardingCreated"
+    />
   </el-card>
 </template>
 
@@ -455,7 +462,9 @@ import * as userApi from '@/api/users'
 import UserIdentityField from '@/components/common/UserIdentityField.vue'
 import * as userRoleApi from '@/api/userRoles'
 import { getRoles } from '@/api/roles'
-import { hasPermission, isSuperAdmin } from '@/utils/permission'
+import { canManageDepartments as canManageDepartmentsAccess, canManageHr, hasPermission, isSuperAdmin } from '@/utils/permission'
+import { useRouter } from 'vue-router'
+import OffboardingFormDialog from '@/components/hr/OffboardingFormDialog.vue'
 import { formatDateTimeMinute as formatDateTime } from '@/utils/dateTime'
 import { DEPARTMENT_NAMES, normalizeDepartment } from '@/constants/departments'
 import EmployeeShiftTemplateDialog from '@/views/schedule/components/EmployeeShiftTemplateDialog.vue'
@@ -470,6 +479,20 @@ import UserDepartmentDialog from '@/components/common/UserDepartmentDialog.vue'
 import { useOrganizationDirectory } from '@/composables/useOrganizationDirectory'
 const { people: organizationPeople, directory: organizationDirectory, refresh: refreshOrganization }=useOrganizationDirectory()
 const canManageDepartments=computed(()=>Boolean(organizationDirectory.value?.canManage&&organizationDirectory.value?.membershipReady))
+const router = useRouter()
+const canManageOffboarding = computed(() => canManageHr() || canManageDepartmentsAccess())
+const offboardingDialogVisible = ref(false)
+const offboardingEmployeeId = ref('')
+function handleStartOffboarding(row) {
+  offboardingEmployeeId.value = row.id
+  offboardingDialogVisible.value = true
+}
+async function handleOffboardingCreated(created) {
+  await Promise.all([refreshOrganization(), fetchData()])
+  if (created?.id) {
+    await router.push({ path: '/hr-management/organization', query: { tab: 'offboarding', caseId: created.id } })
+  }
+}
 const departmentDialogVisible=ref(false),departmentTarget=ref(null)
 function openDepartmentDialog(row){departmentTarget.value=row;departmentDialogVisible.value=true}
 async function departmentSaved(){await Promise.all([refreshOrganization(),fetchData()])}
