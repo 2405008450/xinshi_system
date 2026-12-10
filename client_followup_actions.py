@@ -1,6 +1,7 @@
 """按行动组织多客户跟进，修改时保留前后版本。"""
 from datetime import date, datetime, time
 from uuid import UUID, uuid4, uuid5
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Column, Date, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, Uuid, func, or_, select
@@ -113,6 +114,12 @@ class MatchWrite(BaseModel):
         if any(not value.strip() or len(value.strip()) > 255 for value in values):
             raise ValueError('客户名单每行请填写1至255个字符')
         return [value.strip() for value in values]
+
+
+class ClearClientsWrite(BaseModel):
+    region: Literal['all', '1', '2', '3', '4']
+    plan_revision: int = Field(ge=0)
+    item_revisions: dict[UUID, int] = Field(max_length=10000)
 
 
 def plan_data(db, action_id):
@@ -407,15 +414,25 @@ def save_item(action_id: UUID, item_id: UUID, payload: ItemWrite,
     planned = staff(db, payload.planned_contact_id) if payload.planned_contact_id else None
     values['planned_contact_name'] = (planned.full_name or planned.username) if planned else None
     before = snapshot(row)
-    target_time = payload.followed_at or datetime.combine(payload.followed_on, business_datetime(row.time_record.followed_at).timetz() if row.time_record else time.min, BUSINESS_TIMEZONE)
+    content_changed = payload.content != row.content
+    if content_changed:
+        target_time = business_now()
+        values['followed_by'] = user.full_name or user.username
+    elif row.content.strip():
+        # Once a note exists, its author/time describe the last actual note edit.
+        target_time = business_datetime(row.time_record.followed_at) if row.time_record else datetime.combine(row.followed_on, time.min, BUSINESS_TIMEZONE)
+        values['followed_by'] = row.followed_by
+    else:
+        target_time = payload.followed_at or datetime.combine(payload.followed_on, business_datetime(row.time_record.followed_at).timetz() if row.time_record else time.min, BUSINESS_TIMEZONE)
     values['followed_at'] = target_time.isoformat()
     values['followed_on'] = target_time.date().isoformat()
     if values == before:
-        return dict(revision=row.revision)
+        return dict(revision=row.revision, followed_by=row.followed_by, followed_on=row.followed_on.isoformat(), followed_at=target_time.isoformat())
     if payload.revision != row.revision:
         raise HTTPException(409, '此客户的跟进已被修改，请刷新后再保存')
-    for field in ('customer_description', 'content', 'followed_by'):
+    for field in ('customer_description', 'content'):
         setattr(row, field, getattr(payload, field))
+    row.followed_by = values['followed_by']
     row.followed_on = target_time.date()
     if row.time_record is None:
         row.time_record = FollowUpItemTime(followed_at=target_time)
@@ -444,7 +461,7 @@ def save_item(action_id: UUID, item_id: UUID, payload: ItemWrite,
             followup.followed_by = row.followed_by
     history(db, row, before, user)
     db.commit()
-    return dict(revision=row.revision)
+    return dict(revision=row.revision, followed_by=row.followed_by, followed_on=row.followed_on.isoformat(), followed_at=target_time.isoformat())
 
 
 @router.get('/{action_id}/items/{item_id}/history', dependencies=[read_access])
@@ -497,6 +514,59 @@ def save_plan(action_id: UUID, payload: PlanWrite, db=Depends(get_db), user=Depe
         actor_name=user.full_name or user.username, created_at=business_now()))
     db.commit()
     return after
+
+
+@router.post('/{action_id}/clear-clients', dependencies=[write_access])
+def clear_clients(action_id: UUID, payload: ClearClientsWrite, db=Depends(get_db), user=Depends(get_current_user)):
+    action_or_404(db, action_id, lock=True)
+    plan = plan_data(db, action_id)
+    rows = db.query(FollowUpActionItem, Client).join(Client, Client.id == FollowUpActionItem.client_id).filter(
+        FollowUpActionItem.action_id == action_id).order_by(Client.client_short_name, FollowUpActionItem.id).with_for_update(of=FollowUpActionItem).all()
+    nodes, assignments = plan['nodes'], plan['assignments']
+    roots = [node for node in nodes if not node.get('parent_id')]
+    ordered = [node for root in roots for node in [root, *[child for child in nodes if child.get('parent_id') == root['id']]]]
+    half = (len(ordered) + 1) // 2
+    lane_ids = {node['id'] for node in (ordered[:half] if payload.region == '2' else ordered[half:])}
+    pool = [row.id for row, _ in rows if not assignments.get(str(row.id))]
+    pool_half = (len(pool) + 1) // 2
+    pool_ids = set(pool[:pool_half] if payload.region == '1' else pool[pool_half:])
+    selected = [(row, client) for row, client in rows if payload.region == 'all'
+                or (payload.region in ('1', '4') and row.id in pool_ids)
+                or (payload.region in ('2', '3') and assignments.get(str(row.id)) in lane_ids)]
+    if payload.plan_revision != plan['revision'] or payload.item_revisions != {row.id: row.revision for row, _ in selected}:
+        raise HTTPException(409, '区域客户或跟进内容已发生变化，请刷新核对后重新清空')
+    if not selected:
+        return dict(removed_count=0, **read_action(action_id, db=db, user=user))
+    item_ids = [row.id for row, _ in selected]
+    snapshots = [dict(item_id=str(row.id), client_id=str(client.id), client_code=client.client_code,
+                      client_name=client.client_name, client_short_name=client.client_short_name,
+                      revision=row.revision, **snapshot(row)) for row, client in selected]
+    # Keep prior note history in the action history before deleting its roster rows.
+    for event in db.query(FollowUpActionHistory).filter(FollowUpActionHistory.item_id.in_(item_ids)).all():
+        event.action_id = action_id
+        event.item_id = None
+    before = dict(kind='clear_clients', region=payload.region, clients=snapshots, count=len(selected))
+    db.add(FollowUpActionHistory(action_id=action_id, before=before,
+        after=dict(kind='clear_clients', region=payload.region, clients=[], count=0),
+        actor_id=user.id, actor_name=user.full_name or user.username, created_at=business_now()))
+    removed_ids = {str(item_id) for item_id in item_ids}
+    saved_plan = db.get(FollowUpActionPlan, action_id)
+    if saved_plan is None:
+        saved_plan = FollowUpActionPlan(action_id=action_id, nodes=nodes)
+        db.add(saved_plan)
+    saved_plan.assignments = {item: target for item, target in assignments.items() if item not in removed_ids}
+    saved_plan.revision = plan['revision'] + 1
+    mirror_ids = {row.follow_up_id for row, _ in selected if row.follow_up_id}
+    db.flush()
+    for row, _ in selected:
+        db.delete(row)
+    db.flush()
+    if mirror_ids:
+        referenced = select(FollowUpActionItem.follow_up_id).where(FollowUpActionItem.follow_up_id.is_not(None))
+        db.query(ClientFollowUp).filter(ClientFollowUp.id.in_(mirror_ids),
+            ~ClientFollowUp.id.in_(referenced)).delete(synchronize_session=False)
+    db.commit()
+    return dict(removed_count=len(selected), **read_action(action_id, db=db, user=user))
 
 
 @router.post('/{action_id}/match', dependencies=[write_access])

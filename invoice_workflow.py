@@ -1,5 +1,6 @@
 """发票负责人、主动发送开票需求及发票文件附件。"""
 from decimal import Decimal
+from copy import deepcopy
 import hashlib
 from uuid import UUID,uuid4
 from urllib.parse import quote
@@ -129,6 +130,7 @@ class BatchSelection(BaseModel):
 from invoice_issuer_groups import IssuerChoice, freeze_issuers
 
 class BatchWrite(BatchSelection):
+    request_number:str|None=Field(default=None,max_length=30)
     issuer_mode: Literal['one','multiple'] = 'one'
     buyer_issuers: dict[str,IssuerChoice] = Field(default_factory=dict)
     subject_key: Literal['guangzhou','shenzhen','shanghai']
@@ -303,9 +305,16 @@ def send_batch(db, actor, payload):
         roots = special_root_ids(db, payload.project_ids)
     else:
         roots = {}
+    from models import Client,SubClient
+    from sqlalchemy import func
+    selected_roots=list(roots.values()) if special else payload.project_ids
+    client_ids={uid for uid, in db.query(func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)).outerjoin(SubClient,SubClient.id==TranslationProject.sub_client_id).filter(TranslationProject.id.in_(selected_roots)) if uid}
+    client_ids.update(ref.client_id for ref in ([payload.unit_ref] if payload.unit_ref else payload.unit_refs))
+    db.query(Client.id).filter(Client.id.in_(client_ids)).order_by(Client.id).with_for_update().all()
     db.query(TranslationProject.id).filter(TranslationProject.id.in_(roots.values() if special else payload.project_ids)).order_by(TranslationProject.id).with_for_update().all()
     previous = db.query(InvoiceRequest).filter_by(idempotency_key=key).first()
     submission = payload.model_dump(mode='json', exclude={'idempotency_key'})
+    if payload.request_number is None:submission.pop('request_number',None)
     if payload.selection_revisions is None:
         submission.pop('selection_revisions')
     if not special:
@@ -353,6 +362,10 @@ def send_batch(db, actor, payload):
     row = InvoiceRequest(id=uuid4(), idempotency_key=key, project_id=UUID(first.get('anchor_id') or first.get('root_id',first['project_id'])),
         client_id=UUID(first['client_id']), subject_key=payload.subject_key, recipients=config['user_ids'],
         snapshot=snapshot, created_by=actor.id, created_at=business_now())
+    from invoice_request_numbers import consume
+    snapshot['request_number']=consume(db,actor,payload.request_number,row.id)
+    snapshot['recipient_ids']=list(config['user_ids'])
+    row.snapshot=deepcopy(snapshot)
     db.add(row)
     if not (payload.unit_ref or payload.unit_refs) and payload.selection_revisions is not None and payload.selection_revisions.keys()!=set(payload.project_ids):
         raise HTTPException(422,'请重新加载所有订单的开票选择')
@@ -376,6 +389,8 @@ def send_batch(db, actor, payload):
     notices = [create_notice(db, row, UUID(uid), 'invoice_request', title,
                              f"{snapshot['sender']}发来{snapshot['invoice_type']}开票需求，请确认收到。")
                for uid in config['user_ids']]
+    from invoice_settlement_units import record_issue_request
+    record_issue_request(db,actor,projects,snapshot,row.id,'translation')
     commit_notices(db, notices)
     return request_value(row, actor)
 
@@ -440,6 +455,8 @@ def group_invoice(db, projects, *, lock=False, display_only=False):
         record={**read(db,UUID(projects[0].get('anchor_id') or projects[0]['project_id']),**({'invoice_only':True} if display_only else {})),'version':unit['invoice_version'],
                 'required':unit['invoice_required'],'totals':unit['ledger_amounts'],
                 'proofs':unit['unit_invoice'].get('proofs',''),'invoice_status':unit['unit_invoice'].get('invoice_status','unissued')}
+        if unit['unit_invoice'].get('pending_issue_request') and record['invoice_status'] in ('voided','red_credited'):
+            record.update(proofs='',invoice_status='unissued')
         return record,[record]
     identities = [invoice_identity(project) for project in projects]
     if lock:
@@ -468,7 +485,21 @@ def needs_combined_delivery(row, key):
 
 
 def require_invoice_recipient(db, request_id, actor):
-    row = accessible_request(db, request_id, actor)
+    try:row = accessible_request(db, request_id, actor)
+    except HTTPException as exc:
+        if exc.status_code!=404:raise
+        from invoice_lifecycle import locate
+        try:_,request=locate(db,request_id,actor)
+        except HTTPException as missing:
+            if missing.status_code!=404:raise
+            from interpretation_invoice_requests import locate as business_locate,can_process
+            _,request=business_locate(db,request_id,actor)
+            if not can_process(db,actor,request):raise HTTPException(403,'仅开票处理人员可上传发票')
+            if str(actor.id) not in request['request_receipts']:raise HTTPException(409,'请先发送需求收到回执')
+            return request
+        if str(actor.id) not in request['recipients']:raise HTTPException(403,'仅指定开票人可上传发票')
+        if str(actor.id) not in request['receipts']:raise HTTPException(409,'请先发送需求收到回执')
+        return request
     if str(actor.id) not in row.recipients:
         raise HTTPException(403, '仅开票接收人可操作')
     return row
@@ -502,6 +533,9 @@ def send_request(db,actor,payload):
               'recipient_names':[names[uid] for uid in config['user_ids']]}
     row=InvoiceRequest(id=uuid4(),idempotency_key=payload.idempotency_key,project_id=project.id,client_id=UUID(invoice['client_id']),
         subject_key=payload.subject_key,recipients=config['user_ids'],snapshot=snapshot,created_by=actor.id,created_at=business_now())
+    from invoice_request_numbers import consume
+    snapshot['request_number']=consume(db,actor,None,row.id)
+    row.snapshot=deepcopy(snapshot)
     db.add(row)
     notices=[];moment=business_now()
     content=f"订单：{invoice['order_no']}\n客户：{buyer_name}\n开票主体：{issuer['name']}\n发送人：{snapshot['sender']}\n说明：{payload.note or '-'}"
@@ -527,6 +561,13 @@ def attachment_list(db,ids):
 
 
 router=APIRouter(prefix='/invoice-workflow',tags=['发票工作流'])
+
+
+@router.post('/request-number')
+def generate_request_number(prefix:Literal['IR','IV','RI']='IR',db=Depends(get_db),actor=Depends(require_any_permission('projects:write','finance:write'))):
+    from invoice_request_numbers import reserve
+    require_ready(db)
+    return {'request_number':reserve(db,actor,prefix=prefix,commit=True)}
 READ=require_any_permission('projects:read','projects:write','clients:read','clients:write','finance:read','finance:write')
 WRITE=require_any_permission('projects:write','finance:write','clients:write')
 BATCH_WRITE = require_any_permission('projects:write','finance:write')
@@ -686,6 +727,10 @@ def save_request_invoice(request_id: UUID, project_id: UUID, payload: InvoiceWri
     if projects[0].get('settlement_unit'):
         from invoice_settlement_units import save_unit,UnitWrite
         scope=projects[0]['settlement_unit']
+        from invoice_settlement_units import current_request_unit
+        unit=current_request_unit(db,None,scope)
+        current_number=unit['unit_invoice'].get('pending_issue_request') or unit['unit_invoice'].get('request_number')
+        if current_number and row.snapshot.get('request_number')!=current_number:raise HTTPException(409,'当前发票已进入另一轮开票需求，请打开对应的新需求')
         save_unit(db,actor,'translation',UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=payload.version,invoice_status=payload.invoice_status,proofs=payload.proofs),commit=False)
     for project, record in ([] if projects[0].get('settlement_unit') else zip(projects, records)):
         root, order, special = invoice_identity(project)
@@ -749,7 +794,8 @@ def complete_deliveries(db, rows, project_id, actor, version, *, projects=None):
     invoice, records = group_invoice(db, projects, lock=True)
     if invoice['version'] != version:
         raise HTTPException(409, '发票资料已更新，请重新打开核对后发送')
-    if not valid_references(invoice['proofs']) or any(record['invoice_status'] != 'issued' or
+    from invoice_status import status_base
+    if not valid_references(invoice['proofs']) or any(status_base(record['invoice_status']) not in ('issued','reissued_void','reissued_red') or
             record['proofs'] != invoice['proofs'] for record in records):
         raise HTTPException(422, '请先上传发票附件并保存为已开票')
     moment = business_now()

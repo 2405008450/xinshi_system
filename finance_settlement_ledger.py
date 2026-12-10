@@ -148,4 +148,6 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
         unit['ledger_rebate']=((owner.payload.get('ledger_rebates') or {}).get(unit['id'],{}) if owner else {})
         client_orders[key].extend({**row,'settlement_label':unit['ledger_label']} for row in unit['ledger_orders'])
     for unit in units:unit['ledger_client_orders']=client_orders[unit.get('client_id') or unit['id']]
+    from invoice_settlement_units import present
+    present(db,'translation',units,owners=workspace_rows)
     return units,settlement_summary(units)

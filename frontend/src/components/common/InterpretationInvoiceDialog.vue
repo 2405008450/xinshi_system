@@ -30,7 +30,7 @@
           <div class="invoice-form-row invoice-form-status">
             <el-form-item label="是否需发票"><ReadonlyField :model-value="current.required==null?'待判断':current.required?'需':'无需'" source="auto"/><small>在价格与付款中设置。</small></el-form-item>
             <el-form-item label="项目计费金额"><ReadonlyField :model-value="formatFinanceAmounts(current.totals)" source="auto"/><details class="invoice-price-details"><summary>项目计价明细</summary><pre>{{financeSummary(current.pricing||{},module)}}</pre></details></el-form-item>
-            <el-form-item label="发票状态" prop="invoice_status" :rules="current.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="draft.invoice_status" :disabled="current.required===false"><el-option v-for="option in invoiceStatusOptions" :key="option.value" v-bind="option"/></el-select><small v-if="current.required===false">无需开票，发票状态不可修改。</small></el-form-item>
+            <el-form-item label="发票状态" prop="invoice_status" :rules="current.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="draft.invoice_status" :disabled="current.required===false"><el-option v-for="option in invoiceWriteOptions(draft.invoice_status)" :key="option.value" v-bind="option"/></el-select><small v-if="current.required===false">无需开票，发票状态不可修改。</small></el-form-item>
           </div>
           <details class="invoice-disclosure invoice-selection-options"><summary>开票主体、发票类型及客户抬头</summary><div class="invoice-form-row invoice-form-status">
             <el-form-item label="开票主体"><el-select v-model="draft.subject_key" clearable><el-option v-for="row in subjects" :key="row.key" :value="row.key" :label="row.name"/></el-select><small v-if="subject">税号：{{subject.party?.tax_number||'未填写'}}</small></el-form-item>
@@ -45,8 +45,8 @@
             </el-form-item>
           </div>
         </AppForm>
-        <details v-if="!grouped&&current?.history?.length" class="invoice-disclosure"><summary>发票修改记录（{{current.history.length}}）</summary><div v-for="event in current.history" :key="event.id"><strong>{{event.actor_name}} · {{formatBusinessDateTime(event.at)}}</strong><div v-for="(value,label) in {修改前:event.before,修改后:event.after}" :key="label"><p>{{label}} · {{invoiceStatusOptions.find(option=>option.value===value.invoice_status)?.label||'未开票'}}</p><ScreenshotText :text="value.proofs||''"/></div></div></details>
-        <details v-if="!grouped&&!compactOrder&&relatedProjects.length" class="invoice-disclosure"><summary>客户项目开票记录</summary><el-table :data="relatedProjects" border max-height="300"><el-table-column prop="order_no" label="订单号"/><el-table-column prop="project_name" label="项目名称"/><el-table-column label="发票状态"><template #default="{row}">{{invoiceStatusOptions.find(option=>option.value===row.payload?.invoice?.invoice_status)?.label||'未开票'}}</template></el-table-column><el-table-column label="操作"><template #default="{row}"><el-button link :disabled="row.id===current?.id" @click="relatedProjectId=row.id">打开发票</el-button></template></el-table-column></el-table></details>
+        <details v-if="!grouped&&current?.history?.length" class="invoice-disclosure"><summary>发票修改记录（{{current.history.length}}）</summary><div v-for="event in current.history" :key="event.id"><strong>{{event.actor_name}} · {{formatBusinessDateTime(event.at)}}</strong><div v-for="(value,label) in {修改前:event.before,修改后:event.after}" :key="label"><p>{{label}} · {{invoiceStatusLabel(value.invoice_status)}}</p><ScreenshotText :text="value.proofs||''"/></div></div></details>
+        <details v-if="!grouped&&!compactOrder&&relatedProjects.length" class="invoice-disclosure"><summary>客户项目开票记录</summary><el-table :data="relatedProjects" border max-height="300"><el-table-column prop="order_no" label="订单号"/><el-table-column prop="project_name" label="项目名称"/><el-table-column label="发票状态"><template #default="{row}">{{invoiceStatusLabel(row.payload?.invoice?.invoice_status)}}</template></el-table-column><el-table-column label="操作"><template #default="{row}"><el-button link :disabled="row.id===current?.id" @click="relatedProjectId=row.id">打开发票</el-button></template></el-table-column></el-table></details>
       </div>
     </div>
     <template #footer>
@@ -77,7 +77,7 @@ import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 import {settlementModeLabels} from '@/utils/settlementModes'
-import {invoiceStatusOptions,invoiceStatusLabels} from '@/utils/documentRequirements'
+import {invoiceStatusOptions,invoiceStatusLabels,invoiceStatusLabel,invoiceWriteOptions} from '@/utils/documentRequirements'
 import {financeSummary} from '@/utils/interpretationCustomerFinance'
 import CustomerInvoiceProfile from './CustomerInvoiceProfile.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'

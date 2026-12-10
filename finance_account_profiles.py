@@ -15,6 +15,7 @@ from invoice_parties import SUBJECTS,SubjectKey
 
 AccountType=Literal['bank','wallet']
 COMPANY_OPTIONS={'广州公司公账','深圳公司公账','上海公司公账','现金'}
+REMOVED_ACCOUNT_OPTIONS={'公司淘宝店铺','淘宝店铺','淘宝店铺支付下单','赵震锋招商'}
 PRESET_TYPES={'赵震锋招行':'bank','赵震锋工行':'bank','赵震锋农行':'bank','赵震锋中行':'bank','LULU微信':'wallet','店铺公司微信':'wallet','公司（赵震锋）支付宝':'wallet'}
 manage=require_any_permission('clients:write','finance:write')
 router=APIRouter(prefix='/finance/collection-accounts',tags=['收款账户管理'])
@@ -78,7 +79,7 @@ def personal_option(db,option_id,lock=False):
 def overview(response:Response,db=Depends(get_db),user=Depends(manage)):
     ready(db);response.headers['Cache-Control']='no-store'
     rows=db.query(options.BusinessOption,PaymentAccountProfile.account_type).outerjoin(PaymentAccountProfile,PaymentAccountProfile.option_id==options.BusinessOption.id).filter(options.BusinessOption.kind=='payment_account').order_by(options.BusinessOption.created_at,options.BusinessOption.id).all()
-    return dict(companies=[dict(subject_key=key,name=value[1]) for key,value in SUBJECTS.items()],personal=[dict(id=str(row.id),name=row.name,active=row.active,revision=row.revision,account_type=kind or PRESET_TYPES.get(row.name)) for row,kind in rows if row.name not in COMPANY_OPTIONS],editable_environment=statements.private_statement_settings_available())
+    return dict(companies=[dict(subject_key=key,name=value[1]) for key,value in SUBJECTS.items()],personal=[dict(id=str(row.id),name=row.name,active=row.active,revision=row.revision,account_type=kind or PRESET_TYPES.get(row.name)) for row,kind in rows if row.name not in COMPANY_OPTIONS|REMOVED_ACCOUNT_OPTIONS],editable_environment=statements.private_statement_settings_available())
 
 
 @router.get('/companies/{subject_key}')
@@ -101,7 +102,7 @@ def statement_options(response:Response,db=Depends(get_db),user=Depends(read_cho
             available=statements.private_statement_settings_available() and bool(account and all(str(getattr(account,field) or '').strip() for field in statements.PAYMENT_ACCOUNT_FIELDS))
             items.append(dict(id='company:'+key,name=name,account_type='company',available=available))
     for option,profile in rows:
-        if option.name in COMPANY_OPTIONS:continue
+        if option.name in COMPANY_OPTIONS|REMOVED_ACCOUNT_OPTIONS:continue
         kind=profile.account_type if profile else PRESET_TYPES.get(option.name)
         available=bool(profile and (all(str(getattr(profile,field) or '').strip() for field in statements.PAYMENT_ACCOUNT_FIELDS) if kind=='bank' else wallet_image(profile)))
         items.append(dict(id=str(option.id),name=option.name,account_type=kind,available=available))

@@ -2,7 +2,7 @@
   <DraggableFormDialog :model-value="true" :title="requestId ? '开票需求' : '发送开票需求'" append-to-body
     class="invoice-workflow-dialog" width="min(920px, calc(100vw - 32px))" top="5vh"
     :close-on-click-modal="false" :before-close="close">
-    <div v-loading="loading">
+    <div class="invoice-request-number">开票需求编号：{{request?.snapshot?.request_number||requestNumber||'生成中…'}}</div><div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <template v-if="preview">
         <el-tabs v-model="issuerMode"><el-tab-pane name="one" label="一主体多客户"/><el-tab-pane name="multiple" label="多主体多客户"/></el-tabs><AppForm v-if="issuerMode==='one'" :model="form" label-position="top">
@@ -143,6 +143,7 @@ import ReadonlyField from './ReadonlyField.vue'
 const props = defineProps({projectIds:{type:Array,default:()=>[]}, requestId:String, unitRef:Object,unitRefs:{type:Array,default:()=>[]}, mergedSettlement:Boolean, specialSettlement:Boolean,statementRefs:{type:Array,default:()=>[]}})
 const settlementScope=computed(()=>props.specialSettlement?'special':undefined)
 const emit = defineEmits(['close','sent'])
+const requestNumber=ref('')
 const preview = ref(), request = ref(), loading = ref(false), busy = ref(false), error = ref('')
 const SpecialStatementInvoices=defineAsyncComponent(()=>import('./SpecialStatementInvoices.vue'))
 const statementInvoice=ref(null)
@@ -221,6 +222,7 @@ async function load({preserveSelection=false}={}) {
       const result=await api.get(`/invoice-workflow/requests/${props.requestId}`)
       if(sequence===loadingSequence)request.value=result
     } else {
+      if(!requestNumber.value)requestNumber.value=(await api.post('/invoice-workflow/request-number')).request_number
       const result=await api.post('/invoice-workflow/requests/preview', {unit_ref:props.unitRef,unit_refs:props.unitRefs,project_ids:props.projectIds,statement_refs:props.statementRefs,settlement_scope:settlementScope.value}, {timeout:60000})
       if(sequence!==loadingSequence)return
       preview.value=result
@@ -260,7 +262,7 @@ async function saveSelection(){
 async function send() {
   if (busy.value || !canSend.value) return
   const fallback=Object.values(buyerIssuers)[0]||{}
-  const data = {unit_ref:props.unitRef,unit_refs:props.unitRefs,issuer_mode:issuerMode.value,buyer_issuers:issuerMode.value==='multiple'?issuerPayload(buyerIssuers,preview.value.recipient_settings||{}):{},project_ids:props.projectIds,statement_refs:props.statementRefs, settlement_scope:settlementScope.value, invoice_type:form.type||fallback.invoice_type, subject_key:form.subject||fallback.subject_key, tax_rate:form.type?taxRate.value:null,
+  const data = {request_number:requestNumber.value,unit_ref:props.unitRef,unit_refs:props.unitRefs,issuer_mode:issuerMode.value,buyer_issuers:issuerMode.value==='multiple'?issuerPayload(buyerIssuers,preview.value.recipient_settings||{}):{},project_ids:props.projectIds,statement_refs:props.statementRefs, settlement_scope:settlementScope.value, invoice_type:form.type||fallback.invoice_type, subject_key:form.subject||fallback.subject_key, tax_rate:form.type?taxRate.value:null,
     client_party_choices:partyChoices,selection_revisions:props.statementRefs.length?undefined:Object.fromEntries(preview.value.projects.map(row=>[row.project_id,row.invoice_selection?.revision??0])),
     note:form.note, settings_revision:preview.value.settings_revision,
     expected_user_ids:preview.value.recipients.map(person => person.id)}
@@ -321,3 +323,5 @@ onBeforeUnmount(()=>{loadingSequence++;window.removeEventListener(invoiceParties
 <style scoped>
 .invoice-statement-scroll{max-height:55vh;overflow-y:scroll;overflow-x:auto;overscroll-behavior:contain;scrollbar-gutter:stable}summary{cursor:pointer}
 </style>
+
+<style scoped>.invoice-request-number{text-align:right;font-weight:600;margin-bottom:12px;user-select:text}</style>

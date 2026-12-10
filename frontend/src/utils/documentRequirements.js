@@ -1,8 +1,11 @@
 import {effectiveBillingTaxMode} from './billingTaxMode.js'
 
 export const documentNotesForm=value=>({quotation:value?.quotation||'',statement:value?.statement||'',invoice:value?.invoice||''})
-export const invoiceStatusOptions=[{value:'unissued',label:'未开票'},{value:'partial',label:'部分开票'},{value:'issued',label:'已开票'}]
-export const invoiceStatusLabels=Object.fromEntries(invoiceStatusOptions.map(item=>[item.value,item.label]))
+export const invoiceStatusOptions=[{value:'unissued',label:'未开票'},{value:'partial',label:'部分开票'},{value:'issued',label:'已开票'},{value:'voided',label:'已作废'},{value:'red_credited',label:'已红冲'},{value:'reissued_void',label:'作废后再开'},{value:'reissued_red',label:'红冲后再开'}]
+export const invoiceStatusBase=value=>String(value||'unissued').split(':')[0]
+export function invoiceStatusLabel(value){const [base,count]=String(value||'unissued').split(':');const label=base==='closed_mixed'?'已作废／已红冲（多个结算单元）':invoiceStatusOptions.find(item=>item.value===base)?.label||'未开票';return label+(count?'（'+count+'）':'')}
+export const invoiceStatusLabels=new Proxy(Object.fromEntries(invoiceStatusOptions.map(item=>[item.value,item.label])),{get:(target,key)=>typeof key==='string'?invoiceStatusLabel(key):target[key]})
+export const invoiceWriteOptions=value=>[...invoiceStatusOptions.filter(item=>['unissued','partial','issued'].includes(item.value)),...(!['unissued','partial','issued'].includes(value)&&value?[{value,label:invoiceStatusLabel(value),disabled:true}]:[])]
 export const usesSubClientDocumentSettings=order=>!!order.subClientId && order.settlementParty!=='client'
 
 export function invoiceRequirement(order){

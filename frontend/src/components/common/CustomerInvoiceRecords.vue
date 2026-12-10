@@ -3,7 +3,7 @@
     <h4 v-if="!hideHeading">客户项目开票记录</h4>
     <p v-if="!clientId">保存客户后可查看项目开票记录。</p>
     <template v-else>
-      <p class="invoice-record-summary">项目 {{summary.projects||0}} 个 · 需发票 {{summary.required||0}} 个 · 已开 {{summary.issued||0}} 个 · 部分开 {{summary.partial||0}} 个 · 未开 {{summary.unissued||0}} 个 · 无需 {{summary.not_required||0}} 个</p>
+      <p class="invoice-record-summary">项目 {{summary.projects||0}} 个 · 需发票 {{summary.required||0}} 个 · 已开 {{summary.issued||0}} 个 · 部分开 {{summary.partial||0}} 个 · 未开 {{summary.unissued||0}} 个 · 无需 {{summary.not_required||0}} 个<span v-if="summary.voided"> · 已作废 {{summary.voided}} 个</span><span v-if="summary.red_credited"> · 已红冲 {{summary.red_credited}} 个</span><span v-if="summary.reissued_void"> · 作废后再开 {{summary.reissued_void}} 个</span><span v-if="summary.reissued_red"> · 红冲后再开 {{summary.reissued_red}} 个</span></p>
       <AppForm data-auto-draft="off" :model="filters" inline class="invoice-record-filters" @submit.prevent="search"><el-form-item label="项目"><el-input v-model="filters.keyword" clearable placeholder="订单号、项目名称" @input="queueSearch" @keyup.enter="search" /></el-form-item><el-form-item v-if="invoiceBuyers" label="开票对象">
         <el-select v-model="filters.buyer" clearable filterable aria-label="开票对象" placeholder="全部" style="width: 205px" @change="search">
           <el-option :label="`客户 · ${buyerLabel(invoiceBuyers.client)}`" value="client" />

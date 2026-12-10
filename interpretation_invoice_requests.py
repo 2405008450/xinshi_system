@@ -1,4 +1,5 @@
 """口译开票需求与回执，独立保存于既有口译财务 JSON，复用发票主体和负责人。"""
+from invoice_status import InvoiceStatus
 from copy import deepcopy
 from uuid import UUID,uuid4
 from typing import Literal
@@ -138,6 +139,7 @@ from invoice_issuer_groups import IssuerChoice, freeze_issuers
 from invoice_settlement_units import UnitRef
 
 class Send(BaseModel):
+    request_number:str|None=Field(default=None,max_length=30)
     unit_ref:UnitRef|None=None
     unit_refs:list[UnitRef]=Field(default_factory=list,max_length=100)
     issuer_mode:Literal['one','multiple']='one'
@@ -178,6 +180,13 @@ def read_preview(target:UUID,db=Depends(get_db),user=Depends(get_current_user),p
 @router.post('/project/{target}/send')
 def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project',True)
+    early=request_storage(db,target,False)
+    submission=data.model_dump(mode='json',exclude=({'project_ids'} if not data.project_ids else set())|({'statement_refs'} if not data.statement_refs else set()))
+    if data.request_number is None:submission.pop('request_number',None)
+    existing=next((item for item in (early.payload.get('_oral_invoice_requests',{}) if early else {}).values() if item['idempotency_key']==str(data.idempotency_key)),None)
+    if existing:
+        if existing['created_by']!=str(user.id) or existing['submission']!=submission:raise HTTPException(409,'发送标识不匹配')
+        return value(existing,user,db)
     project=sources.owner(db,target)
     # 与收费保存保持同一客户→项目锁序。
     from models import Client
@@ -196,6 +205,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     if not row:raise HTTPException(422,'请先保存项目收费资料')
     before=deepcopy(row.payload);payload=deepcopy(before);requests=payload.setdefault('_oral_invoice_requests',{})
     submission=data.model_dump(mode='json',exclude=({'project_ids'} if not data.project_ids else set())|({'statement_refs'} if not data.statement_refs else set()))
+    if data.request_number is None:submission.pop('request_number',None)
     existing=next((item for item in requests.values() if item['idempotency_key']==str(data.idempotency_key)),None)
     if existing:
         if existing['created_by']!=str(user.id) or existing['submission']!=submission:raise HTTPException(409,'发送标识不匹配')
@@ -221,6 +231,9 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
     snapshot['issuer_mode']=data.issuer_mode
     snapshot.update(subject=subject(db,data.subject_key),invoice_type=INVOICE_TYPES[data.invoice_type],tax_rate=rate,note=data.note,sender=user.full_name or user.username)
     request=dict(module=MODULE.get(),id=str(uuid4()),anchor_id=str(target),created_by=str(user.id),created_at=business_now().isoformat(),revision=1,recipients=[item['id'] for item in snapshot['recipients']],snapshot=snapshot,request_receipts={},completion_receipts={},completed_by=None,idempotency_key=str(data.idempotency_key),submission=submission)
+    from invoice_request_numbers import consume
+    snapshot['request_number']=consume(db,user,data.request_number,request['id'])
+    snapshot['recipient_ids']=request['recipients']
     requests[request['id']]=request;save(db,user,row,before,payload)
     db.flush()
     if snapshot['mode'] not in ('special','special_statement'):
@@ -233,6 +246,8 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
             client_id,sub_id=subject_scope(db,MODULE.get(),project,finance_row.payload if finance_row else {})
             if (client_id,sub_id) not in synced:
                 synchronize(db,user,client_id,item.get('issuer',{}).get('subject_key',data.subject_key),sub_id);synced.add((client_id,sub_id))
+    from invoice_settlement_units import record_issue_request
+    record_issue_request(db,user,snapshot['projects'],snapshot,request['id'],MODULE.get())
     notices=[notice(uid,request,f"{label(request)}开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]
     db.add_all(notices);commit_notices(db,notices)
     return value(request,user,db)
@@ -257,7 +272,7 @@ class Action(BaseModel):
     revision:int=Field(ge=1)
     action:Literal['receive','upload','complete','receive_completion']
     project_id:UUID|None=None
-    invoice_status:Literal['unissued','partial','issued']='issued'
+    invoice_status:InvoiceStatus='issued'
     proofs:str=Field(default='',max_length=20000)
     receipt_proofs:str=Field(default='',max_length=20000)
 
@@ -283,6 +298,8 @@ def update(uid:UUID,data:Action,db=Depends(get_db),user=Depends(get_current_user
         if selected.get('settlement_unit'):
             from invoice_settlement_units import current_request_unit,save_unit,UnitWrite
             scope=selected['settlement_unit'];unit=current_request_unit(db,user,scope)
+            current_number=unit['unit_invoice'].get('pending_issue_request') or unit['unit_invoice'].get('request_number')
+            if current_number and request['snapshot'].get('request_number')!=current_number:raise HTTPException(409,'该发票已进入新的开票需求，请打开对应的新需求')
             save_unit(db,user,scope['module'],UUID(scope['client_id']),UnitWrite(unit_id=scope['unit_id'],version=unit['invoice_version'],invoice_status=data.invoice_status,proofs=data.proofs),commit=False)
             invoice=dict(invoice_status=data.invoice_status,proofs=data.proofs,subject_key=issuer['subject_key'])
         elif request['snapshot'].get('mode')=='special_statement':

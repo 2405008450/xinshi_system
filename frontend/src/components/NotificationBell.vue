@@ -93,6 +93,7 @@
   <ResourceRequestDispatchDialog v-if="dispatchBatchId" :batch-id="dispatchBatchId" @close="dispatchBatchId=''" />
   <TranslationSimpleRequirementDialog v-if="simpleRequirementId||simpleDispatchId" :key="simpleRequirementId||simpleDispatchId" :requirement-id="simpleRequirementId" :dispatch-id="simpleDispatchId" @close="simpleRequirementId='';simpleDispatchId=''" />
   <BusinessInvoiceRequestDialog v-if="businessInvoiceRequestId" :model-value="!!businessInvoiceRequestId" :request-id="businessInvoiceRequestId" @update:model-value="businessInvoiceRequestId=''" />
+  <InvoiceAdjustmentDialog v-if="invoiceAdjustmentId" :request-id="invoiceAdjustmentId" @close="invoiceAdjustmentId=''"/>
   <InvoiceRequestDialog v-if="invoiceRequestId" :key="invoiceRequestId" :request-id="invoiceRequestId" @close="invoiceRequestId=''" />
 </template>
 
@@ -110,7 +111,8 @@ const TranslationSimpleRequirementDialog=defineAsyncComponent(()=>import('@/comp
 const InvoiceRequestDialog=defineAsyncComponent(()=>import('@/components/common/InvoiceRequestDialog.vue'))
 const businessInvoiceRequestId=ref('')
 const BusinessInvoiceRequestDialog=defineAsyncComponent(()=>import('./common/BusinessInvoiceRequestDialog.vue'))
-const invoiceRequestId=ref('')
+const invoiceRequestId=ref(''),invoiceAdjustmentId=ref('')
+const InvoiceAdjustmentDialog=defineAsyncComponent(()=>import('./common/InvoiceAdjustmentDialog.vue'))
 const ReceivedNotificationsDialog=defineAsyncComponent(()=>import('@/components/ReceivedNotificationsDialog.vue'))
 const simpleRequirementId=ref('')
 const simpleDispatchId=ref('')
@@ -273,7 +275,7 @@ const notificationEntityTargets = [
 ]
 function hasNotificationTarget(item) {
   if(item.notification_type==='work_report_feedback'&&item.related_entity_id)return true
-  if(['business_invoice_request','interpretation_invoice_request','invoice_request'].includes(item.related_project_type)&&item.related_entity_id)return true
+  if(['business_invoice_request','interpretation_invoice_request','invoice_request','invoice_lifecycle'].includes(item.related_project_type)&&item.related_entity_id)return true
   return item.category === 'administration' || workflowTargets.includes(item.notification_type) ||
     Boolean(item.related_project_id || (item.related_entity_id && (
       projectNotificationRoutes[item.related_project_type] || notificationEntityTargets.includes(item.notification_type)
@@ -315,6 +317,7 @@ const navigateToNotification = async (item) => {
   }
   if(item.notification_type==='meeting_task'){popoverVisible.value=false;await router.push({path:'/workbench',query:{section:'my-tasks'}});return}
   if(['meeting_invitation','meeting_task'].includes(item.notification_type)&&item.related_entity_id){popoverVisible.value=false;window.dispatchEvent(new CustomEvent('meeting-open',{detail:{meetingId:String(item.related_entity_id)}}));return}
+  if(item.related_project_type==='invoice_lifecycle'&&item.related_entity_id){popoverVisible.value=false;invoiceAdjustmentId.value=String(item.related_entity_id);return}
   if(['business_invoice_request','interpretation_invoice_request'].includes(item.related_project_type)&&item.related_entity_id){popoverVisible.value=false;businessInvoiceRequestId.value=String(item.related_entity_id);return}
   if (item.related_project_type === 'invoice_request' && item.related_entity_id) {
     popoverVisible.value = false

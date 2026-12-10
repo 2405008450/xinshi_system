@@ -1,4 +1,5 @@
 """客户开票资料与办公室开票主体共享目录。"""
+from invoice_status import InvoiceStatus
 from uuid import UUID
 from typing import Literal
 from fastapi import APIRouter,Depends,HTTPException,Query
@@ -255,7 +256,7 @@ def read_sub_profile(client_id:UUID,sub_client_id:UUID,db=Depends(get_db),actor=
 
 
 @router.get('/clients/{client_id}/records')
-def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice_status:Literal['unissued','partial','issued']|None=None,
+def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice_status:InvoiceStatus|None=None,
             skip:int=Query(0,ge=0),limit:int=Query(10,ge=1,le=100),db=Depends(get_db),actor=Depends(READ),
             settlement_scope:Literal['standard','special']|None=None,
             invoice_buyer:Literal['client','sub_clients']|UUID|None=None):
@@ -300,7 +301,11 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
     summary={'projects':len(items),'required':sum(item['invoice_required'] is True for item in items),
              'issued':sum(item['invoice_status']=='issued' for item in items),'partial':sum(item['invoice_status']=='partial' for item in items),
              'unissued':sum(item['invoice_status']=='unissued' for item in items),'not_required':sum(item['invoice_required'] is False for item in items)}
-    items=[item for item in items if (required is None or item['invoice_required']==required) and (invoice_status is None or item['invoice_status']==invoice_status)]
+    from invoice_status import status_base
+    for state in ('voided','red_credited','reissued_void','reissued_red'):
+        count=sum(status_base(item['invoice_status'])==state for item in items)
+        if count:summary[state]=count
+    items=[item for item in items if (required is None or item['invoice_required']==required) and (invoice_status is None or status_base(item['invoice_status'])==status_base(invoice_status))]
     total=len(items);items=items[skip:skip+limit]
     ids=[UUID(item['id']) for item in items]
     roots={UUID(item['id']):UUID(item['root_id']) for item in items} if special else {}

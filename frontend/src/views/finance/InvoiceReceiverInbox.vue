@@ -15,7 +15,7 @@
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
   </el-card>
-  <InvoiceRequestDialog v-if="requestId" :key="requestId" :request-id="requestId" @close="requestId = ''" />
+  <InvoiceAdjustmentDialog v-if="adjustmentId" :request-id="adjustmentId" @close="adjustmentId=''"/><BusinessInvoiceRequestDialog v-if="businessId" model-value :request-id="businessId" @update:model-value="businessId=''"/><InvoiceRequestDialog v-if="requestId" :key="requestId" :request-id="requestId" @close="requestId = ''" />
 </template>
 
 <script setup>
@@ -26,10 +26,12 @@ import {formatBusinessDateTimeMinute as formatTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {subscribe} from '@/utils/realtimeSocket'
 import InvoiceRequestDialog from '@/components/common/InvoiceRequestDialog.vue'
+import InvoiceAdjustmentDialog from '@/components/common/InvoiceAdjustmentDialog.vue'
+import BusinessInvoiceRequestDialog from '@/components/common/BusinessInvoiceRequestDialog.vue'
 
-const notificationTypes = ['invoice_request','invoice_delivered','invoice_receipt']
+const notificationTypes = ['invoice_request','invoice_delivered','invoice_receipt','invoice_request_received','invoice_completed','invoice_received','invoice_adjustment_request','invoice_adjustment_receipt','invoice_adjustment_completed']
 const notifications = ref([]), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
-const requestId = ref('')
+const requestId = ref(''),adjustmentId=ref(''),businessId=ref('')
 let controller, unsubscribe
 async function load() {
   controller?.abort()
@@ -49,7 +51,9 @@ async function load() {
   }
 }
 function open(row) {
-  requestId.value = row.related_entity_id
+  if(row.related_project_type==='invoice_lifecycle')adjustmentId.value=row.related_entity_id
+  else if(['business_invoice_request','interpretation_invoice_request'].includes(row.related_project_type))businessId.value=row.related_entity_id
+  else requestId.value = row.related_entity_id
   if (!row.is_read) void markNotificationRead(row.id).then(() => { row.is_read = true }).catch(() => {})
 }
 onMounted(() => {

@@ -49,6 +49,20 @@ def test_overview_three_companies_seven_personal_no_private_fields(workspace):
     assert all('bank_name' not in row and 'attachments' not in row for row in result['personal'])
 
 
+def test_removed_legacy_accounts_are_absent_from_settings_and_statement_choices(workspace):
+    http,db,_,user=workspace
+    for name in accounts.REMOVED_ACCOUNT_OPTIONS:
+        options.add_one(db,user,'payment_account',name)
+    db.commit()
+    settings=http.get('/finance/collection-accounts')
+    choices=http.get('/finance/collection-accounts/statement-options')
+    assert settings.status_code==choices.status_code==200
+    assert not accounts.REMOVED_ACCOUNT_OPTIONS.intersection(row['name'] for row in settings.json()['personal'])
+    assert not accounts.REMOVED_ACCOUNT_OPTIONS.intersection(row['name'] for row in choices.json()['items'])
+    assert '赵震锋招行' in {row['name'] for row in settings.json()['personal']}
+    assert db.query(options.BusinessOption).filter(options.BusinessOption.name.in_(accounts.REMOVED_ACCOUNT_OPTIONS)).count()==4
+
+
 @pytest.mark.parametrize('subject',['guangzhou','shenzhen','shanghai'])
 def test_company_account_notes_attachment_reuse_and_stamp_preserved(workspace,subject):
     http,db,*_=workspace

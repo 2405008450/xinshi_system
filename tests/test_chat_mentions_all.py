@@ -117,7 +117,8 @@ def test_project_all_exceeds_twenty_without_adding_nonmembers(chat_env):
     assert service.send_message(db,project.id,sender,AnnotationProjectChatMessageCreate(content='重试',mention_all=True,client_message_id=message.client_message_id)).id==message.id
 
 
-def test_direct_mentions_are_pair_only_and_global_inbox_cursor(chat_env):
+@pytest.mark.parametrize('direct_all', [False, True])
+def test_direct_mentions_stay_in_private_unread_and_out_of_group_inbox(chat_env, direct_all):
     db,(sender,receiver,outsider)=chat_env
     from models import ChatDirectConversation,ChatDirectMember,ChatProjectMention
     from schemas import AnnotationProjectChatMessageCreate
@@ -125,22 +126,31 @@ def test_direct_mentions_are_pair_only_and_global_inbox_cursor(chat_env):
     from chat_mention_history import list_mentions
     pair=ChatDirectConversation(id=uuid4(),user_low_id=min(sender.id,receiver.id),user_high_id=max(sender.id,receiver.id));db.add(pair)
     db.add_all([ChatDirectMember(conversation_id=pair.id,user_id=user.id,last_read_sequence=0) for user in [sender,receiver]]);db.commit()
-    message=service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='@所有人',mention_all=True,client_message_id=uuid4()))
+    message=service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='私聊提及',mentioned_user_ids=[receiver.id],mention_all=direct_all,client_message_id=uuid4()))
     assert db.query(ChatProjectMention).filter_by(message_id=message.id,mentioned_user_id=receiver.id).count()==1
     with pytest.raises(HTTPException):service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='不能拉入第三人',mentioned_user_ids=[outsider.id]))
     room=setup_discussion(db,[sender,receiver,outsider])
     from routers.discussion_chat import MessageCreate
     import discussion_chat_service as discussion
     discussion.send(db,sender,room,MessageCreate(content='@所有人 第二条',mention_all=True,client_message_id=uuid4()))
-    first=list_mentions(db,receiver,limit=1)
-    second=list_mentions(db,receiver,limit=1,before=first['next_before'])
-    assert first['total']==2 and second['total']==2
-    assert first['items'][0]['key']!=second['items'][0]['key']
-    assert {first['items'][0]['project_type'],second['items'][0]['project_type']}=={'discussion','direct'}
+    from chat_mention_history import list_mention_senders, mention_count, mention_session_statistics
+    inbox=list_mentions(db,receiver,limit=1)
+    assert inbox['total']==1 and not inbox['has_more']
+    assert inbox['items'][0]['project_type']=='discussion'
     assert list_mentions(db,receiver,keyword='第二条')['total']==1
     assert list_mentions(db,outsider)['total']==0
-    assert list_mentions(db, receiver, mention_kind='all')['total'] == 2
-    assert list_mentions(db, receiver, mention_kind='personal')['total'] == 0
+    assert list_mentions(db,receiver,mention_kind='all')['total']==1
+    assert list_mentions(db,receiver,mention_kind='personal')['total']==0
+    assert list_mention_senders(db,receiver)['total']==1
+    assert mention_count(db,receiver)==1
+    assert all(kind!='direct' for kind,_ in mention_session_statistics(db,receiver))
+    assert list_mentions(db,receiver,project_type='direct')['total']==1
+    assert list_mentions(db,outsider,project_type='direct')['total']==0
+    from routers.chat_sessions import session_rows
+    private=next(row for row in session_rows(db,receiver,True,recent_only=False) if row['kind']=='direct')
+    assert private['unread']==1
+    assert db.get(ChatDirectMember,(pair.id,receiver.id)).last_read_sequence==0
+
 
 
 def test_mention_sort_unread_first_customer_and_cursor(chat_env):

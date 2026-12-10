@@ -1,4 +1,5 @@
 """共享母订单发票入口：复用财务发票状态与项目单据 JSON，不创建新表。"""
+from invoice_status import InvoiceStatus,status_base
 import hashlib,json
 from uuid import UUID,uuid4
 from typing import Literal
@@ -12,7 +13,7 @@ import translation_special_settlement as special_settlement
 
 class InvoiceWrite(BaseModel):
     version:str
-    invoice_status:Literal['unissued','partial','issued']='unissued'
+    invoice_status:InvoiceStatus='unissued'
     proofs:str=Field(default='',max_length=20000)
     receipt_proofs:str=Field(default='',max_length=20000)
 
@@ -119,11 +120,17 @@ def save(db,project_id,payload,actor_id,order_id=None,*,special=False,commit=Tru
     from editor_screenshot_models import EditorScreenshot
     if not special:
         audit.require_ready(db)
+    from models import Client,SubClient
+    from sqlalchemy import func
+    client_id=db.query(func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)).outerjoin(SubClient,SubClient.id==TranslationProject.sub_client_id).filter(TranslationProject.id==project_id).scalar()
+    if client_id:db.query(Client.id).filter_by(id=client_id).with_for_update().first()
     project=db.query(TranslationProject).filter_by(id=project_id).with_for_update().populate_existing().first()
     if project is None:raise HTTPException(404,'笔译项目不存在')
     project=get_translation_project(db,project_id)
     current=read(db,project_id,order_id,special=special)
     if current['version']!=payload.version:raise HTTPException(409,'发票信息已更新，请重新加载后核对')
+    from invoice_lifecycle_state import validate_legacy_transition
+    validate_legacy_transition(current['invoice_status'],payload.invoice_status)
     refs=references(payload.proofs)
     if refs:
         if refs!=valid_references(payload.proofs):raise HTTPException(422,'发票截图引用无效')
@@ -173,6 +180,9 @@ def save(db,project_id,payload,actor_id,order_id=None,*,special=False,commit=Tru
     update_document_invoice(doc, state, actor_id, moment)
     project.invoice_data=state
     db.flush();audit.append(db,actor,project,before)
+    from invoice_settlement_units import record_project_invoice_write
+    record_project_invoice_write(db,actor,'translation',project_id,project.client_id,current,
+                                {'invoice_status':payload.invoice_status,'proofs':payload.proofs})
     if commit:
         db.commit()
     return {**read(db,project_id,order_id),'previous_payment_version':current['payment_version']}
@@ -200,7 +210,7 @@ def set_customer_sent(db, project_id, actor, sent, *, order_id=None, special=Fal
         invoice = read(db, project_id, order_id, special=True)
         if bool(invoice['customer_sent']) == sent:
             return {'customer_sent': invoice['customer_sent']}
-        if sent and invoice['invoice_status'] != 'issued':
+        if sent and status_base(invoice['invoice_status']) not in ('issued','reissued_void','reissued_red'):
             raise HTTPException(422, '请先确认已开票')
         moment = business_now()
         action = action_value(actor, moment) if sent else None
@@ -214,7 +224,7 @@ def set_customer_sent(db, project_id, actor, sent, *, order_id=None, special=Fal
         return {'customer_sent': invoice.get('customer_sent')}
     if sent:
         record = db.query(FinanceRecord).filter_by(project_id=project_id).first()
-        if not record or record.invoice_status != 'issued':
+        if not record or status_base(record.invoice_status) not in ('issued','reissued_void','reissued_red'):
             raise HTTPException(422, '请先确认已开票')
     moment = business_now()
     action = action_value(actor, moment) if sent else None

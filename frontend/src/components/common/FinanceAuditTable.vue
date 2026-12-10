@@ -22,7 +22,7 @@
           </template>
           <span v-else-if="customOperations">{{row.projects[0].orderNo}} · {{row.projects[0].projectName}}</span><el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
         </div>
-        <template v-else-if="column.key==='amount'"><FinanceAmountCell :excl="row.excl" :incl="row.incl" :project="row.amounts"/><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
+        <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><FinanceAmountCell :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
         <span v-else-if="column.key==='paymentStatus'">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</span>
         <span v-else-if="column.key==='received'">{{money(row.received)}}</span>
         <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
@@ -31,7 +31,7 @@
         <span v-else-if="column.key==='filled'">{{module==='recruitment'?'人数':'工作量'}}：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
         <div v-else-if="column.key==='rebate'&&module==='translation'"><div v-for="unit in row.units" :key="unit.id"><LedgerRebate :row="unit" :can-write="canWrite" @saved="value=>unit.ledgerRebate=value"/></div></div>
         <FinanceNotesList v-else-if="column.key==='notes'" :rows="auditNoteRows(row)" :module="module"/>
-        <span v-else-if="column.key==='invoice'">{{get(row.unit,'invoiceStatus')||'-'}}</span>
+        <span v-else-if="column.key==='invoice'">{{invoiceStatusLabels[get(row.unit,'invoiceStatus')]||'-'}}</span>
         <span v-else-if="column.key==='profit'">待开发</span><span v-else>-</span>
       </template>
     </el-table-column>
@@ -43,6 +43,7 @@
 </template>
 <script setup>
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
+import {invoiceStatusLabels} from '@/utils/documentRequirements'
 import {computed,reactive} from 'vue'
 import {auditNoteRows,auditCustomerSpans,auditSubClientSpans} from '@/utils/financeAuditRows'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'

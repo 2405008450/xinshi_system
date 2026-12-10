@@ -501,6 +501,8 @@ from hr_recruitment_process import router as hr_recruitment_process_router
 app.include_router(hr_recruitment_process_router)
 from invoice_workflow import router as invoice_workflow_router
 app.include_router(invoice_workflow_router)
+from invoice_lifecycle import router as invoice_lifecycle_router
+app.include_router(invoice_lifecycle_router)
 from invoice_parties import router as invoice_parties_router
 app.include_router(invoice_parties_router)
 from office_management import router as office_management_router

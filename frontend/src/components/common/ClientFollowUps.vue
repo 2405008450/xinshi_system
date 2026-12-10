@@ -33,7 +33,7 @@
         <template v-else>客户档案登记</template>
       </template></el-table-column>
       <el-table-column label="跟进日期" width="150"><template #default="{row}">{{formatDate(row.followed_on)}}</template></el-table-column>
-      <el-table-column prop="followed_by" label="跟进人" width="150" />
+      <el-table-column prop="followed_by" label="跟进/填写人" width="150" />
       <el-table-column label="主负责人" width="150"><template #default="{row}"><FollowUpActionDetails v-if="row.source==='action'" :action-id="row.action_id" owner>{{row.responsible_name||'-'}}</FollowUpActionDetails><span v-else>-</span></template></el-table-column>
       <el-table-column label="客户情况说明" width="168"><template #default="{row}"><ScreenshotInput allow-screenshots v-if="canWrite&&row.source==='action'" v-model="row.customer_description" type="textarea" :rows="3" maxlength="10000" :disabled="savingRows" :aria-label="'客户情况说明 '+row.id" /><ScreenshotText v-else :text="row.customer_description||'-'" /></template></el-table-column>
       <el-table-column label="跟进情况" min-width="300"><template #default="{row}"><ScreenshotInput allow-screenshots v-if="canWrite&&row.source==='action'" v-model="row.content" type="textarea" :rows="3" maxlength="10000" :disabled="savingRows" :aria-label="'跟进情况 '+row.id" /><ScreenshotText v-else :text="row.content || (row.source==='action'?'已加入行动，尚未填写跟进情况':'-')" /></template></el-table-column>
@@ -110,7 +110,7 @@ async function saveRows(){
     if(!await waitForScreenshotUploads(bodyRef.value)){error.value='附件上传失败，请处理后再保存';return}
     for(const row of pending.value){
       const data=await api.put(`/clients/follow-up-actions/${row.action_id}/items/${row.id}`,{revision:row.revision,customer_description:row.customer_description,content:row.content,followed_on:row.followed_on,followed_at:row.followed_at,followed_by:row.followed_by,planned_contact_id:row.planned_contact_id||null})
-      row.revision=data.revision;baseline.set(row.id,signature(row));notifyClientFollowUpChanged({clientId:props.clientId,actionId:row.action_id})
+      row.revision=data.revision;if(data.followed_by!==undefined)row.followed_by=data.followed_by;if(data.followed_on)row.followed_on=data.followed_on;if(data.followed_at)row.followed_at=data.followed_at;baseline.set(row.id,signature(row));notifyClientFollowUpChanged({clientId:props.clientId,actionId:row.action_id})
     }
     ElMessage.success('客户跟进已保存并同步');await load()
   }catch(e){error.value=getLocalizedErrorMessage(e,'保存失败，未保存的修改已保留')}
