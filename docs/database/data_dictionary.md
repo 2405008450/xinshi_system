@@ -3655,7 +3655,7 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 ### 发票作废、红冲与重开流程（2026-12-11）
 
-复用现有表与 JSON，无新增数据库表或列。`invoice_settings` 保留原配置语义；新增内部保留键 `ir-sequence:YYMMDD`、`iv-sequence:YYMMDD`、`ri-sequence:YYMMDD`，以 `revision` 作为按 UTC+8 日期独立递增的计数器。编号行键为 `IR/IV/RI-YYMMDD-NNN`，`revision=1` 表示当前操作人预留，`revision=2` 表示发送已消费；`updated_by` 为预留人，`user_ids` 保存预留人及发送后需求 ID。行锁与唯一键保护并发，取消预留可产生空号。
+复用现有表与 JSON，无新增数据库表或列。`finance_invoice_settings` 保留原配置语义；新增内部保留键 `ir-sequence:YYMMDD`、`iv-sequence:YYMMDD`、`ri-sequence:YYMMDD`，以 `revision` 作为按 UTC+8 日期独立递增的计数器。编号行键为 `IR/IV/RI-YYMMDD-NNN`，`revision=1` 表示当前操作人预留，`revision=2` 表示发送已消费；`updated_by` 为预留人，`user_ids` 保存预留人及发送后需求 ID。行锁与唯一键保护并发，取消预留可产生空号。
 
 客户对账工作区 `_financial_invoice_units[module:sha256(unit_id)]` 的发票 JSON 保存 `request_number`、`pending_issue_request`、`pending_adjustment`、`issuer_snapshot`、`recipient_ids`、`issued_at`、`issued_by`、`cycles[]` 和 `events[]`。`cycles` 按轮保存原票 `proofs`、红冲票 `red_proofs`、来源 `origin`、开票需求编号、作废/红冲编号及执行信息。原票与对应红冲票在同轮，重开新建下一轮，不覆盖旧票。`events` 追加需求发送、文件上传、备注调整、开票、作废、红冲事件，包含 ID、操作人 ID/姓名及带 `+08:00` 的时间。仅编辑备注不改写开票人或历史开票日期。
 

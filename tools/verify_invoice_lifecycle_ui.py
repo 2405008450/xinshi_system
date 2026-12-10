@@ -108,6 +108,11 @@ def run():
             dialog.get_by_role('button',name='确认已红冲',exact=True).click()
             expect(dialog).to_contain_text('执行人：演示开票人')
             assert FILE_REF in writes[-1]['proofs']['u0']
+            page.set_viewport_size({'width':800,'height':650})
+            expect(dialog.locator('.el-dialog__footer')).to_be_in_viewport()
+            bounds=dialog.bounding_box()
+            assert bounds['x']>=-1 and bounds['x']+bounds['width']<=801
+            assert bounds['y']+bounds['height']<=651
             assert not errors,errors
             ctx.close()
         browser.close()
