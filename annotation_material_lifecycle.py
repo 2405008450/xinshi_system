@@ -47,6 +47,15 @@ def run_interpretation_tick_once():
     interpretation_tick()
 
 
+def run_offboarding_tick_once():
+    with Session(engine) as db:
+        if not _try_job_lock(db, 3):
+            db.rollback()
+            return
+        from offboarding_service import run_scheduled_offboarding_deactivation_once
+        run_scheduled_offboarding_deactivation_once(db)
+
+
 @asynccontextmanager
 async def _noop_lifespan():
     yield
@@ -77,6 +86,10 @@ async def material_lifespan(app):
                     await asyncio.to_thread(run_interpretation_tick_once)
                 except Exception:
                     logging.getLogger(__name__).exception('口译项目自动状态或跟进提醒检查失败，下一轮重试')
+                try:
+                    await asyncio.to_thread(run_offboarding_tick_once)
+                except Exception:
+                    logging.getLogger(__name__).exception('离职到期账号自动停用检查失败，下一轮重试')
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=60)
                 except asyncio.TimeoutError:

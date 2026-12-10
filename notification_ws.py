@@ -93,6 +93,20 @@ class NotificationConnectionManager:
         for user_id in dict.fromkeys(user_ids):
             await self.send_personal_message(user_id, payload)
 
+    async def force_disconnect_user(self, user_id: UUID, reason: str = '账号已停用') -> None:
+        """向目标用户所有在线连接推送强制下线指令并关闭 WebSocket。"""
+        sockets = list(self.active_connections.get(str(user_id), set()))
+        for websocket in sockets:
+            try:
+                await websocket.send_json({'type': 'auth_force_logout', 'reason': reason})
+            except Exception:
+                pass
+            try:
+                await websocket.close(code=4003, reason='account_deactivated')
+            except Exception:
+                pass
+            self.disconnect(user_id, websocket)
+
     def watch_project_status(self,user_id,websocket,items):
         self.project_status_subscriptions[(str(user_id),websocket)]={(item['projectType'],str(item['id'])) for item in items}
 
@@ -197,3 +211,10 @@ def broadcast_to_users(user_ids: Iterable[UUID], payload: dict) -> None:
     bus = _chat_bus
     if bus is not None:
         bus.enqueue(recipients, payload)
+
+
+def dispatch_force_disconnect(user_id: UUID, reason: str = '账号已停用') -> None:
+    _dispatch_on_main_loop(lambda: notification_manager.force_disconnect_user(user_id, reason))
+    bus = _chat_bus
+    if bus is not None:
+        bus.enqueue((user_id,), {'type': 'auth_force_logout', 'reason': reason})

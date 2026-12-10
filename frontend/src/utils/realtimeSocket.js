@@ -135,6 +135,21 @@ export const ensureConnected = ({ force = false } = {}) => {
         return
       }
       if (payload?.type === 'pong') emit('presence-heartbeat', { type: 'presence-heartbeat' })
+      if (payload?.type === 'auth_force_logout') {
+        allowReconnect = false
+        clearReconnectTimer()
+        clearHeartbeatTimer()
+        import('./authSession').then(({ clearAuthSession }) => {
+          clearAuthSession()
+          import('element-plus').then(({ ElMessage }) => {
+            ElMessage.error(payload.reason || '您的账号已停用，系统已自动退出登录')
+          }).catch(() => {})
+          if (window.location.pathname !== '/login') {
+            window.location.replace('/login')
+          }
+        })
+        return
+      }
       if (!payload?.type || payload.type === 'pong') return
       emit(payload.type, payload)
     } catch (error) {
