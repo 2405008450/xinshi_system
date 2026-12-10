@@ -1,4 +1,4 @@
-<template><DraggableFormDialog v-model="visible" :title="title+'帮助'" :z-index="dialogZIndex" class="module-help-dialog" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body><ProjectOperationHelp :title="title+'使用帮助'" intro="模块用途、业务流程、当前界面入口及填写说明。" :sections="sections" updated-at="2026-12-08" :module-label="title" id-prefix="module-help-" /><template #footer><el-button @click="visible=false">关闭</el-button></template></DraggableFormDialog></template>
+<template><DraggableFormDialog v-model="visible" :title="title+'帮助'" :z-index="dialogZIndex" class="module-help-dialog" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body><ProjectOperationHelp :title="title+'使用帮助'" intro="模块用途、业务流程、当前界面入口及填写说明。" :sections="sections" updated-at="2026-12-10" :module-label="title" id-prefix="module-help-" /><template #footer><el-button @click="visible=false">关闭</el-button></template></DraggableFormDialog></template>
 <script setup>
 import {computed} from 'vue'
 import {workflowHelpFor} from '@/utils/workflowNov30Help'

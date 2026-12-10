@@ -192,7 +192,9 @@ def test_three_project_resolvers_reuse_translation_client_logic(monkeypatch, res
 
 def test_project_status_patch_validates_supported_status():
     assert RecruitmentProjectStatusUpdate(project_status="interviewing").project_status == "interviewing"
-    assert RecruitmentProjectStatusUpdate(project_status="full_time_dispatch").project_status == "full_time_dispatch"
+    with pytest.raises(ValueError, match="不支持"):
+        RecruitmentProjectStatusUpdate(project_status="full_time_dispatch")
+    assert RecruitmentProjectCreate(project_subtype="全职外派").project_subtype == "全职外派"
     assert RecruitmentProjectStatusUpdate(project_status="cancelled").project_status == "cancelled"
     with pytest.raises(ValueError, match="不支持"):
         RecruitmentProjectStatusUpdate(project_status="unknown")

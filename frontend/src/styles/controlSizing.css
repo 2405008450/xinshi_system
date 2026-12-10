@@ -1,0 +1,19 @@
+/* Element Plus 的 100% 默认宽度在行内表单的自适应容器中可能退化为箭头宽度。
+   仅给查询/行内场景默认宽度；业务样式和内联 width 仍可覆盖，普通录入表单保持满宽。 */
+:is(
+  .el-form--inline, .search-form, .search-bar, .filter-form, .filter-bar, .filter-row, .query-form,
+  .filters, .task-filters, .resume-filters, .notification-query-filters, .finance-search,
+  .statement-client-filters, .statistics-query, .manager-log-filters, .project-situation-filters,
+  .discussion-search__conditions, .chat-history__filters, .chat-topic-search-controls,
+  .chat-filter-bar__field, .paired-toolbar, .arrangement-toolbar
+) :is(.el-select, .el-select-v2, .el-cascader) {
+  width: var(--app-filter-control-width, 180px);
+  max-width: 100%;
+}
+.el-form--inline > .el-form-item:has(.el-select, .el-select-v2, .el-cascader) {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.el-form--inline .el-form-item__content > :is(.el-select, .el-select-v2, .el-cascader) {
+  flex-shrink: 0;
+}

@@ -89,6 +89,7 @@ function searchableControl(name, component, defaults) {
           const options = local ? filterSearchOptions(nodes, keyword.value) : nodes
           content = { ...slots, default: () => options }
         }
+        if (component !== ElSelect && component !== ElTransfer) collectDataLabels(attrs.options, selectedLabels, attrs.props, [], component === ElCascader)
         const multiple = component === ElCascader ? attrs.props?.multiple === true : attrs.multiple !== undefined && attrs.multiple !== false
         if (multiple && component !== ElTransfer) {
           if (component !== ElSelect) {
@@ -105,7 +106,14 @@ function searchableControl(name, component, defaults) {
             return [slots.footer?.(), h(MultiSelectSummary, { labels, optionCount, onConfirm: confirm })]
           } }
         }
-        return h(component, { ...selectionDefaults, ...attrs, ...extra, ref: control }, content)
+        const selected = attrs.modelValue ?? attrs['model-value']
+        const values = multiple ? (Array.isArray(selected) ? selected : []) : selected == null || selected === '' ? [] : [selected]
+        const title = values.map(value => {
+          const key = component === ElCascader && Array.isArray(value) ? value.at(-1) : optionKey(value, attrs.valueKey || attrs['value-key'])
+          return selectedLabels.get(key) ?? String(key ?? '')
+        }).join('、')
+        const presentation = component !== ElTransfer && !('title' in attrs) && title ? { title } : {}
+        return h(component, { ...selectionDefaults, ...presentation, ...attrs, ...extra, ref: control }, content)
       }
     },
   })

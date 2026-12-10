@@ -1,6 +1,6 @@
 <template>
-  <details class="invoice-tax-guidance">
-    <summary>税费与开票说明（点击展开）</summary>
+  <details class="invoice-tax-guidance" :open="embedded">
+    <summary v-if="!embedded">税费与开票说明（点击展开）</summary>
     <p class="invoice-priority">{{INVOICE_PRIORITY_NOTICE}}</p>
     <h4>翻译公司常见税费</h4>
     <dl><template v-for="[name,text] in INVOICE_TAX_ROWS" :key="name"><dt>{{name}}</dt><dd>{{text}}</dd></template></dl>
@@ -14,6 +14,7 @@
   </details>
 </template>
 <script setup>
+defineProps({embedded:{type:Boolean,default:false}})
 import {INVOICE_PRIORITY_NOTICE,INVOICE_TAX_ROWS,INVOICE_TAX_SOURCES} from '@/utils/invoiceGuidance'
 </script>
 <style scoped>.invoice-tax-guidance{margin:0 0 16px;border:1px solid #dbe3ed;border-radius:7px;padding:10px 12px;background:#f8fafc;font-size:13px;line-height:1.7;color:#475569}.invoice-tax-guidance summary{cursor:pointer;font-weight:600;color:#334155}.invoice-tax-guidance p{margin:10px 0}.invoice-priority{border-left:3px solid #3b82f6;padding-left:10px}.invoice-tax-guidance h4{margin:16px 0 6px}.invoice-tax-guidance dt{font-weight:600;color:#334155}.invoice-tax-guidance dd{margin:3px 0 12px}.invoice-tax-sources{display:flex;flex-wrap:wrap;gap:6px 14px}.invoice-tax-sources a{color:#2563eb}</style>

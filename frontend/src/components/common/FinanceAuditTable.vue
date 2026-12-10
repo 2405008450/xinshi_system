@@ -7,8 +7,8 @@
       <template #default="{row}">
         <slot v-if="column.key==='followupCount'||column.key==='followupPeople'" :name="column.key" :row="row"/>
         <span v-else-if="column.key==='customer'">{{row.customerName}}</span>
-        <div v-else-if="column.key==='subClient'"><div v-for="child in row.subClients" :key="child.id">{{child.name}}</div><span v-if="!row.subClients.length">-</span></div>
-        <template v-else-if="column.key==='pricing'">{{row.methods.map(mode=>modes[mode]||mode).join('／')}} · {{row.pricingModes.map(mode=>pricing[mode]||mode).join('／')}}</template>
+        <div v-else-if="column.key==='subClient'"><slot name="sub-client" :row="row"><div v-for="child in row.subClients" :key="child.id">{{child.name}}</div><span v-if="!row.subClients.length">-</span></slot></div>
+        <template v-else-if="column.key==='pricing'">{{row.pricingModes.map(mode=>pricing[mode]||mode).join('／')}} · {{row.methods.map(mode=>modes[mode]||mode).join('／')}}</template>
         <div v-else-if="column.key==='settlement'" class="audit-settlement">
           <el-button v-if="row.type==='statement'" link type="primary" @click="emit('statement',statementTarget(row))">{{row.label}}</el-button>
           <template v-else-if="row.type==='merged'">
@@ -28,7 +28,7 @@
         <span v-else-if="column.key==='difference'">{{money(row.difference)}}</span>
         <span v-else-if="column.key==='manager'">{{[...new Set(row.projects.flatMap(project=>project.clientPrimaryManagerNames||[]).filter(Boolean))].join('、')||'未分配'}}</span>
         <span v-else-if="column.key==='period'">{{periods(row)}}</span>
-        <span v-else-if="column.key==='filled'">工作量：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
+        <span v-else-if="column.key==='filled'">{{module==='recruitment'?'人数':'工作量'}}：{{row.projects.every(project=>project.wordCountFilled)?'已填':'未填'}} · 单价：{{row.projects.every(project=>project.unitPriceFilled)?'已填':'未填'}}</span>
         <div v-else-if="column.key==='rebate'&&module==='translation'"><div v-for="unit in row.units" :key="unit.id"><LedgerRebate :row="unit" :can-write="canWrite" @saved="value=>unit.ledgerRebate=value"/></div></div>
         <FinanceNotesList v-else-if="column.key==='notes'" :rows="auditNoteRows(row)" :module="module"/>
         <span v-else-if="column.key==='invoice'">{{get(row.unit,'invoiceStatus')||'-'}}</span>
@@ -44,7 +44,7 @@
 <script setup>
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {computed,reactive} from 'vue'
-import {auditNoteRows,auditCustomerSpans} from '@/utils/financeAuditRows'
+import {auditNoteRows,auditCustomerSpans,auditSubClientSpans} from '@/utils/financeAuditRows'
 import {financeCustomerCellBorder} from '@/utils/financeCustomerBorders'
 import {settlementModeLabels as modes} from '@/utils/settlementModes'
 import {paymentStatusFilterOptions,paymentStatusLabels as labels} from '@/utils/paymentConfirmation'
@@ -57,11 +57,12 @@ const props=defineProps({rows:{type:Array,default:()=>[]},columns:{type:Array,de
 const emit=defineEmits(['price','statement','filter','sort'])
 function filterDefinition(column){return {...column,type:props.collection&&column.key==='paymentStatus'?'select':'text',...(props.collection&&column.key==='paymentStatus'?{multiple:true,options:paymentStatusFilterOptions}:{})}}
 const expanded=reactive({})
-const pricing={fixed:'固定收费',metric:'按工作量',workload:'按工作量',aggregate:'子订单汇总'}
+const pricing=computed(()=>({fixed:'固定收费',metric:props.module==='recruitment'?'按人数':'按工作量',workload:props.module==='recruitment'?'按人数':'按工作量',aggregate:'子订单汇总'}))
 const get=(row,key)=>row[key]??row[key.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())]
 const money=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${value}`).join(' / ')||'待补'
 const customerSpans=computed(()=>auditCustomerSpans(props.rows))
-function span({row,rowIndex,column}){if(column.property==='customer')return [customerSpans.value[rowIndex],1];if(props.collection)return [1,1];if(column.property==='subClient')return [row.subClientSpan,1];return [1,1]}
+const subClientSpans=computed(()=>auditSubClientSpans(props.rows))
+function span({rowIndex,column}){const count=column.property==='customer'?customerSpans.value[rowIndex]:!props.collection&&column.property==='subClient'?subClientSpans.value[rowIndex]:1;return count?[count,1]:[0,0]}
 function cellBorder(context){return financeCustomerCellBorder(props.rows,context.rowIndex,span(context)[0])}
 function periods(row){return [...new Set(row.projects.map(project=>{const value=project.secondBillingPeriod||project.firstBillingPeriod;return value?.month?`${value.month} · ${value.number?'第'+value.number+'期':'未分账期'}`:'-'}))].join('、')}
 function statementTarget(row){const first=row.projects[0];return {...first,id:first.id,statementBoardId:row.boardId,billingMonth:row.months[0]||first.billingMonth,statementStatus:[{boardId:row.boardId,clientId:row.customerId,months:row.months}],statement_board_id:row.boardId,statementBoardClientId:row.customerId,auditStatementMode:get(row.unit,'paymentMethod')||row.unit.mode||first.paymentMethod,client_id:row.customerId,order_no:first.orderNo}}

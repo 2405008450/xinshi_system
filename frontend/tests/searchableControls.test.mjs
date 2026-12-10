@@ -90,3 +90,14 @@ test('按可选项总数计数，分组标题不算选项，严格级联允许�
   assert.equal(countDataOptions([{value:'部门',children:options}],{checkStrictly:true},true),6)
   assert.equal(countDataOptions([{id:'部门',items:options.map(item=>({id:item.value}))}],{value:'id',children:'items'},true),5)
 })
+
+
+test('选中内容提供完整文字提示，零值、对象值和调用方标题均保留',()=>{
+ const slots={default:()=>[h(ElOption,{value:0,label:'未开票'}),h(ElOption,{value:{id:1},label:'完整客户名称'})]}
+ assert.equal(renderControl(SearchSelect,{modelValue:0},slots)().props.title,'未开票')
+ assert.equal(renderControl(SearchSelect,{modelValue:{id:1},valueKey:'id'},slots)().props.title,'完整客户名称')
+ assert.equal(renderControl(SearchSelect,{modelValue:0,title:'业务说明'},slots)().props.title,'业务说明')
+ assert.equal(renderControl(SearchSelect,{modelValue:''},slots)().props.title,undefined)
+ const options=[{value:'a',label:'部门甲',children:[{value:'b',label:'人员乙'}]}]
+ assert.equal(renderControl(SearchCascader,{modelValue:['a','b'],options})().props.title,'部门甲 / 人员乙')
+})

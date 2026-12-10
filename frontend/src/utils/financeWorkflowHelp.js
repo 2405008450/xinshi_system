@@ -1,3 +1,4 @@
+import {dec10RefinementHelp} from './dec10FinanceRefinementsHelp.js'
 import {pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp} from './dec08PricingScopeHelp.js'
 import {statisticsDualTaxHelp} from './statisticsDualTaxHelp.js'
 import {currencyRateHelp} from './currencyRateHelp.js'
@@ -13,7 +14,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-08'
+export const financeHelpUpdatedAt = '2026-12-10'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -324,3 +325,5 @@ financeWorkflowSections.push({id:'mail-cloud-drafts',title:'业务邮件草稿�
 financeWorkflowSections.push({id:'unified-finance-sync',title:'四类项目统一财务同步',images:[{src:'/help/20261204/client-settlement-entry.png',alt:'客户自身结算设置及客户管理入口',caption:'核对客户自身设置并打开客户管理（演示数据）'},{src:'/help/20261204/finance-regions-recruitment.png',alt:'招聘薪资计费与结算设置',caption:'招聘参考价与结算设置分区（演示数据）'}],paragraphs:['笔译、口译、标注、招聘的财务项目单价与客户参考价按对应收费类型、方向或职位、单位和币种同步；招聘薪资倍数按月薪或年薪分别匹配，实际薪资与人数保留。','客户与子客户的报价单、对账单、发票需求自动双向同步；明确的项目结算模式、客户默认设置及同月同期合并关系共同确定结算模式。','财务保存后，有效普通对账单及已保存的普通报价单自动更新金额；普通对账单客户说明与财务主表双向同步。内部说明不进入客户单据。','特殊结算、废除单据、历史版本、已发送开票需求及已导出的文件保留自身内容；整单收款和项目收款仍分别登记，避免重复累计。']})
 
 financeWorkflowSections.push(pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp)
+
+financeWorkflowSections.push(...dec10RefinementHelp('/finance-management/recruitment'))

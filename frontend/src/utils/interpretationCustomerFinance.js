@@ -82,8 +82,8 @@ export function interpretationUnitPrice(row,module='interpretation'){
     || (row.amount!=null ? `原单价（税口径未确认）：${row.currency} ${formatFinanceUnitPrice(row.amount,module)}/${row.unit}` : '待填写单价')
 }
 
-export function interpretationWorkload(row){
-  if(row.quantity==null)return '待填写工作量'
+export function interpretationWorkload(row,module='interpretation'){
+  if(row.quantity==null)return module==='recruitment'?'待填写人数':'待填写工作量'
   const hours=['天','半天'].includes(row.unit) && row.hours!=null ? `（每${row.unit} ${row.hours} 小时${row.includes_lunch?'，含午餐':''}）` : ''
   return `${row.quantity} ${row.unit}${hours}`
 }
@@ -92,7 +92,7 @@ export function financeSummary(data={},module='interpretation'){
   const priceSummary=(value,currency,unit='',totals=true)=>taxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,module,key))
   const rates=(data.rates||[]).map(row=>{
     const totals=priceSummary(row.taxPrices||row.tax_prices,row.currency).split('\n').filter(line=>line.includes('总价：'))
-    return [row.direction,interpretationUnitPrice(row,module),`工作量：${interpretationWorkload(row)}`,...totals].join('\n')
+    return [row.direction,interpretationUnitPrice(row,module),`${module==='recruitment'?'人数':'工作量'}：${interpretationWorkload(row,module)}`,...totals].join('\n')
   })
   if(data.has_overtime&&data.overtime){
     const overtimeRates=interpretationOvertimeRates(data)
