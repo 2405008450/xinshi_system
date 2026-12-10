@@ -117,7 +117,7 @@ def test_options_defaults_configuration_degrade(case):
     data=response.json(); assert data['configured'] and data['available'] and data['languages'] and data['workflow_templates']
     response=case.client.get(case.url); assert response.status_code==200,response.text
     data=response.json(); assert data['binding'] is None
-    assert data['defaults']['default_name']=='[TP-AI-ISOLATED] 隔离项目.docx'
+    assert data['defaults']['default_name']=='TP-AI-ISOLATED 隔离项目.docx'
     assert data['defaults']['source_language']=='zh-CN'
     assert '医学术语准确' in data['defaults']['translation_guidelines'] and '保留格式' in data['defaults']['translation_guidelines']
     case.app.dependency_overrides[routes.get_client]=lambda: AITranslationPlatformClient(base_url='',username='',password='')

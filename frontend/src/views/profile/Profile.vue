@@ -103,7 +103,79 @@
           <el-button :disabled="passwordSubmitting" @click="passwordFormRef?.resetFields()">清空</el-button>
         </div>
       </AppForm>
+
+      <el-divider content-position="left">离职申请与交接待办</el-divider>
+      <div class="offboarding-profile-section" v-loading="offboardingLoading">
+        <div class="offboarding-header-row">
+          <span class="offboarding-tip">可在此发起本人离职申请，或处理指派给您的离职审批与交接核销待办。</span>
+          <el-button
+            type="warning"
+            plain
+            size="small"
+            :disabled="hasActiveSelfOffboarding"
+            @click="selfApplyDialogVisible = true"
+          >
+            {{ hasActiveSelfOffboarding ? '已有进行中的离职单' : '发起离职申请' }}
+          </el-button>
+        </div>
+
+        <div v-if="myOffboarding.my_cases.length" class="offboarding-subblock">
+          <h4>我的离职记录</h4>
+          <el-table :data="myOffboarding.my_cases" size="small" border>
+            <el-table-column prop="case_no" label="单号" width="150" />
+            <el-table-column prop="last_working_date" label="最后工作日" width="115" />
+            <el-table-column label="状态" width="120">
+              <template #default="{ row }">
+                <el-tag size="small">{{ OFFBOARDING_STATUS_LABEL[row.status] || row.status }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="交接进度" width="100">
+              <template #default="{ row }">
+                {{ row.checklist_progress?.total ? `${row.checklist_progress.completed}/${row.checklist_progress.total}` : '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openOffboardingDetail(row.id)">查看</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div v-if="myOffboarding.pending_approvals.length" class="offboarding-subblock">
+          <h4>待我审批的离职申请（{{ myOffboarding.pending_approvals.length }}）</h4>
+          <el-table :data="myOffboarding.pending_approvals" size="small" border>
+            <el-table-column prop="case_no" label="单号" width="150" />
+            <el-table-column prop="employee_name" label="申请人" width="120" />
+            <el-table-column prop="department" label="部门" width="120" />
+            <el-table-column prop="last_working_date" label="最后工作日" width="115" />
+            <el-table-column label="操作" width="90" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openOffboardingDetail(row.id)">去审批</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div v-if="myOffboarding.pending_checklist_items.length" class="offboarding-subblock">
+          <h4>待我核销的交接事项（{{ myOffboarding.pending_checklist_items.length }}）</h4>
+          <el-table :data="myOffboarding.pending_checklist_items" size="small" border>
+            <el-table-column prop="case_no" label="单号" width="150" />
+            <el-table-column prop="employee_name" label="离职员工" width="110" />
+            <el-table-column prop="title" label="待核销事项" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="last_working_date" label="最后工作日" width="115" />
+            <el-table-column label="操作" width="90" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openOffboardingDetail(row.case_id)">去核销</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
     </el-card>
+
+    <OffboardingFormDialog v-model="selfApplyDialogVisible" mode="self" @created="loadOffboarding" />
+    <OffboardingDetailDialog v-model="offboardingDetailVisible" :case-id="selectedOffboardingCaseId" @changed="loadOffboarding" />
   </div>
 </template>
 
@@ -115,8 +187,11 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { getCurrentSession, getPersonalMailAccount, changePersonalPassword } from '@/api/auth'
+import { getMyOffboarding } from '@/api/offboarding'
 import { formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
 import { clearAuthSession } from '@/utils/authSession'
+import OffboardingFormDialog from '@/components/hr/OffboardingFormDialog.vue'
+import OffboardingDetailDialog from '@/components/hr/OffboardingDetailDialog.vue'
 
 const router = useRouter()
 const passwordFormRef = ref(null)
@@ -177,6 +252,45 @@ const mailStatusDescription = computed(() => {
   if (mailAccount.email) return '企业邮箱已维护，但管理员尚未配置 SMTP 发件凭据。'
   return '尚未维护企业邮箱，请联系管理员配置。'
 })
+const OFFBOARDING_STATUS_LABEL = {
+  pending_manager: '待主管审批',
+  pending_hr: '待行政审批',
+  handover_in_progress: '交接办理中',
+  deactivated: '已停用待收尾',
+  completed: '已办结离职',
+  rejected: '已驳回',
+  cancelled: '已取消',
+}
+const offboardingLoading = ref(false)
+const selfApplyDialogVisible = ref(false)
+const offboardingDetailVisible = ref(false)
+const selectedOffboardingCaseId = ref('')
+const myOffboarding = reactive({
+  my_cases: [],
+  pending_approvals: [],
+  pending_checklist_items: [],
+})
+const hasActiveSelfOffboarding = computed(() =>
+  myOffboarding.my_cases.some((c) => ['pending_manager', 'pending_hr', 'handover_in_progress', 'deactivated'].includes(c.status))
+)
+function openOffboardingDetail(caseId) {
+  selectedOffboardingCaseId.value = caseId
+  offboardingDetailVisible.value = true
+}
+async function loadOffboarding() {
+  offboardingLoading.value = true
+  try {
+    const data = await getMyOffboarding()
+    myOffboarding.my_cases = data?.my_cases || []
+    myOffboarding.pending_approvals = data?.pending_approvals || []
+    myOffboarding.pending_checklist_items = data?.pending_checklist_items || []
+  } catch {
+    // 若离职表尚未迁移则静默降级，不影响个人中心其余功能
+  } finally {
+    offboardingLoading.value = false
+  }
+}
+
 async function load() {
   try {
     const [sessionData, accountData] = await Promise.all([
@@ -188,6 +302,7 @@ async function load() {
   } catch (error) {
     ElMessage.error(error?.detail || '加载个人中心信息失败')
   }
+  loadOffboarding()
 }
 
 onMounted(load)
@@ -203,6 +318,10 @@ onMounted(load)
 .password-hint { margin: 0 0 18px; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.6; }
 .password-actions { display: flex; gap: 12px; }
 .password-actions .el-button + .el-button { margin-left: 0; }
+.offboarding-header-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.offboarding-tip { font-size: 13px; color: var(--el-text-color-secondary); }
+.offboarding-subblock { margin-top: 12px; }
+.offboarding-subblock h4 { margin: 0 0 8px; font-size: 14px; color: var(--el-text-color-primary); }
 @media (max-width: 600px) {
   .card-header { align-items: stretch; flex-direction: column; }
 }

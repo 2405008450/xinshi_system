@@ -20,7 +20,7 @@ import {translationChatTitle} from '@/utils/translationChatIdentity'
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
 const props=defineProps({projectId:String,orderNo:String,active:{type:Boolean,default:true}})
 const data=ref({}),loading=ref(false),error=ref(false)
-const headingTitle=computed(()=>translationChatTitle({clientShortName:data.value.client_short_name,clientName:data.value.client_name,subClientShortName:data.value.sub_client_short_name,projectName:data.value.project_name}))
+const headingTitle=computed(()=>translationChatTitle({clientShortName:data.value.client_short_name,clientName:data.value.client_name,subClientName:data.value.sub_client_name,subClientShortName:data.value.sub_client_short_name,projectName:data.value.project_name}))
 const deadline=computed(()=>data.value.deadline?formatBusinessDateTimeMinute(data.value.deadline):'—')
 const serviceContent=computed(()=>{
  const {selected,customText}=parseTranslationServiceContent(data.value.service_content)

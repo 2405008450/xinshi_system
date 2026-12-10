@@ -1,36 +1,249 @@
 <template>
-  <el-card>
+  <el-card class="offboarding-page">
     <template #header>
-      <div class="card-header">
-        <span>离职管理</span>
-        <el-button type="primary" @click="handleAdd">新增离职</el-button>
+      <div class="page-header">
+        <div class="header-left">
+          <span class="page-title">离职交接管理</span>
+          <span class="page-subtitle">审批、业务全景扫描、多部门核销、账号自动停用与企业邮箱释放</span>
+        </div>
+        <div class="header-actions">
+          <el-popover placement="bottom-end" :width="260" trigger="click">
+            <template #reference>
+              <el-button>字段设置</el-button>
+            </template>
+            <div class="column-popover">
+              <div class="column-popover-header">
+                <span>自定义显示字段</span>
+                <el-button link type="primary" size="small" @click="resetColumns">恢复默认</el-button>
+              </div>
+              <el-checkbox-group v-model="visibleColumnKeys" class="column-checkboxes">
+                <el-checkbox v-for="col in ALL_COLUMNS" :key="col.key" :value="col.key">
+                  {{ col.label }}
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </el-popover>
+          <el-button @click="templateDialogVisible = true">交接模板配置</el-button>
+          <el-button type="primary" @click="createDialogVisible = true">发起离职办理</el-button>
+        </div>
       </div>
     </template>
 
-    <el-table :data="tableData" v-loading="loading" border>
-      <el-table-column type="index" label="序号" width="60" />
-      <el-table-column prop="employee_name" label="员工姓名" width="150" />
-      <el-table-column prop="position" label="职位" width="150" />
-      <el-table-column prop="department" label="部门" width="120" />
-      <el-table-column prop="resignation_date" label="离职日期" width="120" />
-      <el-table-column prop="resignation_type" label="离职类型" width="120">
+    <!-- 统计看板 -->
+    <el-row :gutter="12" class="stats-row">
+      <el-col :xs="12" :sm="4">
+        <div class="stat-card" @click="quickFilterStatus('pending_hr')">
+          <div class="stat-value warning">{{ stats.pending_approval }}</div>
+          <div class="stat-label">待审批</div>
+        </div>
+      </el-col>
+      <el-col :xs="12" :sm="5">
+        <div class="stat-card" @click="quickFilterStatus('handover_in_progress')">
+          <div class="stat-value primary">{{ stats.handover_in_progress }}</div>
+          <div class="stat-label">交接办理中</div>
+        </div>
+      </el-col>
+      <el-col :xs="12" :sm="5">
+        <div class="stat-card">
+          <div class="stat-value danger">{{ stats.deactivating_soon }}</div>
+          <div class="stat-label">3日内待停用</div>
+        </div>
+      </el-col>
+      <el-col :xs="12" :sm="5">
+        <div class="stat-card" @click="quickFilterStatus('deactivated')">
+          <div class="stat-value info">{{ stats.deactivated }}</div>
+          <div class="stat-label">已停用待收尾</div>
+        </div>
+      </el-col>
+      <el-col :xs="12" :sm="5">
+        <div class="stat-card" @click="quickFilterStatus('completed')">
+          <div class="stat-value success">{{ stats.completed }}</div>
+          <div class="stat-label">已办结离职</div>
+        </div>
+      </el-col>
+    </el-row>
+
+    <!-- 查询栏：常用条件常驻 + 高级条件悬浮 -->
+    <div class="filter-bar">
+      <el-input
+        v-model="filters.keyword"
+        placeholder="搜索单号 / 员工姓名 / 账号 / 部门 / 释放邮箱"
+        clearable
+        style="width: 280px"
+        @input="handleKeywordInput"
+        @clear="handleKeywordClear"
+        @keyup.enter="triggerSearchImmediate"
+      />
+      <el-select
+        v-model="filters.status"
+        placeholder="办理状态"
+        clearable
+        style="width: 150px"
+        @change="triggerSearchImmediate"
+      >
+        <el-option v-for="(label, key) in STATUS_LABEL" :key="key" :label="label" :value="key" />
+      </el-select>
+      <el-select
+        v-model="filters.resignation_type"
+        placeholder="离职类型"
+        clearable
+        style="width: 140px"
+        @change="triggerSearchImmediate"
+      >
+        <el-option v-for="(label, key) in RESIGNATION_TYPE_LABEL" :key="key" :label="label" :value="key" />
+      </el-select>
+
+      <el-button type="primary" @click="triggerSearchImmediate">查询</el-button>
+      <el-button @click="resetAllFilters">重置</el-button>
+
+      <el-popover
+        v-model:visible="advancedFilterVisible"
+        title="高级筛选"
+        placement="bottom-end"
+        :width="Math.min(720, viewportWidth - 32)"
+        trigger="click"
+      >
+        <template #reference>
+          <el-button>
+            高级筛选
+            <el-badge v-if="activeAdvancedCount > 0" :value="activeAdvancedCount" style="margin-left: 6px" />
+          </el-button>
+        </template>
+        <div class="advanced-popover">
+          <el-form label-width="100px" size="small">
+            <el-row :gutter="16">
+              <el-col :span="12">
+                <el-form-item label="所属部门">
+                  <el-input v-model="advancedFilters.department" clearable placeholder="输入部门关键词" @input="handleKeywordInput" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="最后工作日">
+                  <el-date-picker
+                    v-model="advancedFilters.dateRange"
+                    type="daterange"
+                    value-format="YYYY-MM-DD"
+                    range-separator="至"
+                    start-placeholder="开始日期"
+                    end-placeholder="结束日期"
+                    style="width: 100%"
+                    @change="triggerSearchImmediate"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="账号状态">
+                  <el-select v-model="advancedFilters.account_deactivated" clearable placeholder="全部" style="width: 100%" @change="triggerSearchImmediate">
+                    <el-option label="已停用" :value="true" />
+                    <el-option label="未停用" :value="false" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="企业邮箱">
+                  <el-select v-model="advancedFilters.email_released" clearable placeholder="全部" style="width: 100%" @change="triggerSearchImmediate">
+                    <el-option label="已归档释放" :value="true" />
+                    <el-option label="未释放" :value="false" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+          <div class="advanced-footer">
+            <el-button size="small" @click="clearAdvancedFilters">清空高级条件</el-button>
+            <el-button size="small" type="primary" @click="advancedFilterVisible = false">关闭</el-button>
+          </div>
+        </div>
+      </el-popover>
+    </div>
+
+    <!-- 主表格 -->
+    <el-table :data="tableData" v-loading="loading" border stripe>
+      <el-table-column type="index" label="序号" width="58" align="center" />
+
+      <el-table-column v-if="isColVisible('case_no')" prop="case_no" label="离职单号" width="150" />
+      <el-table-column v-if="isColVisible('employee_name')" label="员工" min-width="140">
         <template #default="{ row }">
-          <el-tag :type="getResignationType(row.resignation_type)">
-            {{ getResignationText(row.resignation_type) }}
+          <strong>{{ row.employee_name }}</strong>
+          <div class="sub-text">{{ row.username }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="isColVisible('department')" label="部门 / 职位" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.department || '-' }} {{ row.position ? `· ${row.position}` : '' }}</template>
+      </el-table-column>
+      <el-table-column v-if="isColVisible('resignation_type')" label="离职类型" width="110">
+        <template #default="{ row }">
+          <el-tag size="small" effect="plain">{{ RESIGNATION_TYPE_LABEL[row.resignation_type] || row.resignation_type }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="isColVisible('last_working_date')" prop="last_working_date" label="最后工作日" width="115" />
+      <el-table-column v-if="isColVisible('scheduled_deactivate_at')" label="计划停用时间" width="155">
+        <template #default="{ row }">{{ formatDateTime(row.scheduled_deactivate_at) }}</template>
+      </el-table-column>
+      <el-table-column v-if="isColVisible('checklist_progress')" label="交接进度" width="120" align="center">
+        <template #default="{ row }">
+          <span v-if="row.checklist_progress?.total">
+            {{ row.checklist_progress.completed }} / {{ row.checklist_progress.total }}
+          </span>
+          <span v-else class="sub-text">待生成</span>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="isColVisible('account_status')" label="账号 / 邮箱" width="160">
+        <template #default="{ row }">
+          <div>
+            <el-tag :type="row.account_deactivated_at ? 'danger' : 'success'" size="small">
+              {{ row.account_deactivated_at ? '已停用' : '正常' }}
+            </el-tag>
+            <el-tag :type="row.email_released_at ? 'success' : 'info'" size="small" style="margin-left: 4px">
+              {{ row.email_released_at ? '邮箱已释放' : '邮箱未释' }}
+            </el-tag>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="isColVisible('status')" label="状态" width="120" align="center">
+        <template #default="{ row }">
+          <el-tag :type="STATUS_TAG[row.status] || 'info'" size="small">
+            {{ STATUS_LABEL[row.status] || row.status }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="100">
+      <el-table-column v-if="isColVisible('hr_owner_name')" prop="hr_owner_name" label="跟进专员" width="110">
+        <template #default="{ row }">{{ row.hr_owner_name || '-' }}</template>
+      </el-table-column>
+
+      <!-- 独立「详情」列（右侧固定） -->
+      <el-table-column label="详情" width="90" fixed="right" align="center">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'completed' ? 'success' : 'warning'">
-            {{ row.status === 'completed' ? '已完成' : '进行中' }}
-          </el-tag>
+          <el-popover title="离职办理详情" placement="left" :width="760" trigger="click">
+            <template #reference>
+              <el-button link type="primary" size="small">查看详情</el-button>
+            </template>
+            <div class="detail-popover-wrap">
+              <el-descriptions :column="2" border size="small">
+                <el-descriptions-item label="离职单号">{{ row.case_no }}</el-descriptions-item>
+                <el-descriptions-item label="办理状态">{{ STATUS_LABEL[row.status] || row.status }}</el-descriptions-item>
+                <el-descriptions-item label="员工姓名">{{ row.employee_name }}（{{ row.username }}）</el-descriptions-item>
+                <el-descriptions-item label="部门 / 职位">{{ row.department || '-' }} / {{ row.position || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="入职日期">{{ row.hire_date || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="离职类型">{{ RESIGNATION_TYPE_LABEL[row.resignation_type] || row.resignation_type }}</el-descriptions-item>
+                <el-descriptions-item label="最后工作日">{{ row.last_working_date }}</el-descriptions-item>
+                <el-descriptions-item label="计划停用时间">{{ formatDateTime(row.scheduled_deactivate_at) }}</el-descriptions-item>
+                <el-descriptions-item label="直属主管">{{ row.manager_approver_name || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="跟进专员">{{ row.hr_owner_name || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="账号停用时间">{{ row.account_deactivated_at ? formatDateTime(row.account_deactivated_at) : '-' }}</el-descriptions-item>
+                <el-descriptions-item label="归档释放邮箱">{{ row.released_email || row.current_email || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="离职原因" :span="2">{{ row.resignation_reason || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="备注" :span="2">{{ row.remarks || '-' }}</el-descriptions-item>
+              </el-descriptions>
+            </div>
+          </el-popover>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="88" fixed="right" align="center">
+
+      <!-- 独立「操作」列（右侧固定） -->
+      <el-table-column label="操作" width="90" fixed="right" align="center">
         <template #default="{ row }">
-          <TableActionButton action="edit" @click="handleEdit(row)" />
-          <TableActionButton action="delete" @click="handleDelete(row)" />
+          <el-button link type="primary" size="small" @click="openDetail(row.id)">办理</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -41,232 +254,320 @@
       :total="pagination.total"
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next, jumper"
+      style="margin-top: 16px"
       @size-change="fetchData"
       @current-change="fetchData"
-      style="margin-top: 20px"
     />
 
-    <DraggableFormDialog
-      v-model="dialogVisible"
-      :title="dialogTitle"
-      width="800px"
-      @close="resetForm"
-    >
-      <AppForm
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-width="120px"
-      >
-        <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="员工姓名" prop="employee_name">
-              <el-input v-model="form.employee_name" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="职位" prop="position">
-              <el-input v-model="form.position" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="部门" prop="department">
-              <el-input v-model="form.department" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="离职日期" prop="resignation_date">
-              <el-date-picker
-                v-model="form.resignation_date"
-                type="date"
-                placeholder="选择日期"
-                style="width: 100%"
-                value-format="YYYY-MM-DD"
-              />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="离职类型" prop="resignation_type">
-              <el-select v-model="form.resignation_type" placeholder="请选择" style="width: 100%">
-                <el-option label="主动离职" value="voluntary" />
-                <el-option label="被动离职" value="involuntary" />
-                <el-option label="合同到期" value="contract_end" />
-                <el-option label="退休" value="retirement" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="状态" prop="status">
-              <el-select v-model="form.status" placeholder="请选择" style="width: 100%">
-                <el-option label="进行中" value="in_progress" />
-                <el-option label="已完成" value="completed" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="离职原因" prop="resignation_reason">
-          <el-input v-model="form.resignation_reason" type="textarea" :rows="3" />
-        </el-form-item>
-        <el-form-item label="备注" prop="remarks">
-          <el-input v-model="form.remarks" type="textarea" :rows="2" />
-        </el-form-item>
-      </AppForm>
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSubmit">确定</el-button>
-      </template>
-    </DraggableFormDialog>
+    <OffboardingFormDialog v-model="createDialogVisible" mode="hr" @created="handleCaseCreated" />
+    <OffboardingTemplateDialog v-model="templateDialogVisible" />
+    <OffboardingDetailDialog v-model="detailDialogVisible" :case-id="selectedCaseId" @changed="fetchData" />
   </el-card>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { formatBusinessDateTimeMinute as formatDateTime } from '@/utils/dateTime'
+import { getOffboardingCases } from '@/api/offboarding'
+import OffboardingFormDialog from '@/components/hr/OffboardingFormDialog.vue'
+import OffboardingTemplateDialog from '@/components/hr/OffboardingTemplateDialog.vue'
+import OffboardingDetailDialog from '@/components/hr/OffboardingDetailDialog.vue'
 
+const STATUS_LABEL = {
+  pending_manager: '待主管审批',
+  pending_hr: '待行政审批',
+  handover_in_progress: '交接办理中',
+  deactivated: '已停用待收尾',
+  completed: '已办结离职',
+  rejected: '已驳回',
+  cancelled: '已取消',
+}
+const STATUS_TAG = {
+  pending_manager: 'warning',
+  pending_hr: 'warning',
+  handover_in_progress: 'primary',
+  deactivated: 'danger',
+  completed: 'success',
+  rejected: 'info',
+  cancelled: 'info',
+}
+const RESIGNATION_TYPE_LABEL = {
+  voluntary: '主动离职',
+  involuntary: '被动离职',
+  contract_end: '合同到期',
+  probation_fail: '试用期未通过',
+  retirement: '退休',
+  other: '其他',
+}
+
+const ALL_COLUMNS = [
+  { key: 'case_no', label: '离职单号', defaultVisible: true },
+  { key: 'employee_name', label: '员工', defaultVisible: true },
+  { key: 'department', label: '部门 / 职位', defaultVisible: true },
+  { key: 'resignation_type', label: '离职类型', defaultVisible: true },
+  { key: 'last_working_date', label: '最后工作日', defaultVisible: true },
+  { key: 'scheduled_deactivate_at', label: '计划停用时间', defaultVisible: false },
+  { key: 'checklist_progress', label: '交接进度', defaultVisible: true },
+  { key: 'account_status', label: '账号 / 邮箱状态', defaultVisible: true },
+  { key: 'status', label: '办理状态', defaultVisible: true },
+  { key: 'hr_owner_name', label: '跟进专员', defaultVisible: false },
+]
+const DEFAULT_COLUMN_KEYS = ALL_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)
+const COLUMN_STORAGE_KEY = `offboarding_columns_${localStorage.getItem('user_id') || 'default'}`
+
+const loadColumns = () => {
+  try {
+    const raw = localStorage.getItem(COLUMN_STORAGE_KEY)
+    if (!raw) return [...DEFAULT_COLUMN_KEYS]
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return [...DEFAULT_COLUMN_KEYS]
+    const validKeys = new Set(ALL_COLUMNS.map((c) => c.key))
+    return parsed.filter((k) => validKeys.has(k))
+  } catch {
+    localStorage.removeItem(COLUMN_STORAGE_KEY)
+    return [...DEFAULT_COLUMN_KEYS]
+  }
+}
+
+const visibleColumnKeys = ref(loadColumns())
+watch(visibleColumnKeys, (keys) => {
+  localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(keys))
+}, { deep: true })
+const isColVisible = (key) => visibleColumnKeys.value.includes(key)
+const resetColumns = () => {
+  visibleColumnKeys.value = [...DEFAULT_COLUMN_KEYS]
+}
+
+const viewportWidth = ref(window.innerWidth)
 const loading = ref(false)
-const dialogVisible = ref(false)
-const dialogTitle = ref('新增离职')
-const formRef = ref(null)
-
 const tableData = ref([])
-const pagination = reactive({
-  page: 1,
-  limit: 10,
-  total: 0
+const stats = reactive({
+  pending_approval: 0,
+  handover_in_progress: 0,
+  deactivating_soon: 0,
+  deactivated: 0,
+  completed: 0,
 })
+const pagination = reactive({ page: 1, limit: 20, total: 0 })
 
-const form = reactive({
-  id: null,
-  employee_name: '',
-  position: '',
-  department: '',
-  resignation_date: '',
+const filters = reactive({
+  keyword: '',
+  status: '',
   resignation_type: '',
-  resignation_reason: '',
-  status: 'in_progress',
-  remarks: ''
+})
+const advancedFilterVisible = ref(false)
+const advancedFilters = reactive({
+  department: '',
+  dateRange: null,
+  account_deactivated: null,
+  email_released: null,
 })
 
-const rules = {
-  employee_name: [{ required: true, message: '请输入员工姓名', trigger: 'blur' }],
-  resignation_date: [{ required: true, message: '请选择离职日期', trigger: 'change' }]
-}
+const activeAdvancedCount = computed(() => {
+  let count = 0
+  if (advancedFilters.department?.trim()) count += 1
+  if (advancedFilters.dateRange?.length === 2) count += 1
+  if (advancedFilters.account_deactivated !== null && advancedFilters.account_deactivated !== '') count += 1
+  if (advancedFilters.email_released !== null && advancedFilters.email_released !== '') count += 1
+  return count
+})
 
-const getResignationType = (type) => {
-  const typeMap = {
-    voluntary: 'info',
-    involuntary: 'warning',
-    contract_end: 'primary',
-    retirement: 'success'
-  }
-  return typeMap[type] || 'info'
-}
+const createDialogVisible = ref(false)
+const templateDialogVisible = ref(false)
+const detailDialogVisible = ref(false)
+const selectedCaseId = ref('')
 
-const getResignationText = (type) => {
-  const textMap = {
-    voluntary: '主动离职',
-    involuntary: '被动离职',
-    contract_end: '合同到期',
-    retirement: '退休'
-  }
-  return textMap[type] || type
-}
+let debounceTimer = null
+let activeController = null
+let requestSeq = 0
+
+const buildQueryParams = () => ({
+  keyword: filters.keyword?.trim() || undefined,
+  status: filters.status || undefined,
+  resignation_type: filters.resignation_type || undefined,
+  department: advancedFilters.department?.trim() || undefined,
+  date_from: advancedFilters.dateRange?.[0] || undefined,
+  date_to: advancedFilters.dateRange?.[1] || undefined,
+  account_deactivated: advancedFilters.account_deactivated ?? undefined,
+  email_released: advancedFilters.email_released ?? undefined,
+  skip: (pagination.page - 1) * pagination.limit,
+  limit: pagination.limit,
+})
 
 const fetchData = async () => {
+  if (activeController) activeController.abort()
+  activeController = new AbortController()
+  const seq = ++requestSeq
   loading.value = true
   try {
-    await new Promise(resolve => setTimeout(resolve, 300))
-    tableData.value = []
-    pagination.total = 0
+    const res = await getOffboardingCases(buildQueryParams(), { signal: activeController.signal })
+    if (seq !== requestSeq) return
+    tableData.value = res.items || []
+    pagination.total = res.total || 0
+    if (res.stats) Object.assign(stats, res.stats)
   } catch (error) {
-    tableData.value = []
-    pagination.total = 0
+    if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return
+    if (seq !== requestSeq) return
+    ElMessage.error(error?.response?.data?.detail || '加载离职办理列表失败')
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
-const handleAdd = () => {
-  dialogTitle.value = '新增离职'
-  resetForm()
-  dialogVisible.value = true
+const triggerSearchImmediate = () => {
+  clearTimeout(debounceTimer)
+  pagination.page = 1
+  fetchData()
 }
 
-const handleEdit = (row) => {
-  dialogTitle.value = '编辑离职'
-  Object.assign(form, {
-    id: row.id,
-    employee_name: row.employee_name || '',
-    position: row.position || '',
-    department: row.department || '',
-    resignation_date: row.resignation_date || '',
-    resignation_type: row.resignation_type || '',
-    resignation_reason: row.resignation_reason || '',
-    status: row.status || 'in_progress',
-    remarks: row.remarks || ''
-  })
-  dialogVisible.value = true
-}
-
-const handleDelete = async (row) => {
-  try {
-    await ElMessageBox.confirm('确定要删除该离职记录吗？', '提示', {
-      type: 'warning'
-    })
-    ElMessage.success('删除成功')
+const handleKeywordInput = () => {
+  clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    pagination.page = 1
     fetchData()
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error('删除失败')
-    }
-  }
+  }, 400)
 }
 
-const handleSubmit = async () => {
-  if (!formRef.value) return
-  
-  await formRef.value.validate(async (valid) => {
-    if (valid) {
-      try {
-        await new Promise(resolve => setTimeout(resolve, 300))
-        ElMessage.success(form.id ? '更新成功' : '创建成功')
-        dialogVisible.value = false
-        fetchData()
-      } catch (error) {
-        ElMessage.error(error.detail || '操作失败')
-      }
-    }
-  })
+const handleKeywordClear = () => {
+  clearTimeout(debounceTimer)
+  pagination.page = 1
+  fetchData()
 }
 
-const resetForm = () => {
-  Object.assign(form, {
-    id: null,
-    employee_name: '',
-    position: '',
-    department: '',
-    resignation_date: '',
-    resignation_type: '',
-    resignation_reason: '',
-    status: 'in_progress',
-    remarks: ''
-  })
-  formRef.value?.resetFields()
+const clearAdvancedFilters = () => {
+  advancedFilters.department = ''
+  advancedFilters.dateRange = null
+  advancedFilters.account_deactivated = null
+  advancedFilters.email_released = null
+  triggerSearchImmediate()
+}
+
+const resetAllFilters = () => {
+  filters.keyword = ''
+  filters.status = ''
+  filters.resignation_type = ''
+  clearAdvancedFilters()
+}
+
+const quickFilterStatus = (statusVal) => {
+  filters.status = filters.status === statusVal ? '' : statusVal
+  triggerSearchImmediate()
+}
+
+const openDetail = (id) => {
+  selectedCaseId.value = id
+  detailDialogVisible.value = true
+}
+
+const handleCaseCreated = (created) => {
+  fetchData()
+  if (created?.id) openDetail(created.id)
 }
 
 onMounted(() => {
   fetchData()
 })
+
+onBeforeUnmount(() => {
+  clearTimeout(debounceTimer)
+  if (activeController) activeController.abort()
+})
 </script>
 
 <style scoped>
-.card-header {
+.page-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.page-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.page-subtitle {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stats-row {
+  margin-bottom: 14px;
+}
+.stat-card {
+  padding: 12px 14px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+.stat-card:hover {
+  border-color: var(--el-color-primary);
+}
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+}
+.stat-value.primary { color: var(--el-color-primary); }
+.stat-value.warning { color: var(--el-color-warning); }
+.stat-value.danger { color: var(--el-color-danger); }
+.stat-value.success { color: var(--el-color-success); }
+.stat-value.info { color: var(--el-color-info); }
+.stat-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-top: 2px;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.sub-text {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.column-popover-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.column-checkboxes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.advanced-popover {
+  max-height: min(560px, calc(100vh - 120px));
+  overflow-y: auto;
+}
+.advanced-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.detail-popover-wrap {
+  max-height: 560px;
+  overflow-y: auto;
+}
+.detail-popover-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 10px;
 }
 </style>

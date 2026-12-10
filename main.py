@@ -473,6 +473,8 @@ from routers.workflow_extensions import router as workflow_extensions_router
 app.include_router(workflow_extensions_router)
 from routers.technical_task_files import router as technical_task_files_router
 app.include_router(technical_task_files_router)
+from routers import offboarding as offboarding_router
+app.include_router(offboarding_router.router)
 from routers.file_preview import router as file_preview_router
 app.include_router(file_preview_router)
 from file_preview_office import router as file_preview_office_router

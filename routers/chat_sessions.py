@@ -151,7 +151,8 @@ def conversation_deadline_context(kind:Literal['annotation','translation','discu
     return dict(applicable=True,deadline=business_datetime(project.customer_deadline_time).isoformat() if project.customer_deadline_time else None,
                 order_no=project.order_no,project_name=project.project_name,language_pair=project.language_pair,service_content=project.service_content,
                 client_name=client.client_name if client else None,client_short_name=client.client_short_name if client else None,
-                sub_client_short_name=sub_client.client_short_name if sub_client else None)
+                sub_client_name=sub_client.client_name if sub_client else None,
+                 sub_client_short_name=sub_client.client_short_name if sub_client else None)
 
 
 @router.post('/conversations/{kind}/{conversation_id}/invitations')
