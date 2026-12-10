@@ -1190,7 +1190,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-summary-content{flex:1;min-height:0;overflow:auto;padding:12px;background:#fff}
 .chat-workspace--summary.chat-workspace--maximized:not(.chat-workspace--narrow) .chat-workspace__stage,.chat-workspace--summary.chat-workspace--maximized:not(.chat-workspace--narrow) .chat-workspace__header{grid-column:2 / 4}
 .chat-workspace--compact-header .chat-workspace__header{display:flex;flex-wrap:nowrap;height:48px;min-height:48px;padding:8px 12px;gap:12px}
-.chat-workspace--compact-header .chat-workspace__heading{flex:1;min-width:0;height:24px;align-self:center}
+.chat-workspace--compact-header .chat-workspace__heading{flex:1;min-width:0;min-height:0;height:24px;align-self:center}
 .chat-workspace--compact-header .chat-fixed-window-controls{flex:none;margin-left:auto}
 .chat-workspace--compact-header.chat-workspace--maximized:not(.chat-workspace--narrow){grid-template-rows:48px minmax(0,1fr)}
 
@@ -1201,7 +1201,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 .chat-workspace--mobile{background:#fff}
 .chat-workspace--mobile .chat-workspace__header{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:2px;height:52px;min-height:52px;padding:0 6px;border-bottom:1px solid var(--chat-border);cursor:default}
 .chat-workspace--mobile .chat-workspace__header>.el-button{flex:none;width:var(--chat-control-h);height:var(--chat-control-h);margin:0;padding:6px;font-size:20px}
-.chat-workspace--mobile .chat-workspace__heading{display:block;flex:1 1 auto;min-width:0;height:auto;overflow:hidden;align-self:center}
+.chat-workspace--mobile .chat-workspace__heading{display:block;flex:1 1 auto;min-width:0;min-height:0;height:auto;overflow:hidden;align-self:center}
 .chat-workspace--mobile .chat-workspace__heading>strong{display:block;font-size:17px;font-weight:600;line-height:28px;padding-left:6px}
 .chat-workspace--mobile .chat-workspace__heading :deep(.chat-order-identity){display:block;min-width:0}
 .chat-workspace--mobile .chat-workspace__heading :deep(.chat-order-identity__title){height:22px;font-size:15px;font-weight:600;line-height:22px}

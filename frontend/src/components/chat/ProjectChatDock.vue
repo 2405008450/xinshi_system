@@ -2,7 +2,6 @@
   <Teleport to="body">
     <div v-if="state.windows.length || hasExtraTasks || workspaceVisible || showWorkspaceTask" class="project-chat-dock" :class="{ 'project-chat-dock--immersive': workspaceVisible && state.workspaceMaximized }" aria-label="全局悬浮窗口">
       <div ref="workspaceSplitRoot" v-show="workspaceVisible" class="chat-workspace-shell" :class="{ 'chat-workspace-shell--maximized': state.workspaceMaximized, 'chat-workspace-shell--mobile': workspaceMobile }" :style="workspaceShellStyle" @mousedown="focusWorkspace">
-        <WindowFrameHandles ref="workspaceFrame" :disabled="state.workspaceMaximized || workspaceMobile" @change="resizeWorkspaceRect" />
         <ChatWorkspace
           :active="workspaceVisible"
           :mobile="workspaceMobile"
@@ -77,6 +76,11 @@
         />
       </div>
 
+      <!-- 会话内容是独立浮层，缩放边框也需置于其上方，避免右侧和底部被遮挡。 -->
+      <div v-show="workspaceVisible && !state.workspaceMaximized && !workspaceMobile" class="chat-workspace-frame" :style="[workspaceShellStyle, { zIndex: state.workspaceZ + 2 }]">
+        <WindowFrameHandles ref="workspaceFrame" :disabled="state.workspaceMaximized || workspaceMobile" :show-drag="false" @change="resizeWorkspaceRect" />
+      </div>
+
       <div v-if="tiled" ref="tileToolbar" class="chat-tile-toolbar">
         <strong>{{ state.tileMode === 'medium' ? '中窗' : '小窗' }}平铺 · {{ tileWindows.length }}/{{ state.tileMode === 'medium' ? 3 : 6 }}</strong>
         <el-button size="small" @click="multiPicker.open(state.tileMode)">选择会话</el-button>
@@ -96,7 +100,7 @@
         :style="[windowStyle(chatWindow),windowGroupStyle(chatWindow)]"
         @mousedown="onWindowMouseDown(chatWindow)"
       >
-        <WindowFrameHandles v-if="state.layout!=='workspace' && !tiled" :ref="el=>el?windowFrames.set(chatWindow.key,el):windowFrames.delete(chatWindow.key)" @change="rect=>resizeChatRect(chatWindow,rect)" />
+        <WindowFrameHandles v-if="state.layout!=='workspace'" :ref="el=>el?windowFrames.set(chatWindow.key,el):windowFrames.delete(chatWindow.key)" @change="rect=>resizeChatRect(chatWindow,rect)" />
         <header
           v-if="state.layout !== 'workspace'"
           class="project-chat-window__header"
@@ -757,6 +761,11 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
   box-shadow: 0 12px 32px rgb(15 23 42 / 16%);
   pointer-events: auto;
+}
+
+.chat-workspace-frame {
+  position: fixed;
+  pointer-events: none;
 }
 
 .chat-workspace-shell--maximized {
