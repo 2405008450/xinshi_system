@@ -3642,11 +3642,25 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 ### 客户跟进行动资料与时间扩展
 
 - 新表 client_follow_up_action_details：action_id UUID 主键及级联外键；action_name VARCHAR(255) 可留空；action_description TEXT 在新建时必填（拒绝空白），并在编辑时校验。旧行动无扩展记录时读取空值，不维护性回填。资料更新复用行动revision及行锁，名称/说明前后值进入既有修改历史及删除快照。
-- 新表 client_follow_up_item_time：item_id UUID 主键及级联外键；followed_at TIMESTAMPTZ 保存带时区的跟进时刻。加入客户时默认UTC+8当前时间，接口输出+08:00；历史仅有日期时以该日期00:00作为编辑显示值，不写回历史数据。人工修正必须提供带时区值，转换至UTC+8，followed_on与其业务日期保持一致。
-- 时间、跟进人、客户情况和跟进说明在同一客户行锁及revision保护下保存，before/after同时保留业务字段前后值；实际修改人及修改时刻仍独立保存。未传followed_at的旧调用保留已有时分秒，按传入followed_on调整日期，相同内容重试不额外生成历史。
+- 新表 client_follow_up_item_time：item_id UUID 主键及级联外键；followed_at TIMESTAMPTZ 保存带时区的跟进时刻。加入客户时默认UTC+8当前时间，接口输出+08:00；历史仅有日期时按该日期00:00显示，不维护性回填。填写表仅显示年月日，审计保留完整UTC+8时间。
+- 实际新增或修改跟进说明content（包括附件引用）时，后端在行锁及revision校验下，将followed_by设置为认证账号姓名、followed_at设置为业务当前时间、followed_on设置为相应业务日期，不采纳客户端预选人员或时间。已有非空说明未变化时保留原人员和时间，防止只改客户情况或其他字段改写说明归属；尚无说明时仍可预选人员和日期。before/after保留变更，实际操作人和时间独立保存；相同内容重试不改时间、不额外生成历史。更新响应带回最终人员、日期和完整时刻，客户档案和主表同步回显。
 - 初始化脚本 tools/apply_client_followup_details_migration.py仅创建上述两张新表，不改动既有表及自动迁移开关。
 - 分配板按四区展示：待分配客户均分至1/4区，按一级及其二级顺序展开的负责人均分至2/3区。分区仅为显示布局，不改变持久分配含义；任意客户区可拖至任意负责人区，也可返回待分配区。卡片「客户情况」及填写表客户名直接打开嵌套客户管理编辑窗口（基本信息），不依赖外层列表事件。
 - 「我的跟进客户」筛选按当前跟进人姓名，或分配到当前人员/其一级负责人节点的客户判断；与各列筛选AND组合，排序和分页仍作用于全名单，保留全部草稿。
+- 按区域清空客户复用既有表，不新增结构。清空端点校验plan_revision、按当前完整区域计算的客户行ID及revision，锁定行动及客户行；不采用搜索后的可见子集。删除行动客户行及其专用跟进镜像前，将原行历史转为该行动历史（item_id置空、action_id保留），并写入kind=clear_clients事件，before保存区域、客户身份、两类说明、版本、人员和时间快照。清理对应assignments并递增分配版本，负责人节点、客户档案、独立跟进记录保留。清空后再次加入生成新客户行，历史不丢失。
 
 - 客户档案跟进列表返回关联行动的名称、说明、主负责人，以及客户行revision、planned_contact_id、followed_at和两类说明原文。档案与主页面均调用同一客户行更新接口，保留附件引用，并通过同页事件刷新另一入口的已保存内容；未保存行保留原输入与revision，避免无提示覆盖。跨页草稿也参与档案「保存客户跟进」。
 - 行动详情与主负责人结构小窗按需读取当前行动，不缓存成另一份档案资料。客户档案结构以主负责人为第一层，下两层展示为二级/三级；沿用行动内既有一级/二级节点，不新建不同归属。截图及文件复用公共上传、授权、预览与下载机制，保存前等待正在进行的上传完成。
+
+
+### 发票作废、红冲与重开流程（2026-12-11）
+
+复用现有表与 JSON，无新增数据库表或列。`finance_invoice_settings` 保留原配置语义；新增内部保留键 `ir-sequence:YYMMDD`、`iv-sequence:YYMMDD`、`ri-sequence:YYMMDD`，以 `revision` 作为按 UTC+8 日期独立递增的计数器。编号行键为 `IR/IV/RI-YYMMDD-NNN`，`revision=1` 表示当前操作人预留，`revision=2` 表示发送已消费；`updated_by` 为预留人，`user_ids` 保存预留人及发送后需求 ID。行锁与唯一键保护并发，取消预留可产生空号。
+
+客户对账工作区 `_financial_invoice_units[module:sha256(unit_id)]` 的发票 JSON 保存 `request_number`、`pending_issue_request`、`pending_adjustment`、`issuer_snapshot`、`recipient_ids`、`issued_at`、`issued_by`、`cycles[]` 和 `events[]`。`cycles` 按轮保存原票 `proofs`、红冲票 `red_proofs`、来源 `origin`、开票需求编号、作废/红冲编号及执行信息。原票与对应红冲票在同轮，重开新建下一轮，不覆盖旧票。`events` 追加需求发送、文件上传、备注调整、开票、作废、红冲事件，包含 ID、操作人 ID/姓名及带 `+08:00` 的时间。仅编辑备注不改写开票人或历史开票日期。
+
+锚点客户工作区 `_invoice_adjustment_requests` 保存 IV/RI 需求、结算引用及版本、冻结的主体/买方/金额/票种/税率/原说明快照、接收人、回执、分单完成信息和版本。接收人仅有本人分配单元的读写权限，发送人可查看全批；执行前必须已回执。多客户按客户 ID 顺序加锁，修改时校验版本和当前轮。历史无开票时间不推定，跨月或未知时间的作废请求要求二次确认。
+
+状态增加 `voided`、`red_credited`、`reissued_void`、`reissued_red`；重复重开保存 `reissued_void:N` 或 `reissued_red:N`（N≥2），筛选忽略后缀。`closed_mixed` 仅用于同一母项目多个结算单元均已关闭但作废/红冲不同的派生展示。终态与重开状态由流程生成，不接受普通发票编辑直接伪造。单元状态同步至对应项目已有财务存储；混合活跃状态派生为 partial。
+
+旧项目发票入口只在一项目一单元时同步该单元；多项目合并或一项目多单元时只在 `_invoice_project_events[module:root_id]` 记录项目操作，防止一项目开票误改其他项目。记录读取时合入单元时间线。需求编号 IR 在主表展示；IV、RI 仅在对应需求窗口和发票状态流程记录显示。

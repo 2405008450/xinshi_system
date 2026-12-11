@@ -12,7 +12,7 @@
 <script setup>
 defineProps({feed:{type:Object,required:true}})
 const states={pending:'待执行',received:'已收到',in_progress:'执行中',completed:'已执行/已完成',cancelled:'已取消',not_applicable:'不涉及执行/无状态记录'}
-const labels={resource_request_dispatch:'资源需求及回执',chat_summary:'总结同步',meeting_invitation:'会议安排',meeting_task:'会议任务',workflow_handover_pending:'待确认的任务交接',project_manager_handover_pending:'项目经理交接待确认',client_manager_handover_pending:'客户经理交接待确认',project_manager_handover_accepted:'项目经理交接已接收',client_manager_handover_accepted:'客户经理交接已接收',workflow:'工作流通知',invoice_request:'发票需求',invoice:'发票通知'}
+const labels={invoice_adjustment_request:'发票作废／红冲需求',invoice_adjustment_receipt:'作废／红冲收到回执',invoice_adjustment_completed:'作废／红冲处理完成',resource_request_dispatch:'资源需求及回执',chat_summary:'总结同步',meeting_invitation:'会议安排',meeting_task:'会议任务',workflow_handover_pending:'待确认的任务交接',project_manager_handover_pending:'项目经理交接待确认',client_manager_handover_pending:'客户经理交接待确认',project_manager_handover_accepted:'项目经理交接已接收',client_manager_handover_accepted:'客户经理交接已接收',workflow:'工作流通知',invoice_request:'发票需求',invoice:'发票通知'}
 const typeLabel=kind=>labels[kind]||kind
 </script>
 <style scoped>

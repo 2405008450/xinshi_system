@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" invoice-guidance class="business-invoice-request" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="开票需求／发票回执" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-    <div ref="body" v-loading="busy">
+    <div class="invoice-request-number">开票需求编号：{{request?.snapshot?.request_number||requestNumber||'生成中…'}}</div><div ref="body" v-loading="busy">
       <el-alert v-if="error" type="error" :title="error" :closable="false"><el-button link :disabled="busy" @click="load">重新加载</el-button></el-alert>
       <el-alert v-if="!loading&&!request&&blockedReason" :title="blockedReason" type="warning" :closable="false" />
       <el-empty v-if="!loading&&!error&&!preview&&!request" description="尚未加载开票资料"><el-button @click="load">加载开票资料</el-button></el-empty>
@@ -25,7 +25,7 @@
         <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150"/><el-table-column label="开票主体／票种" min-width="220"><template #default="{row}">{{row.issuer?.subject?.title||row.issuer?.subject?.name||request.snapshot.subject.title||request.snapshot.subject.name}} · {{row.issuer?.invoice_type_label||request.snapshot.invoice_type}}<p v-if="row.issuer?.note">{{row.issuer.note}}</p></template></el-table-column><el-table-column prop="project_name" label="项目名称" min-width="200"/><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180"><template #default="{row}">{{row.buyer?.title||'-'}}</template></el-table-column><el-table-column label="已开发票及附件" min-width="220"><template #default="{row}"><ScreenshotText v-if="request.invoices?.[row.id]?.proofs" :text="request.invoices[row.id].proofs" /><span v-else>尚未登记</span></template></el-table-column></el-table>
         <AppForm v-if="canProcess&&!request.completed_by" :model="upload" :disabled="busy" label-position="top" data-auto-draft="off">
           <el-form-item label="登记项目发票"><el-select v-model="upload.project_id"><el-option v-for="row in request.snapshot.projects" :key="row.id" :value="row.id" :label="row.order_no+' · '+row.project_name" /></el-select></el-form-item>
-          <el-form-item label="发票附件"><ScreenshotInput v-model="upload.proofs" type="textarea" allow-invoice-files :invoice-order-no="request.snapshot.projects.find(row=>row.id===upload.project_id)?.order_no" @uploading-change="uploading=$event" /></el-form-item>
+          <el-form-item label="发票附件"><ScreenshotInput v-model="upload.proofs" type="textarea" allow-invoice-files :invoice-request-id="request.id" :invoice-order-no="request.snapshot.projects.find(row=>row.id===upload.project_id)?.order_no" @uploading-change="uploading=$event" /></el-form-item>
           <el-alert v-if="!receivedRequest" title="请先发送收到回执，再登记发票及附件。" type="info" :closable="false" />
           <el-button :disabled="busy||uploading||!receivedRequest||!upload.project_id||!upload.proofs.trim()" @click="act('upload',upload)">登记已开票及附件</el-button>
         </AppForm>
@@ -81,6 +81,7 @@ const receivedRequest=computed(()=>Boolean(request.value?.has_received_request||
 const allInvoicesReady=computed(()=>Boolean(request.value?.snapshot.projects?.length)&&request.value.snapshot.projects.every(row=>request.value.invoices?.[row.id]?.invoice_status==='issued'&&request.value.invoices[row.id].proofs))
 const money=value=>formatFinanceMoney(value,props.module,'含税金额待补')
 const receiptText=values=>Object.values(values||{}).map(row=>row.name+' '+formatBusinessDateTime(row.at)).join('；')
+const requestNumber=ref('')
 const path='/interpretation-customer-finance/invoice-requests'
 let loadController,sequence=0,submitKey='',submitSignature=''
 function beforeClose(done){if(!busy.value&&!uploading.value)done()}
@@ -96,6 +97,7 @@ async function load(){
   try{
     if(props.requestId){const data=await api.get(`${path}/request/${props.requestId}`,{signal:controller.signal});if(requestSequence===sequence)setRequest(data);return}
     if(!props.projectId)throw new Error('请先选择需要开票的项目')
+    if(!requestNumber.value)requestNumber.value=(await api.post('/invoice-workflow/request-number')).request_number
     const results=await Promise.allSettled([
       api.get(`${path}/project/${props.projectId}/preview`,{params:{module:props.module,unit_ref:props.unitRef?JSON.stringify(props.unitRef):undefined,unit_refs:props.unitRefs.length?JSON.stringify(props.unitRefs):undefined,project_ids:props.projectIds.length?props.projectIds:undefined,statement_refs:props.statementRefs.length?JSON.stringify(props.statementRefs):undefined},paramsSerializer:{indexes:null},signal:controller.signal}),
       api.get(`${path}/project/${props.projectId}/history`,{params:{module:props.module},signal:controller.signal})
@@ -119,7 +121,7 @@ async function send(){
   sending.value=true;error.value=''
   const currentSequence=sequence
   try{
-    const payload={...draft,unit_ref:props.unitRef,unit_refs:props.unitRefs,issuer_mode:issuerMode.value,buyer_issuers:issuerMode.value==='multiple'?issuerPayload(buyerIssuers,preview.value.recipient_settings||{}):{},...(props.projectIds.length?{project_ids:props.projectIds}:{}),...(props.statementRefs.length?{statement_refs:props.statementRefs}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
+    const payload={...draft,request_number:requestNumber.value,unit_ref:props.unitRef,unit_refs:props.unitRefs,issuer_mode:issuerMode.value,buyer_issuers:issuerMode.value==='multiple'?issuerPayload(buyerIssuers,preview.value.recipient_settings||{}):{},...(props.projectIds.length?{project_ids:props.projectIds}:{}),...(props.statementRefs.length?{statement_refs:props.statementRefs}:{}),tax_rate:draft.invoice_type.endsWith('_special')?draft.tax_rate:null,
       settings_revision:preview.value.settings_revision,expected_user_ids:preview.value.recipients.map(row=>row.id),
       project_revisions:Object.fromEntries(preview.value.projects.map(row=>[row.id,row.revision]))}
     const signature=JSON.stringify(payload)
@@ -141,3 +143,5 @@ watch(()=>[props.modelValue,props.projectId,props.requestId,props.module,props.p
 onBeforeUnmount(()=>{sequence++;loadController?.abort()})
 </script>
 <style>.business-invoice-request{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-invoice-request>.el-dialog__header,.business-invoice-request>.el-dialog__footer{flex:none}.business-invoice-request>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.business-invoice-request>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>
+
+<style scoped>.invoice-request-number{text-align:right;font-weight:600;margin-bottom:12px;user-select:text}</style>

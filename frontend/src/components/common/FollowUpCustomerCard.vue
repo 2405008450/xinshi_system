@@ -2,7 +2,7 @@
   <div class="customer-card" :data-customer="row.id" :draggable="canWrite&&!busy" @dragstart="drag">
     <div class="card-title"><strong>{{row.client_short_name||row.client_name}}</strong><el-button link type="primary" :disabled="busy" @mousedown.stop @click.stop="emit('open-client',row.client_id)">客户情况</el-button></div>
     <small>{{row.client_code}}</small>
-    <el-select v-if="canWrite" :model-value="target||''" placeholder="分配给负责人" :disabled="busy" @change="value=>emit('assign',row.id,value)">
+    <el-select v-if="canWrite&&!target" :model-value="target||''" placeholder="分配给负责人" :disabled="busy" @change="value=>emit('assign',row.id,value)">
       <el-option label="待分配" value="" />
       <el-option v-for="node in nodes" :key="node.id" :value="node.id" :label="(node.parent_id?'二级负责人：':'一级负责人：')+node.name" />
     </el-select>

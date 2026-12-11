@@ -100,7 +100,7 @@
         </AppForm>
       </div>
       <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" />
-      <template #footer><el-button :disabled="saving" @click="editorVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTask">保存</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="clearEditor">清空</el-button><el-button :disabled="saving" @click="editorVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTask">保存</el-button></template>
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="activityVisible" :class="{ 'task-progress-tall-dialog': props.progressMode }" @closed="props.dialogOnly&&props.progressMode&&emit('close')" :title="activityMode === 'progress' ? '具体任务与进度' : '任务反馈意见'" class="technical-task-dialog" width="min(820px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" :before-close="closeActivity">
@@ -167,7 +167,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { matchesSearchFields } from '@/utils/searchMatching'
 import ColumnHeaderFilter from '@/components/common/ColumnHeaderFilter.vue'
 import {filterAndSortRows} from '@/utils/mainTableTransforms'
-import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
@@ -402,7 +402,7 @@ let editingRevision=null
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, clearFieldSearch } = useDialogFieldSearch(editorBody)
 const form = reactive({ name: '', parent_id: null, content: '', arranger_id: '', executor_id: '', due_at: '', adjustment: '', notes: '', research:{vendor:'',subject_name:'',parameters:'',description:'',subtask:'',test_environment:'',test_notes:'',task_type:'',models:[]} })
 const taskEditorDialog=ref(null)
-function modelWindowWidth(count){return `min(${440+280*Math.max(0,Math.min(5,count)-1)}px, calc(100vw - 32px))`}
+function modelWindowWidth(count){return `min(${720+220*Math.max(0,Math.min(5,count)-1)}px, calc(100vw - 32px))`}
 manageSavedModelSync(form)
 function ensureResearchDraft(){
  if(!form.research || typeof form.research!=='object')form.research={}
@@ -467,9 +467,19 @@ function openEditor(row = null, parent = null) {
   confirmedExecutorIds.value = [...selectedExecutorIds.value]
   allocationDrafts.value = (row?.allocations || (row ? [row] : [])).map(item => ({ executor_id:item.executor_id, content:item.content, due_at:item.due_at ? businessDateTimeInputValue(item.due_at) : '', completed_on:item.completed_on }))
   editorVisible.value = true; loadPeople().catch(e => { saveError.value = message(e, '人员目录加载失败') })
+  nextTick(() => editorForm.value?.clearValidate())
   beginUnsavedModel(form,form,{creating:!row,trackAllChanges:true,excludeFields:['task_no'],root:()=>editorBody.value})
 }
 function closeEditor(done) { if (!saving.value) done() }
+function clearEditor() {
+  if (saving.value) return
+  Object.assign(form, { name: sourceBaseName.value || '', content: '', arranger_id: '', executor_id: '', due_at: '', adjustment: '', notes: '' })
+  Object.assign(researchDraft.value, { vendor: '', subject_name: '', parameters: '', description: '', subtask: '', test_environment: '', test_notes: '', task_type: '', models: [] })
+  sourceSuffix.value = ''
+  selectedExecutorIds.value = []; confirmedExecutorIds.value = []; allocationDrafts.value = []
+  allocationEditorVisible.value = false; saveError.value = ''; clearFieldSearch()
+  editorForm.value?.clearValidate()
+}
 let saveController
 async function saveTask() {
   if(saving.value)return
@@ -612,10 +622,17 @@ async function performMove(row, parentId) {
 </script>
 
 <style>
+.technical-task-dialog .dialog-field-search-header{flex-wrap:wrap;min-width:0}
+.technical-task-dialog .dialog-field-search-header__heading{min-width:0;flex:1 1 260px}
+.technical-task-dialog .dialog-field-search-header__title{white-space:normal;overflow-wrap:anywhere}
+.technical-task-dialog .dialog-field-search-header__search{min-width:0;flex:1 1 280px}
+.technical-task-dialog.research-editor-compact .dialog-field-search-header{flex-direction:column;align-items:stretch;gap:10px}
+.technical-task-dialog.research-editor-compact .dialog-field-search-header__heading,.technical-task-dialog.research-editor-compact .dialog-field-search-header__search{flex:0 0 auto;width:100%;max-width:100%}
+@media(max-width:768px){.technical-task-dialog .dialog-field-search-header{flex-direction:column;align-items:stretch;gap:10px}.technical-task-dialog .dialog-field-search-header__heading,.technical-task-dialog .dialog-field-search-header__search{flex:0 0 auto;width:100%}}
 .task-progress-tall-dialog.el-dialog{height:85vh;max-height:90vh;display:flex;flex-direction:column;overflow:hidden}.task-progress-tall-dialog>.el-dialog__header,.task-progress-tall-dialog>.el-dialog__footer{flex-shrink:0}.task-progress-tall-dialog>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}
 </style>
 <style scoped>
-.research-editor-compact .task-form{grid-template-columns:1fr}.research-editor-compact :deep(.dialog-field-search-header){flex-wrap:wrap;gap:10px}.research-editor-compact :deep(.dialog-field-search-header__search){flex-basis:100%;width:100%;max-width:none}.research-name-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.research-name-levels>.el-form-item{min-width:0}.research-models-toolbar{display:flex;gap:12px;margin-bottom:12px}.task-name-edit.el-button{height:auto;white-space:normal;text-align:left;justify-content:flex-start}.task-name-edit :deep(>span){white-space:normal;overflow-wrap:anywhere}@media(max-width:680px){.research-name-levels{grid-template-columns:1fr}}
+.research-editor-compact .task-form{grid-template-columns:1fr}.research-name-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.research-name-levels>.el-form-item{min-width:0}.research-models-toolbar{display:flex;gap:12px;margin-bottom:12px}.task-name-edit.el-button{height:auto;white-space:normal;text-align:left;justify-content:flex-start}.task-name-edit :deep(>span){white-space:normal;overflow-wrap:anywhere}@media(max-width:680px){.research-name-levels{grid-template-columns:1fr}}
 .task-content-preview{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer}.task-content-preview:hover{color:var(--el-color-primary)}.task-content-preview:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}
 
 .progress-task-picker{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:16px}.progress-task-picker>.el-select:last-of-type,.progress-task-picker>p{grid-column:1/-1}@media(max-width:680px){.progress-task-picker{grid-template-columns:1fr}}

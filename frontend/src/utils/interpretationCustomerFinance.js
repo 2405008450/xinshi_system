@@ -1,3 +1,4 @@
+import {invoiceStatusLabels} from './documentRequirements.js'
 import {additionalFeeRates} from './additionalServiceFees.js'
 import {formatFinanceMoney,formatFinanceAmount,formatFinanceUnitPrice,formatFinanceTaxPrice} from './financeAmountDisplay.js'
 import {combinedRateTotals,meaningfulRates,hasOvertimeContent} from './interpretationRateGroups.js'
@@ -103,7 +104,7 @@ export function financeSummary(data={},module='interpretation'){
   for(const row of data.fixed_totals||[])rates.push(`固定收费：${priceSummary(row.taxPrices||row.tax_prices,row.currency)||row.currency+' '+formatFinanceAmount(row.amount,module)}`)
   for(const row of data.settlement_adjustments||[])rates.push(`结算调整 ${row.currency}：${['excl','incl','legacy'].flatMap((key,index)=>[row[key+'_discount']!=null?['不含税','含税','税口径未确认'][index]+'折扣 '+row[key+'_discount']+'%':'',row[key+'_amount']!=null?'调整后金额 '+formatFinanceAmount(row[key+'_amount'],module):'']).filter(Boolean).join('；')}`)
   if(data.invoice){
-    const labels={unissued:'未开票',partial:'部分开票',issued:'已开票'}
+    const labels=invoiceStatusLabels
     rates.push(`发票状态：${labels[data.invoice.invoice_status]||'未开票'}`)
   }
   if(data._billing_periods){const label=value=>`${value?.month||'未设置'} · ${value?.number?'第'+value.number+'期':'整月（不分期）'}`;rates.push('第一账期：'+label(data._billing_periods.first));if(data._billing_periods.second)rates.push('第二账期：'+label(data._billing_periods.second))}

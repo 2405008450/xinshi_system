@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from datetime import datetime, timezone
 from pydantic import ValidationError
 from uuid import UUID, uuid4
@@ -15,6 +15,44 @@ from client_followup_actions import (
 )
 from client_followups import read_followups, create_followup, FollowUpWrite
 from tools.apply_client_followup_actions_migration import apply_migration
+
+
+@pytest.mark.parametrize('region,indices',[('all',list(range(10))),('1',[4,5,6]),('2',[0,1]),('3',[2,3]),('4',[7,8,9])])
+def test_clear_clients_by_region_preserves_archives_and_history(environment,region,indices):
+    from client_followup_actions import clear_clients, ClearClientsWrite
+    from client_followups import ClientFollowUp
+    db,users=environment
+    clients=[Client(id=uuid4(),client_code='CLEAR-'+str(i),client_name='清空测试'+str(i),client_short_name=f'清空{i:02d}') for i in range(10)]
+    db.add_all(clients);db.commit()
+    action_id=uuid4();create_action(ActionWrite(id=action_id,action_description='区域清空回归'),db=db,user=users[0])
+    for client in clients:add_client(action_id,client.id,db=db,user=users[0])
+    data=read_action(action_id,db=db,user=users[0]);items=data['items']
+    node_ids=[uuid4() for _ in range(4)]
+    leaders=[LeaderWrite(id=node_ids[0],user_id=users[0].id),LeaderWrite(id=node_ids[1],user_id=users[1].id),LeaderWrite(id=node_ids[2],user_id=users[2].id),LeaderWrite(id=node_ids[3],user_id=users[2].id,parent_id=node_ids[0])]
+    assignments={items[i]['id']:node_ids[target] for i,target in enumerate([0,3,1,2])}
+    plan=save_plan(action_id,PlanWrite(revision=data['plan']['revision'],nodes=leaders,assignments=assignments),db=db,user=users[0])
+    for row in items:save_item(action_id,UUID(row['id']),ItemWrite(revision=1,content='保留跟进原文',followed_on=date(2026,12,10),followed_by='预选人'),db=db,user=users[0])
+    create_followup(clients[0].id,FollowUpWrite(id=uuid4(),content='独立跟进记录',followed_on=date(2026,12,10)),db=db,user=users[0])
+    current=read_action(action_id,db=db,user=users[0]);targets={UUID(items[i]['id']):2 for i in indices}
+    with pytest.raises(HTTPException) as conflict:
+        clear_clients(action_id,ClearClientsWrite(region=region,plan_revision=plan['revision'],item_revisions={key:1 for key in targets}),db=db,user=users[0])
+    assert conflict.value.status_code==409;db.rollback()
+    result=clear_clients(action_id,ClearClientsWrite(region=region,plan_revision=plan['revision'],item_revisions=targets),db=db,user=users[1])
+    assert result['removed_count']==len(indices) and len(result['items'])==10-len(indices)
+    assert db.query(Client).filter(Client.id.in_([client.id for client in clients])).count()==10
+    assert result['plan']['nodes']==current['plan']['nodes']
+    assert not set(map(str,targets)).intersection(result['plan']['assignments'])
+    assert db.query(ClientFollowUp).count()==11-len(indices)
+    history=read_action_history(action_id,db=db)['items']
+    cleared=next(event for event in history if event['before'] and event['before'].get('kind')=='clear_clients')
+    assert {row['item_id'] for row in cleared['before']['clients']}==set(map(str,targets))
+    assert all(row['content']=='保留跟进原文' for row in cleared['before']['clients'])
+    assert cleared['actor_name']==users[1].full_name and cleared['created_at'].endswith('+08:00')
+    assert db.query(FollowUpActionHistory).filter(FollowUpActionHistory.item_id.in_(targets)).count()==0
+    assert len(history)>=len(indices)*2+2  # original add/edit events plus plan and clear
+    removed_client=UUID(items[indices[0]]['client_id'])
+    add_client(action_id,removed_client,db=db,user=users[0])
+    assert len(read_action(action_id,db=db,user=users[0])['items'])==11-len(indices)
 
 
 def test_postgresql_locks_only_action_or_item_not_nullable_join(environment):
@@ -84,7 +122,8 @@ def test_action_add_edit_history_and_customer_sync(environment):
     item_id = db.query(FollowUpActionItem).one().id
     assert save_item(payload.id,item_id,draft,db=db,user=users[0])['revision']==2
     saved = read_followups(client.id,page=1,page_size=10,db=db,user=users[0])['items'][0]
-    assert saved['content']=='已发送方案' and saved['followed_by']=='指定跟进人' and saved['followed_on']=='2026-12-08'
+    assert saved['content']=='已发送方案' and saved['followed_by']==users[0].full_name
+    assert saved['followed_on']==__import__('annotation_progress_time').business_now().date().isoformat()
     assert saved['customer_description']=='客户拟扩大合作'
     assert saved['planned_contact_name']==(users[2].full_name or users[2].username)
     assert read_followups(client.id,page=1,page_size=10,db=db,user=users[0])['total']==1
@@ -111,7 +150,7 @@ def test_action_add_edit_history_and_customer_sync(environment):
     assert changes[0]['before']['responsible_id']==str(users[1].id)
     assert changes[0]['after']['responsible_id']==str(users[0].id)
     assert read_followups(client.id,page=1,page_size=10,db=db,user=users[0])['items'][0]['responsible_name']==(users[0].full_name or users[0].username)
-    create_followup(client.id,FollowUpWrite(id=uuid4(),content='档案单独登记',followed_on=date(2026,12,10)),db=db,user=users[0])
+    create_followup(client.id,FollowUpWrite(id=uuid4(),content='档案单独登记',followed_on=__import__('annotation_progress_time').business_now().date()+timedelta(days=1)),db=db,user=users[0])
     combined=read_followups(client.id,page=1,page_size=1,db=db,user=users[0])
     assert combined['total']==2 and combined['items'][0]['source']=='manual'
     assert read_followups(client.id,page=2,page_size=1,db=db,user=users[0])['items'][0]['source']=='action'
@@ -233,7 +272,7 @@ def test_legacy_action_gets_stable_default_leader_without_writing(environment):
     assert list_actions(page=1,page_size=10,db=db,user=users[0])['items'][0]['first_level_names']==users[0].full_name
 
 
-def test_action_description_and_followup_time_audit(environment):
+def test_action_description_and_followup_time_audit(environment, monkeypatch):
     db, users=environment
     from tools.apply_client_followup_details_migration import apply_migration
     apply_migration(db.connection());apply_migration(db.connection())
@@ -248,22 +287,33 @@ def test_action_description_and_followup_time_audit(environment):
     db.add(client);db.commit();add_client(action_id,client.id,db=db,user=users[0])
     row=read_action(action_id,db=db,user=users[0])['items'][0]
     assert row['followed_at'].endswith('+08:00')
+    from annotation_progress_time import BUSINESS_TIMEZONE
+    clock=[datetime(2026,12,10,20,15,tzinfo=BUSINESS_TIMEZONE)]
+    monkeypatch.setattr('client_followup_actions.business_now',lambda:clock[0])
     payload=ItemWrite(revision=1,content='改期联系',followed_on=date(2026,12,10),followed_by='修正跟进人',followed_at=datetime(2026,12,10,18,30,tzinfo=timezone.utc))
     save_item(action_id,UUID(row['id']),payload,db=db,user=users[1])
     result=read_action(action_id,db=db,user=users[0])['items'][0]
-    assert result['followed_at']=='2026-12-11T02:30:00+08:00' and result['followed_on']=='2026-12-11'
-    event=read_item_history(action_id,UUID(row['id']),db=db)['items'][0]
-    assert event['before']['followed_at']==row['followed_at'] and event['after']['followed_by']=='修正跟进人'
+    assert result['followed_at']=='2026-12-10T20:15:00+08:00' and result['followed_on']=='2026-12-10'
+    assert result['followed_by']==users[1].full_name
+    event=next(item for item in read_item_history(action_id,UUID(row['id']),db=db)['items'] if item['before'] is not None and item['after']['content']==payload.content)
+    assert event['before']['followed_at']==row['followed_at'] and event['after']['followed_by']==users[1].full_name
     assert event['actor_name']==users[1].full_name
     assert save_item(action_id,UUID(row['id']),payload,db=db,user=users[1])['revision']==2
     reference='![截图](screenshot://11111111-1111-4111-8111-111111111111)'
     attachment_payload=payload.model_copy(update={'revision':2,'content':'跟进附件 '+reference,'customer_description':'客户资料 '+reference})
+    clock[0]=datetime(2026,12,11,0,5,tzinfo=BUSINESS_TIMEZONE)
     save_item(action_id,UUID(row['id']),attachment_payload,db=db,user=users[1])
     linked=read_followups(client.id,page=1,page_size=10,db=db,user=users[0])['items'][0]
     assert linked['revision']==3 and linked['action_name']=='新名称' and linked['action_description']=='新说明'
     assert linked['customer_description']==attachment_payload.customer_description and linked['content']==attachment_payload.content
-    assert linked['followed_at']==result['followed_at']
+    assert linked['followed_at']=='2026-12-11T00:05:00+08:00' and linked['followed_on']=='2026-12-11'
     from_profile=ItemWrite(**{**linked,'content':'客户档案修改 '+reference})
     save_item(action_id,UUID(row['id']),from_profile,db=db,user=users[0])
-    assert read_action(action_id,db=db,user=users[0])['items'][0]['content']=='客户档案修改 '+reference
+    profile_result=read_action(action_id,db=db,user=users[0])['items'][0]
+    assert profile_result['content']=='客户档案修改 '+reference and profile_result['followed_by']==users[0].full_name
+    clock[0]=datetime(2026,12,12,12,0,tzinfo=BUSINESS_TIMEZONE)
+    other_fields=ItemWrite(**{**profile_result,'customer_description':'只改客户情况','followed_by':'其他指定人','followed_on':'2026-12-01','followed_at':'2026-12-01T01:00:00+08:00'})
+    response=save_item(action_id,UUID(row['id']),other_fields,db=db,user=users[1])
+    assert response['followed_by']==users[0].full_name and response['followed_at']==profile_result['followed_at']
+    assert response['followed_on']==profile_result['followed_on']
     with pytest.raises(ValidationError):ItemWrite(revision=1,followed_on=date(2026,12,10),followed_by='某人',followed_at=datetime(2026,12,10,10))

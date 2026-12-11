@@ -1,4 +1,5 @@
 """口译收费在项目表单与财务表单之间共用的字段。"""
+from invoice_status import InvoiceStatus
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -159,7 +160,7 @@ class InterpretationQuotationWrite(StrictInput):
 
 
 class InterpretationInvoice(StrictInput):
-    invoice_status: Literal['unissued', 'partial', 'issued'] = 'unissued'
+    invoice_status: InvoiceStatus = 'unissued'
     proofs: str = Field(default='', max_length=20000)
     receipt_proofs: str = Field(default='', max_length=20000)
     subject_key: Literal['guangzhou','shenzhen','shanghai'] | None = None

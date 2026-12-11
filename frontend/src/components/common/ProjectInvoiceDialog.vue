@@ -37,7 +37,7 @@
         <div class="invoice-form-row invoice-form-status">
           <el-form-item label="是否需发票"><ReadonlyField :model-value="display.required==null?'待判断':display.required?'需':'无需'" source="auto" /><small>{{special?'在特殊结算中设置。':'在价格与付款中设置。'}}</small></el-form-item>
           <el-form-item :label="context.merged?'合并开票金额':'项目计费金额'"><ReadonlyField :model-value="formatTotals(display.totals)" source="auto" /><OrderPriceDetails :order="display.priceDetails" /></el-form-item>
-          <el-form-item label="发票状态" prop="invoiceStatus" :rules="display.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="form.invoiceStatus" :disabled="display.required===false" style="width:100%"><el-option v-for="option in invoiceStatusOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select><small v-if="display.required===false">无需开票，发票状态不可修改。</small></el-form-item>
+          <el-form-item label="发票状态" prop="invoiceStatus" :rules="display.required===false?[]:[{required:true,message:'请选择发票状态',trigger:'change'}]"><el-select v-model="form.invoiceStatus" :disabled="display.required===false" style="width:100%"><el-option v-for="option in invoiceWriteOptions(form.invoiceStatus)" :key="option.value" :label="option.label" :value="option.value" :disabled="option.disabled" /></el-select><small v-if="display.required===false">无需开票，发票状态不可修改。</small></el-form-item>
         </div>
         <div class="invoice-form-row invoice-form-attachments">
           <el-form-item label="发票说明"><ReadonlyField :model-value="display.note||'-'" source="auto" /><small>说明在价格与付款中填写。</small></el-form-item>
@@ -90,7 +90,7 @@
     <template #footer>
       <el-button v-if="!persistentInline" :disabled="saving || uploading" @click="close">{{inline?'收起':'关闭'}}</el-button>
       <el-button v-if="canWrite && !mergedInvoice && invoiceScopeAvailable" :type="canNotify ? 'default' : 'primary'" :loading="saving" :disabled="loading || uploading || !version || !context.projectId" @click="save()">保存发票</el-button>
-      <el-button v-if="canNotify && canWrite && !mergedInvoice && invoiceScopeAvailable" type="primary" :loading="saving" :disabled="loading || uploading || !version || !screenshotIds(form.proofs).length || form.invoiceStatus !== 'issued'" @click="save(true)">通知开票完成</el-button>
+      <el-button v-if="canNotify && canWrite && !mergedInvoice && invoiceScopeAvailable" type="primary" :loading="saving" :disabled="loading || uploading || !version || !screenshotIds(form.proofs).length || !['issued','reissued_void','reissued_red'].includes(String(form.invoiceStatus).split(':')[0])" @click="save(true)">通知开票完成</el-button>
     </template>
   </component>
 </template>
@@ -102,7 +102,7 @@ import api from '@/api'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
-import {invoiceStatusOptions,invoiceStatusLabels} from '@/utils/documentRequirements'
+import {invoiceStatusOptions,invoiceStatusLabels,invoiceWriteOptions} from '@/utils/documentRequirements'
 import {getProjectInvoiceScope} from '@/api/translationCustomerFinance'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'

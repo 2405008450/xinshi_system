@@ -1,4 +1,5 @@
 """客户对账单独立编排、唯一项目归属、版本审计和恢复；不修改项目收费。"""
+from invoice_status import InvoiceStatus
 import copy
 import base64
 import json
@@ -130,7 +131,7 @@ class PendingPeriodPreview(BaseModel):
 
 class SpecialStatementInvoiceWrite(BaseModel):
     revision:int=Field(ge=1)
-    status:Literal['unissued','partial','issued']='unissued'
+    status:InvoiceStatus='unissued'
     proofs:str=Field(default='',max_length=20000)
     receipt_proofs:str=Field(default='',max_length=20000)
     subject_key:Literal['guangzhou','shenzhen','shanghai']|None=None

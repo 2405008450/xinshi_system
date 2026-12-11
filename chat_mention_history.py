@@ -92,7 +92,9 @@ def history_query(db,user,keyword='',*,project_type=None,project_status=None,pro
             ChatProjectMessage.sender_name.label('sender_name'),ChatProjectMessage.content.label('content'),ChatProjectMessage.created_at.label('stamp'),ChatProjectMessage.sequence_no.label('sequence_no'),
             func.coalesce(ChatProjectMessage.event_data['mention_all'].as_boolean(), false()).label('mention_all'),
             and_(~received(db,ChatProjectMessage,user.id), ChatProjectMessage.sequence_no>case((ChatProjectMessage.annotation_project_id.is_not(None),func.coalesce(AnnotationChatMember.last_read_sequence,0)),else_=func.coalesce(ChatProjectMemberPref.last_read_sequence,0) if phase_one_ready(db) else literal(0))).label('unread')).statement)
-    if project_type in (None,'direct') and not project_status and (scope is None or 'direct' in scope) and phase_one_ready(db):
+    # 群聊提及收件箱及其总数、发送人均不混入私聊；显式查询私聊仍保留。
+    # 私聊的普通未读数由会话目录独立计算，不随此筛选被清除。
+    if project_type == 'direct' and not project_status and (scope is None or 'direct' in scope) and phase_one_ready(db):
         message=ChatProjectMessage
         query=db.query(message).join(ChatProjectMention,ChatProjectMention.message_id==message.id).join(ChatDirectConversation,ChatDirectConversation.id==message.direct_conversation_id).join(ChatDirectMember,and_(ChatDirectMember.conversation_id==ChatDirectConversation.id,ChatDirectMember.user_id==user.id)).filter(ChatProjectMention.mentioned_user_id==user.id,message.recalled_at.is_(None),or_(ChatDirectConversation.user_low_id==user.id,ChatDirectConversation.user_high_id==user.id))
         if project_id:query=query.filter(message.direct_conversation_id==project_id)

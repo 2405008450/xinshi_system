@@ -690,15 +690,22 @@ def put_invoice(target: UUID, data: InterpretationInvoiceWrite, db=Depends(get_d
     permission(db, user, 'project', True)
     if not ready(db):
         raise HTTPException(503, '口译财务存储尚未初始化')
+    client_id=db.query(InterpretationProject.client_id).filter_by(id=target).scalar()
+    if client_id:db.query(Client.id).filter_by(id=client_id).with_for_update().first()
     project = db.query(InterpretationProject).filter_by(id=target).with_for_update().first()
     if project is None:
         raise HTTPException(404, '口译项目不存在')
     row = record(db, 'project', target)
     if data.revision != (row.revision if row else 0):
         raise HTTPException(409, '财务数据已变化，请重新打开后编辑发票')
+    from invoice_lifecycle_state import validate_legacy_transition
+    validate_legacy_transition((row.payload if row else {}).get('invoice',{}).get('invoice_status','unissued'),data.invoice_status)
     from customer_finance_sync import store_oral
+    before=deepcopy((row.payload if row else {}).get('invoice',{}))
     payload = {**(row.payload if row else {}), 'invoice': data.model_dump(exclude={'revision'})}
     row = store_oral(db, user, 'project', target, payload, row)
+    from invoice_settlement_units import record_project_invoice_write
+    record_project_invoice_write(db,user,'interpretation',target,project.client_id,before,{'invoice_status':data.invoice_status,'proofs':data.proofs})
     db.commit()
     return invoice_context(project, row)
 

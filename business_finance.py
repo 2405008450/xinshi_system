@@ -573,10 +573,19 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
     if not user_has_permission(db,user.id,'projects:write'):raise HTTPException(403,'没有项目财务编辑权限')
     from statement_special_documents import validate_invoice_proofs
     validate_invoice_proofs(db,data.proofs)
+    project=source.owner(db,module,uid)
+    client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
+    if client_id:db.query(Client.id).filter_by(id=client_id).with_for_update().first()
     project=source.owner(db,module,uid,True);row=record(db,module,uid)
     if module=='annotation' and context(db,module,project).get('billed_by_parent'):raise HTTPException(422,'该子订单随母订单结算，请从母订单发票窗口维护')
     if row.revision!=data.revision:raise HTTPException(409,'发票已变化，请重新加载')
-    row.payload['invoice']=data.model_dump(mode='json',exclude={'revision'});append(db,module,project,row.payload,user);db.commit()
+    from invoice_lifecycle_state import validate_legacy_transition
+    validate_legacy_transition(row.payload.get('invoice',{}).get('invoice_status','unissued'),data.invoice_status)
+    before=deepcopy(row.payload.get('invoice',{}))
+    row.payload['invoice']=data.model_dump(mode='json',exclude={'revision'});append(db,module,project,row.payload,user)
+    from invoice_settlement_units import record_project_invoice_write
+    record_project_invoice_write(db,user,module,uid,project.client_id,before,{'invoice_status':data.invoice_status,'proofs':data.proofs})
+    db.commit()
     return next(item for item in invoice_scope(db,module,uid)['items'] if item['id']==str(uid))
 
 
@@ -607,7 +616,10 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     from interpretation_board_payments import ledger_units
     units,covered=ledger_units(db,result,module,include_individual=True)
     from finance_audit_presentation import business_units
-    return {'items':result,'units':units,'covered_project_ids':covered,'audit_units':business_units(result,units,covered)}
+    audit_units=business_units(result,units,covered)
+    from invoice_settlement_units import present
+    present(db,module,audit_units)
+    return {'items':result,'units':units,'covered_project_ids':covered,'audit_units':audit_units}
 
 from business_document_workspace import router as document_workspace_router
 router.include_router(document_workspace_router)

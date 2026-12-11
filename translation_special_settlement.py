@@ -1,4 +1,5 @@
 """特殊结算的单据和税口径独立于项目收费。"""
+from invoice_status import InvoiceStatus
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID
@@ -17,7 +18,7 @@ class SettingsWrite(BaseModel):
     statement_required: bool | None = None
     invoice_required: bool | None = None
     tax_mode: Literal['incl_tax', 'excl_tax'] | None = None
-    invoice_status: Literal['unissued', 'partial', 'issued'] | None = None
+    invoice_status: InvoiceStatus | None = None
     invoice_sent: bool | None = None
 
 

@@ -11,7 +11,8 @@ def filter_rows(rows,*,word_count_state=None,unit_price_state=None,document_type
             required=node.get(document_type+'_required')
             if document_requirement and required is not {'yes':True,'no':False,'unknown':None}[document_requirement]:return False
             if document_presence:
-                present=bool(node.get('statement_status')) if document_type=='statement' else bool(node.get('quotation_draft')) if document_type=='quotation' else node.get('invoice_status') in ('issued','partial')
+                from invoice_lifecycle_state import is_issued
+                present=bool(node.get('statement_status')) if document_type=='statement' else bool(node.get('quotation_draft')) if document_type=='quotation' else is_issued(node.get('invoice_status'))
                 if present!=(document_presence=='present'):return False
         return True
     for row in rows:
@@ -33,7 +34,8 @@ def summary(rows):
         if invoice_required(row) is True:
             amounts=selected_incl_totals(row)
             add(totals,amounts);add(group['invoice_totals'],amounts)
-            if row.get('invoice_status')!='issued':add(unissued,amounts)
+            from invoice_status import status_base
+            if status_base(row.get('invoice_status')) not in ('issued','reissued_void','reissued_red'):add(unissued,amounts)
     def formatted(values):return {key:f'{value:.2f}' for key,value in values.items()}
     for group in clients.values():group['invoice_totals']=formatted(group['invoice_totals'])
     return dict(project_count=len(rows),client_count=len(clients),invoice_totals=formatted(totals),unissued_totals=formatted(unissued),clients=list(clients.values()))

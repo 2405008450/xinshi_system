@@ -2179,7 +2179,9 @@ def _apply_translation_project_filters(
             query = query.filter(TranslationProject.client_id == UUID(descriptor['value']))
         elif field == 'finance_invoice_status':
             invoice_status=select(FinanceRecord.invoice_status).where(FinanceRecord.project_id==TranslationProject.id).correlate(TranslationProject).scalar_subquery()
-            query=query.filter(func.coalesce(invoice_status,'unissued')==descriptor['value'])
+            from invoice_status import status_base
+            value=status_base(descriptor['value']);column=func.coalesce(invoice_status,'unissued')
+            query=query.filter(or_(column==value,column.like(value+':%')) if value in ('reissued_void','reissued_red') else column==value)
         elif field == 'finance_payment_status':
             from translation_payment_filters import payment_status_condition
             query = query.filter(payment_status_condition(query.session,descriptor['value']))

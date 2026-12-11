@@ -36,7 +36,7 @@ const names=ref(''),results=ref([]),matching=ref(false),confirming=ref(''),error
 const expanded=ref(true)
 function collapse(){expanded.value=false}
 function clear(force=false){if((props.disabled&&force!==true)||confirming.value)return;names.value='';invalidate()}
-defineExpose({collapse,clear})
+defineExpose({collapse,clear,invalidate})
 let request
 const label=row=>[row.client_short_name,row.client_name,row.client_code].filter(Boolean).join(' · ')
 const selectedClient=row=>row.candidates.find(client=>client.id===row.selected)

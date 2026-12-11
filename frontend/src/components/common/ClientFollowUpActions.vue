@@ -9,13 +9,13 @@
         <template v-else>{{row[column.key]===0?0:row[column.key]||'-'}}</template>
       </template></el-table-column>
       <el-table-column label="操作" width="130" fixed="right" align="center"><template #default="{row}">
-        <ProjectListRowActions :show-start-request="false" :more-disabled="!!deleting" :extra-actions="[{command:'edit',label:'添加客户与编辑'},{command:'report',label:'填写跟进情况'},...(canWrite?[{command:'delete',label:'删除行动'}]:[])]" @edit="open(row.id)" @extra-command="value=>handleCommand(value,row)" />
+        <ProjectListRowActions :editable="false" :show-start-request="false" :more-disabled="!!deleting" :extra-actions="[{command:'edit',label:'添加客户与编辑'},{command:'report',label:'填写跟进情况'},...(canWrite?[{command:'delete',label:'删除行动'}]:[])]" @edit="open(row.id)" @extra-command="value=>handleCommand(value,row)" />
       </template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total"
       :page-sizes="[10,20,50]" layout="total, sizes, prev, pager, next" @current-change="load" @size-change="page=1;load()" />
     <ClientFollowUpDeletedActions v-if="deletedVisible" v-model="deletedVisible" />
-    <ClientFollowUpReport v-if="reportId" :action-id="reportId" :can-write="canWrite" @close="reportId='';load()" @open-client="openClient" />
+    <ClientFollowUpReport v-if="reportId" :action-id="reportId" :staff="staff" :can-write="canWrite" @close="reportId='';load()" @open-client="openClient" />
     <ClientEditor v-if="clientEditorId" :key="clientEditorId" :editor-client-id="clientEditorId" @editor-closed="clientEditorId=''" @editor-load-error="clientEditorId=''" />
     <DraggableFormDialog v-model="newVisible" title="新增客户跟进行动" append-to-body
       width="min(620px, calc(100vw - 32px))" top="5vh" :close-on-click-modal="false" class="follow-up-action-dialog">
@@ -64,7 +64,7 @@
         <ClientFollowUpMatcher v-if="visible && action.id" ref="matcher" :key="'match-'+action.id" :action-id="action.id" :can-write="canWrite" :disabled="savingAll || planBusy || adding || detailLoading"
           @added="loadAction(true)" @busy="value=>matchingBusy=value" />
         <ClientFollowUpBoard v-if="visible && action.id" ref="assignmentBoard" :key="'board-'+action.id" :action-id="action.id" :plan="action.plan" @assign-start="beginAssign"
-          :rows="rows" :staff="staff" :show-details="false" :can-write="canWrite" :disabled="savingAll || adding || matchingBusy || detailLoading" @saved="planSaved" @busy="value=>planBusy=value" @open-client="openClient" />
+          :rows="rows" :staff="staff" :show-details="false" :can-write="canWrite" :disabled="savingAll || adding || matchingBusy || detailLoading" @saved="planSaved" @cleared="clientsCleared" @busy="value=>planBusy=value" @open-client="openClient" />
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
       </div>
       <template #footer>
@@ -117,6 +117,7 @@ const clientEditorId=ref(''),structureVisible=ref(false),metaForm=ref(),metaDraf
 const metaRules={action_description:[{required:true,whitespace:true,message:'请填写行动说明',trigger:'blur'}]}
 function openClient(id){if(!id)return;if(props.canWrite)clientEditorId.value=id;else clientManagementTarget.value={client_id:id}}
 function planSaved(value){action.value.plan=value;notifyClientFollowUpChanged({actionId:action.value.id})}
+function clientsCleared(data){action.value.plan=data.plan;rows.value=data.items;matcher.value?.invalidate();notifyClientFollowUpChanged({actionId:action.value.id});ElMessage.success(`已清空${data.removed_count}个行动客户，修改记录已保留`)}
 function handleCommand(command,row){if(command==='edit')void open(row.id);else if(command==='report')reportId.value=row.id;else if(command==='delete')void removeAction(row)}
 const path='/clients/follow-up-actions'
 const actions=ref([]),page=ref(1),pageSize=ref(10),total=ref(0),loading=ref(false),error=ref(''),creating=ref(false)

@@ -125,7 +125,7 @@
           </el-table-column>
           <el-table-column v-if="activeTab==='invoice'" label="发票状态" width="110">
             <template #default="{row}">
-              <el-popover v-if="row.invoiceStatus === 'issued'" trigger="click" placement="left" :width="270">
+              <el-popover v-if="['issued','reissued_void','reissued_red'].includes(invoiceStatusBase(row.invoiceStatus))" trigger="click" placement="left" :width="270">
                 <template #reference><el-button link type="primary">{{ invoiceStatusText(row) }}</el-button></template>
                 <div>开票人：{{ row.issuedBy?.name || '—' }}</div>
                 <div>开票完成通知时间：{{ row.issuedNotification?.at ? formatBusinessDateTime(row.issuedNotification.at) : '—' }}</div>
@@ -141,7 +141,7 @@
                 <div>操作日期：{{ row.customerSent.at ? formatBusinessDateTime(row.customerSent.at) : '—' }}</div>
                 <el-button v-if="canWrite" link type="primary" :disabled="customerSentSaving" @click="changeCustomerSent(row, false)">改为否</el-button>
               </el-popover>
-              <el-button v-else-if="canWrite && row.invoiceStatus === 'issued'" link type="primary"
+              <el-button v-else-if="canWrite && ['issued','reissued_void','reissued_red'].includes(invoiceStatusBase(row.invoiceStatus))" link type="primary"
                 :disabled="customerSentSaving" @click="changeCustomerSent(row, true)">否</el-button>
               <span v-else>否</span>
             </template>
@@ -231,7 +231,7 @@ import { useManagerFilterDraft } from '@/composables/useManagerFilterDraft'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import api from '@/api'
 import {customerFinanceSort,getCustomerFinancePage,getProjectInvoiceScope,getStatementCustomers} from '@/api/translationCustomerFinance'
-import {invoiceStatusOptions as recordedInvoiceStatusOptions,invoiceStatusLabels} from '@/utils/documentRequirements'
+import {invoiceStatusOptions as recordedInvoiceStatusOptions,invoiceStatusLabels,invoiceStatusBase} from '@/utils/documentRequirements'
 import {hasPermission} from '@/utils/permission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {formatClientWithSubClient} from '@/utils/clientManagementWindow'
