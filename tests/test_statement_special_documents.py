@@ -71,6 +71,8 @@ def test_invoice_preview_uses_statement_amount_and_rejects_stale_document(setup)
     listed=http.get('/translation-statement-workspaces/special-invoice-documents',params={'client_id':state['client_id']})
     assert listed.status_code==200,listed.text
     assert listed.json()['items'][0]['totals']=={'CNY':'333.00'}
+    # Sending now also records the IR event in the authoritative special invoice.
+    state['revision']=db.get(service.StatementWorkspace,clients[0].id).revision
     state=change(setup,state,'rename_board',dict(board_id=board['id'],name='新版'))
     assert http.post('/invoice-workflow/requests/preview',json=data).status_code==409
 

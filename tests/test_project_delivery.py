@@ -51,7 +51,7 @@ def test_send_idempotent_own_folder_all_members_policy_mentions_and_private_cont
         assert db.query(DiscussionMessage).count() == 0
         message = db.query(ChatProjectMessage).one()
         assert '13800001234' not in message.content and '[联系方式受限]' in message.content
-        assert db.query(AnnotationChatMember).filter_by(project_id=project.id).count() == 3
+        assert {row.user_id for row in db.query(AnnotationChatMember).filter_by(project_id=project.id)} == {users[0].id,users[1].id}
         assert db.query(ChatProjectMention).one().mentioned_user_id == users[1].id
         service.send(db,users[0],module,project.id,uuid4())
         assert db.query(ChatProjectMessage).count() == 2
@@ -71,6 +71,26 @@ def test_send_idempotent_own_folder_all_members_policy_mentions_and_private_cont
     assert len({row.room_id for row in db.query(DiscussionMessage)})==1
     with pytest.raises(HTTPException,match='发送请求标识'):
         service.send(db,users[1],module,project.id,key)
+
+
+def test_annotation_delivery_keeps_defaults_and_all_means_existing_group(delivery):
+    from models import AnnotationChatMember,ChatProjectMention,ChatProjectMessage
+    from chat_default_participant_models import AnnotationChatDefaultParticipant
+    db,users,projects,service=delivery
+    project=projects['annotation'];actor,manager,outsider=users
+    db.add(AnnotationChatDefaultParticipant(user_id=manager.id,updated_by=actor.id));db.commit()
+    service.send(db,actor,'annotation',project.id,uuid4(),audience=['all'])
+    members=lambda:{row.user_id for row in db.query(AnnotationChatMember).filter_by(project_id=project.id)}
+    assert members()=={actor.id,manager.id}
+    assert {row.mentioned_user_id for row in db.query(ChatProjectMention)}=={manager.id}
+    db.get(AnnotationChatMember,(project.id,manager.id)).last_read_sequence=7
+    db.add(AnnotationChatDefaultParticipant(user_id=outsider.id,updated_by=actor.id));db.commit()
+    service.send(db,actor,'annotation',project.id,uuid4())
+    assert members()=={actor.id,manager.id}
+    assert db.get(AnnotationChatMember,(project.id,manager.id)).last_read_sequence==7
+    # 明确点选群外人员时才邀请该人。
+    service.send(db,actor,'annotation',project.id,uuid4(),audience=['user:'+str(outsider.id)])
+    assert members()=={actor.id,manager.id,outsider.id}
 
 
 @pytest.mark.parametrize('module',['interpretation','annotation','recruitment'])
@@ -179,7 +199,8 @@ def test_supplementary_audience_creates_real_mentions(delivery,module,selection)
     service.send(db,users[0],module,projects[module].id,uuid4(),audience=audience)
     if module == 'annotation':
         from models import ChatProjectMention
-        assert {row.mentioned_user_id for row in db.query(ChatProjectMention)} == {users[1].id,users[2].id}
+        expected={users[1].id} if selection=='all' else {users[1].id,users[2].id}
+        assert {row.mentioned_user_id for row in db.query(ChatProjectMention)} == expected
         assert db.query(DiscussionMention).count() == 0
     else:
         assert {row.user_id for row in db.query(DiscussionMention)}=={users[1].id,users[2].id}

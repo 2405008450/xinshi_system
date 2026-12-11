@@ -114,18 +114,24 @@ def send_annotation(db, actor, project, request_key, subject, body, audience, me
         if assignment.get('assignee_id'):
             targets.add(str(assignment['assignee_id']))
         targets.update(str(value) for value in assignment.get('assignee_ids', []))
-    targets.update(resolve_audience(db, audience, set(eligible)))
+    # “全体”指当前会话成员，不能因此把全部有项目权限的账号拉入群。
+    targets.update(resolve_audience(db, [value for value in audience if value != 'all'], set(eligible)))
     if mention_override is not None:
         targets = {str(value) for value in mention_override}
-    # 保持发送概览时的全体有效项目人员范围，沿用已有阅读基线。
+    # 只有首次建群应用共享默认名单；发送概览不扩大全员范围，也不重置已有阅读基线。
     baseline = chat.latest_sequence(db, project.id)
-    if members:
+    joining = {actor.id} | {eligible[value] for value in targets if value in eligible}
+    if not db.query(AnnotationChatMember.user_id).filter_by(project_id=project.id).first():
+        from chat_default_participant_service import default_user_ids
+        joining.update(default_user_ids(db))
+    joining.intersection_update(eligible.values())
+    if joining:
         from sqlalchemy.dialects.postgresql import insert as pg_insert
         from sqlalchemy.dialects.sqlite import insert as sqlite_insert
         insert_member = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
         db.execute(insert_member(AnnotationChatMember).values([
-            dict(project_id=project.id, user_id=person.id, following=True, last_read_sequence=baseline)
-            for person in members
+            dict(project_id=project.id, user_id=uid, following=True, last_read_sequence=baseline)
+            for uid in joining
         ]).on_conflict_do_nothing())
         from chat_metadata_cache import invalidate
         invalidate('members', db=db)

@@ -2,6 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resumeProfileForm,ensureResumeVersion,educationFormRows} from '../src/utils/talentResumeProfile.js'
 import {foreignResumeLanguages,resumeLocaleOptions,resumeLanguageOptions,isResumeRtl} from '../src/utils/talentResumeLocales.js'
+test('工作意愿默认空值、编辑回显及清空均保留，独立于标注意愿',()=>{
+  assert.equal(resumeProfileForm(null).workWillingness,null)
+  const profile=resumeProfileForm({workWillingness:'high',revision:2},{annotationWillingness:'low'})
+  assert.equal(profile.workWillingness,'high')
+  profile.workWillingness=null
+  assert.equal(resumeProfileForm(profile).workWillingness,null)
+})
 test('旧经历原文完整保留，分语言资料独立',()=>{
   const profile=resumeProfileForm(null,{annotationExperience:'旧经历原文\n第二行'})
   assert.equal(profile.annotation[0].description,'旧经历原文\n第二行')

@@ -268,7 +268,7 @@
           <div ref="orderSettlementBody">
           <div class="finance-order-config">
             <section class="finance-pricing-region" data-dialog-field-search-group>
-              <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{regionTitle('结算模式')}}</h3>
+              <FinanceSettingsDisclosure :title="regionTitle('结算模式')" :reset-key="`${editor.id}:${editorVisible}`">
               <el-radio-group :model-value="editor.paymentMethod" aria-label="结算模式" class="finance-payment-methods" @update:model-value="changeEditorSettlementMode">
                 <div v-for="method in paymentMethods" :key="method.value" :data-dialog-field-search-label="method.label">
                   <el-radio :value="method.value" :disabled="settlementModeDisabled(editor,method.value)">{{method.label}}</el-radio>
@@ -286,8 +286,8 @@
                 </div>
                 <small>按母订单设置，适用于各级子订单。</small>
               </el-form-item>
-            <section class="finance-pricing-controls" data-dialog-field-search-group>
-              <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{regionTitle('计价方式')}}</h3>
+            </FinanceSettingsDisclosure>
+            <FinanceSettingsDisclosure class="finance-pricing-controls" :title="regionTitle('计价方式')" :reset-key="`${editor.id}:${editorVisible}`">
               <el-form-item data-dialog-field-search-label="计价方式">
                 <el-radio-group aria-label="计价方式" :model-value="editor.priceAggregate ? 'aggregate' : editor.pricingMode" :disabled="pricingModeSwitching||!!editor.fixedPricingFrom" @update:model-value="changePricingMode">
                   <el-radio-button v-if="editor.priceAggregate || editor.children?.length" value="aggregate">子订单汇总</el-radio-button>
@@ -296,16 +296,15 @@
                 </el-radio-group>
                 <small v-if="editor.fixedPricingFrom">随上级订单 {{editor.fixedPricingFrom}} 固定收费</small>
               </el-form-item>
-            </section>
+            </FinanceSettingsDisclosure>
             </section>
 
-            <section class="finance-pricing-region" data-dialog-field-search-group>
-              <h3 class="finance-pricing-region-title" data-dialog-field-search-group-title>{{regionTitle('客户结算设置')}}</h3>
+            <FinanceSettingsDisclosure class="finance-pricing-region" :title="regionTitle('客户结算设置')" :reset-key="`${editor.id}:${editorVisible}`">
               <TranslationFinanceSubject v-if="editor.rootId&&!localTarget&&editor.paymentMethod!=='special'" :project-id="String(editor.rootId)" :disabled="!canWrite||saving" />
               <TranslationDocumentRequirements :model-value="editor" :editable-invoice="true" :persist-statement="localTarget?undefined:saveEditorStatementRequirement"
                 @customer-settings="usesSubClientDocumentSettings(editor)?openSubClientSettings(editor):openCustomerFinanceSettings('settings')"
                 @update:model-value="updateEditorDocuments" @quotation="linkedQuotationVisible=true" @statement="openEditorStatement" @invoice="openEditorInvoice" />
-              <SubClientFinancePreferences v-if="editor.subClientId && !localTarget"
+              <SubClientFinancePreferences default-collapsed :reset-key="`${editor.id}:${editorVisible}`" v-if="editor.subClientId && !localTarget"
                 :sub-client-id="editor.subClientId" :month="editor.billingMonth"
                 :period="editor.settlementPeriodNumber ?? editor.billingPeriod?.number" :can-write="canWrite && !saving">
                 <template #document-action="{kind}">
@@ -320,12 +319,9 @@
                 </template>
               </SubClientFinancePreferences>
 
-            </section>
+            </FinanceSettingsDisclosure>
           </div>
-            <details :key="`additional-fees:${editor.id}:${editorVisible}`" class="translation-additional-fees" data-dialog-field-search-group data-dialog-field-search-group-title="整理与排版费用">
-              <summary><strong>整理与排版费用</strong> · 展开 / 收起</summary>
-              <AdditionalServicePrices v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/>
-            </details>
+
           <section v-if="reviewApplicable || editor.priceAggregate || taxAmountPending || showMotherBillingTotal" class="finance-pricing-region finance-document-review" data-dialog-field-search-group>
             <h4 v-if="reviewApplicable || editor.priceAggregate || taxAmountPending" data-dialog-field-search-group-title>{{regionTitle(reviewApplicable ? '订单单据核对与收费明细' : editor.priceAggregate ? '子订单收费明细' : '收费核对')}}</h4>
             <el-form-item v-if="showMotherBillingTotal" :label="motherBillingTotal.label">
@@ -374,7 +370,7 @@
                     <span v-else class="finance-pricing-review-unit">{{reviewUnitPrice(row)}}</span>
                   </template>
                 </el-table-column>
-                <el-table-column :label="serverDocumentReview?'拟保存总价／项目金额':'已保存总价／项目金额'" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
+                <el-table-column :label="serverDocumentReview?'拟保存总价／项目金额':'已保存总价／项目金额'" min-width="230"><template #default="{row}"><FinanceAmountCell tabs project-follows-basis :billing-basis="effectiveBillingTaxMode(row)" :reset-key="row.id" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
                 <el-table-column label="操作" min-width="100">
                   <template #default="{row}">
                     <span v-if="row.id===editor.id">当前订单</span>
@@ -395,11 +391,11 @@
             </template>
           </section>
           <p v-if="localTarget" class="finance-help">本次财务填写随项目表单一起保存。</p>
-          <WordCountDeadlineHint v-if="editorVisible && (editor.pricingMode!=='fixed' || editor.rootId)"
+          <FinancePriceTotalPanel :reset-key="`${editor.id}:${editorVisible}`"><template #unit>          <WordCountDeadlineHint v-if="editorVisible && (editor.pricingMode!=='fixed' || editor.rootId)"
             kind="unit_price" :history-only="editor.pricingMode==='fixed' && editor.id===editor.rootId" :project-id="editor.rootId"
             :matrix="localPaymentParent?.wordCountMatrix || editor.wordCountMatrix"
             :received-at="localPaymentParent?.customerReceptionTime" :manager-id="localPaymentParent?.clientManagerId" :revision="editor.prices" />
-          <section v-if="!editor.priceAggregate && !editor.fixedPricingFrom" class="finance-pricing-region">
+          <template v-if="!editor.priceAggregate && !editor.fixedPricingFrom">
           <CustomerTranslationPriceEditor :section-prefix="regionPrefix" compact-actions hide-calculation-summary v-if="editor.pricingMode!=='fixed'" v-model="editor.prices"  :project-subtypes="editor.projectSubtypes||[]" :language-pair="editor.languagePair" :matrix="editor.wordCountMatrix" :disabled="saving" :reference-prices="referencePrices"><template #before-prices="{row}"><el-form-item label="客户参考价" class="finance-reference-item"><div class="finance-reference-content"><el-button :disabled="!editor.clientId" :type="row?.referenceId?'success':undefined" :plain="!!row?.referenceId" @click="adoptReference(row)">{{hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)?'比较并选择参考价':editor.subClientId?'选择子客户参考价':row?.referenceId?'重新选择客户参考价':'选择客户参考价'}}</el-button><el-button v-if="editor.subClientId" @click="adoptReference(row, true)">选择客户参考价</el-button><small v-if="editor.subClientId">默认采用子客户匹配单价。</small><el-button v-if="row?.referenceId" link @click="stopUsingReference(row)">改用人工单价</el-button><span v-if="hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)" class="finance-reference-conflict">当前保留项目单价。可比较后选择采用客户参考价。</span></div></el-form-item></template><template #price-actions="{row}">
           <div v-if="editor.pricingMode!=='fixed'" class="finance-sync-actions">
             <el-form-item label="同步单价">
@@ -415,23 +411,21 @@
 </template></CustomerTranslationPriceEditor>
 
 
-          <section class="finance-settlement-section">
+</template><p v-else>单价按子订单汇总或随上级订单设置。</p><p v-if="editor.pricingMode==='fixed'&&!editor.priceAggregate">当前采用固定收费，在下方总价区域填写金额。</p></template><template #fees><AdditionalServicePrices v-model="editor.additionalFees" :matrix="editor.wordCountMatrix" :tax-basis="editor.billingTaxMode||editor.effectiveBillingTaxMode||'excl_tax'" :readonly="!canWrite||saving"/></template><template #total><template v-if="!editor.priceAggregate&&!editor.fixedPricingFrom">          <section class="finance-settlement-section">
             <div class="finance-settlement-heading"><h4>{{regionTitle(editor.pricingMode==='fixed'?'固定收费':'总价与说明')}}</h4><BillingTaxModeField :model-value="editor.billingTaxMode" :order="editor" :disabled="saving || !!editor.fixedPricingFrom || (editor.subClientId && editor.settlementParty==='client')" @update:model-value="changeEditorBillingTax" /></div>
             <div class="finance-settlement-row" :class="{'finance-settlement-row--fixed':editor.pricingMode==='fixed'}">
-            <FinanceAmountCell tabs project-follows-basis :excl="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('excl:')).map(item=>[item.currency,item.amount]))" :incl="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('incl:')).map(item=>[item.currency,item.amount]))" :project="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('billing:')).map(item=>[item.currency,item.amount]))"><template #default="{basis}"><div class="finance-settlement-grid" :class="{'finance-settlement-grid--fixed':editor.pricingMode==='fixed'}">
+            <FinanceAmountCell tabs project-follows-basis :billing-basis="effectiveBillingTaxMode(editor)" :reset-key="`${editor.id}:${editorVisible}`" :excl="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('excl:')).map(item=>[item.currency,item.amount]))" :incl="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('incl:')).map(item=>[item.currency,item.amount]))" :project="Object.fromEntries(paymentDraftTotals(editor,calculatedTotals).filter(item=>item.key.startsWith('billing:')).map(item=>[item.currency,item.amount]))"><template #default="{basis}"><div class="finance-settlement-grid" :class="{'finance-settlement-grid--fixed':editor.pricingMode==='fixed'}">
               <el-form-item v-if="editor.pricingMode==='fixed'" label="货币"><el-select v-model="editor.currency" :disabled="!!editor.fixedPricingFrom"><el-option v-for="currency in ['CNY','USD','HKD','EUR','GBP','JPY']" :key="currency" :value="currency" /></el-select></el-form-item>
               <el-form-item v-show="basis==='excl'" :label="projectTotalLabel('不含税')" prop="adjustedTotal" :rules="[{validator:(_rule,_value,callback)=>callback(!editor.fixedPricingFrom&&editor.pricingMode==='fixed'&&!isClearedFinanceForm(editor)&&!hasFixedFeeAmount(editor)&&editor.totalAdjustmentExcl==null&&editor.totalAdjustmentIncl==null?new Error('请填写不含税或含税固定收费'):undefined),trigger:'change'}]"><template #label><span class="finance-total-heading" :class="{'finance-total-heading--filled':hasTotalAmount('excl')}">{{projectTotalLabel('不含税')}}<small>{{editor.pricingMode==='fixed'?editor.currency:calculatedCurrency('excl')}}</small></span></template><div class="finance-total-line"><div v-if="editor.pricingMode!=='fixed'" class="finance-calculated-amount"><small>自动计算</small><ReadonlyField :class="{'finance-amount-filled':Object.keys(calculatedTotals.excl.totals).length>0}" :model-value="calculatedTotal('excl')" source="auto" /></div><div v-if="editor.pricingMode!=='fixed' && !localTarget"><small>折扣</small><OrderDiscountField v-model="editor.discountExcl" label="不含税折扣" :disabled="saving" /></div><div class="finance-adjusted-amount"><small v-if="editor.pricingMode!=='fixed'">调整后金额</small><el-input-number v-model="editor.adjustedTotal" :class="{'finance-amount-filled':editor.adjustedTotal!=null&&editor.adjustedTotal!==''}" :disabled="!!editor.fixedPricingFrom || editor.pricingMode!=='fixed' && new Set((editor.prices||[]).map(row=>row.currency)).size>1" :min="0" :precision="2" :controls="false" :placeholder="editor.pricingMode==='fixed'?'请输入不含税固定收费':'选填'" /></div></div></el-form-item>
               <el-form-item v-show="basis==='incl'" :label="projectTotalLabel('含税')"><template #label><span class="finance-total-heading" :class="{'finance-total-heading--filled':hasTotalAmount('incl')}">{{projectTotalLabel('含税')}}<small>{{editor.pricingMode==='fixed'?editor.currency:calculatedCurrency('incl')}}</small></span></template><div class="finance-total-line"><div v-if="editor.pricingMode!=='fixed'" class="finance-calculated-amount"><small>自动计算</small><ReadonlyField :class="{'finance-amount-filled':Object.keys(calculatedTotals.incl.totals).length>0}" :model-value="calculatedTotal('incl')" source="auto" /></div><div v-if="editor.pricingMode!=='fixed' && !localTarget"><small>折扣</small><OrderDiscountField v-model="editor.discountIncl" label="含税折扣" :disabled="saving" /></div><div class="finance-adjusted-amount"><small v-if="editor.pricingMode!=='fixed'">调整后金额</small><el-input-number v-model="editor.adjustedTotalInclTax" :disabled="!!editor.fixedPricingFrom" :class="{'finance-amount-filled':editor.adjustedTotalInclTax!=null&&editor.adjustedTotalInclTax!==''}" :min="0" :precision="2" :controls="false" :placeholder="editor.pricingMode==='fixed'?'请输入含税固定收费':'选填'" /></div></div></el-form-item>
+<template v-if="editor.pricingMode==='fixed'&&!localTarget"><el-form-item label="折扣"><OrderDiscountField :model-value="basis==='incl'?editor.discountIncl:editor.discountExcl" :label="basis==='incl'?'含税折扣':'不含税折扣'" :disabled="saving" @update:model-value="value=>{if(basis==='incl')editor.discountIncl=value;else editor.discountExcl=value}"/></el-form-item><el-form-item label="调整后金额"><el-input-number :model-value="basis==='incl'?editor.totalAdjustmentIncl:editor.totalAdjustmentExcl" :disabled="saving" :min="0" :precision="2" :controls="false" placeholder="采用登记金额" @update:model-value="value=>{if(basis==='incl')editor.totalAdjustmentIncl=value;else editor.totalAdjustmentExcl=value}"/></el-form-item></template>
             </div>
             </template></FinanceAmountCell><div class="finance-notes-grid"><el-form-item label="内部说明"><el-input v-model="editor.explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item><el-form-item label="客户说明"><el-input v-model="editor.customerExplanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item></div>
             </div>
-          </section>
-
-          </section>
-          <CustomerFinanceAggregateSummary v-if="!localTarget && (editor.priceAggregate || editor.pricingMode==='fixed')"
+          </section></template><CustomerFinanceAggregateSummary v-if="!localTarget && editor.priceAggregate"
             :order="editor" :disabled="saving || !canWrite"
             v-model:excl="editor.totalAdjustmentExcl" v-model:incl="editor.totalAdjustmentIncl"
-            v-model:discount-excl="editor.discountExcl" v-model:discount-incl="editor.discountIncl" />
+            v-model:discount-excl="editor.discountExcl" v-model:discount-incl="editor.discountIncl" /></template></FinancePriceTotalPanel>
           <el-alert v-if="hasSettlementTab" class="finance-pricing-region" type="info" :closable="false">
             <template v-if="settlementChild">
               在{{settlementModeLabels[editor.paymentMethod]}}模式下，子订单不直接结算，请查看母订单的
@@ -589,6 +583,8 @@
 </template>
 
 <script setup>
+import FinancePriceTotalPanel from '@/components/common/FinancePriceTotalPanel.vue'
+import FinanceSettingsDisclosure from '@/components/common/FinanceSettingsDisclosure.vue'
 import FinanceWindowManagers from '@/components/common/FinanceWindowManagers.vue'
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'

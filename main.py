@@ -517,6 +517,8 @@ app.include_router(mail_inline_images.router)
 app.include_router(project_audits.router)
 from translation_project_notes import router as translation_project_notes_router
 app.include_router(translation_project_notes_router)
+from translation_research import router as translation_research_router
+app.include_router(translation_research_router)
 from translation_simple_requirements import router as translation_simple_requirements_router
 app.include_router(translation_simple_requirements_router)
 from translation_requirement_dispatch import router as translation_requirement_dispatch_router

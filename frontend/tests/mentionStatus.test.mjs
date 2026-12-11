@@ -15,3 +15,10 @@ test('未知状态不误报离线或非班次；在线灵活班次无红字告�
  assert.equal(mentionStatusNotes(true,'flexible').warning,'')
  assert.equal(mentionStatusNotes(true,'working').unknown,'')
 })
+
+test('午休显示当班提示，不误报非当前班次；电脑离线仍独立提示',()=>{
+ assert.equal(mentionStatusNotes(true,'lunch_break').warning,'')
+ assert.equal(mentionStatusNotes(true,'lunch_break').notice,'当班 · 午休中')
+ assert.equal(mentionStatusNotes(false,'lunch_break').warning,'电脑端离线')
+ assert.equal(mentionStatusNotes(false,'lunch_break').notice,'当班 · 午休中')
+})

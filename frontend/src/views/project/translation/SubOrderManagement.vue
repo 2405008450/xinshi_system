@@ -163,7 +163,7 @@
         </el-row>
         <el-row :gutter="16">
           <el-col :span="12"><el-form-item label="文本类型"><el-input v-model="subOrderForm.fileTypeSecondary" /><OrderFieldHint :order="subOrderForm" field="fileTypeSecondary" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><div>文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-quick-input :hint-reset-key="dialogVisible" allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><div>文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
         </el-row>
         <el-row :gutter="16">
           <el-col :span="12"><el-form-item label="优先级"><el-select v-model="subOrderForm.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>

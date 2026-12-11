@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {applyTextFormat,formatText,formatRuns,rebaseTextFormat,runStyle,hasTextFormatting,documentFromRuns} from '../src/utils/chatTextFormat.js'
+import {applyTextFormat,formatText,formatRuns,rebaseTextFormat,runStyle,hasTextFormatting,documentFromRuns,messageTextFormat} from '../src/utils/chatTextFormat.js'
+import {screenshotText,screenshotValue,screenshotIds} from '../src/utils/screenshotReferences.js'
 import {discussionMessagePayload} from '../src/utils/discussionMessagePayload.js'
 
 test('普通文字、引用和截图不生成空格式字段，旧失败草稿重试也清除空格式',()=>{
@@ -34,4 +35,51 @@ test('文字编辑与插入提及时格式范围正确移动，删除后无残�
  assert.equal(formatRuns(changed).filter(r=>r.marks.length).map(r=>r.text).join(''),'重点')
  assert.equal(rebaseTextFormat(changed,'@所有人 前重点后',''),null)
  assert.deepEqual(runStyle([{type:'textColor',attrs:{color:'url(bad)'}}]),{})
+})
+
+test('截图引用整理后发送格式与最终正文一致，保留正文、附件及前后文字格式',()=>{
+ const reference='![截图](screenshot://11111111-1111-4111-8111-111111111111)'
+ const original=`重点${reference}后续`
+ const doc=applyTextFormat(original,null,0,2,'bold')
+ const content=screenshotValue(screenshotText(original),screenshotIds(original))
+ assert.notEqual(formatText(doc),content) // 原发送路径会被后端拒绝。
+ const result=messageTextFormat(content,doc)
+ assert.equal(formatText(result),content)
+ assert.equal(formatRuns(result).find(run=>run.text==='重点').marks[0].type,'bold')
+ assert.ok(content.includes(reference))
+ assert.equal(formatText(doc),original)
+})
+
+test('追加截图与旧失败讨论重试同步格式，不更改幂等编号、引用或提及',()=>{
+ const content='@同事 重点\n![截图](screenshot://11111111-1111-4111-8111-111111111111)'
+ const doc=applyTextFormat('@同事 重点',null,4,6,'textColor','#dc2626')
+ const result=discussionMessagePayload({content,contentJson:doc,clientMessageId:'same-id',replyToId:'reply',mentionedUserIds:['colleague']})
+ assert.equal(formatText(result.contentJson),content)
+ assert.equal(result.content,content)
+ assert.equal(result.clientMessageId,'same-id')
+ assert.equal(result.replyToId,'reply')
+ assert.deepEqual(result.mentionedUserIds,['colleague'])
+ assert.deepEqual(discussionMessagePayload(result),result)
+ assert.equal(messageTextFormat('',doc),null)
+ assert.equal(messageTextFormat('普通文字',null),null)
+})
+
+test('四类项目及私聊的实际发送接口均校准旧失败消息格式',async()=>{
+ const {readFileSync}=await import('node:fs')
+ const helper=new URL('../src/utils/chatTextFormat.js',import.meta.url).href
+ const source=readFileSync(new URL('../src/api/projectChat.js',import.meta.url),'utf8')
+   .replace("import api from './index'","const api={post:(url,data)=>Promise.resolve({url,...data})}")
+   .replace("'@/utils/chatTextFormat'",JSON.stringify(helper))
+ const api=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
+ const doc=applyTextFormat('重点',null,0,2,'bold')
+ const content='重点\n![截图](screenshot://11111111-1111-4111-8111-111111111111)'
+ const payload={content,contentJson:doc,clientMessageId:'same-id',replyToMessageId:'reply',attachmentIds:['file']}
+ for(const module of ['translation','interpretation','annotation','recruitment','direct']){
+   const result=await api.createProjectChatMessage('project',payload,module)
+   assert.equal(formatText(result.contentJson),content,module)
+   assert.equal(result.clientMessageId,'same-id')
+   assert.equal(result.replyToMessageId,'reply')
+   assert.deepEqual(result.attachmentIds,['file'])
+ }
+ assert.equal(formatText(payload.contentJson),'重点')
 })

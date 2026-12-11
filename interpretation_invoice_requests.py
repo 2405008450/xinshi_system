@@ -31,7 +31,10 @@ def request_storage(db,target,create=False):
 
 def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None,unit_ref=None,unit_refs=None):
     finance.permission(db,user,'project')
-    if statement_refs:
+    from business_finance import invoice_scope
+    if unit_ref or unit_refs:
+        scope={'mode':'batch','month':'','client_name':''};items=[]
+    elif statement_refs:
         from business_special_statements import invoice_items
         items=invoice_items(db,user,statement_refs)
         scope={'mode':'special_statement','month':'、'.join(dict.fromkeys(item['month'] for item in items)),'client_name':'、'.join(dict.fromkeys(item['client_name'] for item in items))}
@@ -62,7 +65,10 @@ def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None
         for ref in refs:
             unit=resolve_ref(db,user,MODULE.get(),ref)
             anchor=unit['ledger_root_ids'][0]
-            selected=next((item for item in items if item['id']==anchor),None)
+            if unit.get('invoice_scope')=='special':
+                doc=unit['special_document']
+                selected=dict(id=anchor,client_id=unit['client_id'],sub_client_id=None,revision=doc['revision'],order_no=doc['statement'].get('statement_number') or doc['name'],project_name=doc['name'],subject_key=doc['subject_key'],invoice_type='electronic_normal',month='、'.join(unit['ledger_months']),client_name=doc['statement'].get('client_name',''))
+            else:selected=next((item for item in items if item['id']==anchor),None)
             if not selected:
                 current=finance.get_invoice(UUID(anchor),db=db,user=user) if MODULE.get()=='interpretation' else invoice_scope(db,MODULE.get(),UUID(anchor))
                 selected=next((item for item in current['items'] if item['id']==anchor),None)
@@ -72,6 +78,7 @@ def preview(db,user,target,subject_key=None,project_ids=None,statement_refs=None
                     'totals':unit['ledger_amounts'],'settlement_unit':request_scope(unit,MODULE.get()),'required':True})
         if not any(str(target) in row['settlement_unit']['project_ids'] for row in transformed):raise HTTPException(422,'当前项目不属于所选结算单元')
         items=transformed
+        scope.update(month='、'.join(dict.fromkeys(item.get('month','') for item in items)),client_name='、'.join(dict.fromkeys(item.get('client_name','') for item in items)))
     for item in items:
         if not item['client_id']:raise HTTPException(422,'请先为项目关联客户')
         info=profile(db,UUID(item['client_id']),UUID(item['sub_client_id']) if item['sub_client_id'] else None)

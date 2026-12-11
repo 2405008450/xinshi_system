@@ -2,6 +2,7 @@
 from search_matching import matches_keywords, search_terms
 
 from difflib import SequenceMatcher
+from uuid import UUID
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -44,6 +45,27 @@ class LanguageAliasWrite(BaseModel):
     @classmethod
     def normalize_alias(cls, value):
         return " ".join(value.split())
+
+
+@router.delete(
+    "/{language_id}", status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_any_permission("projects:write"))],
+)
+def delete_language(
+    language_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: AppUser = Depends(get_current_user),
+):
+    """从共享可选目录移除语种；保留行、别名及历史业务引用。"""
+    language = db.query(InterpretationLanguage).filter(InterpretationLanguage.id == language_id).first()
+    if not language:
+        raise HTTPException(status_code=404, detail="语种不存在")
+    if language.is_active:
+        language.is_active = False
+        language.updated_by = current_user.id
+        # 与原语种更新接口一致，数据库会话固定为香港时区。
+        language.updated_at = func.now()
+        db.commit()
 
 
 READ_LANGUAGE_DEPENDENCY = Depends(require_any_permission(

@@ -337,8 +337,8 @@ function updateOptimisticMessage(tempId, patch) {
   messages.value = next
 }
 async function deliverOptimisticMessage(tempMessage) {
-  const payload = tempMessage.optimisticPayload
-  if (!payload) return
+  if (!tempMessage.optimisticPayload) return
+  const payload = discussionMessagePayload(tempMessage.optimisticPayload)
   const scope = outboxScope()
   const roomName = props.roomTitle || ''
   const sendingCopy = { ...tempMessage, optimisticStatus: 'sending', optimisticError: '' }

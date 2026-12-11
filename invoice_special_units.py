@@ -1,0 +1,92 @@
+"""Expose active special statements in the shared invoice settlement ledger."""
+from copy import deepcopy
+from uuid import UUID
+from fastapi import HTTPException
+
+
+def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer'):
+    if module=='translation':
+        from customer_statement_workspace import special_invoice_documents
+        return special_invoice_documents(months=None,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,
+            client_manager=None,manager_basis=manager_basis,db=db,user=user)['items']
+    import business_finance_source as sources
+    from business_special_statements import documents as read
+    token=sources.MODULE.set(module)
+    try:return read(db,user,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis)
+    finally:sources.MODULE.reset(token)
+
+
+def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=()):
+    from models import Client,SubClient,TranslationProject,TranslationSubOrder
+    result=[]
+    cached={str(row['id']):row for unit in standard for row in unit.get('audit_projects',unit.get('items',[unit]))}
+    for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis):
+        client=db.get(Client,UUID(doc['client_id']));members=[]
+        lines=doc['statement'].get('rows',[])
+        roots=[]
+        for uid in doc['project_ids']:
+            root=uid
+            if module=='translation' and not db.get(TranslationProject,UUID(uid)):
+                child=db.get(TranslationSubOrder,UUID(uid));root=str(child.parent_project_id) if child else uid
+            if root in roots:continue
+            roots.append(root)
+            line=next((line for line in lines if str(line.get('root_id') or line.get('task_id')) in (uid,root)),{})
+            entity=db.get(TranslationProject,UUID(root)) if module=='translation' else None
+            from finance_audit_presentation import project as project_fields
+            member=project_fields(cached[root]) if root in cached else {}
+            if entity:
+                child=db.get(SubClient,entity.sub_client_id) if entity.sub_client_id else None
+                if child:member.update(sub_client_name=child.client_name,sub_client_short_name=child.client_short_name)
+                member.update(order_no=entity.order_no,project_name=entity.project_name,project_status=entity.project_status,client_manager=entity.client_manager,sub_client_id=str(entity.sub_client_id) if entity.sub_client_id else None)
+            member.update(dict(id=root,client_id=doc['client_id'],client_short_name=(client.client_short_name or client.client_name) if client else '-',
+                order_no=member.get('order_no') or line.get('order_no') or doc.get('name'),project_name=member.get('project_name') or line.get('project_name') or doc.get('name'),
+                billing_month=(doc['statement'].get('months') or [doc['statement'].get('month')])[0],payment_method='special',settlement_mode='special',
+                invoice_required=doc['invoice_required'],statement_required=True))
+            members.append(member)
+        result.append(dict(id=('special-statement:'+doc['board_id']) if module=='translation' else doc['board_id'],client_id=doc['client_id'],ledger_kind='statement',
+            ledger_label=doc['statement'].get('statement_number') or doc['name'],ledger_board_id=doc['board_id'],ledger_root_ids=roots,
+            ledger_amounts=doc['totals'],ledger_pending=bool(doc['statement'].get('pending')),ledger_months=doc['statement'].get('months') or [doc['statement'].get('month')],
+            audit_projects=members,invoice_required=doc['invoice_required'],invoice_scope='special',special_document=doc))
+    from client_primary_managers import attach_finance_manager_roles
+    attach_finance_manager_roles(db,[member for unit in result for member in unit['audit_projects']])
+    return result
+
+
+def normalized(invoice):
+    return {**deepcopy(invoice or {}),'invoice_status':(invoice or {}).get('invoice_status') or (invoice or {}).get('status','unissued')}
+
+
+def mirror(db,user,module,unit,invoice,payload):
+    """Persist into the original statement, preserving all file cycles and invoice history."""
+    if unit.get('invoice_scope')!='special':return
+    board_id=unit['special_document']['board_id']
+    if module=='translation':
+        board=next((row for row in payload.get('boards',[]) if row['id']==board_id and row.get('status')!='void'),None)
+        if not board:raise HTTPException(409,'特殊结算单已变化，请重新加载')
+        board['invoice']={**invoice,'status':invoice['invoice_status']}
+    else:
+        from interpretation_customer_finance import InterpretationCustomerFinance,InterpretationCustomerFinanceHistory
+        from annotation_progress_time import business_now
+        storage=db.query(InterpretationCustomerFinance).filter_by(client_id=UUID(unit['client_id'])).with_for_update().populate_existing().one()
+        before=deepcopy(storage.payload);after=deepcopy(before);ws=after['_oral_workspace']
+        board=next((row for row in ws['boards'] if row['id']==board_id and row.get('status')=='active'),None)
+        if not board:raise HTTPException(409,'特殊结算单已变化，请重新加载')
+        board['invoice']={**invoice,'status':invoice['invoice_status']};ws['revision']+=1
+        storage.payload=after;storage.revision+=1
+        db.add(InterpretationCustomerFinanceHistory(finance_id=storage.id,revision=storage.revision,actor_id=user.id,
+            actor_name=user.full_name or user.username,before=before,after=after,created_at=business_now()))
+
+
+def write_board_invoice(db,board,data,user):
+    from invoice_lifecycle_state import write_invoice
+    from annotation_progress_time import business_now
+    value=write_invoice(normalized(board.get('invoice')),{'invoice_status':data['status'],'proofs':data.get('proofs','')},user,business_now())
+    value.update(status=value['invoice_status'],subject_key=data.get('subject_key'),actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
+    board['invoice']=value
+
+
+def scope_for_document(db,module,client_id,board_id):
+    from invoice_settlement_units import request_scope
+    selected=next((unit for unit in units(db,None,module,client_id=UUID(str(client_id))) if unit['ledger_board_id']==str(board_id)),None)
+    if selected is None:raise HTTPException(409,'特殊结算单已变化，请重新加载')
+    return request_scope(selected,module)

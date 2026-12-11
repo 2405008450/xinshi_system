@@ -2,7 +2,7 @@
   <el-card class="common-page-card compact-list-card" :class="{'translation-editor-only':props.editorOnly, 'viewport-list-card':!props.editorOnly && !props.embedded}">
     <template v-if="!arrangementMode && !props.editorOnly" #header>
       <div class="card-header">
-        <span>{{ arrangementMode ? '项目安排' : '笔译项目管理' }}</span>
+        <span>{{ props.research ? '非中英项目研究' : arrangementMode ? '项目安排' : '笔译项目管理' }}</span>
         <div v-if="!arrangementMode" class="header-actions">
           <el-button
             :type="defaultExpandSubOrders ? 'primary' : 'default'"
@@ -14,7 +14,7 @@
           <el-button v-if="!deleteMode" @click="subClientQueryVisible = true">子客户查询</el-button>
           <el-button v-if="!deleteMode" @click="statisticsVisible=true">数据统计</el-button>
           <ProjectExportMenu v-if="!deleteMode" module="translation" :build-filters="buildFilterParams" :sort="sortMode" />
-          <TableColumnSettings settings-key="translation-projects"
+          <TableColumnSettings :settings-key="props.research ? 'translation-research' : 'translation-projects'"
             v-model="visibleColumnKeys"
             v-model:secondary-model-value="visibleSubOrderColumnKeys"
             title="笔译项目字段"
@@ -28,7 +28,7 @@
             @reset-secondary="resetSubOrderColumns"
           />
           <BatchDeleteToolbar
-            v-if="canWriteProjects"
+            v-if="canWriteProjects && !props.research"
             :active="deleteMode"
             :selected-count="selectedRows.length"
             :loading="deleting"
@@ -36,7 +36,7 @@
             @exit="exitDeleteMode"
             @confirm="confirmBatchDelete"
           ><template #management-actions><el-button :disabled="deleting" @click="orderDeletionHistoryVisible=true">订单删除记录</el-button></template></BatchDeleteToolbar>
-          <el-button v-if="canWriteProjects && !deleteMode" type="primary" :loading="preparingNewProject" @click="handleAdd">新增项目</el-button>
+          <el-button v-if="canWriteProjects && !deleteMode && !props.research" type="primary" :loading="preparingNewProject" @click="handleAdd">新增项目</el-button>
         </div>
       </div>
     </template>
@@ -71,6 +71,8 @@
       </el-form-item>
     </AppForm>
 
+    <p v-if="props.research" class="research-scope-hint">自动显示含非中英方向的项目（包括子订单）。中译英、英译中方向排除；多方向项目含任一其他方向即纳入。</p>
+
     <div class="list-table-region" :class="{'viewport-list-table':!props.embedded}">
     <span v-if="listRefreshing" role="status">更新中…</span>
     <ProjectArrangementTable v-if="arrangementMode" :projects="tableData" :columns="visibleArrangementColumns" :people="arrangementPeople" :can-write="canWriteProjects && !deleteMode" :loading="loading" :offset="(pagination.page-1)*pagination.limit" :format-returns="formatTranslatorReturnTimes" :status-label="getStatusLabel" @changed="fetchData()">
@@ -90,7 +92,7 @@
       @selection-change="handleDeleteSelectionChange"
       @row-contextmenu="openArrangementHistory"
     >
-<OrderedTableColumns settings-key="translation-projects">
+<OrderedTableColumns :settings-key="props.research ? 'translation-research' : 'translation-projects'">
       <el-table-column v-if="deleteMode" type="selection" width="48" fixed="left" />
       <el-table-column
         type="expand"
@@ -251,6 +253,9 @@
         <template #header><TranslationProjectColumnHeader :column="column" :context="projectFieldContext" /></template>
         <template #default="{ row }"><TranslationProjectFieldCell :row="row" :column="column" :context="projectFieldContext" /></template>
       </el-table-column>
+      <el-table-column v-if="props.research" label="情况分析" width="120" fixed="right" align="center">
+        <template #default="{ row }"><el-button link type="primary" @click="researchProject=row">情况分析</el-button></template>
+      </el-table-column>
       <el-table-column v-if="!deleteMode" label="操作" :width="PROJECT_LIST_COLUMN_WIDTHS.actions" fixed="right" align="center">
         <template #default="{ row }">
           <ProjectListRowActions
@@ -291,7 +296,6 @@
       v-model="dialogVisible"
       class="project-editor-dialog"
       :data-auto-draft="form.id ? undefined : 'off'"
-      :default-maximized="!form.id"
       append-to-body
       :z-index="props.editorZIndex"
       width="min(1160px, calc(100vw - 32px))"
@@ -425,7 +429,7 @@
                     </el-col>
                     <el-col :xs="24" :md="12">
                       <el-form-item label="翻译方向" prop="languagePair" data-field-key="languagePair">
-                        <div class="language-pair-history-row"><LanguagePairSelect v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。项目子类型中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
+                        <div class="language-pair-history-row"><LanguagePairSelect allow-quick-input v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。项目子类型中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
                       <OrderFieldHint :order="form" field="languagePair" /></el-form-item>
                     </el-col>
                   </el-row>
@@ -871,7 +875,7 @@
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="文本类型"><el-input v-model="subOrderForm.fileTypeSecondary" /><OrderFieldHint :order="subOrderForm" field="fileTypeSecondary" /></el-form-item></el-col>
-                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
+                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-quick-input :hint-reset-key="subOrderDialogVisible" allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="优先级"><el-select v-model="subOrderForm.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
@@ -974,6 +978,7 @@
     <ConsultationWorkReportDialog v-if="pendingProjectReportId && !submitLoading" :key="pendingProjectReportId" :translation-project-id="pendingProjectReportId" @saved="onProjectReportSaved" />
   </el-card>
   <TranslationAiSyncDialog v-model="aiSyncVisible" :project-id="aiSyncProjectId" :can-write="canWriteProjects" @changed="fetchData" />
+  <TranslationResearchDialog :project="researchProject" :can-write="canWriteProjects" @close="researchProject=null" />
 </template>
 
 <script setup>
@@ -1034,18 +1039,20 @@ import TranslationAiSyncPanel from './components/TranslationAiSyncPanel.vue'
 import TranslationProjectColumnHeader from './components/TranslationProjectColumnHeader.vue'
 import ArrangementFilterToolbar from './components/ArrangementFilterToolbar.vue'
 import {DEFAULT_ARRANGEMENT_EXCLUSIONS,withArrangementExclusions} from '@/utils/arrangementFilters'
-const props=defineProps({embedded:Boolean,myProjects:Boolean,arrangement:Boolean,editorOnly:Boolean,editorProjectId:String,editorOrderNo:String,editorZIndex:Number})
+const props=defineProps({embedded:Boolean,myProjects:Boolean,arrangement:Boolean,research:Boolean,editorOnly:Boolean,editorProjectId:String,editorOrderNo:String,editorZIndex:Number})
 const emit=defineEmits(['editor-closed'])
 import { managedProjectFilters } from "@/utils/managedProjectFilters"
 import { matchesSearchFields } from '@/utils/searchMatching'
 
 import { translationProjectDetailItems, translationSubOrderDetailItems, formatAssignedTranslators, formatTranslatorReturnTimes, formatTranslatorCompletionRemarks } from '@/utils/translationProjectDetail'
 import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
+import TranslationResearchDialog from './components/TranslationResearchDialog.vue'
+const researchProject=ref(null)
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 const arrangementMode = computed(() => props.arrangement)
 const arrangementPeople = ref([])
 const excludedArrangementStatuses=ref(props.arrangement?[...DEFAULT_ARRANGEMENT_EXCLUSIONS]:[])
-useFilterSession("views/project/translation/ProjectDetails.vue", { excludedArrangementStatuses })
+useFilterSession(props.research ? "translation-research" : "views/project/translation/ProjectDetails.vue", { excludedArrangementStatuses })
 
 import ProjectStatusExclusionControl from './components/ProjectStatusExclusionControl.vue'
 const arrangementHistoryVisible=ref(false),arrangementHistoryProject=ref(null)
@@ -1363,7 +1370,7 @@ function syncPagination(page, total) {
   pagination.total = total
   nextTick(() => { if (version === paginationSyncVersion) syncingPagination = false })
 }
-useFilterSession("views/project/translation/ProjectDetails.vue", { pagination })
+useFilterSession(props.research ? "translation-research" : "views/project/translation/ProjectDetails.vue", { pagination })
 
 const DEFAULT_SORT_MODE = DEFAULT_TRANSLATION_PROJECT_SORT
 const sortMode = ref(DEFAULT_SORT_MODE)
@@ -1427,7 +1434,7 @@ const translationFilterFields = [
   { key: 'customerRequirementProfessional', label: '客户专业要求', type: 'text' },
   { key: 'customerRequirementSpecial', label: '客户特殊要求', type: 'text' },
   { key: 'remarks', label: '备注', type: 'text' },
-  { key: 'languagePair', label: '翻译方向', type: 'text', placeholder: '输入翻译方向或校对', quickOptions: [{ label: '校对', value: '校对' }] },
+  { key: 'languagePair', label: '翻译方向', type: 'text', autocomplete: 'language-pair', headerWidth: 420, placeholder: '输入中英、中译英等简称，选择方向' },
   { key: 'priority', label: '优先级', type: 'select', options: priorityOptions },
   { key: 'wordCountDimension', apiKey: 'word_count_dimension', label: '工作量统计口径', type: 'select', options: [{value:'company',label:'我司统计'},{value:'customer',label:'客户统计'},{value:'preliminary',label:'预统计（不用以计算费用）'},{value:'translator_estimate',label:'译员预估'}] },
   { key: 'wordCountMetricType', apiKey: 'word_count_metric_type', label: '工作量统计指标', type: 'select', options: [{value:'words',label:'字数'},{value:'characters_no_spaces',label:'字符数（不计空格）'},{value:'cjk_chars_korean_words',label:'中文字符和朝鲜语单词'},{value:'foreign_words',label:'外文字数'},{value:'documents',label:'份数'},{value:'pages',label:'页数'}] },
@@ -1447,7 +1454,7 @@ const translationFilterFields = [
   { key: 'updatedAt', label: '更新时间', type: 'date-range', wide: true },
 ]
 Object.assign(searchForm, createFilterModel(translationFilterFields), { keyword: '' })
-useFilterSession("views/project/translation/ProjectDetails.vue", { searchForm })
+useFilterSession(props.research ? "translation-research" : "views/project/translation/ProjectDetails.vue", { searchForm })
 
 const translationAdvancedFilterFields = translationFilterFields.filter((item) => item.key !== 'projectStatus')
 const advancedFilterCount = computed(() => countActiveFilters(searchForm, translationAdvancedFilterFields))
@@ -1546,10 +1553,11 @@ const previousTranslationDisplayKeys = previousTranslationDefaultColumnKeys
   .map((key) => key === 'projectName' ? 'sourceFileName' : key)
 const previousTranslationFullDefaultKeys=[...previousTranslationDisplayKeys,'assignedTranslators']
 const translationDefaultColumnKeys=[...previousTranslationFullDefaultKeys,'statementRequired']
+const researchDefaultColumnKeys=['orderNo','clientShortName','sourceFileName','serviceContent','projectManagerName','projectStatus','languagePair','wordCountMatrix','assignedTranslators']
 const { selectedKeys: visibleColumnKeys, isVisible: isColumnVisible, reset: resetColumns } = useTableColumns(
-  'translation-details-v4',
+  props.research ? 'translation-research-v1' : 'translation-details-v4',
   tableColumns,
-  translationDefaultColumnKeys,
+  props.research ? researchDefaultColumnKeys : translationDefaultColumnKeys,
   {
     keyAliases: { projectName: 'sourceFileName' },
     legacyDefaultKeys: [previousTranslationFullDefaultKeys,previousTranslationDisplayKeys,legacyTranslationDefaultColumnKeys, legacyTranslationDefaultColumnKeysWithReturnTime, previousTranslationDefaultColumnKeys],
@@ -1997,8 +2005,9 @@ const assignReactive = (target, defaultsFactory, values = {}) => {
 }
 const buildFilterParams = () => ({
   keyword: searchForm.keyword.trim() || undefined,
-  field_filters: managedProjectFilters(withArrangementExclusions(serializeFieldFilters(searchForm, translationFilterFields),excludedArrangementStatuses.value), props.myProjects, localStorage.getItem('user_id')),
+  field_filters: researchFilters(managedProjectFilters(withArrangementExclusions(serializeFieldFilters(searchForm, translationFilterFields),excludedArrangementStatuses.value), props.myProjects, localStorage.getItem('user_id'))),
 })
+function researchFilters(value){if(!props.research)return value;return JSON.stringify({...JSON.parse(value||'{}'),non_zh_en_research:{op:'eq',value:true}})}
 let searchTimer = null
 let requestController = null
 let requestSequence = 0

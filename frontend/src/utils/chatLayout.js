@@ -53,3 +53,9 @@ export function chatTimestampIndexes(messages, interval = 10 * 60000) {
   })
   return indexes
 }
+
+// Only the generated emergency-notice prefix (including its legacy marker) changes the session avatar.
+export function isUrgentProjectNotice(session){
+  const preview=String(session?.lastMessage?.preview||'')
+  return /^\s*(?:\*\*急\*\*|[（(]紧急[）)]\s*项目预告知(?:[：:\s]|$))/.test(preview)
+}

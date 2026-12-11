@@ -17,6 +17,14 @@ Module=Literal['translation','interpretation','annotation','recruitment']
 
 
 def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None):
+    from invoice_special_units import units as special_units
+    standard=standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id)
+    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard)
+    boards={unit['ledger_board_id'] for unit in special}
+    return [unit for unit in standard if unit.get('ledger_board_id') not in boards and unit.get('mode')!='special' and unit.get('payment_method')!='special' and unit.get('settlement_mode')!='special']+special
+
+
+def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None):
     if module!='translation':
         from business_finance import ledger as read
         return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,db=db,user=user)['audit_units']
@@ -55,9 +63,14 @@ def present(db,module,units,owners=None):
                 'proofs':'\n'.join(dict.fromkeys(row.get('invoice_proofs') or (row.get('payload') or {}).get('invoice',{}).get('proofs','') for row in members if row.get('invoice_proofs') or (row.get('payload') or {}).get('invoice',{}).get('proofs'))),
                 'customer_sent':all(row.get('invoice_customer_sent',False) for row in members)}
         unit['unit_invoice']=deepcopy(saved or legacy)
-        if saved:
-            unit.update(invoice_status=saved.get('invoice_status','unissued'),invoice_proofs=saved.get('proofs',''),invoice_customer_sent=bool(saved.get('customer_sent')))
-        project_events=[event for uid in unit.get('ledger_root_ids',[]) for event in ((owner.payload or {}).get('_invoice_project_events',{}).get(module+':'+str(uid),[]) if owner else [])]
+        if unit.get('invoice_scope')=='special':
+            from invoice_special_units import normalized
+            unit['unit_invoice']=normalized(unit['special_document'].get('invoice') or saved)
+            unit['invoice_required']=unit['special_document']['invoice_required']
+        if saved or unit.get('invoice_scope')=='special':
+            effective=unit['unit_invoice']
+            unit.update(invoice_status=effective.get('invoice_status','unissued'),invoice_proofs=effective.get('proofs',''),invoice_customer_sent=bool(effective.get('customer_sent')))
+        project_events=[event for uid in ([] if unit.get('invoice_scope')=='special' else unit.get('ledger_root_ids',[])) for event in ((owner.payload or {}).get('_invoice_project_events',{}).get(module+':'+str(uid),[]) if owner else [])]
         events={event['id']:event for event in [*unit['unit_invoice'].get('events',[]),*project_events]}
         if events:unit['unit_invoice']['events']=sorted(events.values(),key=lambda event:(event.get('at',''),event['id']))
         unit['invoice_version']=version(unit,unit['unit_invoice'])
@@ -103,16 +116,18 @@ def save_unit(db,user,module,client_id,data,*,commit=True):
     from invoice_lifecycle_state import write_invoice
     invoice=write_invoice(unit['unit_invoice'],data.model_dump(exclude={'version','unit_id'}),user,business_now())
     invoice.update(project_ids=unit['ledger_root_ids'],
-             unit_id=data.unit_id,label=unit.get('ledger_label'),amounts=unit.get('ledger_amounts'),
+             unit_id=data.unit_id,invoice_scope=unit.get('invoice_scope','standard'),label=unit.get('ledger_label'),amounts=unit.get('ledger_amounts'),
              actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
     after.setdefault('_financial_invoice_units',{})[storage_key(module,unit)]=invoice
+    from invoice_special_units import mirror
+    mirror(db,user,module,unit,invoice,after)
     owner.payload=after;owner.revision+=1;owner.updated_by=user.id;owner.updated_at=business_now()
     db.add(StatementWorkspaceHistory(client_id=client_id,revision=owner.revision,actor_id=user.id,
            actor_name=user.full_name or user.username,action='save_settlement_invoice',changes={'module':module,'unit_id':data.unit_id},before=before,after=after))
     sync_project_statuses(db,module,unit,after,user)
     if commit:db.commit()
     else:db.flush()
-    return present(db,module,[unit])[0]
+    return next(row for row in present(db,module,ledger(db,user,module,client_id=client_id)) if row['id']==unit['id'])
 
 
 class UnitRef(BaseModel):
@@ -130,7 +145,7 @@ def resolve_ref(db,user,module,ref):
 def request_scope(unit,module):
     return {'module':module,'client_id':unit['client_id'],'unit_id':str(unit['id']),
             'project_ids':unit['ledger_root_ids'],'amounts':unit.get('ledger_amounts',{}),
-            'label':unit.get('ledger_label') or unit.get('project_name')}
+            'label':unit.get('ledger_label') or unit.get('project_name'),'invoice_scope':unit.get('invoice_scope','standard')}
 
 
 def match_request_history(module,units,requests):
@@ -145,7 +160,9 @@ def match_request_history(module,units,requests):
             scopes=[row['settlement_unit'] for row in projects if row.get('settlement_unit')]
             matches=any(scope.get('module')==module and str(scope.get('unit_id'))==str(unit['id'])
                         and str(scope.get('client_id'))==str(unit['client_id']) for scope in scopes)
-            if not scopes:
+            if unit.get('invoice_scope')=='special':
+                matches=matches or any(str(row.get('board_id') or row.get('statement_board_id'))==unit['special_document']['board_id'] for row in projects) or any(str(ref.get('board_id'))==unit['special_document']['board_id'] and (not ref.get('client_id') or str(ref['client_id'])==str(unit['client_id'])) for ref in snapshot.get('submission',{}).get('statement_refs',[]))
+            if not scopes and unit.get('invoice_scope')!='special':
                 special=snapshot.get('settlement_scope')=='special' or snapshot.get('mode') in ('special','special_statement')
                 matches=not special and any(str(row.get('anchor_id') or row.get('project_id') or row.get('id')) in roots for row in projects)
             if matches:
@@ -179,10 +196,11 @@ def attach_request_history(db,module,units):
 def sync_project_statuses(db,module,unit,payload,user):
     """Mirror effective status for project-level forms; split units aggregate, never last-write-win."""
     from invoice_lifecycle_state import status_base,is_issued
+    if unit.get('invoice_scope')=='special':return
     invoices=list((payload.get('_financial_invoice_units') or {}).values())
     for uid in unit.get('ledger_root_ids',[]):
         related=[value for key,value in (payload.get('_financial_invoice_units') or {}).items()
-                 if key.startswith(module+':') and str(uid) in value.get('project_ids',[])]
+                 if key.startswith(module+':') and value.get('invoice_scope')!='special' and str(uid) in value.get('project_ids',[])]
         states=[value.get('invoice_status','unissued') for value in related]
         if not states:continue
         state=states[0] if len(set(states))==1 else 'partial' if any(is_issued(value) for value in states) else 'closed_mixed' if all(status_base(value) in ('voided','red_credited') for value in states) else 'unissued'
@@ -228,9 +246,11 @@ def store_lifecycle(db,user,module,unit,invoice,*,request=None):
     if owner is None:
         owner=StatementWorkspace(client_id=client_id,payload=empty_payload(),revision=0);db.add(owner);db.flush()
     before=deepcopy(owner.payload);after=deepcopy(before)
-    invoice.update(project_ids=unit['ledger_root_ids'],unit_id=str(unit['id']),label=unit.get('ledger_label'),amounts=unit.get('ledger_amounts'))
+    invoice.update(project_ids=unit['ledger_root_ids'],unit_id=str(unit['id']),invoice_scope=unit.get('invoice_scope','standard'),label=unit.get('ledger_label'),amounts=unit.get('ledger_amounts'))
     after.setdefault('_financial_invoice_units',{})[storage_key(module,unit)]=invoice
     if request:after.setdefault('_invoice_adjustment_requests',{})[request['id']]=request
+    from invoice_special_units import mirror
+    mirror(db,user,module,unit,invoice,after)
     owner.payload=after;owner.revision+=1;owner.updated_by=user.id;owner.updated_at=business_now()
     db.add(StatementWorkspaceHistory(client_id=client_id,revision=owner.revision,actor_id=user.id,
         actor_name=user.full_name or user.username,action='invoice_lifecycle',changes={'module':module,'unit_id':str(unit['id'])},before=before,after=after))
@@ -260,7 +280,7 @@ def record_issue_request(db,user,projects,snapshot,request_id,module):
 def record_project_invoice_write(db,user,module,project_id,client_id,before,data):
     """Legacy project editors join the same unit history when the scope is unambiguous."""
     if not client_id:return
-    matches=[unit for unit in present(db,module,ledger(db,None,module,client_id=client_id)) if str(project_id) in unit.get('ledger_root_ids',[])]
+    matches=[unit for unit in present(db,module,ledger(db,None,module,client_id=client_id)) if unit.get('invoice_scope')!='special' and str(project_id) in unit.get('ledger_root_ids',[])]
     if not matches:return
     if len(matches)>1 or len(matches[0].get('ledger_root_ids',[]))>1:
         if any(unit['unit_invoice'].get('cycles') for unit in matches):raise HTTPException(409,'该项目涉及整份结算单元发票，请从对应结算单元的发票流程维护')

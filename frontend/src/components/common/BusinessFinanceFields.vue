@@ -3,7 +3,7 @@
     <el-tab-pane label="本订单情况" name="order">
       <div class="finance-order-config">
         <section class="finance-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="结算模式">
-          <h3 data-dialog-field-search-group-title>结算模式</h3>
+          <FinanceSettingsDisclosure title="结算模式" :reset-key="project.id">
           <ReadonlyField v-if="project.billed_by_parent" :model-value="'随母订单：'+modes[project.effective_settlement_mode||project.settlement_mode]" source="auto"/><el-radio-group v-else v-model="model.settlement.payment_method" class="finance-payment-methods" aria-label="结算模式">
             <div v-for="(label,key) in modes" :key="key" :data-dialog-field-search-label="label">
               <el-radio :value="key" :disabled="key==='sub_client'&&!project.sub_client_id">{{label}}</el-radio>
@@ -15,8 +15,8 @@
             <el-form-item label="调整后的账单月份（第二）" prop="settlement.billing_month"><ReadonlyField v-if="project.billed_by_parent" :model-value="project.billing_month||'—'" source="auto"/><el-date-picker v-else v-model="model.settlement.billing_month" type="month" value-format="YYYY-MM" /></el-form-item>
             <el-form-item v-if="model.settlement.payment_method!=='special'" label="调整后的账期（第二）" prop="settlement.period_number"><ReadonlyField v-if="project.billed_by_parent" :model-value="project.effective_period_number?'第'+project.effective_period_number+'期':'整月（不分期）'" source="auto"/><template v-else><el-input-number v-model="model.settlement.period_number" :min="1" :max="999" :precision="0" :controls="false" placeholder="留空为整月（不分期）"/><small>与财务主表、对账单项目及价格与付款共用同一账期。</small></template></el-form-item>
 </div>
-        <section class="finance-pricing-controls" data-dialog-field-search-group data-dialog-field-search-group-title="计价方式">
-          <h3 data-dialog-field-search-group-title>计价方式</h3>
+        </FinanceSettingsDisclosure>
+        <FinanceSettingsDisclosure class="finance-pricing-controls" title="计价方式" :reset-key="project.id">
           <el-radio-group :model-value="model.settlement.pricing_mode==='fixed'?'fixed':model.aggregate_children&&project.children?.length?'aggregate':'metric'" aria-label="计价方式" @update:model-value="mode=>{model.aggregate_children=mode==='aggregate';model.settlement.pricing_mode=mode==='fixed'?'fixed':'time'}"><el-radio-button value="metric">{{recruitment?'人数':'工作量'}}</el-radio-button><el-radio-button value="fixed">固定收费</el-radio-button><el-radio-button value="aggregate" :disabled="!project.children?.length">子订单汇总</el-radio-button></el-radio-group>
           <template v-if="recruitment&&model.settlement.pricing_mode!=='fixed'"><el-form-item label="单价方式" prop="salary_pricing">
             <el-radio-group v-model="model.salary_pricing" aria-label="单价方式">
@@ -26,18 +26,17 @@
           </el-form-item>
 
           </template><el-form-item label="项目客户报价"><ReadonlyField :model-value="recruitment&&model.salary_pricing?salaryQuote(model):sourcePrice||'未填写'" source="auto" /></el-form-item>
+        </FinanceSettingsDisclosure>
         </section>
-        </section>
-        <section class="finance-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="客户结算设置">
-          <h3 data-dialog-field-search-group-title>客户结算设置</h3>
+        <FinanceSettingsDisclosure class="finance-pricing-region" title="客户结算设置" :reset-key="project.id">
           <BusinessCustomerSettlementSettings v-model="model.settlement" :project="project" :module="module" :disabled="disabled" :actions-disabled="documentDisabled" @quotation="emit('quotation')" @statement="emit('statement')" @invoice="emit('invoice')"/>
           <div class="customer-setting-fields">
             <el-form-item label="项目状态"><ReadonlyField :model-value="getProjectStatusLabel(module,project.project_status)" source="auto" /></el-form-item>
           </div>
-        </section>
+        </FinanceSettingsDisclosure>
       </div>
 
-      <section v-if="model.settlement.pricing_mode!=='fixed'" class="finance-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="单价与人数">
+      <FinancePriceTotalPanel :reset-key="project.id"><template #unit>      <section v-if="model.settlement.pricing_mode!=='fixed'" class="finance-pricing-region" data-dialog-field-search-group data-dialog-field-search-group-title="单价与人数">
         <p class="reference-sync-warning">保存单价后自动同步客户参考价及匹配项目；{{recruitment?'人数':'工作量'}}、折扣和调整后总价保留。</p>
         <div class="region-heading"><h3 data-dialog-field-search-group-title>{{recruitment?'单价与人数':aggregating?'子订单收费明细':'单价与工作量'}}</h3><el-button v-if="!(recruitment&&model.salary_pricing&&salaryCandidates.length)" :disabled="disabled||aggregating||model.rates.length>=100" @click="addRate">新增收费明细</el-button></div>
           <template v-if="recruitment&&model.salary_pricing"><div v-if="salaryCandidates.length&&!model.rates.length" class="salary-default-terms">
@@ -58,7 +57,7 @@
             <small>薪资、货币及人数引用候选人已保存资料；仅已填实际入职日期或状态为已入职的候选人计费，每人选用月薪或年薪计费一次。点击姓名可查看和修改薪资，倍数可分别填写。</small>
           </template>
         <p v-if="recruitment&&model.salary_pricing&&salaryCandidates.length" class="finance-help">每组人数为对应候选人数量，货币与薪资引用同一份候选人资料。</p><p v-else-if="recruitment" class="finance-help">项目登记人数：{{project.headcount_min??project.headcount_max??'未填写'}}<template v-if="project.headcount_max!=null&&project.headcount_max!==project.headcount_min">～{{project.headcount_max}}</template>人，可按实际情况调整。含税与不含税分别填写；总价留空时按对应单价乘人数计算。</p>
-        <el-table v-if="aggregating" :data="project.children||[]" row-key="id" border default-expand-all><el-table-column prop="order_no" label="订单号" min-width="180"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" :disabled="documentDisabled||disabled" @click="emit('project',row)">打开订单</el-button></template></el-table-column></el-table><template v-else><p v-if="!recruitment" class="finance-help">含税与不含税分别填写；总价留空时按对应单价乘验收工作量计算。</p><section v-for="(price,index) in model.rates" :key="index" class="recruitment-rate" data-dialog-field-search-group :data-dialog-field-search-group-title="'收费明细 '+(index+1)">
+        <el-table v-if="aggregating" :data="project.children||[]" row-key="id" border default-expand-all><el-table-column prop="order_no" label="订单号" min-width="180"/><el-table-column prop="project_name" label="项目名称" min-width="220"/><el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell tabs project-follows-basis :billing-basis="row.payload?.settlement?.tax_basis" :reset-key="row.id" :excl="row.totals_excl_tax" :incl="row.totals_incl_tax" :project="row.billing_totals"/></template></el-table-column><el-table-column label="操作" width="100"><template #default="{row}"><el-button link type="primary" :disabled="documentDisabled||disabled" @click="emit('project',row)">打开订单</el-button></template></el-table-column></el-table><template v-else><p v-if="!recruitment" class="finance-help">含税与不含税分别填写；总价留空时按对应单价乘验收工作量计算。</p><section v-for="(price,index) in model.rates" :key="index" class="recruitment-rate" data-dialog-field-search-group :data-dialog-field-search-group-title="'收费明细 '+(index+1)">
           <h4 data-dialog-field-search-group-title>{{recruitment&&model.salary_pricing?salaryTitle(index)+' · ':''}}收费明细 {{index+1}}</h4>
           <div class="rate-fields">
             <el-form-item v-if="!recruitment&&project.pricing_scope_choices?.length" label="项目子类型及语种"><el-select :model-value="scopeKey(price)" @change="bindScope(price,$event)"><el-option v-for="scope in project.pricing_scope_choices" :key="scopeKey(scope)" :value="scopeKey(scope)" :label="scope.label"/></el-select></el-form-item><el-form-item v-else-if="!recruitment" label="项目子类型" :prop="`rates.${index}.project_type`"><el-select v-model="price.project_type" filterable clearable><el-option v-for="option in annotationTypes" :key="option.value" v-bind="option" /></el-select></el-form-item>
@@ -68,17 +67,17 @@
             <el-form-item label="单位"><ReadonlyField v-if="recruitment" model-value="人" source="auto" /><el-select v-else v-model="price.unit" filterable allow-create><el-option v-for="unit in units" :key="unit" :value="unit"/></el-select></el-form-item>
           </div>
           <el-form-item v-if="recruitment&&model.salary_pricing" :label="'每人费用（'+({incl_tax:'含税',excl_tax:'不含税',legacy:'税口径未确认'}[model.settlement.tax_basis])+ '）'"><ReadonlyField :model-value="salaryUnit(price,model)==null?'待填写薪资及倍数':formatFinanceUnitPrice(salaryUnit(price,model),module)" source="auto" /></el-form-item>
-          <TaxPriceFields v-else v-model="price.taxPrices" :prefix="`rates.${index}.taxPrices`" />
+          <TaxPriceFields v-else v-model="price.taxPrices" :show-totals="false" :prefix="`rates.${index}.taxPrices`" />
           <div v-if="model.settlement.tax_basis==='legacy'&&!(recruitment&&model.salary_pricing)" class="legacy-unit">
             <el-form-item label="原单价（税口径未确认）" :prop="`rates.${index}.amount`"><el-input-number v-model="price.amount" :min="0" :precision="6" :controls="false" /></el-form-item>
           </div>
           <div class="rate-actions"><el-button link type="danger" :disabled="disabled" @click="model.rates.splice(index,1)">移除明细</el-button></div>
         </section>
 
-        </template></section><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
+        </template></section><p v-if="model.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p></template><template #fees><AdditionalServicePrices v-model="model.additional_fees" v-model:workload-counts="model.workload_counts" :module="module" :rates="model.rates" :tax-basis="model.settlement.tax_basis" :readonly="disabled"/></template><template #total><section class="finance-pricing-region finance-settlement-section" data-dialog-field-search-group data-dialog-field-search-group-title="总价与说明">
           <div class="region-heading"><h3 data-dialog-field-search-group-title>总价与说明</h3><div class="billing-mode"><span>计费口径</span><el-radio-group v-model="model.settlement.tax_basis" size="small" aria-label="计费口径"><el-radio-button value="excl_tax">不含税</el-radio-button><el-radio-button value="incl_tax">含税</el-radio-button><el-radio-button v-if="model.settlement.tax_basis==='legacy'" value="legacy">税口径未确认</el-radio-button></el-radio-group></div></div>
           <div class="finance-settlement-row">
-            <FinanceAmountCell tabs project-follows-basis :excl="amounts('excl_tax')" :incl="amounts('incl_tax')" :project="amounts(model.settlement.tax_basis)"><template #default="{basis:shownBasis}"><div class="tax-totals">
+            <FinanceAmountCell tabs project-follows-basis :billing-basis="model.settlement.tax_basis" :reset-key="model" :excl="amounts('excl_tax')" :incl="amounts('incl_tax')" :project="amounts(model.settlement.tax_basis)"><template #default="{basis:shownBasis}"><FinanceSettingsDisclosure v-if="model.settlement.pricing_mode!=='fixed'&&!model.salary_pricing&&!aggregating&&model.rates.length" title="明细总价（选填）" :reset-key="project.id"><el-form-item v-for="(price,index) in model.rates" :key="index" :label="'收费明细 '+(index+1)+' · '+(shownBasis==='incl'?'含税总价':'不含税总价')" :prop="`rates.${index}.taxPrices.${shownBasis==='incl'?'totalInclTax':'totalExclTax'}`"><el-input-number v-model="price.taxPrices[shownBasis==='incl'?'totalInclTax':'totalExclTax']" :min="0" :precision="2" :controls="false" placeholder="留空按单价与数量计算"/></el-form-item></FinanceSettingsDisclosure><div class="tax-totals">
               <div v-for="currency in amountCurrencies" :key="currency" class="currency-totals">
                 <div v-for="basis in taxBases.filter(item=>item.key===shownBasis||item.key==='legacy')" :key="basis.value" class="tax-total">
                   <h4 v-if="amountCurrencies.length>1" :class="{'total-filled':amounts(basis.value)[currency]!=null}">{{basis.label}}总价 <small>{{currency}}</small></h4>
@@ -93,7 +92,7 @@
             </div>
             </template></FinanceAmountCell><div class="finance-notes-grid"><el-form-item label="内部说明" prop="explanation"><el-input v-model="model.explanation" type="textarea" :rows="3" maxlength="5000" show-word-limit /></el-form-item><el-form-item label="客户说明" prop="settlement.customer_explanation"><el-input v-model="model.settlement.customer_explanation" type="textarea" :rows="3" maxlength="5000" show-word-limit /></el-form-item><small>客户说明用于对账单备注，内部说明仅供内部查看。</small></div>
           </div>
-        </section>
+        </section></template></FinancePriceTotalPanel>
 
       <el-alert v-if="grouped" type="info" :closable="false">请在 <el-button link type="primary" @click="activeTab='merged'">{{modes[effectiveMode]}}</el-button> 查看结算情况和登记付款。</el-alert>
       <el-alert v-else-if="project.billed_by_parent" type="info" :closable="false" title="子订单随母订单登记付款，请打开母订单的价格与付款窗口。"/>
@@ -106,6 +105,9 @@
 </template>
 
 <script setup>
+import FinancePriceTotalPanel from './FinancePriceTotalPanel.vue'
+import AdditionalServicePrices from './AdditionalServicePrices.vue'
+import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import api from '@/api'
 import {ElMessage,ElMessageBox} from 'element-plus'

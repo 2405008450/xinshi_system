@@ -339,6 +339,8 @@ def get_client(db: Session, client_id: UUID) -> Optional[Client]:
         attach_contact_people(db,clients=[client])
         from client_registration_source import attach as attach_registration
         attach_registration(db, [client])
+        from client_acquisition_source import attach as attach_acquisition_source
+        attach_acquisition_source(db, client)
     return client
 
 
@@ -636,7 +638,7 @@ def create_client(
     db: Session, client: ClientCreate, idempotency_key: Optional[str] = None,
     *, actor=None,
 ) -> Client:
-    data = client.model_dump(exclude={'customer_type','contact_names','contact_people'})
+    data = client.model_dump(exclude={'customer_type','contact_names','contact_people','client_source'})
     if client.contact_people is not None:
         data.pop('manager_contact', None)
     if not getattr(db,'info',{}).get('client_contacts_visible',True):data.pop('manager_contact',None)
@@ -647,6 +649,8 @@ def create_client(
     db.flush()
     from client_registration_source import record as record_registration
     record_registration(db, db_client.id, "clients")
+    from client_acquisition_source import save_manual as save_acquisition_source
+    save_acquisition_source(db, db_client.id, client.client_source, actor.id if actor else None)
     from translation_customer_type import save_client
     save_client(db, db_client, client.customer_type)
     from client_operator import record
@@ -666,11 +670,14 @@ def update_client(db: Session, client_id: UUID, client_update: ClientUpdate, *, 
         return None
     from client_name_history import names, record
     previous_names = names(db_client)
-    update_data = client_update.model_dump(exclude_unset=True, exclude={VERSION_FIELD, 'customer_type','contact_names','contact_people'})
+    update_data = client_update.model_dump(exclude_unset=True, exclude={VERSION_FIELD, 'customer_type','contact_names','contact_people','client_source'})
     if client_update.contact_people is not None:
         update_data.pop('manager_contact', None)
     if not getattr(db,'info',{}).get('client_contacts_visible',True):update_data.pop('manager_contact',None)
     assert_fresh(db_client, client_update.expected_updated_at)
+    if 'client_source' in client_update.model_fields_set:
+        from client_acquisition_source import save_manual as save_acquisition_source
+        save_acquisition_source(db, db_client.id, client_update.client_source, actor_id)
     if 'customer_type' in client_update.model_fields_set:
         from translation_customer_type import save_client
         save_client(db, db_client, client_update.customer_type)
@@ -2030,6 +2037,9 @@ def _apply_translation_project_filters(
             query = query.filter(field <= datetime.combine(end_value, time.max))
     field_filters = field_filters or {}
     from managed_project_filters import apply_managed_filter
+    if field_filters.get('non_zh_en_research', {}).get('value') is True:
+        from translation_research import research_project_condition
+        query = query.filter(research_project_condition(query.session))
     query = apply_managed_filter(query, 'translation', field_filters)
     excluded_statuses = field_filters.get('excluded_project_status', {}).get('value') or []
     if excluded_statuses:

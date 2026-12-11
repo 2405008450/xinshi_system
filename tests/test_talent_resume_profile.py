@@ -45,6 +45,22 @@ def test_native_versions_and_legacy_summary_round_trip(resume_db):
     with pytest.raises(HTTPException) as error:save_resume_profile(db,person,payload,actor)
     assert error.value.status_code==409
 
+def test_work_willingness_saves_reads_preserves_and_clears_independently(resume_db):
+    db,person,actor=resume_db
+    payload=ResourcePersonUpdate(full_name='测试',annotation_willingness='low',resume_profile={'work_willingness':'high'})
+    save_resume_profile(db,person,payload,actor);db.flush()
+    assert read_resume_profile(db,person.id)['work_willingness']=='high'
+    assert payload.annotation_willingness=='low'
+    partial=ResourcePersonUpdate(full_name='测试',resume_profile={'revision':1,'resume_year':'2026'})
+    save_resume_profile(db,person,partial,actor);db.flush()
+    assert read_resume_profile(db,person.id)['work_willingness']=='high'
+    clear=ResourcePersonUpdate(full_name='测试',resume_profile={'revision':2,'work_willingness':None})
+    save_resume_profile(db,person,clear,actor);db.flush()
+    assert read_resume_profile(db,person.id)['work_willingness'] is None
+    for value in ['high','medium','low',None]:
+        assert TalentResumeProfileInput(work_willingness=value).work_willingness==value
+    with pytest.raises(ValidationError):TalentResumeProfileInput(work_willingness='unknown')
+
 def test_education_period_tracks_real_child_id(resume_db):
     db,person,actor=resume_db
     child=SimpleNamespace(id=uuid4());person.education_experiences=[child]

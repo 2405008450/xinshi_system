@@ -2,13 +2,13 @@
 import re
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
-from annotation_progress_time import business_now
+from annotation_progress_time import business_now,business_datetime
 
 
-def reserve(db,actor,*,prefix='IR',commit=False):
+def reserve(db,actor,*,prefix='IR',commit=False,at=None):
     from invoice_workflow import InvoiceSettings
     if prefix not in ('IR','IV','RI'):raise HTTPException(422,'需求编号类型无效')
-    day=business_now().strftime('%y%m%d');key=prefix.lower()+'-sequence:'+day
+    day=business_datetime(at or business_now()).strftime('%y%m%d');key=prefix.lower()+'-sequence:'+day
     row=db.query(InvoiceSettings).filter_by(key=key).with_for_update().first()
     if row is None:
         try:
@@ -18,7 +18,7 @@ def reserve(db,actor,*,prefix='IR',commit=False):
         row=db.query(InvoiceSettings).filter_by(key=key).with_for_update().populate_existing().one()
     row.revision+=1
     number=f'{prefix}-{day}-{row.revision:03d}'
-    db.add(InvoiceSettings(key=number,user_ids=[str(actor.id)],revision=1,updated_by=actor.id))
+    db.add(InvoiceSettings(key=number,user_ids=[str(actor.id)] if actor.id else [],revision=1,updated_by=actor.id))
     db.flush()
     if commit:db.commit()
     return number

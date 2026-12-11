@@ -398,13 +398,20 @@
         </details>
         <ClientCohortSettings :key="String(dialogVisible)+':'+form.id" v-if="form.id" :client-id="form.id" :can-write="canWrite"/>
         <el-form-item prop="contact_names" :rules="contactListRules" label-width="0px"><ClientContactNamesEditor :key="String(dialogVisible)+':'+(form.id||'new')" :model-value="peopleFor(form)" @update:model-value="rows=>setPeople(form,rows)" /></el-form-item>
-        <CustomerRegionFields :model-value="form" @update:model-value="value=>Object.assign(form,value)" />
+        <CustomerRegionFields :key="String(dialogVisible)+':'+(form.id||'new')" :model-value="form" @update:model-value="value=>Object.assign(form,value)" />
 
         <el-form-item label="备注" prop="remarks">
           <el-input v-model="form.remarks" type="textarea" :rows="3" />
         </el-form-item>
 
-        <el-divider v-if="form.id">子客户管理</el-divider>
+        <el-form-item label="客户来源" prop="client_source">
+          <ReadonlyField v-if="form.client_source_origin==='consultation'" :model-value="form.client_source" source="auto" tooltip="来自关联新咨询登记的客户来源" />
+          <el-input v-else v-model="form.client_source" maxlength="500" placeholder="新咨询未登记来源，请人工填写客户从何处得知或联系本公司" />
+        </el-form-item>
+        </AppForm>
+        </el-tab-pane>
+        <el-tab-pane label="子客户管理" name="sub-clients">
+        <el-empty v-if="!form.id" description="请先保存客户，再添加子客户" />
 
         <div v-if="form.id" style="margin-bottom: 20px; padding: 0 40px;">
           <el-button v-if="canWrite" type="success" size="small" @click="handleAddSub">添加子客户</el-button>
@@ -425,10 +432,6 @@
             </el-table-column>
           </el-table>
         </div>
-        </AppForm>
-        </el-tab-pane>
-        <el-tab-pane label="客户来源" name="sources">
-          <CustomerSourceAnalysis v-if="clientActiveTab === 'sources'" :key="form.id || 'new'" :client-id="form.id" customer-mode />
         </el-tab-pane>
         <el-tab-pane label="财务信息" name="finance">
           <CustomerFinancePanel v-if="clientActiveTab === 'finance'" :key="form.id || 'new'" :client-id="form.id" :can-write="canWrite" :initial-section="editorFinanceSection" :initial-module="editorFinanceModule" />
@@ -510,7 +513,7 @@
           </div>
         </details>
         <el-form-item prop="contact_names" :rules="subRules.contact_names" label-width="0px"><ClientContactNamesEditor :key="String(subDialogVisible)+':'+(subForm.id||'new')" entity-label="子客户" :model-value="peopleFor(subForm)" @update:model-value="rows=>setPeople(subForm,rows)" /></el-form-item>
-        <CustomerRegionFields entity-label="子客户" :model-value="subForm" @update:model-value="value=>Object.assign(subForm,value)" />
+        <CustomerRegionFields :key="String(subDialogVisible)+':'+(subForm.id||'new')" entity-label="子客户" :model-value="subForm" @update:model-value="value=>Object.assign(subForm,value)" />
         <el-form-item label="备注"><el-input v-model="subForm.remarks" type="textarea" :rows="3" /></el-form-item>
       </AppForm>
       <SubClientFinancePreferences v-if="subForm.id && subDialogVisible" :sub-client-id="subForm.id" :can-write="canWrite" />
@@ -547,7 +550,6 @@ import { CUSTOMER_TYPES as customerTypes } from '@/utils/customerTypes'
 import CustomerPrimaryManagers from '@/components/common/CustomerPrimaryManagers.vue'
 import CustomerCooperationProjects from '@/components/common/CustomerCooperationProjects.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
-import CustomerSourceAnalysis from '@/components/common/CustomerSourceAnalysis.vue'
 import CustomerFinancePanel from '@/components/common/CustomerFinancePanel.vue'
 import SubClientFinancePreferences from '@/components/common/SubClientFinancePreferences.vue'
 import CustomerTranslationRates from '@/components/common/CustomerTranslationRates.vue'
@@ -747,6 +749,8 @@ useFilterSession("views/client/Clients.vue", { pagination })
 const {deleteMode,deleting,selectedRows,enterDeleteMode,exitDeleteMode,handleDeleteSelectionChange,confirmBatchDelete}=useBatchDelete({rows:tableData,tableRef:clientTableRef,pagination,deleteRow:(row)=>clientApi.deleteClient(row.id),getLabel:(row)=>row.client_name||row.client_short_name||row.client_code,reload:()=>fetchData(),onDeleted:(row)=>{delete detailCache[row.id]},entityName:'客户'})
 
 const defaultClientForm = () => ({
+  client_source: '',
+  client_source_origin: 'manual',
   operator_name: null,
   operator_source: null,
   operator_consultation_code: null,
@@ -780,8 +784,11 @@ const { beginDraft, pauseDraft, clearDraft } = useFormDraft({
   namespace: 'client', form, createDefault: defaultClientForm, formRef,
   applyDraft: draft => {
     const { id, client_code } = form
+    const sourceOrigin=form.client_source_origin,consultationSource=form.client_source
     const contacts = Array.isArray(draft.contact_names) ? draft.contact_names : form.contact_names
     Object.assign(form, { ...defaultClientForm(), ...form, ...draft, id, client_code, contact_names: contacts })
+    form.client_source_origin=sourceOrigin
+    if(sourceOrigin==='consultation')form.client_source=consultationSource
   },
   legacyStorageKeys: [`client_form_drafts:${currentUserId || 'anonymous'}`],
 })
@@ -1086,6 +1093,8 @@ const handleEdit = async (row, subClientId) => {
     cooperation_start_date: businessDateTimeInputValue(row.cooperation_start_date||''),
     remarks: row.remarks || '',
     cooperation_info: row.cooperation_info || '',
+    client_source: row.client_source || '',
+    client_source_origin: row.client_source_origin || 'manual',
     full_address: row.full_address || '',
     detailed_address: row.detailed_address || '',
     sub_clients: row.sub_clients || [],
@@ -1106,6 +1115,8 @@ const handleSubmit = async () => {
       try {
         const submitData = { ...form, client_manager: form.contact_names[0]?.trim() || '', contact_people: peopleFor(form), manager_contact: peopleFor(form)[0]?.contact_method || '' }
         delete submitData.operator_name
+        delete submitData.client_source_origin
+        delete submitData.client_source_consultation_code
         delete submitData.operator_source
         delete submitData.operator_consultation_code
         delete submitData.id

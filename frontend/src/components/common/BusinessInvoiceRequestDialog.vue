@@ -1,7 +1,7 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" invoice-guidance class="business-invoice-request" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="开票需求／发票回执" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
-    <div class="invoice-request-number">开票需求编号：{{request?.snapshot?.request_number||requestNumber||'生成中…'}}</div><div ref="body" v-loading="busy">
+    <div class="invoice-request-number">开票需求编号：{{request?(request.snapshot?.request_number||'历史需求未编号'):(requestNumber||'生成中…')}}</div><div ref="body" v-loading="busy">
       <el-alert v-if="error" type="error" :title="error" :closable="false"><el-button link :disabled="busy" @click="load">重新加载</el-button></el-alert>
       <el-alert v-if="!loading&&!request&&blockedReason" :title="blockedReason" type="warning" :closable="false" />
       <el-empty v-if="!loading&&!error&&!preview&&!request" description="尚未加载开票资料"><el-button @click="load">加载开票资料</el-button></el-empty>

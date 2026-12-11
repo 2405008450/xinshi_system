@@ -2,7 +2,7 @@
   <DraggableFormDialog :model-value="true" :title="requestId ? '开票需求' : '发送开票需求'" append-to-body
     class="invoice-workflow-dialog" width="min(920px, calc(100vw - 32px))" top="5vh"
     :close-on-click-modal="false" :before-close="close">
-    <div class="invoice-request-number">开票需求编号：{{request?.snapshot?.request_number||requestNumber||'生成中…'}}</div><div v-loading="loading">
+    <div class="invoice-request-number">开票需求编号：{{request?(request.snapshot?.request_number||'历史需求未编号'):(requestNumber||'生成中…')}}</div><div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <template v-if="preview">
         <el-tabs v-model="issuerMode"><el-tab-pane name="one" label="一主体多客户"/><el-tab-pane name="multiple" label="多主体多客户"/></el-tabs><AppForm v-if="issuerMode==='one'" :model="form" label-position="top">

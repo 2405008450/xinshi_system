@@ -20,7 +20,7 @@
         </el-select>
       </el-form-item>
       <OrderInheritedExtras :model="selected" />
-      <el-form-item label="翻译方向" prop="languagePair"><LanguagePairSelect v-model="selected.languagePair" :single="selected.id.split('.').length>=5" :show-hint="false" /><CollapsibleHint><div class="pending-language-hint">文件订单可多选方向，拆出的子订单共用原文路径。文件夹保留原层级。</div></CollapsibleHint></el-form-item>
+      <el-form-item label="翻译方向" prop="languagePair"><LanguagePairSelect allow-quick-input :hint-reset-key="modelValue+':'+selected.id" v-model="selected.languagePair" :single="selected.id.split('.').length>=5" :show-hint="false" /><CollapsibleHint><div class="pending-language-hint">文件订单可多选方向，拆出的子订单共用原文路径。文件夹保留原层级。</div></CollapsibleHint></el-form-item>
       <el-form-item label="文本类型"><el-input v-model="selected.fileTypeSecondary" /></el-form-item>
       <el-form-item label="原文路径"><el-input v-model="selected.networkFilePath" clearable placeholder="自动填写“同上一级订单”，可单独修改" /></el-form-item>
       <el-form-item label="客户交稿时间"><el-date-picker v-model="selected.customerDeadlineTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" /></el-form-item>

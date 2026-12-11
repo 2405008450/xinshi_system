@@ -24,7 +24,7 @@
       </section>
     </template>
     <DraggableFormDialog v-if="child" model-value title="子客户 · 销售经理／客户经理" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="child=null;load()"><CustomerPrimaryManagers :client-id="clientId" :sub-client-id="child.owner_id" :can-write="canWrite" @saved="load"/><template #footer><el-button @click="child=null;load()">关闭</el-button></template></DraggableFormDialog>
-    <DraggableFormDialog v-model="editing" :title="actions[draft.action]" width="min(1050px, calc(100vw - 32px))" top="5vh" class="primary-manager-edit-dialog" append-to-body :close-on-click-modal="false" :before-close="beforeClose">
+    <DraggableFormDialog v-model="editing" :title="actions[draft.action]" help-scope="local" width="min(1050px, calc(100vw - 32px))" top="5vh" class="primary-manager-edit-dialog" append-to-body :close-on-click-modal="false" :before-close="beforeClose">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldKeyword" :title="actions[draft.action]" :fetch-suggestions="suggestions" @select="locateField" @clear="clearField"/></template>
       <div ref="editBody"><AppForm ref="editForm" :model="draft" label-position="top" data-auto-draft="off" :disabled="saving">
         <el-form-item v-if="draft.action==='adjust'" label="主负责客户经理（可多选）" prop="manager_ids" :rules="[{required:true,type:'array',min:1,message:'请选择主负责人',trigger:'change'}]"><el-select v-model="draft.manager_ids" multiple filterable style="width:100%"><el-option v-for="person in data?.people||[]" :key="person.id" :value="person.id" :label="person.name+'（'+person.username+'）'"/></el-select></el-form-item>

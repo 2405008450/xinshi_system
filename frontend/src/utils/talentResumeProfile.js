@@ -8,7 +8,7 @@ export const educationDegreeOptions = [
 ].map(([value,label])=>({value,label}))
 export const newExperience = () => ({id:createUuid(),period:'',organization:'',position:'',workload:'',description:'',degree:null,graduationYear:null})
 export const newEducation = () => ({id:null,_key:createUuid(),educationLevel:null,period:'',institution:'',major:'',remarks:'',institutionCategory:'',majorCategory:'',graduationYear:null,minorMajor:'',degreeName:'',sortOrder:0})
-export const emptyResumeProfile = () => ({...emptyResumeSupplements(),professionalDomains:[],revision:0,resumeYear:'',internships:[],annotation:[],interpretation:[],translation:[],other:[],catTools:[],educationPeriods:{},versions:{}})
+export const emptyResumeProfile = () => ({...emptyResumeSupplements(),professionalDomains:[],revision:0,workWillingness:null,resumeYear:'',internships:[],annotation:[],interpretation:[],translation:[],other:[],catTools:[],educationPeriods:{},versions:{}})
 const workFields={annotation:'annotationExperience',interpretation:'interpretationExperience',translation:'translationExperience',other:'otherExperience'}
 export function resumeProfileForm(value,legacy={}){
   const result={...emptyResumeProfile(),...(value||{}),professionalDomains:professionalDomains(value||{},legacy.writtenProfile)}

@@ -21,7 +21,7 @@
         <AppForm v-if="draft&&!loading&&!historyOnly" ref="form" :model="draft" label-position="top" :disabled="saving||!canWrite||!context.ready"><el-tabs v-model="settlementTab" aria-label="订单结算信息" :before-leave="leaveSettlementTab"><el-tab-pane :label="scope==='project'?'本订单情况':'客户参考价'" name="order">
           <div v-if="scope==='project'" class="interpretation-order-config">
             <section class="finance-region interpretation-settlement-region" data-dialog-field-search-group data-dialog-field-search-group-title="结算模式">
-              <h3>结算模式</h3>
+              <FinanceSettingsDisclosure title="结算模式" :reset-key="`${targetId}:${visible}`">
               <el-form-item prop="settlement.payment_method" data-dialog-field-search-label="结算模式" :rules="[{validator:validateSettlement,trigger:'change'}]">
                 <el-radio-group v-model="draft.settlement.payment_method" aria-label="结算模式" class="interpretation-settlement-options">
                   <div v-for="(label,mode) in settlementModeLabels" :key="mode">
@@ -33,8 +33,8 @@
                           <ProjectBillingPeriods :value="context" module="interpretation"/>
               <el-form-item label="账单月份"><div class="interpretation-billing-period"><ReadonlyField :model-value="[draft.settlement.billing_month||context.billing_month||'保存后自动生成',draft.settlement.period_number?'第'+draft.settlement.period_number+'期':'整月（不分期）'].join(' · ')" source="auto" /><el-button :disabled="!settingsWritable||!targetId" @click="billingPeriodVisible=true">调整账期</el-button></div></el-form-item>
               <small v-if="!settingsWritable&&canWrite">请先保存当前收费修改，再调整共享设置或账期。</small>
-            <section class="finance-pricing-controls" data-dialog-field-search-group data-dialog-field-search-group-title="计价方式">
-              <h3>计价方式</h3>
+            </FinanceSettingsDisclosure>
+            <FinanceSettingsDisclosure class="finance-pricing-controls" title="计价方式" :reset-key="`${targetId}:${visible}`">
               <el-form-item data-dialog-field-search-label="计价方式">
                 <el-radio-group :model-value="draft.settlement.pricing_mode" :disabled="pricingModeSwitching" aria-label="计价方式" @update:model-value="changePricingMode">
                   <el-radio-button value="time">工作量</el-radio-button>
@@ -48,27 +48,21 @@
               <el-button @click="save(true)">保存并同步单价至客户信息…</el-button>
             </el-form-item>
           </div>
-            </section>
+            </FinanceSettingsDisclosure>
             </section>
 
-            <section class="finance-region interpretation-document-region" data-dialog-field-search-group data-dialog-field-search-group-title="客户结算设置">
-              <h3>客户结算设置</h3>
+            <FinanceSettingsDisclosure class="finance-region interpretation-document-region" title="客户结算设置" :reset-key="`${targetId}:${visible}`">
               <FinanceSubjectSelect v-if="scope==='project'" v-model="draft.settlement.statement_subject_key" :special="draft.settlement.payment_method==='special'" /><TranslationDocumentRequirements module="interpretation" :model-value="documentModel" editable-invoice @update:model-value="updateDocuments" @customer-settings="customerSettingsVisible=true" @quotation="quotationVisible=true" @statement="statementVisible=true" @invoice="invoiceVisible=true" />
-              <SubClientFinancePreferences v-if="context.sub_client_id&&targetId" module="interpretation" :sub-client-id="context.sub_client_id" :month="draft.settlement.billing_month||context.billing_month" :period="draft.settlement.period_number" :can-write="settingsWritable">
+              <SubClientFinancePreferences default-collapsed :reset-key="`${targetId}:${visible}`" v-if="context.sub_client_id&&targetId" module="interpretation" :sub-client-id="context.sub_client_id" :month="draft.settlement.billing_month||context.billing_month" :period="draft.settlement.period_number" :can-write="settingsWritable">
                 <template #document-action="{kind}"><el-button v-if="kind==='quotation'&&draft.settlement.quotation_required" link @click="quotationVisible=true">打开报价单</el-button><el-button v-if="kind==='statement'&&draft.settlement.statement_required" link @click="statementVisible=true">打开对账单</el-button><el-button v-if="kind==='invoice'&&documentModel.invoiceRequired" link @click="invoiceVisible=true">开具</el-button></template>
                 <template #settings-link><el-button link @click="customerSettingsVisible=true">客户管理 · 子客户结算设置</el-button><small>修改后自动同步</small></template>
               </SubClientFinancePreferences>
 
-            </section>
+            </FinanceSettingsDisclosure>
           </div>
-          <InterpretationFinanceFields v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" :reference-only="scope==='client'" :compact="scope==='project'" :hide-totals="scope==='project'">
-            <template v-if="scope==='project'" #notes>
-              <el-form-item label="内部说明"><el-input v-model="draft.explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item>
-              <el-form-item label="客户说明"><el-input v-model="draft.settlement.customer_explanation" type="textarea" :rows="2" maxlength="5000" show-word-limit /></el-form-item>
-            </template>
-          </InterpretationFinanceFields>
+          <FinancePriceTotalPanel v-if="scope==='project'" :reset-key="`${targetId}:${visible}`"><template #unit><p v-if="draft.settlement.pricing_mode==='fixed'">当前采用固定收费，在下方总价区域填写金额。</p><InterpretationFinanceFields v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" compact hide-totals/></template><template #fees><AdditionalServicePrices v-model="draft.additional_fees" v-model:workload-counts="draft.workload_counts" module="interpretation" :rates="draft.rates" :tax-basis="draft.settlement.tax_basis" :readonly="saving||!canWrite"/></template><template #total><InterpretationSettlementAmounts v-model="draft"/></template></FinancePriceTotalPanel>
+          <InterpretationFinanceFields v-else v-model="draft" :directions="activeDirections" :project-types="context.project_types||project.projectTypes||[]" reference-only/>
           <template v-if="scope==='project'">
-            <InterpretationSettlementAmounts v-model="draft" />
             <InterpretationPaymentRegistration v-if="draft.settlement.payment_method==='individual'" v-model="draft" :project-id="targetId?String(targetId):''" :can-write="canWrite" :can-confirm="canManageHr()&&!deferSave&&!!context.revision" :confirm-disabled="saving||signature()!==original" @confirm-payment="confirmPayment" @invoice-saved="refreshQuotationRevision" />
             <p v-else class="finance-region">切换至 <el-button link type="primary" @click="settlementTab='merged'">{{settlementModeLabels[draft.settlement.payment_method]}}</el-button> 选项卡查看结算情况和登记付款。</p>
             <p v-if="deferSave">收费和报价单随项目保存，对账单使用已保存的收费。</p>
@@ -105,6 +99,9 @@
   </span>
 </template>
 <script setup>
+import FinancePriceTotalPanel from './FinancePriceTotalPanel.vue'
+import AdditionalServicePrices from './AdditionalServicePrices.vue'
+import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
 
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'

@@ -23,7 +23,7 @@
     <template #header="slotProps">
       <div class="app-window-drag-strip" aria-label="拖动窗口" @mousedown="geometry.start($event)" />
       <div class="app-window-header-main draggable-form-dialog__heading-content"><slot name="header" v-bind="slotProps"><span :id="slotProps.titleId" class="el-dialog__title">{{ $attrs.title }}</span></slot></div>
-      <div class="app-window-header-meta"><ModuleHelpEntry v-if="modelValue&&!String($attrs.title||'').includes('帮助')" compact :context-title="String($attrs.title||'当前窗口')" :context-root="contentElement" /><WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" /><span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span></div>
+      <div class="app-window-header-meta"><ModuleHelpEntry v-if="modelValue&&helpScope!=='none'&&!/帮助|使用说明/.test(String($attrs.title||''))" compact :help-scope="helpScope" :context-title="String($attrs.title||'当前窗口')" :context-root="contentElement" /><WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" /><span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span></div>
       <WindowControls :maximized="geometry.state.maximized" @minimize="minimize" @maximize="geometry.maximize" @restore="geometry.restore" @close="handleClose" />
     </template>
     <template v-for="slotName in Object.keys($slots).filter(name=>!['header','header-meta','default'].includes(name))" #[slotName]="slotProps">
@@ -61,7 +61,9 @@ const props = defineProps({
   defaultMaximized: { type: Boolean, default: false },
   maximizeTarget: { type: String, default: '' },
   invoiceGuidance: { type: Boolean, default: false },
+  invoiceOpeningNotice: { type: Boolean, default: false },
   invoiceGuidancePlacement: { type: String, default: 'body' },
+  helpScope: {type:String,default:'auto',validator:value=>['auto','local','module','none'].includes(value)},
 })
 
 const emit = defineEmits(['update:modelValue', 'open','opened','close','closed'])
@@ -74,8 +76,8 @@ const invoiceNoticeReady=ref(false)
 let invoiceTimer,invoiceNotice
 watch(()=>props.modelValue,visible=>{
   clearTimeout(invoiceTimer);invoiceNotice?.close();invoiceNotice=null
-  invoiceNoticeReady.value=!visible||!showInvoiceGuidance.value
-  if(visible&&showInvoiceGuidance.value){
+  invoiceNoticeReady.value=!visible||!props.invoiceOpeningNotice
+  if(visible&&props.invoiceOpeningNotice){
     invoiceNotice=ElMessage({message:INVOICE_PRIORITY_NOTICE,type:'info',duration:3000,showClose:false})
     invoiceTimer=setTimeout(()=>{invoiceNotice?.close();invoiceNotice=null;invoiceNoticeReady.value=true},3000)
   }

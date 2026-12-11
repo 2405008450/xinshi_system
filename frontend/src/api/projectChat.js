@@ -1,4 +1,5 @@
 import api from './index'
+import {messageTextFormat} from '@/utils/chatTextFormat'
 
 function toCamelCase(str) {
   return str.replace(/([-_][a-z])/g, (group) => group.toUpperCase().replace('-', '').replace('_', ''))
@@ -65,7 +66,8 @@ export const searchProjectChatHistory = (projectId, params = {}, projectType = '
 }
 
 export const createProjectChatMessage = (projectId, data, projectType = 'translation') => {
-  return api.post(`${messageBasePath(projectId, projectType)}/messages`, convertKeys(data, toSnakeCase)).then(res => convertKeys(res, toCamelCase))
+  const payload={...data,contentJson:messageTextFormat(data.content,data.contentJson)}
+  return api.post(`${messageBasePath(projectId, projectType)}/messages`, convertKeys(payload, toSnakeCase)).then(res => convertKeys(res, toCamelCase))
 }
 
 export const favoriteProjectChatMessage = (messageId) => {

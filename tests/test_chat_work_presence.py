@@ -21,7 +21,7 @@ def arrange(db, person, shift='early', department='project'):
     db.commit()
 
 
-@pytest.mark.parametrize('clock,state', [('08:59:59','off_hours'),('09:00:00','working'),('11:59:59','working'),('12:00:00','off_hours'),('13:29:59','off_hours'),('13:30:00','working'),('18:29:59','working'),('18:30:00','off_hours')])
+@pytest.mark.parametrize('clock,state', [('08:59:59','off_hours'),('09:00:00','working'),('11:59:59','working'),('12:00:00','lunch_break'),('13:29:59','lunch_break'),('13:30:00','working'),('18:29:59','working'),('18:30:00','off_hours')])
 def test_shift_boundaries_and_lunch(environment,clock,state):
     db,(_,person,_)=environment
     arrange(db,person)
@@ -45,6 +45,19 @@ def test_weekly_overrides_monthly_and_fixed_overrides_weekly(environment):
     db.add(FixedShiftConfig(id=1,assignments={'versions':[{'week_start':'2026-10-26','month_start':'2026-10-01','assignments':[entry]}]},revision=1,updated_by=person.id));db.commit()
     value=work_presence(db,[person],at('2026-10-28T08:30'))[str(person.id)]
     assert value['work_state']=='working' and value['shift_label']=='早早班（固定）'
+
+
+def test_lunch_uses_scheduled_gap_not_clock_alone(environment,monkeypatch):
+    db,(_,person,_)=environment
+    import chat_work_presence as module
+    shift={'label':'当日班次','periods':['09:00–12:15','13:45–18:00','20:00–22:00']}
+    monkeypatch.setattr(module,'shifts_for',lambda db,users,day:{str(person.id):shift})
+    for clock,state in [('12:00','working'),('12:15','lunch_break'),('13:44','lunch_break'),('13:45','working'),('19:00','off_hours')]:
+        assert work_presence(db,[person],at('2026-10-28T'+clock))[str(person.id)]['work_state']==state
+    shift['periods']=['13:30–21:30']
+    assert work_presence(db,[person],at('2026-10-28T12:30'))[str(person.id)]['work_state']=='off_hours'
+    shift['periods']=['09:00–18:00']
+    assert work_presence(db,[person],at('2026-10-28T12:30'))[str(person.id)]['work_state']=='working'
 
 
 def test_weekend_duty_holiday_missing_schedule_and_timezone(environment):

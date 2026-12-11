@@ -17,4 +17,5 @@ test('旧接口缺少排班字段、未排班与暂不可用分别显示', () =>
   assert.equal(label({workState:'unknown'}), '班次暂不可用')
   assert.equal(label({workState:'unscheduled'}), '未排班')
   assert.equal(label({workState:'on_leave'}), '请假中')
+  assert.equal(label({workState:'lunch_break',shiftLabel:'早班'}), '早班 · 当班 · 午休中')
 })

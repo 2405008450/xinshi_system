@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import inspect
 from models import EmployeeLeave
 from chat_time import now, BUSINESS_TIMEZONE
-from attendance_service import shifts_for, intervals
+from attendance_service import shifts_for, intervals, merged
 from work_report_calendar import is_workday
 
 
@@ -42,13 +42,21 @@ def work_presence(db, users, moment=None):
         if shift and shift.get('flexible'):
             result[uid]=dict(work_state='flexible',working_now=None,shift_label=shift['label'],shift_periods=[])
             continue
+        # 只识别真实班次两段工作时间之间的午休，不把未排班、上班前或晚间空档当午休。
+        scheduled = merged(windows)
+        noon = moment.replace(hour=12, minute=0, second=0, microsecond=0)
+        lunch_end = noon + timedelta(hours=1, minutes=30)
+        lunch = any(end.date() == start.date() and end <= moment < start and end < lunch_end and start > noon
+                    for (_, end), (start, _) in zip(scheduled, scheduled[1:]))
         if working:
             state = 'working'
+        elif lunch:
+            state = 'lunch_break'
         elif shift or not workday:
             state = 'off_hours'
         else:
             state = 'unscheduled'
-        effective = shift or (previous.get(uid) if working else None)
+        effective = shift or (previous.get(uid) if working or lunch else None)
         result[uid] = dict(work_state=state, working_now=working if state != 'unscheduled' else None,
                            shift_label=effective['label'] if effective else None,
                            shift_periods=effective['periods'] if effective else [])

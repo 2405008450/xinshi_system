@@ -7,6 +7,7 @@ const normalize = (item) => ({
   id: item.id,
   label: item.label,
   isCustom: item.is_custom ?? item.isCustom ?? false,
+  isActive: item.is_active ?? item.isActive ?? true,
   createdBy: item.created_by ?? item.createdBy ?? null,
   code: item.code || '',
   nameZh: item.name_zh ?? item.nameZh ?? item.label,
@@ -38,6 +39,11 @@ export const createProjectLanguage = (label) => (
     return normalize(item)
   })
 )
+
+// 逻辑删除共享目录项，历史项目引用仍保留。
+export const deleteProjectLanguage = id => api.delete(`/projects/languages/${encodeURIComponent(id)}`).then(() => {
+  invalidateOptionCache(ACTIVE_LANGUAGE_CACHE_KEY)
+})
 
 export const searchProjectLanguages = (keyword, limit = 50) => api.get('/projects/languages', {
   params: { keyword, limit },

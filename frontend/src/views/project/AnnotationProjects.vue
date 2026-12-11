@@ -997,6 +997,9 @@ useFilterSession("views/project/AnnotationProjects.vue", { pagination })
 
 const progressComparisonRef=ref()
 const progressVisible=ref(false), progressLoading=ref(false), progressRows=ref([]), activeProgressProject=ref(null), progressDialogTab=ref('progress')
+const progressCloseConfirming=ref(false)
+// MessageBox 为独立服务，不继承聊天入口的 ConfigProvider 层级。
+const progressConfirmOptions={modalClass:'annotation-progress-confirm-overlay'}
 const separateChatOpened = computed(() => chatDockState.windows.some(item => item.projectType === 'annotation' && item.projectId === String(activeProgressProject.value?.id)))
 const progressSearchVisible=ref(false), queuedProgressSearchItem=ref(null), progressSearchReturnAvailable=ref(false), returnToSearchAfterProgressClose=ref(false)
 const targetProgressRecordId=ref(''), targetProgressRecordTrack=ref('project')
@@ -1158,7 +1161,7 @@ const handleChatMessageToProgress=async(messages)=>{
     const draft=progressChatDraft(messages)
     const existing=entryTrack.value==='customer'?customerProgress.getDraft()?.changeNote:projectEntryDrafts.drafts.progress.form.changeNote
     if(String(existing||'').trim()){
-      await ElMessageBox.confirm('当前进度线有未保存内容，是否将所选沟通消息追加到草稿？','追加沟通消息',{confirmButtonText:'追加',cancelButtonText:'保留草稿',type:'warning'})
+      await ElMessageBox.confirm('当前进度线有未保存内容，是否将所选沟通消息追加到草稿？','追加沟通消息',{...progressConfirmOptions,confirmButtonText:'追加',cancelButtonText:'保留草稿',type:'warning'})
     }
     progressDialogTab.value='progress'
     await nextTick()
@@ -1201,7 +1204,7 @@ const handleProgressTrackChange=async(nextTrack)=>{
       const combined=combineAnnotationProgressDrafts(targetHasDraft?target:{},source)
       if(targetHasDraft){
         const label=nextTrack==='customer'?'客户进度':'项目进度'
-        await ElMessageBox.confirm(`${label}已有草稿，将保留原文并追加当前内容。合并后节点时间使用当前填写的 ${formatDateTime(source.effectiveOn)}。是否继续？`,'进度草稿合并',{confirmButtonText:'追加并切换',cancelButtonText:'取消切换',type:'warning'})
+        await ElMessageBox.confirm(`${label}已有草稿，将保留原文并追加当前内容。合并后节点时间使用当前填写的 ${formatDateTime(source.effectiveOn)}。是否继续？`,'进度草稿合并',{...progressConfirmOptions,confirmButtonText:'追加并切换',cancelButtonText:'取消切换',type:'warning'})
       }
       if(activeProgressProject.value?.id!==projectId||!progressVisible.value)return false
       if(nextTrack==='customer'){
@@ -1229,9 +1232,11 @@ const handleProgressTrackChange=async(nextTrack)=>{
 const transferProjectDraftToCustomer=()=>handleProgressTrackChange('customer')
 const transferCustomerDraftToProject=()=>handleProgressTrackChange('project')
 const closeProgressDialog=async(done)=>{
+  if(progressCloseConfirming.value)return false
   if(progressBusy.value){ElMessage.warning('进度正在保存，请稍候');return false}
   if(hasProjectProgressDraft.value||customerProgress.hasDraft()||annotatorProgressRef.value?.hasDraft()){
-    try{await ElMessageBox.confirm('有未保存的进度内容，关闭后将丢失，是否关闭？','未保存的进度',{confirmButtonText:'放弃并关闭',cancelButtonText:'继续填写',type:'warning'})}catch{return false}
+    progressCloseConfirming.value=true
+    try{await ElMessageBox.confirm('有未保存的进度内容，关闭后将丢失，是否关闭？','未保存的进度',{...progressConfirmOptions,confirmButtonText:'放弃并关闭',cancelButtonText:'继续填写',type:'warning'})}catch{return false}finally{progressCloseConfirming.value=false}
   }
   if(typeof done==='function')done();else progressVisible.value=false
   return true
@@ -1494,5 +1499,7 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 </style>
 
 <style scoped>.unified-progress-note-label{display:flex;flex-direction:column;gap:6px}</style>
+
+<style>.el-overlay.annotation-progress-confirm-overlay{z-index:100020!important}</style>
 
 <style>.basic-project-help-dialog.el-dialog{display:flex;flex-direction:column;height:min(820px,90vh);max-height:90vh;overflow:hidden}.basic-project-help-dialog>.el-dialog__body{display:flex;flex:1;min-height:0;overflow:hidden}.basic-project-help-dialog>.el-dialog__body>.project-operation-help{flex:1;min-width:0}.basic-project-help-dialog>.el-dialog__header,.basic-project-help-dialog>.el-dialog__footer{flex:none}</style>

@@ -114,6 +114,7 @@ class ResumeLanguageVersion(ResumeSupplementFields):
 
 class TalentResumeProfileInput(ResumeSupplementFields):
     revision: int = Field(default=0,ge=0)
+    work_willingness: Literal['high','medium','low'] | None = None
     resume_year: str | None = Field(default=None,max_length=50)
     internships: list[ResumeExperienceEntry] | None = Field(default=None,max_length=100)
     annotation: list[ResumeExperienceEntry] | None = Field(default=None,max_length=100)
@@ -188,7 +189,7 @@ def save_resume_profile(db,person,payload,actor,*,allow_cat=True):
     previous=dict(row.data) if row else {}
     normalized=submitted.model_dump(mode='json',exclude={'revision'})
     updates={key:value for key,value in normalized.items() if key in submitted.model_fields_set and value is not None}
-    for key in ('resume_year',*SUPPLEMENT_TEXT_FIELDS):
+    for key in ('resume_year','work_willingness',*SUPPLEMENT_TEXT_FIELDS):
         if key in submitted.model_fields_set and (getattr(submitted,key) is not None or key in previous):
             updates[key]=getattr(submitted,key)
     if not allow_cat:updates.pop('cat_tools',None)

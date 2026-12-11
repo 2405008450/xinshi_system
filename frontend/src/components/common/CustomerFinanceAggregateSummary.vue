@@ -1,7 +1,7 @@
 <template>
   <section class="aggregate-body">
         <p v-if="order.priceAggregate">调整后金额用于本订单结算和上级汇总。留空时采用下级订单的结算金额。</p>
-        <FinanceAmountCell :excl="order.totalsExclTax" :incl="order.totalsInclTax" :project="order.billingTotals"><template #default="{basis}"><div class="aggregate-totals" data-dialog-field-search-label="不含税总价 含税总价 计算额 调整后金额">
+        <FinanceAmountCell tabs project-follows-basis :billing-basis="order.effectiveBillingTaxMode || order.billingTaxMode" :reset-key="order" :excl="order.totalsExclTax" :incl="order.totalsInclTax" :project="order.billingTotals"><template #default="{basis}"><div class="aggregate-totals" data-dialog-field-search-label="不含税总价 含税总价 计算额 调整后金额">
           <div v-for="[label,calculated,effective,kind] in totals.filter(item=>item[3]===basis)" :key="label">
             <strong>{{label}}</strong>
             <template v-if="order.priceAggregate"><ReadonlyField :model-value="format(order[calculated])" source="auto" /></template>

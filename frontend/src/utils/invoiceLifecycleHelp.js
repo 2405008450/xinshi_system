@@ -3,9 +3,10 @@ const shots=(suffix,title)=>Object.entries(modules).map(([key,name])=>({src:`/he
 export const invoiceLifecycleHelp=[
  {id:'invoice-lifecycle-numbering',group:'发票流程',title:'开票、作废和红冲需求编号',paragraphs:[
  '入口：财务管理 → 对应项目类型 → 发票。勾选结算单元后点击开票需求，发送窗口右上角显示 IR-日期-序号，例如 IR-261211-001；点击发送才正式保存需求。主表在是否发客户之后显示开票需求编号。',
+ '已发送的历史需求按原发送日期补齐编号，原接收人、回执、状态和文件保留，不重新发送通知。已有编号不重排，补号可能排在当天已有编号之后；关闭后重新打开需求窗口即可查看。',
  '作废需求编号为 IV-日期-序号；红冲需求编号为 RI-日期-序号。两者只在相应作废与红冲需求窗口及发票状态的流程记录中显示，不放入主表的开票需求编号列。三类编号按北京时间日期分别递增，取消发送可能留有空号，编号不会复用。',
  '原操作列中的打开发票和发票需求记录入口已合并到发票状态。点击状态打开流程窗口，可查看开票需求、上传文件、开票状态变化、作废、红冲的操作人和北京时间；需求次数只统计发送需求，上传文件和调整状态另列事件。'
- ],images:[...shots('timeline','点击发票状态查看需求编号、操作人及时间'),...Object.entries(modules).map(([key,name])=>({src:`/help/20261211/${key}-multiple-issuers.png`,alt:`${name}开票需求 IR 编号`,caption:`${name}：发送窗口显示 IR 编号与各客户主体（演示数据）`}))]},
+ ],images:[...shots('historical-number','历史需求按原发送日期补齐 IR 编号'),...shots('timeline','点击发票状态查看需求编号、操作人及时间'),...Object.entries(modules).map(([key,name])=>({src:`/help/20261211/${key}-multiple-issuers.png`,alt:`${name}开票需求 IR 编号`,caption:`${name}：发送窗口显示 IR 编号与各客户主体（演示数据）`}))]},
  {id:'invoice-lifecycle-adjustment',group:'发票流程',title:'发送作废或红冲需求与收到回执',steps:[
  '勾选已开票、部分开票或已重开的有效结算单元，点击开票需求右侧的作废与红冲。选择作废或红冲，核对 IV 或 RI 编号和接收人，填写说明。',
  '开票主体资料、客户开票信息、结算单元、票种、税率、当时开票说明及原发票文件默认折叠，按需展开核对。作废票非当月开具，或历史开票日期没有记录时，发送前须再次确认；系统不会用最近编辑时间代替历史开票日期。',

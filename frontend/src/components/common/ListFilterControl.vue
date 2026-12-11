@@ -3,6 +3,10 @@
   <ClientFilterInput v-if="definition.autocomplete === 'client'" :model-value="modelValue"
     @update:model-value="update" @text-input="$emit('text-input', $event)"
     @change="$emit('change', $event)" @enter="$emit('enter')" />
+  <LanguagePairSelect v-else-if="definition.autocomplete === 'language-pair'" :model-value="modelValue"
+    single :allow-create="false" :show-hint="false" :dropdown-width="420"
+    :placeholder="definition.placeholder || '输入简称，选择翻译方向'"
+    @update:model-value="value => { update(value); $emit('change', value) }" />
   <template v-else-if="definition.type === 'text'">
     <el-input
       :model-value="modelValue"
@@ -100,6 +104,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import ClientFilterInput from './ClientFilterInput.vue'
+import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import { BLANK_FILTER_VALUE, emptyFilterValue, isBlankFilter, supportsBlankFilter } from '@/utils/listFieldFilters'
 
 const props = defineProps({

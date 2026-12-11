@@ -23,7 +23,7 @@
       @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)"
     >
       <span class="chat-history-session__left">
-        <span class="chat-history-session__avatar" :class="`chat-history-session__avatar--${session.projectType}`" aria-hidden="true">{{ chatAvatarText(session.title || session.subtitle || '会') }}</span>
+        <span class="chat-history-session__avatar" :class="[`chat-history-session__avatar--${session.projectType}`,{'is-urgent-notice':isUrgentProjectNotice(session)}]" aria-hidden="true">{{ isUrgentProjectNotice(session) ? '急' : chatAvatarText(session.title || session.subtitle || '会') }}</span>
       </span>
       <span class="chat-history-session__main">
         <span class="chat-history-session__title">
@@ -67,7 +67,7 @@ import ChatListPagination from './ChatListPagination.vue'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatDirectUnreadBadge from './ChatDirectUnreadBadge.vue'
 import { chatRequest } from '@/api/projectChat'
-import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
+import { chatAvatarText, chatDateLabel, isUrgentProjectNotice } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import { sessionUnreadSignal } from '@/utils/chatSessionList'
@@ -171,3 +171,5 @@ onBeforeUnmount(() => { ++generation; controller?.abort() })
 .chat-session-directory :deep(.el-pagination){justify-content:center;margin:12px 0}
 @media (hover: none){.chat-history-session__controls{position:static;opacity:1;pointer-events:auto}.chat-history-session:hover .chat-history-session__title time,.chat-history-session:focus-within .chat-history-session__title time{opacity:1}}
 </style>
+
+<style scoped>.chat-history-session__avatar.is-urgent-notice{color:#dc2626;background:#fef2f2;font-weight:700}</style>

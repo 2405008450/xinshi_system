@@ -4,7 +4,7 @@
       <el-button v-if="narrow && !listView" link :aria-label="mobile ? '返回会话列表' : '会话列表'" :title="messageBadgeTotal ? `${messageBadgeTotal} 条未读 @我，点击查看会话列表` : (mobile ? '返回会话列表' : '会话列表')" @click="openMobileSessions"><el-badge :value="messageBadgeTotal" :max="99" :hidden="!messageBadgeTotal"><el-icon><ArrowLeft v-if="mobile" /><ChatDotRound v-else /></el-icon></el-badge></el-button>
       <div class="chat-workspace__heading" @mousedown.stop @dblclick.stop>
         <TranslationChatHeading v-if="!listView && pane==='messages' && projectType==='translation'" :project-id="projectId" :order-no="subtitle" :active="active && timelineReady"/>
-        <div v-if="projectType!=='translation'" class="chat-header-project-meta"><ChatProjectFields v-if="!listView && pane==='messages' && projectType!=='annotation'" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" />
+        <div v-if="projectType!=='translation'" class="chat-header-project-meta"><ChatProjectFields hide-translation-discussion v-if="!listView && pane==='messages' && projectType!=='annotation'" :order-no="subtitle" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" />
         <ChatCustomerDeadline v-if="!listView && pane==='messages'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady"/><ChatConversationManagers :annotation-filters="annotationFilters" @annotation-filters="emit('annotation-filters',$event)" v-if="!listView && pane==='messages' && projectType==='discussion'" :project-id="projectId" :project-type="projectType" :active="active && timelineReady" /></div>
         <ChatOrderIdentity v-if="!listView && !(projectType==='translation' && pane==='messages') && !['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && ['annotation', 'translation'].includes(projectType) && subtitle" :title="title" :order-no="subtitle" :project-type="projectType" :project-id="projectId" :show-managers="timelineReady">
           <template v-if="projectType === 'annotation' && pane === 'messages'" #filters>
@@ -124,7 +124,7 @@
               <p class="chat-inline-scope__status" role="status">收藏夹 · {{ favoriteSessions.length }} 个会话</p>
               <el-empty v-if="!favoriteSessions.length" description="在会话列表右键或点击 ⋯ 选择“收藏”，即可把常用群聊保存到这里" :image-size="48" />
               <div v-for="session in pagedFavoriteSessions" :key="session.key" :data-session-key="session.key" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned, 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
-                <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="`chat-workspace__avatar--${session.projectType}`" aria-hidden="true">{{ chatAvatarText(session.title || session.subtitle || '会') }}</span></span>
+                <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="[`chat-workspace__avatar--${session.projectType}`,{'is-urgent-notice':isUrgentProjectNotice(session)}]" aria-hidden="true">{{ isUrgentProjectNotice(session) ? '急' : chatAvatarText(session.title || session.subtitle || '会') }}</span></span>
                 <span class="chat-workspace__session-main">
                   <span class="chat-workspace__session-title"><strong>{{ session.title || session.subtitle || '未命名会话' }}</strong><el-icon v-if="session.starred" title="已收藏" class="chat-session-star"><StarFilled /></el-icon><time v-if="sessionDisplayTime(session)" :title="formatBusinessDateTime(sessionDisplayTime(session))">{{ chatDateLabel(sessionDisplayTime(session)) }}</time></span>
                   <span v-if="['annotation', 'translation'].includes(session.projectType) && session.subtitle || (session.projectType !== 'direct' && Number.isFinite(session.memberCount))" class="chat-workspace__session-sub">
@@ -150,7 +150,7 @@
               </div>
               <el-empty v-if="!recentInFolder.length" description="当前分组暂无关闭记录" :image-size="48" />
               <div v-for="item in pagedRecentClosed" :key="item.key" class="chat-recent-closed__item">
-                <span class="chat-workspace__avatar chat-recent-closed__avatar" :class="`chat-workspace__avatar--${item.projectType}`" aria-hidden="true">{{ chatAvatarText(item.title || item.subtitle || '会') }}</span>
+                <span class="chat-workspace__avatar chat-recent-closed__avatar" :class="[`chat-workspace__avatar--${item.projectType}`,{'is-urgent-notice':isUrgentProjectNotice(item)}]" aria-hidden="true">{{ isUrgentProjectNotice(item) ? '急' : chatAvatarText(item.title || item.subtitle || '会') }}</span>
                 <span class="chat-recent-closed__main" :title="item.title"><strong>{{ item.title || '未命名会话' }}</strong><small>{{ item.subtitle || typeLabel(item.projectType) }}</small></span>
                 <div class="chat-recent-closed__actions">
                   <el-button v-if="canLocateSession(item)" link title="在分组中定位" :aria-label="`在分组中定位 ${item.title}`" @click="locateSessionInFolders(item)"><el-icon><Aim /></el-icon></el-button>
@@ -172,7 +172,7 @@
             <p v-if="catalogLoading && !sessions.length" role="status" class="chat-workspace__unread-explanation">正在加载会话目录…</p>
             <el-empty v-else-if="!visibleSessions.length && !error" :description="annotationMode === 'group' && annotationFiltersActive ? '没有符合筛选条件的标注会话' : annotationMentionView ? '当前筛选中没有提及消息的会话' : tab === 'unread' ? '没有未读消息' : '暂无会话'" :image-size="48" />
             <div v-for="session in pagedSessions" draggable="true" @dragstart="dragChatSession($event,session)" :key="session.key" :data-session-key="session.key" :style="chatGroupStyle(session,folderNodes)" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned, 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
-              <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="`chat-workspace__avatar--${session.projectType}`" aria-hidden="true">{{ chatAvatarText(session.title) }}</span></span>
+              <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="[`chat-workspace__avatar--${session.projectType}`,{'is-urgent-notice':isUrgentProjectNotice(session)}]" aria-hidden="true">{{ isUrgentProjectNotice(session) ? '急' : chatAvatarText(session.title) }}</span></span>
               <span class="chat-workspace__session-main">
                 <span class="chat-workspace__session-title"><strong>{{ session.title || '未命名项目' }}</strong><el-icon v-if="isSessionFavorite(session)" title="已收藏" class="chat-session-star"><StarFilled /></el-icon><time v-if="sessionDisplayTime(session)" :title="formatBusinessDateTime(sessionDisplayTime(session))">{{ chatDateLabel(sessionDisplayTime(session)) }}</time></span>
                 <span v-if="['annotation', 'translation'].includes(session.projectType) && session.subtitle || (session.projectType !== 'direct' && Number.isFinite(session.memberCount))" class="chat-workspace__session-sub">
@@ -310,7 +310,7 @@ import ChatRequestNotifications from './ChatRequestNotifications.vue'
 import { useChatRequestNotifications } from '@/composables/useChatRequestNotifications'
 import {meetingAttentionCount} from '@/utils/meetingAttention'
 import ChatConversationParticipants from './ChatConversationParticipants.vue'
-import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
+import { chatAvatarText, chatDateLabel, isUrgentProjectNotice } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 import ChatContacts from './ChatContacts.vue'
 import ChatMentionInbox from './ChatMentionInbox.vue'
@@ -1274,3 +1274,5 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 <style scoped>.chat-direct-list-heading{flex:none;padding:10px 12px 6px;color:#64748b;font-size:12px}.chat-session-panel--direct{flex:1;min-height:0;border-top:0}.chat-session-panel--direct .chat-workspace__list{flex:1;min-height:0}</style>
 
 <style scoped>.chat-workspace__session:not(.is-active):not(.is-pinned){background:#fff}</style>
+
+<style scoped>.chat-workspace__avatar.is-urgent-notice{color:#dc2626;background:#fef2f2;font-weight:700}</style>

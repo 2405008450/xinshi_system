@@ -3664,3 +3664,21 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 状态增加 `voided`、`red_credited`、`reissued_void`、`reissued_red`；重复重开保存 `reissued_void:N` 或 `reissued_red:N`（N≥2），筛选忽略后缀。`closed_mixed` 仅用于同一母项目多个结算单元均已关闭但作废/红冲不同的派生展示。终态与重开状态由流程生成，不接受普通发票编辑直接伪造。单元状态同步至对应项目已有财务存储；混合活跃状态派生为 partial。
 
 旧项目发票入口只在一项目一单元时同步该单元；多项目合并或一项目多单元时只在 `_invoice_project_events[module:root_id]` 记录项目操作，防止一项目开票误改其他项目。记录读取时合入单元时间线。需求编号 IR 在主表展示；IV、RI 仅在对应需求窗口和发票状态流程记录显示。
+
+
+历史需求编号补齐：`tools/backfill_invoice_request_numbers.py` 默认只读检查，显式 `--apply` 才执行。覆盖 `finance_invoice_request.snapshot`、`interpretation_customer_finance.payload._oral_invoice_requests.*.snapshot` 及已有作废红冲需求，按原发送时间转换 UTC+8 后分日、按时间/ID排序分配；既有编号不重排，沿用并推进同日计数器，避免与当前预留编号冲突。仅补空编号，保留提交幂等原文、发送日期、接收人、回执、状态和附件；JSON宿主版本递增，工作流本身的需求版本不改。全事务执行，可重复检查与回滚，不在启动或读取接口中写入历史数据。执行前核对主机、目录、解释器、Git、数据库与自动迁移关闭状态，编号映射回执保存在忽略的本机日志目录，不入库。
+
+### 非中英项目研究（2026-12-12）
+
+- 新表 `translation_project_research`：`project_id UUID` 主键，对应笔译母订单；`rating INTEGER NOT NULL` 为1—10分（数据库约束）；`analysis TEXT NOT NULL` 为情况分析；`revision INTEGER NOT NULL` 为乐观并发版本；`updated_by UUID NOT NULL` 为最后修改人；`updated_at TIMESTAMPTZ NOT NULL` 为UTC+8操作时刻。情况分析与原项目业务字段分别保存，不修改原项目表结构。
+- `GET/PUT /projects/translation/{project_id}/research` 复用项目读写权限；保存必传当前版本，版本冲突返回409，禁止旧编辑内容覆盖他人修改。正文上限50000字，评分只接受1—10整数。
+- 列表、总数和导出通过 `field_filters.non_zh_en_research={op:"eq",value:true}` 采用同一服务端条件：母订单或其子订单任一有效方向为非中英互译即纳入；中英各地区变体、双向互译均排除，空方向及历史校对标记不纳入。混合方向项目保留全部原始方向供研究，不截断分页后再过滤。
+- `tools/apply_translation_research_migration.py` 仅创建本新表和评分约束，可重复执行；不修改旧表、历史数据或启用启动自动迁移。
+
+### 客户业务来源（2026-12-11）
+
+- 新表 `client_acquisition_source`：`client_id UUID` 主键、外键到 `client.id` 级联删除；`manual_source VARCHAR(500)` 非空；`updated_by UUID` 保存人工录入账号；`updated_at TIMESTAMPTZ` 保存 UTC+8 操作时刻。只存新咨询未提供来源时的人工补充，不修改或回填既有客户表、咨询表。
+- `ClientCreate`、`ClientUpdate` 接受 `client_source`（最多500字），与客户创建/更新在同一事务保存；详情响应返回 `client_source`、`client_source_origin`（consultation/manual）、`client_source_consultation_code`。优先读取首次登记操作记录关联且属于本客户的新咨询非空来源，其次读取本客户按咨询时间、创建时间、ID排序的最早非空咨询来源；无咨询来源时回退人工值。咨询来源始终实时读取，修改咨询无需批量回填客户。
+- 客户已有咨询来源时，后端不允许人工值覆盖不同的咨询来源；页面显示灰底自动字段，并防止旧草稿将来源切回人工状态。没有咨询来源时显示白底输入框，保存到新表。此字段表示客户如何获知或联系公司，与登记模块、首次操作人来源分别保留。
+- 原客户来源统计选项卡从客户编辑窗口移除；仅保留基本信息最下方的单一业务来源。子客户管理为基本信息右侧的独立选项卡。母客户/子客户地域区域默认折叠、重新开窗复位，折叠不改变地址数据，字段搜索沿用公共导航自动展开。
+- 初始化入口 `tools/apply_client_acquisition_source_migration.py` 只创建上述新表并可重复执行，核对主机、目录、虚拟环境、Git提交和目标数据库；常驻服务自动迁移保持关闭。

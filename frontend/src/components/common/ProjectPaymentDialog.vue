@@ -25,20 +25,14 @@
       </DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
-      <el-tabs v-if="!embedded&&(ledgerOnly||showSpecialInvoiceTab||delegatedAllowed)" v-model="activeTab" :before-leave="beforeTabLeave" @tab-change="onPaymentTabChanged">
+      <el-tabs v-if="!embedded&&(ledgerOnly||delegatedAllowed)" v-model="activeTab" :before-leave="beforeTabLeave" @tab-change="onPaymentTabChanged">
         <el-tab-pane v-if="!ledgerOnly" label="发票" name="invoice" />
         <el-tab-pane v-if="delegatedAllowed" label="代开发票" name="delegated_invoice" />
-        <el-tab-pane v-if="!ledgerOnly&&showSpecialInvoiceTab" label="特殊结算发票" name="special_invoice" />
         <el-tab-pane v-if="ledgerOnly" label="查账" name="overview" />
         <el-tab-pane v-if="ledgerOnly" label="追账" name="collection" />
         <el-tab-pane v-if="ledgerOnly" label="财务流程查询" name="process" />
       </el-tabs>
       <DelegatedInvoiceWorkspace v-if="delegatedAllowed&&activeTab==='delegated_invoice'" module="translation"/>
-      <SpecialStatementInvoices v-else-if="modelValue&&activeTab==='special_invoice'" ref="specialInvoiceWorkspace"
-        model-value embedded
-        :invoice-client-id="scopeOrder?.clientId" :invoice-client-name="scopeOrder?.clientShortName||scopeOrder?.clientName" :initial-month="scopeMonth||undefined"
-        :period-number="scopeOrder?.settlementPeriodNumber??scopeOrder?.billingPeriod?.number"
-        :manager-query="specialInvoiceManagerQuery" @invoice-saved="emit('invoice-saved',$event)" />
       <FinanceProcessQuery v-else-if="ledgerOnly&&activeTab==='process'" module="translation" :query="specialInvoiceManagerQuery" @price="openPaymentRow" @statement="openInvoiceStatement"/>
       <template v-else>
       <AppForm data-auto-draft="off" v-if="showFilters&&activeTab!=='collection'" :model="paymentFilters" inline class="payment-filter-bar" @submit.prevent="applyPaymentFilters">
@@ -242,7 +236,6 @@ import LedgerOrdersPopover from './LedgerOrdersPopover.vue'
 import LedgerRebate from './LedgerRebate.vue'
 import CompactFilterGrid from './CompactFilterGrid.vue'
 import AdvancedFilterPopover from './AdvancedFilterPopover.vue'
-import SpecialStatementInvoices from './SpecialStatementInvoices.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
@@ -265,7 +258,7 @@ const body=ref(),options=ref([]),loading=ref(false),searching=ref(false),error=r
 const dialogProps=computed(()=>props.embedded?{}:{modelValue:props.modelValue,class:props.ledgerOnly?'project-payment-dialog ledger-compact-dialog':'project-payment-dialog',
   width:'min(1100px, calc(100vw - 32px))',top:'5vh',appendToBody:true,destroyOnClose:true,
   closeOnClickModal:false,beforeClose})
-const specialInvoiceWorkspace=ref(),originalInvoice=ref(null),invoiceStatement=ref(null)
+const originalInvoice=ref(null),invoiceStatement=ref(null)
 const SpecialInvoiceStatement=defineAsyncComponent(()=>import('./CustomerStatementDialog.vue'))
 function openInvoiceStatement(row){
   if(!props.embedded&&!props.ledgerOnly){emit('statement',row);return}
@@ -280,9 +273,8 @@ function openInvoiceStatement(row){
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const activeTab=ref(props.ledgerOnly?'overview':'invoice'),projectPage=ref(1),showFilters=computed(()=>!props.lockProject)
 useFilterSession("components/common/ProjectPaymentDialog.vue", { activeTab, showFilters })
+if(activeTab.value==='special_invoice')activeTab.value='invoice'
 
-const showSpecialInvoiceTab=computed(()=>props.scopeOrder?.paymentMethod==='special'||props.lockProject&&options.value.some(row=>(row.id===props.initialProjectId||row.rootId===props.initialProjectId)&&row.paymentMethod==='special'))
-watch(showSpecialInvoiceTab,visible=>{if(!visible&&activeTab.value==='special_invoice')activeTab.value='invoice'})
 const scopeMonth=computed(()=>props.scopeOrder && (props.scopeOrder.billingMonth || orderStatementMonth(props.scopeOrder.orderNo)))
 const scopeBillingPeriod=computed(()=>{
   if(!scopeMonth.value)return '未登记'
@@ -595,7 +587,7 @@ function queueProjectSearch(keyword=''){projectPage.value=1;projectKeyword.value
 async function applyPaymentFilters(){clearTimeout(filterTimer);clearTimeout(projectTimer);projectPage.value=1;projectKeyword.value='';await searchProjects('')}
 function changeMonths(){paymentFilters.period=undefined;void applyPaymentFilters()}
 async function resetPaymentFilters(){initPaymentFilters();await applyPaymentFilters()}
-async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=++searchSequence;controller?.abort();if(['special_invoice','process','delegated_invoice'].includes(activeTab.value)){searching.value=false;return}controller=new AbortController();searching.value=true;error.value='';
+async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=++searchSequence;controller?.abort();if(['process','delegated_invoice'].includes(activeTab.value)){searching.value=false;return}controller=new AbortController();searching.value=true;error.value='';
   const query = paymentQuery(keyword)
   const scope = JSON.stringify({...query, skip:undefined, sort:undefined})
   if (scope !== previousSelectionScope) {
@@ -652,7 +644,7 @@ function sortProjects(change){
 function openPaymentRow(row){const target=row.ledgerAnchorId?{...row,id:row.ledgerAnchorId}:row;if(props.ledgerOnly){emit('edit',target);return}beforeClose(()=>{emit('edit',target);emit('update:modelValue',false)})}
 function reloadPayment(){void searchProjects(projectKeyword.value)}
 function confirmClose(){
-  return (specialInvoiceWorkspace.value || inlineInvoiceForm.value)?.confirmClose() ?? true
+  return inlineInvoiceForm.value?.confirmClose() ?? true
 }
 function beforeTabLeave(){return confirmClose()}
 async function beforeClose(done){if(await confirmClose())done()}

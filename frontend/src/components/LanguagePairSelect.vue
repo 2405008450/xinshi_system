@@ -1,5 +1,5 @@
 <template>
-  <div class="language-pair-select">
+  <div ref="rootElement" class="language-pair-select">
     <div class="language-pair-select__row">
       <el-select-v2
         v-model="selectedPairs"
@@ -16,6 +16,7 @@
         :disabled="loading || loadingFailed"
         :item-height="40"
         :fit-input-width="dropdownWidth"
+        :append-to="selectPopperTarget"
         style="width: 100%"
         @visible-change="handleVisibleChange"
       >
@@ -79,6 +80,7 @@
           </div>
         </AppForm>
       </el-popover>
+      <QuickLanguageDirectionInput v-if="allowQuickInput" :single="single" :languages="languages" :model-value="modelValue" :disabled="loading || loadingFailed" :reset-key="hintResetKey" :add-direction="addQuickDirection" :remove-language="removeQuickLanguage" />
     </div>
     <el-button v-if="loadingFailed" link type="primary" @click="loadLanguages">重新加载语种</el-button>
     <details v-if="showHint" ref="hintDetails" class="language-pair-select__hint">
@@ -90,10 +92,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import QuickLanguageDirectionInput from '@/components/common/QuickLanguageDirectionInput.vue'
 import { buildLanguagePairOptions } from '@/utils/languagePairOptions'
 import { ElMessage } from 'element-plus'
-import { createProjectLanguage, getProjectLanguages } from '@/api/projectLanguages'
+import { createProjectLanguage, deleteProjectLanguage, getProjectLanguages } from '@/api/projectLanguages'
+import { normalizeDirectionLanguage } from '@/utils/quickLanguageDirections'
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
 
 const props = defineProps({
@@ -104,6 +108,7 @@ const props = defineProps({
   allowProofreading: Boolean,
   dropdownWidth: {type:[Boolean,Number],default:true},
   allowCreate: {type:Boolean,default:true},
+  allowQuickInput: Boolean,
   hintResetKey: [Boolean, String, Number],
 })
 
@@ -116,6 +121,7 @@ const createVisible = ref(false)
 const creating = ref(false)
 const newDirection = ref({ source: '', target: '' })
 const hintDetails = ref(null)
+const rootElement = ref(null), selectPopperTarget = ref()
 watch(() => props.hintResetKey, () => { if (hintDetails.value) hintDetails.value.open = false }, { flush: 'post' })
 
 // 常用笔译方向固定前置；同一语种对按“简中译外语、外语译简中”相邻排列。
@@ -196,6 +202,7 @@ const selectedPairs = computed({
 
 const filterLanguagePairs = (query) => { searchKeyword.value = query || '' }
 const handleVisibleChange = (visible) => {
+  if (visible) selectPopperTarget.value = rootElement.value?.closest('.el-popover') || undefined
   if (!visible) searchKeyword.value = ''
 }
 
@@ -230,6 +237,34 @@ const ensureLanguage = async (label) => {
   const created = await createProjectLanguage(label)
   addLanguageLocally(created)
   return created
+}
+let quickGeneration = 0
+watch(() => props.hintResetKey, () => { quickGeneration++ })
+onBeforeUnmount(() => { quickGeneration++ })
+const addQuickDirection = async (sourceValue, targetValue) => {
+  const sourceLabel = normalizeLanguageLabel(sourceValue), targetLabel = normalizeLanguageLabel(targetValue)
+  if (!sourceLabel || !targetLabel || isSameLanguage(sourceLabel, targetLabel)) throw new Error('请选择不同的原语言和目标语言')
+  if ([sourceLabel,targetLabel].some(label => label.length > 100)) throw new Error('单个语种名称不能超过100个字符')
+  if ([sourceLabel,targetLabel].some(label => TRANSLATION_SERVICE_TASKS.includes(label) || /[→；;,，、\r\n]/.test(label))) throw new Error('目标语种不能是服务项目，也不能包含箭头或列表分隔符')
+  const current = quickGeneration, owner = localStorage.getItem('user_id')
+  const valid = () => current === quickGeneration && owner === localStorage.getItem('user_id') && props.allowQuickInput
+  const source = await ensureLanguage(sourceLabel)
+  if (!valid()) return
+  const target = await ensureLanguage(targetLabel)
+  if (!valid()) return
+  const pair = `${source.label}→${target.label}`
+  selectedPairs.value = props.single ? pair : [...selectedPairs.value, pair]
+}
+const removeQuickLanguage = async label => {
+  const language = findLanguage(label)
+  if (!language) throw new Error('该语种不在当前目录中，请重新加载后重试')
+  const current = quickGeneration, owner = localStorage.getItem('user_id')
+  await deleteProjectLanguage(language.id)
+  if (current !== quickGeneration || owner !== localStorage.getItem('user_id')) return
+  // 先更新父表单，避免移除目录后已选的历史值被方向校验过滤掉。
+  const key = normalizeDirectionLanguage(language.label)
+  emit('update:modelValue', parseLanguagePairs(props.modelValue).filter(pair => !pair.split('→').some(part => normalizeDirectionLanguage(part) === key)).join('；'))
+  languages.value = languages.value.filter(item => item.id !== language.id)
 }
 const resetCreateDirection = () => {
   newDirection.value = { source: '', target: '' }

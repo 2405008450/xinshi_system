@@ -25,7 +25,7 @@ export const dec08FinanceHelp=[
  {id:'finance-mode-exclusive-actions',group:'财务入口',title:'按结算模式显示特殊结算或普通单据入口',images:[shot('finance-menu-translation-individual','笔译普通结算行菜单'),shot('finance-menu-translation-special','笔译特殊结算行菜单'),shot('finance-menu-interpretation-individual','口译普通结算行菜单'),shot('finance-menu-interpretation-special','口译特殊结算行菜单'),shot('finance-menu-annotation-individual','标注普通结算行菜单'),shot('finance-menu-annotation-special','标注特殊结算行菜单'),shot('finance-menu-recruitment-individual','招聘普通结算行菜单'),shot('finance-menu-recruitment-special','招聘特殊结算行菜单')],steps:[
   '在四类项目财务主表的对应行点击操作。普通模式提供对账单和发票／开票需求，不显示特殊结算。',
   '实际生效模式为特殊结算时，该行只显示特殊结算入口，不再并列普通价格与付款、对账单、发票入口；付款在特殊结算窗口维护。随母订单结算的项目按继承后的实际模式判断。',
-  '进入特殊结算后，在特殊结算及特殊结算发票页签维护各自内容。页面顶部用于查看多个项目的统一管理入口仍保留，不受单行模式互斥影响。',
+  '进入特殊结算后维护单据与付款；点击发票按钮打开统一发票弹窗，默认筛选特殊结算，可清除或更改筛选。页面顶部用于查看多个项目的统一管理入口仍保留，不受单行模式互斥影响。',
  ]},
  {id:'statement-customer-project-invoice',group:'对账与开票',title:'在对账单的客户项目行直接打开发票',images:[shot('statement-invoice-entry-translation','笔译客户项目：右侧操作列发票按钮'),shot('statement-invoice-window-translation','笔译对应项目的发票开具窗口'),shot('statement-invoice-entry-interpretation','口译客户项目：价格与付款旁的发票按钮'),shot('statement-invoice-window-interpretation','口译对应项目的开票窗口'),shot('statement-invoice-entry-annotation','标注客户项目发票入口'),shot('statement-invoice-window-annotation','标注对应项目的开票窗口'),shot('statement-invoice-entry-recruitment','招聘客户项目发票入口'),shot('statement-invoice-window-recruitment','招聘对应项目的开票窗口')],steps:[
   '展开对账单窗口的客户项目或子客户项目区域，在对应行右侧操作列点击发票。该按钮独立于字段设置，不必先勾选报价单／对账单／发票栏目。',

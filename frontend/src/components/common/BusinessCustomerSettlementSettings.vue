@@ -4,7 +4,7 @@
   <FinanceSubjectSelect v-model="settlement.statement_subject_key" :special="settlement.payment_method==='special'" :disabled="disabled"/>
   <TranslationDocumentRequirements :module="module" :model-value="documents" editable-invoice :actions-disabled="actionsDisabled" @update:model-value="updateDocuments" @customer-settings="openSettings" @quotation="emit('quotation')" @statement="emit('statement')" @invoice="emit('invoice')"/>
   <small v-if="actionsDisabled" class="settings-help">请先保存当前收费修改，再打开单据或调整客户／子客户共享设置。</small>
-  <SubClientFinancePreferences v-if="project.sub_client_id" :module="module" :sub-client-id="project.sub_client_id" :month="project.billing_month||settlement.billing_month" :period="project.effective_period_number??settlement.period_number" :can-write="!disabled&&!actionsDisabled">
+  <SubClientFinancePreferences default-collapsed v-if="project.sub_client_id" :module="module" :sub-client-id="project.sub_client_id" :month="project.billing_month||settlement.billing_month" :period="project.effective_period_number??settlement.period_number" :can-write="!disabled&&!actionsDisabled">
    <template #document-action="{kind}"><el-button v-if="documentNeeded(kind)" link type="primary" :disabled="actionsDisabled" @click="emit(kind==='quotation'?'quotation':kind==='statement'?'statement':'invoice')">{{ ({quotation:'打开报价单',statement:'打开对账单',invoice:'发票'})[kind] }}</el-button></template>
    <template #settings-link><el-button link type="primary" :disabled="actionsDisabled" @click="openSettings(true)">客户管理 · 子客户结算设置</el-button><small class="settings-help">修改后自动同步</small></template>
   </SubClientFinancePreferences>

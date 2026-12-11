@@ -3,7 +3,7 @@ const image=(name,caption)=>({src:`/help/20261206/${name}.png`,alt:caption,capti
 export const customerRegionsHelp={id:'customer-and-sub-client-regions',group:'客户资料',title:'客户／子客户基本信息、联系人和地域',
  paragraphs:[
   '客户与子客户的基本信息分别放在带边框的区域内，默认展开；编号、类型、简称、全称、两级领域、状态和开始合作时间集中填写。点击标题可收起。',
-  '新老客户、客户联系人默认折叠；联系人和地域各有独立区域。地域可填写国家、省份、地级市、区县、详细地址并查看完整地址。',
+  '新老客户、客户联系人、客户地域（含子客户地域）均默认折叠，各有独立区域，点击标题展开；重新打开窗口恢复折叠。地域可填写国家、省份、地级市、区县、详细地址并查看完整地址，字段搜索可自动展开定位。子客户管理移到母客户编辑窗口基本信息右侧的独立选项卡。',
   '子客户窗口使用子客户简称、子客户全称、子客户类型和子客户联系人等名称，避免与母客户字段混淆；项目窗口中简称在左、全称在右。',
   '四类项目可选择已有子客户，或填写新子客户简称与选填全称。保存项目时关联或创建当前客户下的子客户；先选择母客户，再填写子客户。财务主表的子客户简称独立展示。',
  ],images:[image('client-basic-regions','客户基本信息默认展开'),image('client-contact-region','客户联系人与客户地域分区'),image('sub-client-basic-regions','子客户基本信息与独立字段名称'),image('sub-client-contact-region','子客户联系人与地域区域')]}
@@ -22,7 +22,7 @@ export const statementToolbarAlignmentHelp={id:'statement-generation-toolbar-lay
   '客户项目上方第一行集中放项目月份、重置、查看历史对账单及合并月份。第二行放账单月份、选择账期、对账单预览、生成／再次生成、查看历史版本和显示设置。',
   '显示设置已移到生成按钮旁，设置客户名称、子客户、显示栏目与金额小数位数，预览及导出同步使用；下方统一放缩放及导出／打印。重复的“客户名 · 月份 · 结算模式”标题已移除。',
   '口译、标注、招聘使用同一工具栏；口译的方向、组合单价和工作量继续按口译规则填写。普通、特殊结算导出只允许当前结算范围中的有效对账单。',
-  '特殊结算窗口保留特殊结算、特殊结算发票两页。发票页使用与笔译相同的单据级发票组件，按当前客户和月份加载；切换、关闭前核对尚未保存的单据、付款和发票修改。',
+  '特殊结算窗口不再设独立发票页；点击管理标题旁的发票按钮，以弹窗打开统一发票窗口，默认筛选特殊结算，筛选可清除。关闭前核对未保存的单据、付款和发票修改。',
  ],images:[...['interpretation','annotation','recruitment'].map((module,index)=>image('statement-toolbar-'+module,['口译对账单三行工具栏','标注对账单三行工具栏','招聘对账单三行工具栏'][index])),image('statement-toolbar-settings-interpretation','生成按钮旁打开显示设置')]}
 
 export const interpreterCostSummaryHelp={id:'interpreter-assignment-cost-summary',group:'口译安排',title:'译员费用小计与全部译员费用合计',

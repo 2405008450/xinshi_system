@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chatAvatarText, chatClock, chatDayKey, chatDateLabel, chatMessageTime, chatGroupStart, chatTimestampIndexes } from '../src/utils/chatLayout.js'
+import { chatAvatarText, chatClock, chatDayKey, chatDateLabel, chatMessageTime, chatGroupStart, chatTimestampIndexes, isUrgentProjectNotice } from '../src/utils/chatLayout.js'
+
+test('紧急项目预告知来源前缀触发急图标，普通内容或群名不触发',()=>{
+  for(const preview of ['（紧急）项目预告知：AP-261211-001','(紧急)项目预告知: 需求',' **急** TP-261211-001']){
+    assert.equal(isUrgentProjectNotice({lastMessage:{preview}}),true,preview)
+  }
+  for(const preview of ['请查看紧急项目预告知','紧急处理这个订单','（紧急）普通聊天','已收到项目预告知','消息已撤回']){
+    assert.equal(isUrgentProjectNotice({title:'紧急项目预告知',lastMessage:{preview}}),false,preview)
+  }
+  assert.equal(isUrgentProjectNotice({title:'紧急项目预告知'}),false)
+  assert.equal(isUrgentProjectNotice(null),false)
+})
 
 test('每条留言时间显示完整日期、时分秒，今天昨天按UTC+8自然日判断', () => {
   const now = new Date('2026-10-21T08:00:00Z')

@@ -1,6 +1,6 @@
 <template>
   <div v-if="active&&peopleList.length" class="selected-mention-status" aria-label="已选提及人员状态" aria-live="polite">
-    <span v-for="person in peopleList" :key="person.id" class="selected-mention-person" :title="workStatusLabel(workStatuses[person.id],loading)"><span>@{{person.name}}</span><strong v-if="notes(person).warning">{{notes(person).warning}}</strong><small v-if="notes(person).unknown">{{notes(person).unknown}}</small></span>
+    <span v-for="person in peopleList" :key="person.id" class="selected-mention-person" :title="workStatusLabel(workStatuses[person.id],loading)"><span>@{{person.name}}</span><strong v-if="notes(person).warning">{{notes(person).warning}}</strong><small v-if="notes(person).notice">{{notes(person).notice}}</small><small v-if="notes(person).unknown">{{notes(person).unknown}}</small></span>
   </div>
 </template>
 <script setup>

@@ -17,13 +17,13 @@ import {associatedProjectTypes,createAssociatedProjectLoader} from '@/utils/asso
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import {loadChatProjectContext} from '@/utils/chatProjectContext'
 const AssociatedProjectDetailPanel=defineAsyncComponent(()=>import('@/components/project/AssociatedProjectDetailPanel.vue'))
-const props=defineProps({projectId:String,projectType:String,orderNo:String,active:{type:Boolean,default:true}})
+const props=defineProps({projectId:String,projectType:String,orderNo:String,hideTranslationDiscussion:Boolean,active:{type:Boolean,default:true}})
 const visible=ref(false),target=ref(null),resolving=ref(false),contextError=ref(''),zIndex=ref(100020),popover=ref(),panel=ref()
 const contextOrderNo=ref('')
 const displayOrderNo=computed(()=>/^[A-Z]{2}-\d{6}-\d+/i.test(props.orderNo||'')?props.orderNo:contextOrderNo.value)
 const state=reactive({loading:false,detail:null,error:'',extras:{}})
 const loader=createAssociatedProjectLoader(fetchAssociatedProject,value=>Object.assign(state,value))
-const available=computed(()=>props.active&&!!props.projectId&&(!!target.value||resolving.value||!!contextError.value))
+const available=computed(()=>props.active&&!!props.projectId&&!(props.hideTranslationDiscussion&&props.projectType==='discussion'&&target.value?.sourceType==='translation')&&(!!target.value||resolving.value||!!contextError.value))
 const title=computed(()=>target.value?`${associatedProjectTypes[target.value.sourceType]}项目详情`:'项目详情')
 const viewportOptions={modifiers:[{name:'preventOverflow',options:{rootBoundary:'viewport',altAxis:true,tether:false,padding:16}}]}
 let activation,sequence=0

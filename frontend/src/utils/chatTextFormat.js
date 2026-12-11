@@ -8,6 +8,13 @@ export function formatRuns(doc){
 }
 export const formatText=doc=>formatRuns(doc).map(run=>run.text).join('')
 export const hasTextFormatting=doc=>formatRuns(doc).some(run=>run.marks.length>0)
+// 附件引用整理、草稿恢复后，以最终发送的正文为准同步格式；不修改正文。
+export function messageTextFormat(content,doc){
+ if(!hasTextFormatting(doc))return null
+ const text=String(content??''),previous=formatText(doc)
+ const aligned=previous===text?doc:rebaseTextFormat(doc,previous,text)
+ return hasTextFormatting(aligned)?aligned:null
+}
 export function documentFromRuns(runs){return {type:'doc',content:[{type:'paragraph',content:runs.filter(r=>r.text).map(r=>({type:'text',text:r.text,...(r.marks?.length?{marks:r.marks}:{} )}))}]}}
 export function applyTextFormat(text,doc,start,end,type,color){
  const runs=formatText(doc)===text?formatRuns(doc):[{text,marks:[]}]

@@ -227,6 +227,7 @@ class ClientContactPersonInput(BaseModel):
 
 
 class ClientBase(BaseModel):
+    client_source: Optional[str] = Field(default=None, max_length=500)
     customer_type: Optional[CustomerType] = None
     client_code: Optional[str] = None
     client_name: str
@@ -259,6 +260,7 @@ class ClientCreate(ClientBase):
     pass
 
 class ClientUpdate(BaseModel):
+    client_source: Optional[str] = Field(default=None, max_length=500)
     detailed_address: Optional[str] = Field(default=None, max_length=5000)
     full_address: Optional[str] = Field(default=None, max_length=5000)
     @field_validator("client_name", "client_short_name", mode="before")
@@ -294,6 +296,8 @@ class ClientProjectManagerResponse(BaseModel):
 
 
 class ClientResponse(ClientBase):
+    client_source_origin: str = 'manual'
+    client_source_consultation_code: Optional[str] = None
     operator_name: Optional[str] = None
     operator_source: Optional[str] = None
     operator_consultation_code: Optional[str] = None

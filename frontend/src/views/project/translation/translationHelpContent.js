@@ -12,10 +12,12 @@ import {customerTypeHelp} from '@/utils/customerTypeHelp'
 import {windowGeometryHelp} from '@/utils/windowGeometryHelp'
 import {hiddenNavigationHelp} from '@/utils/hiddenNavigationHelp'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
+import {dec12TranslationHelp} from '@/utils/dec12ProjectHelp'
 
-export const translationHelpUpdatedAt = '2026-12-08'
+export const translationHelpUpdatedAt = '2026-12-12'
 
 export const translationHelpSections = [
+  ...dec12TranslationHelp,
   currencyRateHelp,
   statisticsDualTaxHelp,
   collapsibleHintsHelp,

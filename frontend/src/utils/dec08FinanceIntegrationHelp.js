@@ -40,9 +40,9 @@ export const dec08FinanceIntegrationHelp=[
  {id:'dec08-special-settlement-regions',group:'特殊结算',title:'特殊结算：客户项目内展示对账单，付款另设区域',steps:[
   '特殊结算窗口展开客户项目，先筛选或勾选项目、设置账单月份，再预览或生成对账单。生成的对账单展示在该客户项目区域内，与普通对账单窗口的区域结构一致。',
   '付款情况位于客户项目区域下方，单独用边框区分。收起项目区域不影响查看付款；保存付款前核对当前客户、月份和原始计费合计。四类项目采用相同布局。',
-  '在客户标题旁点击发票，直接切换特殊结算发票选项卡，并仅筛选该客户。该入口使用特殊结算开票范围，不跳到普通发票窗口。',
+  '在特殊结算管理标题旁或客户区域点击发票，以弹窗打开与财务顶部相同的发票窗口，默认筛选特殊结算。可清除筛选或改为普通结算，其他查询功能相同，不跳转页面。',
   '特殊结算项目行只提供特殊结算，和普通价格与付款、对账单、发票入口相互排斥。普通结算行不提供特殊结算。页面顶部的跨项目管理入口仍保留。',
- ],images:[...four('latest-special-projects','客户项目与对账单展示'),...four('latest-special-payment','独立边框的付款情况'),...four('latest-special-invoice','发票按钮进入仅该客户的特殊结算发票')]},
+ ],images:[...four('latest-special-projects','客户项目与对账单展示'),...four('latest-special-payment','独立边框的付款情况'),...['translation','interpretation','annotation','recruitment'].map((module,index)=>({src:`/help/20261211/special-${module}-invoice-filter.png`,alt:names[index]+'统一发票窗口的特殊结算筛选',caption:'统一发票弹窗：默认筛选特殊结算，可清除（演示数据）'}))]},
  {id:'dec08-business-quotation-entry',group:'报价单与发票',title:'标注、招聘顶部报价单与四类发票入口',paragraphs:[
   '四类财务主表顶部原开具按钮统一命名为发票。标注、招聘顶部新增报价单入口，可按本项目实际收费明细预览、生成并管理报价单，不套用笔译的字数或翻译方向计费。',
   '标注报价单使用标注类型、单位、单价及验收数量；招聘使用固定金额或候选人薪资倍数、人数组合。报价单保留独立版本快照，重新生成前核对客户、货币、税价及数量。未填写金额仍需补齐，不能把缺失值当作0。',

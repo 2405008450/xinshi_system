@@ -50,4 +50,6 @@ def invoice_projects(db,documents):
             project_name=document['name'],client_id=client['client_id'],client_name=client['client_name'],client_party=client['party'],
             default_subject=document['invoice'].get('subject_key') or document['subject_key'] or client['subject_key'],client_party_options=client.get('parties') or [client['party']],invoice_selection={'subject_key':document['subject_key'] or client['subject_key'],'invoice_type':client['invoice_type'],'revision':0},
             totals=document['totals'],statement_board_id=document['board_id']))
+    from invoice_special_units import scope_for_document
+    for project in projects:project['settlement_unit']=scope_for_document(db,'translation',project['client_id'],project['statement_board_id'])
     return projects

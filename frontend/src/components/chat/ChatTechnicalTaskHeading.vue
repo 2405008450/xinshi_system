@@ -1,5 +1,6 @@
 <template>
-  <template v-if="task && allowed">
+  <TranslationChatHeading v-if="translationProject" :project-id="translationProject.id" :order-no="translationProject.orderNo" :discussion-id="projectId" :active="active" title-only />
+  <template v-else-if="task && allowed">
     <span class="chat-technical-task-heading">
       <el-button link class="chat-technical-task-number" :loading="opening === 'edit'" :disabled="!!opening" aria-label="编辑技术任务" @mousedown.stop @dblclick.stop @click.stop="open('edit', $event)">{{ task.taskNo }}</el-button>
       <strong> · {{ task.name }}</strong>
@@ -17,22 +18,24 @@ import { getDevelopmentTask } from '@/api/technicalDevelopment'
 import { loadChatProjectContext } from '@/utils/chatProjectContext'
 import { canViewTechnicalDevelopment } from '@/utils/technicalDevelopmentAccess'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
+import TranslationChatHeading from './TranslationChatHeading.vue'
 
 const props = defineProps({ projectId: String, projectType: String, active: Boolean })
 const TechnicalDevelopment = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const allowed = computed(() => canViewTechnicalDevelopment())
 const task = ref(null), dialog = ref(null), opening = ref('')
+const translationProject=ref(null)
 let sequence = 0
 watch(() => [props.projectId, props.projectType, props.active, allowed.value], async (_, __, onCleanup) => {
   const current = ++sequence
-  task.value = null; dialog.value = null; opening.value = ''
-  if (!props.active || props.projectType !== 'discussion' || !allowed.value) return
+  task.value = null; dialog.value = null; opening.value = '';translationProject.value=null
+  if (!props.active || props.projectType !== 'discussion') return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   try {
     const path = `conversations/discussion/${props.projectId}/project-context`
     const context = await loadChatProjectContext(path, () => chatRequest(path))
-    if (!cancelled && current === sequence) task.value = context.technicalTask || null
+    if (!cancelled && current === sequence){task.value = allowed.value ? context.technicalTask || null : null;translationProject.value=context.project?.type==='translation'?context.project:null}
   } catch { /* 普通会话或无权限时保留原会话标题。 */ }
 }, { immediate: true })
 async function open(mode, event) {

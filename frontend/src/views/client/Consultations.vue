@@ -726,7 +726,7 @@
               </el-col>
               <el-col :span="12">
                 <el-form-item label="翻译方向" required>
-                  <LanguagePairSelect v-model="form.project_intake.language_pair" />
+                  <LanguagePairSelect allow-quick-input :hint-reset-key="dialogVisible" v-model="form.project_intake.language_pair" />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -1354,7 +1354,7 @@
               prop="languagePair"
               :rules="[{ required: true, message: '请选择翻译方向', trigger: 'change' }]"
             >
-              <LanguagePairSelect
+              <LanguagePairSelect allow-quick-input :hint-reset-key="confirmationDialogVisible"
                 :model-value="confirmationForm.languagePair"
                 @update:model-value="handleConfirmationLanguagePairChange"
               />

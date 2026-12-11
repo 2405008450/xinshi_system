@@ -1395,8 +1395,8 @@ def action(client_id:UUID,request:ActionRequest,mode:Literal['parents','all','ch
         validate_invoice_proofs(db,proofs)
         if data.get('subject_key') not in (*SUBJECTS,None):raise HTTPException(422,'请选择有效的开票主体')
         changes={'board_id':board['id'],'before':copy.deepcopy(board.get('invoice',{}))}
-        board['invoice']={key:data.get(key) for key in ('status','proofs','subject_key')}
-        board['invoice'].update(actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
+        from invoice_special_units import write_board_invoice
+        write_board_invoice(db,board,data,user)
         changes['after']=board['invoice'];label='登记特殊结算单发票'
     elif request.action=='remove_special_projects':
         from statement_special_documents import remove_projects

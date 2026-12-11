@@ -449,10 +449,14 @@ def invoice_identity(project):
 
 def group_invoice(db, projects, *, lock=False, display_only=False):
     from translation_project_invoices import read
+    # Historical special requests identify their original board rather than a ledger unit.
+    if projects[0].get('statement_board_id') and not projects[0].get('settlement_unit'):
+        from invoice_special_units import scope_for_document
+        projects[0]['settlement_unit']=scope_for_document(db,'translation',projects[0]['client_id'],projects[0]['statement_board_id'])
     if projects[0].get('settlement_unit'):
         from invoice_settlement_units import current_request_unit
         unit=current_request_unit(db,None,projects[0]['settlement_unit'])
-        record={**read(db,UUID(projects[0].get('anchor_id') or projects[0]['project_id']),**({'invoice_only':True} if display_only else {})),'version':unit['invoice_version'],
+        record={**read(db,UUID(projects[0].get('root_id') or projects[0].get('anchor_id') or projects[0]['project_id']),**({'invoice_only':True} if display_only else {})),'version':unit['invoice_version'],
                 'required':unit['invoice_required'],'totals':unit['ledger_amounts'],
                 'proofs':unit['unit_invoice'].get('proofs',''),'invoice_status':unit['unit_invoice'].get('invoice_status','unissued')}
         if unit['unit_invoice'].get('pending_issue_request') and record['invoice_status'] in ('voided','red_credited'):
@@ -612,7 +616,7 @@ def preview_batch(payload: BatchSelection, db=Depends(get_db), actor=Depends(BAT
     documents=read_documents(db,payload.statement_refs) if payload.statement_refs else []
     if documents and payload.settlement_scope!='special':raise HTTPException(422,'对账单开票请使用特殊结算发票')
     if not documents and not payload.project_ids:raise HTTPException(422,'请选择项目或对账单')
-    projects = invoice_projects(db,documents) if documents else batch_projects(db, payload.project_ids, special=payload.settlement_scope=='special')
+    projects = unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs) if payload.unit_ref or payload.unit_refs else invoice_projects(db,documents) if documents else batch_projects(db, payload.project_ids, special=payload.settlement_scope=='special')
     if payload.unit_ref or payload.unit_refs:
         projects=unit_request_projects(db,actor,payload.unit_ref,payload.unit_refs)
         allowed={uid for row in projects for uid in row['settlement_unit']['project_ids']}
@@ -851,7 +855,10 @@ def unit_request_projects(db,user,ref=None,refs=None):
     result=[]
     for selected in selections:
         unit=resolve_ref(db,user,'translation',selected)
-        rows=batch_projects(db,[UUID(uid) for uid in unit['ledger_root_ids']])
+        if unit.get('invoice_scope')=='special':
+            from statement_invoice_documents import invoice_projects
+            rows=invoice_projects(db,[unit['special_document']])
+        else:rows=batch_projects(db,[UUID(uid) for uid in unit['ledger_root_ids']])
         if not rows or not unit['invoice_required']:raise HTTPException(422,'请先确认该结算单元需开票')
         result.append({**rows[0],'project_id':str(uuid5(NAMESPACE_URL,'invoice-unit:translation:'+unit['id'])),
                        'anchor_id':rows[0]['project_id'],'project_name':unit.get('ledger_label') or rows[0]['project_name'],

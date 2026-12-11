@@ -61,7 +61,8 @@ def save_invoice(db,board,data,user):
     if data.get('invoice_required',board.get('invoice_required')) is False and status!='unissued':raise HTTPException(422,'无需发票的单据不能登记已开票')
     validate_invoice_proofs(db,proofs)
     if 'invoice_required' in data:board['invoice_required']=data['invoice_required']
-    board['invoice']=dict(status=status,proofs=proofs,subject_key=subject,actor_name=user.full_name or user.username,updated_at=business_now().isoformat())
+    from invoice_special_units import write_board_invoice
+    write_board_invoice(db,board,data,user)
 
 
 def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):

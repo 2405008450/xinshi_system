@@ -1,10 +1,11 @@
 <template>
-  <div class="project-workspace" :class="{ 'project-workspace--projects': activeSection === 'projects', 'project-workspace--help': activeSection === 'help' }">
+  <div class="project-workspace" :class="{ 'project-workspace--projects': ['projects','research'].includes(activeSection), 'project-workspace--help': activeSection === 'help' }">
     <el-card class="workspace-navigation" shadow="never">
       <el-tabs :model-value="activeSection" :before-leave="handleSectionChange" @tab-click="handleSectionClick">
         <el-tab-pane :label="`${moduleLabel}项目管理`" name="projects" />
         <el-tab-pane v-if="module === 'translation'" label="项目安排" name="arrangements" />
         <el-tab-pane v-if="module === 'translation' && canViewManuscript" label="稿件安排" name="manuscript" />
+        <el-tab-pane v-if="module === 'translation'" label="非中英项目研究" name="research" />
         <el-tab-pane v-if="module === 'interpretation'" label="财务管理（客户）" name="customer-finance" />
         <el-tab-pane :label="`${moduleLabel}须知`" name="notices" />
         <el-tab-pane label="帮助" name="help" />
@@ -34,7 +35,7 @@ const activeSection = computed(() => {
   if(section==='notices')return section
   if(section==='help'&&['translation','interpretation','recruitment'].includes(props.module))return section
   if(props.module==='interpretation'&&section==='customer-finance')return section
-  if(props.module==='translation'&&(['help','arrangements'].includes(section)||(section==='manuscript'&&canViewManuscript.value)))return section
+  if(props.module==='translation'&&(['help','arrangements','research'].includes(section)||(section==='manuscript'&&canViewManuscript.value)))return section
   return 'projects'
 })
 useFilterSession("views/project/ProjectWorkspace.vue", { activeSection })
@@ -53,7 +54,7 @@ const interpretationHelp=defineAsyncComponent(()=>import('./interpretation/Inter
 const interpretationFinance = defineAsyncComponent(() => import('./interpretation/CustomerFinance.vue'))
 const sectionViews = {help,manuscript,notices,arrangements,'customer-finance':interpretationFinance}
 const activeComponent = computed(() => activeSection.value==='help'&&props.module==='recruitment'?basicHelp:activeSection.value==='help'&&props.module==='interpretation'?interpretationHelp:sectionViews[activeSection.value] || projects[props.module])
-const activeProps = computed(() => activeSection.value==='help'&&props.module==='recruitment'?{module:'recruitment'}:activeSection.value === 'notices' ? { module: props.module, moduleLabel: moduleLabel.value } : {})
+const activeProps = computed(() => activeSection.value==='research'?{research:true}:activeSection.value==='help'&&props.module==='recruitment'?{module:'recruitment'}:activeSection.value === 'notices' ? { module: props.module, moduleLabel: moduleLabel.value } : {})
 
 async function handleSectionChange(section) {
   if (section === activeSection.value) return true

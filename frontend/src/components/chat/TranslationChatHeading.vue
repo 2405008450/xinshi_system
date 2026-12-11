@@ -1,12 +1,12 @@
 <template>
  <div class="translation-chat-heading">
-  <div class="translation-chat-heading__title"><ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/><strong :title="headingTitle">{{headingTitle|| (loading?'加载中…':'—')}}</strong></div>
-  <div class="translation-chat-heading__meta">
+  <div v-if="!titleOnly" class="translation-chat-heading__meta">
+   <time :title="'客户交稿时间：'+deadline">客户交稿时间：<b>{{deadline}}</b></time>
    <span class="translation-chat-heading__service">项目子类型：{{serviceContent}}</span>
    <ChatTranslationDirections :value="data.language_pair || ''" />
-   <time :title="'客户交稿时间：'+deadline">{{deadline}}</time>
    <el-button v-if="error" link type="danger" @click="load">加载失败，重试</el-button>
   </div>
+  <div class="translation-chat-heading__title"><ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/><span aria-hidden="true">·</span><strong :title="headingTitle">{{headingTitle|| (loading?'加载中…':'—')}}</strong></div>
  </div>
 </template>
 <script setup>
@@ -18,23 +18,23 @@ import {formatBusinessDateTimeMinute} from '@/utils/dateTime'
 import ChatTranslationDirections from './ChatTranslationDirections.vue'
 import {translationChatTitle} from '@/utils/translationChatIdentity'
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
-const props=defineProps({projectId:String,orderNo:String,active:{type:Boolean,default:true}})
+const props=defineProps({projectId:String,orderNo:String,discussionId:String,titleOnly:Boolean,active:{type:Boolean,default:true}})
 const data=ref({}),loading=ref(false),error=ref(false)
 const headingTitle=computed(()=>translationChatTitle({clientShortName:data.value.client_short_name,clientName:data.value.client_name,subClientName:data.value.sub_client_name,subClientShortName:data.value.sub_client_short_name,projectName:data.value.project_name}))
 const deadline=computed(()=>data.value.deadline?formatBusinessDateTimeMinute(data.value.deadline):'—')
 const serviceContent=computed(()=>{
  const {selected,customText}=parseTranslationServiceContent(data.value.service_content)
- return selected.map(value=>value==='其他排版'&&customText?`${value}：${customText}`:value).join('、')||'—'
+ return selected.map(value=>value==='其他排版'&&customText?`${value}：${customText}`:value).join('、')||(loading.value?'读取中…':'未填写')
 })
 let version=0,timer,activation
 async function load(){
  if(!props.active||!props.projectId)return
  const current=++version;loading.value=true;error.value=false
- try{const path=`/chat/conversations/translation/${props.projectId}/deadline-context`;const result=await loadChatProjectContext(path,()=>api.get(path));if(current===version)data.value=result}
+ try{const path=`/chat/conversations/${props.discussionId?'discussion':'translation'}/${props.discussionId||props.projectId}/deadline-context`;const result=await loadChatProjectContext(path,()=>api.get(path));if(current===version)data.value=result}
  catch{if(current===version)error.value=true}
  finally{if(current===version)loading.value=false}
 }
-watch(()=>[props.projectId,props.active],()=>{clearTimeout(activation);clearInterval(timer);version++;data.value={};error.value=false;if(props.active){loading.value=true;activation=setTimeout(load,250);timer=setInterval(load,60000)}},{immediate:true})
+watch(()=>[props.projectId,props.discussionId,props.active],()=>{clearTimeout(activation);clearInterval(timer);version++;data.value={};error.value=false;if(props.active){loading.value=true;activation=setTimeout(load,250);timer=setInterval(load,60000)}},{immediate:true})
 onBeforeUnmount(()=>{version++;clearTimeout(activation);clearInterval(timer)})
 </script>
 <style scoped>

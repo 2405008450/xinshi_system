@@ -52,7 +52,7 @@ def test_consultation_new_client_uses_login_actor_not_selectable_editor(environm
                 row.id = uuid4()
     event.listen(db, 'before_flush', ids)
     row = crud.create_consultation(db, ConsultationCreate(
-        client_short_name='咨询新客户', consultation_type='笔译项目', editor_id=users[1].id,
+        client_short_name='咨询新客户', client_name='咨询新客户全称', consultation_type='笔译项目', editor_id=users[1].id,
     ), actor=users[0])
     entry = db.get(ClientOperator, row.client_id)
     assert entry.operator_user_id == users[0].id

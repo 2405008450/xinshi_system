@@ -1,8 +1,8 @@
 // 服务项目不是翻译语种方向；历史方向中的同名标记仅作兼容读取。
-export const TRANSLATION_SERVICE_TASKS = ['校对', '盖章', '润色', '审核']
+export const TRANSLATION_SERVICE_TASKS = ['校对', '盖章', '润色', '审核', '修订']
 
 export const TRANSLATION_SERVICE_CONTENT_OPTIONS = [
-  '翻译', ...TRANSLATION_SERVICE_TASKS, 'Word排版', 'PPT排版', 'InDesign排版',
+  '翻译', 'NAATI翻译', ...TRANSLATION_SERVICE_TASKS, 'Word排版', 'PPT排版', 'InDesign排版',
   'CorelDRAW排版', 'Illustrator排版', 'CAD排版', '其他排版',
 ]
 

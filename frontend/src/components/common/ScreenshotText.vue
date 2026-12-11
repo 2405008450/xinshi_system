@@ -7,7 +7,7 @@
         <a v-if="files[id]?.extension" class="screenshot-document" :class="{'invoice-drag-handle':invoiceDrag}" :href="files[id].url"
           :download="invoiceFilename(id,ids.indexOf(id))" :draggable="invoiceDrag && !files[id].name && files[id].extension!=='ai'" @click.stop @dragstart="dragInvoice($event,id,ids.indexOf(id))">下载 {{ files[id].name || (files[id].extension==='ai'?'AI设计文件':files[id].extension.toUpperCase()+' 发票') }}</a>
         <el-image v-else-if="files[id]" :src="files[id].url" :preview-src-list="imageUrls" :z-index="previewZIndex" :initial-index="imageUrls.indexOf(previewUrls[id] || files[id].url)" preview-teleported fit="contain" @click.stop />
-        <span v-else-if="errors[id]" class="screenshot-error">{{ errors[id] }}</span>
+        <span v-else-if="errors[id]" class="screenshot-error" role="status">{{ errors[id] }} <el-button link size="small" @click.stop="retryImage(id)">重新加载</el-button></span>
         <span v-else :class="useThumbnail ? 'screenshot-placeholder' : ''">正在加载附件…</span>
         <el-button v-if="files[id]&&!files[id].extension" class="screenshot-copy-image" link size="small" @click.stop="copyImage(id)">复制图片</el-button>
         <button v-if="removable" type="button" class="screenshot-remove-btn" :aria-label="files[id]?.extension ? '移除附件' : '移除截图'" @click.stop="$emit('remove',id)">×</button>
@@ -34,6 +34,7 @@ import ChatTalentText from '@/components/chat/ChatTalentText.vue'
 import api from '@/api'
 import { invoiceDragType, screenshotIds, screenshotParts } from '@/utils/screenshotReferences'
 import { buildScreenshotCacheKey, screenshotCache } from '@/utils/screenshotCache'
+import { screenshotLoadError } from '@/utils/screenshotLoadError'
 const props = defineProps({ text: { type: String, default: '' }, showText: { type: Boolean, default: true }, removable: Boolean, chatMessageId: [String, Number], chatKind: String, invoiceDrag: Boolean, invoiceOrderNo: String })
 defineEmits(['remove'])
 const parts = computed(() => screenshotParts(props.text))
@@ -167,6 +168,18 @@ function dragNativeInvoice(event, id) {
   window.xinshiDesktop.dragStatementFile(files.value[id].nativeToken)
 }
 let version = 0
+async function loadImage(id,current){
+  if(files.value[id])return
+  delete errors.value[id]
+  try{
+    const entry=await fetchImageEntry(id,useThumbnail.value?'thumb':'original',{retainBlob:props.invoiceDrag})
+    if(current!==version)return
+    const extension=entry.name?entry.name.split('.').pop().toLowerCase():documentExtensions[entry.type]||(!entry.type.startsWith('image/')?'file':undefined)
+    files.value[id]={url:entry.url,name:entry.name,blob:props.invoiceDrag?entry.blob:undefined,extension,fileExtension:extension||imageExtensions[entry.type]}
+    delete errors.value[id]
+  }catch(error){if(current===version)errors.value[id]=screenshotLoadError(error)}
+}
+function retryImage(id){if(ids.value.includes(id))void loadImage(id,version)}
 
 function observeViewport() {
   if (!shouldLazyLoad.value || inViewport.value || !root.value) return
@@ -203,25 +216,7 @@ watch([() => ids.value.join(','), () => props.chatMessageId, () => props.chatKin
     observeViewport()
     return
   }
-  const variant = useThumbnail.value ? 'thumb' : 'original'
-  await Promise.all(ids.value.map(async id => {
-    if (files.value[id]) return
-    try {
-      const entry = await fetchImageEntry(id, variant, { retainBlob: props.invoiceDrag })
-      if (current === version) {
-        const extension = entry.name ? entry.name.split('.').pop().toLowerCase() : documentExtensions[entry.type] || (!entry.type.startsWith('image/') ? 'file' : undefined)
-        files.value[id] = {
-          url: entry.url,
-          name: entry.name,
-          blob: props.invoiceDrag ? entry.blob : undefined,
-          extension,
-          fileExtension: extension || imageExtensions[entry.type],
-        }
-      }
-    } catch (e) {
-      if (current === version) errors.value[id] = [404, 410].includes(e.response?.status || e.status) ? '附件已过期或不存在' : e.detail || '请重新打开记录以查看附件'
-    }
-  }))
+  await Promise.all(ids.value.map(id=>loadImage(id,current)))
 }, { immediate: true })
 onBeforeUnmount(() => {
   ++version

@@ -8,16 +8,7 @@
       </el-button>
     </template></DialogFieldSearchHeader></template>
     <div ref="body">
-      <el-tabs v-if="settlementScope==='special'" v-model="activeTab" :before-leave="confirmClose">
-        <el-tab-pane label="特殊结算" name="settlement" />
-        <el-tab-pane label="特殊结算发票" name="invoice" />
-      </el-tabs>
-      <InvoiceWorkspace v-if="modelValue&&settlementScope==='special'&&activeTab==='invoice'" ref="invoiceWorkspace" model-value embedded
-        :invoice-client-id="invoiceClient?.id||clientContext?.id" :invoice-client-name="invoiceClient?.name||clientContext?.name||clientName"
-        :initial-month="invoiceClient?.month||(clientContext?clientFilters.month:billingMonth)" :period-number="clientContext?clientFilters.period:undefined"
-        :manager-query="selectedManagerQuery" @invoice-saved="emit('invoice-saved',$event)" />
-      <template v-else>
-      <div class="statement-section-heading"><strong>{{title}}管理</strong><el-dropdown trigger="click" @command="refreshData"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">{{settlementScope==='special'?'刷新特殊结算记录':'刷新历史对账单'}}</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
+      <div class="statement-section-heading"><strong>{{title}}管理</strong><el-button v-if="settlementScope==='special'" class="special-invoice-button" @click="openClientInvoice()">发票</el-button><el-dropdown trigger="click" @command="refreshData"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">{{settlementScope==='special'?'刷新特殊结算记录':'刷新历史对账单'}}</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
       <template v-if="modelValue&&clientContext?.id">
         <AppForm data-auto-draft="off" :model="clientFilters" inline @submit.prevent>
           <el-form-item label="账单月份">
@@ -25,7 +16,7 @@
           </el-form-item>
           <el-form-item v-if="settlementScope && settlementScope!=='special'" label="账期"><StatementPeriodSelect v-model="clientFilters.period" :month="clientFilters.month" :client-id="clientContext.id" :settlement-scope="settlementScope" /></el-form-item>
         </AppForm>
-        <div v-if="settlementScope==='special'" style="display:flex;justify-content:flex-end"><el-button @click="openClientInvoice({...clientContext,month:clientFilters.month})">发票</el-button></div><h4 class="statement-client-context">{{[clientContext.name||clientName,clientContext.subClientName,clientFilters.month].filter(Boolean).join(' · ')}}</h4>
+        <h4 class="statement-client-context">{{[clientContext.name||clientName,clientContext.subClientName,clientFilters.month].filter(Boolean).join(' · ')}}</h4>
         <CustomerStatementWorkspace :key="`${clientContext.id}:${clientContext.subClientId||''}:${clientFilters.month}`" :client-id="clientContext.id" :manager-query="selectedManagerQuery" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" :billing-month="clientFilters.month" :focus-board-id="focusedBoardId" :visible-board-ids="focusedBoardId?[focusedBoardId]:[]" lock-month :enforce-statement-requirement="settlementScope!=='special'" :project-selection="options=>contextProjects?.statementSelection(options)" :project-reload="()=>contextProjects?.reloadProjects()" :project-preview="()=>contextProjects?.previewProjects()" @loaded="clientName=$event.client_name||clientName">
           <template #customer-projects="{months,mode,reload,selectionChanged,previewChanged}">
             <StatementClientFinance ref="contextProjects" :manager-query="selectedManagerQuery" :client-id="clientContext.id" :sub-client-id="clientContext.subClientId" :period-number="clientFilters.period" :settlement-scope="settlementScope" hide-special-payment client-scope statement-client-view hide-statement-preview :require-statement-for-selection="settlementScope!=='special'" :initial-month="clientFilters.month" :preview-months="months" :preview-mode="mode" @statement-selection-change="selectionChanged" @statement-preview-change="previewChanged" @special-payment-saved="reload" @saved="$event?.id && emit('saved',$event)" />
@@ -37,10 +28,10 @@
         </CustomerStatementWorkspace>
       </template>
       <CustomerStatementClients @manager-rows="managerRows=$event" @invoice="openClientInvoice" ref="clientsRef" v-else-if="modelValue" :billing-month="billingMonth" :settlement-scope="settlementScope" :manager-query="selectedManagerQuery" @saved="emit('saved',$event)" />
-      </template>
     </div>
     <template #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
   </DraggableFormDialog>
+  <InvoiceWorkspace v-if="invoiceVisible" ref="invoiceWorkspace" v-model="invoiceVisible" module="translation" :query="selectedManagerQuery" initial-settlement-scope="special" @saved="emit('invoice-saved',$event)"/>
   <DraggableFormDialog v-model="managerPickerVisible" title="客户经理筛选" append-to-body
     class="statement-manager-dialog" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
     <el-radio-group v-model="managerDraftScope" data-auto-draft="off" class="statement-manager-choices">
@@ -74,15 +65,15 @@ import CustomerStatementActions from './CustomerStatementActions.vue'
 import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import {currentStatementMonth} from '@/utils/statementRequirementMonth'
 const StatementClientFinance=defineAsyncComponent(()=>import('@/views/project/translation/CustomerFinance.vue'))
-const InvoiceWorkspace=defineAsyncComponent(()=>import('./SpecialStatementInvoices.vue'))
+const InvoiceWorkspace=defineAsyncComponent(()=>import('./FinanceInvoiceWorkspace.vue'))
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 const props=defineProps({modelValue:Boolean,billingMonth:String,clientContext:Object,
   settlementScope:String,title:{type:String,default:'对账单'},
   managerLabel:{type:String,default:'全部'},managerQuery:{type:Object,default:()=>({})}})
 const clientsRef=ref(),contextProjects=ref(),clientName=ref('')
-const activeTab=ref('settlement'),invoiceClient=ref(null)
-async function openClientInvoice(client){if(!await confirmClose())return;invoiceClient.value=client;activeTab.value='invoice'}
-useFilterSession("components/common/CustomerStatementDialog.vue", { activeTab })
+const invoiceVisible=ref(false)
+async function openClientInvoice(){if(!await confirmClose())return;invoiceVisible.value=true}
+
 
 const invoiceWorkspace=ref()
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
@@ -136,9 +127,10 @@ function refreshHistory(){window.dispatchEvent(new CustomEvent('customer-stateme
 const emit=defineEmits(['update:modelValue','saved','invoice-saved'])
 const body=ref()
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
-watch(()=>props.modelValue,visible=>{clearFieldSearch();if(visible){activeTab.value='settlement';invoiceClient.value=null}})
+watch(()=>props.modelValue,visible=>{clearFieldSearch();if(!visible)invoiceVisible.value=false})
 </script>
 <style scoped>
+.special-invoice-button{margin-left:auto;margin-right:12px}
 .statement-manager-button{max-width:min(460px,42vw);height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .statement-manager-choices{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:12px}
 .statement-client-context{margin:6px 0;font-size:14px}.statement-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;border-bottom:1px solid var(--el-border-color-lighter)}.statement-section-heading>strong{font-size:16px;font-weight:500;padding:6px 0;border-bottom:2px solid var(--el-color-primary)}.statement-section-heading .el-dropdown{margin-bottom:4px}.statement-manager-label{display:inline-block;max-width:min(460px,42vw);font-size:14px;font-weight:400;line-height:1.5;color:var(--el-text-color-secondary);white-space:normal;overflow-wrap:anywhere;user-select:text;cursor:text}

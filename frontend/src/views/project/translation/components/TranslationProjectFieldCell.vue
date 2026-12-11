@@ -41,16 +41,7 @@
             :editable="context.canWriteProjects && !context.deleteMode"
             :save="(completions) => context.saveProjectTranslatorCompletions(row, completions)"
           />
-          <div
-            v-else-if="column.key === 'languagePair'"
-            class="compact-cell-value"
-            :title="row.languagePair || '-'"
-          >
-            <span class="compact-cell-value__primary">{{ context.getLanguagePairSummary(row.languagePair).primary }}</span>
-            <span v-if="context.getLanguagePairSummary(row.languagePair).extraCount" class="compact-cell-value__count">
-              +{{ context.getLanguagePairSummary(row.languagePair).extraCount }}
-            </span>
-          </div>
+          <LanguagePairText v-else-if="column.key === 'languagePair'" :value="row.languagePair" />
           <div
             v-else-if="column.key === 'assignedTranslators'"
             class="compact-cell-value"
@@ -90,6 +81,7 @@ import { getProject } from '@/api/projects'
 import { ElMessage } from 'element-plus'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
+import LanguagePairText from '@/components/common/LanguagePairText.vue'
 import TranslationClientManagerCell from './TranslationClientManagerCell.vue'
 import {CaretBottom,Check} from '@element-plus/icons-vue'
 import PathActionButtons from '@/components/common/PathActionButtons.vue'

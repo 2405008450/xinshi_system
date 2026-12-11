@@ -46,6 +46,7 @@
         <el-descriptions-item label="所在企微大群"><div class="pre-wrap">{{ show(detail.wecomLargeGroups) }}</div></el-descriptions-item>
         <el-descriptions-item label="企微大群状态">{{ show(detail.wecomLargeGroupStatus) }}</el-descriptions-item>
         <el-descriptions-item label="档案状态">{{ statusLabel(detail.status) }}</el-descriptions-item>
+        <el-descriptions-item v-if="showAnnotationWillingness" label="工作意愿">{{ performanceLevelLabel(resumeProfile.workWillingness) || '-' }}</el-descriptions-item>
         <el-descriptions-item v-if="showAnnotationWillingness" label="标注意愿">{{ performanceLevelLabel(detail.annotationWillingness) || '-' }}</el-descriptions-item>
         <el-descriptions-item label="性别">{{ show(detail.gender) }}</el-descriptions-item>
         <el-descriptions-item label="视力">{{ show(detail.eyesight) }}</el-descriptions-item>

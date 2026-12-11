@@ -1,7 +1,8 @@
 <template>
   <section v-if="subClientId" class="sub-client-finance-preferences" v-loading="loading">
+    <FinanceSettingsDisclosure title="子客户结算设置" :default-open="!defaultCollapsed" :reset-key="`${subClientId}:${month}:${period}:${resetKey}`">
     <div class="sub-client-settlement-heading">
-      <h4>子客户结算设置 <small v-if="settings">{{ settings.sub_client_name }} · {{ settings.sub_client_code }}</small></h4>
+      <small v-if="settings">{{ settings.sub_client_name }} · {{ settings.sub_client_code }}</small>
       <div v-if="month" class="sub-client-settlement-party" data-dialog-field-search-label="账期结算对象">
         <small>{{ month }} · {{ period ? `第${period}期` : '整月（不分期）' }}</small>
         <el-radio-group :model-value="party" aria-label="账期结算对象" :disabled="!canWrite || !party || switching" @update:model-value="changeParty">
@@ -45,10 +46,12 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false">
       <el-button link @click="load();loadParty()">重试</el-button>
     </el-alert>
+    </FinanceSettingsDisclosure>
   </section>
 </template>
 
 <script setup>
+import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { getSubClientFinancePreferences, saveSubClientFinancePreferences, getSubClientSettlementParty, saveSubClientSettlementParty } from '@/api/translationCustomerFinance'
@@ -56,7 +59,7 @@ import {readOralPreferences,saveOralPreferences,readOralParty,saveOralParty} fro
 import { connectInvoiceParties, invoicePartiesEvent, notifyInvoiceParties } from '@/api/invoiceParties'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
-const props = defineProps({ subClientId: String, canWrite: Boolean, month: String, period: Number, hideTax: Boolean,module:{type:String,default:'translation'} })
+const props = defineProps({ defaultCollapsed:Boolean,resetKey:{type:[String,Number],default:''},subClientId: String, canWrite: Boolean, month: String, period: Number, hideTax: Boolean,module:{type:String,default:'translation'} })
 const documentFields = [
   {key:'quotation_required',kind:'quotation',noteLabel:'报价单',label:'是否需报价单',fallback:'按订单设置'},
   {key:'statement_required',kind:'statement',noteLabel:'对账单',label:'是否需对账单',fallback:'按项目及客户设置'},

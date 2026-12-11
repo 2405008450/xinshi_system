@@ -97,7 +97,7 @@ TRANSLATION_TEXT_FIELDS = {
 }
 
 TRANSLATION_FILTER_FIELDS = {
-    "managed_user_id", "excluded_project_status",
+    "managed_user_id", "excluded_project_status", "non_zh_en_research",
     "order_no", "project_name", "source_file_name", "service_content", "task_type", "client_name", "client_short_name",
     "client_code", "sub_client_name", "sub_client_short_name", "sub_client_code", "customer_order_no", "project_manager_id", "client_manager",
     "manager_contact", "contact_name", "project_status", "file_type_secondary", "project_contract_type",
@@ -123,7 +123,7 @@ def _field_filters(raw: Optional[str]):
     ensure_filter_fields(value, TRANSLATION_FILTER_FIELDS)
     ranges = {"word_count", "customer_reception_time", "customer_deadline_time", "translator_return_time", "sent_to_client_time", "translator_assignment_time", "created_at", "updated_at", "translator_delivery_progress", "pre_review_qc_progress", "review1_progress", "review2_progress", "post_review_qc_progress", "layout_progress", "consolidation_progress"}
     enums = {"excluded_project_status", "managed_user_id", "service_content", "task_type", "project_manager_id", "project_status", "priority", "translator_id", "pm_confirmed_by", "word_count_dimension", "word_count_metric_type", "project_specialist_id", "project_assistant_id", "layout_specialist_id"}
-    booleans = {"quotation_required", "translator_assigned"}
+    booleans = {"quotation_required", "translator_assigned", "non_zh_en_research"}
     ensure_filter_operators(value, {field: ({"between"} if field in ranges else {"in"} if field in enums else {"eq"} if field in booleans else {"contains"}) for field in TRANSLATION_FILTER_FIELDS})
     return value
 
