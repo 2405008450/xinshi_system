@@ -215,3 +215,51 @@ def test_create_recruitment_project_auto_fills_blank_project_name(environment):
         assert ctx['task_name'] == created_only_order.order_no
     finally:
         event.remove(db, 'before_flush', fill_missing_uuids)
+
+
+def test_pending_matches_capture_id_when_daily_report_item_loses_source_id(environment, monkeypatch):
+    """日报编辑重建条目导致 source_id 丢失但保留 capture_id 时，pending 与 context 必须一致判定为已完成，避免死循环弹窗。"""
+    db, (actor, _, _) = environment
+    monkeypatch.setattr(capture, 'now', lambda: datetime(2026, 12, 10, 14, tzinfo=BUSINESS_TIMEZONE))
+    monkeypatch.setattr(capture, 'publish_report_update', lambda *_: None)
+
+    project = TranslationProject(
+        id=uuid4(),
+        order_no='TP-261210-999',
+        project_name='编辑日报后丢失source_id测试项目',
+        created_by=actor.id,
+    )
+    db.add(project)
+    db.flush()
+    audit = ProjectOperationAudit(
+        id=uuid4(),
+        project_type='translation',
+        project_id=project.id,
+        order_no=project.order_no,
+        project_name=project.project_name,
+        operation_type='create',
+        operation_source='project_form',
+        actor_user_id=actor.id,
+        project_snapshot={'work_report_required': True},
+        occurred_at=datetime(2026, 12, 10, 14, tzinfo=BUSINESS_TIMEZONE),
+    )
+    db.add(audit)
+    db.commit()
+
+    payload = capture.ConsultationReportWrite(
+        order_no=project.order_no,
+        task_name=project.project_name,
+        progress_content='客户来稿',
+        quantity='1',
+        quantity_unit='份',
+        duration_minutes=15,
+    )
+    capture.submit(db, actor, project.id, payload, 'translation')
+
+    # 模拟工作台编辑保存日报后 source_id 被置空，但 display_metadata['capture_id'] 保留
+    item = db.query(DailyReportItem).filter(DailyReportItem.source_id == project.id).one()
+    item.source_id = None
+    db.commit()
+
+    assert capture.capture_context(db, actor, project.id, 'translation')['completed'] is True
+    assert capture.pending(db, actor, 'translation') == []
