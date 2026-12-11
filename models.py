@@ -1256,6 +1256,17 @@ class AppNotification(Base):
         ForeignKeyConstraint(['recipient_user_id'], ['app_user.id'], ondelete='CASCADE', name='fk_app_notification_recipient'),
         ForeignKeyConstraint(['related_project_id'], ['translation_project.id'], ondelete='SET NULL', name='fk_app_notification_project'),
         PrimaryKeyConstraint('id', name='app_notification_pkey'),
+        Index('ix_app_notification_recipient_created', 'recipient_user_id', text('created_at DESC'), text('id DESC')),
+        Index('ix_app_notification_recipient_type_created', 'recipient_user_id', 'notification_type', text('created_at DESC'), text('id DESC')),
+        Index(
+            'ix_app_notification_recipient_unread',
+            'recipient_user_id',
+            'notification_type',
+            text('created_at DESC'),
+            text('id DESC'),
+            postgresql_where=text('is_read = false'),
+            sqlite_where=text('is_read = 0'),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
