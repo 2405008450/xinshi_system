@@ -1,7 +1,7 @@
 """项目新增保存后的工作报告：通过创建审计和日报记录追踪，无需新增表。"""
 from uuid import uuid4
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from models import AppUser, TranslationProject
 from project_audit_models import ProjectOperationAudit
 from task_models import DailyReport, DailyReportItem
@@ -60,18 +60,51 @@ def captures(db, user, project_type='translation'):
         ProjectOperationAudit.project_snapshot['work_report_required'].as_boolean().is_(True))
 
 
+def _completed_refs(db, user, project_type='translation'):
+    rows = (
+        db.query(DailyReportItem.source_id, DailyReportItem.display_metadata)
+        .join(DailyReport, DailyReport.id == DailyReportItem.report_id)
+        .filter(
+            DailyReport.user_id == user.id,
+            DailyReportItem.display_metadata['source'].as_string() == source(project_type),
+        )
+        .all()
+    )
+    project_ids = {row[0] for row in rows if row[0] is not None}
+    capture_ids = {
+        str(meta.get('capture_id')).strip()
+        for _sid, meta in rows
+        if isinstance(meta, dict) and meta.get('capture_id')
+    }
+    return project_ids, capture_ids
+
+
 def saved_item(db, user, capture, project_type='translation'):
     return db.query(DailyReportItem).join(DailyReport, DailyReport.id == DailyReportItem.report_id).filter(
-        DailyReport.user_id == user.id, DailyReportItem.display_metadata['source'].as_string() == source(project_type),
-        DailyReportItem.display_metadata['capture_id'].as_string() == str(capture.id)).first()
+        DailyReport.user_id == user.id,
+        DailyReportItem.display_metadata['source'].as_string() == source(project_type),
+        or_(
+            DailyReportItem.display_metadata['capture_id'].as_string() == str(capture.id),
+            DailyReportItem.source_id == capture.project_id,
+        ),
+    ).first()
 
 
 def pending(db, user, project_type='translation'):
-    completed = select(DailyReportItem.id).join(DailyReport, DailyReport.id == DailyReportItem.report_id).where(
-        DailyReport.user_id == user.id, DailyReportItem.source_id == ProjectOperationAudit.project_id,
-        DailyReportItem.display_metadata['source'].as_string() == source(project_type)).exists()
-    return [{'id': row.project_id, 'order_no': row.order_no} for row in
-            captures(db, user, project_type).filter(~completed).order_by(ProjectOperationAudit.occurred_at, ProjectOperationAudit.id).limit(100)]
+    completed_project_ids, completed_capture_ids = _completed_refs(db, user, project_type)
+    rows = (
+        captures(db, user, project_type)
+        .order_by(ProjectOperationAudit.occurred_at, ProjectOperationAudit.id)
+        .all()
+    )
+    result = []
+    for row in rows:
+        if row.project_id in completed_project_ids or str(row.id) in completed_capture_ids:
+            continue
+        result.append({'id': row.project_id, 'order_no': row.order_no})
+        if len(result) >= 100:
+            break
+    return result
 
 
 def owned_capture(db, user, project_id, project_type='translation'):

@@ -329,3 +329,33 @@ def test_migration_only_adds_new_tables_and_is_repeatable():
     with engine.begin() as connection:
         apply_migration(connection);apply_migration(connection)
         assert set(inspect(connection).get_table_names())=={'translation_chat_config','translation_project_conversation','translation_chat_dispatch','translation_mail_chat_intent'}
+
+
+def test_discussion_conversation_title_includes_sub_client_and_syncs_existing_rooms(chat_case):
+    from models import Client, SubClient
+    from routers import chat_project_entry
+    db, actor, staff, root, service = chat_case
+    client = Client(id=uuid4(), client_code='CL-T01', client_name='北京中翻译全称', client_short_name='北京中翻译')
+    sub_client = SubClient(id=uuid4(), sub_client_code='CL-T01.001', client_name='工行董办全称', client_short_name='工行董办', parent_client_id=client.id)
+    db.add_all([client, sub_client])
+    db.flush()
+    root.client_id = client.id
+    root.sub_client_id = sub_client.id
+    db.commit()
+
+    sent = service.send(db, actor, root.id, uuid4())
+    room = db.get(service.TranslationProjectConversation, (root.id, date(2026, 11, 9)))
+    expected = 'TP-261108-997 · 北京中翻译 · 工行董办全称 · 测试.docx'
+    assert room.title == expected
+    assert service.aliases(db, (room.room_id,))[str(room.room_id)] == expected
+
+    # 模拟历史已生成会话缺少子客户名称或项目后补子客户，aliases 与入口均应自动同步最新标题
+    room.title = 'TP-261108-997 · 北京中翻译 · 测试.docx'
+    sub_client.client_name = ''
+    db.commit()
+    fallback_expected = 'TP-261108-997 · 北京中翻译 · 工行董办 · 测试.docx'
+    assert service.aliases(db, (room.room_id,))[str(room.room_id)] == fallback_expected
+    _, category_room = chat_project_entry.project_and_room(db, 'translation', root.id)
+    entry = chat_project_entry.result(db, actor, root, category_room, 'translation')
+    assert entry['target']['title'] == fallback_expected
+    assert sent['room_id'] == str(room.room_id)

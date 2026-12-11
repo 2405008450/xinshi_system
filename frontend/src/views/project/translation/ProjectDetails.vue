@@ -1157,14 +1157,18 @@ function openSavedProjectMail() {
 }
 
 const pendingProjectReportId = ref('')
+const skippedPendingProjectReportIds = new Set()
 const mailAfterProjectReport = ref(false)
 async function restorePendingProjectReports() {
   try {
     const rows = await deliveryApi.get('/projects/translation/work-report/pending')
-    pendingProjectReportId.value = rows[0]?.id || ''
+    const next = (rows || []).find(row => row?.id && !skippedPendingProjectReportIds.has(String(row.id)))
+    pendingProjectReportId.value = next?.id || ''
   } catch (error) { ElMessage.error(getLocalizedErrorMessage(error, '待填写工作报告加载失败，请刷新页面重试')) }
 }
 async function onProjectReportSaved(payload = {}) {
+  const currentId = String(pendingProjectReportId.value || '')
+  if (currentId && (payload?.result?.completed || payload?.dismissed)) skippedPendingProjectReportIds.add(currentId)
   pendingProjectReportId.value = ''
   if (payload?.deferred) {
     mailAfterProjectReport.value = false

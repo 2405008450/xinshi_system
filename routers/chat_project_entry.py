@@ -41,7 +41,11 @@ def result(db,user,project,room,module=None):
         return dict(created=True,joined=joined,canCreate=user_has_permission(db,user.id,'projects:write'),target=target)
 
     joined=bool(room and db.get(DiscussionMember,(room.id,user.id)))
-    target=dict(key=f'discussion:{room.id}',projectId=str(room.id),projectType='discussion',title=room.name,subtitle=project.order_no) if joined else None
+    room_title = room.name if room else None
+    if room and module == 'translation':
+        from translation_chat_delivery import conversation_title
+        room_title = conversation_title(project)
+    target=dict(key=f'discussion:{room.id}',projectId=str(room.id),projectType='discussion',title=room_title,subtitle=project.order_no) if joined else None
     return dict(created=bool(room),joined=joined,canCreate=user_has_permission(db,user.id,'projects:write'),target=target)
 
 @router.get('/{module}/{project_id}',dependencies=[Depends(require_any_permission('projects:read','projects:write'))])

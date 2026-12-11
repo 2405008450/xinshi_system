@@ -6,22 +6,29 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
 export function useProjectCreationReport(projectType, { restore = true } = {}) {
   const pendingReportId = ref('')
+  const skippedReportIds = new Set()
   let afterReport
   let active = true
   async function restorePending() {
     try {
       const rows = await api.get(`/projects/${projectType}/work-report/pending`)
-      if (active && !pendingReportId.value) pendingReportId.value = rows[0]?.id || ''
+      const next = (rows || []).find(row => row?.id && !skippedReportIds.has(String(row.id)))
+      if (active && !pendingReportId.value) pendingReportId.value = next?.id || ''
     } catch (error) {
       if (active) ElMessage.error(getLocalizedErrorMessage(error, '待填写工作报告加载失败，请刷新重试'))
     }
   }
-  function requireReport(project) { pendingReportId.value = project.id }
+  function requireReport(project) {
+    if (project?.id) skippedReportIds.delete(String(project.id))
+    pendingReportId.value = project.id
+  }
   function afterReportSaved(callback) {
     if (pendingReportId.value) afterReport = callback
     else callback()
   }
   async function completeReport(payload = {}) {
+    const currentId = String(pendingReportId.value || '')
+    if (currentId && (payload?.result?.completed || payload?.dismissed)) skippedReportIds.add(currentId)
     pendingReportId.value = ''
     const callback = afterReport
     afterReport = undefined

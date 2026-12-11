@@ -154,17 +154,69 @@ def recipients(db,config,at,extra=()):
     return [users[uid] for uid in sorted(selected)],warnings
 
 
+def _format_conversation_title(order_no, client_short_name, client_name, sub_client_name, sub_client_short_name, project_name):
+    """按订单号、客户简称（回退全称）、子客户全称（回退简称）、项目名称拼接讨论群标题。"""
+    client_label = (client_short_name or client_name or '').strip() or '未填写客户'
+    sub_client_label = (sub_client_name or sub_client_short_name or '').strip()
+    parts = [order_no, client_label, sub_client_label, project_name]
+    return ' · '.join(str(part).strip() for part in parts if part and str(part).strip())
+
+
+def conversation_title(project):
+    """根据笔译项目及关联客户、子客户生成完整讨论群标题。"""
+    client = project.client
+    sub_client = project.sub_client
+    return _format_conversation_title(
+        project.order_no,
+        client.client_short_name if client else None,
+        client.client_name if client else None,
+        sub_client.client_name if sub_client else None,
+        sub_client.client_short_name if sub_client else None,
+        project.project_name,
+    )
+
+
 @catalog_cached
 def aliases(db, room_ids=None):
     if not ready(db):return {}
-    query = db.query(TranslationProjectConversation)
+    from models import Client, SubClient
+    query = (
+        db.query(
+            TranslationProjectConversation.room_id,
+            TranslationProjectConversation.folder_id,
+            TranslationProjectConversation.day,
+            TranslationProjectConversation.title,
+            TranslationProject.id.label('project_exists'),
+            TranslationProject.order_no,
+            TranslationProject.project_name,
+            Client.client_short_name.label('client_short_name'),
+            Client.client_name.label('client_name'),
+            SubClient.client_name.label('sub_client_name'),
+            SubClient.client_short_name.label('sub_client_short_name'),
+        )
+        .outerjoin(TranslationProject, TranslationProject.id == TranslationProjectConversation.project_id)
+        .outerjoin(Client, Client.id == TranslationProject.client_id)
+        .outerjoin(SubClient, SubClient.id == TranslationProject.sub_client_id)
+    )
     if room_ids is not None:
         query = query.filter(or_(TranslationProjectConversation.room_id.in_(room_ids),
                                  TranslationProjectConversation.folder_id.in_(room_ids)))
     result={}
     for row in query:
-        result[str(row.room_id)]=row.title
-        result[str(row.folder_id)]=row.day.strftime('%y%m%d')
+        title = (
+            _format_conversation_title(
+                row.order_no,
+                row.client_short_name,
+                row.client_name,
+                row.sub_client_name,
+                row.sub_client_short_name,
+                row.project_name,
+            )
+            if row.project_exists is not None
+            else row.title
+        )
+        result[str(row.room_id)] = title
+        result[str(row.folder_id)] = row.day.strftime('%y%m%d')
     return result
 
 
@@ -214,9 +266,7 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     from sqlalchemy import text
     if db.get_bind().dialect.name=='postgresql':db.execute(text('SELECT pg_advisory_xact_lock(:key)'),{'key':int(day.strftime('%Y%m%d'))+81000000})
     room=db.query(TranslationProjectConversation).join(Category,Category.id==TranslationProjectConversation.room_id).filter(TranslationProjectConversation.project_id==project_id).order_by(TranslationProjectConversation.day).first()
-    client=project.client
-    client_name=(client.client_short_name or client.client_name) if client else '未填写客户'
-    title=' · '.join([project.order_no,client_name,project.project_name])
+    title=conversation_title(project)
     if room is None:
         folder_id=uuid5(NAMESPACE_URL,'xinshi:translation-date:'+day.isoformat())
         folder=db.get(Category,folder_id)
