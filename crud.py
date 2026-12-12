@@ -341,6 +341,8 @@ def get_client(db: Session, client_id: UUID) -> Optional[Client]:
         attach_registration(db, [client])
         from client_acquisition_source import attach as attach_acquisition_source
         attach_acquisition_source(db, client)
+        from sub_client_hierarchy import attach_hierarchy
+        attach_hierarchy(db, client.sub_clients)
     return client
 
 
@@ -583,6 +585,8 @@ def get_clients(
     attach_contact_people(db,clients=clients)
     from client_registration_source import attach as attach_registration
     attach_registration(db, clients)
+    from sub_client_hierarchy import attach_hierarchy
+    attach_hierarchy(db, (child for client in clients for child in client.sub_clients))
     return clients
 
 
@@ -788,9 +792,9 @@ def delete_client_contact(db: Session, contact_id: UUID) -> bool:
 
 
 # SubClient CRUD
-def generate_sub_client_code(db: Session, parent_id: UUID) -> str:
+def generate_sub_client_code(db: Session, parent_id: UUID, *, parent_sub_client=None) -> str:
     """生成子客户流水号，例如 CL-261116-017.001。"""
-    parent_code = db.query(Client.client_code).filter(Client.id == parent_id).scalar()
+    parent_code = parent_sub_client.sub_client_code if parent_sub_client else db.query(Client.client_code).filter(Client.id == parent_id).scalar()
     if not parent_code:
         raise ValueError("母客户不存在")
     prefix = parent_code + '.'
@@ -798,7 +802,8 @@ def generate_sub_client_code(db: Session, parent_id: UUID) -> str:
     suffixes = (code[len(prefix):] for code, in codes)
     new_seq = max((int(suffix) for suffix in suffixes if suffix.isascii() and suffix.isdecimal()), default=0) + 1
     from business_numbering import allocate
-    return allocate(db, f'subclient:{parent_id}', prefix, new_seq)
+    owner = parent_sub_client.id if parent_sub_client else parent_id
+    return allocate(db, f'subclient:{owner}', prefix, new_seq)
 
 def get_sub_client(db: Session, sub_client_id: UUID) -> Optional[SubClient]:
     client = db.query(SubClient).filter(SubClient.id == sub_client_id).first()
@@ -808,13 +813,20 @@ def get_sub_client(db: Session, sub_client_id: UUID) -> Optional[SubClient]:
         from client_cooperation_auto import attach_clients as attach_cooperation
         attach_cooperation(db,sub_clients=[client])
         attach_contact_people(db,sub_clients=[client])
+        from sub_client_hierarchy import attach_hierarchy
+        attach_hierarchy(db, [client])
     return client
 
 def create_sub_client(
     db: Session, sub_client: SubClientCreate, idempotency_key: Optional[str] = None,
 ) -> SubClient:
-    sub_code = sub_client.sub_client_code or generate_sub_client_code(db, sub_client.parent_client_id)
-    data = sub_client.model_dump(exclude={'sub_client_code', 'customer_type','contact_names','contact_people'})
+    from sub_client_hierarchy import get_first_level_parent, validate_child_number, add_link
+    upper = sub_client.parent_sub_client_id
+    parent = get_first_level_parent(db, upper, root_id=sub_client.parent_client_id, lock=True) if upper else None
+    sub_code = sub_client.sub_client_code or generate_sub_client_code(db, sub_client.parent_client_id, parent_sub_client=parent)
+    if parent:
+        validate_child_number(db, parent, sub_code)
+    data = sub_client.model_dump(exclude={'parent_sub_client_id', 'sub_client_code', 'customer_type','contact_names','contact_people'})
     if sub_client.contact_people is not None:
         data.pop('manager_contact', None)
     data['client_name'] = data.get('client_name') or sub_client.client_short_name
@@ -822,8 +834,11 @@ def create_sub_client(
     db_sub = SubClient(
         sub_client_code=sub_code, idempotency_key=idempotency_key, **data,
     )
+    db_sub.parent_sub_client_id = upper
     db.add(db_sub)
     db.flush()
+    if upper:
+        add_link(db, db_sub, upper)
     from translation_customer_type import save_client
     save_client(db, db_sub, sub_client.customer_type)
     if sub_client.contact_names is not None:
@@ -836,12 +851,16 @@ def create_sub_client(
     return get_sub_client(db,db_sub.id)
 
 def update_sub_client(db: Session, sub_id: UUID, sub_update: SubClientUpdate, *, actor_id=None) -> Optional[SubClient]:
+    from sub_client_hierarchy import has_children
+    db.query(SubClient.id).filter_by(id=sub_id).with_for_update().first()
     db_sub = get_sub_client(db, sub_id)
     if not db_sub:
         return None
     from client_name_history import names, record
     previous_names = names(db_sub)
-    update_data = sub_update.model_dump(exclude_unset=True, exclude={VERSION_FIELD, 'customer_type','contact_names','contact_people'})
+    if 'parent_sub_client_id' in sub_update.model_fields_set and sub_update.parent_sub_client_id != db_sub.parent_sub_client_id:
+        raise ValueError('不能更改子客户所属层级或上级子客户')
+    update_data = sub_update.model_dump(exclude_unset=True, exclude={VERSION_FIELD, 'parent_sub_client_id','customer_type','contact_names','contact_people'})
     if sub_update.contact_people is not None:
         update_data.pop('manager_contact', None)
     if 'client_name' in update_data and not update_data['client_name']:
@@ -855,6 +874,8 @@ def update_sub_client(db: Session, sub_id: UUID, sub_update: SubClientUpdate, *,
         next_code = (update_data["sub_client_code"] or "").strip()
         if not next_code:
             raise ValueError("子客户编号不能为空")
+        if next_code != db_sub.sub_client_code and (db_sub.parent_sub_client_id or has_children(db, sub_id)):
+            raise ValueError('已有上下级关系的子客户不能修改编号')
         update_data["sub_client_code"] = next_code
     for field, value in update_data.items():
         setattr(db_sub, field, value)
@@ -870,9 +891,15 @@ def update_sub_client(db: Session, sub_id: UUID, sub_update: SubClientUpdate, *,
     return get_sub_client(db,db_sub.id)
 
 def delete_sub_client(db: Session, sub_id: UUID, *, actor_id=None) -> bool:
+    from sub_client_hierarchy import has_children, SubClientHierarchy
+    db.query(SubClient.id).filter_by(id=sub_id).with_for_update().first()
     db_sub = get_sub_client(db, sub_id)
     if not db_sub:
         return False
+    if has_children(db, sub_id):
+        raise HTTPException(409, '请先处理该子客户下的二级子客户，不能直接删除上级')
+    if db_sub.parent_sub_client_id:
+        db.query(SubClientHierarchy).filter_by(sub_client_id=sub_id).delete(synchronize_session=False)
     from client_name_history import names, record
     previous_names = names(db_sub)
     record(db, db_sub, previous_names, actor_id=actor_id, deleted=True)
@@ -1572,6 +1599,8 @@ def _resolve_or_create_project_sub_client(
     parent_client_id: Optional[UUID],
     sub_client_short_name: Optional[str],
     sub_client_name: Optional[str] = None,
+    *,
+    upper=None,
 ) -> Optional[UUID]:
     """在指定母客户下按名称复用或新建待完善的子客户。"""
     # 项目表单允许只填全称，此时以全称作为简称及匹配名称，确保关联可保存、回显。
@@ -1586,7 +1615,8 @@ def _resolve_or_create_project_sub_client(
         raise ValueError("所选母客户不存在")
 
     name_key = normalized_name.lower()
-    existing = (
+    from sub_client_hierarchy import SubClientHierarchy, ready, add_link, validate_child_number
+    matches = (
         db.query(SubClient)
         .filter(
             SubClient.parent_client_id == parent_client_id,
@@ -1595,23 +1625,36 @@ def _resolve_or_create_project_sub_client(
                 func.lower(func.trim(SubClient.client_name)) == name_key,
             ),
         )
-        .order_by(SubClient.created_at.asc(), SubClient.id.asc())
-        .first()
     )
+    # 同名的办事处可以分属多个一级子客户，不能跨层级或跨上级复用。
+    if upper is not None:
+        if not ready(db):
+            raise ValueError('二级子客户功能尚未初始化')
+        matches = matches.join(SubClientHierarchy, SubClient.id == SubClientHierarchy.sub_client_id).filter(
+            SubClientHierarchy.parent_sub_client_id == upper.id)
+    elif ready(db):
+        matches = matches.filter(~SubClient.id.in_(db.query(SubClientHierarchy.sub_client_id)))
+    existing = matches.order_by(SubClient.created_at.asc(), SubClient.id.asc()).first()
     if existing:
         return existing.id
 
     full_name = (sub_client_name or "").strip() or normalized_name
 
+    code = generate_sub_client_code(db, parent_client_id, parent_sub_client=upper)
+    if upper is not None:
+        validate_child_number(db, upper, code)
     sub_client = SubClient(
         parent_client_id=parent_client_id,
-        sub_client_code=generate_sub_client_code(db, parent_client_id),
+        sub_client_code=code,
         client_name=full_name,
         client_short_name=(sub_client_short_name or '').strip() or normalized_name[:100],
         client_status="pending",
     )
+    sub_client.parent_sub_client_id = upper.id if upper else None
     db.add(sub_client)
     db.flush()
+    if upper:
+        add_link(db, sub_client, upper.id)
     return sub_client.id
 
 
@@ -2708,15 +2751,8 @@ def create_translation_project(
         if sub_client_id:
             project_data['sub_client_id'] = sub_client_id
 
-    if not project_data.get('sub_client_id') and (
-        (project.sub_client_short_name or '').strip() or (project.sub_client_name or '').strip()
-    ):
-        project_data['sub_client_id'] = _resolve_or_create_project_sub_client(
-            db,
-            project_data.get('client_id'),
-            project.sub_client_short_name,
-            sub_client_name=project.sub_client_name,
-        )
+    from project_sub_client_input import resolve_translation
+    resolve_translation(db, project_data, project)
 
     project_data['client_id'] = _resolve_project_client_link(
         db,
@@ -2904,15 +2940,8 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
             # 从原客户（尤其是子客户）切换到手工输入客户时，同步清除旧子客户关联。
             update_data['sub_client_id'] = sub_client_id
 
-    if not update_data.get('sub_client_id') and (
-        (project_update.sub_client_short_name or '').strip() or (project_update.sub_client_name or '').strip()
-    ):
-        update_data['sub_client_id'] = _resolve_or_create_project_sub_client(
-            db,
-            update_data.get('client_id', db_project.client_id),
-            project_update.sub_client_short_name,
-            sub_client_name=project_update.sub_client_name,
-        )
+    from project_sub_client_input import resolve_translation
+    resolve_translation(db, update_data, project_update, db_project)
 
     # 只切换母客户时，自动清除已不匹配的子客户；显式提交子客户时则严格校验归属。
     if 'client_id' in update_data and 'sub_client_id' not in update_data and db_project.sub_client_id:

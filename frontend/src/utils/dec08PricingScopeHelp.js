@@ -34,7 +34,7 @@ export const chatHeadingIdentityHelp={id:'chat-heading-subclient-and-red-mention
  '@我列表中的项目名称及[@我]标记用红色显示。打开对应消息后按需要引用回复；只有回复发送成功，才清除所引用那条消息对应的未读提醒，其他提醒保留。',
 ],images:[shot('chat','会话标题中客户简称右侧显示子客户简称'),shot('mentions','@我列表的项目名称和提醒标记显示红色')]}
 
-export const workReportLoadingHelp={id:'work-report-visible-refresh',group:'工作报告查询',title:'查看工作报告：切换回页面后刷新',paragraphs:['工作台→查看工作报告仅在该页面和报告标签可见时自动刷新，离开页面后暂停后台列表读取；回到报告页时按当前条件核对更新。人员、部门、日期和内容搜索条件继续保留。','列表、总数和空闲时间超限统计使用相同查询条件。读取失败可按页面提示重试，不能把尚未返回的列表误认为没有报告。']}
+export const workReportLoadingHelp={id:'work-report-visible-refresh',group:'工作报告查询',title:'查看工作报告：切换回页面后刷新',paragraphs:['工作台→查看工作报告仅在该页面和报告标签可见时自动刷新，离开页面后暂停后台列表读取；回到报告页时按当前条件核对更新。人员、部门、日期和内容搜索条件继续保留。','列表、总数和休息时间超限统计使用相同查询条件。读取失败可按页面提示重试，不能把尚未返回的列表误认为没有报告。']}
 
 export function pricingScopeModuleHelp(path='',title=''){
  const value=path+' '+title

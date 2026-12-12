@@ -10,6 +10,8 @@ from playwright.sync_api import expect, sync_playwright
 
 
 BASE = 'http://localhost:3000'
+# 只让 Vite 本机静态模块直接加载，避免无头浏览器为数千个依赖逐个往返 Python。
+MOCK_REQUESTS = re.compile(r'^(?!' + re.escape(BASE) + r'/(?:src/|node_modules/|@|assets/))')
 ROUTE = '/existing-project-batch-test'
 ORDER = 'TP-261212-999'
 RELATIVE = '子目录/合同.docx'
@@ -220,7 +222,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
 
     viewport = {'width': 1700, 'height': 1270} if shots else {'width': 1500, 'height': 1000}
     context = browser.new_context(viewport=viewport, service_workers='block')
-    context.route('**/*', respond)
+    context.route(MOCK_REQUESTS, respond)
     page = context.new_page()
     page.set_default_timeout(12000)
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -234,7 +236,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
           {kind:'file',name:'合同.docx',getFile:async()=>new File(['demo'],'合同.docx')}
         ])]);
     """)
-    page.goto(BASE + ROUTE)
+    page.goto(BASE + ROUTE, timeout=45000)
     page.get_by_role('button', name='编辑', exact=True).first.click()
     editor = page.locator('.project-editor-dialog:visible')
     tab = editor.get_by_role('tab', name='批量新增子订单', exact=True)
@@ -269,6 +271,9 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
         expect(counter).not_to_contain_text('不导入.pdf')
         assert set(requested_files[0]) == {RELATIVE, REMOVED} and requested_files[-1] == [RELATIVE]
     expect(counter.get_by_role('cell', name='7', exact=True)).to_be_visible()
+    expect(counter).to_contain_text(ORDER + '.001.001')
+    expect(counter.locator('th').filter(has_text='子订单号')).to_have_count(1)
+    expect(counter).not_to_contain_text('编号以导入结果为准')
     expect(counter.locator('th').filter(has_text='字数')).to_have_count(1 if mode == 'full' else 0)
     assert counts == [(kind, mode, enabled, enabled)] * (2 if kind == 'unc' else 1) and not imports, (counts, imports)
     if shots and not supplement_only:
@@ -294,6 +299,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
     field = grid.get_by_label(ORDER + '.001.001 我司统计', exact=True)
     metric = grid.get_by_label('我司统计统计口径', exact=True)
     initial_metric = 'words' if mode == 'full' else 'pages'
+    expect(grid.get_by_label(ORDER + '.001.001 我司统计统计口径', exact=True)).to_have_value(initial_metric)
     expect(metric).to_have_value(initial_metric)
     expect(field).to_have_value(str(values[initial_metric]))
     if shots:
@@ -345,5 +351,5 @@ if __name__ == '__main__':
         for source, extraction in [('local', 'full'), ('unc', 'full'), ('unc', 'pages_only')]:
             verify(browser, page_html, source, extraction, shots_dir if source == 'local' else None,
                    supplement_only=selection == 'supplement')
-            print(f'PASS: existing project, {source} {extraction}, counts and suborder navigation, mocked APIs')
+            print(f'PASS: existing project, {source} {extraction}, counts and suborder navigation, mocked APIs', flush=True)
         browser.close()

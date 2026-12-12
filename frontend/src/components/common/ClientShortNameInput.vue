@@ -9,7 +9,7 @@ import {getClients,getClient} from '@/api/clients'
 import {matchesSearchFields} from '@/utils/searchMatching'
 
 defineOptions({inheritAttrs:false})
-const props=defineProps({modelValue:{type:String,default:''},fullName:{type:String,default:''},parentClientId:{type:String,default:''},currentRecordId:{type:String,default:''},placeholder:{type:String,default:'输入客户简称搜索，或填写新客户简称'}})
+const props=defineProps({modelValue:{type:String,default:''},fullName:{type:String,default:''},parentClientId:{type:String,default:''},upperSubId:String,currentRecordId:{type:String,default:''},placeholder:{type:String,default:'输入客户简称搜索，或填写新客户简称'}})
 const emit=defineEmits(['update:modelValue','update:fullName','input','clear','select'])
 let sequence=0,controller
 function invalidate(){sequence++;controller?.abort()}
@@ -24,6 +24,7 @@ async function search(value,callback){
     if(current!==sequence||owner!==localStorage.getItem('user_id')||parent!==props.parentClientId)return
     callback((Array.isArray(rows)?rows:[]).filter(row=>
       row.id !== props.currentRecordId &&
+      (props.upperSubId === undefined || (row.parent_sub_client_id || '') === props.upperSubId) &&
       (!parent || matchesSearchFields([row.client_short_name,row.client_name,row.sub_client_code],value)),
     ))
   }catch{if(current===sequence&&owner===localStorage.getItem('user_id'))callback([])}
@@ -35,6 +36,7 @@ function select(item){
   emit('select',item)
 }
 watch(()=>props.parentClientId,invalidate)
+watch(()=>props.upperSubId,invalidate)
 watch(()=>props.currentRecordId,invalidate)
 watch(()=>props.modelValue,invalidate)
 window.addEventListener('auth-session-clearing',invalidate)

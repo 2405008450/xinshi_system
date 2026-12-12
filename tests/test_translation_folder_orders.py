@@ -24,6 +24,43 @@ def root_project(case):
     db.add(root);db.commit();return root
 
 
+@pytest.mark.parametrize('via_consultation', [False, True], ids=['new-project', 'consultation'])
+def test_new_project_unc_removed_rows_survive_draft_and_creation(case, tmp_path, monkeypatch, via_consultation):
+    import translation_folder_orders as folders
+    from consultation_translation_draft import KEY, preserve, project_values
+    from schemas import TranslationProjectCreate
+    db, user, crud = case
+    path = r'\\allowed\share\资料'
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', r'\\allowed\share')
+    monkeypatch.setattr(folders, 'Path', lambda _: tmp_path)
+    (tmp_path / 'a.pdf').touch()
+    (tmp_path / 'b.pdf').touch()
+    (tmp_path / '移除').mkdir()
+    (tmp_path / '移除' / 'c.pdf').touch()
+    (tmp_path / '附件').mkdir()
+    (tmp_path / '附件' / 'a.pdf').touch()
+    original = folders.inspect_tree(path)['folder_entries']
+    selected = [{'relative_path': '资料', 'files': ['b.pdf']},
+                {'relative_path': '资料/附件', 'files': ['a.pdf']}]
+    plan = {'source_kind': 'unc', 'root_path': path, 'entries': selected, 'original_entries': original}
+    details = {'001': {'word_count_matrix': {'company': {'pages': 2}}},
+               '002.001': {'word_count_matrix': {'company': {'words': 125}}}}
+    values = {'project_name': '资料', 'initial_folder_import': plan, 'initial_sub_order_details': details}
+    if via_consultation:
+        draft = {'mode': 'folder', 'source_path': path, 'source_file_name': '资料', 'extracted': True,
+                 'folder_import': plan, 'sub_order_details': details}
+        values = project_values(preserve({}, {KEY: draft}))
+    project = TranslationProjectCreate(**values, created_by=user.id, submission_mode='normal_children',
+                                       sub_orders_reviewed=True)
+    root = crud.create_translation_project(db, project, order_no='TP-261212-971', commit=False)
+    rows = {row.sub_order_no.removeprefix(root.order_no + '.'): row for row in root.sub_orders}
+    assert {key: row.sub_project_name for key, row in rows.items()} == {
+        '001': 'b.pdf', '002': '附件', '002.001': 'a.pdf'}
+    assert rows['001'].word_count_matrix['company']['pages'] == 2
+    assert rows['002.001'].word_count_matrix['company']['words'] == 125
+    assert project.initial_folder_import.model_dump()['original_entries'] == original
+
+
 def test_existing_project_import_matches_counts_by_file_and_returns_saved_values(case):
     from schemas import TranslationFolderImportResponse
     db, user, crud = case

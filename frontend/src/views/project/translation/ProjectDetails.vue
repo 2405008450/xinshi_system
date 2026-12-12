@@ -434,8 +434,13 @@
 
 
                   </el-row>
-<ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" />
-<ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
+<ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" :active="dialogVisible" />
+<ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible">
+  <template v-if="contactFileTypeDefault && projectFilesTabRef" #afterName>
+    <TranslationContactFileTypes v-model="projectFilesTabRef.fileTypes" :default-type="contactFileTypeDefault"
+      :disabled="!canWriteProjectFiles || projectFilesTabRef.fileLoading || !!projectFilesTabRef.fileLoadError || submitLoading" />
+  </template>
+</ProjectClientContactFields>
 
                   <el-row :gutter="16">
                     <el-col :xs="24" :md="12">
@@ -799,6 +804,7 @@
                 v-if="dialogVisible"
                 :key="form.id || 'draft'"
                 ref="projectFilesTabRef"
+                :contact-file-type-default="contactFileTypeDefault"
                 :project-id="form.id"
                 :order-no="form.orderNo"
                 v-model:source-file-name="form.sourceFileName"
@@ -1009,6 +1015,7 @@
 import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.vue'
 import { createUuid } from '@/utils/uuid'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
+import { projectSubClientPayload } from '@/utils/projectSubClientPayload'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -1042,6 +1049,7 @@ import OrderInheritedExtras from './components/OrderInheritedExtras.vue'
 import SubOrderManagement from './SubOrderManagement.vue'
 import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import ProjectClientContactFields from '@/components/common/ProjectClientContactFields.vue'
+import TranslationContactFileTypes from './components/TranslationContactFileTypes.vue'
 import {emptyProjectContactDetails,projectContactPayload} from '@/utils/projectClientContacts'
 import {paymentConfirmationForm} from '@/utils/paymentConfirmation'
 import {getStatementPreference as getClientStatementPreference} from '@/api/customerStatements'
@@ -1067,7 +1075,6 @@ import {DEFAULT_ARRANGEMENT_EXCLUSIONS,withArrangementExclusions} from '@/utils/
 const props=defineProps({embedded:Boolean,myProjects:Boolean,arrangement:Boolean,research:Boolean,editorOnly:Boolean,editorProjectId:String,editorOrderNo:String,editorZIndex:Number})
 const emit=defineEmits(['editor-closed'])
 import { managedProjectFilters } from "@/utils/managedProjectFilters"
-import { matchesSearchFields } from '@/utils/searchMatching'
 
 import { translationProjectDetailItems, translationSubOrderDetailItems, formatAssignedTranslators, formatTranslatorReturnTimes, formatTranslatorCompletionRemarks } from '@/utils/translationProjectDetail'
 import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
@@ -1107,7 +1114,7 @@ import {reusableTranslationValues} from '@/utils/translationProjectReuse'
 import TranslationCustomerFinance from './CustomerFinance.vue'
 import {projectFinanceFields} from '@/utils/projectFinanceFields'
 import { hasPermission } from '@/utils/permission'
-import { getClient, getClients } from '@/api/clients'
+import { getClients } from '@/api/clients'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CompactFilterGrid from '@/components/common/CompactFilterGrid.vue'
@@ -1313,7 +1320,7 @@ async function applyDocumentDefaults(){
 }
 function applyQuotationDraft(value){form.quotationDraft=value;quotationDraftDirty.value=true}
 const customerTypes = CUSTOMER_TYPES
-const createEmptyProjectForm = () => ({...emptyProjectContactDetails(),fileExtractionMode:"full",selectedSourceFiles: [], pendingOriginalFileSplit:null, motherSplitReviewed:false, motherSplitReview:null, pendingFolderImport:null, folderRootPathVersion:0, folderRoot:false, simpleRequirementWordCountMatrix:{}, pendingSubOrderDetails:{}, pendingSubOrderDefaults:{}, childFieldDifferences:{}, createWithSubOrders: false, filePathDraft: null, wordCountPendingDraft: null, paymentConfirmation: null, statementRequired: true, statementRequiredExplicit: false, quotationDraft: null, documentNotes:{quotation:'',statement:'',invoice:''}, originalStoragePath: '', customerType: null, id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', sourceFileName: '', initialSubOrderNamesText: '', subjectPrefix: '', emailSubjectPreview: '', serviceContent: '', taskType: '笔译项目', consultationId: '', clientId: '', subClientId: '', contactName: '', clientName: '', clientShortName: '', clientCode: '', subClientName: '', subClientShortName: '', subClientCode: '', customerOrderNo: '', clientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', fileTypeSecondary: '', projectContractType: '', projectContractStatus: '', quotationRequired: false, quotationStatus: '', quotationPath: '', customerRequirementProfessional: '', customerRequirementSpecial: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], wordCountMatrixSource: 'project', wordCountByDirection: [], wordCountSubOrderCount: 0, projectStatus: 'confirmed', projectManagerId: '', projectManagerName: '', projectSpecialistId: '', projectAssistantId: '', layoutSpecialistId: '', customerReceptionTime: '', customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', remarks: '', pmConfirmedBy: '', majorProjectManagerConfirmation: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', translatorDeliveryProgress: 0, preReviewQcProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, referenceFilePathOne: '' })
+const createEmptyProjectForm = () => ({...emptyProjectContactDetails(),fileExtractionMode:"full",selectedSourceFiles: [], pendingOriginalFileSplit:null, motherSplitReviewed:false, motherSplitReview:null, pendingFolderImport:null, folderRootPathVersion:0, folderRoot:false, simpleRequirementWordCountMatrix:{}, pendingSubOrderDetails:{}, pendingSubOrderDefaults:{}, childFieldDifferences:{}, createWithSubOrders: false, filePathDraft: null, wordCountPendingDraft: null, paymentConfirmation: null, statementRequired: true, statementRequiredExplicit: false, quotationDraft: null, documentNotes:{quotation:'',statement:'',invoice:''}, originalStoragePath: '', customerType: null, id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', sourceFileName: '', initialSubOrderNamesText: '', subjectPrefix: '', emailSubjectPreview: '', serviceContent: '', taskType: '笔译项目', consultationId: '', clientId: '', subClientId: '', secondSubClientId: '', secondSubClientShortName: '', contactName: '', clientName: '', clientShortName: '', clientCode: '', subClientName: '', subClientShortName: '', subClientCode: '', customerOrderNo: '', clientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', fileTypeSecondary: '', projectContractType: '', projectContractStatus: '', quotationRequired: false, quotationStatus: '', quotationPath: '', customerRequirementProfessional: '', customerRequirementSpecial: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], wordCountMatrixSource: 'project', wordCountByDirection: [], wordCountSubOrderCount: 0, projectStatus: 'confirmed', projectManagerId: '', projectManagerName: '', projectSpecialistId: '', projectAssistantId: '', layoutSpecialistId: '', customerReceptionTime: '', customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', remarks: '', pmConfirmedBy: '', majorProjectManagerConfirmation: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', translatorDeliveryProgress: 0, preReviewQcProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, referenceFilePathOne: '' })
 const createEmptySubOrderForm = () => ({ serviceContent:'', customerRequirementProfessional:'', customerRequirementSpecial:'', inheritedFields:[], childFieldDifferences:{}, id: '', parentProjectId: '', subOrderNo: '', subProjectName: '', fileTypeSecondary: '', languagePair: '', priority: '', wordCountMatrix: createEmptyWordCountMatrix(), wordCountMatrixSource: 'suborder', wordCountByDirection: [], wordCountParentOrderNo: null, wordCountMatchesParent: false, customerChargeItems: [], customerDeadlineTime: '', sentToClientTime: '', clientFeedback: '', translatorId: '', translatorName: '', assignedTranslators: [], translatorAssignmentTime: '', status: 'pending_confirmation', translatorDeliveryProgress: 0, preReviewQcProgress: 0, reviewProgress: 0, review1Progress: 0, review2Progress: 0, postReviewQcProgress: 0, layoutProgress: 0, consolidationProgress: 0, networkFilePath: '', remarks: '' })
 const loading = ref(false)
 const directionHistoryVisible=ref(false)
@@ -1622,6 +1629,9 @@ watch(()=>arrangementMode.value?arrangementColumnKeys.value:visibleColumnKeys.va
   }
 })
 const form = reactive(createEmptyProjectForm())
+const contactFileTypeDefault = computed(() =>
+  canReadProjectFiles && form.clientShortName?.trim() === '凯琛留学教育' ? '证件类' : ''
+)
 function onStatementRequiredSaved(data){
   if(String(data.id)===String(form.id))applyStatementRequirementResult(form,data)
   const row=tableData.value.find(item=>String(item.id)===String(data.id))
@@ -1642,14 +1652,6 @@ const onSimpleRequirementSaved = (data) => {
   if (listed && data.changed_fields?.includes('customer_deadline_time')) listed.customerDeadlineTime = data.customer_deadline_time || ''
 }
 watch(()=>[form.customerType,form.clientShortName],([type,name],previous=[])=>{if(type==='个人客户'&&String(name||'').trim()&&(!form.contactName||form.contactName===previous[1]||previous[0]!=='个人客户'))form.contactName=String(name).trim()},{flush:'sync'})
-const availableSubClients = ref([])
-const subClientsLoading = ref(false)
-let subClientRequestId = 0
-const subClientPlaceholder = computed(() => {
-  if (!form.clientShortName) return '请先选择或输入客户'
-  if (subClientsLoading.value) return '正在加载子客户'
-  return availableSubClients.value.length ? '选择已有子客户，或直接输入新名称' : '直接输入新子客户名称'
-})
 const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
   namespace: 'translation-project',
   requireUserId: true,
@@ -1684,8 +1686,6 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
     }
     if (key === 'create' && !pendingFileOrderTab(form)) prepareMotherOrderCreation(form)
     restoreFolderRootPath(form)
-    availableSubClients.value = []
-    void loadSubClients(form.clientId)
     form.emailSubjectPreview=stripTranslationManagerContact(form.emailSubjectPreview,form.managerContact)
     form.subjectPrefix = extractTranslationSubjectPrefix(form.emailSubjectPreview, translationMailSource())
   },
@@ -1990,8 +1990,8 @@ const cleanPayload = (payload) => {
   delete result.assignedTranslators
   result.clientName = result.clientName?.trim() || null
   delete result.clientManager
-  result.subClientName = result.subClientName?.trim() || null
-  result.subClientShortName = result.subClientShortName?.trim() || null
+  Object.assign(result, projectSubClientPayload(payload))
+  delete result.secondSubClientId
   delete result.subClientCode
   result.contactName = result.contactName?.trim() || null
   result.emailSubjectPreview=stripTranslationManagerContact(result.emailSubjectPreview,result.managerContact)
@@ -2191,44 +2191,11 @@ const fetchParentClientSuggestions = async (queryString, callback) => {
 }
 const clearSubClientSelection = () => {
   form.subClientId = ''
+  form.secondSubClientId = ''
+  form.secondSubClientShortName = ''
   form.subClientName = ''
   form.subClientShortName = ''
   form.subClientCode = ''
-}
-const fetchSubClientSuggestions = (queryString, callback) => {
-  const keyword = String(queryString || '').trim().toLowerCase()
-  callback(availableSubClients.value.filter((item) => {
-    if (!keyword) return true
-    return matchesSearchFields([item.client_short_name, item.client_name, item.sub_client_code], keyword)
-  }))
-}
-const loadSubClients = async (clientId) => {
-  const requestId = ++subClientRequestId
-  if (!clientId) {
-    availableSubClients.value = []
-    subClientsLoading.value = false
-    return
-  }
-  subClientsLoading.value = true
-  try {
-    const client = await getClient(clientId)
-    if (requestId !== subClientRequestId || String(form.clientId) !== String(clientId)) return
-    availableSubClients.value = Array.isArray(client?.sub_clients) ? client.sub_clients : []
-    if (form.subClientId) {
-      const selected = availableSubClients.value.find((item) => String(item.id) === String(form.subClientId))
-      if (selected) {
-        form.subClientName = selected.client_name || selected.client_short_name || ''
-        form.subClientShortName = selected.client_short_name || ''
-        form.subClientCode = selected.sub_client_code || ''
-      } else {
-        clearSubClientSelection()
-      }
-    }
-  } catch {
-    if (requestId === subClientRequestId) availableSubClients.value = []
-  } finally {
-    if (requestId === subClientRequestId) subClientsLoading.value = false
-  }
 }
 const handleClientSelect = (client) => {
   const changedClient = form.clientId !== client.id
@@ -2242,24 +2209,18 @@ const handleClientSelect = (client) => {
   form.clientCode = client.client_code || ''
   // 项目客户经理独立于客户档案。
   form.managerContact = client.manager_contact || ''
-  availableSubClients.value = Array.isArray(client.sub_clients) ? client.sub_clients : []
-  void loadSubClients(form.clientId)
 }
 const handleClientShortNameInput = () => {
   const hadSelectedClient = Boolean(form.clientId)
-  subClientRequestId += 1
   form.clientId = ''
   if (hadSelectedClient) { form.clientName = '';form.contactName = '' }
   clearSubClientSelection()
   form.clientCode = ''
 
   form.managerContact = ''
-  availableSubClients.value = []
-  subClientsLoading.value = false
 }
 const clearSelectedClient = () => {
   form.contactName = ''
-  subClientRequestId += 1
   form.clientId = ''
   form.clientName = ''
   clearSubClientSelection()
@@ -2267,23 +2228,6 @@ const clearSelectedClient = () => {
   form.clientCode = ''
 
   form.managerContact = ''
-  availableSubClients.value = []
-  subClientsLoading.value = false
-}
-const handleSubClientSelect = (selected) => {
-  if(form.subClientId !== selected?.id && form.customerType !== '个人客户')form.contactName=''
-  form.subClientId = selected?.id || ''
-  form.customerType = selected?.customer_type || null
-  applyDocumentDefaults()
-  form.subClientName = selected?.client_name || selected?.client_short_name || ''
-  form.subClientShortName = selected?.client_short_name || ''
-  form.subClientCode = selected?.sub_client_code || ''
-}
-const handleSubClientInput = (value) => {
-  const hadSelectedClient = Boolean(form.subClientId)
-  form.subClientId = ''
-  if (hadSelectedClient || !String(value || '').trim()) form.subClientName = ''
-  form.subClientCode = ''
 }
 
 const getPreferredProjectPath = async (row) => {
@@ -2386,10 +2330,7 @@ const resetProjectForm = () => {
   chatAudience.value=[]
   folderCreationFlow.value=false
   createWithSubOrders.value = false
-  subClientRequestId += 1
   assignReactive(form, createEmptyProjectForm)
-  availableSubClients.value = []
-  subClientsLoading.value = false
   projectDialogTab.value = 'basic'
   projectBasicExpandedSections.value = ['project', 'business', 'execution']
   editorBodyRef.value?.scrollTo({ top: 0 })
@@ -2417,7 +2358,6 @@ const showingFolderImport = ref(false)
 function handleImportedOrdersLoaded(rows) {
   if (!showingFolderImport.value || !subOrderManagerVisible.value || form.id !== subOrderManagerProjectId.value) return
   currentProjectSubOrders.value = rows
-  importedOrderIds.value = new Set(rows.map(row => row.id))
   reviewedSubOrderProject.value = String(form.id)
 }
 async function handleSubOrderManagerClosed(){
@@ -2531,8 +2471,6 @@ const handleEdit = async (row,restorePreviousDraft=true) => {
   form.clientManagerId = row.clientManagerId || ''
   form.clientManagerChangeReason = ''
   clientManagerBaseline.value = form.clientManagerId
-  availableSubClients.value = []
-  void loadSubClients(form.clientId)
   if (!String(form.taskType || '').trim()) form.taskType = '笔译项目'
   currentProjectSubOrders.value = Array.isArray(row.subOrders) ? [...row.subOrders] : []
   form.emailSubjectPreview=stripTranslationManagerContact(form.emailSubjectPreview,form.managerContact)

@@ -49,7 +49,7 @@ with sync_playwright() as p:
  assert page.evaluate('state.matrix.value.company.pages')==9
  assert page.evaluate('state.matrix.value.company.hours')==1
  grid=page.locator('.suborder-statistics-grid')
- control=grid.get_by_role('combobox',name='我司统计统计口径')
+ control=grid.get_by_role('combobox',name='我司统计统计口径',exact=True)
  for metric,value in [('documents','6'),('pages','10'),('words','150')]:
   control.select_option(metric)
   field=grid.locator('input[data-row="0"][data-col="0"]')

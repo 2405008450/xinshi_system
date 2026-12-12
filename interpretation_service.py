@@ -493,7 +493,7 @@ def _resolve_client_identity(db: Session, data: dict) -> None:
         data["sub_client_id"] = sub_client_id
 
 
-WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version", "current_client_manager"}
+WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "second_sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "manager_contact", "client_contact_method", "client_contact_description", "client_contact_version", "current_client_manager"}
 NESTED_FIELDS = {"cancellation_details","status_change_reason", "client_manager_id", "client_manager_change_reason", "time_ranges", "language_directions", "interpreter_assignments", "interpreter_requirements", "role_assignments", "finance_draft"}
 
 

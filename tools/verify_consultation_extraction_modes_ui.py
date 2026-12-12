@@ -30,6 +30,9 @@ with sync_playwright() as playwright:
     browser=playwright.chromium.launch(channel='msedge',headless=True)
     for extraction,location in [('full','unc'),('pages_only','unc'),('pages_only','local')]:
         rows=[];writes=[];modes=[];errors=[];calls=[];options=[]
+        removed = location == 'unc' and extraction == 'pages_only'
+        kept = ['sample.et', 'sample.wps']
+        original = [{'relative_path': '资料', 'files': kept + (['排除.zip'] if removed else [])}]
         def api(route):
             request=route.request;path=urlparse(request.url).path;calls.append(path);data=[]
             if path=='/api/consultations/page':data={'items':rows,'total':len(rows)}
@@ -38,7 +41,7 @@ with sync_playwright() as playwright:
             elif path=='/api/users/':data=[{'id':'qa','full_name':'测试人员','is_active':True,'email':'qa@example.test'}]
             elif '/editor-drafts' in path:data={'payload':None,'revision':0}
             elif path.endswith('/statement-preference'):data={'statement_default':'unknown'}
-            elif path=='/api/consultations/translation-folder/tree':data={'storage_path':r'\\qa-server\share\资料','folder_entries':[{'relative_path':'资料','files':['sample.et','sample.wps']}]}
+            elif path=='/api/consultations/translation-folder/tree':data={'storage_path':r'\\qa-server\share\资料','folder_entries':original}
             elif path=='/api/document-word-count/discover':data={'files':[{'relative_path':name,'size':3} for name in ['sample.et','sample.wps']]}
             elif path=='/api/document-word-count/single-path':
                 options.append(count_request(request))
@@ -61,7 +64,8 @@ with sync_playwright() as playwright:
             elif path=='/api/consultations/c1':data=rows[0]
             elif path.endswith('/work-report'):data={'consultation_id':'c1','completed':True}
             route.fulfill(json=data)
-        context=browser.new_context(viewport={'width':1550,'height':1000})
+        context=browser.new_context(viewport={'width':1550,'height':1000}, service_workers='block')
+        context.route('**/*',lambda route: route.continue_() if route.request.url.startswith(BASE+'/') and route.request.method == 'GET' else route.abort())
         context.add_init_script("localStorage.setItem('user_id','qa');localStorage.setItem('user_permissions','[\"consultations:read\",\"consultations:write\"]');localStorage.setItem('user_roles','[]')")
         context.route(BASE+'/api/**',api)
         context.route(BASE+'/consultation-pagination-test',lambda route:route.fulfill(content_type='text/html',body=state['html']))
@@ -117,18 +121,27 @@ with sync_playwright() as playwright:
         expect(folder.locator('.pending-file-counts:visible')).to_contain_text('已完成')
         assert modes==[extraction],modes
         assert options==[(location,extraction,False,extraction=='full')],options
+        if removed:
+            folder.get_by_role('button', name='删除排除.zip', exact=True).click()
+            expect(folder.locator('.pending-file-counts:visible')).to_contain_text('已完成')
+            expect(folder).not_to_contain_text('排除.zip')
         folder.get_by_role('button',name='应用到新增表单',exact=True).click()
         expect(folder).not_to_be_visible()
         saved=page.evaluate('()=>consultationState.form.project_intake.translation_draft')
         assert saved['extraction_mode']==extraction,saved
+        plan = saved['folder_import']
+        assert plan['entries'] == [{'relative_path': '资料', 'files': kept}], plan
+        assert plan.get('original_entries') == (original if removed else None), plan
         company=saved['sub_order_details']['001']['word_count_matrix']['company']
         assert company['pages']==2 and company.get('words')==(None if extraction=='pages_only' else 20),company
         editor.get_by_role('button',name='保存',exact=True).click()
         expect(editor).not_to_be_visible(timeout=15000)
         assert len(writes)==1 and writes[0]['project_intake']['translation_draft']['extraction_mode']==extraction,writes
+        assert writes[0]['project_intake']['translation_draft']['folder_import'] == plan
         page.get_by_role('button',name='编辑',exact=True).first.click()
         expect(editor).to_be_visible()
         expect(draft.get_by_role('tab',name='新增（临时）母子订单',exact=True)).to_have_attribute('aria-selected','true')
+        assert page.evaluate('()=>consultationState.form.project_intake.translation_draft.folder_import') == plan
         expect(draft.get_by_role('radio',name=re.compile('^B：' if extraction=='pages_only' else '^A：'))).to_be_checked()
         page.set_viewport_size({'width':900,'height':700})
         draft.locator('.folder-extraction-options').scroll_into_view_if_needed()

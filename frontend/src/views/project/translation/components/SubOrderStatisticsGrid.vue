@@ -1,6 +1,11 @@
 <template>
   <section class="suborder-statistics-grid" data-auto-draft="off">
-    <div class="statistics-actions"><strong>工作量统计</strong><span>可直接输入、Tab切换，或从Excel粘贴多行四列。各订单独立填报，不自动汇总；字数类、份数、页数和时长可同时填写，分钟和小时可切换。方向子订单请通过“调整工作量统计”单独修改。</span><el-button v-if="hasNestedRows" @click="subOrdersCollapsed=!subOrdersCollapsed">{{subOrdersCollapsed?'展开子订单/子编号':'折叠子订单/子编号'}}</el-button><el-button :loading="saving" :disabled="!editable || !pendingCount" type="primary" @click="save">{{ local?'暂存工作量':'保存工作量' }}（{{ pendingCount }} 单）</el-button></div>
+    <div class="statistics-actions">
+      <strong>工作量统计</strong>
+      <span>每格可单独选口径，表头可统一切换当前显示行。切换保留原值，选择“按已有统计显示”可恢复逐单显示。Tab 切换输入框，Excel 粘贴按每格当前口径填写。分钟和小时二选一。<template v-if="local">按目录建单时请在文件行填写，确认后汇总至母订单。方向子订单请通过“调整工作量统计”单独修改。</template><template v-else>各订单独立填报。</template></span>
+      <el-button v-if="hasNestedRows" @click="subOrdersCollapsed=!subOrdersCollapsed">{{subOrdersCollapsed?'展开子订单/子编号':'折叠子订单/子编号'}}</el-button>
+      <el-button :loading="saving" :disabled="!editable || !pendingCount" type="primary" @click="save">{{ local?'暂存工作量':'保存工作量' }}（{{ pendingCount }} 单）</el-button>
+    </div>
     <p v-if="failure" role="alert" class="statistics-error">{{ failure }}</p>
     <div class="statistics-scroll"><table ref="grid"><thead><tr>
       <th class="statistics-index">序号</th>
@@ -8,7 +13,15 @@
       <th>项目名称</th>
       <th class="statistics-relative-path">相对路径</th>
       <th class="statistics-language-pair">翻译方向</th>
-      <th v-for="dim in dimensions" :key="dim.key">{{ dim.label }}<select v-model="metrics[dim.key]" :aria-label="dim.label+'统计口径'"><option v-for="item in metricOptions" :value="item.key" :key="item.key">{{ item.label }}</option></select></th>
+      <th v-for="dim in dimensions" :key="dim.key" class="statistics-dimension">
+        {{ dim.label }}
+        <select :value="columnMetrics[dim.key]" :aria-label="dim.label+'统计口径'" :disabled="saving"
+          title="统一切换当前显示行的口径，保留各项数值" @change="setColumnMetric(dim.key, $event)">
+          <option value="mixed" disabled>多种口径</option>
+          <option value="auto">按已有统计显示</option>
+          <option v-for="item in metricOptions" :value="item.key" :key="item.key">{{ item.label }}</option>
+        </select>
+      </th>
     </tr></thead>
       <tbody>
         <tr v-for="(row, r) in displayedRows" :key="row.id">
@@ -34,16 +47,28 @@
           </td>
           <td class="statistics-relative-path">{{ relativePath(row) }}</td>
           <td class="statistics-language-pair">{{ row.languagePair || '-' }}</td>
-          <td v-for="(dim, c) in dimensions" :key="dim.key">
-            <ReadonlyField v-if="directionCopy(row)" :model-value="value(row, dim.key)" source="auto"
-              placeholder="未填写"
-              tooltip="可通过调整工作量统计小窗单独修改"
-              :aria-label="row.subOrderNo + ' ' + dim.label" :data-row="r" :data-col="c" />
-            <input v-else :value="value(row, dim.key)" :readonly="!editable" :disabled="saving || regionLocked(row, dim.key)"
-              :aria-label="row.subOrderNo + ' ' + dim.label" inputmode="decimal" :data-row="r" :data-col="c"
-              @input="setValue(row, dim.key, $event.target.value)" @paste="paste($event, r, c)"
-              @keydown.enter.prevent="focus(r + 1, c)" @keydown.down.prevent="focus(r + 1, c)"
-              @keydown.up.prevent="focus(r - 1, c)" @keydown.left.prevent="focus(r, c - 1)" @keydown.right.prevent="focus(r, c + 1)" />
+          <td v-for="(dim, c) in dimensions" :key="dim.key" class="statistics-dimension">
+            <div class="statistics-cell">
+              <ReadonlyField v-if="directionCopy(row)" :model-value="value(row, dim.key)" source="auto"
+                placeholder="未填写"
+                tooltip="可通过调整工作量统计小窗单独修改"
+                :aria-label="row.subOrderNo + ' ' + dim.label" :data-row="r" :data-col="c" />
+              <input v-else :value="value(row, dim.key)" :readonly="!editable" :disabled="saving || regionLocked(row, dim.key)"
+                :aria-label="row.subOrderNo + ' ' + dim.label" inputmode="decimal" :data-row="r" :data-col="c"
+                aria-keyshortcuts="Alt+ArrowDown" title="Alt + ↓ 切换到统计口径"
+                @input="setValue(row, dim.key, $event.target.value)" @paste="paste($event, r, c)"
+                @keydown.enter.prevent="focus(r + 1, c)" @keydown.down.exact.prevent="focus(r + 1, c)"
+                @keydown.alt.down.prevent="$event.target.nextElementSibling.focus()"
+                @keydown.up.prevent="focus(r - 1, c)" @keydown.left.prevent="focus(r, c - 1)" @keydown.right.prevent="focus(r, c + 1)" />
+              <select :value="metricFor(row, dim.key)" :aria-label="row.subOrderNo + ' ' + dim.label + '统计口径'"
+                :title="metricLabels[metricFor(row, dim.key)]" :disabled="saving"
+                :tabindex="editable && !directionCopy(row) && !regionLocked(row, dim.key) ? -1 : 0"
+                @change="chooseMetric(row, dim.key, $event.target.value)">
+                <option v-for="item in metricOptions" :key="item.key" :value="item.key" :title="item.label">{{ item.shortLabel }}</option>
+              </select>
+            </div>
+            <small v-if="regionLocked(row, dim.key)" class="metric-notice">请先清空原时长再更换单位</small>
+            <small class="metric-extra">{{ otherValues(row, dim.key) }}</small>
           </td>
         </tr>
       </tbody></table></div>
@@ -55,7 +80,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import {computed,reactive,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {patchWordCountMatrix} from '@/api/wordCountMatrices'
-import {normalizeWordCountMatrix,isWordCountRegionLocked} from '@/utils/wordCountMatrix'
+import {normalizeWordCountMatrix,isWordCountRegionLocked,WORD_COUNT_METRICS as metricOptions} from '@/utils/wordCountMatrix'
 import {hasDirectionCountOverride,syncPendingDirectionCounts} from '@/utils/translationChildSubmission'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
@@ -78,8 +103,10 @@ function relativePath(row){
 }
 
 const dimensions=[{key:'company',label:'我司统计'},{key:'customer',label:'客户统计'},{key:'preliminary',label:'预统计（不用以计算费用）'},{key:'translator_estimate',label:'译员预定'}]
-const metricOptions=[{key:'words',label:'字数'},{key:'characters_no_spaces',label:'字符数（不计空格）'},{key:'cjk_chars_korean_words',label:'中文字符和朝鲜语单词'},{key:'foreign_words',label:'外文字数'},{key:'documents',label:'份数'},{key:'pages',label:'页数'},{key:'minutes',label:'分钟'},{key:'hours',label:'小时'}]
-const metrics=reactive(Object.fromEntries(dimensions.map(dim=>[dim.key,'words'])))
+const metricLabels = Object.fromEntries(metricOptions.map(item => [item.key, item.label]))
+const matrixKey = dim => dim === 'translator_estimate' ? 'translatorEstimate' : dim
+const selections = reactive(new Map())
+const emptyMetrics = ref({})
 const changes=reactive({}),saving=ref(false),failure=ref(''),grid=ref(null)
 const directionDrafts = reactive({})
 const pendingCount=computed(()=>props.rows.filter(row=>changes[row.id]).length)
@@ -89,22 +116,58 @@ const previewMatrices=computed(()=>{
  const rows=props.rows.map(row=>{
   const matrix=normalizeWordCountMatrix(row.wordCountMatrix)
   for(const [dimension,values] of Object.entries(changes[row.id]||{})){
-   Object.assign(matrix[dimension==='translator_estimate'?'translatorEstimate':dimension],values)
+   Object.assign(matrix[matrixKey(dimension)],values)
   }
   return {...row,wordCountMatrix:matrix}
  })
  if (props.local) syncPendingDirectionCounts(rows)
  return new Map(rows.map(row=>[row.id,row.wordCountMatrix]))
 })
-// 每次加载订单时显示其实际填写的口径，避免已复制的字符数、页数被默认“字数”隐藏。
-// 仅在行集合重新加载时选择，不随单元格编辑切换，保留用户主动选择的口径。
-watch(()=>props.rows,()=>{
- for(const {key:dimension} of dimensions){
-  const matrixKey=dimension==='translator_estimate'?'translatorEstimate':dimension
-  const populated=metricOptions.filter(({key})=>props.rows.some(row=>previewMatrices.value.get(row.id)?.[matrixKey]?.[key]!=null))
-  metrics[dimension]=populated.some(option=>option.key===metrics[dimension])?metrics[dimension]:(populated[0]?.key||'words')
- }
-},{immediate:true})
+const firstMetric = values => metricOptions.find(item => values?.[item.key] != null)?.key
+// 只在载入订单时确定空格默认口径，避免输入一行后其他空行跟着变动。
+watch(() => props.rows, rows => {
+  const ids = new Set(rows.map(row => row.id))
+  for (const id of selections.keys()) if (!ids.has(id)) selections.delete(id)
+  const matrices = previewMatrices.value
+  emptyMetrics.value = Object.fromEntries(dimensions.map(({key}) => {
+    const units = new Set()
+    for (const row of rows) {
+      const unit = firstMetric(matrices.get(row.id)?.[matrixKey(key)])
+      if (unit) units.add(unit)
+      if (units.size > 1) break
+    }
+    return [key, units.size === 1 ? units.values().next().value : 'words']
+  }))
+}, { immediate: true })
+// 以订单 ID 关联口径，筛选、折叠和排序不会把选择带到另一行。
+const cellValues = (row, dim) => previewMatrices.value.get(row.id)?.[matrixKey(dim)]
+function metricFor(row, dim) {
+  const chosen = selections.get(row.id)?.[dim]
+  if (chosen) return chosen
+  return firstMetric(cellValues(row, dim)) ?? emptyMetrics.value[dim]
+}
+function chooseMetric(row, dim, metric) {
+  if (!selections.has(row.id)) selections.set(row.id, {})
+  const choices = selections.get(row.id)
+  if (metric === 'auto') delete choices[dim]
+  else choices[dim] = metric
+}
+function otherValues(row, dim) {
+  const selected = metricFor(row, dim)
+  const values = cellValues(row, dim)
+  return metricOptions.filter(item => item.key !== selected && values?.[item.key] != null)
+    .map(item => item.shortLabel + ' ' + values[item.key].toLocaleString('zh-CN')).join(' · ')
+}
+const columnMetrics = computed(() => Object.fromEntries(dimensions.map(({key}) => {
+  const rows = displayedRows.value
+  const first = rows.length ? metricFor(rows[0], key) : 'words'
+  return [key, rows.every(row => metricFor(row, key) === first) ? first : 'mixed']
+})))
+function setColumnMetric(dim, event) {
+  const metric = event.target.value
+  for (const row of displayedRows.value) chooseMetric(row, dim, metric)
+  event.target.value = columnMetrics.value[dim]
+}
 const directionCopy = row => props.local && Boolean(row.wordCountCopyBaseline)
 function directionSource(row) {
  const parentNumber = row.subOrderNo.slice(0, row.subOrderNo.lastIndexOf('.'))
@@ -119,16 +182,28 @@ function adjustDirectionCounts(row, matrix) {
  delete directionDrafts[row.id]
  emit('saved')
 }
-const value=(row,dim)=>previewMatrices.value.get(row.id)?.[dim==='translator_estimate'?'translatorEstimate':dim]?.[metrics[dim]]??''
+const value = (row, dim) => cellValues(row, dim)?.[metricFor(row, dim)] ?? ''
 function regionLocked(row, dimension) {
  return ['company', 'customer'].includes(dimension)
-  && isWordCountRegionLocked(previewMatrices.value.get(row.id)?.[dimension] || {}, metrics[dimension])
+  && isWordCountRegionLocked(cellValues(row, dimension), metricFor(row, dimension))
+}
+function editableMetric(row, dim) {
+ if(directionCopy(row)||!props.editable||saving.value||regionLocked(row,dim))return null
+ return metricFor(row, dim)
 }
 function setValue(row,dim,text){
- if(directionCopy(row)||!props.editable||saving.value||regionLocked(row,dim))return
- const metric=metrics[dim],number=text.trim()===''?null:Number(text)
- if(number!==null&&(!Number.isFinite(number)||number<0||number>9999999999||(!['minutes','hours'].includes(metric)&&!Number.isInteger(number)))){failure.value='统计须填写非负数；字数、份数、页数须为整数。';return}
  failure.value=''
+ applyCell(row, dim, text, editableMetric(row, dim))
+}
+function applyCell(row,dim,text,metric){
+ if(!metric)return
+ const number=text.trim()===''?null:Number(text)
+ if(number!==null&&(!Number.isFinite(number)||number<0||number>9999999999||(!['minutes','hours'].includes(metric)&&!Number.isInteger(number)))){
+   failure.value ||= row.subOrderNo+' 的'+metricLabels[metric]+'未填入。请填写非负数，除时长外须为整数。'
+   return
+ }
+ // 清空后仍停留在本格原口径，避免下一次输入覆盖本行的其他统计。
+ chooseMetric(row,dim,metric)
  changes[row.id]??={}
  const next={...(changes[row.id][dim]||{})}
  if(number!==null){
@@ -144,7 +219,17 @@ function paste(event,r,c){
  if(!/[\t\r\n]/.test(text))return
  event.preventDefault()
  const lines=text.replace(/\r\n?/g,'\n').replace(/\n$/,'').split('\n')
- for(let i=0;i<lines.length;i++)for(const [j,cell] of lines[i].split('\t').entries())if(displayedRows.value[r+i]&&dimensions[c+j])setValue(displayedRows.value[r+i],dimensions[c+j].key,cell)
+ // 先按粘贴前的展示状态确定口径，避免每写一格都重新计算全部订单的预览。
+ const cells=[]
+ for(let i=0;i<lines.length && r+i<displayedRows.value.length;i++){
+   const row=displayedRows.value[r+i]
+   for(const [j,cell] of lines[i].split('\t',dimensions.length-c).entries()){
+     const dim=dimensions[c+j].key
+     cells.push({ row, dim, cell, metric:editableMetric(row,dim) })
+   }
+ }
+ failure.value=''
+ for(const {row,dim,cell,metric} of cells)applyCell(row,dim,cell,metric)
 }
 async function save({silent=false}={}){
  if(saving.value||!props.editable)return
@@ -159,7 +244,7 @@ async function save({silent=false}={}){
    try{
     if(props.local){
       const matrix=normalizeWordCountMatrix(row.wordCountMatrix)
-      for(const cell of cells){const key=cell.dimension==='translator_estimate'?'translatorEstimate':cell.dimension;matrix[key]??={};matrix[key][cell.metric_type]=cell.value}
+      for(const cell of cells)matrix[matrixKey(cell.dimension)][cell.metric_type]=cell.value
       row.wordCountMatrix=matrix
     }else await patchWordCountMatrix('suborder',id,{changes:cells})
     delete changes[id];count++
@@ -172,9 +257,21 @@ async function save({silent=false}={}){
 defineExpose({save})
 </script>
 <style scoped>
-.statistics-relative-path{min-width:260px;max-width:420px;overflow-wrap:anywhere;user-select:text;white-space:pre-wrap}
+.statistics-scroll th,.statistics-scroll td{box-sizing:border-box}
+.statistics-relative-path{min-width:216px;max-width:420px;overflow-wrap:anywhere;user-select:text;white-space:pre-wrap}
 .statistics-language-pair{min-width:120px;white-space:pre-line;overflow-wrap:anywhere}
 .statistics-copy-hint{display:block;color:var(--el-color-primary);margin-top:4px}.statistics-copy-hint--modified{color:var(--el-color-warning)}
 .statistics-index{width:60px;min-width:60px;text-align:center}
+.statistics-actions span{flex:1 1 400px;line-height:1.6}
+.statistics-scroll tr>:nth-child(2){min-width:145px;overflow-wrap:anywhere}
+.statistics-scroll tr>:nth-child(3){min-width:142px;overflow-wrap:anywhere}
+.statistics-dimension{min-width:184px;width:13%;vertical-align:middle}
+.statistics-cell{display:flex;align-items:center;gap:5px}
+.statistics-cell input,.statistics-cell :deep(.el-input){min-width:0;flex:1 1 0;border-radius:4px}
+.statistics-cell input{padding-inline:4px}
+.statistics-cell select{flex:0 0 8em;width:8em;max-width:8em;font-size:12px;padding:6px 2px;color:var(--el-color-primary);border:1px solid #cbd5e1;border-radius:4px;background:#fff}
+.metric-extra,.metric-notice{display:block;line-height:1.45;margin-top:4px;font-size:12px}
+.metric-extra:empty{display:none}
+.metric-notice{color:var(--el-color-warning-dark-2)}
 .statistics-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.statistics-actions span{font-size:12px;color:var(--el-text-color-secondary)}.statistics-scroll{max-height:65vh;overflow:auto}table{border-collapse:collapse;width:100%;min-width:1050px}th,td{border:1px solid #dce3ec;padding:8px;text-align:left}th{background:#f1f5f9;position:sticky;top:0;z-index:1}th select{display:block;width:100%;margin-top:6px;background:white;border:1px solid #cbd5e1;padding:5px}input{width:100%;min-width:100px;box-sizing:border-box;border:1px solid #cbd5e1;padding:8px;background:#fff;color:#334155}input:focus{outline:2px solid #3b82f6}.aggregate{background:#f1f5f9}small{color:#64748b}.statistics-error{color:#dc2626}
 </style>

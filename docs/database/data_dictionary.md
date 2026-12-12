@@ -1,5 +1,11 @@
 # 数据字典
 
+## 二级子客户（2026-12-13）
+
+`sub_client_hierarchy` 只保存二级子客户与一级子客户的一对一上级关系。每个一级子客户可以有多个二级子客户。两列均为 UUID，引用 `sub_client.id`。`sub_client_id` 是二级档案的主键，删除该档案时级联删除关联。`parent_sub_client_id` 必填且有索引，外键延迟至事务结束时检查，不能删除仍有下级的一级档案。检查约束禁止自身关联。服务端锁定上级，核对同属一个母客户并限制层级。
+
+原 `sub_client.parent_client_id` 仍指向母客户。没有上级关联的历史档案均为一级，不按编号推断。项目沿用单个 `sub_client_id`，选择二级时关联该二级档案。迁移脚本 `tools/apply_sub_client_hierarchy_migration.py` 仅创建新表、索引和约束。
+
 ## 每位客户联系人的联系方式和说明（2026-11-07）
 
 新增 `client_contact_person_detail`：`person_id UUID` 主键/FK `client_contact_person.id`（删除级联），`contact_method text not null`（联系方式，空字符串默认），`description text not null`（说明，空字符串默认）。迁移 `tools/apply_client_contact_details_migration.py` 只创建新表。主/子客户接口增加 `contact_people` 数组，每条包含 name、contact_method、description；原 contact_names、client_manager 保持兼容，manager_contact同步第一位联系人的联系方式。明细随客户同事务保存，按稳定联系人记录关联，排序、移除或项目端追加姓名不会将其他人的联系方式混用；旧数据未维护明细时，将原联系方式显示在第一位联系人下。批量读取明细，避免逐客户追加查询。新增、编辑表单统一使用“联系人 / 联系方式 / 说明”条目，子客户表格关键列及详情小窗同步展示。

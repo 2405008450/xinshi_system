@@ -124,6 +124,12 @@ def validate_tokens(db):
             raise HTTPException(409, '编号占用凭证已失效，请重新打开新增窗口取号；填写内容仍保留')
 
 
+def check_number_length(scope, number):
+    # 三位为最小宽度；达到 1000 时新流水会增加一位。
+    if scope.startswith('subclient:') and len(number) > Base.metadata.tables['sub_client'].c.sub_client_code.type.length:
+        raise HTTPException(422, '子客户编号过长，无法继续分配，请检查上级编号')
+
+
 def allocate(db, scope, prefix, minimum=1, width=3):
     """先回收未落库的已释放/过期编号，再追加流水；每次占用使用新凭证。"""
     if scope in ('translation', 'interpretation', 'annotation', 'recruitment') and not getattr(db, 'info', {}).get('number_reserve'):
@@ -142,7 +148,9 @@ def allocate(db, scope, prefix, minimum=1, width=3):
     if not ready(db):
         if getattr(db, 'info', {}).get('number_reserve'):
             raise HTTPException(503, '业务编号占用表尚未初始化')
-        return f'{prefix}{minimum:0{width}d}'
+        number = f'{prefix}{minimum:0{width}d}'
+        check_number_length(scope, number)
+        return number
     lock_scope(db, scope)
     if not db.info.get('number_reserve'):
         validate_tokens(db)
@@ -184,6 +192,7 @@ def allocate(db, scope, prefix, minimum=1, width=3):
             if row.owner_id != db.info.get('number_actor') or not live(row):
                 raise HTTPException(409, '编号占用已失效，请重新打开新增窗口取号；填写内容仍保留')
             if row.number.startswith(prefix):
+                check_number_length(scope, row.number)
                 row.state = 'used'
                 db.info.setdefault('number_consumed', set()).add(row.id)
                 return row.number
@@ -197,6 +206,7 @@ def allocate(db, scope, prefix, minimum=1, width=3):
     available = [row.number for row in recycled] + list(archived)
     if available:
         number = min(available,key=lambda value:int(pattern.fullmatch(value)[1]))
+        check_number_length(scope, number)
         row = next((item for item in recycled if item.number == number),None)
         reserve = db.info.get('number_reserve')
         if row is None:
@@ -224,6 +234,7 @@ def allocate(db, scope, prefix, minimum=1, width=3):
     while scope == 'talent' and (sequence in used or f'{prefix}{sequence:0{width}d}' in stored_numbers):
         sequence = db.execute(text("SELECT nextval('resource_person_code_seq')")).scalar() if db.get_bind().dialect.name == 'postgresql' else sequence + 1
     number = f'{prefix}{sequence:0{width}d}'
+    check_number_length(scope, number)
     actor = db.info.get('number_actor')
     if actor:
         reserve = db.info.get('number_reserve')
@@ -285,6 +296,9 @@ def spec(db, kind, parent_id=None, business_date=None):
         table = Base.metadata.tables[parent_table]
         key = table.c.task_id if kind == 'technical_subtask' else table.c.id
         parent_no = db.execute(select(table.c[parent_column]).where(key == parent_id)).scalar()
+        if not parent_no and kind == 'subclient':
+            from sub_client_hierarchy import get_first_level_parent
+            parent_no = get_first_level_parent(db, parent_id).sub_client_code
         if not parent_no and kind == 'translation_suborder':
             table = Base.metadata.tables['translation_sub_order']
             parent_no = db.execute(select(table.c.sub_order_no).where(table.c.id == parent_id)).scalar()
@@ -325,7 +339,7 @@ def consume_explicit(db, scope, number):
             raise HTTPException(409, '编号占用已失效，请重新打开新增窗口取号')
         if not live(row):
             continue
-        if not supplied or row.owner_id != db.info.get('number_actor'):
+        if not supplied or row.owner_id != db.info.get('number_actor') or (scope.startswith('subclient:') and row.scope != scope):
             raise HTTPException(409, '该编号已被其他窗口占用，请重新取号')
         row.state = 'used'
         db.info.setdefault('number_consumed', set()).add(row.id)
@@ -345,10 +359,29 @@ def translation_suborder_parent(db, row):
     return row.parent_project_id
 
 
-def install_number_guards():
+def subclient_number_parent(db, row, *, deleting=False):
+    """二级编号归一级子客户，parent_client_id 始终指向母客户。"""
+    if hasattr(row, 'parent_sub_client_id'):
+        parent_id = row.parent_sub_client_id
+    elif inspect(row).persistent:
+        from sub_client_hierarchy import parent_id_for
+        parent_id = parent_id_for(db, row.id)
+    else:
+        parent_id = None
+    if not parent_id:
+        return row.parent_client_id
+    if not deleting:
+        from sub_client_hierarchy import get_first_level_parent
+        parent = get_first_level_parent(db, parent_id, root_id=row.parent_client_id)
+        prefix, _, suffix = str(row.sub_client_code or '').rpartition('.')
+        if parent.sub_client_code != prefix or not re.fullmatch(r'[0-9]{3,}', suffix):
+            raise HTTPException(422, '二级子客户编号必须使用所属一级子客户编号加至少三位流水号')
+    return parent_id
+
+
+def install_number_guards(session_cls=Session):
     from sqlalchemy import event
-    from sqlalchemy.orm import Session
-    @event.listens_for(Session, 'before_flush')
+    @event.listens_for(session_cls, 'before_flush')
     def guard(db, context, instances):
         if db.info.get('number_guard_running'):
             return
@@ -368,7 +401,7 @@ def install_number_guards():
                 value = getattr(row,field,None)
                 scope = kind
                 if kind in ('translation_suborder','subclient'):
-                    parent = translation_suborder_parent(db, row) if kind == 'translation_suborder' else row.parent_client_id
+                    parent = translation_suborder_parent(db, row) if kind == 'translation_suborder' else subclient_number_parent(db, row, deleting=True)
                     scope = f'{kind}:{parent}'
                 elif kind == 'annotation' and getattr(row,'parent_project_id',None):
                     scope = f'annotation_suborder:{row.parent_project_id}'
@@ -396,14 +429,16 @@ def install_number_guards():
                 if not value:
                     continue
                 if kind in ('translation_suborder', 'subclient'):
-                    parent = translation_suborder_parent(db, row) if kind == 'translation_suborder' else row.parent_client_id
+                    parent = translation_suborder_parent(db, row) if kind == 'translation_suborder' else subclient_number_parent(db, row)
                     kind = f'{kind}:{parent}'
+                    if table == 'sub_client':
+                        check_number_length(kind, value)
                 elif kind == 'annotation' and getattr(row, 'parent_project_id', None):
                     kind = f'annotation_suborder:{row.parent_project_id}'
                 consume_explicit(db, kind, value)
         finally:
             db.info['number_guard_running'] = False
-    @event.listens_for(Session, 'after_transaction_end')
+    @event.listens_for(session_cls, 'after_transaction_end')
     def clear_transaction_state(db, transaction):
         if transaction.parent is None:
             db.info.pop('number_archived',None)

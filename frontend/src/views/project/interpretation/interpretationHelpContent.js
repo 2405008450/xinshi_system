@@ -2,8 +2,10 @@ import {pricingScopeHelp} from '@/utils/dec08PricingScopeHelp'
 import {resumeWorkflowHelp} from '@/utils/workflowNov30Help'
 import {interpreterPricingHelpSection} from '@/utils/nov30HelpContent'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
-export const interpretationHelpUpdatedAt='2026-12-12'
+import {projectSubClientHelp} from '@/utils/subClientEntryHelp'
+export const interpretationHelpUpdatedAt='2026-12-13'
 export const interpretationHelpSections=[
+ projectSubClientHelp,
  projectConsultationHelp,
  {id:'project-basics',group:'项目填写',title:'新增与编辑：先填写什么',steps:[
  '在“口译项目管理”点击新增，或从操作进入编辑；先完成“项目信息”中的关键必填项。',

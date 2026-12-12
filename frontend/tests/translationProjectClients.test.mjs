@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { getTranslationClientDetailItems } from '../src/utils/translationClientLabels.js'
+import { projectSubClientPayload } from '../src/utils/projectSubClientPayload.js'
 
 const pagePath = fileURLToPath(new URL('../src/views/project/translation/ProjectDetails.vue', import.meta.url))
 const page = readFileSync(pagePath, 'utf8')
@@ -18,15 +19,29 @@ test('笔译项目表单分别绑定母客户和可选子客户', () => {
   assert.match(childFields, /@update:model-value="inputShortName"/)
   assert.match(childFields, /新增子客户随项目保存到客户管理/)
   assert.match(page, /const clearSubClientSelection = \(\) =>/)
-  assert.match(page, /const requestId = \+\+subClientRequestId/)
+  assert.match(childFields, /const requestId = \+\+subClientRequestId/)
+  assert.match(childFields, /firstLevel.value.length===1/)
+  assert.match(childFields, /firstLevel.value.length>1/)
+  assert.match(childFields, /!projectId/)
 })
 
 test('子客户仅更新独立展示字段，不参与项目名称生成', () => {
-  const handler = page.match(/const handleSubClientSelect = \(selected\) => \{([\s\S]*?)\n\}/)?.[1] || ''
-  assert.match(handler, /form\.subClientShortName/)
-  assert.match(handler, /form\.subClientCode/)
+  const handler = readFileSync(new URL('../src/components/common/ProjectSubClientFields.vue', import.meta.url),'utf8')
+  assert.match(handler, /subClientShortName:/)
+  assert.match(handler, /subClientCode:/)
   assert.doesNotMatch(handler, /projectName|syncProjectName|emailSubjectPreview/)
   assert.doesNotMatch(page, /buildAutoProjectName|syncProjectName/)
+})
+
+test('项目关联单个末级档案，新增二级沿用上级，清空后恢复一级', () => {
+  const form = {subClientId:'first', subClientName:'全称', subClientShortName:'上级'}
+  assert.equal(projectSubClientPayload(form).subClientId, 'first')
+  const create = projectSubClientPayload({...form,secondSubClientShortName:' 广州 '})
+  assert.equal(create.subClientId, 'first')
+  assert.equal(create.secondSubClientShortName, '广州')
+  const saved = projectSubClientPayload({...form,secondSubClientShortName:'广州',secondSubClientId:'second'})
+  assert.equal(saved.subClientId,'second')
+  assert.equal(projectSubClientPayload({}).subClientId,null)
 })
 
 test('列表详情和筛选均提供独立母子客户字段', () => {

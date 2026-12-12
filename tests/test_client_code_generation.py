@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import crud
+from tests.test_chat_participant_access import environment
 
 
 class _FixedDateTime(dt.datetime):
@@ -37,7 +38,7 @@ class _DbStub:
 
 
 def test_generate_client_code_uses_compact_date(monkeypatch):
-    monkeypatch.setattr(crud.dt, "datetime", _FixedDateTime)
+    monkeypatch.setattr("chat_time.now", _FixedDateTime.now)
 
     code = crud.generate_client_code(_DbStub())
 
@@ -45,7 +46,7 @@ def test_generate_client_code_uses_compact_date(monkeypatch):
 
 
 def test_generate_client_code_increments_same_day_sequence(monkeypatch):
-    monkeypatch.setattr(crud.dt, "datetime", _FixedDateTime)
+    monkeypatch.setattr("chat_time.now", _FixedDateTime.now)
     last_client = SimpleNamespace(client_code="CL-260827-002")
 
     code = crud.generate_client_code(_DbStub(last_client))
@@ -54,7 +55,7 @@ def test_generate_client_code_increments_same_day_sequence(monkeypatch):
 
 
 def test_generate_client_code_continues_legacy_same_day_sequence(monkeypatch):
-    monkeypatch.setattr(crud.dt, "datetime", _FixedDateTime)
+    monkeypatch.setattr("chat_time.now", _FixedDateTime.now)
     legacy_client = SimpleNamespace(client_code="CL-26-0827-004")
 
     code = crud.generate_client_code(_DbStub(records=[None, legacy_client]))
@@ -62,12 +63,14 @@ def test_generate_client_code_continues_legacy_same_day_sequence(monkeypatch):
     assert code == "CL-260827-005"
 
 
-def test_generate_sub_client_code_inherits_compact_client_code(monkeypatch):
-    parent_id = object()
-    parent = SimpleNamespace(client_code="CL-260827-003")
-    monkeypatch.setattr(crud, "get_client", lambda db, current_id: parent)
-
-    code = crud.generate_sub_client_code(_DbStub(), parent_id)
+def test_generate_sub_client_code_inherits_compact_client_code(environment):
+    from uuid import uuid4
+    from models import Client
+    db, _ = environment
+    parent = Client(id=uuid4(), client_code='CL-260827-003', client_name='母客户', client_short_name='母客户')
+    db.add(parent)
+    db.flush()
+    code = crud.generate_sub_client_code(db, parent.id)
 
     assert code == "CL-260827-003.001"
 

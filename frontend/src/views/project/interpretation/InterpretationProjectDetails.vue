@@ -368,8 +368,8 @@
                   </div>
                 <ClientNameGuidance />
 </el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="客户全称" prop="clientFullName"><ClientFullNameInput existing-only v-model="form.clientFullName" :client-id="form.clientId" include-sub-clients @select="handleClientSelect" /></el-form-item></el-col></el-row>
-            <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" />
-            <ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
+            <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" :active="dialogVisible" />
+            <ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible" />
             <el-form-item label="领域/行业/产品" prop="interpretationDomain" data-dialog-field-search-aliases="口译领域 领域 行业 产品"><el-input v-model="form.interpretationDomain" type="textarea" :autosize="{minRows:1,maxRows:4}" placeholder="请输入领域/行业/产品，如商务、医疗、法律等" /></el-form-item>
             <el-form-item label="项目路径" prop="filePath"><PathInput v-model="form.filePath" placeholder="请输入项目路径" @open="openPathValue(form.filePath)" @copy="copyPathValue(form.filePath)" /></el-form-item>
             <div class="interpretation-task-remarks">
@@ -608,6 +608,7 @@
 <script setup>
 import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.vue'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
+import { projectSubClientFields, projectSubClientPayload } from '@/utils/projectSubClientPayload'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -987,7 +988,8 @@ const defaultForm = () => ({
   ...emptyProjectContactDetails(),
   id: '', orderNo: '', projectDate:'', projectDateAdjustments:[], projectName: '', socialPostRequest:'', demandReleaseKey:createRequestUuid(), projectTypes: [], taskDescription: '',
   financeDraft: null,
-  clientId: '', subClientId: '', parentClientShortName: '', subClientShortName: '', subClientName: '', clientShortName: '', clientFullName: '', clientCode: '',
+  clientId: '', ...projectSubClientFields(),
+  clientShortName: '', clientFullName: '', clientCode: '',
   cancellationDetails:null,statusChangeReason:'',clientDomain: '', currentClientManager: '', clientManagerId: localStorage.getItem('user_id') || '', clientManagerChangeReason: '', managerContact: '', contactName: '', customerOrderNo: '', projectStatus: 'initial_follow_up',
   locations: [''], customerBudget: '', customerConsultationTime: '', customerConfirmationTime: '',
   requiredInterpreterGender: '', requiredInterpretationLevel: '', interpreterRequirements:emptyInterpreterRequirements(),
@@ -1228,9 +1230,9 @@ const focusRouteProject = async (editorReady = Promise.resolve()) => {
 const fetchClientSuggestions = fetchProjectClientSuggestions
 const handleClientSelect = (client) => {
   form.clientId = client.parent_client_id || client.id || ''
-  form.subClientId = client.sub_client_id || ''
-  form.parentClientShortName = client.parent_client_short_name || ''
-  form.subClientName = form.subClientId ? client.client_name || '' : ''
+  Object.assign(form, projectSubClientFields({
+    subClientId: client.sub_client_id, parentClientShortName: client.parent_client_short_name,
+  }))
   form.clientShortName = client.client_short_name || ''
   form.clientFullName = client.client_name || ''
   form.clientCode = client.client_code || ''
@@ -1241,9 +1243,7 @@ const handleClientSelect = (client) => {
 const handleClientShortNameInput = () => {
   const hadSelectedClient = Boolean(form.clientId || form.subClientId)
   form.clientId = ''
-  form.subClientId = ''
-  form.parentClientShortName = ''
-  form.subClientName = ''
+  Object.assign(form, projectSubClientFields())
   form.clientCode = ''
   form.clientDomain = ''
 
@@ -1252,9 +1252,7 @@ const handleClientShortNameInput = () => {
 }
 const clearSelectedClient = () => {
   form.clientId = ''
-  form.subClientId = ''
-  form.parentClientShortName = ''
-  form.subClientName = ''
+  Object.assign(form, projectSubClientFields())
   form.clientShortName = ''
   form.clientFullName = ''
   form.clientCode = ''
@@ -1454,9 +1452,7 @@ const buildPayload = () => {
     socialPostRequest: form.socialPostRequest?.trim() || null,
 
     clientId: form.clientId || null,
-    subClientId: form.subClientId || null,
-    subClientShortName: form.subClientShortName?.trim() || null,
-    subClientName: form.subClientName?.trim() || null,
+    ...projectSubClientPayload(form),
     clientName: form.clientFullName?.trim() || null,
     clientShortName: form.clientShortName?.trim() || null,
     clientCode: form.clientCode?.trim() || null,
@@ -1508,7 +1504,7 @@ const assignForm = (detail) => {
   Object.assign(form, defaultForm(), {
     ...detail,
     projectName: detail.projectName || '',
-    clientId: detail.clientId || '', subClientId: detail.subClientId || '',
+    clientId: detail.clientId || '', ...projectSubClientFields(detail),
     clientShortName: detail.clientShortName || '', clientFullName: detail.clientFullName || '', clientCode: detail.clientCode || '',
     clientDomain: detail.clientDomain || '',
     currentClientManager: detail.currentClientManager || '',

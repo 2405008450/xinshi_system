@@ -12,6 +12,9 @@
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="editorBodyRef">
     <FolderExtractionOptions v-if="countFolderFiles" v-model="selectedExtractionMode" v-model:count-options="countOptions" :disabled="submitting" />
+    <p v-else-if="workflow === 'paths'" class="local-file-help">
+      当前按文件名新增。需要自动统计页数或字数时，请选择本地文件夹，或在 UNC 中勾选“按文件夹层级导入”。
+    </p>
     <el-form-item :label="!project.id?'母订单号':'本窗口预留的首个子订单号'"><ReadonlyField :model-value="!project.id?project.orderNo:numberForm.orderNo" source="auto" placeholder="正在占用编号" /></el-form-item>
     <el-alert v-if="numbering.error.value" :title="numbering.error.value" type="error" :closable="false" />
     <el-tabs v-if="workflow==='paths'" v-model="mode">
@@ -127,6 +130,7 @@
       <PendingOrderFileCounts v-for="job in countJobs" v-show="mode === job.mode" :key="job.id"
         :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
         :extraction-mode="selectedExtractionMode" :count-options="countOptions"
+        :append-to-project="!!project.id && !folderOnly && initialMode === 'unc'"
         @state="fileCountStates[job.mode] = { id: job.id, ...$event }" />
     </template>
     <template v-if="!treeEntries.length && !folderOnly && !(workflow==='copy' && importPlan?.kind==='tree')">
@@ -153,6 +157,9 @@
     </template>
     </div>
     <template #footer>
+      <span v-if="activeJob && treeFileCount" class="import-count-summary" :class="{ 'is-incomplete': !activeCountBusy && missingFileCounts }" role="status">
+        {{ activeCountBusy ? '正在提取工作量…' : `已取得统计 ${treeFileCount - missingFileCounts} / ${treeFileCount} 个文件` }}
+      </span>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
       <el-button type="primary" :loading="submitting" :disabled="!canSubmit || activeCountBusy" @click="submit">
         {{ mode === 'directory' ? `创建所选子订单 ${selectedFiles.length} 条` : !project.id && (treeEntries.length || importPlan?.kind==='tree') ? '应用到新增表单' : workflow==='copy' ? `确认导入 ${importPlan?.orderCount || 0} 单` : treeEntries.length ? `按目录导入 ${treeOrderCount} 单` : mode !== 'quantity' ? `确认导入 ${previewSummary.create} 条` : `批量创建 ${quantityNames.length} 条` }}
@@ -170,7 +177,7 @@ import OrderInheritedExtras from './OrderInheritedExtras.vue'
 import { localSubOrderFiles,localFolderEntries,folderOrderPreview,enumerateFolderHandle,removeFolderPreviewRow } from '@/utils/localSubOrderFiles'
 import { translationFileNameError, translationFileExtension } from '@/utils/translationFileName'
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { createSubOrdersBulk, readSubOrderSourceFiles, getSubOrdersByProject, inspectSharedSubOrderFolder, inspectSharedSubOrderTree, importSubOrderFolders } from '@/api/subOrders'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
@@ -202,7 +209,10 @@ const countOptions = defineModel('countOptions', { type: Object, default: () => 
 watch(() => props.extractionMode, value => { selectedExtractionMode.value = value || 'full' })
 watch(selectedExtractionMode, value => emit('update:extractionMode', value))
 const workflow=computed(()=>['unc','localfiles','paths','directory'].includes(props.initialMode)||props.folderOnly?'paths':props.initialMode==='filenames'?'copy':'quantity')
-const countFolderFiles = computed(() => workflow.value === 'paths' && (!props.project.id || props.folderOnly))
+// 统计取决于是否按目录导入。folderOnly 仅控制可选入口及编辑空母单的限制。
+const countFolderFiles = computed(() => workflow.value === 'paths' && (
+  mode.value === 'unc' ? importTree.value : mode.value === 'localfiles' && !localRows.value.length
+))
 const dialogTitle=computed(()=>({quantity:'按数量批量新增',paths:'读取路径',copy:'复制/文件导入'})[workflow.value])
 const importPlan=ref(null),editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
@@ -320,7 +330,7 @@ const readUncFolder = async () => {
     ? api.post('/document-word-count/discover', { path, recursive: true }, { signal, timeout: 60000 }).catch(() => null)
     : undefined
   try {
-    const tree=await (props.inspectTree||inspectSharedSubOrderTree)(path,{signal})
+    const tree=await (props.inspectTree||inspectSharedSubOrderTree)(path,{signal,timeout:60000})
     if(request!==uncRequest)return
     const entries = tree.folderEntries || []
     if (props.folderOnly) validateFolderFiles(entries)
@@ -377,7 +387,7 @@ const chooseLocalFolder=async()=>{
  if(window.xinshiDesktop?.chooseTranslationFolder){
   try{
    const desktop = window.xinshiDesktop
-   const selected=await desktop.chooseTranslationFolder(countFolderFiles.value ? 'local-count' : undefined);if(!selected)return
+   const selected=await desktop.chooseTranslationFolder('local-count');if(!selected)return
    validateFolderFiles(selected.entries || [])
    localFolderFiles = new Map((selected.folderId && desktop.readTranslationFolderFile
      ? (selected.entries || []).flatMap(entry => entry.files.map(name => {
@@ -471,6 +481,8 @@ const folderPlan = computed(() => {
   const rootPath = treePathComparison.value.entered
   return { sourceKind: unc ? 'unc' : 'local', rootPath,
     selectedRootPath: unc ? rootPath : selectedLocalRootPath.value,
+    // 预览删除后仍用原清单核对共享目录，实际建单只读取保留的条目。
+    ...(unc && originalUncEntries !== treeEntries.value ? { originalEntries: originalUncEntries } : {}),
     entries: treeEntries.value, emptyDetectionComplete: unc || folderDetectionComplete.value }
 })
 const fileCountStates = reactive({})
@@ -491,8 +503,8 @@ const localCountJob = computed(() => createCountJob('localfiles', {
 const uncCountJob = computed(() => createCountJob('unc', {
   sourceKind: 'unc', rootPath: inspectedUncPath.value, entries: uncFolders.value,
 }, null, uncListing))
-const countJobs = computed(() => countFolderFiles.value
-  ? [localCountJob.value, uncCountJob.value].filter(Boolean) : [])
+const countJobs = computed(() => workflow.value === 'paths'
+  ? [localCountJob.value, importTree.value && uncCountJob.value].filter(Boolean) : [])
 const activeJob = computed(() => countJobs.value.find(job => job.mode === mode.value))
 const activeCountState = computed(() => {
   const state = fileCountStates[mode.value]
@@ -500,6 +512,7 @@ const activeCountState = computed(() => {
 })
 const activeCountBusy = computed(() => activeCountState.value?.busy
   ?? Boolean(activeJob.value && (mode.value === 'unc' || activeJob.value.files?.size)))
+const missingFileCounts = computed(() => treeFileCount.value - (activeCountState.value?.items.length ?? 0))
 const currentFileDetails = computed(() => Object.fromEntries((activeCountState.value?.items || []).map(item =>
   [item.id, { wordCountMatrix: { ...createEmptyWordCountMatrix(), company: { ...item.values } } }])))
 const localRows = ref([])
@@ -635,6 +648,17 @@ const submit = async () => {
       ElMessage.success(`清单导入完成：新增${result.createdCount}单，空文件夹仅记录`);emit('created',{...result,rootPath:plan.rootPath});emit('update:modelValue',false);return
     }
     if(workflow.value==='paths'&&treeEntries.value.length){
+      if (missingFileCounts.value > 0) {
+        const job = activeJob.value
+        try {
+          await ElMessageBox.confirm(
+            `有 ${missingFileCounts.value} 个文件未取得工作量统计。继续导入会保留文件名和层级，缺少的统计需要手动补填。`,
+            '工作量未提取完整',
+            { type: 'warning', confirmButtonText: '仍然导入', cancelButtonText: '返回检查' },
+          )
+        } catch { return }
+        if (!props.modelValue || job !== activeJob.value || activeCountBusy.value) return
+      }
       const rootPath=treePathComparison.value.entered
       if (!props.project.id) {
         emit('created', {
@@ -707,6 +731,8 @@ watch(() => props.project.id, reset)
 .filename-upload { margin: 14px 0; }
 .import-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
 .import-summary span { color: var(--el-text-color-secondary); font-size: 12px; }
+.import-count-summary { display: inline-block; margin: 4px 14px 4px 0; font-size: 13px; color: var(--el-text-color-regular); }
+.import-count-summary.is-incomplete { color: var(--el-color-danger); font-weight: 600; }
 .word-count-summary { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; gap: 8px; padding: 0 10px; border: 1px solid var(--el-border-color); border-radius: 4px; background: var(--el-fill-color-lighter); }
 </style>
 

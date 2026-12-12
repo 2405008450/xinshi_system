@@ -34,9 +34,14 @@ test('笔译和新咨询共用路径与统计帮助，已有项目导入只出�
     checkImages([counts], ['consultation-count-single', 'consultation-count-folder', 'translation-small-pages'])
     checkImages([findSection(sections, 'translation-single-source-modes')], ['translation-single-multiple', 'translation-single-pages'])
     checkImages([findSection(sections, 'translation-path-preview-remove-clear')], ['path-preview-local-clear', 'path-preview-unc-delete'])
+    const metrics = findSection(sections, 'translation-suborder-cell-metrics')
+    assert.match(metrics.steps.join(' '), /多种口径/)
+    assert.match(metrics.steps.join(' '), /按已有统计显示/)
+    checkImages([metrics], ['suborder-cell-metrics', 'suborder-cell-paste'])
   }
   const batch = findSection(translation, 'translation-existing-folder-import')
   assert.match(batch.steps.join(' '), /查看全部子订单/)
+  checkImages([batch], ['suborder-manager-counts', 'suborder-missing-counts'])
   checkImages([batch], ['translation-batch-counts', 'translation-batch-manager', 'translation-supplement-after-import', 'translation-small-entry'])
   checkImages([findSection(translation, 'translation-ai-platform')], ['ai-sync-files', 'ai-sync-config', 'ai-sync-progress'])
   for (const sections of [consultation, buildModuleHelp('/finance-management/translation', '财务管理')]) {
@@ -57,10 +62,20 @@ test('聊天、工作报告与标注项目的帮助能从各自入口查阅并�
   checkImages([findSection(annotation, 'annotation-transcription-comparison')], ['annotation-transcription-comparison', 'annotation-transcription-chart'])
 })
 
-test('四类财务项目的客户经理筛选在五个入口均有对应截图', () => {
+test('工作报告的休息时间、工作时间请假与内容检索含实际步骤和对应示例', () => {
+  const entry = findSection(workReportHelpSections, 'report-meal-work-time-leave')
+  const search = findSection(workReportHelpSections, 'report-snapshot-content-filter')
+  assert.match(entry.steps.join(' '), /最多 20 段/)
+  assert.match(entry.steps.join(' '), /休息时间超过 60 分钟/)
+  assert.match(search.paragraphs.join(' '), /工作时间请假的起止时间和理由/)
+  checkImages([entry], ['report-dinner-work-time-leave', 'report-rest-time'])
+  checkImages([search], ['report-full-content-search', 'report-leave-search'])
+})
+
+test('四类财务项目的客户经理筛选在六个入口均有对应截图', () => {
   for (const module of ['translation', 'interpretation', 'annotation', 'recruitment']) {
     const sections = buildModuleHelp('/finance-management/' + module, '财务管理')
-    const files = ['main', 'statement', 'special', 'invoice', 'audit'].map(view => 'finance-manager-' + module + '-' + view + '-either')
+    const files = ['main', 'quotation', 'statement', 'special', 'invoice', 'audit'].map(view => 'finance-manager-' + module + '-' + view + '-either')
     for (const chapters of [sections, financeWorkflowSections]) {
       findSection(chapters, 'finance-audit-effective-period')
       checkImages(chapters, [...files, 'ledger-bottom-compact-' + module, 'ledger-manager-basis',

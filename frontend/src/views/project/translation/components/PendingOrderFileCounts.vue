@@ -6,6 +6,7 @@
       <span v-else-if="results.length">已完成，成功 {{ successful.length - partialCount }} 个<span v-if="partialCount">，部分成功 {{ partialCount }} 个</span>，无法统计 {{ results.length - successful.length }} 个</span>
       <span v-else>等待取得文件</span>
       <el-button v-if="!busy && error && canStart" link type="primary" @click="start">重新统计</el-button>
+      <small v-if="appendToProject">按相对路径匹配，子订单编号以导入结果为准。</small>
     </div>
     <div v-if="plan.sourceKind === 'local' && !sources.size" class="count-actions">
       <el-button @click="folderInput.click()">选择同一文件夹继续统计</el-button>
@@ -16,7 +17,7 @@
     <el-progress v-if="busy || results.length" :percentage="Math.min(100, Math.round(processed / Math.max(1, targets.length) * 100))" />
     <template v-if="results.length">
       <el-table :data="results" row-key="id" border max-height="260" size="small">
-        <el-table-column prop="orderNo" label="子订单号" min-width="165" />
+        <el-table-column v-if="!appendToProject" prop="orderNo" label="子订单号" min-width="165" />
         <el-table-column prop="path" label="相对路径" min-width="220" show-overflow-tooltip />
         <el-table-column v-for="metric in metrics" :key="metric.key" :label="metric.label" :min-width="metric.width">
           <template #default="{ row }">{{ row.values?.[metric.key]?.toLocaleString('zh-CN') ?? '—' }}</template>
@@ -44,6 +45,7 @@ const props = defineProps({
   uncListing: Promise,
   extractionMode: {type:String,default:'full'},
   countOptions: Object,
+  appendToProject: Boolean,
 })
 const emit = defineEmits(['state'])
 const folderInput = ref(null)

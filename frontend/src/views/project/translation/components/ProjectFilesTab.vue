@@ -141,12 +141,12 @@
                   />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col v-if="!contactFileTypeDefault" :xs="24" :md="12">
                 <el-form-item label="文件类型一级">
                   <el-input v-model="pathGroupForm.file_type" clearable placeholder="请输入一级类型" />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :md="12">
+              <el-col v-if="!contactFileTypeDefault" :xs="24" :md="12">
                 <el-form-item label="文件类型二级">
                   <el-input
                     v-model="pathGroupForm.file_type_secondary"
@@ -239,6 +239,7 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
 const emit = defineEmits(['status-change', 'update:referenceFilePathOne', 'update:sourceFileName', 'update:sourcePath', 'files-selected', 'update:draft'])
 const props = defineProps({
+  contactFileTypeDefault: { type: String, default: '' },
   allowMultipleFiles: Boolean,
   existingSubOrders: { type: Array, default: () => [] },
   selectedFiles: { type: Array, default: () => [] },
@@ -320,6 +321,17 @@ let sourceNameRequestId = 0
 const pathGroupFormRef = ref(null)
 const expandedSections = ref(['classification', 'paths'])
 const pathGroupForm = reactive(createEmptyPathGroup())
+// 使用同一份路径组。仅展示默认值时不写入草稿，切换客户不会带走未经确认的默认分类。
+const fileTypes = computed({
+  get: () => ({ first: pathGroupForm.file_type || props.contactFileTypeDefault, second: pathGroupForm.file_type_secondary || '' }),
+  set: ({ first, second }) => {
+    pathGroupForm.file_type = first
+    pathGroupForm.file_type_secondary = second
+  }
+})
+function getPathGroupSnapshot() {
+  return { ...pathGroupForm, file_type: fileTypes.value.first }
+}
 const pathGroupRules = {
   storage_path: [{ validator: validateStoragePath, trigger: 'blur' }]
 }
@@ -463,7 +475,7 @@ async function validatePathGroup() {
 }
 
 function buildPayload(orderNo) {
-  const payload = { ...pathGroupForm }
+  const payload = getPathGroupSnapshot()
   delete payload.id
   payload.file_name = payload.file_name || orderNo || associatedOrderNo.value || '项目文件'
   pathGroupDataKeys.filter((key) => key !== 'storage_path').forEach((key) => {
@@ -609,7 +621,8 @@ watch(
 
 defineExpose({
   awaitPathGroupReady,
-  getPathGroupSnapshot:()=>({...pathGroupForm}),
+  getPathGroupSnapshot,
+  fileTypes,
   fileLoading,
   fileLoadError,
   fillSourceFileNameFromPath,

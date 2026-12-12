@@ -1,5 +1,5 @@
 import {reportSubmissionHelp,attendancePopoverHelp} from './dec02AfternoonHelp.js'
-export const meetingWorkbenchHelpUpdatedAt='2026-12-10'
+export const meetingWorkbenchHelpUpdatedAt='2026-12-12'
 const meetingShot=(name,caption)=>({src:`/help/20261202/${name}.jpg`,alt:caption,caption:caption+'（演示数据，点击放大）'})
 export const meetingWorkbenchHelpSections=[
  {id:'meeting-report-project-identities',group:'会议安排',title:'会议报告带入全部关联项目及客户',images:[{src:'/help/20261206/meeting-multiple-project-select.jpg',alt:'增加会议关联项目',caption:'选择项目类型后可逐项增加关联项目（演示数据）'},{src:'/help/20261206/meeting-report-projects.jpg',alt:'多项目与无项目的报告带入',caption:'多项目逐行对应订单号、项目名称和客户名；无项目时使用会议主题（演示数据）'}],paragraphs:['新增会议时可以增加多个关联项目，支持笔译、口译、标注、招聘四类，最多50项；同一项目重复选择时合并。项目会议原有首个项目入口仍保留，其他会议也可选填关联项目。','确认实际时间并填入报告后，每名实际参会人（含召开人）仍只生成一条会议工作项。所有关联项目按相同顺序逐行带入订单号、项目名称、客户名，会议耗时只计算一次。','没有关联项目时，项目名称带入会议主题，不再使用开发任务名称。已有单项目会议仍可带入客户名；本次规则用于之后的首次确认，已确认会议不会重写或重复生成历史报告。']},
@@ -53,8 +53,8 @@ export const meetingWorkbenchHelpSections=[
   '任务/项目类型中可查看所有人已保存的自定义一级分类及二级内容，直接选择即可，无需重复新增。只共享分类名称和内容选项，不共享他人的报告正文。',
   '“会议”下包含项目、管理、部门、客户、开发及其他会议；培训会议放在“培训工作”。项目分类新增仍按原有超级管理员权限，个人排版固定任务保留本人范围。'
  ]},
- {id:'report-idle',group:'工作报告',title:'空闲时间、词汇整理及自动保存',paragraphs:[
-  '点击“填写空闲时间”，使用耗时下拉选择时间，阅读既有声明并勾选确认。修改时间后需重新确认声明。',
+ {id:'report-idle',group:'工作报告',title:'休息时间、词汇整理及自动保存',images:[{src:'/help/20261212/report-rest-time.png',alt:'填写休息时间并确认声明',caption:'选择当天休息时长并勾选确认声明，修改时长后需重新勾选（演示数据，点击放大）'}],paragraphs:[
+  '点击「填写休息时间」，选择当天实际时长，阅读并勾选声明后点击「确认」。修改时长后需要重新勾选。超过 60 分钟时，报告顶部会显示提醒。',
   '非项目工作中的“词汇整理”可在项目名称位置搜索客户简称并多选，所选客户随报告及草稿保存。',
   '停止输入400毫秒后保留浏览器备份，云端合并同步约每3秒一次；再次打开自动恢复。草稿保存不等于已确认或已发送，报告仍需按流程确认。'
  ]},
@@ -76,8 +76,8 @@ export const meetingWorkbenchHelpSections=[
 
 meetingWorkbenchHelpSections.push(
  {id:'report-shift-duration',group:'工作报告',title:'报告班次、总计时间与填写规则',paragraphs:[
- '报告顶部显示报告当日的班次及时间段，并汇总所有工作项耗时；总计时间不含空闲时间，筛选部分条目后仍显示完整报告合计。',
- '班次按报告日期查询；工作项的耗时合计与空闲时间分别保存，核对时请查看完整报告。']},
+ '报告顶部显示报告当日的班次及时间段，并汇总所有工作项耗时；总计时间不含休息时间，筛选部分条目后仍显示完整报告合计。',
+ '班次按报告日期查询；工作项的耗时合计与休息时间分别保存，核对时请查看完整报告。']},
  {id:'report-department-statistics',group:'工作报告',title:'按部门查看报告及缺报统计',paragraphs:[
  '收到的工作报告按部门分组。缺报统计显示各部门应写、已写和缺报汇总，并可展开部门内人员明细。',
  '人员按主部门归组，跨部门人员不重复计数。查看他人报告和考勤仍受行政及原有访问权限限制。']})

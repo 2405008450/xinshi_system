@@ -57,7 +57,7 @@ const view=new URLSearchParams(location.search).get('view');const app=createApp(
                 page.evaluate('(data)=>window.vm.$.setupState.handleEditSub(data.child,data.parent)',{'child':{'id':SUB,'client_name':'','client_short_name':'子客户','sub_client_code':'SC-001'},'parent':parent})
             else:page.evaluate('(parent)=>window.vm.$.setupState.handleAddSubForParent(parent)',parent)
             sub=page.locator('.el-dialog:visible').last
-            field=sub.locator('.el-form-item').filter(has=page.locator('.el-form-item__label',has_text=re.compile('^客户全称$')))
+            field=sub.locator('.el-form-item').filter(has=page.locator('.el-form-item__label',has_text=re.compile('^子客户全称$')))
             expect(field).not_to_have_class(re.compile(r'\bis-required\b'))
             expect(field.locator('input')).to_have_value('')
             assert page.evaluate("async()=>{try{await window.vm.$.setupState.subFormRef.validateField('client_name');return true}catch{return false}}")

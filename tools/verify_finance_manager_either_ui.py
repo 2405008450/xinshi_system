@@ -27,7 +27,28 @@ def demo_unit(module):
     }
 
 
-def run(shots=False):
+def check_quotation_draft(page, control, picker, label):
+    title = page.locator('.customer-quotation-dialog .el-form-item').filter(has_text='报价单标题').locator('input')
+    default_title = ('翻译' if label == '笔译' else label) + '服务报价单'
+    expect(title).to_have_value(default_title)
+    title.fill(label + '临时报价')
+    control.locator('.el-button').click()
+    picker.get_by_text('仅项目登记经理', exact=True).click()
+    apply = picker.get_by_role('button', name='确定', exact=True)
+    apply.click()
+    page.get_by_role('button', name='继续编辑', exact=True).click()
+    expect(picker).to_be_visible()
+    expect(title).to_have_value(label + '临时报价')
+    expect(control).to_contain_text('客户主负责人或项目登记经理')
+    apply.click()
+    page.get_by_role('button', name='放弃修改', exact=True).click()
+    expect(picker).not_to_be_visible()
+    expect(title).to_have_value(default_title)
+    expect(control).to_contain_text('仅项目登记经理')
+
+
+def run(shots=False, quotation_only=False):
+    kinds = ('quotation',) if quotation_only else ('main','quotation','statement','invoice','special','audit')
     source=urlopen(BASE+'/src/components/common/FinanceManagerFilterButton.vue',timeout=30).read().decode()
     vue=re.search(r'from ["\']([^"\']*/vue\.js[^"\']*)',source).group(1)
     router_source=urlopen(BASE+'/src/views/project/ProjectWorkspace.vue',timeout=30).read().decode()
@@ -74,7 +95,7 @@ def run(shots=False):
             ctx.route('**/*',api)
             page=ctx.new_page();page.on('pageerror',lambda error:errors.append(str(error)));page.goto(BASE+'/finance-either-check')
             page.wait_for_function("()=>typeof window.openScenario==='function'")
-            for kind in ('main','quotation','statement','invoice','special','audit'):
+            for kind in kinds:
                 key=('translationMain' if module=='translation' else 'interpretationMain' if module=='interpretation' else 'businessMain') if kind=='main' else ('translationStatement' if module=='translation' else 'statement') if kind=='statement' else ('translationStatement' if module=='translation' else 'special') if kind=='special' else ('translationAudit' if module=='translation' else 'audit') if kind=='audit' else kind
                 props={'modelValue':True,'module':module,'query':{'only_mine':False},'managerQuery':{'only_mine':False},'ledgerOnly':kind=='audit','settlementScope':'special' if kind=='special' else 'standard','title':'特殊结算' if kind=='special' else '对账单'}
                 if key == 'businessMain':
@@ -83,6 +104,8 @@ def run(shots=False):
                 control=page.locator('.finance-manager-control').first;expect(control).to_be_visible(timeout=30000)
                 if key == 'businessMain':
                     expect(page.locator('.business-finance-heading strong').first).to_have_text(label)
+                if kind == 'quotation':
+                    expect(page.get_by_text('报价单', exact=True).first).to_be_visible()
                 if kind in ('invoice', 'audit'):
                     expect(page.get_by_role('cell',name=label+'示例客户').first).to_be_visible()
                 expect(control.locator('small')).to_have_text('客户经理默认为客户主负责人')
@@ -98,7 +121,7 @@ def run(shots=False):
                 expect(picker.get_by_role('radio',name='仅客户主负责人',exact=True)).to_be_checked()
                 picker.get_by_text(f'本人（{manager}）',exact=True).click()
                 picker.get_by_text('客户主负责人或项目登记经理',exact=True).click()
-                if shots and kind != 'quotation':
+                if shots:
                     page.mouse.move(0, 0)
                     page.screenshot(path=OUT/f'finance-manager-{module}-{kind}-either.png', animations='disabled',
                                     clip={'x':0,'y':0,'width':1700,'height':720})
@@ -116,14 +139,18 @@ def run(shots=False):
                             control.screenshot(path=OUT/'ledger-manager-basis.png',animations='disabled')
                 control.locator('.el-button').click();expect(picker.get_by_role('radio',name='客户主负责人或项目登记经理',exact=True)).to_be_checked()
                 picker.get_by_role('button',name='取消',exact=True).click()
+                if kind == 'quotation':
+                    check_quotation_draft(page, control, picker, label)
                 assert not errors,(module,kind,errors)
                 print(module,kind,'PASS',flush=True)
             ctx.close()
         browser.close()
-    print('PASS 24 financial entry views: caption, three bases, cancel, applied either query, reopen; mock APIs only')
+    print(f'PASS {len(kinds) * len(LABELS)} financial entry views: caption, three bases, cancel, applied either query, reopen; mock APIs only')
 
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--help-shots', action='store_true', help='用演示数据更新四类财务帮助图')
-    run(shots=parser.parse_args().help_shots)
+    parser.add_argument('--quotation-shots', action='store_true', help='只更新四类报价单帮助图')
+    args = parser.parse_args()
+    run(shots=args.help_shots or args.quotation_shots, quotation_only=args.quotation_shots)

@@ -1,3 +1,4 @@
+import {projectSubClientHelp, translationClientFileTypesHelp} from './subClientEntryHelp.js'
 const shot=(name,caption)=>({src:`/help/20261212/${name}`,alt:caption,caption:caption+'（实际组件、演示数据，点击放大）'})
 
 export const quickDirectionsHelp={id:'translation-quick-directions',group:'登记与翻译方向',title:'多方向快捷输入：文档粘贴、逐项确认与目录删除',steps:[
@@ -60,6 +61,8 @@ export const batchChildOrderHelp = {
     '批量新增时，点击“读取路径”，选择本地文件夹或 UNC 共享目录。A 提取文件夹名、文件名、页数和字数。B 只提取文件夹名、文件名和页数，跳过正文和 OCR。切换模式后，请等待统计完成。',
     '核对根路径、目录层级和逐文件统计，移除不需要的行。点击“按目录导入”会立即保存子订单，用根文件夹名和路径更新母订单。若原母订单代表一份文件，请确认该文件也在导入清单内。',
     '导入后自动打开“查看全部子订单”。在工作量统计区切换口径，核对每个文件的我司统计，补填未能自动取得的数值。本次编辑期间，“补充子订单”不重复列出这批文件。关闭母订单编辑窗口不会撤销已确认的导入。',
+    '已有子订单时，可在“子订单管理”中点击“读取路径”，选择本地文件夹或按文件夹层级导入 UNC 目录。同样可选 A 或 B，A 还可勾选计入 Excel 隐藏内容和备注、页眉页脚等。只提供文件名清单时无法提取工作量。',
+    '按相对路径核对每份文件。若有文件未取得统计，可选“返回检查”，也可选“仍然导入”后手动补填。已经导入的订单可直接补填工作量，无须重复导入。',
     '在“补充子订单”中点击“小量新增”，每次填写一份文件。笔译新增、编辑窗口内请在“基础信息”中填写文件名称、翻译方向和工作量。“分配与预估”和“进度跟踪”标有“暂停使用”。',
     '首次用“小量新增”给名称带文件扩展名且没有下级的订单补单时，原文件保留为 .001，新文件为 .002。请把上级名称改为不带扩展名的汇总名称，并核对提示。',
     '新增项目的待建子订单随母订单一起保存。编辑已有项目时，“补充子订单”最多预览前 10 条。点击“查看全部子订单”可查看完整层级。文件名称列的“保存全部”只保存表格内改过的文件名称，磁盘上的文件名保持不变。'
@@ -67,8 +70,25 @@ export const batchChildOrderHelp = {
   images: [
     shot('translation-batch-counts.png', '按目录导入前核对文件和工作量'),
     shot('translation-batch-manager.png', '导入后在查看全部子订单中核对统计和文件'),
+    shot('suborder-manager-counts.png', '子订单管理中读取路径，按相对路径逐份核对统计'),
+    shot('suborder-missing-counts.png', '部分文件未取得统计时可返回检查'),
     shot('translation-supplement-after-import.png', '返回补充子订单后，从提示上方进入查看全部子订单'),
     shot('translation-small-entry.png', '小量新增时在基础信息中逐份填写文件资料')
+  ]
+}
+
+export const subOrderMetricHelp = {
+  id: 'translation-suborder-cell-metrics', group: '登记与文件提取', title: '子订单工作量如何逐格选择或整列切换统计方式？',
+  steps: [
+    '在笔译项目或新咨询的子订单工作量表中，点击数字右边的下拉框。每个订单的我司统计、客户统计、预统计、译员预定都能独立选择统计方式。',
+    '例如在我司统计一列，给 .001 选字数并填 2000，给 .002 选页数并填 5，给 .003 选份数并填 3。此时表头显示“多种口径”。',
+    '要统一填写一列，用表头下拉框切换当前显示的行。筛选或折叠后隐藏的行保持原样。切换只改变查看和录入的项目，不换算或清空原值。已填的其他数量显示在下方。',
+    '选择“按已有统计显示”，每格按下拉列表顺序显示第一项已有值，0 也会显示。分钟和小时二选一。方向子订单若跟随上级，请点“调整工作量统计”单独修改。',
+    '先选好各格的统计方式，再从 Excel 粘贴多行、最多四列数字。用 Tab 跳到下一格。已有订单点“保存工作量”，待建订单点“暂存工作量”后还要保存外层表单。重新打开时按已有数值显示。'
+  ],
+  images: [
+    shot('suborder-cell-metrics.png', '同一列的三个子订单分别按字数、页数、份数统计'),
+    shot('suborder-cell-paste.png', '按每格选定的统计方式粘贴四列数字并保存')
   ]
 }
 
@@ -106,19 +126,27 @@ export const aiTranslationHelp = {
 }
 
 export const chatAiPlatformHelp = {
-  id: 'chat-ai-platform', group: '会话与提醒', title: '从聊天窗口打开 AI 翻译平台',
+  id: 'chat-ai-platform', group: '会话与提醒', title: '用会话导航的 ↗ 在新标签页打开业务模块和 AI 翻译平台',
   steps: [
-    '最大化聊天窗口，在左侧“笔译项目”下方找到“AI翻译”。入口按项目查看权限显示。',
-    '点击“AI翻译”或右上角的小箭头，在新标签页打开平台项目列表，原会话保留。需要处理某个订单的文件时，也可以从笔译项目的“AI 平台”列进入对应项目。'
+    '在电脑上打开会话。普通窗口的入口在会话列表上方，可横向滚动查看。最大化后，入口移到左侧导航栏。',
+    '找到“标注项目”“笔译项目”“口译项目”“招聘项目”“技术管理”或“新咨询管理”。点击名称旁的 ↗ 小箭头，在新的浏览器标签页打开对应模块，原会话保留在当前页。最大化时，小箭头在各图标的右上角。',
+    '点击项目或新咨询的名称，会在当前聊天窗口切换列表。点击“技术管理”的图标，会在当前窗口打开技术管理弹窗。',
+    '“AI翻译”在笔译项目和口译项目之间。点击名称或 ↗ 都会在新标签页打开 AI 翻译平台的项目列表。要处理某个订单的文件，也可以从笔译项目的“AI 平台”列进入对应项目。'
   ],
-  images: [shot('chat-ai-platform.png', '最大化聊天窗口左侧的 AI 翻译平台入口')]
+  tip: '入口按账号权限和导航设置显示。找不到入口时，可点击导航末尾的“隐藏”，检查该模块是否已收起。',
+  images: [
+    {src:'/help/20261213/chat-module-tabs-normal.png',alt:'普通会话窗口上方的独立标签页箭头',caption:'普通窗口可横向滚动导航，点击模块名称旁的 ↗ 打开新标签页（演示数据，点击放大）'},
+    {src:'/help/20261213/chat-module-tabs-rail.png',alt:'会话最大化后左侧六类业务入口及右上角箭头',caption:'最大化后，点击左侧模块图标右上角的 ↗，当前页保留原会话（演示数据，点击放大）'},
+    shot('chat-ai-platform.png', '最大化聊天窗口左侧的 AI 翻译平台入口')
+  ]
 }
 
-export const dec12TranslationHelp=[quickDirectionsHelp,directionFilterHelp,translationResearchHelp,countOptionsHelp,singleSourceHelp,batchChildOrderHelp,pathPreviewHelp,aiTranslationHelp]
+export const dec12TranslationHelp=[projectSubClientHelp,translationClientFileTypesHelp,quickDirectionsHelp,directionFilterHelp,translationResearchHelp,countOptionsHelp,singleSourceHelp,batchChildOrderHelp,subOrderMetricHelp,pathPreviewHelp,aiTranslationHelp]
 export function dec12ModuleHelp(path='',title=''){
   const text=path+' '+title
   const orders = /finance|invoice|statement/.test(path) ? [] : /consultation|新咨询/.test(text)
-    ? [countOptionsHelp,singleSourceHelp,pathPreviewHelp,quickDirectionsHelp]
+    ? [countOptionsHelp,singleSourceHelp,subOrderMetricHelp,pathPreviewHelp,quickDirectionsHelp]
+    : /\/(interpretation|annotation|recruitment)(-details|-projects)?\/?$/.test(path) ? [projectSubClientHelp]
     : /translation|笔译|翻译方向|情况分析/.test(text) ? dec12TranslationHelp : []
   return [...orders,...(/talent|resource|translator|annotator|人才|资源/.test(text)?[talentWorkWillingnessHelp]:[]),...(/chat|聊天|会话/.test(text)?[chatDec11FixesHelp,chatAiPlatformHelp]:[])]
 }

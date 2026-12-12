@@ -56,6 +56,7 @@ class FolderDraft(BaseModel):
     source_kind:str=Field(pattern="^(local|unc|manifest)$")
     root_path:str=Field(min_length=1,max_length=2000)
     entries:list[FolderEntry]=Field(min_length=1,max_length=500)
+    original_entries: list[FolderEntry] | None = Field(default=None, min_length=1, max_length=500)
 
 class FolderFileCount(BaseModel):
     # 与浏览器统计结果一致，路径从所选根目录的下一层开始。

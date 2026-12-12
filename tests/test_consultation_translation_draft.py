@@ -188,7 +188,8 @@ def test_confirmation_deliveries_sends_chat_when_mail_id_is_uuid_or_str(monkeypa
             chat_request_key=request_key,
             chat_audience=['user:u1'],
         )
-        mail,chat,messages=_send_confirmation_deliveries(db,None,SimpleNamespace(id=project_uuid),{},fields,None)
+        mail,chat,messages=_send_confirmation_deliveries(
+            db,None,SimpleNamespace(id=project_uuid),{'project_type':'translation'},fields,None)
         assert messages==[]
         assert mail['status']=='sent'
         assert chat['room_id']=='room-1'

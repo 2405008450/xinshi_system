@@ -396,6 +396,7 @@ class SubClientBase(BaseModel):
     remarks: Optional[str] = None
 
 class SubClientCreate(SubClientBase):
+    parent_sub_client_id: Optional[UUID] = None
     client_name: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("client_short_name", mode="before")
@@ -411,6 +412,7 @@ class SubClientCreate(SubClientBase):
     parent_client_id: UUID
 
 class SubClientUpdate(BaseModel):
+    parent_sub_client_id: Optional[UUID] = None
     full_address: Optional[str] = Field(default=None, max_length=5000)
     detailed_address: Optional[str] = Field(default=None, max_length=5000)
     @field_validator("client_short_name", mode="before")
@@ -445,6 +447,7 @@ class SubClientUpdate(BaseModel):
     expected_updated_at: Optional[datetime] = None
 
 class SubClientResponse(SubClientBase):
+    parent_sub_client_id: Optional[UUID] = None
     client_status: Optional[str] = Field(default="pending",validation_alias=AliasChoices("_auto_client_status","client_status"))
     cooperation_start_date: Optional[datetime] = Field(default=None,validation_alias=AliasChoices("_auto_cooperation_start_date","cooperation_start_date"))
     id: UUID
@@ -888,6 +891,7 @@ class TranslationSubOrderChargeItemResponse(TranslationSubOrderChargeItemInput):
 
 
 class TranslationProjectBase(BaseModel):
+    second_sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
     client_contact_method: Optional[str] = Field(default=None, max_length=5000)
     client_contact_description: Optional[str] = Field(default=None, max_length=5000)
     client_contact_job_title: Optional[str] = Field(default=None, max_length=100)
@@ -1042,6 +1046,7 @@ class AssignedTranslatorCompletionUpdate(BaseModel):
 
 
 class TranslationProjectUpdate(BaseModel):
+    second_sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
     selected_source_files: list[SelectedTranslationSourceFile] = Field(default_factory=list, max_length=100)
     client_contact_method: Optional[str] = Field(default=None, max_length=5000)
     client_contact_description: Optional[str] = Field(default=None, max_length=5000)

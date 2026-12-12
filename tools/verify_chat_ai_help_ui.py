@@ -1,4 +1,5 @@
-"""在本地真实会话组件中验证 AI 翻译入口。接口和新窗口均模拟，不启动实际登录。"""
+"""真实会话组件的独立标签页和 AI 翻译入口。接口和新窗口均模拟。"""
+import argparse
 import json
 import re
 from pathlib import Path
@@ -11,6 +12,15 @@ from playwright.sync_api import expect, sync_playwright
 BASE = 'http://localhost:3000'
 ROUTE = '/chat-ai-platform-help'
 OUTPUT = Path(__file__).resolve().parents[1] / 'frontend/public/help/20261212/chat-ai-platform.png'
+MODULE_OUTPUT = OUTPUT.parents[1] / '20261213'
+MODULES = {
+    '标注项目': '/annotation-details',
+    '笔译项目': '/translation-details',
+    '口译项目': '/interpretation-details',
+    '招聘项目': '/recruitment-details',
+    '技术管理': '/technology-management',
+    '新咨询管理': '/consultations',
+}
 
 
 def chat_html():
@@ -31,16 +41,50 @@ def chat_html():
     import {createRouter,createMemoryHistory} from ROUTER;
     import ElementPlus from '/node_modules/.vite/deps/element-plus.js';
     import Workspace from '/src/components/chat/ChatWorkspace.vue';
+    const normal=location.search==='?normal';
     const sessions = [{key:'discussion:demo',projectId:'demo',projectType:'discussion',kind:'discussion',
       title:'产品使用手册英译',subtitle:'项目讨论',lastMessage:{preview:'请核对文档中的产品型号。',senderName:'演示同事'}}];
-    createApp({render:()=>h(Workspace,{maximized:true,sessions,searchSessions:sessions,
-      title:'项目沟通',sessionWidth:340})}).use(ElementPlus).use(createRouter({
+    createApp({render:()=>h(Workspace,{maximized:!normal,sessions,searchSessions:sessions,
+      title:'项目沟通',sessionWidth:normal?540:340})}).use(ElementPlus).use(createRouter({
       history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>null}}]
     })).mount('#app');
     </script>'''.replace('from VUE', 'from ' + dependency('vue')).replace('from ROUTER', 'from ' + dependency('vue-router'))
 
 
-def verify(browser):
+def verify_module_tabs(page):
+    MODULE_OUTPUT.mkdir(parents=True, exist_ok=True)
+    for mode, selector in [('rail', '.chat-workspace__rail'), ('normal', '.chat-workspace__pane-tabs')]:
+        url = BASE + ROUTE + '?' + mode
+        page.goto(url, timeout=60000)
+        nav = page.locator(selector)
+        messages = nav.get_by_role('button', name='消息', exact=True)
+        expect(messages).to_have_attribute('aria-pressed', 'true')
+        expect(nav.get_by_role('button', name='技术管理', exact=True)).to_be_visible()
+        expect(nav.get_by_role('button', name='在新标签页打开消息')).to_have_count(0)
+        if mode == 'normal':
+            nav.get_by_role('button', name='标注项目', exact=True).evaluate(
+                "el=>el.scrollIntoView({block:'nearest',inline:'start'})"
+            )
+        nav.get_by_role('button', name='在新标签页打开笔译项目', exact=True).hover()
+        sidebar = page.locator('.chat-workspace__sessions').bounding_box()
+        top = nav.bounding_box()
+        last = nav.get_by_role('button', name='新咨询管理', exact=True).bounding_box()
+        page.screenshot(path=MODULE_OUTPUT / f'chat-module-tabs-{mode}.png', animations='disabled', clip={
+            'x': top['x'], 'y': top['y'], 'width': sidebar['x'] + sidebar['width'] - top['x'],
+            'height': last['y'] + last['height'] - top['y'] + 4 if mode == 'rail' else 265,
+        })
+        for index, (label, target) in enumerate(MODULES.items()):
+            navigate = nav.get_by_role('button', name='在新标签页打开' + label, exact=True)
+            navigate.click()
+            assert page.evaluate('i=>window.demoTabs[i]?.url', index) == target
+            assert page.evaluate('i=>window.demoTabs[i]?.target', index) == '_blank'
+            assert page.evaluate('i=>window.demoTabs[i]?.options', index) == 'noopener,noreferrer'
+            expect(messages).to_have_attribute('aria-pressed', 'true')
+            expect(page).to_have_url(url)
+        assert page.evaluate('window.demoTabs.length') == len(MODULES)
+
+
+def verify(browser, module_tabs=False):
     html = chat_html()
     launches, errors = [], []
 
@@ -56,6 +100,8 @@ def verify(browser):
             return route.continue_()
         if not path.startswith('/api/'):
             return route.abort()
+        if path == '/api/technical-development/access' and request.method == 'GET':
+            return route.fulfill(json={'can_enter': urlparse(request.frame.url).query in ('rail', 'normal')})
         if path == '/api/translation-projects/ai-sync/sso-launch' and request.method == 'POST':
             launches.append(request.post_data_json)
             return route.fulfill(json={'launch_url': 'about:blank#demo'} if len(launches) < 3 else {})
@@ -68,10 +114,12 @@ def verify(browser):
     context.add_init_script("""
         localStorage.setItem('user_id','chat-demo');
         localStorage.setItem('user_full_name','演示同事');
-        localStorage.setItem('user_permissions',location.search ? '[]' : '["projects:read"]');
+        localStorage.setItem('user_permissions',location.search==='?no-access' ? '[]' :
+          location.search ? '["projects:read","consultations:read"]' : '["projects:read"]');
+        window.WebSocket=class extends EventTarget{send(){} close(){}};
         window.demoTabs=[];
-        window.open=(url,target)=>{
-          const tab={url,target,opener:window,closed:false,close(){this.closed=true},
+        window.open=(url,target,options)=>{
+          const tab={url,target,options,opener:window,closed:false,close(){this.closed=true},
             location:{replace(value){tab.destination=value}}};
           window.demoTabs.push(tab);
           return tab;
@@ -80,7 +128,15 @@ def verify(browser):
     page = context.new_page()
     page.set_default_timeout(12000)
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.goto(BASE + ROUTE)
+    if module_tabs:
+        verify_module_tabs(page)
+        page.goto(BASE + ROUTE + '?no-access', timeout=60000)
+        expect(page.get_by_role('button', name='消息', exact=True)).to_be_visible()
+        expect(page.locator('.chat-workspace__rail-newtab')).to_have_count(0)
+        assert not launches and not errors and len(context.pages) == 1, (launches, errors)
+        context.close()
+        return
+    page.goto(BASE + ROUTE, timeout=60000)
     rail = page.locator('.chat-workspace__rail')
     ai = rail.get_by_role('button', name='AI翻译平台', exact=True)
     arrow = rail.get_by_role('button', name='在新标签页打开AI翻译平台', exact=True)
@@ -121,8 +177,12 @@ def verify(browser):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--module-tabs', action='store_true', help='只验证并截图六类业务入口')
+    args = parser.parse_args()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='msedge', headless=True)
-        verify(browser)
+        verify(browser, module_tabs=args.module_tabs)
         browser.close()
-    print('PASS: chat AI entry, projects permission, two mocked launches and missing-address warning')
+    print('PASS: six module tabs, normal/maximized, permissions' if args.module_tabs else
+          'PASS: chat AI entry, projects permission, two mocked launches and missing-address warning')

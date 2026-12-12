@@ -36,7 +36,9 @@ def normalize(value):
             from translation_folder_orders import FolderDraft,normalized_entries
             plan=FolderDraft.model_validate(data['folder_import'])
             normalized_entries(plan.entries)
-            data['folder_import']=plan.model_dump(mode='json')
+            if plan.original_entries is not None:
+                normalized_entries(plan.original_entries)
+            data['folder_import']=plan.model_dump(mode='json', exclude_none=True)
         from translation_project_submission import validate_initial_details
         data['sub_order_details']={key:row.model_dump(mode='json',exclude_unset=True) for key,row in validate_initial_details(data['sub_order_details']).items()}
         if data['quotation_draft']:

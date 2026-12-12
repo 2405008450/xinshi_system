@@ -17,7 +17,7 @@ const title=computed(()=>props.contextTitle||props.context.title||'当前模块'
 const sections=computed(()=>{
  const path=props.context.path||'',base=buildModuleHelp(path,title.value,props.context)
  let detailed=[]
- if(/工作报告|未完成任务|空闲时间|自定义分类|日报/.test(title.value+' '+(props.context.currentTabs||[]).join(' ')))detailed=workReportHelpSections
+ if(/工作报告|未完成任务|休息时间|空闲时间|工作时间请假|晚餐时间|自定义分类|日报/.test(title.value+' '+(props.context.currentTabs||[]).join(' ')))detailed=workReportHelpSections
  else if(/translation/.test(path)&&!/finance/.test(path))detailed=translationHelpSections
  else if(/interpretation/.test(path)&&!/finance/.test(path))detailed=interpretationHelpSections
  else if(/clients/.test(path))detailed=customerManagementHelpSections

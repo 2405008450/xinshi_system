@@ -631,7 +631,7 @@ def count_annotation_projects(db: Session, *, sort: str = "order_no_desc", **fil
     return _apply_filters(query, **filters).distinct().count()
 
 
-WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "manager_contact"} | DETAIL_FIELDS
+WRITE_ONLY_CLIENT_FIELDS = {"sub_client_short_name", "second_sub_client_short_name", "sub_client_name", "client_name", "client_short_name", "client_code", "manager_contact"} | DETAIL_FIELDS
 NESTED_FIELDS = {"language_items", "price_items", "assignees", "role_assignments", "material_changes", "task_image_upload_ids", "chat_delivery"}
 
 # 订单仅提供创建时的快照，子订单保存后独立维护。

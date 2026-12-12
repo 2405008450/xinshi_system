@@ -106,14 +106,17 @@
       >
         <template #default="{ row }">
           <div style="padding: 10px 40px" v-if="row.sub_clients && row.sub_clients.length > 0">
-            <el-table :data="row.sub_clients" border size="small">
-              <el-table-column prop="sub_client_code" label="子客户编号" width="180" />
+            <el-table :data="orderedSubClients(row.sub_clients)" row-key="id" border size="small">
+              <el-table-column prop="sub_client_code" label="子客户编号" min-width="235">
+                <template #default="{row: child}"><span v-if="child.parent_sub_client_id" class="sub-level">↳ 二级</span>{{ child.sub_client_code }}</template>
+              </el-table-column>
               <el-table-column prop="client_name" label="子客户全称" />
               <el-table-column prop="client_short_name" label="子客户简称" />
               <el-table-column prop="client_manager" label="子客户联系人" />
               <el-table-column prop="manager_contact" label="联系方式" />
-              <el-table-column v-if="canWrite" label="操作" width="100" fixed="right" align="center">
+              <el-table-column v-if="canWrite && !deleteMode" label="操作" width="222" fixed="right" align="center">
                 <template #default="{ row: subRow }">
+                  <el-button v-if="!subRow.parent_sub_client_id" link type="primary" @click="handleAddSubForParent(row, subRow)">添加二级子客户</el-button>
                   <TableActionButton action="edit" @click="handleEditSub(subRow, row)" />
                   <TableActionButton action="delete" @click="handleDeleteSub(subRow, row)" />
                 </template>
@@ -404,8 +407,11 @@
 
         <div v-if="form.id" style="margin-bottom: 20px; padding: 0 40px;">
           <el-button v-if="canWrite" type="success" size="small" @click="handleAddSub">添加子客户</el-button>
-          <el-table :data="form.sub_clients" border size="small" style="margin-top: 10px;">
-            <el-table-column prop="sub_client_code" label="子客户编号" width="160" />
+          <span class="sub-level-tip">点击一级子客户右侧的“添加二级子客户”，每次添加一家。二级子客户显示在对应上级下方。</span>
+          <el-table :data="orderedSubClients(form.sub_clients)" row-key="id" border size="small" style="margin-top: 10px;">
+            <el-table-column prop="sub_client_code" label="子客户编号" min-width="235">
+              <template #default="{row}"><span v-if="row.parent_sub_client_id" class="sub-level">↳ 二级</span>{{ row.sub_client_code }}</template>
+            </el-table-column>
             <el-table-column prop="client_name" label="子客户全称" />
             <el-table-column prop="client_short_name" label="子客户简称" min-width="150" show-overflow-tooltip />
             <el-table-column prop="customer_type" label="子客户类型" min-width="120" />
@@ -413,8 +419,9 @@
             <el-table-column label="联系方式" min-width="180"><template #default="{row}"><div v-for="(person,index) in peopleFor(row)" :key="index" class="contact-method-text">{{person.name}}：{{person.contact_method||'-'}}</div></template></el-table-column>
             <el-table-column label="说明" min-width="180"><template #default="{row}"><div v-for="(person,index) in peopleFor(row)" :key="index">{{person.description?`${person.name}：${person.description}`:''}}</div></template></el-table-column>
             <el-table-column label="详情" width="100" fixed="right"><template #default="{row}"><el-popover trigger="click" placement="left" :width="760" title="子客户详情"><template #reference><el-button link type="primary">查看详情</el-button></template><div style="max-height:560px;overflow-y:auto;overflow-wrap:anywhere"><el-descriptions :column="2" border size="small"><el-descriptions-item v-for="field in subDetailFields" :key="field.key" :label="field.label">{{subDetailValue(row,field.key)}}</el-descriptions-item><el-descriptions-item v-for="(person,index) in peopleFor(row)" :key="`person-${index}`" :label="`联系人${index+1}`">{{person.name}}　联系方式：{{person.contact_method||'-'}}　说明：{{person.description||'-'}}</el-descriptions-item></el-descriptions></div></el-popover></template></el-table-column>
-            <el-table-column v-if="canWrite" label="操作" width="100" fixed="right" align="center">
+            <el-table-column v-if="canWrite" label="操作" width="222" fixed="right" align="center">
               <template #default="{ row: subRow }">
+                <el-button v-if="!subRow.parent_sub_client_id" link type="primary" @click="handleAddSubForParent(form, subRow)">添加二级子客户</el-button>
                 <TableActionButton action="edit" @click="handleEditSub(subRow, form)" />
                 <TableActionButton action="delete" @click="handleDeleteSub(subRow, form)" />
               </template>
@@ -474,18 +481,22 @@
         />
       </template>
       <div ref="subClientEditorBodyRef"><el-tabs v-model="subClientManagerTab"><el-tab-pane label="基本信息" name="basic">
-        <AppForm number-scope="subclient" number-field="sub_client_code" :number-active="subDialogVisible && !subForm.id" :number-parent="subForm.parent_client_id || undefined" ref="subFormRef" :model="subForm" :rules="subRules" label-width="120px">
+        <AppForm v-if="subDialogVisible" :key="subForm.id || subForm.parent_sub_client_id || subForm.parent_client_id"
+          number-scope="subclient" number-field="sub_client_code" :number-active="!subForm.id && !!subForm.parent_client_id"
+          :number-parent="subForm.parent_sub_client_id || subForm.parent_client_id || undefined"
+          ref="subFormRef" :model="subForm" :rules="subRules" label-width="120px">
         <details :key="String(subDialogVisible) + ':' + (subForm.id || 'new')" open class="client-basic-region"
           data-dialog-field-search-group data-dialog-field-search-group-title="基本信息">
           <summary><strong>基本信息</strong></summary>
           <div class="client-basic-region-body">
           <el-row :gutter="20">
-            <el-col :xs="24" :md="12"><el-form-item label="子客户编号" prop="sub_client_code"><ReadonlyField v-if="!subForm.id" :model-value="subForm.sub_client_code" source="auto" placeholder="正在占用编号" /><el-input v-else v-model="subForm.sub_client_code" /></el-form-item></el-col>
+            <el-col v-if="subForm.parent_sub_client_id" :span="24"><el-form-item label="上级子客户"><ReadonlyField source="auto" :model-value="upperSubLabel" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户编号" prop="sub_client_code"><ReadonlyField v-if="!subForm.id || subNumberLocked" :model-value="subForm.sub_client_code" source="auto" placeholder="正在占用编号" /><el-input v-else v-model="subForm.sub_client_code" /></el-form-item></el-col>
             <el-col :xs="24" :md="12"><el-form-item label="子客户类型" prop="customer_type"><el-select v-model="subForm.customer_type" clearable style="width:100%" placeholder="请选择子客户类型" @clear="subForm.customer_type=null"><el-option v-for="item in customerTypes" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
           </el-row>
           <el-row :gutter="20">
-            <el-col :xs="24" :md="12"><el-form-item label="子客户简称" prop="client_short_name"><ClientShortNameInput placeholder="输入子客户简称搜索，或填写新子客户简称" v-model="subForm.client_short_name" v-model:full-name="subForm.client_name" :parent-client-id="subForm.parent_client_id || ''" /><ClientNameGuidance entity-label="子客户" /></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="子客户简称" prop="client_short_name"><ClientShortNameInput placeholder="输入子客户简称搜索，或填写新子客户简称" v-model="subForm.client_short_name" v-model:full-name="subForm.client_name" :parent-client-id="subForm.parent_client_id || ''" /><ClientNameGuidance entity-label="子客户" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户简称" prop="client_short_name"><ClientShortNameInput placeholder="输入子客户简称搜索，或填写新子客户简称" v-model="subForm.client_short_name" v-model:full-name="subForm.client_name" :parent-client-id="subForm.parent_client_id || ''" :upper-sub-id="subForm.parent_sub_client_id || ''" /><ClientNameGuidance entity-label="子客户" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="子客户全称" prop="client_name"><el-input v-model="subForm.client_name" maxlength="255" placeholder="输入子客户全称（选填）" /></el-form-item></el-col>
           </el-row>
           <el-row :gutter="20">
             <el-col :xs="24" :md="12"><el-form-item label="英文全称"><el-input v-model="subForm.english_name" /></el-form-item></el-col>
@@ -782,10 +793,13 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
   legacyStorageKeys: [`client_form_drafts:${currentUserId || 'anonymous'}`],
 })
 
+const upperSubLabel = ref('')
+const subNumberLocked = ref(false)
 const subForm = reactive({
   customer_type: null,
   id: null,
   parent_client_id: null,
+  parent_sub_client_id: null,
   sub_client_code: '',
   client_name: '',
   client_short_name: '',
@@ -1164,14 +1178,34 @@ const handleAddSub = () => {
   handleAddSubForParent(form)
 }
 
-const handleAddSubForParent = (parent) => {
+function orderedSubClients(rows = []) {
+  const byParent = new Map()
+  const ids = new Set(rows.map(row => row.id))
+  const first = []
+  for (const row of rows) {
+    const parent = row.parent_sub_client_id
+    if (!parent || !ids.has(parent)) first.push(row)
+    else {
+      if (!byParent.has(parent)) byParent.set(parent, [])
+      byParent.get(parent).push(row)
+    }
+  }
+  const byNumber = (a,b) => String(a.sub_client_code).localeCompare(String(b.sub_client_code), 'zh-CN', { numeric:true })
+  return first.sort(byNumber).flatMap(row => [row, ...(byParent.get(row.id) || []).sort(byNumber)])
+}
+const hasLowerClients = (parent, row) => parent?.sub_clients?.some(item => item.parent_sub_client_id === row.id)
+const upperLabel = row => row ? [row.client_short_name || row.client_name, row.sub_client_code].filter(Boolean).join(' · ') : ''
+const handleAddSubForParent = (parent, upper = null) => {
   if (!parent?.id) {
     ElMessage.warning('请先保存客户，再新增子客户')
     return
   }
-  subDialogTitle.value = '新增子客户'
+  if (upper?.parent_sub_client_id) return
+  subDialogTitle.value = upper ? '新增二级子客户' : '新增子客户'
   resetSubForm()
   subForm.parent_client_id = parent.id
+  subForm.parent_sub_client_id = upper?.id || null
+  upperSubLabel.value = upperLabel(upper)
   subForm.customer_type = '企业客户'
   subForm.client_manager = ''
   subForm.contact_names = []
@@ -1182,17 +1216,21 @@ const handleAddSubForParent = (parent) => {
 }
 
 const handleEditSub = (subRow, parentRow = null) => {
-  subDialogTitle.value = '编辑子客户'
+  subDialogTitle.value = subRow.parent_sub_client_id ? '编辑二级子客户' : '编辑子客户'
   resetSubForm()
+  upperSubLabel.value = upperLabel(parentRow?.sub_clients?.find(row => row.id === subRow.parent_sub_client_id))
+  subNumberLocked.value = Boolean(subRow.parent_sub_client_id || hasLowerClients(parentRow,subRow))
   Object.assign(subForm, { ...subRow, contact_names: subRow.contact_names?.length ? [...subRow.contact_names] : subRow.client_manager ? [subRow.client_manager] : [], cooperation_start_date: businessDateTimeInputValue(subRow.cooperation_start_date||'') })
   subForm.parent_client_id = parentRow?.id || subRow.parent_client_id || form.id
   subDialogVisible.value = true
 }
 
 const handleDeleteSub = async (subRow, parentRow = null) => {
+  if (hasLowerClients(parentRow, subRow)) return ElMessage.warning('请先处理该子客户下的二级子客户，不能直接删除上级')
   try {
-    await ElMessageBox.confirm('确定要删除该子客户吗？', '提示', { type: 'warning' })
+    await ElMessageBox.confirm(`确定要删除子客户“${upperLabel(subRow)}”吗？`, '提示', { type: 'warning' })
     await clientApi.deleteSubClient(subRow.id)
+    delete detailCache[parentRow?.id || subRow.parent_client_id]
     ElMessage.success('删除子客户成功')
 
     if (form.id && parentRow?.id === form.id) {
@@ -1200,12 +1238,12 @@ const handleDeleteSub = async (subRow, parentRow = null) => {
     }
     fetchData()
   } catch (error) {
-    if (error !== 'cancel') ElMessage.error('删除失败')
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error.detail || '删除失败')
   }
 }
 
 const handleSubSubmit = async () => {
-  if (!subFormRef.value) return
+  if (!subFormRef.value || subSubmitLoading.value) return
   await subFormRef.value.validate(async (valid) => {
     if (valid) {
       subSubmitLoading.value = true
@@ -1223,12 +1261,13 @@ const handleSubSubmit = async () => {
           await clientApi.createSubClient(subForm.parent_client_id, submitData)
           ElMessage.success('创建子客户成功')
         }
+        const rootId = subForm.parent_client_id
         subDialogVisible.value = false
-        delete detailCache[subForm.parent_client_id]
+        delete detailCache[rootId]
         await refreshAfterSave(async () => {
-          if (form.id) {
-            const res = await clientApi.getClient(form.id)
-            form.sub_clients = res.sub_clients || []
+          if (form.id === rootId) {
+            const res = await clientApi.getClient(rootId)
+            if (form.id === rootId) form.sub_clients = res.sub_clients || []
           }
           await fetchData()
         })
@@ -1243,12 +1282,16 @@ const handleSubSubmit = async () => {
 }
 
 const resetSubForm = () => {
+  upperSubLabel.value = ''
+  subNumberLocked.value = false
   clearSubClientFieldSearch()
   subFormRef.value?.resetFields()
   Object.assign(subForm, {
     customer_type: null,
     id: null,
     parent_client_id: null,
+    parent_sub_client_id: null,
+    updated_at: null,
     sub_client_code: '',
     client_name: '',
     client_short_name: '',
@@ -1483,6 +1526,9 @@ onBeforeUnmount(() => {
   box-shadow: 0 -4px 12px rgb(0 0 0 / 4%);
 }
 
+.sub-level { display:inline-block; margin:0 6px 0 12px; color:var(--el-color-primary); font-size:12px }
+.sub-level-tip { margin-left:12px; font-size:12px; line-height:1.6; color:var(--el-text-color-secondary) }
+:global(.el-dialog.draggable-form-dialog.sub-client-editor-dialog:not(.is-fullscreen)){max-width:calc(100vw - 32px)!important}
 :global(.sub-client-editor-dialog) {
   display: flex;
   max-height: 90vh;

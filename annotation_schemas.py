@@ -276,6 +276,7 @@ class AnnotationProjectWrite(BaseModel):
     client_id: Optional[UUID] = None
     sub_client_id: Optional[UUID] = None
     sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
+    second_sub_client_short_name: Optional[str] = Field(default=None, max_length=100)
     sub_client_name: Optional[str] = Field(default=None, max_length=255)
     client_name: Optional[str] = None
     client_short_name: Optional[str] = None

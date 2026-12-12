@@ -1,7 +1,7 @@
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 
 const managerModules = {translation: '笔译', interpretation: '口译', annotation: '标注', recruitment: '招聘'}
-const managerViews = {main: '财务主表', statement: '对账单', special: '特殊结算', invoice: '发票', audit: '查账追账'}
+const managerViews = {main: '财务主表', quotation: '报价单', statement: '对账单', special: '特殊结算', invoice: '发票', audit: '查账追账'}
 export function financeManagerShot(module, view) {
   const title = managerModules[module] + managerViews[view]
   return {

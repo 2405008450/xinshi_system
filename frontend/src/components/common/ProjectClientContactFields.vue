@@ -1,7 +1,8 @@
 <template>
   <div class="project-contact-fields">
     <el-row :gutter="16">
-      <el-col :xs="24" :md="12"><el-form-item label="客户联系人" prop="contactName" :rules="contactRules"><el-autocomplete v-model="name" :fetch-suggestions="suggest" value-key="name" :trigger-on-focus="true" :debounce="0" maxlength="100" clearable placeholder="选择已有联系人，或填写新姓名" style="width:100%" /></el-form-item></el-col>
+      <el-col :xs="24" :md="$slots.afterName ? 8 : 12"><el-form-item label="客户联系人" prop="contactName" :rules="contactRules"><el-autocomplete v-model="name" :fetch-suggestions="suggest" value-key="name" :trigger-on-focus="true" :debounce="0" maxlength="100" clearable placeholder="选择已有联系人，或填写新姓名" style="width:100%" /></el-form-item></el-col>
+      <slot name="afterName" />
     </el-row>
     <details ref="detailsRef" class="contact-details">
       <summary>联系人详细信息（职位、部门、联系方式等）</summary>
