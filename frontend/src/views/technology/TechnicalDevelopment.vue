@@ -151,6 +151,17 @@
       <template #footer><el-button :disabled="moving" @click="swapVisible = false">取消</el-button><el-button type="primary" :loading="moving" :disabled="!swapTarget" @click="swapTasks">确认互换</el-button></template>
     </DraggableFormDialog>
     <DevelopmentReportDialog v-if="reportTaskId" :task-id="reportTaskId" @close="reportTaskId = null" />
+    <DraggableFormDialog v-model="subtaskProjectVisible" title="选择项目／上级任务" width="min(640px, calc(100vw - 32px))" class="technical-task-dialog" append-to-body :close-on-click-modal="false" @closed="!editorVisible && emit('close')">
+      <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :loading="loading" @click="load">重试</el-button></el-alert>
+      <el-form-item label="项目／上级任务">
+        <el-select v-model="subtaskParentId" filterable clearable :loading="loading" placeholder="搜索任务编号、名称，选择所属项目／上级任务" aria-label="选择项目／上级任务" style="width:100%">
+          <el-option v-for="item in parentOptions" :key="item.id" :value="item.id" :label="`${item.task_no} · ${item.name}`" />
+        </el-select>
+      </el-form-item>
+      <p>选择一级任务可添加二级子任务；选择二级任务可添加三级子任务。</p>
+      <template #footer><el-button @click="subtaskProjectVisible=false">取消</el-button><el-button type="primary" :disabled="loading || !!error || !subtaskParentId" @click="openChatSubtask">添加子任务</el-button></template>
+    </DraggableFormDialog>
+
     <TaskAllocationEditor v-if="allocationEditorVisible" :key="editing?.id || 'new-task'" :people="executorOptions" :selected="selectedExecutorIds" :allocations="allocationDrafts" :default-due="form.due_at" @cancel="cancelAllocations" @confirmed="confirmAllocations" />
     <TaskAllocationViewer v-if="allocationViewerTask" :task="allocationViewerTask" @close="allocationViewerId = null" @changed="load" />
     <TaskCompletionEditor v-if="completionEditor" :key="completionEditor.taskId + ':' + completionEditor.mode" :task-id="completionEditor.taskId" :initial-mode="completionEditor.mode" :initial-date="completionEditor.date" :require-date="!!completionEditor.requireDate" @close="completionEditor = null" @changed="completionChanged" />
@@ -205,7 +216,7 @@ import { useChatSessionCategories } from '@/composables/useChatSessionCategories
 
 const WorkReportHelp=defineAsyncComponent(()=>import('@/views/schedule/components/WorkReportHelp.vue'))
 const reportHelpVisible=ref(false)
-const props = defineProps({ dialogOnly: Boolean, initialTask:{type:Object,default:null}, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean,researchMode:Boolean,otherResearchMode:Boolean,initialRoomId:{type:String,default:''},initialChatSources:{type:Array,default:()=>[]}, initialContent: { type: String, default: '' } })
+const props = defineProps({ dialogOnly: Boolean, subtaskMode: Boolean, initialTask:{type:Object,default:null}, dialogZIndex:{type:Number,default:100004}, progressMode:Boolean,researchMode:Boolean,otherResearchMode:Boolean,initialRoomId:{type:String,default:''},initialChatSources:{type:Array,default:()=>[]}, initialContent: { type: String, default: '' } })
 const emit = defineEmits(['close', 'saved'])
 const moduleKey=props.otherResearchMode?'technical-other-research':props.researchMode?'technical-research':'technical-development'
 const moduleTitle=props.otherResearchMode?'其他研究与测试':props.researchMode?'模型与Agent':'技术开发'
@@ -385,7 +396,7 @@ async function selectProgressTask(id){
 }
 onMounted(async () => {
   await load()
-  if (props.dialogOnly) { if(props.progressMode){
+  if (props.dialogOnly) { if(props.subtaskMode){subtaskProjectVisible.value=true;return} if(props.progressMode){
     activityMode.value='progress';activityVisible.value=true;progress.content=props.initialContent
     progressExecutor.value=localStorage.getItem('user_id')||''
     progressKeyword.value=''
@@ -469,6 +480,14 @@ function openEditor(row = null, parent = null) {
   editorVisible.value = true; loadPeople().catch(e => { saveError.value = message(e, '人员目录加载失败') })
   nextTick(() => editorForm.value?.clearValidate())
   beginUnsavedModel(form,form,{creating:!row,trackAllChanges:true,excludeFields:['task_no'],root:()=>editorBody.value})
+}
+const subtaskProjectVisible=ref(false),subtaskParentId=ref('')
+function openChatSubtask(){
+  const parent=parentOptions.value.find(row=>row.id===subtaskParentId.value)
+  if(!parent){ElMessage.warning('请先选择项目／上级任务');return}
+  openEditor(null,parent)
+  form.content=props.initialContent
+  subtaskProjectVisible.value=false
 }
 function closeEditor(done) { if (!saving.value) done() }
 function clearEditor() {

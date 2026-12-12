@@ -12,6 +12,15 @@ test('新增技术开发任务仅在调用方授权的普通文字消息显示',
   for(const extra of [{content:''},{recalledAt:'2026-10-30'},{messageType:'system'}])
     assert.equal(buildMessageMenu({...row,...extra},{handlers:allowed}).some(item=>item.id==='development-task'),false)
 })
+test('添加到子任务仅对授权的普通文字消息开放',()=>{
+  const handlers={'development-subtask':()=>{}}
+  assert.equal(buildMessageMenu({content:'需求'},{handlers}).find(x=>x.id==='development-subtask').label,'添加到子任务')
+  for(const row of [{content:'需求'},{content:''},{content:'需求',messageType:'system'},{content:'需求',recalledAt:'已撤回'}]){
+    assert.equal(buildMessageMenu(row).some(x=>x.id==='development-subtask'),false)
+    if(row.content!=='需求'||row.messageType||row.recalledAt)assert.equal(buildMessageMenu(row,{handlers}).some(x=>x.id==='development-subtask'),false)
+  }
+})
+
 test('消息菜单按照消息状态和权限限制操作',()=>{
   const row={content:'正文',messageType:'user',senderUserId:'other',canClassify:true,canRecall:true}
   assert.deepEqual(buildMessageMenu(row,{handlers,currentUserId:'me',canCollect:true,canProgress:true}).map(x=>x.id),['copy','reply','favorite','acknowledge','collect','progress','select'])

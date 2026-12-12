@@ -44,7 +44,7 @@
     </div>
     <ChatMessageContextMenu ref="messageMenu" :messages="messages" :current-user-id="currentUserId" :handlers="menuHandlers" project-type="discussion" :project-id="projectId" :progress-project-type="progressProject?.type" :progress-project-id="progressProject?.id" :active="active" />
     <ChatMessageReferences ref="references" :project-id="projectId" project-type="discussion" @locate="locate" />
-    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :progress-mode="taskDraft.progressMode||false" :initial-room-id="projectId" :initial-chat-sources="taskDraft.chatSources||[]" @close="taskDraft = null" />
+    <TechnicalTaskDialog v-if="taskDraft" dialog-only :initial-content="taskDraft.content" :subtask-mode="taskDraft.subtaskMode||false" :progress-mode="taskDraft.progressMode||false" :initial-room-id="projectId" :initial-chat-sources="taskDraft.chatSources||[]" @close="taskDraft = null" />
     </template>
   </section>
 </template>
@@ -104,11 +104,11 @@ const emit = defineEmits(['timeline-ready', 'access-confirmed'])
 const TechnicalTaskDialog = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const taskDraft = ref(null)
 const canCreateDevelopmentTask = computed(() => props.roomTitle.replace(/\s/g, '') === '技术/开发沟通' && canViewTechnicalDevelopment())
-function createDevelopmentTask(message, excerpt) {
+function createDevelopmentTask(message, excerpt, subtaskMode = false) {
   if (!canCreateDevelopmentTask.value || message.recalledAt) return
   const content = excerpt || message.content || ''
   if (content.length > 100000) { ElMessage.warning('聊天记录超过具体任务的10万字上限，请选取部分内容后添加'); return }
-  taskDraft.value = { content }
+  taskDraft.value = { content, subtaskMode }
 }
 const progressProject=ref(null)
 const currentUserId = localStorage.getItem('user_id') || ''
@@ -459,7 +459,7 @@ const menuHandlers=computed(()=>({
   favorite:message=>action(message,'favorite',!message.isFavorited),acknowledge,edit:startEdit,recall,
   ...(storageReady.value && technicalRoom.value?{technical:message=>technicalPanel.value?.append(message)}:{}),
   ...(canViewTechnicalDevelopment()?{'task-progress':(message,excerpt)=>{const content=excerpt||message.content||'';if(content.length>30000){ElMessage.warning('具体进度最多30000字，请选取部分消息');return}taskDraft.value={content,progressMode:true,chatSources:[{projectType:'discussion',projectId:props.projectId,messageId:String(message.id)}]}}}:{}),
-  ...(canCreateDevelopmentTask.value ? { 'development-task': createDevelopmentTask } : {}),
+  ...(canCreateDevelopmentTask.value ? { 'development-task': createDevelopmentTask, 'development-subtask': (message, excerpt) => createDevelopmentTask(message, excerpt, true) } : {}),
 }))
 const discussionFilterKey = () => JSON.stringify([favoritesOnly.value, searchKind.value, searchSender.value, searchFormats.value, searchDates.value])
 watch([keyword, discussionFilterKey], ([value, filters], [, previousFilters]) => {
