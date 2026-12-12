@@ -58,6 +58,7 @@ import ReportProjectPicker from '@/components/common/ReportProjectPicker.vue'
 import {reportRowKey,parentRowKey,reportOutline,syncReportChildren,nestDuplicateOrder,appendChildRows,ensureReportKeys} from '@/utils/workReportHierarchy'
 import {createDailyReportCategory} from '@/api/tasks'
 import {matchesSearch} from '@/utils/searchMatching'
+import {matchesReportContent} from '@/utils/workReportContentSearch'
 import ReportTypeSelector from './ReportTypeSelector.vue'
 import ReportProjectFilter from './ReportProjectFilter.vue'
 import ReportCustomCategoryDialog from './ReportCustomCategoryDialog.vue'
@@ -70,7 +71,7 @@ useFilterSession("views/schedule/components/DailyReportEditor.vue", { projectFil
 
 let filterTimer
 watch(projectFilter,value=>{clearTimeout(filterTimer);if(!value)appliedProjectFilter.value='';else filterTimer=setTimeout(()=>{appliedProjectFilter.value=value},400)})
-const matchesRow=row=>(!onlyLunch.value||row.display_metadata.lunch_overtime)&&matchesSearch(`${row.task_name} ${row.display_metadata.order_no||''}`,appliedProjectFilter.value)
+const matchesRow=row=>(!onlyLunch.value||row.display_metadata.lunch_overtime)&&matchesReportContent(row,appliedProjectFilter.value)
 const projectPickerVisible=ref(false),pickerType=ref(''),pickerAllowsTypeChoice=ref(false)
 const isTechnicalSupport=row=>row.display_metadata.report_types.some(type=>type.split('::')[0]==='技术支持')
 let pickerRow=null

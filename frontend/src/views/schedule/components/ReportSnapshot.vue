@@ -2,13 +2,13 @@
   <section ref="snapshotRoot" class="report-snapshot">
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :items="report.items || []" />
     <el-descriptions data-search-section="summary" :column="2" border size="small"><el-descriptions-item label="姓名">{{report.user_name||'-'}}</el-descriptions-item><el-descriptions-item label="报告日期">{{report.report_date||'-'}}</el-descriptions-item><el-descriptions-item label="班次"><span>{{report.shift?.label || '未安排'}}</span><span v-if="report.shift?.periods?.length"> · {{report.shift.periods.join(' / ')}}</span></el-descriptions-item><el-descriptions-item label="总计时间">{{durationLabel(totalMinutes)}}</el-descriptions-item><el-descriptions-item label="上班打卡时间"><template v-if="report.clock_sessions?.length"><div v-for="(session,index) in report.clock_sessions" :key="index">{{report.clock_sessions.length>1?`第${index+1}段：`:''}}{{formatBusinessDateTime(session.check_in)}}</div></template><span v-else>{{report.clock_sessions==null?'打卡记录暂不可用':'未打卡'}}</span></el-descriptions-item><el-descriptions-item label="下班打卡时间"><template v-if="report.clock_sessions?.length"><div v-for="(session,index) in report.clock_sessions" :key="index">{{report.clock_sessions.length>1?`第${index+1}段：`:''}}{{session.check_out?formatBusinessDateTime(session.check_out):'未下班打卡'}}</div></template><span v-else>{{report.clock_sessions==null?'打卡记录暂不可用':'未打卡'}}</span></el-descriptions-item><el-descriptions-item label="提交时间">{{formatBusinessDateTime(report.finalized_at)}}</el-descriptions-item><el-descriptions-item label="补充说明" :span="2"><ScreenshotText :text="report.supplemental_note || '-'" /></el-descriptions-item></el-descriptions>
-    <el-collapse v-model="expandedSections" v-if="!hideUnfinished&&report.unfinished_tasks?.length" class="snapshot-unfinished"><el-collapse-item :title="`未完成任务（${report.unfinished_tasks.length}项）`" name="unfinished"><DailyReportEditor unfinished :rows="report.unfinished_tasks" :editable="false" /></el-collapse-item></el-collapse>
+    <el-collapse v-model="expandedSections" v-if="!hideUnfinished&&filteredUnfinished.length" class="snapshot-unfinished"><el-collapse-item :title="`未完成任务（${filteredUnfinished.length}项）`" name="unfinished"><DailyReportEditor unfinished :rows="filteredUnfinished" :editable="false" /></el-collapse-item></el-collapse>
     <ReportDinner data-search-section="dinner" :model-value="report.dinner" />
     <ReportIdleTime data-search-section="idle" v-if="report.idle_minutes!=null" :minutes="report.idle_minutes" :confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" />
-    <div class="snapshot-filter"><el-input v-model="projectFilter" placeholder="筛选项目名称或订单号" clearable /><el-button @click="resetRememberedFilters(['projectFilter','appliedFilter','onlyLunch'])">重置</el-button><el-checkbox v-model="onlyLunch">仅看中午加班</el-checkbox></div>
+    <div class="snapshot-filter"><el-input v-model="projectFilter" placeholder="搜索本报告全部内容，空格分隔关键词" aria-label="搜索本报告全部内容" clearable @keyup.enter="applyContentSearch" /><el-button @click="applyContentSearch">查询</el-button><el-button @click="resetContentSearch">重置</el-button><el-checkbox v-model="onlyLunch">仅看中午加班</el-checkbox></div>
     <div class="report-type-actions"><el-button :type="sortByType?'primary':'default'" @click="sortByType=!sortByType">{{sortByType?'恢复原顺序':'按任务类型排序'}}</el-button></div>
     <section v-if="sortByType" class="report-type-summary">
-      <p>按整份报告的大类、子类分别累计，不受项目筛选影响。同一任务在同一大类只计一次；多选子类或大类时分别计入对应分类，各分类用时可能重叠，顶部总计时间不重复计算。</p>
+      <p>按整份报告的大类、子类分别累计，不受内容筛选影响。同一任务在同一大类只计一次；多选子类或大类时分别计入对应分类，各分类用时可能重叠，顶部总计时间不重复计算。</p>
       <section v-for="group in typeSummary" :key="group.type" class="report-type-group">
         <header><strong>{{group.label}}</strong><strong>累计 {{durationLabel(group.minutes)}}</strong></header>
         <section v-for="child in group.children" :key="child.type" class="report-type-subgroup">
@@ -42,7 +42,7 @@ import ReportDailyNotices from './ReportDailyNotices.vue'
 import {durationLabel} from '@/utils/workReportForm'
 import {summarizeReportTypes,reportItemsSortedByType} from '@/utils/workReportTypeSummary'
 import {computed,ref,watch,onBeforeUnmount,nextTick} from 'vue'
-import {matchesSearch} from '@/utils/searchMatching'
+import {matchesReportContent,reportSummarySearchText} from '@/utils/workReportContentSearch'
 import {reportOutline} from '@/utils/workReportHierarchy'
 import {revealFormTarget,scrollFormTarget} from '@/utils/formNavigation'
 const snapshotRoot=ref(),expandedSections=ref([])
@@ -56,7 +56,12 @@ useFilterSession("views/schedule/components/ReportSnapshot.vue", { projectFilter
 let timer
 watch(projectFilter,value=>{clearTimeout(timer);if(!value)appliedFilter.value='';else timer=setTimeout(()=>{appliedFilter.value=value},400)})
 onBeforeUnmount(()=>clearTimeout(timer))
-const matchesItem=item=>(!onlyLunch.value||item.display_metadata?.lunch_overtime)&&matchesSearch(`${item.task_name} ${item.display_metadata?.order_no||''}`,appliedFilter.value)
+function applyContentSearch(){clearTimeout(timer);appliedFilter.value=projectFilter.value}
+function resetContentSearch(){clearTimeout(timer);resetRememberedFilters(['projectFilter','appliedFilter','onlyLunch']);projectFilter.value='';appliedFilter.value='';onlyLunch.value=false}
+const reportSearchContext=computed(()=>reportSummarySearchText(props.report))
+const matchesItem=item=>(!onlyLunch.value||item.display_metadata?.lunch_overtime)&&matchesReportContent(item,appliedFilter.value,reportSearchContext.value)
+const filteredUnfinished=computed(()=>(props.report.unfinished_tasks||[]).filter(item=>matchesItem(item)))
+watch(appliedFilter,value=>{if(value&&filteredUnfinished.value.length&&!expandedSections.value.includes('unfinished'))expandedSections.value.push('unfinished')})
 const outline=computed(()=>reportOutline(props.report.items||[]))
 async function focusSearchTarget(target){
  if(!target)return

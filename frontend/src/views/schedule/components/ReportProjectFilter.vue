@@ -1,6 +1,6 @@
 <template>
  <div class="report-project-filter">
-  <el-input :model-value="modelValue" placeholder="筛选项目名称或订单号" clearable aria-label="工作报告项目筛选" @update:model-value="value=>emit('update:modelValue',value)" />
+  <el-input :model-value="modelValue" placeholder="搜索任务全部内容，空格分隔关键词" clearable aria-label="工作报告内容筛选" @update:model-value="value=>emit('update:modelValue',value)" />
   <el-checkbox v-if="showLunch" :model-value="onlyLunch" @update:model-value="value=>emit('update:onlyLunch',value)">仅看中午加班</el-checkbox>
   <span>筛选只影响查看，保存仍包含全部工作记录。</span>
  </div>
