@@ -36,12 +36,14 @@
       <div v-if="!error" class="language-reserve-note">
         储备数量按语种统计，未经地区筛选；合计为人才概览各来源数量相加，不代表去重后的人才人数。
       </div>
+      <LanguageTranscriptionEvidence v-if="!error" :language-item="languageItem" :reserves="reserves" :loading="loading" />
     </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import { formatTalentCount } from '@/utils/talentOverview'
+import LanguageTranscriptionEvidence from './LanguageTranscriptionEvidence.vue'
 
 const props = defineProps({
   languageItem: { type: Object, required: true },

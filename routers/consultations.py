@@ -142,6 +142,7 @@ class CreateProjectFromConsultationRequest(BaseModel):
 
 
 class ConsultationConfirmationFields(BaseModel):
+    supplementary_notes: Optional[str] = Field(default=None, max_length=20000)
     send_project_chat: bool = False
     chat_request_key: Optional[UUID] = None
     chat_audience: List[str] = Field(default_factory=list,max_length=1000)
@@ -564,6 +565,8 @@ def _confirmation_preview_values(
         "remarks": payload.remarks,
         **translation_mail_values,
     }
+    from consultation_project_supplement import with_new_customer
+    source['remarks'] = with_new_customer(source.get('remarks') or intake_values.get('remarks'))
     if project_type == "translation":
         # 咨询可以先建项目，未提交真实文件名时正文不使用业务摘要冒充文件名。
         from consultation_translation_draft import mail_values,KEY
@@ -634,8 +637,6 @@ def _confirm_consultation_project(
     current_user: Optional[AppUser] = None,
 ):
     confirmation_project_type = _confirmation_project_type(consultation.consultation_type)
-    if confirmation.send_project_chat and confirmation_project_type != 'translation':
-        raise ValueError('此会话发送入口仅适用于笔译项目')
     if confirmation.send_project_chat and not confirmation.chat_request_key:
         raise ValueError('缺少本次会话发送标识，请重新确认')
     next_project_name = _clean_text(confirmation.project_name) or getattr(consultation, "project_name", None)
@@ -820,6 +821,15 @@ def _confirm_consultation_project(
         from consultation_translation_draft import attach_conversion
         attach_conversion(db,consultation,project,created_by)
         consultation.project_name=project.source_file_name
+    from consultation_project_supplement import KEY, with_new_customer
+    supplied = confirmation.supplementary_notes
+    if supplied is None:
+        supplied = getattr(project, 'remarks', None) or next_project_intake.get(KEY) or (next_project_intake.get('translation_draft') or {}).get('remarks') or next_project_intake.get('remarks')
+    note = with_new_customer(supplied)
+    if hasattr(type(project), 'remarks'):
+        project.remarks = note
+    consultation.project_intake = {**(consultation.project_intake or {}), KEY: note}
+    db.flush()
     return project, preview
 
 
@@ -832,13 +842,17 @@ def _send_confirmation_deliveries(db,consultation,project,preview,confirmation,a
         db.rollback();errors.append('项目已生成，邮件发送尚未确认，请在项目中查看发送记录后重试')
     if confirmation.send_project_chat:
         try:
-            from translation_chat_delivery import send
             raw_mail_id = mail.get('id') if mail and mail.get('status')=='sent' else None
             mail_id = raw_mail_id if isinstance(raw_mail_id, UUID) else (UUID(str(raw_mail_id)) if raw_mail_id else None)
-            chat=send(db,actor,project.id,confirmation.chat_request_key,confirmation.chat_audience,mail_id)
+            if preview['project_type'] == 'translation':
+                from translation_chat_delivery import send
+                chat=send(db,actor,project.id,confirmation.chat_request_key,confirmation.chat_audience,mail_id)
+            else:
+                from project_delivery import send
+                chat=send(db,actor,preview['project_type'],project.id,confirmation.chat_request_key,audience=confirmation.chat_audience,mail_id=mail_id)
         except Exception as exc:
             logging.getLogger(__name__).exception('咨询确认建项后发送会话失败')
-            db.rollback();errors.append('项目已生成，会话发送未完成：'+str(getattr(exc,'detail','请到笔译项目中重试发送')))
+            db.rollback();errors.append('项目已生成，会话发送未完成：'+str(getattr(exc,'detail','请到对应项目中重试发送')))
     return mail,chat,errors
 
 

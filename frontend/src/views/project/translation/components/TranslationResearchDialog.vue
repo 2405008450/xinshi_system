@@ -27,6 +27,7 @@ const body=ref(),formRef=ref(),form=reactive({rating:null,analysis:'',revision:0
 const loading=ref(false),saving=ref(false),loadFailed=ref(false),failure=ref('')
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const rules={rating:[{required:true,message:'请选择1—10分的总体评价',trigger:'change'}]}
+const researchPath=()=>`/projects/translation/${props.project?.researchEntityType==='suborder'?'sub-orders/':''}${props.project?.id}/research`
 let generation=0,controller
 async function load(){
   const current=++generation,id=props.project?.id
@@ -34,7 +35,7 @@ async function load(){
   if(!id)return
   loading.value=true;loadFailed.value=false;failure.value=''
   Object.assign(form,{rating:null,analysis:'',revision:0})
-  try{const data=await api.get(`/projects/translation/${id}/research`,{signal:controller.signal});if(current===generation)Object.assign(form,data)}
+  try{const data=await api.get(researchPath(),{signal:controller.signal});if(current===generation)Object.assign(form,data)}
   catch(error){if(current===generation){loadFailed.value=true;failure.value=getLocalizedErrorMessage(error,'情况分析加载失败')}}
   finally{if(current===generation)loading.value=false}
 }
@@ -43,12 +44,12 @@ async function save(){
   const current=generation,id=props.project?.id
   saving.value=true;failure.value=''
   try{
-    const data=await api.put(`/projects/translation/${id}/research`,{rating:form.rating,analysis:form.analysis,revision:form.revision})
+    const data=await api.put(researchPath(),{rating:form.rating,analysis:form.analysis,revision:form.revision})
     if(current===generation){Object.assign(form,data);ElMessage.success('情况分析已保存');emit('close')}
   }catch(error){if(current===generation)failure.value=getLocalizedErrorMessage(error,'保存失败，请重试')}
   finally{if(current===generation)saving.value=false}
 }
-watch(()=>props.project?.id,()=>{clearFieldSearch();saving.value=false;if(props.project)load();else{generation++;controller?.abort()}},{immediate:true})
+watch(()=>[props.project?.id,props.project?.researchEntityType],()=>{clearFieldSearch();saving.value=false;if(props.project)load();else{generation++;controller?.abort()}},{immediate:true})
 onBeforeUnmount(()=>{generation++;controller?.abort()})
 </script>
 <style>

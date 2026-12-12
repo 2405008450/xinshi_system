@@ -158,6 +158,16 @@ def start(project_id: UUID, db: Session = Depends(get_db), user: AppUser = Depen
         service.add_member(db, project_id, uid)
     if conversation_registry_ready(db) and not db.get(AnnotationChatConversation,project_id):
         db.add(AnnotationChatConversation(project_id=project_id,created_by=user.id))
+    if project.consultation_id or project.language_items:
+        # 首次创建会话带入项目及语种证据；再次加入沿用既有消息，不重复发送。
+        from uuid import uuid5, NAMESPACE_URL
+        from project_delivery import send_annotation
+        from project_conversation_context import complete_chat_body
+        from annotation_creation_chat import creation_card
+        fields=creation_card(project,db)['fields']
+        send_annotation(db, user, project, uuid5(NAMESPACE_URL, f'consultation-annotation-start:{project_id}'),
+            project.order_no + ' · ' + (project.project_name or '标注项目'),
+            complete_chat_body(db, 'annotation', project, '\n'.join(f"{item['label']}：{item['value']}" for item in fields)), (), None)
     db.commit()
     service.publish(db, project_id, 'members')
     return {'project_id': project.id, 'created': True, 'joined': True}

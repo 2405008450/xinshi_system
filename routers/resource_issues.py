@@ -43,7 +43,8 @@ def options(db=Depends(ready), actor=Depends(user)):
     people = [{"id": str(u.id), "name": u.full_name or u.username}
               for u in db.query(AppUser).filter(AppUser.is_active.is_(True)).order_by(AppUser.full_name, AppUser.id)]
     departments=[dict(id=str(row.id),name=row.name) for row in db.query(Department).order_by(Department.name)]
-    return dict(caps, users=people,departments=departments)
+    return dict(caps, users=people,departments=departments,
+                classifications=summary_service.classification_options(db,actor))
 
 
 @router.get("/source/{message_id}")

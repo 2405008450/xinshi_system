@@ -291,6 +291,9 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     # 讨论消息存 Text，完整保存正文，不截断；每次有独立 UUID 幂等键。
     message=DiscussionMessage(room_id=room.room_id,sender_id=actor.id,sender_name=actor.full_name or actor.username,client_message_id=request_key,content=content)
     db.add(message);db.flush()
+    from consultation_project_supplement import new_customer_document
+    from chat_text_format import save_format
+    save_format(db, message.id, new_customer_document(content))
     from discussion_mentions import create as create_mentions
     all_scope='all' in [*config.get('extra_audience',[]),*extra]
     notifications=create_mentions(db,actor,message,SimpleNamespace(mention_all=all_scope),[person for person in targets if person.id!=actor.id],existing|{UUID(uid) for uid in participant_ids})

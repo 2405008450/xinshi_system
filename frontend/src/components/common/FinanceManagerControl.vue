@@ -1,0 +1,2 @@
+<template><span class="finance-manager-control" @mousedown.stop><slot/><small>客户经理默认为客户主负责人</small></span></template>
+<style scoped>.finance-manager-control{display:inline-flex;flex-direction:column;align-items:flex-start;gap:3px;max-width:100%;vertical-align:top}.finance-manager-control small{font-size:11px;font-weight:400;line-height:1.4;color:var(--el-text-color-secondary);white-space:normal}</style>

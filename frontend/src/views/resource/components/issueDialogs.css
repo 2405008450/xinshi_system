@@ -12,5 +12,6 @@
 @media(max-width:700px){.issue-grid{grid-template-columns:1fr}}
 
 .el-overlay:has(.chat-issue-message-box){z-index:100020!important}
+.el-popper.issue-classification-popper{z-index:100010!important;max-width:calc(100vw - 32px)}
 body:has(.issue-dialog) .el-message{z-index:100020!important}
 body:has(.issue-dialog) .project-field-search-popper{z-index:100010!important}

@@ -1,5 +1,6 @@
 """各类项目带入会话的公共业务信息；不写数据，不扩大会话联系方式权限。"""
 from datetime import date, datetime
+import re
 from annotation_progress_time import business_datetime
 
 
@@ -79,10 +80,19 @@ def service_content(module, project):
 def project_fields(module, project, db=None):
     values = [('客户单号/项目标识', text(getattr(project, 'customer_order_no', None))),
               ('项目子类型' if module == 'translation' else '服务内容', service_content(module, project)), *sub_client_fields(project, db)]
+    if module=='annotation' and db is not None:
+        from annotation_language_evidence import project_evidence_fields
+        values.extend(project_evidence_fields(db,project))
     return [(label, value) for label, value in values if value]
 
 
 def complete_chat_body(db, module, project, body):
+    from consultation_project_supplement import project_supplement
+    note = project_supplement(db, project)
+    if note and '补充说明：' not in body:
+        body = '补充说明：' + note + '\n\n' + body
+    elif note.startswith('新客户') and not re.search(r'(^|\n)(?:补充说明：\s*)?新客户(?:\n|$)', body):
+        body = body.replace('补充说明：', '补充说明：新客户\n', 1)
     # 已在邮件正文中的字段保留一次；带入会话只补充未带出的字段。
     labels = {line.partition('：')[0].strip() for line in body.splitlines() if '：' in line}
     if module == 'translation' and {'服务内容','项目类型'} & labels:labels.add('项目子类型')

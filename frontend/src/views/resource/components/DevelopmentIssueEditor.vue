@@ -11,7 +11,7 @@
         <div class="issue-grid">
           <el-form-item label="内容" prop="content" class="wide"><el-input v-model="form.content" type="textarea" :autosize="{minRows:5,maxRows:12}" maxlength="20000" show-word-limit /></el-form-item>
           <el-form-item label="类别" prop="category"><el-select popper-class="chat-topic-select-popper" v-if="!form.id && !sourceMessageId" v-model="form.category"><el-option v-for="option in issueCategories" :key="option.value" :value="option.value" :label="option.label" /></el-select><template v-else><ReadonlyField :model-value="issueCategoryLabel(form.category)" source="auto" /><span class="issue-hint">按聊天收录入口自动填写</span></template></el-form-item>
-          <el-form-item label="具体分类" prop="specific_classification"><el-input v-model="form.specific_classification" maxlength="200" clearable placeholder="填写具体分类" /></el-form-item>
+          <el-form-item label="具体分类" prop="specific_classification"><el-select v-model="form.specific_classification" popper-class="issue-classification-popper" filterable allow-create default-first-option clearable placeholder="选择或填写具体分类" style="width:100%"><el-option v-for="item in classifications" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
           <el-form-item label="需同步部门/人" class="wide"><SummaryAudienceSelect v-model="audience" :users="users" :departments="departments" /><span class="issue-hint">保存后向所选人员及所选部门的当前人员发送业务通知，重复人员只通知一次。</span></el-form-item>
           <el-form-item label="查看权限" class="wide"><SummaryAudienceSelect v-model="viewAudience" allow-everyone :users="users" :departments="departments" /><span class="issue-hint">默认全体可见，可多选部门或人员；清空后仅保存人与统筹管理人员可见。通知对象须在查看范围内。此设置不改变原会话权限。</span></el-form-item>
           <template v-if="form.category==='execution'">
@@ -47,6 +47,7 @@ import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader
 import './issueDialogs.css'
 const emit = defineEmits(['saved'])
 const visible = ref(false), loading = ref(false), saving = ref(false), conflict = ref(false), formRef = ref(), bodyRef = ref(), users=ref([]),departments=ref([])
+const classifications=ref([])
 const form = reactive({}), rules = {content:[{required:true, whitespace:true, message:'请填写内容', trigger:'blur'}], category:[{required:true,message:'请选择类别',trigger:'change'}]}
 const dialogTitle = computed(() => form.id ? form.can_edit===false?'总结详情':'编辑总结' : form.source_type === 'manual' ? '新增总结' : '分类保存和通知')
 const audience=computed({get:()=>({userIds:form.notify_user_ids||[],departmentIds:form.notify_department_ids||[]}),set:value=>{form.notify_user_ids=value.userIds;form.notify_department_ids=value.departmentIds}})
@@ -71,7 +72,7 @@ async function open(row, messageId, category, discussionRoomId = null) {
     clientRequestId = newChatRequestId()
     const [data,options,departmentOptions]=await Promise.all([row?.id ? issueApi.detail(row.id) : messageId ? issueApi.source(messageId,sourceDiscussionRoomId).then(source=>({...source,category,remarks:''})) : Promise.resolve({category:category||'problem',content:'',remarks:'',source_type:'manual',source_title:'手工新增',proposer_name:access.user_name||'当前用户'}),issueApi.options(),refreshDepartments()])
     if (version !== openVersion) return
-    users.value=options.users;departments.value=options.departments||departmentOptions.items||[]
+    users.value=options.users;departments.value=options.departments||departmentOptions.items||[];classifications.value=options.classifications||[]
     currentSaverName.value=options.user_name||access.user_name||''
     applyForm({...data,content:data.content??data.source_content}); baseline = draft()
     await nextTick(); formRef.value?.clearValidate()

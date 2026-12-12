@@ -79,6 +79,18 @@ def project(db, project_id, lock=False):
     return row
 
 
+def suborder(db, order_id, lock=False):
+    query = db.query(TranslationSubOrder).join(
+        TranslationProject, TranslationProject.id == TranslationSubOrder.parent_project_id,
+    ).filter(TranslationSubOrder.id == order_id, TranslationProject.annotation_migrated_at.is_(None))
+    if lock:
+        query = query.with_for_update(of=TranslationSubOrder)
+    row = query.first()
+    if not row:
+        raise HTTPException(404, '笔译子订单不存在')
+    return row
+
+
 def response(row):
     if not row:
         return dict(rating=None, analysis='', revision=0, updated_at=None)
@@ -98,6 +110,10 @@ def read_research(project_id: UUID, db: Session = Depends(get_db)):
 @router.put('/{project_id}/research', dependencies=[Depends(require_any_permission('projects:write'))])
 def save_research(project_id: UUID, payload: ResearchWrite, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
     project(db, project_id, lock=True)
+    return save_analysis(project_id, payload, db, current_user)
+
+
+def save_analysis(project_id, payload, db, current_user):
     row = db.get(TranslationProjectResearch, project_id)
     if payload.revision != (row.revision if row else 0):
         raise HTTPException(409, '情况分析已被其他人修改，请重新打开后核对再保存')
@@ -111,3 +127,15 @@ def save_research(project_id: UUID, payload: ResearchWrite, db: Session = Depend
     row.updated_at = business_now()
     db.commit()
     return response(row)
+
+
+@router.get('/sub-orders/{order_id}/research', dependencies=[Depends(require_module_access('projects:read', 'projects:write'))])
+def read_suborder_research(order_id: UUID, db: Session = Depends(get_db)):
+    suborder(db, order_id)
+    return response(db.get(TranslationProjectResearch, order_id))
+
+
+@router.put('/sub-orders/{order_id}/research', dependencies=[Depends(require_any_permission('projects:write'))])
+def save_suborder_research(order_id: UUID, payload: ResearchWrite, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
+    suborder(db, order_id, lock=True)
+    return save_analysis(order_id, payload, db, current_user)

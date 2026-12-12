@@ -49,7 +49,7 @@
       <FinanceBillingFilters :month="filters.month" :period="filters.billingPeriod" @update:month="setBillingMonth" @update:period="filters.billingPeriod=$event" @change="search">
         <StatementPeriodSelect :model-value="filters.billingPeriod" :month="filters.month" :client-id="clientId" allow-unassigned @update:model-value="value=>{filters.billingPeriod=value;search()}" />
       </FinanceBillingFilters>
-      <el-form-item label="客户经理"><el-button :class="{'manager-filter-active':managerScope!=='all'}" :title="managerLabel" @click="managerPickerVisible=true">{{managerLabel}}</el-button></el-form-item>
+      <el-form-item label="客户经理"><FinanceManagerControl><el-button :class="{'manager-filter-active':managerScope!=='all'}" :title="managerLabel" @click="managerPickerVisible=true">{{managerLabel}}</el-button></FinanceManagerControl></el-form-item>
       <el-form-item label="订单客户"><el-select v-model="filters.clientOrderCount" style="width:150px" placeholder="全部客户" aria-label="订单客户" @change="search"><el-option label="全部客户" value="" /><el-option label="单订单客户" value="single" /><el-option label="多订单客户" value="multiple" /></el-select></el-form-item>
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="resetSearch">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="resetSearch"><el-form-item label="项目状态"><ListFilterSelect v-model="filters.projectStatus" collapse-tags collapse-tags-tooltip clearable placeholder="全部状态" @change="search"><el-option v-for="status in statuses" :key="status.value" :value="status.value" :label="status.label" /></ListFilterSelect></el-form-item>
         <el-form-item label="客户" class="finance-customer-filter">
@@ -67,13 +67,7 @@
     </AppForm>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <div v-if="managerDraftScope!=='all'" class="manager-basis-choice"><el-radio-group data-auto-draft="off" v-model="managerDraftBasis"><el-radio value="customer">按客户主负责人（含非客户主负责人登记的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group></div>
-      <div v-if="managerDraftScope!=='all'" class="manager-basis-help">
-        <p>主表“客户经理/项目登记经理”列中，<strong>客户经理就是客户主负责人</strong>；项目登记经理是订单原登记的客户经理，按角色分别展示。</p>
-        <p><strong>项目登记经理</strong>是订单中登记的客户经理；<strong>客户主负责人</strong>是客户档案中设置的主负责客户经理，两者可以是同一人，也可以不同。</p>
-        <p><strong>非客户主负责人</strong>指未列入该客户主负责人名单的项目登记经理，是相对于该客户的关系，并非独立的人员角色。</p>
-        <p>例如：甲主负责客户A，项目登记经理是乙，且乙不在客户A的主负责人名单中。按客户主负责人筛选甲时仍包含该项目；仅按项目登记经理筛选时，该项目归入乙。</p>
-      </div>
+      <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
       <CustomerDepartmentManagerSelect scope-key="translation.main" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
       <CollapsibleHint><p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
@@ -583,6 +577,9 @@
 </template>
 
 <script setup>
+import FinanceManagerBasisSelect from '@/components/common/FinanceManagerBasisSelect.vue'
+import FinanceManagerControl from '@/components/common/FinanceManagerControl.vue'
+import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
 import FinancePriceTotalPanel from '@/components/common/FinancePriceTotalPanel.vue'
 import FinanceSettingsDisclosure from '@/components/common/FinanceSettingsDisclosure.vue'
 import FinanceWindowManagers from '@/components/common/FinanceWindowManagers.vue'
@@ -906,7 +903,7 @@ const tableEditing=useFinanceTableEditing(onTablePriceSaved)
 watch(rows,values=>tableEditing.syncRows(values),{flush:'sync'})
 const clientGroups=ref([]),groupOrderTotal=ref(0),collapsedClients=ref([]),childPagination=ref(false)
 const orderDisplayOffset = ref(0)
-const childOrdersExpanded=ref(true)
+const childOrdersExpanded=ref(false)
 const orderExpansionOverrides=ref(new Set())
 const isOrderExpanded=id=>childOrdersExpanded.value!==orderExpansionOverrides.value.has(id)
 const financeChildOrdersLabel=(row,action)=>`${action} ${row.orderNo} 的子订单${row.childOrderCount ? `（${row.childOrderCount} 条）` : ''}`
@@ -1004,13 +1001,13 @@ const managerPicker=ref()
 const managerScope=ref(defaultManagerScope()),managerIds=ref([]),managerNames=ref({}),managerBasis=ref('customer'),managerDraftBasis=ref('customer')
 useFilterSession('views/project/translation/CustomerFinance.vue', { managerScope, managerIds, managerNames, managerBasis })
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`]))}}
-const managerBasisSuffix=computed(()=>managerScope.value!=='all'&&managerBasis.value==='project'?'｜仅项目登记经理':'')
+const managerBasisSuffix=computed(()=>managerScope.value!=='all'?'｜'+financeManagerBasisLabel(managerBasis.value):'')
 const managerLabel=computed(()=>managerBaseLabel.value+managerBasisSuffix.value)
 const managerBaseLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
 const activeManagerQuery = computed(() => ({
   manager_ids: managerScope.value === 'name' ? managerIds.value : undefined,
   only_mine: managerScope.value === 'self',
-  manager_basis: managerScope.value !== 'all' && managerBasis.value === 'project' ? 'project' : undefined,
+  manager_basis: managerBasis.value,
 }))
 const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => activeManagerQuery.value)
 watch(managerPickerVisible,visible=>{if(visible)managerDraftBasis.value=managerBasis.value})
@@ -1019,7 +1016,7 @@ function applyManager(){
   if(scope!==managerScope.value||managerDraftBasis.value!==managerBasis.value||ids.length!==managerIds.value.length||ids.some(id=>!managerIds.value.includes(id)))clearRowFilters()
   managerScope.value=scope
   managerIds.value=ids
-  managerBasis.value=scope==='all'?'customer':managerDraftBasis.value
+  managerBasis.value=managerDraftBasis.value
   resetManagerDraft()
   filters.manager=''
   search()

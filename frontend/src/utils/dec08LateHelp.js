@@ -1,10 +1,10 @@
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 
 export const financeManagerLoadingHelp={id:'dec08-finance-manager-loading',group:'客户经理筛选',title:'客户经理弹窗：指定人员、归属口径及加载重试',steps:[
-'在财务主表或单据窗口点击客户经理，选择本人、不指定人或指定客户经理；指定时在人员框搜索并多选，核对客户主负责人或项目登记经理口径后点击确定。',
+'在财务主表或单据窗口点击客户经理，选择本人、不指定人或指定客户经理；指定时在人员框搜索并多选，核对仅客户主负责人、仅项目登记经理或任一身份匹配的口径后点击确定。',
 '人员候选正在读取时显示加载中，失败时点击重新加载。尚未选定指定人员时不能提交筛选；取消会保留原有范围。',
 '列表请求与人员候选是两个独立请求，重试时先确认经理范围。关键词停止输入400毫秒查询，回车和查询按钮可立即触发，清空立即恢复；旧响应不会覆盖新结果。',
-],images:['annotation','recruitment'].map(module=>shot(`invoice-unit-${module}-manager-basis`,`${module==='annotation'?'标注':'招聘'}经理筛选弹窗及两种口径`))}
+],images:['annotation','recruitment'].map(module=>shot(`invoice-unit-${module}-manager-basis`,`${module==='annotation'?'标注':'招聘'}经理筛选弹窗及三种口径`))}
 
 export const chatMentionReplyHelp={id:'dec08-chat-reply-clears-one-mention',group:'消息与提醒',title:'引用回复成功后，只清除对应一条未读 @ 提醒',steps:[
  '在需要回复的那一条 @ 消息下点击引用。核对输入框上方的回复人和原消息摘要，避免引用到另一条事项。',

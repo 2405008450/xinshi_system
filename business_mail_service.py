@@ -456,7 +456,7 @@ def _project_source(project_type: str, project) -> dict:
         "translation": ("service_content", "file_type_secondary", "language_pair", "customer_deadline_time", "priority", "customer_requirement_professional", "customer_requirement_special", "remarks"),
         "interpretation": ("project_types", "task_description", "locations", "customer_budget", "required_interpreter_count", "required_interpreter_gender", "required_interpretation_level", "interpretation_domain", "interpretation_content", "interpreter_special_requirements", "remarks", "interpreter_height_requirement", "interpreter_appearance_requirement", "interpreter_dress_requirement", "interpreter_requirements"),
         "annotation": ("project_types", "task_description", "potential_demand"),
-        "recruitment": ("position_title", "job_description", "headcount_min", "headcount_max", "employment_start", "employment_end", "work_location", "target_onboard_date", "service_fee_type", "service_fee_amount", "service_fee_rate", "service_fee_note"),
+        "recruitment": ("position_title", "job_description", "headcount_min", "headcount_max", "employment_start", "employment_end", "work_location", "target_onboard_date", "service_fee_type", "service_fee_amount", "service_fee_rate", "service_fee_note", "remarks"),
     }
     source.update({name: getattr(project, name, None) for name in field_names[project_type]})
     if project_type in {'interpretation', 'annotation', 'recruitment'}:
@@ -626,6 +626,8 @@ def build_preview(
             from interpretation_interpreter_requirements import attach as attach_interpreter_requirements
             attach_interpreter_requirements(db,[project])
         project_values = _project_source(project_type, project)
+        from consultation_project_supplement import project_supplement
+        project_values['remarks'] = project_supplement(db, project)
         if project_type == "translation":
             project_values["word_count_matrix"] = get_word_count_matrix(db, "project", project.id)
             project_values.update(_translation_delivery_fields(db, project.id))
@@ -722,7 +724,7 @@ def build_preview(
     if project_type == 'translation' and _clean(values.get('remarks')):
         position = 1 if order_no else 0
         lines[position:position] = ['', '补充说明：', _clean(values['remarks']), '']
-    elif project_type == 'interpretation' and _clean(values.get('remarks')):
+    elif _clean(values.get('remarks')):
         lines[3:3] = [f"补充说明：{_clean(values['remarks'])}"]
     core_body_keys = {key for _label, key in CORE_FIELDS[project_type]}
     # 核心字段为空时也要在邮件预览中保留对应行，避免用户只能从“缺失字段”标签猜测正文缺了什么。
@@ -741,6 +743,9 @@ def build_preview(
     if project_type=='interpretation':
         from interpretation_interpreter_requirements import requirement_lines
         lines.extend(requirement_lines(values))
+    if project_type == 'annotation' and project_id:
+        from annotation_language_evidence import project_evidence_fields
+        lines.extend(f'{label}：{value}' for label,value in project_evidence_fields(db,project))
     word_count_lines = _format_word_count_lines(values.get("word_count_matrix")) if project_type == "translation" else []
     if word_count_lines:
         lines.extend(["项目工作量统计：", *word_count_lines])
@@ -748,8 +753,6 @@ def build_preview(
         lines.extend(_translation_quotation_lines(values.get("quotation_draft")))
     if _clean(values.get("consultation_description")):
         lines.append(f"咨询说明：{_clean(values.get('consultation_description'))}")
-    if project_type not in {'translation', 'interpretation'} and _clean(values.get("remarks")):
-        lines.append(f"备注：{_clean(values.get('remarks'))}")
     if project_type == 'translation':
         for label,key in [('客户专业要求','customer_requirement_professional'),('客户特殊要求','customer_requirement_special')]:
             if _clean(values.get(key)):

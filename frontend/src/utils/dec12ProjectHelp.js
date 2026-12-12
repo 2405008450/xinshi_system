@@ -21,7 +21,8 @@ export const translationResearchHelp={id:'translation-non-zh-en-research',group:
   '母订单或其子订单任意一个有效方向不是中英互译，整个项目即纳入；混合方向项目保留全部原始方向供核对。筛选在后端分页前执行，列表、总数和导出使用同一范围。',
   '默认展示订单号、客户简称、项目名称、项目子类型、项目经理、项目状态、翻译方向、工作量统计、已分配译员。详情、排序、表头筛选及字段设置沿用笔译项目管理；研究页的字段选择和查询条件独立保留。',
   '点击情况分析，选择1—10分总体评价，在大编辑框填写分析并保存；重新打开可继续修改。仅有查看权限时只读。其他人同时修改时提示版本冲突，重新打开核对后再保存，避免覆盖。',
-],images:[shot('translation-research-list.png','非中英项目研究选项卡与默认字段'),shot('translation-research-analysis.png','总体评价1—10分与情况分析编辑窗口')]}
+  '展开母订单后的子订单列表增加独立序号；该列表与子订单管理页都在操作列左侧提供情况分析。母订单、各个子订单分别保存自己的评分和分析；从两个入口打开同一个子订单会回显同一份内容。',
+],images:[shot('translation-research-list.png','非中英项目研究选项卡与默认字段'),shot('translation-research-analysis.png','总体评价1—10分与情况分析编辑窗口'),shot('expanded-suborder-research.png','展开子订单列表的序号与情况分析入口'),shot('suborder-management-research.png','子订单管理页独立情况分析列')]}
 
 export const talentWorkWillingnessHelp={id:'talent-work-willingness',group:'人才档案',title:'人才库：工作意愿与标注意愿分别保存',paragraphs:[
   '非招聘人才档案中，工作意愿位于标注意愿左侧，选择高、中、低，也可清空。工作意愿表示一般合作意愿，标注意愿表示标注任务意愿，两个字段分别保存。',

@@ -2,10 +2,10 @@
   <DraggableFormDialog :model-value="modelValue" class="customer-statement-dialog" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close
     :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="clientContext?.subClientId && settlementScope==='standard' ? `${title} · 子客户合并结算` : title" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions>
-      <FinanceWindowManagers :rows="clientContext?[clientContext]:managerRows"/>
-      <el-button class="statement-manager-button" @mousedown.stop @click="openManagerPicker">
+      <FinanceWindowManagers hide-owner :rows="clientContext?[clientContext]:managerRows"/>
+      <FinanceManagerControl><el-button class="statement-manager-button" @mousedown.stop @click="openManagerPicker">
         客户经理：{{selectedManagerLabel}}
-      </el-button>
+      </el-button></FinanceManagerControl>
     </template></DialogFieldSearchHeader></template>
     <div ref="body">
       <div class="statement-section-heading"><strong>{{title}}管理</strong><el-button v-if="settlementScope==='special'" class="special-invoice-button" @click="openClientInvoice()">发票</el-button><el-dropdown trigger="click" @command="refreshData"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">{{settlementScope==='special'?'刷新特殊结算记录':'刷新历史对账单'}}</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
@@ -39,7 +39,7 @@
       <el-radio value="all">不指定人（全部订单）</el-radio>
       <el-radio value="name">指定客户经理</el-radio>
     </el-radio-group>
-      <el-radio-group v-if="managerDraftScope!=='all'" v-model="draftManagerBasis" data-auto-draft="off"><el-radio value="customer">按客户主负责人（含非客户主负责人登记的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group><p>客户经理即客户主负责人；项目登记经理为订单登记的经理，两者可以不同。按客户主负责人筛选会包含其他经理登记的该客户项目。</p>
+      <FinanceManagerBasisSelect v-model="draftManagerBasis"/>
     <CustomerDepartmentManagerSelect :scope-key="settlementScope==='special'?'translation.special':'translation.statement'" v-if="managerDraftScope==='name'" v-model="managerDraftIds"
       data-auto-draft="off" @options="cacheManagers" />
     <template #footer>
@@ -49,6 +49,9 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import FinanceManagerBasisSelect from './FinanceManagerBasisSelect.vue'
+import FinanceManagerControl from './FinanceManagerControl.vue'
+import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
 import SpecialSettlementPayment from './SpecialSettlementPayment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
@@ -99,7 +102,7 @@ async function applyManager() {
   const { scope, ids } = getManagerSelection()
   const label=scope==='self'?`本人（${selfName}）`:scope==='all'?'不指定人（全部订单）':
     `指定（${ids.length}人）：${ids.map(id=>managerNames.value[id]||'已选人员').join('、')}`
-  managerOverride.value={query:{manager_ids:scope==='name'?ids:undefined,only_mine:scope==='self',manager_basis:draftManagerBasis.value},label}
+  managerOverride.value={query:{manager_ids:scope==='name'?ids:undefined,only_mine:scope==='self',manager_basis:draftManagerBasis.value},label:label+(scope==='all'?'':'｜'+financeManagerBasisLabel(draftManagerBasis.value))}
   resetManagerDraft()
   managerPickerVisible.value=false
 }

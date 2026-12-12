@@ -32,3 +32,12 @@ test('开发服务支持中文地址、按语种请求、HEAD 与不存在的文
   assert.equal(request('details/ko_kr.js', 'HEAD').body, undefined)
   assert.equal(request('missing.js').statusCode, 404)
 })
+
+
+test('报告右上角语种搜索与图表筛选双向同步，支持多关键词',()=>{
+ const html=readReportPackage()['综合分析报告.html']
+ assert.match(html,/id="reportHeaderSearch"/)
+ assert.match(html,/chart.value=top.value/)
+ assert.match(html,/top.value=chart.value/)
+ assert.match(html,/every\(word=>/)
+})

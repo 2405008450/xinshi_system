@@ -379,21 +379,14 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="开始合作时间" prop="cooperation_start_date">
-              <el-date-picker
-                v-model="form.cooperation_start_date"
-                type="datetime"
-                placeholder="选择日期时间"
-                style="width: 100%"
-                value-format="YYYY-MM-DD HH:mm:ss"
-                format="YYYY-MM-DD HH:mm"
-                time-format="HH:mm"
-                :show-now="true"
-                :show-confirm="true"
-                :show-footer="true"
-              />
+              <ReadonlyField :model-value="form.cooperation_start_date ? formatDatetime(form.cooperation_start_date) : ''" source="auto" placeholder="暂无项目来稿/需求时间" tooltip="四类项目最早的客户接单/咨询时间；母客户包含子客户项目，不取档案登记时间" />
             </el-form-item>
           </el-col>
         </el-row>
+        <el-form-item label="客户来源" prop="client_source">
+          <ReadonlyField v-if="form.client_source_origin==='consultation'" :model-value="form.client_source" source="auto" tooltip="来自关联新咨询登记的客户来源" />
+          <el-input v-else v-model="form.client_source" maxlength="500" placeholder="新咨询未登记来源，请人工填写客户从何处得知或联系本公司" />
+        </el-form-item>
           </div>
         </details>
         <ClientCohortSettings :key="String(dialogVisible)+':'+form.id" v-if="form.id" :client-id="form.id" :can-write="canWrite"/>
@@ -404,10 +397,6 @@
           <el-input v-model="form.remarks" type="textarea" :rows="3" />
         </el-form-item>
 
-        <el-form-item label="客户来源" prop="client_source">
-          <ReadonlyField v-if="form.client_source_origin==='consultation'" :model-value="form.client_source" source="auto" tooltip="来自关联新咨询登记的客户来源" />
-          <el-input v-else v-model="form.client_source" maxlength="500" placeholder="新咨询未登记来源，请人工填写客户从何处得知或联系本公司" />
-        </el-form-item>
         </AppForm>
         </el-tab-pane>
         <el-tab-pane label="子客户管理" name="sub-clients">
@@ -508,7 +497,7 @@
           </el-row>
           <el-row :gutter="20">
             <el-col :xs="24" :md="12"><el-form-item label="状态" prop="client_status"><el-select v-model="subForm.client_status" style="width:100%"><el-option label="合作中" value="active" /><el-option label="已停止" value="inactive" /><el-option label="待合作" value="pending" /></el-select></el-form-item></el-col>
-            <el-col :xs="24" :md="12"><el-form-item label="开始合作时间" prop="cooperation_start_date"><el-date-picker v-model="subForm.cooperation_start_date" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col>
+            <el-col :xs="24" :md="12"><el-form-item label="开始合作时间" prop="cooperation_start_date"><ReadonlyField :model-value="subForm.cooperation_start_date ? formatDatetime(subForm.cooperation_start_date) : ''" source="auto" placeholder="暂无项目来稿/需求时间" tooltip="当前子客户四类项目最早的客户接单/咨询时间" /></el-form-item></el-col>
           </el-row>
           </div>
         </details>
@@ -780,7 +769,7 @@ const defaultClientForm = () => ({
 })
 
 const form = reactive(defaultClientForm())
-const { beginDraft, pauseDraft, clearDraft } = useFormDraft({
+const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
   namespace: 'client', form, createDefault: defaultClientForm, formRef,
   applyDraft: draft => {
     const { id, client_code } = form
@@ -857,7 +846,7 @@ const subRules = {
   client_name: [],
   client_short_name: [{ required: true, pattern: /\S/, message: '请输入子客户简称', trigger: 'blur' }],
   contact_names: [{ required: true, type: 'array', min: 1, message: '请至少填写一位子客户联系人', trigger: 'change' }],
-  cooperation_start_date: [{ required: true, message: '请选择开始合作时间', trigger: 'change' }]
+  cooperation_start_date: []
 }
 
 const searchForm = reactive({
@@ -1102,7 +1091,8 @@ const handleEdit = async (row, subClientId) => {
   })
   dialogVisible.value = true
   await nextTick()
-  await beginDraft(`edit:${row.id}`)
+  // 编辑始终以刚读取的已保存资料为基线，旧的本机/云端草稿不能覆盖档案。
+  startFreshDraft(`edit:${row.id}`)
 }
 
 const handleSubmit = async () => {
@@ -1124,8 +1114,8 @@ const handleSubmit = async () => {
         delete submitData.created_at
         submitData.expected_updated_at = form.updated_at || null
         delete submitData.updated_at
-        // 日期选择器未填写时会产生空字符串，后端 Optional[datetime] 需要 null。
-        submitData.cooperation_start_date = submitData.cooperation_start_date || null
+        // The displayed date is derived from project receipt/demand times, never a manual edit.
+        delete submitData.cooperation_start_date
         if (form.id) {
           delete submitData.client_code
           await clientApi.updateClient(form.id, submitData)
@@ -1221,6 +1211,7 @@ const handleSubSubmit = async () => {
       subSubmitLoading.value = true
       try {
         const submitData = { ...subForm, client_manager: subForm.contact_names[0]?.trim() || '', contact_people: peopleFor(subForm), manager_contact: peopleFor(subForm)[0]?.contact_method || '' }
+        delete submitData.cooperation_start_date
         delete submitData.id
         delete submitData.created_at
         submitData.expected_updated_at = subForm.updated_at || null

@@ -45,7 +45,7 @@ def ready(db):
 def serialize(row):return dict(id=str(row.id),client_id=str(row.client_id),module=row.module,person_id=str(row.person_id) if row.person_id else None,person_name=row.person_name,occurred_at=api_time(row.occurred_at),content=row.content,actor_name=row.actor_name,created_at=api_time(row.created_at))
 
 @router.get('/clients')
-def clients(module:Module,only_mine:bool=False,manager_ids:list[UUID]|None=Query(None),client_manager:str='',manager_basis:Literal['customer','project']='customer',client_id:UUID|None=None,skip:int=Query(0,ge=0),limit:int=Query(1000,ge=1,le=1000),db=Depends(get_db),user=Depends(get_current_user)):
+def clients(module:Module,only_mine:bool=False,manager_ids:list[UUID]|None=Query(None),client_manager:str='',manager_basis:Literal['customer','project','either']='customer',client_id:UUID|None=None,skip:int=Query(0,ge=0),limit:int=Query(1000,ge=1,le=1000),db=Depends(get_db),user=Depends(get_current_user)):
     from models import TranslationProject,SubClient
     from finance_manager_scope import manager_fields
     from sqlalchemy import func

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import func, inspect
+from sqlalchemy import func, inspect, or_, select
 
 import crud
 import translation_customer_finance as finance
@@ -313,14 +313,23 @@ def other_project_query(db, module, client_id, fields, detail_key=None):
         query = query.filter(model.parent_project_id.is_(None))
     if client_id:
         query = query.filter(Client.id == client_id)
-    if fields and 'finance_primary_scope' in fields:
+    def registered_condition(spec):
+        ids=[UUID(value) for value in (spec.get('ids') or ([spec['id']] if spec.get('id') else []))]
+        if hasattr(model,'client_manager_id'):
+            if ids:return model.client_manager_id.in_(ids)
+            from models import AppUser
+            from search_matching import keyword_any
+            return model.client_manager_id.in_(select(AppUser.id).where(or_(*[keyword_any([AppUser.full_name,AppUser.username],name) for name in spec['names']])))
+        return manager_ids_expression(module,model.id,ids,spec['names'],func.coalesce(SubClient.client_manager,Client.client_manager))
+    if fields and 'finance_manager_either' in fields:
+        from client_primary_managers import scope_condition
+        value=fields['finance_manager_either']['value']
+        query=query.filter(or_(scope_condition(model,value['scope']),registered_condition(value['project'])))
+    elif fields and 'finance_primary_scope' in fields:
         from client_primary_managers import scope_condition
         query=query.filter(scope_condition(model,fields['finance_primary_scope']['value']))
     elif fields:
-        spec = next(iter(fields.values()))['value']
-        ids = [UUID(value) for value in (spec.get('ids') or [spec['id']])]
-        query = query.filter(manager_ids_expression(module, model.id, ids, spec['names'],
-                             func.coalesce(SubClient.client_manager, Client.client_manager)))
+        query=query.filter(registered_condition(next(iter(fields.values()))['value']))
     return model, scope_detail(query, Client.id, model.id, detail_key)
 
 

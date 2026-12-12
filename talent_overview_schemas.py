@@ -97,6 +97,7 @@ class TalentLanguageReserveLookupRequest(BaseModel):
 
 
 class TalentLanguageReserveItem(BaseModel):
+    transcription_evaluation: Optional[dict] = None
     language_id: UUID
     requested_label: Optional[str] = None
     matched: bool

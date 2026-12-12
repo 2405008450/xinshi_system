@@ -1369,8 +1369,8 @@
             </el-descriptions>
             <el-form-item label="客户专业要求"><el-input v-model="confirmationForm.professional" type="textarea" @change="refreshConfirmationMailPreview" /></el-form-item>
             <el-form-item label="客户特殊要求"><el-input v-model="confirmationForm.special" type="textarea" @change="refreshConfirmationMailPreview" /></el-form-item>
-            <el-form-item label="补充说明"><el-input v-model="confirmationForm.remarks" type="textarea" @change="refreshConfirmationMailPreview" /></el-form-item>
           </template>
+          <el-form-item label="补充说明"><ProjectSupplementInput v-model="confirmationForm.remarks" new-customer :rows="3" placeholder="可继续填写本项目的补充说明，将随会话发送" @change="refreshConfirmationMailPreview" /></el-form-item>
           <el-form-item label="收件人" required>
             <InternalMailRecipientSelector
               v-model="confirmationForm.toUserIds"
@@ -1439,7 +1439,7 @@
           :disabled="!!confirmationRecoveredProject || confirmationSubmitting || confirmationImageUploading || confirmationPreviewLoading || !confirmationPreview.order_no || !confirmationPreview.can_send || !confirmationForm.toUserIds.length || !confirmationForm.emailSubject.trim() || !confirmationForm.emailBody.trim()"
           @click="handleConfirmConsultation(true)"
         >确认建项并发送邮件</el-button>
-        <template v-if="confirmationPreview.project_type==='translation'">
+        <template v-if="['translation','interpretation','annotation','recruitment'].includes(confirmationPreview.project_type)">
           <ConversationAudiencePicker v-model="confirmationChatAudience" :disabled="confirmationSubmitting" audience-endpoint="/consultations/translation-chat/audience" />
           <el-button :loading="confirmationSubmitting&&confirmationSubmitAction==='chat'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.order_no" @click="handleConfirmConsultation(false,true)">确认建项并发送会话</el-button>
           <el-button type="primary" :loading="confirmationSubmitting&&confirmationSubmitAction==='chat-email'" :disabled="!!confirmationRecoveredProject||confirmationSubmitting||confirmationPreviewLoading||!confirmationPreview.can_send||!confirmationForm.toUserIds.length" @click="handleConfirmConsultation(true,true)">确认建项并发送会话和邮件</el-button>
@@ -1465,6 +1465,8 @@
 
 <script setup>
 import { useFilterSession } from '@/composables/useFilterSession'
+import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.vue'
+import {withNewCustomerSupplement} from '@/utils/projectSupplement'
 
 
 import {pairedProjectTypes} from "@/utils/annotationPaired"
@@ -3573,6 +3575,7 @@ const applyConfirmationPreview = (preview, { preserveRecipients = false } = {}) 
 const buildConfirmationProjectIntake = () => {
   const source = confirmationContext.consultationPayload || confirmationContext.row || {}
   const intake = normalizeConsultationIntakePriority(source.project_intake, source.consultation_type)
+  intake.remarks = confirmationForm.remarks || '新客户'
   if (confirmationPreview.project_type === 'translation' || isTranslationConsultationType(source.consultation_type)) {
     intake.service_content = confirmationForm.serviceContent?.trim() || null
     intake.language_pair = confirmationForm.languagePair?.trim() || null
@@ -3637,7 +3640,7 @@ const refreshConfirmationMailPreview = async () => {
         : null,
       project_intake: buildConfirmationProjectIntake(),
       consultation_description: source.consultation_description || null,
-      remarks: source.remarks || null,
+      remarks: confirmationForm.remarks || '新客户',
     }, { signal, headers:confirmationNumbering.headers() })
     if (requestId !== confirmationMailPreviewRequestId) return
     applyConfirmationPreview(preview, { preserveRecipients: true })
@@ -3715,7 +3718,7 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
     managerContact: previewSource?.manager_contact || '',
     serviceContent: previewSource?.project_intake?.service_content || '',
     languagePair: previewSource?.project_intake?.language_pair || '',
-    professional:previewSource?.project_intake?.customer_requirement_professional||'',special:previewSource?.project_intake?.customer_requirement_special||'',remarks:previewSource?.project_intake?.translation_draft?.remarks||'',
+    professional:previewSource?.project_intake?.customer_requirement_professional||'',special:previewSource?.project_intake?.customer_requirement_special||'',remarks:withNewCustomerSupplement(previewSource?.project_intake?._project_supplement||previewSource?.project_intake?.translation_draft?.remarks||previewSource?.project_intake?.remarks||''),
     emailSubject: '', emailBody: '', emailBodyHtml: '', inlineImages: [], toUserIds: [], ccUserIds: [],
   })
   Object.assign(confirmationPreview, {
@@ -3814,6 +3817,7 @@ const handleConfirmConsultation = async (sendEmail,sendChat=false) => {
     }
 
     const confirmation = {
+      supplementary_notes: confirmationForm.remarks || '新客户',
       send_project_chat:sendChat,chat_request_key:sendChat?confirmationChatKey.value:null,chat_audience:sendChat?confirmationChatAudience.value:[],
       project_name: confirmationForm.projectName?.trim() || null,
       expected_order_no: confirmationPreview.order_no,

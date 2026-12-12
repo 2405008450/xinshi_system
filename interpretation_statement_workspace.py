@@ -173,7 +173,7 @@ class Write(BaseModel):
 
 
 @router.get('/project/{target}')
-def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer'):
+def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=Depends(get_db),user=Depends(get_current_user),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project','either']='customer'):
     finance.permission(db,user,'project')
     project,client,_,_,ws,group,mode=context(db,target,mode)
     items=candidates(db,project,client,mode,months)
@@ -187,7 +187,7 @@ def read(target:UUID,mode:Mode|None=None,months:list[str]|None=Query(None),db=De
 
 
 @router.get('/special-invoice-documents')
-def special_invoice_documents(client_id:UUID|None=None,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer',db=Depends(get_db),user=Depends(get_current_user)):
+def special_invoice_documents(client_id:UUID|None=None,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(get_current_user)):
     finance.permission(db,user,'project')
     from business_special_statements import documents
     items=documents(db,user,client_id=client_id,months=months,manager_ids=manager_ids,only_mine=only_mine,client_manager=client_manager,manager_basis=manager_basis)

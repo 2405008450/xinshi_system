@@ -123,6 +123,7 @@
               </div>
             </div>
             <el-table class="sub-order-table" data-main-table-tools="off" :data="getVisibleSubOrders(row)" row-key="id" :tree-props="{children:'previewChildren'}" default-expand-all :indent="18" max-height="400" border size="small">
+              <el-table-column type="index" label="序号" width="64" fixed="left" />
 <OrderedTableColumns settings-key="translation-projects" section="secondary">
               <el-table-column label="子订单号" min-width="250">
                 <template #header><ClickableColumnHeader label="子订单号" hint="点击子订单号查看详情" /></template>
@@ -212,6 +213,9 @@
                     :save="(completions) => saveSubOrderTranslatorCompletions(subRow, completions)"
                   />
                 </template>
+              </el-table-column>
+              <el-table-column label="情况分析" width="120" fixed="right" align="center">
+                <template #default="{row:subRow}"><el-button link type="primary" @click="researchProject={...subRow,orderNo:subRow.subOrderNo,sourceFileName:subRow.subProjectName,researchEntityType:'suborder'}">情况分析</el-button></template>
               </el-table-column>
               <el-table-column label="操作" width="88" fixed="right" align="center">
                 <template #default="{ row: subRow }">
@@ -492,7 +496,7 @@
                   <el-input v-model="form.customerRequirementSpecial" type="textarea" :rows="2" placeholder="请输入客户特殊要求；如确无要求，可填写无" />
                 <OrderFieldHint :order="form" field="customerRequirementSpecial" /></el-form-item>
                 <el-form-item label="补充说明" prop="remarks" class="project-supplementary-notes" data-field-key="remarks" data-dialog-field-search-aliases="备注 项目备注">
-                  <el-input v-model="form.remarks" type="textarea" :rows="3" placeholder="请输入补充说明（选填）" />
+                  <ProjectSupplementInput v-model="form.remarks" :rows="3" placeholder="请输入补充说明（选填）" />
                 <OrderFieldHint :order="form" field="remarks" /></el-form-item>
                 </div>
                 <el-collapse v-model="projectBasicExpandedSections" class="project-basic-collapse">
@@ -982,6 +986,7 @@
 </template>
 
 <script setup>
+import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.vue'
 import { createUuid } from '@/utils/uuid'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'

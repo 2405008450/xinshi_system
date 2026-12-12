@@ -21,7 +21,18 @@ export const summaryDetailReferencesHelp={
  ],images:[shot('summary-detail-collapsed','总结详情初始状态：内容、查看引用与折叠入口'),shot('summary-detail-expanded','展开后的统一双列信息布局'),shot('summary-detail-short','短内容记录同样使用固定标签宽度'),shot('summary-detail-references','与聊天窗口相同的原消息及引用关系视图')]
 }
 
-export const dec10ChatSummaryHelp=[chatWindowResizeHelp,summaryDetailReferencesHelp]
+export const summaryClassificationHelp={
+ id:'summary-specific-classification',group:'通知与协作',title:'总结如何选用或新增具体分类',
+ steps:[
+  '新增或编辑总结时，点击「类别」右侧的「具体分类」。输入关键词可查找当前账号有权查看的总结中用过的分类。',
+  '相同分类只列一次，括号里列出保存人。选择「客户回访（演示甲、演示乙）」后，只保存「客户回访」，不会把这两人加入通知名单。',
+  '没有合适的分类时，输入新名称，点击下方同名选项，再保存总结。需要重新选择时，点框内的清除按钮。',
+ ],images:[
+  {src:'/help/20261212/summary-classification-list.png',alt:'具体分类下拉列表',caption:'同名分类合并显示，括号内为保存人（演示数据）。'},
+  {src:'/help/20261212/summary-classification-create.png',alt:'输入新分类名称',caption:'点击输入框下方的「供应商交接」确认新分类（演示数据）。'},
+ ],
+}
+export const dec10ChatSummaryHelp=[chatWindowResizeHelp,summaryDetailReferencesHelp,summaryClassificationHelp]
 export function dec10ChatSummaryModuleHelp(path='',title=''){
  return /workbench|chat|resource.*development|总结|会话|沟通/.test(path+' '+title)?dec10ChatSummaryHelp:[]
 }

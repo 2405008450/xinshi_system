@@ -125,6 +125,9 @@
           <el-tag :type="getStatusType(row.status)">{{ getStatusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="情况分析" width="120" fixed="right" align="center">
+        <template #default="{row}"><el-button link type="primary" @click="researchProject={...row,orderNo:row.subOrderNo,sourceFileName:row.subProjectName,researchEntityType:'suborder'}">情况分析</el-button></template>
+      </el-table-column>
       <el-table-column v-if="!deleteMode" label="操作" :width="canWriteProjects ? 116 : 68" fixed="right" align="center">
         <template #default="{ row }">
           <ProjectListRowActions :editable="canWriteProjects" :show-start-request="false"
@@ -236,11 +239,13 @@
     />
     <MotherEditor v-if="motherEditorVisible" editor-only :editor-project-id="projectId" @editor-closed="motherEditorVisible=false;loadData()" />
     <TranslationCustomerFinance ref="customerFinanceEditorRef" editor-only />
+    <TranslationResearchDialog :project="researchProject" :can-write="canWriteProjects" @close="researchProject=null" />
   </el-card>
 </template>
 
 <script setup>
 import { useFilterSession } from '@/composables/useFilterSession'
+import TranslationResearchDialog from './components/TranslationResearchDialog.vue'
 
 
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
@@ -283,6 +288,7 @@ import { parentSplitMessage } from '@/utils/translationSmallCreate'
 import OriginalProjectInformation from './components/OriginalProjectInformation.vue'
 const MotherEditor=defineAsyncComponent(()=>import('./ProjectDetails.vue'))
 const motherEditorVisible=ref(false)
+const researchProject=ref(null)
 const emit=defineEmits(['edit-mother'])
 function editMother(){if(props.embedded)emit('edit-mother');else motherEditorVisible.value=true}
 import TranslatorCompletionPopover from './components/TranslatorCompletionPopover.vue'

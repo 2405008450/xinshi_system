@@ -817,13 +817,16 @@ def _validate_annotation_assignees(db: Session, payload) -> None:
 
 def _sync_nested(db: Session, project: AnnotationProject, payload) -> None:
     _validate_write_references(db, payload)
-    _validate_annotation_assignees(db, payload)
+    update_assignees = 'assignees' in payload.model_fields_set
+    if update_assignees:
+        _validate_annotation_assignees(db, payload)
 
     collections = (
         (project.language_items, payload.language_items, AnnotationProjectLanguageItem, "语种"),
         (project.price_items, payload.price_items, AnnotationProjectPriceItem, "价格"),
-        (project.assignees, payload.assignees, AnnotationProjectAssignee, "人员安排"),
     )
+    if update_assignees:
+        collections += ((project.assignees, payload.assignees, AnnotationProjectAssignee, "人员安排"),)
 
     # 先把现有排序号移到远离正常区间的正数，避免交换顺序时触发项目内 sequence_no 唯一约束。
     for current_rows, _items, _model, _label in collections:

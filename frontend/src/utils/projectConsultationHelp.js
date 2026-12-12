@@ -1,10 +1,14 @@
 export const projectConsultationHelp={
-  id:'project-linked-consultation-dialog',group:'项目与咨询',title:'在项目窗口查看关联咨询',
+  id:'project-linked-consultation-dialog',group:'项目与咨询',title:'咨询建项、红色新客户提示与查看关联咨询',
   steps:[
+    '从新咨询确认建立笔译、口译、标注或招聘项目时，补充说明自动增加红色“新客户”，原有说明继续保留。四类项目均可选择确认建项并发送会话，或同时发送会话和邮件；只建项不会自动发送。',
+    '补充说明随项目概览带入会话，“新客户”保持红字；后续从项目创建／发送会话也会带出。招聘项目已有保存并发送会话及创建／进入会话入口。已有会话再次进入不重复发送概览。此标记表示从新咨询建项，不改变财务统计的新老客户判定。',
     '在笔译、口译、标注或招聘项目窗口点击已关联的EQ咨询编号，在菜单中选择“查看关联咨询”。',
     '关联咨询详情在当前页面的独立弹窗中打开，显示咨询、客户、关联项目和跟进资料；不会跳到新咨询列表，也不会关闭项目窗口。',
     '点击“关闭”返回原项目窗口，继续填写未保存内容。加载失败时可在弹窗内重试；关闭后再次打开会重新读取咨询资料。',
-  ],images:[{src:'/help/20261206/project-linked-consultation-dialog.png',alt:'项目窗口内打开关联咨询详情',caption:'查看关联咨询：详情弹窗覆盖在原项目窗口上，关闭后继续填写项目（演示数据）。'}],
+  ],images:[
+    ...['translation','interpretation','annotation','recruitment'].map((module,index)=>({src:`/help/20261212/consultation-new-customer-${module}.png`,alt:['笔译','口译','标注','招聘'][index]+'咨询建项的红色新客户提示和会话入口',caption:['笔译','口译','标注','招聘'][index]+'建项：补充说明保留红色新客户，底部可选择发送会话（真实组件、演示数据）。'})),
+    {src:'/help/20261206/project-linked-consultation-dialog.png',alt:'项目窗口内打开关联咨询详情',caption:'查看关联咨询：详情弹窗覆盖在原项目窗口上，关闭后继续填写项目（演示数据）。'}],
 }
 export const interpretationEntryCleanupHelp={
   id:'interpretation-entry-fields',group:'项目录入',title:'口译项目：工作内容与需求发布',

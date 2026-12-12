@@ -288,7 +288,7 @@ def append(db,module,project,payload,user):
 
 
 @router.get('/{module}/page')
-def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',manager_basis:Literal['customer','project']='customer',
+def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',manager_basis:Literal['customer','project','either']='customer',
          skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
     from search_matching import keyword_any
     model=source.MODELS[module]
@@ -590,7 +590,7 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
 
 
 @router.get('/{module}/ledger')
-def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',manager_basis:Literal['customer','project']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
+def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
     import interpretation_customer_finance as oral
     from interpretation_models import InterpretationProject
     from sqlalchemy.orm import joinedload,selectinload

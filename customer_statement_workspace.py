@@ -149,7 +149,7 @@ class ProjectCoverageRequest(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
-    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
+    manager_basis:str=Field(default='customer',pattern='^(customer|project|either)$')
 
 
 class HistoricalStatusRequest(BaseModel):
@@ -967,7 +967,7 @@ def read_billing_period(project_id: UUID, month: str = Query(pattern=source.MONT
 
 
 @router.get('/special-invoice-documents')
-def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project']='customer',db=Depends(get_db),user=Depends(read_access)):
+def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
     from statement_invoice_documents import StatementInvoiceRef,read_documents
     from statement_customer_groups import project_query
     from finance_manager_scope import manager_fields
@@ -1724,7 +1724,7 @@ def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine
 
 
 @router.get('/{client_id}/ledger-orders')
-def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,manager_basis:Literal['customer','project']='customer',db=Depends(get_db),user=Depends(read_access)):
+def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
     units,summary=client_ledger_units(db,user,client_id,months,manager_ids,only_mine,manager_basis)
     return dict(items=[{**order,'settlement_label':unit['ledger_label']} for unit in units for order in unit['ledger_orders']],summary=summary)
 

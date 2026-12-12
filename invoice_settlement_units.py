@@ -89,7 +89,7 @@ class UnitWrite(BaseModel):
 def install(router):
     @router.get('/settlement-units/{module}')
     def read(module:Module,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,
-             manager_basis:Literal['customer','project']='customer',client_id:UUID|None=None,
+             manager_basis:Literal['customer','project','either']='customer',client_id:UUID|None=None,
              db=Depends(get_db),user=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write'))):
         units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id))
         attach_request_history(db,module,units)

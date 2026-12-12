@@ -381,7 +381,7 @@
                 <el-input v-model="form.interpreterSpecialRequirements" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="请输入客户要求（选填）" resize="vertical" />
               </el-form-item>
                 <el-form-item label="补充说明" prop="remarks" label-position="top" label-width="auto">
-                <el-input v-model="form.remarks" type="textarea" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="请输入补充说明（选填）" resize="vertical" />
+                <ProjectSupplementInput v-model="form.remarks" :autosize="{ minRows: 3, maxRows: 5 }" placeholder="请输入补充说明（选填）" resize="vertical" />
               </el-form-item>
                 <ProjectCustomerRequirements class="interpretation-requirement-actions" module="interpretation" :project="form" @apply="values => Object.assign(form, values)" />
               </div>
@@ -606,6 +606,7 @@
 </template>
 
 <script setup>
+import ProjectSupplementInput from '@/components/common/ProjectSupplementInput.vue'
 import ProjectSubClientFields from '@/components/common/ProjectSubClientFields.vue'
 import ProjectDateAdjustment from '@/components/common/ProjectDateAdjustment.vue'
 import { useFilterSession } from '@/composables/useFilterSession'

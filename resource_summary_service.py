@@ -9,6 +9,23 @@ from resource_issue_models import DevelopmentIssueAudience as Audience
 CATEGORY_LABELS={'arrangement':'信息同步','request':'提出需求','idea':'想法讨论','decision':'决策批复','execution':'任务执行','problem':'问题/异常','risk':'风险隐患','standard':'规则标准'}
 
 
+def classification_options(db, actor):
+    """仅复用当前账号可见总结的分类；按分类合并填写人，选中只保存分类正文。"""
+    from resource_issue_service import visible_query
+    from resource_issue_models import DevelopmentIssue as Issue
+    from sqlalchemy import func
+    value=func.trim(Issue.summary_data['specific_classification'].as_string())
+    rows=visible_query(db,actor).with_entities(value,Issue.collected_by).filter(
+        value.isnot(None),value!='').distinct().all()
+    people={uid:(name or username or '未知人员') for uid,name,username in db.query(
+        AppUser.id,AppUser.full_name,AppUser.username).filter(AppUser.id.in_({uid for _,uid in rows}))} if rows else {}
+    grouped={}
+    for classification,uid in rows:
+        grouped.setdefault(classification,set()).add(people.get(uid,'未知人员'))
+    return [dict(value=value,label=f"{value}（{'、'.join(sorted(names))}）")
+            for value,names in sorted(grouped.items(),key=lambda item:item[0].casefold())]
+
+
 def write_summary(db,row,value):
     if value is None:return
     if 'view_all' not in value.model_fields_set:

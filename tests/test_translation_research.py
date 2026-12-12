@@ -75,3 +75,34 @@ def test_migration_only_creates_research_table_and_is_repeatable():
         apply_migration(connection);apply_migration(connection)
         assert inspect(connection).get_table_names()==['translation_project_research']
     engine.dispose()
+
+
+def test_suborder_analysis_is_independent_and_uses_child_permissions(environment):
+    from database import get_db
+    from routers.auth import get_current_user
+    from models import TranslationProject, TranslationSubOrder, UserRole, RolePermission
+    from annotation_progress_time import business_now
+    db,(owner,*_)=environment
+    parent=TranslationProject(id=uuid4(),order_no='TP-RESEARCH-PARENT',project_name='母订单')
+    db.add(parent);db.flush()
+    children=[TranslationSubOrder(id=uuid4(),parent_project_id=parent.id,sub_order_no=f'TP-RESEARCH-PARENT.{i+1:03}',sub_project_name='子订单') for i in range(2)]
+    db.add_all(children);db.commit()
+    app=FastAPI();app.include_router(router)
+    app.dependency_overrides[get_db]=lambda:db
+    app.dependency_overrides[get_current_user]=lambda:owner
+    root_path=f'/projects/translation/{parent.id}/research'
+    child_paths=[f'/projects/translation/sub-orders/{child.id}/research' for child in children]
+    with TestClient(app) as client:
+        assert client.get(child_paths[0]).json()['revision']==0
+        assert client.put(child_paths[0],json=dict(rating=9,analysis='子单分析',revision=0)).status_code==403
+        role=db.query(UserRole).filter_by(user_id=owner.id).first()
+        db.add(RolePermission(id=uuid4(),role_id=role.role_id,permission_code='projects:write'));db.commit()
+        assert client.put(root_path,json=dict(rating=7,analysis='母单分析',revision=0)).status_code==200
+        assert client.put(child_paths[0],json=dict(rating=9,analysis='子单分析',revision=0)).status_code==200
+        assert client.get(root_path).json()['analysis']=='母单分析'
+        assert client.get(child_paths[0]).json()['analysis']=='子单分析'
+        assert client.get(child_paths[1]).json()['revision']==0
+        assert client.put(child_paths[0],json=dict(rating=2,analysis='旧版本',revision=0)).status_code==409
+        assert client.get(f'/projects/translation/sub-orders/{uuid4()}/research').status_code==404
+        parent.annotation_migrated_at=business_now();db.commit()
+        assert client.get(child_paths[0]).status_code==404

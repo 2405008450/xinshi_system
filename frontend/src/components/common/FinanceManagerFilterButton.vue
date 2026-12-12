@@ -1,14 +1,17 @@
 <template>
- <el-button :title="label" @click="open">客户经理：{{label}}</el-button>
+ <FinanceManagerControl><el-button :title="label" @click="open">客户经理：{{label}}</el-button></FinanceManagerControl>
  <DraggableFormDialog v-model="managerPickerVisible" title="客户经理筛选" append-to-body class="finance-manager-filter-dialog" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false" @closed="resetManagerDraft">
   <el-radio-group v-model="managerDraftScope" data-auto-draft="off" class="manager-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-  <template v-if="managerDraftScope!=='all'"><el-radio-group v-model="draftBasis" data-auto-draft="off"><el-radio value="customer">按客户主负责人（含非客户主负责人登记的项目）</el-radio><el-radio value="project">仅项目登记经理</el-radio></el-radio-group><p class="manager-help">主表“客户经理/项目登记经理”中的客户经理即客户主负责人。项目登记经理是订单登记的经理，两者可以不同。按客户主负责人筛选时，包含其他经理登记的该客户项目；仅项目登记经理则按订单登记归属筛选。</p></template>
+  <FinanceManagerBasisSelect v-model="draftBasis"/>
   <CustomerDepartmentManagerSelect v-if="managerDraftScope==='name'" v-model="managerDraftIds" :scope-key="scopeKey" data-auto-draft="off" @options="cacheNames"/>
   <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" :disabled="managerDraftScope==='name'&&!managerDraftIds.length" @click="apply">确定</el-button></template>
  </DraggableFormDialog>
 </template>
 <script setup>
 import {computed,ref} from 'vue'
+import FinanceManagerControl from './FinanceManagerControl.vue'
+import FinanceManagerBasisSelect from './FinanceManagerBasisSelect.vue'
+import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import {useManagerFilterDraft} from '@/composables/useManagerFilterDraft'
@@ -17,9 +20,10 @@ const props=defineProps({scopeKey:{type:String,required:true},beforeChange:Funct
 const emit=defineEmits(['change'])
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户',names=ref({}),draftBasis=ref('customer')
 const {managerPickerVisible,managerDraftScope,managerDraftIds,resetManagerDraft,cancelManagerPicker,getManagerSelection}=useManagerFilterDraft(()=>query.value)
-const label=computed(()=>query.value.only_mine?`本人（${selfName}）`:query.value.manager_ids?.length?'指定：'+query.value.manager_ids.map(id=>names.value[id]||'已选人员').join('、'):query.value.client_manager||'不指定人（全部订单）')
+const baseLabel=computed(()=>query.value.only_mine?`本人（${selfName}）`:query.value.manager_ids?.length?'指定：'+query.value.manager_ids.map(id=>names.value[id]||'已选人员').join('、'):query.value.client_manager||'不指定人（全部订单）')
+const label=computed(()=>baseLabel.value+((query.value.only_mine||query.value.manager_ids?.length||query.value.client_manager)?('｜'+financeManagerBasisLabel(query.value.manager_basis)):''))
 function cacheNames(items){names.value={...names.value,...Object.fromEntries(items.map(item=>[item.id,item.name||item.username]))}}
 function open(){resetManagerDraft();draftBasis.value=query.value.manager_basis||'customer';managerPickerVisible.value=true}
-async function apply(){if(props.beforeChange&&await props.beforeChange()===false)return;const {scope,ids}=getManagerSelection();query.value={only_mine:scope==='self',manager_ids:scope==='name'?ids:[],manager_basis:scope==='all'?'customer':draftBasis.value,client_manager:''};managerPickerVisible.value=false;emit('change')}
+async function apply(){if(props.beforeChange&&await props.beforeChange()===false)return;const {scope,ids}=getManagerSelection();query.value={only_mine:scope==='self',manager_ids:scope==='name'?ids:[],manager_basis:draftBasis.value,client_manager:''};managerPickerVisible.value=false;emit('change')}
 </script>
 <style scoped>.manager-choices{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:14px}.manager-help{font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)}</style>

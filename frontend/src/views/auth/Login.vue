@@ -13,8 +13,8 @@
           <div class="logo-icon">
             <el-icon :size="48"><OfficeBuilding /></el-icon>
           </div>
-          <h1 class="system-title">项目管理</h1>
-          <p class="system-subtitle">综合业务项目管理平台</p>
+          <h1 class="system-title"><span>内部管理系统</span> <span>信实翻译公司</span></h1>
+          <p class="system-subtitle">项目 · AI翻译 / CAT · 客户 · 财务 · 资源 · 会话 · 人事 · 技术</p>
         </div>
         <el-card class="login-card" shadow="always">
           <template #header>
@@ -89,8 +89,21 @@
             </el-form-item>
           </AppForm>
         </el-card>
+        <details class="login-subsystems">
+          <summary>内含哪些子系统？</summary>
+          <ul>
+            <li>（多类型）项目管理子系统</li>
+            <li>AI翻译 / CAT翻译子系统 / 平台</li>
+            <li>客户管理子系统</li>
+            <li>财务管理子系统</li>
+            <li>资源管理子系统</li>
+            <li>内部会话子系统</li>
+            <li>人事管理子系统</li>
+            <li>技术开发子系统等</li>
+          </ul>
+        </details>
         <div class="login-footer">
-          <el-text type="info" size="small">© 2026 综合业务项目管理平台 版权所有</el-text>
+          <el-text type="info" size="small">© 2026 信实翻译公司 内部管理系统 版权所有</el-text>
         </div>
       </div>
     </div>
@@ -236,9 +249,8 @@ const handleLogin = async () => {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 100%;
-  min-height: 100%;
-  overflow: hidden;
+  min-height: 100dvh;
+  overflow-x: hidden;
   background: linear-gradient(135deg, var(--color-sidebar-deep) 0%, var(--color-primary) 100%);
 }
 
@@ -291,6 +303,7 @@ const handleLogin = async () => {
   width: 100%;
   max-width: 1200px;
   padding: 40px 20px;
+  box-sizing: border-box;
 }
 
 .login-card-wrapper {
@@ -303,6 +316,8 @@ const handleLogin = async () => {
 .login-logo {
   text-align: center;
   color: #fff;
+  width: 100%;
+  max-width: 700px;
 }
 
 .logo-icon {
@@ -318,17 +333,58 @@ const handleLogin = async () => {
 }
 
 .system-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  column-gap: 0.4em;
   font-size: 36px;
   font-weight: 700;
   margin: 0 0 10px 0;
   letter-spacing: 2px;
 }
 
+.system-title span { white-space: nowrap; }
+.system-title span:last-child { font-size: 28px; font-weight: 500; margin-top: 8px; }
+
 .system-subtitle {
-  font-size: 16px;
+  font-size: 13px;
   margin: 0;
-  opacity: 0.9;
-  font-weight: 300;
+  color: #d4deec;
+  line-height: 1.9;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.login-subsystems {
+  width: 100%;
+  max-width: 620px;
+  color: #d4deec;
+  font-size: 13px;
+  line-height: 1.9;
+}
+
+.login-subsystems summary {
+  width: fit-content;
+  margin: 0 auto;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.login-subsystems summary:focus-visible {
+  outline: 2px solid #d4deec;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.login-subsystems ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 24px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
 }
 
 .login-card {
@@ -453,6 +509,8 @@ const handleLogin = async () => {
 }
 
 @media (max-width: 768px) {
+  .login-subsystems { max-width: 420px; }
+  .login-subsystems ul { grid-template-columns: 1fr; }
   .login-card {
     max-width: 100%;
   }
@@ -460,6 +518,7 @@ const handleLogin = async () => {
   .system-title {
     font-size: 28px;
   }
+  .system-title span:last-child { font-size: 20px; }
 
   .login-content {
     padding: 24px 16px;

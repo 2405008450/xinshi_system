@@ -14,6 +14,23 @@ def issue(db, owner, **summary):
     return row
 
 
+def test_classification_options_merge_authors_and_preserve_visibility(environment,monkeypatch):
+    db,(owner,member,other)=environment
+    import resource_issue_service as service
+    from resource_summary_service import classification_options
+    monkeypatch.setattr(service,'can_delegate',lambda db,u:False)
+    owner.full_name='填写人甲';member.full_name='填写人乙'
+    issue(db,owner,view_all=True,specific_classification=' 技术开拓 ')
+    issue(db,owner,view_all=True,specific_classification='技术开拓')
+    issue(db,member,view_all=True,specific_classification='技术开拓')
+    issue(db,owner,view_all=False,specific_classification='私密分类')
+    issue(db,owner,view_all=True,specific_classification='  ')
+    issue(db,owner,view_all=True)
+    db.flush()
+    assert classification_options(db,other)==[dict(value='技术开拓',label='技术开拓（'+'、'.join(sorted(['填写人甲','填写人乙']))+'）')]
+    assert {item['value'] for item in classification_options(db,owner)}=={'技术开拓','私密分类'}
+
+
 def test_all_selected_departments_legacy_and_management(environment,monkeypatch):
     db,(owner,member,other)=environment
     import resource_issue_service as service

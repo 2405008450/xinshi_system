@@ -3,3 +3,15 @@
 .ledger-compact-dialog>.el-dialog__header .app-window-header-meta{margin-top:4px}
 .ledger-compact-dialog>.el-dialog__body>.el-tabs>.el-tabs__header,
 .ledger-compact-dialog>.el-dialog__body>div>.el-tabs>.el-tabs__header{margin-bottom:8px}
+
+/* 四类查账窗口：统计与分页共用一行，将表格下方留白压缩到约原来的 2/3。 */
+.el-dialog.draggable-form-dialog.ledger-compact-dialog{padding-bottom:4px}
+.el-dialog.draggable-form-dialog.ledger-compact-dialog>.el-dialog__body{padding-bottom:2px}
+.el-dialog.draggable-form-dialog.ledger-compact-dialog>.el-dialog__footer{padding-top:4px;padding-bottom:0}
+.el-dialog.ledger-compact-dialog .ledger-audit-summary{margin:4px 0 0}
+.ledger-results-footer{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:4px 12px;padding-top:2px}
+.ledger-results-footer>.ledger-audit-summary[open]{flex-basis:100%}
+.ledger-compact-dialog .ledger-results-footer>.el-pagination{margin-top:0;margin-left:auto}
+@media(max-width:640px){.ledger-results-footer>.el-pagination{max-width:100%;flex-wrap:wrap}}
+
+.el-dialog.ledger-compact-dialog .ledger-results-footer>.ledger-audit-summary{margin:0}

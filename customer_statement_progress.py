@@ -37,7 +37,7 @@ class ProgressWrite(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
-    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
+    manager_basis:str=Field(default='customer',pattern='^(customer|project|either)$')
 
 def ready(db):return inspect(db.connection()).has_table(StatementProgress.__tablename__)
 

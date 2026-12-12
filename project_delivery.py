@@ -144,6 +144,8 @@ def send_annotation(db, actor, project, request_key, subject, body, audience, me
         mention_all='all' in audience and mention_override is None,
         mentioned_user_ids=[eligible[value] for value in sorted(targets) if value in eligible and eligible[value] != actor.id],
     )
+    from consultation_project_supplement import new_customer_document
+    payload.content_json = new_customer_document(payload.content)
     chat.send_message(db, project.id, actor, payload, max_mentions=2000)
     return {'room_id': str(project.id), 'project_type': 'annotation', 'sent': True}
 
@@ -222,6 +224,9 @@ def send(db,actor,module,project_id,request_key,*,emergency=False,mail_id=None,a
         body=link_interpreter_names(db,project,body)
     message=DiscussionMessage(room_id=room_id,sender_id=actor.id,sender_name=actor.full_name or actor.username,client_message_id=request_key,content=mark_automatic(subject+'\n\n'+body))
     db.add(message);db.flush()
+    from consultation_project_supplement import new_customer_document
+    from chat_text_format import save_format
+    save_format(db, message.id, new_customer_document(message.content))
     if module=='interpretation':
         from interpretation_settings import mention_ids
         target_ids=mention_ids(db,members)

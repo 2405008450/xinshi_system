@@ -23,7 +23,7 @@ class MergedProjects(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
-    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
+    manager_basis:str=Field(default='customer',pattern='^(customer|project|either)$')
 
 def prepare(db,user,data,*,group_directions=True):
     from statement_project_preview import build

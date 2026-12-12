@@ -2157,7 +2157,13 @@ def _apply_translation_project_filters(
 
     from project_client_manager import manager_name_expression
     for field, descriptor in field_filters.items():
-        if field == 'finance_primary_scope':
+        if field == 'finance_manager_either':
+            from client_primary_managers import scope_condition
+            from project_client_manager import manager_ids_expression
+            value=descriptor['value'];registered=value['project']
+            query=query.filter(or_(scope_condition(TranslationProject,value['scope']),
+                manager_ids_expression('translation',TranslationProject.id,[UUID(item) for item in registered['ids']],registered['names'],Client.client_manager)))
+        elif field == 'finance_primary_scope':
             from client_primary_managers import scope_condition
             query=query.filter(scope_condition(TranslationProject,descriptor['value']))
         elif field == 'finance_manager_ids':

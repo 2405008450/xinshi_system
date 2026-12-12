@@ -450,7 +450,7 @@ def merged_settlement(target:UUID,db=Depends(get_db),user=Depends(get_current_us
 
 
 @router.get('/page')
-def page(manager_basis:Literal['customer','project']='customer',keyword: str = '', client_id: UUID | None = None, only_mine: bool = True, client_manager: str = '', skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(get_current_user),
+def page(manager_basis:Literal['customer','project','either']='customer',keyword: str = '', client_id: UUID | None = None, only_mine: bool = True, client_manager: str = '', skip: int = Query(0, ge=0), limit: int = Query(10, ge=1, le=100), db=Depends(get_db), user=Depends(get_current_user),
          month: str | None = None, pricing_mode: Literal['time', 'fixed'] | None = None,
          payment_method: Literal['individual', 'monthly', 'sub_client', 'special'] | None = None,
          payment_status: Literal['unrecorded', 'deposit', 'partial', 'full'] | None = None,

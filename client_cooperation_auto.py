@@ -1,6 +1,6 @@
-"""已确认笔译项目自动产生客户合作关系；读历史数据时不批量回写。"""
+"""确认笔译维护合作状态；客户显示跨四类项目的首次来稿时间，读取不回写历史。"""
 from uuid import uuid4
-from sqlalchemy import Column, DateTime, ForeignKey, Uuid, case, event, exists, func, inspect, or_, select
+from sqlalchemy import Column, DateTime, ForeignKey, Uuid, case, event, exists, func, inspect, or_, select, union_all
 from sqlalchemy.orm import Session, aliased, relationship
 from models import Base, Client, SubClient, TranslationProject, TranslationSubOrder
 from annotation_progress_time import business_now, business_datetime
@@ -20,13 +20,36 @@ class ClientProjectConfirmation(Base):
     project=relationship(TranslationProject)
 
 
+def first_project_received(model=Client):
+    from interpretation_models import InterpretationProject
+    from annotation_models import AnnotationProject
+    from recruitment_models import RecruitmentProject
+    dates = []
+    for project_model, field in ((TranslationProject, 'customer_reception_time'),
+                                 (InterpretationProject, 'customer_consultation_time'),
+                                 (AnnotationProject, 'customer_consultation_time'),
+                                 (RecruitmentProject, 'customer_consultation_time')):
+        project = aliased(project_model)
+        sub = aliased(SubClient)
+        owner = project.sub_client_id == model.id if model is SubClient else or_(
+            project.client_id == model.id, project.sub_client_id.in_(select(sub.id).where(sub.parent_client_id == model.id)))
+        conditions = [owner, getattr(project, field).is_not(None)]
+        if project_model is TranslationProject:
+            conditions.append(project.annotation_migrated_at.is_(None))
+        if project_model is AnnotationProject:
+            conditions.append(project.parent_project_id.is_(None))
+        dates.append(select(getattr(project, field).label('received_at')).where(*conditions).correlate(model))
+    received = union_all(*dates).subquery()
+    return select(func.min(received.c.received_at)).scalar_subquery()
+
+
 def expressions(model=Client):
     root=aliased(TranslationProject);sub=aliased(SubClient)
     confirmed=or_(root.project_status.in_(CONFIRMED_STATUSES),exists(select(ClientProjectConfirmation.project_id).where(ClientProjectConfirmation.project_id==root.id)),exists(select(TranslationSubOrder.id).where(TranslationSubOrder.parent_project_id==root.id,TranslationSubOrder.status.in_(CONFIRMED_STATUSES))))
     owner=root.sub_client_id==model.id if model is SubClient else or_(root.client_id==model.id,root.sub_client_id.in_(select(sub.id).where(sub.parent_client_id==model.id)))
     eligible=exists(select(root.id).where(owner,confirmed)).correlate(model)
-    first=select(func.min(root.customer_reception_time)).where(owner,confirmed).correlate(model).scalar_subquery()
-    return case((eligible,'active'),else_=func.coalesce(model.client_status,'pending')),case((eligible,first),else_=model.cooperation_start_date)
+    # Cooperation status still requires confirmation; the displayed first receipt does not.
+    return case((eligible,'active'),else_=func.coalesce(model.client_status,'pending')), first_project_received(model)
 
 
 def attach_clients(db,clients=(),sub_clients=()):

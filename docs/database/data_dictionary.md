@@ -3672,6 +3672,7 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 - 新表 `translation_project_research`：`project_id UUID` 主键，对应笔译母订单；`rating INTEGER NOT NULL` 为1—10分（数据库约束）；`analysis TEXT NOT NULL` 为情况分析；`revision INTEGER NOT NULL` 为乐观并发版本；`updated_by UUID NOT NULL` 为最后修改人；`updated_at TIMESTAMPTZ NOT NULL` 为UTC+8操作时刻。情况分析与原项目业务字段分别保存，不修改原项目表结构。
 - `GET/PUT /projects/translation/{project_id}/research` 复用项目读写权限；保存必传当前版本，版本冲突返回409，禁止旧编辑内容覆盖他人修改。正文上限50000字，评分只接受1—10整数。
+- 子订单入口：`GET/PUT /projects/translation/sub-orders/{order_id}/research`。沿用同表的 `project_id` UUID 主键作为订单实体ID（兼容字段名），母订单与每个子订单分别保存，不复制或覆盖上级分析；无结构变更。子订单读写均核验其存在且母订单未迁出笔译，写入锁定当前子订单并校验版本。列表展开区有独立序号与情况分析列，子订单管理页读写同一份记录。
 - 列表、总数和导出通过 `field_filters.non_zh_en_research={op:"eq",value:true}` 采用同一服务端条件：母订单或其子订单任一有效方向为非中英互译即纳入；中英各地区变体、双向互译均排除，空方向及历史校对标记不纳入。混合方向项目保留全部原始方向供研究，不截断分页后再过滤。
 - `tools/apply_translation_research_migration.py` 仅创建本新表和评分约束，可重复执行；不修改旧表、历史数据或启用启动自动迁移。
 
@@ -3691,3 +3692,16 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - 最多20个时段，结束晚于开始，时段之间、与已登记请假/调休不重叠，不含有效工作时段时拒绝。修订替换同一来源，移除时删除本报告拥有的请假记录；已由行政处理的来源不得通过报告修订绕过。1.2—1.5小时为界面说明，不是硬性最小时长。
 - 正式确认报告的 dinner 必填；历史未记录仍保留未记录，不修改历史。工作报告界面、统计与导出统一使用“休息时间”；数据库字段/API的idle_minutes等技术键保持兼容。
 - `tools/apply_work_report_time_leave_migration.py` 为可重复执行的新表初始化入口，只创建上述新表、索引及约束；启动自动结构迁移继续关闭。
+
+### 客户列表开始合作时间的显示口径（2026-12-12）
+
+- 字段名和接口键 `cooperation_start_date` 保留。`_auto_cooperation_start_date` 改为跨四类项目最早的有效客户来稿／需求时间：笔译 `customer_reception_time`，口译、标注、招聘 `customer_consultation_time`。母客户包含直属及其子客户项目，子客户仅取自身。标注子订单及已迁移为标注的笔译源记录不重复纳入。
+- 时间读取不以确认状态为前提；客户合作状态仍沿用原确认逻辑，两者独立。无有效项目时间返回空，不使用客户登记时间、订单号日期、项目创建时间或历史人工默认值代替。列表、详情、子客户及日期筛选共用相同计算表达式，业务时区 UTC+8。
+- 编辑窗口显示为自动只读字段，不回写其派生值；无首次时间不阻断新增子客户保存。该改动仅修改查询及显示逻辑，不进行既有数据迁移或维护性回填。
+
+### 母客户汇入负责人排除设置（2026-12-12）
+
+- 新表 `client_primary_manager_rollup_override`：`client_id UUID` 主键及级联外键到 `client.id`；`excluded_keys JSON` 非空数组，保存母客户不再汇入的负责人key；`updated_by UUID`、`updated_at TIMESTAMPTZ` 保存操作账号与UTC+8时间。只创建新表，既有人工名单及历史记录不维护性回填。
+- 母客户「调整主负责人」预选全部有效人员，包括子客户汇入者；提交 `expected_primary_keys` 校验用户打开时有效名单是否已变化，沿用母客户revision行锁。保存人工名单时，将子客户主负责人中未选中的key写入排除设置；手工重新选回时移除排除key。排除仅阻止母客户汇入，不更改子客户直属名单或项目登记经理；相同人从其他子客户再次汇入仍被该母客户排除。
+- 此前排除保留，新增的其他子客户负责人仍按默认规则汇入。母客户恢复自动统计时清除排除设置并恢复默认统计、子客户自动汇入；在原主负责人变更历史中保留调整前后名单、原因、账号与时间。子客户本身的交接仍需在子客户办理。
+- 初始化脚本 `tools/apply_client_primary_manager_rollup_migration.py` 只幂等创建新表，校验主机/路径/虚拟环境/Git/数据库目标，服务自动迁移保持关闭。

@@ -47,6 +47,54 @@ def test_adjust_multiple_is_independent_from_projects_and_child_rollup(environme
     with pytest.raises(HTTPException) as exc:service.save(db,'client',client.id,service.Change(revision=0,action='adjust',manager_ids=[c.id],reason='旧页面'),a)
     assert exc.value.status_code==409
 
+
+def test_adjust_can_remove_rollup_without_changing_child_or_project_and_auto_restores(environment):
+    db,users=environment;client,sub,rows=seed(db,users);a,b,c=users
+    initial=service.summary(db,'client',client.id)
+    result=service.save(db,'client',client.id,service.Change(revision=0,action='adjust',
+        manager_ids=[a.id],expected_primary_keys=[person['key'] for person in initial['primaries']],reason='从母客户移除子客户汇入人员'),a)
+    db.commit()
+    assert {p['id'] for p in result['primaries']}=={str(a.id)}
+    assert service.summary(db,'sub_client',sub.id)['primaries'][0]['id']==str(b.id)
+    assert rows[('recruitment',0)].client_manager_id==b.id
+    assert service.summary(db,'client',client.id)['primaries']==result['primaries']
+    assert db.get(service.ClientPrimaryManagerRollupOverride,client.id).excluded_keys==[str(b.id)]
+    history=db.query(service.ClientPrimaryManagerChange).one()
+    assert {p['id'] for p in history.previous_managers}=={str(a.id),str(b.id)}
+    assert {p['id'] for p in history.new_managers}=={str(a.id)}
+    assert history.reason=='从母客户移除子客户汇入人员'
+    assert service.financial_query(db,db.query(TranslationProject),TranslationProject,b,only_mine=True).count()==0
+    assert service.financial_query(db,db.query(RecruitmentProject),RecruitmentProject,b,only_mine=True).count()==1
+    result=service.save(db,'client',client.id,service.Change(revision=1,action='adjust',manager_ids=[a.id,b.id],
+        expected_primary_keys=[str(a.id)],reason='重新选回'),a);db.commit()
+    assert {p['id'] for p in result['primaries']}=={str(a.id),str(b.id)}
+    assert db.get(service.ClientPrimaryManagerRollupOverride,client.id).excluded_keys==[]
+    service.save(db,'client',client.id,service.Change(revision=2,action='adjust',manager_ids=[a.id],
+        expected_primary_keys=[str(a.id),str(b.id)],reason='再次移除'),a);db.commit()
+    result=service.save(db,'client',client.id,service.Change(revision=3,action='auto',expected_primary_keys=[str(a.id)],reason='恢复自动汇入'),a);db.commit()
+    assert {p['id'] for p in result['primaries']}=={str(a.id),str(b.id)}
+    assert db.get(service.ClientPrimaryManagerRollupOverride,client.id) is None
+
+
+def test_adjust_rejects_stale_child_rollup_roster(environment):
+    db,users=environment;client,sub,rows=seed(db,users);a,b,c=users
+    service.save(db,'sub_client',sub.id,service.Change(revision=0,action='adjust',manager_ids=[c.id],reason='子客户负责人变化'),a);db.commit()
+    with pytest.raises(HTTPException) as exc:
+        service.save(db,'client',client.id,service.Change(revision=0,action='adjust',manager_ids=[a.id],
+            expected_primary_keys=[str(a.id),str(b.id)],reason='过期界面'),a)
+    assert exc.value.status_code==409
+    assert db.get(service.ClientPrimaryManagerRollupOverride,client.id) is None
+
+
+def test_rollup_migration_creates_only_new_table():
+    from sqlalchemy import create_engine,inspect
+    from tools.apply_client_primary_manager_rollup_migration import apply_migration
+    engine=create_engine('sqlite://')
+    with engine.begin() as connection:
+        apply_migration(connection);apply_migration(connection)
+        assert inspect(connection).get_table_names()==['client_primary_manager_rollup_override']
+    engine.dispose()
+
 def test_handover_selected_unfinished_projects_and_update_parent_rollup(environment):
     db,users=environment;client,sub,rows=seed(db,users);a,b,c=users
     target=rows[('recruitment',0)]

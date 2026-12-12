@@ -1,6 +1,6 @@
 <template>
   <DraggableFormDialog :model-value="modelValue" class="business-finance-ledger ledger-compact-dialog" width="min(1450px, calc(100vw - 32px))" top="4vh" append-to-body @update:model-value="emit('update:modelValue',$event)">
-    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="label+'查账追账'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><FinanceManagerFilterButton v-model="managerSelection" :scope-key="module+'.audit'" @change="load"/><FinanceWindowManagers :rows="rows"/></template></DialogFieldSearchHeader></template>
+    <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="label+'查账追账'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions><FinanceManagerFilterButton v-model="managerSelection" :scope-key="module+'.audit'" @change="load"/><FinanceWindowManagers hide-owner :rows="rows"/></template></DialogFieldSearchHeader></template>
     <div ref="body" v-loading="loading"><el-alert v-if="error" type="error" :title="error" :closable="false" />
       <el-tabs v-model="tab"><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
       <FinanceProcessQuery v-if="tab==='process'" :module="module" :query="{...query,...managerSelection}" @price="emit('price',$event)" @statement="openLedgerStatement"/><template v-else>

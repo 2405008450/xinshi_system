@@ -494,6 +494,10 @@ def lookup_language_reserves(db: Session, language_ids: Iterable[UUID]) -> list[
             "non_deduplicated": True,
             "match_type": match_type,
         })
+    from annotation_language_evidence import lookup_evidence
+    for result in results:
+        language=by_id.get(result['language_id'])
+        result['transcription_evaluation']=lookup_evidence(language) if language else {'matched':False,'unavailable':False}
     return results
 
 

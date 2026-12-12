@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import Column, String, Integer, Uuid, DateTime, JSON, UniqueConstraint, Index, CheckConstraint, case, func, select, or_, inspect
+from sqlalchemy import Column, String, Integer, Uuid, DateTime, JSON, ForeignKey, UniqueConstraint, Index, CheckConstraint, case, func, select, or_, inspect
 from models import Base, AppUser, Client, SubClient, TranslationProject
 from annotation_models import AnnotationProject
 from interpretation_models import InterpretationProject
@@ -37,7 +37,17 @@ class ClientPrimaryManagerChange(Base):
     projects=Column(JSON,nullable=False,default=list)
     changed_at=Column(DateTime(timezone=True),nullable=False,default=business_now)
 
+class ClientPrimaryManagerRollupOverride(Base):
+    __tablename__='client_primary_manager_rollup_override'
+    client_id=Column(Uuid,ForeignKey('client.id',ondelete='CASCADE'),primary_key=True)
+    excluded_keys=Column(JSON,nullable=False,default=list)
+    updated_by=Column(Uuid,nullable=False)
+    updated_at=Column(DateTime(timezone=True),nullable=False,default=business_now)
+
+
 def ready(db):return inspect(db.connection()).has_table(ClientPrimaryManagerChange.__tablename__)
+
+def rollup_ready(db):return inspect(db.connection()).has_table(ClientPrimaryManagerRollupOverride.__tablename__)
 
 def owner(db,kind,uid,lock=False):
     model=Client if kind=='client' else SubClient
@@ -114,6 +124,11 @@ def responsibility_states(db,client_ids=None):
     scopes=set(groups)|set(changes)|{('sub_client',str(child.id)) for child in subs}|{('client',str(child.parent_client_id)) for child in subs}
     if client_ids:scopes.update(('client',str(uid)) for uid in client_ids)
     values={scope:state(*scope,groups,missing,changes) for scope in scopes}
+    exclusions={}
+    if rollup_ready(db):
+        query=db.query(ClientPrimaryManagerRollupOverride)
+        if client_ids is not None:query=query.filter(ClientPrimaryManagerRollupOverride.client_id.in_(client_ids))
+        exclusions={str(row.client_id):set(row.excluded_keys or []) for row in query}
     labels={str(person.id):person.full_name or person.username for person in people}
     for value in values.values():
         for person in value['primaries']:
@@ -122,6 +137,7 @@ def responsibility_states(db,client_ids=None):
         parent=values[('client',str(child.parent_client_id))]
         merged={item['key']:dict(item) for item in parent['primaries']}
         for item in values[('sub_client',str(child.id))]['primaries']:
+            if item['key'] in exclusions.get(str(child.parent_client_id),set()):continue
             value=merged.setdefault(item['key'],dict(item));value.setdefault('sub_clients',[]).append(child.client_short_name or child.client_name or str(child.id))
         parent['primaries']=list(merged.values());parent['primary']=parent['primaries'][0] if parent['primaries'] else None
     return values,people,names
@@ -164,12 +180,15 @@ class Change(BaseModel):
     source_key:str|None=Field(default=None,max_length=300)
     reason:str=Field(min_length=1,max_length=500)
     projects:list[ProjectRef]=Field(default_factory=list,max_length=5000)
+    expected_primary_keys:list[str]|None=Field(default=None,max_length=500)
 
 def save(db,kind,uid,data,user):
     if not ready(db):raise HTTPException(503,'主负责客户经理存储尚未初始化')
     entity=owner(db,kind,uid,lock=True)
     before=summary(db,kind,uid)
     if before['revision']!=data.revision:raise HTTPException(409,'主负责人已被修改，请重新加载')
+    if data.expected_primary_keys is not None and set(data.expected_primary_keys)!={item['key'] for item in before['primaries']}:
+        raise HTTPException(409,'客户或子客户汇入的主负责人已变化，请重新加载后调整')
     if not data.reason.strip():raise HTTPException(422,'请填写调整或交接原因')
     manager=db.get(AppUser,data.manager_id) if data.manager_id else None
     if data.action=='handover' and (not manager or not manager.is_active or manager.is_deleted):raise HTTPException(422,'请选择启用的客户经理')
@@ -183,10 +202,26 @@ def save(db,kind,uid,data,user):
         targets=db.query(AppUser).filter(AppUser.id.in_(ids),AppUser.is_active.is_(True),AppUser.is_deleted.is_(False)).all()
         if not ids or len(targets)!=len(ids):raise HTTPException(422,'请选择启用的客户经理')
         new_managers=[dict(key=str(person.id),id=str(person.id),name=person.full_name or person.username) for person in sorted(targets,key=lambda row:(row.full_name or row.username,str(row.id)))]
+        if kind=='client' and data.expected_primary_keys is not None:
+            if not rollup_ready(db):raise HTTPException(503,'主负责人汇入调整存储尚未初始化')
+            selected={str(person.id) for person in targets}
+            imported={person['key'] for child in before['children'] for person in child['primaries']}
+            override=db.get(ClientPrimaryManagerRollupOverride,uid)
+            excluded=(set(override.excluded_keys or []) if override else set()) | (imported-selected)
+            excluded-=selected
+            if override is None:
+                override=ClientPrimaryManagerRollupOverride(client_id=uid)
+                db.add(override)
+            override.excluded_keys=sorted(excluded)
+            override.updated_by=user.id;override.updated_at=business_now()
     elif data.action=='handover':
         new_managers=[dict(key=item['key'],id=item['id'],name=item['name']) for item in before['base_primaries'] if item['key']!=data.source_key]
         if str(manager.id) not in {item['key'] for item in new_managers}:new_managers.append(dict(key=str(manager.id),id=str(manager.id),name=manager.full_name or manager.username))
-    else:new_managers=[]
+    else:
+        new_managers=[]
+        if kind=='client' and rollup_ready(db):
+            override=db.get(ClientPrimaryManagerRollupOverride,uid)
+            if override:db.delete(override)
     requested={(item.module,str(item.id)) for item in data.projects}
     allowed={(item['module'],item['id']):item for item in projects(db,kind,uid)} if requested else {}
     snapshots=[]
@@ -232,24 +267,32 @@ def scope_condition(model,scope):
     children=select(SubClient.id).where(SubClient.parent_client_id.in_([UUID(uid) for uid in scope['client']]))
     return or_(model.client_id.in_([UUID(uid) for uid in scope['client']]),model.sub_client_id.in_(children),model.sub_client_id.in_([UUID(uid) for uid in scope['sub_client']]))
 
+def project_manager_condition(db,model,user,manager_ids=None,only_mine=False,client_manager=None):
+    ids=list(manager_ids) if isinstance(manager_ids,list) else []
+    if only_mine and not ids:ids=[user.id]
+    if ids:
+        if hasattr(model,'client_manager_id'):return model.client_manager_id.in_(ids)
+        from project_client_manager import manager_ids_expression
+        return manager_ids_expression('interpretation',model.id,ids,[],'')
+    if not (client_manager or '').strip():return None
+    from search_matching import keyword_any
+    if hasattr(model,'client_manager_id'):
+        from models import AppUser
+        people=select(AppUser.id).where(keyword_any([AppUser.full_name,AppUser.username],client_manager))
+        return model.client_manager_id.in_(people)
+    from project_client_manager import manager_name_expression
+    return keyword_any([manager_name_expression('interpretation',model.id,'')],client_manager)
+
+
 def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):
-    if manager_basis=='project':
-        ids=list(manager_ids) if isinstance(manager_ids,list) else []
-        if only_mine and not ids:ids=[user.id]
-        if ids:
-            if hasattr(model,'client_manager_id'):return query.filter(model.client_manager_id.in_(ids))
-            from project_client_manager import manager_ids_expression
-            return query.filter(manager_ids_expression('interpretation',model.id,ids,[],''))
-        if not (client_manager or '').strip():return query
-        from search_matching import keyword_any
-        if hasattr(model,'client_manager_id'):
-            from models import AppUser
-            people=select(AppUser.id).where(keyword_any([AppUser.full_name,AppUser.username],client_manager))
-            return query.filter(model.client_manager_id.in_(people))
-        from project_client_manager import manager_name_expression
-        return query.filter(keyword_any([manager_name_expression('interpretation',model.id,'')],client_manager))
+    registered=project_manager_condition(db,model,user,manager_ids,only_mine,client_manager) if manager_basis in ('project','either') else None
+    if manager_basis=='project':return query.filter(registered) if registered is not None else query
     scope=owned_scopes(db,user,manager_ids,only_mine,client_manager)
-    return query.filter(scope_condition(model,scope)) if scope is not None else query
+    if scope is None:return query
+    condition=scope_condition(model,scope)
+    if manager_basis=='either' and registered is not None:condition=or_(condition,registered)
+    return query.filter(condition)
+
 
 def attach_finance_manager_roles(db,rows):
     """批量附加客户主负责人；项目登记经理仍保留原字段。"""

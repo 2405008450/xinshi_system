@@ -22,7 +22,7 @@ class CustomerGroupMove(BaseModel):
     manager_ids:list[UUID]=Field(default_factory=list,max_length=2000)
     only_mine:bool=False
     client_manager:str|None=None
-    manager_basis:str=Field(default='customer',pattern='^(customer|project)$')
+    manager_basis:str=Field(default='customer',pattern='^(customer|project|either)$')
     settlement_scope:documents.StatementScope|None=None
 
 
