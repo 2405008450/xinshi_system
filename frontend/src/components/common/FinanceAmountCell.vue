@@ -12,11 +12,29 @@
 <script setup>
 import {computed,watch} from 'vue'
 import ReadonlyField from './ReadonlyField.vue'
+import {normalizeBillingBasis,resolveAutoFinanceBasis,singleFilledFinanceBasis} from '@/utils/financeAmountBasis'
 const props=defineProps({excl:[Object,String,Number],incl:[Object,String,Number],project:[Object,String,Number],tabs:Boolean,projectFollowsBasis:Boolean,billingBasis:String,resetKey:[String,Number,Boolean,Object]})
 const currencyLabel=computed(()=>{const codes=[...new Set([props.excl,props.incl].flatMap(value=>value&&typeof value==='object'?Object.keys(value):[]))];return codes.length===1?' '+codes[0]:''})
 const basis=defineModel('basis',{type:String,default:'excl'})
-const billingBasisValue=computed(()=>['incl','incl_tax'].includes(props.billingBasis)?'incl':['excl','excl_tax'].includes(props.billingBasis)?'excl':null)
-watch(()=>[billingBasisValue.value,props.resetKey],()=>{if(billingBasisValue.value)basis.value=billingBasisValue.value},{immediate:true})
+const billingBasisValue=computed(()=>normalizeBillingBasis(props.billingBasis))
+const singleBasis=computed(()=>singleFilledFinanceBasis(props.excl,props.incl))
+watch(
+  ()=>[billingBasisValue.value,singleBasis.value,props.resetKey],
+  ([nextBilling,nextSingle,nextReset],prev)=>{
+    const initial=!prev
+    const [prevBilling,prevSingle,prevReset]=prev||[null,null,undefined]
+    const nextBasis=resolveAutoFinanceBasis({
+      billingBasis:nextBilling,
+      excl:props.excl,
+      incl:props.incl,
+      prevSingleBasis:prevSingle,
+      resetChanged:initial||nextReset!==prevReset,
+      billingBasisChanged:!initial&&nextBilling!==prevBilling,
+    })
+    if(nextBasis)basis.value=nextBasis
+  },
+  {immediate:true},
+)
 function money(value){if(value==null||value==='')return '待计算';if(typeof value!=='object')return String(value);return Object.entries(value).filter(([,v])=>v!=null&&v!=='').map(([c,v])=>c+' '+Number(v).toFixed(2)).join('；')||'待计算'}
 </script>
 <style scoped>.finance-unified-amount{display:grid;gap:8px;min-width:0}.finance-project-amount{font-size:12px;line-height:1.6;overflow-wrap:anywhere}.finance-total-basis-tabs :deep(.el-tabs__header){margin-bottom:8px}.finance-total-basis-tabs :deep(.el-tabs__content){display:none}.finance-unified-amount--tabs :deep(.currency-totals),.finance-unified-amount--tabs :deep(.finance-settlement-grid){grid-template-columns:minmax(0,1fr)}.finance-unified-amount--tabs :deep(.finance-total-heading){display:none}</style>

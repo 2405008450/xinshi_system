@@ -78,6 +78,33 @@ def main():
                     page.goto(origin + '/report-qa.html')
                     frame = page.frame_locator('iframe')
                     frame.locator('#bestChart svg').wait_for()
+                    assert frame.locator('h1').count() == 1
+                    compare = frame.locator('#compareToggle')
+                    compare.click()
+                    assert frame.locator('#compareRows button').count() == 31
+                    scores = frame.locator('#compareRows').inner_text()
+                    for value in ('92.34%', '99.17%', '90.94%', '97.46%', '73.63%', '60.85%', '待复听'):
+                        assert value in scores
+                    frame.locator('#compareFocus').check()
+                    assert frame.locator('#compareRows button').count() == 12
+                    frame.locator('#compareSource').select_option('public')
+                    assert frame.locator('#compareRows button').count() == 10
+                    frame.locator('#compareFocus').uncheck()
+                    assert frame.locator('#compareRows button').count() == 62
+                    compare.click()
+                    assert not frame.locator('#comparisonPanel').is_visible()
+                    frame.locator('#chartSearch').fill('es_419')
+                    assert '92.34%' in frame.locator('#bestChart').inner_text()
+                    frame.locator('#mode').select_option('adj')
+                    assert '99.17%' in frame.locator('#bestChart').inner_text()
+                    frame.locator('#metric').select_option('1')
+                    frame.locator('#chartSearch').fill('fil_ph')
+                    assert '60.85%' in frame.locator('#bestChart').inner_text()
+                    frame.locator('[data-chart-code="fil_ph"]').click()
+                    assert '待复听' in frame.locator('#paired').inner_text()
+                    frame.locator('#chartSearch').fill('')
+                    frame.locator('#mode').select_option('raw')
+                    frame.locator('#metric').select_option('0')
                     assert frame.locator('#languages tr').count() > 1
                     toggle = frame.locator('#sourcePathsToggle')
                     toggle.click()

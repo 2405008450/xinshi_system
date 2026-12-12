@@ -48,13 +48,16 @@
         <span class="chat-workspace__user-avatar" title="我的沟通">{{ chatAvatarText(currentUserName) }}</span>
         <button v-if="developmentNotesAllowed && !chatHidden.isHidden('development-notes')" type="button" aria-label="开发笔记" title="开发笔记（仅赵震锋、黄运坚）" @click="developmentNotesVisible=true"><el-icon><EditPen /></el-icon><small>开发笔记</small></button>
         <button v-if="!chatHidden.isHidden('attendance')" type="button" class="chat-workspace__attendance-button" title="排班与考勤" aria-label="排班与考勤" @click="attendanceVisible=true"><el-icon><Calendar /></el-icon><small>排班与考勤</small></button>
-        <button v-for="item in visiblePanes" :key="item.key" type="button" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
-          <el-badge :value="item.key === 'meetings' ? meetingAttentionCount : item.key === 'notifications' ? notificationBadgeTotal : messageBadgeTotal" :max="99" :hidden="item.key === 'meetings' ? !meetingAttentionCount : item.key === 'notifications' ? !notificationBadgeTotal : item.key !== 'messages' || !messageBadgeTotal" @click.stop="badgeClick(item.key)"><el-icon><component :is="item.icon" /></el-icon></el-badge><small><b v-if="item.key === 'notifications' && meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b>{{ item.shortLabel || item.label }}</small>
-        </button>
+        <div v-for="item in visiblePanes" :key="item.key" class="chat-workspace__rail-item">
+          <button type="button" class="chat-workspace__rail-btn" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.key === 'ai-translation-platform' ? '打开 AI 翻译平台（自动单点登录）' : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
+            <el-badge :value="item.key === 'meetings' ? meetingAttentionCount : item.key === 'notifications' ? notificationBadgeTotal : messageBadgeTotal" :max="99" :hidden="item.key === 'meetings' ? !meetingAttentionCount : item.key === 'notifications' ? !notificationBadgeTotal : item.key !== 'messages' || !messageBadgeTotal" @click.stop="badgeClick(item.key)"><el-icon><component :is="item.icon" /></el-icon></el-badge><small><b v-if="item.key === 'notifications' && meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b>{{ item.shortLabel || item.label }}</small>
+          </button>
+          <button v-if="canOpenInNewTab(item.key)" type="button" class="chat-workspace__rail-newtab" :title="`在新标签页打开${item.label}`" :aria-label="`在新标签页打开${item.label}`" @click.stop="openPaneInNewTab(item.key)"><el-icon><TopRight /></el-icon></button>
+        </div>
         <NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" />
       </nav>
       <aside v-show="!['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane) && (!narrow || sidebarOpen)" class="chat-workspace__sessions" @dragover="sessionPanelDragOver" @drop="dropSessionPanel($event, 'bottom')" :style="{ width: `${sessionWidth}px` }">
-        <div v-if="!maximized || narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in visiblePanes" :key="item.key" type="button" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)"><span>{{ item.shortLabel || item.label }}</span><b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b><span v-if="item.key === 'notifications' && notificationBadgeTotal" class="chat-pane-count" @click.stop="badgeClick(item.key)">{{ notificationBadgeTotal > 99 ? '99+' : notificationBadgeTotal }}</span><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button><NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" /></div>
+        <div v-if="!maximized || narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><span v-for="item in visiblePanes" :key="item.key" class="chat-workspace__pane-tab-item"><button type="button" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)"><span>{{ item.shortLabel || item.label }}</span><b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b><span v-if="item.key === 'notifications' && notificationBadgeTotal" class="chat-pane-count" @click.stop="badgeClick(item.key)">{{ notificationBadgeTotal > 99 ? '99+' : notificationBadgeTotal }}</span><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button><button v-if="canOpenInNewTab(item.key)" type="button" class="chat-workspace__pane-newtab" :title="`在新标签页打开${item.label}`" :aria-label="`在新标签页打开${item.label}`" @click.stop="openPaneInNewTab(item.key)"><el-icon><TopRight /></el-icon></button></span><NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" /></div>
         <div v-else class="chat-workspace__brand">
           <div class="chat-workspace__brand-title">
             <strong>{{ pane === 'messages' && (showMentions || annotationMentionView) ? (annotationMode === 'mention-all' ? '@所有人' : showMentions ? '@我' : '提及') : panes.find(item => item.key === pane)?.label }}</strong>
@@ -285,7 +288,8 @@ import {chatGroupStyle,chatAvatarStyle} from '@/utils/chatGroupColors'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, CircleClose, Collection, Cpu, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
+import { Aim, Bell, ArrowDown, ArrowLeft, ArrowRight, ChatDotRound, CircleClose, Collection, Connection, Cpu, Headset, Filter, Message, MoreFilled, Search, Setting, Star, StarFilled, Top, TopRight, User, EditPen, Microphone, Phone, Calendar } from '@element-plus/icons-vue'
+import { createAiSsoLaunch } from '@/api/translationAiSync'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 const DevelopmentIssuePanel=defineAsyncComponent(()=>import('@/views/resource/components/DevelopmentIssuePanel.vue'))
 const ChatAttendanceDialog=defineAsyncComponent(()=>import('./ChatAttendanceDialog.vue'))
@@ -369,7 +373,41 @@ const emit = defineEmits([
   'open-search', 'toggle-sidebar', 'header-mousedown', 'header-dblclick', 'retry', 'pin', 'resize', 'fullscreen', 'contact-opened',
 ])
 
-const panes = [{ key: 'messages', label: '消息', icon: ChatDotRound }, { key: 'contacts', label: '通讯录', icon: User }, { key: 'summary', label: '总结', icon: Collection }, { key: 'notifications', label: '通知', icon: Bell }, ...(hasPermission('projects:read') ? [{ key: 'annotation-projects', label: '标注项目', icon: Headset },{key:'translation-projects',label:'笔译项目',icon:EditPen},{key:'interpretation-projects',label:'口译项目',icon:Microphone},{key:'recruitment-projects',label:'招聘项目',icon:User}] : []), {key:'technology-management',label:'技术管理',icon:Cpu}, ...(hasPermission('consultations:read')?[{key:'consultations',label:'新咨询管理',icon:Phone}]:[]), { key: 'meetings', label: '会议', icon: Calendar }, { key: 'settings', label: '设置', icon: Setting }]
+const panes = [{ key: 'messages', label: '消息', icon: ChatDotRound }, { key: 'contacts', label: '通讯录', icon: User }, { key: 'summary', label: '总结', icon: Collection }, { key: 'notifications', label: '通知', icon: Bell }, ...(hasPermission('projects:read') ? [{ key: 'annotation-projects', label: '标注项目', icon: Headset },{key:'translation-projects',label:'笔译项目',icon:EditPen},{key:'ai-translation-platform',label:'AI翻译平台',shortLabel:'AI翻译',icon:Connection},{key:'interpretation-projects',label:'口译项目',icon:Microphone},{key:'recruitment-projects',label:'招聘项目',icon:User}] : []), {key:'technology-management',label:'技术管理',icon:Cpu}, ...(hasPermission('consultations:read')?[{key:'consultations',label:'新咨询管理',icon:Phone}]:[]), { key: 'meetings', label: '会议', icon: Calendar }, { key: 'settings', label: '设置', icon: Setting }]
+const newTabPaneRoutes = {
+  'annotation-projects': '/annotation-details',
+  'translation-projects': '/translation-details',
+  'ai-translation-platform': '__sso__',
+  'interpretation-projects': '/interpretation-details',
+  'recruitment-projects': '/recruitment-details',
+  'technology-management': '/technology-management',
+  consultations: '/consultations',
+}
+const canOpenInNewTab = key => Boolean(newTabPaneRoutes[key])
+async function openAiPlatformSso() {
+  const popup = window.open('about:blank', '_blank')
+  if (popup) popup.opener = null
+  try {
+    const res = await createAiSsoLaunch({ target_path: '/projects' })
+    const targetUrl = res?.launch_url
+    if (!targetUrl) {
+      popup?.close()
+      ElMessage.warning('尚未配置 AI 翻译平台访问地址')
+      return
+    }
+    if (popup && !popup.closed) popup.location.replace(targetUrl)
+    else window.open(targetUrl, '_blank', 'noopener,noreferrer')
+  } catch (e) {
+    popup?.close()
+    ElMessage.error(e?.detail || e?.message || '打开 AI 翻译平台失败，请稍后重试')
+  }
+}
+function openPaneInNewTab(key) {
+  const target = newTabPaneRoutes[key]
+  if (!target) return
+  if (target === '__sso__') { void openAiPlatformSso(); return }
+  window.open(target, '_blank', 'noopener,noreferrer')
+}
 const isUrgentPreview = text => /^\s*\*\*急\*\*/.test(String(text || ''))
 const cleanPreviewText = text => screenshotPreview(String(text || '').replace(/^\s*\*\*急\*\*\s*/, ''))
 const headerFiles=event=>handleChatHeaderFiles(event,files=>emit('add-files',files))
@@ -377,7 +415,7 @@ const paneStorageKey = `xinshi.chatPane.${localStorage.getItem('user_id') || 'an
 const currentUserName = localStorage.getItem('user_full_name') || localStorage.getItem('user_name') || '我'
 let savedPane = 'messages'
 try { savedPane = localStorage.getItem(paneStorageKey) || 'messages' } catch { /* 存储不可用时仍允许切换面板。 */ }
-const pane = ref(panes.some(item => item.key === savedPane && !['meetings','technology-management'].includes(item.key)) ? savedPane : 'messages')
+const pane = ref(panes.some(item => item.key === savedPane && !['meetings','technology-management','ai-translation-platform'].includes(item.key)) ? savedPane : 'messages')
 useFilterSession("components/chat/ChatWorkspace.vue", { pane })
 
 const notificationFeed = useChatRequestNotifications({
@@ -405,7 +443,7 @@ const chatNavigationItems=computed(()=>[
   ...(developmentNotesAllowed.value?[{key:'development-notes',label:'开发笔记',icon:EditPen}]:[]),
 ])
 function openHiddenChatItem(item){if(item.key==='attendance')attendanceVisible.value=true;else if(item.key==='development-notes')developmentNotesVisible.value=true;else if(props.mobile)mobileSelectPane(item.key);else selectPane(item.key)}
-const mobileProjectKeys = ['technology-management','annotation-projects', 'translation-projects', 'interpretation-projects', 'recruitment-projects', 'consultations']
+const mobileProjectKeys = ['technology-management','annotation-projects', 'translation-projects', 'ai-translation-platform', 'interpretation-projects', 'recruitment-projects', 'consultations']
 const mobileTabs = computed(() => [
   { key: 'messages', label: '消息', icon: ChatDotRound, badge: messageBadgeTotal.value },
   { key: 'contacts', label: '通讯录', icon: User, badge: 0 },
@@ -417,7 +455,7 @@ const mobileGroups = computed(() => [
 ].filter(group => group.items.length))
 const mobileGroupVisible = reactive({})
 function mobileSelectPane(key) {
-  if (['meetings','technology-management'].includes(key)) { selectPane(key); return }
+  if (['meetings','technology-management','ai-translation-platform'].includes(key)) { selectPane(key); return }
   projectMine.value = false; projectMenuVisible.value = false
   if (key === 'summary') summaryIssueId.value = ''
   pane.value = key
@@ -463,6 +501,7 @@ const projectModule=key=>key==='translation-projects'?'translation':key==='inter
 function openProjectMenu(event,key){if(!isProjectPane(key))return;event.preventDefault();event.stopPropagation();projectMenuKey.value=key;projectMenuAnchor.value=event.currentTarget;projectMenuVisible.value=true}
 function selectMyProjects(){projectMenuVisible.value=false;projectMine.value=true;pane.value=projectMenuKey.value}
 function selectPane(key) {
+  if(key==='ai-translation-platform'){void openAiPlatformSso();return}
   if(key==='technology-management'){if(technologyAllowed.value)technologyVisible.value=true;return}
   if(key==='meetings'){window.dispatchEvent(new CustomEvent('meeting-open'));return}
   projectMine.value=false;projectMenuVisible.value=false
@@ -1130,10 +1169,19 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 /* 最大化时的左侧导航栏 */
 .chat-workspace__rail{display:flex;width:var(--chat-rail-w,64px);box-sizing:border-box;flex:none;flex-direction:column;align-items:center;gap:4px;min-height:0;overflow-y:auto;padding:14px 4px;border-right:1px solid var(--chat-border);background:var(--chat-rail-bg,#f1f5f9)}
 .chat-workspace__user-avatar{display:grid;place-items:center;width:34px;height:34px;margin-bottom:12px;border-radius:10px;background:var(--color-primary);color:#fff;font-size:14px;font-weight:600}
-.chat-workspace__rail>button,.chat-workspace__user-avatar{flex-shrink:0}
-.chat-workspace__rail button{display:flex;flex-direction:column;align-items:center;gap:4px;width:54px;padding:8px 2px;border:0;border-radius:8px;background:transparent;color:var(--chat-text-muted);cursor:pointer;transition:background-color .14s ease,color .14s ease}
-.chat-workspace__rail button:hover{background:var(--chat-active-bg);color:var(--chat-text)}
-.chat-workspace__rail button.is-active{background:#fff;color:var(--color-primary-hover);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.1)}
+.chat-workspace__rail>button,.chat-workspace__rail>.chat-workspace__rail-item,.chat-workspace__user-avatar{flex-shrink:0}
+.chat-workspace__rail-item{position:relative;display:flex;align-items:center;justify-content:center}
+.chat-workspace__rail button.chat-workspace__rail-btn,.chat-workspace__rail>button{display:flex;flex-direction:column;align-items:center;gap:4px;width:54px;padding:8px 2px;border:0;border-radius:8px;background:transparent;color:var(--chat-text-muted);cursor:pointer;transition:background-color .14s ease,color .14s ease}
+.chat-workspace__rail button.chat-workspace__rail-btn:hover,.chat-workspace__rail>button:hover{background:var(--chat-active-bg);color:var(--chat-text)}
+.chat-workspace__rail button.chat-workspace__rail-btn.is-active,.chat-workspace__rail>button.is-active{background:#fff;color:var(--color-primary-hover);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.1)}
+.chat-workspace__rail-newtab{position:absolute;top:2px;right:1px;display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;padding:0;border:1px solid transparent;border-radius:4px;background:rgba(255,255,255,.78);color:var(--chat-text-muted);cursor:pointer;opacity:.55;transition:opacity .14s ease,background-color .14s ease,color .14s ease,border-color .14s ease}
+.chat-workspace__rail-item:hover .chat-workspace__rail-newtab,.chat-workspace__rail-newtab:focus-visible{opacity:1;border-color:var(--chat-border);background:#fff;color:var(--color-primary)}
+.chat-workspace__rail-newtab:hover{background:var(--color-primary);border-color:var(--color-primary);color:#fff}
+.chat-workspace__rail-newtab .el-icon{font-size:11px !important}
+.chat-workspace__pane-tab-item{display:inline-flex;align-items:center;gap:1px}
+.chat-workspace__pane-newtab{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--chat-text-muted);cursor:pointer;opacity:.65}
+.chat-workspace__pane-newtab:hover{opacity:1;background:var(--chat-active-bg);color:var(--color-primary)}
+.chat-workspace__pane-newtab .el-icon{font-size:12px}
 .chat-workspace__rail .el-icon{font-size:19px}
 .chat-workspace__rail small{font-size:10.5px;line-height:1.2;white-space:nowrap}
 .chat-workspace__rail .chat-workspace__attendance-button small{white-space:normal;text-align:center;max-width:38px}

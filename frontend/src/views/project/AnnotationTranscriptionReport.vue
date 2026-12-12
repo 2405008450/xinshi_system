@@ -12,7 +12,7 @@
 
 <script setup>
 // 保持报告及语种明细的相对目录，隔离原报告脚本与系统页面。
-const reportUrl = `${import.meta.env.BASE_URL}reports/minority-transcription-20261113/综合分析报告.html`
+const reportUrl = `${import.meta.env.BASE_URL}reports/minority-transcription-20261113/综合分析报告.html?v=20261212-2`
 </script>
 
 <style scoped>

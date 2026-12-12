@@ -44,6 +44,7 @@ class Remote:
         if path == '/api/workflow-templates': return httpx.Response(200, json=[{'id': 'default', 'name': '测试工作流'}])
         if path == '/api/translation-memory/collections': return httpx.Response(200, json=[])
         if path == '/api/term-bases': return httpx.Response(200, json=[])
+        if path == '/api/glossary-bases': return httpx.Response(200, json=[])
         if path == '/api/file-records/upload-capabilities': return httpx.Response(200, json={'document_parse_modes': ['auto'], 'supported_extensions': ['.docx']})
         if path == '/api/projects' and request.method == 'GET':
             return httpx.Response(200, json={'items': []})
@@ -60,6 +61,7 @@ class Remote:
 
 @pytest.fixture
 def case(monkeypatch):
+    monkeypatch.delenv('AI_TRANSLATION_PLATFORM_SSO_SECRET', raising=False)
     from database import get_db
     from routers import auth
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)

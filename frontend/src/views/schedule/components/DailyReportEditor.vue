@@ -63,7 +63,7 @@ import {matchesReportContent} from '@/utils/workReportContentSearch'
 import ReportTypeSelector from './ReportTypeSelector.vue'
 import ReportProjectFilter from './ReportProjectFilter.vue'
 import ReportCustomCategoryDialog from './ReportCustomCategoryDialog.vue'
-import {durationLabel,durationOptions,newReportRow,reportClientName,applyReportProject,normalizeReportRow,updateRowTypes,validQuantity,defaultWorkCategories,appendReportRows,blockReportImages,requiresProjectIdentity,categoryValue,isEmptyReportRow,projectCategory} from '@/utils/workReportForm'
+import {durationLabel,durationOptions,newReportRow,reportClientName,applyReportProject,normalizeReportRow,updateRowTypes,validQuantity,defaultWorkCategories,appendReportRows,blockReportImages,requiresProjectIdentity,categoryValue,isEmptyReportRow,projectCategory,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite} from '@/utils/workReportForm'
 const props=defineProps({rows:{type:Array,default:()=>[]},singleTask:Boolean,planning:Boolean,unfinished:Boolean,allowCopyUnfinished:Boolean,editable:Boolean,loading:Boolean,layoutDepartment:Boolean,taskPresets:{type:Array,default:()=>[]},categories:{type:Object,default:()=>defaultWorkCategories},canAddProjectCategory:Boolean,categoryStorageReady:Boolean,commonTypes:{type:Array,default:()=>[]},history:{type:Array,default:()=>[]}})
 const emit=defineEmits(['dirty-change','remember','categories-change','copy-unfinished','common-change'])
 const model=reactive({rows:[]}),form=ref(),dirty=ref(0)
@@ -99,11 +99,23 @@ watch(projectPickerVisible,visible=>{if(!visible)pickerRow=null})
 const developmentPickerVisible=ref(false),developmentPickerZ=ref(100040)
 let developmentRow
 function openDevelopmentPicker(row){if(locked(row)||parentRowKey(row)||!model.rows.includes(row))return;developmentRow=row;developmentPickerZ.value=Math.max(100040,chatOverlayZIndex(form.value?.$el)+4);developmentPickerVisible.value=true}
-function applyDevelopment(task){
- const row=developmentRow;if(!row||!model.rows.includes(row))return
- row.task_name=String(task.name||'').slice(0,255);row.progress_content=String(task.content||'').slice(0,10000)
+async function applyDevelopment(task){
+ const row=developmentRow;developmentRow=null;if(!row||!model.rows.includes(row))return
+ const incomingContent=String(task.content||'').slice(0,10000)
+ let nextProgressContent=row.progress_content
+ if(!String(row.progress_content||'').trim()){
+  nextProgressContent=incomingContent
+ }else if(shouldConfirmDevelopmentContentOverwrite(row.progress_content,incomingContent)){
+  try{
+   await ElMessageBox.confirm('当前行“具体任务”已填写内容，是否保留现有内容，或替换为所选开发任务的任务内容？','保留具体任务内容',{confirmButtonText:'保留现有内容',cancelButtonText:'替换为开发任务内容',distinguishCancelAndClose:true,type:'info'})
+  }catch(action){
+   if(action==='cancel')nextProgressContent=incomingContent
+  }
+  if(!model.rows.includes(row))return
+ }
+ row.task_name=String(task.name||'').slice(0,255);row.progress_content=nextProgressContent
  Object.assign(row.display_metadata,{technical_task_id:task.id,technical_task_no:task.task_no,order_no:task.task_no,arranger_id:task.arranger_id,arranger_name:task.arranger_name})
- form.value?.clearValidate();changed();developmentRow=null
+ form.value?.clearValidate();changed()
 }
 watch(developmentPickerVisible,value=>{if(!value)developmentRow=null})
 const outline=computed(()=>reportOutline(model.rows))
@@ -132,14 +144,11 @@ async function updateTypes(row,types){
   if(!model.rows.includes(row)||!Array.isArray(types)||locked(row))return
   if(locked(row)||types.length===row.display_metadata.report_types.length&&types.every(value=>row.display_metadata.report_types.includes(value)))return
   if(!types.length&&row.display_metadata.report_types.length){
-    const previousTypes=[...row.display_metadata.report_types]
-    let clearFollowing=false
-    try{await ElMessageBox.confirm(`任务／项目类型已清空。是否同时清空本行后续字段（订单号、项目名称、客户名、具体任务，以及${props.unfinished?'预计耗时':'工作量、单位和耗时'}）？`,'清空后续字段',{confirmButtonText:'同时清空',cancelButtonText:'保留后续字段',distinguishCancelAndClose:true,type:'warning'});clearFollowing=true}
-    catch(action){if(action!=='cancel'){row.display_metadata.report_types=previousTypes;return}}
-    if(!model.rows.includes(row))return
-    if(clearFollowing){const key=row.display_metadata._feedback_key;Object.assign(row,newReportRow());row.display_metadata._feedback_key=key}
-    else updateRowTypes(row,[])
-    form.value?.clearValidate();changed();return
+    const hadFollowing=hasReportRowFollowingContent(row)
+    clearReportRowTypeSelection(row)
+    form.value?.clearValidate();changed()
+    if(hadFollowing)ElMessage.info('已移除任务类型，已填写的具体任务等内容已保留')
+    return
   }
   const selected=[...new Set(types.map(projectCategory).filter(type=>searchableProjectTypes.includes(type)))]
   if(selected.length>1){ElMessage.warning('一行只能关联一种项目类型，请新增一行填写其他项目');return}

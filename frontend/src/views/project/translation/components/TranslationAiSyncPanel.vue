@@ -4,11 +4,11 @@
     <el-alert v-if="options.message || options.configuration_message" :title="options.message || options.configuration_message" :type="options.available ? 'info' : 'warning'" :closable="false" show-icon />
     <el-alert v-for="(warning, index) in state.defaults?.warnings || []" :key="`language-${index}`" :title="warning" type="warning" :closable="false" show-icon />
     <el-card shadow="never">
-      <div class="ai-status"><el-tag :type="!binding ? 'info' : binding.sync_status === 'error' ? 'danger' : 'success'">{{ bindingStatusText }}</el-tag><span>最近同步：{{ formatBusinessDateTime(binding?.last_synced_at) }}</span></div>
+      <div class="ai-status"><el-tag :type="!binding ? 'info' : binding.sync_status === 'error' ? 'danger' : 'success'">{{ bindingStatusText }}</el-tag><el-tag v-if="options.sso_enabled" type="success" effect="plain" size="small">单点登录已启用</el-tag><span>最近同步：{{ formatBusinessDateTime(binding?.last_synced_at) }}</span></div>
       <el-alert v-if="!binding && options.configured && options.available !== false && !remoteCandidates.length && !state.remote_candidates_error" :title="`AI 翻译平台中暂未找到单号「${state.defaults?.order_no || ''}」对应的项目，请确认是否需要在 AI 平台新增该任务。`" type="warning" :closable="false" show-icon />
       <template v-if="binding"><p>整体句段翻译进度：{{ remote.translated_segments || 0 }} / {{ remote.total_segments || 0 }}</p><el-progress :percentage="percent(remote.progress)" /></template>
       <div class="ai-actions">
-        <el-button v-if="binding?.ai_project_url" tag="a" :href="binding.ai_project_url" target="_blank" rel="noopener noreferrer" type="primary" plain>前往 AI 平台</el-button>
+        <el-button v-if="binding?.ai_project_id || options.configured" :loading="launchingSso" type="primary" plain @click="openAiPlatform(binding?.ai_project_id, binding?.ai_project_url)">{{ binding?.ai_project_id ? '前往 AI 平台项目' : '前往 AI 平台' }}</el-button>
         <el-button :disabled="busy" @click="refresh(false)">刷新进度</el-button>
         <el-button v-if="canWrite" :loading="busy" :disabled="!writable" type="primary" @click="saveProject">{{ binding ? '同步项目变更' : (remoteCandidates.length ? '仍要新建任务' : '在 AI 平台新建任务') }}</el-button>
         <el-button v-if="canWrite && binding" :disabled="busy" type="danger" plain @click="unbind">解除关联</el-button>
@@ -30,7 +30,7 @@
       <el-table v-if="remoteCandidates.length" :data="remoteCandidates" max-height="260" size="small">
         <el-table-column label="项目名称" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
-            <a v-if="row.ai_project_url" :href="row.ai_project_url" target="_blank" rel="noopener noreferrer" class="ai-link">{{ row.name }}</a>
+            <el-button v-if="row.id || row.ai_project_url" link type="primary" class="ai-link" @click="openAiPlatform(row.id, row.ai_project_url)">{{ row.name }}</el-button>
             <span v-else>{{ row.name }}</span>
           </template>
         </el-table-column>
@@ -92,11 +92,127 @@
       </el-collapse-item></el-collapse>
       <div v-if="task"><p>解析任务：{{ task.message || task.status }}</p><el-progress :percentage="percent(task.progress)" :status="task.status === 'failed' ? 'exception' : undefined" /><el-button v-if="pollError" @click="resumePolling">重试查询进度</el-button><el-alert v-if="pollError" :title="pollError" type="warning" :closable="false" /></div>
     </el-card>
-    <el-card shadow="never"><template #header>AI 平台已有文件</template>
-      <el-table :data="remoteFiles" max-height="340">
-        <el-table-column prop="filename" label="文件名" min-width="220" show-overflow-tooltip />
-        <el-table-column label="语种" min-width="150"><template #default="{ row }">{{ languageName(row.source_language) }} → {{ languageName(row.target_language) }}</template></el-table-column>
-        <el-table-column label="状态" width="110"><template #default="{ row }">{{ remoteStatusLabel(row.status) }}</template></el-table-column>
+    <el-card shadow="never">
+      <template #header>
+        <div class="ai-files-header">
+          <span>AI 平台已有文件（{{ remoteFiles.length }}）</span>
+          <div v-if="binding && remoteFiles.length" class="ai-files-actions">
+            <el-button v-if="canWrite" size="small" :type="pretranslateConfigOpen ? 'primary' : 'default'" plain @click="pretranslateConfigOpen = !pretranslateConfigOpen">
+              {{ pretranslateConfigOpen ? '收起预翻译配置' : '预翻译配置' }}
+            </el-button>
+            <el-button v-if="canWrite" size="small" type="primary" :loading="pretranslateStarting" :disabled="!writable || !selectedRemoteFiles.length" @click="startPretranslate">
+              开始预翻译（{{ selectedRemoteFiles.length }}）
+            </el-button>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="pretranslateTasks.length" class="ai-pretranslate-progress">
+        <div class="ai-pretranslate-progress__head">
+          <strong>预翻译实时进度</strong>
+          <span class="ai-pretranslate-progress__summary">{{ pretranslateSummaryText }}</span>
+        </div>
+        <el-progress v-if="pretranslateRun" :percentage="percent(pretranslateRun.progress)" :status="pretranslateRunStatus" />
+        <div class="ai-pretranslate-task-list">
+          <div v-for="item in pretranslateTasks" :key="item.id" class="ai-pretranslate-task-item">
+            <div class="ai-pretranslate-task-item__top">
+              <span class="ai-pretranslate-task-item__name">{{ item.filename || fileNameById(item.file_record_id) }}</span>
+              <div class="ai-pretranslate-task-item__meta">
+                <el-tag size="small" :type="pretranslateTagType(item.status)">{{ remoteStatusLabel(item.status) }}</el-tag>
+                <span v-if="item.total_segments">{{ item.processed_segments || 0 }} / {{ item.total_segments }} 句</span>
+                <el-button v-if="canWrite && isPretranslateActive(item.status)" link type="danger" size="small" :loading="cancelingTaskId === item.id" @click="cancelPretranslate(item)">取消</el-button>
+              </div>
+            </div>
+            <el-progress :percentage="percent(item.progress)" :stroke-width="8" :status="item.status === 'failed' ? 'exception' : item.status === 'completed' ? 'success' : undefined" />
+            <div v-if="item.message || item.error" class="ai-pretranslate-task-item__msg" :class="{ 'ai-pretranslate-task-item__msg--err': item.status === 'failed' }">{{ item.error || item.message }}</div>
+          </div>
+        </div>
+        <el-alert v-if="pretranslatePollError" :title="pretranslatePollError" type="warning" :closable="false" />
+      </div>
+
+      <div v-if="canWrite && binding && remoteFiles.length && pretranslateConfigOpen" class="ai-pretranslate-config">
+        <div class="ai-pretranslate-toggles">
+          <el-checkbox v-model="pretranslateForm.use_tm">记忆库（TM）预匹配</el-checkbox>
+          <el-checkbox v-model="pretranslateForm.use_llm">AI 大模型翻译</el-checkbox>
+          <el-checkbox v-model="pretranslateForm.use_term_base">绑定术语库</el-checkbox>
+          <el-checkbox v-model="pretranslateForm.use_glossary">启用词汇表（LLM）</el-checkbox>
+        </div>
+        <div class="ai-grid">
+          <template v-if="pretranslateForm.use_tm">
+            <el-form-item label="记忆库范围">
+              <el-select v-model="pretranslateForm.tm_scope_mode">
+                <el-option label="同语种全部记忆库（推荐）" value="language_pair_all" />
+                <el-option label="仅所选记忆库" value="selected" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="TM 匹配阈值">
+              <el-input-number v-model="pretranslateForm.tm_threshold" :min="0.5" :max="1" :step="0.05" />
+            </el-form-item>
+            <el-form-item v-if="pretranslateForm.tm_scope_mode === 'selected'" label="指定记忆库" class="ai-full">
+              <el-select v-model="pretranslateForm.tm_collection_ids" multiple filterable clearable placeholder="请选择用于预匹配的记忆库">
+                <el-option v-for="c in filteredCollections" :key="c.id" :label="c.name" :value="c.id" />
+              </el-select>
+            </el-form-item>
+            <div class="ai-full ai-pretranslate-subchecks">
+              <el-checkbox v-model="pretranslateForm.tm_skip_confirmed">跳过已确认句段</el-checkbox>
+              <el-checkbox v-model="pretranslateForm.tm_overwrite_fuzzy">覆盖模糊译文</el-checkbox>
+              <el-checkbox v-model="pretranslateForm.tm_auto_confirm_exact">100% 精确匹配自动确认</el-checkbox>
+            </div>
+          </template>
+          <template v-if="pretranslateForm.use_llm">
+            <el-form-item label="AI 翻译模型">
+              <el-select v-model="pretranslateForm.llm_model" filterable @change="syncLlmProvider">
+                <el-option v-for="m in llmModels" :key="m.id" :label="m.name" :value="m.id" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="翻译范围">
+              <el-select v-model="pretranslateForm.llm_scope">
+                <el-option label="全部未确认句段（含模糊与无匹配）" value="all" />
+                <el-option label="仅无匹配句段" value="none_only" />
+                <el-option label="仅模糊匹配句段" value="fuzzy_only" />
+                <el-option label="仅空译文句段" value="empty_target_only" />
+                <el-option label="全部句段（含 100% 匹配）" value="all_with_exact" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="翻译单位">
+              <el-select v-model="pretranslateForm.llm_translation_unit">
+                <el-option label="按段落（上下文更连贯）" value="paragraph" />
+                <el-option label="按句段" value="sentence" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="翻译场景">
+              <el-select v-model="pretranslateForm.llm_translation_scenario">
+                <el-option label="标准文档翻译" value="standard" />
+                <el-option label="多语混排 / 复杂场景" value="mixed" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="补充翻译指令（选填）" class="ai-full">
+              <el-input v-model="pretranslateForm.temporary_prompt" type="textarea" :rows="2" placeholder="可选：补充本次预翻译的语气、术语或格式要求" />
+            </el-form-item>
+          </template>
+          <el-form-item v-if="pretranslateForm.use_term_base" label="选择术语库" class="ai-full">
+            <el-select v-model="pretranslateForm.term_base_ids" multiple filterable clearable placeholder="请选择术语库">
+              <el-option v-for="t in filteredTermBases" :key="t.id" :label="t.name" :value="t.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="pretranslateForm.use_glossary" label="选择词汇表" class="ai-full">
+            <el-select v-model="pretranslateForm.glossary_base_ids" multiple filterable clearable placeholder="请选择用于 LLM 的词汇表">
+              <el-option v-for="g in glossaryBases" :key="g.id" :label="g.name" :value="g.id" />
+            </el-select>
+          </el-form-item>
+        </div>
+      </div>
+
+      <el-table :data="remoteFiles" row-key="id" max-height="340" @selection-change="selectedRemoteFiles = $event">
+        <el-table-column v-if="canWrite" type="selection" width="45" />
+        <el-table-column prop="filename" label="文件名" min-width="200" show-overflow-tooltip />
+        <el-table-column label="语种" min-width="140"><template #default="{ row }">{{ languageName(row.source_language) }} → {{ languageName(row.target_language) }}</template></el-table-column>
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag v-if="activeTaskByFileId[row.id]" size="small" type="primary">预翻译中 {{ percent(activeTaskByFileId[row.id].progress) }}%</el-tag>
+            <span v-else>{{ remoteStatusLabel(row.status) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="句段翻译进度" min-width="180"><template #default="{ row }"><el-progress :percentage="percent(row.progress)" /><span>{{ row.translated_segments || 0 }} / {{ row.total_segments || 0 }}</span></template></el-table-column>
       </el-table>
     </el-card>
@@ -108,20 +224,73 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import { formatBusinessDateTime, businessDateTimeInputValue } from '@/utils/dateTime'
-import { getAiSyncOptions, getAiSync, syncAiProject, searchAiRemoteProjects, bindAiProject, uploadAiLocalFiles, uploadAiUncFiles, getAiImportTask, unbindAiProject } from '@/api/translationAiSync'
+import { getAiSyncOptions, getAiSync, syncAiProject, searchAiRemoteProjects, bindAiProject, uploadAiLocalFiles, uploadAiUncFiles, getAiImportTask, createAiSsoLaunch, startAiPretranslation, getAiPretranslationRun, getAiActivePretranslationTasks, cancelAiPretranslationTask, unbindAiProject } from '@/api/translationAiSync'
 const props = defineProps({ projectId: { type: String, required: true }, canWrite: Boolean })
 const emit = defineEmits(['changed'])
-const state = ref({}), options = ref({}), error = ref(''), loading = ref(false), busy = ref(false), expanded = ref(['project']), uploadTab = ref('unc')
+const state = ref({}), options = ref({}), error = ref(''), loading = ref(false), busy = ref(false), launchingSso = ref(false), expanded = ref(['project']), uploadTab = ref('unc')
 const formRef = ref(null), selectedUnc = ref([]), localFiles = ref([]), task = ref(null), pollError = ref('')
+const selectedRemoteFiles = ref([]), pretranslateConfigOpen = ref(false), pretranslateStarting = ref(false), cancelingTaskId = ref('')
+const pretranslateRun = ref(null), pretranslateTasks = ref([]), pretranslatePollError = ref('')
 const candidateSearch = ref(''), searchedCandidates = ref(null), searchingCandidates = ref(false)
 const form = reactive({ name: '', source_language: '', target_language: '', deadline: '', workflow_template_id: '', access_level: 'team', translation_guidelines: '' })
 const uploadForm = reactive({ document_parse_mode: 'full', target_languages: [], collection_ids: [], term_base_id: '', threshold: 0.75 })
+const pretranslateForm = reactive({
+  use_tm: true,
+  tm_scope_mode: 'language_pair_all',
+  tm_collection_ids: [],
+  tm_threshold: 0.75,
+  tm_skip_confirmed: true,
+  tm_overwrite_fuzzy: true,
+  tm_auto_confirm_exact: true,
+  use_llm: true,
+  llm_provider: 'openrouter',
+  llm_model: 'google/gemini-4-hydrogen',
+  llm_scope: 'all',
+  llm_translation_unit: 'paragraph',
+  llm_translation_scenario: 'standard',
+  use_term_base: false,
+  term_base_ids: [],
+  use_glossary: false,
+  glossary_base_ids: [],
+  temporary_prompt: '',
+})
 const rules = { name: [{ required: true, message: '请输入项目名称', trigger: 'blur' }], source_language: [{ required: true, message: '请选择源语种', trigger: 'change' }], target_language: [{ required: true, message: '请选择目标语种', trigger: 'change' }], deadline: [{ validator: (_, value, callback) => callback(!value || /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(value) ? undefined : new Error('请输入 YYYY-MM-DD HH:mm:ss 格式')), trigger: 'blur' }] }
 const asList = value => Array.isArray(value) ? value : value?.items || value?.collections || value?.templates || value?.term_bases || []
 const binding = computed(() => state.value.binding), remote = computed(() => state.value.remote_project?.project || state.value.remote_project || {})
 const remoteCandidates = computed(() => searchedCandidates.value ?? state.value.remote_candidates ?? [])
 const remoteFiles = computed(() => asList(state.value.remote_project?.files || remote.value.files || remote.value.documents))
 const languages = computed(() => asList(options.value.languages)), templates = computed(() => asList(options.value.workflow_templates)), termBases = computed(() => asList(options.value.term_bases))
+const glossaryBases = computed(() => asList(options.value.glossary_bases))
+const llmModels = computed(() => asList(options.value.llm_models).length ? asList(options.value.llm_models) : [{ id: 'google/gemini-4-hydrogen', name: 'Gemini 4 Hydrogen（默认）', provider: 'openrouter' }])
+const PRETRANSLATE_ACTIVE_STATUSES = new Set(['queued', 'running', 'canceling'])
+const isPretranslateActive = status => PRETRANSLATE_ACTIVE_STATUSES.has(String(status || '').toLowerCase())
+const activeTaskByFileId = computed(() => {
+  const map = {}
+  for (const item of pretranslateTasks.value) {
+    if (item?.file_record_id && isPretranslateActive(item.status)) map[item.file_record_id] = item
+  }
+  return map
+})
+const pretranslateRunStatus = computed(() => {
+  const st = String(pretranslateRun.value?.status || '').toLowerCase()
+  if (st === 'failed') return 'exception'
+  if (st === 'completed') return 'success'
+  return undefined
+})
+const pretranslateSummaryText = computed(() => {
+  if (pretranslateRun.value) {
+    const r = pretranslateRun.value
+    return `${r.message || remoteStatusLabel(r.status)}（已完成 ${r.completed_files || 0} / ${r.total_files || pretranslateTasks.value.length} 个文件）`
+  }
+  const activeCount = pretranslateTasks.value.filter(item => isPretranslateActive(item.status)).length
+  return activeCount ? `当前有 ${activeCount} 个文件正在后台预翻译` : '预翻译任务已结束'
+})
+const fileNameById = id => remoteFiles.value.find(f => f.id === id)?.filename || id
+const pretranslateTagType = status => ({ completed: 'success', failed: 'danger', canceled: 'info', canceling: 'warning', running: 'primary', queued: 'info' }[String(status || '').toLowerCase()] || 'info')
+function syncLlmProvider(modelId) {
+  const found = llmModels.value.find(m => m.id === modelId)
+  pretranslateForm.llm_provider = found?.provider || (String(modelId || '').startsWith('deepseek/') && String(modelId) === 'deepseek/deepseek-chat' ? 'deepseek' : 'openrouter')
+}
 const writable = computed(() => props.canWrite && options.value.configured && options.value.available !== false)
 const multiTarget = computed(() => uploadForm.target_languages.length > 1)
 const filteredTermBases = computed(() => termBases.value.filter(t => (!t.source_language || t.source_language === form.source_language) && (!t.target_language || t.target_language === (uploadForm.target_languages[0] || form.target_language))))
@@ -165,8 +334,108 @@ const languageName = code => languages.value.find(l => l.code === code)?.name ||
 const sizeLabel = size => size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB` : `${Math.ceil((size || 0) / 1024)} KB`
 const duplicate = name => remoteFiles.value.some(file => file.filename?.toLocaleLowerCase() === name?.toLocaleLowerCase())
 const message = e => typeof e?.detail === 'string' ? e.detail : e?.message || '操作失败，请稍后重试'
-let generation = 0, controller, timer, activeTaskId = '', disposed = false
+let generation = 0, controller, timer, pretranslateTimer, activeTaskId = '', activePretranslateRunId = '', disposed = false
 function stopPolling() { clearTimeout(timer); timer = null }
+function stopPretranslatePolling() { clearTimeout(pretranslateTimer); pretranslateTimer = null }
+async function loadActivePretranslation() {
+  if (!binding.value || !options.value.configured || options.value.available === false) {
+    stopPretranslatePolling(); pretranslateRun.value = null; pretranslateTasks.value = []; activePretranslateRunId = ''
+    return
+  }
+  try {
+    const res = await getAiActivePretranslationTasks(props.projectId)
+    if (disposed) return
+    const tasks = Array.isArray(res?.tasks) ? res.tasks : []
+    if (tasks.length) {
+      pretranslateTasks.value = tasks
+      const firstRunId = tasks.find(t => t.run_id)?.run_id || ''
+      if (firstRunId) activePretranslateRunId = firstRunId
+      schedulePretranslatePoll()
+    } else if (!activePretranslateRunId) {
+      pretranslateTasks.value = []
+      pretranslateRun.value = null
+    }
+  } catch { /* 非阻塞恢复 */ }
+}
+function schedulePretranslatePoll() {
+  stopPretranslatePolling()
+  pretranslateTimer = setTimeout(pollPretranslation, 2000)
+}
+async function pollPretranslation() {
+  const projectId = props.projectId, runId = activePretranslateRunId
+  try {
+    pretranslatePollError.value = ''
+    if (runId) {
+      const run = await getAiPretranslationRun(projectId, runId)
+      if (disposed || projectId !== props.projectId) return
+      pretranslateRun.value = run
+      pretranslateTasks.value = Array.isArray(run?.tasks) ? run.tasks : []
+      const stillActive = isPretranslateActive(run?.status) || pretranslateTasks.value.some(t => isPretranslateActive(t.status))
+      if (stillActive) { schedulePretranslatePoll(); return }
+      stopPretranslatePolling(); activePretranslateRunId = ''
+      emit('changed'); await refresh(false)
+      return
+    }
+    const res = await getAiActivePretranslationTasks(projectId)
+    if (disposed || projectId !== props.projectId) return
+    const tasks = Array.isArray(res?.tasks) ? res.tasks : []
+    pretranslateTasks.value = tasks
+    if (tasks.some(t => isPretranslateActive(t.status))) { schedulePretranslatePoll(); return }
+    stopPretranslatePolling()
+    emit('changed'); await refresh(false)
+  } catch (e) {
+    if (!disposed) pretranslatePollError.value = message(e)
+  }
+}
+async function startPretranslate() {
+  if (!selectedRemoteFiles.value.length) { ElMessage.warning('请先勾选至少一个文件'); return }
+  if (!(pretranslateForm.use_tm || pretranslateForm.use_llm || pretranslateForm.use_term_base || pretranslateForm.use_glossary)) {
+    ElMessage.warning('请至少启用一种预翻译方式'); pretranslateConfigOpen.value = true; return
+  }
+  if (pretranslateForm.use_tm && pretranslateForm.tm_scope_mode === 'selected' && !pretranslateForm.tm_collection_ids.length) {
+    ElMessage.warning('请选择用于预匹配的记忆库，或切换为“同语种全部记忆库”'); pretranslateConfigOpen.value = true; return
+  }
+  if (pretranslateForm.use_term_base && !pretranslateForm.term_base_ids.length) {
+    ElMessage.warning('请选择术语库'); pretranslateConfigOpen.value = true; return
+  }
+  if (pretranslateForm.use_glossary && !pretranslateForm.glossary_base_ids.length) {
+    ElMessage.warning('请选择词汇表'); pretranslateConfigOpen.value = true; return
+  }
+  pretranslateStarting.value = true; error.value = ''; pretranslatePollError.value = ''
+  try {
+    syncLlmProvider(pretranslateForm.llm_model)
+    const payload = {
+      ...pretranslateForm,
+      file_ids: selectedRemoteFiles.value.map(f => f.id),
+      tm_collection_ids: pretranslateForm.tm_scope_mode === 'selected' ? pretranslateForm.tm_collection_ids : [],
+      term_base_ids: pretranslateForm.use_term_base ? pretranslateForm.term_base_ids : [],
+      glossary_base_ids: pretranslateForm.use_glossary ? pretranslateForm.glossary_base_ids : [],
+    }
+    const run = await startAiPretranslation(props.projectId, payload)
+    pretranslateRun.value = run
+    pretranslateTasks.value = Array.isArray(run?.tasks) ? run.tasks : []
+    activePretranslateRunId = run?.id || ''
+    pretranslateConfigOpen.value = false
+    ElMessage.success('已发起预翻译任务，正在实时更新进度')
+    schedulePretranslatePoll()
+  } catch (e) {
+    error.value = message(e)
+  } finally {
+    pretranslateStarting.value = false
+  }
+}
+async function cancelPretranslate(item) {
+  cancelingTaskId.value = item.id
+  try {
+    await cancelAiPretranslationTask(props.projectId, item.id)
+    ElMessage.success('已请求取消该文件预翻译')
+    await pollPretranslation()
+  } catch (e) {
+    error.value = message(e)
+  } finally {
+    cancelingTaskId.value = ''
+  }
+}
 async function refresh(prefill = false, autoBind = true) {
   const version = ++generation
   controller?.abort(); controller = new AbortController(); loading.value = true; error.value = ''
@@ -190,6 +459,7 @@ async function refresh(prefill = false, autoBind = true) {
       uploadForm.target_languages = defaults.target_languages || []
       expanded.value = data.binding ? [] : ['project']
     }
+    if (data.binding) void loadActivePretranslation()
   } catch (e) { if (version === generation && e?.code !== 'ERR_CANCELED') error.value = message(e) }
   finally { if (version === generation) loading.value = false }
 }
@@ -222,6 +492,37 @@ async function confirmForceCreate(err) {
     return true
   } catch {
     return false
+  }
+}
+async function openAiPlatform(aiProjectId = null, fallbackUrl = '') {
+  const popup = window.open('about:blank', '_blank')
+  if (popup) popup.opener = null
+  launchingSso.value = true
+  error.value = ''
+  try {
+    const payload = aiProjectId ? { ai_project_id: aiProjectId } : { target_path: '/projects' }
+    const res = await createAiSsoLaunch(payload)
+    const targetUrl = res?.launch_url || fallbackUrl
+    if (!targetUrl) {
+      popup?.close()
+      ElMessage.warning('尚未获取到 AI 翻译平台访问地址')
+      return
+    }
+    if (popup && !popup.closed) {
+      popup.location.replace(targetUrl)
+    } else {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer')
+    }
+  } catch (e) {
+    if (fallbackUrl && popup && !popup.closed) {
+      popup.location.replace(fallbackUrl)
+      ElMessage.warning(`单点登录签发失败（${message(e)}），已为您打开普通页面`)
+    } else {
+      popup?.close()
+      error.value = message(e)
+    }
+  } finally {
+    launchingSso.value = false
   }
 }
 async function searchCandidates() {
@@ -287,9 +588,9 @@ async function poll() {
   } catch (e) { if (!disposed) pollError.value = message(e) }
 }
 function resumePolling() { stopPolling(); pollError.value = ''; if (activeTaskId) void poll() }
-watch(() => props.projectId, () => { stopPolling(); activeTaskId = ''; task.value = null; localFiles.value = []; selectedUnc.value = []; candidateSearch.value = ''; searchedCandidates.value = null; void refresh(true) }, { immediate: true })
+watch(() => props.projectId, () => { stopPolling(); stopPretranslatePolling(); activeTaskId = ''; activePretranslateRunId = ''; task.value = null; pretranslateRun.value = null; pretranslateTasks.value = []; selectedRemoteFiles.value = []; localFiles.value = []; selectedUnc.value = []; candidateSearch.value = ''; searchedCandidates.value = null; void refresh(true) }, { immediate: true })
 watch(() => [form.source_language, form.target_language, ...uploadForm.target_languages], () => { uploadForm.collection_ids = uploadForm.collection_ids.filter(id => filteredCollections.value.some(c => c.id === id)); if (uploadForm.term_base_id && !filteredTermBases.value.some(t => t.id === uploadForm.term_base_id)) uploadForm.term_base_id = ''; if (multiTarget.value) { uploadForm.collection_ids = []; uploadForm.term_base_id = '' } })
-onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stopPolling() })
+onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stopPolling(); stopPretranslatePolling() })
 </script>
 <style scoped>
 .ai-sync-panel { display:grid; gap:16px; min-width:0; }
@@ -307,5 +608,19 @@ onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stop
 .ai-link { color:var(--el-color-primary); text-decoration:none; }
 .ai-link:hover { text-decoration:underline; }
 .ai-empty-hint { margin:0; color:var(--el-text-color-secondary); font-size:13px; }
+.ai-files-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.ai-files-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.ai-pretranslate-config { margin-bottom:14px; padding:12px 14px; border:1px solid var(--el-border-color-lighter); border-radius:8px; background:var(--el-fill-color-lighter); }
+.ai-pretranslate-toggles,.ai-pretranslate-subchecks { display:flex; flex-wrap:wrap; gap:8px 18px; margin-bottom:10px; }
+.ai-pretranslate-progress { margin-bottom:14px; padding:12px 14px; border:1px solid var(--el-color-primary-light-7); border-radius:8px; background:var(--el-color-primary-light-9); display:grid; gap:10px; }
+.ai-pretranslate-progress__head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:13px; }
+.ai-pretranslate-progress__summary { color:var(--el-text-color-secondary); }
+.ai-pretranslate-task-list { display:grid; gap:10px; }
+.ai-pretranslate-task-item { padding:8px 10px; border-radius:6px; background:#fff; border:1px solid var(--el-border-color-lighter); display:grid; gap:6px; }
+.ai-pretranslate-task-item__top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:13px; }
+.ai-pretranslate-task-item__name { font-weight:500; word-break:break-all; }
+.ai-pretranslate-task-item__meta { display:flex; align-items:center; gap:8px; color:var(--el-text-color-secondary); font-size:12px; }
+.ai-pretranslate-task-item__msg { font-size:12px; color:var(--el-text-color-secondary); }
+.ai-pretranslate-task-item__msg--err { color:var(--el-color-danger); }
 @media(max-width:640px) { .ai-grid { grid-template-columns:minmax(0,1fr); } .ai-actions .el-button { margin-left:0; } }
 </style>

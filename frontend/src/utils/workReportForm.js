@@ -73,6 +73,27 @@ export function mergeAnnotationOperationRows(draft,server) {
 }
 export function requiresProjectIdentity(row) {return rowTypes(row).some(type=>['笔译项目','口译项目','招聘项目','标注项目'].includes(projectCategory(type)))}
 export function updateRowTypes(row,types) {types=[...new Set(types)];row.display_metadata.report_types=types;row.task_type=[...new Set(types.map(type=>projectTypes.includes(type)?'项目工作':type.split('::')[0]))].join('、')||'非项目工作'}
+export function hasReportRowFollowingContent(row) {
+  if (!row) return false
+  if (Number(row.duration_minutes) > 0) return true
+  if ([row.task_name, row.progress_content, row.result_content].some(value => String(value || '').trim())) return true
+  const metadata = row.display_metadata || {}
+  const metadataKeys = ['order_no', 'client_name', 'client_short_name', 'quantity', 'quantity_unit', 'quantity_unit_other', 'estimated_duration', 'lunch_start', 'lunch_end']
+  if (metadataKeys.some(key => metadata[key] != null && String(metadata[key]).trim() !== '')) return true
+  return Array.isArray(metadata.vocabulary_clients) && metadata.vocabulary_clients.length > 0
+}
+export function clearReportRowTypeSelection(row) {
+  updateRowTypes(row, [])
+  const metadata = row.display_metadata || (row.display_metadata = {})
+  for (const key of ['project_id', 'selected_project_type', 'selected_project_name', 'technical_task_id', 'technical_task_no', 'vocabulary_clients', 'custom_project_type', 'custom_work_types']) {
+    delete metadata[key]
+  }
+}
+export function shouldConfirmDevelopmentContentOverwrite(currentContent, incomingContent) {
+  const current = String(currentContent || '').trim()
+  const incoming = String(incomingContent || '').trim()
+  return Boolean(current && incoming && current !== incoming)
+}
 export function appendReportRows(rows,count=1) {const n=Number(count);if(!Number.isInteger(n)||n<1||n>100)throw new Error('新增行数须为1至100的整数');rows.push(...Array.from({length:n},newReportRow))}
 export function blockReportImages(event) {
   const data=event.clipboardData||event.dataTransfer

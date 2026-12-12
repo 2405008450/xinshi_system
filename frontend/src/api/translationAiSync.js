@@ -19,4 +19,9 @@ export const uploadAiLocalFiles = (id, files, params, projectOptions) => {
 }
 export const uploadAiUncFiles = (id, data) => api.post(`${projectPath(id)}/upload-unc`, data, { timeout: 300000 })
 export const getAiImportTask = (id, config = {}) => api.get(`${root}/ai-sync/import-tasks/${encodeURIComponent(id)}`, { timeout: 45000, ...config })
+export const createAiSsoLaunch = (data = {}) => api.post(`${root}/ai-sync/sso-launch`, data, { timeout: 30000 })
+export const startAiPretranslation = (id, data) => api.post(`${projectPath(id)}/pretranslation-runs`, data, { timeout: 60000 })
+export const getAiPretranslationRun = (id, runId, config = {}) => api.get(`${projectPath(id)}/pretranslation-runs/${encodeURIComponent(runId)}`, { timeout: 30000, ...config })
+export const getAiActivePretranslationTasks = (id, config = {}) => api.get(`${projectPath(id)}/pretranslation-tasks/active`, { timeout: 30000, ...config })
+export const cancelAiPretranslationTask = (id, taskId) => api.post(`${projectPath(id)}/pretranslation-tasks/${encodeURIComponent(taskId)}/cancel`, {}, { timeout: 30000 })
 export const unbindAiProject = id => api.delete(`${projectPath(id)}/binding`)

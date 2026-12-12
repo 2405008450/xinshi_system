@@ -4,7 +4,7 @@ import {durationOptions,durationLabel,normalizeReportRow,rowTypes,updateRowTypes
 import {layoutTaskContent,layoutTaskExtra} from '../src/utils/layoutReportTasks.js'
 import {mergeAnnotationOperationRows} from '../src/utils/workReportForm.js'
 import {isEmptyReportRow,newReportRow} from '../src/utils/workReportForm.js'
-import {applyReportProject,reportClientName} from '../src/utils/workReportForm.js'
+import {applyReportProject,reportClientName,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite} from '../src/utils/workReportForm.js'
 import {appendChildRows,syncReportChildren} from '../src/utils/workReportHierarchy.js'
 
 test('选择项目同步客户名，子行继承，换项目清除旧客户，旧记录兼容简称',()=>{
@@ -145,4 +145,37 @@ test('旧草稿补齐并刷新资源开拓系统行，不覆盖其他手填任�
  assert.equal(merged.length,2);assert.equal(merged[0],manual);assert.equal(merged[1].duration_minutes,80)
  assert.equal(merged[1].progress_content,'最新完成说明');assert.equal(merged[1].display_metadata.quantity,5)
  assert.deepEqual(mergeAnnotationOperationRows([manual,stale],[]),[manual])
+})
+
+test('移除或清空任务类型时解绑旧类型关联，但保留已填写的具体任务与统计字段',()=>{
+ const empty=newReportRow()
+ updateRowTypes(empty,['笔译项目'])
+ assert.equal(hasReportRowFollowingContent(empty),false)
+
+ const filled=newReportRow()
+ updateRowTypes(filled,['笔译项目'])
+ applyReportProject(filled,{id:'p1',order_no:'TP-001',project_name:'示例项目',project_type:'笔译项目',client_name:'示例客户'})
+ filled.progress_content='已完成初稿核对与术语统一'
+ filled.display_metadata.quantity='2'
+ filled.display_metadata.quantity_unit='份'
+ filled.duration_minutes=45
+ assert.equal(hasReportRowFollowingContent(filled),true)
+
+ clearReportRowTypeSelection(filled)
+ assert.deepEqual(filled.display_metadata.report_types,[])
+ assert.equal(filled.task_type,'非项目工作')
+ assert.equal(filled.display_metadata.project_id,undefined)
+ assert.equal(filled.display_metadata.selected_project_type,undefined)
+ assert.equal(filled.display_metadata.selected_project_name,undefined)
+ assert.equal(filled.progress_content,'已完成初稿核对与术语统一')
+ assert.equal(filled.display_metadata.quantity,'2')
+ assert.equal(filled.display_metadata.quantity_unit,'份')
+ assert.equal(filled.duration_minutes,45)
+})
+
+test('切换至开发工作关联任务时，已有具体任务仅在新内容不同且非空时才询问替换',()=>{
+ assert.equal(shouldConfirmDevelopmentContentOverwrite('','开发任务自带内容'),false)
+ assert.equal(shouldConfirmDevelopmentContentOverwrite('我已填写的具体任务',''),false)
+ assert.equal(shouldConfirmDevelopmentContentOverwrite('我已填写的具体任务','我已填写的具体任务'),false)
+ assert.equal(shouldConfirmDevelopmentContentOverwrite('我已填写的具体任务','开发任务自带内容'),true)
 })

@@ -23,6 +23,12 @@ from project_file_service import collect_source_file_names, _is_reparse_point
 from routers.auth import get_current_user, require_module_access
 from translation_ai_sync_languages import parse_language_pair, supported_languages, resolve_language
 from translation_ai_sync_models import TranslationProjectAiSync
+from translation_ai_sync_sso import (
+    build_sso_actor,
+    build_sso_launch_url,
+    issue_sso_ticket,
+    normalize_redirect_path,
+)
 
 router = APIRouter(prefix="/translation-projects", tags=["translation-ai-sync"], dependencies=[Depends(require_module_access("projects:read", "projects:write"))])
 get_client = get_ai_translation_platform_client
@@ -307,8 +313,16 @@ def _sync(db, project, options, user, client, *, update_existing=True):
 
 
 def _source_paths(db, project):
-    return list(dict.fromkeys(value for value in [project.network_file_path, *[row.storage_path for row in
-        db.query(ProjectFile).filter_by(translation_project_id=project.id).all()]] if value))
+    # 以「项目文件」表中的最新原文路径为准；仅在无项目文件记录时回退母订单历史 network_file_path。
+    file_paths = list(dict.fromkeys(
+        row.storage_path.strip()
+        for row in db.query(ProjectFile).filter_by(translation_project_id=project.id).all()
+        if row.storage_path and row.storage_path.strip()
+    ))
+    if file_paths:
+        return file_paths
+    fallback = (project.network_file_path or "").strip()
+    return [fallback] if fallback else []
 
 
 def _assert_plain_unc_path(value):
@@ -418,24 +432,111 @@ def _record_task(task, project_id, binding):
             _tasks[str(task_id)] = (project_id, binding.ai_project_id, now + 86400)
 
 
+def _scoped_client(client, db, user):
+    if user is not None and hasattr(client, "with_actor"):
+        return client.with_actor(build_sso_actor(db, user))
+    return client
+
+
+class SsoLaunchRequest(BaseModel):
+    ai_project_id: UUID | None = None
+    target_path: str | None = Field(None, max_length=500)
+
+
+class PretranslationRunPayload(BaseModel):
+    file_ids: list[UUID] = Field(..., min_length=1, max_length=200)
+    use_tm: bool = True
+    tm_collection_ids: list[UUID] = Field(default_factory=list)
+    tm_scope_mode: Literal["selected", "language_pair_all"] = "language_pair_all"
+    tm_threshold: float = Field(0.75, ge=0.5, le=1.0)
+    tm_skip_confirmed: bool = True
+    tm_overwrite_fuzzy: bool = True
+    tm_auto_confirm_exact: bool = True
+    use_glossary: bool = False
+    glossary_base_ids: list[UUID] = Field(default_factory=list)
+    use_term_base: bool = False
+    term_base_ids: list[UUID] = Field(default_factory=list)
+    use_llm: bool = True
+    llm_scope: Literal["fuzzy_only", "none_only", "empty_target_only", "all", "all_with_exact"] = "all"
+    llm_provider: Literal["auto", "deepseek", "openrouter"] = "openrouter"
+    llm_model: str | None = Field(default="google/gemini-4-hydrogen", max_length=120)
+    llm_translation_unit: Literal["paragraph", "sentence"] = "paragraph"
+    llm_translation_scenario: Literal["standard", "mixed"] = "standard"
+    temporary_prompt: str = Field(default="", max_length=8000)
+
+
+DEFAULT_PRETRANSLATION_LLM_MODELS = [
+    {"id": "google/gemini-4-hydrogen", "name": "Gemini 4 Hydrogen（默认）", "provider": "openrouter"},
+    {"id": "google/gemini-4-neon", "name": "Gemini 4 Neon", "provider": "openrouter"},
+    {"id": "google/gemini-4-argon", "name": "Gemini 4 Argon", "provider": "openrouter"},
+    {"id": "google/gemini-3.8-flash", "name": "Gemini 3.8 Flash", "provider": "openrouter"},
+    {"id": "openai/gpt-6.2-sol", "name": "GPT-6.2 Sol", "provider": "openrouter"},
+    {"id": "openai/gpt-6.1-terra", "name": "GPT-6.1 Terra", "provider": "openrouter"},
+    {"id": "openai/gpt-6.1-sol", "name": "GPT-6.1 Sol", "provider": "openrouter"},
+    {"id": "openai/gpt-6-luna", "name": "GPT-6 Luna", "provider": "openrouter"},
+    {"id": "openai/gpt-5.4-mini", "name": "GPT-5.4 Mini", "provider": "openrouter"},
+    {"id": "deepseek/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash", "provider": "openrouter"},
+    {"id": "deepseek/deepseek-chat", "name": "DeepSeek Chat（直连）", "provider": "deepseek"},
+]
+
+
 @router.get("/ai-sync/options")
-def options(client=Depends(get_client)):
+def options(db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), client=Depends(get_client)):
     status = client.configuration_status()
-    result = {"configured": status.get("configured", False), "configuration_message": status.get("message"),
+    scoped = _scoped_client(client, db, user)
+    result = {"configured": status.get("configured", False), "sso_enabled": bool(status.get("sso_enabled", False)),
+              "configuration_message": status.get("message"),
               "available": False, "message": status.get("message"), "languages": supported_languages(),
-              "workflow_templates": [], "collections": [], "term_bases": [], "upload_capabilities": {}}
+              "workflow_templates": [], "collections": [], "term_bases": [], "glossary_bases": [],
+              "llm_models": DEFAULT_PRETRANSLATION_LLM_MODELS, "upload_capabilities": {}}
     if not result["configured"]:
         return result
     try:
-        result.update(workflow_templates=_items(client.list_workflow_templates()), collections=_items(client.list_memory_collections()),
-                      term_bases=_items(client.list_term_bases()), upload_capabilities=client.upload_capabilities(), available=True, message=None)
+        glossary_bases = []
+        if hasattr(scoped, "list_glossary_bases"):
+            try:
+                glossary_bases = _items(scoped.list_glossary_bases())
+            except AIPlatformError:
+                glossary_bases = []
+        result.update(workflow_templates=_items(scoped.list_workflow_templates()), collections=_items(scoped.list_memory_collections()),
+                      term_bases=_items(scoped.list_term_bases()), glossary_bases=glossary_bases,
+                      upload_capabilities=scoped.upload_capabilities(), available=True, message=None)
     except AIPlatformError as error:
         result["message"] = error.message
     return result
 
 
+@router.post("/ai-sync/sso-launch")
+def sso_launch(payload: SsoLaunchRequest, db: Session = Depends(get_db),
+               user: AppUser = Depends(get_current_user), client=Depends(get_client)):
+    base_url = str(getattr(client, "base_url", "") or "").strip().rstrip("/")
+    if not base_url:
+        raise HTTPException(503, "AI 翻译平台地址尚未配置")
+    try:
+        redirect_path = normalize_redirect_path(payload.target_path, payload.ai_project_id)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+    sso_ready = bool(getattr(client, "sso_enabled", lambda: False)())
+    if not sso_ready:
+        return {"launch_url": f"{base_url}{redirect_path}", "sso_enabled": False}
+
+    actor = build_sso_actor(db, user)
+    try:
+        ticket = issue_sso_ticket(
+            actor,
+            purpose="browser_sso",
+            secret=getattr(client, "sso_secret", None),
+            ttl_seconds=getattr(client, "sso_ttl_seconds", None),
+        )
+    except ValueError as error:
+        raise HTTPException(503, str(error)) from error
+    return {"launch_url": build_sso_launch_url(base_url, ticket, redirect_path), "sso_enabled": True}
+
+
 @router.get("/ai-sync/import-tasks/{task_id}")
-def import_task(task_id: str, db: Session = Depends(get_db), client=Depends(get_client)):
+def import_task(task_id: str, db: Session = Depends(get_db),
+                user: AppUser = Depends(get_current_user), client=Depends(get_client)):
     _ensure_configured(client)
     with _task_lock:
         owner = _tasks.get(task_id)
@@ -444,7 +545,7 @@ def import_task(task_id: str, db: Session = Depends(get_db), client=Depends(get_
     binding = _binding(db, owner[0])
     if not binding or binding.ai_project_id != owner[1]:
         raise HTTPException(404, "导入任务关联已解除")
-    return _call(client.get_import_task, task_id)
+    return _call(_scoped_client(client, db, user).get_import_task, task_id)
 
 
 @router.get("/{project_id}/ai-sync")
@@ -452,6 +553,7 @@ async def sync_status(project_id: UUID, auto_bind: bool = True, db: Session = De
                       user: AppUser = Depends(get_current_user), client=Depends(get_client)):
     project = _project(db, project_id)
     binding = _binding(db, project_id)
+    scoped = _scoped_client(client, db, user)
     try:
         listing = await shared_file_io.run(_enumerate_files, _source_paths(db, project))
     except HTTPException as error:
@@ -461,17 +563,17 @@ async def sync_status(project_id: UUID, auto_bind: bool = True, db: Session = De
               "remote_candidates": [], "remote_candidates_error": None}
     if binding:
         try:
-            result["remote_project"] = await run_in_threadpool(client.get_project, binding.ai_project_id)
+            result["remote_project"] = await run_in_threadpool(scoped.get_project, binding.ai_project_id)
         except AIPlatformError as error:
             result["remote_error"] = error.message
     elif client.configuration_status().get("configured") and (project.order_no or "").strip():
         try:
             candidates = await run_in_threadpool(
-                _find_remote_candidates, client, project.order_no.strip(), strict_contains=True
+                _find_remote_candidates, scoped, project.order_no.strip(), strict_contains=True
             )
             auto_match = _pick_auto_match(candidates) if auto_bind else None
             if auto_match is not None:
-                remote = await run_in_threadpool(client.get_project, auto_match["id"])
+                remote = await run_in_threadpool(scoped.get_project, auto_match["id"])
                 try:
                     with db.begin_nested():
                         binding = _bind_remote_detail(db, project, remote, user)
@@ -493,13 +595,15 @@ async def sync_status(project_id: UUID, auto_bind: bool = True, db: Session = De
 
 @router.get("/{project_id}/ai-sync/remote-candidates")
 async def list_remote_candidates(project_id: UUID, search: str | None = None,
-                                 db: Session = Depends(get_db), client=Depends(get_client)):
+                                 db: Session = Depends(get_db),
+                                 user: AppUser = Depends(get_current_user), client=Depends(get_client)):
     project = _project(db, project_id)
     _ensure_configured(client)
     keyword = (search or "").strip() or (project.order_no or "").strip()
     if not keyword:
         return {"items": []}
-    items = await run_in_threadpool(_find_remote_candidates, client, keyword, strict_contains=False)
+    scoped = _scoped_client(client, db, user)
+    items = await run_in_threadpool(_find_remote_candidates, scoped, keyword, strict_contains=False)
     return {"items": items}
 
 
@@ -510,7 +614,8 @@ def bind_remote_project(project_id: UUID, payload: BindRemoteProject, db: Sessio
     project = _project(db, project_id, lock=True)
     if _binding(db, project.id, required=True) is not None:
         raise HTTPException(409, "当前项目已关联 AI 翻译平台项目，如需更换请先解除关联")
-    remote = _call(client.get_project, payload.ai_project_id)
+    scoped = _scoped_client(client, db, user)
+    remote = _call(scoped.get_project, payload.ai_project_id)
     binding = _bind_remote_detail(db, project, remote, user)
     return {"binding": binding_payload(binding, client), "remote_project": remote}
 
@@ -518,7 +623,8 @@ def bind_remote_project(project_id: UUID, payload: BindRemoteProject, db: Sessio
 @router.post("/{project_id}/ai-sync/project")
 def sync_project(project_id: UUID, payload: ProjectOptions, db: Session = Depends(get_db),
                  user: AppUser = Depends(get_current_user), client=Depends(get_client)):
-    binding, remote = _sync(db, _project(db, project_id, lock=True), payload, user, client)
+    scoped = _scoped_client(client, db, user)
+    binding, remote = _sync(db, _project(db, project_id, lock=True), payload, user, scoped)
     return {"binding": binding_payload(binding, client), "remote_project": remote}
 
 
@@ -546,8 +652,9 @@ async def upload_local(project_id: UUID, files: list[UploadFile] = File(...), pr
     params = _upload_params(db, project, settings, dict(threshold=threshold, collection_ids=collection_ids,
         term_base_id=term_base_id, source_language=source_language, target_language=target_language,
         target_languages=target_languages, document_parse_mode=document_parse_mode))
-    binding, _ = await run_in_threadpool(_sync, db, project, settings, user, client, update_existing=False)
-    task = await run_in_threadpool(_call, client.upload_source_documents, binding.ai_project_id, uploaded, **params)
+    scoped = _scoped_client(client, db, user)
+    binding, _ = await run_in_threadpool(_sync, db, project, settings, user, scoped, update_existing=False)
+    task = await run_in_threadpool(_call, scoped.upload_source_documents, binding.ai_project_id, uploaded, **params)
     _record_task(task, project_id, binding)
     return {**task, "binding": binding_payload(binding, client)}
 
@@ -565,10 +672,91 @@ async def upload_unc(project_id: UUID, payload: UncUpload, db: Session = Depends
         raise HTTPException(422, str(error)) from error
     params = _upload_params(db, project, payload.project_options,
         payload.model_dump(exclude={"files", "file_names", "project_options"}))
-    binding, _ = await run_in_threadpool(_sync, db, project, payload.project_options, user, client, update_existing=False)
-    task = await run_in_threadpool(_call, client.upload_source_documents, binding.ai_project_id, uploaded, **params)
+    scoped = _scoped_client(client, db, user)
+    binding, _ = await run_in_threadpool(_sync, db, project, payload.project_options, user, scoped, update_existing=False)
+    task = await run_in_threadpool(_call, scoped.upload_source_documents, binding.ai_project_id, uploaded, **params)
     _record_task(task, project_id, binding)
     return {**task, "binding": binding_payload(binding, client)}
+
+
+@router.post("/{project_id}/ai-sync/pretranslation-runs")
+async def create_pretranslation_run(
+    project_id: UUID,
+    payload: PretranslationRunPayload,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+    client=Depends(get_client),
+):
+    _project(db, project_id)
+    _ensure_configured(client)
+    binding = _binding(db, project_id, required=True)
+    if binding is None:
+        raise HTTPException(409, "当前项目尚未关联 AI 翻译平台，请先同步或关联项目")
+    if not (payload.use_tm or payload.use_glossary or payload.use_term_base or payload.use_llm):
+        raise HTTPException(422, "请至少启用一种预翻译方式（记忆库匹配、术语库、词汇表或 AI 翻译）")
+    if payload.use_tm and payload.tm_scope_mode == "selected" and not payload.tm_collection_ids:
+        raise HTTPException(422, "指定记忆库模式下请至少选择一个记忆库，或切换为“同语种全部记忆库”")
+    if payload.use_term_base and not payload.term_base_ids:
+        raise HTTPException(422, "已启用术语库绑定，请至少选择一个术语库")
+    if payload.use_glossary and not payload.glossary_base_ids:
+        raise HTTPException(422, "已启用词汇表，请至少选择一个词汇表")
+    scoped = _scoped_client(client, db, user)
+    return await run_in_threadpool(
+        _call,
+        scoped.create_pretranslation_run,
+        binding.ai_project_id,
+        payload.model_dump(mode="json"),
+    )
+
+
+@router.get("/{project_id}/ai-sync/pretranslation-runs/{run_id}")
+async def get_pretranslation_run(
+    project_id: UUID,
+    run_id: UUID,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+    client=Depends(get_client),
+):
+    _project(db, project_id)
+    _ensure_configured(client)
+    binding = _binding(db, project_id, required=True)
+    if binding is None:
+        raise HTTPException(404, "当前项目尚未关联 AI 翻译平台")
+    scoped = _scoped_client(client, db, user)
+    return await run_in_threadpool(_call, scoped.get_pretranslation_run, run_id)
+
+
+@router.get("/{project_id}/ai-sync/pretranslation-tasks/active")
+async def get_active_pretranslation_tasks(
+    project_id: UUID,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+    client=Depends(get_client),
+):
+    _project(db, project_id)
+    _ensure_configured(client)
+    binding = _binding(db, project_id)
+    if binding is None:
+        return {"tasks": []}
+    scoped = _scoped_client(client, db, user)
+    return await run_in_threadpool(_call, scoped.list_active_pretranslation_tasks, binding.ai_project_id)
+
+
+@router.post("/{project_id}/ai-sync/pretranslation-tasks/{task_id}/cancel")
+async def cancel_pretranslation_task(
+    project_id: UUID,
+    task_id: UUID,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+    client=Depends(get_client),
+):
+    _project(db, project_id)
+    _ensure_configured(client)
+    binding = _binding(db, project_id, required=True)
+    if binding is None:
+        raise HTTPException(404, "当前项目尚未关联 AI 翻译平台")
+    scoped = _scoped_client(client, db, user)
+    return await run_in_threadpool(_call, scoped.cancel_pretranslation_task, task_id)
 
 
 @router.delete("/{project_id}/ai-sync/binding")
