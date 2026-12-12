@@ -38,8 +38,87 @@ export const chatDec11FixesHelp={id:'chat-dec11-recovery-and-context',group:'会
   '项目窗口关闭时，如有未保存内容，确认框在当前窗口上方显示；取消继续编辑，放弃则关闭。背景变暗时先查看最上层关闭确认。',
 ],images:[shot('chat-project-subtype-heading.png','普通与窄屏笔译会话顶部项目信息'),shot('chat-screenshot-retry.png','截图暂未同步的重试提示与真正过期提示')]}
 
-export const dec12TranslationHelp=[quickDirectionsHelp,directionFilterHelp,translationResearchHelp]
+export const pathPreviewHelp={id:'translation-path-preview-remove-clear',group:'登记与文件提取',title:'路径提取预览：删除行与清空内容',steps:[
+  '笔译新增／编辑、子订单管理和新咨询笔译的读取路径共用此功能，本地文件、本地文件夹和服务器UNC路径均支持。项目文件中的原文文件选择，以及复制／文件导入清单也可使用。',
+  '在预览右侧点击删除，只移除当前待导入行；删除文件夹时同时移除全部下级，同名但位于其他目录的文件保留。文件夹数、文件数和待生成订单数同步更新，提交时不包含已移除内容。',
+  '点击清空提取内容，清除全部提取结果、勾选项和工作量统计，保留已填写的本地根路径、服务器路径或清单根路径。可重新读取；清空后没有可提交内容时，确认按钮禁用。清空选择只取消勾选，不移除预览内容。',
+  '删除和清空仅影响本次导入，不删除磁盘或服务器原文件，也不删除已保存订单；读取或提交期间相关按钮禁用。',
+],images:[shot('path-preview-unc-delete.png','服务器路径预览：逐行删除并同步层级统计'),shot('path-preview-local-clear.png','本地路径预览：清空提取内容并保留根路径')]}
+
+export const singleSourceHelp={id:'translation-single-source-modes',group:'登记与文件提取',title:'新增母订单的原文路径与 A、B 提取方式',steps:[
+  '在笔译「新增母订单」或新咨询笔译「新增（临时）母订单」选择提取内容。A 提取文件名、页数和字数，B 只提取文件名和页数，不统计字数，也不运行 OCR。Excel 和 ET 的页数指可见工作表数。',
+  '填写原文路径后点击「提取文件名与工作量」。UNC 共享路径由服务器按权限直接读取，不用再输入路径。服务器必须能访问对应共享目录。',
+  '本机盘符路径会直接打开系统选择窗口。首次请选中对应文件或文件夹，尤其要核对不同目录中的同名文件。支持复用授权的浏览器在当前表单、同一路径且授权仍有效时可再次读取，无需重选。更换路径或关闭窗口后需重新授权。',
+  '指向文件夹时只处理一个文件。如果有多个文件或子文件夹，请到「新增母子订单」处理。新咨询中请使用「新增（临时）母子订单」。',
+  '识别成功后，含扩展名的文件名会立即填入必填的「项目名称」。统计完成只更新我司统计，不覆盖等待期间手改的名称。改选 B 后重新提取，上次自动填入且未改动的字数会清除，手工修改的数值保留。',
+],images:[shot('translation-single-pages.png','选择 B 后的项目名称与页数回填'),shot('translation-single-multiple.png','目录有多个文件时的提示')]}
+
+export const batchChildOrderHelp = {
+  id: 'translation-existing-folder-import', group: '登记与文件提取', title: '编辑项目时如何选择批量新增子订单或小量新增？',
+  steps: [
+    '只有母订单、还没有子订单时，可在“编辑项目详情”中选择“批量新增子订单”。如果只需要逐单补录，或项目已有子订单，请到“补充子订单”中点击“小量新增”。',
+    '批量新增时，点击“读取路径”，选择本地文件夹或 UNC 共享目录。A 提取文件夹名、文件名、页数和字数。B 只提取文件夹名、文件名和页数，跳过正文和 OCR。切换模式后，请等待统计完成。',
+    '核对根路径、目录层级和逐文件统计，移除不需要的行。点击“按目录导入”会立即保存子订单，用根文件夹名和路径更新母订单。若原母订单代表一份文件，请确认该文件也在导入清单内。',
+    '导入后自动打开“查看全部子订单”。在工作量统计区切换口径，核对每个文件的我司统计，补填未能自动取得的数值。本次编辑期间，“补充子订单”不重复列出这批文件。关闭母订单编辑窗口不会撤销已确认的导入。',
+    '在“补充子订单”中点击“小量新增”，每次填写一份文件。笔译新增、编辑窗口内请在“基础信息”中填写文件名称、翻译方向和工作量。“分配与预估”和“进度跟踪”标有“暂停使用”。',
+    '首次用“小量新增”给名称带文件扩展名且没有下级的订单补单时，原文件保留为 .001，新文件为 .002。请把上级名称改为不带扩展名的汇总名称，并核对提示。',
+    '新增项目的待建子订单随母订单一起保存。编辑已有项目时，“补充子订单”最多预览前 10 条。点击“查看全部子订单”可查看完整层级。文件名称列的“保存全部”只保存表格内改过的文件名称，磁盘上的文件名保持不变。'
+  ],
+  images: [
+    shot('translation-batch-counts.png', '按目录导入前核对文件和工作量'),
+    shot('translation-batch-manager.png', '导入后在查看全部子订单中核对统计和文件'),
+    shot('translation-supplement-after-import.png', '返回补充子订单后，从提示上方进入查看全部子订单'),
+    shot('translation-small-entry.png', '小量新增时在基础信息中逐份填写文件资料')
+  ]
+}
+
+export const countOptionsHelp = {
+  id: 'translation-document-count-options', group: '登记与文件提取', title: '工作量提取的 A、B 选项与隐藏内容',
+  steps: [
+    '笔译新增、编辑、新咨询的“新增（临时）母订单”和“新增（临时）母子订单”都可选择提取内容。读取文件夹时，选择会带入“读取路径”窗口。',
+    'A 提取文件名、页数和字数。“计入 Excel 隐藏内容”和“计入备注、页眉页脚等额外内容”默认不勾选，可单独或同时勾选。勾选隐藏内容会影响字数，Excel 页数仍按可见工作表数计算。',
+    'B 只提取文件名和页数，两个字数选项置灰，不读取正文或运行 OCR。读取文件夹时，两种模式都会保留目录名称和层级。',
+    '调整选项后，已读取的目录预览会重新统计。单个原文路径请重新点击“提取文件名与工作量”。已经导入的子订单可在工作量统计中重新选择文件并回填。',
+    '在笔译新增或编辑的“补充子订单”以及“查看全部子订单”中，点击“小量新增”可按文件逐个填写新增。选择一份文件开始统计，会自动填入空白文件名称。请选定预统计或我司统计及回填口径，点击“回填统计结果”，核对后保存。回填页数会保留原有字数。'
+  ],
+  images: [
+    shot('consultation-count-single.png', '新咨询临时母订单的 A、B 和两项字数设置'),
+    shot('consultation-count-folder.png', '新咨询临时母子订单的目录提取设置'),
+    shot('translation-small-pages.png', '小量新增选择 B 后回填页数并保留原有字数')
+  ]
+}
+
+export const aiTranslationHelp = {
+  id: 'translation-ai-platform', group: 'AI 翻译平台', title: '关联已有项目、上传文件与预翻译',
+  steps: [
+    '保存笔译项目后，在列表点击“AI 平台”列，或在编辑窗口打开“AI 翻译平台”。先核对按单号匹配的项目，也可输入单号或项目名称搜索。找到对应任务后点击“关联此项目”，避免重复创建草稿。',
+    '确实需要新建时，展开“项目基础信息”，核对项目名称、源语种和目标语种，再点击“在 AI 平台新建任务”。关联后语种锁定。其他资料改动后可点击“同步项目变更”。',
+    '在“从共享路径推送”中勾选原文，或切换到“上传本地文件”选择文件。看到同名提示时先核对平台已有文件。在“上传可选参数”中可指定解析模式和目标语种，多目标上传不使用记忆库和术语库。',
+    '解析完成后，在“AI 平台已有文件”中勾选本次要处理的文件。展开“预翻译配置”，至少启用一种方式。指定记忆库、绑定术语库或启用词汇表时，请选中相应的库或词汇表。',
+    '核对“开始预翻译”旁的文件数，点击后在“预翻译实时进度”查看每个文件。需要停止某一份时，点击该行的“取消”。整批结束后，再核对整体句段翻译进度，必要时点击“刷新进度”。'
+  ],
+  tip: '具备相应权限后可关联、上传和发起预翻译。点击“前往 AI 平台项目”可打开关联项目。“解除关联”只解除当前笔译项目与平台的关联，平台项目和文件仍会保留。',
+  images: [
+    shot('ai-sync-files.png', '核对同名提示，在平台已有文件中勾选本次要处理的文件'),
+    shot('ai-sync-config.png', '预翻译配置中的翻译方式、术语库与词汇表'),
+    shot('ai-sync-progress.png', '查看整批和逐文件进度，按需取消单个文件的预翻译')
+  ]
+}
+
+export const chatAiPlatformHelp = {
+  id: 'chat-ai-platform', group: '会话与提醒', title: '从聊天窗口打开 AI 翻译平台',
+  steps: [
+    '最大化聊天窗口，在左侧“笔译项目”下方找到“AI翻译”。入口按项目查看权限显示。',
+    '点击“AI翻译”或右上角的小箭头，在新标签页打开平台项目列表，原会话保留。需要处理某个订单的文件时，也可以从笔译项目的“AI 平台”列进入对应项目。'
+  ],
+  images: [shot('chat-ai-platform.png', '最大化聊天窗口左侧的 AI 翻译平台入口')]
+}
+
+export const dec12TranslationHelp=[quickDirectionsHelp,directionFilterHelp,translationResearchHelp,countOptionsHelp,singleSourceHelp,batchChildOrderHelp,pathPreviewHelp,aiTranslationHelp]
 export function dec12ModuleHelp(path='',title=''){
   const text=path+' '+title
-  return [...(/translation|consultations|笔译|翻译方向|情况分析/.test(text)?dec12TranslationHelp:[]),...(/talent|resource|translator|annotator|人才|资源/.test(text)?[talentWorkWillingnessHelp]:[]),...(/chat|聊天|会话/.test(text)?[chatDec11FixesHelp]:[])]
+  const orders = /finance|invoice|statement/.test(path) ? [] : /consultation|新咨询/.test(text)
+    ? [countOptionsHelp,singleSourceHelp,pathPreviewHelp,quickDirectionsHelp]
+    : /translation|笔译|翻译方向|情况分析/.test(text) ? dec12TranslationHelp : []
+  return [...orders,...(/talent|resource|translator|annotator|人才|资源/.test(text)?[talentWorkWillingnessHelp]:[]),...(/chat|聊天|会话/.test(text)?[chatDec11FixesHelp,chatAiPlatformHelp]:[])]
 }

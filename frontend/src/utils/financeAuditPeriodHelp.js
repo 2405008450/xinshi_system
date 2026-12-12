@@ -1,6 +1,24 @@
-const shot=(module,index)=>({src:`/help/20261205/audit-current-${module}.png`,alt:['笔译','口译','标注','招聘'][index]+'查账字段设置与下方统计',caption:['笔译','口译','标注','招聘'][index]+'查账：序号、字段设置、表头拖动及底部查询统计（实际组件、演示数据）'})
-export const financeAuditPeriodHelp={id:'finance-audit-effective-period',group:'查账与追账',title:'查账月份、字段和查询统计',images:[{src:'/help/20261212/ledger-manager-basis.png',alt:'查账按钮标明项目登记经理筛选依据',caption:'同一位经理需区分客户主负责人和项目登记经理；按钮标明当前依据（实际组件、演示数据）'},...['translation','interpretation','annotation','recruitment'].map((module,index)=>({src:`/help/20261212/ledger-bottom-compact-${module}.png`,alt:['笔译','口译','标注','招聘'][index]+'查账窗口紧凑底部',caption:'表格下方统计、分页和关闭区域压缩留白（实际组件、演示数据）'})),...['translation','interpretation','annotation','recruitment'].map(shot),...['translation','interpretation','annotation','recruitment'].map((module,index)=>({src:`/help/20261205/audit-statement-local-${module}.png`,alt:['笔译','口译','标注','招聘'][index]+'原地打开指定对账单',caption:'点击查账中的对账单编号，在上层打开对应单据；关闭后继续原查账列表（演示数据）'})),{src:'/help/20261205/revenue-ranking-lazy.png',alt:'营收排名与饼图',caption:'排名先查询本期及同比环比所需期间，饼图保留（演示数据）'},{src:'/help/20261205/revenue-trend-demand.png',alt:'周期趋势按需加载',caption:'切换到周期趋势／客户跟踪后加载完整趋势（演示数据）'}],paragraphs:[
- '财务主表与查账的客户经理筛选均区分客户主负责人和项目登记经理。查账按钮直接标明筛选依据；同一位经理在两种依据下可能得到不同结果。核对结果时需同时对齐月份、关键词、客户简称及表头／高级条件；各窗口的文本筛选独立保存。',
+import {financeManagerShot} from './dec08LateHelp.js'
+
+const modules = {translation: '笔译', interpretation: '口译', annotation: '标注', recruitment: '招聘'}
+export const financeAuditPeriodHelp = {
+  id: 'finance-audit-effective-period', group: '查账与追账', title: '查账月份、客户经理筛选、字段和查询统计',
+  images: [
+    {src: '/help/20261212/ledger-manager-basis.png', alt: '查账按钮上的筛选范围', caption: '点击确定后，从客户经理按钮核对当前人员和生效的筛选口径（演示数据）'},
+    ...Object.entries(modules).flatMap(([module, label]) => [
+      financeManagerShot(module, 'audit'),
+      {src: `/help/20261212/ledger-bottom-compact-${module}.png`, alt: label + '查账结果及底部操作', caption: label + '查账追账窗口，在表格下方展开查询统计，核对当前范围（演示数据）'},
+    ]),
+    ...Object.entries(modules).map(([module, label]) => ({
+      src: `/help/20261205/audit-statement-local-${module}.png`, alt: label + '原地打开指定对账单',
+      caption: '点击查账中的对账单编号，在上层打开对应单据，关闭后继续原查账列表（演示数据）',
+    })),
+    {src:'/help/20261205/revenue-ranking-lazy.png',alt:'营收排名与饼图',caption:'排名先查询本期及同比环比所需期间，饼图保留（演示数据）'},
+    {src:'/help/20261205/revenue-trend-demand.png',alt:'周期趋势按需加载',caption:'切换到周期趋势／客户跟踪后加载完整趋势（演示数据）'},
+  ],
+  paragraphs: [
+ '在「查账追账」点击「客户经理」，选择本人或指定经理。选「仅客户主负责人」会包含其他人登记的该客户项目，选「仅项目登记经理」只看所选人员登记的项目。选「客户主负责人或项目登记经理」时，满足任一条件就会显示，同一项目只计一次。',
+ '点击「确定」后核对按钮上的人员和筛选口径。选「不指定人」会解除人员限制，取消或关闭窗口会保留原条件。与财务主表核对时，还要对齐月份、关键词、客户简称、表头及高级筛选，各窗口的文本条件独立保存。',
  '查账的账单月份按项目判断：有第二账期，使用第二账期月份；没有第二账期，使用第一账期月份。同一字段多选月份按任一月份匹配。有第二账期的项目不会因第一账期匹配而再次进入结果。',
  '例如第一账期为10月、第二账期为12月：筛选10月不显示，筛选12月显示；第一账期为10月且没有第二账期，则筛选10月显示。对账单内部项目月份、对账单名称及生成日期均不扩大查账月份范围。',
  '有效对账单中存在符合条件的项目时，对账单仍仅列一次，金额使用整单金额。查询统计与项目清单按当前匹配项目计算。',

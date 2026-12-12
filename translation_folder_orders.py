@@ -8,6 +8,7 @@ from models import Base, TranslationProject, TranslationSubOrder, AppUser
 from annotation_progress_time import business_now, business_datetime
 from pydantic import BaseModel, Field
 from translation_file_name_rules import normalize_single_file_name
+from word_count_schemas import WordCountValues
 
 MAX_DEPTH=4
 class TranslationOrderFolder(Base):
@@ -56,6 +57,11 @@ class FolderDraft(BaseModel):
     root_path:str=Field(min_length=1,max_length=2000)
     entries:list[FolderEntry]=Field(min_length=1,max_length=500)
 
+class FolderFileCount(BaseModel):
+    # 与浏览器统计结果一致，路径从所选根目录的下一层开始。
+    relative_path: str = Field(min_length=1, max_length=2000)
+    values: WordCountValues
+
 class FolderImport(BaseModel):
     require_empty_project:bool=False
     preserve_original_file:bool=False
@@ -65,6 +71,8 @@ class FolderImport(BaseModel):
     source_kind:str=Field(pattern='^(local|unc|manifest)$')
     root_path:str=Field(min_length=1,max_length=2000)
     entries:list[FolderEntry]=Field(min_length=1,max_length=500)
+    file_counts: list[FolderFileCount] = Field(default_factory=list, max_length=2000)
+    original_entries: list[FolderEntry] | None = Field(default=None, min_length=1, max_length=500)
 
 def ready(db):return inspect(db.connection()).has_table('translation_order_folder')
 def info(db,owner_id):
@@ -100,6 +108,45 @@ def normalized_entries(entries):
     for key in result:
         if '/' in key and key.rsplit('/',1)[0] not in result:raise ValueError('缺少上级文件夹')
     return result
+
+
+def match_file_counts(entries, file_counts):
+    """按目录中的文件定位统计，不依赖预览序号或实际分配的子订单号。"""
+    if not file_counts:
+        return {}
+    targets = {}
+    for folder, files in entries.items():
+        for name in files:
+            key = f'{folder}/{name}'.partition('/')[2].casefold()
+            # 同目录下仅大小写不同的重名文件无法唯一定位。
+            targets[key] = (folder, name) if key not in targets else None
+    matched = {}
+    for item in file_counts:
+        parts = item.relative_path.replace('\\', '/').split('/')
+        folders = [folder_name(part) for part in parts[:-1]]
+        path = '/'.join([*folders, normalize_single_file_name(parts[-1])])
+        target = targets.get(path.casefold())
+        if target is None:
+            raise ValueError('工作量统计与导入文件不匹配，请重新读取文件夹')
+        if target in matched:
+            raise ValueError('同一文件的工作量统计重复，请重新读取文件夹')
+        matched[target] = item.values
+    return matched
+
+
+def validate_unc_selection(payload, entries):
+    # 预览中移除文件后仍须校验完整快照，避免遗漏共享目录的变化。
+    original = normalized_entries(payload.original_entries) if payload.original_entries is not None else entries
+    actual = inspect_tree(payload.root_path)['folder_entries']
+    if original != normalized_entries([FolderEntry(**row) for row in actual]):
+        raise ValueError('共享文件夹内容已变化，请重新读取')
+    if payload.original_entries is None:
+        return
+    for folder, files in entries.items():
+        selected = set(files)
+        if folder not in original or files != [name for name in original[folder] if name in selected]:
+            raise ValueError('只能从读取的共享目录中移除文件或文件夹，请重新读取')
+
 
 def folder_root_name(path):
     # ntpath.basename returns an empty string at the root of a UNC share.
@@ -145,11 +192,11 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
             if old.created_by!=actor:raise ValueError('该请求不属于当前账号')
             return {'project_id':old.id,'order_no':old.order_no,'project_name':old.project_name,'network_file_path':old.network_file_path,'created_root':True,'created_count':0,'skipped_count':0,'created':[],'skipped':[]}
     entries=normalized_entries(payload.entries)
+    file_counts = match_file_counts(entries, payload.file_counts)
     from path_security import validate_managed_path
     payload.root_path=validate_managed_path(payload.root_path)
     if payload.source_kind=='unc':
-        actual=normalized_entries([FolderEntry(**row) for row in inspect_tree(payload.root_path)['folder_entries']])
-        if entries!=actual:raise ValueError('共享文件夹内容已变化，请重新读取')
+        validate_unc_selection(payload, entries)
     elif not (ntpath.isabs(payload.root_path) or payload.root_path.startswith('/')):
         raise ValueError('请填写所选本地根文件夹的完整路径，如 D:\\项目\\客户资料')
     root_relative=next(key for key in entries if '/' not in key)
@@ -192,7 +239,16 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
             if payload.source_kind=='manifest':path=validate_managed_path(path)
             if any(row.sub_order_no.rsplit('.',1)[0]==parent_number and row.sub_project_name.casefold()==name.casefold() for row in existing):
                 skipped.append({'name':path,'reason':'该层已有同名文件订单'});continue
-            owner=_create_sub_order_in_transaction(db,TranslationSubOrderCreate(parent_project_id=root.id,sub_order_no=next_number(db,root,parent),sub_project_name=name,network_file_path=path,created_by=actor))
+            values = file_counts.get((relative, name))
+            order = TranslationSubOrderCreate(
+                parent_project_id=root.id, sub_order_no=next_number(db, root, parent),
+                sub_project_name=name, network_file_path=path, created_by=actor,
+                word_count_matrix={'company': values} if values is not None else {},
+            )
+            owner = _create_sub_order_in_transaction(db, order)
+            if values is not None:
+                # 创建时统计已写入独立表，直接填充本次响应，避免逐单重新查询。
+                owner.word_count_matrix = order.word_count_matrix.model_dump()
             created.append(owner);existing.append(owner)
     if update_root and any(entries.values()):root.project_name=root_relative;root.source_file_name=root_relative;root.network_file_path=payload.root_path
     db.add(TranslationFolderImportLog(project_id=root.id,actor_id=actor,source_kind=payload.source_kind,root_path=payload.root_path,empty_folders=empty,created_count=len(created),empty_detection_complete=payload.source_kind=='unc' or payload.empty_detection_complete))

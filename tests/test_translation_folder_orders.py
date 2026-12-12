@@ -24,6 +24,126 @@ def root_project(case):
     db.add(root);db.commit();return root
 
 
+def test_existing_project_import_matches_counts_by_file_and_returns_saved_values(case):
+    from schemas import TranslationFolderImportResponse
+    db, user, crud = case
+    root = root_project(case)
+    payload = FolderImport(
+        parent_project_id=root.id, require_empty_project=True,
+        source_kind='local', root_path=r'D:\资料',
+        entries=[
+            {'relative_path': '资料', 'files': ['同名.pdf', '未统计.zip']},
+            {'relative_path': '资料/空目录', 'files': []},
+            {'relative_path': '资料/附件', 'files': ['同名.pdf']},
+        ],
+        file_counts=[
+            {'relative_path': r'附件\同名.pdf', 'values': {'words': 0, 'pages': 2}},
+            {'relative_path': '同名.pdf', 'values': {
+                'pages': 7, 'words': 123, 'characters_no_spaces': 145, 'cjk_chars_korean_words': 58,
+            }},
+        ],
+    )
+    result = TranslationFolderImportResponse.model_validate(import_folders(db, payload, user.id))
+    assert result.created_count == 4
+    assert result.created[0].sub_order_no == root.order_no + '.001'
+    assert result.created[0].word_count_matrix.company.words == 123
+    assert result.created[-1].word_count_matrix.company.words == 0
+    db.expunge_all()
+    project = crud.get_translation_project(db, result.project_id)
+    rows = {row.sub_order_no.removeprefix(project.order_no + '.'): row for row in project.sub_orders}
+    counts = {suffix: row.word_count_matrix['company'] for suffix, row in rows.items()}
+    expected = payload.file_counts[1].values.model_dump(exclude_none=True)
+    assert {key: value for key, value in counts['001'].items() if value is not None} == expected
+    assert counts['003.001']['pages'] == 2 and counts['003.001']['words'] == 0
+    assert all(value is None for suffix in ('002', '003') for value in counts[suffix].values())
+    assert project.word_count_matrix['company']['words'] is None
+    assert rows['001'].word_count_matrix['customer']['words'] is None
+
+
+def test_existing_project_unc_pages_only_keeps_words_empty_and_skips_duplicates(case, tmp_path, monkeypatch):
+    import translation_folder_orders as folders
+    db, user, crud = case
+    root = root_project(case)
+    path = r'\\allowed\share'
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', path)
+    monkeypatch.setattr(folders, 'Path', lambda _: tmp_path)
+    nested = tmp_path / '甲' / '乙' / '丙'
+    nested.mkdir(parents=True)
+    (nested / '文件.xlsx').write_bytes(b'')
+    payload = FolderImport(
+        parent_project_id=root.id, source_kind='unc', root_path=path,
+        entries=folders.inspect_tree(path)['folder_entries'],
+        file_counts=[{'relative_path': '甲/乙/丙/文件.xlsx', 'values': {'pages': 3}}],
+    )
+    result = import_folders(db, payload, user.id)
+    assert result['created_count'] == 4
+    payload.file_counts[0].values.pages = 9
+    assert import_folders(db, payload, user.id)['created_count'] == 0
+    db.expunge_all()
+    rows = crud.get_sub_orders_by_project(db, result['project_id'])
+    file = next(row for row in rows if row.sub_order_no.endswith('.001.001.001.001'))
+    assert {key: value for key, value in file.word_count_matrix['company'].items() if value is not None} == {'pages': 3}
+
+
+def test_unc_preview_removals_require_unchanged_snapshot_and_only_allow_removing_rows(case, tmp_path, monkeypatch):
+    import translation_folder_orders as folders
+    db, user, _ = case
+    root = root_project(case)
+    path = r'\\allowed\share'
+    monkeypatch.setenv('OPENPATH_ALLOWED_ROOTS', path)
+    monkeypatch.setattr(folders, 'Path', lambda _: tmp_path)
+    (tmp_path / 'a.pdf').touch()
+    (tmp_path / 'b.pdf').touch()
+    (tmp_path / '附件').mkdir()
+    (tmp_path / '附件' / 'c.pdf').touch()
+    original = folders.inspect_tree(path)['folder_entries']
+    payload = FolderImport(
+        parent_project_id=root.id, require_empty_project=True, source_kind='unc', root_path=path,
+        entries=[{'relative_path': 'share', 'files': ['b.pdf']}],
+        file_counts=[{'relative_path': 'b.pdf', 'values': {'pages': 5}}],
+    )
+    with pytest.raises(ValueError, match='共享文件夹内容已变化'):
+        import_folders(db, payload, user.id)
+    payload = FolderImport(**{**payload.model_dump(), 'original_entries': original})
+    for invalid in [
+        [FolderEntry(relative_path='share', files=['b.pdf', 'c.pdf'])],
+        [FolderEntry(relative_path='share', files=['b.pdf', 'b.pdf'])],
+        [*payload.entries, FolderEntry(relative_path='share/伪造目录', files=[])],
+    ]:
+        with pytest.raises(ValueError, match='只能从读取的共享目录'):
+            import_folders(db, payload.model_copy(update={'entries': invalid, 'file_counts': []}), user.id)
+    (tmp_path / '附件' / '新增.pdf').touch()
+    with pytest.raises(ValueError, match='共享文件夹内容已变化'):
+        import_folders(db, payload, user.id)
+    payload = FolderImport(**{**payload.model_dump(), 'original_entries': folders.inspect_tree(path)['folder_entries']})
+    result = import_folders(db, payload, user.id)
+    assert result['created_count'] == 1
+    file = result['created'][0]
+    assert file.sub_order_no == root.order_no + '.001'
+    assert file.sub_project_name == 'b.pdf'
+    assert file.word_count_matrix['company']['pages'] == 5
+
+
+@pytest.mark.parametrize(('files', 'paths'), [
+    (['根文件.pdf'], ['不存在.pdf']),
+    (['根文件.pdf'], ['根文件.pdf', '根文件.PDF']),
+    (['根文件.pdf', '根文件.PDF'], ['根文件.pdf']),
+])
+def test_import_rejects_unknown_or_duplicate_file_counts_before_creation(case, files, paths):
+    from models import TranslationSubOrder
+    db, user, _ = case
+    root = root_project(case)
+    payload = FolderImport(
+        parent_project_id=root.id, source_kind='local', root_path=r'D:\资料',
+        entries=[{'relative_path': '资料', 'files': files}],
+        file_counts=[{'relative_path': path, 'values': {'words': 35}} for path in paths],
+    )
+    with pytest.raises(ValueError, match='工作量统计'):
+        import_folders(db, payload, user.id)
+    assert db.query(TranslationSubOrder).count() == 0
+    assert root.project_name == '原名.docx'
+
+
 def test_empty_project_only_folder_import_rejects_existing_children(case):
     from models import TranslationSubOrder
     db, user, _ = case

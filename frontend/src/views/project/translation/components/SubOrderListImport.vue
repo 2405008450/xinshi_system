@@ -1,7 +1,7 @@
 <template>
   <section class="suborder-list-import">
     <CollapsibleHint><el-alert title="可直接粘贴从 TXT、Word、Excel、可编辑 PDF 复制的内容，也可选择文件。每行一个文件名；带路径的表格请指定对应列，再分析层级。" type="info" :closable="false" /></CollapsibleHint>
-    <div class="import-actions"><el-button :loading="parsing" @click="picker.click()">选择文件</el-button><span>{{ fileName || '支持 .txt、.docx、.pdf、.xlsx、.xls；不超过20MB' }}</span><input ref="picker" type="file" accept=".txt,.docx,.pdf,.xlsx,.xls" hidden @change="readFile" /></div>
+    <div class="import-actions"><el-button :loading="parsing" @click="picker.click()">选择文件</el-button><el-button type="danger" plain :disabled="parsing || analyzing || (!rows.length && !plan)" @click="clearExtracted">清空提取内容</el-button><span>{{ fileName || '支持 .txt、.docx、.pdf、.xlsx、.xls；不超过20MB' }}</span><input ref="picker" type="file" accept=".txt,.docx,.pdf,.xlsx,.xls" hidden @change="readFile" /></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <AppForm label-position="top" :model="mapping">
       <el-form-item v-if="sheets.length" label="工作表"><el-select v-model="sheetIndex" style="width:100%"><el-option v-for="(sheet,index) in sheets" :key="index" :value="index" :label="sheet.name" /></el-select></el-form-item>
@@ -24,6 +24,7 @@
       <p>预览将生成 {{ plan.orderCount }} 个子订单<template v-if="plan.emptyFolders?.length">；{{ plan.emptyFolders.length }} 个空文件夹仅记录，不生成订单</template>。</p>
       <el-table :data="previewRows" border max-height="360" size="small">
         <el-table-column prop="levelLabel" label="层级" width="120" /><el-table-column label="文件/文件夹名称" min-width="220"><template #default="{row}"><span :style="{paddingLeft:row.level*12+'px'}">{{ row.name }}</span></template></el-table-column><el-table-column prop="kind" label="类型" width="130" /><el-table-column prop="path" label="完整路径" min-width="300" />
+        <el-table-column label="操作" width="80" fixed="right"><template #default="{row}"><el-button link type="danger" :aria-label="`删除${row.name}`" :title="row.isFolder?'从本次清单移除此文件夹及下级，不删除原文件':'从本次清单移除，不删除原文件'" @click="removeRow(row)">删除</el-button></template></el-table-column>
       </el-table>
     </template>
   </section>
@@ -33,7 +34,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {parseSubOrderListFile,previewSubOrderList} from '@/api/subOrders'
-import {folderOrderPreview} from '@/utils/localSubOrderFiles'
+import {folderOrderPreview,removeSubOrderImportRow} from '@/utils/localSubOrderFiles'
 const emit=defineEmits(['plan'])
 const picker=ref(null),text=ref(''),sheets=ref([]),sheetIndex=ref(0),fileName=ref(''),parsing=ref(false),analyzing=ref(false),error=ref(''),plan=ref(null)
 const mapping=reactive({pathColumn:-1,filenameColumn:0,startRow:1,rootPath:''})
@@ -70,6 +71,13 @@ async function analyze(){
  finally{if(current===previewId)analyzing.value=false}
 }
 const previewRows=computed(()=>plan.value?.kind==='tree'?folderOrderPreview(plan.value.entries,plan.value.rootPath).map(row=>({...row,levelLabel:row.level===0?'母订单':row.level+'级子订单'})):(plan.value?.fileNames||[]).map(name=>({name,level:1,levelLabel:'一级子订单',kind:'文件',path:'-'})))
+function removeRow(row){if(!plan.value)return;plan.value=removeSubOrderImportRow(plan.value,row);emit('plan',plan.value)}
+function clearExtracted(){
+ if(!mapping.rootPath && plan.value?.rootPath)mapping.rootPath=plan.value.rootPath
+ parseId++;parseController?.abort();invalidate()
+ text.value='';sheets.value=[];sheetIndex.value=0;fileName.value='';error.value=''
+ // 根路径不改；输入内容变化的监听只会重置列映射，不会清空根路径。
+}
 onBeforeUnmount(()=>{parseId++;previewId++;parseController?.abort();previewController?.abort()})
 </script>
 <style scoped>

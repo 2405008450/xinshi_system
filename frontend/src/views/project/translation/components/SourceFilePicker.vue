@@ -6,7 +6,9 @@
     <div class="picker-toolbar">
       <el-input v-model="keyword" placeholder="搜索文件名" clearable />
       <el-button v-if="multiple" @click="selectAll">全选可用文件</el-button>
-      <el-button @click="table?.clearSelection()">清空</el-button>
+      <el-button @click="table?.clearSelection()">清空选择</el-button>
+      <el-button :loading="loading" @click="readFiles">重新读取</el-button>
+      <el-button type="danger" plain :disabled="loading || !rows.length" @click="clearExtracted">清空提取内容</el-button>
       <span>已选 {{ selected.length }} 个</span>
     </div>
     <el-table ref="table" v-loading="loading" :data="filtered" row-key="path" border max-height="360" @selection-change="selected = $event">
@@ -14,6 +16,7 @@
       <el-table-column prop="name" label="文件名" min-width="220" show-overflow-tooltip />
       <el-table-column prop="path" label="完整路径" min-width="280" show-overflow-tooltip />
       <el-table-column prop="reason" label="不可选原因" min-width="180" />
+      <el-table-column label="操作" width="80" fixed="right"><template #default="{row}"><el-button link type="danger" :disabled="loading" :aria-label="`删除${row.name}`" @click="removeRow(row)">删除</el-button></template></el-table-column>
     </el-table>
     <p v-if="selected.length > 1">保存后将新增 {{ selected.length }} 个子订单。原订单及已有安排、进度和结算信息保留，新子订单不复制执行数据。</p>
     <template #footer>
@@ -35,10 +38,16 @@ const filtered = computed(() => rows.value.filter(row => row.name.toLowerCase().
 const selectable = row => row.selectable && (props.multiple || !selected.value.length || selected.value.some(item => item.path === row.path))
 function selectAll() { filtered.value.filter(selectable).forEach(row => table.value?.toggleRowSelection(row, true)) }
 function confirm() { emit('confirm', selected.value.map(({ name, path }) => ({ name, path }))); visible.value = false }
-watch(() => [props.modelValue, props.path], async ([open]) => {
+function removeRow(row) {
+  table.value?.toggleRowSelection(row, false)
+  selected.value = selected.value.filter(item => item.path !== row.path)
+  rows.value = rows.value.filter(item => item.path !== row.path)
+}
+function clearExtracted() { table.value?.clearSelection(); rows.value = []; selected.value = []; keyword.value = ''; error.value = '' }
+async function readFiles() {
   controller?.abort()
   const id = ++requestId
-  if (!open) return
+  if (!props.modelValue) return
   controller = new AbortController()
   rows.value = []; selected.value = []; keyword.value = ''; error.value = ''; loading.value = true
   table.value?.clearSelection()
@@ -54,7 +63,8 @@ watch(() => [props.modelValue, props.path], async ([open]) => {
   } catch (err) {
     if (id === requestId) error.value = getLocalizedErrorMessage(err, '读取失败，请检查路径及共享目录权限')
   } finally { if (id === requestId) loading.value = false }
-})
+}
+watch(() => [props.modelValue, props.path], readFiles)
 onBeforeUnmount(() => { requestId++; controller?.abort() })
 </script>
 <style scoped>

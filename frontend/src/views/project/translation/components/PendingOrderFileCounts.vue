@@ -32,7 +32,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import api from '@/api'
 import { documentCountMetrics, documentCountValues, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
-import { folderPageMetric, folderCountableFile, folderExtractionValues } from '@/utils/folderExtraction'
+import { documentCountOptions, folderPageMetric, folderCountableFile, folderExtractionValues } from '@/utils/folderExtraction'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { selectedFolderName } from '@/utils/translationFolderPaths'
 import { countFileBatches, countPathKey, orderFileTargets } from '@/utils/translationFileCounts'
@@ -43,6 +43,7 @@ const props = defineProps({
   localFolderFiles: Map,
   uncListing: Promise,
   extractionMode: {type:String,default:'full'},
+  countOptions: Object,
 })
 const emit = defineEmits(['state'])
 const folderInput = ref(null)
@@ -80,7 +81,7 @@ watch(canStart, ready => { if (ready) start() }, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
 async function countBatch(batch, unc, signal, done) {
-  const options = { include_hidden: false, include_extra: false, extraction_mode: props.extractionMode }
+  const options = documentCountOptions(props.extractionMode, props.countOptions)
   const config = { signal, timeout: 120000 }
   let request
   if (unc) {

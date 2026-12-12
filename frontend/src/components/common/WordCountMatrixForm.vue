@@ -3,7 +3,7 @@
     <strong>工作量统计</strong>
     <p v-if="aggregated">此订单由下级汇总，请在末级子订单修改统计。</p>
     <p v-else>字数类、份数、页数与时长可同时填写；分钟和小时选择一种。预统计不用于计算费用。</p>
-    <DocumentWordCounter v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" />
+    <DocumentWordCounter v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
     <div class="word-count-inline-scroll"><table><thead><tr><th>统计维度</th><th v-for="metric in WORD_COUNT_METRICS" :key="metric.key">{{ metric.label }}</th></tr></thead><tbody>
       <tr v-for="dimension in dimensions" :key="dimension.key">
         <th>
@@ -21,6 +21,13 @@
 import {computed} from 'vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
 import {WORD_COUNT_METRICS,applyFileWordCountValue,createEmptyWordCountValues,normalizeWordCountMatrix,isWordCountRegionLocked} from '@/utils/wordCountMatrix'
+const fileName = defineModel('fileName', { type: String })
+let lastAutoName = ''
+function applyFileName(name) {
+  if (fileName.value == null || (fileName.value.trim() && fileName.value !== lastAutoName)) return
+  lastAutoName = name
+  fileName.value = name
+}
 function applyFileCount({dimension,metric,value}){const next=normalizeWordCountMatrix(props.modelValue);next[dimension]=applyFileWordCountValue(next[dimension],dimension,metric,value);emit('update:modelValue',next)}
 const props=defineProps({modelValue:Object,disabled:Boolean,aggregated:Boolean});const emit=defineEmits(['update:modelValue'])
 const matrix=computed(()=>normalizeWordCountMatrix(props.modelValue))

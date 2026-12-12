@@ -119,7 +119,7 @@
                 <el-button v-if="canWriteProjects" type="primary" plain @click="openBatchDialog(row, 'directory')">
                   从文件夹选择<span class="sub-order-action-note">（暂不用）</span>
                 </el-button>
-                <el-button v-if="getTotalSubOrderCount(row) > 0" type="primary" plain @click="goToSubOrderManagement(row)">进入子订单管理页</el-button>
+                <el-button v-if="getTotalSubOrderCount(row) > 0" type="primary" plain @click="goToSubOrderManagement(row)">查看全部子订单</el-button>
               </div>
             </div>
             <el-table class="sub-order-table" data-main-table-tools="off" :data="getVisibleSubOrders(row)" row-key="id" :tree-props="{children:'previewChildren'}" default-expand-all :indent="18" max-height="400" border size="small">
@@ -338,9 +338,17 @@
               <template #label><span :title="motherTab.name === 'parentchildren' && form.id ? batchChildOrderHint : undefined">{{ motherTab.label }}</span></template>
               <div v-if="motherTab.name === (projectDialogTab === 'parentchildren' ? 'parentchildren' : 'basic')">
               <template v-if="motherTab.name === 'parentchildren'">
-                <FolderExtractionOptions v-model="form.fileExtractionMode" :disabled="submitLoading" />
+                <FolderExtractionOptions v-model="form.fileExtractionMode" v-model:count-options="fileCountOptions" :disabled="submitLoading" />
                 <div class="folder-creation-intro">
-                  <CollapsibleHint title="从项目文件夹创建订单：填写提示"><div class="folder-creation-intro__text"><span>读取根路径 → 自动提取目录与文件名 → 完善信息 → 保存登记</span><small>子订单名称从路径自动提取，无需重复填写；点击保存后才正式登记。发送前需完成子订单工作量汇总，紧急预告可跳过汇总。</small></div></CollapsibleHint>
+                  <CollapsibleHint v-if="form.id" title="从项目文件夹创建订单：填写提示">
+                    <div class="folder-creation-intro__text">
+                      <span>选择提取内容 → 读取本地或 UNC 文件夹 → 核对预览和统计 → 按目录导入</span>
+                      <small>确认导入会立即创建子订单，母订单名称和原文路径取自根文件夹。系统自动打开“查看全部子订单”，请核对各文件的我司统计，补填无法提取的数值。</small>
+                    </div>
+                  </CollapsibleHint>
+                  <CollapsibleHint v-else title="从项目文件夹创建订单：填写提示">
+                    <div class="folder-creation-intro__text"><span>读取根路径 → 自动提取目录与文件名 → 完善信息 → 保存登记</span><small>子订单名称从路径自动提取，无需重复填写；点击保存后才正式登记。发送前需完成子订单工作量汇总，紧急预告可跳过汇总。</small></div>
+                  </CollapsibleHint>
                   <el-button v-if="canWriteProjects" type="primary" :disabled="!!form.id && !canBatchAddChildOrders" @click="openBatchDialog(form,'unc')">读取路径</el-button>
                 </div>
                 <el-alert v-if="form.id" :title="batchChildOrderHint" type="info" :closable="false" show-icon />
@@ -356,15 +364,20 @@
                     </div>
                     <el-tag type="danger" effect="plain">请完成必填项</el-tag>
                   </div>
+                  <FolderExtractionOptions v-if="!form.id && motherTab.name === 'basic' && canReadProjectFiles"
+                    v-model="form.fileExtractionMode" v-model:count-options="fileCountOptions" single :disabled="!canWriteProjectFiles || submitLoading" />
                   <el-row :gutter="16">
                     <el-col v-if="!form.id && motherTab.name === 'basic' && canReadProjectFiles" :xs="24" :md="12">
                       <el-form-item label="原文路径" prop="originalStoragePath" data-field-key="originalStoragePath">
                         <el-input v-model="form.originalStoragePath" clearable :disabled="!canWriteProjectFiles"
                           placeholder="填写本地或 UNC 的文件或文件夹完整路径" />
                         <SingleSourceExtraction v-if="dialogVisible" :path="form.originalStoragePath"
+                          :extraction-mode="form.fileExtractionMode" :count-options="fileCountOptions"
+                          :company-counts="form.wordCountMatrix?.company"
                           :folder-imported="!!form.pendingFolderImport"
                           :disabled="!canWriteProjectFiles || !canWriteProjects || submitLoading"
-                          :can-apply-counts="canApplySingleSourceCounts" @extracted="applySingleSource" />
+                          :can-apply-counts="canApplySingleSourceCounts"
+                          @file-name="form.sourceFileName = $event" @counts="applySingleSourceCounts" />
                       </el-form-item>
                     </el-col>
                     <el-col :xs="24" :md="!form.id && motherTab.name === 'basic' && canReadProjectFiles ? 12 : 24">
@@ -694,8 +707,11 @@
                   </div>
                 </div>
 
+                <el-alert v-if="form.id && supplementRows.length < currentProjectSubOrders.length"
+                  title="本次按目录导入的子订单已保存，请点击“查看全部子订单”核对文件和工作量。"
+                  type="info" :closable="false" show-icon class="sub-order-alert" />
                 <el-alert
-                  v-if="form.id && hasMoreSubOrders({ subOrders: currentProjectSubOrders })"
+                  v-if="form.id && hasMoreSubOrders({ subOrders: supplementRows })"
                   title="当前仅展示前 10 条子订单，更多数据请进入独立子订单管理页查看和操作。"
                   type="warning"
                   :closable="false"
@@ -703,7 +719,7 @@
                   class="sub-order-alert"
                 />
 
-                <el-table class="sub-order-table" :data="form.id ? getVisibleSubOrders({ subOrders: currentProjectSubOrders }) : editorChildRows" border size="small">
+                <el-table class="sub-order-table" :data="form.id ? getVisibleSubOrders({ subOrders: supplementRows }) : editorChildRows" border size="small">
 <OrderedTableColumns settings-key="translation-projects" section="secondary">
                   <el-table-column prop="subOrderNo" label="子订单号" min-width="180" />
                   <el-table-column min-width="220">
@@ -711,7 +727,7 @@
                       <div class="sub-order-name-header">
                         <span>文件名称</span>
                         <el-button
-                          v-if="canWriteProjects"
+                          v-if="canWriteProjects && !!form.id"
                           type="primary"
                           link
                           size="small"
@@ -856,7 +872,8 @@
     <BusinessNumberDeletionHistory v-model="orderDeletionHistoryVisible" kind="translation" />
     <PendingSubOrderManager v-model="pendingSubOrderManagerVisible" :form="form" @confirmed="confirmPendingSubOrders" />
     <DraggableFormDialog v-model="subOrderManagerVisible" class="project-suborder-manager-dialog" title="子订单管理" width="min(1600px, calc(100vw - 32px))" top="3vh" append-to-body destroy-on-close @closed="handleSubOrderManagerClosed">
-      <SubOrderManagement v-if="subOrderManagerVisible" :key="subOrderManagerProjectId" :project-id="subOrderManagerProjectId" embedded @edit-mother="editMotherAfterSplit" />
+      <SubOrderManagement v-if="subOrderManagerVisible" :key="subOrderManagerProjectId" :project-id="subOrderManagerProjectId"
+        embedded :after-folder-import="showingFolderImport" @import-loaded="handleImportedOrdersLoaded" @edit-mother="editMotherAfterSplit" />
     </DraggableFormDialog>
     <DraggableFormDialog v-model="subOrderDialogVisible" append-to-body class="suborder-editor-dialog" :title="subOrderDialogTitle" width="min(1040px, calc(100vw - 32px))" top="5vh" @closed="()=>{resetSubOrderForm();if(props.editorOnly&&props.editorOrderNo?.includes('.'))emit('editor-closed')}">
       <template #header><DialogFieldSearchHeader ref="subFieldSearchRef" v-model="subFieldSearchKeyword" :title="subOrderDialogTitle" :fetch-suggestions="subFetchFieldSuggestions" @select="subLocateDialogField" @clear="subClearFieldSearch" /></template>
@@ -867,7 +884,9 @@
             <el-tab-pane label="基础信息" name="basic">
               <div class="form-section">
                 <OrderWordCountSource :order="subOrderForm" />
-                <WordCountMatrixForm v-model="subOrderForm.wordCountMatrix" :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
+                <WordCountMatrixForm v-if="subOrderDialogVisible" v-model="subOrderForm.wordCountMatrix"
+                  :file-name="subOrderForm.id ? undefined : subOrderForm.subProjectName" @update:file-name="subOrderForm.subProjectName = $event"
+                  :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
                 <OriginalProjectInformation :value="subOrderForm.originalProjectInformation" />
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="母订单号"><ReadonlyField :model-value="form.orderNo" source="auto" /></el-form-item></el-col>
@@ -897,7 +916,7 @@
               </div>
             </el-tab-pane>
 
-            <el-tab-pane label="分配与预估" name="assignment">
+            <el-tab-pane label="分配与预估（暂停使用）" name="assignment">
               <div class="form-section">
                 <el-row :gutter="16">
                   <el-col :xs="24"><el-form-item label="已分配译员"><ReadonlyField :model-value="formatAssignedTranslators(subOrderForm.assignedTranslators, subOrderForm.translatorName)" source="auto" placeholder="请在“稿件安排”模块中分配译员" /></el-form-item></el-col>
@@ -929,7 +948,7 @@
               </div>
             </el-tab-pane>
 
-            <el-tab-pane label="进度跟踪" name="progress">
+            <el-tab-pane label="进度跟踪（暂停使用）" name="progress">
               <div class="progress-grid">
                 <div v-for="item in subOrderProgressFieldConfigs" :key="item.key" class="progress-card">
                   <div class="progress-card__header">
@@ -958,6 +977,7 @@
 
     <SubOrderBatchCreateDialog
       v-model:extraction-mode="form.fileExtractionMode"
+      v-model:count-options="fileCountOptions"
       v-model="batchDialogVisible"
       :project="batchTargetProject"
 
@@ -1322,6 +1342,7 @@ const createContentFingerprint=()=>draftStringify(withoutBusinessNumbers(form,{.
 const dialogVisible = ref(false)
 const subOrderDialogVisible = ref(false)
 const batchDialogVisible = ref(false)
+const fileCountOptions = ref({})
 const batchDialogMode = ref('quantity')
 const batchTargetProject = ref({})
 const batchTargetSubOrders = ref([])
@@ -1354,6 +1375,9 @@ const expandedProjectRowKeys = computed(() => expandedProjectIds.value)
 // 首次进入只展示数量；展开是本次页面内的显式操作，不恢复上次的明细加载。
 const defaultExpandSubOrders = ref(false)
 const currentProjectSubOrders = ref([])
+// 只在本次编辑的“补充子订单”中隐藏刚导入的行，校验和工作量汇总仍使用完整列表。
+const importedOrderIds = ref(new Set())
+const supplementRows = computed(() => currentProjectSubOrders.value.filter(row => !importedOrderIds.value.has(row.id)))
 watch(() => currentProjectSubOrders.value.length, count => {
   if (form.id && count > 0 && projectDialogTab.value === 'parentchildren') projectDialogTab.value = 'basic'
 })
@@ -1741,15 +1765,13 @@ function canApplySingleSourceCounts(values) {
   return Object.keys(values).every(key => !isWordCountRegionLocked(company, key))
 }
 
-function applySingleSource({ name, values }) {
-  form.sourceFileName = name
-  if (values) {
-    const matrix = normalizeWordCountMatrix(form.wordCountMatrix)
-    Object.assign(matrix.company, values)
-    form.wordCountMatrix = matrix
-    form.wordCountMatrixSource = 'project'
-    form.wordCountPendingDraft = null
-  }
+function applySingleSourceCounts(values) {
+  const matrix = normalizeWordCountMatrix(form.wordCountMatrix)
+  Object.assign(matrix.company, values)
+  form.wordCountMatrix = matrix
+  form.wordCountMatrixSource = 'project'
+  form.wordCountPendingDraft = null
+  formRef.value?.clearValidate('wordCountMatrix')
 }
 
 function formatWordCountSummary(target = {}) {
@@ -2356,6 +2378,8 @@ const clearSearch = () => {
   resetFilterModel(searchForm, translationFilterFields)
 }
 const resetProjectForm = () => {
+  fileCountOptions.value = {}
+  importedOrderIds.value.clear()
   clearedCreateFingerprint.value=''
   conversationError.value=''
   pendingConversation.value=null
@@ -2389,7 +2413,15 @@ const pendingTreeKey=()=>JSON.stringify([
 const confirmPendingSubOrders=()=>{pendingReviewedKey.value=pendingTreeKey();if(pendingSubmitRequested.value){pendingSubmitRequested.value=false;if(pendingSubmitAiSync.value){pendingSubmitAiSync.value=false;saveAndOpenAiSync()}else handleSubmit(pendingSubmitSend.value,false,pendingSubmitChat.value)}}
 const subOrderManagerVisible = ref(false)
 const subOrderManagerProjectId = ref('')
+const showingFolderImport = ref(false)
+function handleImportedOrdersLoaded(rows) {
+  if (!showingFolderImport.value || !subOrderManagerVisible.value || form.id !== subOrderManagerProjectId.value) return
+  currentProjectSubOrders.value = rows
+  importedOrderIds.value = new Set(rows.map(row => row.id))
+  reviewedSubOrderProject.value = String(form.id)
+}
 async function handleSubOrderManagerClosed(){
+  showingFolderImport.value = false
   try{if(form.id&&String(form.id)===String(subOrderManagerProjectId.value))await refreshProjectSubOrders(form.id);await fetchData()}
   catch(error){ElMessage.error(getLocalizedErrorMessage(error,'子订单汇总刷新失败'))}
 }
@@ -2480,6 +2512,8 @@ const handleAdd = async () => {
   if (opening !== projectCreateOpenGeneration || openingUser !== localStorage.getItem('user_id') || !dialogVisible.value || form.id) return
 }
 const handleEdit = async (row,restorePreviousDraft=true) => {
+  fileCountOptions.value = {}
+  importedOrderIds.value.clear()
   reviewedSubOrderProject.value='';pendingReviewedKey.value=''
   const opening = ++projectCreateOpenGeneration
   const openingUser = localStorage.getItem('user_id')
@@ -2888,6 +2922,24 @@ const handleBatchCreated = async (result) => {
   const projectId = result?.projectId || batchTargetProject.value?.id
   if (!projectId) return
   const extractedRootPath=result.rootPath||result.networkFilePath||''
+  if (result.emptyProjectImport) {
+    if (!dialogVisible.value || String(form.id) !== String(projectId)) return
+    const opening = projectCreateOpenGeneration
+    const rows = result.created || []
+    importedOrderIds.value = new Set(rows.map(row => row.id))
+    currentProjectSubOrders.value = rows
+    if (result.projectName) form.projectName = form.sourceFileName = result.projectName
+    form.folderRoot = true
+    projectDialogTab.value = 'basic'
+    showingFolderImport.value = true
+    subOrderManagerProjectId.value = form.id
+    subOrderManagerVisible.value = true
+    await projectFilesTabRef.value?.awaitPathGroupReady?.()
+    if (opening === projectCreateOpenGeneration && dialogVisible.value && String(form.id) === String(projectId)) {
+      applyFolderRootPath(form, extractedRootPath)
+    }
+    return
+  }
   await refreshProjectSubOrders(projectId)
   const latest=await getProject(projectId)
   if(latest.motherSplitReview?.required){await editMotherAfterSplit()}

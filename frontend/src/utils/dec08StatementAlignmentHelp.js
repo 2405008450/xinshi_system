@@ -1,3 +1,5 @@
+import {financeManagerShot} from './dec08LateHelp.js'
+
 const shot=(name,caption)=>({src:`/help/20261208/aligned-${name}.png`,alt:caption,caption:`${caption}（真实组件、演示数据，点击放大）`})
 const modules=['annotation','recruitment','interpretation'],names=['标注','招聘','口译']
 const three=(suffix,title)=>modules.map((module,index)=>shot(`${module}-${suffix}`,`${names[index]}${title}`))
@@ -29,10 +31,10 @@ export const dec08StatementAlignmentHelp=[
   '标注对账单日期名称统一为需求日期，覆盖普通和特殊结算、预览、放大编辑、显示设置及 Excel、PDF 导出；只改栏目名称，不批量改写历史日期值。',
  ],images:[...three('settings','客户结算设置'),...three('history','财务修改前后对照')]},
  {id:'invoice-aligned-manager-picker',group:'发票',title:'发票窗口使用笔译同款客户经理筛选弹窗',paragraphs:[
-  '口译、标注、招聘顶部发票窗口点击客户经理按钮，在弹窗选择本人、不指定人（全部订单）或指定客户经理；指定人员支持多选。',
+  '在笔译、口译、标注或招聘的发票窗口点击「客户经理」。可选择本人、不指定人（全部订单）或指定客户经理，指定人员支持多选。',
   '客户经理可选择三种筛选口径：仅客户主负责人、仅项目登记经理、客户主负责人或项目登记经理。第三项任一身份匹配即可，同一订单不重复；筛选不改变客户与订单的实际归属。',
   '点击确定才应用条件并加载，点击取消或关闭保留原条件。代开发票仍按权限显示；切换客户经理不改变业务资料。',
- ],images:three('invoice-manager','发票客户经理筛选弹窗')},
+ ],images:['translation',...modules].map(module=>financeManagerShot(module,'invoice'))},
  {id:'revenue-pending-parent-tree',group:'营收统计',title:'本期营收及待补明细按母子订单展开',paragraphs:[
   '点击本期营收金额或待补数量，明细表增加序号，默认仅展示母订单；子订单数量按钮可展开下级订单，多级子订单可继续展开。',
   '待补明细保留母子结构及各行待补原因；展开不会重复计入营收。重新打开明细恢复默认折叠，便于先核对母订单。',

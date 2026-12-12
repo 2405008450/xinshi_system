@@ -1,8 +1,10 @@
 import {pricingScopeHelp} from '@/utils/dec08PricingScopeHelp'
 import {resumeWorkflowHelp} from '@/utils/workflowNov30Help'
 import {interpreterPricingHelpSection} from '@/utils/nov30HelpContent'
-export const interpretationHelpUpdatedAt='2026-12-08'
+import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
+export const interpretationHelpUpdatedAt='2026-12-12'
 export const interpretationHelpSections=[
+ projectConsultationHelp,
  {id:'project-basics',group:'项目填写',title:'新增与编辑：先填写什么',steps:[
  '在“口译项目管理”点击新增，或从操作进入编辑；先完成“项目信息”中的关键必填项。',
  '客户简称、全称只能搜索选择已有客户，选中简称后自动带出全称；如需新增客户，请先到新咨询管理/客户管理录入客户名称。项目窗口不再填写客户来源。客户联系人与子客户仍可输入新增，需要时展开联系人详细信息填写职位、部门、公司和说明。',

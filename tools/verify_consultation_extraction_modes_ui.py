@@ -1,9 +1,10 @@
 """新增咨询的真实表单与提取弹窗，业务和文件接口全部模拟，不写业务数据库。"""
-import json,re
+import argparse,json,re
 from pathlib import Path
 from urllib.parse import parse_qs,urlparse
 from urllib.request import urlopen
 from playwright.sync_api import expect,sync_playwright
+from verify_existing_project_batch_ui import count_request, expect_count_options, set_count_options
 
 BASE='http://localhost:3000'
 ROOT=Path(__file__).resolve().parents[1]
@@ -12,11 +13,23 @@ setup=source[source.index('    compiled ='):source.index('    with sync_playwrig
 scope=dict(urlopen=urlopen,re=re,json=json,BASE=BASE,urlparse=urlparse,parse_qs=parse_qs)
 exec('def prepare():\n'+setup+'\n    return locals()\n',scope)
 state=scope['prepare']()
+parser=argparse.ArgumentParser()
+parser.add_argument('--help-shots',action='store_true')
+screenshots=parser.parse_args().help_shots
+
+def capture_options(page,draft,tab):
+    tabs=draft.locator('.temporary-order-mode-tabs')
+    tabs.evaluate("el=>el.scrollIntoView({block:'start',behavior:'instant'})")
+    top=tabs.bounding_box()
+    bottom=draft.locator('.folder-extraction-options').bounding_box()
+    page.mouse.move(0,0)
+    page.screenshot(path=ROOT/'frontend/public/help/20261212'/f'consultation-count-{tab}.png',animations='disabled',
+                    clip=dict(x=top['x'],y=top['y'],width=top['width'],height=bottom['y']+bottom['height']-top['y']+8))
 
 with sync_playwright() as playwright:
     browser=playwright.chromium.launch(channel='msedge',headless=True)
     for extraction,location in [('full','unc'),('pages_only','unc'),('pages_only','local')]:
-        rows=[];writes=[];modes=[];errors=[];calls=[]
+        rows=[];writes=[];modes=[];errors=[];calls=[];options=[]
         def api(route):
             request=route.request;path=urlparse(request.url).path;calls.append(path);data=[]
             if path=='/api/consultations/page':data={'items':rows,'total':len(rows)}
@@ -27,7 +40,14 @@ with sync_playwright() as playwright:
             elif path.endswith('/statement-preference'):data={'statement_default':'unknown'}
             elif path=='/api/consultations/translation-folder/tree':data={'storage_path':r'\\qa-server\share\资料','folder_entries':[{'relative_path':'资料','files':['sample.et','sample.wps']}]}
             elif path=='/api/document-word-count/discover':data={'files':[{'relative_path':name,'size':3} for name in ['sample.et','sample.wps']]}
+            elif path=='/api/document-word-count/single-path':
+                options.append(count_request(request))
+                data={'job_id':'single','name':'sample.et'}
+            elif path=='/api/document-word-count/jobs/single':
+                data={'status':'completed','files':[{'name':'sample.et','status':'counted','pages':2,
+                    'words':20,'characters_no_spaces':30,'cjk_chars_korean_words':0}]}
             elif path in ['/api/document-word-count/paths','/api/document-word-count/upload']:
+                options.append(count_request(request))
                 mode=request.post_data_json['extraction_mode'] if path.endswith('/paths') else ('pages_only' if b'pages_only' in request.post_data_buffer else 'full')
                 modes.append(mode);data={'job_id':str(len(modes))}
             elif '/api/document-word-count/jobs/' in path:
@@ -53,12 +73,40 @@ with sync_playwright() as playwright:
         expect(editor.locator('.folder-extraction-options')).to_have_count(0)
         page.evaluate("()=>{consultationState.form.consultation_type='笔译项目';Object.assign(consultationState.form.project_intake,{service_content:'翻译',language_pair:'中文→英语'})}")
         draft=editor.locator('.consultation-translation-orders')
+        controls=draft.locator('.folder-extraction-options')
+        expect(draft.get_by_role('tab',name='新增（临时）母订单',exact=True)).to_have_attribute('aria-selected','true')
+        expect(controls.get_by_role('radio',name='A：文件名、页数和字数',exact=True)).to_be_checked()
+        expect_count_options(controls,'full',(False,False))
+        set_count_options(controls,True,False)
+        if location=='unc':
+            if extraction=='pages_only':
+                controls.locator('label.el-radio').filter(has_text='B：文件名').click()
+            elif screenshots:
+                capture_options(page,draft,'single')
+            expect_count_options(controls,extraction)
+            draft.get_by_placeholder('单文件可留空').fill(r'\\qa-server\share\资料\sample.et')
+            draft.get_by_role('button',name='提取文件名与工作量',exact=True).click()
+            summary=draft.locator('.single-source-counts')
+            expect(summary).to_contain_text('页数／工作表数 2')
+            if extraction=='pages_only':
+                expect(summary).not_to_contain_text('字数')
+            else:
+                expect(summary).to_contain_text('字数 20')
+            assert options.pop()==('unc',extraction,extraction=='full',False)
         draft.get_by_role('tab',name='新增（临时）母子订单',exact=True).click()
+        if location=='unc':
+            page.locator('.el-message-box:visible .el-button--primary').click()
         expect(draft).to_contain_text('非打印页数')
-        if extraction=='pages_only':draft.locator('label.el-radio').filter(has_text='B：文件夹名').click()
+        if extraction=='pages_only':
+            controls.locator('label.el-radio').filter(has_text='B：文件夹名').click()
+            expect_count_options(controls,'pages_only')
+        else:
+            set_count_options(controls,False,True)
+            if screenshots:capture_options(page,draft,'folder')
         draft.get_by_role('button',name='读取路径',exact=True).click()
         folder=page.locator('.suborder-batch-create-dialog:visible')
         expect(folder.get_by_role('radio',name=re.compile('^B：' if extraction=='pages_only' else '^A：'))).to_be_checked()
+        expect_count_options(folder,extraction,(False,extraction=='full'))
         if location=='unc':
             folder.get_by_placeholder('请输入企业 UNC 共享文件夹路径',exact=True).fill(r'\\qa-server\share\资料')
             folder.get_by_role('button',name='读取共享文件夹',exact=True).click()
@@ -68,6 +116,7 @@ with sync_playwright() as playwright:
             folder.get_by_role('button',name='选择本地文件夹',exact=True).click()
         expect(folder.locator('.pending-file-counts:visible')).to_contain_text('已完成')
         assert modes==[extraction],modes
+        assert options==[(location,extraction,False,extraction=='full')],options
         folder.get_by_role('button',name='应用到新增表单',exact=True).click()
         expect(folder).not_to_be_visible()
         saved=page.evaluate('()=>consultationState.form.project_intake.translation_draft')

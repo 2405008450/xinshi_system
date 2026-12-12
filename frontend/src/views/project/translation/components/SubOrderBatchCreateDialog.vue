@@ -11,7 +11,7 @@
   >
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="editorBodyRef">
-    <FolderExtractionOptions v-if="!project.id && workflow === 'paths'" v-model="selectedExtractionMode" :disabled="submitting" />
+    <FolderExtractionOptions v-if="countFolderFiles" v-model="selectedExtractionMode" v-model:count-options="countOptions" :disabled="submitting" />
     <el-form-item :label="!project.id?'母订单号':'本窗口预留的首个子订单号'"><ReadonlyField :model-value="!project.id?project.orderNo:numberForm.orderNo" source="auto" placeholder="正在占用编号" /></el-form-item>
     <el-alert v-if="numbering.error.value" :title="numbering.error.value" type="error" :closable="false" />
     <el-tabs v-if="workflow==='paths'" v-model="mode">
@@ -27,7 +27,7 @@
         <el-alert v-if="directoryError" :title="directoryError" type="error" :closable="false" />
         <div class="import-summary">
           <el-button :disabled="submitting || !directoryRows.length" @click="selectAllFiles">全选可用文件</el-button>
-          <el-button :disabled="submitting" @click="directoryTable?.clearSelection()">清空</el-button>
+          <el-button :disabled="submitting" @click="directoryTable?.clearSelection()">清空选择</el-button>
           <span>共 {{ directoryRows.length }} 个文件，已选 {{ selectedFiles.length }} 个</span>
         </div>
         <el-table ref="directoryTable" v-loading="directoryLoading" :data="directoryRows" row-key="path" border max-height="320" @selection-change="selectedFiles = $event">
@@ -35,6 +35,7 @@
           <el-table-column prop="name" label="文件名称" min-width="200" show-overflow-tooltip />
           <el-table-column prop="path" label="完整路径" min-width="260" show-overflow-tooltip />
           <el-table-column prop="reason" label="不可选原因" min-width="200" />
+          <el-table-column label="操作" width="80" fixed="right"><template #default="{row}"><el-button link type="danger" :disabled="submitting" :aria-label="`删除${row.name}`" @click="removeDirectoryFile(row)">删除</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
 <el-tab-pane label="UNC" name="unc">
@@ -56,6 +57,7 @@
           <el-table-column prop="name" label="文件名称" min-width="260" show-overflow-tooltip />
           <el-table-column label="状态" width="92"><template #default="{row}"><el-tag :type="previewTagType(row.status)" size="small">{{ previewStatusLabel(row.status) }}</el-tag></template></el-table-column>
           <el-table-column prop="reason" label="说明" min-width="200"><template #default="{row}">{{ row.reason || '-' }}</template></el-table-column>
+          <el-table-column label="操作" width="80" fixed="right"><template #default="{row}"><el-button link type="danger" :disabled="submitting" :aria-label="`删除${row.name}`" @click="removeFlatFile('unc',row)">删除</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
 <el-tab-pane label="本地" name="localfiles">
@@ -69,12 +71,13 @@
         </div>
         <CollapsibleHint><p class="local-file-help">选择文件夹时，系统窗口只显示文件夹。选定后，下方会显示目录和文件预览。</p></CollapsibleHint>
         <div v-if="!localFolders.length && !folderOnly" class="import-summary"><el-tag>共 {{ localRows.length }} 个文件</el-tag><el-tag type="success">已选 {{ selectedLocalIds.length }} 个</el-tag></div>
-        <el-form-item v-if="localFolders.length" label="本地根文件夹完整路径"><el-input v-model="localRootPath" placeholder="请粘贴所选根文件夹的完整路径，如 D:\项目\客户资料" /><small>{{ localRootPathHint }}</small></el-form-item>
+        <el-form-item v-if="localFolders.length || localRootPath" label="本地根文件夹完整路径"><el-input v-model="localRootPath" placeholder="请粘贴所选根文件夹的完整路径，如 D:\项目\客户资料" /><small>{{ localRootPathHint }}</small></el-form-item>
         <el-table v-if="!localFolders.length && !folderOnly" :data="localRows" border size="small" max-height="320" empty-text="请先选择本地文件或文件夹">
           <el-table-column label="选择" width="64"><template #default="{row}"><el-checkbox :model-value="selectedLocalIds.includes(row.id)" :disabled="row.status!=='create'" :aria-label="`选择${row.name}`" @change="checked=>toggleLocalFile(row.id,checked)" /></template></el-table-column>
           <el-table-column prop="name" label="文件名称" min-width="260" show-overflow-tooltip />
           <el-table-column label="状态" width="92"><template #default="{row}"><el-tag :type="previewTagType(row.status)" size="small">{{ previewStatusLabel(row.status) }}</el-tag></template></el-table-column>
           <el-table-column prop="reason" label="说明" min-width="200"><template #default="{row}">{{ row.reason || '-' }}</template></el-table-column>
+          <el-table-column label="操作" width="80" fixed="right"><template #default="{row}"><el-button link type="danger" :disabled="submitting" :aria-label="`删除${row.name}`" @click="removeFlatFile('localfiles',row)">删除</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
@@ -92,14 +95,21 @@
     </div>
     <SubOrderListImport v-if="modelValue && workflow==='copy'" @plan="importPlan=$event" />
 
+    <div v-if="workflow==='paths'" class="local-file-actions">
+      <el-button type="danger" plain :disabled="submitting || localLoading || uncLoading || directoryLoading || uncPicking || !hasExtractedContent" @click="clearExtractedContent">清空提取内容</el-button>
+      <small>删除行或清空只影响本次导入；文件夹删除包含其下级，原文件和已填路径保留。</small>
+    </div>
+
     <CollapsibleHint v-if="workflow==='paths'"><el-alert  type="info" :closable="false" show-icon
       :title="selectedExtractionMode === 'pages_only' ? '根文件夹作为母订单，按层级提取文件夹、文件名和页数；不提取字数、不运行 OCR。' : '根文件夹作为母订单，按层级提取文件夹、文件名、页数和字数，应用后带入对应子订单的我司统计。'" /></CollapsibleHint>
     <div v-if="workflow === 'paths' && (pathLoading || treeEntries.length)" class="import-summary" role="status">
       <strong>路径读取</strong>
       <span>{{ pathLoading ? '正在读取文件夹和文件路径…' : '已读取 ' + treeEntries.length + ' 个文件夹、' + treeFileCount + ' 个文件' }}</span>
-      <span v-if="pathLoading && !project.id">工作量提取：正在准备文件</span>
+      <span v-if="pathLoading && countFolderFiles">工作量提取：正在准备文件</span>
     </div>
     <template v-if="treeEntries.length">
+      <el-alert v-if="project.id && folderOnly" type="info" :closable="false" show-icon
+        title="按目录导入会立即保存子订单，并用根文件夹更新母订单名称和路径。请确认原文件已包含在清单中。导入后将打开“查看全部子订单”。" />
       <div class="import-summary"><el-tag>{{ treeEntries.length }} 个文件夹</el-tag><el-tag>{{ treeFileCount }} 个文件</el-tag><el-tag>生成 {{ treeOrderCount }} 个子订单</el-tag></div>
       <FolderRootComparison :comparison="treePathComparison" :can-restore="mode==='localfiles'"
         @restore="localRootPath = selectedLocalRootPath" />
@@ -111,11 +121,12 @@
       <el-table-column label="项目名称" min-width="250"><template #default="{row}"><span :style="{paddingLeft:row.level*16+'px'}">{{ row.name }}</span></template></el-table-column>
       <el-table-column prop="kind" label="类型" width="90" />
       <el-table-column prop="path" label="完整路径" min-width="380" />
+      <el-table-column label="操作" width="80" fixed="right"><template #default="{row}"><el-button link type="danger" :disabled="submitting || pathLoading" :aria-label="`删除${row.name}`" :title="row.isFolder?'从本次导入移除此文件夹及其全部下级，不删除原文件':'从本次导入移除，不删除原文件'" @click="removeTreeRow(row)">删除</el-button></template></el-table-column>
     </el-table>
     <template v-if="modelValue">
       <PendingOrderFileCounts v-for="job in countJobs" v-show="mode === job.mode" :key="job.id"
         :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
-        :extraction-mode="selectedExtractionMode"
+        :extraction-mode="selectedExtractionMode" :count-options="countOptions"
         @state="fileCountStates[job.mode] = { id: job.id, ...$event }" />
     </template>
     <template v-if="!treeEntries.length && !folderOnly && !(workflow==='copy' && importPlan?.kind==='tree')">
@@ -156,7 +167,7 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import SubOrderListImport from './SubOrderListImport.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import OrderInheritedExtras from './OrderInheritedExtras.vue'
-import { localSubOrderFiles,localFolderEntries,folderOrderPreview,enumerateFolderHandle } from '@/utils/localSubOrderFiles'
+import { localSubOrderFiles,localFolderEntries,folderOrderPreview,enumerateFolderHandle,removeFolderPreviewRow } from '@/utils/localSubOrderFiles'
 import { translationFileNameError, translationFileExtension } from '@/utils/translationFileName'
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -187,9 +198,11 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'update:extractionMode', 'created'])
 const selectedExtractionMode = ref(props.extractionMode || 'full')
+const countOptions = defineModel('countOptions', { type: Object, default: () => ({}) })
 watch(() => props.extractionMode, value => { selectedExtractionMode.value = value || 'full' })
 watch(selectedExtractionMode, value => emit('update:extractionMode', value))
 const workflow=computed(()=>['unc','localfiles','paths','directory'].includes(props.initialMode)||props.folderOnly?'paths':props.initialMode==='filenames'?'copy':'quantity')
+const countFolderFiles = computed(() => workflow.value === 'paths' && (!props.project.id || props.folderOnly))
 const dialogTitle=computed(()=>({quantity:'按数量批量新增',paths:'读取路径',copy:'复制/文件导入'})[workflow.value])
 const importPlan=ref(null),editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
@@ -275,12 +288,14 @@ const isUncPath = path => /^\\\\[^\\]+\\[^\\]+/.test(normalizeFolderRootInput(pa
 let uncRequest = 0
 let uncController = null
 let uncListing
+let originalUncEntries
 const clearUncListing = () => {
   uncRequest += 1
   uncController?.abort()
   uncLoading.value = false
   uncRows.value = []
   uncFolders.value = []
+  originalUncEntries = undefined
   selectedUncIds.value = []
   inspectedUncPath.value = ''
   uncError.value = ''
@@ -301,7 +316,7 @@ const readUncFolder = async () => {
   uncLoading.value = true
   const signal = uncController.signal
   // Read the directory tree and prepare the list for word extraction together.
-  uncListing = !props.project.id
+  uncListing = countFolderFiles.value
     ? api.post('/document-word-count/discover', { path, recursive: true }, { signal, timeout: 60000 }).catch(() => null)
     : undefined
   try {
@@ -314,6 +329,7 @@ const readUncFolder = async () => {
     inspectedUncPath.value=tree.storagePath
     uncPath.value = tree.storagePath
     uncFolders.value=entries
+    originalUncEntries = uncFolders.value
     uncRows.value=rows
     selectedUncIds.value=uncRows.value.filter(row=>row.status==='create').map(row=>row.id)
   } catch (error) {
@@ -361,7 +377,7 @@ const chooseLocalFolder=async()=>{
  if(window.xinshiDesktop?.chooseTranslationFolder){
   try{
    const desktop = window.xinshiDesktop
-   const selected=await desktop.chooseTranslationFolder(props.project.id ? undefined : 'local-count');if(!selected)return
+   const selected=await desktop.chooseTranslationFolder(countFolderFiles.value ? 'local-count' : undefined);if(!selected)return
    validateFolderFiles(selected.entries || [])
    localFolderFiles = new Map((selected.folderId && desktop.readTranslationFolderFile
      ? (selected.entries || []).flatMap(entry => entry.files.map(name => {
@@ -410,6 +426,45 @@ const treeFileCount = computed(() => treeEntries.value.reduce((count, entry) => 
 const treeOrderCount=computed(()=>treeRows.value.filter(row=>row.level>0&&!row.empty).length)
 const emptyFolders=computed(()=>treeRows.value.filter(row=>row.empty))
 const pathLoading = computed(() => mode.value === 'unc' ? uncLoading.value : localLoading.value)
+function removeTreeRow(row) {
+  if(submitting.value||pathLoading.value)return
+  const entries=removeFolderPreviewRow(treeEntries.value,row)
+  if(mode.value==='localfiles'){
+    const kept=new Set(entries.flatMap(entry=>entry.files.map(name=>entry.relativePath+'/'+name)))
+    localFolderFiles=new Map([...localFolderFiles].filter(([path])=>kept.has(path)))
+    localFolders.value=entries
+  }else{
+    const selectedNames=new Set(uncRows.value.filter(item=>selectedUncIds.value.includes(item.id)).map(item=>item.name))
+    uncFolders.value=entries
+    const root=entries.find(entry=>!entry.relativePath.includes('/'))
+    uncRows.value=localSubOrderFiles((root?.files||[]).map(name=>({name})),props.existingNames)
+    selectedUncIds.value=uncRows.value.filter(item=>item.status==='create'&&selectedNames.has(item.name)).map(item=>item.id)
+  }
+}
+function removeFlatFile(kind,row){
+  if(submitting.value)return
+  const items=kind==='unc'?uncRows:localRows, selected=kind==='unc'?selectedUncIds:selectedLocalIds
+  const remaining=items.value.filter(item=>item.id!==row.id)
+  items.value=localSubOrderFiles(remaining.map(item=>({name:item.name})),props.existingNames).map((item,index)=>({...item,id:remaining[index].id}))
+  selected.value=selected.value.filter(id=>items.value.some(item=>item.id===id&&item.status==='create'))
+  if(kind==='unc'){
+    const root=uncFolders.value.find(entry=>!entry.relativePath.includes('/'))
+    if(root)uncFolders.value=removeFolderPreviewRow(uncFolders.value,{relativePath:root.relativePath+'/'+row.name,isFolder:false})
+  }
+}
+function removeDirectoryFile(row){
+  if(submitting.value)return
+  selectedFiles.value=selectedFiles.value.filter(item=>item.path!==row.path)
+  directoryFiles.value=directoryFiles.value.filter(item=>item.path!==row.path)
+}
+const hasExtractedContent=computed(()=>directoryFiles.value.length||localRows.value.length||localFolders.value.length||uncRows.value.length||uncFolders.value.length)
+function clearExtractedContent(){
+  if(submitting.value||localLoading.value||uncLoading.value||directoryLoading.value||uncPicking.value)return
+  clearDirectory();clearUncListing()
+  uncListing=undefined
+  localFolders.value=[];localRows.value=[];selectedLocalIds.value=[];localFolderFiles=new Map()
+  for(const key of Object.keys(fileCountStates))delete fileCountStates[key]
+}
 const folderPlan = computed(() => {
   if (!treeEntries.value.length) return null
   const unc = mode.value === 'unc'
@@ -424,7 +479,9 @@ const jobIds = new WeakMap()
 function createCountJob(mode, plan, files, listing) {
   if (!plan.entries.some(entry => entry.files.length)) return null
   if (!jobIds.has(plan.entries)) jobIds.set(plan.entries, ++countJobSequence)
-  return { id: `${jobIds.get(plan.entries)}:${selectedExtractionMode.value}`, mode, plan, files, listing, rows: pendingFolderRows({
+  const { includeHidden, includeExtra } = countOptions.value
+  const id = [jobIds.get(plan.entries), selectedExtractionMode.value, !!includeHidden, !!includeExtra].join(':')
+  return { id, mode, plan, files, listing, rows: pendingFolderRows({
     orderNo: props.project.orderNo, pendingFolderImport: plan,
   }) }
 }
@@ -434,7 +491,7 @@ const localCountJob = computed(() => createCountJob('localfiles', {
 const uncCountJob = computed(() => createCountJob('unc', {
   sourceKind: 'unc', rootPath: inspectedUncPath.value, entries: uncFolders.value,
 }, null, uncListing))
-const countJobs = computed(() => !props.project.id && workflow.value === 'paths'
+const countJobs = computed(() => countFolderFiles.value
   ? [localCountJob.value, uncCountJob.value].filter(Boolean) : [])
 const activeJob = computed(() => countJobs.value.find(job => job.mode === mode.value))
 const activeCountState = computed(() => {
@@ -519,13 +576,13 @@ const previewSummary = computed(() => previewRows.value.reduce((summary, row) =>
   return summary
 }, { create: 0, duplicate: 0, error: 0 }))
 const canSubmit = computed(() => {
-  if(workflow.value==='copy')return !submitting.value&&!!(props.project.id||props.project.orderNo)&&!!importPlan.value&&(importPlan.value.kind==='tree'?!!importPlan.value.entries?.length:!!importPlan.value.fileNames?.length)
+  if(workflow.value==='copy')return !submitting.value&&!!(props.project.id||props.project.orderNo)&&!!importPlan.value&&importPlan.value.orderCount>0
   if (submitting.value || (!props.project.id && !props.project.orderNo)) return false
   if (directoryLoading.value) return false
   if (mode.value === 'directory') return Boolean(loadedDirectory.value && selectedFiles.value.length)
   if(props.folderOnly && !treeEntries.value.length)return false
   if (treeEntries.value.length) {
-    if (!treeRows.value.length) return false
+    if (!treeOrderCount.value) return false
     const { entered, nameMismatch } = treePathComparison.value
     return Boolean(entered) && !nameMismatch
   }
@@ -587,9 +644,16 @@ const submit = async () => {
         emit('update:modelValue', false)
         return
       }
-      const result=await importSubOrderFolders({parentProjectId:props.project.id||null,requireEmptyProject:props.folderOnly,orderNo:!props.project.id?props.project.orderNo:null,sourceKind:mode.value==='unc'?'unc':'local',rootPath,entries:treeEntries.value,emptyDetectionComplete:mode.value==='unc'||folderDetectionComplete.value},{headers:numbering.headers()})
+      const unc = mode.value === 'unc'
+      const result = await importSubOrderFolders({
+        parentProjectId: props.project.id, requireEmptyProject: props.folderOnly,
+        sourceKind: unc ? 'unc' : 'local', rootPath, entries: treeEntries.value,
+        originalEntries: unc && originalUncEntries !== treeEntries.value ? originalUncEntries : undefined,
+        emptyDetectionComplete: unc || folderDetectionComplete.value,
+        fileCounts: activeCountState.value?.items.map(({ path, values }) => ({ relativePath: path, values })),
+      }, { headers: numbering.headers() })
       ElMessage.success(`按目录导入完成：新增${result.createdCount}单，跳过${result.skippedCount}项；空文件夹已记录`)
-      emit('created',{...result,rootPath});emit('update:modelValue',false);return
+      emit('created',{...result,rootPath,emptyProjectImport:props.folderOnly});emit('update:modelValue',false);return
     }
     const names = workflow.value==='copy'?importPlan.value.fileNames:mode.value === 'directory' ? selectedFiles.value.map(row => row.name) : mode.value === 'quantity'
       ? quantityNames.value

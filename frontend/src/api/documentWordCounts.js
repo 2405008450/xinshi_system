@@ -17,6 +17,8 @@ export function uploadDocumentCount(files, signal, options = {}) {
   const form = new FormData()
   files.forEach(file => form.append('files', file))
   if (options.extraction_mode) form.append('extraction_mode', options.extraction_mode)
+  form.append('include_hidden', String(!!options.include_hidden))
+  form.append('include_extra', String(!!options.include_extra))
   return api.post('/document-word-count/upload', form, {
     signal, timeout: 120000, headers: { 'Content-Type': 'multipart/form-data' },
   })
@@ -40,5 +42,5 @@ export async function waitForDocumentCount(id, signal, onProgress) {
   } finally { signal.removeEventListener('abort', cancel) }
 }
 
-export const inspectSingleSharedSource = (path, signal) =>
-  api.post('/document-word-count/single-path', { path }, { signal, timeout: 60000 })
+export const inspectSingleSharedSource = (path, signal, options) =>
+  api.post('/document-word-count/single-path', { path, ...options }, { signal, timeout: 60000 })

@@ -1,10 +1,12 @@
 <template>
   <section class="document-counter" data-dialog-field-search-label="文件字数统计">
-    <div class="counter-heading"><strong>从文件统计字数</strong><span>统计结果先预览，回填后仍需保存项目统计。</span></div>
+    <div class="counter-heading"><strong>从文件统计工作量</strong><span>选择提取内容，统计后按口径回填并保存。</span></div>
+    <DocumentExtractionOptions v-model="mode" v-model:count-options="countOptions" :disabled="busy" />
+    <small v-if="pagesOnly">B 模式不提取正文、不运行 OCR。无法取得页数时留空。</small>
     <el-radio-group v-model="source" :disabled="busy" size="small"><el-radio-button value="upload">选择本机文件</el-radio-button><el-radio-button value="unc">UNC 共享路径</el-radio-button></el-radio-group>
     <div v-if="source === 'upload'" class="counter-input">
       <input ref="fileInput" type="file" multiple accept=".docx,.xlsx,.pptx,.doc,.xls,.ppt,.wps,.et,.dps,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" :disabled="busy" aria-label="选择待统计文件" @change="pickFiles" />
-      <small>支持 Office、WPS（.wps／.et／.dps）、PDF、TXT 及图片；WPS 专有格式需可用转换组件，图片和扫描 PDF 使用本地 OCR。Excel／ET 返回可见工作表数量，非打印页数。每批最多 50 份，单文件 50 MB，合计 200 MB。</small>
+      <small>支持 Office、WPS（.wps／.et／.dps）、PDF、TXT 及图片。WPS 专有格式需可用转换组件。A 模式下图片和扫描 PDF 使用 OCR。每批最多 50 份，单文件 50 MB，合计 200 MB。</small>
     </div>
     <div v-else class="counter-input">
       <el-input v-model="path" :disabled="busy" placeholder="例如 \\Win-server\共享目录\项目文件" aria-label="统计共享路径" @input="clearDiscovery" />
@@ -14,37 +16,60 @@
       </el-table>
       <small v-if="available.length">共 {{ available.length }} 份，已选 {{ selected.length }} 份。共享路径由当前应用服务器读取。</small>
     </div>
-    <div class="counter-options"><el-checkbox v-model="includeHidden" :disabled="busy">计入 Excel 隐藏内容</el-checkbox><el-checkbox v-model="includeExtra" :disabled="busy">计入备注、页眉页脚等额外内容</el-checkbox><el-button type="primary" :disabled="busy || !canStart" :loading="busy" @click="start">开始统计</el-button><el-button v-if="busy" type="danger" plain :loading="cancelling" @click="cancel">取消统计</el-button></div>
+    <small>Excel／ET 页数只计可见工作表，勾选隐藏内容只影响字数。PPT／DPS 页数为幻灯片数量。</small>
+    <div class="counter-options">
+      <el-button type="primary" :disabled="busy || !canStart" :loading="busy" @click="start">开始统计</el-button>
+      <el-button v-if="busy" type="danger" plain :loading="cancelling" @click="cancel">取消统计</el-button>
+    </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-else-if="notice" :title="notice" type="info" :closable="false" />
     <el-progress v-if="busy && result" :percentage="Math.round(result.completed/Math.max(1,result.total)*100)" />
     <template v-if="result">
-      <div class="counter-summary">{{ result.completed }} / {{ result.total }} 份已处理 · 成功 {{ result.counted_files }} 份 · 待处理／失败 {{ result.failed_files }} 份 · 合计 <strong>{{ result.words.toLocaleString('zh-CN') }}</strong> 字</div>
-      <div class="counter-metrics"><div v-for="item in FILE_WORD_COUNT_METRICS" :key="item.key" class="counter-metric"><span>{{ item.label }}</span><strong>{{ formatMetric(result[item.key]) }}</strong></div></div>
-      <el-alert v-if="hasOcr" :title="`本次包含机器识别结果，请展开文件行核对识别文本后回填。实际引擎：${ocrEngineNames}。`" type="warning" :closable="false" /><el-table :data="result.files" max-height="260" size="small"><el-table-column type="expand" width="35"><template #default="{row}"><div class="ocr-preview"><strong>识别文本</strong><el-input v-if="row.ocr_text" :model-value="row.ocr_text" type="textarea" :rows="8" readonly aria-label="OCR识别文本" /><span v-else>该文件未使用 OCR。</span></div></template></el-table-column><el-table-column prop="name" label="文件" min-width="200" show-overflow-tooltip /><el-table-column v-for="item in FILE_WORD_COUNT_METRICS" :key="item.key" :label="item.label" :min-width="item.key === 'cjk_chars_korean_words' ? 175 : 115"><template #default="{row}">{{ formatMetric(row[item.key]) }}</template></el-table-column><el-table-column label="状态／说明" min-width="160"><template #default="{row}">{{ row.status === 'counted' ? (row.ocr_used ? 'OCR 完成，待复核' : '完成') : row.message }}</template></el-table-column></el-table>
+      <div class="counter-summary">{{ result.completed }} / {{ result.total }} 份已处理 · 成功 {{ result.counted_files }} 份 · 待处理／失败 {{ result.failed_files }} 份</div>
+      <div class="counter-metrics"><div v-for="item in metrics" :key="item.key" class="counter-metric"><span>{{ item.label }}</span><strong>{{ formatMetric(result[item.key]) }}</strong></div></div>
+      <el-alert v-if="hasOcr" :title="`本次包含机器识别结果，请展开文件行核对识别文本后回填。实际引擎：${ocrEngineNames}。`" type="warning" :closable="false" />
+      <el-table :data="result.files" max-height="260" size="small">
+        <el-table-column v-if="!pagesOnly" type="expand" width="35">
+          <template #default="{row}"><div class="ocr-preview"><strong>识别文本</strong><el-input v-if="row.ocr_text" :model-value="row.ocr_text" type="textarea" :rows="8" readonly aria-label="OCR识别文本" /><span v-else>该文件未使用 OCR。</span></div></template>
+        </el-table-column>
+        <el-table-column prop="name" label="文件" min-width="200" show-overflow-tooltip />
+        <el-table-column v-for="item in metrics" :key="item.key" :label="item.label" :min-width="item.key === 'cjk_chars_korean_words' ? 175 : 115">
+          <template #default="{row}">{{ formatMetric(row[item.key]) }}</template>
+        </el-table-column>
+        <el-table-column label="状态／说明" min-width="160">
+          <template #default="{row}">{{ row.status !== 'counted' ? row.message : row.ocr_used ? 'OCR 完成，待复核' : row.page_note || '完成' }}</template>
+        </el-table-column>
+      </el-table>
       <el-checkbox v-if="hasOcr" v-model="ocrConfirmed">已核对 OCR 识别文本，允许回填统计结果</el-checkbox>
       <div v-if="result.status === 'completed'" class="counter-apply">
         <el-select v-model="dimension" aria-label="统计结果回填维度" style="width:140px"><el-option label="预统计" value="preliminary" /><el-option label="我司统计" value="company" /></el-select>
-        <select v-model="metric" aria-label="统计结果回填口径" class="counter-metric-select"><option v-for="item in FILE_WORD_COUNT_METRICS" :key="item.key" :value="item.key">{{ item.label }}</option></select>
+        <select v-model="metric" aria-label="统计结果回填口径" class="counter-metric-select"><option v-for="item in metrics" :key="item.key" :value="item.key">{{ item.label }}</option></select>
         <el-button :disabled="!canApply" @click="apply">回填统计结果</el-button><small v-if="result.failed_files">存在未成功统计的文件，请处理后重新统计，避免回填不完整总量。</small>
+        <small v-else-if="metric === 'pages' && result.pages == null">部分文件无法取得页数，请手动核对并填写。</small>
       </div>
-      <div v-if="replacing" class="counter-apply"><el-alert title="该字段已有统计或存在其他计量区域，确认后更新所选字段；同一区域的其他字数项保留。回填后仍需保存。" type="warning" :closable="false" /><el-button @click="replacing=false">取消替换</el-button><el-button type="primary" @click="confirmApply">确认替换统计</el-button></div>
+      <div v-if="replacing" class="counter-apply"><el-alert title="该字段已有统计。确认后只替换所选字段，其他统计保留。回填后仍需保存。" type="warning" :closable="false" /><el-button @click="replacing=false">取消替换</el-button><el-button type="primary" @click="confirmApply">确认替换统计</el-button></div>
     </template>
   </section>
 </template>
 <script setup>
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import api from '@/api'
-import {cancelDocumentCount} from '@/api/documentWordCounts'
+import {cancelDocumentCount, uploadDocumentCount} from '@/api/documentWordCounts'
+import {documentCountOptions} from '@/utils/folderExtraction'
+import DocumentExtractionOptions from './DocumentExtractionOptions.vue'
 import {FILE_WORD_COUNT_METRICS} from '@/utils/wordCountMatrix'
-const emit = defineEmits(['apply'])
+const emit = defineEmits(['apply', 'file-name'])
 const props = defineProps({currentMatrix: {type:Object, default:()=>({})}})
 const source=ref('upload'), path=ref(''), recursive=ref(true), files=ref([]), available=ref([]), selected=ref([])
-const includeHidden=ref(false), includeExtra=ref(false), busy=ref(false), cancelling=ref(false), discovering=ref(false), error=ref(''), notice=ref(''), result=ref(null)
+const mode = ref('full')
+const countOptions = ref({})
+const pagesOnly = computed(() => mode.value === 'pages_only')
+const metrics = computed(() => pagesOnly.value ? FILE_WORD_COUNT_METRICS.filter(item => item.key === 'pages') : FILE_WORD_COUNT_METRICS)
+const busy=ref(false), cancelling=ref(false), discovering=ref(false), error=ref(''), notice=ref(''), result=ref(null)
 const currentJobId=ref('')
 const ocrConfirmed=ref(false)
 const ocrEngineNames=computed(()=>[...new Set((result.value?.files || []).filter(file=>file.ocr_used).map(file=>file.ocr_engine || '本地 OCR'))].join('、'))
-const hasOcr=computed(()=>result.value?.files?.some(file=>file.ocr_used))
+const hasOcr=computed(()=>!pagesOnly.value && result.value?.files?.some(file=>file.ocr_used))
 const dimension=ref('preliminary'), metric=ref('words'), replacing=ref(false)
 let timer, active=true, runToken=0, requestController=null
 const canStart=computed(()=>!discovering.value && (source.value==='upload' ? files.value.length>0 : selected.value.length>0))
@@ -64,12 +89,14 @@ async function start(){
   requestController=new AbortController()
   busy.value=true;cancelling.value=false;error.value='';notice.value='';result.value=null;ocrConfirmed.value=false;currentJobId.value=''
   try{
+    const options = documentCountOptions(mode.value, countOptions.value)
+    const names = source.value === 'upload' ? files.value.map(file => file.name) : selected.value.map(file => file.relative_path)
     let response
     if(source.value==='upload'){
-      const form=new FormData();files.value.forEach(file=>form.append('files',file));form.append('include_hidden',String(includeHidden.value));form.append('include_extra',String(includeExtra.value))
-      response=await api.post('/document-word-count/upload',form,{headers:{'Content-Type':'multipart/form-data'},timeout:120000,signal:requestController.signal})
-    }else response=await api.post('/document-word-count/paths',{path:path.value,relative_paths:selected.value.map(file=>file.relative_path),include_hidden:includeHidden.value,include_extra:includeExtra.value},{timeout:60000,signal:requestController.signal})
+      response = await uploadDocumentCount(files.value, requestController.signal, options)
+    }else response=await api.post('/document-word-count/paths',{path:path.value,relative_paths:names,...options},{timeout:60000,signal:requestController.signal})
     if(!active || token!==runToken)return
+    if (names.length === 1) emit('file-name', names[0].split(/[\\/]/).pop())
     currentJobId.value=response.job_id
     await poll(response.job_id, token)
   }catch(exc){
@@ -110,7 +137,7 @@ async function poll(id, token){
     const data=await api.get(`/document-word-count/jobs/${id}`,{signal:requestController?.signal})
     if(!active || token!==runToken)return
     // 滚动更新期间，旧后端汇总尚无新字段时，从同批成功文件计算；未知值保持为空。
-    for(const {key} of FILE_WORD_COUNT_METRICS){
+    for(const {key} of metrics.value){
       if(data[key]==null){
         const counted=(data.files || []).filter(file=>file.status==='counted')
         data[key]=counted.length && counted.every(file=>Number.isSafeInteger(file[key]))
@@ -135,8 +162,7 @@ const canApply=computed(()=>result.value?.status==='completed' && result.value.c
 function apply(){
   if(!canApply.value)return
   const current=props.currentMatrix?.[dimension.value] || {}
-  const otherRegion=dimension.value==='company' && ['documents','pages','minutes','hours'].some(key=>current[key]!=null)
-  if(current[metric.value]!=null || otherRegion){replacing.value=true;return}
+  if(current[metric.value]!=null){replacing.value=true;return}
   confirmApply()
 }
 function confirmApply(){
@@ -146,7 +172,8 @@ function confirmApply(){
 }
 watch([dimension,metric],()=>{replacing.value=false})
 watch(()=>result.value?.completed,()=>{ocrConfirmed.value=false})
-watch([source,path,recursive,includeHidden,includeExtra,files,selected],()=>{if(!busy.value){result.value=null;error.value='';notice.value='';replacing.value=false;ocrConfirmed.value=false}})
+watch(mode, () => { metric.value = pagesOnly.value ? 'pages' : 'words' })
+watch([source,path,recursive,mode,countOptions,files,selected],()=>{if(!busy.value){result.value=null;error.value='';notice.value='';replacing.value=false;ocrConfirmed.value=false}})
 onBeforeUnmount(()=>{
   active=false
   clearTimeout(timer)

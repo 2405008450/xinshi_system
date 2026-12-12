@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {localSubOrderFiles,localFolderEntries,folderOrderPreview,enumerateFolderHandle} from '../src/utils/localSubOrderFiles.js'
+import {localSubOrderFiles,localFolderEntries,folderOrderPreview,enumerateFolderHandle,removeFolderPreviewRow,removeSubOrderImportRow} from '../src/utils/localSubOrderFiles.js'
 
 test('本地文件保留完整名称并跳过同订单及同批重复文件',()=>{
   const rows=localSubOrderFiles([{name:'合同.docx'},{name:'合同.docx'},{name:'已有.pdf'},{name:'没有扩展名'}],['已有.pdf'])
@@ -36,4 +36,29 @@ test('原生目录枚举保留空目录并在预览标明不生成订单',async(
  assert.equal(rows.find(row=>row.name==='空目录').empty,true)
  assert.equal(rows.find(row=>row.name==='有文件').empty,false)
  assert.equal(rows.filter(row=>row.level>0&&!row.empty).length,2)
+})
+
+test('预览删除按完整相对路径定位，同名文件及前缀相似目录不误删',()=>{
+ const entries=[{relativePath:'项目',files:['同名.pdf']},{relativePath:'项目/A',files:['同名.pdf']},{relativePath:'项目/AB',files:['同名.pdf']},{relativePath:'项目/A/下级',files:['附件.docx']}]
+ const original=structuredClone(entries)
+ const removedFile=removeFolderPreviewRow(entries,{relativePath:'项目/A/同名.pdf',isFolder:false})
+ assert.deepEqual(removedFile[1].files,[])
+ assert.deepEqual(removedFile[0].files,['同名.pdf'])
+ assert.deepEqual(removedFile[2].files,['同名.pdf'])
+ const removedFolder=removeFolderPreviewRow(entries,{relativePath:'项目/A',isFolder:true})
+ assert.deepEqual(removedFolder.map(row=>row.relativePath),['项目','项目/AB'])
+ assert.deepEqual(entries,original)
+ assert.deepEqual(removeFolderPreviewRow(entries,{relativePath:'项目',isFolder:true}),[])
+})
+
+test('清单预览删除同步更新待生成订单和空目录，保留根路径',()=>{
+ const plan={kind:'tree',rootPath:'D:\\项目',entries:[{relativePath:'项目',files:[]},{relativePath:'项目/A',files:['附件.pdf']}],orderCount:2}
+ const reduced=removeSubOrderImportRow(plan,{relativePath:'项目/A/附件.pdf',isFolder:false})
+ assert.equal(reduced.rootPath,plan.rootPath)
+ assert.equal(reduced.orderCount,0)
+ assert.deepEqual(reduced.emptyFolders,['项目','项目/A'])
+ const empty=removeSubOrderImportRow(plan,{relativePath:'项目',isFolder:true})
+ assert.equal(empty.orderCount,0)
+ assert.deepEqual(empty.entries,[])
+ assert.deepEqual(removeSubOrderImportRow({kind:'files',fileNames:['一.pdf','二.pdf']},{name:'一.pdf'}),{kind:'files',fileNames:['二.pdf'],orderCount:1})
 })

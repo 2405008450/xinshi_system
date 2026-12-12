@@ -83,10 +83,8 @@ def test_single_source_never_descends_or_chooses_between_files(tmp_path, monkeyp
         jobs.single_source_file('.')
 
 
-def test_single_source_endpoint_counts_text_and_preserves_an_unsupported_filename(tmp_path, monkeypatch):
-    source = tmp_path / 'archive.zip'
-    source.touch()
-    (tmp_path / 'source.txt').write_text('项目 hello world', encoding='utf-8')
+@pytest.fixture
+def count_client(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, 'managed_root', lambda value: tmp_path / value)
     app = FastAPI()
     app.include_router(router)
@@ -95,22 +93,97 @@ def test_single_source_endpoint_counts_text_and_preserves_an_unsupported_filenam
         app.dependency_overrides[dependency.call] = lambda: SimpleNamespace(id='qa')
 
     with TestClient(app) as client:
-        response = client.post('/document-word-count/single-path', json={'path':'archive.zip'})
-        assert response.status_code == 200
-        assert response.json() == {'name':'archive.zip', 'message':'该格式暂不支持自动统计'}
+        yield client
 
-        response = client.post('/document-word-count/single-path', json={'path':'source.txt'})
-        assert response.status_code == 200
-        assert response.json()['name'] == 'source.txt'
-        identity = response.json()['job_id']
-        for _ in range(100):
-            result = client.get('/document-word-count/jobs/' + identity).json()
-            if result['status'] == 'completed':
-                break
-            time.sleep(.1)
-        assert result['files'][0]['status'] == 'counted'
-        assert [result['files'][0][key] for key in
-                ['words', 'characters_no_spaces', 'cjk_chars_korean_words']] == [4, 12, 2]
+
+def completed_count(client, response):
+    assert response.status_code == 200, response.text
+    identity = response.json()['job_id']
+    for _ in range(100):
+        result = client.get('/document-word-count/jobs/' + identity).json()
+        if result['status'] in ('completed', 'failed'):
+            break
+        time.sleep(.1)
+    assert result['status'] == 'completed', result
+    assert result['files'] and all(row['status'] == 'counted' for row in result['files'])
+    return result
+
+
+def single_source_result(client, payload, expected_name):
+    response = client.post('/document-word-count/single-path', json=payload)
+    result = completed_count(client, response)
+    assert response.json()['name'] == expected_name
+    return result['files'][0]
+
+
+def test_single_source_endpoint_counts_text_and_preserves_an_unsupported_filename(tmp_path, count_client):
+    (tmp_path / 'archive.zip').touch()
+    (tmp_path / 'source.txt').write_text('项目 hello world', encoding='utf-8')
+    response = count_client.post('/document-word-count/single-path', json={'path':'archive.zip'})
+    assert response.status_code == 200
+    assert response.json() == {'name':'archive.zip', 'message':'该格式暂不支持自动统计'}
+
+    row = single_source_result(count_client, {'path':'source.txt'}, 'source.txt')
+    assert [row[key] for key in ['words', 'characters_no_spaces', 'cjk_chars_korean_words']] == [4, 12, 2]
+
+
+def test_single_source_folder_modes_and_multiple_files(tmp_path, count_client):
+    book = Workbook()
+    book.active['A1'] = 'hello world'
+    book.create_sheet('第二张')
+    book.create_sheet('隐藏').sheet_state = 'hidden'
+    book.save(tmp_path / 'sample.xlsx')
+    endpoint = '/document-word-count/single-path'
+    assert count_client.post(endpoint, json={'path': '.', 'extraction_mode': 'bad'}).status_code == 422
+
+    full = single_source_result(count_client, {'path': '.', 'extraction_mode': 'full'}, 'sample.xlsx')
+    assert full['pages'] == 2 and full['words'] == 2
+    pages = single_source_result(count_client, {'path': '.', 'extraction_mode': 'pages_only'}, 'sample.xlsx')
+    assert pages['pages'] == 2 and pages['page_unit'] == 'worksheets'
+    assert pages['words'] is None and pages['ocr_used'] is False
+    assert pages.get('characters_no_spaces') is None
+
+    (tmp_path / 'second.txt').touch()
+    response = count_client.post(endpoint, json={'path': '.', 'extraction_mode': 'pages_only'})
+    assert response.status_code == 400 and '新增母子订单' in response.json()['detail']
+
+
+@pytest.mark.parametrize('route', ['single-path', 'paths', 'upload'])
+def test_count_options_across_sources(tmp_path, count_client, route):
+    book = Workbook()
+    sheet = book.active
+    sheet['A1'], sheet['B1'], sheet['A2'] = 'visible', 'column', 'row'
+    sheet.column_dimensions['B'].hidden = True
+    sheet.row_dimensions[2].hidden = True
+    hidden = book.create_sheet('隐藏')
+    hidden.sheet_state = 'hidden'
+    hidden['A1'] = 'sheet'
+    book.save(tmp_path / 'sheet.xlsx')
+    doc = Document()
+    doc.add_paragraph('body')
+    doc.sections[0].header.paragraphs[0].text = 'header'
+    doc.sections[0].footer.paragraphs[0].text = 'footer'
+    doc.save(tmp_path / 'doc.docx')
+
+    def count(name, **options):
+        url = '/document-word-count/' + route
+        if route == 'upload':
+            files = {'files': (name, (tmp_path / name).read_bytes())}
+            response = count_client.post(url, files=files, data=options)
+        elif route == 'paths':
+            response = count_client.post(url, json={'path': '.', 'relative_paths': [name], **options})
+        else:
+            response = count_client.post(url, json={'path': name, **options})
+        return completed_count(count_client, response)
+
+    assert count('sheet.xlsx', include_extra=True)['words'] == 1
+    assert count('doc.docx', include_hidden=True)['words'] == 1
+    sheet_result = count('sheet.xlsx', include_hidden=True)['files'][0]
+    assert sheet_result['words'] == 4 and sheet_result['pages'] == 1
+    assert count('doc.docx', include_extra=True)['words'] == 3
+    pages = count('sheet.xlsx', extraction_mode='pages_only', include_extra=True, include_hidden=True)
+    assert not pages['include_hidden'] and not pages['include_extra']
+    assert pages['files'][0]['pages'] == 1 and pages['words'] is None
 
 
 def test_statistics_routes_require_authentication():

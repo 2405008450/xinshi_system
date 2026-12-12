@@ -51,10 +51,29 @@ export function folderOrderPreview(entries,rootPath='') {
   for(const entry of ordered){
     const depth=entry.relativePath.split('/').length-1
     const empty=!entries.some(child=>(child.relativePath===entry.relativePath||child.relativePath.startsWith(entry.relativePath+'/'))&&child.files.length)
-    result.push({name:entry.relativePath.split('/').at(-1),level:depth,empty,kind:empty?'空文件夹（不生成订单）':depth===0?'母订单':'文件夹',path:pathFor(entry.relativePath)})
-    for(const name of entry.files)result.push({name,level:depth+1,kind:'文件',path:pathFor(entry.relativePath+'/'+name)})
+    result.push({name:entry.relativePath.split('/').at(-1),level:depth,empty,kind:empty?'空文件夹（不生成订单）':depth===0?'母订单':'文件夹',path:pathFor(entry.relativePath),relativePath:entry.relativePath,isFolder:true})
+    for(const name of entry.files)result.push({name,level:depth+1,kind:'文件',path:pathFor(entry.relativePath+'/'+name),relativePath:entry.relativePath+'/'+name,isFolder:false})
   }
   return result
+}
+
+// 只裁剪本次导入数据，使用相对路径区分不同目录下的同名文件；不操作磁盘。
+export function removeFolderPreviewRow(entries, row) {
+  const target=String(row.relativePath||'').replaceAll('\\','/')
+  if(!target)return entries
+  return entries.filter(entry=>!row.isFolder || (entry.relativePath!==target&&!entry.relativePath.startsWith(target+'/')))
+    .map(entry=>({...entry,files:entry.files.filter(name=>row.isFolder || entry.relativePath+'/'+name!==target)}))
+}
+
+export function removeSubOrderImportRow(plan, row) {
+  if(plan.kind!=='tree'){
+    const fileNames=(plan.fileNames||[]).filter(name=>name!==row.name)
+    return {...plan,fileNames,orderCount:fileNames.length}
+  }
+  const entries=removeFolderPreviewRow(plan.entries,row)
+  const preview=folderOrderPreview(entries,plan.rootPath)
+  return {...plan,entries,orderCount:preview.filter(item=>item.level>0&&!item.empty).length,
+    emptyFolders:preview.filter(item=>item.isFolder&&item.empty).map(item=>item.relativePath)}
 }
 
 

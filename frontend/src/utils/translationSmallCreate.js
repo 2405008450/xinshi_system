@@ -1,7 +1,7 @@
 import { translationFileNameError } from './translationFileName.js'
 import { normalizeWordCountMatrix } from './wordCountMatrix.js'
 
-export const smallOrderCreateHint = '支持 Office 和 WPS（.wps、.et、.dps）字数提取，可在工作量统计中选择文件。首次在带文件扩展名的上级订单下新增时，原文件及其资料先保留为当前级别的 .001，本次新增自动编号为 .002；上级名称须重新核对并改为不带扩展名或后缀的汇总名称。已有下级订单时沿用现有编号。'
+export const smallOrderCreateHint = '请按文件逐个填写新增，每次保存一个文件。选择单个文件开始统计后，系统会自动填入空白文件名称。A 提取页数和字数，B 只提取页数。支持 Office 和 WPS（.wps、.et、.dps）。首次在带文件扩展名的上级订单下新增时，原文件及其资料保留为 .001，本次新增为 .002。请将上级订单改为不带扩展名的汇总名称。已有下级订单时沿用现有编号。'
 
 export function preservePendingMotherFile(form) {
   if (form.id || form.pendingFolderImport || String(form.initialSubOrderNamesText || '').trim()) return false

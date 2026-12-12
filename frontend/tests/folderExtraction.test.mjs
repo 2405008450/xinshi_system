@@ -2,7 +2,27 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
-import {folderExtractionValues,folderCountableFile} from '../src/utils/folderExtraction.js'
+import {documentCountOptions,folderExtractionValues,folderCountableFile} from '../src/utils/folderExtraction.js'
+import {applyFileWordCountValue} from '../src/utils/wordCountMatrix.js'
+test('A 模式的两项独立可选，B 模式不沿用字数设置',()=>{
+  assert.deepEqual(documentCountOptions(), {extraction_mode:'full',include_hidden:false,include_extra:false})
+  for(const includeHidden of [false,true])for(const includeExtra of [false,true]){
+    const options={includeHidden,includeExtra}
+    assert.deepEqual(documentCountOptions('full',options),{extraction_mode:'full',include_hidden:includeHidden,include_extra:includeExtra})
+    assert.deepEqual(documentCountOptions('pages_only',options),{extraction_mode:'pages_only',include_hidden:false,include_extra:false})
+  }
+})
+test('回填页数、字数互不覆盖，保留已有份数与时长，未知页数不写零',()=>{
+  for(const dimension of ['company','preliminary']){
+    const counts={words:14,pages:2,documents:1,hours:2}
+    const withPages=applyFileWordCountValue(counts,dimension,'pages',6)
+    assert.equal(withPages.words,14)
+    assert.equal(withPages.pages,6)
+    const withWords=applyFileWordCountValue(withPages,dimension,'words',30)
+    assert.deepEqual([withWords.pages,withWords.words,withWords.documents,withWords.hours],[6,30,1,2])
+    assert.deepEqual(applyFileWordCountValue(withWords,dimension,'pages',null),withWords)
+  }
+})
 const words=result=>result?.status==='counted'?{words:result.words,characters_no_spaces:result.characters_no_spaces,cjk_chars_korean_words:result.cjk_chars_korean_words}:{}
 test('A模式保留字数并加入页数',()=>{
   const result=folderExtractionValues({status:'counted',words:20,pages:3},'full',words)

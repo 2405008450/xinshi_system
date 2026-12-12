@@ -54,7 +54,7 @@ import {createApp,h} from VUE;import {createRouter,createWebHistory} from ROUTER
         page.route(re.compile(r'^http://localhost:3000/api/'),api);page.route(BASE+'/five-level-test',lambda route:route.fulfill(content_type='text/html',body=html))
         errors=[];page.on('pageerror',lambda err:errors.append(str(err)));page.goto(BASE+'/five-level-test')
         page.get_by_role('button',name='展开子订单',exact=True).first.click()
-        page.get_by_role('button',name='进入子订单管理页',exact=True).click()
+        page.get_by_role('button',name='查看全部子订单',exact=True).click()
         dialog=page.locator('.project-suborder-manager-dialog:visible');expect(dialog).to_be_visible()
         initial=dialog.bounding_box()
         header=dialog.locator('.el-dialog__header').first.bounding_box()
@@ -143,7 +143,7 @@ import {createApp,h} from VUE;import {createRouter,createWebHistory} from ROUTER
         with page.expect_download() as download:dialog.get_by_role('button',name='导出层级Excel',exact=True).click()
         assert download.value.suggested_filename.endswith('.xlsx')
         dialog.get_by_role('button',name='关闭窗口',exact=True).first.click();expect(dialog).not_to_be_visible()
-        page.get_by_role('button',name='进入子订单管理页',exact=True).click();expect(dialog).to_be_visible()
+        page.get_by_role('button',name='查看全部子订单',exact=True).click();expect(dialog).to_be_visible()
 
         dialog.locator('.suborder-management-table').get_by_role('button',name='编辑',exact=True).first.click()
         editor=page.locator('.suborder-editor-dialog:visible')

@@ -1,4 +1,4 @@
-import {financeManagerLoadingHelp} from './dec08LateHelp.js'
+import {financeManagerLoadingHelp,financeManagerShot} from './dec08LateHelp.js'
 const modules=['translation','interpretation','annotation','recruitment']
 const names=['笔译','口译','标注','招聘']
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
@@ -22,6 +22,7 @@ export const dec08FinanceIntegrationHelp=[
  ],images:[shot('latest-inline-price-annotation','标注客户单价内嵌编辑与新增明细'),shot('latest-inline-workload-annotation','标注对应验收工作量'),shot('latest-inline-price-window-annotation','价格窗口读取主表保存后的税价'),shot('latest-inline-price-recruitment','招聘固定金额明细'),shot('latest-inline-workload-recruitment','招聘人数工作量'),shot('latest-inline-price-window-recruitment','招聘价格窗口与主表同步'),shot('latest-inline-salary-recruitment','招聘薪资类型及候选人'),shot('latest-inline-people-recruitment','薪资组对应入职人数')]},
  {id:'dec08-finance-combined-amounts',group:'金额与统计',title:'总价／项目金额合并展示，区分计费金额与统计金额',paragraphs:[
   '原来并排的含税总价、不含税总价和项目金额改为一个总价／项目金额区域。上方选择显示含税或不含税，下方查看自动计算金额及对应折扣、调整后金额，底部保留项目金额。缺少单价或数量时显示待计算或待补，不将空值当成0。',
+  '打开订单时，只有一边填了金额就先显示这一边，0 也算已填写。两边都有金额或都未填写时，已设置计费口径的窗口按该口径显示。可在「总价选项卡及项目金额联动」查看示例。',
   '显示含税／不含税只切换查看口径，不修改单价、发票需求或实际计费口径。两种税价的折扣及手工调整分别保存；不同货币分别显示，不能直接相加。',
   '项目计费金额用于按当前结算及计费口径核对付款；数据统计中的项目金额沿用统计口径。查看统计金额时仍可区分含税与不含税，不用付款金额代替统计金额。',
   '财务主表、价格与付款、合并费用汇总、对账项目明细、查账、付款及营收订单明细等使用相同的金额展示结构。数据统计表格合并税价栏后，金额筛选、排序和点击明细跟随当前所选显示口径。',
@@ -56,7 +57,7 @@ export const dec08FinanceIntegrationHelp=[
   '主表客户经理指客户主负责人；项目登记经理指项目记录中的登记经理。客户主负责人和项目登记经理可能相同，也可能不同；列名统一为客户经理／项目登记经理，有两位时同时展示。',
   '按客户主负责人（含非客户主负责人登记的项目）表示按客户归属查找，同时包含其他人登记给该客户的项目。非客户主负责人不是另一种独立人员角色；例如客户主负责人是甲、项目登记经理是乙，乙登记的该项目仍在甲的客户归属范围内。',
   '仅项目登记经理按项目登记归属查找；客户主负责人或项目登记经理表示任一身份匹配，同一项目不重复。三种筛选只控制显示，不修改实际归属。财务查询窗口保留客户经理按钮，下面提示“客户经理默认为客户主负责人”，不再重复显示客户主负责人名单。',
- ],images:[shot('latest-manager-filter','客户经理筛选及两种经理关系说明')]},
+ ],images:[financeManagerShot('translation','main')]},
  {id:'dec08-price-window-layout-history',group:'价格与付款',title:'价格窗口布局与默认折叠调整记录',paragraphs:[
   '四类项目价格窗口中，账单月份／账期信息移到计价方式上方；计价方式放在结算模式的下方。先核对结算范围和账期，再填写单价及工作量。',
   '项目没有关联子客户时不显示空的子客户结算设置；有关联时按对应子客户显示设置，不将客户及子客户的参数混用。',

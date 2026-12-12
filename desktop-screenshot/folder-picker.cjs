@@ -1,7 +1,7 @@
 const fs=require('node:fs/promises'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
 const maxCountFileBytes=50*1024*1024
-const countableFile=/\.(docx?|xlsx?|pptx?|pdf|txt)$/i
+const countableFile=/\.(docx?|xlsx?|pptx?|wps|et|dps|pdf|txt|png|jpe?g|bmp|tiff?|webp)$/i
 const ignoredFile=name=>['.ds_store','desktop.ini','thumbs.db'].includes(name.toLowerCase())||name.startsWith('~$')
 const singleSourceMessage='本选项卡只提取一级文件夹里的一个文件。目录有多个文件或包含子文件夹时，请到「新增母子订单」选项卡处理。'
 async function singleLocalSource(root){

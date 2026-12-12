@@ -3,12 +3,12 @@
 import {computed} from 'vue'
 import ProjectOperationHelp from './ProjectOperationHelp.vue'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
-import {annotationQuickDirectionsHelp,annotationEvaluationHelp} from '@/utils/annotationQuickDirectionsHelp'
+import {annotationQuickDirectionsHelp,annotationEvaluationHelp,annotationTranscriptionHelp} from '@/utils/annotationQuickDirectionsHelp'
 const props=defineProps({module:{type:String,default:'recruitment'}})
 const label=computed(()=>props.module==='annotation'?'标注':'招聘')
 const sections=computed(()=>[
  projectConsultationHelp,
- ...(props.module==='annotation'?[annotationQuickDirectionsHelp,annotationEvaluationHelp]:[]),
+ ...(props.module==='annotation'?[annotationQuickDirectionsHelp,annotationEvaluationHelp,annotationTranscriptionHelp]:[]),
  {id:'project-overview',group:'项目全流程',title:'模块用途、订单与业务归属',paragraphs:[`本模块维护${label.value}项目从需求登记、客户与负责人确认、执行安排、进度反馈到结算及归档的过程。母子订单、人员安排、会话及工作报告是相关但不同的记录。`,'从页面查询栏先确认日期、状态与负责人范围，再查看列表或进入新增／编辑；订单号由系统规则生成，具体客户和项目资料按实际填写。']},
  {id:'project-edit',group:'项目全流程',title:'新增、编辑与需求填写',steps:['从页面新增入口建立项目，先选择已有客户，再填写项目名称、业务内容、语言或人员需求、关键日期和客户要求。','按表单标签填写当前可见的必填内容，隐藏标签页可通过标题字段搜索定位；系统自动字段供复制，不直接修改。','保存后检查订单、客户及负责人，编辑失败按字段红框与红字补全；草稿、本机显示与正式保存不能混同。']},
  {id:'project-delivery',group:'项目全流程',title:'执行安排、进度与交付',paragraphs:['按项目中的安排、进度和状态入口维护实际执行情况，核对任务、人员、时间及变更原因；取消项目按要求记录原因。','交付、验收、文件与财务结算分别维护，项目状态更新不等于工作报告已经提交；同一实际工作不要重复累计工时。']},

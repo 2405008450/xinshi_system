@@ -12,16 +12,16 @@ from translation_file_name_rules import normalize_single_file_name
 
 router=APIRouter(prefix='/document-word-count',tags=['document_word_count'],dependencies=[Depends(require_any_permission('projects:read','projects:write','consultations:write'))])
 
-class PathSelection(BaseModel):
-    path: str = Field(min_length=1,max_length=2048)
-    recursive: bool = True
-    relative_paths: list[str] = Field(default_factory=list,max_length=50)
+class SinglePathSelection(BaseModel):
+    path: str = Field(min_length=1, max_length=2048)
     include_hidden: bool = False
     include_extra: bool = False
     extraction_mode: Literal['full', 'pages_only'] = 'full'
 
-class SinglePathSelection(BaseModel):
-    path: str = Field(min_length=1, max_length=2048)
+
+class PathSelection(SinglePathSelection):
+    recursive: bool = True
+    relative_paths: list[str] = Field(default_factory=list,max_length=50)
 
 
 @router.post('/single-path', dependencies=[Depends(require_any_permission('project_files:write','consultations:write'))])
@@ -37,7 +37,11 @@ def submit_single_path(payload: SinglePathSelection, user=Depends(get_current_us
     try:
         if file.stat().st_size > jobs.MAX_BYTES:
             return {'name': name, 'message': '单文件超过 50 MB'}
-        return {'name': name, 'job_id': jobs.submit(user.id, [(file.name, file)])}
+        job_id = jobs.submit(
+            user.id, [(file.name, file)], include_hidden=payload.include_hidden,
+            include_extra=payload.include_extra, extraction_mode=payload.extraction_mode,
+        )
+        return {'name': name, 'job_id': job_id}
     except (ValueError, OSError) as exc:
         return {'name': name, 'message': str(exc) if isinstance(exc, ValueError) else '无法读取文件正文'}
 

@@ -6,10 +6,18 @@
       <el-tab-pane label="新增（临时）母订单" name="single" />
       <el-tab-pane label="新增（临时）母子订单" name="folder" />
     </el-tabs>
-    <FolderExtractionOptions v-if="form.mode==='folder'" v-model="form.fileExtractionMode" :disabled="converted" />
+    <FolderExtractionOptions v-model="form.fileExtractionMode" v-model:count-options="fileCountOptions" :single="form.mode==='single'" :disabled="converted" />
     <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>先选择 A 完整提取或 B 仅提取页数，再读取根路径；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
     <el-row :gutter="16">
-      <el-col :xs="24" :md="12"><el-form-item label="原文路径"><el-input v-model="form.originalStoragePath" :disabled="converted" clearable placeholder="单文件可留空；文件夹建项前需读取路径并提取至少两个文件名" /><SingleSourceExtraction v-if="form.mode==='single'" :path="form.originalStoragePath" :disabled="converted" :can-apply-counts="()=>true" @extracted="applySingle" /></el-form-item></el-col>
+      <el-col :xs="24" :md="12">
+        <el-form-item label="原文路径">
+          <el-input v-model="form.originalStoragePath" :disabled="converted" clearable placeholder="单文件可留空；文件夹建项前需读取路径并提取至少两个文件名" />
+          <SingleSourceExtraction v-if="form.mode==='single'" :path="form.originalStoragePath"
+            :extraction-mode="form.fileExtractionMode" :count-options="fileCountOptions" :company-counts="form.wordCountMatrix?.company"
+            folder-tab="新增（临时）母子订单" :disabled="converted" :can-apply-counts="()=>true"
+            @file-name="applySingleName" @counts="applySingleCounts" />
+        </el-form-item>
+      </el-col>
       <el-col :xs="24" :md="12"><el-form-item label="项目名称（文件名）"><ReadonlyField v-if="form.mode==='folder'||converted" :model-value="form.sourceFileName" source="auto" placeholder="读取路径后自动填写" /><el-input v-else v-model="form.sourceFileName" maxlength="255" clearable placeholder="可手工填写项目名称，或提取后再修改" /></el-form-item></el-col>
     </el-row>
     <el-form-item label="项目工作量统计"><span>{{formatWordCountMatrix(form.wordCountMatrix)}}</span><WordCountMatrixPopover ref="matrixRef" :pending-draft="pendingMatrix" @update:pending-draft="value=>emit('update:pendingMatrix',value)" v-if="form.mode==='single'&&!converted" v-model="form.wordCountMatrix" local title="临时订单工作量统计"><template #reference><el-button link type="primary">展开工作量统计</el-button></template></WordCountMatrixPopover><el-button v-if="children.length&&!converted" link type="primary" @click="managerVisible=true">编辑临时子订单及工作量</el-button></el-form-item>
@@ -26,7 +34,7 @@
     </el-row>
     <el-form-item label="项目报价"><el-button :disabled="converted&&!form.quotationDraft" @click="quotationVisible=true">{{converted?'查看报价明细、合计及备注':form.quotationDraft?'编辑报价明细、合计及备注':'填写报价明细、合计及备注'}}</el-button><span v-if="form.quotationDraft">已登记 {{form.quotationDraft.items.length}} 条明细</span></el-form-item>
     <el-form-item label="补充说明"><el-input v-model="form.remarks" :disabled="converted" type="textarea" :rows="3" placeholder="随临时订单保存，确认建项后带入项目及邮件/会话" /></el-form-item>
-    <SubOrderBatchCreateDialog v-model="folderVisible" v-model:extraction-mode="form.fileExtractionMode" :project="form" initial-mode="unc" folder-only :inspect-tree="inspectTree" @created="applyFolder" />
+    <SubOrderBatchCreateDialog v-model="folderVisible" v-model:extraction-mode="form.fileExtractionMode" v-model:count-options="fileCountOptions" :project="form" initial-mode="unc" folder-only :inspect-tree="inspectTree" @created="applyFolder" />
     <PendingSubOrderManager v-model="managerVisible" :form="form" :initial-order-id="selectedOrderId" :require-statistics="false" @confirmed="persist" />
     <CustomerQuotationDialog v-model="quotationVisible" :draft="form.quotationDraft" :draft-project="form" defer-save :read-only="converted" write-permission="consultations:write" @update:draft="value=>form.quotationDraft=value" />
   </section>
@@ -51,6 +59,8 @@ import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog
 const props=defineProps({modelValue:Object,matrix:Object,pendingMatrix:{type:Object,default:null},consultationCode:String,languagePair:String,serviceContent:String,deadline:String,professional:String,special:String,clientName:String,clientId:String,subClientId:String,customerType:String})
 const emit=defineEmits(['update:modelValue','update:matrix','update:projectName','update:pendingMatrix'])
 const matrixRef=ref(null)
+const fileCountOptions = ref({})
+watch(() => props.consultationCode, () => { fileCountOptions.value = {} })
 const selectedOrderId=ref('')
 function openOrderCounts(row){selectedOrderId.value=row.id;managerVisible.value=true}
 const form=reactive(draftToForm()),folderVisible=ref(false),managerVisible=ref(false),quotationVisible=ref(false)
@@ -81,7 +91,18 @@ function persist(){
 watch(form,persist,{deep:true,flush:'post'})
 watch(()=>form.originalStoragePath,(value,previous)=>{if(!applying&&previous!==undefined&&value!==previous)form.extracted=false},{flush:'sync'})
 async function allowModeChange(){if(converted.value)return false;if(!form.sourceFileName&&!form.pendingFolderImport)return true;try{await ElMessageBox.confirm('切换登记方式将清空本次已提取的文件层级和统计，其他咨询资料保留。是否继续？','切换临时订单登记方式',{type:'warning'});emit('update:pendingMatrix',null);form.pendingFolderImport=null;form.pendingSubOrderDetails={};form.sourceFileName='';form.extracted=false;form.wordCountMatrix=normalizeWordCountMatrix({});return true}catch{return false}}
-function applySingle({name,values}){emit('update:pendingMatrix',null);form.sourceFileName=name;if(values){const matrix=normalizeWordCountMatrix(form.wordCountMatrix);Object.assign(matrix.company,values);form.wordCountMatrix=matrix}form.extracted=true;persist()}
+function applySingleName(name) {
+  form.sourceFileName = name
+  form.extracted = true
+  persist()
+}
+function applySingleCounts(values) {
+  emit('update:pendingMatrix', null)
+  const matrix = normalizeWordCountMatrix(form.wordCountMatrix)
+  Object.assign(matrix.company, values)
+  form.wordCountMatrix = matrix
+  persist()
+}
 function applyFolder(result){
  if(!result.draftFolderImport)return
  emit('update:pendingMatrix',null)

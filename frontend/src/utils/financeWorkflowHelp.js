@@ -1,4 +1,5 @@
 import {dec10RefinementHelp} from './dec10FinanceRefinementsHelp.js'
+import {financeAuditPeriodHelp} from './financeAuditPeriodHelp.js'
 import {pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp} from './dec08PricingScopeHelp.js'
 import {statisticsDualTaxHelp} from './statisticsDualTaxHelp.js'
 import {currencyRateHelp} from './currencyRateHelp.js'
@@ -14,7 +15,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-10'
+export const financeHelpUpdatedAt = '2026-12-12'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -118,6 +119,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+  financeAuditPeriodHelp,
   currencyRateHelp,
   statisticsDualTaxHelp,
   morningFinanceHelp,
@@ -160,6 +162,7 @@ export const financeWorkflowSections = [
     '工作量与固定收费只能填写一种。有计价数据时切换到另一种方式，会弹窗确认：继续则清除原方式的单价、金额及计费口径选择；取消则保留原数据和计价方式。项目工作量统计、内部说明、客户说明和付款记录保留。价格窗口中确认后仍需保存；主表的切换确认后自动保存并留修改记录。',
     '固定收费直接登记不含税或含税的一口价，无需通过字数乘单价得出。工作量计价时，含税和不含税分别按对应单价计算；不要默认系统会套用一个固定税率。',
     '计费口径可随结算对象的设置确定。采用按订单价格判断时，只有含税或不含税一种金额便采用已填口径；0 视为已填写。两种都填时，可在总价与说明右侧核对口径及可用选项。新生成的对账单采用实际计费口径，历史版本保留原金额。',
+    '打开订单时，总价页签优先显示唯一有金额的一侧，即使实际计费口径已固定在另一侧。两侧都填或都为空时，按已设置的计费口径显示。切换页签仅影响查看，出现黄色提示时请核对右上角的实际计费口径。',
     '普通结算按订单或合并结算组统一计费口径。特殊结算的子订单可各自选择口径，母订单按下级实际计费金额汇总。',
     '不含税与含税分别填写折扣和调整后金额，汇总金额区的四个输入框并排显示。折扣可填 01–99，右侧显示「折」，99 折按对应计算额乘 0.99。结算金额按调整后金额、折后金额、原计算额的顺序取值。中间级订单填写了调整后金额，向上汇总采用该金额。',
     '有子订单时，在子订单录入适合其单位和语种的价格，父级显示汇总的单价项目及总价。不同单位分别计价、不同币种分别小计；父子总价不能再次相加作为客户总额。',

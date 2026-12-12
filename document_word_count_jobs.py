@@ -410,6 +410,9 @@ def selected_paths(value, relative_paths):
 def submit(owner, files, include_hidden=False, include_extra=False, temporary=None, extraction_mode="full"):
     if extraction_mode not in {"full", "pages_only"}:
         raise ValueError("无效的提取模式")
+    if extraction_mode == "pages_only":
+        # 仅提取页数时，不让上次字数选项影响任务状态和缓存。
+        include_hidden = include_extra = False
     now = time.monotonic()
     with _lock:
         for key in list(_jobs):

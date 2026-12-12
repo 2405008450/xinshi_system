@@ -153,7 +153,9 @@
         <SmallOrderCreateHint v-if="dialogTitle === '小量新增'" />
         <el-alert v-if="parentSplitNotice && parentSplitNotice.parentSubOrderId === subOrderForm.id" type="warning" :closable="false" show-icon :title="parentSplitMessage(parentSplitNotice)" />
         <OrderWordCountSource :order="subOrders.find(row => row.id === subOrderForm.id)" />
-        <WordCountMatrixForm v-model="subOrderForm.wordCountMatrix" :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
+        <WordCountMatrixForm v-if="dialogVisible" v-model="subOrderForm.wordCountMatrix"
+          :file-name="subOrderForm.id ? undefined : subOrderForm.subProjectName" @update:file-name="subOrderForm.subProjectName = $event"
+          :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
                 <OriginalProjectInformation :value="subOrderForm.originalProjectInformation" />
         <el-form-item v-if="!subOrderForm.id" label="上级订单"><el-select v-model="subOrderForm.parentSubOrderId" clearable placeholder="母订单（创建一级子订单）"><el-option v-for="row in subOrders.filter(item=>item.subOrderNo.split('.').length<5)" :key="row.id" :value="row.id" :label="row.subOrderNo+' / '+row.subProjectName" /></el-select></el-form-item>
         <el-row :gutter="16">
@@ -289,7 +291,7 @@ import OriginalProjectInformation from './components/OriginalProjectInformation.
 const MotherEditor=defineAsyncComponent(()=>import('./ProjectDetails.vue'))
 const motherEditorVisible=ref(false)
 const researchProject=ref(null)
-const emit=defineEmits(['edit-mother'])
+const emit=defineEmits(['edit-mother', 'import-loaded'])
 function editMother(){if(props.embedded)emit('edit-mother');else motherEditorVisible.value=true}
 import TranslatorCompletionPopover from './components/TranslatorCompletionPopover.vue'
 import { useBatchDelete } from '@/composables/useBatchDelete'
@@ -297,7 +299,7 @@ import { createEmptyWordCountMatrix, formatWordCountMatrix, normalizeWordCountMa
 import { formatBusinessDateTime } from '@/utils/deadlineDisplay'
 import { hasPermission } from '@/utils/permission'
 
-const props=defineProps({projectId:String,embedded:Boolean})
+const props=defineProps({projectId:String,embedded:Boolean,afterFolderImport:Boolean})
 const route = useRoute()
 const router = useRouter()
 const canWriteProjects = hasPermission('projects:write')
@@ -332,10 +334,9 @@ const displayedMatrices = computed(() => {
   return new Map(rows.map(row => [row.id, row.wordCountMatrix]))
 })
 const searchInput = ref('')
-useFilterSession("views/project/translation/SubOrderManagement.vue", { searchInput })
-
 const searchKeyword = ref('')
-useFilterSession("views/project/translation/SubOrderManagement.vue", { searchKeyword })
+// 首次导入后展示整批结果，不恢复或覆盖用户之前的检索条件。
+if (!props.afterFolderImport) useFilterSession("views/project/translation/SubOrderManagement.vue", { searchInput, searchKeyword })
 
 let searchTimer
 const filteredSubOrders = computed(() => {
@@ -502,7 +503,10 @@ async function downloadHierarchy(){try{
  const url=URL.createObjectURL(data instanceof Blob?data:new Blob([data]))
  const link=document.createElement('a');link.href=url;link.download=(project.orderNo||'笔译')+'-订单层级与统计.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'导出失败'))}}
-onMounted(loadData)
+onMounted(async () => {
+  await loadData()
+  if (props.afterFolderImport && subOrders.value.length) emit('import-loaded', subOrders.value)
+})
 const customerFinanceEditorRef=ref(null)
 </script>
 

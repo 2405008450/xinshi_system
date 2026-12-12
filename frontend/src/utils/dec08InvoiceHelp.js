@@ -1,4 +1,5 @@
 import {invoiceLifecycleHelp} from './invoiceLifecycleHelp.js'
+import {financeManagerShot} from './dec08LateHelp.js'
 const names={translation:'笔译',interpretation:'口译',annotation:'标注',recruitment:'招聘'}
 const shot=(file,caption)=>({src:`/help/20261208/${file}.png`,alt:caption,caption:`${caption}（实际组件、演示数据，点击放大）`})
 const four=(prefix,suffix,title)=>Object.entries(names).map(([key,name])=>shot(`${prefix}${key}${suffix}`,`${name}：${title}`))
@@ -58,7 +59,7 @@ export const dec08InvoiceHelp=[
 '筛选口径有三项：仅客户主负责人、仅项目登记经理、客户主负责人或项目登记经理。第一项包含其他经理登记的该客户项目；第二项按订单登记归属；第三项取两者并集，任一身份匹配即可，同一项目不重复。未指定人员时显示全部订单。选择后点击确定生效，取消保留原条件。',
 '财务查询窗口顶部去掉重复的客户主负责人名单，保留客户经理按钮，下方显示小字“客户经理默认为客户主负责人”。与主负责人不同的项目登记经理仍保留展示，主表中的经理角色字段不变。',
 '价格与付款是具体订单窗口，按确认保留现有入口，不新增经理筛选；标题中的两种经理身份分别展示。报价或发票尚未保存时，切换业务对象会提示先处理修改。',
-],images:['translation','interpretation','annotation','recruitment'].flatMap(module=>['main','statement','special'].map(kind=>({src:`/help/20261212/finance-manager-${module}-${kind}-either.png`,alt:names[module]+'三种经理筛选口径',caption:names[module]+'：仅主负责、仅登记、两种身份任一匹配；客户经理按钮下方有默认口径说明（实际组件、演示数据）'})))},
+],images:Object.keys(names).flatMap(module=>['main','statement','special'].map(kind=>financeManagerShot(module,kind)))},
 {id:'statement-horizontal-scroll-stability',group:'对账单',title:'客户项目表横向滚动条与表内纵向滚动',paragraphs:[
 '四类项目的客户项目表使用表内横向滚动条；项目较多时在表内纵向滚动，下方横向滚动条保持在表格底部。窗口的外层滚动不再反复移动一条浮动代理滚动条。',
 '横向滚动后继续查看右侧金额、单据和操作列；表格自身与下方对账单区域分开滚动。此调整同时用于普通对账单和共用客户项目表的特殊结算区域。',
