@@ -20,10 +20,11 @@
 <script setup>
 import {computed,ref,nextTick} from 'vue'
 import AppForm from '@/components/common/AppForm.vue'
+import {createUuid} from '@/utils/uuid'
 const props=defineProps({modelValue:Object,editable:Boolean})
 const emit=defineEmits(['update:modelValue','change'])
 const formRef=ref(),value=computed(()=>props.modelValue||{enabled:false,entries:[]})
-const blank=()=>({key:crypto.randomUUID(),start:null,end:null,reason:''})
+const blank=()=>({key:createUuid(),start:null,end:null,reason:''})
 function update(next){emit('update:modelValue',next);emit('change')}
 function setEnabled(enabled){update({enabled,entries:enabled?(value.value.entries.length?value.value.entries:[blank()]):[]})}
 function add(){update({...value.value,entries:[...value.value.entries,blank()]})}
