@@ -3682,3 +3682,12 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - 客户已有咨询来源时，后端不允许人工值覆盖不同的咨询来源；页面显示灰底自动字段，并防止旧草稿将来源切回人工状态。没有咨询来源时显示白底输入框，保存到新表。此字段表示客户如何获知或联系公司，与登记模块、首次操作人来源分别保留。
 - 原客户来源统计选项卡从客户编辑窗口移除；仅保留基本信息最下方的单一业务来源。子客户管理为基本信息右侧的独立选项卡。母客户/子客户地域区域默认折叠、重新开窗复位，折叠不改变地址数据，字段搜索沿用公共导航自动展开。
 - 初始化入口 `tools/apply_client_acquisition_source_migration.py` 只创建上述新表并可重复执行，核对主机、目录、虚拟环境、Git提交和目标数据库；常驻服务自动迁移保持关闭。
+
+
+### 工作报告工作时间请假（2026-12-12）
+
+- 新表 `daily_report_time_leave`：`id UUID` 主键，使用报告ID及编辑行key稳定派生；`report_id UUID` 外键到 `daily_report.id`（级联删除）并建立索引；`entry_key UUID` 保存同一报告内的时段标识；`leave_id UUID` 唯一、外键到 `employee_leave.id`；`start_at/end_at TIMESTAMPTZ` 为所选报告日 UTC+8 实际时段；`reason VARCHAR(500)` 必填；`minutes FLOAT` 保存按有效班次扣除休息后的请假分钟。
+- 请求/响应新增 `work_time_leave`（enabled、entries；每段key、HH:mm起止时间、理由，响应增加有效分钟）。草稿仅进入原编辑草稿，不创建考勤请假；正式确认/修订与报告在同一事务同步 `employee_leave`、`attendance_leave` 及关联表，沿用既有月度请假、年假及补班核算来源，每段只计一次。
+- 最多20个时段，结束晚于开始，时段之间、与已登记请假/调休不重叠，不含有效工作时段时拒绝。修订替换同一来源，移除时删除本报告拥有的请假记录；已由行政处理的来源不得通过报告修订绕过。1.2—1.5小时为界面说明，不是硬性最小时长。
+- 正式确认报告的 dinner 必填；历史未记录仍保留未记录，不修改历史。工作报告界面、统计与导出统一使用“休息时间”；数据库字段/API的idle_minutes等技术键保持兼容。
+- `tools/apply_work_report_time_leave_migration.py` 为可重复执行的新表初始化入口，只创建上述新表、索引及约束；启动自动结构迁移继续关闭。

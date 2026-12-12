@@ -13,6 +13,7 @@ export function normalizeReportDraft(value = {}, reportDate = value?.report_date
     report_date: reportDate || clean.report_date || '',
     amending: clean.amending === true,
     dinner: clean.dinner ?? null,
+    work_time_leave: clean.work_time_leave ?? {enabled:false,entries:[]},
     items: Array.isArray(clean.items) ? clean.items : [],
     unfinished_tasks: Array.isArray(clean.unfinished_tasks) ? clean.unfinished_tasks : [],
     supplemental_note: clean.supplemental_note || '',
@@ -20,7 +21,7 @@ export function normalizeReportDraft(value = {}, reportDate = value?.report_date
     idle_declaration_confirmed: clean.idle_declaration_confirmed === true,
   }
 }
-const rowKey = row => (row.source_type==='system_event'&&row.display_metadata?.source==='resource_development'&&row.source_id?`resource-development:${row.source_id}`:null) || row.display_metadata?._feedback_key || row.id ||
+const rowKey = row => row.key || (row.source_type==='system_event'&&row.display_metadata?.source==='resource_development'&&row.source_id?`resource-development:${row.source_id}`:null) || row.display_metadata?._feedback_key || row.id ||
   (row.display_metadata?.personal_task_id && `operation:${row.display_metadata.personal_task_id}`) || draftStringify(row)
 
 function mergeRows(base = [], current = [], incoming = []) {
@@ -46,7 +47,8 @@ export function mergeReportDrafts(base, current, incoming) {
   const result = Object.fromEntries(Object.entries(incoming).filter(([key])=>!key.startsWith('_')))
   for (const key of Object.keys(current)) {
     if (key.startsWith('_')) continue
-    if (key === 'items' || key === 'unfinished_tasks') result[key] = mergeRows(base[key], current[key], incoming[key])
+    if(key==='work_time_leave'){const entries=mergeRows(base[key]?.entries,current[key]?.entries,incoming[key]?.entries);result[key]={enabled:entries.length>0||Boolean(!equal(current[key]?.enabled,base[key]?.enabled)?current[key]?.enabled:incoming[key]?.enabled),entries}}
+    else if (key === 'items' || key === 'unfinished_tasks') result[key] = mergeRows(base[key], current[key], incoming[key])
     else if (!equal(current[key], base[key])) result[key] = current[key]
   }
   return clone(result)
@@ -64,15 +66,17 @@ export function reconcileReportDrafts(base, local, remote, choice = 'local') {
   }
   for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
     if (key.startsWith('_') || key === 'report_date') continue
-    if (key === 'items' || key === 'unfinished_tasks') {
+    if (key === 'items' || key === 'unfinished_tasks' || key==='work_time_leave') {
       const rows = value => new Map((value || []).map(row => [rowKey(row), row]))
-      const old = rows(base?.[key]), mine = rows(local[key]), theirs = rows(remote[key])
+      const isLeave=key==='work_time_leave'
+      const old = rows(isLeave?base?.[key]?.entries:base?.[key]), mine = rows(isLeave?local[key]?.entries:local[key]), theirs = rows(isLeave?remote[key]?.entries:remote[key])
       result[key] = []
       for (const id of new Set([...mine.keys(), ...theirs.keys(), ...old.keys()])) {
-        const row = select(old.get(id), mine.get(id), theirs.get(id), `${key === 'items' ? '工作任务' : '未完成任务'}：${mine.get(id)?.task_name || theirs.get(id)?.task_name || mine.get(id)?.progress_content || theirs.get(id)?.progress_content || id}`)
+        const row = select(old.get(id), mine.get(id), theirs.get(id), `${key==='work_time_leave'?'工作时间请假':key === 'items' ? '工作任务' : '未完成任务'}：${mine.get(id)?.task_name || theirs.get(id)?.task_name || mine.get(id)?.progress_content || theirs.get(id)?.progress_content || id}`)
         if (row !== undefined) result[key].push(row)
       }
-    } else result[key] = select(base?.[key], local[key], remote[key], ({dinner:'晚餐记录',supplemental_note:'补充说明',idle_minutes:'空闲时间',idle_declaration_confirmed:'空闲时间声明',amending:'修订状态'})[key] || key)
+      if(isLeave)result[key]={enabled:result[key].length>0||Boolean(select(base?.[key]?.enabled,local[key]?.enabled,remote[key]?.enabled,'工作时间请假选择')),entries:result[key]}
+    } else result[key] = select(base?.[key], local[key], remote[key], ({work_time_leave:'工作时间请假',dinner:'晚餐记录',supplemental_note:'补充说明',idle_minutes:'休息时间',idle_declaration_confirmed:'休息时间声明',amending:'修订状态'})[key] || key)
   }
   return { draft: clone(result), conflicts }
 }

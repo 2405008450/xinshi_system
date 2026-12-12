@@ -1,4 +1,4 @@
-"""已确认工作报告的空闲时间实时汇总，沿用报告查看权限。"""
+"""已确认工作报告的休息时间实时汇总，沿用报告查看权限。"""
 from collections import defaultdict
 
 from sqlalchemy import case, func
@@ -101,5 +101,5 @@ def statistics(db, user, anchor, period, department_id=None, keyword=None, sende
             'missing_idle_count': (row.report_count or 0) - (row.declared_count or 0),
             'over_limit_days': row.over_limit_days or 0, 'days': daily[row.id],
         } for row in selected],
-        'basis': '按已确认报告实时汇总，周一至周日为一周，自然月为一月；未填写的历史空闲时间不按零计算。',
+        'basis': '按已确认报告实时汇总，周一至周日为一周，自然月为一月；未填写的历史休息时间不按零计算。',
     }

@@ -10,7 +10,7 @@ test('报告任务的全部正文、类型、客户、工作量、单位、耗�
 })
 test('共享报告信息可搜索，数字和字面符号按原文匹配，空查询恢复完整结果',()=>{
  const report={user_name:'演示人员',report_date:'2026-12-11',supplemental_note:'待补合同附件',idle_minutes:20,shift:{label:'早班'},dinner:{eaten:true,start:'18:00',end:'18:20',minutes:20},items:[row]}
- for(const keyword of ['人员 附件','早班 2026-12-11','空闲时间 20分钟','晚餐 18:20'])assert.equal(matchesReportContent(row,keyword,report),true,keyword)
+ for(const keyword of ['人员 附件','早班 2026-12-11','休息时间 20分钟','晚餐 18:20'])assert.equal(matchesReportContent(row,keyword,report),true,keyword)
  assert.equal(matchesReportContent({...row,progress_content:'复核100% _资料'},'100% _资料'),true)
  assert.equal(matchesReportContent(row,''),true)
 })

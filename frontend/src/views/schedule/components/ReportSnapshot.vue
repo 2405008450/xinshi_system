@@ -3,7 +3,7 @@
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :items="report.items || []" />
     <el-descriptions data-search-section="summary" :column="2" border size="small"><el-descriptions-item label="姓名">{{report.user_name||'-'}}</el-descriptions-item><el-descriptions-item label="报告日期">{{report.report_date||'-'}}</el-descriptions-item><el-descriptions-item label="班次"><span>{{report.shift?.label || '未安排'}}</span><span v-if="report.shift?.periods?.length"> · {{report.shift.periods.join(' / ')}}</span></el-descriptions-item><el-descriptions-item label="总计时间">{{durationLabel(totalMinutes)}}</el-descriptions-item><el-descriptions-item label="上班打卡时间"><template v-if="report.clock_sessions?.length"><div v-for="(session,index) in report.clock_sessions" :key="index">{{report.clock_sessions.length>1?`第${index+1}段：`:''}}{{formatBusinessDateTime(session.check_in)}}</div></template><span v-else>{{report.clock_sessions==null?'打卡记录暂不可用':'未打卡'}}</span></el-descriptions-item><el-descriptions-item label="下班打卡时间"><template v-if="report.clock_sessions?.length"><div v-for="(session,index) in report.clock_sessions" :key="index">{{report.clock_sessions.length>1?`第${index+1}段：`:''}}{{session.check_out?formatBusinessDateTime(session.check_out):'未下班打卡'}}</div></template><span v-else>{{report.clock_sessions==null?'打卡记录暂不可用':'未打卡'}}</span></el-descriptions-item><el-descriptions-item label="提交时间">{{formatBusinessDateTime(report.finalized_at)}}</el-descriptions-item><el-descriptions-item label="补充说明" :span="2"><ScreenshotText :text="report.supplemental_note || '-'" /></el-descriptions-item></el-descriptions>
     <el-collapse v-model="expandedSections" v-if="!hideUnfinished&&filteredUnfinished.length" class="snapshot-unfinished"><el-collapse-item :title="`未完成任务（${filteredUnfinished.length}项）`" name="unfinished"><DailyReportEditor unfinished :rows="filteredUnfinished" :editable="false" /></el-collapse-item></el-collapse>
-    <ReportDinner data-search-section="dinner" :model-value="report.dinner" />
+    <div class="snapshot-meal-leave"><ReportDinner data-search-section="dinner" :model-value="report.dinner" /><ReportWorkTimeLeave data-search-section="work_time_leave" :model-value="report.work_time_leave" /></div>
     <ReportIdleTime data-search-section="idle" v-if="report.idle_minutes!=null" :minutes="report.idle_minutes" :confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" />
     <div class="snapshot-filter"><el-input v-model="projectFilter" placeholder="搜索本报告全部内容，空格分隔关键词" aria-label="搜索本报告全部内容" clearable @keyup.enter="applyContentSearch" /><el-button @click="applyContentSearch">查询</el-button><el-button @click="resetContentSearch">重置</el-button><el-checkbox v-model="onlyLunch">仅看中午加班</el-checkbox></div>
     <div class="report-type-actions"><el-button :type="sortByType?'primary':'default'" @click="sortByType=!sortByType">{{sortByType?'恢复原顺序':'按任务类型排序'}}</el-button></div>
@@ -38,6 +38,7 @@ import DailyReportEditor from './DailyReportEditor.vue'
 import ReportItemLink from './ReportItemLink.vue'
 import ReportIdleTime from './ReportIdleTime.vue'
 import ReportDinner from './ReportDinner.vue'
+import ReportWorkTimeLeave from './ReportWorkTimeLeave.vue'
 import ReportDailyNotices from './ReportDailyNotices.vue'
 import {durationLabel} from '@/utils/workReportForm'
 import {summarizeReportTypes,reportItemsSortedByType} from '@/utils/workReportTypeSummary'
@@ -72,7 +73,7 @@ async function focusSearchTarget(target){
  let element
  if(target.kind==='item')element=[...root.querySelectorAll('[data-search-item-id]')].find(node=>node.dataset.searchItemId===target.item_id)||root.querySelector(`[data-search-item-index="${Number(target.index)||0}"]`)
  else if(target.kind==='unfinished')element=root.querySelector(`.snapshot-unfinished [data-report-row="${Number(target.index)||0}"]`)
- else element=root.querySelector(`[data-search-section="${['summary','dinner','idle'].includes(target.kind)?target.kind:'summary'}"]`)
+ else element=root.querySelector(`[data-search-section="${['summary','dinner','idle','work_time_leave'].includes(target.kind)?target.kind:'summary'}"]`)
  if(element){await revealFormTarget(element);scrollFormTarget(element,root);element.classList.add('search-focus');setTimeout(()=>element.classList.remove('search-focus'),4000)}
 }
 defineExpose({focusSearchTarget})
@@ -95,3 +96,5 @@ defineEmits(['feedback'])
 <style scoped>.snapshot-filter{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}.snapshot-filter .el-input{width:260px}</style>
 
 <style scoped>.report-snapshot :deep(.search-focus){outline:2px solid #3b82f6;outline-offset:3px;background:#eff6ff;transition:background .2s}</style>
+
+<style scoped>.snapshot-meal-leave{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0}.snapshot-meal-leave>*{border:1px solid #e2e8f0;border-radius:6px;padding:12px}@media(max-width:900px){.snapshot-meal-leave{grid-template-columns:1fr}}</style>

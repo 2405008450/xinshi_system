@@ -1,9 +1,9 @@
 <template>
   <AppForm ref="form" :model="value" class="report-dinner" aria-label="晚餐时间表单" @submit.prevent>
-    <span>是否用晚餐？</span>
-    <el-radio-group v-if="editable" :model-value="value.eaten" aria-label="是否用晚餐" @update:model-value="changeChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group>
-    <el-tag v-else>{{modelValue==null?'未记录':value.eaten?'有用晚餐':'未用晚餐'}}</el-tag>
-    <span v-if="editable&&modelValue==null" class="dinner-basis">未选择时记为未记录</span>
+    <el-form-item v-if="editable" label="是否用晚餐？" prop="eaten" :rules="[{required:true,validator:(_rule,_value,done)=>done(typeof value.eaten==='boolean'?undefined:new Error('请选择是否用晚餐')),trigger:'change'}]"><el-radio-group :model-value="value.eaten" aria-label="是否用晚餐" @update:model-value="changeChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group></el-form-item>
+    <span v-else>是否用晚餐？</span>
+    <el-tag v-if="!editable">{{modelValue==null?'未记录':value.eaten?'有用晚餐':'未用晚餐'}}</el-tag>
+    <span v-if="editable&&modelValue==null" class="dinner-basis">必填：请选择有或无</span>
     <template v-if="value.eaten">
       <el-form-item v-if="editable" label="开始时间" prop="start" :rules="[{required:true,message:'请选择晚餐开始时间',trigger:'change'}]"><el-time-picker :model-value="value.start" format="HH:mm" value-format="HH:mm" placeholder="请选择开始时间" aria-label="晚餐开始时间" @update:model-value="setTime('start',$event)" /></el-form-item>
       <el-form-item v-if="editable" label="结束时间" prop="end" :rules="[{required:true,validator:validateEnd,trigger:'change'}]"><el-time-picker :model-value="value.end" format="HH:mm" value-format="HH:mm" placeholder="请选择结束时间" aria-label="晚餐结束时间" @update:model-value="setTime('end',$event)" /></el-form-item>

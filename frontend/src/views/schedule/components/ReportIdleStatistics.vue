@@ -1,20 +1,20 @@
 <template>
   <section class="idle-statistics">
     <div class="idle-statistics-filters">
-      <el-radio-group v-model="period" aria-label="空闲时间统计周期" @change="query">
+      <el-radio-group v-model="period" aria-label="休息时间统计周期" @change="query">
         <el-radio-button value="day">每日</el-radio-button>
         <el-radio-button value="week">每周</el-radio-button>
         <el-radio-button value="month">每月</el-radio-button>
       </el-radio-group><el-button @click="resetRememberedFilters(['period','anchor','page','pageSize']); query('')">重置</el-button>
       <el-date-picker v-model="anchor" :type="period === 'month' ? 'month' : 'date'" value-format="YYYY-MM-DD"
-        :clearable="false" aria-label="空闲时间统计日期" @change="query" />
+        :clearable="false" aria-label="休息时间统计日期" @change="query" />
       <el-button @click="load">刷新统计</el-button>
       <span v-if="result">{{ result.date_from }} 至 {{ result.date_to }}</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <DepartmentPagedList :items="result?.items || []" grouped server v-model:page="page" v-model:page-size="pageSize" :total="result?.total || 0" @change="load"><template #default="{ rows: departmentRows }"><el-table v-loading="loading" :data="departmentRows" border empty-text="暂无有权查看的人员">
       <el-table-column prop="name" label="姓名" min-width="120" />
-      <el-table-column :label="period === 'day' ? '当日空闲时间' : period === 'week' ? '每周空闲合计' : '每月空闲合计'" min-width="160">
+      <el-table-column :label="period === 'day' ? '当日休息时间' : period === 'week' ? '每周休息合计' : '每月休息合计'" min-width="160">
         <template #default="{ row }">
           <strong :class="{ 'idle-danger': period === 'day' && row.idle_minutes > 60 }">
             {{ row.idle_minutes == null ? '暂无已填数据' : row.idle_minutes + ' 分钟' }}
@@ -22,7 +22,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="report_count" label="已确认报告数" width="125" />
-      <el-table-column label="缺少空闲数据" width="125">
+      <el-table-column label="缺少休息数据" width="125">
         <template #default="{ row }">{{ row.missing_idle_count }} 份</template>
       </el-table-column>
       <el-table-column label="每日超过60分钟" width="155">
@@ -93,7 +93,7 @@ async function load() {
   } catch (reason) {
     if (current === sequence && reason.code !== 'ERR_CANCELED') {
       result.value = null
-      error.value = reason.detail || '读取空闲时间统计失败'
+      error.value = reason.detail || '读取休息时间统计失败'
     }
   } finally {
     if (current === sequence) loading.value = false

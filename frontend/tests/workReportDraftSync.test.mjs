@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {draftContentEqual,mergeReportDrafts,normalizeReportDraft,reconcileReportDrafts} from '../src/utils/workReportDraftSync.js'
+test('多窗口独立新增工作时间请假按时段key合并，清空时段仍保留有请假选择以继续校验',()=>{
+ const base={report_date:'2026-12-12',items:[],work_time_leave:{enabled:false,entries:[]}}
+ const entry=key=>({key,start:key==='a'?'10:00':'14:00',end:key==='a'?'11:00':'15:00',reason:'办理事务'})
+ const local={...base,work_time_leave:{enabled:true,entries:[entry('a')]}}
+ const remote={...base,work_time_leave:{enabled:true,entries:[entry('b')]}}
+ assert.deepEqual(mergeReportDrafts(base,local,remote).work_time_leave.entries,[entry('a'),entry('b')])
+ assert.deepEqual(reconcileReportDrafts(base,local,remote).draft.work_time_leave.entries,[entry('a'),entry('b')])
+ assert.equal(normalizeReportDraft(local).work_time_leave.enabled,true)
+ const empty={...local,work_time_leave:{enabled:true,entries:[]}}
+ assert.equal(mergeReportDrafts(local,empty,local).work_time_leave.enabled,true)
+})
 const row=(key,content=key)=>({progress_content:content,display_metadata:{_feedback_key:key}})
 const draft=items=>({report_date:'2026-12-01',items,unfinished_tasks:[],supplemental_note:''})
 test('项目弹窗追加任务，保留主页面尚未同步的修改，并可重复接收而不重复追加',()=>{

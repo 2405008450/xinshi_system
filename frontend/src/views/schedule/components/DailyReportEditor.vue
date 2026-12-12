@@ -1,6 +1,6 @@
 <template>
   <div class="report-editor-shell">
-    <div v-if="!unfinished&&!planning&&!singleTask" :class="$slots['meal-record']?'report-meal-regions':'report-lunch-region'">
+    <div v-if="!unfinished&&!planning&&!singleTask" :class="[$slots['meal-record']?'report-meal-regions':'report-lunch-region', {'report-meal-regions--three':!!$slots['work-time-leave']}]">
     <div class="lunch-report-tools" :class="{'report-meal-region':!!$slots['meal-record']}"><span>是否有中午加班？</span><el-radio-group v-if="editable" :model-value="lunchChoice" @update:model-value="setLunchChoice"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group><el-tag v-else :type="lunchChoice?'warning':'info'">{{lunchChoice?'有中午加班':'无中午加班'}}</el-tag>
       <template v-if="lunchChoice">
         <el-alert title="声明：本人确认午休期间实际开展了工作，且未因此顺延下午上班时间。" type="warning" :closable="false" />
@@ -11,6 +11,7 @@
       <ReportProjectFilter v-model="projectFilter" v-model:only-lunch="onlyLunch" show-lunch />
     </div>
     <section v-if="$slots['meal-record']" class="report-meal-region report-dinner-region"><slot name="meal-record" /></section>
+    <section v-if="$slots['work-time-leave']" class="report-meal-region"><slot name="work-time-leave" /></section>
     </div>
   <AppForm ref="form" :model="model" class="report-editor" :aria-label="unfinished?'未完成任务表单':'工作报告表单'" @submit.prevent>
     <ReportProjectFilter v-if="unfinished||planning||singleTask" v-model="projectFilter" v-model:only-lunch="onlyLunch" :show-lunch="!unfinished" />
@@ -244,3 +245,5 @@ defineExpose({focusFirstError:()=>form.value?.locateFirstError(),getRows,validat
 <style scoped>.lunch-report-tools>.report-project-filter{flex:0 0 100%;min-width:0;margin:0;padding-top:4px;gap:8px 12px}.lunch-report-tools>.report-project-filter :deep(.el-input){width:min(260px,100%)}.lunch-report-tools>.report-project-filter>span{flex-basis:100%}</style>
 
 <style scoped>.report-grid th.client{width:200px}</style>
+
+<style scoped>.report-meal-regions--three{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:1100px){.report-meal-regions--three{grid-template-columns:1fr}}</style>

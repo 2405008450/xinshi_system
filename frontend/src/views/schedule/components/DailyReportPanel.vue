@@ -47,6 +47,7 @@
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
     <ReportIdleTime ref="idleTimeRef" :report-date="reportDate" v-model:minutes="report.idle_minutes" v-model:confirmed="report.idle_declaration_confirmed" :declaration-text="report.idle_declaration_text||''" :editable="editable&&!saving" :before-open="validateTaskSheet" @change="onIdleChange" />
     <DailyReportEditor ref="sheetRef" :rows="report.items" :editable="editable && !saving" :loading="loading" :history="taskHistory" :categories="editorContext.work_categories" :common-types="editorContext.common_types||[]" @common-change="editorContext.common_types=$event" :layout-department="editorContext.is_layout_department" :task-presets="editorContext.layout_task_presets" :can-add-project-category="editorContext.can_add_project_category" :category-storage-ready="editorContext.category_storage_ready" @categories-change="Object.assign(editorContext,$event)" @dirty-change="onEditorChange" allow-copy-unfinished @copy-unfinished="copyUnfinished" @remember="rememberTask">
+      <template #work-time-leave><ReportWorkTimeLeave ref="workTimeLeaveRef" v-model="report.work_time_leave" :editable="editable&&!saving" @change="onIdleChange" /></template>
       <template #meal-record><div class="report-dinner-with-status"><ReportDinner ref="dinnerRef" v-model="report.dinner" :editable="editable&&!saving" @change="onIdleChange" /><div class="report-submission-corner"><ReportSubmissionStatus :report="report" /></div></div></template>
     </DailyReportEditor>
 
@@ -117,6 +118,8 @@ import {appendCopiedReportRows} from '@/utils/copyWorkReport'
 import DailyReportEditor from './DailyReportEditor.vue'
 import ReportIdleTime from './ReportIdleTime.vue'
 import ReportDinner from './ReportDinner.vue'
+import ReportWorkTimeLeave from './ReportWorkTimeLeave.vue'
+const workTimeLeaveRef=ref(null)
 const dinnerRef=ref(null)
 import ReportDailyNotices from './ReportDailyNotices.vue'
 import ReportFeedbackPanel from './ReportFeedbackPanel.vue'
@@ -174,7 +177,7 @@ let conflictSyncPending=false
 watch(()=>reportCloud.value.state,state=>{if(state==='synced'&&conflictSyncPending){conflictSyncPending=false;submitNotice.value='草稿冲突已处理，合并内容已同步云端，请核对后再提交报告';submitNoticeType.value='success'}})
 const autosaveLabel=computed(()=>localDraftError.value||reportCloud.value.error?'自动保存异常，请查看下方提示':reportCloud.value.state==='synced'?'草稿已同步云端':reportCloud.value.state==='saving'?'正在同步云端…':hasUnsavedChanges.value?'已在本机备份，等待同步云端':'自动保存已开启：停止编辑400毫秒后保存本机草稿，约3秒同步云端')
 const idleTimeRef=ref()
-const report = reactive({submission_count:0,submission_times:[],finalized_at:null,dinner:null,idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
+const report = reactive({submission_count:0,submission_times:[],finalized_at:null,work_time_leave:{enabled:false,entries:[]},dinner:null,idle_minutes:null,idle_declaration_confirmed:false,idle_declaration_text:null, can_amend:false,amendment_used:false,user_name: '', id: null, status: 'draft', supplemental_note: '', items: [],unfinished_tasks:[] })
 watch(() => report.items, items => { hasLunchWork.value = items.some(item => item.display_metadata?.lunch_overtime === true) }, { flush: 'sync' })
 
 
@@ -197,6 +200,7 @@ function applyReport(data) {
   report.submission_times=data?.submission_times||[]
   report.finalized_at=data?.finalized_at||null
   report.dinner=data?.dinner?{...data.dinner}:null
+  report.work_time_leave=data?.work_time_leave||{enabled:false,entries:[]}
   report.unfinished_tasks=(data?.unfinished_tasks||[]).map(normalizeUnfinishedTask)
   report.supplemental_note = data?.supplemental_note || ''
   report.idle_minutes=data?.idle_minutes??null
@@ -240,6 +244,7 @@ async function loadReport(refresh = false) {
       report.items=Array.isArray(draft.items)?mergeAnnotationOperationRows(draft.items,report.items):report.items
       report.unfinished_tasks=(draft.unfinished_tasks||data.unfinished_tasks||[]).map(normalizeUnfinishedTask)
       report.dinner=draft.dinner??data.dinner??null
+      report.work_time_leave=draft.work_time_leave??data.work_time_leave??{enabled:false,entries:[]}
       report.supplemental_note=draft.supplemental_note||''
       report.idle_minutes=draft.idle_minutes??null
       report.idle_declaration_confirmed=draft.idle_declaration_confirmed===true
@@ -303,7 +308,7 @@ async function copyToToday(sourceDate){
   const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved
   if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
-   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,work_time_leave:previous.work_time_leave??target.work_time_leave??{enabled:false,entries:[]},items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
    localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
    emit('update:report-date',today)
   }
@@ -320,7 +325,7 @@ const cleanTaskHistory=list=>[...new Set((list||[]).filter(value=>typeof value==
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=cleanTaskHistory(saved)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim()||value.includes('screenshot://')||autoTaskHistoryPattern.test(value.trim()))return;taskHistory.value=cleanTaskHistory([value,...taskHistory.value]);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
+function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,work_time_leave:report.work_time_leave,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
 const prefillDate=props.reportDate
 let prefillApplied=false
 async function applyPrefillRows(date){
@@ -431,7 +436,7 @@ function mergeKeepingEmptyRows(mergedRows,editorRows){
 function applyMergedDraftToReport(merged,current){
  if(!draftContentEqual(merged.items,current.items))report.items=mergeKeepingEmptyRows(merged.items,sheetRef.value?.getRows())
  if(!draftContentEqual(merged.unfinished_tasks,current.unfinished_tasks))report.unfinished_tasks=mergeKeepingEmptyRows(merged.unfinished_tasks,unfinishedRef.value?.getRows())
- for(const key of ['dinner','supplemental_note','idle_minutes','idle_declaration_confirmed']){
+ for(const key of ['work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed']){
   if(!draftContentEqual(merged[key],current[key]))report[key]=merged[key]
  }
 }
@@ -501,7 +506,7 @@ function applyRecoveredSnapshot(date,snapshot){
  if(date!==props.reportDate)return
  conflictSyncPending=reportCloud.value.state!=='synced'
  const normalized=normalizeReportDraft(snapshot,date)
- for(const key of ['items','unfinished_tasks','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=normalized[key]
+ for(const key of ['items','unfinished_tasks','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=normalized[key]
  sharedDraftBase=copyDraft(normalized)
  try{localStorage.setItem(draftKey(date),JSON.stringify(snapshot));localDraftError.value=''}catch{localDraftError.value='云端已保存，但浏览器备份未成功，请下载冲突前备份'}
  dirtyCount.value=Math.max(1,dirtyCount.value)
@@ -540,7 +545,7 @@ async function loadEditorContext(){try{const data=await getDailyReportEditorCont
 function reportPayload() {
   syncSheetRows()
   return {
-    dinner:report.dinner,
+    dinner:report.dinner,work_time_leave:report.work_time_leave,
     supplemental_note: report.supplemental_note || null,
     idle_minutes:report.idle_minutes,
     idle_declaration_confirmed:report.idle_declaration_confirmed,
@@ -567,6 +572,7 @@ async function cancelAmendment(){
 async function validateTaskSheet(){
   try {
       if(dinnerRef.value&&!await dinnerRef.value.validate())return false
+      if(workTimeLeaveRef.value&&!await workTimeLeaveRef.value.validate())return false
       if (!sheetRef.value || !await sheetRef.value.validate())return false
       try{if(unfinishedRef.value&&!await unfinishedRef.value.validate())return false}
       catch(error){unfinishedExpanded.value=true;await nextTick();await unfinishedRef.value?.focusFirstError?.();throw error}
@@ -617,10 +623,10 @@ async function save(finalize) {
     }
     try {
       if (!idleTimeRef.value || !await idleTimeRef.value.validate()) {
-        throw new Error('请填写空闲时间并确认声明')
+        throw new Error('请填写休息时间并确认声明')
       }
     } catch {
-      submissionNotice('尚未提交：请填写空闲时间并确认声明')
+      submissionNotice('尚未提交：请填写休息时间并确认声明')
       return
     }
     if (finalize) {
@@ -652,6 +658,7 @@ async function save(finalize) {
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       submissionNotice('保存或提交未完成：' + getLocalizedErrorMessage(error, '请求失败，请稍后重试'), 'error')
+      saving.value=false;await nextTick();await workTimeLeaveRef.value?.applyServerError?.(error)
     }
   } finally { saving.value = false; validating.value = false }
 }

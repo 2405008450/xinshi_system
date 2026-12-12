@@ -303,7 +303,7 @@ def render_daily_report_mail(rows: list[dict], supplemental_note: Optional[str],
         plain_lines.extend(["", f"补充说明：{supplemental_note}"])
     idle_html=''
     if idle_data and idle_data.get('idle_minutes') is not None:
-        idle_text=f"空闲时间（包括洗手间等所有非工作时间）：{idle_data['idle_minutes']}分钟（不计入工作耗时合计）"
+        idle_text=f"休息时间（包括洗手间等所有非工作时间）：{idle_data['idle_minutes']}分钟（不计入工作耗时合计）"
         declaration=idle_data.get('idle_declaration_text') or ''
         idle_html=f'<p>{html.escape(idle_text)}</p><p>{html.escape(declaration)}</p><p>声明已确认</p>'
         plain_lines=[idle_text,declaration,'声明已确认','',*plain_lines]

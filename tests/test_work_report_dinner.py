@@ -40,7 +40,7 @@ def test_save_amend_history_and_export_keep_work_totals_separate(environment,mon
     assert service.serialize_report(saved)['dinner']['minutes']==30
     service.save_daily_report(db,owner,row.report_date,DailyReportSaveRequest(items=[]))
     assert read_dinner(db,row.id)['minutes']==30  # 旧调用省略不能擦除。
-    service.save_daily_report(db,owner,row.report_date,DailyReportSaveRequest(items=[]),finalize=True)
+    service.save_daily_report(db,owner,row.report_date,DailyReportSaveRequest(items=[],dinner=DinnerWrite(eaten=True,start='18:30',end='19:00')),finalize=True)
     saved=service.save_daily_report(db,owner,row.report_date,DailyReportSaveRequest(dinner=DinnerWrite(eaten=True,start='18:30',end='19:10')),finalize=True,amend=True)
     assert sum(item.duration_minutes for item in saved.items)==0
     history=revision_history(db,owner,row.id)

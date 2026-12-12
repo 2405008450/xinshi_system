@@ -26,12 +26,14 @@ def filter_report_content(db, query, keyword):
     from task_models import DailyReport, DailyReportItem, DailyReportIdleDeclaration
     from work_report_unfinished import DailyReportUnfinished, ready
     from work_report_dinner import DailyReportDinner, ready as dinner_ready
+    from work_report_time_leave import DailyReportTimeLeave,ready as time_leave_ready
 
     terms = search_terms(keyword)
     if not terms:
         return query
     unfinished_ready = ready(db)
     has_dinner = dinner_ready(db)
+    has_time_leave=time_leave_ready(db)
     for term in terms:
         conditions = [
             keyword_any([DailyReport.supplemental_note,
@@ -58,6 +60,8 @@ def filter_report_content(db, query, keyword):
             conditions.append(select(1).where(DailyReportDinner.report_id==DailyReport.id,
                 keyword_any([DailyReportDinner.start,DailyReportDinner.end,cast(DailyReportDinner.minutes,String)],term)
             ).correlate(DailyReport).exists())
+        if has_time_leave:
+            conditions.append(select(1).where(DailyReportTimeLeave.report_id==DailyReport.id,keyword_any([DailyReportTimeLeave.reason,cast(DailyReportTimeLeave.start_at,String),cast(DailyReportTimeLeave.end_at,String),cast(DailyReportTimeLeave.minutes,String)],term)).correlate(DailyReport).exists())
         query = query.filter(or_(*conditions))
     return query
 
@@ -72,6 +76,10 @@ def report_search_matches(db, reports, keyword):
     ids = [row.id for row in reports]
     unfinished = {row.report_id: row.tasks for row in db.query(DailyReportUnfinished).filter(DailyReportUnfinished.report_id.in_(ids))} if ready(db) else {}
     dinners = {row.report_id: row for row in db.query(DailyReportDinner).filter(DailyReportDinner.report_id.in_(ids))} if dinner_ready(db) else {}
+    from work_report_time_leave import DailyReportTimeLeave,ready as time_leave_ready
+    time_leaves={}
+    if time_leave_ready(db):
+        for row in db.query(DailyReportTimeLeave).filter(DailyReportTimeLeave.report_id.in_(ids)):time_leaves.setdefault(row.report_id,[]).append(row)
     labels = {'order_no':'订单号', 'report_types':'任务类型', 'client_name':'客户名称', 'client_short_name':'客户简称', 'quantity':'工作量', 'quantity_unit':'单位', 'task_name':'项目名称', 'progress_content':'具体任务', 'result_content':'工作成果', 'estimated_duration':'预计耗时'}
 
     def leaves(value, label):
@@ -105,9 +113,10 @@ def report_search_matches(db, reports, keyword):
         for index, task in enumerate(unfinished.get(report.id, [])):
             add(leaves(task, '未完成任务'), dict(kind='unfinished', index=index))
         if report.idle_declaration:
-            add([('空闲时间（分钟）', report.idle_declaration.idle_minutes), ('空闲时间声明', report.idle_declaration.declaration_text)], dict(kind='idle'))
+            add([('休息时间（分钟）', report.idle_declaration.idle_minutes), ('休息时间声明', report.idle_declaration.declaration_text)], dict(kind='idle'))
         dinner = dinners.get(report.id)
         if dinner:
             add([('晚餐开始', dinner.start), ('晚餐结束', dinner.end), ('晚餐用时（分钟）', dinner.minutes)], dict(kind='dinner'))
+        for leave in time_leaves.get(report.id,[]):add([('工作时间请假理由',leave.reason),('请假开始',leave.start_at),('请假结束',leave.end_at),('请假分钟',leave.minutes)],dict(kind='work_time_leave'))
         result[report.id] = dict(search_matches=matches[:60], search_match_count=len(matches))
     return result

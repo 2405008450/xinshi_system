@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from work_report_dinner import DinnerWrite
+from work_report_time_leave import TimeLeaveWrite
 
 from schemas import ProjectAssignedTranslatorResponse, ProjectRoleAssignmentResponse
 
@@ -294,6 +295,7 @@ class UnfinishedDailyReportTask(BaseModel):
 
 
 class DailyReportSaveRequest(BaseModel):
+    work_time_leave: Optional[TimeLeaveWrite] = None
     dinner: Optional[DinnerWrite] = None
     unfinished_tasks: Optional[list[UnfinishedDailyReportTask]] = Field(default=None,max_length=500)
     idle_minutes: Optional[int] = Field(default=None,ge=0,le=1440,strict=True)
@@ -319,13 +321,14 @@ class DailyReportSaveRequest(BaseModel):
 
 
 class ManualDailyReportSaveRequest(DailyReportSaveRequest):
+    dinner: DinnerWrite
     idle_minutes: int = Field(ge=0,le=1440,strict=True)
     idle_declaration_confirmed: Literal[True]
 
     @model_validator(mode='before')
     @classmethod
     def require_explicit_confirmation(cls,data):
-        if isinstance(data,dict) and data.get('idle_declaration_confirmed') is not True:raise ValueError('请勾选确认空闲时间声明')
+        if isinstance(data,dict) and data.get('idle_declaration_confirmed') is not True:raise ValueError('请勾选确认休息时间声明')
         return data
 
 
@@ -340,6 +343,7 @@ class DailyReportItemResponse(DailyReportItemInput):
 
 
 class DailyReportResponse(BaseModel):
+    work_time_leave: Optional[dict] = None
     submission_count: int = Field(default=0, ge=0, le=2)
     submission_times: list[Optional[datetime]] = Field(default_factory=list)
     dinner: Optional[dict] = None

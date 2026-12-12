@@ -1,4 +1,4 @@
-"""工作报告空闲时间及声明；时长独立于工作任务耗时。"""
+"""工作报告休息时间及声明；时长独立于工作任务耗时。"""
 DECLARATION_VERSION = 1
 DECLARATION_TEXT = '本人确认，在休息时间，没有进行违反公司规定和员工手册规定的行为，包括但不限于玩电脑/手机游戏、观看电脑/手机视频、阅读各种形式的小说和其他不合适的娱乐行为。如有违反，愿意放弃公司的一切福利、奖金（含年终奖）等。本人且知悉，该等行为属于重大违反公司规定的行为。'
 
@@ -11,7 +11,7 @@ def declaration_data(report):
 
 def save_declaration(report,payload):
     if payload.idle_minutes is None:return
-    if payload.idle_declaration_confirmed is not True:raise ValueError('请勾选确认空闲时间声明')
+    if payload.idle_declaration_confirmed is not True:raise ValueError('请勾选确认休息时间声明')
     from task_models import DailyReportIdleDeclaration
     from chat_time import now
     if report.idle_declaration is None:report.idle_declaration=DailyReportIdleDeclaration(report_id=report.id)

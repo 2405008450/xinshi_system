@@ -1,7 +1,7 @@
 <template>
   <div v-if="idleMinutes > 60 || lunchWork" class="report-daily-notices">
     <el-alert v-if="idleMinutes > 60" type="error" show-icon :closable="false"
-      :title="`当日空闲时间 ${idleMinutes} 分钟，超过 60 分钟`" />
+      :title="`当日休息时间 ${idleMinutes} 分钟，超过 60 分钟`" />
     <CollapsibleHint v-if="lunchWork"><el-alert  type="info" show-icon :closable="false" title="有中午工作"
       class="report-lunch-notice" /></CollapsibleHint>
   </div>

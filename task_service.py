@@ -736,11 +736,13 @@ def _serialize_report(report: DailyReport) -> dict:
     session=object_session(report)
     from work_report_unfinished import read_tasks
     from work_report_dinner import read_dinner
+    from work_report_time_leave import read_time_leave
     available,used=revision_status(session,report.id) if session else (False,False)
     return {
         **submission_status(session,report),
         'unfinished_tasks':read_tasks(session,report.id),
         'dinner':read_dinner(session,report.id),
+        'work_time_leave':read_time_leave(session,report.id),
         'edit_draft_revision':report_draft_revision(session,report),
         **declaration_data(report),
         'amendment_used':used,
@@ -845,6 +847,7 @@ def save_daily_report(
     from fastapi.encoders import jsonable_encoder
     from chat_time import api_time
     before_data=None
+    if finalize and payload.dinner is None:raise ValueError('请选择是否用晚餐；如用晚餐，请填写实际起止时间')
     if amend:
         if not report or report.status!='finalized' or not finalize:raise ValueError('仅已确认报告可以进行一次修订')
         available,used=revision_status(db,report.id)
@@ -905,7 +908,9 @@ def save_daily_report(
         idle_unchanged=payload.idle_minutes is None or (payload.idle_minutes==before_data.get('idle_minutes') and payload.idle_declaration_confirmed==before_data.get('idle_declaration_confirmed'))
         unfinished_unchanged=payload.unfinished_tasks is None or [item.model_dump(mode='json') for item in payload.unfinished_tasks]==before_data.get('unfinished_tasks',[])
         dinner_unchanged=payload.dinner is None or {**payload.dinner.model_dump(),'minutes':payload.dinner.minutes}==before_data.get('dinner')
-        if dinner_unchanged and unfinished_unchanged and idle_unchanged and jsonable_encoder(comparable(raw_items))==comparable(before_data['items']) and (payload.supplemental_note or '')==(report.supplemental_note or ''):
+        from work_report_time_leave import content as time_leave_content
+        leave_unchanged=payload.work_time_leave is None or time_leave_content(payload.work_time_leave.model_dump(mode='json'))==time_leave_content(before_data.get('work_time_leave'))
+        if leave_unchanged and dinner_unchanged and unfinished_unchanged and idle_unchanged and jsonable_encoder(comparable(raw_items))==comparable(before_data['items']) and (payload.supplemental_note or '')==(report.supplemental_note or ''):
             raise ValueError('报告内容没有变化，未使用修改机会')
     from annotation_work_status import availability_note
     report.supplemental_note = availability_note(db, user.id, report_date, payload.supplemental_note)
@@ -921,6 +926,9 @@ def save_daily_report(
     save_tasks(db,report.id,payload.unfinished_tasks)
     from work_report_dinner import save_dinner
     save_dinner(db,report.id,payload.dinner)
+    if finalize:
+        from work_report_time_leave import sync_time_leave
+        sync_time_leave(db,report,user,payload.work_time_leave)
     report.status = "finalized" if finalize else "draft"
     report.finalized_at = now if finalize else None
     report.updated_at = now
@@ -1027,8 +1035,15 @@ def report_to_xlsx(report: DailyReport) -> bytes:
     dinner_sheet=workbook.create_sheet('晚餐记录')
     dinner_sheet.append(['是否用晚餐','开始时间','结束时间','实际时长（分钟）','用晚餐次数','说明'])
     dinner_sheet.append(['未记录' if dinner is None else '有' if dinner['eaten'] else '无',dinner['start'] if dinner else None,dinner['end'] if dinner else None,dinner['minutes'] if dinner else None,1 if dinner and dinner['eaten'] else 0,'实际用餐单独统计，加班仍沿用固定扣20分钟规则，不重复扣除'])
+    from work_report_time_leave import read_time_leave
+    leave_data=read_time_leave(object_session(report),report.id)
+    leave_sheet=workbook.create_sheet('工作时间请假')
+    leave_sheet.append(['报告日期','开始时间','结束时间','请假理由','有效请假分钟'])
+    for entry in leave_data['entries']:
+        reason="'"+entry['reason'] if entry['reason'].startswith(('=','+','-','@')) else entry['reason']
+        leave_sheet.append([str(report.report_date),entry['start'],entry['end'],reason,entry['minutes']])
     if report.idle_declaration:
-        sheet.cell(summary_row+2,1,'空闲时间')
+        sheet.cell(summary_row+2,1,'休息时间')
         sheet.cell(summary_row+2,2,f'{report.idle_declaration.idle_minutes}分钟（不计入工作耗时合计）')
         sheet.cell(summary_row+3,1,'声明（已确认）')
         sheet.merge_cells(start_row=summary_row+3,start_column=2,end_row=summary_row+3,end_column=8)

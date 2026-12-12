@@ -115,7 +115,7 @@ def test_one_amendment_after_sent_keeps_snapshot_and_feedback(environment,monkey
     monkeypatch.setattr(service,'derive_daily_report_items',lambda *args:[])
     original=DailyReportItem
     monkeypatch.setattr(service,'DailyReportItem',lambda **kwargs:original(id=uuid4(),**kwargs))
-    payload=DailyReportSaveRequest(items=[DailyReportItemInput(source_type='manual',task_type='非项目工作',task_name='',progress_content='已补充说明',duration_minutes=10,display_metadata={'report_types':['沟通与协作::口头沟通'],'quantity':1,'quantity_unit':'次','_feedback_key':key})])
+    payload=DailyReportSaveRequest(dinner={"eaten":False},items=[DailyReportItemInput(source_type='manual',task_type='非项目工作',task_name='',progress_content='已补充说明',duration_minutes=10,display_metadata={'report_types':['沟通与协作::口头沟通'],'quantity':1,'quantity_unit':'次','_feedback_key':key})])
     updated=service.save_daily_report(db,sender,row.report_date,payload,finalize=True,amend=True)
     assert updated.status=='finalized'
     assert collaboration.item_key(updated.items[0])==key
@@ -150,6 +150,6 @@ def test_note_only_amendment_retains_items_and_feedback_identity(environment,mon
     original=DailyReportItem
     monkeypatch.setattr(service,'DailyReportItem',lambda **kwargs:original(id=uuid4(),**kwargs))
     monkeypatch.setattr(service,'derive_daily_report_items',lambda *args:pytest.fail('修订不应重新汇总'))
-    saved=service.save_daily_report(db,sender,row.report_date,DailyReportSaveRequest(supplemental_note='仅补充说明'),finalize=True,amend=True)
+    saved=service.save_daily_report(db,sender,row.report_date,DailyReportSaveRequest(dinner={"eaten":False},supplemental_note='仅补充说明'),finalize=True,amend=True)
     assert len(saved.items)==1 and collaboration.item_key(saved.items[0])==key
     assert saved.supplemental_note=='仅补充说明'
