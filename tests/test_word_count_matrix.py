@@ -116,10 +116,16 @@ def test_parent_statistics_can_be_written_through_patch_and_full_form(environmen
         assert saved['sub_order_count'] > 0
         query = db.query(WordCountMetric).filter_by(**{owner_field: owner.id}, dimension='company')
         assert query.one().count_value == 12
+        saved = word_count_service.patch_word_count_matrix(
+            db, kind, owner.id,
+            WordCountMatrixPatch(changes=[dict(scope='entity', dimension='company', metric_type='foreign_words', value=0)]),
+            updated_by=actor.id,
+        )
+        assert saved['company']['pages'] == 12 and saved['company']['foreign_words'] == 0
         word_count_service.replace_entity_matrix(
-            db, kind, owner.id, WordCountCreateMatrix(company={'words': 345}), updated_by=actor.id,
+            db, kind, owner.id, WordCountCreateMatrix(company={'words': 345, 'foreign_words': 57}), updated_by=actor.id,
         )
         db.commit()
-        assert query.one().metric_type == 'words'
-        assert query.one().count_value == 345
-        assert word_count_service.get_word_count_matrix(db, kind, owner.id)['company']['words'] == 345
+        assert {row.metric_type: row.count_value for row in query} == {'words': 345, 'foreign_words': 57}
+        company = word_count_service.get_word_count_matrix(db, kind, owner.id)['company']
+        assert company['words'] == 345 and company['foreign_words'] == 57

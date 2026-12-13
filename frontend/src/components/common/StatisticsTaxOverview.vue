@@ -4,12 +4,21 @@
     <div class="tax-panels">
       <section v-for="basis in bases" :key="basis" class="tax-panel" :data-tax-basis="basis">
         <h3>{{statisticsTaxLabel(basis)}}数据</h3>
-        <StatisticsTable :rows="amountRows[basis]" :columns="amountColumns" :page-size="10"/>
+        <StatisticsTable :rows="amountRows[basis]" :columns="displayColumns" :page-size="10"/>
+        <template v-if="revenueCurrency">
+          <p>客均金额按已登记的{{statisticsTaxLabel(basis)}}金额合计除以去重客户数（{{averages[basis].size}} 家），含部分待补的已知金额，未关联客户不计入。</p>
+          <details class="statistics-tax-pie customer-average-pie" @toggle="averageOpen[basis]=$event.currentTarget.open">
+            <summary>{{statisticsTaxLabel(basis)}}客均金额饼图（{{revenueCurrency}} {{money(averages[basis].average)}}）</summary>
+            <ProjectStatusPie v-if="averageOpen[basis]&&averages[basis].size" :title="statisticsTaxLabel(basis)+'客均金额'" unit="个客户" :columns="averageBands" :counts="averages[basis].counts" @select="slice=>openAverage(basis,slice)"/>
+            <p v-else-if="averageOpen[basis]">暂无已登记金额的客户</p>
+          </details>
+        </template>
         <p>共 {{orders.length}} 个母订单 · 金额完整 {{groups[basis].complete.length}} 单 · 部分待补 {{groups[basis].partial.length}} 单 · 金额未登记 {{groups[basis].missing.length}} 单</p>
         <details class="statistics-tax-pie" @toggle="event=>{if(event.target===event.currentTarget)pieOpen[basis]=event.currentTarget.open}"><summary>{{statisticsTaxLabel(basis)}}金额填写情况饼图（展开查看）</summary><ProjectStatusPie v-if="pieOpen[basis]" :title="statisticsTaxLabel(basis)+'金额填写情况'" unit="个母订单" :columns="states" :counts="counts(basis)" @select="slice=>open(basis,slice)"/></details>
         <el-button link type="primary" @click="open(basis)">查看全部{{statisticsTaxLabel(basis)}}订单</el-button>
       </section>
     </div>
+    <StatisticsCustomersDialog v-if="revenueCurrency" ref="customerDetails"/>
     <DraggableFormDialog v-model="detailsVisible" :title="detailsTitle" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close>
       <p>共 {{detailOrders.length}} 个母订单，沿用当前统计日期和客户筛选。</p>
       <StatisticsTable :rows="detailOrders" :columns="detailColumns" :height="440"/>
@@ -24,16 +33,30 @@ import ProjectStatusPie from './ProjectStatusPie.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import {statisticsTaxLabel,statisticsOrderAmounts} from '@/utils/statisticsMoney'
 import {convertedStatisticsMoney} from '@/utils/statisticsCurrencyConversion'
-const props=defineProps({periods:{type:Array,default:()=>[]},summaries:{type:Object,default:()=>({})},selectedCurrency:String,exchangeRates:Object})
-const amountRows=computed(()=>Object.fromEntries(['incl_tax','excl_tax'].map(basis=>[basis,props.selectedCurrency?[{...convertedStatisticsMoney(props.summaries[basis]||{},basis,props.selectedCurrency,props.exchangeRates),complete_order_count:props.summaries[basis]?.['converted_'+basis]?.complete_order_count||0}]:props.summaries[basis]?.amounts||[]])))
+import StatisticsCustomersDialog from './StatisticsCustomersDialog.vue'
+import {averageBands,customerAverage} from '@/utils/revenueCustomerAverage'
+const props=defineProps({periods:{type:Array,default:()=>[]},summaries:{type:Object,default:()=>({})},selectedCurrency:String,exchangeRates:Object,revenueCurrency:String})
+const amountRows=computed(()=>Object.fromEntries(['incl_tax','excl_tax'].map(basis=>[basis,props.selectedCurrency?[{...convertedStatisticsMoney(props.summaries[basis]||{},basis,props.selectedCurrency,props.exchangeRates),complete_order_count:props.summaries[basis]?.['converted_'+basis]?.complete_order_count||0}]:(props.summaries[basis]?.amounts||[]).map(row=>props.revenueCurrency?{...row,customer_average:averages.value[basis].average}:row)])))
 const bases=['incl_tax','excl_tax'],states=[{key:'complete',label:'金额完整'},{key:'partial',label:'部分待补'},{key:'missing',label:'金额未登记'}]
 const orders=computed(()=>props.periods.flatMap(period=>period.orders||[]))
+const customerDetails=ref()
+const averageOpen=reactive({incl_tax:false,excl_tax:false})
+const averages=computed(()=>Object.fromEntries(bases.map(basis=>[basis,customerAverage(orders.value,basis,props.revenueCurrency)])))
+function openAverage(basis,slice){
+  const result=averages.value[basis]
+  customerDetails.value.open(statisticsTaxLabel(basis)+' · '+slice.label,result.counts[slice.key].orders,result.amounts)
+}
 const state=(row,basis)=>!Object.keys(statisticsOrderAmounts(row,basis)).length?'missing':row['amount_complete_'+basis]?'complete':'partial'
 const groups=computed(()=>Object.fromEntries(bases.map(basis=>[basis,Object.fromEntries(states.map(item=>[item.key,orders.value.filter(row=>state(row,basis)===item.key)]))])))
 const counts=basis=>Object.fromEntries(states.map(item=>[item.key,{count:groups.value[basis][item.key].length}]))
 const money=value=>value==null?'—':Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
 const amountColumns=[{key:'currency',label:'币种'},{key:'total_amount',label:'项目金额',format:row=>money(row.total_amount)},{key:'average_amount',label:'单均金额（完整订单）',width:210,format:row=>money(row.average_amount)},{key:'complete_order_count',label:'完整计价订单数',width:170}]
 const pieOpen=reactive({incl_tax:false,excl_tax:false})
+const displayColumns=computed(()=>props.revenueCurrency?[
+  {...amountColumns[0],width:84},{...amountColumns[1],width:118},
+  {key:'customer_average',label:'客均金额',width:118,format:row=>money(row.customer_average),sort:row=>row.customer_average??-Infinity},
+  {...amountColumns[2],width:170},{...amountColumns[3],width:144},
+]:amountColumns)
 const detailsVisible=ref(false),detailBasis=ref('incl_tax'),detailOrders=ref([]),detailsTitle=ref('')
 const detailColumns=computed(()=>[{key:'client_short_name',label:'客户简称',width:180},{key:'order_no',label:'订单号',width:170},{key:'project_name',label:'项目名称',width:240},{key:'order_date',label:'订单日期',width:130},{key:'amounts_'+detailBasis.value,label:statisticsTaxLabel(detailBasis.value)+'项目金额',width:200,format:row=>Object.entries(statisticsOrderAmounts(row,detailBasis.value)).map(([code,value])=>code+' '+money(value)).join('；')||'金额未登记'},{key:'complete',label:'填写情况',width:140,format:row=>states.find(item=>item.key===state(row,detailBasis.value)).label}])
 function open(basis,slice){detailBasis.value=basis;detailOrders.value=slice?groups.value[basis][slice.key]:orders.value;detailsTitle.value=statisticsTaxLabel(basis)+' · '+(slice?.label||'全部订单');detailsVisible.value=true}

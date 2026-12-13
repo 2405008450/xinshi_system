@@ -2,6 +2,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { chatRequest } from '@/api/projectChat'
 import { subscribe } from '@/utils/realtimeSocket'
 import { isChatMentionNotification } from '@/utils/notificationChannels'
+import { chatLoadDeadline } from '@/utils/chatLoadDeadline'
 
 export function useChatMentions(keyword, active, filters = ref({}), anchor = ref('')) {
   const items = ref([])
@@ -19,9 +20,9 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
   let inflightKey = ''
   let cleanup = []
 
-  async function load({ append = false, background = false } = {}) {
+  async function load({ append = false, background = false, recover = false } = {}) {
     if (!active.value || (append && (!hasMore.value || loading.value))) return
-    if (background && loading.value) { refreshPending = true; return }
+    if (background && loading.value && !recover) { refreshPending = true; return }
     const params = { keyword: keyword.value, project_type: filters.value.projectType || undefined,
       project_status: filters.value.projectStatus || undefined, project_id: filters.value.projectId || undefined, sort: filters.value.sort || undefined,
       mention_kind: filters.value.mentionKind || undefined, sender_id: filters.value.senderId || undefined, sender_name: filters.value.senderName || undefined, sender_names: filters.value.senderNames?.length ? JSON.stringify(filters.value.senderNames) : undefined, include_senders: filters.value.includeSenders || undefined }
@@ -43,7 +44,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
       let data
       // 实时刷新保留已展开的历史范围，避免浏览旧消息时突然跳回第一页。
       do {
-        data = await chatRequest('mentions', { params: { ...params, before, limit: 50 }, signal: current.signal })
+        data = await chatLoadDeadline(()=>chatRequest('mentions', { params: { ...params, before, limit: 50 }, signal: current.signal }),current)
         if (version !== generation || userId !== localStorage.getItem('user_id')) return
         collected.push(...(data.items || []))
         before = data.nextBefore
@@ -56,7 +57,7 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
       hasMore.value = !!data.hasMore
       nextBefore = data.nextBefore
     } catch (e) {
-      if (version === generation && !current.signal.aborted) error.value = e.detail || e.message || '提及消息加载失败'
+      if (version === generation && (!current.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = e.detail || e.message || '提及消息加载失败'
     } finally {
       if (version === generation) {
         loading.value = false
@@ -77,6 +78,8 @@ export function useChatMentions(keyword, active, filters = ref({}), anchor = ref
   onMounted(() => {
     if (active.value) load()
     cleanup = [
+      subscribe('chat_mentions_refresh', () => active.value ? load({ background: true, recover: true }) : undefined),
+      subscribe('foreground',()=>{if(active.value)void load({background:true,recover:true})}),
       ...['chat_mention_notification', 'chat_mention_changed', 'chat_message_acknowledgement', 'chat_realtime_recovered', 'connected']
         .map(event => subscribe(event, refresh)),
       ...['annotation_chat_changed', 'direct_chat_changed', 'chat_sessions_changed'].map(event => subscribe(event, payload => {

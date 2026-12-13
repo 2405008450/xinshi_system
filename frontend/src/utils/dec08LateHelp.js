@@ -17,6 +17,11 @@ export const financeManagerLoadingHelp={id:'dec08-finance-manager-loading',group
 '列表请求与人员候选是两个独立请求，重试时先确认经理范围。关键词停止输入400毫秒查询，回车和查询按钮可立即触发，清空立即恢复；旧响应不会覆盖新结果。',
 ],images:['annotation','recruitment'].map(module=>financeManagerShot(module,'invoice'))}
 
+export const mentionRefreshHelp={id:'chat-mention-manual-refresh',group:'消息与提醒',title:'刷新 @我 和未读数字',steps:[
+  '打开消息，在标题右侧找到收藏夹星标左边的圆形箭头。点击“刷新@我信息”，重新获取提及列表、发送人数量及会话未读数字。',
+  '按钮恢复可用后，打开对应会话核对新消息。刷新本身不会将消息标为已读。',
+],images:[{src:'/help/20261213/chat-refresh.png',alt:'消息标题和收藏夹之间的刷新按钮',caption:'点击圆形箭头刷新提及（演示数据）'}]}
+
 export const chatMentionReplyHelp={id:'dec08-chat-reply-clears-one-mention',group:'消息与提醒',title:'引用回复成功后，只清除对应一条未读 @ 提醒',steps:[
  '在需要回复的那一条 @ 消息下点击引用。核对输入框上方的回复人和原消息摘要，避免引用到另一条事项。',
  '输入回复内容后点击发送。只有发送成功，才立即清除被引用消息对应的一条未读 @ 提醒；其他 @ 消息继续保留。发送失败或仍在发送中，不提前消除该条提醒。',

@@ -228,12 +228,12 @@ def shutdown_workers():
 atexit.register(shutdown_workers)
 
 
-def _cache_key(path, hidden, extra, extraction_mode="full"):
+def _cache_key(path, hidden, extra, extraction_mode="full", image_mode="detect", certificate=False):
     try:
         stat_info = os.stat(path)
     except OSError:
         return None
-    return (str(path).casefold(), stat_info.st_size, stat_info.st_mtime_ns, bool(hidden), bool(extra), POLICY, extraction_mode)
+    return (str(path).casefold(), stat_info.st_size, stat_info.st_mtime_ns, bool(hidden), bool(extra), POLICY, extraction_mode, image_mode, certificate)
 
 
 def _cache_get(key):
@@ -407,12 +407,14 @@ def selected_paths(value, relative_paths):
     return result
 
 
-def submit(owner, files, include_hidden=False, include_extra=False, temporary=None, extraction_mode="full"):
+def submit(owner, files, include_hidden=False, include_extra=False, temporary=None, extraction_mode="full", image_mode="detect", certificate=False):
     if extraction_mode not in {"full", "pages_only"}:
         raise ValueError("无效的提取模式")
     if extraction_mode == "pages_only":
         # 仅提取页数时，不让上次字数选项影响任务状态和缓存。
         include_hidden = include_extra = False
+        image_mode = "off"
+        certificate = False
     now = time.monotonic()
     with _lock:
         for key in list(_jobs):
@@ -433,11 +435,11 @@ def submit(owner, files, include_hidden=False, include_extra=False, temporary=No
             policy=POLICY,
             include_hidden=include_hidden,
             include_extra=include_extra,
-            extraction_mode=extraction_mode,
+            extraction_mode=extraction_mode, image_mode=image_mode,
             cancel_event=threading.Event(),
             active_workers=set(),
         )
-    _pool.submit(_execute, identity, files, include_hidden, include_extra, temporary, extraction_mode)
+    _pool.submit(_execute, identity, files, include_hidden, include_extra, temporary, extraction_mode, image_mode, certificate)
     return identity
 
 
@@ -520,11 +522,11 @@ def _batch_convert_legacy_office(files, work_dir):
     return converted
 
 
-def _count_single_file(file_index, name, original_path, target_path, hidden, extra, use_cache, cancel_event=None, on_worker_start=None, on_worker_end=None, extraction_mode="full"):
+def _count_single_file(file_index, name, original_path, target_path, hidden, extra, use_cache, cancel_event=None, on_worker_start=None, on_worker_end=None, extraction_mode="full", image_mode="detect", certificate=False):
     if cancel_event is not None and cancel_event.is_set():
         return dict(status='cancelled', words=None, message='已取消统计', name=name, file_index=file_index)
 
-    cache_key = _cache_key(original_path, hidden, extra, extraction_mode) if use_cache else None
+    cache_key = _cache_key(original_path, hidden, extra, extraction_mode, image_mode, certificate) if use_cache else None
     cached = _cache_get(cache_key)
     if cached is not None:
         cached['name'] = name
@@ -546,7 +548,7 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
         )
     elif suffix in IMAGE_EXTENSIONS:
         row = _ocr_pool.execute(
-            dict(path=str(target_path), include_hidden=hidden, include_extra=extra, allow_ocr=True),
+            dict(path=str(target_path), include_hidden=hidden, include_extra=extra, image_mode=image_mode, certificate_name=name if certificate else None, allow_ocr=True),
             timeout=SINGLE_FILE_TIMEOUT,
             cancel_event=cancel_event,
             on_worker_start=on_worker_start,
@@ -554,7 +556,7 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
         )
     else:
         row = _doc_pool.execute(
-            dict(path=str(target_path), include_hidden=hidden, include_extra=extra, allow_ocr=False),
+            dict(path=str(target_path), include_hidden=hidden, include_extra=extra, image_mode=image_mode, certificate_name=name if certificate else None, allow_ocr=False),
             timeout=SINGLE_FILE_TIMEOUT,
             cancel_event=worker_cancel,
             on_worker_start=worker_start,
@@ -562,7 +564,7 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
         )
         if row.get('status') == DEFER_OCR_STATUS:
             row = _ocr_pool.execute(
-                dict(path=str(target_path), include_hidden=hidden, include_extra=extra, allow_ocr=True),
+                dict(path=str(target_path), include_hidden=hidden, include_extra=extra, image_mode=image_mode, certificate_name=name if certificate else None, allow_ocr=True),
                 timeout=SINGLE_FILE_TIMEOUT,
                 cancel_event=cancel_event,
                 on_worker_start=on_worker_start,
@@ -576,7 +578,7 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
     return row
 
 
-def _execute(identity, files, hidden, extra, temporary, extraction_mode="full"):
+def _execute(identity, files, hidden, extra, temporary, extraction_mode="full", image_mode="detect", certificate=False):
     with _lock:
         job = _jobs.get(identity)
         if not job:
@@ -617,7 +619,7 @@ def _execute(identity, files, hidden, extra, temporary, extraction_mode="full"):
                 target = converted_map.get(file_index, path)
                 row = _count_single_file(
                     file_index, name, path, target, hidden, extra, use_cache,
-                    cancel_event=cancel_event, on_worker_start=_register_worker, on_worker_end=_unregister_worker, extraction_mode=extraction_mode,
+                    cancel_event=cancel_event, on_worker_start=_register_worker, on_worker_end=_unregister_worker, extraction_mode=extraction_mode, image_mode=image_mode, certificate=certificate,
                 )
                 if row.get('status') == 'cancelled' or cancel_event.is_set():
                     break
@@ -640,7 +642,7 @@ def _execute(identity, files, hidden, extra, temporary, extraction_mode="full"):
                         cancel_event,
                         _register_worker,
                         _unregister_worker,
-                        extraction_mode,
+                        extraction_mode, image_mode, certificate,
                     )
                     for file_index, (name, path) in enumerate(files)
                 ]
@@ -683,10 +685,17 @@ def status(owner, identity):
             if key not in {'owner', 'touched', 'cancel_event', 'active_workers'}
         }
         result['files'] = [dict(row) for row in job['files']]
-    good = [r for r in result['files'] if r['status'] == 'counted']
+    # 兼容旧缓存及未进入解析器的超时/失败结果。B 模式即使页数未知也已提取一份。
+    good = []
+    for row in result['files']:
+        counted = row['status'] == 'counted'
+        row['documents'] = (row.get('certificate') or {}).get('documents', 1) if counted else None
+        if counted:
+            good.append(row)
     for field in STATISTIC_FIELDS:
         # 旧任务缺少某项时不能将未知值当作零回填。
         result[field] = sum(r[field] for r in good) if all(r.get(field) is not None for r in good) else None
     result['counted_files'] = len(good)
+    result['documents'] = sum(row['documents'] for row in good)
     result['failed_files'] = sum(r['status'] != 'counted' for r in result['files'])
     return result

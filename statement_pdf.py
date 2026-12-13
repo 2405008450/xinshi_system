@@ -180,7 +180,7 @@ def pdf_bytes(statements):
         mixed_tax = field_visible(data,'tax_label') and '按项目' in tax_label(data)
         show_sub=data.get('sub_client_display')=='column'
         trailing_columns=3 if show_sub else 2
-        from statement_row_presentation import workload_heading,workload_text,received_date_text
+        from statement_row_presentation import workload_heading,workload_text,received_date_text,project_name_text
         headings=(['原客户'] if origin else [])+(['客户单号'] if customer_order else [])+['序号','需求日期' if data.get('module') in ('annotation','recruitment') else '来稿日期','职位名称' if data.get('module')=='recruitment' else '项目名称','翻译方向',workload_heading(data)]
         if data.get('module') == 'interpretation':
             offset = int(origin) + int(customer_order) + 1
@@ -189,13 +189,20 @@ def pdf_bytes(statements):
             headings[int(origin)+int(customer_order)+3]={'annotation':'收费类型','recruitment':'职位／服务费类型'}[data['module']]
         headings += (['单价','小计'] if show_unit else ['固定价格']) + (['子客户名称'] if show_sub else []) + ['备注']
         weights=([24] if origin else [])+([24] if customer_order else [])+[8,24,35.7,17.6,29.7]+([30] if show_unit else [])+[22]+([24] if show_sub else [])+[34]
+        student = data.get('student_statement', False)
+        project_column = int(origin) + int(customer_order) + 2
+        if student:
+            headings[project_column:project_column+1]=['学生姓名','项目名称','文件类型']
+            weights[project_column:project_column+1]=[16,35.7,22]
         cells=[[paragraph(label,'heading') for label in headings]]
         for row_number,row in enumerate(data['rows'],1):
             basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
             unit=statement_unit_amount(row,mixed_tax,unit_decimals)
             fixed = is_fixed_statement_row(row)
             remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row.get('remarks') or '')
-            values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[row_number,received_date_text(row),row['project_name'],row['language_pair'],workload_text(row,data)]
+            values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[row_number,received_date_text(row),project_name_text(row),row['language_pair'],workload_text(row,data)]
+            if student:
+                values[project_column:project_column+1]=[row.get('student_name',''),project_name_text(row),row.get('file_type_secondary','')]
             if show_unit:
                 values.append('' if fixed or row.get('direction_parent_summary') else unit)
             values.extend([statement_amount(row,mixed_tax,subtotal_decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
@@ -226,7 +233,7 @@ def pdf_bytes(statements):
             cells, [document.width*weight/sum(weights) for weight in weights],
             list(statement_shared_cell_spans(data['rows'])), date_column,
             page_height - intro_height, page_height,trailing_columns,
-            shared_columns=[keys.index(key) for key in ('received_date','project_name','workload') if key in keys] if hidden else None,single_footer=bool(hidden),
+            shared_columns=[keys.index(key) for key in ('received_date','student_name','project_name','file_type_secondary','workload') if key in keys] if hidden or student else None,single_footer=bool(hidden),
         ) if headings else [summary]
         table_page_started = False
         for table in pages:

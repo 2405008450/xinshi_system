@@ -167,7 +167,7 @@
       <template #footer><el-button @click="detailVisible=false">关闭</el-button></template>
     </DraggableFormDialog>
 
-    <DraggableFormDialog v-model="editorVisible" width="min(1120px, calc(100vw - 32px))" top="5vh" class="talent-editor-dialog" :before-close="beforeEditorClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" @open="onEditorOpened" @closed="onEditorClosed">
+    <DraggableFormDialog v-model="editorVisible" help-scope="module" width="min(1120px, calc(100vw - 32px))" top="5vh" class="talent-editor-dialog" :before-close="beforeEditorClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" @open="onEditorOpened" @closed="onEditorClosed">
       <template #header>
         <DialogFieldSearchHeader
           ref="fieldSearchRef"

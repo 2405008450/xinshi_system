@@ -29,9 +29,19 @@ def workload_heading(data):
 def workload_text(row,data):
     mode=data.get('workload_display','all')
     quantity=str(row['quantity']) if row.get('quantity') is not None else ''
+    if quantity and data.get('student_statement') and row.get('workload_unit'):
+        unit=row['workload_unit']
+        quantity = '字数：'+quantity if unit=='字数' else quantity+unit
     basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
     return '\n'.join(value for value in [quantity if mode in ('all','quantity') else '',basis if mode in ('all','basis') else ''] if value)
 
 
 def received_date_text(row):
     return (row.get('received_date') or '-')+ ('\n调整事由：'+row['received_date_reason'] if row.get('received_date_reason') else '')
+
+
+def project_name_text(row):
+    split = row.get('page_split') or {}
+    if split.get('role') in ('source', 'child'):
+        return f"{row['project_name']}\n{row['order_no']} · {split['label']}"
+    return row['project_name']

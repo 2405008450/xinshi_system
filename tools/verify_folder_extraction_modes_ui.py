@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 from playwright.sync_api import expect,sync_playwright
 
-from verify_existing_project_batch_ui import count_request, expect_count_options, set_count_options, verify_small_order
+from verify_existing_project_batch_ui import count_request, expect_count_column, expect_count_options, set_count_options, verify_small_order
 
 ROOT=Path(__file__).resolve().parents[1]
 BASE='http://localhost:3000'
@@ -15,7 +15,13 @@ setup=source[source.index('    compiled='):source.index('    with sync_playwrigh
 namespace={'urlopen':urlopen,'re':re,'json':json,'BASE':BASE,'urlparse':urlparse}
 exec('def prepare():\n'+setup+'\n    return locals()\n',namespace)
 state=namespace['prepare']()
-counts=[];errors=[];waiting_for_name=True
+counts=[];errors=[];waiting_for_name=True;pages_available=True
+
+def expect_pages_only(single):
+    summary=single.locator('.single-source-counts')
+    expect(summary).to_contain_text('份数 1')
+    expect(summary).to_contain_text('页数／工作表数 3')
+    expect(summary).not_to_contain_text('字数')
 
 def mocks(route):
     request=route.request
@@ -51,8 +57,10 @@ def mocks(route):
         mode=counts[int(path.rsplit('/',1)[1])-1][1]
         route.fulfill(json={'status':'completed','completed':1,'total':1,'counted_files':1,'failed_files':0,
             'files':[{'file_index':0,'name':'sample.et','status':'counted',
-            'pages':3,'words':12 if mode=='full' else None,'characters_no_spaces':15 if mode=='full' else None,
-            'cjk_chars_korean_words':0 if mode=='full' else None,'page_note':'Excel 返回可见工作表数量，非打印页数'}]});return
+            'embedded_images':{'items':[{'words':None,'status':'pending'}],'mode':'detect'} if mode=='full' else None,
+            'pages':3 if pages_available else None,'words':12 if mode=='full' else None,'characters_no_spaces':15 if mode=='full' else None,
+            'cjk_chars_korean_words':7 if mode=='full' else None,'foreign_words':5 if mode=='full' else None,
+            'page_note':'Excel 返回可见工作表数量，非打印页数'}]});return
     state['api'](route)
 
 with sync_playwright() as playwright:
@@ -83,7 +91,7 @@ with sync_playwright() as playwright:
     extract=editor.get_by_role('button',name='提取文件名与工作量',exact=True)
     single=editor.locator('.single-source-extraction')
     name_input=editor.locator('[data-field-key=sourceFileName] input:visible')
-    expect(editor.get_by_role('radio',name='A：文件名、页数和字数',exact=True)).to_be_checked()
+    expect(editor.get_by_role('radio',name='A：文件名、份数、页数和字数',exact=True)).to_be_checked()
     expect_count_options(editor,'full',(False,False))
     set_count_options(editor)
     path_input.fill(r'D:\演示\样稿')
@@ -98,19 +106,26 @@ with sync_playwright() as playwright:
     name_input.fill('已复核.et')
     waiting_for_name=False
     expect(single.locator('.single-source-counts')).to_contain_text('字数 12')
+    expect(single.locator('.single-source-counts')).to_contain_text('外文字数 5')
+    expect(single.locator('.image-report')).to_contain_text('内嵌图片 1 张')
+    expect(editor.locator('[data-field-key=wordCountSummary] .image-report:visible')).to_contain_text('内嵌图片 1 张')
+    expect(single.locator('.single-source-counts')).to_contain_text('份数 1')
     expect(name_input).to_have_value('已复核.et')
     expect(single.locator('.single-source-counts')).to_contain_text('页数／工作表数 3')
     expect(single.get_by_text('选择本地文件夹')).to_have_count(0)
     assert page.evaluate('projectForm.wordCountMatrix.company.pages')==3
+    assert page.evaluate('projectForm.wordCountMatrix.company.documents')==1
+    assert page.evaluate('projectForm.wordCountMatrix.company.foreign_words')==5
     page.evaluate('projectForm.wordCountMatrix.company.characters_no_spaces=123')
-    editor.locator('label.el-radio').filter(has_text='B：文件名和页数').click()
+    editor.locator('label.el-radio').filter(has_text='B：文件名、份数和页数，不提取字数').click()
     expect_count_options(editor,'pages_only')
     extract.click()
-    expect(single.locator('.single-source-counts')).to_have_text('页数／工作表数 3')
+    expect_pages_only(single)
     assert page.evaluate('[dirCalls,fileCalls,fileReads]')==[1,0,2]
     expect(editor.locator('[data-field-key=sourceFileName].is-required')).to_be_visible()
     matrix=page.evaluate('projectForm.wordCountMatrix.company')
-    assert matrix['words'] is None and matrix['characters_no_spaces']==123 and matrix['pages']==3
+    assert matrix.get('foreign_words') is None,matrix
+    assert matrix['words'] is None and matrix['characters_no_spaces']==123 and matrix['pages']==3 and matrix['documents']==1
     page.evaluate('window.multiple=true')
     extract.click()
     expect(single).to_contain_text('「新增母子订单」')
@@ -120,11 +135,11 @@ with sync_playwright() as playwright:
     assert counts==[('local','full',True,True),local_pages],counts
     path_input.fill(r'D:\演示\sample.et')
     extract.click()
-    expect(single.locator('.single-source-counts')).to_have_text('页数／工作表数 3')
+    expect_pages_only(single)
     assert page.evaluate('fileCalls')==1
     page.evaluate("window.filePermission='denied'")
     extract.click()
-    expect(single.locator('.single-source-counts')).to_have_text('页数／工作表数 3')
+    expect_pages_only(single)
     assert page.evaluate('fileCalls')==2
     path_input.fill(r'D:\演示\不同文件.pdf')
     extract.click()
@@ -135,7 +150,7 @@ with sync_playwright() as playwright:
     assert page.evaluate('projectForm.sourceFileName')=='sample.et'
     path_input.fill(r'\\demo\share\样稿')
     extract.click()
-    expect(single.locator('.single-source-counts')).to_have_text('页数／工作表数 3')
+    expect_pages_only(single)
     assert page.evaluate('[dirCalls,fileCalls,fileReads]')==[1,3,4]
     assert counts==[('local','full',True,True),local_pages,local_pages,local_pages,unc_pages],counts
     editor.locator('label.el-radio').filter(has_text='A：文件名').click()
@@ -143,9 +158,20 @@ with sync_playwright() as playwright:
         set_count_options(editor,hidden,extra)
         extract.click()
         expect(single.locator('.single-source-counts')).to_contain_text('字数 12')
+        expect(single.locator('.single-source-counts')).to_contain_text('外文字数 5')
         assert counts[-1]==('unc','full',hidden,extra),counts
-    editor.locator('label.el-radio').filter(has_text='B：文件名和页数').click()
+    page.evaluate('projectForm.wordCountMatrix.company.foreign_words=9')
+    editor.locator('label.el-radio').filter(has_text='B：文件名、份数和页数').click()
     expect_count_options(editor,'pages_only')
+    pages_available=False
+    page.evaluate('projectForm.wordCountMatrix.company.documents=null')
+    extract.click()
+    expect(single.locator('.single-source-counts')).to_contain_text('页数／工作表数 —')
+    expect(single.locator('.single-source-counts')).to_contain_text('份数 1')
+    assert page.evaluate('projectForm.wordCountMatrix.company.documents')==1
+    assert page.evaluate('projectForm.wordCountMatrix.company.foreign_words')==9
+    pages_available=True
+    page.evaluate('projectForm.wordCountMatrix.company.documents=8')
     name_input.clear()
     path_input.focus()
     expect(editor.locator('[data-field-key=sourceFileName] .el-form-item__error')).to_be_visible()
@@ -155,7 +181,8 @@ with sync_playwright() as playwright:
         extract.click()
     picker.value.set_files({'name':'sample.et','mimeType':'application/octet-stream','buffer':b'demo'})
     expect(name_input).to_have_value('sample.et')
-    expect(single.locator('.single-source-counts')).to_have_text('页数／工作表数 3')
+    expect_pages_only(single)
+    assert page.evaluate('projectForm.wordCountMatrix.company.documents')==8
     assert counts[-1]==local_pages,counts
     counts.clear()
     print('PASS: single-source options, permission reuse, multi-file guard, cancellation, path checks, UNC',flush=True)
@@ -165,12 +192,12 @@ with sync_playwright() as playwright:
     counts.clear()
     print('PASS: small-order A/B uploads, filename autofill and preservation of manual input',flush=True)
     editor.get_by_role('tab',name='新增母子订单',exact=True).click()
-    editor.locator('label.el-radio').filter(has_text='B：文件夹名、文件名和页数').click()
+    editor.locator('label.el-radio').filter(has_text='B：文件夹名、文件名、份数和页数').click()
     expect_count_options(editor,'pages_only')
-    expect(editor).to_contain_text('非打印页数')
+    expect(editor).to_contain_text('按可见工作表计页')
     editor.get_by_role('button',name='读取路径',exact=True).click()
     batch=page.locator('.suborder-batch-create-dialog:visible')
-    expect(batch.get_by_role('radio',name='B：文件夹名、文件名和页数，不提取字数')).to_be_checked()
+    expect(batch.get_by_role('radio',name='B：文件夹名、文件名、份数和页数，不提取字数')).to_be_checked()
     expect_count_options(batch,'pages_only')
     batch.get_by_role('tab',name='本地',exact=True).click()
     page.evaluate("""window.xinshiDesktop={chooseTranslationFolder:async()=>({rootPath:'D:\\\\客户资料',folderId:'qa',entries:[{relativePath:'客户资料',files:['sample.et']}]}),translationFolderFileSize:async()=>3,readTranslationFolderFile:async()=>new Uint8Array([1,2,3])}""")
@@ -178,6 +205,7 @@ with sync_playwright() as playwright:
     counter=batch.locator('.pending-file-counts:visible')
     expect(counter).to_contain_text('已完成')
     expect(counter.locator('th').filter(has_text='字数')).to_have_count(0)
+    expect_count_column(counter,'份数',['1'])
     assert counts==[local_pages],counts
     initial=batch.bounding_box()
     footer=batch.locator('.el-dialog__footer')
@@ -192,8 +220,9 @@ with sync_playwright() as playwright:
     assert moved['x']>=0 and moved['y']>=0 and moved['x']+moved['width']<=1502
     expect(footer).to_be_in_viewport()
     batch.locator('label.el-radio').filter(has_text='A：文件夹名').click()
-    expect(counter.locator('th').filter(has_text='字数')).to_be_visible()
-    expect(counter).to_contain_text('12')
+    expect_count_column(counter,'字数',['12'])
+    expect(counter.locator('.image-report')).to_contain_text('内嵌图片 1 张')
+    expect_count_column(counter,'外文字数',['5'])
     expect_count_options(batch,'full')
     assert counts[-1][:2]==('local','full'),counts
     batch.locator('label.el-radio').filter(has_text='B：文件夹名').click()
@@ -204,7 +233,8 @@ with sync_playwright() as playwright:
     expect(batch).not_to_be_visible()
     detail=page.evaluate("""()=>{let c=document.querySelector('.project-editor-dialog').__vueParentComponent;while(c&&!c.setupState?.form)c=c.parent;return c.setupState.form.pendingSubOrderDetails;}""")
     matrix=next(iter(detail.values()))['wordCountMatrix']['company']
-    assert matrix['pages']==3 and matrix.get('words') is None,matrix
+    assert matrix.get('foreign_words') is None,matrix
+    assert matrix['pages']==3 and matrix['documents']==1 and matrix.get('words') is None,matrix
     assert len(counts)==3 and counts[-1]==local_pages,counts
     editor.get_by_role('button',name='读取路径',exact=True).click()
     expect(batch).to_be_visible()

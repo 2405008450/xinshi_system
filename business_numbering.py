@@ -49,7 +49,7 @@ def history_ready(db):
     return db.info['business_number_history_ready']
 
 
-def archive_number(db, scope, number, row, *, actor=None, extra=None):
+def archive_number(db, scope, number, row, *, actor=None, extra=None, locked_leases=None):
     """与删除同事务保存快照并释放占号；提交失败时两者一起回滚。"""
     if not number:
         return
@@ -61,7 +61,8 @@ def archive_number(db, scope, number, row, *, actor=None, extra=None):
     if key in db.info.setdefault('number_archived', set()):
         return
     db.info['number_archived'].add(key)
-    lock_scope(db, scope)
+    if locked_leases is None:
+        lock_scope(db, scope)
     values = {column.key:getattr(row,column.key) for column in inspect(row).mapper.column_attrs}
     if row.__tablename__ in ('translation_project','translation_sub_order'):
         from models import TranslationProject,Client,SubClient
@@ -79,7 +80,8 @@ def archive_number(db, scope, number, row, *, actor=None, extra=None):
     label = next((str(values[field]) for field in ('project_name','sub_project_name','client_short_name','client_name','full_name','translator_name','name','position') if values.get(field)), '')
     db.add(BusinessNumberDeletionHistory(id=uuid4(),scope=scope,number=number,entity_type=row.__tablename__,entity_id=entity_id,entity_name=label[:500],actor_id=owner,actor_name=name,snapshot=jsonable_encoder(values)))
     if ready(db):
-        lease = db.query(BusinessNumberLease).filter_by(scope=scope,number=number).with_for_update().first()
+        lease = (db.query(BusinessNumberLease).filter_by(scope=scope,number=number).with_for_update().first()
+                 if locked_leases is None else next((item for item in locked_leases if item.scope == scope), None))
         if lease:
             lease.state='released'
             lease.expires_at=now()
@@ -325,13 +327,14 @@ def spec(db, kind, parent_id=None, business_date=None):
     return scope, prefix, minimum, width
 
 
-def consume_explicit(db, scope, number):
+def consume_explicit(db, scope, number, *, locked_leases=None):
     """手填编号也不能绕过另一个窗口的有效占用。"""
     if not number or not ready(db):
         return
-    lock_scope(db, scope)
-    rows = db.query(BusinessNumberLease).filter_by(number=number).with_for_update().all()
-    for row in rows:
+    if locked_leases is None:
+        lock_scope(db, scope)
+        locked_leases = db.query(BusinessNumberLease).filter_by(number=number).with_for_update().all()
+    for row in locked_leases:
         supplied = row.id in tokens(db)
         if row.id in db.info.get('number_consumed', set()):
             continue
@@ -357,6 +360,30 @@ def translation_suborder_parent(db, row):
         if parent:
             return parent
     return row.parent_project_id
+
+
+def _sibling_number_locks(db):
+    """同一次 flush 的同级子单共享父单查询及事务锁，仍逐号校验、归档。"""
+    siblings = {}
+    for row in [*db.new, *db.deleted]:
+        if getattr(row, '__tablename__', '') != 'translation_sub_order' or not row.sub_order_no:
+            continue
+        prefix = row.sub_order_no.rsplit('.', 1)[0]
+        siblings.setdefault((str(row.parent_project_id), prefix), []).append(row)
+    locked = {}
+    for key in sorted(siblings):
+        group = siblings[key]
+        if len(group) < 2 or not ready(db):
+            continue
+        scope = f'translation_suborder:{translation_suborder_parent(db, group[0])}'
+        lock_scope(db, scope)
+        leases = {row.sub_order_no: [] for row in group}
+        for lease in db.query(BusinessNumberLease).filter(
+                BusinessNumberLease.number.in_(list(leases))).with_for_update():
+            leases[lease.number].append(lease)
+        for row in group:
+            locked[id(row)] = (scope, leases[row.sub_order_no])
+    return locked
 
 
 def subclient_number_parent(db, row, *, deleting=False):
@@ -392,6 +419,7 @@ def install_number_guards(session_cls=Session):
             targets['sub_client'] = ('subclient', 'sub_client_code')
             targets['translator'] = ('talent', 'translator_code')
             targets['resource_development_record'] = ('greeting', 'greeting_no')
+            sibling_locks = _sibling_number_locks(db)
             # ORM 硬删除及 delete-orphan 级联删除共用同一历史/回池规则。
             for row in list(db.deleted):
                 table = getattr(row,'__tablename__','')
@@ -400,6 +428,10 @@ def install_number_guards(session_cls=Session):
                 kind, field = targets[table]
                 value = getattr(row,field,None)
                 scope = kind
+                if id(row) in sibling_locks:
+                    scope, leases = sibling_locks[id(row)]
+                    archive_number(db, scope, value, row, locked_leases=leases)
+                    continue
                 if kind in ('translation_suborder','subclient'):
                     parent = translation_suborder_parent(db, row) if kind == 'translation_suborder' else subclient_number_parent(db, row, deleting=True)
                     scope = f'{kind}:{parent}'
@@ -427,6 +459,10 @@ def install_number_guards(session_cls=Session):
                     value = allocate(db, 'talent', prefix, minimum, width)
                     setattr(row,field,value)
                 if not value:
+                    continue
+                if id(row) in sibling_locks:
+                    scope, leases = sibling_locks[id(row)]
+                    consume_explicit(db, scope, value, locked_leases=leases)
                     continue
                 if kind in ('translation_suborder', 'subclient'):
                     parent = translation_suborder_parent(db, row) if kind == 'translation_suborder' else subclient_number_parent(db, row)

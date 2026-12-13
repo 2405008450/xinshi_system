@@ -8,7 +8,7 @@
       type="info" :closable="false" /></CollapsibleHint>
     <VerticalSplitPanels v-if="modelValue" top-label="工作量统计区" bottom-label="子订单编辑区" :default-ratio=".5" :min-top="140" :min-bottom="140">
     <template #top>
-    <SubOrderStatisticsGrid ref="grid" :rows="rows" :root-path="form.pendingFolderImport?.rootPath" editable local @saved="persist" />
+    <SubOrderStatisticsGrid :certificate-client="isCertificateClient(form)" ref="grid" :rows="rows" :root-path="form.pendingFolderImport?.rootPath" editable local @saved="persist" />
     </template>
     <template #bottom>
     <div class="pending-suborder-editor">
@@ -31,6 +31,7 @@
   </DraggableFormDialog>
 </template>
 <script setup>
+import { isCertificateClient } from '@/utils/translationCertificate'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import {computed,ref,watch} from 'vue'

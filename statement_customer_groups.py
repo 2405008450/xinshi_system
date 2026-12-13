@@ -23,6 +23,7 @@ class CustomerGroupMove(BaseModel):
     only_mine:bool=False
     client_manager:str|None=None
     manager_basis:str=Field(default='customer',pattern='^(customer|project|either)$')
+    excluded_customers:str=''
     settlement_scope:documents.StatementScope|None=None
 
 
@@ -214,7 +215,7 @@ def move(db,user,client_id:UUID,payload):
     try:
         if not db.query(Client).filter(Client.id==client_id).with_for_update().first():raise HTTPException(404,'客户不存在')
         from finance_manager_scope import manager_fields
-        scope=manager_fields(db,user,payload.manager_ids,payload.only_mine,payload.client_manager,payload.manager_basis)
+        scope=manager_fields(db,user,payload.manager_ids,payload.only_mine,payload.client_manager,payload.manager_basis,excluded_customers=payload.excluded_customers)
         projects=project_query(db,payload.billing_month,scope).filter(func.coalesce(TranslationProject.client_id,SubClient.parent_client_id)==client_id).order_by(TranslationProject.id).with_for_update(of=TranslationProject).populate_existing().all()
         rows,version=snapshot(db,client_id,payload.billing_month,scope,payload.settlement_scope,payload.period_number)
         if version!=payload.expected_version:raise HTTPException(409,'客户项目或单据需求已变化，请刷新后重试')

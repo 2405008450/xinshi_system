@@ -1,5 +1,6 @@
 <template>
   <el-config-provider :z-index="favoritesZ">
+    <el-button class="annotation-mentions-refresh" text :circle="!menuLayout" :loading="mentionsRefreshing" :disabled="mentionsRefreshing" aria-label="刷新@我信息" title="立即刷新@我信息和未读数字" @click.stop="refreshMentions"><el-icon v-if="!mentionsRefreshing" :size="18"><Refresh /></el-icon><span v-if="menuLayout">刷新@我</span></el-button>
     <el-popover v-if="allowed" v-model:visible="favoritesVisible" title="收藏夹" :z-index="favoritesZ" trigger="click" placement="bottom-end" :width="520" popper-class="annotation-favorites-popover">
       <template #reference><el-badge is-dot :hidden="!mentionTotal"><el-button class="annotation-favorites-trigger" text :circle="!menuLayout" aria-label="收藏夹" title="收藏夹" @click.stop="toggleFavorites"><el-icon :size="18"><Star /></el-icon><span v-if="menuLayout">收藏夹</span></el-button></el-badge></template>
       <div class="annotation-favorites-content">
@@ -30,7 +31,8 @@ const resetRememberedFilters = useFilterSessionReset("components/chat/Annotation
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
-import {Star} from '@element-plus/icons-vue'
+import {Star,Refresh} from '@element-plus/icons-vue'
+import {refreshChatMentions} from '@/utils/realtimeSocket'
 import ChatAnnotationProjectPicker from './ChatAnnotationProjectPicker.vue'
 import ChatFavoriteRecovery from './ChatFavoriteRecovery.vue'
 import ChatListPagination from './ChatListPagination.vue'
@@ -52,6 +54,12 @@ const {openChat}=useProjectChatDock(),{sessions,refresh,setFavorite,busy:favorit
 const {mentionTotal,error}=useAnnotationFollowed(),{categories}=useChatSessionCategories()
 const nodes=computed(()=>sessionFolderNodes(categories.items,{technicalAccess:categories.technicalAccess}))
 const favoritesZ=ref(2110),favoritesVisible=ref(false),candidateVisible=ref(false),projectPickerVisible=ref(false),recoveryVisible=ref(false)
+const mentionsRefreshing=ref(false)
+async function refreshMentions(){
+  if(mentionsRefreshing.value)return
+  mentionsRefreshing.value=true
+  try{await refreshChatMentions()}finally{mentionsRefreshing.value=false}
+}
 const favoriteTab=ref('messages'),messageTotal=ref(''),activeLabel=computed(()=>favoriteTabs.find(row=>row.id===favoriteTab.value).label)
 const canReadProjects=computed(()=>hasPermission('projects:read')),allowed=computed(()=>canReadProjects.value||sessions.value.length>0)
 const orderKey=`xinshi.chatFavoriteTypeOrder.${localStorage.getItem('user_id')||'anonymous'}`
@@ -99,6 +107,7 @@ onBeforeUnmount(()=>{clearTimeout(searchTimer);clearTimeout(candidateTimer)})
 </style>
 <style scoped>
 .annotation-favorites-trigger{color:var(--color-text-secondary)}
+.annotation-mentions-refresh{color:var(--color-text-secondary)}
 .annotation-favorites-content{display:flex;flex:1;flex-direction:column;max-height:min(600px,calc(100vh - 150px));min-height:0;overflow:hidden}
 .favorite-tabs{display:flex;gap:5px;padding:8px 0 10px;flex:none}.favorite-tabs button{flex:1;min-width:0;padding:8px 3px;border:1px solid #dce6ef;border-radius:6px;color:#526b82;background:#f8fafc;font:inherit;font-size:12px;cursor:pointer}.favorite-tabs button.is-active{color:#233d57;background:#e6eef6;border-color:#9db7cf}.favorite-tabs small{margin-left:4px;color:#64748b;font-size:10px}
 .annotation-favorites-heading{display:flex;flex:none;align-items:center;gap:8px;padding:4px 0 8px;border-bottom:1px solid #eef2f6}.annotation-favorites-heading strong{font-size:13px}.annotation-favorites-heading>span{margin-right:auto;font-size:11px;color:#7891a8}.annotation-favorites-heading .el-button{margin:0}

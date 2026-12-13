@@ -1,4 +1,6 @@
 import {effectiveBillingTaxMode} from './billingTaxMode.js'
+import {isSplitSource} from './financePageSplit.js'
+import {quotationLineCents,quotationMoney} from './quotation.js'
 
 export function paymentDraftTotals(order,calculated){
   const filled=value=>value!=null&&value!==''
@@ -23,4 +25,30 @@ export function paymentDraftTotals(order,calculated){
     for(const [currency,amount] of Object.entries(totals))items.push({key:`${key}:${currency}`,label,currency,amount:Number(amount).toFixed(2),taxMode:key==='billing'?mode:key==='incl'?'incl_tax':'excl_tax'})
   }
   return items
+}
+
+// 母订单本身被拆页时，付款／开票用原单草稿和各拆页子单已保存的金额。
+// 计价编辑框仍只使用 paymentDraftTotals，不能把结算合计回写到原单。
+export function settlementDraftTotals(order,calculated){
+  const own=paymentDraftTotals(order,calculated)
+  if(!isSplitSource(order)||order.id!==order.rootId)return own
+  const items=new Map(own.map(item=>[item.key,item]))
+  for(const child of order.children||[]){
+    for(const [kind,label,values,taxMode] of [
+      ['billing','计费总价',child.billingTotals,effectiveBillingTaxMode(child)],
+      ['excl','不含税总价',child.totalsExclTax,'excl_tax'],
+      ['incl','含税总价',child.totalsInclTax,'incl_tax'],
+    ]){
+      for(const [currency,amount] of Object.entries(values||{})){
+        const cents=quotationLineCents({quantity:1,unit_price:amount})
+        if(cents==null)continue
+        const key=kind+':'+currency
+        const item=items.get(key)||{key,label,currency,taxMode,amount:'0.00'}
+        item.amount=quotationMoney(quotationLineCents({quantity:1,unit_price:item.amount})+cents)
+        if(item.taxMode!==taxMode)item.taxMode='mixed'
+        items.set(key,item)
+      }
+    }
+  }
+  return [...items.values()]
 }

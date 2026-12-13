@@ -16,24 +16,24 @@ from annotation_progress_time import business_now, business_datetime
 Module=Literal['translation','interpretation','annotation','recruitment']
 
 
-def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None):
+def ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers=''):
     from invoice_special_units import units as special_units
-    standard=standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id)
-    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard)
+    standard=standard_ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers)
+    special=special_units(db,user,module,client_id,manager_ids,only_mine,manager_basis,standard,excluded_customers)
     boards={unit['ledger_board_id'] for unit in special}
     return [unit for unit in standard if unit.get('ledger_board_id') not in boards and unit.get('mode')!='special' and unit.get('payment_method')!='special' and unit.get('settlement_mode')!='special']+special
 
 
-def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None):
+def standard_ledger(db,user,module,manager_ids=None,only_mine=False,manager_basis='customer',client_id=None,excluded_customers=''):
     if module!='translation':
         from business_finance import ledger as read
-        return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,db=db,user=user)['audit_units']
+        return read(module,client_id=client_id,only_mine=only_mine,manager_ids=manager_ids,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['audit_units']
     from translation_customer_finance import page
     # Resolve FastAPI's declarative defaults for the same read-only service call.
     defaults={key:(value.default.default if isinstance(value.default,Param) else value.default)
               for key,value in inspect.signature(page).parameters.items()}
     defaults.update(db=db,user=user,ledger_view=True,include_invoice_status=True,include_payment_status=True,
-                    manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,client_id=client_id,
+                    manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,excluded_customers=excluded_customers,client_id=client_id,
                     skip=0,limit=100000,settlement_scope='standard',audit_customer_groups=True)
     return page(**defaults)['items']
 
@@ -89,9 +89,9 @@ class UnitWrite(BaseModel):
 def install(router):
     @router.get('/settlement-units/{module}')
     def read(module:Module,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,
-             manager_basis:Literal['customer','project','either']='customer',client_id:UUID|None=None,
+             excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',client_id:UUID|None=None,
              db=Depends(get_db),user=Depends(require_any_permission('projects:read','projects:write','finance:read','finance:write'))):
-        units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id))
+        units=present(db,module,ledger(db,user,module,manager_ids,only_mine,manager_basis,client_id,excluded_customers))
         attach_request_history(db,module,units)
         return {'items':units}
 

@@ -44,3 +44,17 @@ def test_customer_project_and_either_manager_bases(environment,module):
         assert set(either)==owner_ids|registered_ids and len(either)==3
     assert set(selected('either',manager_ids=[a.id,b.id]))=={row.id for row in rows}
     assert set(selected('either'))=={row.id for row in rows}
+    from models import SubClient
+    from finance_customer_exclusion import customer_options
+    sub=SubClient(id=uuid4(),parent_client_id=clients[1].id,client_name='演示子客户',client_short_name='演示子客户',sub_client_code='DEMO-01')
+    db.add(sub)
+    db.flush()
+    rows[3].client_id=None
+    rows[3].sub_client_id=sub.id
+    db.flush()
+    assert set(selected('customer',excluded_customers=f'c:{clients[1].id}'))=={rows[0].id,rows[2].id}
+    assert set(selected('project',excluded_customers=f's:{sub.id}'))=={row.id for row in rows[:3]}
+    both=f'c:{clients[0].id},s:{sub.id}'
+    assert set(selected('either',only_mine=True,excluded_customers=both))=={rows[1].id,rows[2].id}
+    assert {item['value'] for item in customer_options(db,'',both)}==set(both.split(','))
+    assert [item['value'] for item in customer_options(db,'演示 01','')]==[f's:{sub.id}']

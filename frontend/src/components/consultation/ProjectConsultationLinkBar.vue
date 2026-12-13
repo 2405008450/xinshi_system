@@ -71,13 +71,10 @@
       :close-on-click-modal="false"
       @close="resetQuickCreateForm"
     >
+      <template #usage>
+        <p>核对系统带入的客户和项目信息，补齐咨询资料，点击“创建并关联”。系统将新增一张“已确认”的咨询单并关联当前项目，不会重复建项或发送邮件。</p>
+      </template>
       <div class="quick-create-body">
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          title="系统已自动带入当前项目的客户与项目信息；提交后将创建“已确认”状态的咨询单并自动关联当前项目，不会重复建单或发送邮件。"
-        />
         <AppForm
           ref="quickFormRef"
           :model="quickForm"
@@ -231,14 +228,10 @@
       @opened="fetchLinkableConsultations"
       @close="handleSelectDialogClose"
     >
+      <template #usage>
+        <p>仅列出同板块且尚未关联任何项目的咨询，优先展示同一客户的记录。选中一条咨询，核对咨询编号和客户后点击“确认关联”。</p>
+      </template>
       <div class="select-consultation-body">
-        <el-alert
-          type="info"
-          :closable="false"
-          show-icon
-          title="仅展示同板块且尚未关联任何项目的咨询记录，同客户咨询优先排在最前。"
-        />
-
         <div class="select-consultation-toolbar">
           <el-input
             v-model="consultKeyword"

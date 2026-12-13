@@ -196,6 +196,11 @@ export const subscribe = (type, handler) => {
   }
 }
 
+// 手动补查不依赖 WebSocket 推送，也不等待自动刷新的合并窗口。
+export const refreshChatMentions = () => Promise.allSettled(
+  [...(subscribers.get('chat_mentions_refresh') || [])].map(handler => Promise.resolve().then(handler)),
+)
+
 export const closeSocket = () => {
   allowReconnect = false
   clearReconnectTimer()

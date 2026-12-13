@@ -619,6 +619,8 @@ def get_annotation_projects(
     _attach_child_statistics(db, projects)
     attach_customer_progress_summary(db, projects)
     attach_manager_assignment_history(db, projects)
+    from project_client_name_path import attach_client_name_paths
+    attach_client_name_paths(db, projects)
     return projects
 
 

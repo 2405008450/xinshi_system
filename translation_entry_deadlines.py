@@ -42,6 +42,9 @@ def incomplete_entries(node):
     # 字数按末级统计。上级采用固定收费时，其整棵子树免填单价。
     if node["children"]:
         children = [incomplete_entries(child) for child in node["children"]]
+        if node.get('page_split_own'):
+            children.append(incomplete_entries({**node, **node['page_split_own'], 'children':[]}))
+            return any(words for words, _ in children), any(price for _, price in children)
         return (
             any(words for words, _ in children),
             node["pricing_mode"] != "fixed" and any(price for _, price in children),

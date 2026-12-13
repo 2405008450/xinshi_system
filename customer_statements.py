@@ -574,7 +574,10 @@ def summarize_workloads(rows):
 
 def statement_display_rows(node, rows, mode):
     """显示层汇总不改变收费明细；同时展示父子时，汇总行不参与合计。"""
+    from translation_page_split_finance import role
     if mode=='children' or not node['children'] or node.get('direct_pricing') or not rows:return rows
+    if role(node) == 'source':
+        return rows
 
     def descendants(item):
         number=item['order_no']
@@ -591,18 +594,29 @@ def statement_display_rows(node, rows, mode):
                 basis = '\n'.join([basis, '固定收费', *workload_lines(summarize_workloads(group))])
             amounts = [Decimal(row['subtotal']) for row in group if row['subtotal'] is not None]
             result.append({**group[0], 'order_no':item['order_no'], 'project_name':item['project_name'] or '-',
+                           'page_split':item.get('page_split'),
                            'language_pair':item['language_pair'] or '-', 'quantity':None, 'unit_price':None,
                            'pricing_mode':'fixed' if fixed else 'aggregate', 'basis':basis, 'currency':currency,
                            'subtotal':money(sum(amounts)) if amounts else None,
                            'task_ids':list(dict.fromkeys(row['task_id'] for row in group)),
                            'remarks':item.get('customer_explanation') or '', 'counted_in_total':counted})
+            if 'student_name' in group[0]:
+                result[-1]['file_type_secondary'] = '、'.join(dict.fromkeys(
+                    line['file_type_secondary'] for line in group if line.get('file_type_secondary')))
+                result[-1].pop('workload_unit', None)
         return result
 
-    if mode=='parents':return summaries(node,rows,True)
+    if mode=='parents':
+        # 仅合并未拆页的普通订单。拆页两级始终保留原始收费行，不再计入汇总行。
+        separate = [row for row in rows if role(row) in ('source', 'child')]
+        ordinary = [row for row in rows if role(row) not in ('source', 'child')]
+        return summaries(node,ordinary,True) + separate
     def render(item):
         details=descendants(item)
         if not details:return []
         exact=[row for row in details if row['order_no']==item['order_no']]
+        if role(item) == 'source':
+            return details
         # 固定收费订单已是独立结算行，不再额外添加相同金额的汇总。
         result=summaries(item,details,False) if item.get('price_aggregate') else []
         direction_parent=any(row.get('direction_parent_no')==item['order_no'] for row in details)
@@ -627,7 +641,7 @@ def direction_statement_rows(rows, *, include_members=False):
 
     for row in rows:
         parent = row.get('direction_parent_no')
-        if not parent or (row.get('basis') or '').startswith(('订单汇总','总价调整')):
+        if not parent or row.get('page_split') or (row.get('basis') or '').startswith(('订单汇总','总价调整')):
             rendered.append(row)
             continue
         basis = (row.get('basis') or '').split('（每', 1)[0]
@@ -744,6 +758,7 @@ def statement_shared_cell_spans(rows):
 
 
 def build_statement(db,project_id,order_id,month,scope,order_display='children',*,special=False,group_directions=True,first_periods=False):
+    from translation_page_split_finance import role
     if order_display not in ('parents','all','children'):raise HTTPException(422,'请选择有效的订单显示方式')
     project=crud.get_translation_project(db,project_id)
     if not project or project.annotation_migrated_at is not None:raise HTTPException(404,'笔译项目不存在')
@@ -767,12 +782,25 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
         projects=[root for root in projects if payment_method(root)=='special']
     special_settings=settings_by_project(db,[root.id for root in projects]) if special else {}
     finance.attach_monthly_payment_peers(db,projects)
+    from translation_certificate_rates import CLIENT, attach_categories
+    student_statement = (client.client_short_name or '').strip() == CLIENT
+    if student_statement:
+        from sub_client_hierarchy import SubClientHierarchy, ready
+        sub_ids = {root.sub_client_id for root in projects if root.sub_client_id}
+        students = dict(db.query(SubClient.id, SubClient.client_short_name).join(
+            SubClientHierarchy, SubClientHierarchy.sub_client_id == SubClient.id
+        ).filter(SubClient.id.in_(sub_ids), SubClient.parent_client_id == client.id).all()) if sub_ids and ready(db) else {}
     rows=[];pending=[]
     for root in projects:
         crud._attach_project_client_fields(root)
         owners={str(owner.id):owner for owner in [root,*root.sub_orders]}
         owners_by_number={root.order_no: root, **{child.sub_order_no:child for child in root.sub_orders}}
         node=finance.tree(root)['item']
+        if student_statement:
+            attach_categories(db, root, node)
+            student = students.get(root.sub_client_id, '')
+            file_types = list(dict.fromkeys(f.file_type_secondary for f in root.project_file if f.file_type_secondary))
+            root_type = '、'.join(file_types) or root.file_type_secondary or ''
         if special:
             apply_settings(node,special_settings.get(root.id,{}))
         effective_default=finance.order_billing_month(root.order_no) or (business_datetime(root.customer_reception_time).strftime('%Y-%m') if root.customer_reception_time else None)
@@ -785,7 +813,7 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
         line_counts={}
         def append(item,quantity,unit,amount,currency,remark='',basis='',issue=None,unit_size='1',quantity_basis=None):
             line_index=line_counts.get(item['id'],0);line_counts[item['id']]=line_index+1
-            direction_parent=getattr(owners[item['id']], 'word_count_parent_order_no', None)
+            direction_parent=None if role(item) else getattr(owners[item['id']], 'word_count_parent_order_no', None)
             parent=owners_by_number.get(direction_parent)
             parent_name=(root.source_file_name or root.project_name) if parent is root else getattr(parent,'sub_project_name',None)
             parent_quantity=None
@@ -806,9 +834,29 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                 settlement_period_number=item.get('settlement_period_number'),
                 unit_price=str(unit) if unit is not None else None,unit_label='含税' if item.get('special_tax_mode',item.get('effective_billing_tax_mode'))=='incl_tax' else '不含税' if item.get('special_tax_mode',item.get('effective_billing_tax_mode'))=='excl_tax' else label,currency=currency,subtotal=money(amount),
                 remarks=item.get('customer_explanation') or ''))
+            if student_statement:
+                owner = owners[item['id']]
+                category = root_type if owner is root else (
+                    item.get('certificate_category') or owner.file_type_secondary or
+                    (root_type if len(file_types) <= 1 else ''))
+                rows[-1].update(student_name=student, file_type_secondary=category)
+                if quantity_basis or not basis:
+                    metric = quantity_basis[1] if quantity_basis else None
+                    rows[-1]['workload_unit'] = {
+                        'pages':'页', 'documents':'份', 'words':'字数', 'characters_no_spaces':'字数',
+                        'foreign_words':'字数', 'cjk_chars_korean_words':'字数',
+                    }.get(metric, '')
+            if item.get('page_split'):
+                rows[-1]['page_split'] = item['page_split']
             if issue:pending.append(f"{item['order_no']}：{issue}")
         def visit(item,inherited_month):
             current_month=(item.get('first_billing_period') or {}).get('month') if first_periods else item.get('billing_month') or inherited_month
+            if role(item) == 'source' and item['children']:
+                # 折扣、固定收费和调整额只对当前层生效，不与拆页行相互抵消。
+                visit({**item, **item['page_split_own'], 'children':[]}, inherited_month)
+                for child in item['children']:
+                    visit(child, current_month)
+                return
             kind=item.get('special_tax_mode',item.get('effective_billing_tax_mode'))
             if kind not in ('incl_tax','excl_tax'):kind=billing_tax.effective(item,item.get('billing_tax_mode')) or ('incl_tax' if preference['tax_included'] else 'excl_tax')
             label='含税' if kind=='incl_tax' else '不含税'
@@ -847,6 +895,8 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
                     quantity=fee['quantity']
                     amount=Decimal(str(unit))*Decimal(quantity) if unit is not None and quantity is not None else None
                     append({**item,'language_pair':fee['label']},quantity,unit,amount,fee['currency'],item.get('explanation',''),fee['label']+' · '+('页' if fee['unit']=='pages' else '份'),'整理／排版单价或数量待补' if amount is None else None)
+                    if student_statement:
+                        rows[-1]['workload_unit'] = '页' if fee['unit']=='pages' else '份'
             manual=item.get('effective_total_adjustment') or {}
             if kind in manual and current_month==month:
                 currency=manual['currency']
@@ -882,6 +932,8 @@ def build_statement(db,project_id,order_id,month,scope,order_display='children',
     result=dict(company=company,title='对账单',client_name=client.client_name or client.client_short_name,client_code=client.client_code,
         month=month,issue_date=business_now().date().isoformat(),scope=scope,order_display=order_display,tax_included=preference['tax_included'],rows=rows,totals={key:money(value) for key,value in sums.items()},pending=pending,
         private_settings_available=private_settings,settings={},stamp_image=None,logo_image=statement_branding.read(db,COMPANY_KEYS[company])['logo_image'])
+    if student_statement:
+        result.update(student_statement=True, client_short_name=CLIENT)
     if scope=='project' and project.sub_client and project.settlement_party=='sub_client':
         result.update(sub_client_name=project.sub_client.client_name,sub_client_code=project.sub_client.sub_client_code)
     if private_settings:
@@ -948,7 +1000,7 @@ def statement_unit_amount(row, mixed_tax=False,decimals=3):
 
 
 def write_excel_sheet(sheet,data):
-    from statement_row_presentation import workload_heading,workload_text,received_date_text
+    from statement_row_presentation import workload_heading,workload_text,received_date_text,project_name_text
     from statement_presentation import billing_label,field_visible
     from openpyxl.styles import Font, Alignment, Border, Side
     from openpyxl.drawing.image import Image as ExcelImage
@@ -963,7 +1015,8 @@ def write_excel_sheet(sheet,data):
     mixed_tax = field_visible(data,'tax_label') and '按项目' in tax_label(data)
     show_sub=data.get('sub_client_display')=='column'
     offset = int(has_customer_order) + int(has_origin) + 1
-    column_count = 6 + int(show_unit) + offset + int(show_sub)
+    student = data.get('student_statement', False)
+    column_count = 6 + int(show_unit) + offset + int(show_sub) + (2 if student else 0)
     last_col = get_column_letter(column_count)
     amount_column = column_count - 1 - int(show_sub)
     sheet.sheet_view.showGridLines=False
@@ -986,6 +1039,8 @@ def write_excel_sheet(sheet,data):
     if data.get('module')=='annotation':headings[1]='需求日期'
     if data.get('module')=='recruitment':headings[1:3]=['需求日期','职位名称']
     headings[4]=workload_heading(data)
+    if student:
+        headings[2:3]=['学生姓名','项目名称','文件类型']
     headings.extend(['单价','小计'] if show_unit else ['固定价格'])
     if data.get('statement_number') and field_visible(data,'statement_number'):
         sheet.merge_cells(f'A4:{last_col}4')
@@ -997,7 +1052,9 @@ def write_excel_sheet(sheet,data):
         workload=workload_text(row,data)
         unit=statement_unit_amount(row,mixed_tax,unit_decimals)
         fixed = is_fixed_statement_row(row)
-        values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[row_number,received_date_text(row),row['project_name'],row['language_pair'],workload]
+        values=([row.get('origin_client_name') or data['client_name']] if has_origin else [])+([row.get('customer_order_no','')] if has_customer_order else [])+[row_number,received_date_text(row),project_name_text(row),row['language_pair'],workload]
+        if student:
+            values[offset+1:offset+2]=[row.get('student_name',''),project_name_text(row),row.get('file_type_secondary','')]
         if show_unit:
             values.append(None if fixed or row.get('direction_parent_summary') else unit)
         values.append(statement_amount(row,mixed_tax,subtotal_decimals))
@@ -1006,6 +1063,8 @@ def write_excel_sheet(sheet,data):
         sheet.append(['-' if value=='-' else _safe_text(value) for value in values])
         date_lines=received_date_text(row).count('\n')+len(row.get('received_date_reason',''))//12
         sheet.row_dimensions[sheet.max_row].height = max(46,16*(date_lines+1),16*(workload.count('\n')+1+len(workload)//24))
+        if row.get('page_split'):
+            sheet.row_dimensions[sheet.max_row].height = max(sheet.row_dimensions[sheet.max_row].height, 16*(3+len(project_name_text(row))//14))
         if row.get('direction_count'):
             sheet.row_dimensions[sheet.max_row].height = max(46,16*(1+len(row['language_pair'])//14))
     total_row=sheet.max_row+1;sheet.merge_cells(start_row=total_row,start_column=1,end_row=total_row,end_column=3)
@@ -1021,7 +1080,7 @@ def write_excel_sheet(sheet,data):
             if cell.row==3:cell.font=Font(name='微软雅黑',size=10)
             if cell.row>=5:cell.border=border;cell.font=Font(name='微软雅黑',size=10,bold=cell.row in (5,total_row))
     for start,end in statement_shared_cell_spans(data['rows']):
-        for column in (1+offset,2+offset,4+offset):
+        for column in ([offset+i for i in (1,2,3,4,6)] if student else (1+offset,2+offset,4+offset)):
             sheet.merge_cells(start_row=start+6,start_column=column,end_row=end+6,end_column=column)
     sheet['A3'].alignment=Alignment(horizontal='left',vertical='center',wrap_text=True)
     sheet.cell(3,5+offset).alignment=Alignment(horizontal='right',vertical='center',wrap_text=True)
@@ -1056,6 +1115,8 @@ def write_excel_sheet(sheet,data):
         image=ExcelImage(BytesIO(base64.b64decode(data['stamp_image'].split(',',1)[1])));image.width=image.height=130
         sheet.add_image(image,f'D{max(5,total_row-1)}')
     widths = [8,24,35.7,17.6,29.7] + ([30] if show_unit else []) + [22] + ([24] if show_sub else []) + [34]
+    if student:
+        widths[2:3]=[16,35.7,22]
     for index,width in enumerate(([24] if has_origin else [])+([24] if has_customer_order else [])+widths,1):sheet.column_dimensions[get_column_letter(index)].width=width
     sheet.sheet_properties.pageSetUpPr.fitToPage=True;sheet.page_setup.orientation='landscape';sheet.page_setup.paperSize=sheet.PAPERSIZE_A4
     sheet.page_setup.fitToWidth=1;sheet.page_setup.fitToHeight=0;sheet.print_title_rows='1:5';sheet.print_options.horizontalCentered=True

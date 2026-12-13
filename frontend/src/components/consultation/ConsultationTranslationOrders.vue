@@ -7,7 +7,7 @@
       <el-tab-pane label="新增（临时）母子订单" name="folder" />
     </el-tabs>
     <FolderExtractionOptions v-model="form.fileExtractionMode" v-model:count-options="fileCountOptions" :single="form.mode==='single'" :disabled="converted" />
-    <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>先选择 A 完整提取或 B 仅提取页数，再读取根路径；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
+    <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>先选择 A 完整提取或 B 提取份数和页数，再读取根路径；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
     <el-row :gutter="16">
       <el-col :xs="24" :md="12">
         <el-form-item label="原文路径">

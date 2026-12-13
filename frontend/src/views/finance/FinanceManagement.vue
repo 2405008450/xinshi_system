@@ -161,6 +161,7 @@
 
     <DraggableFormDialog
       v-model="dialogVisible"
+      help-scope="module"
       :title="isEdit ? '编辑财务记录' : '新增财务记录'"
       width="920px"
       @close="onDialogClose"

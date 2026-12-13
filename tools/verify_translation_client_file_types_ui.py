@@ -12,7 +12,7 @@ CLIENT = '凯琛留学教育'
 ORDER = 'TP-261213-999'
 FOLDER = Path(__file__).resolve().parents[1] / 'tmp' / 'second-level-clients'
 TYPES = [
-    '发票', '成绩单', '身份证', '户口本', '获奖证书', '营业执照', '出生证明', '银行流水',
+    '发票', '成绩单', '身份证', '户口簿', '获奖证书', '营业执照', '出生证', '银行流水',
     '毕业证/学位证', '结婚证/离婚证', '其余各类证明文件',
 ]
 
@@ -47,6 +47,12 @@ def verify(browser):
             requests.append((request.method, payload['file_type'], payload['file_type_secondary']))
             stored.update({**payload, 'id': 'f1'})
             data = stored
+        elif path == '/api/document-word-count/upload':
+            assert b'name="certificate"' in request.post_data_buffer
+            data={'job_id':'test'}
+        elif path == '/api/document-word-count/jobs/test':
+            data={'status':'completed','files':[{'name':'申请材料.docx','status':'counted','words':120,'pages':2,
+                  'certificate':{'category':'发票','documents':2,'review':True}}]}
         elif path == '/api/projects/languages':
             data = [
                 {'id': 'zh', 'code': 'zh-CN', 'label': '中文（简体）', 'aliases': ['中文']},
@@ -127,6 +133,11 @@ def verify(browser):
     contact.locator('input').press('Tab')
     expect(editor.locator('.project-contact-fields:visible .el-form-item__error')).to_have_count(0)
     expect(first.locator('.el-select')).to_contain_text('证件类')
+    page.evaluate("window.xinshiDesktop={inspectSingleTranslationSource:async()=>({name:'申请材料.docx',bytes:new Uint8Array([1])})}")
+    editor.get_by_role('button',name='提取文件名与工作量',exact=True).click()
+    expect(second).to_contain_text('发票')
+    expect(second).to_contain_text('需人工核实')
+    assert page.evaluate('window.vm.$.setupState.form.wordCountMatrix.company.documents') == 2
     first.evaluate('el => el.scrollIntoView({block:"center"})')
     assert contact.bounding_box()['x'] < first.bounding_box()['x'] < second.bounding_box()['x']
     second.locator('.el-select').click()

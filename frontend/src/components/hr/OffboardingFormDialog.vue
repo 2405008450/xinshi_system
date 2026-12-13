@@ -8,23 +8,13 @@
     @update:model-value="$emit('update:modelValue', $event)"
     @close="resetForm"
   >
+    <template #usage>
+      <p v-if="mode === 'self'">选择直属主管并填写离职原因，点击“提交离职申请”。直属主管审批后，由行政或人事终审并开启离职交接清单。</p>
+      <p v-else>选择离职员工并核对所填资料，点击“确认发起并生成交接单”。系统将生成交接清单并通知相关责任人。</p>
+    </template>
     <AppForm ref="formRef" :model="form" :rules="rules" label-width="125px" class="offboarding-form">
-      <el-alert
-        v-if="mode === 'self'"
-        type="info"
-        :closable="false"
-        show-icon
-        style="margin-bottom: 16px"
-        title="提交后将先流转至您选择的直属主管审批，再由行政/人事终审并开启离职交接清单。"
-      />
-      <el-alert
-        v-else
-        type="info"
-        :closable="false"
-        show-icon
-        style="margin-bottom: 16px"
-        title="行政直接发起将跳过审批直接进入「交接办理中」，系统将自动生成交接清单并通知相关责任人。"
-      />
+      <el-alert v-if="mode === 'hr'" type="warning" :closable="false" show-icon style="margin-bottom: 16px"
+        title="行政直接发起将跳过审批，直接进入“交接办理中”。" />
 
       <el-row :gutter="18">
         <el-col :xs="24" :sm="12">

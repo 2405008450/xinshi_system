@@ -1,6 +1,8 @@
 <template>
   <DraggableFormDialog v-model="visible" title="开拓日志导入预览" width="min(1100px, calc(100vw - 32px))" top="5vh" class="development-import-preview">
-    <el-alert title="本窗口只读取并比对 Excel，不会向数据库追加或修改记录。" type="info" :closable="false" />
+    <template #usage>
+      <p>选择 .xlsx 格式的资源开拓统筹表，点击“生成预览”核对比对结果。本窗口只读取并比对 Excel，不会向数据库追加或修改记录。</p>
+    </template>
     <div class="development-import-controls">
       <input type="file" accept=".xlsx" aria-label="选择资源开拓统筹表" @change="selectFile" />
       <el-button type="primary" :loading="loading" :disabled="!file" @click="preview">生成预览</el-button>

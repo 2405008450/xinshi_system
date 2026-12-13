@@ -450,6 +450,7 @@ class InterpretationProjectListResponse(BaseModel):
     manager_contact: Optional[str] = None
     sub_client_contact: Optional[str] = None
     parent_client_short_name: Optional[str] = None
+    client_name_path: list[str] = Field(default_factory=list)
     sub_client_name: Optional[str] = None
     sub_client_short_name: Optional[str] = None
     language_directions_display: Optional[str] = None

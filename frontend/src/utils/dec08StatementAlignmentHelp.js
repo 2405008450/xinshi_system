@@ -3,13 +3,27 @@ import {financeManagerShot} from './dec08LateHelp.js'
 const shot=(name,caption)=>({src:`/help/20261208/aligned-${name}.png`,alt:caption,caption:`${caption}（真实组件、演示数据，点击放大）`})
 const modules=['annotation','recruitment','interpretation'],names=['标注','招聘','口译']
 const three=(suffix,title)=>modules.map((module,index)=>shot(`${module}-${suffix}`,`${names[index]}${title}`))
+const example=(name,alt)=>({src:'/help/20261213/'+name+'.png',alt,caption:alt+'（演示数据，点击放大）'})
 export const dec08StatementAlignmentHelp=[
+ {id:'translation-student-statement',group:'对账单',title:'凯琛留学教育的学生姓名、文件类型与工作量',steps:[
+  '在笔译项目中先选择一级子客户，再选择或登记二级子客户。生成对账单时，学生姓名取二级子客户简称。只登记到一级时此列留空。',
+  '在笔译财务的对账单窗口预览，项目名称左侧是学生姓名，右侧是文件类型。文件类型来自对应订单的文件二级类型。发现分类错误时，先核对项目文件和子订单分类，再重新生成。',
+  '点击“放大／直接编辑”，在工作量列填写数量并选择页、份或字数。也可在逐行编辑中修改工作量单位。修改单位后请核对单价、计价数量和小计。固定收费行仍按固定价格处理。',
+  '保存后核对预览、Excel 和 PDF。只在对账单中修改单位不会更改源项目的工作量。以前保存的历史版本保留原内容。',
+ ],images:[example('student-preview','学生姓名、项目名称与文件类型的列顺序'),example('student-edit','直接编辑工作量数量和单位')]},
+ {id:'finance-page-split-guide',group:'计价与付款',title:'拆页后怎样核对原单与子单金额',steps:[
+  '在工作量统计中拆页后，按订单号旁的页码标记区分原单剩余页和已拆出的子单。原单的计价框只填写剩余页对应的收费。',
+  '登记付款、匹配订单和开票时，核对原单及各拆页子单的金额。上级汇总已经包含拆页金额，不要把汇总额再填入原单。对账单保留拆页信息，便于逐项核对。',
+ ],images:[example('translation-page-05-partial','核对原单剩余页与已拆出的子订单号')]},
+
  {id:'revenue-collapsed-demand-sections',group:'营收统计',title:'排名、税价与两组饼图默认折叠，展开才加载',paragraphs:[
   '营收统计首次只展示顶部概览。“客户营收排名／周期趋势与客户跟踪”和“含税/不含税”区域默认折叠，展开对应区域时再请求明细。概览所需的金额仍正常计算。',
   '新老客户比例、订单数量分布两个饼图放在营收排名区域下；含税、不含税项目金额分布两个饼图放在税价区域下。两组饼图各自默认折叠，点击组标题才加载和绘制。',
+  '展开含税/不含税，客均金额按各自已登记金额合计除以有金额的去重客户数。部分待补只计算已知金额，未关联客户和未登记金额不计入。展开客均金额饼图，点击低于、等于或高于客均金额的扇区查看客户及对应订单。',
+  '点击订单数量分布饼图的扇区或图例，在客户明细的订单数右侧查看金额。金额沿用当前币种和客户营收统计口径，汇总页显示折算后的人民币金额。订单数包含待补订单。',
   '同一筛选条件下再次展开已加载区域直接复用结果；重新查询、改变周期或筛选后，已折叠区域不加载，下一次展开按新条件查询。新请求取消旧请求，旧响应不会覆盖新结果。',
   '点击本期营收金额打开客户的本期订单明细：有序号，默认只展示母订单，子订单数量按钮可逐级展开，重新打开恢复折叠。',
- ],images:[shot('revenue-sections-collapsed','营收概览及两个默认折叠区域'),shot('revenue-sections-customer-charts','营收排名下的新老客户和订单数量饼图'),shot('revenue-sections-amount-charts','税价区域下的含税和不含税金额分布饼图')]},
+ ],images:[example('order-detail','订单数右侧的客户金额'),example('customer-average','展开客均金额饼图查看分组'),shot('revenue-sections-collapsed','营收概览及两个默认折叠区域'),shot('revenue-sections-customer-charts','营收排名下的新老客户和订单数量饼图'),shot('revenue-sections-amount-charts','税价区域下的含税和不含税金额分布饼图')]},
 
  {id:'statement-aligned-board-controls',group:'对账单',title:'口译、标注、招聘：整单编辑、画布和单内项目管理',paragraphs:[
   '进入客户项目区域，生成的新对账单在主展示区显示。点击“放大 / 直接编辑”修改整份单据；单内修改保留前后历史，不回写源项目单价及项目金额。修改日期必须填写调整事由。',

@@ -291,6 +291,8 @@ def get_interpretation_projects(
     attach_schedule_groups(db, projects)
     attach_client_selection(db, projects)
     attach_lifecycle(db,projects)
+    from project_client_name_path import attach_client_name_paths
+    attach_client_name_paths(db, projects)
     return projects
 
 

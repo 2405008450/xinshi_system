@@ -1,17 +1,24 @@
-// Dialog help is scoped by task, never by its resized pixel width or the parent route.
-export function resolveDialogHelpScope({scope='auto',title='',classes='',tabs=[],fields=[]}={}){
-  if(scope==='none'||scope==='local'||scope==='module')return scope
-  if(/恢复自动统计|调整主负责人|交接主负责人|修改|删除|记录|历史|选择|确认|预览|导入|导出|同步|截图|密码|权限|筛选|设置|配置/.test(title))return 'local'
-  if(/client-form-dialog|sub-client-editor-dialog|annotation-editor-dialog|consultation-form-dialog|translation-project-dialog|recruitment-project-dialog/.test(classes))return 'module'
-  if(/客户管理[·\s／/]*编辑窗口|^(?:新增|编辑)(?:(?:笔译|口译|标注|招聘)?项目(?:详情)?|客户|子客户|咨询|人才)(?:[·\s•（(]|$)/.test(title))return 'module'
-  return tabs.length>=3||fields.length>=12?'module':'local'
+// Only full module forms retain the module guide. A large set of fields or tabs
+// (for example a sub-order editor) is still a single operation.
+const moduleForms = new Set([
+  'client-form-dialog', 'sub-client-editor-dialog', 'consultation-dialog',
+  'project-editor-dialog', 'interpretation-editor-dialog', 'annotation-editor-dialog',
+  'recruitment-editor', 'project-suborder-manager-dialog',
+])
+
+export function resolveDialogHelpScope({scope='auto',title='',classes=''}={}){
+  if(scope==='none' || /帮助|使用说明/.test(title)) return 'none'
+  if(scope==='local'||scope==='module') return scope
+  if(String(classes).split(/\s+/).some(name=>moduleForms.has(name))) return 'module'
+  if(/^(?:客户管理[·\s／/]*编辑窗口|(?:新增|编辑)(?:(?:笔译|口译|标注|招聘)?项目(?:详情)?|客户|子客户|咨询|人才))$/.test(title)) return 'module'
+  return 'local'
 }
 
-export function dialogUsageContent({title='',fields=[],buttons=[]}={}){
+export function dialogUsageContent({title='',fields=[],buttons=[],tabs=[]}={}){
   const fieldNames=fields.map(field=>typeof field==='string'?field:field.label)
   const required=fields.filter(field=>field.required).map(field=>field.label)
   const text=String(title).split(' · ')[0]
-  let purpose=`在本窗口完成「${text||'当前操作'}」。`
+  let purpose=''
   let steps=[]
   if(/恢复自动统计/.test(title)){
     purpose='撤销当前客户或子客户人工指定的主负责人，恢复由系统按项目数量判断。'
@@ -33,9 +40,16 @@ export function dialogUsageContent({title='',fields=[],buttons=[]}={}){
   }else if(/同步/.test(title)){
     steps=['核对本窗口标明的来源、目标及差异，选择本次需要同步的内容。','按本窗口的同步方向执行；如出现确认提示，核对后再确认。']
   }
-  if(!steps.length)steps=[fieldNames.length?`填写或选择本窗口的${fieldNames.slice(0,6).join('、')}。`:'按本窗口提供的选项完成选择或填写。']
-  if(required.length&&!/恢复自动统计|调整主负责人|交接主负责人/.test(title))steps.push(`必填项：${required.join('、')}；有校验错误时按字段提示修正。`)
-  const actions=buttons.filter(label=>!/帮助|使用说明|最大化|最小化|还原|拖动|窗口|展开|折叠/.test(label))
-  if(!/恢复自动统计|调整主负责人|交接主负责人/.test(title)&&actions.length)steps.push(`本窗口操作：${[...new Set(actions)].slice(0,8).join('、')}，按按钮名称执行对应操作。`)
+  if(!purpose){
+    if(tabs.length>1) steps.push(`按需要切换到“${tabs.slice(0,6).join('”“')}”页签。`)
+    if(required.length) steps.push(`请先填写必填项：${required.join('、')}。`)
+    const otherFields=fieldNames.filter(name=>!required.includes(name))
+    if(otherFields.length) steps.push(`核对并按需填写${otherFields.slice(0,6).join('、')}。`)
+    const actions=[...new Set(buttons.filter(label=>!/帮助|使用说明|最大化|最小化|还原|拖动|窗口|展开|折叠|收起/.test(label)))]
+    if(actions.some(label=>!['取消','关闭','返回'].includes(label))){
+      steps.push(`核对后，可按需选择${actions.slice(0,6).join('、')}。`)
+    }
+    if(!steps.length) steps.push(`查看${text||'当前窗口'}的内容，完成后点击右上角的关闭按钮。`)
+  }
   return {title:text||'当前窗口',purpose,steps}
 }

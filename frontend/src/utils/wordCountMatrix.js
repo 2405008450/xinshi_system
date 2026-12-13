@@ -136,12 +136,13 @@ export function sumWordCountValues(items = []) {
 
 
 export const FILE_WORD_COUNT_METRICS = WORD_COUNT_METRICS.filter(item =>
-  ['words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words', 'pages'].includes(item.key))
+  ['words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words', 'documents', 'pages'].includes(item.key))
 
-export function applyFileWordCountValue(values, _dimension, metric, value) {
+export function applyFileWordCountValue(values, _dimension, metric, value, documents) {
   if (!FILE_WORD_COUNT_METRICS.some(item => item.key === metric) || !Number.isSafeInteger(value) || value < 0) return normalizeWordCountValues(values)
   const next = normalizeWordCountValues(values)
-  // 字数、页数和其他计量项可同时登记，文件回填只修改选中的口径。
+  // 附带的份数只补空值。主动选择“份数”时按选中的口径回填。
   next[metric] = value
+  if (next.documents === null && Number.isSafeInteger(documents) && documents > 0) next.documents = documents
   return next
 }

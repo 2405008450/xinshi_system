@@ -9,6 +9,19 @@
         </el-alert>
         <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" />
         <AppForm v-if="ready" ref="form" :model="draft" :disabled="!canWrite||saving||loading" label-position="top">
+          <section v-if="draft.catalog" class="certificate-prices" data-dialog-field-search-label="证件翻译单价">
+            <strong>证件翻译单价 · 人民币含税</strong>
+            <p>{{ draft.catalog.directions.join('、') }}</p>
+            <p>三个方向同价，按我司原文统计。字指字符数（不计空格）。银行流水需在订单中选择版本。修改后供订单选用，已保存金额保持不变。</p>
+            <div v-for="(rule,index) in draft.catalog.items" :key="rule.key" class="certificate-rule">
+              <el-form-item :label="rule.category + (rule.variant ? ' · ' + rule.variant : '')"
+                :prop="'catalog.items.'+index+'.amount'" :rules="canWrite?[{required:true,message:'请填写含税单价',trigger:'change'}]:[]">
+                <el-input-number v-if="canWrite" v-model="rule.amount" :aria-label="rule.key+'含税单价'" :min="0" :precision="4" :controls="false" />
+                <ReadonlyField v-else source="auto" :model-value="rule.amount" />
+                <span>元/{{ certificateUnit(rule) }}</span>
+              </el-form-item>
+            </div>
+          </section>
           <CustomerTranslationPriceEditor v-model="draft.prices" reference-mode :readonly="!canWrite" :disabled="saving" />
         </AppForm>
         <el-collapse v-model="expandedSections">
@@ -38,6 +51,8 @@
   </div>
 </template>
 <script setup>
+import ReadonlyField from './ReadonlyField.vue'
+import {certificateUnit} from '@/utils/certificatePricing'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 const listPageSize = ref(10)
@@ -59,12 +74,16 @@ const visible=ref(false),loading=ref(false),saving=ref(false),ready=ref(false),d
 const loadError=ref(''),saveError=ref(''),historyError=ref(''),historyLoading=ref(false)
 const historyTotal=ref(null),historyPage=ref(1),expandedSections=ref([])
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
-let version='',original='[]',client='',sequence=0
+let version='',original='[[],null]',client='',sequence=0
 let rateRequest, historyRequest
-const signature=()=>JSON.stringify(draft.value.prices.map(ratePayload))
-function apply(data){version=data.version;ready.value=data.ready;draft.value.prices=data.items.map(row=>({...newCustomerRate(row.languagePair),...row,taxPrices:taxPriceForm(row.taxPrices),amount:Number(row.amount),unitSize:Number(row.unitSize)}));original=signature()}
+const certificateAmounts=()=>draft.value.catalog ? Object.fromEntries(draft.value.catalog.items.map(row=>[row.key,row.amount])) : undefined
+const signature=()=>JSON.stringify([draft.value.prices.map(ratePayload),certificateAmounts()])
+function apply(data){
+  draft.value.catalog=data.certificateRates ? {...data.certificateRates,items:data.certificateRates.items.map(row=>({...row,amount:Number(row.amount)}))} : null
+  version=data.version;ready.value=data.ready;draft.value.prices=data.items.map(row=>({...newCustomerRate(row.languagePair),...row,taxPrices:taxPriceForm(row.taxPrices),amount:Number(row.amount),unitSize:Number(row.unitSize)}));original=signature()}
 function applyHistory(data){history.value=data.items||[];historyTotal.value=data.total??history.value.length}
 const historyActions = {
+  certificate_entry: '证件翻译含税单价调整',
   manual_entry: '人工登记',
   manual_project_sync: '从项目人工同步参考价',
   automatic_project_sync: '项目单价自动同步客户资料',
@@ -134,7 +153,13 @@ function open() {
   void loadRates()
 }
 async function close(done){if(saving.value)return;if(signature()!==original&&props.canWrite){try{await ElMessageBox.confirm('参考价有未保存修改，确定放弃？','关闭参考价',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'})}catch{return}}if(typeof done==='function')done();else visible.value=false}
-async function save(){if(!props.canWrite||!ready.value||saving.value||!await form.value?.validate().catch(()=>false))return;const target=client,current=sequence;saving.value=true;saveError.value='';try{const data=await saveCustomerTranslationRates(target,{version,items:draft.value.prices.map(ratePayload)},{params:{sub_client_id:props.subClientId||undefined}});if(current!==sequence)return;apply(data);historyPage.value=1;historyTotal.value=null;window.dispatchEvent(new CustomEvent('translation-finance-changed',{detail:{clientId:String(target),fromCustomer:true}}));notifyInvoiceParties({kind:'translation-finance',clientId:String(target),subClientId:props.subClientId});emit('saved');ElMessage.success('已保存客户参考价，并同步至匹配的订单');void loadHistory()}catch(e){if(current===sequence)saveError.value=getLocalizedErrorMessage(e,'保存参考价失败')}finally{saving.value=false}}
+function savePayload(){
+  const items=draft.value.prices.map(ratePayload)
+  if(!draft.value.catalog)return {version,items}
+  const only=JSON.stringify(items)===JSON.stringify(JSON.parse(original)[0])
+  return {version,items:only?[]:items,certificate_only:only,certificate_amounts:certificateAmounts()}
+}
+async function save(){if(!props.canWrite||!ready.value||saving.value||!await form.value?.validate().catch(()=>false))return;const target=client,current=sequence;saving.value=true;saveError.value='';try{const data=await saveCustomerTranslationRates(target,savePayload(),{params:{sub_client_id:props.subClientId||undefined}});if(current!==sequence)return;apply(data);historyPage.value=1;historyTotal.value=null;window.dispatchEvent(new CustomEvent('translation-finance-changed',{detail:{clientId:String(target),fromCustomer:true}}));notifyInvoiceParties({kind:'translation-finance',clientId:String(target),subClientId:props.subClientId});emit('saved');ElMessage.success(draft.value.catalog?'客户单价已保存':'已保存客户参考价，并同步至匹配的订单');void loadHistory()}catch(e){if(current===sequence)saveError.value=getLocalizedErrorMessage(e,'保存参考价失败')}finally{saving.value=false}}
 function resetDialog() {
   sequence++
   rateRequest?.abort()
@@ -142,8 +167,8 @@ function resetDialog() {
   loading.value = false
   historyLoading.value = false
   ready.value = false
-  draft.value.prices = []
-  original = '[]'
+  draft.value = {prices:[]}
+  original = '[[],null]'
   version = ''
   loadError.value = saveError.value = historyError.value = ''
   history.value = []
@@ -169,6 +194,15 @@ onMounted(()=>{
   if(props.openOnMount)void open()
 })
 </script>
+<style scoped>
+.certificate-prices{margin-bottom:18px;border-bottom:1px solid var(--el-border-color);padding-bottom:12px}
+.certificate-prices p{font-size:13px;line-height:1.6;color:var(--el-text-color-regular)}
+.certificate-rule :deep(.el-form-item){display:grid;grid-template-columns: minmax(150px,1fr) 1fr;align-items:center;margin-bottom:14px}
+.certificate-rule :deep(.el-form-item__label){margin:0}
+.certificate-rule :deep(.el-form-item__content){gap:8px}
+.certificate-rule :deep(.el-input-number),.certificate-rule :deep(.readonly-field){max-width:130px}
+@media(max-width:600px){.certificate-rule :deep(.el-form-item){display:block}}
+</style>
 <style scoped>
 .reference-rate-history { min-height: 36px; }
 .customer-reference-rates>small,.rate-sync-help{color:#64748b;font-size:12px}.customer-reference-rates>small{margin-left:8px}:global(.customer-reference-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.customer-reference-dialog .el-dialog__body){flex:1;min-height:0;overflow-y:auto}:global(.customer-reference-dialog .el-dialog__header),:global(.customer-reference-dialog .el-dialog__footer){flex-shrink:0}:global(.customer-reference-dialog .el-dialog__footer){border-top:1px solid #dbe3ec;background:#f8fafc}

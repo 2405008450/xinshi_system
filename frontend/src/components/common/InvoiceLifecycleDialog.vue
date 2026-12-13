@@ -1,6 +1,7 @@
 <template>
  <DraggableFormDialog model-value append-to-body width="min(1000px,calc(100vw - 32px))" top="5vh" class="invoice-lifecycle-dialog" :title="'发票流程 · '+(row.label||'')" @update:model-value="emit('close')">
   <p>{{invoiceStatusLabel(invoice.invoice_status)}} · 客户：{{row.customerName}}</p>
+  <FinancePageSplitHint :row="row" />
   <el-tabs v-model="tab"><el-tab-pane label="流程与开票记录" name="events"/><el-tab-pane label="发票存储框" name="files"/></el-tabs>
   <div v-if="tab==='events'"><p>开票需求记录（{{events.filter(event=>event.kind==='issue_requested').length}}次）</p>
    <el-timeline><el-timeline-item v-for="event in events" :key="event.id" :timestamp="formatBusinessDateTime(event.at||event.created_at)"><strong>{{eventLabel(event.kind)}}{{event.status?' · '+invoiceStatusLabel(event.status):''}}</strong> · {{event.name||event.sender||'未记录'}}<p v-if="event.request_number">{{event.request_number}}</p><el-button v-if="event.request_id" link @click="openRequest(event)">查看需求与回执</el-button><ScreenshotText v-if="event.proofs" :text="event.proofs"/></el-timeline-item></el-timeline>
@@ -18,6 +19,7 @@
  <BusinessInvoiceRequestDialog v-if="issueId&&module!=='translation'" model-value :module="module" :request-id="issueId" @update:model-value="issueId=''"/>
 </template>
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import {computed,defineAsyncComponent,ref} from 'vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import ReadonlyField from './ReadonlyField.vue'

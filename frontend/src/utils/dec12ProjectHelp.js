@@ -47,23 +47,23 @@ export const pathPreviewHelp={id:'translation-path-preview-remove-clear',group:'
 ],images:[shot('path-preview-unc-delete.png','服务器路径预览：逐行删除并同步层级统计'),shot('path-preview-local-clear.png','本地路径预览：清空提取内容并保留根路径')]}
 
 export const singleSourceHelp={id:'translation-single-source-modes',group:'登记与文件提取',title:'新增母订单的原文路径与 A、B 提取方式',steps:[
-  '在笔译「新增母订单」或新咨询笔译「新增（临时）母订单」选择提取内容。A 提取文件名、页数和字数，B 只提取文件名和页数，不统计字数，也不运行 OCR。Excel 和 ET 的页数指可见工作表数。',
+  '在笔译「新增母订单」或新咨询笔译「新增（临时）母订单」选择提取内容。A 提取文件名、份数、页数和字数，B 只提取文件名、份数和页数，不统计字数，也不运行 OCR。每个成功提取的文件计 1 份。Excel 和 ET 的页数指可见工作表数，多个工作表仍计 1 份。',
   '填写原文路径后点击「提取文件名与工作量」。UNC 共享路径由服务器按权限直接读取，不用再输入路径。服务器必须能访问对应共享目录。',
   '本机盘符路径会直接打开系统选择窗口。首次请选中对应文件或文件夹，尤其要核对不同目录中的同名文件。支持复用授权的浏览器在当前表单、同一路径且授权仍有效时可再次读取，无需重选。更换路径或关闭窗口后需重新授权。',
   '指向文件夹时只处理一个文件。如果有多个文件或子文件夹，请到「新增母子订单」处理。新咨询中请使用「新增（临时）母子订单」。',
   '识别成功后，含扩展名的文件名会立即填入必填的「项目名称」。统计完成只更新我司统计，不覆盖等待期间手改的名称。改选 B 后重新提取，上次自动填入且未改动的字数会清除，手工修改的数值保留。',
-],images:[shot('translation-single-pages.png','选择 B 后的项目名称与页数回填'),shot('translation-single-multiple.png','目录有多个文件时的提示')]}
+],images:[shot('translation-single-pages.png','选择 B 后的项目名称、份数与页数回填'),shot('translation-single-multiple.png','目录有多个文件时的提示')]}
 
 export const batchChildOrderHelp = {
   id: 'translation-existing-folder-import', group: '登记与文件提取', title: '编辑项目时如何选择批量新增子订单或小量新增？',
   steps: [
     '只有母订单、还没有子订单时，可在“编辑项目详情”中选择“批量新增子订单”。如果只需要逐单补录，或项目已有子订单，请到“补充子订单”中点击“小量新增”。',
-    '批量新增时，点击“读取路径”，选择本地文件夹或 UNC 共享目录。A 提取文件夹名、文件名、页数和字数。B 只提取文件夹名、文件名和页数，跳过正文和 OCR。切换模式后，请等待统计完成。',
+    '批量新增时，点击“读取路径”，选择本地文件夹或 UNC 共享目录。A 提取文件夹名、文件名、份数、页数和字数。B 只提取文件夹名、文件名、份数和页数，跳过正文和 OCR。每个成功提取的文件计 1 份，文件夹不另计。切换模式后，请等待统计完成。',
     '核对根路径、目录层级和逐文件统计，移除不需要的行。点击“按目录导入”会立即保存子订单，用根文件夹名和路径更新母订单。若原母订单代表一份文件，请确认该文件也在导入清单内。',
     '导入后自动打开“查看全部子订单”。在工作量统计区切换口径，核对每个文件的我司统计，补填未能自动取得的数值。本次编辑期间，“补充子订单”不重复列出这批文件。关闭母订单编辑窗口不会撤销已确认的导入。',
     '已有子订单时，可在“子订单管理”中点击“读取路径”，选择本地文件夹或按文件夹层级导入 UNC 目录。同样可选 A 或 B，A 还可勾选计入 Excel 隐藏内容和备注、页眉页脚等。只提供文件名清单时无法提取工作量。',
     '按相对路径核对每份文件。若有文件未取得统计，可选“返回检查”，也可选“仍然导入”后手动补填。已经导入的订单可直接补填工作量，无须重复导入。',
-    '在“补充子订单”中点击“小量新增”，每次填写一份文件。笔译新增、编辑窗口内请在“基础信息”中填写文件名称、翻译方向和工作量。“分配与预估”和“进度跟踪”标有“暂停使用”。',
+    '在“补充子订单”中点击“小量新增”，每次填写一份文件。窗口顶部的“使用说明”默认收起，点击可查看 A/B 提取选项和编号规则。请在“基础信息”中填写文件名称、翻译方向和工作量。“分配与预估”和“进度跟踪”标有“暂停使用”。',
     '首次用“小量新增”给名称带文件扩展名且没有下级的订单补单时，原文件保留为 .001，新文件为 .002。请把上级名称改为不带扩展名的汇总名称，并核对提示。',
     '新增项目的待建子订单随母订单一起保存。编辑已有项目时，“补充子订单”最多预览前 10 条。点击“查看全部子订单”可查看完整层级。文件名称列的“保存全部”只保存表格内改过的文件名称，磁盘上的文件名保持不变。'
   ],
@@ -73,7 +73,8 @@ export const batchChildOrderHelp = {
     shot('suborder-manager-counts.png', '子订单管理中读取路径，按相对路径逐份核对统计'),
     shot('suborder-missing-counts.png', '部分文件未取得统计时可返回检查'),
     shot('translation-supplement-after-import.png', '返回补充子订单后，从提示上方进入查看全部子订单'),
-    shot('translation-small-entry.png', '小量新增时在基础信息中逐份填写文件资料')
+    shot('translation-small-entry.png', '小量新增默认收起说明，直接填写基础信息'),
+    shot('translation-small-instructions.png', '展开使用说明，查看提取方式和编号规则')
   ]
 }
 
@@ -92,14 +93,33 @@ export const subOrderMetricHelp = {
   ]
 }
 
+export const pageSplitHelp = {
+  id: 'translation-page-split', group: '登记与文件提取', title: 'PDF 和演示文稿如何查看逐页字数、拆单与撤销？',
+  steps: [
+    '保存订单后，在“查看全部子订单”的工作量统计表中，点击我司统计下方的“逐页字数”。单文件母单也可从工作量统计弹窗的我司字数格进入。已有工作量修改请先保存。',
+    '首次读取时选择同名 PDF、PPT、PPTX 或 DPS 文件，也可读取有权限的共享原文。核对逐页字数，扫描件还需核对 OCR 结果。原统计有差异时，确认拆页将采用逐页合计。',
+    '勾选一页或不连续的多页，点“选中页合为一单”。要按页分别编号，点“剩余页一页一单”。已拆页会显示对应子订单号。原单只保留未拆页的工作量，全部拆完后去掉名称中的扩展名，原文件不变。',
+    '原单和拆页子单分别计价，上级汇总一次。客户统计等已有数量按比例分配，固定金额按页数分摊。请核对计价单位及尾差。对账单即使隐藏普通子单也保留这两级，发票结算请核对项目合计。',
+    '要恢复原状，请从原文件进入，依次点击“撤销最近一批”。撤销会删除该批子订单并恢复原单的名称、工作量和价格。已安排、已进入对账或开票流程的订单请先核对关联业务。'
+  ],
+  images: [
+    ['01-grid', '工作量表中的逐页字数入口'],
+    ['10-matrix', '单文件母订单的我司字数格也可查看逐页字数'],
+    ['03-selection', '选择第 1 和第 3 页，核对合计与 OCR 结果'],
+    ['05-partial', '查看已拆页的子订单号和原单剩余工作量'],
+    ['07-undo', '确认最近一批的订单号和退回页码']
+  ].map(([file, caption]) => ({src: '/help/20261213/translation-page-' + file + '.png', alt: caption, caption}))
+}
+
 export const countOptionsHelp = {
   id: 'translation-document-count-options', group: '登记与文件提取', title: '工作量提取的 A、B 选项与隐藏内容',
   steps: [
     '笔译新增、编辑、新咨询的“新增（临时）母订单”和“新增（临时）母子订单”都可选择提取内容。读取文件夹时，选择会带入“读取路径”窗口。',
-    'A 提取文件名、页数和字数。“计入 Excel 隐藏内容”和“计入备注、页眉页脚等额外内容”默认不勾选，可单独或同时勾选。勾选隐藏内容会影响字数，Excel 页数仍按可见工作表数计算。',
-    'B 只提取文件名和页数，两个字数选项置灰，不读取正文或运行 OCR。读取文件夹时，两种模式都会保留目录名称和层级。',
+    'A 提取文件名、份数、页数和字数。原文路径和目录提取会把“外文字数”单独填入我司统计。小量新增和工作量弹窗可在回填口径中选择“外文字数”。',
+    '“计入 Excel 隐藏内容”和“计入备注、页眉页脚等额外内容”默认不勾选，可单独或同时勾选。勾选隐藏内容会影响字数，Excel 页数仍按可见工作表数计算。',
+    'B 只提取文件名、份数和页数，两个字数选项置灰，不读取正文或运行 OCR。读取文件夹时，两种模式都会保留目录名称和层级。',
     '调整选项后，已读取的目录预览会重新统计。单个原文路径请重新点击“提取文件名与工作量”。已经导入的子订单可在工作量统计中重新选择文件并回填。',
-    '在笔译新增或编辑的“补充子订单”以及“查看全部子订单”中，点击“小量新增”可按文件逐个填写新增。选择一份文件开始统计，会自动填入空白文件名称。请选定预统计或我司统计及回填口径，点击“回填统计结果”，核对后保存。回填页数会保留原有字数。'
+    '在笔译新增或编辑的“补充子订单”以及“查看全部子订单”中，点击“小量新增”可按文件逐个填写新增。选择一份文件开始统计，会自动填入空白文件名称。请选定预统计或我司统计及回填口径，点击“回填统计结果”，核对后保存。回填页数会保留原有字数。回填字数或页数时，空白份数按成功文件数补齐。要修改已有份数，请选择“份数”并确认替换。'
   ],
   images: [
     shot('consultation-count-single.png', '新咨询临时母订单的 A、B 和两项字数设置'),
@@ -141,11 +161,20 @@ export const chatAiPlatformHelp = {
   ]
 }
 
-export const dec12TranslationHelp=[projectSubClientHelp,translationClientFileTypesHelp,quickDirectionsHelp,directionFilterHelp,translationResearchHelp,countOptionsHelp,singleSourceHelp,batchChildOrderHelp,subOrderMetricHelp,pathPreviewHelp,aiTranslationHelp]
+export const recountHelp = {
+  id:'translation-recount-documents', group:'登记与文件提取', title:'重新提取工作量、内嵌图片与证件分类',
+  steps:[
+    '在已保存的订单旁点击“重新提取工作量”。批量操作先勾选订单，核对原文件，再点击“开始提取”。先比较新旧值，确认无误后点击“确认更新”。',
+    '统计 Word、PDF 中的图片时选择 A 模式。只想知道图片数量，勾选“检测文档内嵌图片”。还想读取图片中的字，再勾选“OCR 识别内嵌图片文字”。需要加入总数时才勾选“图片文字计入工作量”，避免与正文重复计算。改变选项后要重新提取。',
+    '凯琛留学教育的订单在 A 模式下会判断文件二级类型和份数。逐项核对红色“需人工核实”的项目。B 模式跳过正文识别，不能用于重新判断证件。',
+    '在客户管理的财务信息中打开笔译客户单价，查看“证件翻译单价”。三个指定方向共用人民币含税价。核对每页、每份或每字的计价口径，银行流水还要选版本。调整参考价不会改写已保存金额。',
+  ],images:[['recount-select','选择订单和提取方式'],['recount-result','核对分类和待更新数量后再确认']].map(([name,alt])=>({src:'/help/20261213/'+name+'.png',alt,caption:alt+'（演示数据）'})),
+}
+export const dec12TranslationHelp=[recountHelp,projectSubClientHelp,translationClientFileTypesHelp,quickDirectionsHelp,directionFilterHelp,translationResearchHelp,countOptionsHelp,singleSourceHelp,batchChildOrderHelp,subOrderMetricHelp,pageSplitHelp,pathPreviewHelp,aiTranslationHelp]
 export function dec12ModuleHelp(path='',title=''){
   const text=path+' '+title
   const orders = /finance|invoice|statement/.test(path) ? [] : /consultation|新咨询/.test(text)
-    ? [countOptionsHelp,singleSourceHelp,subOrderMetricHelp,pathPreviewHelp,quickDirectionsHelp]
+    ? [recountHelp,countOptionsHelp,singleSourceHelp,subOrderMetricHelp,pathPreviewHelp,quickDirectionsHelp]
     : /\/(interpretation|annotation|recruitment)(-details|-projects)?\/?$/.test(path) ? [projectSubClientHelp]
     : /translation|笔译|翻译方向|情况分析/.test(text) ? dec12TranslationHelp : []
   return [...orders,...(/talent|resource|translator|annotator|人才|资源/.test(text)?[talentWorkWillingnessHelp]:[]),...(/chat|聊天|会话/.test(text)?[chatDec11FixesHelp,chatAiPlatformHelp]:[])]

@@ -13,11 +13,24 @@ from routers.document_word_counts import router
 from routers.auth import get_current_user
 
 
+def assert_page_counts(result, expected_words):
+    rows = result['page_counts']
+    fields = ('words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words')
+    assert result['documents'] == 1 and result['pages'] == len(rows)
+    assert [row['page'] for row in rows] == list(range(1, len(rows) + 1))
+    assert [row['words'] for row in rows] == expected_words
+    assert all(set(row) == {'page', *fields} for row in rows)
+    for field in fields:
+        assert result[field] == sum(row[field] for row in rows)
+
+
 def test_docx_core_matches_validated_rules(tmp_path):
     doc=Document();doc.add_paragraph('中文，标点。');doc.add_paragraph('Visit https://example.com/a?x=1&y=2')
     path=tmp_path/'sample.docx';doc.save(path)
     result=count_file(path)
     assert result['words']==8
+    assert result['documents']==1
+    assert 'page_counts' not in result
 
 
 def test_excel_hidden_scope(tmp_path):
@@ -32,7 +45,25 @@ def test_excel_hidden_scope(tmp_path):
 
 def test_image_only_docx_is_not_zero_word_pass(tmp_path):
     doc=Document();path=tmp_path/'empty.docx';doc.save(path)
-    assert count_file(path)['status']=='needs_ocr'
+    result = count_file(path)
+    assert result['status']=='needs_ocr' and result['documents'] is None
+
+
+def test_document_total_only_counts_successful_files_and_supports_old_workers(monkeypatch):
+    # 同名文件可来自不同目录，不能按文件名去重，也不能按页数或 OCR 次数累计。
+    files = [
+        {'name': 'sample.pdf', 'status': 'counted', 'words': 0, 'pages': 7},
+        {'name': 'sample.pdf', 'status': 'counted', 'words': 8, 'pages': 2, 'documents': 1},
+        {'status': 'needs_ocr'}, {'status': 'failed'}, {'status': 'cancelled'},
+    ]
+    monkeypatch.setitem(jobs._jobs, 'count-documents', {'owner': 'qa', 'files': files})
+    result = jobs.status('qa', 'count-documents')
+    assert result['documents'] == result['counted_files'] == 2
+    assert [row['documents'] for row in result['files']] == [1, 1, None, None, None]
+    assert 'documents' not in files[0]
+    assert result['words'] == 8
+    del files[:2]
+    assert jobs.status('qa', 'count-documents')['documents'] == 0
 
 
 def test_shared_path_security():
@@ -106,6 +137,8 @@ def completed_count(client, response):
         time.sleep(.1)
     assert result['status'] == 'completed', result
     assert result['files'] and all(row['status'] == 'counted' for row in result['files'])
+    assert result['documents'] == sum(row['documents'] for row in result['files'])
+    assert all(row['documents'] == row.get('certificate', {}).get('documents', 1) for row in result['files'])
     return result
 
 
@@ -124,7 +157,7 @@ def test_single_source_endpoint_counts_text_and_preserves_an_unsupported_filenam
     assert response.json() == {'name':'archive.zip', 'message':'该格式暂不支持自动统计'}
 
     row = single_source_result(count_client, {'path':'source.txt'}, 'source.txt')
-    assert [row[key] for key in ['words', 'characters_no_spaces', 'cjk_chars_korean_words']] == [4, 12, 2]
+    assert [row[key] for key in ['words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words']] == [4, 12, 2, 2]
 
 
 def test_single_source_folder_modes_and_multiple_files(tmp_path, count_client):
@@ -150,6 +183,7 @@ def test_single_source_folder_modes_and_multiple_files(tmp_path, count_client):
 
 @pytest.mark.parametrize('route', ['single-path', 'paths', 'upload'])
 def test_count_options_across_sources(tmp_path, count_client, route):
+    from PIL import Image
     book = Workbook()
     sheet = book.active
     sheet['A1'], sheet['B1'], sheet['A2'] = 'visible', 'column', 'row'
@@ -161,6 +195,8 @@ def test_count_options_across_sources(tmp_path, count_client, route):
     book.save(tmp_path / 'sheet.xlsx')
     doc = Document()
     doc.add_paragraph('body')
+    Image.new('RGB', (40, 20), 'white').save(tmp_path / 'picture.png')
+    doc.add_picture(str(tmp_path / 'picture.png'))
     doc.sections[0].header.paragraphs[0].text = 'header'
     doc.sections[0].footer.paragraphs[0].text = 'footer'
     doc.save(tmp_path / 'doc.docx')
@@ -180,10 +216,78 @@ def test_count_options_across_sources(tmp_path, count_client, route):
     assert count('doc.docx', include_hidden=True)['words'] == 1
     sheet_result = count('sheet.xlsx', include_hidden=True)['files'][0]
     assert sheet_result['words'] == 4 and sheet_result['pages'] == 1
-    assert count('doc.docx', include_extra=True)['words'] == 3
+    assert sheet_result['foreign_words'] == 4
+    doc_result = count('doc.docx', include_extra=True)
+    assert len(doc_result['files'][0]['embedded_images']['items']) == 1
+    assert 'embedded_images' not in count('doc.docx', include_extra=True, image_mode='off')['files'][0]
+    assert doc_result['words'] == 3
+    assert doc_result['foreign_words'] == doc_result['files'][0]['foreign_words'] == 3
     pages = count('sheet.xlsx', extraction_mode='pages_only', include_extra=True, include_hidden=True)
     assert not pages['include_hidden'] and not pages['include_extra']
     assert pages['files'][0]['pages'] == 1 and pages['words'] is None
+    assert pages['foreign_words'] is None and pages['files'][0].get('foreign_words') is None
+
+
+def test_word_embedded_images(tmp_path, monkeypatch):
+    import document_local_ocr as ocr
+    from PIL import Image
+    path = tmp_path / 'mixed.docx'
+    doc = Document()
+    doc.add_paragraph('正文')
+    for size in (20, 30, 40, 50):
+        image = tmp_path / f'{size}.png'
+        Image.new('RGB', (size, 20), 'white').save(image)
+        doc.add_picture(str(image))
+    doc.save(path)
+    def recognize(image):
+        return {20:'one two', 30:'三四五', 40:''}[image.width], []
+    monkeypatch.setattr(ocr, 'recognize_image', recognize)
+    assert count_file(path, image_mode='include', allow_ocr=False)['status'] == jobs.DEFER_OCR_STATUS
+    assert 'embedded_images' not in count_file(path, image_mode='include', extraction_mode='pages_only')
+    assert count_file(path, image_mode='ocr')['words'] == 2
+    result = count_file(path, image_mode='include')
+    assert result['words'] == 7 and result['foreign_words'] == 2
+    assert result['embedded_images']['added_words'] == 5
+    assert [row['words'] for row in result['embedded_images']['items']] == [2, 3, 0, None]
+    assert result['review_required']
+
+
+def test_scanned_word_direct_ocr(tmp_path, monkeypatch):
+    import document_local_ocr as ocr
+    from PIL import Image
+    path = tmp_path / 'scan.docx'
+    image = tmp_path / 'scan.png'
+    Image.new('RGB', (100, 100), 'white').save(image)
+    doc = Document()
+    doc.add_picture(str(image))
+    doc.save(path)
+    monkeypatch.setattr(ocr, 'recognize_image', lambda image: ('扫描', []))
+    assert count_file(path, allow_ocr=False)['status'] == jobs.DEFER_OCR_STATUS
+    result = count_file(path)
+    assert result['embedded_images']['items'][0]['words'] == result['words'] == 2
+    assert count_file(path, image_mode='ocr')['words'] == 0
+    monkeypatch.setattr(ocr, 'recognize_image', lambda image: ('', []))
+    assert count_file(path, image_mode='include')['words'] is None
+
+
+def test_pdf_image_text_layer(tmp_path, monkeypatch):
+    import document_local_ocr as ocr
+    import pymupdf
+    from PIL import Image
+    path = tmp_path / 'mixed.pdf'
+    image = tmp_path / 'image.png'
+    Image.new('RGB', (200, 100), 'white').save(image)
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_image((20, 20, 220, 120), filename=str(image))
+        page.insert_text((50, 60), 'Already here')
+        pdf.new_page().insert_image((20, 20, 220, 120), filename=str(image))
+        pdf.save(path)
+    monkeypatch.setattr(ocr, 'recognize_image', lambda image: ('Already here\n新增', []))
+    result = count_file(path, image_mode='include')
+    assert_page_counts(result, [4, 4])
+    assert result['embedded_images']['added_words'] == 6
+    assert [item['duplicate_words'] for item in result['embedded_images']['items']] == [2, 0]
 
 
 def test_statistics_routes_require_authentication():
@@ -232,11 +336,56 @@ def test_image_worker_outputs_clean_json(tmp_path):
     process=subprocess.run([sys.executable,str(Path(__file__).parents[1]/'document_word_count_worker.py'),str(path),'0','0'],capture_output=True,timeout=120,env={**__import__('os').environ,'PYTHONIOENCODING':'utf-8'})
     result=json.loads(process.stdout.decode('utf-8'))
     assert result['status']=='counted',result
+    assert 'page_counts' not in result
     assert result['ocr_used'] and result['review_required']
     assert 'Word' in result['ocr_text'] and '123' in result['ocr_text']
     from document_word_count_worker import text_statistics
     expected=text_statistics(result['ocr_text'])
     assert all(result[key]==value for key,value in expected.items())
+
+
+def test_pdf_page_counts_in_upload_shared_paths_and_cache(tmp_path, count_client):
+    import pymupdf
+    path = tmp_path / 'sample.pdf'
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((50, 50), 'Page one 123')
+        doc.new_page()
+        doc.new_page().insert_text((50, 50), 'End')
+        doc.save(path)
+    upload = count_client.post('/document-word-count/upload', files=[('files', (path.name, path.read_bytes()))])
+    result = completed_count(count_client, upload)
+    assert_page_counts(result['files'][0], [3, 0, 1])
+    assert result['foreign_words'] == 3 and result['words'] == 4
+    assert result['files'][0]['page_counts'][1]['characters_no_spaces'] == 0
+    shared = count_client.post('/document-word-count/paths', json={'path': '.', 'relative_paths': [path.name]})
+    assert_page_counts(completed_count(count_client, shared)['files'][0], [3, 0, 1])
+    assert_page_counts(single_source_result(count_client, {'path': path.name}, path.name), [3, 0, 1])
+    metadata = single_source_result(count_client, {'path': path.name, 'extraction_mode': 'pages_only'}, path.name)
+    assert metadata['pages'] == 3 and 'page_counts' not in metadata
+
+
+def test_pptx_blank_and_hidden_slides_keep_numbers_and_extra_scope(tmp_path):
+    from pptx import Presentation
+    prs = Presentation()
+    first, _, last = [prs.slides.add_slide(prs.slide_layouts[6]) for _ in range(3)]
+    first.shapes.add_textbox(0, 0, 100, 100).text = '中文 test'
+    first.notes_slide.notes_text_frame.text = 'note'
+    last._element.set('show', '0')
+    last.shapes.add_textbox(0, 0, 100, 100).text = '123'
+    last.notes_slide.notes_text_frame.text = '末页'
+    path = tmp_path / 'slides.pptx'
+    prs.save(path)
+    main = count_file(path)
+    assert_page_counts(main, [3, 0, 1])
+    assert main['extra_words'] == 3 and main['characters_with_spaces'] == len('中文 test\n123')
+    # 隐藏选项仅适用于 Excel，不改变演示文稿原有统计范围。
+    assert count_file(path, include_hidden=True)['page_counts'] == main['page_counts']
+    combined = count_file(path, include_extra=True)
+    assert_page_counts(combined, [4, 0, 3])
+    assert combined['characters_with_spaces'] == len('中文 test\n123') + len('note\n末页')
+    assert combined['page_counts'][2]['cjk_chars_korean_words'] == 2
+    assert combined['page_counts'][0]['foreign_words'] == 2
+    assert 'page_counts' not in count_file(path, extraction_mode='pages_only')
 
 
 def test_pdf_combines_native_and_scanned_pages_without_duplication(tmp_path,monkeypatch):
@@ -245,11 +394,62 @@ def test_pdf_combines_native_and_scanned_pages_without_duplication(tmp_path,monk
     import document_local_ocr
     image=tmp_path/'scan.png';Image.new('RGB',(200,100),'white').save(image)
     path=tmp_path/'mixed.pdf';document=pymupdf.open();document.new_page().insert_text((50,50),'Native page text')
-    page=document.new_page();page.insert_image(page.rect,filename=str(image));document.save(path);document.close()
-    monkeypatch.setattr(document_local_ocr,'recognize_image',lambda _:('中文 OCR text',[.99]))
+    page=document.new_page();page.insert_image(page.rect,filename=str(image))
+    document.new_page()
+    document.save(path);document.close()
+    calls = []
+    def recognize(page):
+        calls.append(page.size)
+        return '中文 OCR text', [.99]
+    monkeypatch.setattr(document_local_ocr,'recognize_image',recognize)
     result=count_file(path)
     assert result['words']==7 and result['ocr_pages']==[2]
     assert result['ocr_text'].count('Native page text')==1
+    assert len(calls) == 1 and 'page_texts' not in result
+    assert_page_counts(result, [3, 4, 0])
+    assert result['page_counts'][1]['cjk_chars_korean_words'] == 2
+    assert result['characters_with_spaces'] == len(result['ocr_text'])
+
+
+def test_scanned_pptx_preserves_white_slide_and_does_not_recognize_twice(tmp_path, monkeypatch):
+    import document_local_ocr
+    import document_word_count_worker as worker
+    import pymupdf
+    from PIL import Image
+    from pptx import Presentation
+
+    path = tmp_path / 'scan.pptx'
+    slides = Presentation()
+    images = []
+    for color in ('white', 'black'):
+        image = tmp_path / (color + '.png')
+        Image.new('RGB', (40, 40), color).save(image)
+        images.append(image)
+        slide = slides.slides.add_slide(slides.slide_layouts[6])
+        slide.shapes.add_picture(str(image), 0, 0)
+    slides.save(path)
+
+    def render(args, **kwargs):
+        target = Path(args[args.index('--outdir') + 1]) / 'scan.pdf'
+        with pymupdf.open() as pdf:
+            for image in images:
+                page = pdf.new_page(width=100, height=100)
+                page.insert_image(page.rect, filename=str(image))
+            pdf.save(target)
+
+    calls = []
+    def recognize(image):
+        calls.append(image.getpixel((5, 5))[0])
+        return ('', []) if calls[-1] == 255 else ('第 2 页 sample', [.99])
+
+    monkeypatch.setattr(worker, 'find_libreoffice', lambda: 'test-renderer')
+    monkeypatch.setattr(worker.subprocess, 'run', render)
+    monkeypatch.setattr(document_local_ocr, 'recognize_image', recognize)
+    assert count_file(path, allow_ocr=False)['status'] == jobs.DEFER_OCR_STATUS
+    result = count_file(path)
+    assert calls == [255, 0]
+    assert result['ocr_pages'] == [2] and result['page_unit'] == 'slides'
+    assert_page_counts(result, [0, 4])
 
 
 def test_unc_discovery_and_selected_paths_include_images(tmp_path,monkeypatch):
@@ -299,6 +499,8 @@ def test_parallel_batch_preserves_order_and_sums_all_files(tmp_path):
         time.sleep(0.05)
     assert result['status'] == 'completed'
     assert result['counted_files'] == 10 and result['failed_files'] == 0
+    assert result['documents'] == 10
+    assert all(row['documents'] == 1 for row in result['files'])
     assert [row['file_index'] for row in result['files']] == list(range(10))
     assert [row['name'] for row in result['files']] == [f'doc_{i:02d}.docx' for i in range(10)]
     # 校验缓存命中与修改后缓存失效
@@ -354,6 +556,7 @@ def test_defer_ocr_routes_scanned_pdf_to_ocr_pool(tmp_path):
         time.sleep(0.1)
     assert result['counted_files'] == 1 and result['files'][0]['ocr_used']
     assert '456' in result['files'][0]['ocr_text']
+    assert_page_counts(result['files'][0], [result['words']])
 
 
 def test_cancel_endpoint_stops_job_and_enforces_owner_isolation(tmp_path, monkeypatch):

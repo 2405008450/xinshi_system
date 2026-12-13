@@ -19,6 +19,7 @@ const props = defineProps({ order: Object, compact: Boolean })
 const sourceLabel = computed(() => {
   const order = props.order
   if (!order) return ''
+  if (order.pageSplit?.label) return order.pageSplit.label
   if (order.wordCountMatrixSource === 'suborder_aggregate' || order.source === 'suborder_aggregate') {
     return '由下级子订单汇总'
   }

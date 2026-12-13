@@ -3,6 +3,7 @@ import { chatRequest } from '@/api/projectChat'
 import { subscribe } from '@/utils/realtimeSocket'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import { isChatMentionNotification } from '@/utils/notificationChannels'
+import { chatLoadDeadline } from '@/utils/chatLoadDeadline'
 
 export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'personal' })) {
   const items = ref([])
@@ -25,7 +26,7 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
     const filter = paramsRef.value || {}
     loading.value = true
     try {
-      const data = await chatRequest('mentions/senders', {
+      const data = await chatLoadDeadline(()=>chatRequest('mentions/senders', {
         params: {
           keyword: filter.keyword || undefined,
           project_type: filter.projectType || undefined,
@@ -34,7 +35,7 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
           mention_kind: filter.mentionKind || undefined,
         },
         signal: current.signal,
-      })
+      }),current)
       if (version !== generation || userId !== localStorage.getItem('user_id')) return
       items.value = Array.isArray(data.items) ? data.items : []
       total.value = Number(data.total) || 0
@@ -66,6 +67,7 @@ export function useChatMentionSenders(active, paramsRef = ref({ mentionKind: 'pe
     })
     if (active.value) load()
     cleanup = [
+      subscribe('chat_mentions_refresh', () => load()),
       ...['chat_mention_changed', 'chat_realtime_recovered', 'connected', 'foreground'].map(event => subscribe(event, refresh)),
       ...['chat_sessions_changed', 'annotation_chat_changed', 'direct_chat_changed'].map(event => subscribe(event, payload => {
         if (['read', 'recall'].includes(payload?.kind)) refresh()

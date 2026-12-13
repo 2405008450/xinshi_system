@@ -3,12 +3,18 @@ import assert from 'node:assert/strict'
 import {resolveDialogHelpScope,dialogUsageContent} from '../src/utils/dialogUsageHelp.js'
 
 test('operation dialogs stay local even on a large parent route or many fields',()=>{
-  for(const title of ['恢复自动统计','调整主负责人','交接主负责人及项目','删除记录','导出项目','修改客户经理']){
+  for(const title of ['小量新增','编辑子订单','批量新增子订单','二级子客户','读取路径','新增班次','恢复自动统计','调整主负责人','交接主负责人及项目','删除记录','导出项目','修改客户经理']){
     assert.equal(resolveDialogHelpScope({title,fields:Array(20).fill('字段'),tabs:['甲','乙','丙']}),'local')
   }
   assert.equal(resolveDialogHelpScope({title:'客户管理 · 编辑窗口',classes:'client-form-dialog'}),'module')
   assert.equal(resolveDialogHelpScope({title:'编辑项目详情'}),'module')
-  assert.equal(resolveDialogHelpScope({title:'当前窗口',tabs:['基本','财务','项目']}),'module')
+  assert.equal(resolveDialogHelpScope({title:'当前窗口',tabs:['基本','财务','项目']}),'local')
+  for(const name of ['client-form-dialog','sub-client-editor-dialog','consultation-dialog','project-editor-dialog','interpretation-editor-dialog','annotation-editor-dialog','recruitment-editor','project-suborder-manager-dialog']){
+    assert.equal(resolveDialogHelpScope({classes:'el-dialog '+name+' is-maximized'}),'module')
+  }
+  assert.equal(resolveDialogHelpScope({title:'小量新增',classes:'suborder-editor-dialog',fields:Array(24).fill('名称')}),'local')
+  assert.equal(resolveDialogHelpScope({title:'项目管理帮助'}),'none')
+  assert.equal(resolveDialogHelpScope({title:'客户历史',scope:'module'}),'module')
   assert.equal(resolveDialogHelpScope({title:'编辑账号',fields:['姓名','邮箱']}),'local')
   assert.equal(resolveDialogHelpScope({title:'新增客户联系人',fields:['姓名','部门']}),'local')
   assert.equal(resolveDialogHelpScope({title:'新增客户跟进行动',fields:['行动名称','说明']}),'local')

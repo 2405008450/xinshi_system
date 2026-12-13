@@ -1283,6 +1283,7 @@
 
     <DraggableFormDialog
       v-model="dispatchDialogVisible"
+      help-scope="module"
       :title="dispatchForm.id ? '编辑稿件安排草稿' : '新建稿件安排'"
       width="min(1120px, calc(100vw - 32px))"
       top="3vh"

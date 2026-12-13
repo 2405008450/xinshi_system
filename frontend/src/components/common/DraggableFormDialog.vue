@@ -23,13 +23,24 @@
     <template #header="slotProps">
       <div class="app-window-drag-strip" aria-label="拖动窗口" @mousedown="geometry.start($event)" />
       <div class="app-window-header-main draggable-form-dialog__heading-content"><slot name="header" v-bind="slotProps"><span :id="slotProps.titleId" class="el-dialog__title">{{ $attrs.title }}</span></slot></div>
-      <div class="app-window-header-meta"><ModuleHelpEntry v-if="modelValue&&helpScope!=='none'&&!/帮助|使用说明/.test(String($attrs.title||''))" compact :help-scope="helpScope" :context-title="String($attrs.title||'当前窗口')" :context-root="contentElement" /><WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" /><span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span></div>
+      <div class="app-window-header-meta">
+        <ModuleHelpEntry v-if="modelValue && resolvedHelpScope==='module'" compact :context-title="String($attrs.title||'当前窗口')" :context-root="contentElement" />
+        <WindowUnsavedIndicator :root="contentElement" :active="modelValue && !minimized" />
+        <span v-if="$slots['header-meta']" class="app-window-header-meta__actions" @mousedown.stop><slot name="header-meta" /></span>
+      </div>
       <WindowControls :maximized="geometry.state.maximized" @minimize="minimize" @maximize="geometry.maximize" @restore="geometry.restore" @close="handleClose" />
     </template>
-    <template v-for="slotName in Object.keys($slots).filter(name=>!['header','header-meta','default'].includes(name))" #[slotName]="slotProps">
+    <template v-for="slotName in Object.keys($slots).filter(name=>!['header','header-meta','default','usage'].includes(name))" #[slotName]="slotProps">
       <slot :name="slotName" v-bind="slotProps" />
     </template>
-    <template #default><InvoiceTaxGuidance v-if="showInvoiceGuidance && invoiceGuidancePlacement === 'body' && modelValue && invoiceNoticeReady" /><slot /><Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport></template>
+    <template #default>
+      <DialogUsageInstructions v-if="resolvedHelpScope==='local'" :key="$attrs.title" :title="$attrs.title">
+        <template v-if="$slots.usage" #default><slot name="usage" /></template>
+      </DialogUsageInstructions>
+      <InvoiceTaxGuidance v-if="showInvoiceGuidance && invoiceGuidancePlacement === 'body' && modelValue && invoiceNoticeReady" />
+      <slot />
+      <Teleport v-if="contentElement && !geometry.state.maximized" :to="contentElement"><i v-for="edge in ['n','s','w','e','nw','ne','sw','se']" :key="edge" class="app-window-resize" :class="`app-window-resize--${edge}`" :title="'拖动调整窗口大小'" @mousedown="geometry.start($event,edge)" /></Teleport>
+    </template>
   </el-dialog>
   <WindowMinibar v-if="modelValue && minimized" :title="minimizedTitle" @restore="restoreMinimized" @close="closeMinimized" />
 </template>
@@ -39,6 +50,8 @@ const ModuleHelpEntry=defineAsyncComponent(()=>import('./ModuleHelpEntry.vue'))
 const InvoiceTaxGuidance=defineAsyncComponent(()=>import('./InvoiceTaxGuidance.vue'))
 import {ElMessage} from 'element-plus'
 import {INVOICE_PRIORITY_NOTICE,isInvoiceWindowTitle} from '@/utils/invoiceOpeningNotice'
+import {resolveDialogHelpScope} from '@/utils/dialogUsageHelp'
+import DialogUsageInstructions from './DialogUsageInstructions.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, useAttrs, watch } from 'vue'
 import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'
@@ -71,6 +84,7 @@ const dialogRef = ref(null)
 provide(Symbol.for('xinshi-hint-dialog-visible'),computed(()=>props.modelValue))
 const contentElement=ref(null)
 const attrs=useAttrs(),minimized=ref(false),restoring=ref(false),minimizedTitle=ref('窗口')
+const resolvedHelpScope=computed(()=>resolveDialogHelpScope({scope:props.helpScope,title:attrs.title,classes:attrs.class}))
 const showInvoiceGuidance=computed(()=>props.invoiceGuidance||isInvoiceWindowTitle(attrs.title))
 const invoiceNoticeReady=ref(false)
 let invoiceTimer,invoiceNotice
@@ -212,6 +226,11 @@ defineExpose({ resetPosition, handleClose, minimize, restore:restoreMinimized, m
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Some table dialogs use a flex body. Keep the instructions above their workspace. */
+.draggable-form-dialog > .el-dialog__body:has(> .dialog-usage-instructions) {
+  flex-direction: column;
 }
 
 .el-dialog.draggable-form-dialog > .el-dialog__footer {

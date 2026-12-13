@@ -72,7 +72,7 @@ def effective_tree(root, rows, records, *, reconcile_native=False):
                 if field not in EXTRA and current is not None and current != own.get(field, parent[field]):
                     own[field] = current
         overrides[row.id] = own
-        result[row.sub_order_no] = {**parent, **own}
+        result[row.sub_order_no] = {**parent, **{key: own[key] for key in FIELDS if key in own}}
     return result, overrides
 
 
@@ -118,6 +118,9 @@ def create_state(db, row, parent, payload):
     }
     supplied = payload.model_dump(exclude_unset=True)
     own = {field: serial(supplied[field]) for field in FIELDS if field in supplied and serial(supplied[field]) != parent_values[field]}
+    if supplied.get('certificate'):
+        own['certificate'] = supplied['certificate']
+        row.certificate = own['certificate']
     db.add(TranslationOrderInheritance(sub_order_id=row.id, overrides=own))
     for field, value in {**parent_values, **own}.items():
         setattr(row, field, native(field, value))
@@ -141,6 +144,11 @@ def update_state(context, row, supplied, inherit_fields=()):
             own.pop(field, None)
         else:
             own[field] = value
+    if 'certificate' in supplied:
+        if supplied['certificate']:
+            own['certificate'] = supplied['certificate']
+        else:
+            own.pop('certificate', None)
     records[row.id].overrides = own
 
 
@@ -201,6 +209,7 @@ def attach(db, projects=(), sub_orders=()):
                     setattr(row, field, value)
                 else:
                     set_committed_value(row, field, native(field, value))
+            row.certificate = overrides[row.id].get('certificate')
             row.inherited_fields = [field for field in FIELDS if field not in overrides[row.id]]
             row.child_field_differences = differences(row.sub_order_no, effective, index)
 

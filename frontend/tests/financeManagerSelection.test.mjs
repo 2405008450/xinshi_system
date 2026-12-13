@@ -1,6 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {financeManagerSelection,financeManagerBasisLabel} from '../src/utils/financeManagerSelection.js'
+import {useManagerFilterDraft} from '../src/composables/useManagerFilterDraft.js'
+
+test('指定经理默认仅主负责人，两组均必选，空名单不得放宽为全部订单',()=>{
+ const applied={only_mine:false,manager_ids:['甲'],manager_basis:'legacy'}
+ const draft=useManagerFilterDraft(()=>applied)
+ draft.managerPickerVisible.value=true
+ assert.deepEqual(draft.getManagerSelection(),{scope:'name',ids:['甲'],basis:'customer'})
+ draft.managerDraftIds.value=[]
+ assert.equal(draft.getManagerSelection(),null)
+ draft.managerDraftScope.value='all'
+ assert.equal(draft.managerDraftValid.value,true)
+ draft.managerDraftBasis.value=''
+ assert.equal(draft.getManagerSelection(),null)
+ draft.managerDraftBasis.value='either'
+ draft.managerDraftScope.value=''
+ assert.equal(draft.getManagerSelection(),null)
+ draft.cancelManagerPicker()
+ applied.manager_basis='project'
+ draft.managerPickerVisible.value=true
+ assert.deepEqual(draft.getManagerSelection(),{scope:'name',ids:['甲'],basis:'project'})
+})
 test('财务窗口保留三种经理口径与人员ID，兼容未知历史值',()=>{
  for(const basis of ['customer','project','either']){
   const ids=['甲','乙'];const result=financeManagerSelection({manager_ids:ids,manager_basis:basis})

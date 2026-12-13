@@ -41,7 +41,7 @@ const SESSION_UPDATE_BATCH_SIZE = 12
 const SESSION_UPDATE_MIN_INTERVAL_MS = 8000
 const SESSION_UPDATE_DELAY_MS = 1000
 const SESSION_UPDATE_JITTER_MS = 2000
-const SESSION_FULL_CALIBRATION_MS = 180000
+const SESSION_FULL_CALIBRATION_MS = 60000
 const settledReplies = new Map()
 
 export function settleRepliedMention(projectType, projectId, messageId, mentionAll = false) {
@@ -176,7 +176,7 @@ async function fetchSessionUpdates() {
   const current = new AbortController()
   updateController = current
   try {
-    const data = await chatRequest('sessions/updates', { params: { keys: [...keys].join(',') }, signal: current.signal })
+    const data = await chatLoadDeadline(()=>chatRequest('sessions/updates', { params: { keys: [...keys].join(',') }, signal: current.signal }),current)
     if (current.signal.aborted || version !== generation || userId !== localStorage.getItem('user_id')) return
     if (!catalogUserId) {
       catalogUserId = userId
@@ -192,7 +192,7 @@ async function fetchSessionUpdates() {
     applySessions([...merged.values()], keys, true)
     applyMentionCounts(data.mentionSessionCounts, keys)
   } catch (cause) {
-    if (!current.signal.aborted && transientFailure(cause) && userId === localStorage.getItem('user_id')) {
+    if ((!current.signal.aborted || cause.code==='CHAT_LOAD_TIMEOUT') && (transientFailure(cause)||cause.code==='CHAT_LOAD_TIMEOUT') && userId === localStorage.getItem('user_id')) {
       keys.forEach(key => pendingSessions.add(key))
     }
   } finally {
@@ -304,9 +304,9 @@ function start() {
     subscribe('foreground', () => {
       if (initialTimer !== undefined) return
       if (controller) void refresh({ force: true, immediate: true })
-      else if (Date.now() - lastSuccessfulRefresh >= SESSION_FULL_CALIBRATION_MS) void refresh()
-      else if (pendingSessions.size) void updateScheduler.schedule()
+      else void refresh({ immediate: true })
     }),
+    subscribe('chat_mentions_refresh', () => refresh({ force: true, immediate: true })),
   ]
   // 实时事件继续合并刷新；跨环境仍以较低频率兜底，避免所有客户端同时请求。
   timer = window.setInterval(() => {

@@ -175,7 +175,7 @@ test('新消息只合并更新受影响的会话，连接恢复保留全量校�
   })
   const store = useStore(); h.mounts.forEach(fn => fn()); await advance(2200); await advance(0)
   assert.equal(requests.length, 1); assert.equal(topics, 1)
-  assert.ok(pollInterval >= 180000 && pollInterval < 195000)
+  assert.ok(pollInterval >= 60000 && pollInterval < 75000)
   poll(); await advance(400); assert.equal(requests.length, 1)
   for (let count = 0; count < 20; count++) {
     h.subscribers.get('chat_message')({ projectType: 'discussion', projectId })

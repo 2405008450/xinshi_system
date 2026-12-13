@@ -36,3 +36,13 @@ export const statementTitle=statement=>{const title=statement.title||'对账单'
 
 export const statementFileStem=name=>String(name||'客户对账单').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'').slice(0,120).replace(/(?:\.(?:xlsx|pdf))+$/i,'')||'客户对账单'
 export const statementFileName=(name,format='excel')=>statementFileStem(name)+(format==='pdf'?'.pdf':'.xlsx')
+
+
+// 只同步自动生成的计价口径，保留手工填写的说明和每份计价数量。
+export function changeStatementWorkloadUnit(row, unit) {
+  row.workload_unit = unit
+  const metric = {页:'页数', 份:'份数', 字数:'字数'}[unit]
+  if (!metric || !row.basis) return
+  row.basis = row.basis.replace(/^(我司统计|客户统计) · (页数|份数|字数|字符数（不计空格）|外文字数|中朝字数)(?=（每|$)/, '$1 · '+metric)
+    .replace(/ · (页|份)$/, ' · '+unit)
+}

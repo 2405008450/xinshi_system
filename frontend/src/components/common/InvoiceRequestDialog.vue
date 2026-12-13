@@ -88,7 +88,9 @@
           </template>
         </div>
         <el-table v-if="!invoiceStatements.length" :data="group.projects" row-key="project_id">
-          <el-table-column prop="order_no" label="订单号" min-width="150" />
+          <el-table-column prop="order_no" label="订单号" min-width="150">
+            <template #default="{row}">{{row.order_no}}<FinancePageSplitHint :row="row" /></template>
+          </el-table-column>
           <el-table-column prop="project_name" label="项目" min-width="180" />
           <el-table-column v-if="preview" label="订单开票选择" min-width="170">
             <template #default="{row}">{{subjectNames[row.invoice_selection?.subject_key]||'主体未设置'}} · {{invoiceTypeLabels[row.invoice_selection?.invoice_type]||'电子普票'}}</template>
@@ -124,6 +126,7 @@
 </template>
 
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import InvoiceIssuerFields from './InvoiceIssuerFields.vue'
 import {issuerDraft,issuerPayload,issuersReady} from '@/utils/invoiceIssuerGroups'
 import {computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'

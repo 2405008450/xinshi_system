@@ -37,7 +37,7 @@ router=APIRouter(prefix='/translation-statement-workspaces',tags=['对账单编�
 read_access=require_permission('projects:read')
 write_access=require_permission('projects:write')
 MONTH=re.compile(source.MONTH)
-ROW_FIELDS={'customer_order_no','received_date','received_date_reason','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks'}
+ROW_FIELDS={'workload_unit','customer_order_no','received_date','received_date_reason','project_name','language_pair','quantity','basis','unit_price','unit_size','unit_label','currency','subtotal','remarks'}
 HEADER_FIELDS={'company','title','client_name','client_code','billing_label','issue_date','bank_name','account_name','account_number','stamp_image','logo_image','tax_included','workload_display','collection_account_choice'}
 
 
@@ -150,6 +150,7 @@ class ProjectCoverageRequest(BaseModel):
     only_mine:bool=False
     client_manager:str|None=None
     manager_basis:str=Field(default='customer',pattern='^(customer|project|either)$')
+    excluded_customers:str=''
 
 
 class HistoricalStatusRequest(BaseModel):
@@ -188,7 +189,7 @@ def board_by_id(payload,board_id):
 
 
 def outline(node):
-    return {**{key:node.get(key) for key in ('id','order_no','project_name','language_pair','pricing_mode','explanation')},'children':[outline(child) for child in node['children']]}
+    return {**{key:node.get(key) for key in ('id','order_no','project_name','language_pair','pricing_mode','explanation','page_split')},'children':[outline(child) for child in node['children']]}
 
 
 def restore_direction_metadata(root, rows):
@@ -239,7 +240,7 @@ def display_rows(payload,board,mode='children',*,group_directions=True):
             # 汇总行可覆盖不同项目，不沿用首条项目的身份。
             if line.get('basis','').startswith('订单汇总'):
                 line={**line,'_row_id':f"summary:{root_id}:{line['order_no']}:{line['currency']}",
-                      'task_ids':list(dict.fromkeys(item['task_id'] for item in rows if item['order_no']==line['order_no'] or item['order_no'].startswith(line['order_no']+'.')))}
+                      'task_ids':line['task_ids'] if root.get('page_split') else list(dict.fromkeys(item['task_id'] for item in rows if item['order_no']==line['order_no'] or item['order_no'].startswith(line['order_no']+'.')))}
                 line['billing_month']='、'.join(sorted({item['billing_month'] for item in rows if item['task_id'] in line['task_ids']}))
             displayed={**line,**board.get('overrides',{}).get(line['_row_id'],{})}
             if displayed.get('ordinary_parent_reference'):displayed.update(unit_price=None,subtotal=None,quantity=None,counted_in_total=False)
@@ -654,7 +655,8 @@ def add_billing_period(payload, month, eligible_boards=None):
 
 
 def imported_fields(statement):
-    return {**{key:statement.get(key,'') for key in ('company','title','client_name','client_code','stamp_image','logo_image','issue_date')},
+    return {**({'client_short_name':statement['client_short_name']} if statement.get('student_statement') else {}),
+            **{key:statement.get(key,'') for key in ('company','title','client_name','client_code','stamp_image','logo_image','issue_date')},
             **statement['settings'],'billing_label':''}
 
 
@@ -967,14 +969,14 @@ def read_billing_period(project_id: UUID, month: str = Query(pattern=source.MONT
 
 
 @router.get('/special-invoice-documents')
-def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
+def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|None=None,manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,client_manager:str|None=None,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
     from statement_invoice_documents import StatementInvoiceRef,read_documents
     from statement_customer_groups import project_query
     from finance_manager_scope import manager_fields
     from translation_special_settlement import apply_settings,settings_by_project,order_nodes
     query=db.query(StatementWorkspace)
     if client_id:query=query.filter_by(client_id=client_id)
-    allowed={str(uid) for uid, in project_query(db,None,manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis)).with_entities(TranslationProject.id).all()}
+    allowed={str(uid) for uid, in project_query(db,None,manager_fields(db,user,manager_ids,only_mine,client_manager,manager_basis,excluded_customers=excluded_customers)).with_entities(TranslationProject.id).all()}
     eligible=[];rows={};root_ids=set();board_lines={}
     for row in query:
         rows[row.client_id]=row
@@ -1121,7 +1123,7 @@ def project_coverage(client_id:UUID,data:ProjectCoverageRequest,db=Depends(get_d
     document_status.normalize(payload)
     payload=scoped_payload(db,payload,settlement_scope)
     boards={board['id']:board for board in payload['boards'] if board.get('status')!='void'}
-    scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager,data.manager_basis)
+    scope=manager_fields(db,user,data.manager_ids,data.only_mine,data.client_manager,data.manager_basis,excluded_customers=data.excluded_customers)
     items=[];waiting={}
     for month in dict.fromkeys(data.months):
         eligible_boards={uid for uid,board in boards.items() if month in document_status.months(payload,board) and (not data.period_number or (board.get('period_number') or board.get('status_period_number'))==data.period_number)}
@@ -1283,6 +1285,9 @@ def clean_fields(values,allowed):
             if not isinstance(value,bool):raise HTTPException(422,'税口径应为含税或不含税')
             result[key]=value
         elif key in ('stamp_image','logo_image'):result[key]=source.clean_stamp(value)
+        elif key=='workload_unit':
+            if value not in ('页','份','字数',''):raise HTTPException(422,'工作量单位请选择页、份或字数')
+            result[key]=value
         elif key=='workload_display':
             from statement_row_presentation import WORKLOAD_MODES
             if not isinstance(value,str) or value not in WORKLOAD_MODES:raise HTTPException(422,'工作量显示方式无效')
@@ -1702,11 +1707,11 @@ def write_collection_terms(client_id:UUID,data:CollectionTermsWrite,db=Depends(g
     return result
 
 
-def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine=False,manager_basis='customer'):
+def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine=False,manager_basis='customer',excluded_customers=''):
     from finance_manager_scope import manager_fields
     from finance_settlement_ledger import build
     from translation_statement_status import attach
-    fields={'finance_client_ids':{'value':[str(client_id)]},**manager_fields(db,user,manager_ids,only_mine,None,manager_basis)}
+    fields={'finance_client_ids':{'value':[str(client_id)]},**manager_fields(db,user,manager_ids,only_mine,None,manager_basis,excluded_customers=excluded_customers)}
     if months:
         if any(not MONTH.fullmatch(month) for month in months):raise HTTPException(422,'请选择有效月份')
         fields['finance_billing_month']={'value':months}
@@ -1724,8 +1729,8 @@ def client_ledger_units(db,user,client_id,months=None,manager_ids=None,only_mine
 
 
 @router.get('/{client_id}/ledger-orders')
-def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
-    units,summary=client_ledger_units(db,user,client_id,months,manager_ids,only_mine,manager_basis)
+def client_ledger_orders(client_id:UUID,months:list[str]|None=Query(None),manager_ids:list[UUID]|None=Query(None),only_mine:bool=False,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',db=Depends(get_db),user=Depends(read_access)):
+    units,summary=client_ledger_units(db,user,client_id,months,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers)
     return dict(items=[{**order,'settlement_label':unit['ledger_label']} for unit in units for order in unit['ledger_orders']],summary=summary)
 
 

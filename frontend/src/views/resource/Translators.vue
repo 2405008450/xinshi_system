@@ -259,6 +259,7 @@
     <!-- ========== 编辑弹窗 ========== -->
     <DraggableFormDialog
       v-model="dialogVisible"
+      help-scope="module"
       :title="dialogTitle"
       class="translator-dialog"
       width="min(960px, calc(100vw - 32px))"

@@ -10,6 +10,7 @@
       </DialogFieldSearchHeader>
     </template>
     <div ref="body" v-loading="loading">
+      <FinancePageSplitHint v-if="!mergedInvoice" :row="financePageSplit(display) ? display : context.order" />
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :disabled="loading" @click="load">重新加载</el-button></el-alert>
       <CustomerInvoiceProfile v-if="info.clientId && !requestId && !compactOrder"
         :client-id="info.clientId" :sub-client-id="info.subClientId" :can-write="canWriteClient" collapsible default-collapsed />
@@ -21,7 +22,7 @@
           @toggle="openMergedOrder(row.id, $event.currentTarget.open)">
           <summary>
             <strong>{{row.orderNo}}</strong>
-            <span>{{row.projectName}}</span>
+            <span>{{row.projectName}}<FinancePageSplitHint :row="row" /></span>
             <span>{{row.invoiceRequired===false?'无需开票':row.invoiceRequired==null?'开票待确认':invoiceStatusLabels[row.invoiceStatus]||'未开票'}}</span>
             <span>{{formatTotals(row.invoiceTotals)}}</span>
           </summary>
@@ -71,7 +72,9 @@
       <details v-if="mergedScope?.merged && !mergedInvoice" :key="context.projectId" class="invoice-records-disclosure">
         <summary>多单合并结款（发票） · {{ mergedScope.items.length }} 个项目</summary>
         <el-table :data="mergedScope.items" row-key="id" border max-height="320">
-          <el-table-column prop="orderNo" label="订单号" min-width="145" />
+          <el-table-column prop="orderNo" label="订单号" min-width="145">
+            <template #default="{row}">{{row.orderNo}}<FinancePageSplitHint :row="row" /></template>
+          </el-table-column>
           <el-table-column prop="projectName" label="项目名称" min-width="150" show-overflow-tooltip />
           <el-table-column label="计费金额" min-width="120">
             <template #default="{row}">{{ formatTotals(row.billingTotals) }}</template>
@@ -95,6 +98,8 @@
   </component>
 </template>
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
+import {financePageSplit} from '@/utils/financePageSplit'
 import ProjectBillingPeriods from './ProjectBillingPeriods.vue'
 import {computed,defineComponent,h,onBeforeUnmount,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'

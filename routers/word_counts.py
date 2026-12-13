@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import AppUser
-from routers.auth import get_current_user, require_any_permission
+from routers.auth import get_current_user, require_any_permission, require_permission
 from word_count_schemas import WordCountMatrixPatch, WordCountMatrixResponse
 from word_count_service import get_word_count_matrix, patch_word_count_matrix
 
@@ -38,6 +38,10 @@ def update_word_count_matrix(
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
+    if 'certificate' in payload.model_fields_set or any('expected_value' in c.model_fields_set for c in payload.changes):
+        require_permission('projects:write')(current_user, db)
+        if entity_type == 'project' and payload.certificate:
+            require_permission('project_files:write')(current_user, db)
     return patch_word_count_matrix(
         db,
         entity_type,

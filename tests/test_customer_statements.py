@@ -327,3 +327,40 @@ def test_pdf_and_excel_keep_paper_content_titles_and_bold_styles(context,monkeyp
     assert sheet['A3'].value=='客户：'+data['client_name'] and '账单月份：' in sheet['G3'].value
     assert sheet['C6'].value==data['rows'][0]['received_date'] and sheet.column_dimensions['C'].width>=20
     assert sheet['A5'].font.bold and sheet['A1'].font.bold
+
+
+def test_student_statement_columns_and_workload(context):
+    from sub_client_hierarchy import SubClientHierarchy
+    from statement_pdf import pdf_bytes
+    from statement_row_presentation import workload_text
+    from customer_statement_workspace import clean_fields, ROW_FIELDS
+    http,db,clients,_,_=context
+    SubClientHierarchy.__table__.create(db.connection(),checkfirst=True)
+    clients[0].client_short_name='凯琛留学教育'
+    upper,student=[SubClient(id=uuid4(),parent_client_id=clients[0].id,sub_client_code=code,
+                            client_name='全称'+code,client_short_name=name)
+                   for code,name in [('S1','分部'),('S2','示例学生')]]
+    db.add_all([upper,student]);db.flush()
+    db.add(SubClientHierarchy(sub_client_id=student.id,parent_sub_client_id=upper.id))
+    root=project(db,clients[0])
+    root.sub_client_id=student.id
+    root.file_type_secondary='成绩单'
+    db.commit()
+    data=preview(http,root).json()
+    row=data['rows'][0]
+    assert data['student_statement'] and row['student_name']=='示例学生'
+    assert row['file_type_secondary']=='成绩单' and row['workload_unit']=='字数'
+    assert workload_text(row,data).startswith('字数：1234')
+    for unit in ('页','份'):
+        row.update(clean_fields({'workload_unit':unit},ROW_FIELDS))
+        assert workload_text(row,data).startswith('1234'+unit)
+    sheet=load_workbook(BytesIO(statements.excel_bytes(data))).active
+    headers=[cell.value for cell in sheet[5]]
+    index=headers.index('项目名称')
+    assert headers[index-1:index+2]==['学生姓名','项目名称','文件类型']
+    assert [cell.value for cell in sheet[6]][index-1:index+2]==['示例学生',row['project_name'],'成绩单']
+    assert pdf_bytes([data]).startswith(b'%PDF')
+    root.sub_client_id=upper.id;db.commit()
+    assert preview(http,root).json()['rows'][0]['student_name']==''
+    other=preview(http,project(db,clients[1],'002')).json()
+    assert not other.get('student_statement') and 'student_name' not in other['rows'][0]

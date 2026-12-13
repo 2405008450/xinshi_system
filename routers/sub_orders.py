@@ -2,7 +2,7 @@ from translation_folder_orders import FolderImport
 import translation_mother_split  # 注册模型；启动不执行迁移。
 from form_errors import integrity_error_detail
 import logging
-from typing import List, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status, File, UploadFile
 from sqlalchemy.orm import Session
@@ -28,9 +28,28 @@ from project_file_service import list_sub_order_source_files
 from bounded_file_io import shared_file_io
 
 from translation_suborder_paths import SubOrderPathReplacement, replace_project_suborder_paths
+from translation_page_service import PageOperation, describe, read_context, operate
 
 router = APIRouter(prefix="/sub-orders", tags=["sub-orders"], dependencies=[Depends(require_module_access("projects:read", "projects:write"))])
 logger = logging.getLogger(__name__)
+
+
+@router.get('/page-split/{entity_type}/{entity_id}')
+def page_split_detail(entity_type: Literal['project', 'suborder'], entity_id: UUID,
+                      db: Session = Depends(get_db)):
+    return describe(*read_context(db, entity_type, entity_id))
+
+
+@router.post('/page-split/{entity_type}/{entity_id}', dependencies=[Depends(require_any_permission('projects:write'))])
+def page_split_update(entity_type: Literal['project', 'suborder'], entity_id: UUID,
+                      payload: PageOperation, db: Session = Depends(get_db),
+                      user: AppUser = Depends(get_current_user)):
+    try:
+        return operate(db, entity_type, entity_id, payload, user.id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except IntegrityError as exc:
+        raise HTTPException(409, '订单号冲突或订单已有业务关联，本次操作已回滚。请刷新后核对。') from exc
 
 
 @router.post("/source-files", response_model=SubOrderSourceFilesResponse)

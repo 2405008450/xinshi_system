@@ -191,6 +191,7 @@ class RecruitmentProjectResponse(RecruitmentProjectBase):
     order_no: str
     client_short_name: Optional[str] = None
     parent_client_short_name: Optional[str] = None
+    client_name_path: list[str] = Field(default_factory=list)
     sub_client_name: Optional[str] = None
     sub_client_short_name: Optional[str] = None
     client_code: Optional[str] = None

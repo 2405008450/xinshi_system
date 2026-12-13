@@ -1455,6 +1455,8 @@ def _attach_word_count_matrices(
     from word_count_service import attach_order_sources
     from translation_simple_requirement_counts import attach as attach_simple_counts
     attach_simple_counts(db,list(project_map.values()))
+    from translation_page_split import attach_page_splits
+    attach_page_splits(db, project_map.values(), sub_order_map.values())
     attach_order_sources(list(project_map.values()), list(sub_order_map.values()))
 
     _attach_customer_charge_amounts([*project_map.values(), *all_sub_orders])
@@ -2253,6 +2255,9 @@ def _apply_translation_project_filters(
             query = query.filter(false())
         elif field == 'finance_invoice_project_ids':
             query = query.filter(TranslationProject.id.in_([UUID(str(value)) for value in descriptor['value']]))
+        elif field == 'finance_excluded_customers':
+            from finance_customer_exclusion import exclude_customers
+            query=exclude_customers(query,TranslationProject,descriptor['value'])
         elif field == 'finance_client_ids':
             ids=[UUID(value) for value in descriptor['value']]
             query = query.filter(or_(func.coalesce(TranslationProject.client_id,SubClient.parent_client_id).in_(ids),
@@ -2888,6 +2893,8 @@ def update_translation_project(db: Session, project_id: UUID, project_update: Tr
     update_data.pop('mother_split_reviewed', None)
     db.query(TranslationProject).filter(TranslationProject.id == project_id).with_for_update().populate_existing().one()
     assert_fresh(db_project, project_update.expected_updated_at)
+    from translation_page_split import guard_identity
+    guard_identity(db, db_project, update_data)
     if charge_updates is not None or matrix_update is not None or {'client_manager_id', 'customer_reception_time'} & project_update.model_fields_set:
         from translation_entry_deadlines import project_status
         project_status(db, project_id)
@@ -4198,6 +4205,9 @@ def _create_sub_order_in_transaction(
     if prefix!=root.order_no and not db.query(TranslationSubOrder.id).filter_by(parent_project_id=root.id,sub_order_no=prefix).first():raise ValueError('请先创建上级子订单')
     if prefix != root.order_no:
         parent = db.query(TranslationSubOrder).filter_by(parent_project_id=root.id, sub_order_no=prefix).one()
+    from translation_page_split import active_role
+    if active_role(db, parent):
+        raise ValueError('该文件已按页拆单，请在“逐页字数”中继续拆页或撤销。')
     folder=sub_order.folder_info
     file_name=folder_name(sub_order.sub_project_name) if folder else normalize_single_file_name(sub_order.sub_project_name,allow_missing_extension=direction_child and bool(root.consultation_id))
     if folder:
@@ -4209,7 +4219,7 @@ def _create_sub_order_in_transaction(
         folder={**folder,'root_path':validate_managed_path(folder['root_path']),'files':[normalize_single_file_name(name) for name in folder.get('files',[])]}
     from translation_order_inheritance import attach_creation_parent, create_state
     attach_creation_parent(db, parent)
-    data = sub_order.model_dump(exclude={'preserve_original_file','sub_order_no', 'word_count_matrix', 'customer_charge_items','folder_info','parent_sub_order_id','service_content','customer_requirement_professional','customer_requirement_special'})
+    data = sub_order.model_dump(exclude={'certificate','preserve_original_file','sub_order_no', 'word_count_matrix', 'customer_charge_items','folder_info','parent_sub_order_id','service_content','customer_requirement_professional','customer_requirement_special'})
     data['sub_project_name'] = file_name
     data['language_pair'] = _normalize_catalog_language_pairs(db, data.get('language_pair'))
     from translation_direction_service import validate_direction_level, ensure_direction_children
@@ -4390,6 +4400,8 @@ def update_sub_order(db: Session, sub_order_id: UUID, sub_order_update: Translat
         )
     from translation_direction_service import validate_direction_level, ensure_direction_children
     validate_direction_level(db_sub.sub_order_no, update_data.get('language_pair', db_sub.language_pair))
+    from translation_page_split import guard_identity
+    guard_identity(db, db_sub, update_data)
     if 'translator_id' in update_data:
         _validate_written_translator(db, update_data.get('translator_id'))
     update_state(inheritance_context, db_sub, update_data, sub_order_update.inherit_fields)
@@ -4513,6 +4525,9 @@ def delete_sub_order(db: Session, sub_order_id: UUID) -> bool:
     db_sub = get_sub_order(db, sub_order_id)
     if not db_sub:
         return False
+    from translation_page_split import active_role
+    if active_role(db, db_sub):
+        raise ValueError('拆页订单不能单独删除，请在原文件的“逐页字数”中撤销生成。')
     if db.query(TranslationSubOrder.id).filter(TranslationSubOrder.parent_project_id==db_sub.parent_project_id,TranslationSubOrder.sub_order_no.startswith(db_sub.sub_order_no+'.',autoescape=True)).first():
         raise ValueError('该订单还有下级订单，请先删除下级订单')
     db.delete(db_sub)

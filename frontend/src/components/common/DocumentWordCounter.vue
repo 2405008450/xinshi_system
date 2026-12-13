@@ -1,6 +1,6 @@
 <template>
   <section class="document-counter" data-dialog-field-search-label="文件字数统计">
-    <div class="counter-heading"><strong>从文件统计工作量</strong><span>选择提取内容，统计后按口径回填并保存。</span></div>
+    <div class="counter-heading"><strong>从文件统计工作量</strong><span>{{ certificate ? "A 模式按证件规则判定份数。" : "每个成功提取的文件计 1 份。" }}回填其他口径时自动补入空白份数，保留已填份数。</span></div>
     <DocumentExtractionOptions v-model="mode" v-model:count-options="countOptions" :disabled="busy" />
     <small v-if="pagesOnly">B 模式不提取正文、不运行 OCR。无法取得页数时留空。</small>
     <el-radio-group v-model="source" :disabled="busy" size="small"><el-radio-button value="upload">选择本机文件</el-radio-button><el-radio-button value="unc">UNC 共享路径</el-radio-button></el-radio-group>
@@ -33,6 +33,12 @@
           <template #default="{row}"><div class="ocr-preview"><strong>识别文本</strong><el-input v-if="row.ocr_text" :model-value="row.ocr_text" type="textarea" :rows="8" readonly aria-label="OCR识别文本" /><span v-else>该文件未使用 OCR。</span></div></template>
         </el-table-column>
         <el-table-column prop="name" label="文件" min-width="200" show-overflow-tooltip />
+        <el-table-column v-if="certificate && !pagesOnly" label="文件类型二级" min-width="155">
+          <template #default="{row}">{{ row.certificate?.category || '—' }} <strong v-if="row.certificate?.review" style="color:#c62828">需人工核实</strong></template>
+        </el-table-column>
+        <el-table-column v-if="result.files.some(row => row.embedded_images)" label="内嵌图片" min-width="250">
+          <template #default="{row}"><EmbeddedImageReport :report="row.embedded_images" /></template>
+        </el-table-column>
         <el-table-column v-for="item in metrics" :key="item.key" :label="item.label" :min-width="item.key === 'cjk_chars_korean_words' ? 175 : 115">
           <template #default="{row}">{{ formatMetric(row[item.key]) }}</template>
         </el-table-column>
@@ -41,11 +47,15 @@
         </el-table-column>
       </el-table>
       <el-checkbox v-if="hasOcr" v-model="ocrConfirmed">已核对 OCR 识别文本，允许回填统计结果</el-checkbox>
-      <div v-if="result.status === 'completed'" class="counter-apply">
-        <el-select v-model="dimension" aria-label="统计结果回填维度" style="width:140px"><el-option label="预统计" value="preliminary" /><el-option label="我司统计" value="company" /></el-select>
+      <div v-if="result.status === 'completed'" ref="applyPanel" class="counter-apply">
+        <el-select v-model="dimension" aria-label="统计结果回填维度" style="width:140px"
+          :append-to="dimensionTarget" @visible-change="syncDimensionTarget">
+          <el-option label="预统计" value="preliminary" />
+          <el-option label="我司统计" value="company" />
+        </el-select>
         <select v-model="metric" aria-label="统计结果回填口径" class="counter-metric-select"><option v-for="item in metrics" :key="item.key" :value="item.key">{{ item.label }}</option></select>
         <el-button :disabled="!canApply" @click="apply">回填统计结果</el-button><small v-if="result.failed_files">存在未成功统计的文件，请处理后重新统计，避免回填不完整总量。</small>
-        <small v-else-if="metric === 'pages' && result.pages == null">部分文件无法取得页数，请手动核对并填写。</small>
+        <small v-else-if="metric === 'pages' && result.pages == null">部分文件无法取得页数，可选择“份数”回填，页数请手动核对。</small>
       </div>
       <div v-if="replacing" class="counter-apply"><el-alert title="该字段已有统计。确认后只替换所选字段，其他统计保留。回填后仍需保存。" type="warning" :closable="false" /><el-button @click="replacing=false">取消替换</el-button><el-button type="primary" @click="confirmApply">确认替换统计</el-button></div>
     </template>
@@ -55,22 +65,30 @@
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import api from '@/api'
 import {cancelDocumentCount, uploadDocumentCount} from '@/api/documentWordCounts'
-import {documentCountOptions} from '@/utils/folderExtraction'
+import {documentCountOptions, extractedDocuments} from '@/utils/folderExtraction'
+import EmbeddedImageReport from './EmbeddedImageReport.vue'
 import DocumentExtractionOptions from './DocumentExtractionOptions.vue'
 import {FILE_WORD_COUNT_METRICS} from '@/utils/wordCountMatrix'
-const emit = defineEmits(['apply', 'file-name'])
-const props = defineProps({currentMatrix: {type:Object, default:()=>({})}})
+const emit = defineEmits(['apply', 'file-name', 'certificate'])
+const props = defineProps({certificate:Boolean,currentMatrix: {type:Object, default:()=>({})}})
 const source=ref('upload'), path=ref(''), recursive=ref(true), files=ref([]), available=ref([]), selected=ref([])
 const mode = ref('full')
 const countOptions = ref({})
 const pagesOnly = computed(() => mode.value === 'pages_only')
-const metrics = computed(() => pagesOnly.value ? FILE_WORD_COUNT_METRICS.filter(item => item.key === 'pages') : FILE_WORD_COUNT_METRICS)
+const metrics = computed(() => pagesOnly.value
+  ? FILE_WORD_COUNT_METRICS.filter(item => ['documents', 'pages'].includes(item.key))
+  : FILE_WORD_COUNT_METRICS)
 const busy=ref(false), cancelling=ref(false), discovering=ref(false), error=ref(''), notice=ref(''), result=ref(null)
 const currentJobId=ref('')
 const ocrConfirmed=ref(false)
 const ocrEngineNames=computed(()=>[...new Set((result.value?.files || []).filter(file=>file.ocr_used).map(file=>file.ocr_engine || '本地 OCR'))].join('、'))
 const hasOcr=computed(()=>!pagesOnly.value && result.value?.files?.some(file=>file.ocr_used))
 const dimension=ref('preliminary'), metric=ref('words'), replacing=ref(false)
+const applyPanel = ref(null), dimensionTarget = ref()
+function syncDimensionTarget(visible) {
+  // 把选项放在工作量浮窗内，切换回填维度时不能触发点击外部关闭。
+  if (visible) dimensionTarget.value = applyPanel.value?.closest('.el-popover') || undefined
+}
 let timer, active=true, runToken=0, requestController=null
 const canStart=computed(()=>!discovering.value && (source.value==='upload' ? files.value.length>0 : selected.value.length>0))
 function clearDiscovery(){available.value=[];selected.value=[]}
@@ -87,9 +105,9 @@ async function start(){
   requestController?.abort()
   const token=++runToken
   requestController=new AbortController()
-  busy.value=true;cancelling.value=false;error.value='';notice.value='';result.value=null;ocrConfirmed.value=false;currentJobId.value=''
+  busy.value=true;cancelling.value=false;error.value='';notice.value='';result.value=null;ocrConfirmed.value=false;replacing.value=false;currentJobId.value=''
   try{
-    const options = documentCountOptions(mode.value, countOptions.value)
+    const options = documentCountOptions(mode.value, countOptions.value, props.certificate)
     const names = source.value === 'upload' ? files.value.map(file => file.name) : selected.value.map(file => file.relative_path)
     let response
     if(source.value==='upload'){
@@ -116,7 +134,7 @@ async function cancel(){
   try{
     if(jobId){
       const data=await cancelDocumentCount(jobId)
-      if(active && data)result.value=data
+      if(active && data)result.value=normalizeCountResult({...data, status:'cancelled'})
     }else if(result.value){
       result.value={...result.value,status:'cancelled'}
     }
@@ -131,22 +149,29 @@ async function cancel(){
     }
   }
 }
+function normalizeCountResult(data) {
+  const files = (data.files || []).map(file => ({...file, documents: extractedDocuments(file)}))
+  const counted = files.filter(file => file.status === 'counted')
+  // 旧服务可能只有成功文件数和文件明细，无法识别的页数等指标保持为空。
+  const totals = {...data, files, documents: data.documents ?? data.counted_files ?? counted.length}
+  for (const {key} of metrics.value) {
+    if (totals[key] == null) {
+      totals[key] = counted.length && counted.every(file => Number.isSafeInteger(file[key]))
+        ? counted.reduce((total, file) => total + file[key], 0) : null
+    }
+  }
+  return totals
+}
 async function poll(id, token){
   if(!active || token!==runToken)return
   try{
     const data=await api.get(`/document-word-count/jobs/${id}`,{signal:requestController?.signal})
     if(!active || token!==runToken)return
-    // 滚动更新期间，旧后端汇总尚无新字段时，从同批成功文件计算；未知值保持为空。
-    for(const {key} of metrics.value){
-      if(data[key]==null){
-        const counted=(data.files || []).filter(file=>file.status==='counted')
-        data[key]=counted.length && counted.every(file=>Number.isSafeInteger(file[key]))
-          ? counted.reduce((total,file)=>total+file[key],0) : null
-      }
-    }
-    result.value=data
+    result.value=normalizeCountResult(data)
     if(['completed','failed','cancelled'].includes(data.status)){
       busy.value=false;currentJobId.value=''
+      if(props.certificate && data.status==='completed' && data.files?.length===1 && data.files[0].status==='counted' && data.files[0].certificate)
+        emit('certificate',data.files[0].certificate)
       if(data.status==='failed')error.value='任务中断，请重新统计'
       if(data.status==='cancelled')notice.value='已取消本次工作量统计，可重新选择文件或再次开始。'
       return
@@ -168,7 +193,7 @@ function apply(){
 function confirmApply(){
   if(!canApply.value)return
   replacing.value=false
-  emit('apply',{dimension:dimension.value,metric:metric.value,value:result.value[metric.value]})
+  emit('apply',{dimension:dimension.value,metric:metric.value,value:result.value[metric.value],documents:result.value.documents})
 }
 watch([dimension,metric],()=>{replacing.value=false})
 watch(()=>result.value?.completed,()=>{ocrConfirmed.value=false})
@@ -182,5 +207,5 @@ onBeforeUnmount(()=>{
 })
 </script>
 <style scoped>
-.document-counter{border:1px solid var(--el-border-color);border-radius:6px;padding:12px;margin:12px 0;background:var(--el-bg-color)}.counter-heading,.counter-options,.counter-apply{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.counter-heading span,.document-counter small{font-size:12px;color:var(--el-text-color-secondary)}.counter-input{display:grid;gap:8px;margin:10px 0}.counter-summary{padding:10px 0;font-size:13px}.counter-apply{padding-top:8px}.counter-metric-select{width:230px;max-width:100%;height:32px;border:1px solid var(--el-border-color);border-radius:4px;padding:0 8px;background:var(--el-bg-color);color:var(--el-text-color-regular);font:inherit;font-size:13px;cursor:pointer}.counter-metric-select:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:1px}.ocr-preview{padding:12px;display:grid;gap:8px}.counter-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:10px}.counter-metric{display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--el-fill-color-light);border:1px solid var(--el-border-color-lighter);border-radius:6px}.counter-metric span{font-size:12px;color:var(--el-text-color-secondary)}.counter-metric strong{font-size:18px;color:var(--el-text-color-primary)}
+.document-counter{border:1px solid var(--el-border-color);border-radius:6px;padding:12px;margin:12px 0;background:var(--el-bg-color)}.counter-heading,.counter-options,.counter-apply{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}.counter-heading span,.document-counter small{font-size:12px;color:var(--el-text-color-secondary)}.counter-input{display:grid;gap:8px;margin:10px 0}.counter-summary{padding:10px 0;font-size:13px}.counter-apply{padding-top:8px}.counter-metric-select{width:230px;max-width:100%;height:32px;border:1px solid var(--el-border-color);border-radius:4px;padding:0 8px;background:var(--el-bg-color);color:var(--el-text-color-regular);font:inherit;font-size:13px;cursor:pointer}.counter-metric-select:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:1px}.ocr-preview{padding:12px;display:grid;gap:8px}.counter-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px}.counter-metric{display:flex;flex-direction:column;gap:6px;padding:10px 8px;background:var(--el-fill-color-light);border:1px solid var(--el-border-color-lighter);border-radius:6px}.counter-metric span{font-size:12px;color:var(--el-text-color-secondary)}.counter-metric strong{font-size:18px;color:var(--el-text-color-primary)}
 </style>

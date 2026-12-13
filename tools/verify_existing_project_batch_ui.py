@@ -61,16 +61,61 @@ def set_count_options(panel, hidden=True, extra=True):
     expect_count_options(panel, 'full', (hidden, extra))
 
 
+def expect_count_column(counter, label, expected):
+    """精确匹配统计列，避免把“外文字数”误判为“字数”。None 表示该列不应显示。"""
+    header = counter.locator('th').filter(has_text=re.compile(rf'^\s*{re.escape(label)}\s*$'))
+    expect(header).to_have_count(0 if expected is None else 1)
+    if expected is None:
+        return
+    column = header.evaluate('cell=>cell.cellIndex + 1')
+    expect(counter.locator(f'.el-table__body tbody tr > td:nth-child({column})')).to_have_text(expected)
+
+
 def verify_small_order(page, parent, *, editor_tabs=False, uploads=None, shots=None):
     """分别从新增、编辑和子订单管理入口打开同一套小量新增统计。"""
-    parent.get_by_role('button', name='小量新增', exact=True).click()
+    if editor_tabs:
+        header = page.locator('.project-editor-dialog:visible > .el-dialog__header')
+        expect(header.get_by_text('帮助', exact=True)).to_be_visible()
+    launch = parent.get_by_role('button', name='小量新增', exact=True)
     small = page.locator('.suborder-editor-dialog:visible')
-    expect(small).to_contain_text('逐个填写新增')
+    usage = small.locator('details.dialog-usage-instructions:visible')
+    summary = usage.locator('summary')
+    purpose = usage.get_by_text('逐个填写新增')
+
+    def open_collapsed():
+        launch.click()
+        expect(usage).to_have_count(1)
+        expect(summary).to_contain_text('使用说明')
+        expect(usage).to_have_js_property('open', False)
+        expect(purpose).to_be_hidden()
+        expect(small.locator(':scope > .el-dialog__header').get_by_text(
+            re.compile('^(帮助|使用说明)$'))).to_have_count(0)
+        assert usage.evaluate('''el => {
+            const body = el.closest('.el-dialog__body')
+            return !!body && el.getBoundingClientRect().top < body.querySelector('form').getBoundingClientRect().top
+        }'''), '小量新增的说明应在弹窗正文最上方'
+
+    open_collapsed()
+    summary.click()
+    expect(purpose).to_be_visible()
+    expect(usage).to_contain_text(re.compile(r'1\s*份'))
+    expect(usage).to_contain_text(re.compile(r'A.*字数.*B.*页数', re.S))
+    expect(small.get_by_text('逐个填写新增')).to_have_count(1)
+    if shots:
+        page.mouse.move(0, 0)
+        expect(summary).to_contain_text('收起')
+        box = small.bounding_box()
+        bottom = usage.bounding_box()
+        page.screenshot(path=shots / 'translation-small-instructions.png', animations='disabled',
+                        clip={**box, 'height': bottom['y'] + bottom['height'] - box['y'] + 10})
+    small.get_by_role('button', name='取消', exact=True).click()
+    expect(small).not_to_be_visible()
+    open_collapsed()
     if editor_tabs:
         expect(small.get_by_role('tab')).to_have_text(['基础信息', '分配与预估（暂停使用）', '进度跟踪（暂停使用）'])
     counter = small.locator('.document-counter')
     expect(counter).to_be_visible()
-    expect(counter.get_by_role('radio', name=re.compile('^A：'))).to_be_checked()
+    expect(counter.get_by_role('radio', name='A：文件名、份数、页数和字数', exact=True)).to_be_checked()
     expect_count_options(counter, 'full', (False, False))
     if shots:
         page.mouse.move(0, 0)
@@ -86,16 +131,18 @@ def verify_small_order(page, parent, *, editor_tabs=False, uploads=None, shots=N
         picker.set_input_files({'name': 'sample.et', 'mimeType': 'application/octet-stream', 'buffer': b'demo'})
         start.click()
         expect(counter.locator('.counter-summary')).to_be_visible()
+        expect_count_column(counter, '外文字数', ['5'])
         expect(filename).to_have_value('sample.et')
         assert uploads[-1] == ('local', 'full', True, True), uploads
         filename.fill('手动确认.et')
     counter.locator('label.el-radio').filter(has_text='B：').click()
-    expect(counter.get_by_role('radio', name=re.compile('^B：'))).to_be_checked()
+    expect(counter.get_by_role('radio', name='B：文件名、份数和页数，不提取字数', exact=True)).to_be_checked()
     expect_count_options(counter, 'pages_only')
     if uploads is not None:
         picker.set_input_files({'name': 'sample.et', 'mimeType': 'application/octet-stream', 'buffer': b'demo'})
         start.click()
         expect(counter.locator('.counter-summary')).to_be_visible()
+        expect_count_column(counter, '外文字数', None)
         expect(filename).to_have_value('手动确认.et')
         assert uploads[-1] == ('local', 'pages_only', False, False), uploads
     small.get_by_role('button', name='取消', exact=True).click()
@@ -134,7 +181,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
     root_path = r'D:\客户资料' if kind == 'local' else r'\\batch-test.invalid\share\客户资料'
     values = {'pages': 7}
     if mode == 'full':
-        values.update(words=123, characters_no_spaces=180, cjk_chars_korean_words=0)
+        values.update(words=123, characters_no_spaces=180, cjk_chars_korean_words=78, foreign_words=45)
     children, imports, counts, errors, requested_files = [], [], [], [], []
     project = {
         'id': 'p1', 'order_no': ORDER, 'project_name': '原项目', 'source_file_name': '原项目',
@@ -245,7 +292,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
     special.fill('保留这条未保存的要求')
     expect_count_options(editor, 'full', (False, False))
     set_count_options(editor)
-    label = 'A：文件夹名' if mode == 'full' else 'B：文件夹名'
+    label = 'A：文件夹名、文件名、份数、页数和字数' if mode == 'full' else 'B：文件夹名、文件名、份数和页数，不提取字数'
     editor.locator('label.el-radio').filter(has_text=label).click()
     enabled = mode == 'full'
     expect_count_options(editor, mode, (True, True) if enabled else None)
@@ -265,16 +312,19 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
     counter = batch.locator('.pending-file-counts:visible')
     expect(counter).to_contain_text('已完成')
     if kind == 'unc':
+        expect_count_column(counter, '份数', ['1', '1'])
         expect(counter.get_by_role('cell', name='99', exact=True)).to_be_visible()
         batch.get_by_role('button', name='删除不导入.pdf', exact=True).click()
         expect(counter).to_contain_text('已完成')
         expect(counter).not_to_contain_text('不导入.pdf')
         assert set(requested_files[0]) == {RELATIVE, REMOVED} and requested_files[-1] == [RELATIVE]
     expect(counter.get_by_role('cell', name='7', exact=True)).to_be_visible()
+    expect_count_column(counter, '份数', ['1'])
     expect(counter).to_contain_text(ORDER + '.001.001')
     expect(counter.locator('th').filter(has_text='子订单号')).to_have_count(1)
     expect(counter).not_to_contain_text('编号以导入结果为准')
-    expect(counter.locator('th').filter(has_text='字数')).to_have_count(1 if mode == 'full' else 0)
+    expect_count_column(counter, '字数', ['123'] if enabled else None)
+    expect_count_column(counter, '外文字数', ['45'] if enabled else None)
     assert counts == [(kind, mode, enabled, enabled)] * (2 if kind == 'unc' else 1) and not imports, (counts, imports)
     if shots and not supplement_only:
         page.mouse.move(0, 0)
@@ -289,7 +339,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
     assert payload['entries'] == ENTRIES, payload
     if kind == 'unc':
         assert payload['original_entries'] == UNC_ORIGINAL, payload
-    assert payload['file_counts'] == [{'relative_path': RELATIVE, 'values': values}], payload
+    assert payload['file_counts'] == [{'relative_path': RELATIVE, 'values': {**values, 'documents': 1}}], payload
 
     manager = page.locator('.project-suborder-manager-dialog:visible')
     expect(manager.locator('.suborder-management-table')).to_contain_text('合同.docx')
@@ -307,7 +357,10 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
         expect(page.locator('.el-message:visible')).to_have_count(0, timeout=8000)
     if shots and not supplement_only:
         manager.screenshot(path=shots / 'translation-batch-manager.png', animations='disabled')
-    for key in ['pages', 'words']:
+    metric.select_option('documents')
+    expect(field).to_have_value('1')
+    expect(grid.get_by_label(ORDER + '.001 我司统计', exact=True)).to_have_value('')
+    for key in ['pages', 'words', 'foreign_words']:
         metric.select_option(key)
         expect(field).to_have_value(str(values.get(key, '')))
     manager.get_by_role('button', name='关闭窗口', exact=True).click()

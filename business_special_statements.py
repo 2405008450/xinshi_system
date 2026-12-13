@@ -65,14 +65,14 @@ def save_invoice(db,board,data,user):
     write_board_invoice(db,board,data,user)
 
 
-def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):
+def documents(db,user,*,client_id=None,months=None,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer',excluded_customers=''):
     import interpretation_customer_finance as finance
     import business_finance_source as sources
     from client_primary_managers import financial_query
     from interpretation_statement_workspace import rendered
     from statement_materials import redact_business
     Model=sources.model()
-    query=financial_query(db,db.query(Model),Model,user,manager_ids,only_mine,client_manager,manager_basis=manager_basis)
+    query=financial_query(db,db.query(Model),Model,user,manager_ids,only_mine,client_manager,manager_basis=manager_basis,excluded_customers=excluded_customers)
     if client_id:
         from models import SubClient
         from sqlalchemy import func

@@ -264,6 +264,8 @@ def get_recruitment_projects(db: Session, *, skip=0, limit=100, extra_options=()
         project.__dict__["_candidate_count"] = int(count or 0)
         project.__dict__["_page_total"] = int(page_total or 0)
         projects.append(project)
+    from project_client_name_path import attach_client_name_paths
+    attach_client_name_paths(db, projects)
     return projects
 
 

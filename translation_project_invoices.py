@@ -108,7 +108,7 @@ def read(db,project_id,order_id=None,*,special=False,invoice_only=False):
                         and event.get('special', False) == special] if doc else [],
             'client_id':root.get('client_id'),'client_name':root.get('client_short_name') or '-','required':required,
             'sub_client_id':root.get('document_sub_client_id', root.get('sub_client_id')),
-            'tax_mode':tax_mode,'totals':totals,
+            'tax_mode':tax_mode,'totals':totals,'page_split':node.get('page_split'),
             'price_details': price_details(node),
             'note':(root.get('document_notes') or {}).get('invoice',''),'payment_version':data['payment']['version']}
 

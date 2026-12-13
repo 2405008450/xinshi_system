@@ -74,9 +74,9 @@ def test_existing_project_import_matches_counts_by_file_and_returns_saved_values
             {'relative_path': '资料/附件', 'files': ['同名.pdf']},
         ],
         file_counts=[
-            {'relative_path': r'附件\同名.pdf', 'values': {'words': 0, 'pages': 2}},
+            {'relative_path': r'附件\同名.pdf', 'values': {'words': 0, 'foreign_words': 0, 'pages': 2, 'documents': 1}},
             {'relative_path': '同名.pdf', 'values': {
-                'pages': 7, 'words': 123, 'characters_no_spaces': 145, 'cjk_chars_korean_words': 58,
+                'pages': 7, 'words': 123, 'foreign_words': 61, 'documents': 1, 'characters_no_spaces': 145, 'cjk_chars_korean_words': 58,
             }},
         ],
     )
@@ -84,6 +84,7 @@ def test_existing_project_import_matches_counts_by_file_and_returns_saved_values
     assert result.created_count == 4
     assert result.created[0].sub_order_no == root.order_no + '.001'
     assert result.created[0].word_count_matrix.company.words == 123
+    assert result.created[0].word_count_matrix.company.foreign_words == 61
     assert result.created[-1].word_count_matrix.company.words == 0
     db.expunge_all()
     project = crud.get_translation_project(db, result.project_id)
@@ -92,7 +93,10 @@ def test_existing_project_import_matches_counts_by_file_and_returns_saved_values
     expected = payload.file_counts[1].values.model_dump(exclude_none=True)
     assert {key: value for key, value in counts['001'].items() if value is not None} == expected
     assert counts['003.001']['pages'] == 2 and counts['003.001']['words'] == 0
+    assert counts['003.001']['documents'] == 1
+    assert counts['003.001']['foreign_words'] == 0
     assert all(value is None for suffix in ('002', '003') for value in counts[suffix].values())
+    assert project.word_count_matrix['company']['documents'] is None
     assert project.word_count_matrix['company']['words'] is None
     assert rows['001'].word_count_matrix['customer']['words'] is None
 
@@ -110,16 +114,17 @@ def test_existing_project_unc_pages_only_keeps_words_empty_and_skips_duplicates(
     payload = FolderImport(
         parent_project_id=root.id, source_kind='unc', root_path=path,
         entries=folders.inspect_tree(path)['folder_entries'],
-        file_counts=[{'relative_path': '甲/乙/丙/文件.xlsx', 'values': {'pages': 3}}],
+        file_counts=[{'relative_path': '甲/乙/丙/文件.xlsx', 'values': {'pages': 3, 'documents': 1}}],
     )
     result = import_folders(db, payload, user.id)
     assert result['created_count'] == 4
     payload.file_counts[0].values.pages = 9
+    payload.file_counts[0].values.documents = 9
     assert import_folders(db, payload, user.id)['created_count'] == 0
     db.expunge_all()
     rows = crud.get_sub_orders_by_project(db, result['project_id'])
     file = next(row for row in rows if row.sub_order_no.endswith('.001.001.001.001'))
-    assert {key: value for key, value in file.word_count_matrix['company'].items() if value is not None} == {'pages': 3}
+    assert {key: value for key, value in file.word_count_matrix['company'].items() if value is not None} == {'pages': 3, 'documents': 1}
 
 
 def test_unc_preview_removals_require_unchanged_snapshot_and_only_allow_removing_rows(case, tmp_path, monkeypatch):
@@ -440,7 +445,7 @@ def test_outer_save_splits_deep_file_but_not_folders(case):
     root = crud.create_translation_project(db, TranslationProjectCreate(
         project_name='资料', created_by=user.id, project_status='confirmed', initial_folder_import=plan,
         initial_sub_order_details={
-            suffix: {'language_pair': '中文→英语；中文→法语', 'word_count_matrix': {'company': {'words': 25}}},
+            suffix: {'language_pair': '中文→英语；中文→法语', 'word_count_matrix': {'company': {'words': 25, 'documents': 1}}},
             suffix+'.002': {'word_count_matrix': {'company': {'words': 40}}},
         }, submission_mode='normal_children', sub_orders_reviewed=True,
     ), order_no='TP-261108-975')
@@ -455,6 +460,9 @@ def test_outer_save_splits_deep_file_but_not_folders(case):
               for row in crud.get_sub_orders_by_project(db, root.id)}
     folder = TranslationSubOrderResponse.model_validate(orders['001.001.001'])
     assert folder.word_count_matrix.company.words is None
+    assert folder.word_count_matrix.company.documents is None
+    assert root.word_count_matrix['company']['documents'] is None
+    assert orders[suffix].word_count_matrix['company']['documents'] == 1
     assert folder.word_count_matrix_source == 'suborder'
     assert {item.language_pair: item.word_count_matrix.company.words
             for item in folder.word_count_by_direction} == {'中文→英语': 25, '中文→法语': 40}

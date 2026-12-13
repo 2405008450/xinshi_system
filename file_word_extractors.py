@@ -34,6 +34,7 @@ class TextItem:
     image_count: int = 0
     is_hidden: bool = False
     parsed_word_count: Optional[int] = None
+    page_number: Optional[int] = None
 
 @dataclass(frozen=True)
 class ExtractedContent:
@@ -210,7 +211,8 @@ def _extract_pptx_content(path: Path) -> ExtractedContent:
                 additional.append(_extract_ppt_chart_text(shape))
         for text in additional:
             if text.strip():
-                items.append(TextItem("ppt_diagram", f"第 {slide_index} 张图表/SmartArt", text, is_extra=True))
+                items.append(TextItem("ppt_diagram", f"第 {slide_index} 张图表/SmartArt", text,
+                                      is_extra=True, page_number=slide_index))
         if texts:
             items.append(
                 TextItem(
@@ -218,6 +220,7 @@ def _extract_pptx_content(path: Path) -> ExtractedContent:
                     f"第 {slide_index} 张幻灯片",
                     "\n".join(texts),
                     is_extra=False,
+                    page_number=slide_index,
                     paragraph_count=paragraph_count or _count_text_paragraphs("\n".join(texts)),
                     line_count=line_count or _count_text_lines("\n".join(texts)),
                 )
@@ -230,6 +233,7 @@ def _extract_pptx_content(path: Path) -> ExtractedContent:
                     f"第 {slide_index} 张幻灯片备注",
                     notes_text,
                     is_extra=True,
+                    page_number=slide_index,
                     paragraph_count=_count_text_paragraphs(notes_text),
                     line_count=_count_text_lines(notes_text),
                 )

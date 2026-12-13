@@ -1224,6 +1224,10 @@
           @clear="clearConfirmationFieldSearch"
         />
       </template>
+      <template #usage>
+        <p v-if="confirmationActionMode === 'link' && !confirmationPreview.existing_project_id">选择已有项目，核对订单号和客户后点击“确认并关联所选项目”。系统将咨询更新为“已确认”并绑定该项目，不会重复建单、发送确认邮件或新建项目群。</p>
+        <p v-else>核对咨询与项目信息，选择只建项或同时发送通知。确认后将更新咨询状态并生成对应项目。发送前请核对收件人和内容，邮件投递失败不会回滚已生成的项目。</p>
+      </template>
       <div ref="confirmationEditorRef" v-loading="confirmationPreviewLoading" class="confirmation-preview-body" data-auto-draft="off" :inert="confirmationSubmitting">
         <div v-if="!confirmationPreview.existing_project_id" class="confirmation-mode-switch">
           <el-radio-group v-model="confirmationActionMode" size="small">
@@ -1232,12 +1236,6 @@
           </el-radio-group>
         </div>
         <template v-if="confirmationActionMode === 'link' && !confirmationPreview.existing_project_id">
-          <el-alert
-            title="关联已有项目模式：将咨询状态更新为「已确认」并直接绑定到已创建的项目，不会重复建单、不会发送确认邮件或新建项目群。"
-            type="info"
-            :closable="false"
-            show-icon
-          />
           <div class="confirmation-link-picker-card">
             <template v-if="confirmationLinkedProject">
               <div class="confirmation-link-picker-card__summary">
@@ -1260,12 +1258,6 @@
           </div>
         </template>
         <template v-else>
-        <CollapsibleHint><el-alert
-          title="确认后将更新咨询状态并生成对应项目；可选择仅建项，或同时向内部用户发送邮件。邮件投递失败不会回滚已生成项目。"
-          type="info"
-          :closable="false"
-          show-icon
-        /></CollapsibleHint>
         <el-descriptions :column="2" border size="small" class="confirmation-summary">
           <el-descriptions-item label="咨询类型">{{ confirmationTypeLabel }}</el-descriptions-item>
           <el-descriptions-item label="预计订单号">{{ confirmationPreview.order_no || '-' }}</el-descriptions-item>

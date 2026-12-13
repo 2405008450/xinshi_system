@@ -4,6 +4,7 @@ from sqlalchemy import Column,Uuid,String,DateTime,ForeignKey,CheckConstraint,in
 from models import Base
 from annotation_progress_time import business_now
 from fastapi import HTTPException
+from translation_page_split_finance import billable_children
 
 
 class TranslationBillingTaxMode(Base):
@@ -80,7 +81,7 @@ def order_mode(node, stored, fallback):
     if stored.get(node['id']):
         return stored[node['id']]
     if node.get('price_aggregate'):
-        modes = {order_mode(child, stored, None) for child in node['children']} - {None}
+        modes = {order_mode(child, stored, None) for child in billable_children(node['children'])} - {None}
         return next(iter(modes)) if len(modes) == 1 else fallback
     return effective(node, fallback=fallback)
 
@@ -92,7 +93,7 @@ def attach(node,stored,fallback='excl_tax',unified=None):
     mode=unified or effective(node,node['billing_tax_mode'],fallback)
     if node.get('price_aggregate'):
         amounts={};chosen=set()
-        for child in node['children']:
+        for child in billable_children(node['children']):
             chosen.add(child.get('effective_billing_tax_mode'))
             for currency,amount in child.get('billing_totals',{}).items():amounts[currency]=amounts.get(currency,Decimal(0))+Decimal(amount)
         mode=unified or (next(iter(chosen)) if len(chosen)==1 else 'mixed')
@@ -106,7 +107,7 @@ def attach(node,stored,fallback='excl_tax',unified=None):
             node['billing_tax_pending'] = any(
                 child.get('billing_tax_pending') and (mode not in override or
                     bool(set(child.get('totals_'+mode, {})) - {override['currency']}))
-                for child in node['children']
+                for child in billable_children(node['children'])
             )
     else:
         node['billing_totals']=node.get('totals_'+mode,{}) if mode else {}

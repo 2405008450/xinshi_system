@@ -24,6 +24,7 @@
       <BatchDeleteToolbar v-if="canWrite&&(documents.length||deleteMode)" :active="deleteMode" :selected-count="selectedBoardIds.length" :loading="saving" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteBoards" />
       <template v-if="!deleteMode">
       <el-select v-model="mode" aria-label="对账单订单显示方式" style="width:210px" @change="load"><el-option v-for="option in statementOrderDisplayOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select>
+      <small v-if="documents.some(board=>board.statement.rows.some(financePageSplit))">含拆页项目。原单剩余部分和拆页子单始终分别列示、分别计价，不受订单显示方式影响。</small>
       <el-button :disabled="!canWrite||!documents.length" @click="createBoard">新增账单</el-button>
       <el-button v-if="!settlementScope" :disabled="!state.revision" @click="openHistory">记录 / 恢复</el-button>
       <el-button v-if="!projectSelection" :disabled="!canWrite||!filters.months?.length||focusMissing" @click="importMonths">重新生成</el-button>
@@ -137,6 +138,7 @@ import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTim
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 import {statementOrderDisplayOptions} from '@/utils/statementOrderDisplay'
+import {financePageSplit} from '@/utils/financePageSplit'
 import {statementFileName,isFixedStatementRow} from '@/utils/statementFormatting'
 import {statementPrintStyles} from '@/utils/customerStatementPrint'
 import {calculateCustomerPrice} from '@/utils/translationCustomerFinance'

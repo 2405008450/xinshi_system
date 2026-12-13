@@ -11,6 +11,7 @@ import {paymentConfirmationForm} from '../src/utils/paymentConfirmation.js'
 import {taxPriceForm} from '../src/utils/taxPrices.js'
 import {newCustomerRate,ratePayload} from '../src/utils/customerTranslationRates.js'
 import {requestPricingModeSwitch} from '../src/utils/pricingModeSwitch.js'
+import {aggregatesOrderPrices} from '../src/utils/financePageSplit.js'
 
 const source=readFileSync(new URL('../src/views/project/translation/CustomerFinance.vue',import.meta.url),'utf8')
 const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end))
@@ -47,7 +48,7 @@ test('放弃计价方式切换后，重开恢复已保存的计价方式、单�
   const confirmationButtons=[]
   const errors=[]
   const context={preferredCustomerRates,totalAdjustmentDraft,totalAdjustmentPatchKeys,paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature,originalPaymentDetails:ref('[]'),
-    copySavedValue,paymentConfirmationForm,taxPriceForm,newCustomerRate,ratePayload,requestPricingModeSwitch,
+    copySavedValue,paymentConfirmationForm,taxPriceForm,newCustomerRate,ratePayload,requestPricingModeSwitch,aggregatesOrderPrices,
     canWrite:true,tableEditing:{flush:async()=>true},editorSequence:0,sequence:0,disposed:false,
     timer:null,clearTimeout,controller:null,nextTick:async()=>{},clearFieldSearch:()=>{},
     getCustomerFinanceProject:async()=>({item,version:'v1'}),orderStatementMonth:()=> '2026-10',

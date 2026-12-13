@@ -5,13 +5,14 @@ import {readFileSync} from 'node:fs'
 import {ref,reactive,computed} from 'vue'
 import {fullPaymentMismatchOption,paymentStatusLabel} from '../src/utils/paymentConfirmation.js'
 import {ledgerPaymentStatuses} from '../src/utils/ledgerPaymentStatus.js'
+import {isSplitSource,pricingAmounts} from '../src/utils/financePageSplit.js'
 const source=readFileSync(new URL('../src/components/common/ProjectPaymentDialog.vue',import.meta.url),'utf8')
 
 function harness(response){
-  const ctx={ledgerPaymentStatuses,paymentFilters:reactive({months:['2020-01'],client:'其他客户',status:fullPaymentMismatchOption.value}),
+  const ctx={excludedCustomers:ref(''),ledgerPaymentStatuses,paymentFilters:reactive({months:['2020-01'],client:'其他客户',status:fullPaymentMismatchOption.value}),
     activeTab:ref('overview'),managerScope:ref('self'),managerBasis:ref('customer'),managerOverride:ref(false),managerIds:ref([]),projectPage:ref(2),projectPageSize:ref(20),props:{},selectedId:ref(''),scopeMonth:ref('2020-02'),
     projectSort:ref(),invoiceClientIds:ref([]),statementCustomerMode:ref(''),collectionDefaultView:ref(false),
-    completeInvoiceScope:ref(false),
+    completeInvoiceScope:ref(false),isSplitSource,pricingAmounts,
     auditSummary:ref(null),settlementSummary:ref(null),paymentTermsDraft:{},termsSaving:new Set(),
     previousSelectionScope:'',projectTable:ref(),selectedProjects:ref([]),collectBillingCurrencies:()=>({}),
     searchSequence:0,controller:null,projectTimer:null,clearTimeout,AbortController,
@@ -28,7 +29,9 @@ function harness(response){
 
 test('独立核对不发送左侧三条件，保留经理范围与分页；退出恢复原筛选',()=>{
   const ctx=harness({})
+  ctx.excludedCustomers.value='c:00000000-0000-0000-0000-000000000001'
   const query=ctx.paymentQuery('订单')
+  assert.equal(query.excluded_customers,ctx.excludedCustomers.value)
   assert.equal(query.billing_months,undefined);assert.equal(query.client,undefined);assert.equal(query.payment_status,undefined)
   assert.equal(query.payment_amount_mismatch,true);assert.equal(query.only_mine,true)
   assert.equal(query.skip,20);assert.equal(query.keyword,'订单')

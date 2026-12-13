@@ -1,6 +1,7 @@
 <template>
   <DraggableFormDialog
     :model-value="modelValue"
+    help-scope="module"
     :title="detail ? `离职办理 · ${detail.case_no}（${detail.employee_name}）` : '离职办理详情'"
     width="min(1060px, calc(100vw - 32px))"
     top="4vh"

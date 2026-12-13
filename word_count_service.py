@@ -52,6 +52,10 @@ def attach_order_sources(projects, sub_orders):
         for child in direct:
             for pair, matrix in visit(child).items():
                 add_direction_matrix(by_direction, pair, matrix)
+        # 拆页后原文件仍承担未拆页的工作量，只向上一级传递一次。
+        if direct and (getattr(owner, 'page_split', None) or {}).get('role') == 'source':
+            for pair in stored_directions(owner.language_pair):
+                add_direction_matrix(by_direction, pair, owner.word_count_matrix)
         owner.word_count_sub_order_count = len(direct)
         direction_split = preserves_order_statistics(owner, direct, parse_directions=stored_directions)
         owner.word_count_matrix_source = 'suborder' if hasattr(owner, 'sub_order_no') else 'project'
@@ -97,19 +101,29 @@ def attach_entity_matrices(db: Session, projects) -> dict:
     owners = {row.id: row for row in [*projects, *sub_orders]}
     for owner in owners.values():
         owner.word_count_matrix = {dimension: _empty_values() for dimension in ENTITY_DIMENSIONS}
-    from sqlalchemy import or_
+    from sqlalchemy import literal, or_, select, union_all
     sub_order_ids = [row.id for row in sub_orders]
-    metrics = db.query(WordCountMetric).filter(or_(
-        WordCountMetric.project_id.in_(project_ids),
-        WordCountMetric.sub_order_id.in_(sub_order_ids),
-    )).all() + preliminary.rows(db, project_ids, sub_order_ids)
-    metrics += duration.rows(db, project_ids, sub_order_ids)
+    # 同一批订单的数量、预统计、时长共用一次数据库往返。
+    def cells(model):
+        dimension = literal('preliminary') if model is preliminary.PreliminaryWordCountMetric else model.dimension
+        return select(model.project_id, model.sub_order_id, dimension.label('dimension'),
+                      model.metric_type, model.count_value).where(or_(
+            model.project_id.in_(project_ids), model.sub_order_id.in_(sub_order_ids)))
+
+    sources = [cells(WordCountMetric)]
+    if preliminary.ready(db):
+        sources.append(cells(preliminary.PreliminaryWordCountMetric))
+    if duration.ready(db):
+        sources.append(cells(duration.TranslationDurationMetric))
+    metrics = db.execute(union_all(*sources))
     for metric in metrics:
         owner = owners.get(metric.project_id or metric.sub_order_id)
         if owner is not None and metric.dimension in ENTITY_DIMENSIONS and metric.metric_type in METRIC_TYPES:
-            owner.word_count_matrix[metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else metric.count_value
+            owner.word_count_matrix[metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else int(metric.count_value)
     from translation_simple_requirement_counts import attach
     attach(db,projects)
+    from translation_page_split import attach_page_splits
+    attach_page_splits(db, projects, sub_orders)
     attach_order_sources(projects, sub_orders)
     return owners
 
@@ -231,10 +245,18 @@ def get_word_count_matrix(
             if values and metric.dimension in values and metric.metric_type in METRIC_TYPES:
                 values[metric.dimension][metric.metric_type] = float(metric.count_value) if metric.metric_type in {'minutes','hours'} else metric.count_value
 
+    from translation_page_service import file_name, FORMATS
+    from translation_page_split import number_of
+    from pathlib import PureWindowsPath
+    split = getattr(owner, 'page_split', None)
+    name = (split or {}).get('file_name') or file_name(owner)
     return {
         "entity_type": entity_type,
+        "page_file_name": name if PureWindowsPath(name).suffix.lower() in FORMATS else None,
+        "page_order_no": number_of(owner),
         "entity_id": entity_id,
         "source": source,
+        "page_split": getattr(owner, "page_split", None),
         "sub_order_count": sub_order_count,
         "word_count_by_direction": owner.word_count_by_direction,
         "word_count_parent_order_no": owner.word_count_parent_order_no,
@@ -320,12 +342,21 @@ def patch_word_count_matrix(
     entity_changes = [change for change in payload.changes if change.scope == 'entity']
     touched={change.dimension for change in entity_changes if change.dimension in {'company','customer'}}
     record_changes = bool(entity_changes and updated_by is not None)
-    if touched or record_changes:
+    change_certificate = 'certificate' in payload.model_fields_set
+    if touched or record_changes or change_certificate:
         project_id = entity.id if entity_type == 'project' else entity.parent_project_id
         db.query(TranslationProject).filter_by(id=project_id).with_for_update().first()
         if entity_type == 'suborder':
             db.query(TranslationSubOrder).filter_by(id=entity_id).with_for_update().first()
+        if entity_type == 'suborder' and 'expected_path' in payload.model_fields_set and (entity.network_file_path or '').strip() != payload.expected_path:
+            raise HTTPException(409, '子订单原文路径已变更，请重新提取')
         before = _metric_values(_entity_metric_rows(db,entity_type,entity_id))
+        for cell in entity_changes:
+            if 'expected_value' in cell.model_fields_set and before.get((cell.dimension, cell.metric_type)) != cell.expected_value:
+                raise HTTPException(409, '工作量已被修改，请重新提取后核对')
+        from translation_page_split import active_role
+        if active_role(db, entity) and (change_certificate or any(before.get((c.dimension, c.metric_type)) != c.value for c in entity_changes)):
+            raise HTTPException(409, '按页分配的工作量由系统维护，请先在原文件的“逐页字数”中撤销拆页。')
     if touched:
         values={dimension:{} for dimension in touched}
         for (dimension,metric),value in before.items():
@@ -338,6 +369,48 @@ def patch_word_count_matrix(
         row.id for row in _arrangements_for_entity(db, entity_type, entity, dispatch_id)
     }
     try:
+        if change_certificate:
+            from models import ProjectFile, Client
+            client = db.query(Client).join(TranslationProject, TranslationProject.client_id == Client.id).filter(TranslationProject.id == project_id).first()
+            if not client or client.client_short_name.strip() != '凯琛留学教育':
+                raise HTTPException(409, '该客户不适用证件分类')
+            if entity_type == 'project':
+                file = db.query(ProjectFile).filter_by(translation_project_id=project_id).with_for_update().first()
+                if not payload.certificate or (file and file.id != payload.project_file_id) or (not file and payload.project_file_id):
+                    raise HTTPException(409, '项目文件已变更，请重新提取')
+                if not file:
+                    from schemas import ProjectFileCreate
+                    if not entity.network_file_path:
+                        raise HTTPException(409, '请先登记母订单原文路径')
+                    try:
+                        values = ProjectFileCreate(translation_project_id=entity.id, storage_path=entity.network_file_path,
+                            file_name=entity.source_file_name or entity.project_name, uploaded_by=updated_by)
+                    except ValueError as exc:
+                        raise HTTPException(409, '请先核对母订单原文路径') from exc
+                    file = ProjectFile(**values.model_dump())
+                    db.add(file)
+                if file.file_type not in (None, '', '证件类'):
+                    raise HTTPException(409, '原文件一级类型不是证件类，请先核对')
+                if 'expected_category' in payload.model_fields_set and (file.file_type_secondary or None) != payload.expected_category:
+                    raise HTTPException(409, '文件类型二级已变更，请重新提取')
+                if 'expected_path' in payload.model_fields_set and (file.storage_path or entity.network_file_path or '').strip() != payload.expected_path:
+                    raise HTTPException(409, '原文路径已变更，请重新提取')
+                file.file_type = '证件类'
+                file.file_type_secondary = payload.certificate.category
+            else:
+                from translation_order_inheritance import TranslationOrderInheritance, prepare
+                record = db.get(TranslationOrderInheritance, entity_id)
+                if not record:
+                    record = prepare(db, project_id)[2][entity_id]
+                overrides = dict(record.overrides or {})
+                previous = (overrides.get('certificate') or {}).get('category')
+                if 'expected_category' in payload.model_fields_set and previous != payload.expected_category:
+                    raise HTTPException(409, '文件类型二级已变更，请重新提取')
+                if payload.certificate:
+                    overrides['certificate'] = payload.certificate.model_dump()
+                else:
+                    overrides.pop('certificate', None)
+                record.overrides = overrides
         if entity_changes:
             from translation_entry_deadlines import project_status
             project_status(db, entity.id if entity_type == 'project' else entity.parent_project_id)
@@ -407,8 +480,16 @@ def replace_entity_matrix(
     updated_by: Optional[UUID],
 ) -> None:
     """在调用方事务内用完整矩阵替换项目或子订单字数。"""
-    _load_entity(db, entity_type, entity_id)
+    entity = _load_entity(db, entity_type, entity_id)
     validate_matrix_regions(matrix)
+    from translation_page_split import active_role
+    if active_role(db, entity):
+        existing = _metric_values(_entity_metric_rows(db, entity_type, entity_id))
+        for dimension in ENTITY_DIMENSIONS:
+            for metric, value in getattr(matrix, dimension).model_dump().items():
+                if value != existing.get((dimension, metric)):
+                    raise HTTPException(409, '该文件已按页分配工作量，请刷新或先撤销拆页。')
+        return
     for dimension in ENTITY_DIMENSIONS:
         values = getattr(matrix, dimension)
         for metric_type, value in values.model_dump().items():

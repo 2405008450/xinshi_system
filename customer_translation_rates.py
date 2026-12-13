@@ -176,6 +176,8 @@ class RateInput(BaseModel):
 
 
 class LibraryWrite(BaseModel):
+    certificate_only: bool = False
+    certificate_amounts: dict[str, Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=4)]] | None = None
     version:str
     items:list[RateInput]=Field(max_length=100)
 
@@ -204,7 +206,11 @@ def library(db,client_id,sub_client_id=None):
     owner = sub_owner(db, client_id, sub_client_id) if sub_client_id else client
     rows=scoped_rates(db,client_id,sub_client_id).order_by(CustomerTranslationRate.rate_key).all()
     digest=[[str(row.id),row.revision,row.active] for row in rows]
-    return {'ready':True,'client':{'id':str(owner.id),'name':owner.client_name,'short_name':owner.client_short_name,'code':owner.sub_client_code if sub_client_id else owner.client_code},'items':[serialize(row) for row in rows if row.active],'version':hashlib.sha256(json.dumps(digest).encode()).hexdigest()}
+    import translation_certificate_rates as certificates
+    catalog = None if sub_client_id else certificates.catalog(db, client)
+    if catalog:
+        digest.append(catalog)
+    return {**({'certificate_rates': catalog} if catalog else {}),'ready':True,'client':{'id':str(owner.id),'name':owner.client_name,'short_name':owner.client_short_name,'code':owner.sub_client_code if sub_client_id else owner.client_code},'items':[serialize(row) for row in rows if row.active],'version':hashlib.sha256(json.dumps(digest).encode()).hexdigest()}
 
 
 def record_order_finance(db, user, client_id, order_id, order_no, origin, before, after, *, matches_customer=False, initial=False):
@@ -245,11 +251,26 @@ def record_library_history(db, user, client_id, sub_client_id, before, after, ac
 
 
 def write_library(db,user,client_id,items,expected,origin='client',merge=False,*,sub_client_id=None,
-                  project_id=None,order_id=None,order_no=None):
+                  project_id=None,order_id=None,order_no=None,certificate_amounts=None,certificate_only=False):
     if not ready(db) or sub_client_id and not sub_rates_ready(db):raise HTTPException(503,'客户语种单价存储尚未初始化')
     if not db.query(Client).filter_by(id=client_id).with_for_update().first():raise HTTPException(404,'客户不存在')
     before=library(db,client_id,sub_client_id)
     if expected!=before['version']:raise HTTPException(409,'客户参考价已更新，请刷新后重新确认同步')
+    if certificate_only and (certificate_amounts is None or items):
+        raise HTTPException(422, '单独保存证件单价时请只提供证件价格')
+    if certificate_amounts is not None:
+        import translation_certificate_rates as certificates
+        changes = certificates.update(db, client_id, before.get('certificate_rates'), certificate_amounts)
+        if changes:
+            def snapshot(row, amount):
+                return dict(language_pair='翻译 · ' + row['key'], currency='CNY', amount=str(amount),
+                            metric=row['metric'], unit_size=row['unit_size'], tax_prices={'unit_price_incl_tax':str(amount)})
+            record_library_history(db, user, client_id, None,
+                                   [snapshot(row, row['amount']) for row in changes],
+                                   [snapshot(row, certificate_amounts[row['key']]) for row in changes], 'certificate_entry')
+        if certificate_only:
+            db.flush()
+            return library(db, client_id)
     values=[normalize(db,item) for item in items];keys=[rate_key(item) for item in values]
     if len(keys)!=len(set(keys)):raise HTTPException(422,'同语种方向、货币及计价口径的参考价不能重复')
     if sub_client_id:
@@ -297,7 +318,7 @@ def get(client_id:UUID,db=Depends(get_db),sub_client_id:UUID|None=None):
 @router.put('/{client_id}',dependencies=[Depends(require_permission('clients:write'))])
 def put(client_id:UUID,payload:LibraryWrite,db=Depends(get_db),user=Depends(get_current_user),sub_client_id:UUID|None=None):
     try:
-        result=write_library(db,user,client_id,payload.items,payload.version,sub_client_id=sub_client_id);db.commit();return result
+        result=write_library(db,user,client_id,payload.items,payload.version,sub_client_id=sub_client_id,certificate_amounts=payload.certificate_amounts,certificate_only=payload.certificate_only);db.commit();return result
     except Exception:db.rollback();raise
 
 

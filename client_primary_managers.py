@@ -284,7 +284,9 @@ def project_manager_condition(db,model,user,manager_ids=None,only_mine=False,cli
     return keyword_any([manager_name_expression('interpretation',model.id,'')],client_manager)
 
 
-def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer'):
+def financial_query(db,query,model,user,manager_ids=None,only_mine=False,client_manager=None,manager_basis='customer',excluded_customers=''):
+    from finance_customer_exclusion import exclude_customers
+    query=exclude_customers(query,model,excluded_customers)
     registered=project_manager_condition(db,model,user,manager_ids,only_mine,client_manager) if manager_basis in ('project','either') else None
     if manager_basis=='project':return query.filter(registered) if registered is not None else query
     scope=owned_scopes(db,user,manager_ids,only_mine,client_manager)

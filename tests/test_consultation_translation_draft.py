@@ -29,6 +29,15 @@ def intake(folder=False):
     return {'service_content':'翻译','language_pair':'中文→英语','word_count_matrix':{'company':{'words':100}},'customer_requirement_professional':'专业要求','customer_requirement_special':'特殊要求',KEY:normalize(draft)}
 
 
+@pytest.mark.parametrize('mode', ['full', 'pages_only'])
+def test_single_file_keeps_document_count_without_page_metadata(mode):
+    data = intake()
+    data[KEY]['extraction_mode'] = mode
+    data['word_count_matrix']['company'] = {'documents': 1}
+    saved = preserve({}, data)
+    assert project_values(saved)['word_count_matrix']['company'] == {'documents': 1}
+
+
 def test_persist_does_not_create_project_and_cannot_forge_conversion(case):
     from models import TranslationProject
     db,user,crud=case
@@ -58,11 +67,18 @@ def test_conversion_creates_files_counts_quote_and_keeps_immutable_mapping(case)
     db,user,crud=case
     client=Client(id=uuid4(),client_name='客户全称',client_short_name='客户');db.add(client);db.flush()
     data=intake(True)
+    data[KEY]['sub_order_details']['001']['word_count_matrix']['company']['documents'] = 1
+    data[KEY]['sub_order_details']['002.001']['word_count_matrix']['company']['documents'] = 4
+    data[KEY]['sub_order_details']['002.001']['word_count_matrix']['company']['foreign_words'] = 37
     consultation=Consultation(id=uuid4(),consultation_code='EQ-261201-001',client_id=client.id,consultation_type='笔译项目',project_intake=data)
     db.add(consultation);db.flush()
     project=crud.create_translation_project(db,TranslationProjectCreate(**project_values(data),client_id=client.id,consultation_id=consultation.id,created_by=user.id,submission_mode='normal_children',sub_orders_reviewed=True),order_no='TP-261201-101',commit=False)
     attach_conversion(db,consultation,project,user.id);db.commit()
     assert len(project.sub_orders)==3
+    counts = {row.sub_order_no.removeprefix(project.order_no + '.'): row.word_count_matrix['company']
+              for row in crud.get_sub_orders_by_project(db, project.id)}
+    assert {key: value['documents'] for key, value in counts.items()} == {'001': 1, '002': None, '002.001': 4}
+    assert {key: value['foreign_words'] for key, value in counts.items()} == {'001': None, '002': None, '002.001': 37}
     assert project.source_file_name=='资料'
     assert project.customer_type=='企业客户'
     assert db.query(ProjectFile).filter_by(translation_project_id=project.id).one().storage_path==r'D:\资料'
@@ -114,6 +130,7 @@ def test_confirmation_converts_once_and_retry_does_not_overwrite_project(case,mo
     db,user,crud=case
     client=Client(id=uuid4(),client_name='客户',client_short_name='客户');db.add(client);db.flush()
     data=intake()
+    data['word_count_matrix']['company']['foreign_words'] = 18
     consultation=Consultation(id=uuid4(),consultation_code='EQ-261201-002',client_id=client.id,consultation_type='笔译项目',contact_name='联系人',project_intake=data)
     db.add(consultation);db.flush()
     monkeypatch.setattr('routers.consultations._confirmation_preview_values',lambda *args,**kwargs:{'project_type':'translation','order_no':'TP-261201-102','project_name':'原文.pdf','client_short_name':'客户','manager_contact':None,'email_subject_preview':'TP-261201-102，客户，中译英'})
@@ -121,6 +138,7 @@ def test_confirmation_converts_once_and_retry_does_not_overwrite_project(case,mo
     project,_=_confirm_consultation_project(db,consultation,fields,user.id)
     db.commit()
     assert project.source_file_name=='原文.pdf'
+    assert crud.get_translation_project(db, project.id).word_count_matrix['company']['foreign_words'] == 18
     assert consultation.project_intake[KEY]['conversion']['order_no']=='TP-261201-102'
     project.customer_requirement_professional='正式项目后续修改';db.commit()
     repeated,_=_confirm_consultation_project(db,consultation,fields,user.id)

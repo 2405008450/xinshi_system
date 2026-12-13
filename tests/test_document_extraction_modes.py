@@ -20,6 +20,8 @@ def test_pages_only_pdf_never_runs_text_or_ocr(tmp_path, monkeypatch):
     monkeypatch.setattr(worker,'_count_pdf_file',forbidden)
     result=worker.count_file(path,extraction_mode='pages_only')
     assert result['pages']==2 and result['words'] is None and not result['ocr_used']
+    assert result['documents']==1
+    assert 'page_counts' not in result
 
 
 def test_excel_pages_mean_visible_worksheets_and_skip_cell_extraction(tmp_path,monkeypatch):
@@ -28,6 +30,7 @@ def test_excel_pages_mean_visible_worksheets_and_skip_cell_extraction(tmp_path,m
     monkeypatch.setattr(worker,'_extract_xlsx_content',lambda *a,**k:pytest.fail('不能读取单元格正文'))
     result=worker.count_file(path,extraction_mode='pages_only')
     assert result['pages']==2 and result['page_unit']=='worksheets'
+    assert result['documents']==1
     assert '非打印页数' in result['page_note']
 
 
@@ -42,9 +45,10 @@ def test_docx_metadata_is_used_and_unknown_is_not_zero(tmp_path):
     text=tmp_path/'no-fixed-pages.txt';text.write_text('hello',encoding='utf-8')
     result=worker.count_file(text,extraction_mode='pages_only')
     assert result['pages'] is None and result['words'] is None
+    assert result['documents']==1
 
 
-@pytest.mark.parametrize('extension',['.wps','.et','.dps'])
+@pytest.mark.parametrize('extension',['.wps','.et','.dps','.ppt'])
 def test_wps_compatible_packages_count_without_conversion(extension,tmp_path,monkeypatch):
     target=tmp_path/('file'+extension)
     if extension=='.wps':
@@ -56,12 +60,20 @@ def test_wps_compatible_packages_count_without_conversion(extension,tmp_path,mon
     monkeypatch.setattr(worker,'find_libreoffice',lambda:None)
     monkeypatch.setattr(worker,'convert_with_wps',lambda *a:pytest.fail('兼容包不应转换'))
     original=target.read_bytes()
-    assert worker.count_file(target)['words']==2
+    result=worker.count_file(target)
+    assert result['words']==2 and result['documents']==1
+    if extension in {'.dps', '.ppt'}:
+        assert result['page_counts'][0]['words'] == 2
+    else:
+        assert 'page_counts' not in result
     assert target.read_bytes()==original
-    if extension!='.wps': assert worker.count_file(target,extraction_mode='pages_only')['pages']==1
+    metadata=worker.count_file(target,extraction_mode='pages_only')
+    assert metadata['documents']==1 and metadata['words'] is None
+    assert 'page_counts' not in metadata
+    if extension!='.wps': assert metadata['pages']==1
 
 
-@pytest.mark.parametrize('extension,standard',[('.wps','.docx'),('.et','.xlsx'),('.dps','.pptx')])
+@pytest.mark.parametrize('extension,standard',[('.wps','.docx'),('.et','.xlsx'),('.dps','.pptx'),('.ppt','.pptx')])
 def test_native_wps_uses_converter_and_preserves_source(extension,standard,tmp_path,monkeypatch):
     source=tmp_path/('native'+extension);source.write_bytes(b'native-format-placeholder')
     def convert(path,target):
@@ -75,7 +87,10 @@ def test_native_wps_uses_converter_and_preserves_source(extension,standard,tmp_p
         return True
     monkeypatch.setattr(worker,'find_libreoffice',lambda:None)
     monkeypatch.setattr(worker,'convert_with_wps',convert)
-    assert worker.count_file(source)['words']==2
+    result=worker.count_file(source)
+    assert result['words']==2 and result['documents']==1
+    if standard == '.pptx':
+        assert result['page_counts'][0]['foreign_words'] == 2
     assert source.read_bytes()==b'native-format-placeholder'
 
 
@@ -102,6 +117,7 @@ def test_upload_mode_is_validated_and_page_only_returns_no_words(tmp_path):
             if result['status'] in ('completed','failed'):break
             time.sleep(.1)
         assert result['files'][0]['pages']==2 and result['files'][0]['words'] is None
+        assert result['documents']==result['files'][0]['documents']==1
         assert client.post('/document-word-count/upload',data={'extraction_mode':'bad'},files={'files':('a.txt',b'hello')}).status_code==422
 
 
@@ -116,6 +132,7 @@ def test_shared_file_cache_does_not_cross_extraction_modes(tmp_path):
             time.sleep(.05)
         file=result['files'][0]
         assert file['pages']==1
+        assert file['documents']==result['documents']==1
         assert file.get('words')==(None if mode=='pages_only' else 2)
 
 

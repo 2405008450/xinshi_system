@@ -147,6 +147,8 @@ def payment_match_roots(db, project_id):
         summary=payment_summary(db,db.get(TranslationProject,project_id),root['payment_method'],include_orders=True)
         if summary['order_count']>1:
             return summary['orders']
+    if root.get('page_split_own'):
+        return [payment_match_order(root)]
     return [payment_match_order(node) for node in root['children']]
 
 
@@ -163,15 +165,16 @@ def matched_order_total(roots, order_ids, currency=None):
             if parent_selected:
                 raise HTTPException(422,'请勿同时匹配上级订单和其下级订单')
             found.add(node['id'])
-            totals=node['billing_totals']
-            if node.get('fixed_pricing_from') or node['incomplete'] or not totals:
+            own=node.get('page_split_own') or node
+            totals=own['billing_totals']
+            if node.get('fixed_pricing_from') or own['incomplete'] or not totals:
                 raise HTTPException(422,'所选订单计费金额待补齐')
             if currency:
                 if currency not in totals:
                     raise HTTPException(422,'所选订单缺少当前付款币种的计费金额')
                 amount+=Decimal(str(totals[currency]))
         for child in node['children']:
-            visit(child,parent_selected or chosen)
+            visit(child,parent_selected or (chosen and not node.get('page_split_own')))
     for node in roots:
         visit(node)
     if selected!=found:

@@ -1,8 +1,8 @@
 const shot=(name,caption)=>({src:`/help/20261208/${name}.png`,alt:caption,caption:`${caption}（真实组件、演示数据，点击放大）`})
-export const translationExtractionModesHelp={id:'translation-extraction-modes',group:'登记与文件提取',title:'A完整提取与B仅提取页数：Office、WPS及咨询临时订单',images:[shot('translation-extract-full','A模式：文件名、层级、页数及字数'),shot('translation-extract-pages','B模式：保留页数，跳过正文及OCR'),shot('consultation-extract-full-unc','咨询临时母子订单中的A模式'),shot('consultation-extract-pages_only-local','咨询临时订单使用本地B模式'),shot('consultation-extract-pages_only-unc','咨询临时订单使用共享路径B模式')],steps:[
+export const translationExtractionModesHelp={id:'translation-extraction-modes',group:'登记与文件提取',title:'A完整提取与B提取份数和页数：Office、WPS及咨询临时订单',images:[shot('translation-extract-full','A模式：文件名、层级、份数、页数及字数'),shot('translation-extract-pages','B模式：保留份数和页数，跳过正文及OCR'),shot('consultation-extract-full-unc','咨询临时母子订单中的A模式'),shot('consultation-extract-pages_only-local','咨询临时订单使用本地B模式'),shot('consultation-extract-pages_only-unc','咨询临时订单使用共享路径B模式')],steps:[
  '笔译新增母订单、母子订单、编辑时的批量新增子订单和小量新增均可选择 A 或 B。读取目录时先选择模式，再点击“读取路径”。路径弹窗与外层模式同步。',
  '需要统计隐藏内容时，在 A 模式勾选“计入 Excel 隐藏内容”或“计入备注、页眉页脚等额外内容”。选择 B 后这两项置灰。',
- 'A读取文件夹名、文件名、页数及字数等统计；B只读取文件夹名、文件名和页数，不提取正文、不运行OCR。应用到表单后将成功统计填入对应订单的我司统计，未知值留空，不填成0。',
+ '两种模式都读取文件夹名、文件名、份数和页数。每个成功提取的文件计 1 份，文件夹不计。A 还统计字数、不计空格的字符数、中朝统计和外文字数。B 跳过正文和 OCR。应用后，系统将结果填入对应订单的我司统计。外文字数为 0 时保留 0，未取得的结果留空。',
  'Excel／ET的页数表示可见工作表数量，不是打印页数，不计隐藏工作表；PPT／DPS为幻灯片数量；Word／WPS读取可用的文档页数属性，缺失时需人工核验。',
  '支持.wps、.et、.dps兼容格式识别或运行端转换组件处理。转换使用临时副本，不改原文件、名称或已登记的原文路径；转换组件不可用时按提示处理。',
  '新咨询的笔译临时母订单和临时母子订单使用相同的 A/B 选项。正式建项后相关字段只读。共享目录需要运行服务的电脑具有访问权限。',

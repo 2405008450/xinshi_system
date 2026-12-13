@@ -26,6 +26,7 @@
       <BatchDeleteToolbar v-if="canWrite&&(documents.length||deleteMode)" :active="deleteMode" :selected-count="selectedBoardIds.length" :loading="saving" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteBoards" />
       <template v-if="!deleteMode">
       <el-select v-model="mode" aria-label="对账单订单显示方式" style="width:210px" @change="load"><el-option v-for="option in statementOrderDisplayOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select>
+      <small v-if="hasSplitOrders">含拆页项目。原单剩余部分和拆页子单始终分别列示、分别计价，不受订单显示方式影响。</small>
       <el-button v-if="!settlementScope" :disabled="!state.revision" @click="openHistory">记录 / 恢复</el-button>
       <el-dropdown v-if="!projectSelection" trigger="click" @command="reloadProjects"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item :disabled="loading||saving" command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
       <el-select v-model="scale" aria-label="对账单画布缩放" style="width:85px"><el-option v-for="value in [0.4,0.5,0.75,1]" :key="value" :value="value" :label="`${value*100}%`" /></el-select>
@@ -136,10 +137,13 @@
     <DraggableFormDialog v-model="editVisible" class="statement-edit-dialog" data-auto-draft="off" width="min(880px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEdit">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editType==='row'?'修改对账单项目':'修改对账单内容'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
       <div ref="editBody"><AppForm ref="editForm" :model="draft" label-position="top" :disabled="saving">
-        <el-form-item v-if="editType==='row'" label="订单号"><ReadonlyField :model-value="editingRow?.order_no" source="auto" /></el-form-item>
+        <el-form-item v-if="editType==='row'" label="订单号"><ReadonlyField :model-value="editingRow?.order_no" source="auto" /><FinancePageSplitHint :row="editingRow" /></el-form-item>
         <div class="statement-edit-grid"><el-form-item v-for="field in editingFields" :key="field.key" :label="field.label" :prop="field.key" :rules="field.required?[{required:true,whitespace:true,message:`请填写${field.label}`,trigger:'change'}]:[]">
           <template v-if="field.key==='stamp_image'"><img :src="draft.stamp_image" class="statement-edit-stamp" alt="印章预览" /><input type="file" accept="image/png,image/jpeg,image/webp" @change="selectStamp" /></template>
           <el-switch v-else-if="field.key==='tax_included'" v-model="draft.tax_included" active-text="含税" inactive-text="不含税" />
+          <el-select v-else-if="field.key==='workload_unit'" v-model="draft.workload_unit" @change="changeStatementWorkloadUnit(draft,$event)" placeholder="选择工作量单位">
+            <el-option v-for="unit in ['页','份','字数']" :key="unit" :label="unit" :value="unit" />
+          </el-select>
           <el-date-picker v-else-if="field.key==='received_date'" v-model="draft[field.key]" type="date" value-format="YYYY-MM-DD" />
           <el-input v-else v-model="draft[field.key]" :type="field.multiline?'textarea':'text'" :rows="field.multiline?3:undefined" :maxlength="5000" />
         </el-form-item></div>
@@ -241,10 +245,12 @@ import {businessDateTimeInputValue,formatBusinessDateTime} from '@/utils/dateTim
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
 import {statementOrderDisplayOptions} from '@/utils/statementOrderDisplay'
+import {financePageSplit} from '@/utils/financePageSplit'
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import {statementBoardMonths,statementBoardMatchesMonths,pendingStatementTasksInScope} from '@/utils/statementBoardMonths'
 import {crossMonthStatementProjects} from '@/utils/statementCrossMonthProjects'
 import StatementPeriodSelect from './StatementPeriodSelect.vue'
-import {statementFileName,isFixedStatementRow} from '@/utils/statementFormatting'
+import {changeStatementWorkloadUnit,statementFileName,isFixedStatementRow} from '@/utils/statementFormatting'
 import {statementPrintStyles} from '@/utils/customerStatementPrint'
 import {calculateCustomerPrice} from '@/utils/translationCustomerFinance'
 const TranslationProjectEditor=defineAsyncComponent(()=>import('@/views/project/translation/ProjectDetails.vue'))
@@ -307,6 +313,7 @@ watch(()=>[props.clientId,props.projectId,props.subClientId,props.settlementScop
 function showHistoricalInMain(version){historicalBoards.value=appendHistoricalStatements(historicalBoards.value,version);generationVersionsVisible.value=false;void nextTick(()=>workspaceElement.value?.querySelector('.historical-statement-display')?.scrollIntoView({behavior:'smooth',block:'start'}))}
 const returnedBoardIds=ref([...props.visibleBoardIds])
 const documents=computed(()=>{if(returnedBoardIds.value.length)return (state.value?.documents||[]).filter(board=>returnedBoardIds.value.includes(board.id)&&board.status==='active').map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}}));const all=(state.value?.documents||[]).map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=outputMonths.value;return all.filter(board=>statementBoardMatchesMonths(board,months))})
+const hasSplitOrders=computed(()=>documents.value.some(board=>board.statement.rows.some(financePageSplit)))
 const coverage=reactive({items:[],pending:[]}),coverageLoading=ref(false),coverageError=ref(''),coverageRefresh=ref(0)
 watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.months),effectivePeriodNumber.value,props.subClientId,props.settlementScope,JSON.stringify(props.managerQuery),coverageRefresh.value],async(_,__,onCleanup)=>{
   const request=new AbortController();let timer
@@ -314,7 +321,7 @@ watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.m
   coverage.items=[];coverage.pending=[];coverageError.value='';coverageLoading.value=false
   if(!state.value?.client_id||!filters.months?.length)return
   coverageLoading.value=true
-  timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:props.periodNumber,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager,manager_basis:query.manager_basis},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
+  timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:props.periodNumber,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager,manager_basis:query.manager_basis,excluded_customers:query.excluded_customers},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
 },{immediate:true})
 watch(()=>documents.value.length,count=>{scale.value=count>=3?.4:count===2?.5:.75})
 const focusMissing=computed(()=>!!(props.focusBoardId||props.focusMonth)&&!!state.value&&!documents.value.length)
@@ -601,6 +608,8 @@ const fixedEditingRow=computed(()=>isFixedStatementRow(editingRow.value))
 const editingFields=computed(()=>{
   if(editType.value!=='row')return state.value?.private_settings_available?headerFields:headerFields.filter(field=>!['bank_name','account_name','account_number','stamp_image'].includes(field.key))
   const fields=rowFields.map(field=>field.key==='received_date_reason'?{...field,required:(draft.received_date||'')!==(editingRow.value?.received_date||'')||Boolean(editingRow.value?.received_date_reason)}:field)
+  if(!fixedEditingRow.value && editingRow.value?.workload_unit != null)
+    fields.splice(fields.findIndex(field=>field.key==='quantity')+1,0,{key:'workload_unit',label:'工作量单位'})
   if(!fixedEditingRow.value)return fields
   return fields.filter(field=>!['quantity','unit_price','unit_size'].includes(field.key)).map(field=>{
     if(field.key==='basis')return {...field,label:'工作量及计价方式',multiline:true}

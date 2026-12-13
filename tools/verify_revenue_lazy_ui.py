@@ -15,9 +15,15 @@ def run():
  entries=[{'key':'c1','client_id':'c1','module':'translation','client_name':'演示客户','client_short_name':'演示客户','day':date.fromisoformat(day),'billing_totals':{'CNY':amount},'totals_excl_tax':{'CNY':amount},'totals_incl_tax':{'CNY':amount}} for day,amount in [('2026-11-01','1000'),('2026-10-01','500'),('2025-11-01','250')]]
  queries=[];errors=[]
  def api(r):
+  if '/exclusion-options' in r.request.url:
+   r.fulfill(json=[dict(value='c:11111111-1111-4111-8111-111111111111',label='示例母公司',code='C01',name='示例母公司'),
+                   dict(value='s:22222222-2222-4222-8222-222222222222',label='演示集团 / 示例分部',code='S02',name='示例分部')])
+   return
   if '/translation-revenue' not in r.request.url:r.fulfill(json={'items':[],'total':0});return
   q=parse_qs(urlsplit(r.request.url).query);queries.append(q)
   result=report(entries,q.get('period',['month'])[0],date.fromisoformat(q['anchor'][0]),'CNY',**{flag:q.get(flag)!=['false'] for flag in ['include_trend','include_ranking','include_tax','include_customer_charts','include_amount_charts']})
+  for row in result['distribution_rows']:
+   row.update(order_count=1,currency='CNY',cohort='new')
   result.update(currencies=['CNY'],missing_date=0,fallback_date=0,generated_at='2026-11-10T12:00:00+08:00')
   r.fulfill(json={'currency':'ALL','currency_reports':[result],'currencies':['CNY']})
  with sync_playwright() as p:
@@ -39,7 +45,7 @@ def run():
   expect(rank.locator('.el-table').first).to_be_visible()
   assert queries[-1]['client_basis']==['{}'],queries
   expect(rank.get_by_role('columnheader',name='统计口径',exact=True)).to_have_count(0)
-  help_out=ROOT/'frontend/public/help/20261210';help_out.mkdir(parents=True,exist_ok=True)
+  help_out=out
   dialog.screenshot(path=str(help_out/'revenue-project-amounts.png'),animations='disabled')
   assert queries[-1]['include_ranking']==['true'] and queries[-1]['include_tax']==['false'],queries
   expect(rank.locator('.statistics-customer-charts')).to_have_count(0)
@@ -49,8 +55,23 @@ def run():
   expect(customers.get_by_role('heading',name='订单数量分布',exact=True)).to_be_visible()
   assert queries[-1]['include_customer_charts']==['true'] and queries[-1]['include_amount_charts']==['false']
   dialog.screenshot(path=str(out/'customer-charts.png'),animations='disabled')
+  customers.get_by_role('img',name='订单数量分布饼图',exact=False).locator('circle[role=button]').click()
+  detail=page.locator('.el-dialog:visible').filter(has_text='订单数量分布 · 1单 · 客户明细').last
+  expect(detail.locator('.customer-amount')).to_have_text('CNY 1,000.00')
+  detail.get_by_role('button',name='关闭',exact=True).last.click()
   tax.locator(':scope > summary').click()
   expect(tax.locator('.statistics-tax-overview')).to_be_visible()
+  for panel in tax.locator('.tax-panel').all():
+   expect(panel.locator('thead')).to_contain_text('客均金额')
+   expect(panel.locator('tbody td').nth(2)).to_contain_text('1,000.00')
+   pie=panel.locator('.customer-average-pie')
+   expect(pie.locator('svg')).to_have_count(0)
+   pie.locator('summary').click()
+   pie.locator('circle[role=button]').click()
+   average_detail=page.locator('.el-dialog:visible').filter(has_text='等于客均金额 · 客户明细').last
+   expect(average_detail.locator('.customer-amount')).to_have_text('CNY 1,000.00')
+   average_detail.get_by_role('button',name='关闭',exact=True).last.click()
+   pie.locator('summary').click()
   expect(tax.locator('.statistics-customer-charts')).to_have_count(0)
   assert queries[-1]['include_tax']==['true'] and queries[-1]['include_amount_charts']==['false']
   tax.locator('.revenue-distribution > summary').click()
@@ -75,6 +96,14 @@ def run():
   expect(rank.locator('.el-table').first).to_be_visible()
   assert queries[-1]['include_ranking']==['true'] and queries[-1]['include_tax']==['false'],queries
   expect(dialog.locator('.revenue-cards')).to_contain_text('1,000.00')
+  dialog.locator('.exclude-customers button').first.click()
+  popup=page.locator('.finance-exclusion-popup:visible').last
+  popup.get_by_text('母客户 · 示例母公司',exact=False).click()
+  popup.get_by_text('子客户 · 演示集团',exact=False).click()
+  expect(popup.locator('.exclude-tags .el-tag')).to_have_count(2)
+  popup.screenshot(path=str(out/'finance-exclusion.png'),animations='disabled')
+  with page.expect_response(lambda r:'/api/translation-revenue?' in r.url and 'excluded_customers=' in r.url):
+   popup.get_by_role('button',name='确定',exact=True).click()
   assert not errors,errors;browser.close()
  print('PASS: 默认折叠和轻量首屏、排名与税价独立加载、两组饼图各2张、重新展开复用、查询后失效、趋势按需、金额一致')
 if __name__=='__main__':run()

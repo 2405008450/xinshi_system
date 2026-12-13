@@ -2,7 +2,7 @@
   <section class="chat-annotation-projects" aria-label="会话中的标注项目管理">
     <el-config-provider :z-index="10000">
       <AnnotationProjects ref="mainList" embedded :my-projects="myProjects" @open-conversation="$emit('open-conversation')" @open-child-management="openChildren" />
-      <DraggableFormDialog v-model="childrenVisible" :title="childContext.orderScope==='grandchild'?'标注三级订单管理':'标注子订单管理'" width="min(1500px, calc(100vw - 32px))" top="5vh" class="chat-child-orders-dialog" append-to-body destroy-on-close :z-index="9980" @closed="mainList?.refresh()">
+      <DraggableFormDialog v-model="childrenVisible" :title="childContext.orderScope==='grandchild'?'标注三级订单管理':'标注子订单管理'" width="min(1500px, calc(100vw - 32px))" top="5vh" class="chat-child-orders-dialog" help-scope="none" append-to-body destroy-on-close :z-index="9980" @closed="mainList?.refresh()">
         <AnnotationProjects v-if="childrenVisible" :key="`${childContext.parentProjectId}:${childContext.orderScope}`" embedded order-scope="child" :child-parent-id="childContext.parentProjectId" :child-order-scope="childContext.orderScope" @open-conversation="$emit('open-conversation')" @open-child-management="openChildren" @close-child-management="childrenVisible=false" />
         <template #footer><el-button @click="childrenVisible=false">关闭</el-button></template>
       </DraggableFormDialog>

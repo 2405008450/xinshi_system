@@ -166,7 +166,7 @@
     </div>
 
     <DraggableFormDialog v-if="fieldWorkReport" v-model="fieldWorkReportOpen" title="编辑工作报告"
-      class="field-work-report-dialog" width="min(1600px, calc(100vw - 32px))" top="5vh"
+      class="field-work-report-dialog" help-scope="none" width="min(1600px, calc(100vw - 32px))" top="5vh"
       :close-on-click-modal="false" @closed="fieldWorkReport = null">
       <DailyReportPanel draft-only :report-date="fieldWorkReportDate" :initial-field-work="fieldWorkReport" :footer-target="fieldWorkReportFooter"
         @update:report-date="fieldWorkReportDate = $event" @status-change="onDailyReportStatus" />

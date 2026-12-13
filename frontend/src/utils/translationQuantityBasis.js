@@ -1,4 +1,6 @@
+import {isCertificateClient} from './translationCertificate.js'
 import {additionalFeeLines} from './additionalServiceFees.js'
+import {financePageSplit,isSplitSource} from './financePageSplit.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
 import {normalizeWordCountMatrix,WORD_COUNT_METRICS} from './wordCountMatrix.js'
 import {calculateCustomerPrice} from './translationCustomerFinance.js'
@@ -55,7 +57,22 @@ export function calculateOrderPriceTree(order,originalPrices=order.prices||[]){
   const totals=new Map();let incomplete=false
   function visit(node,newPrices,oldPrices){
     const children=node.children||[]
-    if(children.length){for(const child of children){const before=child.prices||[],oldMap=new Map(oldPrices.map(row=>[signature(row),Number(row.amount)]));const inherits=!before.length||before.every(row=>oldMap.has(signature(row))&&oldMap.get(signature(row))===Number(row.amount));const choices=String(child.languagePair||node.languagePair||'').split('；');const current=inherits?newPrices.filter(row=>!child.languagePair||choices.includes(row.languagePair)):before;visit(child,current,before)};return}
+    // 查看原单时仅计算剩余量。更上一级汇总时，原单和拆页子单各用自身单价。
+    if(children.length && !(node===order && isSplitSource(node))){
+      const oldMap=new Map(oldPrices.map(row=>[signature(row),Number(row.amount)]))
+      for(const child of children){
+        const before=child.prices||[]
+        const certificatePrice=isCertificateClient(order) && [...before,...newPrices].some(price=>
+          price.projectSubtype==='翻译' && price.currency==='CNY' && order.certificateRates?.directions.includes(price.languagePair)
+          && order.certificateRates.items.some(rule=>rule.metric===price.metric))
+        const inherits=!certificatePrice && !financePageSplit(child) && !isSplitSource(node) &&
+          (!before.length||before.every(row=>oldMap.has(signature(row))&&oldMap.get(signature(row))===Number(row.amount)))
+        const choices=String(child.languagePair||node.languagePair||'').split('；')
+        const current=inherits?newPrices.filter(row=>!child.languagePair||choices.includes(row.languagePair)):before
+        visit(child,current,before)
+      }
+      if(!isSplitSource(node))return
+    }
     if(!newPrices.length)incomplete=true
     for(const price of newPrices){const {quantity}=resolveRateQuantity(node.wordCountMatrix,price.metric);const amount=calculateCustomerPrice(price.amount,quantity,price.unitSize||1);if(amount==null){incomplete=true;continue}const cents=BigInt(amount.replace('.',''));totals.set(price.currency||'CNY',(totals.get(price.currency||'CNY')||0n)+cents)}
   }
@@ -74,7 +91,7 @@ export function calculateTaxOrderPriceTree(order,originalPrices=order.prices||[]
         const cents=quotationLineCents({quantity:fee.quantity,unit_price:unit},6)
         if(cents==null){missing.add(fee.currency);result.incomplete=true}else result.totals[fee.currency]=quotationMoney((quotationLineCents({quantity:1,unit_price:result.totals[fee.currency]||0},6)||0n)+cents)
       }
-      for(const child of row.children||[])visitFees(child)
+      if(row!==order || !isSplitSource(row))for(const child of row.children||[])visitFees(child)
     }
     visitFees(order);for(const currency of missing)delete result.totals[currency]
     return [kind,result]

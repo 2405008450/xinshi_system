@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog v-model="visible" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body class="development-dialog" destroy-on-close :close-on-click-modal="false">
+  <DraggableFormDialog v-model="visible" :help-scope="quickMode ? 'local' : 'module'" width="min(1000px, calc(100vw - 32px))" top="5vh" append-to-body class="development-dialog" destroy-on-close :close-on-click-modal="false">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="quickMode ? `${form.full_name} · ${followUpMode ? '后续跟进情况' : '快捷跟进'}` : form.revision ? '编辑资源开拓' : '新增资源开拓'" placeholder="搜索字段，如资源姓名" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef" @keydown="saveShortcut">
       <AppForm number-scope="greeting" number-field="greeting_no" :number-active="visible && !form.revision && !!form.platform_id" :number-parent="form.platform_id || undefined" :number-date="form.work_date" ref="formRef" :model="form" :rules="rules" label-position="top">

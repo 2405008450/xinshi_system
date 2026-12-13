@@ -19,6 +19,12 @@
       <el-table :data="results" row-key="id" border max-height="260" size="small">
         <el-table-column v-if="!appendToProject" prop="orderNo" label="子订单号" min-width="165" />
         <el-table-column prop="path" label="相对路径" min-width="220" show-overflow-tooltip />
+        <el-table-column v-if="certificate && extractionMode==='full'" label="文件类型二级" min-width="170">
+          <template #default="{row}">{{ row.certificate?.category || '—' }} <strong v-if="row.certificate?.review" style="color:#c62828">需人工核实</strong></template>
+        </el-table-column>
+        <el-table-column v-if="results.some(row => row.images)" label="内嵌图片" min-width="250">
+          <template #default="{row}"><EmbeddedImageReport :report="row.images" /></template>
+        </el-table-column>
         <el-table-column v-for="metric in metrics" :key="metric.key" :label="metric.label" :min-width="metric.width">
           <template #default="{ row }">{{ row.values?.[metric.key]?.toLocaleString('zh-CN') ?? '—' }}</template>
         </el-table-column>
@@ -30,10 +36,11 @@
 </template>
 
 <script setup>
+import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import api from '@/api'
-import { documentCountMetrics, documentCountValues, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
-import { documentCountOptions, folderPageMetric, folderCountableFile, folderExtractionValues } from '@/utils/folderExtraction'
+import { uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
+import { documentCountOptions, folderExtractionMetrics, folderCountableFile, folderExtractionValues } from '@/utils/folderExtraction'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { selectedFolderName } from '@/utils/translationFolderPaths'
 import { countFileBatches, countPathKey, orderFileTargets } from '@/utils/translationFileCounts'
@@ -44,6 +51,7 @@ const props = defineProps({
   localFolderFiles: Map,
   uncListing: Promise,
   extractionMode: {type:String,default:'full'},
+  certificate: Boolean,
   countOptions: Object,
   appendToProject: Boolean,
 })
@@ -59,7 +67,7 @@ const targets = computed(() => orderFileTargets(props.rows, props.plan.rootPath)
 const canStart = computed(() => targets.value.length > 0 && (props.plan.sourceKind === 'unc' || sources.value.size > 0))
 const successful = computed(() => results.value.filter(row => row.values))
 const partialCount = computed(() => successful.value.filter(row => row.status === 'partial').length)
-const metrics = computed(() => props.extractionMode === 'pages_only' ? [folderPageMetric] : [folderPageMetric, ...documentCountMetrics])
+const metrics = computed(() => folderExtractionMetrics(props.extractionMode))
 
 function localSources(files) {
   return new Map(Array.from(files, ([path, file]) => [countPathKey(path.slice(path.indexOf('/') + 1)), file]))
@@ -83,7 +91,7 @@ watch(canStart, ready => { if (ready) start() }, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
 async function countBatch(batch, unc, signal, done) {
-  const options = documentCountOptions(props.extractionMode, props.countOptions)
+  const options = documentCountOptions(props.extractionMode, props.countOptions, props.certificate)
   const config = { signal, timeout: 120000 }
   let request
   if (unc) {
@@ -107,8 +115,8 @@ async function start() {
   const currentTargets = targets.value
   const output = new Map()
   const ready = []
-  const fail = ({ id, orderNo, path, fullPath }, message) => {
-    output.set(id, { id, orderNo, path, fullPath, status: 'failed', message })
+  const fail = ({ id, orderNo, path, fullPath }, message, images) => {
+    output.set(id, { id, orderNo, path, fullPath, status: 'failed', message, images })
   }
   results.value = []
   error.value = ''
@@ -166,15 +174,15 @@ async function start() {
         const counts = new Map(files.map(file => [unc ? countPathKey(file.name) : file.file_index, file]))
         inputs.forEach((item, index) => {
           const statistics = counts.get(unc ? countPathKey(item.sourcePath) : index)
-          const values = folderExtractionValues(statistics, props.extractionMode, documentCountValues)
+          const values = folderExtractionValues(statistics, props.extractionMode)
           const available = Object.keys(values).length
           if (available) {
             const { id, orderNo, path, fullPath } = item
             const complete = available === metrics.value.length
-            output.set(id, { id, orderNo, path, fullPath, values,
+            output.set(id, { id, orderNo, path, fullPath, values, certificate: statistics?.certificate, images: statistics?.embedded_images,
               status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计', statistics?.page_note].filter(Boolean).join('；') })
           } else {
-            fail(item, statistics?.message || '没有收到有效统计结果')
+            fail(item, statistics?.message || '没有收到有效统计结果', statistics?.embedded_images)
           }
         })
       } catch (exception) {

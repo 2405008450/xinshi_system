@@ -13,14 +13,14 @@
           <template v-if="editable">
             <td v-if="hasCustomerOrder"><StatementEditableCell v-model="row.customer_order_no" :label="`${row.order_no} 客户单号`" /></td>
             <td><StatementEditableCell v-model="row.received_date" :label="`${row.order_no} 来稿日期`" type="date" /></td>
-            <td><StatementEditableCell v-model="row.project_name" :label="`${row.order_no} 项目名称`" multiline /></td>
+            <td><StatementEditableCell v-model="row.project_name" :label="`${row.order_no} 项目名称`" multiline /><FinancePageSplitHint :row="row" with-order-no /></td>
             <td><StatementEditableCell v-model="row.language_pair" :label="`${row.order_no} 翻译方向`" /></td>
             <td><StatementEditableCell v-if="!isFixedStatementRow(row)" v-model="row.quantity" :label="`${row.order_no} 工作量`" /><StatementEditableCell v-model="row.basis" :label="`${row.order_no} 工作量及计价方式`" multiline /></td>
             <td v-if="showUnitPrice"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
             <td><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
             <td><span v-if="row.counted_in_total===false">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
           </template>
-          <template v-else><td v-if="hasCustomerOrder">{{row.customer_order_no||''}}</td><td class="statement-date">{{row.received_date||'-'}}</td><td><button v-if="interactive" type="button" class="statement-order-link" :title="`编辑订单 ${row.order_no}`" @click.stop="emit('open-order',row)">{{row.project_name}}</button><template v-else>{{row.project_name}}</template></td><td>{{row.language_pair}}</td><td><template v-if="row.quantity!=null">{{row.quantity}}<br /></template>{{statementBasis(row.basis)}}</td><td v-if="showUnitPrice"><template v-if="!isFixedStatementRow(row)">{{row.unit_price==null?'-':`${row.currency} ${statementUnitPrice(row.unit_price)}`}}<small v-if="mixedTax">（{{row.unit_label}}）</small></template></td><td>{{row.subtotal==null?'待补':`${row.currency} ${row.subtotal}`}}<small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small></td><td>{{row.counted_in_total===false?'汇总参考，不重复计入合计。':''}}{{row.remarks}}</td></template>
+          <template v-else><td v-if="hasCustomerOrder">{{row.customer_order_no||''}}</td><td class="statement-date">{{row.received_date||'-'}}</td><td><button v-if="interactive" type="button" class="statement-order-link" :title="`编辑订单 ${row.order_no}`" @click.stop="emit('open-order',row)">{{row.project_name}}</button><template v-else>{{row.project_name}}</template><FinancePageSplitHint :row="row" with-order-no /></td><td>{{row.language_pair}}</td><td><template v-if="row.quantity!=null">{{row.quantity}}<br /></template>{{statementBasis(row.basis)}}</td><td v-if="showUnitPrice"><template v-if="!isFixedStatementRow(row)">{{row.unit_price==null?'-':`${row.currency} ${statementUnitPrice(row.unit_price)}`}}<small v-if="mixedTax">（{{row.unit_label}}）</small></template></td><td>{{row.subtotal==null?'待补':`${row.currency} ${row.subtotal}`}}<small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small></td><td>{{row.counted_in_total===false?'汇总参考，不重复计入合计。':''}}{{row.remarks}}</td></template>
           <td v-if="interactive" class="statement-ui"><el-button v-if="canWrite&&canEdit" link type="primary" @click="emit('edit',row)">修改</el-button></td>
         </tr>
         <tr v-if="!statement.rows.length"><td :colspan="(interactive?8:6)+Number(showUnitPrice)+Number(hasOrigin)+Number(hasCustomerOrder)">暂无任务，可从另一份对账单拖入</td></tr>
@@ -32,6 +32,7 @@
   </article>
 </template>
 <script setup>
+import FinancePageSplitHint from '../FinancePageSplitHint.vue'
 import {computed} from 'vue'
 import {statementUnitPrice,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './BackupStatementEditableCell.vue'

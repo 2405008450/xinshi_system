@@ -14,9 +14,12 @@
         <span v-if="columnVisible('billing_month')||columnVisible('tax_label')"><template v-if="columnVisible('billing_month')">账单月份：<StatementEditableCell v-if="editable" :model-value="statementMonthLabel(statement)" label="账单月份显示文案" @update:model-value="statement.month=$event" /><template v-else>{{statementMonthLabel(statement)}}</template></template><template v-if="columnVisible('tax_label')">　<select v-if="editable" v-model="statement.tax_included" aria-label="金额口径标签"><option :value="false">不含税</option><option :value="true">含税</option></select><template v-else>{{statementTaxLabel(statement)}}</template></template></span>
       </div>
     </div>
+    <template v-if="!columnVisible('project_name')">
+      <FinancePageSplitHint v-for="(row,index) in statement.rows" :key="index" :row="row" with-order-no />
+    </template>
     <div class="statement-table-wrap"><table class="statement-table">
       <colgroup><col v-if="interactive" style="width:48px" /><col v-if="hasOrigin" :style="{width:columnWidth(24)}" /><col v-if="hasCustomerOrder" :style="{width:columnWidth(24)}" /><col v-for="(weight,key) in visibleColumnWeights" :key="key" :style="{width:columnWidth(weight)}" /></colgroup>
-      <thead><tr><th v-if="interactive" class="statement-ui">选择</th><th v-if="hasOrigin">原客户</th><th v-if="hasCustomerOrder">客户单号</th><th v-show="columnVisible('sequence')">序号</th><th v-show="columnVisible('received_date')" class="statement-date">{{dateHeading}}</th><th v-show="columnVisible('project_name')">{{statement.module==='recruitment'?'职位名称':'项目名称'}}</th><th v-show="columnVisible('language_pair')">{{{interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[statement.module]||'翻译方向'}}</th><th v-show="columnVisible('workload')">{{workloadHeading}}</th><th v-if="showUnitPrice" v-show="columnVisible('unit_price')">单价</th><th v-show="columnVisible('subtotal')">{{showUnitPrice?'小计':'固定价格'}}</th><th v-if="showSubClient">子客户名称</th><th v-show="columnVisible('remarks')">备注</th></tr></thead>
+      <thead><tr><th v-if="interactive" class="statement-ui">选择</th><th v-if="hasOrigin">原客户</th><th v-if="hasCustomerOrder">客户单号</th><th v-show="columnVisible('sequence')">序号</th><th v-show="columnVisible('received_date')" class="statement-date">{{dateHeading}}</th><th v-if="statement.student_statement">学生姓名</th><th v-show="columnVisible('project_name')">{{statement.module==='recruitment'?'职位名称':'项目名称'}}</th><th v-if="statement.student_statement">文件类型</th><th v-show="columnVisible('language_pair')">{{{interpretation:'口译方向',annotation:'收费类型',recruitment:'职位／服务费类型'}[statement.module]||'翻译方向'}}</th><th v-show="columnVisible('workload')">{{workloadHeading}}</th><th v-if="showUnitPrice" v-show="columnVisible('unit_price')">单价</th><th v-show="columnVisible('subtotal')">{{showUnitPrice?'小计':'固定价格'}}</th><th v-if="showSubClient">子客户名称</th><th v-show="columnVisible('remarks')">备注</th></tr></thead>
       <tbody>
         <tr v-for="(row,index) in statement.rows" :key="row._row_id||row.line_id" :draggable="interactive&&canWrite" :class="{'statement-reference':row.counted_in_total===false}" @dragstart="startTaskDrag($event,row)" @dblclick="interactive&&canEdit&&emit('edit',row)">
           <td v-if="interactive" class="statement-ui"><button v-if="canWrite" type="button" class="statement-task-handle" :aria-label="`拖动项目 ${row.order_no}`" title="拖到另一份对账单" @pointerdown.prevent.stop="emit('task-pointer',$event,row.task_ids)">⠿</button><el-checkbox :model-value="row.task_ids.every(id=>selected.includes(id))" :disabled="!canWrite" :aria-label="`选择项目 ${row.order_no}`" @change="emit('select',row.task_ids,$event)" /></td>
@@ -25,9 +28,18 @@
             <td v-if="hasCustomerOrder"><StatementEditableCell v-model="row.customer_order_no" :label="`${row.order_no} 客户单号`" /></td>
             <td v-show="columnVisible('sequence')" class="statement-row-number">{{index+1}}</td>
             <td v-show="columnVisible('received_date')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-model="row.received_date" :label="`${row.order_no} ${dateHeading}`" type="date" /><el-form-item :prop="`rows.${index}.received_date_reason`" :label="dateHeading+'调整事由'" label-position="top" class="statement-date-adjustment" :rules="dateReasonRules(row)"><PlainInput v-model="row.received_date_reason" type="textarea" :aria-label="`${row.order_no} ${dateHeading}调整事由`" :rows="2" maxlength="500" placeholder="调整日期时必填，并显示在对账单中" /></el-form-item></td>
-            <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-if="!row.direction_detail" v-model="row.project_name" :label="`${row.order_no} ${statement.module==='recruitment'?'职位名称':'项目名称'}`" multiline /></td>
+            <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.student_name}}</td>
+            <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">
+              <StatementEditableCell v-if="!row.direction_detail" v-model="row.project_name" :label="`${row.order_no} ${statement.module==='recruitment'?'职位名称':'项目名称'}`" multiline />
+              <FinancePageSplitHint :row="row" with-order-no />
+            </td>
+            <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.file_type_secondary}}</td>
             <td v-show="columnVisible('language_pair')"><StatementEditableCell v-model="row.language_pair" :label="`${row.order_no} 翻译方向`" /></td>
-            <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="!row.direction_detail"><StatementEditableCell v-if="showQuantity&&!isFixedStatementRow(row)" v-model="row.quantity" :label="`${row.order_no} ${statement.module==='recruitment'?'人数':'工作量'}`" /><StatementEditableCell v-if="showBasis" v-model="row.basis" :label="`${row.order_no} ${statement.module==='recruitment'?'人数':'工作量'}及计价方式`" multiline /></template></td>
+            <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="!row.direction_detail"><StatementEditableCell v-if="showQuantity&&!isFixedStatementRow(row)" v-model="row.quantity" :label="`${row.order_no} ${statement.module==='recruitment'?'人数':'工作量'}`" />
+              <select v-if="statement.student_statement && showQuantity && row.workload_unit != null && !isFixedStatementRow(row)" :value="row.workload_unit" @change="changeStatementWorkloadUnit(row,$event.target.value)" :aria-label="row.order_no+' 工作量单位'">
+                <option v-for="unit in ['页','份','字数']" :key="unit">{{unit}}</option>
+              </select>
+              <StatementEditableCell v-if="showBasis" v-model="row.basis" :label="`${row.order_no} ${statement.module==='recruitment'?'人数':'工作量'}及计价方式`" multiline /></template></td>
             <td v-if="showUnitPrice" v-show="columnVisible('unit_price')"><template v-if="!isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-model="row.unit_price" :label="`${row.order_no} 单价`" /><span class="statement-unit-size">每 <StatementEditableCell v-model="row.unit_size" :label="`${row.order_no} 计价数量`" /> 计价</span><StatementEditableCell v-if="columnVisible('tax_label')" v-model="row.unit_label" :label="`${row.order_no} 单价口径文案`" /></template></td>
             <td v-show="columnVisible('subtotal')"><template v-if="isFixedStatementRow(row)"><StatementEditableCell v-model="row.currency" :label="`${row.order_no} 货币`" /><StatementEditableCell v-if="mixedTax" v-model="row.unit_label" :label="`${row.order_no} 金额口径`" /></template><StatementEditableCell v-model="row.subtotal" :label="`${row.order_no} ${isFixedStatementRow(row)?'固定价格':'小计'}`" /></td>
             <td v-if="showSubClient">{{row.sub_client_name||''}}</td><td v-show="columnVisible('remarks')"><span v-if="row.counted_in_total===false">汇总参考，不重复计入合计。</span><StatementEditableCell v-model="row.remarks" :label="`${row.order_no} 备注`" multiline /></td>
@@ -36,9 +48,14 @@
             <td v-if="hasCustomerOrder">{{row.customer_order_no||''}}</td>
             <td v-show="columnVisible('sequence')" class="statement-row-number">{{index+1}}</td>
             <td v-show="columnVisible('received_date')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]" class="statement-date">{{row.received_date||'-'}}<small v-if="row.received_date_reason" class="statement-date-reason">调整事由：{{row.received_date_reason}}</small></td>
-            <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><button v-if="interactive&&canOpenOrder&&row.project_name" type="button" class="statement-order-link" :title="`编辑订单 ${row.order_no}`" @click.stop="emit('open-order',row)">{{row.project_name}}</button><template v-else>{{row.project_name}}</template></td>
+            <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.student_name}}</td>
+            <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">
+              <button v-if="interactive&&canOpenOrder&&row.project_name" type="button" class="statement-order-link" :title="`编辑订单 ${row.order_no}`" @click.stop="emit('open-order',row)">{{row.project_name}}</button><template v-else>{{row.project_name}}</template>
+              <FinancePageSplitHint :row="row" with-order-no />
+            </td>
+            <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.file_type_secondary}}</td>
             <td v-show="columnVisible('language_pair')">{{row.language_pair}}</td>
-            <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="showQuantity&&row.quantity!=null">{{row.quantity}}<br v-if="showBasis" /></template><template v-if="showBasis">{{statementBasis(row.basis)}}</template></td>
+            <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="showQuantity&&row.quantity!=null">{{statement.student_statement && row.workload_unit==='字数' ? '字数：'+row.quantity : row.quantity+(statement.student_statement ? row.workload_unit || '' : '')}}<br v-if="showBasis" /></template><template v-if="showBasis">{{statementBasis(row.basis)}}</template></td>
             <td v-if="showUnitPrice" v-show="columnVisible('unit_price')">
               <template v-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
                 {{row.unit_price==null?'-':`${row.currency} ${formatFinanceUnitPrice(row.unit_price,statement.module||'translation')}`}}
@@ -64,10 +81,11 @@
   </article>
 </template>
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import {formatAmountDecimals,financeAmountDigits} from '@/utils/financeAmountDisplay'
 import {computed,reactive,watch} from 'vue'
 import {ElInput as PlainInput} from 'element-plus'
-import {statementMonthLabel,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
+import {changeStatementWorkloadUnit,statementMonthLabel,statementColumnWeights,statementBasis,statementTitle,statementTaxLabel,isFixedStatementRow} from '@/utils/statementFormatting'
 import StatementEditableCell from './StatementEditableCell.vue'
 import StatementCollectionAccount from './StatementCollectionAccount.vue'
 const displayDigits=(kind,module)=>props.statement[kind+'_decimals']??financeAmountDigits(module,kind)
@@ -85,7 +103,10 @@ const hasOrigin=computed(()=>props.statement.rows.some(row=>row.origin_client_id
 const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.rows.some(row=>!isFixedStatementRow(row)))
 const columnVisible=key=>!(props.statement.hidden_columns||[]).includes(key)
 const mixedTax=computed(()=>columnVisible('tax_label')&&statementTaxLabel(props.statement).includes('按项目'))
-const visibleColumnWeights=computed(()=>Object.fromEntries(Object.entries({sequence:8,...statementColumnWeights}).flatMap(([key,value])=>key==='remarks'&&showSubClient.value?[['sub_client',24],[key,value]]:[[key,value]])
+const visibleColumnWeights=computed(()=>Object.fromEntries(Object.entries({sequence:8,...statementColumnWeights}).flatMap(([key,value])=>
+  key==='project_name' && props.statement.student_statement
+    ? [['student_name',16],[key,value],['file_type_secondary',22]]
+    : key==='remarks'&&showSubClient.value?[['sub_client',24],[key,value]]:[[key,value]])
   .filter(([key])=>(key!=='unit_price'||showUnitPrice.value)&&columnVisible(key))))
 const columnWidth=weight=>`${weight/(Object.values(visibleColumnWeights.value).reduce((a,b)=>a+b,0)+(hasOrigin.value?24:0)+(hasCustomerOrder.value?24:0))*100}%`
 const props=defineProps({statement:{type:Object,required:true},interactive:Boolean,canChoosePaymentAccount:Boolean,materialsEditable:{type:Boolean,default:true},canOpenOrder:{type:Boolean,default:true},editable:Boolean,canWrite:Boolean,canEdit:Boolean,canEditNotes:Boolean,selected:{type:Array,default:()=>[]}})

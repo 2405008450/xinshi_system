@@ -1,18 +1,51 @@
 <template>
-  <el-popover v-model:visible="visible" :title="content.title+' · 使用说明'" trigger="click" placement="bottom-start" :width="560" :z-index="zIndex" popper-class="dialog-usage-instructions" :teleported="true" @show="$emit('show')">
-    <template #reference><el-button link size="small" type="primary" :aria-label="title+'使用说明'" @mousedown.stop @click.stop="zIndex=Math.max(100100,chatOverlayZIndex($event.currentTarget)+4)"><el-icon><QuestionFilled /></el-icon><span>使用说明</span></el-button></template>
-    <div class="dialog-usage-heading"><el-button link @click="visible=false">关闭</el-button></div>
-    <div class="dialog-usage-content"><p>{{content.purpose}}</p><ol><li v-for="step in content.steps" :key="step">{{step}}</li></ol></div>
-  </el-popover>
+  <CollapsibleHint title="使用说明" class="dialog-usage-instructions" @toggle="onToggle">
+    <div class="dialog-usage-content">
+      <slot>
+        <template v-if="content">
+          <p v-if="content.purpose">{{content.purpose}}</p>
+          <ol><li v-for="step in content.steps" :key="step">{{step}}</li></ol>
+        </template>
+      </slot>
+    </div>
+  </CollapsibleHint>
 </template>
+
 <script setup>
-import {ref} from 'vue'
-import {QuestionFilled} from '@element-plus/icons-vue'
-import {chatOverlayZIndex} from '@/utils/chatOverlay'
-defineProps({title:String,content:{type:Object,required:true}})
-defineEmits(['show'])
-const visible=ref(false),zIndex=ref(100100)
+import {shallowRef, useSlots} from 'vue'
+import {dialogUsageContent} from '@/utils/dialogUsageHelp'
+import CollapsibleHint from './CollapsibleHint.vue'
+
+const props=defineProps({title:String})
+const slots=useSlots()
+const content=shallowRef(null)
+
+// Read only this window on demand. Child windows and hidden tabs have their own instructions.
+function onToggle({currentTarget:details}){
+  if(!details.open || slots.default) return
+  const root=details.closest('.el-dialog')
+  if(!root) return
+  const ownVisible=selector=>Array.from(root.querySelectorAll(selector)).filter(el=>
+    el.closest('.el-dialog')===root && el.getClientRects().length &&
+    !el.closest('tbody,.el-dialog__header,.dialog-usage-instructions'))
+  const title=props.title || root.querySelector(':scope > .el-dialog__header :is(.dialog-field-search-header__title,.el-dialog__title,h2,h3,strong)')?.textContent?.trim()
+  const fields=new Map()
+  for(const item of ownVisible('.el-form-item')){
+    const label=item.querySelector(':scope > .el-form-item__label,:scope > label')?.textContent?.trim().replace(/[：:]$/,'')
+    if(label) fields.set(label,{label,required:item.classList.contains('is-required') || !!fields.get(label)?.required})
+  }
+  const footer=ownVisible('.el-dialog__footer button')
+  const buttons=[...footer,...ownVisible('.el-dialog__body button')]
+    .map(el=>(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g,' ').trim())
+    .filter(text=>text && text.length<50)
+  const tabs=ownVisible('[role=tab]').map(el=>el.textContent.trim()).filter(Boolean)
+  content.value=dialogUsageContent({title,fields:[...fields.values()],buttons,tabs})
+}
 </script>
-<style>
-.dialog-usage-instructions.el-popover{max-width:calc(100vw - 32px);box-sizing:border-box;overflow-wrap:anywhere}.dialog-usage-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.dialog-usage-content{max-height:min(480px,calc(100vh - 160px));overflow-y:auto;line-height:1.8;font-size:14px}.dialog-usage-content p{margin:10px 0}.dialog-usage-content ol{margin:8px 0;padding-left:22px}.dialog-usage-content li{margin:8px 0}
+
+<style scoped>
+.dialog-usage-instructions { flex: none; grid-column: 1 / -1; width: 100%; margin: 0 0 10px; }
+.dialog-usage-content { max-height: min(320px, 32vh); overflow-y: auto; color: var(--el-text-color-regular); }
+.dialog-usage-content ol { margin: 4px 0; padding-left: 22px; }
+.dialog-usage-content li { margin: 4px 0; }
 </style>

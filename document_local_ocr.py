@@ -67,7 +67,7 @@ def recognize_image(image):
         rows=result[0] or [];texts=[row[1] for row in rows];scores=[row[2] for row in rows]
     return '\n'.join(str(text) for text in texts if str(text).strip()), scores
 
-def extract(path):
+def extract(path, *, keep_pages=False):
     from PIL import Image
     path=Path(path);texts=[];scores=[];ocr_pages=[]
     if path.suffix.lower() in IMAGE_EXTENSIONS:
@@ -95,10 +95,17 @@ def extract(path):
                 pix=page.get_pixmap(matrix=pymupdf.Matrix(scale,scale),alpha=False,colorspace=pymupdf.csRGB)
                 image=Image.frombytes('RGB',(pix.width,pix.height),pix.samples)
                 text,page_scores=recognize_image(image)
-                if not text.strip():raise ValueError(f'第 {index+1} 页未识别到文字，请核验扫描内容')
+                if not text.strip():
+                    # 仅把确定全白的扫描页保留为零字，其他识别失败仍需人工核验。
+                    if keep_pages and all(low == 255 for low, _ in image.getextrema()):
+                        texts.append('');continue
+                    raise ValueError(f'第 {index+1} 页未识别到文字，请核验扫描内容')
                 texts.append(text);scores.extend(page_scores);ocr_pages.append(index+1)
     text='\n\n'.join(texts)
     if len(text)>200_000:raise ValueError('识别文本超过 20 万字符，请拆分后统计')
-    return dict(text=text,pages=total,ocr_pages=ocr_pages,ocr_used=bool(ocr_pages),
-                ocr_engine=_engine_name or '本地 OCR',review_required=bool(ocr_pages),
-                low_confidence=any(score<.6 for score in scores))
+    result = dict(text=text, pages=total, ocr_pages=ocr_pages, ocr_used=bool(ocr_pages),
+                  ocr_engine=_engine_name or '本地 OCR', review_required=bool(ocr_pages),
+                  low_confidence=any(score < .6 for score in scores))
+    if keep_pages:
+        result['page_texts'] = texts
+    return result

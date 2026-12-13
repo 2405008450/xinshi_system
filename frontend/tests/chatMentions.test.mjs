@@ -9,6 +9,7 @@ function harness() {
   const mounted = [], unmounted = [], watches = [], requests = [], events = new Map(), timers = new Map()
   let serial = 0
   const context = {
+    chatLoadDeadline:task=>task(),
     ref: value => ({ value }),
     watch: (target, callback) => watches.push({ target, callback }),
     onMounted: callback => mounted.push(callback), onBeforeUnmount: callback => unmounted.push(callback),
@@ -32,6 +33,16 @@ function harness() {
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
 const data = (items, more = false, total = items.length) => ({ items, total, hasMore: more, nextBefore: more ? items.at(-1).sequenceNo : null })
 const message = seq => ({ messageId: `m${seq}`, sequenceNo: seq })
+
+for (const event of ['foreground', 'chat_mentions_refresh']) test(`${event} 取消挂起提及查询并补查，迟到旧结果不能覆盖新提及`,async()=>{
+ const h=harness();h.mount()
+ h.events.get(event)();await settle()
+ assert.equal(h.requests[0].signal.aborted,true)
+ h.requests[1].resolve(data([message(2)]));await settle()
+ h.requests[0].resolve(data([message(1)]));await settle()
+ assert.deepEqual(Array.from(h.state.items.value,row=>row.messageId),['m2'])
+ h.stop()
+})
 
 test('状态与关键词共同分页，切换状态取消旧请求，返回全局提及移除状态限制', async () => {
   const h = harness(); h.keyword.value = '确认'

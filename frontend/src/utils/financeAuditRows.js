@@ -35,7 +35,7 @@ function project(row){
     paymentMethod:get(row,'paymentMethod')||get(row,'settlementMode')||'individual',pricingMode:get(row,'pricingMode')||'metric',
     firstBillingPeriod:get(row,'firstBillingPeriod')||{month:get(row,'billingMonth')},secondBillingPeriod:get(row,'secondBillingPeriod'),
     billingMonth:get(row,'billingMonth'),statementRequired:get(row,'statementRequired'),
-    statementStatus:get(row,'statementStatus')||[],billingTotals:get(row,'billingTotals')||{},
+    statementStatus:get(row,'statementStatus')||[],billingTotals:get(row,'billingTotals')||{},pageSplit:get(row,'pageSplit'),
     wordCountFilled:get(row,'wordCountFilled')!==false,unitPriceFilled:get(row,'unitPriceFilled')!==false,
   }
 }

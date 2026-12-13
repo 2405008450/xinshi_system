@@ -3,7 +3,10 @@
     <strong>工作量统计</strong>
     <p v-if="aggregated">此订单由下级汇总，请在末级子订单修改统计。</p>
     <p v-else>字数类、份数、页数与时长可同时填写；分钟和小时选择一种。预统计不用于计算费用。</p>
-    <DocumentWordCounter v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
+    <el-form-item v-if="certificateClient && !aggregated" label="文件类型二级">
+      <CertificateField v-model="certificate" :disabled="disabled" />
+    </el-form-item>
+    <DocumentWordCounter :certificate="certificateClient" @certificate="applyCertificate" v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
     <div class="word-count-inline-scroll"><table><thead><tr><th>统计维度</th><th v-for="metric in WORD_COUNT_METRICS" :key="metric.key">{{ metric.label }}</th></tr></thead><tbody>
       <tr v-for="dimension in dimensions" :key="dimension.key">
         <th>
@@ -28,8 +31,20 @@ function applyFileName(name) {
   lastAutoName = name
   fileName.value = name
 }
-function applyFileCount({dimension,metric,value}){const next=normalizeWordCountMatrix(props.modelValue);next[dimension]=applyFileWordCountValue(next[dimension],dimension,metric,value);emit('update:modelValue',next)}
-const props=defineProps({modelValue:Object,disabled:Boolean,aggregated:Boolean});const emit=defineEmits(['update:modelValue'])
+function applyFileCount({dimension, metric, value, documents}) {
+  const next = normalizeWordCountMatrix(props.modelValue)
+  next[dimension] = applyFileWordCountValue(next[dimension], dimension, metric, value, documents)
+  emit('update:modelValue', next)
+}
+import CertificateField from './CertificateField.vue'
+const certificate = defineModel('certificate', {type:Object})
+function applyCertificate(value) {
+  certificate.value = value
+  const next = normalizeWordCountMatrix(props.modelValue)
+  next.company.documents = value.documents
+  emit('update:modelValue', next)
+}
+const props=defineProps({certificateClient:Boolean,modelValue:Object,disabled:Boolean,aggregated:Boolean});const emit=defineEmits(['update:modelValue'])
 const matrix=computed(()=>normalizeWordCountMatrix(props.modelValue))
 const dimensions=[{key:'company',label:'我司统计'},{key:'customer',label:'客户统计'},{key:'preliminary',label:'预统计'},{key:'translatorEstimate',label:'译员预定'}]
 function locked(dimension, key) {

@@ -1,9 +1,11 @@
+import {keepsSplitChildren} from './financePageSplit.js'
+
 export function indexFinanceClientOrders(roots,isExpanded=()=>true){
   let total=0
   function index(node){
     const start=total+1
     const orderIndex=++total
-    const children=isExpanded(node.id)?(node.children||[]).map(index):[]
+    const children=keepsSplitChildren(node)||isExpanded(node.id)?(node.children||[]).map(index):[]
     return {node,start,end:total,orderIndex,children}
   }
   const orders=roots.map(index)
@@ -30,7 +32,8 @@ export function financeOrderPageRows(rows){
 }
 
 export function financeParentOrderRows(rows){
-  return rows.map(row=>({...row,hasChildren:row.hasChildren??!!row.children?.length,children:[]}))
+  return rows.map(row=>({...row,hasChildren:row.hasChildren??!!row.children?.length,
+    children:keepsSplitChildren(row)?financeParentOrderRows(row.children||[]):[]}))
 }
 
 export function financeDisplayIndexes(rows, offset = 0, indexes = new Map()){

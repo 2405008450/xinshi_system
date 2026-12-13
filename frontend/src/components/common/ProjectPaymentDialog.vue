@@ -21,6 +21,7 @@
             <span v-if="scopeOrder">{{scopeOrder.clientManager || '未分配'}}</span>
             <el-button v-else :title="managerLabel" @click="openManagerPicker">{{managerLabel}}</el-button>
           </span></FinanceManagerControl>
+          <FinanceCustomerExclusion v-if="showFilters" v-model="excludedCustomers" @change="applyPaymentFilters()"/>
         </template>
       </DialogFieldSearchHeader>
     </template>
@@ -96,9 +97,9 @@
           <el-table-column v-if="activeTab==='invoice' && canWrite && !scopeOrder" type="selection" width="46" reserve-selection :selectable="canSelectInvoice" />
           <el-table-column label="账单月份／账期" min-width="220"><template #default="{row}"><ProjectBillingPeriods :value="row" :editable="canWrite" @saved="searchProjects(projectKeyword)"/></template></el-table-column>
           <el-table-column v-if="!ledgerOnly" prop="orderNo" label="订单号" min-width="160">
-            <template #default="{row}"><TranslationOrderDetailPopover :order="row" /></template>
+            <template #default="{row}"><TranslationOrderDetailPopover :order="row" /><FinancePageSplitHint :row="row" /></template>
           </el-table-column>
-          <el-table-column v-if="ledgerOnly" label="订单号" min-width="190"><template #default="{row}"><LedgerOrderNumbers :row="row"/></template></el-table-column>
+          <el-table-column v-if="ledgerOnly" label="订单号" min-width="190"><template #default="{row}"><LedgerOrderNumbers :row="row"/><FinancePageSplitHint :row="row" /></template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='overview'" label="填写情况" min-width="175"><template #default="{row}">工作量：{{row.ledgerWordCountFilled?'已填':'未填'}} · 单价：{{row.ledgerUnitPriceFilled?'已填':'未填'}}</template></el-table-column>
           <el-table-column v-if="ledgerOnly&&activeTab==='overview'" label="计价／结算" min-width="170"><template #default="{row}">{{({fixed:'固定收费',metric:'按工作量',aggregate:'子订单汇总'})[row.pricingMode]||row.pricingMode}} · {{translationSettlementModeLabels[row.paymentMethod]||row.paymentMethod}}</template></el-table-column>
           <el-table-column v-if="ledgerOnly" label="对账单／多单合并／项目名称" min-width="260"><template #default="{row}"><LedgerOrdersPopover :label="row.ledgerLabel||row.projectName" :title="`${row.ledgerLabel||row.projectName} · 订单明细`" :orders="row.ledgerOrders||[]" /></template></el-table-column>
@@ -184,9 +185,9 @@
     </div>
     <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" width="min(560px, calc(100vw - 32px))" top="10vh" append-to-body>
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="payment-manager-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-        <FinanceManagerBasisSelect v-model="draftManagerBasis"/>
+        <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
     <CustomerDepartmentManagerSelect :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
-      <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
+      <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <template v-if="!embedded" #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
   </component>
@@ -198,6 +199,8 @@
     :special-settlement="embedded" @close="requestVisible = false" @sent="projectTable?.clearSelection()" />
 </template>
 <script setup>
+import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
+
 import FinanceManagerBasisSelect from './FinanceManagerBasisSelect.vue'
 import FinanceManagerControl from './FinanceManagerControl.vue'
 import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
@@ -238,6 +241,8 @@ import {formatBusinessDateTime} from '@/utils/dateTime'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import FinanceNotesList from './FinanceNotesList.vue'
 import LedgerOrdersPopover from './LedgerOrdersPopover.vue'
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
+import {isSplitSource,pricingAmounts} from '@/utils/financePageSplit'
 import LedgerRebate from './LedgerRebate.vue'
 import CompactFilterGrid from './CompactFilterGrid.vue'
 import AdvancedFilterPopover from './AdvancedFilterPopover.vue'
@@ -297,7 +302,7 @@ const dialogTitle=computed(()=>{
 const projectSort=ref()
 const InvoiceRequestDialog = defineAsyncComponent(() => import('./InvoiceRequestDialog.vue'))
 const specialInvoiceManagerQuery=computed(()=>({
-  manager_basis:managerBasis.value,only_mine:!props.scopeOrder && managerScope.value==='self',
+  excluded_customers:excludedCustomers.value,manager_basis:managerBasis.value,only_mine:!props.scopeOrder && managerScope.value==='self',
   manager_ids:props.scopeOrder?.clientManagerId?[props.scopeOrder.clientManagerId]:
     !props.scopeOrder && managerScope.value==='name'?managerIds.value:undefined,
   fixed_manager_name:props.scopeOrder&&!props.scopeOrder.clientManagerId?props.scopeOrder.clientManager||'':undefined,
@@ -410,7 +415,7 @@ async function changeCustomerSent(row, sent) {
 }
 const settlementSummary=ref(null),paymentTermsDraft=reactive({}),termsSaving=reactive(new Set())
 const paymentTermOptions=['月结','（验收后）月结',...Array.from({length:12},(_,index)=>`${index+1}月结`),...Array.from({length:12},(_,index)=>`（验收后）${index+1}月结`)]
-const ledgerManagerQuery=computed(()=>{const query=paymentQuery('');return{manager_ids:query.manager_ids,only_mine:query.only_mine,manager_basis:query.manager_basis}})
+const ledgerManagerQuery=computed(()=>{const query=paymentQuery('');return{manager_ids:query.manager_ids,only_mine:query.only_mine,manager_basis:query.manager_basis,excluded_customers:query.excluded_customers}})
 function termValue(row){return paymentTermsDraft[row.clientId]??row.paymentTerms??''}
 function setTerm(row,value,save){paymentTermsDraft[row.clientId]=value;if(save)void saveTerm(row)}
 async function saveTerm(row){const value=termValue(row).trim();if(!row.clientId||termsSaving.has(row.clientId)||value===(row.paymentTerms||''))return;termsSaving.add(row.clientId);try{const saved=await api.put(`/translation-statement-workspaces/${row.clientId}/collection-terms`,{revision:row.paymentTermsRevision||0,value});for(const item of options.value)if(item.clientId===row.clientId){item.paymentTerms=saved.value;item.paymentTermsRevision=saved.revision}paymentTermsDraft[row.clientId]=saved.value;ElMessage.success('客户付款账期已保存')}catch(e){error.value=getLocalizedErrorMessage(e,'付款账期保存失败')}finally{termsSaving.delete(row.clientId)}}
@@ -493,10 +498,11 @@ const collectionDefaultView=computed(()=>activeTab.value==='collection'&&!ledger
 const statusOptions=paymentStatusFilterOptions
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const managerPicker=ref()
-const managerBasis=ref('customer'),draftManagerBasis=ref('customer'),managerOverride=ref(false)
+const excludedCustomers=ref('')
+const managerBasis=ref('customer'),managerOverride=ref(false)
 const managerScope=ref('self'),managerIds=ref([]),managerNames=ref({})
-const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => ({
-  only_mine: managerScope.value === 'self', manager_ids: managerIds.value,
+const { managerDraftBasis, managerDraftValid, managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => ({
+  only_mine: managerScope.value === 'self', manager_ids: managerIds.value, manager_basis: managerBasis.value,
 }))
 useFilterSession('components/common/ProjectPaymentDialog.vue', { managerScope, managerIds, managerNames, managerBasis })
 const managerBaseLabel=computed(()=>managerScope.value==='self'?`本人（${selfName}）`:managerScope.value==='name'?`指定（${managerIds.value.length}人）：${managerIds.value.map(id=>managerNames.value[id]||'已选人员').join('、')}`:'不指定人（全部订单）')
@@ -516,16 +522,19 @@ function collectBillingCurrencies(order, result = { excl_tax: new Set(), incl_ta
     for (const child of order.children || []) collectBillingCurrencies(child, result)
   } else {
     const selected = result[order.effectiveBillingTaxMode]
-    for (const currency of Object.keys(order.billingTotals || {})) selected?.add(currency)
+    for (const currency of Object.keys(pricingAmounts(order).billingTotals || {})) selected?.add(currency)
+    if (isSplitSource(order)) for (const child of order.children || []) collectBillingCurrencies(child, result)
   }
   return result
 }
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,person.name]))}}
-function openManagerPicker(){draftManagerBasis.value=managerBasis.value;managerPickerVisible.value=true}
+function openManagerPicker(){managerPickerVisible.value=true}
 async function applyManager(){
-  const { scope, ids } = getManagerSelection()
+  const selection = getManagerSelection()
+  if(!selection)return
+  const { scope, ids } = selection
   managerOverride.value=true
-  managerBasis.value=draftManagerBasis.value
+  managerBasis.value=managerDraftBasis.value
   managerScope.value=scope
   managerIds.value=ids
   resetManagerDraft()
@@ -543,6 +552,7 @@ function initManagerScope(){
   managerOverride.value=false
   managerIds.value=[...(query?.manager_ids||[])]
   managerScope.value=query?(query.only_mine?'self':managerIds.value.length?'name':'all'):defaultManagerScope()
+  excludedCustomers.value=query?.excluded_customers||''
   managerBasis.value=query?.manager_basis||'customer'
   resetManagerDraft()
 }
@@ -593,6 +603,7 @@ function paymentQuery(keyword){
     skip:activeTab.value==='collection'?0:(projectPage.value-1)*projectPageSize.value,
     limit:activeTab.value==='collection'?100:projectPageSize.value,
     ...(props.embedded||!managerOverride.value?props.managerQuery:{}),
+    excluded_customers:excludedCustomers.value,
   }
 }
 function queueClientSearch(value){clearTimeout(filterTimer);controller?.abort();searchSequence++;if(!value.trim())void applyPaymentFilters();else filterTimer=setTimeout(applyPaymentFilters,400)}

@@ -22,10 +22,11 @@ from document_page_counts import page_metadata
 
 EXTENSIONS = IMAGE_EXTENSIONS | {'.docx', '.xlsx', '.pptx', '.pdf', '.txt'} | TARGETS.keys()
 LEGACY_OFFICE_EXTENSIONS = set(TARGETS)
-POLICY = 'file-text-v5-pages-wps'
+POLICY = 'file-text-v6-page-counts'
 DEFER_OCR_STATUS = '__defer_ocr__'
 
-STATISTIC_FIELDS = ('words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words', 'characters_with_spaces')
+PAGE_FIELDS = ('words', 'characters_no_spaces', 'cjk_chars_korean_words', 'foreign_words')
+STATISTIC_FIELDS = (*PAGE_FIELDS, 'characters_with_spaces')
 
 
 def find_libreoffice():
@@ -63,28 +64,56 @@ def text_statistics(text):
     )
 
 
-def count_ocr_file(path):
+def _page_statistics(page_count, parts, *, characters_with_spaces, include_extra=False):
+    """对每个文本片段只统计一次。预置空页，保留原页码和原有额外内容开关。"""
+    rows = [dict(page=page, **dict.fromkeys(PAGE_FIELDS, 0)) for page in range(1, page_count + 1)]
+    extra_words = 0
+    for page, text, is_extra in parts:
+        if not text:
+            continue
+        values = text_statistics(text)
+        if is_extra:
+            extra_words += values['words']
+            if not include_extra:
+                continue
+        row = rows[page - 1]
+        for field in PAGE_FIELDS:
+            row[field] += values[field]
+    totals = {field: sum(row[field] for row in rows) for field in PAGE_FIELDS}
+    return dict(**totals, characters_with_spaces=characters_with_spaces, extra_words=extra_words, page_counts=rows)
+
+
+def _pdf_statistics(texts, length):
+    parts = ((page, text, False) for page, text in enumerate(texts, 1))
+    return _page_statistics(len(texts), parts, characters_with_spaces=length)
+
+
+def count_ocr_file(path, *, include_page_counts=False):
     from document_local_ocr import extract
-    result = extract(path)
+    result = extract(path, keep_pages=include_page_counts)
     if not result['text'].strip():
         return dict(status='needs_ocr', words=None, message='未识别到文字，请人工核验')
+    if include_page_counts:
+        statistics = _pdf_statistics(result['page_texts'], len(result['text']))
+    else:
+        statistics = dict(**text_statistics(result['text']), extra_words=0)
     return dict(
         status='counted',
-        **text_statistics(result['text']),
+        **statistics,
         pages=result['pages'],
         hidden_words=0,
-        extra_words=0,
         policy=POLICY,
         ocr_used=result['ocr_used'],
         ocr_engine=result['ocr_engine'],
         ocr_pages=result['ocr_pages'],
         review_required=result['review_required'],
+        _texts=result.get('page_texts') or result['text'].split('\n\n'),
         ocr_text=result['text'] if result['ocr_used'] else '',
         message='本地 OCR 完成，请核对识别文本' if result['ocr_used'] else '',
     )
 
 
-def _count_pdf_file(path, allow_ocr=True):
+def _count_pdf_file(path, allow_ocr=True, *, per_image=False):
     try:
         import pymupdf
     except ImportError:
@@ -99,49 +128,32 @@ def _count_pdf_file(path, allow_ocr=True):
             for page in document:
                 text = page.get_text() or ''
                 page_texts.append(text)
-                if len(text.strip()) < 40 and page.get_images():
+                if not per_image and len(text.strip()) < 40 and page.get_images():
                     needs_ocr = True
                     break
-            page_count = len(document)
-        if needs_ocr:
-            if not allow_ocr:
-                return dict(status=DEFER_OCR_STATUS)
-            return count_ocr_file(path)
-        text = '\n'.join(page_texts)
-        if not text.strip():
-            return dict(status='needs_ocr', message='未提取到文字，请核验空白文档或扫描内容', words=None)
-        return dict(
-            status='counted',
-            **text_statistics(text),
-            pages=page_count,
-            hidden_words=0,
-            extra_words=0,
-            policy=POLICY,
-        )
-
-    from pypdf import PdfReader
-    reader = PdfReader(path)
-    if reader.is_encrypted and not reader.decrypt(''):
-        raise ValueError('加密 PDF 无法读取，请先解除密码')
-    page_texts = [page.extract_text() or '' for page in reader.pages]
-    if any(len(text.strip()) < 40 and page.images for text, page in zip(page_texts, reader.pages)):
+    else:
+        from pypdf import PdfReader
+        reader = PdfReader(path)
+        if reader.is_encrypted and not reader.decrypt(''):
+            raise ValueError('加密 PDF 无法读取，请先解除密码')
+        page_texts = [page.extract_text() or '' for page in reader.pages]
+        needs_ocr = any(len(text.strip()) < 40 and page.images for text, page in zip(page_texts, reader.pages))
+    if needs_ocr:
         if not allow_ocr:
             return dict(status=DEFER_OCR_STATUS)
-        return count_ocr_file(path)
-    text = '\n'.join(page_texts)
-    if not text.strip():
+        return count_ocr_file(path, include_page_counts=True)
+    if not per_image and not any(text.strip() for text in page_texts):
         return dict(status='needs_ocr', message='未提取到文字，请核验空白文档或扫描内容', words=None)
     return dict(
         status='counted',
-        **text_statistics(text),
-        pages=len(reader.pages),
+        **_pdf_statistics(page_texts, sum(map(len, page_texts)) + len(page_texts) - 1),
+        _texts=page_texts, pages=len(page_texts),
         hidden_words=0,
-        extra_words=0,
         policy=POLICY,
     )
 
 
-def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full'):
+def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full', image_mode='detect', certificate_name=None):
     suffix = path.suffix.lower()
     if suffix not in EXTENSIONS:
         raise ValueError('不支持的文件类型')
@@ -162,7 +174,7 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
             target_suffix = TARGETS[suffix]
             target = directory / (path.stem + target_suffix)
             if copy_compatible_package(path, target) or (not executable and convert_with_wps(path, target)):
-                return count_file(target, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode)
+                return count_file(target, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode, image_mode=image_mode, certificate_name=certificate_name)
             if not executable:
                 raise ValueError('WPS／旧版 Office 文件需要 LibreOffice 或可用的 Windows WPS 转换组件；请安装 LibreOffice，或另存为 DOCX/XLSX/PPTX 后重试')
             conversion = subprocess.run(
@@ -182,13 +194,13 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
             )
             if conversion.returncode or not target.exists():
                 raise ValueError('旧格式转换失败，请检查文件是否损坏或被加密')
-            return count_file(target, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode)
+            return count_file(target, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode, image_mode=image_mode, certificate_name=certificate_name)
     if suffix in {'.docx', '.xlsx', '.pptx'}:
         with ZipFile(path) as archive:
             if sum(info.file_size for info in archive.infolist()) > 512 * 1024 * 1024:
                 raise ValueError('Office 解压内容超过 512 MB 限制')
     if suffix == '.pdf':
-        return _count_pdf_file(path, allow_ocr=allow_ocr)
+        return _count_pdf_file(path, allow_ocr=allow_ocr, per_image=image_mode in ('ocr', 'include'))
     extractor = {
         '.docx': _extract_docx_content,
         '.xlsx': _extract_xlsx_content,
@@ -200,6 +212,11 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
     main = '\n'.join(item.text for item in items if not item.is_extra)
     extra = '\n'.join(item.text for item in items if item.is_extra)
     hidden = '\n'.join(item.text for item in content.items if item.is_hidden and not item.is_extra)
+    image_only_word = suffix == '.docx' and content.image_count and not (main + extra).strip()
+    if image_only_word and image_mode != 'off':
+        # 图片型 Word 可以直接识别包内图片，无需依赖本机 Office 渲染。
+        return dict(status='counted', **text_statistics(''), **page_metadata(path),
+                    hidden_words=0, extra_words=0, policy=POLICY, image_only_word=True)
     if not (main + extra).strip() and content.image_count and suffix in {'.docx', '.pptx'}:
         if not allow_ocr:
             return dict(status=DEFER_OCR_STATUS)
@@ -214,7 +231,8 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
                     '-env:UserInstallation=' + (directory / 'profile').as_uri(),
                     '--headless',
                     '--convert-to',
-                    'pdf',
+                    ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
+                     if suffix == '.pptx' else 'pdf'),
                     '--outdir',
                     str(directory),
                     str(path),
@@ -227,9 +245,23 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
             pdf = directory / (path.stem + '.pdf')
             if not pdf.is_file():
                 raise ValueError('扫描 Office 渲染 PDF 失败')
-            return count_ocr_file(pdf)
+            result = count_ocr_file(pdf, include_page_counts=suffix == '.pptx')
+            if suffix == '.pptx' and result['status'] == 'counted' and result['pages'] != content.page_count:
+                raise ValueError('演示文稿渲染页数与幻灯片数量不一致，请核验隐藏幻灯片或另存为 PDF 后重试')
+            return result
     if not (main + extra).strip():
         return dict(status='needs_ocr', message='未提取到可编辑文字，空白或扫描文件需人工核验', words=None)
+    if suffix == '.pptx':
+        parts = ((item.page_number, item.text, item.is_extra) for item in items)
+        statistics = _page_statistics(
+            content.page_count, parts, include_extra=include_extra,
+            characters_with_spaces=len(main) + (len(extra) if include_extra else 0),
+        )
+        texts = [''] * content.page_count
+        for item in items:
+            if item.page_number and (include_extra or not item.is_extra):
+                texts[item.page_number - 1] += item.text
+        return dict(status='counted', **statistics, **page_metadata(path), hidden_words=0, policy=POLICY, _texts=texts)
     statistics = text_statistics(main)
     main_words = content.portable_word_count if (suffix == '.docx' and content.portable_word_count is not None) else statistics['words']
     extra_statistics = text_statistics(extra) if extra else {field: 0 for field in STATISTIC_FIELDS}
@@ -241,19 +273,37 @@ def _count_local_file(path, include_hidden=False, include_extra=False, allow_ocr
         status='counted',
         **statistics,
         **page_metadata(path),
-        hidden_words=hidden_words,
+        _texts=[main], hidden_words=hidden_words,
         extra_words=extra_statistics['words'],
         policy=POLICY,
     )
 
 
-def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full'):
+def count_file(path, include_hidden=False, include_extra=False, allow_ocr=True, extraction_mode='full', image_mode='detect', certificate_name=None):
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix not in EXTENSIONS:
         raise ValueError('不支持的文件类型')
     def inspect(local):
-        result = _count_local_file(local, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode)
+        result = _count_local_file(local, include_hidden, include_extra, allow_ocr=allow_ocr, extraction_mode=extraction_mode, image_mode=image_mode, certificate_name=certificate_name)
+        if (extraction_mode == 'full' and image_mode != 'off' and local.suffix.lower() in {'.pdf', '.docx'}
+                and result['status'] == 'counted'):
+            from document_embedded_images import inspect_images
+            if not inspect_images(local, result, image_mode, allow_ocr, text_statistics):
+                return dict(status=DEFER_OCR_STATUS)
+        texts = result.pop('_texts', [])
+        if (certificate_name and extraction_mode == 'full' and local.suffix.lower() not in LEGACY_OFFICE_EXTENSIONS
+                and result['status'] in ('counted', 'needs_ocr')):
+            from translation_certificates import classify, word_pages
+            pages = result.get('pages')
+            if local.suffix.lower() == '.docx' and texts and '公民身份号码' in ''.join(''.join(texts).split()):
+                parts = word_pages(local)
+                if len(parts) > 1:
+                    texts = parts + texts[1:]
+            report = result.get('embedded_images') or {}
+            uncertain = bool(report.get('error')) or any(item['status'] == 'failed' for item in report.get('items', []))
+            result['certificate'] = classify(certificate_name, texts, pages, uncertain=uncertain)
+        result['documents'] = (result.get('certificate') or {}).get('documents', 1) if result['status'] == 'counted' else None
         suffix = local.suffix.lower()
         if suffix not in LEGACY_OFFICE_EXTENSIONS and 'page_note' not in result:
             if suffix == '.pdf' and result.get('pages') is not None:
@@ -295,6 +345,8 @@ def _serve_forever():
                     bool(request.get('include_extra', False)),
                     allow_ocr=bool(request.get('allow_ocr', True)),
                     extraction_mode=request.get('extraction_mode', 'full'),
+                    image_mode=request.get('image_mode', 'detect'),
+                    certificate_name=request.get('certificate_name'),
                 )
             except Exception as exc:
                 result = dict(status='failed', message=str(exc), words=None)

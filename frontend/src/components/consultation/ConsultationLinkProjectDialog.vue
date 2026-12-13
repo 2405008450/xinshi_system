@@ -11,15 +11,12 @@
     @opened="handleOpened"
     @close="handleClose"
   >
+    <template #usage>
+      <p>仅列出尚未关联咨询的{{ projectTypeLabel }}，优先展示同一客户的项目。可按订单号、项目名称、客户名称或客户单号搜索。</p>
+      <p>选中项目并核对客户后，点击“{{ confirmText }}”。关联已有项目不会重复建单、发送确认邮件或新建项目群。</p>
+      <p v-if="showBackfillOption">勾选同步回填后，只补充咨询表单中的空白项。</p>
+    </template>
     <div class="link-project-body">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="link-project-alert"
-        :title="alertMessage"
-      />
-
       <div class="link-project-toolbar">
         <el-input
           v-model="keyword"
@@ -158,10 +155,6 @@ const dialogTitle = computed(() => {
   const suffix = props.consultationCode ? `（${props.consultationCode}）` : ''
   return `关联已有${projectTypeLabel.value}${suffix}`
 })
-
-const alertMessage = computed(() => (
-  `仅展示当前未绑定任何咨询的${projectTypeLabel.value}，同客户项目优先展示。关联已有项目不会重复建单、不会发送确认邮件或新建项目群。`
-))
 
 const formatClientLabel = (row) => {
   const primary = row?.client_short_name || row?.client_name || ''

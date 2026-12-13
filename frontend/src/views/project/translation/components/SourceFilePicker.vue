@@ -1,8 +1,11 @@
 <template>
   <DraggableFormDialog v-model="visible" title="选择原文文件" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body>
+    <template #usage>
+      <p>{{ multiple ? '单选可回填当前订单。多选时按文件创建子订单，保存项目后生效，每次最多选择 100 个文件。' : '请选择当前订单对应的一个文件。' }}</p>
+      <p>删除行或清空提取内容只会移除当前预览，保留原文件和路径。</p>
+    </template>
     <p class="source-path">{{ path }}</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-alert v-else :title="multiple ? '单选回填当前订单；多选按文件创建子订单，保存项目后生效。每次最多选择100个文件。' : '请选择当前订单对应的一个文件。'" type="info" :closable="false" />
     <div class="picker-toolbar">
       <el-input v-model="keyword" placeholder="搜索文件名" clearable />
       <el-button v-if="multiple" @click="selectAll">全选可用文件</el-button>

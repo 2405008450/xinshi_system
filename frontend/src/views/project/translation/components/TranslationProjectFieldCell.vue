@@ -71,7 +71,12 @@
                 </el-button>
               </template>
             </WordCountMatrixPopover>
-            <small v-if="wordCountSummary.sourceLabel" class="word-count-list-source">子订单汇总</small>
+            <el-button v-if="context.canRecount && !context.deleteMode && !row.pageSplit && row.wordCountMatrixSource !== 'suborder_aggregate'"
+              link type="primary" @click.stop="context.recount(row)">重新提取工作量</el-button>
+            <small v-if="row.pageSplit" class="word-count-list-source" :title="row.pageSplit.label">
+              {{ row.pageSplit.role === 'source' ? '已拆页 · 剩余 ' + row.pageSplit.remainingPages + ' 页' : '含拆页 · 分别计价' }}
+            </small>
+            <small v-else-if="wordCountSummary.sourceLabel" class="word-count-list-source">子订单汇总</small>
           </div>
           <span v-else>{{ context.formatTableColumnValue(row, column) }}</span>
 </template>

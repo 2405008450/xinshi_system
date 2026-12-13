@@ -21,6 +21,7 @@
             <el-button v-if="row.projects.length>2" link @click="expanded[row.id]=!expanded[row.id]">{{expanded[row.id]?'收起':'展开其余 '+(row.projects.length-2)+' 个项目'}}</el-button>
           </template>
           <span v-else-if="customOperations">{{row.projects[0].orderNo}} · {{row.projects[0].projectName}}</span><el-button v-else link type="primary" @click="emit('price',row.projects[0])">{{row.projects[0].projectName}}</el-button>
+          <FinancePageSplitHint :row="row" />
         </div>
         <template v-else-if="column.key==='amount'"><slot name="amount" :row="row"><FinanceAmountCell :excl="row.excl" :incl="row.incl" :project="row.amounts"/></slot><small v-if="row.type==='statement'&&row.subClients.length>1" class="audit-secondary">整份对账单金额，仅列一次</small></template>
         <span v-else-if="column.key==='paymentStatus'">{{row.statusLabel||get(row.unit,'ledgerPaymentLabel')||labels[ledgerPaymentState(row.statusRow)]||'-'}}</span>
@@ -42,6 +43,7 @@
   </el-table>
 </template>
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import {invoiceStatusLabels} from '@/utils/documentRequirements'
 import {computed,reactive} from 'vue'

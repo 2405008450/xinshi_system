@@ -7,7 +7,7 @@
       <p>{{formatBusinessDateTime(meeting.start_at)}} · {{meeting.location||'未登记地点'}}</p><el-button type="primary" @click="open(meeting.id)">查看会议及回执</el-button>
     </section><template #footer><el-button @click="reminderVisible=false">收起提醒</el-button></template>
   </DraggableFormDialog>
-  <DraggableFormDialog v-model="visible" title="会议安排" width="min(1450px, calc(100vw - 32px))" top="5vh" class="meeting-center-dialog" append-to-body destroy-on-close :close-on-click-modal="false"><MeetingBoard v-if="visible" :initial-id="selectedId" /><template #footer><el-button @click="visible=false">关闭</el-button></template></DraggableFormDialog>
+  <DraggableFormDialog v-model="visible" title="会议安排" width="min(1450px, calc(100vw - 32px))" top="5vh" class="meeting-center-dialog" help-scope="none" append-to-body destroy-on-close :close-on-click-modal="false"><MeetingBoard v-if="visible" :initial-id="selectedId" /><template #footer><el-button @click="visible=false">关闭</el-button></template></DraggableFormDialog>
   </el-config-provider>
 </template>
 <script setup>

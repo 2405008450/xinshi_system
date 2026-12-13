@@ -16,6 +16,17 @@ function lockManager() {
 }
 const canceledError = () => Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' })
 
+test('提及和会话提醒增量查询不排在普通慢查询之后', async()=>{
+ const queue=createLocalRequestQueue({locks:lockManager(),hostname:'localhost',canceledError,slots:1})
+ let release
+ const slow=queue({url:'/slow-business'},()=>new Promise(resolve=>{release=resolve}))
+ await new Promise(resolve=>setImmediate(resolve))
+ for(const url of ['/chat/mentions','/chat/mentions/senders','/chat/sessions/updates']){
+  assert.equal(await queue({url},async()=>url),url)
+ }
+ release('done');await slow
+})
+
 test('reports do not block option lists or ordinary queries', async () => {
   const queue=createLocalRequestQueue({locks:lockManager(),hostname:'localhost',canceledError,slots:1})
   let release

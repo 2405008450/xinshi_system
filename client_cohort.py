@@ -15,7 +15,7 @@ class ClientCohortOverride(Base):
  updated_at=Column(DateTime(timezone=True),nullable=False,default=business_now)
  history=Column(JSON,nullable=False,default=list)
 
-def order_records(db,client_ids=None):
+def order_records(db,client_ids=None,*,excluded_customers=''):
  from interpretation_models import InterpretationProject
  from annotation_models import AnnotationProject
  from recruitment_models import RecruitmentProject
@@ -25,6 +25,9 @@ def order_records(db,client_ids=None):
   query=db.query(model.id,model.order_no,model.project_name,parent.label('parent_id'),model.created_at,getattr(model,timefield).label('received_at'),model.project_status).outerjoin(SubClient,model.sub_client_id==SubClient.id)
   if module=='translation':query=query.filter(model.annotation_migrated_at.is_(None))
   if module=='annotation':query=query.filter(model.parent_project_id.is_(None))
+  if excluded_customers:
+   from finance_customer_exclusion import exclude_customers
+   query=exclude_customers(query,model,excluded_customers)
   if client_ids is not None:query=query.filter(parent.in_([UUID(str(value)) for value in client_ids]))
   seen=set()
   for row in query:

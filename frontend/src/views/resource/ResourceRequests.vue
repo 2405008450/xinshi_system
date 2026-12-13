@@ -134,7 +134,7 @@
     </component>
 
     <ResourceDemandSettings v-model="demandSettingsVisible" />
-    <DraggableFormDialog v-model="dialogVisible" :title="form.id ? '编辑资源需求' : '新增资源需求'" width="min(960px, calc(100vw - 32px))" top="5vh" class="resource-dialog" append-to-body :show-close="!editorBusy" :before-close="beforeEditorClose" @closed="onEditorClosed">
+    <DraggableFormDialog v-model="dialogVisible" help-scope="module" :title="form.id ? '编辑资源需求' : '新增资源需求'" width="min(960px, calc(100vw - 32px))" top="5vh" class="resource-dialog" append-to-body :show-close="!editorBusy" :before-close="beforeEditorClose" @closed="onEditorClosed">
       <template #header>
         <DialogFieldSearchHeader
           ref="fieldSearchRef"

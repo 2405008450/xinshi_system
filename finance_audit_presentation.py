@@ -10,7 +10,7 @@ def project(row):
     return {key:row.get(key) for key in (
         'id','order_no','project_name','client_id','client_short_name','client_name','sub_client_id',
         'sub_client_short_name','sub_client_name','client_manager','client_manager_name','client_primary_manager_names',
-        'invoice_required','invoice_status','invoice_proofs','invoice_customer_sent',
+        'invoice_required','invoice_status','invoice_proofs','invoice_customer_sent','page_split',
         'billing_month','first_billing_period','second_billing_period','statement_status','project_status',
     )} | dict(first_billing_period=first,client_short_name=row.get('parent_client_short_name') or row.get('client_short_name'),
              payment_method=row.get('payment_method') or row.get('settlement_mode') or setting.get('payment_method') or 'individual',

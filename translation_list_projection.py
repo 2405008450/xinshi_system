@@ -139,6 +139,9 @@ def attach_assignees(db, projects, *, fields, child_ids=None):
 def project_items(db, projects, fields):
     if not projects:
         return []
+    if fields & CLIENT:
+        from project_client_name_path import attach_client_name_paths
+        attach_client_name_paths(db, projects)
     counts = attach_counts(db, projects)
     workloads = attach_workload(db, projects) if 'word_count_matrix' in fields else {}
     assignees = attach_assignees(db, projects, fields=fields) if fields & ASSIGNEES else {}
@@ -169,6 +172,8 @@ def project_items(db, projects, fields):
     for row in projects:
         data = {'list_projection': True, 'sub_order_status_counts': counts[row.id],
                 'sub_order_count': sum(entry['count'] for entry in counts[row.id])}
+        if fields & CLIENT:
+            data['client_name_path'] = row.client_name_path
         for field in fields:
             if field in client_attrs:
                 state = row.__dict__.get('_project_client_manager')
@@ -183,6 +188,8 @@ def project_items(db, projects, fields):
                 data['translator_name'] = row.translator_name
             elif field == 'word_count_matrix':
                 node = workloads[row.id]
+                if node.page_split:
+                    data['page_split'] = node.page_split
                 for key in ('word_count_matrix', 'word_count_matrix_source'):
                     data[key] = getattr(node, key)
                 data['word_count_translators'] = node.assigned_translators
@@ -223,6 +230,8 @@ def child_items(db, project_id, value):
             data['translator_name'] = row.translator_name
         if 'word_count_matrix' in fields:
             data['word_count_translators'] = workloads[row.id].assigned_translators
+            if workloads[row.id].page_split:
+                data['page_split'] = workloads[row.id].page_split
             for key in ('word_count_matrix', 'word_count_matrix_source', 'word_count_sub_order_count',
                         'word_count_by_direction', 'word_count_parent_order_no', 'word_count_matches_parent'):
                 data[key] = getattr(workloads[row.id], key)

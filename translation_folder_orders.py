@@ -9,6 +9,7 @@ from annotation_progress_time import business_now, business_datetime
 from pydantic import BaseModel, Field
 from translation_file_name_rules import normalize_single_file_name
 from word_count_schemas import WordCountValues
+from translation_certificates import Certificate
 
 MAX_DEPTH=4
 class TranslationOrderFolder(Base):
@@ -61,6 +62,7 @@ class FolderDraft(BaseModel):
 class FolderFileCount(BaseModel):
     # 与浏览器统计结果一致，路径从所选根目录的下一层开始。
     relative_path: str = Field(min_length=1, max_length=2000)
+    certificate: Certificate | None = None
     values: WordCountValues
 
 class FolderImport(BaseModel):
@@ -131,7 +133,7 @@ def match_file_counts(entries, file_counts):
             raise ValueError('工作量统计与导入文件不匹配，请重新读取文件夹')
         if target in matched:
             raise ValueError('同一文件的工作量统计重复，请重新读取文件夹')
-        matched[target] = item.values
+        matched[target] = item
     return matched
 
 
@@ -240,10 +242,12 @@ def import_folders(db,payload,actor,idempotency_key=None,*,commit=True,update_ro
             if payload.source_kind=='manifest':path=validate_managed_path(path)
             if any(row.sub_order_no.rsplit('.',1)[0]==parent_number and row.sub_project_name.casefold()==name.casefold() for row in existing):
                 skipped.append({'name':path,'reason':'该层已有同名文件订单'});continue
-            values = file_counts.get((relative, name))
+            counted = file_counts.get((relative, name))
+            values = counted.values if counted else None
             order = TranslationSubOrderCreate(
                 parent_project_id=root.id, sub_order_no=next_number(db, root, parent),
                 sub_project_name=name, network_file_path=path, created_by=actor,
+                certificate=counted.certificate if counted else None,
                 word_count_matrix={'company': values} if values is not None else {},
             )
             owner = _create_sub_order_in_transaction(db, order)

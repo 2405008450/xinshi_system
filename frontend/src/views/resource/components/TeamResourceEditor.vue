@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog ref="dialogRef" v-model="visible" width="min(960px, calc(100vw - 32px))" top="5vh" class="team-form-dialog" destroy-on-close :before-close="beforeClose">
+  <DraggableFormDialog ref="dialogRef" v-model="visible" help-scope="module" width="min(960px, calc(100vw - 32px))" top="5vh" class="team-form-dialog" destroy-on-close :before-close="beforeClose">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editId ? '编辑团队' : '新增团队'" placeholder="搜索字段，如资源情况" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="bodyRef" v-loading="loading">
       <el-alert v-if="conflict" title="团队已被其他人修改，草稿已保留。请重新读取最新内容后核对保存。" type="warning" :closable="false" show-icon />

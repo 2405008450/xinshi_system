@@ -80,7 +80,10 @@ def run(shots=False, quotation_only=False):
                     return route.continue_() if url.path.startswith(('/src/','/node_modules/','/@','/assets/')) else route.abort()
                 params=parse_qs(url.query);queries.append((url.path,params))
                 result={'items':[],'total':0,'units':[],'audit_units':[],'documents':[],'covered_project_ids':[],'allowed':False,'ready':True,'clientSubtotals':[],'subtotals':[],'settings':{},'options':[],'languages':[],'ledger_summary':None}
-                if '/catalog' in url.path or url.path.endswith('/languages/'):result=[]
+                if url.path.endswith('/exclusion-options'):
+                    result=[dict(value='c:11111111-1111-4111-8111-111111111111',label='示例母公司',code='C01',name='示例母公司'),
+                            dict(value='s:22222222-2222-4222-8222-222222222222',label='演示集团 / 示例分部',code='S02',name='示例分部')]
+                elif '/catalog' in url.path or url.path.endswith('/languages/'):result=[]
                 elif kind=='audit' and url.path.endswith('/ledger'):
                     result.update(items=unit['audit_projects'],audit_units=[unit],covered_project_ids=unit['ledger_root_ids'])
                 elif kind=='audit' and url.path.endswith('/page'):
@@ -115,6 +118,16 @@ def run(shots=False, quotation_only=False):
                 expect(picker.get_by_role('radio',name='仅客户主负责人',exact=True)).to_be_visible()
                 expect(picker.get_by_role('radio',name='仅项目登记经理',exact=True)).to_be_visible()
                 expect(picker.get_by_role('radio',name='客户主负责人或项目登记经理',exact=True)).to_be_visible()
+                expect(picker.get_by_role('radio',name='仅客户主负责人',exact=True)).to_be_checked()
+                confirm=picker.get_by_role('button',name='确定',exact=True)
+                for choice in ('指定客户经理','不指定人（全部订单）',f'本人（{manager}）'):
+                    picker.get_by_text(choice,exact=True).click()
+                    expect(picker.locator('.el-radio-group input:checked')).to_have_count(2)
+                    expect(picker.get_by_role('radio',name='仅客户主负责人',exact=True)).to_be_checked()
+                    if choice=='指定客户经理':
+                        expect(confirm).to_be_disabled()
+                    else:
+                        expect(confirm).to_be_enabled()
                 picker.get_by_text('客户主负责人或项目登记经理',exact=True).click()
                 picker.get_by_role('button',name='取消',exact=True).click()
                 control.locator('.el-button').click()
@@ -141,6 +154,25 @@ def run(shots=False, quotation_only=False):
                 picker.get_by_role('button',name='取消',exact=True).click()
                 if kind == 'quotation':
                     check_quotation_draft(page, control, picker, label)
+                exclusion=page.locator('.exclude-customers:visible button').first
+                exclusion.click()
+                popup=page.locator('.finance-exclusion-popup:visible').last
+                popup.get_by_text('母客户 · 示例母公司',exact=False).click()
+                popup.get_by_text('子客户 · 演示集团',exact=False).click()
+                expect(popup.locator('.exclude-tags .el-tag')).to_have_count(2)
+                if shots and module=='translation' and kind=='main':
+                    out=ROOT/'frontend/public/help/20261213'
+                    out.mkdir(exist_ok=True,parents=True)
+                    popup.screenshot(path=out/'finance-exclusion.png',animations='disabled')
+                first=len(queries)
+                popup.get_by_role('button',name='确定',exact=True).click()
+                expect(exclusion).to_contain_text('（2）')
+                page.wait_for_timeout(700)
+                assert any(params.get('excluded_customers')==['c:11111111-1111-4111-8111-111111111111,s:22222222-2222-4222-8222-222222222222'] for _,params in queries[first:]),(module,kind,queries[first:])
+                exclusion.click()
+                popup.get_by_text('清空已选').click()
+                popup.get_by_role('button',name='确定',exact=True).click()
+                expect(exclusion).to_have_text('排除客户')
                 assert not errors,(module,kind,errors)
                 print(module,kind,'PASS',flush=True)
             ctx.close()

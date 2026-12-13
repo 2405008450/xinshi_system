@@ -7,7 +7,7 @@
       </el-alert>
       <el-table v-else :data="children" row-key="id" border max-height="320" empty-text="暂无下一级订单">
         <el-table-column label="订单号" min-width="180">
-          <template #default="{row}"><TranslationOrderDetailPopover :order="row" /></template>
+          <template #default="{row}"><TranslationOrderDetailPopover :order="row" /><FinancePageSplitHint :row="row" /></template>
         </el-table-column>
         <el-table-column prop="projectName" label="项目名称" min-width="160" show-overflow-tooltip />
         <el-table-column label="是否需发票" width="110">
@@ -29,6 +29,7 @@
 </template>
 
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCustomerFinanceProject } from '@/api/translationCustomerFinance'

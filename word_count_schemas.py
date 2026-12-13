@@ -52,6 +52,9 @@ class TranslatorWordCountRow(BaseModel):
 
 
 class WordCountMatrixResponse(BaseModel):
+    page_split: Optional[dict] = None
+    page_file_name: Optional[str] = None
+    page_order_no: Optional[str] = None
     simple_requirement_word_count_matrix: dict = Field(default_factory=dict)
     entity_type: EntityType
     entity_id: UUID
@@ -67,7 +70,11 @@ class WordCountMatrixResponse(BaseModel):
     word_count_matches_parent: bool = False
 
 
+from translation_certificates import Certificate
+
+
 class WordCountCellChange(BaseModel):
+    expected_value: Optional[float] = None
     scope: Literal["entity", "translator"]
     dimension: str
     metric_type: MetricType
@@ -93,4 +100,8 @@ class WordCountCellChange(BaseModel):
 
 
 class WordCountMatrixPatch(BaseModel):
+    certificate: Optional[Certificate] = None
+    project_file_id: Optional[UUID] = None
+    expected_category: Optional[str] = Field(default=None, max_length=255)
+    expected_path: Optional[str] = Field(default=None, max_length=2048)
     changes: list[WordCountCellChange] = Field(default_factory=list, max_length=500)

@@ -3,7 +3,7 @@
     <div class="price-sync-scopes">
       <el-button :disabled="disabled || loading || !month || !clientId" @click="open('same_month')">{{sameMonthLabel}}</el-button>
       <el-button v-if="subClientId" :disabled="disabled || loading || !month" @click="open('same_sub_client_month')">{{subClientLabel}}</el-button>
-      <el-button :disabled="disabled || loading || !projectId || !orderId" @click="open('project_children')">{{childButtonLabel}}</el-button>
+      <el-button v-if="!hideChildSync" :disabled="disabled || loading || !projectId || !orderId" @click="open('project_children')">{{childButtonLabel}}</el-button>
       <small v-if="syncCount" class="sync-count">已同步 {{syncCount}} 次</small>
     </div>
     <DraggableFormDialog v-model="visible" append-to-body class="same-month-price-dialog" width="min(1100px, calc(100vw - 32px))" top="5vh" :title="syncButtonLabel" :close-on-click-modal="false" :before-close="close">
@@ -41,7 +41,7 @@ import {ElMessage} from 'element-plus'
 import {previewSameMonthPrices,applySameMonthPrices,getSameMonthPriceSyncStatus} from '@/api/translationCustomerFinance'
 import {basisLabel} from '@/utils/translationQuantityBasis'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
-const props=defineProps({projectId:String,orderId:String,sourceOrderNo:String,version:String,month:String,clientId:String,subClientId:String,disabled:Boolean,prepare:Function})
+const props=defineProps({projectId:String,orderId:String,sourceOrderNo:String,version:String,month:String,clientId:String,subClientId:String,disabled:Boolean,prepare:Function,hideChildSync:Boolean})
 const emit=defineEmits(['synced'])
 const canWriteClients=hasPermission('clients:write')
 const visible=ref(false),loading=ref(false),saving=ref(false),preview=ref(null),error=ref('')

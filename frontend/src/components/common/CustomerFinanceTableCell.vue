@@ -8,7 +8,7 @@
       </div>
     </el-popover>
     <small v-else-if="row.priceAggregate&&field==='unitPrice'">子订单单价待填写</small>
-    <select v-else-if="field==='pricingMode'" :value="pricingMode" :disabled="readonly||state.saving||pricingModeSwitching" aria-label="计价方式" :title="row.fixedPricingFrom ? `随上级订单 ${row.fixedPricingFrom} 固定收费` : undefined" @change="changeTablePricingMode"><option v-if="hasChildren" value="aggregate">子订单汇总</option><option v-else value="metric">工作量</option><option value="fixed">固定收费</option></select>
+    <select v-else-if="field==='pricingMode'" :value="pricingMode" :disabled="readonly||state.saving||pricingModeSwitching" aria-label="计价方式" :title="row.fixedPricingFrom ? `随上级订单 ${row.fixedPricingFrom} 固定收费` : undefined" @change="changeTablePricingMode"><option v-if="hasChildren" value="aggregate">子订单汇总</option><option v-else value="metric">工作量</option><option v-if="!isSplitSummary(row)" value="fixed">固定收费</option></select>
     <template v-else-if="field==='billingMonth'"><ProjectBillingPeriods :value="row"/><el-button v-if="billingEditable" link type="primary" :disabled="state.saving" :loading="billingLoading" :aria-label="`${row.orderNo} 调整账单月份与账期`" @click.stop="emit('billing-period')">调整账期</el-button></template>
     <template v-else-if="field==='unitPrice'">
       <AdditionalFeesPopover v-if="pricingMode==='fixed'" :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/><select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
@@ -85,6 +85,7 @@ import {useFinanceNoteSelection} from '@/utils/financeNotePreferences'
 const notesBusy=ref(false)
 import {ElMessageBox} from 'element-plus'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
+import {aggregatesOrderPrices,isSplitSummary,pricingAmounts} from '@/utils/financePageSplit'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
 import { screenshotIds } from '@/utils/screenshotReferences'
@@ -103,7 +104,7 @@ const emit=defineEmits(['commit','saved','edit-order','billing-period'])
 const aggregateVisible=ref(false)
 function openAggregateSource(id){aggregateVisible.value=false;emit('edit-order',id)}
 const draft=computed(()=>props.state.draft)
-const hasChildren=computed(()=>props.row.hasChildren??!!props.row.children?.length)
+const hasChildren=computed(()=>aggregatesOrderPrices(props.row))
 const pricingMode=computed(()=>props.row.fixedPricingFrom?'fixed':draft.value.pricingMode)
 const currencies=['CNY','USD','HKD','EUR','GBP','JPY']
 const amountKey=computed(()=>props.field==='totalInclTax'?'adjustedTotalInclTax':'adjustedTotal')
@@ -126,7 +127,7 @@ const amounts=computed(()=>calculated.value[props.field==='totalInclTax'?'incl':
 const multipleCurrencies=computed(()=>draft.value.pricingMode!=='fixed'&&new Set(draft.value.prices.map(price=>price.currency)).size>1)
 const amountValue=computed(()=>draft.value[amountKey.value]??(draft.value.pricingMode==='fixed'?null:amounts.value[draft.value.prices[0]?.currency||draft.value.currency]))
 const formatAmounts=(values,empty='待填写')=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation')}`).join('\n')||empty
-const effectiveTotals=computed(()=>props.row[props.field==='totalInclTax'?'totalsInclTax':'totalsExclTax']||{})
+const effectiveTotals=computed(()=>pricingAmounts(props.row)[props.field==='totalInclTax'?'totalsInclTax':'totalsExclTax']||{})
 const calculationText=computed(()=>{
   if(props.row.priceAggregate){
     const key=props.field==='totalInclTax'?'calculatedTotalsInclTax':'calculatedTotalsExclTax'
@@ -135,7 +136,7 @@ const calculationText=computed(()=>{
   return pricingMode.value==='fixed'?'按登记金额':formatAmounts(amounts.value,'待计算')
 })
 const aggregateAdjustment = computed(() => {
-  const values = props.row[props.field === 'totalInclTax' ? 'adjustedTotalsInclTax' : 'adjustedTotalsExclTax']
+  const values = pricingAmounts(props.row)[props.field === 'totalInclTax' ? 'adjustedTotalsInclTax' : 'adjustedTotalsExclTax']
   return values && Object.keys(values).length ? formatAmounts(values) : ''
 })
 const effectiveText=computed(()=>formatAmounts(effectiveTotals.value))

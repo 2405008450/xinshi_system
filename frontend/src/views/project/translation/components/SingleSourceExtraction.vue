@@ -9,6 +9,7 @@
         <el-link href="https://oa.xinshify.com.cn/" target="_blank" rel="noopener noreferrer" type="primary">打开局域网版本：https://oa.xinshify.com.cn/</el-link>
       </template>
     </el-alert>
+    <EmbeddedImageReport :report="imageReport" />
     <div v-if="result" class="single-source-counts">
       <span v-for="metric in metrics" :key="metric.key">
         {{ metric.label }} {{ result[metric.key]?.toLocaleString('zh-CN') ?? '—' }}
@@ -18,16 +19,18 @@
 </template>
 
 <script setup>
+import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { documentCountMetrics, documentCountValues, inspectSingleSharedSource, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
+import { inspectSingleSharedSource, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
 import { getLocalizedErrorMessage, getRawErrorDetail } from '@/utils/errorMessages'
 import { normalizeFolderRootInput } from '@/utils/translationFolderPaths'
 import { translationFileExtension, translationFileNameError } from '@/utils/translationFileName'
-import { documentCountOptions, folderCountableFile, folderExtractionValues, folderPageMetric } from '@/utils/folderExtraction'
+import { documentCountOptions, folderCountableFile, folderExtractionValues, folderExtractionMetrics } from '@/utils/folderExtraction'
 
 const props = defineProps({
   path: { type: String, default: '' },
   extractionMode: { type: String, default: 'full' },
+  certificate: Boolean,
   countOptions: Object,
   folderTab: { type: String, default: '新增母子订单' },
   companyCounts: Object,
@@ -35,11 +38,11 @@ const props = defineProps({
   folderImported: Boolean,
   canApplyCounts: { type: Function, required: true },
 })
-const emit = defineEmits(['file-name', 'counts'])
+const emit = defineEmits(['file-name', 'counts', 'image-report', 'certificate'])
 const wrongFolder = '目录有多个文件或包含子文件夹，请到「新增母子订单」选项卡处理。'
 const pagesOnly = computed(() => props.extractionMode === 'pages_only')
-const requestOptions = computed(() => documentCountOptions(props.extractionMode, props.countOptions))
-const metrics = computed(() => pagesOnly.value ? [folderPageMetric] : [folderPageMetric, ...documentCountMetrics])
+const requestOptions = computed(() => documentCountOptions(props.extractionMode, props.countOptions, props.certificate))
+const metrics = computed(() => folderExtractionMetrics(props.extractionMode))
 const ignoredFile = /^(?:\.ds_store|desktop\.ini|thumbs\.db|~\$.*)$/i
 const fileInput = ref(null)
 const folderInput = ref(null)
@@ -49,6 +52,7 @@ const notice = ref('')
 const showLanLink = ref(false)
 const noticeType = ref('info')
 const result = ref(null)
+const imageReport = ref(null)
 let controller
 let authorizedHandle
 let lastAutoCounts = {}
@@ -65,14 +69,18 @@ function reset() {
   busy.value = false
   notice.value = ''
   showLanLink.value = false
+  imageReport.value = null
   result.value = null
 }
 watch(() => props.path, () => { authorizedHandle = null; reset() }, { flush: 'sync' })
 watch(requestOptions, () => {
   const needsRefresh = busy.value || !!result.value
   reset()
-  if (needsRefresh) publish('提取选项已变更，请重新点击“提取文件名与工作量”更新统计。', 'info')
+  if (needsRefresh) publish(props.certificate && !pagesOnly.value
+    ? '请重新点击“提取文件名与工作量”，按凯琛证件规则判断文件类型二级和份数。'
+    : '提取选项已变更，请重新点击“提取文件名与工作量”更新统计。', 'info')
 }, { flush: 'sync' })
+watch(imageReport, value => emit('image-report', value), { flush: 'sync' })
 onBeforeUnmount(reset)
 
 function verifyLocalSelection(handle, path) {
@@ -179,6 +187,7 @@ async function run(readSource) {
   stage.value = '正在提取文件名…'
   notice.value = ''
   showLanLink.value = false
+  imageReport.value = null
   result.value = null
   let name
   try {
@@ -201,9 +210,12 @@ async function run(readSource) {
     }
     let values = {}
     if (jobId) {
-      stage.value = pagesOnly.value ? '正在提取页数…' : '正在提取页数和字数…'
+      stage.value = pagesOnly.value ? '正在提取份数和页数…' : '正在提取份数、页数和字数…'
       const [file] = await waitForDocumentCount(jobId, signal)
-      values = folderExtractionValues(file, props.extractionMode, documentCountValues)
+      if (signal.aborted) return
+      imageReport.value = file?.embedded_images
+      if (file?.status === 'counted' && file.certificate) emit('certificate', file.certificate)
+      values = folderExtractionValues(file, props.extractionMode)
       message = file?.message || file?.page_note
     }
     if (signal.aborted) return
@@ -212,19 +224,24 @@ async function run(readSource) {
       return
     }
     result.value = values
-    const apply = props.canApplyCounts(values)
     const patch = { ...values }
+    const existingDocuments = props.companyCounts?.documents
+    const keepDocuments = (!props.certificate || pagesOnly.value) && values.documents != null && existingDocuments != null && existingDocuments !== ''
+    if (keepDocuments) delete patch.documents
+    const apply = props.canApplyCounts(patch)
     if (apply) {
       // A 切换到 B 重新提取时，清除上次自动带入的旧字数，保留手工更改。
       for (const [key, previous] of Object.entries(lastAutoCounts)) {
         if (!(key in values) && props.companyCounts?.[key] === previous) patch[key] = null
       }
-      lastAutoCounts = values
-      emit('counts', patch)
+      lastAutoCounts = { ...values }
+      if (keepDocuments) delete lastAutoCounts.documents
+      if (Object.keys(patch).length) emit('counts', patch)
     }
     if (!apply) publish('已填入文件名。现有我司统计使用其他计量单位，请先调整，再重新提取。')
     else if (Object.keys(values).length < metrics.value.length) publish('已填入文件名和可取得的统计。' + (message || '其余项目请手动补填。'))
-    else publish(pagesOnly.value ? '已填入文件名和页数，未提取字数。' : '已填入项目名称和我司统计。', 'success')
+    else if (keepDocuments && Number(existingDocuments) !== values.documents) publish('已填入文件名和其他统计，保留原有份数。', 'success')
+    else publish(pagesOnly.value ? '已填入文件名、份数和页数，未提取字数。' : '已填入项目名称和我司统计。', 'success')
   } catch (error) {
     if (signal.aborted || error.name === 'AbortError') return
     if (error.name === 'NotFoundError' || error.name === 'NotAllowedError') {

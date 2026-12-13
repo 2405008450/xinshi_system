@@ -42,7 +42,7 @@ def billing_totals(node, *, tax_mode=None):
         if tax_mode is not None and mode != tax_mode:
             return {}
         fields = {'incl_tax': 'totals_incl_tax', 'excl_tax': 'totals_excl_tax'}
-        return node.get(fields.get(mode), {})
+        return (node.get('page_split_own') or node).get(fields.get(mode), {})
     if tax_mode is None:
         totals = {}
         for mode in ('excl_tax', 'incl_tax'):
@@ -50,7 +50,8 @@ def billing_totals(node, *, tax_mode=None):
                 totals[currency] = totals.get(currency, Decimal(0)) + Decimal(str(amount))
         return totals
     totals = {}
-    for child in node['children']:
+    from translation_page_split_finance import billable_children
+    for child in billable_children(node['children']):
         for currency, amount in billing_totals(child, tax_mode=tax_mode).items():
             totals[currency] = totals.get(currency, Decimal(0)) + Decimal(str(amount))
     adjustment = node.get('total_adjustment') or {}
@@ -109,9 +110,10 @@ def apply_settings(node, settings, parent=None):
     for child in node['children']:
         apply_settings(child, settings, {'tax_mode': tax, 'statement_required': True,'invoice_required':invoice_required})
     if node.get('price_aggregate'):
-        modes = {child['special_tax_mode'] for child in node['children']}
+        from translation_page_split_finance import billable_children
+        modes = {child['special_tax_mode'] for child in billable_children(node['children'])}
         node['special_tax_mode'] = next(iter(modes)) if len(modes) == 1 else 'mixed' if modes else selected_tax
-        invoices = {child['invoice_required'] for child in node['children']}
+        invoices = {child['invoice_required'] for child in billable_children(node['children'])}
         if invoices:
             node['invoice_required'] = True if True in invoices else None if None in invoices else False
     node['has_statement_required_orders'] = any(child['statement_required'] or child['has_statement_required_orders']

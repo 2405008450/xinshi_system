@@ -2797,6 +2797,8 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 
 ### translation_order_inheritance（笔译订单字段继承）
 
+- 凯琛留学教育的文件子订单在 `overrides.certificate` 中保存 `category`（文件类型二级）与 `review`（需人工核实）。该项仅属于当前订单，不向下继承。原有 `file_type_secondary` 仍为文本类型。母订单继续使用 `project_file.file_type_secondary`。
+
 - `sub_order_id`：UUID 主键及 `translation_sub_order.id` 外键，删除子订单时级联移除。
 - `overrides`：非空 JSON，仅保存子订单显式覆盖的字段和值；键缺省表示随直接上级更新，显式 null 表示单独清空。支持 `service_content`、`language_pair`、`customer_deadline_time`、`customer_requirement_professional`、`customer_requirement_special`、`remarks`、`file_type_secondary`、`status`。时间值为明确 +08:00 的 ISO 文本；已有订单时间列继续按既定业务时间语义存储。
 - 根项目原字段保持原表；新表不回填历史数据。读时保留旧有手工差异，首次修改时在同一事务固定覆盖项，然后从直接上级逐层更新未覆盖字段。恢复继承使用接口 `inherit_fields`。字数独立使用现有逐级汇总服务，不从父级复制统计量。
@@ -3711,3 +3713,18 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - 母客户「调整主负责人」预选全部有效人员，包括子客户汇入者；提交 `expected_primary_keys` 校验用户打开时有效名单是否已变化，沿用母客户revision行锁。保存人工名单时，将子客户主负责人中未选中的key写入排除设置；手工重新选回时移除排除key。排除仅阻止母客户汇入，不更改子客户直属名单或项目登记经理；相同人从其他子客户再次汇入仍被该母客户排除。
 - 此前排除保留，新增的其他子客户负责人仍按默认规则汇入。母客户恢复自动统计时清除排除设置并恢复默认统计、子客户自动汇入；在原主负责人变更历史中保留调整前后名单、原因、账号与时间。子客户本身的交接仍需在子客户办理。
 - 初始化脚本 `tools/apply_client_primary_manager_rollup_migration.py` 只幂等创建新表，校验主机/路径/虚拟环境/Git/数据库目标，服务自动迁移保持关闭。
+
+### 笔译文件按页拆单（2026-12-13）
+
+`translation_page_split` 每个正在拆页的原文件一行。由 `tools/apply_translation_page_split_migration.py` 单独创建，既有订单表结构不变。
+
+| 列 | 类型 | 含义 |
+| --- | --- | --- |
+| source_id | UUID 主键 | 原文件所属母订单或子订单的 ID |
+| project_id | UUID 外键、索引 | 所属笔译母订单，随母订单删除 |
+| revision | UUID | 拆页版本，配合原单字段校验并发提交 |
+| file_name | VARCHAR(255) | 原始完整文件名，全部拆页后仍可定位 |
+| page_counts | JSON | 以 1 起算的页码、字数、不计空格字符数、中朝统计和外文字数，不保存正文 |
+| batches | JSON | 依次记录生成批次、操作者、带 +08:00 的时间、子单 ID 和页码、拆前后计量、原名称、计价恢复记录及变更校验值 |
+
+同一页在有效批次中只能分配一次。撤销按批次倒序执行，最后一批撤销后移除对应拆页记录。业务订单仍使用原工作量表、单价表及流程表。原文件剩余部分与拆页子单分别计价，向上汇总时各计一次。

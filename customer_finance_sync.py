@@ -105,6 +105,9 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
     if not before and not after:return
     audit.require_ready(db)
     from translation_rate_matching import automatic_reference, matches
+    import translation_certificate_rates as certificates
+    from models import Client
+    certificate_client = (db.get(Client, client_id).client_short_name or '').strip() == certificates.CLIENT
     previous_ids={row['id']:row for row in before};current_ids={row['id']:row for row in after}
     changed_refs = [row for row in after if row['id'] not in previous_ids or
                     number(row['amount'])!=number(previous_ids[row['id']]['amount']) or
@@ -147,6 +150,8 @@ def auto_translation(db, user, client_id, before, after, project_id=None, *, cha
             by_id = {str(row.id): row for row in owner.customer_charge_items}
             changed = False
             for data in candidates:
+                if certificate_client and certificates.scoped(data) and not data.get('reference_id'):
+                    continue
                 reference_id = data.get('reference_id')
                 if overwrite:
                     ref = automatic_reference(defaults,data,owner.word_count_matrix)

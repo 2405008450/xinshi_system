@@ -10,11 +10,16 @@ export function isClientShortName(label, prop) {
 export function formatClientWithSubClient(row, value) {
   const clean = name => String(name ?? '').trim()
   const present = name => name && name !== '-' && name !== '—'
+  const path = row?.clientNamePath || row?.client_name_path
+  if (Array.isArray(path) && path.some(name => present(clean(name)))) {
+    return path.map(clean).filter(present).join(' · ')
+  }
   const client = [row?.parentClientShortName, row?.parent_client_short_name, value, row?.clientShortName, row?.client_short_name]
     .map(clean).find(present)
   const subClient = [row?.subClientName, row?.sub_client_name, row?.subClientShortName, row?.sub_client_short_name]
     .map(clean).find(present)
-  return [...new Set([client, subClient].filter(Boolean))].join(' · ')
+  const second = clean(row?.secondSubClientShortName || row?.second_sub_client_short_name)
+  return [...new Set([client, subClient, second].filter(Boolean))].join(' · ')
 }
 
 export function clientManagementRequest(row, value, subClient = false) {

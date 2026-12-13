@@ -30,7 +30,7 @@
       <OrderWordCountSource :order="draft" />
 
       <el-alert v-if="hasDuration" title="本项目可能属于标注项目，请与标注项目部沟通。" type="warning" :closable="false" show-icon />
-      <el-collapse v-if="!readOnly && draft" class="file-counter-collapse"><el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files"><DocumentWordCounter :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" /></el-collapse-item></el-collapse>
+      <el-collapse v-if="!readOnly && draft && !splitLocked" class="file-counter-collapse"><el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files"><DocumentWordCounter :certificate="certificateClient" @certificate="applyCertificate" :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" /></el-collapse-item></el-collapse>
       <div ref="matrixBody" v-loading="loading" class="word-count-matrix__body">
         <table>
           <thead>
@@ -79,6 +79,8 @@
                   :aria-label="`${row.label}-${metric.label}`"
                   placeholder="填写数量"
                 />
+                <el-button v-if="row.key === 'entity-company' && metric.key === 'words' && draft?.pageFileName"
+                  type="primary" size="small" link :disabled="saving" @click.stop="openPages">逐页字数</el-button>
               </td>
               <td class="word-count-time-cell">
                 <template v-if="cellDisabled(row,timeMetric(row))">
@@ -109,12 +111,14 @@
       </div>
     </div>
   </el-popover>
+  <PageSplitDialog v-if="pageRow" v-model="pagesOpen" :entity-type="entityType" :row="pageRow"
+    :editable="!readOnly && !dispatchId" @saved="pagesSaved" />
 </template>
 
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import { computed, nextTick, onBeforeUnmount, reactive, ref, toRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, shallowRef, toRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ReadonlyField from './ReadonlyField.vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
@@ -134,6 +138,7 @@ import {
 } from '@/utils/wordCountMatrix'
 
 const props = defineProps({
+  certificateClient:Boolean,
   entityType: { type: String, default: 'project' },
   entityId: { type: [String, Number], default: '' },
   dispatchId: { type: [String, Number], default: '' },
@@ -148,19 +153,44 @@ const props = defineProps({
   draftScope: { type: String, default: '' }
 })
 
-function applyFileCount({dimension,metric,value}) {
+function applyFileCount({dimension,metric,value,documents}) {
   const row=rows.value.find(row=>row.scope==='entity' && row.dimension===dimension)
   if(!row || rowReadonly(row))return
-  Object.assign(row.values,applyFileWordCountValue(row.values,dimension,metric,value))
-  ElMessage.success('已回填，请保存字数统计')
+  Object.assign(row.values,applyFileWordCountValue(row.values,dimension,metric,value,documents))
+  ElMessage.success('已回填，请保存工作量统计')
 }
 
-const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft'])
+function applyCertificate(value) {
+  if (!props.certificateClient || !draft.value || props.readOnly) return
+  draft.value.company.documents=value.documents
+  emit('certificate',value)
+}
+const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate'])
 const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const draftState = reactive({ matrix: null, baseline: null })
 const draft = toRef(draftState, 'matrix')
+const PageSplitDialog = defineAsyncComponent(() => import('@/views/project/translation/components/PageSplitDialog.vue'))
+const pagesOpen = ref(false)
+const pageRow = shallowRef(null)
+const splitLocked = computed(() => ['source', 'child'].includes(draft.value?.pageSplit?.role))
+function openPages() {
+  if (hasChanges.value) return ElMessage.warning('请先保存当前工作量，再查看逐页字数。')
+  pageRow.value = { id: props.entityId, orderNo: draft.value.pageOrderNo, projectName: draft.value.pageFileName }
+  visible.value = false
+  pagesOpen.value = true
+}
+async function pagesSaved() {
+  notifySavedCounts([{ scope: 'entity' }])
+  try {
+    const saved = normalizeResponse(await getWordCountMatrix(props.entityType, props.entityId))
+    publishMatrix(saved)
+    emit('saved', saved, { pageSplitChanged: true })
+  } catch {
+    ElMessage.warning('拆页操作已保存，请刷新列表查看最新统计。')
+  }
+}
 const original = ref(null)
 const matrixBody = ref(null)
 const popoverRef = ref(null)
@@ -190,8 +220,8 @@ const regularMetrics=WORD_COUNT_METRICS.filter(item=>!['minutes','hours'].includ
 const timeUnits=ref({})
 const hasDuration=computed(()=>rows.value.some(row=>row.values.minutes!=null||row.values.hours!=null))
 function timeMetric(row){return row.values.hours!=null?'hours':row.values.minutes!=null?'minutes':timeUnits.value[row.key]||'minutes'}
-function cellDisabled(row,key){return props.readOnly||(row.scope==='entity'&&['company','customer'].includes(row.dimension)&&isWordCountRegionLocked(row.values,key))}
-const rowReadonly = () => props.readOnly
+function cellDisabled(row,key){return rowReadonly(row)||(row.scope==='entity'&&['company','customer'].includes(row.dimension)&&isWordCountRegionLocked(row.values,key))}
+const rowReadonly = row => props.readOnly || (row.scope === 'entity' && splitLocked.value)
 const rowHasValues = row => WORD_COUNT_METRICS.some(({ key }) => row.values[key] != null)
 const rowMetricHint = row => row.scope === 'entity' && ['company', 'customer'].includes(row.dimension) ? '同一区域' : '可填写多项'
 const cellHint = row => rowReadonly(row) ? '当前入口仅可查看' : '本行已填写其他统计口径，请先点击“清空本行”'
@@ -208,6 +238,9 @@ function normalizeResponse(data = {}) {
     simpleRequirementWordCountMatrix:data.simple_requirement_word_count_matrix||data.simpleRequirementWordCountMatrix||{},
     entity_type: data.entity_type || props.entityType,
     entity_id: data.entity_id || props.entityId,
+    pageFileName: data.page_file_name ?? data.pageFileName,
+    pageOrderNo: data.page_order_no ?? data.pageOrderNo,
+    pageSplit: data.page_split ?? data.pageSplit,
     source: data.source,
     wordCountParentOrderNo: data.word_count_parent_order_no ?? data.wordCountParentOrderNo,
     wordCountMatchesParent: data.word_count_matches_parent ?? data.wordCountMatchesParent,

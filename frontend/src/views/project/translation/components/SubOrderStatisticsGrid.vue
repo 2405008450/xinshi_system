@@ -9,8 +9,9 @@
     <p v-if="failure" role="alert" class="statistics-error">{{ failure }}</p>
     <div class="statistics-scroll"><table ref="grid"><thead><tr>
       <th class="statistics-index">序号</th>
-      <th>订单号</th>
+      <th>子订单号</th>
       <th>项目名称</th>
+      <th v-if="certificateClient">文件类型二级</th>
       <th class="statistics-relative-path">相对路径</th>
       <th class="statistics-language-pair">翻译方向</th>
       <th v-for="dim in dimensions" :key="dim.key" class="statistics-dimension">
@@ -45,6 +46,12 @@
                 @click="adjustDirectionCounts(row, directionSource(row))">恢复同步</el-button>
             </template>
           </td>
+          <td v-if="certificateClient">
+            <CertificateField v-if="!row.folderInfo && !directionCopy(row)"
+              :model-value="certificateFor(row)" :disabled="!editable || saving || splitLocked(row)"
+              @update:model-value="value => certificateChanges[row.id]=value" />
+            <span v-else>—</span>
+          </td>
           <td class="statistics-relative-path">{{ relativePath(row) }}</td>
           <td class="statistics-language-pair">{{ row.languagePair || '-' }}</td>
           <td v-for="(dim, c) in dimensions" :key="dim.key" class="statistics-dimension">
@@ -53,7 +60,8 @@
                 placeholder="未填写"
                 tooltip="可通过调整工作量统计小窗单独修改"
                 :aria-label="row.subOrderNo + ' ' + dim.label" :data-row="r" :data-col="c" />
-              <input v-else :value="value(row, dim.key)" :readonly="!editable" :disabled="saving || regionLocked(row, dim.key)"
+              <input v-else :value="value(row, dim.key)" :readonly="!editable || splitLocked(row)" :disabled="saving || regionLocked(row, dim.key)"
+                :title="splitLocked(row) ? '按页分配的工作量由系统维护，请在原单撤销拆页后修改' : undefined"
                 :aria-label="row.subOrderNo + ' ' + dim.label" inputmode="decimal" :data-row="r" :data-col="c"
                 aria-keyshortcuts="Alt+ArrowDown" title="Alt + ↓ 切换到统计口径"
                 @input="setValue(row, dim.key, $event.target.value)" @paste="paste($event, r, c)"
@@ -69,15 +77,26 @@
             </div>
             <small v-if="regionLocked(row, dim.key)" class="metric-notice">请先清空原时长再更换单位</small>
             <small class="metric-extra">{{ otherValues(row, dim.key) }}</small>
+            <template v-if="dim.key === 'company'">
+              <small v-if="row.pageSplit" class="split-note">{{ row.pageSplit.label }}</small>
+              <template v-if="pageFile(row)">
+                <small v-if="local" class="metric-extra">保存项目后可查看逐页字数并拆单</small>
+                <el-button v-else link type="primary" :disabled="saving" :aria-label="row.subOrderNo + ' 逐页字数'"
+                  @click="openPages(row)">逐页字数</el-button>
+              </template>
+            </template>
           </td>
         </tr>
       </tbody></table></div>
+    <PageSplitDialog v-if="pageRow" v-model="pagesOpen" entity-type="suborder" :row="pageRow"
+      :editable="editable" @saved="pagesSaved" />
   </section>
 </template>
 <script setup>
+import CertificateField from '@/components/common/CertificateField.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import {computed,reactive,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,reactive,ref,shallowRef,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {patchWordCountMatrix} from '@/api/wordCountMatrices'
 import {normalizeWordCountMatrix,isWordCountRegionLocked,WORD_COUNT_METRICS as metricOptions} from '@/utils/wordCountMatrix'
@@ -85,8 +104,26 @@ import {hasDirectionCountOverride,syncPendingDirectionCounts} from '@/utils/tran
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
-const props=defineProps({rows:{type:Array,default:()=>[]},visibleRows:Array,rootPath:{type:String,default:''},editable:Boolean,local:Boolean})
+const props=defineProps({certificateClient:Boolean,rows:{type:Array,default:()=>[]},visibleRows:Array,rootPath:{type:String,default:''},editable:Boolean,local:Boolean})
 const emit=defineEmits(['saved'])
+const PageSplitDialog = defineAsyncComponent(() => import('./PageSplitDialog.vue'))
+const pageRow = shallowRef(null)
+const splitLocked = row => ['source', 'child'].includes(row.pageSplit?.role)
+const pagesOpen = ref(false)
+const pageFile = row => !row.folderInfo && (['source', 'child'].includes(row.pageSplit?.role)
+  || /\.(pdf|pptx?|dps)$/i.test(row.subProjectName || ''))
+function openPages(row) {
+  if (pendingCount.value) return ElMessage.warning('请先保存表格中修改的工作量，再查看逐页字数。')
+  pageRow.value = row
+  pagesOpen.value = true
+}
+function pagesSaved() {
+  subOrdersCollapsed.value = false
+  emit('saved')
+  window.dispatchEvent(new CustomEvent('translation-word-count-saved', {
+    detail: { entityType: 'suborder', entityId: pageRow.value.id, pageSplit: true }
+  }))
+}
 const subOrdersCollapsed=ref(false)
 const currentRows=computed(()=>props.visibleRows??props.rows)
 const rootDepth=computed(()=>Math.min(...currentRows.value.map(row=>row.subOrderNo.split('.').length)))
@@ -109,7 +146,9 @@ const selections = reactive(new Map())
 const emptyMetrics = ref({})
 const changes=reactive({}),saving=ref(false),failure=ref(''),grid=ref(null)
 const directionDrafts = reactive({})
-const pendingCount=computed(()=>props.rows.filter(row=>changes[row.id]).length)
+const certificateChanges = reactive({})
+const certificateFor = row => Object.hasOwn(certificateChanges,row.id) ? certificateChanges[row.id] : row.certificate
+const pendingCount=computed(()=>props.rows.filter(row=>changes[row.id] || Object.hasOwn(certificateChanges,row.id)).length)
 // 只计算本单界面预览：把未保存单元格覆盖到副本，各订单保持独立。
 // 不修改已登记数据，不把中间汇总行和末级文件重复相加。
 const previewMatrices=computed(()=>{
@@ -123,7 +162,11 @@ const previewMatrices=computed(()=>{
  if (props.local) syncPendingDirectionCounts(rows)
  return new Map(rows.map(row=>[row.id,row.wordCountMatrix]))
 })
-const firstMetric = values => metricOptions.find(item => values?.[item.key] != null)?.key
+// 文件提取会附带份数。保留原有的字数、页数主显示，份数在同格的其他统计中展示。
+function firstMetric(values) {
+  const key = metricOptions.find(item => values?.[item.key] != null)?.key
+  return key === 'documents' && values.pages != null ? 'pages' : key
+}
 // 只在载入订单时确定空格默认口径，避免输入一行后其他空行跟着变动。
 watch(() => props.rows, rows => {
   const ids = new Set(rows.map(row => row.id))
@@ -144,6 +187,7 @@ const cellValues = (row, dim) => previewMatrices.value.get(row.id)?.[matrixKey(d
 function metricFor(row, dim) {
   const chosen = selections.get(row.id)?.[dim]
   if (chosen) return chosen
+  if (props.certificateClient && dim === 'company' && certificateFor(row) && cellValues(row,dim)?.documents != null) return 'documents'
   return firstMetric(cellValues(row, dim)) ?? emptyMetrics.value[dim]
 }
 function chooseMetric(row, dim, metric) {
@@ -188,7 +232,7 @@ function regionLocked(row, dimension) {
   && isWordCountRegionLocked(cellValues(row, dimension), metricFor(row, dimension))
 }
 function editableMetric(row, dim) {
- if(directionCopy(row)||!props.editable||saving.value||regionLocked(row,dim))return null
+ if(directionCopy(row)||splitLocked(row)||!props.editable||saving.value||regionLocked(row,dim))return null
  return metricFor(row, dim)
 }
 function setValue(row,dim,text){
@@ -236,9 +280,11 @@ async function save({silent=false}={}){
  saving.value=true;failure.value=''
  let count=0;const errors=[]
  try{
-  for(const [id,dimensionsChanged] of Object.entries(changes)){
+  for(const id of new Set([...Object.keys(changes), ...Object.keys(certificateChanges)])){
+   const dimensionsChanged = changes[id] || {}
+   const classification = Object.hasOwn(certificateChanges,id) ? {certificate:certificateChanges[id]} : {}
    const row=props.rows.find(item=>String(item.id)===id)
-   if(!row||directionCopy(row)){delete changes[id];continue}
+   if(!row||directionCopy(row)){delete changes[id];delete certificateChanges[id];continue}
    const cells=[]
    for(const [dimension,values] of Object.entries(dimensionsChanged))for(const [metric_type,value] of Object.entries(values))cells.push({scope:'entity',dimension,metric_type,value})
    try{
@@ -246,7 +292,9 @@ async function save({silent=false}={}){
       const matrix=normalizeWordCountMatrix(row.wordCountMatrix)
       for(const cell of cells)matrix[matrixKey(cell.dimension)][cell.metric_type]=cell.value
       row.wordCountMatrix=matrix
-    }else await patchWordCountMatrix('suborder',id,{changes:cells})
+      Object.assign(row, classification)
+    }else await patchWordCountMatrix('suborder',id,{changes:cells,...classification})
+    delete certificateChanges[id]
     delete changes[id];count++
    }catch(error){errors.push(getLocalizedErrorMessage(error,'保存失败'))}
   }
@@ -254,7 +302,7 @@ async function save({silent=false}={}){
   if(errors.length)failure.value=`${errors.length}单未保存，填写内容已保留：${errors[0]}`
  }finally{saving.value=false}
 }
-defineExpose({save})
+defineExpose({save,pendingCount,saving})
 </script>
 <style scoped>
 .statistics-scroll th,.statistics-scroll td{box-sizing:border-box}
@@ -273,5 +321,6 @@ defineExpose({save})
 .metric-extra,.metric-notice{display:block;line-height:1.45;margin-top:4px;font-size:12px}
 .metric-extra:empty{display:none}
 .metric-notice{color:var(--el-color-warning-dark-2)}
+.split-note{display:block;margin:5px 0;color:#865009;line-height:1.45;overflow-wrap:anywhere}
 .statistics-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}.statistics-actions span{font-size:12px;color:var(--el-text-color-secondary)}.statistics-scroll{max-height:65vh;overflow:auto}table{border-collapse:collapse;width:100%;min-width:1050px}th,td{border:1px solid #dce3ec;padding:8px;text-align:left}th{background:#f1f5f9;position:sticky;top:0;z-index:1}th select{display:block;width:100%;margin-top:6px;background:white;border:1px solid #cbd5e1;padding:5px}input{width:100%;min-width:100px;box-sizing:border-box;border:1px solid #cbd5e1;padding:8px;background:#fff;color:#334155}input:focus{outline:2px solid #3b82f6}.aggregate{background:#f1f5f9}small{color:#64748b}.statistics-error{color:#dc2626}
 </style>

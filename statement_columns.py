@@ -17,7 +17,10 @@ def hidden_columns(value):
 
 
 def table_keys(data,show_unit,origin=False,customer_order=False):
-    return (['origin_client'] if origin else [])+(['customer_order_no'] if customer_order else [])+list(COLUMNS[:5])+(['unit_price'] if show_unit else [])+['subtotal']+(['sub_client'] if data.get('sub_client_display')=='column' else [])+['remarks']
+    core = list(COLUMNS[:5])
+    if data.get('student_statement'):
+        core[2:3] = ['student_name','project_name','file_type_secondary']
+    return (['origin_client'] if origin else [])+(['customer_order_no'] if customer_order else [])+core+(['unit_price'] if show_unit else [])+['subtotal']+(['sub_client'] if data.get('sub_client_display')=='column' else [])+['remarks']
 
 
 def project_excel(sheet,data,keys,total_row):

@@ -1158,7 +1158,12 @@ class ProjectAssignedTranslatorResponse(BaseModel):
 
 
 # TranslationSubOrderResponse 鍓嶇疆澹版槑锛圱ranslationProjectResponse 渚濊禆瀹冿級
+from translation_certificates import Certificate
+
+
 class TranslationSubOrderResponse(BaseModel):
+    certificate: Optional[Certificate] = None
+    page_split: Optional[dict] = None
     parent_split_notice: Optional[dict] = None
     mother_split_review: Optional[dict] = None
     original_project_information: Optional[dict] = None
@@ -1221,6 +1226,7 @@ class ProjectStatementStatus(BaseModel):
 
 
 class TranslationProjectResponse(TranslationProjectBase):
+    page_split: Optional[dict] = None
     ai_sync: dict = Field(default_factory=lambda: {"synced": False, "ai_project_id": None, "ai_project_url": None, "sync_status": None, "last_synced_at": None})
     simple_requirement_word_count_matrix: dict = Field(default_factory=dict)
     mother_split_review: Optional[dict] = None
@@ -1265,6 +1271,7 @@ class TranslationProjectResponse(TranslationProjectBase):
 
 # TranslationSubOrder Schemas
 class TranslationSubOrderCreate(BaseModel):
+    certificate: Optional[Certificate] = None
     preserve_original_file: bool = False
     service_content: Optional[str] = None
     customer_requirement_professional: Optional[str] = None
@@ -1317,6 +1324,7 @@ class TranslationSubOrderCreate(BaseModel):
 
 
 class TranslationSubOrderUpdate(BaseModel):
+    certificate: Optional[Certificate] = None
     service_content: Optional[str] = None
     customer_requirement_professional: Optional[str] = None
     customer_requirement_special: Optional[str] = None

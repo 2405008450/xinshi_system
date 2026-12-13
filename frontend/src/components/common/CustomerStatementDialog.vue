@@ -1,11 +1,12 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" class="customer-statement-dialog" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close
+  <DraggableFormDialog :model-value="modelValue" help-scope="module" class="customer-statement-dialog" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close
     :before-close="beforeClose" @update:model-value="emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="clientContext?.subClientId && settlementScope==='standard' ? `${title} · 子客户合并结算` : title" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch"><template #actions>
       <FinanceWindowManagers hide-owner :rows="clientContext?[clientContext]:managerRows"/>
       <FinanceManagerControl><el-button class="statement-manager-button" @mousedown.stop @click="openManagerPicker">
         客户经理：{{selectedManagerLabel}}
       </el-button></FinanceManagerControl>
+      <FinanceCustomerExclusion :model-value="selectedManagerQuery.excluded_customers" :before-change="confirmClose" @change="changeExclusions"/>
     </template></DialogFieldSearchHeader></template>
     <div ref="body">
       <div class="statement-section-heading"><strong>{{title}}管理</strong><el-button v-if="settlementScope==='special'" class="special-invoice-button" @click="openClientInvoice()">发票</el-button><el-dropdown trigger="click" @command="refreshData"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="history">{{settlementScope==='special'?'刷新特殊结算记录':'刷新历史对账单'}}</el-dropdown-item><el-dropdown-item command="clients">刷新客户</el-dropdown-item><el-dropdown-item command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown></div>
@@ -39,16 +40,18 @@
       <el-radio value="all">不指定人（全部订单）</el-radio>
       <el-radio value="name">指定客户经理</el-radio>
     </el-radio-group>
-      <FinanceManagerBasisSelect v-model="draftManagerBasis"/>
+      <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
     <CustomerDepartmentManagerSelect :scope-key="settlementScope==='special'?'translation.special':'translation.statement'" v-if="managerDraftScope==='name'" v-model="managerDraftIds"
       data-auto-draft="off" @options="cacheManagers" />
     <template #footer>
       <el-button @click="cancelManagerPicker">取消</el-button>
-      <el-button type="primary" @click="applyManager">确定</el-button>
+      <el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button>
     </template>
   </DraggableFormDialog>
 </template>
 <script setup>
+import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
+
 import FinanceManagerBasisSelect from './FinanceManagerBasisSelect.vue'
 import FinanceManagerControl from './FinanceManagerControl.vue'
 import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
@@ -83,26 +86,31 @@ const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('use
 const managerNames=ref({})
 useFilterSession("components/common/CustomerStatementDialog.vue", { managerNames })
 
-const draftManagerBasis=ref('customer')
 const managerRows=ref([])
 const managerOverride=ref(null)
 const selectedManagerQuery=computed(()=>managerOverride.value?.query ?? props.managerQuery)
-const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => selectedManagerQuery.value)
+const { managerDraftBasis, managerDraftValid, managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => selectedManagerQuery.value)
 const selectedManagerLabel=computed(()=>managerOverride.value?.label ?? props.managerLabel)
 function cacheManagers(people) {
   managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[
     person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`,
   ]))}
 }
-function openManagerPicker() {draftManagerBasis.value=selectedManagerQuery.value.manager_basis||'customer';
+function changeExclusions(value){
+  managerOverride.value={query:{...selectedManagerQuery.value,excluded_customers:value},label:selectedManagerLabel.value}
+}
+function openManagerPicker() {
   managerPickerVisible.value=true
 }
 async function applyManager() {
+  if(!managerDraftValid.value)return
   if (!await confirmClose()) return
-  const { scope, ids } = getManagerSelection()
+  const selection = getManagerSelection()
+  if(!selection)return
+  const { scope, ids } = selection
   const label=scope==='self'?`本人（${selfName}）`:scope==='all'?'不指定人（全部订单）':
     `指定（${ids.length}人）：${ids.map(id=>managerNames.value[id]||'已选人员').join('、')}`
-  managerOverride.value={query:{manager_ids:scope==='name'?ids:undefined,only_mine:scope==='self',manager_basis:draftManagerBasis.value},label:label+(scope==='all'?'':'｜'+financeManagerBasisLabel(draftManagerBasis.value))}
+  managerOverride.value={query:{excluded_customers:selectedManagerQuery.value.excluded_customers,manager_ids:scope==='name'?ids:undefined,only_mine:scope==='self',manager_basis:managerDraftBasis.value},label:label+(scope==='all'?'':'｜'+financeManagerBasisLabel(managerDraftBasis.value))}
   resetManagerDraft()
   managerPickerVisible.value=false
 }

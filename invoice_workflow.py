@@ -152,12 +152,13 @@ class DeliveryWrite(BaseModel):
 
 
 def selected_incl_totals(node):
+    from translation_page_split_finance import billable_children
     if node.get('effective_billing_tax_mode') == 'incl_tax':
         return {currency: Decimal(str(amount)) for currency, amount in node.get('billing_totals', {}).items()}
     if not node.get('price_aggregate'):
         return {}
     totals = {}
-    for child in node.get('children', []):
+    for child in billable_children(node.get('children', [])):
         for currency, amount in selected_incl_totals(child).items():
             totals[currency] = totals.get(currency, Decimal(0)) + amount
     return totals
@@ -240,6 +241,7 @@ def batch_projects(db, project_ids, *, special=False):
             sub_group['settlement_group'] = f'{sub_id}:{month}:{period}'
         projects.append({'project_id': str(project_id), **({'root_id':str(project.id)} if special else {}), **sub_group,
                          'order_no': node['order_no'], 'project_name': node['project_name'],
+                         **({'page_split':node['page_split']} if node.get('page_split') else {}),
                          'client_id': client['client_id'], 'client_name': client['client_name'],
                          'client_party': client['party'], 'client_party_options':client.get('parties') or [client['party']], 'default_subject': selection['subject_key'],
                          'invoice_selection':selection,'client_invoice_subject':client['subject_key'],'price_details':price_details(node),

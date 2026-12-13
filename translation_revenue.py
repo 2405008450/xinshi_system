@@ -313,6 +313,9 @@ def other_project_query(db, module, client_id, fields, detail_key=None):
         query = query.filter(model.parent_project_id.is_(None))
     if client_id:
         query = query.filter(Client.id == client_id)
+    if fields and 'finance_excluded_customers' in fields:
+        from finance_customer_exclusion import exclude_customers
+        query=exclude_customers(query,model,fields['finance_excluded_customers']['value'])
     def registered_condition(spec):
         ids=[UUID(value) for value in (spec.get('ids') or ([spec['id']] if spec.get('id') else []))]
         if hasattr(model,'client_manager_id'):
@@ -328,8 +331,8 @@ def other_project_query(db, module, client_id, fields, detail_key=None):
     elif fields and 'finance_primary_scope' in fields:
         from client_primary_managers import scope_condition
         query=query.filter(scope_condition(model,fields['finance_primary_scope']['value']))
-    elif fields:
-        query=query.filter(registered_condition(next(iter(fields.values()))['value']))
+    elif fields and 'finance_manager_ids' in fields:
+        query=query.filter(registered_condition(fields['finance_manager_ids']['value']))
     return model, scope_detail(query, Client.id, model.id, detail_key)
 
 
@@ -498,8 +501,11 @@ def other_unit_prices(module, project, record):
 
 
 def translation_order_details(node, depth=0):
+    own = node.get('page_split_own') or node
     yield {
-        **{name: node[name] for name in ('id', 'order_no', 'project_name', *FIELDS.values())},
+        **{name: node[name] for name in ('id', 'order_no', 'project_name')},
+        **{name: own[name] for name in FIELDS.values()},
+        **({'page_split':node['page_split']} if node.get('page_split') else {}),
         'module': 'translation', 'depth': depth, 'pricing_mode': node['pricing_mode'],
         'prices': [order_unit_price(price) for price in node['prices'] if has_unit_price(price)],
     }
@@ -516,6 +522,9 @@ def translation_priced_currencies(node):
 
 
 def translation_missing_orders(node, field):
+    if node.get('page_split_own') and node['children']:
+        own = {**node, **node['page_split_own'], 'children':[]}
+        return [item for part in [own, *node['children']] for item in translation_missing_orders(part, field)]
     tax = node.get('effective_billing_tax_mode') if field == 'billing_totals' else field.removeprefix('totals_')
     amount_field = 'totals_' + tax if tax in ('incl_tax', 'excl_tax') else field
     amount_label = AMOUNT_LABELS[amount_field]
@@ -570,7 +579,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             client_id: UUID | None = None, db: Session = Depends(get_db), user=Depends(get_current_user),
             project_type: Literal['all', 'translation', 'interpretation', 'annotation', 'recruitment'] = 'translation',
             detail_client: Annotated[str, Query(max_length=50)] = '',
-            payment_status: Literal['all','paid','full','unpaid'] = 'all', include_trend: bool = True, include_ranking:bool=True,include_tax:bool=True,include_customer_charts:bool=True,include_amount_charts:bool=True):
+            payment_status: Literal['all','paid','full','unpaid'] = 'all', include_trend: bool = True, include_ranking:bool=True,include_tax:bool=True,include_customer_charts:bool=True,include_amount_charts:bool=True,excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer'):
     anchor = anchor or business_now().date()
     if not 2000 <= anchor.year <= 2100:
         raise HTTPException(422, '统计年份须为2000至2100年')
@@ -587,7 +596,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
             detail_key = (UUID(detail_client.removeprefix('unlinked:')), unlinked)
         except ValueError:
             raise HTTPException(422, '客户标识无效')
-    fields = manager_fields(db, user, manager_ids, only_mine)
+    fields = manager_fields(db, user, manager_ids, only_mine,basis=manager_basis,excluded_customers=excluded_customers)
     query = db.query(TranslationProject).outerjoin(Client, TranslationProject.client_id == Client.id).outerjoin(
         SubClient, TranslationProject.sub_client_id == SubClient.id).filter(TranslationProject.annotation_migrated_at.is_(None))
     query = crud._apply_translation_project_filters(query, field_filters=fields)
@@ -693,7 +702,7 @@ def revenue(period: Literal['week', 'month', 'quarter', 'year', 'all'] = 'month'
     # All currencies share the same authorized source scan and cohort query.
     from client_cohort import snapshots,order_records
     cohort_ids=sorted({row['client_id'] for result in reports for row in result['distribution_rows'] if row.get('client_id')}) if include_ranking or include_customer_charts else []
-    cohort_records=order_records(db,cohort_ids) if cohort_ids else []
+    cohort_records=order_records(db,cohort_ids,excluded_customers=excluded_customers) if cohort_ids else []
     cohort_states=snapshots(db,cohort_ids,start=None if period=='all' else start,end=end-timedelta(days=1),records=cohort_records) if cohort_ids else {}
     for code,result in zip(report_currencies,reports):
         for row in result['distribution_rows']:

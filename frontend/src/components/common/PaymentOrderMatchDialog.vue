@@ -3,7 +3,9 @@
     width="min(1060px, calc(100vw - 32px))" top="6vh" @update:model-value="$emit('close')">
     <el-table :data="orders" row-key="id" :expand-row-keys="expanded" border max-height="55vh"
       @expand-change="toggleExpanded">
-      <el-table-column label="订单号" prop="orderNo" min-width="190" />
+      <el-table-column label="订单号" prop="orderNo" min-width="190">
+        <template #default="{row}">{{row.orderNo}}<FinancePageSplitHint :row="row" /></template>
+      </el-table-column>
       <el-table-column label="项目名称" prop="projectName" min-width="160" show-overflow-tooltip />
       <el-table-column label="单价" min-width="175">
         <template #default="{row}">
@@ -15,7 +17,7 @@
         </template>
       </el-table-column>
       <el-table-column label="计费金额" min-width="125">
-        <template #default="{row}"><span class="match-amount">{{formatMatchTotals(row.billingTotals)}}</span></template>
+        <template #default="{row}"><span class="match-amount">{{formatMatchTotals(pricingAmounts(row).billingTotals)}}</span></template>
       </el-table-column>
       <el-table-column label="匹配" width="74" fixed="right">
         <template #default="{row}">
@@ -37,6 +39,8 @@ import {computed,ref} from 'vue'
 import {taxPriceSummary} from '@/utils/taxPrices'
 import {basisLabel} from '@/utils/translationQuantityBasis'
 import {collectMatchTotals,formatMatchTotals,isMatchableOrder} from '@/utils/paymentOrderMatching'
+import {isSplitSource,pricingAmounts} from '@/utils/financePageSplit'
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 
 const props=defineProps({title:String,orders:Array,orderIds:Array,currency:String})
 defineEmits(['close','apply'])
@@ -58,7 +62,7 @@ function toggleExpanded(row,open){
 }
 function isAncestor(ancestor,id){
   for(let parent=parents.get(id);parent;parent=parents.get(parent)){
-    if(parent===ancestor)return true
+    if(parent===ancestor)return !isSplitSource(nodes.get(parent))
   }
   return false
 }

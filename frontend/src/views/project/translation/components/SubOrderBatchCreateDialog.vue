@@ -10,11 +10,16 @@
     @closed="reset"
   >
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="dialogTitle" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
+    <template v-if="workflow==='paths'" #usage>
+      <p v-if="mode==='directory'">仅读取当前文件夹第一层。每个所选文件创建一条子订单，并保存完整网络路径。</p>
+      <p v-if="mode==='localfiles'">选择文件夹时，系统窗口只显示文件夹。选定后，下方会显示目录和文件预览。</p>
+      <p v-if="countFolderFiles">{{ selectedExtractionMode === 'pages_only'
+        ? '根文件夹作为母订单，按层级提取文件夹名、文件名、份数和页数。跳过字数统计和 OCR。'
+        : '根文件夹作为母订单，按层级提取文件夹名、文件名、份数、页数和字数，应用后带入对应子订单的我司统计。' }}</p>
+      <p v-else>当前按文件名新增。需要自动统计份数、页数或字数时，请选择本地文件夹，或在 UNC 中勾选“按文件夹层级导入”。</p>
+    </template>
     <div ref="editorBodyRef">
     <FolderExtractionOptions v-if="countFolderFiles" v-model="selectedExtractionMode" v-model:count-options="countOptions" :disabled="submitting" />
-    <p v-else-if="workflow === 'paths'" class="local-file-help">
-      当前按文件名新增。需要自动统计页数或字数时，请选择本地文件夹，或在 UNC 中勾选“按文件夹层级导入”。
-    </p>
     <el-form-item :label="!project.id?'母订单号':'本窗口预留的首个子订单号'"><ReadonlyField :model-value="!project.id?project.orderNo:numberForm.orderNo" source="auto" placeholder="正在占用编号" /></el-form-item>
     <el-alert v-if="numbering.error.value" :title="numbering.error.value" type="error" :closable="false" />
     <el-tabs v-if="workflow==='paths'" v-model="mode">
@@ -26,7 +31,6 @@
             </el-input>
           </el-form-item>
         </AppForm>
-        <el-alert title="仅读取当前文件夹第一层。每个所选文件创建一条子订单，并保存完整网络路径。" type="info" :closable="false" />
         <el-alert v-if="directoryError" :title="directoryError" type="error" :closable="false" />
         <div class="import-summary">
           <el-button :disabled="submitting || !directoryRows.length" @click="selectAllFiles">全选可用文件</el-button>
@@ -72,7 +76,6 @@
           <el-button v-if="!localFolders.length" :disabled="!localRows.length" @click="selectedLocalIds=localRows.filter(row=>row.status==='create').map(row=>row.id)">全选可用文件</el-button>
           <el-button v-if="!localFolders.length" :disabled="!selectedLocalIds.length" @click="selectedLocalIds=[]">清空选择</el-button>
         </div>
-        <CollapsibleHint><p class="local-file-help">选择文件夹时，系统窗口只显示文件夹。选定后，下方会显示目录和文件预览。</p></CollapsibleHint>
         <div v-if="!localFolders.length && !folderOnly" class="import-summary"><el-tag>共 {{ localRows.length }} 个文件</el-tag><el-tag type="success">已选 {{ selectedLocalIds.length }} 个</el-tag></div>
         <el-form-item v-if="localFolders.length || localRootPath" label="本地根文件夹完整路径"><el-input v-model="localRootPath" placeholder="请粘贴所选根文件夹的完整路径，如 D:\项目\客户资料" /><small>{{ localRootPathHint }}</small></el-form-item>
         <el-table v-if="!localFolders.length && !folderOnly" :data="localRows" border size="small" max-height="320" empty-text="请先选择本地文件或文件夹">
@@ -103,8 +106,6 @@
       <small>删除行或清空只影响本次导入；文件夹删除包含其下级，原文件和已填路径保留。</small>
     </div>
 
-    <CollapsibleHint v-if="workflow==='paths'"><el-alert  type="info" :closable="false" show-icon
-      :title="selectedExtractionMode === 'pages_only' ? '根文件夹作为母订单，按层级提取文件夹、文件名和页数；不提取字数、不运行 OCR。' : '根文件夹作为母订单，按层级提取文件夹、文件名、页数和字数，应用后带入对应子订单的我司统计。'" /></CollapsibleHint>
     <div v-if="workflow === 'paths' && (pathLoading || treeEntries.length)" class="import-summary" role="status">
       <strong>路径读取</strong>
       <span>{{ pathLoading ? '正在读取文件夹和文件路径…' : '已读取 ' + treeEntries.length + ' 个文件夹、' + treeFileCount + ' 个文件' }}</span>
@@ -128,7 +129,7 @@
     </el-table>
     <template v-if="modelValue">
       <PendingOrderFileCounts v-for="job in countJobs" v-show="mode === job.mode" :key="job.id"
-        :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
+        :certificate="isCertificateClient(project)" :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
         :extraction-mode="selectedExtractionMode" :count-options="countOptions"
         :append-to-project="!!project.id && !folderOnly && initialMode === 'unc'"
         @state="fileCountStates[job.mode] = { id: job.id, ...$event }" />
@@ -194,6 +195,7 @@ import PendingOrderFileCounts from './PendingOrderFileCounts.vue'
 import FolderExtractionOptions from './FolderExtractionOptions.vue'
 import { pendingFolderRows } from '@/utils/translationChildSubmission'
 
+import {isCertificateClient} from '@/utils/translationCertificate'
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   project: { type: Object, default: () => ({}) },
@@ -492,7 +494,7 @@ function createCountJob(mode, plan, files, listing) {
   if (!plan.entries.some(entry => entry.files.length)) return null
   if (!jobIds.has(plan.entries)) jobIds.set(plan.entries, ++countJobSequence)
   const { includeHidden, includeExtra } = countOptions.value
-  const id = [jobIds.get(plan.entries), selectedExtractionMode.value, !!includeHidden, !!includeExtra].join(':')
+  const id = [jobIds.get(plan.entries), selectedExtractionMode.value, !!includeHidden, !!includeExtra, isCertificateClient(props.project), countOptions.value.imageMode ?? 'detect'].join(':')
   return { id, mode, plan, files, listing, rows: pendingFolderRows({
     orderNo: props.project.orderNo, pendingFolderImport: plan,
   }) }
@@ -514,7 +516,7 @@ const activeCountBusy = computed(() => activeCountState.value?.busy
   ?? Boolean(activeJob.value && (mode.value === 'unc' || activeJob.value.files?.size)))
 const missingFileCounts = computed(() => treeFileCount.value - (activeCountState.value?.items.length ?? 0))
 const currentFileDetails = computed(() => Object.fromEntries((activeCountState.value?.items || []).map(item =>
-  [item.id, { wordCountMatrix: { ...createEmptyWordCountMatrix(), company: { ...item.values } } }])))
+  [item.id, { ...(item.certificate ? {certificate:item.certificate} : {}), wordCountMatrix: { ...createEmptyWordCountMatrix(), company: { ...item.values } } }])))
 const localRows = ref([])
 const selectedLocalIds = ref([])
 const toggleLocalFile = (id, checked) => {
@@ -674,7 +676,7 @@ const submit = async () => {
         sourceKind: unc ? 'unc' : 'local', rootPath, entries: treeEntries.value,
         originalEntries: unc && originalUncEntries !== treeEntries.value ? originalUncEntries : undefined,
         emptyDetectionComplete: unc || folderDetectionComplete.value,
-        fileCounts: activeCountState.value?.items.map(({ path, values }) => ({ relativePath: path, values })),
+        fileCounts: activeCountState.value?.items.map(({ path, values, certificate }) => ({ relativePath: path, values, certificate })),
       }, { headers: numbering.headers() })
       ElMessage.success(`按目录导入完成：新增${result.createdCount}单，跳过${result.skippedCount}项；空文件夹已记录`)
       emit('created',{...result,rootPath,emptyProjectImport:props.folderOnly});emit('update:modelValue',false);return
@@ -726,7 +728,6 @@ watch(() => props.project.id, reset)
 </script>
 
 <style scoped>
-.local-file-help { color: var(--el-text-color-regular); font-size: 13px; line-height: 1.6; margin: 10px 0; }
 .local-file-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .filename-upload { margin: 14px 0; }
 .import-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }

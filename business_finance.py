@@ -288,14 +288,14 @@ def append(db,module,project,payload,user):
 
 
 @router.get('/{module}/page')
-def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',manager_basis:Literal['customer','project','either']='customer',
+def page(module:Module,keyword:str='',client_id:UUID|None=None,only_mine:bool=False,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',
          skip:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=1000),db=Depends(get_db),user=Depends(source.access),manager_ids:list[UUID]|None=Query(None),summary_only:bool=False):
     from search_matching import keyword_any
     model=source.MODELS[module]
     query=source.project_query(db,module).outerjoin(SubClient,model.sub_client_id==SubClient.id).outerjoin(Client,func.coalesce(model.client_id,SubClient.parent_client_id)==Client.id)
     if client_id:query=query.filter(Client.id==client_id)
     from client_primary_managers import financial_query
-    query=financial_query(db,query,model,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager,manager_basis=manager_basis)
+    query=financial_query(db,query,model,user,manager_ids=manager_ids if isinstance(manager_ids,list) else None,only_mine=only_mine,client_manager=client_manager,manager_basis=manager_basis,excluded_customers=excluded_customers)
     query=query.filter(keyword_any([model.order_no,model.project_name,Client.client_name,Client.client_short_name],keyword))
     projects=query.order_by(model.order_no.desc(),model.id.desc()).all()
     if module=='annotation':
@@ -590,7 +590,7 @@ def save_invoice(module:Module,uid:UUID,data:InvoiceWrite,db=Depends(get_db),use
 
 
 @router.get('/{module}/ledger')
-def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
+def ledger(module:Literal['interpretation','annotation','recruitment'],client_id:UUID|None=None,only_mine:bool=True,client_manager:str='',excluded_customers:str='',manager_basis:Literal['customer','project','either']='customer',manager_ids:list[UUID]|None=Query(None),db=Depends(get_db),user=Depends(source.access)):
     import interpretation_customer_finance as oral
     from interpretation_models import InterpretationProject
     from sqlalchemy.orm import joinedload,selectinload
@@ -602,7 +602,7 @@ def ledger(module:Literal['interpretation','annotation','recruitment'],client_id
     query=query.outerjoin(SubClient,Model.sub_client_id==SubClient.id)
     if client_id:query=query.filter(func.coalesce(Model.client_id,SubClient.parent_client_id)==client_id)
     from client_primary_managers import financial_query
-    query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager,manager_ids=manager_ids if isinstance(manager_ids,list) else None,manager_basis=manager_basis)
+    query=financial_query(db,query,Model,user,only_mine=only_mine,client_manager=client_manager,manager_ids=manager_ids if isinstance(manager_ids,list) else None,manager_basis=manager_basis,excluded_customers=excluded_customers)
     projects=query.order_by(Model.order_no).all()
     if module=='annotation':
         from business_finance_hierarchy import preload

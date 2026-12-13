@@ -1,21 +1,10 @@
 import api from './index'
 
-export const documentCountMetrics = [
-  { key: 'words', label: '字数', width: 90 },
-  { key: 'characters_no_spaces', label: '字符数（不计空格）', width: 145 },
-  { key: 'cjk_chars_korean_words', label: '中朝统计', width: 100 },
-]
-
-export function documentCountValues(result) {
-  if (result?.status !== 'counted') return {}
-  return Object.fromEntries(documentCountMetrics
-    .map(({ key }) => [key, result[key]])
-    .filter(([, value]) => Number.isSafeInteger(value) && value >= 0))
-}
-
 export function uploadDocumentCount(files, signal, options = {}) {
   const form = new FormData()
   files.forEach(file => form.append('files', file))
+  if (options.certificate) form.append('certificate', 'true')
+  if (options.image_mode) form.append('image_mode', options.image_mode)
   if (options.extraction_mode) form.append('extraction_mode', options.extraction_mode)
   form.append('include_hidden', String(!!options.include_hidden))
   form.append('include_extra', String(!!options.include_extra))

@@ -12,10 +12,15 @@ from translation_file_name_rules import normalize_single_file_name
 
 router=APIRouter(prefix='/document-word-count',tags=['document_word_count'],dependencies=[Depends(require_any_permission('projects:read','projects:write','consultations:write'))])
 
+ImageMode = Literal['off', 'detect', 'ocr', 'include']
+
+
 class SinglePathSelection(BaseModel):
     path: str = Field(min_length=1, max_length=2048)
     include_hidden: bool = False
     include_extra: bool = False
+    certificate: bool = False
+    image_mode: ImageMode = 'detect'
     extraction_mode: Literal['full', 'pages_only'] = 'full'
 
 
@@ -39,7 +44,7 @@ def submit_single_path(payload: SinglePathSelection, user=Depends(get_current_us
             return {'name': name, 'message': '单文件超过 50 MB'}
         job_id = jobs.submit(
             user.id, [(file.name, file)], include_hidden=payload.include_hidden,
-            include_extra=payload.include_extra, extraction_mode=payload.extraction_mode,
+            include_extra=payload.include_extra, extraction_mode=payload.extraction_mode, image_mode=payload.image_mode, certificate=payload.certificate,
         )
         return {'name': name, 'job_id': job_id}
     except (ValueError, OSError) as exc:
@@ -55,11 +60,11 @@ def discover(payload:PathSelection):
 def submit_paths(payload:PathSelection,user=Depends(get_current_user)):
     try:
         files=jobs.selected_paths(payload.path,payload.relative_paths)
-        return dict(job_id=jobs.submit(user.id,files,payload.include_hidden,payload.include_extra,extraction_mode=payload.extraction_mode))
+        return dict(job_id=jobs.submit(user.id,files,payload.include_hidden,payload.include_extra,extraction_mode=payload.extraction_mode, image_mode=payload.image_mode, certificate=payload.certificate))
     except (ValueError,OSError) as exc:raise HTTPException(400,str(exc)) from exc
 
 @router.post('/upload')
-async def upload(files:list[UploadFile]=File(...),include_hidden:bool=Form(False),include_extra:bool=Form(False),extraction_mode:Literal['full','pages_only']=Form('full'),user=Depends(get_current_user)):
+async def upload(files:list[UploadFile]=File(...),include_hidden:bool=Form(False),include_extra:bool=Form(False),image_mode:ImageMode=Form('detect'),certificate:bool=Form(False),extraction_mode:Literal['full','pages_only']=Form('full'),user=Depends(get_current_user)):
     if not 1<=len(files)<=jobs.MAX_FILES:raise HTTPException(400,'每批请选择 1 至 50 份文件')
     directory=Path(tempfile.mkdtemp(prefix='xinshi-word-count-')); selected=[];total=0
     try:
@@ -74,7 +79,7 @@ async def upload(files:list[UploadFile]=File(...),include_hidden:bool=Form(False
                     if size>jobs.MAX_BYTES or total>jobs.MAX_TOTAL:raise ValueError('单文件限 50 MB，每批合计限 200 MB')
                     stream.write(chunk)
             selected.append((name,path))
-        identity=jobs.submit(user.id,selected,include_hidden,include_extra,directory,extraction_mode=extraction_mode)
+        identity=jobs.submit(user.id,selected,include_hidden,include_extra,directory,extraction_mode=extraction_mode,image_mode=image_mode,certificate=certificate)
         return dict(job_id=identity)
     except ValueError as exc:
         shutil.rmtree(directory,ignore_errors=True)

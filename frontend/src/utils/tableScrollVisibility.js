@@ -16,6 +16,15 @@ export function horizontalThumb(viewport, content, value, track) {
   return { maximum, width, left: maximum ? Math.max(0, Math.min(maximum, value)) / maximum * (track - width) : 0 }
 }
 
+// The track is attached to body, outside the dialog's fade and transform.
+// Vue keeps the active class throughout a transition, including custom durations.
+const transitioningDialog = [
+  '.el-modal-dialog[class*="-enter-active"]',
+  '.el-modal-dialog[class*="-appear-active"]',
+  '.el-modal-dialog[class*="-leave-active"]',
+  '.el-overlay-dialog.is-closing',
+].join(',')
+
 export function installTableScrollVisibility(doc = document) {
   const win = doc.defaultView, entries = new Map()
   let frame = 0, stopped = false
@@ -65,6 +74,7 @@ export function installTableScrollVisibility(doc = document) {
   function bind(item) {
     const { root, header, source } = item
     const track = doc.createElement('div'), thumb = doc.createElement('div')
+    track.hidden = true
     track.className = 'app-table-horizontal-scroll'; thumb.className = 'app-table-horizontal-thumb'
     track.tabIndex = 0; track.setAttribute('role', 'scrollbar'); track.setAttribute('aria-label', '表格水平滚动条')
     track.setAttribute('aria-orientation', 'horizontal'); track.setAttribute('aria-valuemin', '0')
@@ -89,6 +99,10 @@ export function installTableScrollVisibility(doc = document) {
       if (!drag || (event?.pointerId != null && event.pointerId !== drag.id)) return
       drag = null; track.classList.remove('is-dragging')
       doc.removeEventListener('pointermove', move); doc.removeEventListener('pointerup', up); doc.removeEventListener('pointercancel', up); win.removeEventListener('blur', up)
+    }
+    item.hide = () => {
+      up()
+      if (!track.hidden) track.hidden = true
     }
     track.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !item.metrics) return
@@ -135,7 +149,7 @@ export function installTableScrollVisibility(doc = document) {
       if (!live.has(root) || !root.isConnected) { item.dispose(); entries.delete(root); continue }
       const { header, source, track, thumb } = item
       const rect = root.getBoundingClientRect()
-      if (!rect.width || !rect.height || !root.getClientRects().length) { track.hidden = true; continue }
+      if (!rect.width || !rect.height || !root.getClientRects().length) { item.hide(); continue }
       const clip = clipping(header ? header.parentElement : source)
       // The body's own vertical scrolling must not move a separate ElTable header.
       const bodyClip = clipping(source)
@@ -165,17 +179,31 @@ export function installTableScrollVisibility(doc = document) {
       const ownerZ = owner ? Number.parseInt(win.getComputedStyle(owner).zIndex, 10) || 0 : -Infinity
       const covered = modalLayers.some(({ element, z }) => !element.contains(root) &&
         (z > ownerZ || (z === ownerZ && owner.compareDocumentPosition(element) & win.Node.DOCUMENT_POSITION_FOLLOWING)))
-      track.hidden = !horizontal || !geometry.visible || covered
-      if (track.hidden) continue
+      if (!horizontal || !geometry.visible || covered || (owner && root.closest(transitioningDialog))) {
+        item.hide()
+        continue
+      }
       const metrics = horizontalThumb(source.clientWidth, source.scrollWidth, source.scrollLeft, geometry.width)
       item.metrics = metrics
       css(track, 'left', `${geometry.left}px`); css(track, 'top', `${geometry.top}px`); css(track, 'width', `${geometry.width}px`)
       css(track, 'zIndex', `${owner ? ownerZ + 1 : bodyClip.z}`)
       css(thumb, 'width', `${metrics.width}px`); css(thumb, 'transform', `translateX(${metrics.left}px)`)
       track.setAttribute('aria-valuemax', `${Math.round(metrics.maximum)}`); track.setAttribute('aria-valuenow', `${Math.round(source.scrollLeft)}`)
+      if (track.hidden) track.hidden = false
     }
   }
   const observer = new win.MutationObserver(records => {
+    // Hide before paint, even if closing starts after this frame's refresh.
+    const transitionStarted = records.some(record =>
+      record.attributeName === 'class' && record.target.matches(transitioningDialog))
+    // A v-if unmount can remove the entire window without a leave transition.
+    if (transitionStarted || records.some(record => record.removedNodes.length)) {
+      for (const item of entries.values()) {
+        if (!item.track.hidden && (!item.root.isConnected || (transitionStarted && item.root.closest(transitioningDialog)))) {
+          item.hide()
+        }
+      }
+    }
     if (records.some(record => !record.target.closest?.('.app-table-horizontal-scroll') && !(record.type === 'attributes' && record.target.classList?.contains('app-table-persistent-header')))) schedule()
   })
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-hidden', 'data-native-table-scroll'] })

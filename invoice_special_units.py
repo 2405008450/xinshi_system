@@ -4,23 +4,23 @@ from uuid import UUID
 from fastapi import HTTPException
 
 
-def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer'):
+def documents(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',excluded_customers=''):
     if module=='translation':
         from customer_statement_workspace import special_invoice_documents
         return special_invoice_documents(months=None,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,
-            client_manager=None,manager_basis=manager_basis,db=db,user=user)['items']
+            client_manager=None,manager_basis=manager_basis,excluded_customers=excluded_customers,db=db,user=user)['items']
     import business_finance_source as sources
     from business_special_statements import documents as read
     token=sources.MODULE.set(module)
-    try:return read(db,user,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis)
+    try:return read(db,user,client_id=client_id,manager_ids=manager_ids,only_mine=only_mine,manager_basis=manager_basis,excluded_customers=excluded_customers)
     finally:sources.MODULE.reset(token)
 
 
-def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=()):
+def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager_basis='customer',standard=(),excluded_customers=''):
     from models import Client,SubClient,TranslationProject,TranslationSubOrder
     result=[]
     cached={str(row['id']):row for unit in standard for row in unit.get('audit_projects',unit.get('items',[unit]))}
-    for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis):
+    for doc in documents(db,user,module,client_id,manager_ids,only_mine,manager_basis,excluded_customers=excluded_customers):
         client=db.get(Client,UUID(doc['client_id']));members=[]
         lines=doc['statement'].get('rows',[])
         roots=[]
@@ -47,6 +47,10 @@ def units(db,user,module,client_id=None,manager_ids=None,only_mine=False,manager
             ledger_label=doc['statement'].get('statement_number') or doc['name'],ledger_board_id=doc['board_id'],ledger_root_ids=roots,
             ledger_amounts=doc['totals'],ledger_pending=bool(doc['statement'].get('pending')),ledger_months=doc['statement'].get('months') or [doc['statement'].get('month')],
             audit_projects=members,invoice_required=doc['invoice_required'],invoice_scope='special',special_document=doc))
+        if module == 'translation' and any(line.get('page_split') for line in lines):
+            from finance_settlement_ledger import statement_details
+            result[-1]['page_split'] = next(line['page_split'] for line in lines if line.get('page_split'))
+            result[-1]['ledger_orders'] = statement_details(lines)
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,[member for unit in result for member in unit['audit_projects']])
     return result

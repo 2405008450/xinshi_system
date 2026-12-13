@@ -1,7 +1,7 @@
 <template>
  <el-table :data="visibleRows" row-key="id" border size="small" :max-height="height" :empty-text="emptyText">
   <el-table-column label="序号" width="110" align="center"><template #default="{row}"><div class="revenue-order-index"><span>{{row.sequence}}</span><TableExpandButton v-if="row.childCount" :expanded="expanded.has(row.id)" :count="row.childCount" expand-label="展开子订单" collapse-label="收起子订单" @click="toggle(row.id)"/></div></template></el-table-column>
-  <el-table-column label="订单号／项目名称" min-width="210"><template #default="{row}"><div :style="{paddingInlineStart:Math.min(row.treeDepth,4)*12+'px'}"><strong>{{row.order_no||'未登记订单号'}}</strong><div>{{row.project_name||'—'}}</div></div></template></el-table-column>
+  <el-table-column label="订单号／项目名称" min-width="210"><template #default="{row}"><div :style="{paddingInlineStart:Math.min(row.treeDepth,4)*12+'px'}"><strong>{{row.order_no||'未登记订单号'}}</strong><div>{{row.project_name||'—'}}</div><FinancePageSplitHint :row="row" /></div></template></el-table-column>
   <el-table-column v-if="pending" label="待补内容" min-width="190"><template #default="{row}">{{row.reasons?.length?row.reasons.join('、'):row.has_pending?'下级有待补订单，点击数量展开':'无需补充'}}</template></el-table-column>
   <template v-else>
    <el-table-column prop="date" label="归属日期" width="100"/>
@@ -11,6 +11,7 @@
  </el-table>
 </template>
 <script setup>
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import {computed,ref,watch} from 'vue'
 import TableExpandButton from './TableExpandButton.vue'
 import FinanceAmountCell from './FinanceAmountCell.vue'

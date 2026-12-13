@@ -38,6 +38,8 @@ def verify(browser):
             ('.001.001', '少儿编辑部'), ('.001.002', '教育编辑部'), ('.002.001', '科技编辑部'),
         ]),
         'c': family('c', 3, '演示传媒', []),
+        'd': family('d', 4, '演示贸易', [('.001', '德氛'), ('.001.001', '资料组')]),
+        'e': family('e', 5, '示例商贸', [('.001', '德氛分部'), ('.002', '德氛')]),
     }
     project = {
         'id': 'p1', 'order_no': ORDER, 'project_name': '教材.docx', 'source_file_name': '教材.docx',
@@ -46,7 +48,7 @@ def verify(browser):
         'service_content': '翻译', 'project_status': 'confirmed', 'word_count_matrix': {'company': {'words': 120}},
         'sub_orders': [], 'sub_order_count': 0,
     }
-    errors, lookups = [], []
+    errors, lookups, created = [], [], []
 
     def respond(route):
         request = route.request
@@ -61,6 +63,12 @@ def verify(browser):
             return route.abort()
         if path == '/api/projects/translation/p1/entry-deadlines':
             return route.fulfill(json={})
+        if request.method == 'POST' and path == '/api/clients/c/sub_clients':
+            data = request.post_data_json
+            created.append(data)
+            row = dict(data, id='c.001', sub_client_code='CL-261213-003.001', parent_sub_client_id=None)
+            clients['c']['sub_clients'].append(row)
+            return route.fulfill(status=201, json=row)
         if request.method != 'GET' and path.startswith(('/api/clients/', '/api/projects/', '/api/project-files/')):
             errors.append((request.method, path))
             return route.fulfill(status=400, json={'detail': '选择期间不应写入业务数据'})
@@ -231,6 +239,56 @@ def verify(browser):
     expect(full).to_have_value('')
     expect(second_button).to_be_disabled()
     assert_values('')
+    open_picker = prompt.get_by_role('button', name=re.compile('选择子客户'))
+    open_picker.click()
+    add = picker.get_by_role('button', name='新增并选择')
+    expect(add).to_be_in_viewport()
+    add.click()
+    expect(picker).to_contain_text('请输入子客户简称')
+    new_short = picker.get_by_placeholder('输入新子客户简称')
+    new_short.fill('  新分社  ')
+    picker.get_by_placeholder('选填，留空使用简称').fill('  演示传媒新分社  ')
+    add.click()
+    expect(picker).to_have_count(0)
+    assert_values('c.001')
+    expect(short).to_have_value('新分社')
+    expect(full).to_have_value('演示传媒新分社')
+    open_picker.click()
+    expect(new_short).to_have_value('')
+    expect(picker.locator('tr.el-table__row')).to_have_count(1)
+    new_short.fill('新分社')
+    add.click()
+    expect(page.get_by_text('该母客户下已有相同简称，请在列表中选择')).to_be_visible()
+    picker.get_by_role('button', name='取消', exact=True).click()
+    assert created == [dict(parent_client_id='c', client_short_name='新分社', client_name='演示传媒新分社')]
+    choose_mother('d')
+    expect(nickname).to_be_visible()
+    expect(picker).to_contain_text('已选择德氛')
+    nickname.click()
+    choices.filter(has_text='资料组').click()
+    confirm()
+    assert_values('d.001', 'd.001.001', '资料组')
+    choose_mother('e')
+    picker.locator('tr.el-table__row').filter(has_text='德氛分部').click()
+    assert_values('e.001')
+    expect(picker).to_have_count(0)
+    prompt.get_by_role('button', name=re.compile('选择子客户')).click()
+    picker.get_by_text('德氛', exact=True).click()
+    expect(nickname).to_be_visible()
+    expect(picker).to_contain_text('已选择德氛')
+    picker.get_by_role('button', name='取消', exact=True).click()
+    expect(picker).to_have_count(0)
+    assert_values('e.002')
+    second_button.click()
+    nickname.fill('新部门')
+    confirm()
+    assert_values('e.002', '', '新部门')
+    choose_mother('c')
+    short.fill('德氛')
+    short.press('Tab')
+    expect(nickname).to_be_visible()
+    picker.get_by_role('button', name='取消', exact=True).click()
+    expect(picker).to_have_count(0)
     page.goto(BASE + ROUTE, timeout=45000)
     page.get_by_role('button', name='编辑', exact=True).first.click()
     expect(mother).to_have_value('示例出版')
@@ -249,6 +307,17 @@ def verify(browser):
     expect(picker.get_by_role('button', name='确定', exact=True)).to_be_in_viewport()
     assert picker.bounding_box()['width'] <= 708
     confirm()
+    project.update(client_id='d', sub_client_id='d.001.001', client_short_name='资料组')
+    page.goto(BASE + ROUTE, timeout=45000)
+    page.get_by_role('button', name='编辑', exact=True).first.click()
+    expect(short).to_have_value('德氛')
+    assert_values('d.001', 'd.001.001', '资料组')
+    expect(picker).to_have_count(0)
+    project.update(sub_client_id='d.001', client_short_name='德氛')
+    page.goto(BASE + ROUTE, timeout=45000)
+    page.get_by_role('button', name='编辑', exact=True).first.click()
+    expect(nickname).to_be_visible()
+    expect(picker).to_contain_text('已选择德氛')
     assert not errors, errors
     print('PASS 一级自动带入与单选、二级新增与选择、清空与切换、末级编辑回显、弹窗复位。客户读取顺序', lookups)
     context.close()

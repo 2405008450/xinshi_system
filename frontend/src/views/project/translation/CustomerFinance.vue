@@ -41,7 +41,7 @@
     <div v-if="statementClientView" class="finance-preview-actions"><el-button v-if="!hideStatementPreview" :loading="previewLoading" :disabled="loading" @click="previewProjects">{{specialSettlementView?'特殊结算预览':'对账单预览'}}</el-button><span v-if="requireStatementForSelection">已选 {{statementSelected.length}} 项。未勾选时使用筛选结果中标记为「需」的项目。「无需」项目可在对账单列重新确认。</span><span v-else>已选 {{statementSelected.length}} 项；未勾选时使用全部筛选结果</span></div>
     <AppForm data-auto-draft="off" v-if="statementClientView" :inline="true" :model="filters" @submit.prevent="search">
       <el-form-item label="项目状态"><ListFilterSelect v-model="filters.projectStatus" collapse-tags collapse-tags-tooltip clearable placeholder="全部状态" style="width:260px;max-width:100%" @change="search"><el-option v-for="status in statuses" :key="status.value" :value="status.value" :label="status.label" /></ListFilterSelect></el-form-item>
-      <el-form-item><el-button native-type="button" :disabled="loading||!statementParentIds.length" @click="toggleStatementChildren">{{statementExpandedIds.length?'折叠子订单':'展开子订单'}}</el-button></el-form-item>
+      <el-form-item><el-button native-type="button" :disabled="loading||!statementParentIds.optional.length" @click="toggleStatementChildren">{{hasOptionalExpanded?'折叠子订单':'展开子订单'}}</el-button></el-form-item>
     </AppForm>
     <AppForm data-auto-draft="off" v-if="!statementClientView" :inline="true" :disabled="editorLoading" :model="filters" class="finance-search" @submit.prevent="search">
       <slot name="project-type-filter" />
@@ -49,7 +49,7 @@
       <FinanceBillingFilters :month="filters.month" :period="filters.billingPeriod" @update:month="setBillingMonth" @update:period="filters.billingPeriod=$event" @change="search">
         <StatementPeriodSelect :model-value="filters.billingPeriod" :month="filters.month" :client-id="clientId" allow-unassigned @update:model-value="value=>{filters.billingPeriod=value;search()}" />
       </FinanceBillingFilters>
-      <el-form-item label="客户经理"><FinanceManagerControl><el-button :class="{'manager-filter-active':managerScope!=='all'}" :title="managerLabel" @click="managerPickerVisible=true">{{managerLabel}}</el-button></FinanceManagerControl></el-form-item>
+      <el-form-item label="客户经理"><FinanceManagerControl><el-button :class="{'manager-filter-active':managerScope!=='all'}" :title="managerLabel" @click="managerPickerVisible=true">{{managerLabel}}</el-button></FinanceManagerControl><FinanceCustomerExclusion v-model="excludedCustomers" @change="search"/></el-form-item>
       <el-form-item label="订单客户"><el-select v-model="filters.clientOrderCount" style="width:150px" placeholder="全部客户" aria-label="订单客户" @change="search"><el-option label="全部客户" value="" /><el-option label="单订单客户" value="single" /><el-option label="多订单客户" value="multiple" /></el-select></el-form-item>
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="resetSearch">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced" @reset="resetSearch"><el-form-item label="项目状态"><ListFilterSelect v-model="filters.projectStatus" collapse-tags collapse-tags-tooltip clearable placeholder="全部状态" @change="search"><el-option v-for="status in statuses" :key="status.value" :value="status.value" :label="status.label" /></ListFilterSelect></el-form-item>
         <el-form-item label="客户" class="finance-customer-filter">
@@ -69,8 +69,8 @@
       <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
       <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
       <CustomerDepartmentManagerSelect scope-key="translation.main" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
-      <CollapsibleHint><p class="finance-help">点击“确定”后收起窗口并查看结果，关闭筛选窗口后恢复默认条件。</p></CollapsibleHint>
-      <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" @click="applyManager">确定</el-button></template>
+      <CollapsibleHint><p class="finance-help">点击“确定”应用筛选，取消或关闭保留原条件。</p></CollapsibleHint>
+      <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <p v-if="!statementClientView" class="finance-help">按语种方向维护多条单价，默认优先采用客户统计的数量和单位，客户未填时采用我司统计；也可手动选择我司统计，两者均未填时提示补录。单价保存后自动同步对应客户或子客户资料及匹配订单，以最近一次保存为准；工作量时父级汇总下级金额，各币种单独小计；固定收费直接采用登记的一口价。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false">
@@ -80,7 +80,7 @@
     <el-alert v-if="tableError" type="error" :closable="false" :title="tableError"><el-button link type="primary" @click="tableEditing.flush()">重试保存</el-button><el-button link type="primary" @click="discardTableDrafts">放弃未保存内容并重新加载</el-button></el-alert>
     <div v-if="filters.clientOrderCount==='multiple'" class="finance-client-group-toolbar"><span>按当前筛选结果统计：{{total}} 个多订单客户，共 {{groupOrderTotal}} 个母订单；每页 10 个客户。</span><el-button link @click="collapseClientGroups(false)">全部展开</el-button><el-button link @click="collapseClientGroups(true)">全部收起</el-button></div>
     <AppForm :model="tableEditing.states" label-position="top" class="finance-sheet-form" data-auto-draft="off">
-    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" :data-native-table-scroll="statementClientView?true:undefined" :height="statementClientView?'min(440px, 50vh)':undefined" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
+    <el-table v-loading="loading||editorLoading" ref="statementTableRef" @selection-change="onStatementSelection" @sort-change="sortFinanceRows" @expand-change="onStatementExpandChange" :data-native-table-scroll="statementClientView?true:undefined" :height="statementClientView?'min(440px, 50vh)':undefined" class="finance-project-table" :class="{'finance-project-table--order-controls':!statementClientView}" :data="tableRows" :span-method="clientGroupSpan" :row-class-name="({row})=>row._clientGroup?'finance-client-group-row':keepsSplitChildren(row)?'finance-order-split-row':''" row-key="id" border :default-expand-all="!statementClientView" :expand-row-keys="statementClientView?statementExpandedIds:undefined" scrollbar-always-on empty-text="暂无笔译项目">
       <OrderedTableColumns settings-key="translation-customer-finance" preserve-fixed>
       <el-table-column v-if="statementClientView" type="selection" :selectable="canSelectStatementProject" reserve-selection width="44" />
       <el-table-column type="index" :label="statementClientView?'序号 / 账期':'序号'" class-name="finance-order-index-cell" :fixed="fixedColumns.length?'left':false" :width="statementClientView?142:orderTree.width" :index="index => (page-1)*listPageSize+index+1">
@@ -99,7 +99,7 @@
               <el-button v-if="canWrite && row.id===row.rootId" link type="primary" :loading="tableBillingPeriodLoading===row.id" @click.stop="openTableBillingPeriod(row)">调整账期</el-button>
               <small v-else-if="row.id!==row.rootId">随母订单</small>
             </div>
-            <TableExpandButton v-if="!statementClientView && (row.childOrderCount || (row.hasChildren ?? !!row.children?.length))"
+            <TableExpandButton v-if="!statementClientView && !keepsSplitChildren(row) && (row.childOrderCount || (row.hasChildren ?? !!row.children?.length))"
               :expanded="isOrderExpanded(row.id)" :count="row.childOrderCount"
               :expand-label="financeChildOrdersLabel(row,'展开')"
               :collapse-label="financeChildOrdersLabel(row,'收起')" @click="toggleOrderExpansion(row.id)" />
@@ -168,7 +168,7 @@
               <el-button v-if="row.clientId&&row.id===row.rootId" link type="primary" @click="openCustomerFinanceSettings('settings',row.clientId)">客户单据设置</el-button>
             </template>
           </div>
-          <FinanceAmountCell v-else-if="column.key==='totalPrice'" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
+          <FinanceAmountCell v-else-if="column.key==='totalPrice'" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
           <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
           <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
         </WordCountMatrixPopover>
@@ -183,6 +183,7 @@
             </template>
           </div>
           <div v-else-if="column.key==='unitPrice'"><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{price.languagePair||row.languagePair||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value))||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
+          <FinancePageSplitHint v-if="column.key==='orderNo'" :row="row" />
           <div v-if="row.missingChildOrders?.[column.key]?.length" class="finance-missing-orders">
             <el-popover :title="`未填${column.label}的子订单`" trigger="click" placement="bottom-start" :width="260" :persistent="false">
               <template #reference>
@@ -231,7 +232,7 @@
         <span>共 {{subtotalPageCount}} 页，{{subtotals.length}} 条</span>
       </el-pagination>
     </details>
-    <DraggableFormDialog v-model="editorVisible" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement" @closed="emit('editor-closed')">
+    <DraggableFormDialog v-model="editorVisible" help-scope="module" class="customer-finance-dialog" data-auto-draft="off" width="min(1280px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEditor" @opened="locateInvoiceRequirement" @closed="emit('editor-closed')">
       <template #header>
         <DialogFieldSearchHeader class="finance-editor-heading" ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editorTitle" copyable-title :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch">
           <template #actions>
@@ -256,6 +257,7 @@
       <div ref="editorBody" v-loading="saving || editorLoading" :class="{'finance-invoice-review': invoiceReview}">
         <CustomerFinanceModuleTabs :key="editor.id" v-model="financeModule" module="translation" :client-id="editor.clientId"><template #translation>
         <AppForm ref="formRef" :model="editor" :rules="documentRules" label-position="top" :disabled="saving||!!editor.fixedPricingFrom" class="finance-pricing-form">
+          <FinancePageSplitHint :row="editor" />
           <el-tabs :model-value="showMergedSettlement?'merged':'order'" :class="{'finance-settlement-tabs--single':!hasSettlementTab||settlementChild}"
             aria-label="订单结算信息" @update:model-value="settlementTab=$event">
           <el-tab-pane label="本订单情况" name="order">
@@ -284,9 +286,9 @@
             <FinanceSettingsDisclosure class="finance-pricing-controls" :title="regionTitle('计价方式')" :reset-key="`${editor.id}:${editorVisible}`">
               <el-form-item data-dialog-field-search-label="计价方式">
                 <el-radio-group aria-label="计价方式" :model-value="editor.priceAggregate ? 'aggregate' : editor.pricingMode" :disabled="pricingModeSwitching||!!editor.fixedPricingFrom" @update:model-value="changePricingMode">
-                  <el-radio-button v-if="editor.priceAggregate || editor.children?.length" value="aggregate">子订单汇总</el-radio-button>
+                  <el-radio-button v-if="aggregatesOrderPrices(editor)" value="aggregate">子订单汇总</el-radio-button>
                   <el-radio-button v-else value="metric">工作量</el-radio-button>
-                  <el-radio-button value="fixed">固定收费</el-radio-button>
+                  <el-radio-button v-if="!isSplitSummary(editor)" value="fixed">固定收费</el-radio-button>
                 </el-radio-group>
                 <small v-if="editor.fixedPricingFrom">随上级订单 {{editor.fixedPricingFrom}} 固定收费</small>
               </el-form-item>
@@ -316,7 +318,7 @@
             </FinanceSettingsDisclosure>
           </div>
 
-          <section v-if="reviewApplicable || editor.priceAggregate || taxAmountPending || showMotherBillingTotal" class="finance-pricing-region finance-document-review" data-dialog-field-search-group>
+          <section v-if="reviewApplicable || editor.priceAggregate || isSplitSource(editor) || taxAmountPending || showMotherBillingTotal" class="finance-pricing-region finance-document-review" data-dialog-field-search-group>
             <h4 v-if="reviewApplicable || editor.priceAggregate || taxAmountPending" data-dialog-field-search-group-title>{{regionTitle(reviewApplicable ? '订单单据核对与收费明细' : editor.priceAggregate ? '子订单收费明细' : '收费核对')}}</h4>
             <el-form-item v-if="showMotherBillingTotal" :label="motherBillingTotal.label">
               <ReadonlyField type="textarea" autosize :model-value="formatAmounts(motherBillingTotal.amounts)" source="auto" />
@@ -333,11 +335,13 @@
               </div>
             </el-alert>
 
-            <details v-if="reviewApplicable || editor.priceAggregate" :key="editor.id" :open="!!reviewSnapshot.length">
+            <details v-if="reviewApplicable || editor.priceAggregate || isSplitSource(editor)" :key="editor.id" :open="!!reviewSnapshot.length">
               <summary>{{reviewApplicable ? '查看各级订单单据与价格' : '查看各级订单计价明细'}}</summary>
               <el-table :data="orderPricingReviewRows" row-key="id" size="small" border max-height="360"
                 class="finance-order-pricing-review" aria-label="各级订单计价明细">
-                <el-table-column prop="orderNo" label="订单号" min-width="160" />
+                <el-table-column prop="orderNo" label="订单号" min-width="160">
+                  <template #default="{row}">{{row.orderNo}}<FinancePageSplitHint :row="row" /></template>
+                </el-table-column>
                 <template v-if="reviewApplicable">
                   <el-table-column v-for="column in reviewColumns" :key="column.key" :label="column.label" min-width="86">
                     <template #default="{row}">
@@ -364,7 +368,7 @@
                     <span v-else class="finance-pricing-review-unit">{{reviewUnitPrice(row)}}</span>
                   </template>
                 </el-table-column>
-                <el-table-column :label="serverDocumentReview?'拟保存总价／项目金额':'已保存总价／项目金额'" min-width="230"><template #default="{row}"><FinanceAmountCell tabs project-follows-basis :billing-basis="effectiveBillingTaxMode(row)" :reset-key="row.id" :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
+                <el-table-column :label="serverDocumentReview?'拟保存总价／项目金额':'已保存总价／项目金额'" min-width="230"><template #default="{row}"><FinanceAmountCell tabs project-follows-basis :billing-basis="effectiveBillingTaxMode(row)" :reset-key="row.id" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"/></template></el-table-column>
                 <el-table-column label="操作" min-width="100">
                   <template #default="{row}">
                     <span v-if="row.id===editor.id">当前订单</span>
@@ -390,11 +394,21 @@
             :matrix="localPaymentParent?.wordCountMatrix || editor.wordCountMatrix"
             :received-at="localPaymentParent?.customerReceptionTime" :manager-id="localPaymentParent?.clientManagerId" :revision="editor.prices" />
           <template v-if="!editor.priceAggregate && !editor.fixedPricingFrom">
-          <CustomerTranslationPriceEditor :section-prefix="regionPrefix" compact-actions hide-calculation-summary v-if="editor.pricingMode!=='fixed'" v-model="editor.prices"  :project-subtypes="editor.projectSubtypes||[]" :language-pair="editor.languagePair" :matrix="editor.wordCountMatrix" :disabled="saving" :reference-prices="referencePrices"><template #before-prices="{row}"><el-form-item label="客户参考价" class="finance-reference-item"><div class="finance-reference-content"><el-button :disabled="!editor.clientId" :type="row?.referenceId?'success':undefined" :plain="!!row?.referenceId" @click="adoptReference(row)">{{hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)?'比较并选择参考价':editor.subClientId?'选择子客户参考价':row?.referenceId?'重新选择客户参考价':'选择客户参考价'}}</el-button><el-button v-if="editor.subClientId" @click="adoptReference(row, true)">选择客户参考价</el-button><small v-if="editor.subClientId">默认采用子客户匹配单价。</small><el-button v-if="row?.referenceId" link @click="stopUsingReference(row)">改用人工单价</el-button><span v-if="hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)" class="finance-reference-conflict">当前保留项目单价。可比较后选择采用客户参考价。</span></div></el-form-item></template><template #price-actions="{row}">
-          <div v-if="editor.pricingMode!=='fixed'" class="finance-sync-actions">
+          <CustomerTranslationPriceEditor :section-prefix="regionPrefix" compact-actions hide-calculation-summary v-if="editor.pricingMode!=='fixed'" v-model="editor.prices"  :project-subtypes="editor.projectSubtypes||[]" :language-pair="editor.languagePair" :matrix="editor.wordCountMatrix" :disabled="saving" :reference-prices="referencePrices"><template #before-prices="{row}">
+            <template v-for="quote in [certificateQuote(editor,row)]" :key="row.languagePair">
+              <el-form-item v-if="quote" label="证件翻译含税单价" class="finance-reference-item">
+                <div class="finance-reference-content">
+                  <strong>{{ quote.hint }}</strong>
+                  <el-button v-for="rule in quote.choices" :key="rule.key" :disabled="saving" plain type="primary"
+                    @click="applyCertificateRate(row,rule)">采用{{ rule.variant }} {{ rule.amount }} 元/{{ certificateUnit(rule) }}</el-button>
+                </div>
+              </el-form-item>
+            </template>
+            <el-form-item label="客户参考价" class="finance-reference-item"><div class="finance-reference-content"><el-button :disabled="!editor.clientId" :type="row?.referenceId?'success':undefined" :plain="!!row?.referenceId" @click="adoptReference(row)">{{hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)?'比较并选择参考价':editor.subClientId?'选择子客户参考价':row?.referenceId?'重新选择客户参考价':'选择客户参考价'}}</el-button><el-button v-if="editor.subClientId" @click="adoptReference(row, true)">选择客户参考价</el-button><small v-if="editor.subClientId">默认采用子客户匹配单价。</small><el-button v-if="row?.referenceId" link @click="stopUsingReference(row)">改用人工单价</el-button><span v-if="hasCustomerRateConflict(row,referencePrices,editor.wordCountMatrix)" class="finance-reference-conflict">当前保留项目单价。可比较后选择采用客户参考价。</span></div></el-form-item></template><template #price-actions="{row}">
+          <div v-if="editor.pricingMode!=='fixed' && !certificateQuote(editor,row)" class="finance-sync-actions">
             <el-form-item label="同步单价">
               <div class="finance-order-sync-controls">
-                <SyncSameMonthPrices v-if="editorVisible" :project-id="editor.rootId" :order-id="editor.id" :source-order-no="editor.orderNo"
+                <SyncSameMonthPrices v-if="editorVisible" :project-id="editor.rootId" :order-id="editor.id" :source-order-no="editor.orderNo" :hide-child-sync="isSplitSource(editor)"
                   :client-id="editor.clientId" :sub-client-id="editor.subClientId" :version="treeVersion" :month="editor.billingMonth"
                   :disabled="saving||!canSyncEditorPrices||!!localTarget" :prepare="prepareEditorSync" @synced="onSameMonthSynced" />
                 <PublishTranslationOrderRates v-if="editor.clientId && !localTarget" :sub-client-id="editor.subClientId"
@@ -440,12 +454,12 @@
           <PaymentRegistrationFields
             v-if="!hasSettlementTab && !independentSettlementChild && !paymentSummaryLoading && !paymentSummaryError"
             class="finance-pricing-region"
-            :section-prefix="regionPrefix"
+            :section-prefix="isSplitSource(editor) ? '含拆页结算 · ' : regionPrefix"
             v-model="editor"
-            :draft-totals="!editor.priceAggregate && (editor.id===editor.rootId || localTarget) ? paymentDraftTotals(editor,calculatedTotals) : null"
+            :draft-totals="!editor.priceAggregate && (editor.id===editor.rootId || localTarget) ? settlementDraftTotals(editor,calculatedTotals) : null"
             :project-id="editor.rootId"
-            :match-orders="settlementChild ? [] : editor.children || []"
-            match-label="匹配子订单金额"
+            :match-orders="settlementChild ? [] : paymentMatchOrders(editor)"
+            :match-label="isSplitSource(editor) ? '匹配原单及拆页子单金额' : '匹配子订单金额'"
             prefix="paymentConfirmation"
             :can-confirm="canManageHr() && !localTarget && !!editor.paymentVersion"
             :confirm-disabled="editorDirty || saving || documentReviewOutstanding"
@@ -508,7 +522,9 @@
               <small v-if="canWrite && !localTarget" class="finance-help">下拉选项更改后立即保存；汇总订单的计费口径随子订单更新。</small>
             <el-table :data="mergedReviewRows" row-key="id" border max-height="360"
               class="finance-merged-orders" aria-label="合并结算订单">
-              <el-table-column prop="orderNo" label="订单号" min-width="145" />
+              <el-table-column prop="orderNo" label="订单号" min-width="145">
+                <template #default="{row}">{{row.orderNo}}<FinancePageSplitHint :row="row" /></template>
+              </el-table-column>
               <el-table-column prop="projectName" label="项目名称" min-width="165" show-overflow-tooltip />
               <el-table-column v-for="column in mergedReviewColumns" :key="column.key" :label="column.label"
                 :min-width="column.key==='tax' ? 155 : 105">
@@ -531,7 +547,7 @@
                   </template>
                 </template>
               </el-table-column>
-              <el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="row.totalsExclTax" :incl="row.totalsInclTax" :project="row.billingTotals"/></template></el-table-column>
+              <el-table-column label="总价／项目金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"/></template></el-table-column>
               <el-table-column label="付款状态" min-width="105"><template #default="{row}">{{row.id===row.rootId ? paymentStatusLabel(row) : '—'}}</template></el-table-column>
               <el-table-column label="实付金额" min-width="130">
                 <template #default="{row}">{{row.id!==row.rootId||row.paymentStatus==='unpaid'||row.paymentActualTotal==null?'—':`${row.paymentCurrency} ${row.paymentActualTotal}`}}</template>
@@ -544,11 +560,11 @@
             class="finance-pricing-region"
             :section-prefix="editor.paymentMethod==='sub_client'?'子客户 · ':'多订单 · '"
             v-model="editor"
-            :draft-totals="mergedSettlement || editor.priceAggregate ? paymentSummaryTotals : paymentDraftTotals(editor,calculatedTotals)"
+            :draft-totals="mergedSettlement || editor.priceAggregate ? paymentSummaryTotals : settlementDraftTotals(editor,calculatedTotals)"
             summary-label="订单汇总"
             :project-id="editor.rootId"
-            :match-orders="mergedSettlement ? paymentSummary.orders : editor.children || []"
-            :match-label="mergedSettlement ? '匹配各订单金额' : '匹配子订单金额'"
+            :match-orders="mergedSettlement ? paymentSummary.orders : paymentMatchOrders(editor)"
+            :match-label="mergedSettlement ? '匹配各订单金额' : isSplitSource(editor) ? '匹配原单及拆页子单金额' : '匹配子订单金额'"
             prefix="paymentConfirmation"
             :can-confirm="canManageHr() && !localTarget && !!editor.paymentVersion"
             :confirm-disabled="editorDirty || saving || documentReviewOutstanding"
@@ -577,6 +593,8 @@
 </template>
 
 <script setup>
+import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
+
 import FinanceManagerBasisSelect from '@/components/common/FinanceManagerBasisSelect.vue'
 import FinanceManagerControl from '@/components/common/FinanceManagerControl.vue'
 import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
@@ -639,7 +657,10 @@ import SpecialSettlementPayment from '@/components/common/SpecialSettlementPayme
 import MonthlyPaymentProjectsDialog from '@/components/common/MonthlyPaymentProjectsDialog.vue'
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '@/utils/paymentDetails'
 import {paymentStatusLabel,paymentStatusFilterOptions,paymentConfirmationForm,paymentConfirmationPayload,paymentChangeEvent,notifyPaymentChanged,connectPaymentSync} from '@/utils/paymentConfirmation'
-import {paymentDraftTotals} from '@/utils/paymentDraftTotals'
+import {paymentDraftTotals,settlementDraftTotals} from '@/utils/paymentDraftTotals'
+import {paymentMatchOrders} from '@/utils/paymentOrderMatching'
+import {aggregatesOrderPrices,isSplitSource,isSplitSummary,keepsSplitChildren,pricingAmounts} from '@/utils/financePageSplit'
+import FinancePageSplitHint from '@/components/common/FinancePageSplitHint.vue'
 import {clearFinanceForm,isClearedFinanceForm} from '@/utils/clearFinanceForm'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
 import TranslationDocumentRequirements from '@/components/common/TranslationDocumentRequirements.vue'
@@ -688,6 +709,7 @@ import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDial
 import {expectedOrderPrices,replaceMatchedReference,fillCustomerReferencePrice,customerPricesForDirections,hasCustomerRateConflict,preferredCustomerRates} from '@/utils/customerRateMatching'
 import SyncSameMonthPrices from '@/components/common/SyncSameMonthPrices.vue'
 import {basisLabel,calculateOrderPriceTree,resolveRateQuantity} from '@/utils/translationQuantityBasis'
+import {certificateQuote, certificateUnit, applyCertificateRate} from '@/utils/certificatePricing'
 import {newCustomerRate,ratePayload,referenceDraft,defaultRateMetric} from '@/utils/customerTranslationRates'
 
 const columns = [
@@ -823,7 +845,7 @@ function openEditorInvoice(){
   invoiceContext.value={
     projectId:order.rootId,orderId:localTarget.value?undefined:order.id,
     order:localTarget.value?undefined:order,level:financeOrderLevel(order),
-    preview:{orderNo:order.orderNo,clientName:order.clientShortName,required:invoiceRequirement(order),totals:Object.fromEntries(paymentDraftTotals(order,calculatedTotals.value).filter(item=>item.key.startsWith('billing:')).map(item=>[item.currency,item.amount])),note:order.documentNotes?.invoice||''},
+    preview:{orderNo:order.orderNo,clientName:order.clientShortName,required:invoiceRequirement(order),totals:Object.fromEntries(settlementDraftTotals(order,calculatedTotals.value).filter(item=>item.key.startsWith('billing:')).map(item=>[item.currency,item.amount])),note:order.documentNotes?.invoice||''},
   }
   invoiceVisible.value=true
 }
@@ -945,26 +967,33 @@ const displayIndexes = computed(() => {
 const statementExpandAll = ref(true)
 const statementExpansionOverrides = ref(new Set())
 const statementParentIds = computed(() => {
-  const ids = []
+  const ids = {required:[],optional:[]}
   function visit(nodes) {
     for (const node of nodes) {
       if (!node.children?.length) continue
-      ids.push(node.id)
+      if(keepsSplitChildren(node))ids.required.push(node.id)
+      else ids.optional.push(node.id)
       visit(node.children)
     }
   }
   if (props.statementClientView) visit(tableRows.value)
   return ids
 })
-const statementExpandedIds = computed(() => statementParentIds.value.filter(
-  id => statementExpandAll.value !== statementExpansionOverrides.value.has(id)
-))
+const statementExpandedIds = computed(() => [
+  ...statementParentIds.value.required,
+  ...statementParentIds.value.optional.filter(id => statementExpandAll.value !== statementExpansionOverrides.value.has(id)),
+])
+const hasOptionalExpanded = computed(() => statementExpandedIds.value.length > statementParentIds.value.required.length)
 function toggleStatementChildren() {
-  statementExpandAll.value = !statementExpandedIds.value.length
+  statementExpandAll.value = !hasOptionalExpanded.value
   statementExpansionOverrides.value.clear()
 }
 function onStatementExpandChange(row, expanded) {
   if (!props.statementClientView || typeof expanded !== 'boolean') return
+  if(keepsSplitChildren(row)){
+    if(!expanded)statementTableRef.value?.toggleRowExpansion(row,true)
+    return
+  }
   if (expanded === statementExpandAll.value) statementExpansionOverrides.value.delete(row.id)
   else statementExpansionOverrides.value.add(row.id)
 }
@@ -998,8 +1027,9 @@ async function discardTableDrafts(){try{await ElMessageBox.confirm('放弃尚未
 const selfName=localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'当前用户'
 const defaultManagerScope=()=>props.clientScope?'all':'self'
 const managerPicker=ref()
-const managerScope=ref(defaultManagerScope()),managerIds=ref([]),managerNames=ref({}),managerBasis=ref('customer'),managerDraftBasis=ref('customer')
-useFilterSession('views/project/translation/CustomerFinance.vue', { managerScope, managerIds, managerNames, managerBasis })
+const excludedCustomers=ref('')
+const managerScope=ref(defaultManagerScope()),managerIds=ref([]),managerNames=ref({}),managerBasis=ref('customer')
+useFilterSession('views/project/translation/CustomerFinance.vue', { managerScope, managerIds, managerNames, managerBasis, excludedCustomers })
 function cacheManagers(people){managerNames.value={...managerNames.value,...Object.fromEntries(people.map(person=>[person.id,`${person.name}${person.username&&person.username!==person.name?`（${person.username}）`:''}`]))}}
 const managerBasisSuffix=computed(()=>managerScope.value!=='all'?'｜'+financeManagerBasisLabel(managerBasis.value):'')
 const managerLabel=computed(()=>managerBaseLabel.value+managerBasisSuffix.value)
@@ -1007,12 +1037,13 @@ const managerBaseLabel=computed(()=>managerScope.value==='self'?`本人（${self
 const activeManagerQuery = computed(() => ({
   manager_ids: managerScope.value === 'name' ? managerIds.value : undefined,
   only_mine: managerScope.value === 'self',
-  manager_basis: managerBasis.value,
+  manager_basis:managerBasis.value,excluded_customers:excludedCustomers.value,
 }))
-const { managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => activeManagerQuery.value)
-watch(managerPickerVisible,visible=>{if(visible)managerDraftBasis.value=managerBasis.value})
+const { managerDraftBasis, managerDraftValid, managerPickerVisible, managerDraftScope, managerDraftIds, resetManagerDraft, cancelManagerPicker, getManagerSelection } = useManagerFilterDraft(() => activeManagerQuery.value)
 function applyManager(){
-  const { scope, ids } = getManagerSelection()
+  const selection = getManagerSelection()
+  if(!selection)return
+  const { scope, ids } = selection
   if(scope!==managerScope.value||managerDraftBasis.value!==managerBasis.value||ids.length!==managerIds.value.length||ids.some(id=>!managerIds.value.includes(id)))clearRowFilters()
   managerScope.value=scope
   managerIds.value=ids
@@ -1152,7 +1183,7 @@ function setBillingMonth(month){
 }
 function queueSearch(){clearTimeout(timer);controller?.abort();sequence++;if(!filters.keyword.trim())search();else timer=setTimeout(search,400)}
 function queueFilterSearch(value){clearTimeout(timer);controller?.abort();sequence++;if(!String(value||'').trim())search();else timer=setTimeout(search,400)}
-function resetSearch(){filters.selectedClientIds=[];filters.selectedSubClientIds=[];clearRowFilters();filters.clientOrderCount='';collapsedClients.value=[];filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';filters.keyword='';filters.projectStatus=[];filters.paymentStatus='';filters.statementRequired=[];filters.paymentMethod='';filters.billingPeriod=undefined;filters.pricingMode='';filters.client='';filters.subClient='';filters.month=props.initialMonth||'';filters.manager='';managerIds.value=[];managerScope.value=defaultManagerScope();resetManagerDraft();search()}
+function resetSearch(){excludedCustomers.value='';filters.selectedClientIds=[];filters.selectedSubClientIds=[];clearRowFilters();filters.clientOrderCount='';collapsedClients.value=[];filters.missingWordCount=false;filters.missingUnitPrice=false;filters.missingTotal='';filters.keyword='';filters.projectStatus=[];filters.paymentStatus='';filters.statementRequired=[];filters.paymentMethod='';filters.billingPeriod=undefined;filters.pricingMode='';filters.client='';filters.subClient='';filters.month=props.initialMonth||'';filters.manager='';managerBasis.value='customer';managerIds.value=[];managerScope.value=defaultManagerScope();resetManagerDraft();search()}
 const formatAmounts=values=>Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-'
 const languageDirections=value=>String(value||'').split('；').map(direction=>direction.trim()).filter(Boolean)
 function cell(row,key){
@@ -1162,7 +1193,12 @@ function cell(row,key){
   if(key==='projectName')return row.sourceFileName||row.projectName||'-'
   if(key==='projectStatus')return getProjectStatusLabel('translation',row.projectStatus)
   if(key==='wordCount')return getWordCountSummary(row).primary
-  if(key==='totalInclTax')return formatAmounts(row.totalsInclTax);if(key==='totalPrice'||key==='adjustedTotal'){const values=key==='totalPrice'?row.totalsExclTax:row.adjustedTotals;return (Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-')+(row.incomplete?'\n待补录数量或单价':'')}
+  if(key==='totalInclTax')return formatAmounts(pricingAmounts(row).totalsInclTax)
+  if(key==='totalPrice'||key==='adjustedTotal'){
+    const amounts=pricingAmounts(row)
+    const values=key==='totalPrice'?amounts.totalsExclTax:amounts.adjustedTotals
+    return (Object.entries(values||{}).map(([currency,value])=>`${currency} ${formatFinanceAmount(value,'translation',2)}`).join('\n')||'-')+(amounts.incomplete?'\n待补录数量或单价':'')
+  }
   return row[key]||'-'
 }
 const localTarget=ref(null),localPaymentParent=ref(null),linkedPaymentVisible=ref(false)
@@ -1453,7 +1489,7 @@ const editorTitle = computed(() => {
   const baseTitle = `价格与付款 · ${editor.value.orderNo || ''}`
   return editorLevelLabel.value ? `${baseTitle}（${editorLevelLabel.value}）` : baseTitle
 })
-const regionPrefix = computed(() => editorHasChildren.value ? `${editorLevelLabel.value} · ` : '')
+const regionPrefix = computed(() => isSplitSource(editor.value) ? '原单剩余部分 · ' : editorHasChildren.value ? `${editorLevelLabel.value} · ` : '')
 const regionTitle = title => regionPrefix.value + title
 const switchingOrder = ref(false)
 const orderNavigationDisabled = computed(() => switchingOrder.value || editorLoading.value || saving.value || pricingModeSwitching.value  || !!editor.value.fixedPricingFrom)
@@ -1541,8 +1577,10 @@ const mergedAmountIssues = computed(() => {
   const issues = []
   function visit(order) {
     if (order.fixedPricingFrom) return false
-    const hasBillingTotal = Object.keys(order.billingTotals||{}).length > 0
-    if (!order.incomplete && !order.billingTaxPending && hasBillingTotal) return false
+    const childIssue = isSplitSource(order) && order.children.map(visit).some(Boolean)
+    const amounts = pricingAmounts(order)
+    const hasBillingTotal = Object.keys(amounts.billingTotals||{}).length > 0
+    if (!amounts.incomplete && !order.billingTaxPending && hasBillingTotal) return childIssue
     if (order.priceAggregate && order.children.map(visit).some(Boolean)) return true
     const tax = order.tax
     const label = tax==='incl_tax' || tax==='excl_tax' ? billingTaxLabel(tax) : ''
@@ -1682,7 +1720,7 @@ const reviewApplicable = computed(() => !localTarget.value && !!reviewRoot.value
 const draftReviewRows = computed(() => reviewApplicable.value ? documentConsistencyRows(reviewRoot.value,editor.value) : [])
 const reviewRows = computed(() => reviewApplicable.value ? serverDocumentReview.value?.rows || draftReviewRows.value : [])
 const orderPricingReviewRows = computed(() => {
-  if (!reviewApplicable.value && !editor.value.priceAggregate) return []
+  if (!reviewApplicable.value && !editor.value.priceAggregate && !isSplitSource(editor.value)) return []
   const pricing = new Map()
   function collect(order) {
     // 明细已逐行展开，保留 children 会让表格再渲染一次原始子订单。
@@ -1716,6 +1754,7 @@ const orderReviewIssues = computed(() => {
   }
   function collectMissingAmounts(order) {
     if(order.fixedPricingFrom)return
+    if(isSplitSource(order))for(const child of order.children || [])collectMissingAmounts(child)
     if(order.priceAggregate){
       for(const child of order.children || [])collectMissingAmounts(child)
     }else if(order.billingTaxPending){
@@ -1774,7 +1813,7 @@ function loadDocumentReview(data){
 }
 const paymentSummaryTitle='订单汇总'
 function projectTotalLabel(tax){
-  const prefix=mergedSettlement.value?'本项目':''
+  const prefix=isSplitSource(editor.value)?'原单剩余部分':mergedSettlement.value?'本项目':''
   return prefix+tax+(editor.value.pricingMode==='fixed'?'固定收费':'总价')
 }
 const paymentSummary=ref(null),paymentSummaryLoading=ref(false),paymentSummaryError=ref('')
@@ -1952,7 +1991,7 @@ async function openEditor(row, direction = 0, reviewInvoice = false){
     if(!direction){projectFormTarget.value=null;documentParent.value=null}
     updateOrderNavigation(direction ? findFinanceOrder(data.item, selected.id) : match)
     originalPrices.value=copySavedValue(selected.prices||[])
-    editor.value={...copySavedValue(selected),...totalAdjustmentDraft(selected),...documentDraft(data.item,selected),clientId:data.item.clientId,clientShortName:data.item.clientShortName,paymentConfirmation:paymentConfirmationForm(data.item.paymentConfirmation),paymentDraft:paymentDetailsForm(data.payment?.payments),paymentVersion:data.payment?.version||'',prices:(selected.prices||[]).map(price=>({...price,taxPrices:taxPriceForm(price.taxPrices),amount:price.amount==null?undefined:Number(price.amount),unitSize:Number(price.unitSize||1)})),adjustedTotalInclTax:selected.adjustedTotalInclTax==null?undefined:Number(selected.adjustedTotalInclTax),adjustedTotal:selected.adjustedTotal==null?undefined:Number(selected.adjustedTotal),billingMonth:selected.billingMonth||orderStatementMonth(selected.orderNo)||null}
+    editor.value={...copySavedValue(selected),certificateRates:data.referencePrices?.certificateRates,...totalAdjustmentDraft(selected),...documentDraft(data.item,selected),clientId:data.item.clientId,clientShortName:data.item.clientShortName,paymentConfirmation:paymentConfirmationForm(data.item.paymentConfirmation),paymentDraft:paymentDetailsForm(data.payment?.payments),paymentVersion:data.payment?.version||'',prices:(selected.prices||[]).map(price=>({...price,taxPrices:taxPriceForm(price.taxPrices),amount:price.amount==null?undefined:Number(price.amount),unitSize:Number(price.unitSize||1)})),adjustedTotalInclTax:selected.adjustedTotalInclTax==null?undefined:Number(selected.adjustedTotalInclTax),adjustedTotal:selected.adjustedTotal==null?undefined:Number(selected.adjustedTotal),billingMonth:selected.billingMonth||orderStatementMonth(selected.orderNo)||null}
     referencePrices.value=preferredCustomerRates(data.referencePrices?.items, data.subClientReferencePrices?.items)
     if(!editor.value.prices.length){
       // 空单价代表尚未填写或已清空，客户参考价必须由用户明确采用。
@@ -1987,7 +2026,7 @@ async function rebaseEditorAfterLibrary(saved,{preserveDraft=true}={}){
     throw new Error('计价方式已在另一处修改，当前价格草稿已保留，请核对后重新打开')
   }
   updateOrderNavigation(match)
-  const fresh={...copySavedValue(selected),...totalAdjustmentDraft(selected),...documentDraft(data.item,selected),clientId:data.item.clientId,clientShortName:data.item.clientShortName,prices:(selected.prices||[]).map(price=>({...price,taxPrices:taxPriceForm(price.taxPrices),amount:price.amount==null?undefined:Number(price.amount),unitSize:Number(price.unitSize||1)})),adjustedTotal:selected.adjustedTotal==null?undefined:Number(selected.adjustedTotal),adjustedTotalInclTax:selected.adjustedTotalInclTax==null?undefined:Number(selected.adjustedTotalInclTax),paymentConfirmation:paymentConfirmationForm(data.item.paymentConfirmation),paymentDraft:paymentDetailsForm(data.payment?.payments),paymentVersion:data.payment?.version||''}
+  const fresh={...copySavedValue(selected),certificateRates:data.referencePrices?.certificateRates,...totalAdjustmentDraft(selected),...documentDraft(data.item,selected),clientId:data.item.clientId,clientShortName:data.item.clientShortName,prices:(selected.prices||[]).map(price=>({...price,taxPrices:taxPriceForm(price.taxPrices),amount:price.amount==null?undefined:Number(price.amount),unitSize:Number(price.unitSize||1)})),adjustedTotal:selected.adjustedTotal==null?undefined:Number(selected.adjustedTotal),adjustedTotalInclTax:selected.adjustedTotalInclTax==null?undefined:Number(selected.adjustedTotalInclTax),paymentConfirmation:paymentConfirmationForm(data.item.paymentConfirmation),paymentDraft:paymentDetailsForm(data.payment?.payments),paymentVersion:data.payment?.version||''}
   if(preserveDraft&&JSON.stringify(signature.at(-1)||{})!==JSON.stringify(before.at(-1)||{})){
     if(JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(before.at(-1)||{})&&JSON.stringify(fresh.additionalFees||{})!==JSON.stringify(draft.additionalFees||{}))throw new Error('整理／排版单价已在其他窗口修改，请核对后重新保存')
   }
@@ -2132,7 +2171,7 @@ async function save(){
   saving.value=true;saveError.value=''
   try{
     const mode=draft.pricingMode||'metric'
-    const orderMode=draft.children?.length&&mode!==JSON.parse(original.value)[0]?mode:undefined
+    const orderMode=!isSplitSource(draft)&&draft.children?.length&&mode!==JSON.parse(original.value)[0]?mode:undefined
     const cleared=isClearedFinanceForm(draft)
     const paymentPayload={
       version:treeVersion,order_id:draft.id,
@@ -2240,6 +2279,7 @@ async function changePricingMode(next){
   pricingModeSwitching.value=true
   try{
     const switched=await requestPricingModeSwitch(editor.value,next,{
+      hasChildren:aggregatesOrderPrices(editor.value),
       createRate:newCustomerRate,
       confirm:message=>ElMessageBox.confirm(message,'切换计价方式',{type:'warning',confirmButtonText:'继续并清除',cancelButtonText:'取消',closeOnClickModal:false}),
     })
@@ -2288,9 +2328,11 @@ async function persistForForm(target,saved,parent=saved){
   notifyCustomerFinanceHistory(draft.clientId)
   pendingFormFinance.delete(target)
 }
-async function openForForm(target,parent=target){
+async function openForForm(target,parent=target,motherType){
   if(target.id){
     if(await openEditor({id:target.id,rootId:parent.id||target.id})){
+      if(target===parent && motherType!==undefined)editor.value.certificateCategory=motherType
+      else if(target.certificate)editor.value.certificateCategory=target.certificate.category
       documentParent.value=parent;projectFormTarget.value=target
     }
     return
@@ -2301,7 +2343,7 @@ async function openForForm(target,parent=target){
   const rootPayment=parent.id?await getCustomerFinanceProject(parent.id):null
   const charges=target.customerChargeItems||[],first=charges[0]
   const prices=charges.filter(row=>row.pricingMode==='metric').map(row=>({id:row.id,projectSubtype:row.projectSubtype||null,languagePair:row.languagePair||target.languagePair||parent.languagePair||'',amount:row.unitPriceExclTax??row.unitPriceInclTax,taxPrices:taxPriceForm(row),currency:row.currency||'CNY',metric:row.quantityBasis||row.metricType,unitSize:Number(row.unitSize||1)}))
-  editor.value={...documentDraft(parent),clientShortName:parent.clientShortName,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',projectSubtypes:parseTranslationServiceContent(target.serviceContent||parent.serviceContent).selected,languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
+  editor.value={...documentDraft(parent),certificateCategory:target===parent?motherType:target.certificate?.category,clientShortName:parent.clientShortName,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',projectSubtypes:parseTranslationServiceContent(target.serviceContent||parent.serviceContent).selected,languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
   if(pendingFormFinance.has(target)){editor.value.prices=copySavedValue(pendingFormFinance.get(target).prices);editor.value.additionalFees=copySavedValue(pendingFormFinance.get(target).additionalFees||{})}
   const pendingDocuments=pendingFormFinance.get(target)?.documents||{}
   editor.value.clientName=parent.clientName
@@ -2365,6 +2407,7 @@ async function loadNewOrderCustomerSettings(target,parent){
     }
   }
   if(rates.status==='fulfilled' || subRates.value){
+    draft.certificateRates=rates.value?.certificateRates
     referencePrices.value=preferredCustomerRates(rates.value?.items,subRates.value?.items)
     if(!dirty&&draft.pricingMode!=='fixed'){
       const inherited = !target.customerChargeItems?.length && !pendingFormFinance.has(target)
@@ -2553,6 +2596,7 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 .finance-order-index{display:flex;align-items:center;gap:4px;min-height:20px;line-height:20px;white-space:nowrap}
 .finance-project-table--order-controls :deep(td.finance-order-index-cell > .cell){overflow:visible}
 .finance-project-table--order-controls :deep(.el-table__expand-icon){display:none}
+.statement-client-finance :deep(.finance-order-split-row .el-table__expand-icon){visibility:hidden;pointer-events:none}
 .finance-client-group-header{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}.finance-client-group-header small{color:var(--el-text-color-secondary)}.finance-client-group-header .el-pagination{margin:0}
 .finance-language-directions{display:flex;align-items:center;gap:4px;min-width:0}.finance-direction-text{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.finance-language-directions .el-button{flex:none;padding:0}.finance-direction-details{max-height:min(360px,calc(100vh - 160px));overflow-y:auto;margin:0;padding-inline-start:20px;overflow-wrap:anywhere}
 .finance-missing-orders{margin-top:4px}.finance-missing-orders :deep(.el-button){padding:0}.finance-missing-order-list{max-height:min(340px,calc(100vh - 150px));overflow:auto;margin:0;padding-inline-start:20px;overflow-wrap:anywhere;user-select:text}

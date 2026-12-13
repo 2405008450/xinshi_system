@@ -36,6 +36,9 @@ def month_label(data):
 
 def display(data,client_name_mode=None,sub_client_display=None):
     result=deepcopy(data)
+    from translation_certificate_rates import CLIENT
+    if (result.get('module') or 'translation') == 'translation' and (result.get('client_short_name') or '').strip() == CLIENT:
+        result['student_statement'] = True
     mode=client_name_mode or result.get('client_name_mode','full')
     child_mode=sub_client_display or result.get('sub_client_display','header')
     result.update(client_name_mode=mode,sub_client_display=child_mode)

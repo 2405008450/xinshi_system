@@ -15,7 +15,14 @@ def _project_basis_fields(db,user,manager_ids,only_mine):
     names=sorted({str(value).strip() for person in people for value in (person.full_name,person.username) if value and str(value).strip()})
     return {'finance_manager_ids':{'value':{'ids':sorted(ids),'names':names}}}
 
-def manager_fields(db,user,manager_ids=None,only_mine=False,client_manager=None,basis='customer'):
+def manager_fields(db,user,manager_ids=None,only_mine=False,client_manager=None,basis='customer',excluded_customers=''):
+    fields=_manager_fields(db,user,manager_ids,only_mine,client_manager,basis)
+    if excluded_customers:
+        fields['finance_excluded_customers']={'value':excluded_customers}
+    return fields
+
+
+def _manager_fields(db,user,manager_ids,only_mine,client_manager,basis):
     from client_primary_managers import owned_scopes
     if basis in ('project','either'):
         if client_manager and not (manager_ids or only_mine):

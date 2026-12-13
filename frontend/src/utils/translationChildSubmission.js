@@ -162,7 +162,7 @@ export function normalizeInitialChildDetails(details={}){
 }
 
 export function initialChildDetails(rows,form){
-  const fields=['serviceContent','customerRequirementProfessional','customerRequirementSpecial','remarks','fileTypeSecondary','customerDeadlineTime','status','wordCountMatrix','languagePair','priority','sentToClientTime','clientFeedback','translatorId','translatorAssignmentTime','translatorDeliveryProgress','preReviewQcProgress','reviewProgress','review1Progress','review2Progress','postReviewQcProgress','layoutProgress','consolidationProgress','networkFilePath','customerChargeItems']
+  const fields=['certificate','serviceContent','customerRequirementProfessional','customerRequirementSpecial','remarks','fileTypeSecondary','customerDeadlineTime','status','wordCountMatrix','languagePair','priority','sentToClientTime','clientFeedback','translatorId','translatorAssignmentTime','translatorDeliveryProgress','preReviewQcProgress','reviewProgress','review1Progress','review2Progress','postReviewQcProgress','layoutProgress','consolidationProgress','networkFilePath','customerChargeItems']
   const inherited = new Set(inheritedFields)
   const byNumber=new Map(rows.map(row=>[row.subOrderNo,row]))
   return normalizeInitialChildDetails(Object.fromEntries(rows.map(row=>{

@@ -2,12 +2,17 @@
   <el-button size="small" :disabled="disabled || saving" @click="open('date')">调整项目日期</el-button>
   <el-button size="small" :disabled="disabled || saving" @click="open('sequence')">修改订单号</el-button>
   <DraggableFormDialog v-model="visible" :title="title" width="min(920px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="done => { if (!saving) done() }">
-    <el-alert type="info" :closable="false" :title="isSequence ? '仅修改日期后面的流水号，保留项目前缀和日期。重号或被其他窗口占用时不能修改；母订单改号会同步子订单编号。已有项目立即保存，新增项目随正式保存记录调整原因。' : '项目日期决定订单号中的日期。填写原因后确认调整；已有项目立即保存调整，新增项目的记录随项目保存正式入库。'" />
+    <template #usage>
+      <p v-if="isSequence">填写日期后的新流水号，前缀和日期保持不变。系统会自动补足三位，例如 12 显示为 012。重复或已被其他窗口占用的编号不可用。</p>
+      <p v-else>项目日期决定订单号中的日期。核对当前订单号和日期后，选择要调整到的日期。</p>
+      <p>填写调整原因，点击“{{ isSequence ? '确认修改' : '确认调整' }}”。新增项目的调整记录会在正式保存项目时一并保存。</p>
+    </template>
+    <el-alert v-if="model.id" type="warning" :closable="false" :title="isSequence ? '确认后立即保存，母订单改号会同步修改子订单编号。' : '确认后立即保存，订单号中的日期会随之改变。'" />
     <AppForm ref="formRef" :model="draft" :rules="rules" label-width="110px" data-auto-draft="off" class="project-date-form">
       <el-form-item label="当前订单号"><ReadonlyField :model-value="model.orderNo || '等待系统取号'" source="auto" /></el-form-item>
       <el-form-item label="当前项目日期"><ReadonlyField :model-value="currentDate || '原编号未包含可识别日期'" source="auto" /></el-form-item>
       <el-form-item v-if="!isSequence" label="调整为" prop="date"><el-date-picker v-model="draft.date" type="date" value-format="YYYY-MM-DD" :clearable="false" :disabled-date="invalidDate" aria-label="调整后的项目日期" /></el-form-item>
-      <el-form-item v-else label="新流水号" prop="serial"><el-input-number v-model="draft.serial" :min="1" :max="999999" :precision="0" :step="1" :disabled="saving" aria-label="订单号新流水号" /><span class="sequence-hint">不足三位自动补零，例如 12 显示为 012</span></el-form-item>
+      <el-form-item v-else label="新流水号" prop="serial"><el-input-number v-model="draft.serial" :min="1" :max="999999" :precision="0" :step="1" :disabled="saving" aria-label="订单号新流水号" /></el-form-item>
       <el-form-item v-if="isSequence" label="修改后订单号"><ReadonlyField :model-value="numberPreview" source="auto" /></el-form-item>
       <el-form-item label="调整原因" prop="reason"><el-input v-model="draft.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :placeholder="isSequence ? '请说明为什么修改订单号流水号' : '请说明为什么调整项目日期'" /></el-form-item>
       <el-form-item label="操作人"><ReadonlyField :model-value="actor" source="auto" /></el-form-item>
@@ -79,4 +84,4 @@ async function submit(){
 }
 onBeforeUnmount(()=>{sequence++})
 </script>
-<style scoped>.project-date-form{margin:20px 0}.sequence-hint{margin-left:12px;color:var(--el-text-color-secondary)}h3{font-size:16px;margin:18px 0 12px}</style>
+<style scoped>.project-date-form{margin:20px 0}h3{font-size:16px;margin:18px 0 12px}</style>

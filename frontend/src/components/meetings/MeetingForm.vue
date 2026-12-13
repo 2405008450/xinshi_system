@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog v-model="visible" title="新增会议安排" width="min(1100px, calc(100vw - 32px))" top="5vh" class="meeting-form-dialog" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="done=>{if(!saving)done()}">
+  <DraggableFormDialog v-model="visible" help-scope="module" title="新增会议安排" width="min(1100px, calc(100vw - 32px))" top="5vh" class="meeting-form-dialog" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :before-close="done=>{if(!saving)done()}">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="新增会议安排" placeholder="搜索会议字段" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="body">
       <el-alert v-if="error" :title="error" type="error" :closable="false" />

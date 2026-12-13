@@ -1,5 +1,5 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" class="revenue-statistics-dialog" width="min(1320px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false" @update:model-value="$emit('update:modelValue',$event)">
+  <DraggableFormDialog :model-value="modelValue" help-scope="module" class="revenue-statistics-dialog" width="min(1320px, calc(100vw - 32px))" top="5vh" append-to-body destroy-on-close :close-on-click-modal="false" @update:model-value="$emit('update:modelValue',$event)">
     <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" title="营收统计" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
     <div ref="body">
       <AppForm data-auto-draft="off" :model="filters" inline class="revenue-query" @submit.prevent="search">
@@ -9,7 +9,7 @@
         <el-form-item label="币种"><el-select v-model="filters.currency" style="width:150px" @change="search"><el-option label="全部货币" value="ALL" /><el-option v-for="currency in currencies" :key="currency" :value="currency" :label="currency" /></el-select></el-form-item>
         <el-form-item label="收款状态"><el-select v-model="filters.paymentStatus" aria-label="营收收款状态" style="width:200px" @change="search"><el-option label="全部" value="all"/><el-option label="已收款（含部分）" value="paid"/><el-option label="已收款（不含部分）" value="full"/><el-option label="未收款" value="unpaid"/></el-select></el-form-item>
         <el-form-item label="客户经理">
-          <CustomerDepartmentManagerSelect scope-key="revenue" :model-value="filters.managerIds" placeholder="全体" style="width:180px" @update:model-value="changeManagers" />
+          <FinanceManagerFilterButton scope-key="revenue" v-model="filters.managers" @change="changeManagers"/>
         </el-form-item>
         <el-form-item><el-button :loading="loading" @click="search">查询</el-button><el-button @click="reset">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearRanges" @reset="reset">
           <AppForm data-auto-draft="off" :model="filters" label-position="top" @submit.prevent="search">
@@ -97,7 +97,7 @@
               <el-table :data="data.timeline" border max-height="400"><el-table-column prop="label" label="周期" min-width="130" /><el-table-column label="日期范围" min-width="200"><template #default="{row}">{{row.start}} 至 {{row.end}}</template></el-table-column><el-table-column label="营收金额" min-width="130" align="right"><template #default="{row}">{{revenueAmount(row.amount)}}<el-tag v-if="row.missing" size="small" type="warning">待补</el-tag></template></el-table-column><el-table-column label="同比" min-width="110"><template #default="{row}">{{revenueChange(row.yoy)}}</template></el-table-column><el-table-column label="环比" min-width="110"><template #default="{row}">{{revenueChange(row.mom)}}</template></el-table-column></el-table>
             </el-tab-pane>
           </el-tabs></details>
-          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，营收总额仍以项目金额为准。</p><StatisticsTaxOverview v-if="data.tax_included" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
+          <details class="revenue-tax-region" :open="sections.tax" @toggle="toggleSection('tax',$event)"><summary @click.prevent="setSection('tax',!sections.tax)">含税/不含税</summary><template v-if="sections.tax"><p class="revenue-help">沿用当前项目类型、日期、币种、客户及排名区间；税价分别汇总，营收总额仍以项目金额为准。</p><StatisticsTaxOverview v-if="data.tax_included" :revenue-currency="data.currency" :key="taxChartKey" :periods="[{orders:data.tax_orders||[]}]" :summaries="data.tax_summaries||{}"/>
            <details class="revenue-distribution" :open="sections.amountCharts" @toggle="toggleSection('amountCharts',$event)"><summary @click.prevent="setSection('amountCharts',!sections.amountCharts)">含税与不含税项目金额分布（饼图）</summary><StatisticsCustomerCharts v-if="sections.amountCharts&&data.amount_charts_included" :rows="data.distribution_rows||[]" chart-group="amounts"/></details>
           </template></details>
           </template>
@@ -130,7 +130,7 @@ import StatisticsOrderDetails from './StatisticsOrderDetails.vue'
 import StatisticsCustomerCharts from './StatisticsCustomerCharts.vue'
 import StatisticsTaxOverview from './StatisticsTaxOverview.vue'
 import AppForm from './AppForm.vue'
-import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
+import FinanceManagerFilterButton from './FinanceManagerFilterButton.vue'
 import RevenueOrderDetails from './RevenueOrderDetails.vue'
 import RevenuePendingOrderDetails from './RevenuePendingOrderDetails.vue'
 
@@ -138,7 +138,7 @@ const props=defineProps({modelValue:Boolean,clientId:[String,Number]})
 defineEmits(['update:modelValue'])
 const body=ref(),{fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 const projectTypes = [{value:'all',label:'全部项目'},{value:'translation',label:'笔译'},{value:'interpretation',label:'口译'},{value:'annotation',label:'标注'},{value:'recruitment',label:'招聘'}]
-const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'ALL',paymentStatus:'all',managerIds:[],keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
+const initial=()=>({projectType:'all',period:'month',anchor:businessDateTimeInputValue().slice(0,10),currency:'ALL',paymentStatus:'all',managers:{only_mine:false,manager_ids:[],manager_basis:'customer'},keyword:'',rankMin:null,rankMax:null,amountMin:null,amountMax:null})
 const response=ref(null),activeCurrency=ref(''),taxChartRevision=ref(0)
 const currencyReports=computed(()=>response.value?.currency_reports||[])
 const data=computed(()=>activeCurrency.value==='SUMMARY'&&response.value?.summary_report?response.value.summary_report:currencyReports.value.length?(currencyReports.value.find(item=>item.currency===activeCurrency.value)||currencyReports.value[0]):response.value)
@@ -168,7 +168,7 @@ const periodLabel=computed(()=>revenuePeriods.find(item=>item.value===displayedP
 const focusName=computed(()=>data.value?.client_options?.find(item=>item.key===data.value?.focus_client)?.name||'全部客户')
 const rangeLabel=computed(()=>{const [r1,r2]=normalizedRange(filters.rankMin,filters.rankMax),[a1,a2]=normalizedRange(filters.amountMin,filters.amountMax);return [r1!=null||r2!=null?`排名 ${r1??1}–${r2??'不限'}名`:'',a1!=null||a2!=null?`${filters.currency} ${a1??'不限'}–${a2??'不限'}`:''].filter(Boolean).join('；')})
 const chart=computed(()=>{const items=data.value?.timeline||[],values=items.map(item=>Number(item.amount)),max=Math.max(0,...values),min=Math.min(0,...values),span=max-min||1,zero=170*max/span+8;return {zero,bars:items.map(item=>{const amount=Number(item.amount);return {...item,y:amount>=0?zero-170*amount/span:zero,height:170*Math.abs(amount)/span}})}})
-function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_ranking:sections.ranking,include_tax:sections.tax,include_customer_charts:sections.ranking&&sections.customerCharts,include_amount_charts:sections.tax&&sections.amountCharts,include_trend:sections.ranking&&activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:'{}',focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,manager_ids:filters.managerIds.length?filters.managerIds:undefined,client_id:props.clientId}}
+function params(){const [rankMin,rankMax]=normalizedRange(filters.rankMin,filters.rankMax),[amountMin,amountMax]=normalizedRange(filters.amountMin,filters.amountMax);return {include_ranking:sections.ranking,include_tax:sections.tax,include_customer_charts:sections.ranking&&sections.customerCharts,include_amount_charts:sections.tax&&sections.amountCharts,include_trend:sections.ranking&&activeTab.value==='trend',project_type:filters.projectType,payment_status:filters.paymentStatus,period:filters.period,anchor:filters.anchor,currency:filters.currency,keyword:filters.keyword.trim()||undefined,rank_min:rankMin,rank_max:rankMax,amount_min:amountMin,amount_max:amountMax,client_basis:'{}',focus_client:focusClient.value||undefined,skip:(page.value-1)*20,limit:20,...filters.managers,client_id:props.clientId}}
 async function load() {
   clearTimeout(timer)
   const query = params()
@@ -191,8 +191,8 @@ async function load() {
       return load()
     }
     displayedPeriod.value = query.period
-    const { project_type, period, anchor, currency, manager_ids, client_id, payment_status } = query
-    const detailQuery = { project_type, period, anchor, currency:selected.report_key||selected.currency, manager_ids, client_id, payment_status }
+    const { project_type, period, anchor, currency, manager_ids, only_mine, manager_basis, excluded_customers, client_id, payment_status } = query
+    const detailQuery = { project_type, period, anchor, currency:selected.report_key||selected.currency, manager_ids, only_mine, manager_basis, excluded_customers, client_id, payment_status }
     if (JSON.stringify(orderDetailQuery.value) !== JSON.stringify(detailQuery)) {
       orderDetailQuery.value = detailQuery
     }
@@ -217,8 +217,7 @@ function changePage(value) {
 }
 function search(){page.value=1;void load()}
 function changeProjectType(){focusClient.value='';search()}
-function changeManagers(ids){
-  filters.managerIds=ids
+function changeManagers(){
   focusClient.value=''
   search()
 }

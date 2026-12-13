@@ -8,12 +8,12 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 from verify_existing_project_batch_ui import (
-    BASE, ENTRIES, MOCK_REQUESTS, ORDER, RELATIVE, count_request, expect_count_options, set_count_options,
+    BASE, ENTRIES, MOCK_REQUESTS, ORDER, RELATIVE, count_request, expect_count_column, expect_count_options, set_count_options,
 )
 
 
 ROUTE = '/suborder-management-folder-counts-test'
-OUT = Path(__file__).resolve().parents[1] / 'tmp'
+OUT = Path(__file__).resolve().parents[1] / 'tmp' / 'manager-documents-ui'
 
 
 def manager_html():
@@ -46,7 +46,7 @@ def verify(browser, html, kind, mode, fail_first=False):
     full = mode == 'full'
     values = {'pages': 7}
     if full:
-        values.update(words=123, characters_no_spaces=180, cjk_chars_korean_words=0)
+        values.update(words=123, characters_no_spaces=180, cjk_chars_korean_words=78, foreign_words=45)
     counts, imports, errors = [], [], []
 
     def child(suffix, name, stats):
@@ -56,7 +56,8 @@ def verify(browser, html, kind, mode, fail_first=False):
             'network_file_path': root + ('\\子目录' if suffix == '.002.001' else '') + '\\' + name,
         }
 
-    children = [child('.001', '原有译稿.docx', {'pages': 5, 'words': 80})]
+    old_counts = {'pages': 5, 'words': 80, 'foreign_words': 16}
+    children = [child('.001', '原有译稿.docx', old_counts)]
 
     def respond(route):
         request = route.request
@@ -135,7 +136,11 @@ def verify(browser, html, kind, mode, fail_first=False):
     if kind == 'unc':
         toggle = dialog.locator('label.el-checkbox').filter(has_text='按文件夹层级导入')
         toggle.click()
-        expect(dialog).to_contain_text('当前按文件名新增')
+        usage = dialog.locator('details.dialog-usage-instructions:visible')
+        expect(usage).to_have_js_property('open', False)
+        usage.locator('summary').click()
+        expect(usage).to_contain_text('当前按文件名新增')
+        usage.locator('summary').click()
         toggle.click()
     expect_count_options(dialog, 'full', (False, False))
     set_count_options(dialog)
@@ -158,6 +163,8 @@ def verify(browser, html, kind, mode, fail_first=False):
     if fail_first:
         expect(summary).to_contain_text('已取得统计 0 / 1 个文件')
         expect(counter).to_contain_text('文件读取失败')
+        expect_count_column(counter, '份数', ['—'])
+        expect_count_column(counter, '外文字数', ['—'])
         submit.click()
         warning = page.locator('.el-message-box:visible')
         expect(warning).to_contain_text('工作量未提取完整')
@@ -176,7 +183,9 @@ def verify(browser, html, kind, mode, fail_first=False):
     expect(counter).not_to_contain_text(ORDER + '.001.001')
     expect(counter.locator('th').filter(has_text='子订单号')).to_have_count(0)
     expect(counter.get_by_role('cell', name='7', exact=True)).to_be_visible()
-    expect(counter.locator('th').filter(has_text='字数')).to_have_count(1 if full else 0)
+    expect_count_column(counter, '份数', ['1'])
+    expect_count_column(counter, '字数', ['123'] if full else None)
+    expect_count_column(counter, '外文字数', ['45'] if full else None)
     assert counts == [(kind, mode, full, full)] * (2 if fail_first else 1), counts
     assert not imports
     page.mouse.move(0, 0)
@@ -187,7 +196,7 @@ def verify(browser, html, kind, mode, fail_first=False):
     payload = imports[0]
     assert payload['parent_project_id'] == 'p1' and payload['require_empty_project'] is False, payload
     assert payload['source_kind'] == kind and payload['root_path'] == root and payload['entries'] == ENTRIES, payload
-    assert payload['file_counts'] == [{'relative_path': RELATIVE, 'values': values}], payload
+    assert payload['file_counts'] == [{'relative_path': RELATIVE, 'values': {**values, 'documents': 1}}], payload
     expect(table).to_contain_text('原有译稿.docx')
     expect(table).to_contain_text('合同.docx')
     grid = manager.locator('.suborder-statistics-grid')
@@ -200,17 +209,21 @@ def verify(browser, html, kind, mode, fail_first=False):
     expect(old_metric).to_have_value('words')
     expect(new_metric).to_have_value('words' if full else 'pages')
     expect(new_value).to_have_value('123' if full else '7')
+    metric.select_option('documents')
+    expect(old_value).to_have_value('')
+    expect(new_value).to_have_value('1')
+    metric.select_option('auto')
     new_metric.select_option('pages')
     expect(metric).to_have_value('mixed')
     expect(old_metric).to_have_value('words')
     expect(old_value).to_have_value('80')
     expect(new_value).to_have_value('7')
-    for key in ('pages', 'words'):
+    for key in ('pages', 'words', 'foreign_words'):
         metric.select_option(key)
         expect(old_metric).to_have_value(key)
         expect(new_metric).to_have_value(key)
         expect(new_value).to_have_value(str(values.get(key, '')))
-        expect(old_value).to_have_value('5' if key == 'pages' else '80')
+        expect(old_value).to_have_value(str(old_counts[key]))
     metric.select_option('auto')
     expect(metric).to_have_value('words' if full else 'mixed')
     expect(new_value).to_have_value('123' if full else '7')
@@ -220,7 +233,7 @@ def verify(browser, html, kind, mode, fail_first=False):
 
 
 if __name__ == '__main__':
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     page_html = manager_html()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='msedge', headless=True)

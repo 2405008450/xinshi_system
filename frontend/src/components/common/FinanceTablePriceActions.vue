@@ -3,6 +3,7 @@
     <template #reference><el-button link type="primary" :disabled="busy" aria-label="客户参考价与单价同步">参考价／同步</el-button></template>
     <div v-loading="busy" class="table-price-actions">
       <small>{{row.orderNo}} · {{row.clientShortName||'当前客户'}}</small>
+      <FinancePageSplitHint :row="row" />
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-button v-if="error" link :disabled="busy" @click="refresh">重新加载</el-button>
       <el-alert v-if="hasConflict" title="项目单价与默认参考价不同。可保留当前单价，或比较后采用参考价。" type="warning" :closable="false" />
@@ -16,7 +17,7 @@
       <el-button :disabled="busy||!context?.node.clientId" @click="adopt(true)">{{hasConflict?'比较并选择客户参考价':'选择客户参考价'}}</el-button>
       <PublishTranslationOrderRates v-if="context" :sub-client-id="context.node.subClientId"
         :prepare="readCurrent" :disabled="busy || !context.node.clientId" @synced="synced" />
-      <SyncSameMonthPrices v-if="context" :project-id="row.rootId" :order-id="row.id" :source-order-no="context.node.orderNo || row.orderNo" :client-id="context.node.clientId" :sub-client-id="context.node.subClientId" :version="context.data.version" :month="context.node.billingMonth" :disabled="busy||!context.node.prices?.length" :prepare="prepareSameMonth" @synced="synced" />
+      <SyncSameMonthPrices v-if="context" :project-id="row.rootId" :order-id="row.id" :source-order-no="context.node.orderNo || row.orderNo" :hide-child-sync="isSplitSource(context.node)" :client-id="context.node.clientId" :sub-client-id="context.node.subClientId" :version="context.data.version" :month="context.node.billingMonth" :disabled="busy||!context.node.prices?.length" :prepare="prepareSameMonth" @synced="synced" />
       <small v-if="context&&!context.node.billingMonth">尚未登记账单月份，不能同步同月订单。</small>
     </div>
   </el-popover>
@@ -31,6 +32,8 @@ import {referenceDraft,ratePayload} from '@/utils/customerTranslationRates'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {taxPriceSummary} from '@/utils/taxPrices'
 import SyncSameMonthPrices from './SyncSameMonthPrices.vue'
+import FinancePageSplitHint from './FinancePageSplitHint.vue'
+import {isSplitSource} from '@/utils/financePageSplit'
 import PublishTranslationOrderRates from './PublishTranslationOrderRates.vue'
 import CustomerReferencePriceDialog from './CustomerReferencePriceDialog.vue'
 import {priceMatch,expectedOrderPrices,replaceMatchedReference,hasCustomerRateConflict,preferredCustomerRates} from '@/utils/customerRateMatching'

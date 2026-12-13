@@ -33,7 +33,13 @@ def settlement_summary(units):
 def order_details(node):
     if node.get('price_aggregate') and node.get('children'):
         return [entry for child in node['children'] for entry in order_details(child)]
-    return [dict(order_no=node['order_no'],project_name=node['project_name'],amounts=node.get('billing_totals',{}),billing_month=node.get('billing_month'))]
+    own = node.get('page_split_own') or node
+    detail = dict(order_no=node['order_no'],project_name=node['project_name'],amounts=own.get('billing_totals',{}),billing_month=node.get('billing_month'))
+    if node.get('page_split'):
+        detail['page_split'] = node['page_split']
+    if node.get('page_split_own'):
+        return [detail, *[entry for child in node['children'] for entry in order_details(child)]]
+    return [detail]
 
 
 def note_details(node):
@@ -48,6 +54,8 @@ def statement_details(rows):
         if line.get('counted_in_total',True) is False:continue
         key=line['order_no']
         row=orders.setdefault(key,dict(order_no=key,project_name=line['project_name'],billing_month=line.get('billing_month'),amounts={}))
+        if line.get('page_split'):
+            row['page_split'] = line['page_split']
         if line.get('subtotal') is not None:row['amounts']=money_sum([row['amounts'],{line['currency']:line['subtotal']}])
     return list(orders.values())
 
@@ -133,6 +141,8 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     client_orders=defaultdict(list)
     for unit in units:
         members=[by_id[key] for key in unit['ledger_root_ids'] if key in by_id]
+        if any(node.get('page_split') for node in members):
+            unit['page_split'] = next(node['page_split'] for node in members if node.get('page_split'))
         # 说明读取财务主表当前值，不使用对账单备注快照，也不只取合并单第一条。
         unit['ledger_notes']=list({entry['id']:entry for node in members for entry in note_details(node)}.values())
         states={node.get('payment_status','unpaid') for node in members}
