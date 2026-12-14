@@ -1,5 +1,6 @@
 """工作报告开发任务及标注项目转写报告帮助截图，所有业务请求均隔离。"""
 import json
+import sys
 import re
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -79,7 +80,7 @@ def verify():
     createApp({render:()=>h(Editor,{rows,editable:true})}).component('AppForm',AppForm).mount('#app');
     </script>'''.replace('VUE', json.dumps(vue))
     report = demo_transcription()
-    tasks = [dict(id=no, task_no=no, name=name, content=content, arranger_id=owner, arranger_name=label)
+    tasks = [dict(id=no, task_no=no, name=name, content=content, arranger_id='arranger-' + owner, arranger_name='演示安排人', executor_id=owner, executor_name=label)
              for no, name, content, owner, label in TASKS]
 
     def intercept(route):
@@ -115,7 +116,7 @@ def verify():
         picker = page.locator('.report-development-picker:visible')
         rows = picker.locator('.el-table__row')
         expect(rows).to_have_count(2)
-        expect(picker).to_contain_text('已隐藏其他安排人 2 条')
+        expect(picker).to_contain_text('已隐藏其他执行人 2 条')
         expect(rows.filter(has_text='演示同事')).to_have_count(0)
         picker.screenshot(path=str(OUT / 'report-development-mine.png'), animations='disabled')
         picker.get_by_role('button', name=re.compile('展开全部显示')).click()
@@ -127,15 +128,20 @@ def verify():
         search.fill('导出 同事')
         expect(rows).to_have_count(1)
         expect(rows).to_contain_text('工作报告导出')
-        picker.get_by_role('button', name='仅看安排人为本人的任务').click()
+        picker.get_by_role('button', name='仅看执行人为本人的任务').click()
         expect(rows).to_have_count(0)
-        expect(picker).to_contain_text('已隐藏其他安排人 1 条')
+        expect(picker).to_contain_text('已隐藏其他执行人 1 条')
         picker.get_by_role('button', name='重置', exact=True).click()
         expect(search).to_have_value('')
         expect(rows).to_have_count(2)
         rows.first.get_by_role('button', name='选定').click()
         expect(picker).not_to_be_visible()
         assert page.evaluate('window.picked') == TASKS[0][0]
+        if '--development-only' in sys.argv:
+            assert not errors, errors
+            browser.close()
+            print('PASS: default executor scope, expand all, search and reset; updated two help screenshots')
+            return
         page.set_viewport_size({'width': 1960, 'height': 940})
         for choice, expected in [('保留现有内容', '核对搜索结果和排序'), ('替换为开发任务内容', TASKS[0][2])]:
             page.goto(BASE + '/report-editor-help')
