@@ -113,7 +113,7 @@
     </div>
     <template v-if="treeEntries.length">
       <el-alert v-if="project.id && folderOnly" type="info" :closable="false" show-icon
-        title="按目录导入会立即保存子订单，并用根文件夹更新母订单名称和路径。请确认原文件已包含在清单中。导入后将打开“查看全部子订单”。" />
+        title="按目录导入会立即保存子订单，并用根文件夹更新母订单名称和路径。请确认原文件已包含在清单中。导入后将打开“子订单管理”。" />
       <div class="import-summary"><el-tag>{{ treeEntries.length }} 个文件夹</el-tag><el-tag>{{ treeFileCount }} 个文件</el-tag><el-tag>生成 {{ treeOrderCount }} 个子订单</el-tag></div>
       <FolderRootComparison :comparison="treePathComparison" :can-restore="mode==='localfiles'"
         @restore="localRootPath = selectedLocalRootPath" />

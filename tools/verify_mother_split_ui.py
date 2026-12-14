@@ -82,7 +82,7 @@ import {createApp,h} from VUE;import {createRouter,createWebHistory} from ROUTER
         expect(dialog).to_contain_text('母订单信息需要调整')
         expect(dialog.locator('[data-field-key="sourceFileName"] input')).to_have_value('原文件')
         dialog.get_by_role('tab',name='补充子订单',exact=True).click()
-        dialog.get_by_role('button',name='查看全部子订单',exact=True).click()
+        dialog.get_by_role('button',name='子订单管理',exact=True).click()
         manager=page.locator('.project-suborder-manager-dialog:visible')
         manager.get_by_role('button',name='小量新增',exact=True).click()
         expect(child.locator('.word-count-inline')).to_be_visible()

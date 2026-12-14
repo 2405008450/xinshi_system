@@ -31,14 +31,19 @@ def validate_report(items):
 
 def reports(db,user_ids,start,end):
     from task_models import DailyReport,DailyReportItem
-    rows=db.query(DailyReport,DailyReportItem).join(DailyReportItem,DailyReportItem.report_id==DailyReport.id).filter(DailyReport.user_id.in_(user_ids),DailyReport.report_date>=start,DailyReport.report_date<=end,DailyReport.status=='finalized').all() if user_ids else []
+    rows=db.query(
+        DailyReport.user_id, DailyReport.report_date, DailyReportItem.display_metadata,
+        DailyReportItem.duration_minutes, DailyReportItem.source_type, DailyReportItem.task_name,
+    ).join(DailyReportItem,DailyReportItem.report_id==DailyReport.id).filter(
+        DailyReport.user_id.in_(user_ids),DailyReport.report_date.between(start,end),DailyReport.status=='finalized'
+    ) if user_ids else []
     result={}
-    for report,item in rows:
+    for item in rows:
         metadata=item.display_metadata or {}
         if not metadata.get('lunch_overtime'):continue
         try:validate_item(metadata,item.duration_minutes,item.source_type);left,right=window(metadata)
         except ValueError:continue
-        value=result.setdefault((report.user_id,report.report_date),{'windows':[],'projects':[]})
+        value=result.setdefault((item.user_id,item.report_date),{'windows':[],'projects':[]})
         value['windows'].append((left,right));value['projects'].append({'project':item.task_name,'order_no':metadata.get('order_no',''),'types':metadata.get('report_types',[]),'start':metadata['lunch_start'],'end':metadata['lunch_end'],'minutes':right-left})
     return result
 

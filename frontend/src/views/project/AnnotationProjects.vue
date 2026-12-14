@@ -339,7 +339,7 @@
             >
               <span class="progress-child-dot" />
               <div class="progress-child-content">
-                <CollapsibleHint><div class="progress-child-note"><ScreenshotText :text="child.isDeleted || child.noteDeleted ? '该条记录已删除' : child.changeNote" /></div></CollapsibleHint>
+                <div class="progress-child-note"><ScreenshotText :text="child.isDeleted || child.noteDeleted ? '该条记录已删除' : child.changeNote" /></div>
                 <div class="progress-child-meta">
                   <span>{{ formatDateTime(child.effectiveOn) }}</span>
                   <span>{{ child.changedByName || '系统' }}</span>
@@ -402,7 +402,7 @@
       <el-alert title="删除后无法恢复；原记录、删除原因和操作人将永久保留在项目操作审计中。" type="warning" :closable="false" show-icon />
       <div v-if="progressDeleteTarget" class="progress-delete-preview">
         <div class="progress-delete-preview__meta">{{ formatDateTime(progressDeleteTarget.effectiveOn) }} · {{ progressDeleteTarget.changedByName || '系统' }}</div>
-        <CollapsibleHint><div class="progress-delete-preview__note">{{ progressDeleteTarget.changeNote }}</div></CollapsibleHint>
+        <div class="progress-delete-preview__note">{{ progressDeleteTarget.changeNote }}</div>
       </div>
       <AppForm ref="progressDeleteFormRef" :model="progressDeleteForm" :rules="progressDeleteRules" label-width="86px" class="progress-delete-form">
         <el-form-item label="删除原因" prop="reason">
@@ -1499,7 +1499,7 @@ watch(dialogVisible,visible=>{if(visible)chatAudience.value=[]})
 }
 </style>
 
-<style scoped>.unified-progress-note-label{display:flex;flex-direction:column;gap:6px}</style>
+<style scoped>.unified-progress-note-label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}</style>
 
 <style>.el-overlay.annotation-progress-confirm-overlay{z-index:100020!important}</style>
 

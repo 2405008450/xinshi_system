@@ -1,3 +1,4 @@
+import {subClientInvoiceTitlesHelp} from './dec14OperationsHelp.js'
 import {customerFollowUpHelpSections} from './customerFollowUpHelp.js'
 import {subClientHierarchyHelp, projectSubClientHelp} from './subClientEntryHelp.js'
 import {pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp} from './dec08PricingScopeHelp.js'
@@ -12,6 +13,7 @@ export const customerManagementAccess = [
 ]
 
 export const customerManagementHelpSections = [
+  subClientInvoiceTitlesHelp,
   {id:'customer-edit-saved-baseline',title:'编辑窗口以已保存资料为准',paragraphs:[
     '每次打开客户编辑窗口，先读取系统中最新已保存的客户资料，再在此基础上增加、删除或修改；不自动恢复旧的本机或云端编辑草稿。联系人等内容应与客户列表读取的已保存资料一致。',
     '修改后点击窗口右下角「确定」才正式保存并更新列表。未正式保存的临时编辑，不会在下次重新打开时自动覆盖已保存资料。新增客户仍保留原有新增草稿恢复方式。',

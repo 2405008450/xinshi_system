@@ -12,14 +12,21 @@ def month_end(day):
     return (day.replace(day=28)+timedelta(days=4)).replace(day=1)-timedelta(days=1)
 
 
-@calculation_scope
-def clock_sources(db,ids,start,end):
-    if not ids:return [],[]
+def clock_records(db,ids,start,end):
+    """同一人同一天有分段打卡时，优先取分段记录。"""
+    if not ids:return []
     sessions=db.query(AttendanceClockSession).filter(AttendanceClockSession.user_id.in_(ids),AttendanceClockSession.day>=start,AttendanceClockSession.day<=end).all() if inspect(db.connection()).has_table('attendance_clock_session') else []
     occupied={(row.user_id,row.day) for row in sessions}
     old=db.query(AttendanceDay).filter(AttendanceDay.user_id.in_(ids),AttendanceDay.day>=start,AttendanceDay.day<=end).all()
+    return [*sessions,*[row for row in old if (row.user_id,row.day) not in occupied]]
+
+
+@calculation_scope
+def clock_sources(db,ids,start,end):
+    if not ids:return [],[]
+    records=clock_records(db,ids,start,end)
     leaves=db.query(EmployeeLeave).filter(EmployeeLeave.employee_id.in_(ids),EmployeeLeave.start_date<service.midnight(end+timedelta(days=1)).replace(tzinfo=None),EmployeeLeave.end_date>service.midnight(start).replace(tzinfo=None)).all()
-    return project_rows(db,[*sessions,*[row for row in old if (row.user_id,row.day) not in occupied]]),leaves
+    return project_rows(db,records),leaves
 
 
 def lateness_events(rows,leaves):
