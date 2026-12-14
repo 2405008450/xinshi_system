@@ -11,7 +11,8 @@ import RouteSectionNavigation from '@/components/common/RouteSectionNavigation.v
 const navigation = [
   { path: '/technology-management/development', label: '技术开发' },
   { path: '/technology-management/models-agents', label: '模型与Agent' },
-  { path: '/technology-management/other-research', label: '其他研究与测试' }
+  { path: '/technology-management/other-research', label: '其他研究与测试' },
+  { path: '/technology-management/notices', label: '开发须知' }
 ]
 </script>
 

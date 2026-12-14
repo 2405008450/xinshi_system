@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Literal
 
-NoticeModule = Literal["translation", "interpretation", "recruitment", "development"]
+NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical"]
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -38,12 +38,20 @@ _development_write = require_any_permission('talents:write','translators:write')
 
 def require_notice_access(module: NoticeModule, request: Request,
                           current_user=Depends(get_current_user), db: Session=Depends(get_db)):
+    if module == 'technical':
+        from technical_development import require_user
+        require_user(current_user, db)
+        return current_user
     if module == 'development':
         return current_user
     return _project_access(request,current_user,db)
 
 
 def require_notice_write(module: NoticeModule, current_user=Depends(get_current_user), db: Session=Depends(get_db)):
+    if module == 'technical':
+        from technical_development import require_user
+        require_user(current_user, db)
+        return current_user
     return (_development_write if module=='development' else _project_write)(current_user,db)
 
 

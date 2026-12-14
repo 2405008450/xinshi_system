@@ -1,7 +1,7 @@
 <template>
   <el-config-provider :z-index="100010">
     <DraggableFormDialog :model-value="true" help-scope="module" title="技术管理" width="min(1600px, calc(100vw - 32px))" top="5vh" class="chat-technology-management-dialog" append-to-body :z-index="100010" @closed="$emit('close')" @update:model-value="value => { if (!value) $emit('close') }">
-      <el-tabs v-model="tab"><el-tab-pane label="技术开发" name="development"><TechnicalDevelopment /></el-tab-pane><el-tab-pane label="模型与Agent" name="research" lazy><TechnicalDevelopment research-mode /></el-tab-pane><el-tab-pane label="其他研究与测试" name="other" lazy><TechnicalDevelopment research-mode other-research-mode /></el-tab-pane></el-tabs>
+      <el-tabs v-model="tab"><el-tab-pane label="技术开发" name="development"><TechnicalDevelopment /></el-tab-pane><el-tab-pane label="模型与Agent" name="research" lazy><TechnicalDevelopment research-mode /></el-tab-pane><el-tab-pane label="其他研究与测试" name="other" lazy><TechnicalDevelopment research-mode other-research-mode /></el-tab-pane><el-tab-pane label="开发须知" name="notices" lazy><TechnicalNotices /></el-tab-pane></el-tabs>
       <template #footer><el-button @click="$emit('close')">关闭</el-button></template>
     </DraggableFormDialog>
   </el-config-provider>
@@ -9,6 +9,7 @@
 <script setup>
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import TechnicalDevelopment from '@/views/technology/TechnicalDevelopment.vue'
+import TechnicalNotices from '@/views/technology/TechnicalNotices.vue'
 import { ref } from 'vue'
 const tab=ref('development')
 defineEmits(['close'])
