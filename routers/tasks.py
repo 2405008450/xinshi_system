@@ -541,6 +541,25 @@ def create_report_layout_task_preset(payload: ReportCategoryCreate, db: Session 
     except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
 
 
+class LayoutTaskPresetUpdate(BaseModel):
+    old_name: str = Field(min_length=1,max_length=80)
+    name: str = Field(min_length=1,max_length=80)
+
+
+@reports_router.put('/layout-task-presets', dependencies=[Depends(require_permission('reports:read'))])
+def update_report_layout_task_preset(payload: LayoutTaskPresetUpdate, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
+    from work_report_categories import change_layout_task_preset
+    try:return change_layout_task_preset(db,current_user,payload.old_name,payload.name)
+    except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
+
+
+@reports_router.delete('/layout-task-presets', dependencies=[Depends(require_permission('reports:read'))])
+def delete_report_layout_task_preset(name: str = Query(min_length=1,max_length=80), db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
+    from work_report_categories import change_layout_task_preset
+    try:return change_layout_task_preset(db,current_user,name)
+    except (ValueError,PermissionError) as exc:raise _http_error(exc) from exc
+
+
 @reports_router.post('/categories', dependencies=[Depends(require_permission('reports:read'))])
 def create_report_category(payload: ReportCategoryCreate, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
     try:

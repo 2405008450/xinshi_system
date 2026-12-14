@@ -46,6 +46,8 @@ export const createDailyReportCategory = data => api.post('/daily-reports/catego
 export const createDailyReportCategoryGroup = data => api.post('/daily-reports/category-groups',data)
 export const savePreferredReportTypes = types => api.put('/daily-reports/preferred-types', { types })
 export const createLayoutTaskPreset = name => api.post('/daily-reports/layout-task-presets',{parent:'__layout_tasks__',name})
+export const updateLayoutTaskPreset = (old_name,name) => api.put('/daily-reports/layout-task-presets',{old_name,name})
+export const deleteLayoutTaskPreset = name => api.delete('/daily-reports/layout-task-presets',{params:{name}})
 export const getReportAccessContext = () => api.get('/daily-reports/access-context')
 export const getReportAccessSettings = () => api.get('/daily-reports/access-settings')
 export const createReportAccessRule = data => api.post('/daily-reports/access-settings', data)

@@ -107,6 +107,7 @@ def category_catalog(db, user):
     groups={parent:list(names) for parent,names in PRESET_CATEGORIES.items()}
     inspector=inspect(db.connection())
     presets=list(LAYOUT_TASK_PRESETS)
+    custom_layout_presets=[]
     legacy_ready=inspector.has_table(WorkReportCategory.__tablename__)
     legacy_preferences=[]
     if legacy_ready:
@@ -123,6 +124,7 @@ def category_catalog(db, user):
             if row.scope == str(user.id) and row.parent == PREFERRED_TYPE_PARENT:
                 legacy_preferences.append(row.name)
             if row.parent==LAYOUT_PRESET_PARENT and row.name not in presets:presets.append(row.name)
+            if row.parent==LAYOUT_PRESET_PARENT and row.scope==str(user.id):custom_layout_presets.append(row.name)
             if row.parent in groups and row.parent!='开发工作' and not (row.parent=='管理工作' and row.name=='开发工作') and row.name not in groups[row.parent]:groups[row.parent].append(row.name)
     custom_ready=inspector.has_table(ReportCustomCategory.__tablename__)
     if custom_ready:
@@ -154,7 +156,7 @@ def category_catalog(db, user):
     allowed = catalog_type_values(groups)
     legacy_preferences = [value for value in legacy_preferences if value in allowed]
     common_types = preferences.paths if preferences is not None else legacy_preferences
-    return {'work_categories':groups,'preset_category_roots':list(DEFAULT_CATEGORIES),'common_types':common_types,'preferred_report_types':legacy_preferences,'can_audit_categories':audit_allowed(user),'layout_task_presets':presets,'can_add_project_category':can_add_project_category(db,user),'category_storage_ready':custom_ready,'tertiary_category_storage_ready':custom_ready}
+    return {'work_categories':groups,'preset_category_roots':list(DEFAULT_CATEGORIES),'common_types':common_types,'preferred_report_types':legacy_preferences,'can_audit_categories':audit_allowed(user),'layout_task_presets':presets,'layout_custom_task_presets':custom_layout_presets,'can_add_project_category':can_add_project_category(db,user),'category_storage_ready':custom_ready,'tertiary_category_storage_ready':custom_ready}
 
 
 def add_category(db,user,parent,name):
@@ -166,10 +168,14 @@ def add_category_group(db,user,name,content):
     raise ValueError('一级不能自定义，请从预设一级下拉选择，再新增二至四级分类')
 
 
-def add_layout_task_preset(db,user,name):
+def require_layout_task_access(db,user):
     from organization_service import department_condition
     from models import AppUser
-    if not db.query(AppUser.id).filter(AppUser.id==user.id,department_condition(db,['排版部'])).first():raise PermissionError('仅排版部人员可以添加排版固定任务')
+    if not db.query(AppUser.id).filter(AppUser.id==user.id,department_condition(db,['排版部'])).first():raise PermissionError('仅排版部人员可以管理排版固定任务')
+
+
+def add_layout_task_preset(db,user,name):
+    require_layout_task_access(db,user)
     name=name.strip()
     if not valid_category_name(name):raise ValueError('请填写有效的固定任务（最多80字）')
     catalog=category_catalog(db,user)
@@ -180,6 +186,27 @@ def add_layout_task_preset(db,user,name):
     except IntegrityError:
         db.rollback()
         if name not in category_catalog(db,user)['layout_task_presets']:raise
+    return category_catalog(db,user)
+
+
+def change_layout_task_preset(db,user,old_name,name=None):
+    """只修改个人选项库，不替换任何工作报告的已填写内容。name=None表示删除。"""
+    require_layout_task_access(db,user)
+    if not inspect(db.connection()).has_table(WorkReportCategory.__tablename__):raise ValueError('固定任务存储尚未初始化')
+    row=db.query(WorkReportCategory).filter_by(scope=str(user.id),parent=LAYOUT_PRESET_PARENT,name=old_name).with_for_update().first()
+    if not row:raise PermissionError('仅可修改或删除本人新增的固定任务选项')
+    if name is None:
+        db.delete(row)
+    else:
+        name=name.strip()
+        if not valid_category_name(name):raise ValueError('请填写有效的固定任务（最多80字）')
+        if name==row.name:return category_catalog(db,user)
+        if name in category_catalog(db,user)['layout_task_presets']:raise ValueError('该固定选项已存在，请使用其他名称')
+        row.name=name
+    try:db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError('选项已发生变化，请刷新后重试') from None
     return category_catalog(db,user)
 
 
