@@ -45,10 +45,11 @@ const props = defineProps({
   adapter: { type: Object, required: true },
   canEdit: { type: Boolean, default: false },
   title: { type: String, default: '栏目附件' },
+  extraExtensions: { type: Array, default: () => [] },
   entityLabel: { type: String, default: '栏目' }
 })
 const emit = defineEmits(['changed'])
-const extensions = ['.ai', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.pdf', '.txt', '.csv', '.jpg', '.jpeg', '.png', '.webp', '.zip', '.rar', '.7z']
+const extensions = ['.ai', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.pdf', '.txt', '.csv', '.jpg', '.jpeg', '.png', '.webp', '.zip', '.rar', '.7z', ...props.extraExtensions]
 const attachments = ref([])
 const queue = ref([])
 const loading = ref(false)

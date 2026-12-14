@@ -46,10 +46,13 @@
     <div class="chat-workspace__body">
       <nav v-if="maximized && !narrow" class="chat-workspace__rail" aria-label="沟通导航">
         <span class="chat-workspace__user-avatar" title="我的沟通">{{ chatAvatarText(currentUserName) }}</span>
-        <button v-if="developmentNotesAllowed && !chatHidden.isHidden('development-notes')" type="button" aria-label="开发笔记" title="开发笔记（仅赵震锋、黄运坚）" @click="developmentNotesVisible=true"><el-icon><EditPen /></el-icon><small>开发笔记</small></button>
-        <button v-if="!chatHidden.isHidden('attendance')" type="button" class="chat-workspace__attendance-button" title="排班与考勤" aria-label="排班与考勤" @click="attendanceVisible=true"><el-icon><Calendar /></el-icon><small>排班与考勤</small></button>
-        <div v-for="item in visiblePanes" :key="item.key" class="chat-workspace__rail-item">
-          <button type="button" class="chat-workspace__rail-btn" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.key === 'ai-translation-platform' ? '打开 AI 翻译平台（自动单点登录）' : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
+        <div v-for="item in railItems" :key="item.key" v-bind="chatHidden.dragProps(item.key)" class="chat-workspace__rail-item">
+          <button v-if="item.key === 'attendance' || item.key === 'development-notes'" type="button"
+            class="chat-workspace__rail-btn" :class="{'chat-workspace__attendance-button': item.key === 'attendance'}"
+            :aria-label="item.label" :title="item.label" @click="openHiddenChatItem(item)">
+            <el-icon><component :is="item.icon" /></el-icon><small>{{ item.label }}</small>
+          </button>
+          <button v-else type="button" class="chat-workspace__rail-btn" :title="item.key === 'messages' && mentionTotal ? `${mentionTotal} 条未读提及，点击查看` : item.key === 'ai-translation-platform' ? '打开 AI 翻译平台（自动单点登录）' : item.label" :aria-label="item.label" :aria-pressed="pane === item.key" :class="{ 'is-active': pane === item.key }" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">
             <el-badge :value="item.key === 'meetings' ? meetingAttentionCount : item.key === 'notifications' ? notificationBadgeTotal : messageBadgeTotal" :max="99" :hidden="item.key === 'meetings' ? !meetingAttentionCount : item.key === 'notifications' ? !notificationBadgeTotal : item.key !== 'messages' || !messageBadgeTotal" @click.stop="badgeClick(item.key)"><el-icon><component :is="item.icon" /></el-icon></el-badge><small><b v-if="item.key === 'notifications' && meetingAttentionCount" class="chat-meeting-notice">会</b><b v-if="item.key === 'messages' && mentionTotal" class="chat-mention-label">@</b>{{ item.shortLabel || item.label }}</small>
           </button>
           <button v-if="canOpenInNewTab(item.key)" type="button" class="chat-workspace__rail-newtab" :title="`在新标签页打开${item.label}`" :aria-label="`在新标签页打开${item.label}`" @click.stop="openPaneInNewTab(item.key)"><el-icon><TopRight /></el-icon></button>
@@ -444,14 +447,15 @@ const listView = computed(() => props.mobile && props.sidebarOpen && !summaryPan
 const chatView = computed(() => props.mobile && !props.sidebarOpen && !summaryPaneKeys.includes(pane.value))
 const mobileListTitle = computed(() => (pane.value === 'messages' && showMentions.value ? '@我' : panes.find(item => item.key === pane.value)?.label || '沟通'))
 // 手机端底部导航：常用入口直接显示，项目类与其余入口收进弹出菜单。
-const chatHidden=useHiddenNavigation('chat')
+const chatHidden = useHiddenNavigation('chat', () => chatNavigationItems.value)
 const allowedPanes=computed(()=>panes.filter(item=>item.key!=='technology-management'||technologyAllowed.value))
-const visiblePanes=computed(()=>allowedPanes.value.filter(item=>!chatHidden.isHidden(item.key)))
 const chatNavigationItems=computed(()=>[
-  ...allowedPanes.value.map(item=>({...item,badge:item.key==='messages'?messageBadgeTotal.value:item.key==='notifications'?notificationBadgeTotal.value:item.key==='meetings'?meetingAttentionCount.value:0})),
-  {key:'attendance',label:'排班与考勤',icon:Calendar},
   ...(developmentNotesAllowed.value?[{key:'development-notes',label:'开发笔记',icon:EditPen}]:[]),
+  {key:'attendance',label:'排班与考勤',icon:Calendar},
+  ...allowedPanes.value.map(item=>({...item,badge:item.key==='messages'?messageBadgeTotal.value:item.key==='notifications'?notificationBadgeTotal.value:item.key==='meetings'?meetingAttentionCount.value:0})),
 ])
+const railItems = computed(() => chatHidden.sorted(chatNavigationItems.value).filter(item => !chatHidden.isHidden(item.key)))
+const visiblePanes = computed(() => chatHidden.sorted(allowedPanes.value).filter(item => !chatHidden.isHidden(item.key)))
 function openHiddenChatItem(item){if(item.key==='attendance')attendanceVisible.value=true;else if(item.key==='development-notes')developmentNotesVisible.value=true;else if(props.mobile)mobileSelectPane(item.key);else selectPane(item.key)}
 const mobileProjectKeys = ['technology-management','annotation-projects', 'translation-projects', 'ai-translation-platform', 'interpretation-projects', 'recruitment-projects', 'consultations']
 const mobileTabs = computed(() => [

@@ -12,8 +12,14 @@
         <button type="button" class="navigation-hidden-open" :class="{'is-active':item.key===activeKey}" @click="select(item)"><el-icon v-if="item.icon"><component :is="item.icon" /></el-icon><span>{{item.label}}</span><b v-if="item.badge">{{item.badge>99?'99+':item.badge}}</b></button>
         <el-button text size="small" :aria-label="`恢复${item.label}`" @click="preferences.restore(item.key)">恢复</el-button>
       </div>
-      <details class="navigation-hidden-manage"><summary>管理导航 · 将按钮移入隐藏</summary>
-        <div v-for="item in visibleItems" :key="item.key" class="navigation-hidden-row"><span>{{item.label}}</span><el-button text size="small" :aria-label="`隐藏${item.label}`" @click="preferences.hide(item.key)">隐藏</el-button></div>
+      <details class="navigation-hidden-manage"><summary>管理导航 · 排序与隐藏</summary>
+        <p class="navigation-hidden-tip">可直接上下拖动导航图标，或使用下方按钮调整顺序。</p>
+        <el-button text size="small" @click="preferences.resetOrder()">恢复默认顺序</el-button>
+        <div v-for="(item, index) in visibleItems" :key="item.key" class="navigation-hidden-row">
+          <span>{{item.label}}</span>
+          <el-button text size="small" :disabled="!index" @click="preferences.move(item.key, visibleItems[index-1].key)">上移</el-button>
+          <el-button text size="small" :disabled="index === visibleItems.length-1" @click="preferences.move(item.key, visibleItems[index+1].key)">下移</el-button>
+          <el-button text size="small" :aria-label="`隐藏${item.label}`" @click="preferences.hide(item.key)">隐藏</el-button></div>
         <span v-if="!visibleItems.length" class="navigation-hidden-empty">所有入口均已收纳</span>
       </details>
       <el-button v-if="hiddenItems.length" text size="small" @click="preferences.restoreAll()">全部恢复</el-button>
@@ -27,7 +33,7 @@ const props=defineProps({items:{type:Array,required:true},preferences:{type:Obje
 const emit=defineEmits(['select'])
 const opened=ref(false)
 const hiddenItems=computed(()=>props.items.filter(item=>props.preferences.isHidden(item.key)))
-const visibleItems=computed(()=>props.items.filter(item=>!props.preferences.isHidden(item.key)))
+const visibleItems=computed(()=>props.preferences.sorted(props.items).filter(item=>!props.preferences.isHidden(item.key)))
 const badgeTotal=computed(()=>hiddenItems.value.reduce((sum,item)=>sum+(Number(item.badge)||0),0))
 function select(item){opened.value=false;emit('select',item)}
 </script>

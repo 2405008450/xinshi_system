@@ -13,6 +13,9 @@ from business_time import BUSINESS_TIMEZONE, business_iso
 from company_management_attachment_service import ALLOWED_EXTENSIONS, MAX_FILE_BYTES, MAX_FILES_PER_SECTION
 
 
+BID_EXTENSIONS = ALLOWED_EXTENSIONS | {'.odt', '.ods', '.odp', '.rtf', '.wps', '.et', '.dps', '.ofd', '.md', '.docm', '.xlsm', '.pptm', '.tif', '.tiff', '.gif', '.bmp', '.heic', '.heif', '.avif', '.psd', '.eps', '.cdr', '.indd', '.dwg', '.dxf', '.svg'}
+
+
 def upload_dir(module: str) -> Path:
     if module not in SUPPORTED_NOTICE_MODULES:
         raise HTTPException(404, "项目须知板块不存在")
@@ -63,7 +66,7 @@ async def save_attachment(db: Session, module: str, section_id: UUID, upload: Up
         if not original_name or len(original_name) > 255 or any(ord(c) < 32 for c in original_name):
             raise HTTPException(status_code=400, detail="附件文件名无效或超过255字符")
         extension = Path(original_name).suffix.lower()
-        if extension not in ALLOWED_EXTENSIONS:
+        if extension not in (BID_EXTENSIONS if module == "bids" else ALLOWED_EXTENSIONS):
             raise HTTPException(status_code=400, detail="不支持的附件格式")
         storage_name = uuid4().hex + extension
         destination = attachment_path(module, storage_name)

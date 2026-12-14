@@ -205,6 +205,12 @@ const routes = [
         meta: { title: '招聘项目管理', permissions: ['projects:read'] }
       },
       {
+        path: 'sales-management',
+        name: 'SalesManagement',
+        component: () => import('../views/SalesManagement.vue'),
+        meta: { title: '销售/营销管理', permissions: ['projects:read'] }
+      },
+      {
         path: 'other',
         name: 'OtherProjects',
         component: () => import('../views/project/OtherProjects.vue'),

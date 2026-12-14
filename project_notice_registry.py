@@ -1,9 +1,15 @@
 """须知共用行为，各业务独立选择栏目与附件表。"""
 PROJECT_NOTICE_MODULES = {'translation','interpretation','recruitment'}
-SUPPORTED_NOTICE_MODULES = PROJECT_NOTICE_MODULES | {'development', 'technical'}
+SUPPORTED_NOTICE_MODULES = PROJECT_NOTICE_MODULES | {'development', 'technical', 'sales', 'bids'}
 
 
 def notice_models(module):
+    if module == 'bids':
+        from sales_notice_models import BidMaterialSection, BidMaterialAttachment
+        return BidMaterialSection, BidMaterialAttachment
+    if module == 'sales':
+        from sales_notice_models import SalesNoticeSection, SalesNoticeAttachment
+        return SalesNoticeSection, SalesNoticeAttachment
     if module == 'technical':
         from technical_notice_models import TechnicalNoticeSection, TechnicalNoticeAttachment
         return TechnicalNoticeSection, TechnicalNoticeAttachment

@@ -3736,3 +3736,14 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - `technical_notice_attachment`：`id`、`section_id`、`original_name`、`storage_name`、`content_type`、`file_size`、`uploaded_by`、`uploaded_at`，附件上限20MB，存储目录按 `technical` 隔离。
 - API：`/project-notices/technical`；所有读取、搜索、正文编辑、栏目操作和附件接口均要求当前账号具备技术开发部门权限。与开拓须知 `development_notice_*` 及其他项目须知数据隔离。
 - 初始化：`tools/apply_technical_notices_migration.py`，可重复执行，只创建上述新表及必要约束；服务启动保持自动迁移关闭。
+
+### 销售/营销须知
+
+- `sales_notice_section` 保存三级栏目与富文本。字段为 `id`、`module`（固定为 sales）、`section_key`、`title`、`parent_id`、`sort_order`、`has_content`、`is_active`、`content_json`、`search_text`、`updated_by`、`updated_at`、`structure_updated_at`。
+- `sales_notice_attachment` 按栏目保存附件。字段为 `id`、`section_id`、`original_name`、`storage_name`、`content_type`、`file_size`、`uploaded_by`、`uploaded_at`。单个附件上限 20 MB，目录按 sales 隔离。
+- 通过 `tools/apply_sales_notices_migration.py` 显式建表。接口 `/project-notices/sales` 沿用项目读写权限及 UTC+8 时间规范。
+
+### 招投标资料
+
+- `bid_material_section` 字段与 `sales_notice_section` 相同，`module` 固定为 bids。顶层为类别，子层为招投标项目，分别用 `content_json` 保存说明。
+- `bid_material_attachment` 字段与 `sales_notice_attachment` 相同，`section_id` 关联类别或项目，每项最多 50 个文件，单个 20 MB。接口 `/project-notices/bids` 沿用项目权限，建表脚本为 `tools/apply_sales_notices_migration.py`。
