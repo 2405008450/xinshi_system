@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { computed, reactive, ref, watch, effectScope, nextTick } from 'vue'
+import { chatLoadDeadline } from '../src/utils/chatLoadDeadline.js'
 
 const querySource = readFileSync(new URL('../src/composables/useChatMentions.js', import.meta.url), 'utf8')
 const navSource = readFileSync(new URL('../src/composables/useProjectMentionNavigation.js', import.meta.url), 'utf8')
@@ -14,7 +15,7 @@ const message = (id, seq) => ({ ...project(id), messageId: `${id}-${seq}`, seque
 function harness(t, request, locate = async () => true) {
   const scope = effectScope(), cleanup = [], calls = [], cancelled = []
   const nav = scope.run(() => runInNewContext(`${source}\nuseProjectMentionNavigation(locate, key => cancelled.push(key))`, {
-    computed, nextTick, reactive, ref, watch, AbortController, locate, cancelled,
+    computed, nextTick, reactive, ref, watch, AbortController, locate, cancelled, chatLoadDeadline,
     chatRequest: async (path, options) => { calls.push(options); return request(options) },
     localStorage: { getItem: () => 'me' },
     onMounted: () => {}, onBeforeUnmount: fn => cleanup.push(fn),

@@ -1,12 +1,11 @@
 <template>
   <span class="exclude-customers" @mousedown.stop @click.stop>
-    <el-popover v-model:visible="visible" hide-selection-summary retain-on-selection trigger="click" placement="bottom-start" :width="460"
+    <WindowPopover v-model:visible="visible" title="排除客户（可多选）" :draft-filter="false" hide-selection-summary trigger="click" placement="bottom-start" :width="460"
       :popper-style="{maxWidth:'calc(100vw - 24px)'}" popper-class="finance-exclusion-popup" @show="begin">
       <template #reference>
         <el-button :type="selected.length?'primary':'default'" plain>排除客户{{selected.length?'（'+selected.length+'）':''}}</el-button>
       </template>
       <div class="exclude-content" data-auto-draft="off">
-        <strong>排除客户（可多选）</strong>
         <small>选母客户会同时排除其全部子客户。单选子客户不会影响其他客户。</small>
         <el-input v-model="keyword" clearable placeholder="搜索客户、子客户名称或编号" @input="queue" @keyup.enter.prevent="load">
           <template #append><el-button @click="load">查询</el-button></template>
@@ -31,12 +30,13 @@
           <el-button type="primary" :loading="applying" @click="apply">确定</el-button>
         </div>
       </div>
-    </el-popover>
+    </WindowPopover>
   </span>
 </template>
 <script setup>
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
+import WindowPopover from './WindowPopover.vue'
 const props=defineProps({modelValue:String,beforeChange:Function})
 const emit=defineEmits(['update:modelValue','change'])
 const selected=computed(()=>props.modelValue?.split(',').filter(Boolean)||[])
