@@ -2,7 +2,7 @@
   <el-config-provider :z-index="dialogZIndex+2">
   <DraggableFormDialog v-model="visible" :z-index="dialogZIndex" title="开发工作 · 搜索技术开发任务" width="min(960px, calc(100vw - 32px))" top="5vh" append-to-body class="report-development-picker">
     <div class="development-picker-search">
-      <el-input v-model="keyword" clearable placeholder="任务编号、名称、具体任务、安排人；支持空格分隔多个关键词" aria-label="搜索报告开发任务" @keyup.enter="query=keyword" />
+      <el-input v-model="keyword" clearable placeholder="任务编号、名称、具体任务、执行人、安排人；支持空格分隔多个关键词" aria-label="搜索报告开发任务" @keyup.enter="query=keyword" />
       <el-button @click="query=keyword">查询</el-button>
       <el-button @click="resetFilters">重置</el-button>
       <el-button @click="create">新增开发任务（自行填写）</el-button>
@@ -10,7 +10,7 @@
     <div class="development-picker-scope">
       <span class="development-picker-scope__text">
         <template v-if="!showAll">
-          默认仅显示安排人为本人的任务（当前 {{ filtered.length }} 条<template v-if="hiddenCount > 0">，已隐藏其他安排人 {{ hiddenCount }} 条</template>）
+          默认仅显示执行人为本人的任务（当前 {{ filtered.length }} 条<template v-if="hiddenCount > 0">，已隐藏其他执行人 {{ hiddenCount }} 条</template>）
         </template>
         <template v-else>
           当前已显示全部开发任务（共 {{ filtered.length }} 条）
@@ -19,18 +19,19 @@
       <el-button v-if="!showAll" link type="primary" @click="showAll = true">
         展开全部显示<template v-if="allMatched.length > 0">（共 {{ allMatched.length }} 条）</template>
       </el-button>
-      <el-button v-else link type="primary" @click="showAll = false">仅看安排人为本人的任务</el-button>
+      <el-button v-else link type="primary" @click="showAll = false">仅看执行人为本人的任务</el-button>
     </div>
     <el-alert v-if="error" :title="error" type="warning" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
     <el-table :data="filtered.slice((page-1)*listPageSize,page*listPageSize)" v-loading="loading" border>
-      <el-table-column prop="task_no" label="任务编号" min-width="170" />
-      <el-table-column prop="name" label="任务名称" min-width="200" />
-      <el-table-column prop="content" label="具体任务" min-width="220" show-overflow-tooltip />
-      <el-table-column prop="arranger_name" label="安排人" width="100" />
-      <el-table-column label="操作" width="85"><template #default="{row}"><el-button link type="primary" @click="select(row)">选定</el-button></template></el-table-column>
+      <el-table-column prop="task_no" label="任务编号" min-width="160" />
+      <el-table-column prop="name" label="任务名称" min-width="180" />
+      <el-table-column prop="content" label="具体任务" min-width="200" show-overflow-tooltip />
+      <el-table-column prop="executor_name" label="执行人" width="110" show-overflow-tooltip />
+      <el-table-column prop="arranger_name" label="安排人" width="95" />
+      <el-table-column label="操作" width="80"><template #default="{row}"><el-button link type="primary" @click="select(row)">选定</el-button></template></el-table-column>
       <template #empty>
         <div class="development-picker-empty">
-          <span>{{ !showAll && hiddenCount > 0 ? `暂无安排人为本人的匹配任务（已隐藏其他安排人 ${hiddenCount} 条）` : '暂无匹配的技术开发任务' }}</span>
+          <span>{{ !showAll && hiddenCount > 0 ? `暂无执行人为本人的匹配任务（已隐藏其他执行人 ${hiddenCount} 条）` : '暂无匹配的技术开发任务' }}</span>
           <el-button v-if="!showAll && hiddenCount > 0" type="primary" link @click="showAll = true">展开全部显示</el-button>
         </div>
       </template>
@@ -51,6 +52,7 @@ import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import {getDevelopmentTasks} from '@/api/technicalDevelopment'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 import {matchesSearchFields} from '@/utils/searchMatching'
+import {isCurrentUserDevelopmentExecutor} from '@/utils/workReportForm'
 const TechnicalDevelopment=defineAsyncComponent(()=>import('@/views/technology/TechnicalDevelopment.vue'))
 const props=defineProps({modelValue:Boolean,dialogZIndex:{type:Number,default:100040}})
 const emit=defineEmits(['update:modelValue','selected'])
@@ -65,10 +67,8 @@ function syncCurrentUser(){
   currentUserId.value=String(localStorage.getItem('user_id')||'').trim()
   currentUserName.value=String(localStorage.getItem('full_name')||localStorage.getItem('user_full_name')||localStorage.getItem('user_name')||'').trim()
 }
-function isMyArranged(row){
-  if(currentUserId.value)return row.arranger_id!=null&&String(row.arranger_id)===currentUserId.value
-  if(currentUserName.value)return String(row.arranger_name||'').trim()===currentUserName.value
-  return true
+function isMyExecuted(row){
+  return isCurrentUserDevelopmentExecutor(row,{userId:currentUserId.value,userName:currentUserName.value})
 }
 function resetFilters(){
   keyword.value=''
@@ -77,8 +77,8 @@ function resetFilters(){
   page.value=1
 }
 
-const allMatched=computed(()=>rows.value.filter(row=>matchesSearchFields([row.task_no,row.name,row.content,row.arranger_name,row.executor_name],query.value)))
-const myMatched=computed(()=>allMatched.value.filter(isMyArranged))
+const allMatched=computed(()=>rows.value.filter(row=>matchesSearchFields([row.task_no,row.name,row.content,row.arranger_name,row.executor_name,...(row.allocations||[]).map(item=>item?.executor_name)],query.value)))
+const myMatched=computed(()=>allMatched.value.filter(isMyExecuted))
 const filtered=computed(()=>showAll.value?allMatched.value:myMatched.value)
 const hiddenCount=computed(()=>Math.max(0,allMatched.value.length-myMatched.value.length))
 let timer,controller,sequence=0

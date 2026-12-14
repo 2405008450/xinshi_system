@@ -94,6 +94,21 @@ export function shouldConfirmDevelopmentContentOverwrite(currentContent, incomin
   const incoming = String(incomingContent || '').trim()
   return Boolean(current && incoming && current !== incoming)
 }
+export function isCurrentUserDevelopmentExecutor(row, { userId = '', userName = '' } = {}) {
+  const normalizedId = String(userId || '').trim()
+  const normalizedName = String(userName || '').trim()
+  if (normalizedId) {
+    if (row?.executor_id != null && String(row.executor_id) === normalizedId) return true
+    if (Array.isArray(row?.executor_ids) && row.executor_ids.some(id => id != null && String(id) === normalizedId)) return true
+    if (Array.isArray(row?.allocations) && row.allocations.some(item => item?.executor_id != null && String(item.executor_id) === normalizedId)) return true
+    return false
+  }
+  if (normalizedName) {
+    if (Array.isArray(row?.allocations) && row.allocations.some(item => String(item?.executor_name || '').trim() === normalizedName)) return true
+    return String(row?.executor_name || '').split(/[、,，/]+/).map(item => item.trim()).filter(Boolean).includes(normalizedName)
+  }
+  return true
+}
 export function appendReportRows(rows,count=1) {const n=Number(count);if(!Number.isInteger(n)||n<1||n>100)throw new Error('新增行数须为1至100的整数');rows.push(...Array.from({length:n},newReportRow))}
 export function blockReportImages(event) {
   const data=event.clipboardData||event.dataTransfer

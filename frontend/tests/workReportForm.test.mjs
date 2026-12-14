@@ -4,7 +4,7 @@ import {durationOptions,durationLabel,normalizeReportRow,rowTypes,updateRowTypes
 import {layoutTaskContent,layoutTaskExtra} from '../src/utils/layoutReportTasks.js'
 import {mergeAnnotationOperationRows} from '../src/utils/workReportForm.js'
 import {isEmptyReportRow,newReportRow} from '../src/utils/workReportForm.js'
-import {applyReportProject,reportClientName,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite} from '../src/utils/workReportForm.js'
+import {applyReportProject,reportClientName,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite,isCurrentUserDevelopmentExecutor} from '../src/utils/workReportForm.js'
 import {appendChildRows,syncReportChildren} from '../src/utils/workReportHierarchy.js'
 
 test('选择项目同步客户名，子行继承，换项目清除旧客户，旧记录兼容简称',()=>{
@@ -178,4 +178,14 @@ test('切换至开发工作关联任务时，已有具体任务仅在新内容�
  assert.equal(shouldConfirmDevelopmentContentOverwrite('我已填写的具体任务',''),false)
  assert.equal(shouldConfirmDevelopmentContentOverwrite('我已填写的具体任务','我已填写的具体任务'),false)
  assert.equal(shouldConfirmDevelopmentContentOverwrite('我已填写的具体任务','开发任务自带内容'),true)
+})
+
+test('开发任务默认过滤按执行人为本人匹配，支持单执行人与多执行人，不按安排人误匹配',()=>{
+ const me={userId:'u-me',userName:'张三'}
+ assert.equal(isCurrentUserDevelopmentExecutor({arranger_id:'u-me',arranger_name:'张三',executor_id:'u-other',executor_name:'李四'},me),false)
+ assert.equal(isCurrentUserDevelopmentExecutor({arranger_id:'u-other',arranger_name:'李四',executor_id:'u-me',executor_name:'张三'},me),true)
+ assert.equal(isCurrentUserDevelopmentExecutor({arranger_id:'u-other',executor_id:'u-other',executor_ids:['u-other','u-me']},me),true)
+ assert.equal(isCurrentUserDevelopmentExecutor({arranger_id:'u-other',executor_id:'u-other',allocations:[{executor_id:'u-other',executor_name:'李四'},{executor_id:'u-me',executor_name:'张三'}]},me),true)
+ assert.equal(isCurrentUserDevelopmentExecutor({executor_name:'李四、张三'},{userId:'',userName:'张三'}),true)
+ assert.equal(isCurrentUserDevelopmentExecutor({executor_name:'李四、王五'},{userId:'',userName:'张三'}),false)
 })
