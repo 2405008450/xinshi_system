@@ -10,7 +10,7 @@ function startup(start){
  const initializing={value:false},error={value:''};let searches=0,groups=0,timers=0
  const functions=source.slice(source.indexOf('function retryLoad()'),source.indexOf('onMounted(async () =>'))
  const api=runInNewContext(`let initialized=false,startupPending,startupController,syncTimer,disposed=false;${functions};({retryLoad,initializeConversation})`,{
-  initializing,error,props:{projectId:'demo'},isDirect:{value:false},AbortController,
+  initializing,error,catchUpUnread:false,props:{projectId:'demo'},isDirect:{value:false},AbortController,
   annotationChatRequest:start,chatLoadDeadline:(task,c)=>chatLoadDeadline(task,c,10),
   loadGroup:async()=>{groups++},search:async()=>{searches++},resolveReady(){},detail:e=>e.message,
   locate:async()=>{},sync(){},scheduleRead(){},setInterval(){timers++;return 1},
@@ -40,4 +40,30 @@ test('宽屏小窗六列瘦长，两个副本不再横向撑满屏幕',()=>{
  assert.equal(two.columns,2);assert.equal(two.maxWidth,420)
  const narrow=chatTileLayout(6,'small',1280,720)
  assert.equal(narrow.columns,3);assert.equal(narrow.rows,2)
+})
+
+test('打开会话优先定位首条未读，无未读才滚到底部，指定目标不抢定位', async () => {
+  const body = source.slice(source.indexOf('async function search('), source.indexOf('async function loadEarlier('))
+  for (const [boundary, scrollToBottom, expected] of [['b', true, 'b'], [null, true, 'bottom'], [null, false, '']]) {
+    const ref = value => ({value})
+    let position = '', params
+    const unreadBoundary = ref(null), error = ref('')
+    const search = runInNewContext(body + ';search', {
+      initialized:false, disposed:false, generation:0, searchController:null, searchTimer:null,
+      clearTimeout, AbortController, props:{projectId:'room'}, messageFreshness:{begin:()=>()=>{}},
+      loading:ref(false), viewingHistory:ref(false), timelineReady:ref(false), hasEarlier:ref(false),
+      messages:ref([]), visibleMessages:new Map(), unreadBoundary, error, detail:e=>e.message,
+      chatLoadDeadline:fn=>fn(), request:async (_id, _path, options)=>{
+        params=options.params
+        return {items:[{id:'a',sequenceNo:1},{id:'b',sequenceNo:2}],firstUnreadId:boundary}
+      },
+      autoScroll:{pause(){}}, loadOutboxMessages:()=>[], outboxScope:()=>null, merge(){},
+      nextTick:async()=>{}, positionUnread:()=>{position=unreadBoundary.value},
+      bottom:async()=>{position='bottom'},
+    })
+    await search({scrollToBottom})
+    assert.equal(error.value,'')
+    assert.equal(Boolean(params.open_unread),scrollToBottom)
+    assert.equal(position,expected)
+  }
 })

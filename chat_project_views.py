@@ -82,13 +82,40 @@ def work_report_context(db, user, kind, conversation_id):
                              order_no=project.order_no,client_name=getattr(client,'client_name','') or getattr(client,'client_short_name','') or '') if project else None)
 
 
-def owned_discussion_ids(db, user, room_ids):
+def status_values(kind, selected):
+    """兼容项目列表中仍在使用的历史状态值。"""
+    aliases = {
+        'translation': {
+            'pending': 'pending_confirmation', 'in_progress': 'confirmed',
+            'completed': 'sent_to_client', 'terminated': 'cancelled',
+            '已安排': 'arranged', '初步咨询': 'initial_consultation', '简单需求': 'simple_requirement',
+            '原文件+简单需求': 'source_file_simple_requirement', '待确认': 'pending_confirmation',
+            '已确认': 'confirmed', '已发客户': 'sent_to_client', '反馈后发客户': 'feedback_sent_to_client',
+            '已暂停': 'paused', '已取消': 'cancelled',
+        },
+        'annotation': {'pending_confirmation': 'initial_consultation', 'trial': 'trial_in_progress',
+                       'in_progress': 'project_in_progress'},
+    }
+    values = set(selected)
+    values.update(old for old, current in aliases.get(kind, {}).items() if current in selected)
+    if '__unset' in values:
+        values.add('')
+    return values
+
+
+def owned_discussion_ids(db, user, room_ids, statuses, modules):
     sources = discussion_sources(db, room_ids)
     owned = set()
     for kind, model in MODELS.items():
         ids = {pid for source_kind, pid in sources.values() if source_kind == kind}
-        if ids:
-            owned.update((kind, pid) for pid, in db.query(model.id).filter(model.id.in_(ids), mine_condition(db, kind, model, user)))
+        if not ids:
+            continue
+        selected = statuses.get(kind)
+        rows = db.query(model.id, model.project_status).filter(model.id.in_(ids), mine_condition(db, kind, model, user))
+        for pid, status in rows:
+            modules.add(kind)
+            if not selected or (status or '').strip().lower() in selected:
+                owned.add((kind, pid))
     return {room_id for room_id, source in sources.items() if source in owned}
 
 

@@ -15,7 +15,7 @@ test('跨端提示按 HTTP 确认的游标补拉，即使已先收到一条更�
     ({ sync, cursor: () => syncedSequence })
   `, {
     props: { projectId: 'room', active: true }, initialized: true, disposed: false, generation: 0,
-    loading: { value: false }, viewingHistory: { value: false }, atBottom: () => true,
+    messageScroller: {isLocating: () => false}, loading: { value: false }, viewingHistory: { value: false }, atBottom: () => true,
     messageFreshness: { begin: () => () => {} }, canRefresh: () => true,
     error: { value: '' }, messages, pendingNew: { value: 0 }, bottom: async () => {},
     merge: incoming => {

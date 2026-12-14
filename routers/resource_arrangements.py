@@ -14,6 +14,7 @@ from resource_arrangement_service import (
     project_detail, read_arrangement, save_arrangement,
     list_arrangement_requests, arrangement_request_detail, assign_request, arrangement_history,
 )
+from resource_arrangement_notifications import dispatch_arrangement_notifications
 
 router = APIRouter()
 write = Depends(get_current_user)
@@ -39,6 +40,7 @@ def assign_request_date(request_id: UUID, work_date: date, payload: RequestArran
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, '这一天刚刚被其他人保存，请重新加载后重试') from exc
+    dispatch_arrangement_notifications(db)
     return read_arrangement(db, user, work_date, day)
 
 
@@ -78,6 +80,7 @@ def save_day(work_date: date, payload: ArrangementWrite, db: Session = Depends(g
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, '这一天刚刚被其他人保存，请重新加载后重试') from exc
+    dispatch_arrangement_notifications(db)
     return read_arrangement(db, user, work_date, row)
 
 

@@ -1950,6 +1950,7 @@ class ProjectChatMessageResponse(BaseModel):
 
 
 class ProjectChatMessageQueryResponse(BaseModel):
+    first_unread_id: UUID | None = None
     items: list[ProjectChatMessageResponse] = Field(default_factory=list)
     total: int = 0
     enabled: bool = False

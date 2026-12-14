@@ -3088,8 +3088,8 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 - 会议报告每人仍仅追加一条，关联多项目时 display_metadata.linked_projects 保存完整快照，order_no、selected_project_name、client_name 按同一项目顺序逐行展示；task_name 兼容现有255字上限，完整名称保留在 selected_project_name。未关联项目时 selected_project_name 使用会议主题，不用开发任务名称；会议耗时不随项目数量重复计算，已确认会议不重新生成历史报告。
 - meeting_arrangement.agendas JSON：多项议程的content、same_people、user_ids快照；实际确认actual_start_at/actual_end_at TIMESTAMPTZ、actual_user_ids JSON、confirmed_at TIMESTAMPTZ，单次原子写入报告，重复确认不重新插入。报告项source_type=manual，可删除；来源metadata.source=meeting。
 - association.actual_agenda_allocations复用JSON保存逐议程agenda_index、user_ids、统一minutes及个人user_minutes。实际人员自动包含召开人，每人须有议程且合计不超过实际时长；每人一条报告，duration_minutes为个人议程分钟数之和，display_metadata.meeting_agenda_minutes保留议程内容及分钟数。旧客户端不传分配时兼容原有整场时长。无需表结构迁移。
-- meeting_arrangement.record_content TEXT（最多30000字）、record_version INTEGER 并发版本：支持纯记录，或同事务创建多人任务。
-- meeting_action_task：id UUID主键；client_id UUID请求键；meeting_id/assignee_id/arranger_id UUID外键；category project/non_project；content TEXT；project JSON项目身份快照；due_at/assigned_at/completed_at TIMESTAMPTZ；status pending/in_progress/completed；revision INTEGER。client_id+assignee_id唯一，会议和执行人索引。每人独立任务、仅本人修改状态；召开人读取本会议任务。
+- meeting_arrangement.record_content TEXT（最多30000字）、record_version INTEGER 并发版本：支持纯记录，或同事务创建多人任务。召开人及受邀人可填写。association.record_history 按版本追加 version、editor_id、editor_name、saved_at（UTC+8 ISO）、content_changed、task_count（新增任务人次），仅会议详情返回，不回填旧版本。
+- meeting_action_task：id UUID主键；client_id UUID请求键；meeting_id/assignee_id/arranger_id UUID外键；category project/non_project；content TEXT；project JSON项目身份快照；due_at/assigned_at/completed_at TIMESTAMPTZ；status pending/in_progress/completed；revision INTEGER。client_id+assignee_id唯一，会议和执行人索引。每人独立任务、仅本人修改状态；召开人读取本会议全部任务，受邀人读取本人安排或执行的任务。
 - 工作报告分类目录改为共享展示所有用户已保存的分类和二级内容；不公开创建人的报告正文，不共享个人排版固定任务，项目分类新增仍仅超级管理员。无需修改既有表结构或历史行。
 
 - 会议编号：接口 meeting_no，格式 MT-YYMMDD-NNN，按 UTC+8 创建日每日递增（超过999继续扩展位数）；新建时事务级日期锁分配并保存于 meeting_arrangement.association.meeting_no。既有记录按创建日与 number 顺序只读计算兼容编号，不修改历史数据。列表支持所有召开人的日/周/月/年范围，按会议时间与范围重叠筛选；详细回执、任务记录及写操作继续校验原有参与权限。无新增表或字段迁移。
@@ -3728,3 +3728,11 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 | batches | JSON | 依次记录生成批次、操作者、带 +08:00 的时间、子单 ID 和页码、拆前后计量、原名称、计价恢复记录及变更校验值 |
 
 同一页在有效批次中只能分配一次。撤销按批次倒序执行，最后一批撤销后移除对应拆页记录。业务订单仍使用原工作量表、单价表及流程表。原文件剩余部分与拆页子单分别计价，向上汇总时各计一次。
+
+
+### 开发须知（2026-12-14）
+
+- `technical_notice_section`：开发须知独立栏目表，`module` 固定 `technical`；`id`、`section_key`、`title`、`parent_id`、`sort_order`、`has_content`、`is_active`、`content_json`、`search_text`、`updated_by`、`updated_at`、`structure_updated_at`。三级栏目、富文本、内容与结构版本控制沿用其他须知；展示时间统一 UTC+8。
+- `technical_notice_attachment`：`id`、`section_id`、`original_name`、`storage_name`、`content_type`、`file_size`、`uploaded_by`、`uploaded_at`，附件上限20MB，存储目录按 `technical` 隔离。
+- API：`/project-notices/technical`；所有读取、搜索、正文编辑、栏目操作和附件接口均要求当前账号具备技术开发部门权限。与开拓须知 `development_notice_*` 及其他项目须知数据隔离。
+- 初始化：`tools/apply_technical_notices_migration.py`，可重复执行，只创建上述新表及必要约束；服务启动保持自动迁移关闭。

@@ -17,6 +17,18 @@ function setup(){
  return {model,root,instance,touch,items:()=>api.windowUnsavedItems(root)}
 }
 test('loading and automatic filling are not unsaved edits',()=>{const f=setup();f.model.name='loaded';f.model.remarks='auto';assert.equal(f.items().length,0)})
+
+test('meeting receipt without record id clears dirty marks only after explicit save acknowledgement',()=>{
+ const f=setup();delete f.model.id
+ f.touch('name');f.model.name='declined';f.touch('remarks');f.model.remarks='无需'
+ assert.equal(f.items().length,2)
+ // 回执编辑模型没有id，通用接口拦截器不能推断这个模型已保存。
+ const captured=api.captureUnsavedSave({method:'put',url:'/meetings/meeting-id/receipt',data:{response:'declined',reason:'无需'}})
+ api.completeUnsavedSave(captured,{my_response:'declined',my_reason:'无需'})
+ assert.equal(f.items().length,2)
+ api.acknowledgeUnsavedModel(f.model);assert.equal(f.items().length,0)
+ f.touch('remarks');f.model.remarks='新的说明';assert.equal(f.items().length,1)
+})
 test('editing then reverting uses the loaded value as baseline',()=>{const f=setup();f.model.name='loaded';f.touch('name');f.model.name='edited';assert.equal(f.items().length,1);f.model.name='loaded';assert.equal(f.items().length,0)})
 test('null and empty text do not produce false edits',()=>{const f=setup();f.touch('remarks');f.model.remarks='';assert.equal(f.items().length,0)})
 test('managed forms count restored draft and nested fields from their opening baseline',()=>{

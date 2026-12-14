@@ -56,12 +56,13 @@ defineExpose({ blur: () => autocompleteRef.value?.blur?.() })
 <style scoped>
 .is-copyable-title { user-select: text; cursor: text; }
 .has-tools > .dialog-field-search-header__heading { flex: 1; min-width: 0; }
-.has-tools > .dialog-field-search-header__extra { flex: none; display: inline-flex; align-items: center; gap: 8px; }
+.has-tools > .dialog-field-search-header__extra { flex: none; display: inline-flex; flex-wrap: wrap; min-width: 0; max-width: 100%; align-items: center; gap: 8px; }
 .has-tools .dialog-field-search-header__title { overflow: hidden; text-overflow: ellipsis; }
 .dialog-field-search-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   min-width: 0;
   gap: 16px;
   padding-right: 36px;
@@ -71,7 +72,8 @@ defineExpose({ blur: () => autocompleteRef.value?.blur?.() })
   flex: 0 0 auto;
   flex-wrap: wrap;
   flex-direction: column;
-  min-width: max-content;
+  min-width: 0;
+  max-width: 100%;
   gap: 3px;
 }
 .dialog-field-search-header__subtitle{flex-basis:100%}
@@ -81,7 +83,8 @@ defineExpose({ blur: () => autocompleteRef.value?.blur?.() })
   font-size: var(--el-dialog-title-font-size);
   font-weight: 600;
   line-height: var(--el-dialog-font-line-height);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .dialog-field-search-header__subtitle {
   color: var(--el-text-color-secondary);
@@ -92,7 +95,7 @@ defineExpose({ blur: () => autocompleteRef.value?.blur?.() })
 .dialog-field-search-header__search {
   flex: 0 1 340px;
   width: 340px;
-  min-width: 220px;
+  min-width: min(220px, 100%);
   max-width: 100%;
 }
 .dialog-field-search-header__search :deep(.project-field-search) { width: 100%; }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {folderDateStamp,projectDateFolders,projectMonthFolders,projectMonthFolderId,normalizeFolderDays,projectFolderModules} from '../src/utils/chatFolderPreferences.js'
+import {hiddenGroupScope,folderDateStamp,projectDateFolders,projectMonthFolders,projectMonthFolderId,normalizeFolderDays,projectFolderModules} from '../src/utils/chatFolderPreferences.js'
 const folder=name=>({id:name,name})
 test('日期识别排除会话、非日期与无效日历日期',()=>{
  assert.equal(folderDateStamp(folder('261202')),Date.UTC(2026,11,2))
@@ -49,4 +49,23 @@ test('跨年月份倒序、同日目录不拆开、会话和非法日期保持�
  assert.equal(result.other.length,2)
  assert.notEqual(projectMonthFolderId('translation','202612'),projectMonthFolderId('annotation','202612'))
  assert.deepEqual(projectMonthFolders([],30).months,[])
+})
+
+test('隐藏根分组覆盖下级目录、项目来源、关联分类和自定义群聊，私聊不参与', () => {
+  const root = 'dcb1f917-6000-4000-8000-000000000002'
+  const child = 'dcb1f917-6000-4000-8000-000000000123'
+  const nodes = [{ id: root, ruleKey: 'annotation' }, { id: 'date:123', parentKey: root },
+    { id: child, parentKey: 'date:123' }, { id: 'other', ruleKey: 'translation' }]
+  const scope = hiddenGroupScope(nodes, [root, 'personal:root'], ['discussion:b', 'direct:c'])
+  assert.deepEqual(scope.params, { hiddenFolders: [root, child], hiddenSessions: ['discussion:b'] })
+  assert.equal(scope.hides({ projectType:'annotation' }),true)
+  assert.equal(scope.hides({ projectType:'translation', categoryIds:[child] }),true)
+  assert.equal(scope.hides({ projectType:'discussion', projectModule:'annotation' }),true)
+  assert.equal(scope.hides({ projectType:'discussion', projectId:child }),true)
+  assert.equal(scope.hides({ projectType:'discussion', key:'discussion:b' }),true)
+  assert.equal(scope.hides({ projectType:'direct', key:'direct:c', categoryIds:[child] }),false)
+  assert.equal(scope.hides({ projectType:'translation' }),false)
+  const off = hiddenGroupScope(nodes, [], ['discussion:b'])
+  assert.equal(off.params,null)
+  assert.equal(off.hides({ projectType:'annotation' }),false)
 })

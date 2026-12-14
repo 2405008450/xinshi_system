@@ -42,8 +42,8 @@ def group(project_id: UUID, db: Session = Depends(get_db), user: AppUser = Depen
 def timeline(project_id: UUID, before: int | None = None, after: int | None = None, around: UUID | None = None,
     limit: int = Query(30, ge=1, le=100), keyword: str = '', sender_user_id: UUID | None = None,
     favorites_only: bool = False, date_from: str | None = None, date_to: str | None = None,
-    db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
-    return chat_timeline(service, project_id, before, after, around, limit, keyword, sender_user_id, favorites_only, date_from, date_to, db, user)
+    db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), open_unread: bool = False):
+    return chat_timeline(service, project_id, before, after, around, limit, keyword, sender_user_id, favorites_only, date_from, date_to, db, user, unread_kind='direct' if open_unread else None)
 
 
 @router.post('/{project_id}/messages', status_code=201)

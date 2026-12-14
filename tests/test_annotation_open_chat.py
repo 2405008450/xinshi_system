@@ -139,10 +139,16 @@ def test_unread_cursor_and_pagination(environment):
     follow(projects[0].id, FollowRequest(following=True), db, users[1])
     messages = [send(db, projects[0], users[0]) for _ in range(3)]
     assert unread(db, users[1])['total'] == 3
+    opened = timeline(projects[0].id, limit=1, db=db, user=users[1], open_unread=True)
+    assert opened['first_unread_id'] == str(messages[0].id) and opened['has_newer']
     read(projects[0].id, ReadRequest(message_id=messages[1].id), db, users[1])
     read(projects[0].id, ReadRequest(message_id=messages[0].id), db, users[1])
     assert unread(db, users[1])['total'] == 1
+    opened = timeline(projects[0].id, limit=2, db=db, user=users[1], open_unread=True)
+    assert opened['first_unread_id'] == str(messages[2].id)
+    assert opened['items'][0]['id'] == messages[1].id
     recall_message(db, projects[0].id, messages[2].id, users[0])
+    assert 'first_unread_id' not in timeline(projects[0].id, limit=2, db=db, user=users[1], open_unread=True)
     assert unread(db, users[1])['total'] == 0
     first = timeline(projects[0].id, limit=2, db=db, user=users[1])
     send(db, projects[0], users[0])

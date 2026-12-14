@@ -118,14 +118,14 @@
             <el-button text size="small" :type="sessionScope === 'mine' ? 'primary' : ''" :aria-pressed="sessionScope === 'mine'" @click="setSessionScope('mine')">我的项目</el-button>
             <el-button text size="small" :type="sessionScope === 'closed' ? 'primary' : ''" :aria-pressed="sessionScope === 'closed'" :title="`最近关闭（${recentInFolder.length}）`" @click="setSessionScope('closed')">最近关闭</el-button>
           </div>
-          <p v-if="annotationMode==='group' && sessionScope==='recent' && searchMode==='sessions' && !appliedKeyword" class="chat-recent-session-count" role="status">近期群聊 · {{visibleSessions.length}} 个会话</p>
-          <div v-if="annotationMode==='direct'" class="chat-direct-list-heading">私聊 · {{visibleSessions.length}} 个</div>
+          <div v-if="annotationMode==='group' && sessionScope==='recent' && searchMode==='sessions'" class="chat-recent-session-count tag-count-row"><span role="status">近期群聊 · {{visibleSessions.length}} 个会话</span><ChatSessionTagFilter v-model="selectedTags" /></div>
+          <div v-if="annotationMode==='direct'" class="chat-direct-list-heading tag-count-row">私聊 · {{visibleSessions.length}} 个<ChatSessionTagFilter v-model="selectedTags" /></div>
           <p v-if="error" class="chat-workspace__error" role="alert">{{ error }} <el-button link @click="emit('retry')">重试</el-button></p>
           <div ref="sessionList" class="chat-workspace__list" @contextmenu="annotationMentionView && mentionSortMenu?.open($event)" @keydown.shift.f10="annotationMentionView && mentionSortMenu?.open($event)">
-            <ChatSessionHistory v-if="annotationMode!=='direct' && !privateFolder && (['all','mine'].includes(sessionScope) || appliedKeyword) && searchMode === 'sessions' && !annotationMentionView && !showMentions" :mine="sessionScope === 'mine'" :preferences-revision="directoryPreferencesRevision" :keyword="appliedKeyword" :revision="searchRevision" :active="active && pane === 'messages'" :sessions="sessions" :active-key="activeKey" @open="emit('open', $event)" @select="emit('select', $event)" @locate="locateSessionInFolders" @menu="({ event, session }) => openSessionMenu(event, session)" /><ChatMessageSearchResults v-else-if="searchMode === 'messages'" :keyword="appliedKeyword" :revision="searchRevision" @locate="emit('locate-mention', $event)" /><ChatMentionInbox v-else-if="showMentions" :keyword="appliedKeyword" :filters="mentionFilters" :active="pane === 'messages'" @total="filteredMentionTotal = $event" @locate="emit('locate-mention', $event)" />
+            <ChatSessionHistory v-if="annotationMode!=='direct' && !privateFolder && ['all','mine'].includes(sessionScope) && searchMode === 'sessions' && !annotationMentionView && !showMentions" :mine="sessionScope === 'mine'" :hidden-groups="sessionScope === 'all' ? hiddenGroups.params : null" :preferences-revision="directoryPreferencesRevision" :keyword="appliedKeyword" :revision="searchRevision" :active="active && pane === 'messages'" :sessions="sessions" :active-key="activeKey" @open="emit('open', $event)" @select="emit('select', $event)" @locate="locateSessionInFolders" @menu="({ event, session }) => openSessionMenu(event, session)" /><ChatMessageSearchResults v-else-if="searchMode === 'messages'" :keyword="appliedKeyword" :revision="searchRevision" @locate="emit('locate-mention', $event)" /><ChatMentionInbox v-else-if="showMentions" :keyword="appliedKeyword" :filters="mentionFilters" :active="pane === 'messages'" @total="filteredMentionTotal = $event" @locate="emit('locate-mention', $event)" />
             <section v-else-if="sessionScope === 'favorites'" class="chat-inline-scope" aria-label="收藏夹">
-              <p class="chat-inline-scope__status" role="status">收藏夹 · {{ favoriteSessions.length }} 个会话</p>
-              <el-empty v-if="!favoriteSessions.length" description="在会话列表右键或点击 ⋯ 选择“收藏”，即可把常用群聊保存到这里" :image-size="48" />
+              <div class="chat-inline-scope__status tag-count-row"><span role="status">收藏夹 · {{ favoriteSessions.length }} 个会话</span><ChatSessionTagFilter v-model="selectedTags" /></div>
+              <el-empty v-if="!favoriteSessions.length" :description="appliedKeyword || selectedTags.length ? '没有符合条件的收藏会话' : '在会话列表右键或点击 ⋯ 选择“收藏”，即可把常用群聊保存到这里'" :image-size="48" />
               <div v-for="session in pagedFavoriteSessions" :key="session.key" :data-session-key="session.key" class="chat-workspace__session" :class="{ 'is-active': session.opened && session.key === activeKey, 'is-pinned': session.pinned, 'has-unread-mention': !!session.mentionUnread }" role="button" tabindex="0" :title="[session.title, session.subtitle, session.projectType !== 'direct' && Number.isFinite(session.memberCount) ? `${session.memberCount}人` : ''].filter(Boolean).join(' · ')" @click="emit(session.opened ? 'select' : 'open', session)" @contextmenu="handleSessionContextMenu($event, session)" @keydown.shift.f10="handleSessionContextMenu($event, session)" @keydown.enter.self="emit(session.opened ? 'select' : 'open', session)" @keydown.space.self.prevent="emit(session.opened ? 'select' : 'open', session)">
                 <span class="chat-workspace__session-left"><span class="chat-workspace__avatar" :class="[`chat-workspace__avatar--${session.projectType}`,{'is-urgent-notice':isUrgentProjectNotice(session)}]" aria-hidden="true">{{ isUrgentProjectNotice(session) ? '急' : chatAvatarText(session.title || session.subtitle || '会') }}</span></span>
                 <span class="chat-workspace__session-main">
@@ -134,6 +134,7 @@
                     <ChatOrderIdentity :order-no="session.subtitle" :project-type="session.projectType" />
                     <span v-if="session.projectType !== 'direct' && Number.isFinite(session.memberCount)" class="chat-session-member-inline" :aria-label="`当前会话 ${session.memberCount} 人`">{{ typeLabel(session.projectType) }} · {{ session.memberCount }}人</span>
                   </span>
+                  <ChatSessionTags :session-key="session.key" />
                   <span class="chat-workspace__preview-row"><b v-if="personalUnread(session)" class="chat-mention-label chat-session-mention">[@我]</b><b v-if="session.mentionAllUnread" class="chat-mention-broadcast chat-session-mention">[@所有人]</b><small class="chat-session-preview"><mark v-if="!session.mentionUnread && session.lastMessage?.mentionsMe" class="chat-mention-preview" :class="{ 'chat-mention-broadcast': session.lastMessage.mentionAll }">{{ session.lastMessage.mentionAll ? '[@所有人]' : '[@我]' }}</mark><span v-if="session.lastMessage && isUrgentPreview(session.lastMessage.preview)" class="chat-preview-urgent">急</span>{{ session.lastMessage ? `${session.lastMessage.senderName}：${cleanPreviewText(session.lastMessage.preview)}` : session.projectType === 'discussion' && session.storageReady !== true ? '讨论暂未启用' : '暂无消息' }}</small><ChatDirectUnreadBadge v-if="session.projectType==='direct'" :session="session"/><span v-else-if="session.mentionUnread" class="chat-session-unread" :aria-label="`${session.mentionUnread} 条未读提及`" title="未读提及">{{ session.mentionUnread > 99 ? '99+' : session.mentionUnread }}</span><span v-if="session.projectType!=='direct' && sessionUnreadSignal(session).ordinary" class="chat-session-unread-dot" :class="{ 'is-manual': session.manualUnread }" role="status" :aria-label="session.manualUnread ? '已标为未读' : '有普通未读消息'" :title="session.manualUnread ? '已标为未读' : '有普通未读消息'" /></span>
                 </span>
                 <el-icon v-if="session.pinned" title="已置顶" class="chat-session-pin"><Top /></el-icon>
@@ -146,12 +147,12 @@
             <section v-else-if="sessionScope === 'closed'" class="chat-inline-scope chat-recent-closed--inline" aria-label="最近关闭的会话">
               <div class="chat-recent-closed__tools">
                 <span>最近关闭 · {{ recentInFolder.length }} 个</span>
-                <div class="chat-recent-closed__tool-actions">
+                <div v-if="!appliedKeyword" class="chat-recent-closed__tool-actions">
                   <el-button link type="primary" :disabled="!recentClosed.length" @click="restoreAllRecent">恢复全部</el-button>
                   <el-button link type="danger" :disabled="!recentClosed.length" @click="clearRecentHistory">清空</el-button>
                 </div>
               </div>
-              <el-empty v-if="!recentInFolder.length" description="当前分组暂无关闭记录" :image-size="48" />
+              <el-empty v-if="!recentInFolder.length" :description="appliedKeyword ? '没有符合条件的关闭记录' : '当前分组暂无关闭记录'" :image-size="48" />
               <div v-for="item in pagedRecentClosed" :key="item.key" class="chat-recent-closed__item">
                 <span class="chat-workspace__avatar chat-recent-closed__avatar" :class="[`chat-workspace__avatar--${item.projectType}`,{'is-urgent-notice':isUrgentProjectNotice(item)}]" aria-hidden="true">{{ isUrgentProjectNotice(item) ? '急' : chatAvatarText(item.title || item.subtitle || '会') }}</span>
                 <span class="chat-recent-closed__main" :title="item.title"><strong>{{ item.title || '未命名会话' }}</strong><small>{{ item.subtitle || typeLabel(item.projectType) }}</small></span>
@@ -182,6 +183,7 @@
                   <ChatOrderIdentity :order-no="session.subtitle" :project-type="session.projectType" />
                   <span v-if="session.projectType !== 'direct' && Number.isFinite(session.memberCount)" class="chat-session-member-inline" :aria-label="`当前会话 ${session.memberCount} 人`">{{ typeLabel(session.projectType) }} · {{ session.memberCount }}人</span>
                 </span>
+                <ChatSessionTags :session-key="session.key" />
                 <span v-if="renamingDiscussion?.key === session.key" @click.stop @keydown.stop @mousedown.stop><ChatInlineNameEditor :initial-name="session.title" class="chat-compact-rename" label="会话名称" :saving="renameSaving" :error="renameError" @save="saveDiscussionName" @cancel="renamingDiscussion = null" /></span>
                 <span class="chat-workspace__preview-row"><b v-if="personalUnread(session)" class="chat-mention-label chat-session-mention">[@我]</b><b v-if="session.mentionAllUnread" class="chat-mention-broadcast chat-session-mention">[@所有人]</b><small class="chat-session-preview"><mark v-if="!session.mentionUnread && session.lastMessage?.mentionsMe" class="chat-mention-preview" :class="{ 'chat-mention-broadcast': session.lastMessage.mentionAll }">{{ session.lastMessage.mentionAll ? '[@所有人]' : '[@我]' }}</mark><span v-if="session.lastMessage && isUrgentPreview(session.lastMessage.preview)" class="chat-preview-urgent">急</span>{{ session.lastMessage ? `${session.lastMessage.senderName}：${cleanPreviewText(session.lastMessage.preview)}` : privateFolder ? '点击查看聊天记录' : session.projectType === 'discussion' && session.storageReady !== true ? '讨论暂未启用' : '暂无消息' }}</small><ChatDirectUnreadBadge v-if="session.projectType==='direct'" :session="session"/><span v-else-if="session.mentionUnread" class="chat-session-unread" :aria-label="`${session.mentionUnread} 条未读提及`" title="未读提及">{{ session.mentionUnread > 99 ? '99+' : session.mentionUnread }}</span><span v-if="session.projectType!=='direct' && sessionUnreadSignal(session).ordinary" class="chat-session-unread-dot" :class="{ 'is-manual': session.manualUnread }" role="status" :aria-label="session.manualUnread ? '已标为未读' : '有普通未读消息'" :title="session.manualUnread ? '已标为未读' : '有普通未读消息'" /></span>
                 <small v-if="tab==='unread'" class="chat-session-unread-summary">未读 {{ Math.max(Number(session.unread)||0,Number(session.mentionUnread)||0) }} 条<span v-if="Number(session.mentionUnread)>0"> · 含 {{ session.mentionUnread }} 条提及</span></small>
@@ -205,9 +207,9 @@
             </div>
             </template>
           </div>
-          <ChatListPagination v-if="searchMode === 'sessions' && !showMentions && sessionScope === 'favorites' && !appliedKeyword" v-model:page="favoritePage" v-model:page-size="favoritePageSize" :total="favoriteSessions.length" />
-          <ChatListPagination v-else-if="searchMode === 'sessions' && !showMentions && sessionScope === 'closed' && !appliedKeyword" v-model:page="closedPage" v-model:page-size="closedPageSize" :total="recentInFolder.length" />
-          <ChatListPagination v-else-if="searchMode !== 'messages' && !showMentions && (annotationMode === 'direct' || privateFolder || annotationMentionView || (sessionScope === 'recent' && !appliedKeyword))" v-model:page="sessionPage" v-model:page-size="sessionPageSize" :total="visibleSessions.length" />
+          <ChatListPagination v-if="searchMode === 'sessions' && !showMentions && sessionScope === 'favorites'" v-model:page="favoritePage" v-model:page-size="favoritePageSize" :total="favoriteSessions.length" />
+          <ChatListPagination v-else-if="searchMode === 'sessions' && !showMentions && sessionScope === 'closed'" v-model:page="closedPage" v-model:page-size="closedPageSize" :total="recentInFolder.length" />
+          <ChatListPagination v-else-if="searchMode !== 'messages' && !showMentions && (annotationMode === 'direct' || privateFolder || annotationMentionView || sessionScope === 'recent')" v-model:page="sessionPage" v-model:page-size="sessionPageSize" :total="visibleSessions.length" />
           </section>
           </Teleport>
         </template>
@@ -218,8 +220,10 @@
       <div ref="middleHost" v-show="middleList || panelDragging" class="chat-session-middle-host" :style="{width:`${middleWidth}px`}" :class="{ 'is-drop-target': panelDragging }" @dragover.prevent @drop.prevent="dropSessionPanel($event, 'middle')"><span v-if="panelDragging && !middleList">放在分组与聊天之间</span><ChatRecentGroups v-if="middleList && annotationMode==='direct'" :sessions="sessions" :active-key="activeKey" :error="error" @open="activateRecentGroup" @select="activateRecentGroup" @scope="setSessionScope" @menu="({event,session})=>openSessionMenu(event,session)" @retry="emit('retry')"/><div v-if="middleList" class="chat-workspace__split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整中间会话列表与聊天区域宽度" :aria-valuenow="middleWidth" :aria-valuemin="220" :aria-valuemax="middleSplit.maximum.value" title="左右拖动调整宽度；双击复位；方向键微调" @pointerdown.stop="middleSplit.start" @keydown="middleSplit.keyboard" @dblclick.stop="middleSplit.reset" /></div>
       <div class="chat-workspace__stage" @dragover="sessionPanelDragOver" @drop="dropSessionPanel($event, 'middle')"><template v-if="['summary','notifications','annotation-projects','translation-projects','interpretation-projects','recruitment-projects','consultations'].includes(pane)"><div v-if="!maximized||narrow" class="chat-workspace__pane-tabs" role="tablist" aria-label="沟通导航"><button v-for="item in visiblePanes" :key="item.key" :aria-label="item.label" @click="selectPane(item.key)" @contextmenu="openProjectMenu($event,item.key)" @keydown.shift.f10="openProjectMenu($event,item.key)">{{ item.label }}<b v-if="['meetings','notifications'].includes(item.key)&&meetingAttentionCount" class="chat-meeting-notice">会</b><span v-if="item.key === 'messages' && messageBadgeTotal" class="chat-pane-count">@{{ messageBadgeTotal > 99 ? '99+' : messageBadgeTotal }}</span></button><NavigationHiddenMenu :items="chatNavigationItems" :preferences="chatHidden" :active-key="pane" compact label="会话隐藏导航" @select="openHiddenChatItem" /></div><div class="chat-summary-content"><ChatRequestNotifications v-if="pane==='notifications'" :feed="notificationFeed" /><ChatAnnotationProjects v-else-if="pane==='annotation-projects'" :key="`annotation:${projectMine}`" :my-projects="projectMine" @navigate="emit('project-navigate')" @open-conversation="pane='messages'" /><ChatManagedProjects v-else-if="isProjectPane(pane)" :key="`${pane}:${projectMine}`" :module="projectModule(pane)" :my-projects="projectMine" /><DevelopmentIssuePanel v-else :open-issue-id="summaryIssueId" /></div></template><div v-else-if="!activeKey" class="chat-workspace__empty"><el-icon><ChatDotRound /></el-icon><strong>开始沟通</strong><span>选择会话，或从通讯录发起私聊</span></div></div>
       <el-popover v-model:visible="projectMenuVisible" :virtual-ref="projectMenuAnchor" virtual-triggering :trigger="[]" placement="right-start" :width="150" :z-index="100050"><el-button text @click="selectMyProjects">我的项目</el-button></el-popover>
-      <el-popover v-model:visible="sessionMenuVisible" :virtual-ref="sessionMenuAnchor" virtual-triggering :trigger="[]" placement="bottom-start" :width="156" :z-index="sessionMenuZ" popper-class="chat-session-popover chat-session-context-popover">
-        <div v-if="sessionMenuSession" class="chat-session-groups">
+      <el-popover v-model:visible="sessionMenuVisible" :virtual-ref="sessionMenuAnchor" virtual-triggering :trigger="[]" placement="bottom-start" :width="tagEditorOpen ? 270 : 156" :z-index="sessionMenuZ" popper-class="chat-session-popover chat-session-context-popover">
+        <ChatSessionTagEditor v-if="tagEditorOpen && sessionMenuSession" :key="sessionMenuSession.key" :session-key="sessionMenuSession.key" @done="closeSessionMenu" />
+        <div v-else-if="sessionMenuSession" class="chat-session-groups">
+          <el-button link @click="openTagEditor">设置标签</el-button>
           <el-button v-if="canLocateSession(sessionMenuSession)" link @click="runLocateSession(sessionMenuSession)">在分组中定位</el-button>
           <el-button link @click="runSessionPreference(sessionMenuSession, { pinned: !sessionMenuSession.pinned })">{{ sessionMenuSession.pinned ? '取消置顶' : '置顶' }}</el-button>
           <el-button link @click="runSessionPreference(sessionMenuSession, { starred: !sessionMenuSession.starred })">{{ sessionMenuSession.starred ? '取消收藏' : '收藏' }}</el-button>
@@ -255,6 +259,10 @@
 </template>
 
 <script setup>
+import ChatSessionTags from './ChatSessionTags.vue'
+import ChatSessionTagFilter from './ChatSessionTagFilter.vue'
+import { useSessionTagFilter } from '@/composables/useChatSessionTags'
+import ChatSessionTagEditor from './ChatSessionTagEditor.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 import { canViewTechnicalDevelopment } from '@/utils/technicalDevelopmentAccess'
 import { useTechnicalDevelopmentAccess } from '@/composables/useTechnicalDevelopmentAccess'
@@ -278,12 +286,14 @@ import ChatProjectFields from './ChatProjectFields.vue'
 import ChatTechnicalTaskHeading from './ChatTechnicalTaskHeading.vue'
 import ChatAnnotationFilters from './ChatAnnotationFilters.vue'
 import { chatRequest } from '@/api/projectChat'
+import { useChatFolderPreferences } from '@/composables/useChatFolderPreferences'
+import { hiddenGroupScope } from '@/utils/chatFolderPreferences'
 import api from '@/api'
 import ChatInlineNameEditor from './ChatInlineNameEditor.vue'
 import { canStartChatNameEditing } from '@/composables/useChatNameEditing'
 import ChatMentionSortMenu from './ChatMentionSortMenu.vue'
 import { compareMentionSessions, latestMentionAt } from '@/utils/chatMentionSort'
-import { groupSessionList, sessionListKey, directUnreadCount, mentionUnreadCount, sessionUnreadSignal, hasUnreadSession, firstUnreadMentionSession, compareRecentSessionActivity, compareSessionActivity } from '@/utils/chatSessionList'
+import { matchesGroupKeyword, groupSessionList, sessionListKey, directUnreadCount, mentionUnreadCount, sessionUnreadSignal, hasUnreadSession, firstUnreadMentionSession, compareRecentSessionActivity, compareSessionActivity } from '@/utils/chatSessionList'
 import {chatGroupStyle,chatAvatarStyle} from '@/utils/chatGroupColors'
 import {isSessionFavorite} from '@/utils/chatFavorites'
 
@@ -588,8 +598,12 @@ function restoreAllRecent() {
   // 从较早的记录开始打开，使最新关闭的会话最后成为当前会话。
   for (const item of items.reverse()) emit('restore-closed', item)
 }
-const recentInFolder = computed(() => props.recentClosed.filter(item => privateFolder.value ? privateFolder.value.sessions.some(row=>row.key===item.key) : annotationMode.value === 'direct'
-  ? item.projectType === 'direct' : item.projectType !== 'direct' && sessionMatchesFolder(item, selectedFolder.value, folderNodes.value)))
+const recentInFolder = computed(() => props.recentClosed.filter(item => {
+  if (!matchesGroupKeyword(item, appliedKeyword.value)) return false
+  if (privateFolder.value) return privateFolder.value.sessions.some(row => row.key === item.key)
+  return annotationMode.value === 'direct' ? item.projectType === 'direct'
+    : item.projectType !== 'direct' && sessionMatchesFolder(item, selectedFolder.value, folderNodes.value)
+}))
 const pagedRecentClosed=computed(()=>recentInFolder.value.slice((closedPage.value-1)*closedPageSize.value,closedPage.value*closedPageSize.value))
 async function clearRecentHistory(){
   try{await ElMessageBox.confirm('清空全部最近关闭记录？会话和聊天记录仍然保留。','清空最近关闭',{confirmButtonText:'清空',cancelButtonText:'取消',type:'warning',zIndex:recentMenuZ.value+1})}catch{return}
@@ -602,6 +616,14 @@ const activeSession = computed(() => {
     || (props.projectId && props.projectType ? { key: props.activeKey, projectId: props.projectId, projectType: props.projectType, title: props.title, subtitle: props.subtitle, pinned: false, starred: false } : null)
 })
 const sessionMenuVisible = ref(false), sessionMenuAnchor = ref(null), sessionMenuSession = ref(null), sessionMenuZ = ref(2120)
+const tagEditorOpen = ref(false)
+const { selected: selectedTags, matchedKeys } = useSessionTagFilter()
+function openTagEditor() {
+  // 筛选结果改变时原行可能已卸载，编辑器仍停在打开位置。
+  const rect = sessionMenuAnchor.value.getBoundingClientRect()
+  sessionMenuAnchor.value = { getBoundingClientRect: () => rect }
+  tagEditorOpen.value = true
+}
 function closeSessionMenu() { sessionMenuVisible.value = false }
 function onSessionMenuOutside(event) {
   if (!sessionMenuVisible.value) return
@@ -618,6 +640,7 @@ function openSessionMenu(event, session) {
     return
   }
   const target = event.currentTarget
+  tagEditorOpen.value = false
   sessionMenuSession.value = session
   sessionMenuZ.value = chatOverlayZIndex(target)
   sessionMenuAnchor.value = event.type === 'contextmenu'
@@ -697,6 +720,30 @@ const selectedFolder = ref(savedFolder),privateFolder=ref(null)
 function selectPrivateFolder(folder){privateFolder.value=folder;selectedFolder.value='';annotationMode.value='group';tab.value='all';searchMode.value='sessions';sessionScope.value='recent';sessionPage.value=1}
 const folderTreeRef=ref()
 const folderNodes = computed(() => sessionFolderNodes(categories.items, { technicalAccess: categories.technicalAccess }))
+const { hiddenRootIds, syncHiddenGroups } = useChatFolderPreferences()
+const personalGroupKeys = ref([])
+watch(() => syncHiddenGroups.value && hiddenRootIds.value.includes('personal:root'), async (hidden, _, cleanup) => {
+  personalGroupKeys.value = []
+  if (!hidden) return
+  const controller = new AbortController()
+  const account = localStorage.getItem('user_id')
+  cleanup(() => controller.abort())
+  try {
+    const data = await chatRequest('personal-folders', { signal: controller.signal })
+    if (!controller.signal.aborted && account === localStorage.getItem('user_id')) {
+      personalGroupKeys.value = (data.nodes || []).map(row => row.session?.key).filter(Boolean)
+    }
+  } catch {
+    if (!controller.signal.aborted) ElMessage.warning('自定义分组加载失败，暂时无法隐藏其中的群聊')
+  }
+}, { immediate: true })
+const hiddenGroups = computed(() => hiddenGroupScope(folderNodes.value,
+  syncHiddenGroups.value ? hiddenRootIds.value : [], personalGroupKeys.value))
+watch(hiddenGroups, scope => {
+  if (scope.ids.has(selectedFolder.value)) selectedFolder.value = ''
+  if (hiddenRootIds.value.includes('personal:root')) privateFolder.value = null
+  sessionPage.value = 1
+}, { immediate: true })
 const activeColorSession = computed(()=>props.sessions.find(row=>row.key===props.activeKey)||props.searchSessions.find(row=>row.key===props.activeKey)||{title:props.title,projectType:props.projectType,projectId:props.projectId})
 const searchMode = ref('sessions'), searchRevision = ref(0)
 useFilterSession("components/chat/ChatWorkspace.vue", { searchMode })
@@ -876,7 +923,12 @@ watch(() => props.annotationFilters, () => {
 })
 
 const sessionDisplayTime = session => annotationMentionView.value ? latestMentionAt(session) : session.lastMessage?.createdAt
-const visibleSessions = computed(() => groupSessionList((privateFolder.value ? privateFolder.value.sessions.map(item=>({storageReady:true,...item,...allMentionSessions.value.find(row=>row.key===item.key),opened:item.key===props.activeKey||props.sessions.some(row=>row.key===item.key&&row.opened)})) : appliedKeyword.value ? [...new Map([...props.searchSessions,...props.sessions].map(row=>[row.key,row])).values()] : (annotationMentionView.value || selectedFolder.value) ? allMentionSessions.value : props.sessions).filter((session) => {
+const visibleSessions = computed(() => groupSessionList((privateFolder.value ? privateFolder.value.sessions.map(item=>({storageReady:true,...item,...allMentionSessions.value.find(row=>row.key===item.key),opened:item.key===props.activeKey||props.sessions.some(row=>row.key===item.key&&row.opened)})) : appliedKeyword.value && annotationMode.value === 'direct'
+    ? [...new Map([...props.searchSessions, ...props.sessions].map(row => [row.key, row])).values()]
+    : (annotationMentionView.value || (selectedFolder.value && !appliedKeyword.value)) ? allMentionSessions.value : props.sessions).filter((session) => {
+  if (sessionScope.value === 'recent' && annotationMode.value === 'group' && !privateFolder.value &&
+      !annotationMentionView.value && hiddenGroups.value.hides(session)) return false
+  if (matchedKeys.value && !matchedKeys.value.has(session.key)) return false
   if (!['all', 'annotation', 'direct', 'mention'].includes(tab.value) && !inGroup(session, tab.value)) return false
   const directMode = annotationMode.value === 'direct'
   if (directMode && session.projectType !== 'direct') return false
@@ -892,6 +944,7 @@ const visibleSessions = computed(() => groupSessionList((privateFolder.value ? p
     if (annotationMentionView.value && !(Number(session.mentionHistoryCount) > 0 || Number(session.mentionUnread) > 0 || session.lastMessage?.mentionsMe)) return false
   }
   if (!appliedKeyword.value) return true
+  if (!directMode && !privateFolder.value) return matchesGroupKeyword(session, appliedKeyword.value)
   return matchesSearch(`${session.title || ''} ${session.subtitle || ''} ${session.lastMessage?.preview || ''} ${session.lastMessage?.senderName || ''}`, appliedKeyword.value)
 }).sort(compareSessionActivity), props.activeKey)
   .sort((a, b) => annotationMentionView.value ? compareMentionSessions(a, b, mentionSort.value) : annotationMode.value==='group' && sessionScope.value==='recent' && !privateFolder.value ? compareRecentSessionActivity(a,b) : compareSessionActivity(a, b)))
@@ -907,7 +960,8 @@ function syncActiveConversation(context,external=false){
   nextTick(()=>{const index=visibleSessions.value.findIndex(row=>row.key===props.activeKey||row.variants?.some(item=>item.key===props.activeKey));if(index>=0)sessionPage.value=Math.floor(index/sessionPageSize.value)+1;nextTick(()=>{const element=sessionList.value?.querySelector('.chat-workspace__session.is-active');element?.scrollIntoView({block:'nearest'})})})
   return
  }
- const target=activeConversationFolder(session,folderNodes.value,selectedFolder.value)
+ const folder=activeConversationFolder(session,folderNodes.value,selectedFolder.value)
+ const target=hiddenGroups.value.ids.has(folder) ? '' : folder
  if(external){pendingContextFolder='';pane.value='messages';keyword.value='';applyKeyword()}
  if(context.projectType==='direct'){annotationMode.value='direct';tab.value='direct';selectedFolder.value=''}
  else{if(annotationMode.value==='direct'||selectedFolder.value&&target!==selectedFolder.value||external&&!showMentions.value){annotationMode.value='group';tab.value='all'}selectedFolder.value=target}
@@ -966,11 +1020,16 @@ function locateSessionInFolders(raw) {
 function locateActiveConversation() { locateSessionInFolders(activeLocateSession.value) }
 function runLocateSession(session) { closeSessionMenu(); locateSessionInFolders(session) }
 const pagedSessions=computed(()=>visibleSessions.value.slice((sessionPage.value-1)*sessionPageSize.value,sessionPage.value*sessionPageSize.value))
-const favoriteSessions = computed(() => groupSessionList(allMentionSessions.value.filter(session => !!session.starred).sort(compareSessionActivity), props.activeKey).sort(compareSessionActivity))
+const favoriteSessions = computed(() => groupSessionList(allMentionSessions.value.filter(session =>
+  session.starred && (!matchedKeys.value || matchedKeys.value.has(session.key)) &&
+  matchesGroupKeyword(session, appliedKeyword.value)
+).sort(compareSessionActivity), props.activeKey).sort(compareSessionActivity))
 const pagedFavoriteSessions = computed(() => favoriteSessions.value.slice((favoritePage.value - 1) * favoritePageSize.value, favoritePage.value * favoritePageSize.value))
 watch(() => favoriteSessions.value.length, total => { favoritePage.value = Math.min(favoritePage.value, Math.max(1, Math.ceil(total / favoritePageSize.value))) })
 watch(()=>recentInFolder.value.length,total=>{closedPage.value=Math.min(closedPage.value,Math.max(1,Math.ceil(total/closedPageSize.value)))})
-watch([selectedFolder,annotationMode,tab,appliedKeyword],()=>{sessionPage.value=1;closedPage.value=1})
+watch([selectedFolder,annotationMode,tab,sessionScope,appliedKeyword,searchRevision],()=>{sessionPage.value=1;closedPage.value=1;favoritePage.value=1})
+watch([sessionScope, annotationMode, selectedFolder, searchMode], () => { selectedTags.value = [] })
+watch(matchedKeys, () => { sessionPage.value = 1; favoritePage.value = 1 })
 watch(()=>visibleSessions.value.length,total=>{sessionPage.value=Math.min(sessionPage.value,Math.max(1,Math.ceil(total/sessionPageSize.value)))})
 function cancelPendingContext(){pendingContextFolder=''}
 onMounted(()=>window.addEventListener('chat-conversation-opening',cancelPendingContext))
@@ -1018,6 +1077,7 @@ onBeforeUnmount(() => { window.clearTimeout(keywordTimer); window.removeEventLis
 <style>.chat-personal-following-dialog.el-dialog{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.chat-personal-following-dialog .el-dialog__header,.chat-personal-following-dialog .el-dialog__footer{flex-shrink:0}.chat-personal-following-dialog .el-dialog__body{flex:1;min-height:0;overflow-y:auto}.chat-personal-following-dialog .el-dialog__footer{border-top:1px solid #e2e8f0;background:#f8fafc}</style>
 <style scoped>
 .chat-workspace__unread-explanation{flex:none;margin:0;padding:8px 12px;color:#426482;background:#eaf2f8;font-size:11px;line-height:1.6;border-bottom:1px solid #d9e4ee}
+.tag-count-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .chat-recent-session-count{flex:none;margin:0;padding:5px 12px;font-size:12px;color:#64748b}
 .chat-session-unread-summary{font-size:11px;color:#315d86}
 </style>

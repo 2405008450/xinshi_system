@@ -233,7 +233,7 @@ def test_pure_minutes_and_multi_person_action_tasks_are_atomic_and_personal(setu
     meeting_id=result['id']
     assert save(db,owner,meeting_id,RecordWrite(content='仅记录讨论，无任务',version=0))['version']==1
     assert tasks(db,member,'','',1,10)['total']==0
-    with pytest.raises(HTTPException):save(db,member,meeting_id,RecordWrite(content='越权',version=1))
+    with pytest.raises(HTTPException):save(db,outsider,meeting_id,RecordWrite(content='越权',version=1))
     action={'client_id':uuid4(),'user_ids':[member.id,outsider.id],'category':'non_project','content':'整理会议结论','due_at':now()+timedelta(days=1)}
     save(db,owner,meeting_id,RecordWrite(content='会议结论',version=1,actions=[action]))
     assert tasks(db,member,'non_project','整理 结论',1,10)['total']==1
@@ -342,3 +342,32 @@ def test_manual_status_clock_conflict_boundaries_and_permissions(setup, monkeypa
     again=service.change_status(db,owner,meeting['id'],service.StatusWrite(status='in_progress',version=4))
     assert again['status_started_at']==clock.isoformat()
     assert len(service.location_conflicts(db,'线上',data.start_at+timedelta(minutes=1),data.end_at))==1
+
+
+def test_member_record_and_task_audit(setup):
+    from meeting_records import RecordWrite, save
+    db, users = setup
+    owner, member, outsider = users
+    meeting_id = service.create(db, owner, payload(users))['id']
+    save(db, owner, meeting_id, RecordWrite(content='初稿', version=0))
+    save(db, member, meeting_id, RecordWrite(content='补充结论', version=1))
+    action = dict(client_id=uuid4(), user_ids=[outsider.id], category='non_project',
+                  content='核对结论', due_at=now()+timedelta(days=1))
+    save(db, member, meeting_id, RecordWrite(content='补充结论', version=2, actions=[action]))
+    with pytest.raises(HTTPException) as conflict:
+        save(db, owner, meeting_id, RecordWrite(content='旧稿', version=1))
+    assert conflict.value.status_code == 409
+    with pytest.raises(HTTPException) as denied:
+        save(db, outsider, meeting_id, RecordWrite(content='越权', version=3, actions=[action]))
+    assert denied.value.status_code == 404
+    detail = service.detail(db, member, meeting_id)
+    assert detail['record_content'] == '补充结论'
+    history = detail['record_history']
+    assert [h['editor_id'] for h in history] == [str(owner.id), str(member.id), str(member.id)]
+    assert [h['content_changed'] for h in history] == [True, True, False]
+    assert history[-1]['task_count'] == 1 and history[-1]['saved_at'].endswith('+08:00')
+    task, = detail['actions']
+    assert task['arranger_id'] == member.id and task['assigned_at'].isoformat() == history[-1]['saved_at']
+    assert service.detail(db, owner, meeting_id)['record_history'] == history
+    listed = service.listing(db, outsider, anchor=(now()+timedelta(hours=1)).date(), period='year')['items'][0]
+    assert not listed['record_content'] and 'record_history' not in listed['association']

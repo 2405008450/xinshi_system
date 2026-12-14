@@ -13,9 +13,10 @@
       <el-empty v-else-if="!messages.length && !error" :description="searchFiltering ? (searchKind === 'miniapp' ? '没有匹配的小程序分享记录' : '没有匹配的消息') : '暂无消息，开始讨论吧'" :image-size="50" />
       <template v-for="(message, index) in messages" :key="message.id">
         <div v-if="showMessageDates && (!index || chatDayKey(message.createdAt) !== chatDayKey(messages[index - 1].createdAt))" class="discussion-chat__date"><span>{{ formatMessageDay(message.createdAt) }}</span></div>
-        <article :data-message-id="message.id" :ref="el=>messageInteractions.observe(el,message)" class="discussion-chat__message" :class="{ 'is-own': message.senderUserId === currentUserId, 'is-grouped': !chatGroupStart(message, messages[index - 1]), 'is-mentioned': mentionsMe(message), 'is-sending': message.optimisticStatus === 'sending', 'is-failed': message.optimisticStatus === 'failed' }">
-          <span v-if="!message.recalledAt && message.senderUserId !== currentUserId && chatGroupStart(message, messages[index - 1])" class="discussion-chat__avatar" aria-hidden="true">{{ chatAvatarText(message.senderName) }}</span>
-          <div v-if="!message.recalledAt && ((message.senderUserId !== currentUserId && chatGroupStart(message, messages[index - 1])) || (showMessageTime && timestampIndexes.has(index)))" class="discussion-chat__meta"><strong v-if="message.senderUserId !== currentUserId && chatGroupStart(message, messages[index - 1])">{{ message.senderName }}</strong><time v-if="showMessageTime && timestampIndexes.has(index)" :title="chatMessageTime(message.createdAt)">{{ chatMessageTime(message.createdAt) }}</time></div>
+        <ChatUnreadDivider v-if="unreadBoundary === message.id && !message.recalledAt" />
+        <article :data-message-id="message.id" :ref="el=>messageInteractions.observe(el,message)" class="discussion-chat__message" :class="{ 'is-own': message.senderUserId === currentUserId, 'is-grouped': !chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1]), 'is-mentioned': mentionsMe(message), 'is-sending': message.optimisticStatus === 'sending', 'is-failed': message.optimisticStatus === 'failed' }">
+          <span v-if="!message.recalledAt && message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])" class="discussion-chat__avatar" aria-hidden="true">{{ chatAvatarText(message.senderName) }}</span>
+          <div v-if="!message.recalledAt && ((message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])) || (showMessageTime && timestampIndexes.has(index)))" class="discussion-chat__meta"><strong v-if="message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])">{{ message.senderName }}</strong><time v-if="showMessageTime && timestampIndexes.has(index)" :title="chatMessageTime(message.createdAt)">{{ chatMessageTime(message.createdAt) }}</time></div>
           <div v-if="undisplayedMentions(message,currentUserId).length" class="discussion-chat__mention-recipients" aria-label="消息提及人员"><span v-for="item in undisplayedMentions(message,currentUserId)" :key="item.id" :class="{'discussion-mention-highlight':item.highlight}">{{ item.label }}</span></div>
           <ChatRecalledMessage v-if="message.recalledAt" :message="message" :can-reedit="recallDrafts.canReedit(message)" @reedit="reeditMessage" />
           <template v-else>
@@ -49,6 +50,7 @@
   </section>
 </template>
 <script setup>
+import ChatUnreadDivider from './ChatUnreadDivider.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -114,7 +116,8 @@ const progressProject=ref(null)
 const currentUserId = localStorage.getItem('user_id') || ''
 const currentUserName = localStorage.getItem('user_name') || localStorage.getItem('username') || '我'
 const outboxScope = () => ({ userId: currentUserId, projectType: 'discussion', projectId: String(props.projectId || '') })
-const { refresh: refreshSessions } = useAnnotationFollowed()
+const { refresh: refreshSessions, sessions } = useAnnotationFollowed()
+const unreadBoundary = ref(null)
 const recallDrafts = useRecalledMessageDrafts(computed(() => ['discussion', props.projectId]))
 const messages = ref([]), list = ref(), input = ref(), content = ref(''),contentJson=ref(null), replyTo = ref(null)
 const timestampIndexes = computed(() => chatTimestampIndexes(messages.value))
@@ -152,7 +155,7 @@ function searchParams(){return {keyword:keyword.value.trim(),favorites_only:favo
   sender_user_id:searchSender.value||undefined,start_date:searchDates.value[0]||undefined,end_date:searchDates.value[1]||undefined}}
 function resetSearchFilters(){searchFormats.value=[];keyword.value='';favoritesOnly.value=false;searchKind.value='all';searchSender.value='';searchDates.value=[]}
 function closeSearch(){searchOpen.value=false;resetSearchFilters()}
-function searchNow(){clearTimeout(searchTimer);searchTimer=undefined;void refresh(true)}
+function searchNow(){unreadBoundary.value=null;clearTimeout(searchTimer);searchTimer=undefined;void refresh(true)}
 let optionsController,optionsVersion=0,earlierController
 async function loadSearchSenders(){
   optionsController?.abort();const current=new AbortController(),version=++optionsVersion;optionsController=current;loadingSearchSenders.value=true
@@ -252,7 +255,7 @@ function pruneMessageWindow() {
 }
 async function goBottom() { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = false; pruneMessageWindow(); void markRead() }
 function onScroll() { if (atBottom()) { pendingNew.value = false; markRead() } }
-async function refresh(reset = false, liveId) {
+async function refresh(reset = false, liveId, openUnread = false) {
   if (!props.active || disposed || (!reset && searchTimer) || ((loading.value || loadingEarlier.value) && !reset)) return
   // 搜索结果按本次条件保存快照；轮询不能将普通时间线追加进搜索结果。
   if (!reset && searchFiltering.value) return
@@ -271,9 +274,10 @@ async function refresh(reset = false, liveId) {
   const follow = !messageScroller.isLocating() && ((reset && !hasPendingLocate) || (!reset && atBottom())), previousLast = [...messages.value].reverse().find(row => !row?.optimisticStatus)?.id
   if (reset) { earlierController?.abort(); loadingEarlier.value = false; loading.value = true; messages.value = []; replyTo.value = null; pendingNew.value = false }
   try {
+    const opening = openUnread && !hasPendingLocate && !searchFiltering.value
     const forwardOnly = !reset && previousLast && liveId && BigInt(liveId) > 1n
     const after = forwardOnly ? (BigInt(previousLast) < BigInt(liveId) ? previousLast : String(BigInt(liveId) - 1n)) : null
-    const data = await chatRequest(`${base}/messages`, { params: after ? { after, limit: 100 } : params, signal })
+    const data = await chatRequest(`${base}/messages`, { params: after ? { after, limit: 100 } : opening ? { ...params, open_unread: true } : params, signal })
     if (disposed || version !== requestVersion || signature !== JSON.stringify(searchParams())) return
     const missed = []
     const firstRecent = data.items[0]?.id
@@ -299,10 +303,18 @@ async function refresh(reset = false, liveId) {
         after = last
       }
     }
+    if (openUnread) unreadBoundary.value = data.firstUnreadId || null
+    if (data.firstUnreadId) autoScroll.pause()
     storageReady.value = true; emit('access-confirmed'); error.value = ''; if (reset || !messages.value.length) hasEarlier.value = data.hasMore
     merge([...missed, ...data.items])
     markFresh()
-    if (follow) await goBottom()
+    if (data.firstUnreadId) {
+      await nextTick()
+      if (disposed || version !== requestVersion) return
+      messageScroller.scrollTo(() => list.value, () => list.value?.querySelector('.chat-unread-divider'))
+      if (data.hasNewer) void scheduleMessageRefresh()
+      else if (atBottom()) void markRead()
+    } else if (follow) await goBottom()
     else if (previousLast !== [...messages.value].reverse().find(row => !row?.optimisticStatus)?.id) pendingNew.value = true
   } catch (e) {
     if (disposed || version !== requestVersion || e.code === 'ERR_CANCELED') return
@@ -520,7 +532,11 @@ watch(() => props.active, active => {
     }
     else if (!storageReady.value || pendingFilterReset) {
       clearTimeout(searchTimer)
-      void refresh(true)
+      void refresh(true, undefined, true)
+    }
+    else if (!targetId && props.projectId && !searchFiltering.value && !editingMessageId.value && !replyTo.value &&
+      sessions.value.some(item => item.key === `discussion:${props.projectId}` && item.unread)) {
+      void refresh(true, undefined, true)
     }
     else if (messageFreshness.isStale()) void scheduleMessageRefresh({ immediate: true })
     else if (atBottom()) void markRead()

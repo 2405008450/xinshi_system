@@ -554,9 +554,55 @@ def session_rows(db, user, ready, *, recent_only, scope=None):
 @router.get('/sessions/history')
 def session_history(keyword: str = Query('', max_length=200), offset: int = Query(0, ge=0),
                     limit: int = Query(30, ge=1, le=100), mine: bool = False, groups_only: bool = False, db: Session = Depends(get_db),
-                    user: AppUser = Depends(get_current_user)):
+                    user: AppUser = Depends(get_current_user),
+                    translation_statuses: str = '', annotation_statuses: str = '',
+                    interpretation_statuses: str = '', recruitment_statuses: str = ''):
+    return _history(db, user, keyword, offset, limit, mine, groups_only, translation_statuses,
+                    annotation_statuses, interpretation_statuses, recruitment_statuses)
+
+
+class TaggedHistoryRequest(BaseModel):
+    session_keys: list[str] | None = Field(default=None, max_length=20000)
+    hidden_folders: list[UUID] = Field(default_factory=list, max_length=20000)
+    hidden_sessions: list[str] = Field(default_factory=list, max_length=1000)
+    keyword: str = Field(default='', max_length=200)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=30, ge=1, le=100)
+    mine: bool = False
+    translation_statuses: str = ''
+    annotation_statuses: str = ''
+    interpretation_statuses: str = ''
+    recruitment_statuses: str = ''
+
+
+@router.post('/sessions/history/filtered')
+@router.post('/sessions/history/tagged')
+def tagged_history(payload: TaggedHistoryRequest, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    try:
+        for key in (payload.session_keys or []) + payload.hidden_sessions:
+            kind, uid = key.split(':', 1)
+            if kind not in ('annotation', 'translation', 'discussion'):
+                raise ValueError
+            UUID(uid)
+    except ValueError:
+        raise HTTPException(422, '筛选中的群聊标识无效') from None
+    return _history(db, user, groups_only=True, **payload.model_dump())
+
+
+def _history(db, user, keyword, offset, limit, mine, groups_only, translation_statuses,
+             annotation_statuses, interpretation_statuses, recruitment_statuses, session_keys=None,
+             hidden_folders=None, hidden_sessions=None):
     from chat_session_history import history_page
-    return history_page(db, user, keyword=keyword, offset=offset, limit=limit, mine=mine, groups_only=groups_only)
+    filters = {'translation': translation_statuses, 'annotation': annotation_statuses,
+               'interpretation': interpretation_statuses, 'recruitment': recruitment_statuses}
+    statuses = {}
+    for kind, raw in filters.items():
+        if len(raw) > 2000 or raw.count(',') >= 50:
+            raise HTTPException(422, '项目状态筛选项过多')
+        statuses[kind] = {value.strip() for value in raw.split(',') if value.strip()}
+    return history_page(db, user, keyword=keyword, offset=offset, limit=limit, mine=mine,
+                        groups_only=groups_only, statuses=statuses, session_keys=session_keys,
+                        hidden_folders=hidden_folders, hidden_sessions=hidden_sessions)
 
 
 @router.get('/mentions')

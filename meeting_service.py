@@ -340,7 +340,8 @@ def serialize(row, user, members, organizer_name, meeting_no):
     mine = next((p for p in members if p.user_id == user.id), None)
     return api_time({**meeting_state(row), 'server_now': now(), 'id': row.id, 'number': row.number, 'meeting_no': meeting_no, 'organizer_id': row.organizer_id, 'organizer_name': organizer_name,
         'is_organizer': row.organizer_id == user.id, 'topic': row.topic, 'meeting_type': row.meeting_type,
-        'location': row.location, 'start_at': row.start_at, 'end_at': row.end_at, 'note': row.note, 'association': row.association,
+        'location': row.location, 'start_at': row.start_at, 'end_at': row.end_at, 'note': row.note,
+        'association': {k: v for k, v in (row.association or {}).items() if k != 'record_history'},
         'remind_before_minutes': lead_minutes(row.start_at, row.end_at), 'participant_count': len(members),
         'pending_count': sum(p.response == 'pending' for p in members),
         'unread_receipts': sum(p.response_version > p.organizer_seen_version for p in members) if row.organizer_id == user.id else 0,
@@ -348,7 +349,8 @@ def serialize(row, user, members, organizer_name, meeting_no):
         'created_at': row.created_at, 'agendas': row.agendas,
         'actual_start_at': row.actual_start_at, 'actual_end_at': row.actual_end_at,
         'actual_user_ids': row.actual_user_ids, 'confirmed_at': row.confirmed_at,
-        'record_content': row.record_content, 'record_version': row.record_version})
+        'record_content': row.record_content if mine or row.organizer_id == user.id else '',
+        'record_version': row.record_version})
 
 
 def period_bounds(period, anchor):
@@ -385,6 +387,7 @@ def detail(db, user, meeting_id):
     members = db.query(MeetingParticipant).filter_by(meeting_id=row.id).order_by(MeetingParticipant.name, MeetingParticipant.user_id).all()
     organizer = db.get(AppUser, row.organizer_id)
     data = serialize(row, user, members, organizer.full_name or organizer.username if organizer else '', code_for(db, row))
+    data['record_history'] = (row.association or {}).get('record_history', [])
     # 不能参加的个人事由仅向召开人及本人展示。
     data['participants'] = [api_time({'user_id': p.user_id, 'name': p.name, 'response': p.response,
         'reason': p.reason if row.organizer_id == user.id or p.user_id == user.id else '', 'responded_at': p.responded_at,
@@ -393,7 +396,7 @@ def detail(db, user, meeting_id):
     from meeting_models import MeetingActionTask
     actions = db.query(MeetingActionTask).filter_by(meeting_id=row.id)
     if row.organizer_id != user.id:
-        actions = actions.filter_by(assignee_id=user.id)
+        actions = actions.filter(or_(MeetingActionTask.assignee_id == user.id, MeetingActionTask.arranger_id == user.id))
     data['actions'] = serialize_actions(db, actions.order_by(MeetingActionTask.assigned_at, MeetingActionTask.id).all())
     return data
 

@@ -28,16 +28,17 @@
         <section class="meeting-zone" aria-label="参与人员与回执"><h4>参与人员与回执</h4>
         <el-button v-if="detail.is_organizer&&!detail.confirmed_at" type="success" @click="actualVisible=true">确认正式时间与参与人员，填入工作报告</el-button>
         <el-alert v-if="detail.confirmed_at" :title="`已确认实际会议：${formatBusinessDateTime(detail.actual_start_at)} 至 ${formatBusinessDateTime(detail.actual_end_at)}；${detail.actual_user_ids.length}人已填入报告`" type="success" :closable="false" />
-        <AppForm v-if="detail.my_version!=null" ref="receiptForm" :model="response" :rules="receiptRules" label-position="top" @submit.prevent="respond">
+        <AppForm v-if="detail.my_version!=null" ref="receiptForm" :model="response" :rules="receiptRules" :disabled="responding" label-position="top" @submit.prevent="respond">
           <el-form-item label="我的参会回执" prop="response"><el-radio-group v-model="response.response"><el-radio value="attending">可以参加</el-radio><el-radio value="declined">不能参加</el-radio></el-radio-group></el-form-item>
           <el-form-item :label="response.response==='declined'?'不能参加的事由':'回执说明（选填）'" prop="reason" :rules="[{required:response.response==='declined',whitespace:true,message:'请说明不能参加的事由'}]"><el-input v-model="response.reason" type="textarea" :rows="3" maxlength="2000" :placeholder="response.response==='declined'?'请说明不能参加的事由':'可补充参会安排或其他说明'" /></el-form-item>
+          <el-alert v-if="receiptError" :title="receiptError" type="error" show-icon :closable="false" />
           <el-button type="primary" :loading="responding" @click="respond">提交回执</el-button>
         </AppForm>
         <div class="meeting-toolbar"><h4>参与人员及回执（{{detail.participants.length}}人）</h4><el-button v-if="detail.is_organizer" :loading="reading" @click="markReceipts">标记当前回执已读</el-button><el-button @click="openDetail(detail.id,'receipt',false)">刷新回执</el-button></div>
         <el-table :data="detail.participants" border size="small" max-height="340"><el-table-column prop="name" label="参与人员" width="140" /><el-table-column label="回执" width="120"><template #default="{row}"><span :class="{'meeting-red':row.response==='pending'||row.response==='declined'}">{{responseLabels[row.response]}}</span></template></el-table-column><el-table-column v-if="detail.is_organizer" prop="reason" label="回执说明／不能参加的事由" min-width="250" show-overflow-tooltip /><el-table-column label="回执时间" min-width="190"><template #default="{row}">{{formatBusinessDateTime(row.responded_at)}}</template></el-table-column></el-table>
-        </section></template><section v-else class="meeting-zone" aria-label="记录与任务"><p><strong>{{detail.meeting_no}} · {{detail.topic}}</strong></p><MeetingRecords ref="recordsRef" :key="detail.id" :meeting="detail" @saved="openDetail(detail.id,'records',false)" /></section>
+        </section></template><section v-else class="meeting-zone" aria-label="记录与任务"><p><strong>{{detail.meeting_no}} · {{detail.topic}}</strong></p><MeetingRecords ref="recordsRef" :key="detail.id" :meeting="detail" @saved="openDetail(detail.id,'records',false)" @refresh="openDetail(detail.id,'records',false)" /></section>
       </div>
-      <template #footer><el-button v-if="detailSection==='records' && detail?.is_organizer" type="primary" :loading="recordsRef?.saving" @click="recordsRef?.save()">保存会议记录并发送任务安排</el-button><el-button @click="detailVisible=false">关闭</el-button></template>
+      <template #footer><el-button v-if="detailSection==='records' && detail" type="primary" :loading="recordsRef?.saving" @click="recordsRef?.save()">保存会议记录并发送任务安排</el-button><el-button @click="detailVisible=false">关闭</el-button></template>
     </DraggableFormDialog>
     <MeetingActualForm v-if="detail" v-model="actualVisible" :meeting="detail" @saved="()=>{openDetail(detail.id);load()}" />
   </section>
@@ -60,6 +61,7 @@ import MeetingAssociationPopover from './MeetingAssociationPopover.vue'
 import {defaultMeetingAgendaPanels,participatesInMeetingAgenda} from '@/utils/meetingAgendaPanels'
 import {meetingList,meetingDetail,respondMeeting,readMeetingReceipts,updateMeetingStatus} from '@/api/meetings'
 import {meetingCountdown} from '@/utils/meetingTime'
+import {acknowledgeUnsavedModel} from '@/utils/windowUnsavedState'
 import {formatBusinessDateTime,businessDateTimeInputValue} from '@/utils/dateTime'
 const props=defineProps({initialId:{type:String,default:''}})
 const period=ref('day'),anchor=ref(businessDateTimeInputValue().slice(0,10))
@@ -72,6 +74,7 @@ async function changeStatus(row,status){if(statusSaving.value||row.status===stat
 const responseLabels={pending:'待回执',attending:'可以参加',declined:'不能参加'}
 const recordsRef=ref(null)
 const actualVisible=ref(false)
+const receiptError=ref('')
 const helpVisible=ref(false)
 const receiptRules={response:[{required:true,message:'请选择是否参加',trigger:'change'}],reason:[{validator:(_r,v,done)=>done(response.response!=='declined'||v.trim()?undefined:new Error('请说明不能参加的事由')),trigger:'blur'}]}
 let clockOffset=0,sequence=0,controller,timer,tick,detailSequence=0
@@ -82,7 +85,28 @@ watch(keyword,value=>{clearTimeout(timer);controller?.abort();sequence++;loading
 const detailSection=ref('receipt'),expandedAgendas=ref([])
 const currentUserId=localStorage.getItem('user_id')||''
 async function openDetail(id,section='receipt',resetAgendas=true){const version=++detailSequence;detailError.value='';detailLoading.value=true;try{const data=await meetingDetail(id);if(version!==detailSequence)return;detailSection.value=section;if(resetAgendas)expandedAgendas.value=defaultMeetingAgendaPanels(data,currentUserId);detail.value=data;Object.assign(response,{response:data.my_response==='pending'?'':data.my_response||'',reason:data.my_reason||''});detailVisible.value=true}catch(e){detailError.value=e.detail||'会议回执读取失败';ElMessage.error(detailError.value)}finally{if(version===detailSequence)detailLoading.value=false}}
-async function respond(){if(responding.value)return;try{await receiptForm.value.validate()}catch{return}responding.value=true;try{const result=await respondMeeting(detail.value.id,{...response,version:detail.value.my_version});detail.value=result;ElMessage.success('回执已提交');window.dispatchEvent(new Event('meetings-changed'));load()}catch(e){detailError.value=e.detail||'回执提交失败'}finally{responding.value=false}}
+async function respond(){
+  if(responding.value)return
+  responding.value=true
+  receiptError.value=''
+  let validated=false
+  try{
+    if(!receiptForm.value)throw new Error('回执表单尚未加载完成，请稍后重试')
+    if(await receiptForm.value.validate()===false)throw new Error('请检查参会选择和回执说明')
+    validated=true
+    const result=await respondMeeting(detail.value.id,{...response,version:detail.value.my_version})
+    detail.value=result
+    Object.assign(response,{response:result.my_response,reason:result.my_reason||''})
+    acknowledgeUnsavedModel(response)
+    ElMessage.success('回执已提交')
+    window.dispatchEvent(new Event('meetings-changed'))
+    load()
+  }catch(e){
+    const fieldMessage=Object.values(e||{}).flat().find(item=>item?.message)?.message
+    receiptError.value=e?.detail||e?.message||fieldMessage||(validated?'回执提交失败，请重试':'请检查参会选择和回执说明')
+    ElMessage.error(receiptError.value)
+  }finally{responding.value=false}
+}
 async function markReceipts(){reading.value=true;try{await readMeetingReceipts(detail.value.id,Object.fromEntries(detail.value.participants.map(p=>[p.user_id,p.response_version])));ElMessage.success('当前回执已标记已读');window.dispatchEvent(new Event('meetings-changed'));load()}catch(e){detailError.value=e.detail||'标记失败'}finally{reading.value=false}}
 function saved(data){load();openDetail(data.id)}
 watch([period,anchor],query)

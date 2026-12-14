@@ -6,8 +6,8 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import inspect
-from meeting_models import Meeting, MeetingParticipant, MeetingActionTask
-from meeting_service import get_meeting, notify, publish, stamp
+from meeting_models import MeetingParticipant, MeetingActionTask
+from meeting_service import visible_query, notify, publish, stamp
 from chat_time import now, api_time
 from models import AppUser
 from search_matching import keyword_any
@@ -50,9 +50,9 @@ def serialize(db, rows):
 
 
 def save(db, user, meeting_id, data):
-    row = db.query(Meeting).filter_by(id=meeting_id, organizer_id=user.id).with_for_update().first()
+    row = visible_query(db, user).filter_by(id=meeting_id).populate_existing().with_for_update().first()
     if not row:
-        raise HTTPException(404, '会议不存在或不是召开人')
+        raise HTTPException(404, '会议不存在或无权编辑')
     if row.record_version != data.version:
         raise HTTPException(409, '会议记录已有新版本，请刷新后核对，原草稿仍保留')
     active = {u.id for u in db.query(AppUser).filter(AppUser.is_active.is_(True), AppUser.is_deleted.is_(False))}
@@ -69,22 +69,35 @@ def save(db, user, meeting_id, data):
             project = resolve(db, action.project_type, action.project_id)
         prepared.append((action, project))
     events = []
+    moment = now()
+    task_count = 0
     for action, project in prepared:
         for uid in set(action.user_ids):
             existing = db.query(MeetingActionTask).filter_by(client_id=action.client_id, assignee_id=uid).first()
             if existing:
-                if existing.meeting_id != row.id:
+                if existing.meeting_id != row.id or existing.arranger_id != user.id:
                     raise HTTPException(409, '任务请求编号重复')
                 continue
             task = MeetingActionTask(id=uuid4(), client_id=action.client_id, meeting_id=row.id, assignee_id=uid,
-                arranger_id=user.id, category=action.category, content=action.content.strip(), project=project, due_at=action.due_at)
+                arranger_id=user.id, assigned_at=moment, category=action.category, content=action.content.strip(), project=project, due_at=action.due_at)
             db.add(task)
+            task_count += 1
             events.extend(notify(db, [uid], row, f'会议任务安排 · {code_for(db, row)}',
                 f'{user.full_name or user.username}安排：{action.content[:200]}；完成时间：{action.due_at:%Y年%m月%d日 %H:%M}（UTC+8）。请到我的任务与思考查看。', 'meeting_task'))
-    row.record_content, row.record_version = data.content, row.record_version+1
+    changed = data.content != row.record_content
+    if not changed and not task_count:
+        return {'version': row.record_version}
+    association = row.association or {}
+    entry = {
+        'version': row.record_version + 1, 'editor_id': str(user.id),
+        'editor_name': user.full_name or user.username, 'saved_at': moment.isoformat(),
+        'content_changed': changed, 'task_count': task_count,
+    }
+    row.association = {**association, 'record_history': [*association.get('record_history', []), entry]}
+    row.record_content, row.record_version = data.content, entry['version']
     db.commit()
     publish(events)
-    return {'version': row.record_version}
+    return {'version': entry['version']}
 
 
 def tasks(db, user, category, keyword, page, page_size):

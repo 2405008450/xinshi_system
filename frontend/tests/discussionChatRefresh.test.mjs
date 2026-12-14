@@ -45,6 +45,7 @@ test('切回已打开的讨论群时复用消息，过期后补查而不重置',
   const messageFreshness = createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS, () => time)
   const watcher = source.slice(source.indexOf('watch(() => props.active, active => {'), source.indexOf('const cleanup = ['))
   runInNewContext('let pollTimer, requestVersion = 0, controller, searchTimer, pendingFilterReset;\n' + watcher, {
+    props: { active: true, projectId: "room" }, searchFiltering: {value:false}, editingMessageId: {value:""}, replyTo: {value:null}, sessions:{value:[]},
     watch: (_, effect) => { activate = effect }, storageReady, loading: { value: false }, messageFreshness,
     refresh: reset => {
       assert.equal(reset, true)

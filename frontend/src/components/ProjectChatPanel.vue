@@ -134,6 +134,7 @@
             <div v-if="loadingEarlier" class="chat-conversation__notice">正在加载更早的消息…</div>
             <div v-else-if="!hasEarlierMessages && messages.length > conversationPageSize" class="chat-conversation__notice">已经到最早的消息了</div>
             <template v-for="item in conversationItems" :key="item.key">
+              <ChatUnreadDivider v-if="item.message && item.message.id === unreadBoundary && !item.message.recalledAt" />
               <div v-if="item.type === 'date'" v-show="showMessageDates" class="chat-date-divider"><span>{{ item.label }}</span></div>
               <ChatRecalledMessage v-else-if="item.message.recalledAt" :message="item.message" :can-reedit="recallDrafts.canReedit(item.message)" @reedit="reeditMessage" />
               <div v-else-if="item.isSystem" class="chat-system-message">
@@ -223,6 +224,7 @@
                 </div>
               </div>
             </template>
+            <el-button v-if="moreUnread" link :loading="loadingNewer" @click="loadNewerUnread">加载后续消息</el-button>
           </div>
           <el-empty v-else description="暂无沟通记录" :image-size="56" />
         </el-scrollbar>
@@ -578,6 +580,7 @@
 </template>
 
 <script setup>
+import ChatUnreadDivider from './chat/ChatUnreadDivider.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -800,7 +803,7 @@ async function nextUnreadMention() {
 function scheduleRead() { window.clearTimeout(readTimer); readTimer = window.setTimeout(markVisibleRead, 350) }
 async function markVisibleRead() {
   if (document.querySelector('.chat-topic-results-dialog')) return
-  if (!phaseOneEnabled.value || !props.active || !props.conversationMode || readBusy || unreadMentions.value.length || document.visibilityState !== 'visible' || !document.hasFocus()) return
+  if (messagesLoading.value || !phaseOneEnabled.value || !props.active || !props.conversationMode || readBusy || unreadMentions.value.length || document.visibilityState !== 'visible' || !document.hasFocus()) return
   const wrap = getScrollWrap()
   if (!wrap) return
   const bounds = wrap.getBoundingClientRect()
@@ -828,6 +831,9 @@ const loadingEarlier = ref(false)
 const pendingNewCount = ref(0)
 const viewingHistory = ref(false)
 const historyHasOlder = ref(false)
+const unreadBoundary = ref(null)
+const moreUnread = ref(false)
+const loadingNewer = ref(false)
 const searchOpen = ref(false)
 const highlightedMessageId = ref('')
 let highlightTimer = null
@@ -1095,9 +1101,13 @@ const isConversationAtBottom = () => {
 
 const autoScroll = useChatAutoScroll(getScrollWrap, () => props.active && props.conversationMode)
 const messageScroller = createChatMessageScroller({ onLockChange: locked => autoScroll.setLocateLock(locked) })
+const positionUnread = () => messageScroller.scrollTo(getScrollWrap, () => getScrollWrap()?.querySelector('.chat-unread-divider'))
+watch(() => props.accessPending, pending => {
+  if (!pending && props.active && !props.targetMessageId && unreadBoundary.value) positionUnread()
+}, { flush: 'post' })
 const scrollConversationToBottom = () => { messageScroller.stop(); return autoScroll.bottom() }
 
-const conversationLoadLatest = async ({ scrollToEnd = true } = {}) => {
+const conversationLoadLatest = async ({ scrollToEnd = true, openUnread = false } = {}) => {
   if (!props.projectId) {
     messages.value = []
     pagination.total = 0
@@ -1108,22 +1118,31 @@ const conversationLoadLatest = async ({ scrollToEnd = true } = {}) => {
   conversationLoadError.value = ''
   const markFresh = messageFreshness.begin()
   try {
-    const res = await getProjectChatMessages(props.projectId, buildMessageParams(0, conversationPageSize), props.projectType)
+    const params = buildMessageParams(0, conversationPageSize)
+    if (openUnread && !props.targetMessageId && !activeFilterCount.value) params.open_unread = true
+    const res = await getProjectChatMessages(props.projectId, params, props.projectType)
     if (version !== conversationLoadVersion) return
     settings.enabled = !!res?.enabled
     if (typeof res?.canManage === 'boolean') settings.canManage = res.canManage
-    // 后端按时间倒序返回，会话视图反转为正序展示。
-    messages.value = (Array.isArray(res?.items) ? res.items : []).slice().reverse()
+    unreadBoundary.value = res?.firstUnreadId || null
+    moreUnread.value = !!res?.hasNewer
+    if (unreadBoundary.value) autoScroll.pause()
+    // 锚点窗口按时间正序返回，最新页为倒序。
+    if (res?.anchored) messages.value = res.items
+    else messages.value = (Array.isArray(res?.items) ? res.items : []).slice().reverse()
     timelineReady.value = true
     pagination.total = Number(res?.total || 0)
-    viewingHistory.value = false
-    historyHasOlder.value = false
+    viewingHistory.value = moreUnread.value
+    historyHasOlder.value = !!res?.hasOlder
     pendingNewCount.value = 0
     markFresh()
     await ensureAttachmentUrls(messages.value)
     if (scrollToEnd) {
       await nextTick()
-      if (version === conversationLoadVersion) scrollConversationToBottom()
+      if (version !== conversationLoadVersion) return
+      if (unreadBoundary.value) {
+        positionUnread()
+      } else scrollConversationToBottom()
     }
   } catch (error) {
     if (version !== conversationLoadVersion) return
@@ -1259,17 +1278,42 @@ const mergeLatestConversationMessages = async () => {
     await ensureAttachmentUrls(incoming)
     await nextTick()
     if (version !== conversationLoadVersion || !props.active) return
-    if (wasAtBottom) scrollConversationToBottom()
+    if (wasAtBottom && !messageScroller.isLocating()) scrollConversationToBottom()
     else pendingNewCount.value += fresh.length
   } catch (error) {
     console.error('刷新沟通消息失败', error)
   } finally { refreshingLatest = false }
 }
 
+async function loadNewerUnread() {
+  const anchor = messages.value.at(-1)?.id
+  if (!moreUnread.value || loadingNewer.value || messagesLoading.value || !anchor) return
+  const version = conversationLoadVersion
+  loadingNewer.value = true
+  try {
+    const page = await getProjectChatMessages(props.projectId, { around: anchor, limit: 100 }, props.projectType)
+    if (version !== conversationLoadVersion) return
+    const index = page.items.findIndex(message => message.id === anchor)
+    if (index < 0) throw new Error('未找到消息位置')
+    const newer = page.items.slice(index + 1)
+    messages.value.push(...newer)
+    moreUnread.value = !!page.hasNewer
+    viewingHistory.value = moreUnread.value
+    pagination.total = page.total
+    void ensureAttachmentUrls(newer)
+    if (!moreUnread.value) void mergeLatestConversationMessages()
+  } catch (error) {
+    if (version === conversationLoadVersion) ElMessage.error(getLocalizedErrorMessage(error, '加载后续消息失败'))
+  } finally { loadingNewer.value = false }
+}
+
 const handleConversationScroll = ({ scrollTop }) => {
   if (!props.conversationMode) return
   if (scrollTop <= 2 && !messageScroller.isLocating()) loadEarlierMessages()
-  if (isConversationAtBottom()) pendingNewCount.value = 0
+  if (isConversationAtBottom()) {
+    pendingNewCount.value = 0
+    if (moreUnread.value) void loadNewerUnread()
+  }
   scheduleRead()
 }
 
@@ -1313,6 +1357,8 @@ const openSearch = async () => {
 }
 
 const locateMessage = async (messageId) => {
+  moreUnread.value = false
+  unreadBoundary.value = null
   autoScroll.pause()
   autoScroll.setLocateLock(true)
   messageScroller.stop()
@@ -1457,6 +1503,8 @@ const { inputStyle: composerInputStyle, start: startComposerResize, resizeByKeyb
 defineExpose({ toggleFilters, openSearch, locateMessage, locate: locateMessage, addFiles:files=>{if(props.active&&settings.enabled)addComposerImages(files)} })
 
 const resetChatState = () => {
+  moreUnread.value = false
+  unreadBoundary.value = null
   ++conversationLoadVersion
   messagesLoading.value = false
   conversationLoadError.value = ''
@@ -1583,7 +1631,7 @@ const refreshChat = async () => {
   if (!props.projectId) return
   if (props.conversationMode) {
     if (props.targetMessageId) return locateMessage(props.targetMessageId)
-    return loadMessages()
+    return conversationLoadLatest({ openUnread: true })
   }
   await Promise.all([loadSettings(), ensureUsersLoaded()])
   await loadMessages()
@@ -1930,7 +1978,9 @@ watch(() => props.active, () => {
   setupPolling()
   if (props.active && props.projectId) {
     if (!props.conversationMode) void loadMessages()
-    else {
+    else if (!props.targetMessageId && chatSession.value?.unread && !activeFilterCount.value && !messagesLoading.value) {
+      void conversationLoadLatest({ openUnread: true })
+    } else {
       scheduleRead()
       if (messageFreshness.isStale()) void mergeLatestConversationMessages()
     }

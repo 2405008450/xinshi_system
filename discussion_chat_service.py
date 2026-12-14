@@ -284,7 +284,7 @@ def serialize(db, row, user, *, admin=None, replies=None, mention_cache=None, ac
 
 @catalog_read
 def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', favorites_only=False,
-             kind='all', sender_user_id=None, start_date=None, end_date=None, format_filters='', around=None):
+             kind='all', sender_user_id=None, start_date=None, end_date=None, format_filters='', around=None, open_unread=False):
     require_room(db, user, room_id)
     query = db.query(Message).filter_by(room_id=room_id)
     if favorites_only:
@@ -296,6 +296,10 @@ def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', f
     from discussion_search import apply_filters
     query = apply_filters(db, query, Message, room_id, keyword=keyword, kind=kind, sender_user_id=sender_user_id,
                           start_date=start_date, end_date=end_date, format_filters=format_filters)
+    boundary = None
+    if open_unread and not any((around, before, after, keyword, favorites_only, sender_user_id, start_date, end_date, format_filters)) and kind == 'all':
+        from chat_receipt_read import first_unread_id
+        boundary = around = first_unread_id(db, 'discussion', room_id, user.id)
     has_newer = False
     if around is not None:
         before_limit = max(1, (limit // 2) + 1)
@@ -339,6 +343,8 @@ def messages(db, user, room_id, before=None, after=None, limit=50, keyword='', f
     result = dict(items=[serialize(db, row, user, format_cache=format_cache, admin=admin, replies=replies,mention_cache=mention_cache,action_cache=action_cache) for row in rows], has_more=more)
     if around is not None:
         result['has_newer'] = has_newer
+    if boundary:
+        result['first_unread_id'] = str(boundary)
     return result
 
 

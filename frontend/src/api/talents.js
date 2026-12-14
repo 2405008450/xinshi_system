@@ -72,7 +72,7 @@ export const createTalent = async (data, { idempotencyKey = '' } = {}) => {
   clearIdempotencyKey(talentCreateState, key)
   return fromApi(response)
 }
-export const updateTalent = (id, data) => api.put(`/talents/${id}`, toApi(data)).then(fromApi)
+export const updateTalent = (id, data) => api.put(`/talents/${id}`, toApi(data), { timeout: 60000 }).then(fromApi)
 export const patchTalentName = (id, fullName) => api.patch(`/talents/${id}/name`, toApi({ fullName })).then(fromApi)
 export const patchTalentStatus = (id, status) => api.patch(`/talents/${id}/status`, toApi({ status })).then(fromApi)
 export const deleteTalent = (id) => api.delete(`/talents/${id}`)
@@ -102,10 +102,10 @@ export const deleteTalentAttachment = (id, attachmentId) => api.delete(`/talents
 
 export const getRecruitmentTalents = (params, config = {}) => api.get('/recruitment-talents/', { ...config, params }).then(fromApi)
 export const getRecruitmentTalentCount = (params, config = {}) => api.get('/recruitment-talents/count', { ...config, params })
-export const getRecruitmentTalent = (id) => api.get(`/recruitment-talents/${id}`).then(fromApi)
+export const getRecruitmentTalent = (id, config = {}) => api.get(`/recruitment-talents/${id}`, config).then(fromApi)
 export const getRecruitmentTalentProjects = (id) => api.get(`/recruitment-talents/${id}/projects`).then(fromApi)
 export const createRecruitmentTalent = (data) => api.post('/recruitment-talents/', toApi(data)).then(fromApi)
-export const updateRecruitmentTalent = (id, data) => api.put(`/recruitment-talents/${id}`, toApi(data)).then(fromApi)
+export const updateRecruitmentTalent = (id, data) => api.put(`/recruitment-talents/${id}`, toApi(data), { timeout: 60000 }).then(fromApi)
 export const patchRecruitmentTalentStatus = (id, status) => api.patch(`/recruitment-talents/${id}/status`, toApi({ status })).then(fromApi)
 export const deleteRecruitmentTalent = (id) => api.delete(`/recruitment-talents/${id}`)
 export const checkRecruitmentTalentDuplicates = (params) => api.get('/recruitment-talents/duplicates', { params }).then(fromApi)

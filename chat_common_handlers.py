@@ -19,7 +19,7 @@ def chat_timeline(service, project_id: UUID, before: int | None = None, after: i
              around: UUID | None = None, limit: int = Query(30, ge=1, le=100), keyword: str = '',
              sender_user_id: UUID | None = None, favorites_only: bool = False,
              date_from: str | None = None, date_to: str | None = None,
-             db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+             db: Session = Depends(get_db), user: AppUser = Depends(get_current_user), *, unread_kind=None):
     from datetime import datetime
     from chat_time import api_time
     service.require_project(db, project_id, user)
@@ -37,13 +37,18 @@ def chat_timeline(service, project_id: UUID, before: int | None = None, after: i
             query = query.filter(ChatProjectMessage.created_at <= datetime.fromisoformat(date_to))
     except ValueError as exc:
         raise HTTPException(400, '日期格式无效') from exc
+    boundary = None
+    if unread_kind and before is None and after is None and not any((around, keyword, sender_user_id, favorites_only, date_from, date_to)):
+        from chat_receipt_read import first_unread_id
+        boundary = around = first_unread_id(db, unread_kind, project_id, user.id)
     if around:
         anchor = service.message_query(db, project_id).filter(ChatProjectMessage.id == around).first()
         if not anchor:
             raise HTTPException(404, '引用消息不存在')
-        older = query.filter(ChatProjectMessage.sequence_no <= anchor.sequence_no).order_by(ChatProjectMessage.sequence_no.desc()).limit(limit).all()
-        newer = query.filter(ChatProjectMessage.sequence_no > anchor.sequence_no).order_by(ChatProjectMessage.sequence_no).limit(limit).all()
-        rows = list(reversed(older)) + newer
+        window_limit = limit + 1 if boundary else limit
+        older = query.filter(ChatProjectMessage.sequence_no <= anchor.sequence_no).order_by(ChatProjectMessage.sequence_no.desc()).limit(window_limit).all()
+        newer = query.filter(ChatProjectMessage.sequence_no > anchor.sequence_no).order_by(ChatProjectMessage.sequence_no).limit(window_limit).all()
+        rows = list(reversed(older[:limit])) + newer[:limit]
     else:
         if before is not None:
             query = query.filter(ChatProjectMessage.sequence_no < before)
@@ -52,7 +57,10 @@ def chat_timeline(service, project_id: UUID, before: int | None = None, after: i
         rows = query.order_by(ChatProjectMessage.sequence_no.asc() if after is not None else ChatProjectMessage.sequence_no.desc()).limit(limit).all()
         if after is None:
             rows.reverse()
-    return {'items': api_time(service.serialize_many(db, rows, user)), 'has_more': len(rows) >= limit}
+    result = {'items': api_time(service.serialize_many(db, rows, user)), 'has_more': len(rows) >= limit}
+    if boundary:
+        result.update(first_unread_id=str(boundary), has_more=len(older) > limit, has_newer=len(newer) > limit)
+    return result
 
 
 from chat_file_types import FILE_TYPES, MEDIA_TYPES, MEDIA_MAX_BYTES, FILE_HINT, validate_media

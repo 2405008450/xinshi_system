@@ -1,6 +1,6 @@
 <template>
   <span class="exclude-customers" @mousedown.stop @click.stop>
-    <el-popover v-model:visible="visible" hide-selection-summary retain-on-selection trigger="click" placement="bottom-start" :width="460"
+    <el-popover v-model:visible="visible" title="排除客户" hide-selection-summary retain-on-selection trigger="click" placement="bottom-start" :width="460"
       :popper-style="{maxWidth:'calc(100vw - 24px)'}" popper-class="finance-exclusion-popup" @show="begin">
       <template #reference>
         <el-button :type="selected.length?'primary':'default'" plain>排除客户{{selected.length?'（'+selected.length+'）':''}}</el-button>

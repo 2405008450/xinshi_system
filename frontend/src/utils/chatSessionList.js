@@ -1,4 +1,10 @@
 import { businessDateTimeInputValue } from './dateTime.js'
+import { matchesSearch } from './searchMatching.js'
+
+// 群聊名称和订单号与会话目录接口的 title、subtitle 使用相同的搜索范围。
+export function matchesGroupKeyword(session, keyword) {
+  return matchesSearch(`${session.title || ''} ${session.subtitle || ''}`, keyword)
+}
 
 const messageStamp = value => {
   if (!value) return 0

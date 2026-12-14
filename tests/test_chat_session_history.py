@@ -38,6 +38,10 @@ def test_all_sessions_include_unfollowed_membership_but_exclude_other_people(env
     assert result['total'] == 1
     assert result['items'][0]['project_id'] == str(allowed.id)
     assert result['items'][0]['key'] == f'annotation:{allowed.id}'
+    from routers.chat_sessions import tagged_history, TaggedHistoryRequest
+    tagged = tagged_history(TaggedHistoryRequest(session_keys=[f'annotation:{allowed.id}', f'annotation:{hidden.id}']), db, member)
+    assert tagged['total'] == 1 and tagged['items'][0]['project_id'] == allowed.id
+    assert tagged_history(TaggedHistoryRequest(session_keys=[]), db, member)['total'] == 0
 
 
 def test_directory_search_and_pages_share_filters(environment):
@@ -53,6 +57,9 @@ def test_directory_search_and_pages_share_filters(environment):
     assert first['total'] == second['total'] == 3
     assert len(first['items']) == 2 and len(second['items']) == 1
     assert not ({item['key'] for item in first['items']} & {item['key'] for item in second['items']})
+    keys = [first['items'][0]['key'], second['items'][0]['key']]
+    tagged = list_sessions(db, member, 'PAGE 隔离', limit=1, offset=1, session_keys=keys)
+    assert tagged['total'] == 2 and tagged['items'][0]['key'] == keys[-1]
     assert list_sessions(db, member, 'PAGE%')['total'] == 0
     member.is_active = False
     assert list_sessions(db, member) == dict(items=[], total=0)
@@ -67,6 +74,8 @@ def test_my_projects_match_managers_not_creators_and_keep_access_boundary(enviro
     pm = project(db, owner, 'AP-MINE-PM')
     customer = project(db, owner, 'AP-MINE-CUSTOMER')
     customer.client_manager_id = member.id
+    customer.project_status = 'trial_passed'
+    pm.project_status = 'project_in_progress'
     only_creator = project(db, member, 'AP-MINE-CREATOR')
     hidden = project(db, owner, 'AP-MINE-HIDDEN')
     for row in (pm, customer, only_creator):
@@ -76,6 +85,14 @@ def test_my_projects_match_managers_not_creators_and_keep_access_boundary(enviro
     db.commit()
     result = list_sessions(db, member, mine=True, limit=1)
     second = list_sessions(db, member, mine=True, limit=1, offset=1)
+    assert result['mine_modules'] == ['annotation']
+    filtered = list_sessions(db, member, mine=True, statuses={'annotation': ['trial_passed']})
+    assert filtered['total'] == 1 and filtered['items'][0]['project_id'] == str(customer.id)
+    empty = list_sessions(db, member, mine=True, keyword='AP-MINE-PM', statuses={'annotation': ['trial_passed']})
+    assert empty['total'] == 0 and empty['mine_modules'] == ['annotation']
+    both = list_sessions(db, member, mine=True, limit=1, offset=1,
+                         statuses={'annotation': ['trial_passed', 'project_in_progress'], 'translation': ['paused']})
+    assert both['total'] == 2 and len(both['items']) == 1
     assert result['total'] == second['total'] == 2
     assert {row['project_id'] for row in result['items'] + second['items']} == {str(pm.id), str(customer.id)}
 
@@ -99,6 +116,14 @@ def test_project_discussions_share_source_status_and_my_project_filter(environme
     db.commit()
     result = list_sessions(db, member, mine=True)
     assert result['total'] == 1 and result['items'][0]['project_id'] == str(category.id)
+    assert list_sessions(db, member, groups_only=True, hidden_folders=[category.id])['total'] == 0
+    from uuid import UUID
+    root = UUID('dcb1f917-6000-4000-8000-000000000002')
+    assert list_sessions(db, member, groups_only=True, hidden_folders=[root])['total'] == 0
+    assert result['mine_modules'] == ['annotation']
+    assert list_sessions(db, member, mine=True, statuses={'annotation': ['trial_passed']})['total'] == 1
+    empty = list_sessions(db, member, mine=True, statuses={'annotation': ['paused']})
+    assert empty['total'] == 0 and empty['mine_modules'] == ['annotation']
     rows = [dict(key=f'discussion:{category.id}', kind='discussion', project_id=category.id)]
     decorate_sessions(db, member, rows)
     assert rows[0]['project_module'] == 'annotation'
@@ -217,3 +242,31 @@ def test_directory_sorts_by_latest_message_desc_after_pinned_and_populates_last_
     assert page['items'][1]['last_message']['preview'] == '12月最新消息'
     assert page['items'][1]['last_message']['created_at'] == '2026-12-02T16:30:00+08:00'
     assert 'last_message' not in page['items'][3]
+
+
+def test_hidden_groups_intersect_tag_keyword_and_pagination(environment):
+    from uuid import UUID, uuid4
+    from models import AnnotationChatMember
+    from chat_session_category_models import ChatSessionCategory, ChatSessionCategoryLink
+    from routers.chat_sessions import TaggedHistoryRequest, tagged_history
+    db, (owner, member, _) = environment
+    rows = [project(db, owner, f'AP-HIDE-{n}') for n in range(4)]
+    for row in rows:
+        row.client_manager_id = member.id
+        db.add(AnnotationChatMember(project_id=row.id, user_id=member.id))
+    category = ChatSessionCategory(id=uuid4(), name='分类测试', updated_by=owner.id)
+    db.add(category)
+    db.flush()
+    db.add(ChatSessionCategoryLink(category_id=category.id, annotation_project_id=rows[0].id, updated_by=owner.id))
+    db.commit()
+    keys = [f'annotation:{row.id}' for row in rows]
+    def page(**kwargs):
+        return tagged_history(TaggedHistoryRequest(keyword='AP HIDE', limit=1, **kwargs), db, member)
+    hidden = dict(hidden_folders=[category.id], hidden_sessions=[keys[1]], session_keys=keys)
+    first, second = page(**hidden), page(**hidden, offset=1)
+    assert first['total'] == second['total'] == 2
+    assert {first['items'][0]['key'], second['items'][0]['key']} == set(keys[2:])
+    root = UUID('dcb1f917-6000-4000-8000-000000000002')
+    assert page(hidden_folders=[root])['total'] == 0
+    assert page(hidden_folders=[root], mine=True)['total'] == 4
+    assert page()['total'] == 4

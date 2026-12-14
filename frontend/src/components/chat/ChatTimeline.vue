@@ -6,12 +6,13 @@
       <el-empty v-if="!loading && !messages.length" description="暂无消息，直接开始项目沟通" :image-size="50" />
       <template v-for="(message, index) in messages" :key="message.id">
       <div v-if="showMessageDates && (index === 0 || chatDayKey(message.createdAt) !== chatDayKey(messages[index - 1].createdAt))" class="group-date-divider"><span>{{ formatMessageDay(message.createdAt) }}</span></div>
-      <article :ref="el => observeMessage(el, message)" :data-message-id="message.id" :data-sequence="message.sequenceNo"
-        class="group-message" :class="{ 'group-message--own': message.senderUserId === currentUserId, 'group-message--grouped': !chatGroupStart(message, messages[index - 1]), 'group-message--highlight': highlighted === message.id, 'group-message--mentioned': mentionsMe(message), 'group-message--sending': message.optimisticStatus === 'sending', 'group-message--failed': message.optimisticStatus === 'failed' }">
-        <div class="group-message-meta"><el-checkbox v-if="!message.recalledAt && !message.optimisticStatus && props.canAddToProgress && message.content" v-model="selected" :value="message.id" :label="message.id"><span class="sr-only">选择消息</span></el-checkbox><strong v-if="!message.recalledAt && message.senderUserId !== currentUserId && chatGroupStart(message, messages[index - 1])">{{ message.senderName }}</strong><time v-if="showMessageTime && timestampIndexes.has(index)" :title="showMessageTime && timestampIndexes.has(index) ? chatMessageTime(message.createdAt) : ''">{{ chatMessageTime(message.createdAt) }}</time></div>
+      <ChatUnreadDivider v-if="unreadBoundary === message.id && !message.recalledAt" />
+        <article :ref="el => observeMessage(el, message)" :data-message-id="message.id" :data-sequence="message.sequenceNo"
+        class="group-message" :class="{ 'group-message--own': message.senderUserId === currentUserId, 'group-message--grouped': !chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1]), 'group-message--highlight': highlighted === message.id, 'group-message--mentioned': mentionsMe(message), 'group-message--sending': message.optimisticStatus === 'sending', 'group-message--failed': message.optimisticStatus === 'failed' }">
+        <div class="group-message-meta"><el-checkbox v-if="!message.recalledAt && !message.optimisticStatus && props.canAddToProgress && message.content" v-model="selected" :value="message.id" :label="message.id"><span class="sr-only">选择消息</span></el-checkbox><strong v-if="!message.recalledAt && message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])">{{ message.senderName }}</strong><time v-if="showMessageTime && timestampIndexes.has(index)" :title="showMessageTime && timestampIndexes.has(index) ? chatMessageTime(message.createdAt) : ''">{{ chatMessageTime(message.createdAt) }}</time></div>
         <ChatRecalledMessage v-if="message.recalledAt" :message="message" :can-reedit="recallDrafts?.canReedit(message)" @reedit="reeditMessage" />
         <template v-else>
-          <span v-if="message.senderUserId !== currentUserId && chatGroupStart(message, messages[index - 1])" class="group-message-avatar" aria-hidden="true">{{ chatAvatarText(message.senderName) }}</span>
+          <span v-if="message.senderUserId !== currentUserId && chatGroupStart(message, unreadBoundary === message.id ? undefined : messages[index - 1])" class="group-message-avatar" aria-hidden="true">{{ chatAvatarText(message.senderName) }}</span>
           <div class="group-message-main">
           <div class="group-bubble" tabindex="0" data-message-menu-anchor :title="showMessageTime && timestampIndexes.has(index) ? chatMessageTime(message.createdAt) : ''" @contextmenu="!message.optimisticStatus && messageMenu.open($event,message)" @keydown="!message.optimisticStatus && messageMenu.openKeyboard($event,message)">
             <blockquote v-if="message.reply" class="group-reply"><span class="chat-quote-clamp">{{ message.reply.senderName }}：{{ screenshotPreview(message.reply.content) }}</span></blockquote>
@@ -49,6 +50,7 @@
     <ChatMessageReferences ref="references" :project-id="props.projectId" :project-type="props.projectType" @locate="locate" />
 </template>
 <script setup>
+import ChatUnreadDivider from './ChatUnreadDivider.vue'
 import ChatMediaAttachment from './ChatMediaAttachment.vue'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import { computed, inject, nextTick, ref } from 'vue'
@@ -64,7 +66,7 @@ import ChatMessageInlineEditor from './ChatMessageInlineEditor.vue'
 import { chatAvatarText, chatDayKey, chatGroupStart, chatTimestampIndexes } from '@/utils/chatLayout'
 import { useChatTimeDisplay } from '@/composables/useChatTimeDisplay'
 const { formatMessageTime: chatMessageTime, formatMessageDay, showMessageTime, showMessageDates } = useChatTimeDisplay()
-const { props, interactions, messages, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, favorite, acknowledge, recall, mentionsMe, mentionParts, input, toProgress, quoteMessage } = inject('chatController')
+const { props, interactions, messages, unreadBoundary, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, favorite, acknowledge, recall, mentionsMe, mentionParts, input, toProgress, quoteMessage } = inject('chatController')
 const timestampIndexes = computed(() => chatTimestampIndexes(messages.value))
 const { recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, retryOptimisticMessage, removeOptimisticMessage } = inject('chatController')
 const messageMenu = ref(), references = ref(), ackBusy = ref(new Set())

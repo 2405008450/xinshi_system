@@ -36,6 +36,33 @@ def received(db, message, user_id, discussion=False):
     return or_(ack, read, replied, viewed(db,message,user_id,discussion))
 
 
+def first_unread_id(db, kind, conversation_id, user_id):
+    """在消息首屏写入阅读回执前，按会话未读统计口径查找第一条。"""
+    if kind == 'discussion':
+        from discussion_chat_models import DiscussionMember, DiscussionMessage as Message
+        return (db.query(Message.id).join(DiscussionMember, DiscussionMember.room_id == Message.room_id)
+                .filter(Message.room_id == conversation_id, DiscussionMember.user_id == user_id,
+                        Message.id > DiscussionMember.last_read_id, Message.sender_id != user_id,
+                        Message.recalled_at.is_(None), ~received(db, Message, user_id, discussion=True))
+                .order_by(Message.id).limit(1).scalar())
+
+    from models import (ChatProjectMessage as Message, ChatDirectMember,
+                        AnnotationChatMember, ChatProjectMemberPref)
+    model, column = {
+        'annotation': (AnnotationChatMember, Message.annotation_project_id),
+        'direct': (ChatDirectMember, Message.direct_conversation_id),
+        'translation': (ChatProjectMemberPref, Message.project_id),
+    }[kind]
+    member = db.get(model, (conversation_id, user_id))
+    if not member:
+        return None
+    return (db.query(Message.id)
+            .filter(column == conversation_id, Message.sequence_no > (member.last_read_sequence or 0),
+                    Message.message_type == 'user', Message.sender_user_id != user_id,
+                    Message.recalled_at.is_(None), ~received(db, Message, user_id))
+            .order_by(Message.sequence_no).limit(1).scalar())
+
+
 def settle_received(db, message, user_id, discussion=False):
     from models import AppNotification
     from chat_time import BUSINESS_TIMEZONE

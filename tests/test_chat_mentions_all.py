@@ -47,7 +47,9 @@ def test_discussion_view_clears_red_but_keeps_last_message_mention_label(chat_en
     monkeypatch.setattr('notification_ws.broadcast_to_users',lambda *args:None)
     room=setup_discussion(db,users)
     message=service.send(db,users[0],room,MessageCreate(content='@所有人 请查看',mention_all=True,client_message_id=uuid4()))
+    assert service.messages(db, users[1], room, open_unread=True)['first_unread_id'] == str(message['id'])
     interactions.mark_views(db,'discussion',room,users[1],[str(message['id'])])
+    assert 'first_unread_id' not in service.messages(db, users[1], room, open_unread=True)
     row=next(row for row in service.catalog(db,users[1]) if row['project_id']==str(room))
     assert row['mention_unread']==0
     assert row['last_message']['mentions_me'] is True
@@ -111,6 +113,9 @@ def test_project_all_exceeds_twenty_without_adding_nonmembers(chat_env):
     db.add_all(people);db.flush()
     db.add_all([AnnotationChatMember(project_id=project.id,user_id=user.id,following=True,last_read_sequence=0) for user in [sender,*people]]);db.commit()
     message=service.send_message(db,project.id,sender,AnnotationProjectChatMessageCreate(content='@所有人 查看',mention_all=True,client_message_id=uuid4()))
+    from routers.annotation_chat import timeline
+    opened = timeline(project.id, limit=10, db=db, user=receiver, open_unread=True)
+    assert opened['first_unread_id'] == str(message.id)
     assert db.query(ChatProjectMention).filter_by(message_id=message.id).count()==26
     assert not db.get(AnnotationChatMember,(project.id,outsider.id))
     assert message.event_data['mention_all']
@@ -128,6 +133,10 @@ def test_direct_mentions_stay_in_private_unread_and_out_of_group_inbox(chat_env,
     db.add_all([ChatDirectMember(conversation_id=pair.id,user_id=user.id,last_read_sequence=0) for user in [sender,receiver]]);db.commit()
     message=service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='私聊提及',mentioned_user_ids=[receiver.id],mention_all=direct_all,client_message_id=uuid4()))
     assert db.query(ChatProjectMention).filter_by(message_id=message.id,mentioned_user_id=receiver.id).count()==1
+    from routers.direct_chat import timeline
+    opened = timeline(pair.id, limit=10, db=db, user=receiver, open_unread=True)
+    assert opened['first_unread_id'] == str(message.id)
+    assert 'first_unread_id' not in timeline(pair.id, limit=10, db=db, user=sender, open_unread=True)
     with pytest.raises(HTTPException):service.send_message(db,pair.id,sender,AnnotationProjectChatMessageCreate(content='不能拉入第三人',mentioned_user_ids=[outsider.id]))
     room=setup_discussion(db,[sender,receiver,outsider])
     from routers.discussion_chat import MessageCreate
@@ -150,6 +159,19 @@ def test_direct_mentions_stay_in_private_unread_and_out_of_group_inbox(chat_env,
     private=next(row for row in session_rows(db,receiver,True,recent_only=False) if row['kind']=='direct')
     assert private['unread']==1
     assert db.get(ChatDirectMember,(pair.id,receiver.id)).last_read_sequence==0
+    if not direct_all:
+        later = [service.send_message(db, pair.id, sender, AnnotationProjectChatMessageCreate(
+            content=f'后续消息{i}', client_message_id=uuid4())) for i in range(3)]
+        member = db.get(ChatDirectMember, (pair.id, receiver.id))
+        member.last_read_sequence = message.sequence_no
+        db.commit()
+        window = timeline(pair.id, limit=2, db=db, user=receiver, open_unread=True)
+        assert window['first_unread_id'] == str(later[0].id)
+        assert [row['id'] for row in window['items']] == [message.id, *(row.id for row in later)]
+        assert not window['has_more'] and not window['has_newer']
+        window = timeline(pair.id, limit=1, db=db, user=receiver, open_unread=True)
+        assert window['has_more'] and window['has_newer']
+        assert member.last_read_sequence == message.sequence_no
 
 
 
@@ -215,6 +237,8 @@ def test_translation_all_uses_existing_members_and_keeps_individual_limit(chat_e
     message=service.create_project_chat_message(db,project.id,sender,'@所有人 请查看',mention_all=True,client_message_id=uuid4())
     assert message.event_data['mention_all']
     assert db.query(ChatProjectMention).filter_by(message_id=message.id,mentioned_user_id=receiver.id).count()==1
+    from chat_receipt_read import first_unread_id
+    assert first_unread_id(db, 'translation', project.id, receiver.id) == message.id
     assert not db.get(ChatProjectMemberPref,(project.id,outsider.id))
     with pytest.raises(ValueError):service._normalize_mentioned_user_ids(sender.id,mentioned_user_ids=[uuid4() for _ in range(21)])
 

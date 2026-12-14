@@ -36,3 +36,28 @@ export function projectMonthFolders(rows,days){
  })
  return {other,recent:months.slice(0,2),older:months.slice(2),months}
 }
+
+// 目录包含虚拟日期、状态节点。前端保留其层级，接口只接收实际目录和会话 UUID。
+export function hiddenGroupScope(nodes, hiddenRoots, personalKeys = []) {
+  const roots = new Set(hiddenRoots)
+  const ids = new Set(nodes.filter(row => !row.parentKey && roots.has(row.id)).map(row => row.id))
+  const modules = new Set(nodes.filter(row => ids.has(row.id)).map(row => row.ruleKey)
+    .filter(key => projectFolderModules.includes(key) || key === 'resource'))
+  const personal = new Set(roots.has('personal:root') ? personalKeys.filter(key => !key.startsWith('direct:')) : [])
+  for (let depth = 0; depth < 3; depth++) {
+    for (const row of nodes) if (ids.has(row.parentKey)) ids.add(row.id)
+  }
+  const folders = [...ids].filter(id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)).sort()
+  return {
+    ids,
+    params: folders.length || personal.size ? { hiddenFolders: folders, hiddenSessions: [...personal].sort() } : null,
+    hides(session) {
+      const type = session.projectType || session.kind
+      if (type === 'direct') return false
+      if (personal.has(session.key) || modules.has(session.projectModule || type) || modules.has(type)) return true
+      if (session.categoryIds?.some(id => ids.has(id))) return true
+      return type === 'discussion' && (ids.has(String(session.projectId)) ||
+        (modules.has('resource') && ['资源开拓讨论','资源开拓与讨论'].includes(session.subtitle)))
+    },
+  }
+}

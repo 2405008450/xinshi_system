@@ -595,6 +595,7 @@ def save_arrangement(db: Session, user, work_date, payload):
         before_day = snapshot(day)
     cells = {str(c.platform_id): c for c in get_cells(db, day)}
     changed = before_day is None
+    changed_cells = []
     for value in payload.cells:
         cell = cells.get(str(value.platform_id))
         platform = db.get(Option, value.platform_id)
@@ -643,9 +644,12 @@ def save_arrangement(db: Session, user, work_date, payload):
         if before is None or before != snapshot(cell):
             audit(db, user, cell, 'create' if before is None else 'update', before, carried_from=payload.carried_from)
             changed = True
+            changed_cells.append(cell)
     if payload.remarks is not None and payload.remarks != day.remarks:
         day.remarks = payload.remarks
         changed = True
+        # 每日备注适用于当日全部账号，通知所有当前负责人。
+        changed_cells = list({str(cell.platform_id): cell for cell in [*cells.values(), *changed_cells]}.values())
     if changed:
         if before_day:
             day.revision += 1
@@ -653,6 +657,9 @@ def save_arrangement(db: Session, user, work_date, payload):
         audit(db, user, day, 'carry' if payload.carried_from else ('update' if before_day else 'create'),
               (before_day or {}) | ({'carried_from': payload.carried_from.isoformat()} if payload.carried_from else {}))
     db.flush()
+    if changed_cells:
+        from resource_arrangement_notifications import create_arrangement_notifications
+        create_arrangement_notifications(db, day, user, changed_cells)
     return day
 
 

@@ -59,6 +59,7 @@ import WindowUnsavedIndicator from './WindowUnsavedIndicator.vue'
 import {resetUnmanagedWindow} from '@/utils/windowUnsavedState'
 import { useWindowGeometry, windowGeometryStyle } from '@/composables/useWindowGeometry'
 import { flushAutoDrafts } from '@/utils/autoDrafts'
+import '@/styles/windowResponsive.css'
 
 defineOptions({
   name: 'DraggableFormDialog',
@@ -110,7 +111,12 @@ function maximizeBounds(){
   }
   return {x:left,y:top,width:Math.max(1,right-left),height:Math.max(1,bottom-top)}
 }
-const geometry=useWindowGeometry(()=>dialogRef.value?.dialogContentRef?.$el||dialogRef.value?.$el?.querySelector?.('.el-dialog'),{maximizeBounds})
+function minimumWindowHeight(){
+  const root=dialogRef.value?.dialogContentRef?.$el
+  const height=selector=>root?.querySelector(selector)?.getBoundingClientRect().height||0
+  return Math.max(240,height(':scope > .el-dialog__header')+height(':scope > .el-dialog__footer')+100)
+}
+const geometry=useWindowGeometry(()=>dialogRef.value?.dialogContentRef?.$el||dialogRef.value?.$el?.querySelector?.('.el-dialog'),{maximizeBounds,minimumHeight:minimumWindowHeight})
 let targetObserver
 const refreshTargetBounds=()=>{if(geometry.state.maximized&&props.maximizeTarget)geometry.refreshBounds()}
 function observeTarget(){

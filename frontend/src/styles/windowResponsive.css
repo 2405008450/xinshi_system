@@ -1,0 +1,46 @@
+/* 窗口可以独立于浏览器缩放；业务布局以正文可用宽度为准。 */
+.el-dialog.draggable-form-dialog > .el-dialog__body,
+.app-window-popover > .app-window-popover__body {
+  container: app-window-body / inline-size;
+  min-width: 0;
+  min-height: 0;
+}
+
+:is(.draggable-form-dialog, .app-window-popover) :is(.el-form, .el-form-item__content, .el-input, .el-autocomplete, .el-select, .el-textarea, .el-input-number, .el-date-editor) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+:is(.draggable-form-dialog, .app-window-popover) :is(.el-input__wrapper, .el-input__inner) { min-width: 0; }
+.draggable-form-dialog > .el-dialog__footer { flex-wrap: wrap; }
+.draggable-form-dialog .app-window-header-meta,
+.draggable-form-dialog .app-window-header-meta__actions { flex-wrap: wrap; }
+
+@container app-window-body (max-width: 700px) {
+  :is(.development-form-grid, .team-form-grid, .channel-form-grid, .referral-form-grid, .performance-form-grid, .region-match-grid,
+    .team-advanced-grid, .channel-advanced-grid, .referral-advanced-grid) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  :is(.development-form-grid, .team-form-grid, .channel-form-grid, .referral-form-grid, .region-match-grid) > * { grid-column: auto !important; }
+  .el-form:not(.el-form--inline) .el-row > [class*='el-col-'] {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+  .el-form:not(.el-form--inline) .el-form-item { display: block; }
+  .el-form:not(.el-form--inline) .el-form-item__label {
+    display: block;
+    width: auto !important;
+    height: auto;
+    line-height: 1.5;
+    text-align: left;
+    padding: 0 0 4px;
+  }
+  .el-form:not(.el-form--inline) .el-form-item__content { margin-left: 0 !important; }
+  .el-form--inline .el-form-item { max-width: 100%; }
+  :is(.statistics-query, .arrangement-toolbar, .quick-toolbar, .project-arrangement-header, .meeting-toolbar) { flex-wrap: wrap; }
+  :is(.project-search, .project-sort-select, .development-contact-picker) { width: 100%; min-width: 0; max-width: 100%; }
+}
+
+@container advanced-filter (max-width: 640px) {
+  :is(.team-advanced-grid, .channel-advanced-grid, .referral-advanced-grid, .development-form-grid) { grid-template-columns: minmax(0, 1fr) !important; }
+}

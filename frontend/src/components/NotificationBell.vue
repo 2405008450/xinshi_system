@@ -268,6 +268,7 @@ const projectNotificationRoutes = {
 }
 const workflowTargets = ['workflow_handover_pending', 'project_manager_handover_pending']
 const notificationEntityTargets = [
+  'resource_development_arrangement',
   'meeting_invitation', 'meeting_task',
   'translation_simple_dispatch', 'translation_simple_dispatch_receipt',
   'translation_simple_requirement', 'translation_simple_requirement_receipt', 'resource_request_dispatch', 'chat_summary',
@@ -328,6 +329,7 @@ const navigateToNotification = async (item) => {
   if(['translation_simple_requirement','translation_simple_requirement_receipt'].includes(item.notification_type)&&item.related_entity_id){popoverVisible.value=false;simpleDispatchId.value='';simpleRequirementId.value=String(item.related_entity_id);return}
   if(item.notification_type==='attendance_clock_correction'){popoverVisible.value=false;await router.push({path:canManageHr()?'/hr-management/attendance':'/workbench',query:{section:'attendance',attendanceSection:'corrections'}});await nextTick();window.dispatchEvent(new Event('attendance-open-corrections'));return}
   if(item.category==='administration'||['attendance_leave','home_office_application','attendance_delay_start'].includes(item.notification_type)){popoverVisible.value=false;await router.push({path:'/workbench',query:{section:'attendance'}});return}
+  if(item.notification_type==='resource_development_arrangement'){popoverVisible.value=false;router.push({path:'/resource-management/resource-development',query:{section:'arrangements'}});return}
   if(item.notification_type==='resource_request_dispatch' && item.related_entity_id){popoverVisible.value=false;dispatchBatchId.value=String(item.related_entity_id);return}
   if(item.notification_type==='chat_summary'&&item.related_entity_id){useProjectChatDock().openFullscreen();await nextTick();window.dispatchEvent(new CustomEvent('chat-open-summary',{detail:{issueId:item.related_entity_id}}));return}
   if (workflowTargets.includes(item.notification_type)) {

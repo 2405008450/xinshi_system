@@ -1,7 +1,24 @@
 <template>
   <section class="meeting-records" data-auto-draft="off">
     <h4>会议记录</h4>
-    <template v-if="meeting.is_organizer">
+    <p v-if="lastEdit">最近填写人 {{lastEdit.editor_name}} · {{formatBusinessDateTime(lastEdit.saved_at)}}（UTC+8）</p>
+    <details v-if="history.length" class="record-history">
+      <summary>填写历史（{{history.length}}）</summary>
+      <ol>
+        <li v-for="item in history" :key="item.version">
+          第{{item.version}}版 · {{item.editor_name}} · {{formatBusinessDateTime(item.saved_at)}}（UTC+8）
+          <span v-if="item.content_changed">更新会议记录</span>
+          <span v-if="item.task_count"> 安排任务 {{item.task_count}} 人次</span>
+        </li>
+      </ol>
+    </details>
+    <div v-if="form.version < meeting.record_version" class="record-conflict">
+      <strong>会议记录已更新，请对照下方最新正文修改草稿。待发送任务会保留。</strong>
+      <p class="record-text">{{meeting.record_content || '（正文为空）'}}</p>
+      <el-button @click="useLatest">使用最新正文替换草稿正文</el-button>
+      <el-button @click="acceptVersion">已手动合并，保留草稿正文</el-button>
+    </div>
+    <div :inert="saving">
       <el-input v-model="form.content" type="textarea" :rows="5" maxlength="30000" show-word-limit placeholder="填写会议记录。可以只记内容，不安排任务。" aria-label="会议记录内容" />
       <div class="record-actions"><el-button @click="add">新增任务安排</el-button><span>可给多人安排；不新增任务时仅保存会议记录。</span></div>
       <AppForm ref="formRef" :model="form" label-position="top">
@@ -16,15 +33,14 @@
         </div>
       </AppForm>
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
-    </template>
-    <p v-else class="record-text">{{meeting.record_content||'暂无会议记录'}}</p>
+    </div>
     <h4>已安排任务</h4>
     <el-table :data="meeting.actions||[]" border size="small" max-height="320"><el-table-column prop="assignee_name" label="执行人" width="100" /><el-table-column label="类别" width="100"><template #default="{row}">{{row.category==='project'?'项目任务':'非项目任务'}}</template></el-table-column><el-table-column prop="content" label="具体任务" min-width="240" show-overflow-tooltip /><el-table-column label="完成时间" min-width="180"><template #default="{row}">{{formatBusinessDateTime(row.due_at)}}</template></el-table-column><el-table-column prop="arranger_name" label="安排人" width="100" /><el-table-column label="安排时间" min-width="180"><template #default="{row}">{{formatBusinessDateTime(row.assigned_at)}}</template></el-table-column></el-table>
   </section>
 </template>
 <script setup>
 import { createUuid } from '@/utils/uuid'
-import {getCurrentInstance,onMounted,reactive,ref,watch} from 'vue'
+import {computed,getCurrentInstance,onMounted,reactive,ref,watch} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import AppForm from '@/components/common/AppForm.vue'
 import MeetingProjectSelect from './MeetingProjectSelect.vue'
@@ -32,13 +48,24 @@ import {useFormDraft} from '@/composables/useFormDraft'
 import {saveMeetingRecord,meetingContext} from '@/api/meetings'
 import {meetingStamp} from '@/utils/meetingTime'
 import {formatBusinessDateTime} from '@/utils/dateTime'
-const props=defineProps({meeting:{type:Object,required:true}}),emit=defineEmits(['saved'])
+const props=defineProps({meeting:{type:Object,required:true}}),emit=defineEmits(['saved','refresh'])
+const history=computed(()=>[...(props.meeting.record_history || [])].reverse())
+const lastEdit=computed(()=>history.value.find(item=>item.content_changed))
+function acceptVersion(){
+  form.version=props.meeting.record_version
+  error.value=''
+  flushDraft()
+}
+function useLatest(){
+  form.content=props.meeting.record_content || ''
+  acceptVersion()
+}
 const people=ref([])
 onMounted(async()=>{try{people.value=(await meetingContext()).people}catch{ElMessage.error('任务执行人加载失败，请关闭会议后重试')}})
 const form=reactive({content:'',version:0,actions:[]}),formRef=ref(),saving=ref(false),error=ref('')
 const instance=getCurrentInstance(),messageBoxContext={...instance.appContext,provides:instance.provides},removingId=ref('')
 const {beginDraft,pauseDraft,clearDraft,flushDraft}=useFormDraft({namespace:'meeting-record',form,formRef,createDefault:()=>({content:'',version:0,actions:[]})})
-watch(()=>props.meeting.id,async id=>{pauseDraft();Object.assign(form,{content:props.meeting.record_content||'',version:props.meeting.record_version||0,actions:[]});if(props.meeting.is_organizer)await beginDraft(id)},{immediate:true})
+watch(()=>props.meeting.id,async id=>{pauseDraft();Object.assign(form,{content:props.meeting.record_content||'',version:props.meeting.record_version||0,actions:[]});await beginDraft(id)},{immediate:true})
 const projectTypes=['笔译项目','口译项目','标注项目','招聘项目']
 function add(){form.actions.push({client_id:createUuid(),user_ids:[],category:'non_project',project_type:'',project_id:'',project_label:'',content:'',due:''})}
 async function remove(clientId){
@@ -53,7 +80,18 @@ async function remove(clientId){
     if(index>=0){form.actions.splice(index,1);formRef.value?.clearValidate();flushDraft()}
   }catch{/* 取消或关闭确认框时保留原安排。 */}finally{removingId.value=''}
 }
-async function save(){if(saving.value)return;try{await formRef.value.validate()}catch{return}saving.value=true;error.value='';try{const result=await saveMeetingRecord(props.meeting.id,{content:form.content,version:form.version,actions:form.actions.map(action=>({...action,project_id:action.project_id||null,due_at:meetingStamp(action.due)}))});clearDraft();form.version=result.version;form.actions=[];await beginDraft(props.meeting.id);ElMessage.success('会议记录及任务安排已保存');emit('saved');window.dispatchEvent(new Event('meeting-tasks-changed'))}catch(e){error.value=e.detail||'保存失败，草稿保留，请重试'}finally{saving.value=false}}
+async function save(){
+  if(saving.value)return
+  if(form.version < props.meeting.record_version){
+    ElMessage.warning('请先核对最新会议记录并合并草稿')
+    return
+  }
+  try{await formRef.value.validate()}catch{return}saving.value=true;error.value='';try{const result=await saveMeetingRecord(props.meeting.id,{content:form.content,version:form.version,actions:form.actions.map(action=>({...action,project_id:action.project_id||null,due_at:meetingStamp(action.due)}))});clearDraft();form.version=result.version;form.actions=[];await beginDraft(props.meeting.id);ElMessage.success('会议记录及任务安排已保存');emit('saved');window.dispatchEvent(new Event('meeting-tasks-changed'))}catch(e){error.value=e.detail||'保存失败，草稿保留，请重试';if(e.status===409||e.response?.status===409||error.value.includes('新版本'))emit('refresh')}finally{saving.value=false}}
 defineExpose({save,saving})
 </script>
-<style scoped>.record-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0}.record-actions span{color:#64748b}.record-task{padding:14px;margin-bottom:12px;border:1px solid #dbe3ec;border-radius:6px}.record-task :deep(.el-select),.record-task :deep(.el-date-editor){width:100%}.record-text{white-space:pre-wrap}.meeting-records{border-top:1px solid #e2e8f0;margin-top:18px;padding-top:8px}</style>
+<style scoped>
+.record-history summary{cursor:pointer;color:var(--el-color-primary)}
+.record-history ol,.record-conflict .record-text{max-height:180px;overflow:auto;line-height:1.8;overflow-wrap:anywhere}
+.record-history,.record-conflict{margin-bottom:12px}
+.record-conflict{padding:12px;border:1px solid var(--el-color-warning)}
+.record-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0}.record-actions span{color:#64748b}.record-task{padding:14px;margin-bottom:12px;border:1px solid #dbe3ec;border-radius:6px}.record-task :deep(.el-select),.record-task :deep(.el-date-editor){width:100%}.record-text{white-space:pre-wrap}.meeting-records{border-top:1px solid #e2e8f0;margin-top:18px;padding-top:8px}</style>

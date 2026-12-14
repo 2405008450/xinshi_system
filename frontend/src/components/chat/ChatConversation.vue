@@ -168,11 +168,19 @@ function cancelLocate() {
   if (locateController) { ++generation; locateController.abort(); locateController = null }
 }
 watch(() => props.active, active => { if (!active) cancelLocate() })
+const unreadBoundary = ref(null)
+let catchUpUnread = false
 let lastRead = 0, readBusy = false
 const visibleMessages = new Map(), observedElements = new WeakSet(), cleanup = []
 const atBottom = () => !!list.value && list.value.scrollHeight - list.value.scrollTop - list.value.clientHeight < 45
 const autoScroll = useChatAutoScroll(() => list.value, () => props.active)
 const messageScroller = createChatMessageScroller({ onLockChange: locked => autoScroll.setLocateLock(locked) })
+function positionUnread() {
+  return messageScroller.scrollTo(() => list.value, () => list.value?.querySelector('.chat-unread-divider'))
+}
+watch(() => props.accessPending, pending => {
+  if (!pending && props.active && !props.targetMessageId && unreadBoundary.value) positionUnread()
+}, { flush: 'post' })
 const bottom = async () => { messageScroller.stop(); await autoScroll.bottom(); pendingNew.value = 0 }
 
 
@@ -270,7 +278,7 @@ function merge(rows, options = {}) {
     }
   })
 }
-async function search({ scrollToBottom = true } = {}) {
+async function search({ scrollToBottom = true, openUnread = !initialized && scrollToBottom } = {}) {
   if (initialized) cancelLocate()
   clearTimeout(searchTimer)
   searchController?.abort()
@@ -280,14 +288,22 @@ async function search({ scrollToBottom = true } = {}) {
   const markFresh = messageFreshness.begin()
   loading.value = true; error.value = ''; viewingHistory.value = false
   try {
-    const data = await chatLoadDeadline(()=>request(props.projectId, 'timeline', { signal: controller.signal }),controller)
+    const data = await chatLoadDeadline(()=>request(props.projectId, 'timeline', { params: openUnread ? { open_unread: true } : {}, signal: controller.signal }),controller)
     if (version !== generation || disposed) return
+    unreadBoundary.value = data.firstUnreadId || null
+    catchUpUnread = !!data.hasNewer
+    if (unreadBoundary.value) autoScroll.pause()
     const pendingOutbox = loadOutboxMessages(outboxScope())
     messages.value = []; visibleMessages.clear(); merge([...pendingOutbox, ...data.items]); hasEarlier.value = data.hasMore
     syncedSequence = data.items.at(-1)?.sequenceNo || 0
     timelineReady.value = true
     markFresh()
-    if (scrollToBottom) await bottom()
+    if (scrollToBottom && unreadBoundary.value) {
+      await nextTick()
+      if (version !== generation || disposed) return
+      positionUnread()
+      if (initialized && catchUpUnread) void messageRefresh.schedule()
+    } else if (scrollToBottom) await bottom()
   } catch (e) { if (version === generation && (!controller.signal.aborted || e.code==='CHAT_LOAD_TIMEOUT')) error.value = detail(e) }
   finally { if (version === generation) loading.value = false }
 }
@@ -333,7 +349,7 @@ async function sync() {
         if (!wasBottom || !props.active) pendingNew.value += incoming.length
       }
     }
-    if (wasBottom && !viewingHistory.value && props.active) await bottom()
+    if (wasBottom && !viewingHistory.value && props.active && !messageScroller.isLocating()) await bottom()
     error.value = ''
     markFresh()
   } catch (e) {
@@ -399,7 +415,7 @@ watch(list, root => {
 }, { flush: 'post' })
 function scheduleRead() { clearTimeout(readTimer); readTimer = setTimeout(markRead, 350) }
 async function markRead() {
-  if (document.querySelector('.chat-topic-results-dialog')) return
+  if (loading.value || initializing.value || props.accessPending || document.querySelector('.chat-topic-results-dialog')) return
   if (!props.active || document.visibilityState !== 'visible' || !document.hasFocus() || readBusy || (!isDirect.value && unreadMentions.value.length > 0)) return
   const visible = [...visibleMessages.entries()].filter(([id]) => messages.value.some(m => m.id === id)).sort((a, b) => b[1] - a[1])[0]
   if (!visible || visible[1] <= lastRead) return
@@ -725,7 +741,11 @@ function pruneMessageWindow() {
   })
 }
 watch(() => props.active, active => {
-  if (active && initialized) foreground()
+  if (active && initialized) {
+    if (!props.targetMessageId && !editingMessageId.value && !selected.value.length && (session.value?.unread || pendingNew.value)) {
+      void search({ openUnread: true })
+    } else foreground()
+  }
   else if (!active) { closeMention(); pruneMessageWindow() }
 })
 function retryLoad() { return initialized ? search() : initializeConversation() }
@@ -749,6 +769,8 @@ async function startConversation() {
     await Promise.all([loadGroup(), search({ scrollToBottom: !props.targetMessageId })])
     if (disposed) return
     initialized = true; resolveReady()
+    if (catchUpUnread && !props.targetMessageId) void messageRefresh.schedule()
+    scheduleRead()
     if (props.targetMessageId) {
       const located = await locate(props.targetMessageId)
       if (!located && !disposed) await bottom()
@@ -847,7 +869,7 @@ onBeforeUnmount(() => {
 })
 function openSearch() { searchOpen.value = !searchOpen.value }
 function onSearchLocate(messageId) { return locate(messageId) }
-provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
+provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, unreadBoundary, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
 defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:files=>{if(props.active)addFiles(files)} })
 </script>
 

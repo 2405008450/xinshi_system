@@ -389,7 +389,7 @@ import SavedDataConflict from '@/components/common/SavedDataConflict.vue'
 import { manageSavedModelSync } from '@/utils/savedDataRegistry'
 import { copySavedValue, savedFieldKey } from '@/utils/savedDataMerge'
 import { talentAuditLabels } from '@/utils/talentAuditLabels'
-import { mergeTalentEdit, talentEditValues } from '@/utils/talentEditDraft'
+import { mergeTalentEdit, talentEditValues, talentChangesSaved } from '@/utils/talentEditDraft'
 import {talentPhotoCategories,validTalentPhoto} from '@/utils/talentPhotoCategories'
 import TalentQuickRegisterDialog from './components/TalentQuickRegisterDialog.vue'
 import ResumeExperienceGrid from './components/ResumeExperienceGrid.vue'
@@ -930,39 +930,57 @@ async function submit(continueCreating = false) {
       saved = await savePayload()
     } catch (error) {
       const detail = error.rawDetail
-      if (editBaseline && (detail?.code === 'talent_version_conflict' ||
-          String(detail).startsWith('该人才已被其他人修改，请重新打开并核对后保存'))) {
+      const uncertain = !error.response && ['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK'].includes(error.code)
+      const versionConflict = detail?.code === 'talent_version_conflict' ||
+        String(detail).startsWith('该人才已被其他人修改，请重新打开并核对后保存')
+      if (editBaseline && (versionConflict || uncertain)) {
         const draft = copySavedValue(form)
         const base = editBaseline.values
-        const latest = await loadDetail(form.id, true)
-        if (!latest) return
-        if (latest.archivedIntoId) { ElMessage.warning('此档案已归档，请打开保留档案；当前输入已保留'); return }
-        setEditBaseline(latest)
-        applyEditChanges(draft, base)
-        if (editConflicts.value.length) {
-          await nextTick()
-          editConflictRef.value?.checkBeforeSave()
-        } else {
-          ElMessage.info('已合并最新档案和本次修改，请确认后保存')
+        let latest
+        try { latest = await talentClient.value.detail(form.id, { timeout: 60000 }) }
+        catch {
+          ElMessage.warning('暂时无法核实保存结果，当前输入已保留。请稍后核对档案再保存')
+          return
         }
-        return
+        if (latest.archivedIntoId) { ElMessage.warning('此档案已归档，请打开保留档案；当前输入已保留'); return }
+        const accountsSaved = sameWechatAccounts(draft.wechatAccounts, draft.wechatAccountsOriginal) ||
+          sameWechatAccounts(draft.wechatAccounts, normalizeWechatAccounts(latest.wechatAccounts, latest.wechatAccount))
+        if (accountsSaved && talentChangesSaved(editableValues(fromDetail(latest)), editableValues(draft), base)) {
+          saved = latest
+          setEditBaseline(latest)
+        } else if (uncertain) {
+          ElMessage.warning('请求超时或网络中断，尚未确认本次修改已保存，当前输入已保留。请稍后核对再保存')
+          return
+        } else {
+          setEditBaseline(latest)
+          applyEditChanges(draft, base)
+          if (editConflicts.value.length) {
+            await nextTick()
+            editConflictRef.value?.checkBeforeSave()
+          } else {
+            ElMessage.info('档案版本已更新，已保留本次修改并合并最新资料；本次尚未保存，请核对后再次保存')
+          }
+          return
+        }
       }
-      if (detail?.code !== 'duplicate_talent') throw error
-      const first = detail.duplicates?.[0]
-      let openExisting = false
-      try {
-        await ElMessageBox.confirm(`发现联系方式相同的人才“${first?.fullName || first?.full_name || '未知'}”。打开已有档案，还是仍然新建？`, '疑似重复人才', {
-          confirmButtonText: '打开已有档案', cancelButtonText: '仍然新建', distinguishCancelAndClose: true, type: 'warning',
-        })
-        openExisting = true
-      } catch (action) {
-        if (action !== 'cancel') return
-        saved = await savePayload(true)
-      }
-      if (openExisting) {
-        // 直接切换编辑内容，不关闭弹窗，避免 closed 回调清空刚载入的档案。
-        if (first) await openEdit(first)
-        return
+      if (!saved && detail?.code !== 'duplicate_talent') throw error
+      if (!saved) {
+        const first = detail.duplicates?.[0]
+        let openExisting = false
+        try {
+          await ElMessageBox.confirm(`发现联系方式相同的人才“${first?.fullName || first?.full_name || '未知'}”。打开已有档案，还是仍然新建？`, '疑似重复人才', {
+            confirmButtonText: '打开已有档案', cancelButtonText: '仍然新建', distinguishCancelAndClose: true, type: 'warning',
+          })
+          openExisting = true
+        } catch (action) {
+          if (action !== 'cancel') return
+          saved = await savePayload(true)
+        }
+        if (openExisting) {
+          // 直接切换编辑内容，不关闭弹窗，避免 closed 回调清空刚载入的档案。
+          if (first) await openEdit(first)
+          return
+        }
       }
     }
     // 档案已落库：后续附件失败也必须使用同一 ID 更新，不能再次创建。

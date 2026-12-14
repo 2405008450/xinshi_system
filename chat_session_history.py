@@ -70,13 +70,27 @@ def _decorate_last_messages(db, items):
                 }
 
 
-def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_only=False):
+def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_only=False, statuses=None, session_keys=None,
+                  hidden_folders=None, hidden_sessions=None):
     if not user.is_active:
         return dict(items=[], total=0)
     ready = phase_one_ready(db)
     is_pg = db.get_bind().dialect.name == 'postgresql'
     queries = []
     protected_rooms = set()
+    # 仅对群聊目录做减法，保留原有的成员权限、我的项目及私聊范围。
+    from chat_session_category_service import BUILTIN_INDEX, Link, TARGETS, schema_ready
+    hidden = set(hidden_folders or ()) if groups_only and not mine else set()
+    rules = {BUILTIN_INDEX.get(str(uid), {}).get('ruleKey') for uid in hidden}
+    excluded = {'annotation': set(), 'translation': set(), 'discussion': set()}
+    if groups_only and not mine:
+        for key in hidden_sessions or ():
+            kind, uid = key.split(':', 1)
+            excluded[kind].add(UUID(uid))
+    modules = set()
+    if mine:
+        from chat_project_views import mine_condition, status_values
+        statuses = {kind: status_values(kind, values) for kind, values in (statuses or {}).items() if values}
     def preference(member, id_column, target, field):
         if not ready:
             return literal(False).label(field)
@@ -86,7 +100,7 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_o
         ('annotation', AnnotationProject, annotation.can_view(db, user)),
         ('translation', TranslationProject, ready and user_has_permission(db, user.id, 'projects:read')),
     ):
-        if allowed:
+        if allowed and kind not in rules:
             member = AnnotationChatMember if kind == 'annotation' else ChatProjectMemberPref
             message_column = ChatProjectMessage.annotation_project_id if kind == 'annotation' else ChatProjectMessage.project_id
             last_message_at = select(func.max(ChatProjectMessage.created_at)).where(
@@ -111,9 +125,20 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_o
                     preference(member, member.project_id, model.id, 'pinned'),
                     preference(member, member.project_id, model.id, 'starred'),
                     last_message_at).outerjoin(Client, Client.id == model.client_id)
+            if excluded[kind]:
+                query = query.where(model.id.notin_(excluded[kind]))
+            if hidden and schema_ready(db):
+                target = TARGETS[kind]
+                query = query.where(~select(Link.category_id).where(
+                    target == model.id, Link.category_id.in_(hidden)).exists())
             if mine:
-                from chat_project_views import mine_condition
                 query = query.where(mine_condition(db, kind, model, user))
+                # 类型取自全部可见的本人项目，不能随关键词、分页或已选状态消失。
+                if db.scalar(query.with_only_columns(model.id).limit(1)) is not None:
+                    modules.add(kind)
+                if statuses.get(kind):
+                    status = func.lower(func.trim(func.coalesce(model.project_status, '')))
+                    query = query.where(status.in_(statuses[kind]))
             queries.append(query)
     if ready and not (mine or groups_only):
         peer = aliased(AppUser)
@@ -132,9 +157,19 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_o
     if discussion.schema_ready(db):
         from discussion_chat_models import DiscussionMember, DiscussionMessage
         rooms = discussion.visible_room_specs(db, user)
+        if hidden or excluded['discussion']:
+            from chat_project_views import discussion_sources, MODELS
+            omitted = {str(uid) for uid in hidden | excluded['discussion']}
+            rooms = [room for room in rooms if room['id'] not in omitted and
+                     room.get('parent_key', discussion.RESOURCE_ROOT) not in omitted]
+            if rules.intersection(MODELS):
+                sources = discussion_sources(db, [room['id'] for room in rooms])
+                rooms = [room for room in rooms if room['id'] not in sources or sources[room['id']][0] not in rules]
         if mine:
             from chat_project_views import owned_discussion_ids
-            owned = owned_discussion_ids(db, user, [room['id'] for room in rooms])
+            visible = {str(rid) for rid, in visible_ids(db, 'discussion', user)}
+            owned = owned_discussion_ids(db, user, [room['id'] for room in rooms if room['id'] in visible],
+                                         statuses, modules)
             rooms = [room for room in rooms if room['id'] in owned]
         if rooms:
             protected_rooms = {room['id'] for room in rooms if room.get('deletion_protected')}
@@ -151,10 +186,23 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_o
                     DiscussionMember.user_id == user.id,
                     DiscussionMember.room_id.in_([UUID(room['id']) for room in rooms]),
                     DiscussionMember.room_id.in_(visible_ids(db, 'discussion', user))))
+    metadata = {'mine_modules': sorted(modules)} if mine else {}
     if not queries:
-        return dict(items=[], total=0)
+        return dict(items=[], total=0, **metadata)
     directory = union_all(*queries).subquery()
     query = select(directory)
+    # 只在已通过参与权限检查的目录内取交集，先筛选再统计和分页。
+    if session_keys is not None:
+        from sqlalchemy import or_
+        if not session_keys:
+            return dict(items=[], total=0, **metadata)
+        by_kind = {}
+        for key in session_keys:
+            kind, uid = key.split(':', 1)
+            value = UUID(uid)
+            by_kind.setdefault(kind, set()).add(str(value) if is_pg else value.hex)
+        query = query.where(or_(*(and_(directory.c.kind == kind, directory.c.project_id.in_(ids))
+                                  for kind, ids in by_kind.items())))
     if keyword.strip():
         query = query.where(keyword_any([directory.c.title, directory.c.subtitle], keyword))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -173,16 +221,18 @@ def list_sessions(db, user, keyword='', offset=0, limit=30, mine=False, groups_o
         if row['kind'] == 'discussion':
             item['deletion_protected'] = project_id in protected_rooms
         items.append(item)
-    return dict(items=items, total=total)
+    return dict(items=items, total=total, **metadata)
 
 
 @catalog_read
-def history_page(db, user, keyword='', offset=0, limit=30, mine=False, groups_only=False):
+def history_page(db, user, keyword='', offset=0, limit=30, mine=False, groups_only=False, statuses=None, session_keys=None,
+                  hidden_folders=None, hidden_sessions=None):
     from chat_project_views import decorate_sessions
     from chat_session_category_service import decorate_sessions as decorate_categories
     from routers.chat_sessions import decorate_member_counts
 
-    result = list_sessions(db, user, keyword, offset, limit, mine, groups_only)
+    result = list_sessions(db, user, keyword, offset, limit, mine, groups_only, statuses, session_keys,
+                           hidden_folders, hidden_sessions)
     items = result['items']
     for item in items:
         item['project_id'] = UUID(item['project_id'])

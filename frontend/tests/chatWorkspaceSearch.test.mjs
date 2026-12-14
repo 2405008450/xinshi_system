@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { matchesSearch } from '../src/utils/searchMatching.js'
-import { groupSessionList, mentionUnreadCount, firstUnreadMentionSession, compareSessionActivity, compareRecentSessionActivity } from '../src/utils/chatSessionList.js'
+import { matchesGroupKeyword, groupSessionList, mentionUnreadCount, firstUnreadMentionSession, compareSessionActivity, compareRecentSessionActivity } from '../src/utils/chatSessionList.js'
 
 const source = readFileSync(new URL('../src/components/chat/ChatWorkspace.vue', import.meta.url), 'utf8')
-const expression = "const personalFollowingFolderId = 'personal-following', privateFolder = {value:null}, sessionScope = {value:'all'};\n" + source.slice(source.indexOf('const visibleSessions ='), source.indexOf('\nfunction syncActiveConversation'))
+const expression = "const hiddenGroups = {value:{hides:()=>false,ids:new Set()}}, matchedKeys = {value:null}, personalFollowingFolderId = 'personal-following', privateFolder = {value:null}, sessionScope = {value:'all'};\n" + source.slice(source.indexOf('const visibleSessions ='), source.indexOf('\nfunction syncActiveConversation'))
 
 test('点击会话分组标题回到全分组近期群聊，清除关键词和标注筛选但不切换当前聊天',()=>{
  const code=source.slice(source.indexOf('function selectAnnotationMode(mode)'),source.indexOf('function selectFolder(id)'))
@@ -81,7 +81,7 @@ function search(folder, keyword, mode='group') {
   return runInNewContext(expression + '; visibleSessions.value.map(row => row.key)', {
     props: { sessions, searchSessions: [] }, allMentionSessions: { value: sessions }, annotationFiltersActive: { value: false }, computed: fn => ({ value: fn() }), annotationMode: { value: mode },
     selectedFolder: { value: folder }, folderNodes: { value: [] }, tab: { value: 'all' }, annotationMentionView: { value: false },
-    appliedKeyword: { value: keyword }, compareSessionActivity, compareRecentSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0,
+    appliedKeyword: { value: keyword }, matchesGroupKeyword, compareSessionActivity, compareRecentSessionActivity, matchesSearch, groupSessionList, sessionStamp: () => 0,
     sessionMatchesFolder: (session, id) => !id || session.folder === id,
   })
 }
@@ -151,4 +151,25 @@ test('消息导航数字只统计未读提及，普通未读不会冒充 @我，
   assert.equal(total([{unread:1,mentionUnread:0}]),0)
   assert.equal(total([{unread:5,mentionUnread:2},{unread:3,mentionUnread:1}]),3)
   assert.equal(total([{unread:5,mentionUnread:0},{unread:3,mentionUnread:0}]),0)
+})
+
+test('群聊搜索在近期、收藏、最近关闭各自的列表中取交集，不加入历史目录的会话', () => {
+  const row = (key,title,starred=false) => ({key,projectType:'translation',title,subtitle:'TP-123',starred})
+  const sessions = [row('a','澳鹏项目',true),row('b','澳鹏项目二'),row('c','其他',true)]
+  const props = { sessions, searchSessions:[row('d','澳鹏历史')], recentClosed:[row('e','澳鹏关闭'),row('f','其他关闭')] }
+  const ctx = {
+    props, computed:fn=>({value:fn()}), allMentionSessions:{value:sessions}, matchesGroupKeyword, matchesSearch,
+    groupSessionList, compareSessionActivity, compareRecentSessionActivity, annotationMode:{value:'group'},
+    appliedKeyword:{value:'tp 澳鹏'}, folderNodes:{value:[]}, selectedFolder:{value:''}, sessionMatchesFolder:()=>true,
+    annotationMentionView:{value:false},tab:{value:'all'},annotationFiltersActive:{value:false},
+  }
+  const favorites = source.slice(source.indexOf('const favoriteSessions ='),source.indexOf('const pagedFavoriteSessions'))
+  const closed = source.slice(source.indexOf('const recentInFolder ='),source.indexOf('const pagedRecentClosed'))
+  const code = expression.replace("sessionScope = {value:'all'}","sessionScope = {value:'recent'}") +
+    favorites + closed + ';[visibleSessions,favoriteSessions,recentInFolder].map(list=>list.value.map(row=>row.key).sort())'
+  const result = () => JSON.parse(JSON.stringify(runInNewContext(code,{ ...ctx })))
+  assert.deepEqual(result(), [['a','b'],['a'],['e']])
+  ctx.appliedKeyword.value=''
+  assert.deepEqual(result(), [['a','b','c'],['a','c'],['e','f']])
+  assert.doesNotMatch(source.match(/<ChatSessionHistory v-if="[^"]+"/)[0], /appliedKeyword/)
 })

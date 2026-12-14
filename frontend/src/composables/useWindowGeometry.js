@@ -21,8 +21,8 @@ export function windowGeometryStyle(rect, element){
   return {position:'fixed',left:`${(rect.x-x)/sx}px`,top:`${(rect.y-y)/sy}px`,width:`${rect.width/sx}px`,height:`${rect.height/sy}px`,margin:0,transform:'none',boxSizing:'border-box'}
 }
 
-export function clampWindow(rect, viewport={width:window.innerWidth,height:window.innerHeight}){
-  const width=Math.min(Math.max(280,rect.width),Math.max(1,viewport.width-16)),height=Math.min(Math.max(140,rect.height),Math.max(1,viewport.height-16))
+export function clampWindow(rect, viewport={width:window.innerWidth,height:window.innerHeight}, minimum={}){
+  const width=Math.min(Math.max(280,rect.width),Math.max(1,viewport.width-16)),height=Math.min(Math.max(minimum.height||140,rect.height),Math.max(1,viewport.height-16))
   return {width,height,x:Math.max(8,Math.min(rect.x,viewport.width-width-8)),y:Math.max(8,Math.min(rect.y,viewport.height-height-8))}
 }
 export function moveWindow(initial,edge,dx,dy,viewport){
@@ -52,7 +52,8 @@ export function useWindowGeometry(element,options={}){
     })
   }, { flush: 'post', deep: true })
   function measure(){const r=element()?.getBoundingClientRect();return r?{x:r.left,y:r.top,width:r.width,height:r.height}:null}
-  function set(rect){state.rect=clampWindow(rect)}
+  const clamp=rect=>clampWindow(rect,undefined,{height:options.minimumHeight?.()||140})
+  function set(rect){state.rect=clamp(rect)}
   function fit(){
     if(state.maximized)return
     const rect=measure();if(!rect)return
@@ -61,7 +62,7 @@ export function useWindowGeometry(element,options={}){
   function reset(){stop();state.rect=null;state.maximized=false;saved.rect=null}
   function fullscreenRect(){return options.maximizeBounds?.()||{x:0,y:0,width:window.innerWidth,height:window.innerHeight}}
   function maximize(){if(state.maximized)return;stop();saved.rect=state.rect||measure();state.maximized=true;state.rect=fullscreenRect()}
-  function restore(){if(state.maximized){state.maximized=false;state.rect=saved.rect?clampWindow(saved.rect):null}else reset()}
+  function restore(){if(state.maximized){state.maximized=false;state.rect=saved.rect?clamp(saved.rect):null}else reset()}
   function start(event,edge='move'){
     if(event.button!==0||state.maximized)return
     const initial=measure();if(!initial)return

@@ -50,3 +50,9 @@ export function mergeTalentEdit(latest, mine, original, unresolved = []) {
   }
   return { values, changes }
 }
+
+// 核对本次修改是否已经落库，同时允许未改动的字段被其他人更新。
+export function talentChangesSaved(latest, mine, original) {
+  if (!original) return false
+  return equal(mergeTalentEdit(latest, mine, original).values, latest)
+}

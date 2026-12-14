@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mergeTalentEdit, talentEditValues } from '../src/utils/talentEditDraft.js'
+import { mergeTalentEdit, talentEditValues, talentChangesSaved } from '../src/utils/talentEditDraft.js'
+
+test('保存超时后核实已落库的修改，允许其他字段同时更新', () => {
+  const original = { remarks: '旧备注', status: 'pending', resumeProfile: { note: '' } }
+  const mine = { ...original, resumeProfile: { note: '说明〔截图引用〕' } }
+  assert.equal(talentChangesSaved({ ...mine, status: 'active' }, mine, original), true)
+  assert.equal(talentChangesSaved(original, mine, original), false)
+  assert.equal(talentChangesSaved({ ...original, resumeProfile: { note: '别人修改' } }, mine, original), false)
+  assert.equal(talentChangesSaved(mine, mine, null), false)
+})
+
+test('部分字段保存或截图引用不一致时不能误报保存成功', () => {
+  const original = { remarks: '旧', annotationWillingness: 'low' }
+  const mine = { remarks: '说明〔截图 A〕', annotationWillingness: 'high' }
+  assert.equal(talentChangesSaved({ ...mine, annotationWillingness: 'low' }, mine, original), false)
+  assert.equal(talentChangesSaved({ ...mine, remarks: '说明〔截图 B〕' }, mine, original), false)
+  assert.equal(talentChangesSaved(mine, mine, original), true)
+})
 
 test('人才草稿只合并自己的修改，保留最新字段和新增简历语种', () => {
   const base = { remarks: '旧备注', talentGrade: 'pending', resumeProfile: { versions: {} } }

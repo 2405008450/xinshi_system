@@ -1,3 +1,4 @@
+import {chatDec14HelpSections} from './dec14CollaborationHelp.js'
 import {dec10ChatSummaryHelp} from './dec10ChatSummaryHelp.js'
 import {chatDec11FixesHelp,chatAiPlatformHelp} from './dec12ProjectHelp.js'
 import {chatMentionReplyHelp,annotationUnifiedChatHelp} from './dec08LateHelp.js'
@@ -10,8 +11,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-12'
+export const chatNavigationHelpUpdatedAt='2026-12-14'
 export const chatNavigationHelpSections=[
+ ...chatDec14HelpSections,
  ...dec10ChatSummaryHelp,
  chatAiPlatformHelp,
  technicalManagementHelpSections.find(section=>section.id==='chat-development-subtask'),

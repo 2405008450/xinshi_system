@@ -678,6 +678,7 @@ def list_messages_endpoint(
     around: UUID | None = None,
     before_created_at: datetime | None = None,
     before_id: UUID | None = None,
+    open_unread: bool = False,
     db: Session = Depends(get_db),
     current_user: AppUser = Depends(get_current_user),
 ):
@@ -685,6 +686,10 @@ def list_messages_endpoint(
     settings = get_project_chat_settings(db, project_id)
     can_manage = _can_manage_chat(db, current_user.id)
     chat_enabled = bool(settings and settings.enabled)
+    boundary = None
+    if open_unread and chat_enabled and not any((skip, around, before_created_at, before_id, keyword, sender_user_id, date_from, date_to, favorites_only)):
+        from chat_receipt_read import first_unread_id
+        boundary = around = first_unread_id(db, 'translation', project_id, current_user.id)
     if around is not None or (before_created_at is not None and before_id is not None):
         try:
             if around is not None:
@@ -709,6 +714,7 @@ def list_messages_endpoint(
             enabled=chat_enabled,
             can_manage=can_manage,
             anchored=True,
+            first_unread_id=boundary,
             has_older=has_older,
             has_newer=has_newer,
         )

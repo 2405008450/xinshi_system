@@ -76,12 +76,15 @@ const popoverWidth = 'min(760px, calc(100vw - 32px))'
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
+  min-height: 0;
   max-height: calc(100vh - 32px);
   overflow: hidden;
 }
 
 .advanced-filter-header {
   display: flex;
+  flex-wrap: wrap;
   flex: none;
   align-items: center;
   justify-content: space-between;
@@ -93,6 +96,7 @@ const popoverWidth = 'min(760px, calc(100vw - 32px))'
 
 .advanced-filter-status {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -125,6 +129,9 @@ const popoverWidth = 'min(760px, calc(100vw - 32px))'
 
 .advanced-filter-actions {
   display: flex;
+  flex-wrap: wrap;
+  margin-left: auto;
+  max-width: 100%;
   flex: none;
   align-items: center;
   gap: 8px;
@@ -145,12 +152,43 @@ const popoverWidth = 'min(760px, calc(100vw - 32px))'
 .advanced-filter-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   max-height: min(560px, calc(100vh - 120px));
   padding: 12px 16px 14px;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
+}
+
+/* 外层窗口负责限高；搜索与操作固定，只有字段区滚动，缩短窗口也不叠压。 */
+:global(.common-advanced-filter-popover > .app-window-popover__body) {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.advanced-filter-shell { flex: 1; }
+.advanced-filter-body {
+  display: flex;
+  overflow: hidden;
+  max-height: none;
+}
+.advanced-filter-body :deep(.filter-draft-scope) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.advanced-filter-body :deep(.advanced-field-search) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.advanced-filter-body :deep(.advanced-field-search__content) {
+  flex: 1;
+  overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .advanced-filter-body.is-compact {

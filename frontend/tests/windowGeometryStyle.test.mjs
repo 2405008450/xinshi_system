@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {windowGeometryStyle} from '../src/composables/useWindowGeometry.js'
+import {windowGeometryStyle,clampWindow} from '../src/composables/useWindowGeometry.js'
+
+test('缩短窗口仍为搜索和固定操作区保留空间，并受视口边界限制',()=>{
+ const viewport={width:1280,height:720}
+ const short=clampWindow({x:20,y:20,width:420,height:140},viewport,{height:310})
+ assert.equal(short.height,310)
+ assert.ok(short.y+short.height<=viewport.height-8)
+ const smallScreen=clampWindow({x:20,y:20,width:420,height:140},{width:400,height:250},{height:310})
+ assert.equal(smallScreen.height,234)
+ assert.ok(smallScreen.y+smallScreen.height<=242)
+})
 
 test('嵌入缩放页面的弹窗写回后保持屏幕尺寸与位置，重复拖动不再次缩小',()=>{
   for(const scale of [0.8,1,1.25]){

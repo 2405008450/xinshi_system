@@ -51,5 +51,6 @@ export function dialogUsageContent({title='',fields=[],buttons=[],tabs=[]}={}){
     }
     if(!steps.length) steps.push(`查看${text||'当前窗口'}的内容，完成后点击右上角的关闭按钮。`)
   }
+  steps.push('可拖动窗口边缘调整宽度和高度；窄窗口中的搜索框与表单会换行，内容超出时在窗口内滚动。')
   return {title:text||'当前窗口',purpose,steps}
 }

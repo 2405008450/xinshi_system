@@ -9,6 +9,7 @@
     :popper-style="[$attrs.popperStyle || $attrs['popper-style'], windowStyle]"
     :on-update:visible="minimized ? undefined : updateVisible"
     @after-leave="reset"
+    @after-enter="geometry.fit()"
   >
     <template v-if="$slots.reference" #reference><slot name="reference" /></template>
     <template v-if="title">
@@ -38,6 +39,7 @@
 
 import { computed, normalizeClass, provide, ref, shallowReactive, useAttrs, watch } from 'vue'
 import { ElPopover } from 'element-plus'
+import '@/styles/windowResponsive.css'
 import WindowControls from './WindowControls.vue'
 import WindowMinibar from './WindowMinibar.vue'
 import { useWindowGeometry, windowGeometryStyle } from '@/composables/useWindowGeometry'
@@ -70,7 +72,12 @@ function confirmSelection() {
 const popoverRef = ref(), content = ref(), minimized = ref(false), localVisible = ref(), locallyClosed = ref(false)
 // 兼容只传 :visible 的调用方：关闭按钮也必须即时关闭，而非等待外层状态回写。
 const visible = computed(() => locallyClosed.value ? false : (attrs.visible ?? localVisible.value))
-const geometry = useWindowGeometry(() => content.value?.closest('.el-popper'))
+function minimumWindowHeight(){
+  const root=content.value?.closest('.el-popper')
+  const height=selector=>root?.querySelector(selector)?.getBoundingClientRect().height||0
+  return Math.max(200,height(':scope > .app-window-popover__header')+height('.advanced-filter-header')+height('.advanced-filter-dock-settings')+height('.advanced-field-search__toolbar')+height(':scope > .filter-window-actions')+100)
+}
+const geometry = useWindowGeometry(() => content.value?.closest('.el-popper'),{minimumHeight:minimumWindowHeight})
 const edges = ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']
 const windowStyle = computed(() => {
   if (minimized.value) return { visibility: 'hidden', pointerEvents: 'none' }

@@ -151,11 +151,11 @@ def messages(room_id: UUID, before: int | None = Query(None, ge=1), after: int |
              around: int | None = Query(None, ge=1),
              limit: int = Query(50, ge=1, le=100), keyword: str = Query('', max_length=200), favorites_only: bool = False,
              kind: Literal['all','file','media','link','miniapp'] = 'all', sender_user_id: UUID | None = None,
-             start_date: date | None = None, end_date: date | None = None, format_filters: str = '', db=Depends(get_db), user=Depends(actor)):
+             start_date: date | None = None, end_date: date | None = None, format_filters: str = '', db=Depends(get_db), user=Depends(actor), open_unread: bool = False):
     if sum(value is not None for value in (before, after, around)) > 1:
         raise HTTPException(422, '不能同时指定多个翻页或定位游标')
     return service.messages(db, user, room_id, before, after, limit, keyword, favorites_only,
-                            kind, sender_user_id, start_date, end_date, format_filters, around=around)
+                            kind, sender_user_id, start_date, end_date, format_filters, around=around, open_unread=open_unread)
 
 
 @router.get('/{room_id}/search-options')

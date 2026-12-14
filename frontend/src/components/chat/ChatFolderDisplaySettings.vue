@@ -3,6 +3,7 @@
   <el-button text class="chat-folder-settings__toggle" :aria-expanded="expanded" @click="expanded=!expanded">会话分组与日期文件夹</el-button>
   <div v-if="expanded" class="chat-folder-settings__content">
    <strong>显示会话分组</strong>
+   <p>{{ syncHiddenGroups ? '隐藏分组时，近期群聊和全部群聊中的对应会话也会隐藏。' : '当前仅隐藏分组，群聊列表仍显示对应会话。' }}可在“左侧导航栏”中调整。</p>
    <div class="chat-folder-settings__groups"><el-checkbox v-for="group in roots" :key="group.id" :model-value="!hiddenRootIds.includes(group.id)" @change="value=>setVisible(group.id,value)">{{group.name}}</el-checkbox></div>
    <el-button link @click="hiddenRootIds=[]">显示全部</el-button>
    <div class="chat-folder-settings__dates"><strong>项目日期文件夹</strong>
@@ -19,7 +20,7 @@ import {useChatFolderPreferences} from '@/composables/useChatFolderPreferences'
 import {sessionFolderNodes,placeCompanyConversations} from '@/utils/chatSessionFolders'
 import {projectFolderModules,folderDayOptions,normalizeFolderDays} from '@/utils/chatFolderPreferences'
 const expanded=ref(false),{categories}=useChatSessionCategories()
-const {hiddenRootIds,dateFolderDays}=useChatFolderPreferences()
+const {hiddenRootIds,dateFolderDays,syncHiddenGroups}=useChatFolderPreferences()
 const roots=computed(()=>placeCompanyConversations([...sessionFolderNodes(categories.items,{technicalAccess:categories.technicalAccess}),{id:'personal:root',name:'自定义',parentKey:null}].filter(row=>!row.parentKey)))
 const projectRoots=computed(()=>roots.value.filter(row=>projectFolderModules.includes(row.ruleKey)))
 function setVisible(id,value){hiddenRootIds.value=value?hiddenRootIds.value.filter(key=>key!==id):[...new Set([...hiddenRootIds.value,id])]}

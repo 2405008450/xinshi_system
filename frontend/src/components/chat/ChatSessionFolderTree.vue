@@ -149,10 +149,10 @@ const dropTarget = ref(''), dropSide = ref('before')
 const rankMap = computed(() => new Map(order.value.map((id, index) => [id, index])))
 const rank = id => rankMap.value.has(id) ? rankMap.value.get(id) : order.value.length
 const allRoots = computed(() => { const rows = nodes.value.filter(row => !row.parentKey).sort((a,b)=>rank(a.id)-rank(b.id)); return manualOrder.value ? rows : placeCompanyConversations(rows) })
-const {hiddenRootIds,dateFolderDays}=useChatFolderPreferences()
+const {hiddenRootIds,dateFolderDays,mineStatuses,syncHiddenGroups}=useChatFolderPreferences()
 const roots=computed(()=>allRoots.value.filter(row=>!hiddenRootIds.value.includes(row.id)))
 watch(dateFolderDays,()=>{expanded.value=new Set([...expanded.value].filter(key=>!key.startsWith('older-dates:')));persist()})
-function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, groupsCollapsed:groupsCollapsed.value, expanded: [...expanded.value],hiddenRootIds:hiddenRootIds.value,dateFolderDays:dateFolderDays.value })) } catch { /* 本次调整仍然生效。 */ } }
+function persist() { try { localStorage.setItem(preferenceKey, JSON.stringify({ order: order.value, height: panelHeight.value, manualOrder: manualOrder.value, orderVersion: 2, groupsCollapsed:groupsCollapsed.value, expanded: [...expanded.value],syncHiddenGroups:syncHiddenGroups.value,mineStatuses:mineStatuses.value,hiddenRootIds:hiddenRootIds.value,dateFolderDays:dateFolderDays.value })) } catch { /* 本次调整仍然生效。 */ } }
 function folderTint(row) { const colors = ['#64748b','#0d9488','#334155','#7c3aed','#d97706','#0284c7']; const index = ['resource','annotation','translation','interpretation','recruitment','technical'].indexOf(row.ruleKey); return colors[index < 0 ? [...row.id].reduce((n,c)=>n+c.charCodeAt(0),0)%colors.length : index] }
 function beginDrag(event, id) {
   const row=nodes.value.find(item=>item.id===id)

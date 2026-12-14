@@ -72,4 +72,13 @@ const update = (key, value) => emit('update', key, value)
     grid-column: span 1;
   }
 }
+
+/* 拖小高级筛选窗口时浏览器宽度不变，按筛选面板实际宽度换列。 */
+@container advanced-filter (max-width: 760px) {
+  .compact-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container advanced-filter (max-width: 480px) {
+  .compact-filter-grid { grid-template-columns: minmax(0, 1fr); }
+  .compact-filter-cell.is-wide { grid-column: span 1; }
+}
 </style>

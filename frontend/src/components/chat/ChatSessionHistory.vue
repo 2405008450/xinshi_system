@@ -1,6 +1,11 @@
 <template>
   <section class="chat-session-directory" :aria-label="mine ? '我的项目' : '全部会话'">
-    <p class="chat-session-directory__status" role="status">{{ mine ? '我的项目' : '全部会话' }} · {{ total }} 个</p>
+    <div class="chat-session-directory__heading">
+      <p class="chat-session-directory__status" role="status">{{ mine ? '我的项目' : '全部会话' }} · {{ total }} 个</p>
+      <ChatSessionTagFilter v-model="selectedTags" />
+      <el-button v-if="mine && modules.length" link size="small" @click="filters = normalizeMineStatuses(mineStatuses)">恢复默认</el-button>
+    </div>
+    <ChatMineStatusFilters v-if="mine && modules.length" v-model="filters" class="chat-session-directory__filters" :modules="modules" />
     <p v-if="error" class="chat-session-directory__error" role="alert">{{ error }} <el-button link @click="load">重试</el-button></p>
     <p v-if="loading" class="chat-session-directory__loading">加载中…</p>
     <el-empty v-else-if="!displayItems.length && !error" description="没有符合条件的会话" :image-size="48" />
@@ -36,6 +41,7 @@
           <span v-else-if="session.projectType === 'direct' && session.subtitle" class="chat-history-session__member">{{ session.subtitle }}</span>
           <span v-if="session.projectType !== 'direct' && Number.isFinite(session.memberCount)" class="chat-history-session__member" :aria-label="`当前会话 ${session.memberCount} 人`">{{ typeLabel(session.projectType) }} · {{ session.memberCount }}人</span>
         </span>
+        <ChatSessionTags :session-key="session.key" />
         <span class="chat-history-session__preview-row">
           <b v-if="personalUnread(session)" class="chat-history-session__mention-label">[@我]</b>
           <b v-if="session.mentionAllUnread" class="chat-history-session__mention-broadcast">[@所有人]</b>
@@ -60,9 +66,15 @@
   </section>
 </template>
 <script setup>
+import ChatSessionTags from './ChatSessionTags.vue'
+import ChatSessionTagFilter from './ChatSessionTagFilter.vue'
+import { useSessionTagFilter } from '@/composables/useChatSessionTags'
 import {dragChatSession} from '@/utils/chatPersonalFolders'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { Aim, StarFilled, Top } from '@element-plus/icons-vue'
+import ChatMineStatusFilters from './ChatMineStatusFilters.vue'
+import { useChatFolderPreferences } from '@/composables/useChatFolderPreferences'
+import { mineStatusParams, normalizeMineStatuses } from '@/utils/chatMineStatuses'
 import ChatListPagination from './ChatListPagination.vue'
 import ChatOrderIdentity from './ChatOrderIdentity.vue'
 import ChatDirectUnreadBadge from './ChatDirectUnreadBadge.vue'
@@ -78,11 +90,24 @@ const props = defineProps({
   preferencesRevision: String,
   active: Boolean,
   mine: Boolean,
+  hiddenGroups: { type: Object, default: null },
   sessions: { type: Array, default: () => [] },
   activeKey: { type: String, default: '' },
 })
 const emit = defineEmits(['open', 'select', 'locate', 'menu'])
 const items = ref([]), total = ref(0), page = ref(1), pageSize = ref(20), loading = ref(false), error = ref('')
+const { mineStatuses } = useChatFolderPreferences()
+const { selected: selectedTags, matchedKeys } = useSessionTagFilter()
+const taggedGroups = computed(() => matchedKeys.value
+  ? [...matchedKeys.value].filter(key => !key.startsWith('direct:')).sort()
+  : null)
+const modules = ref([])
+const filters = ref(normalizeMineStatuses(mineStatuses.value))
+const statusParams = computed(() => props.mine ? mineStatusParams(filters.value) : {})
+watch([() => props.mine, mineStatuses], () => {
+  filters.value = normalizeMineStatuses(mineStatuses.value)
+  if (!props.mine) modules.value = []
+}, { deep: true })
 let controller, generation = 0
 
 const typeLabel = type => type === 'discussion' ? '讨论' : type === 'direct' ? '私聊' : type === 'annotation' ? '标注' : '笔译'
@@ -114,8 +139,15 @@ async function load() {
   const current = new AbortController(); controller = current
   loading.value = true; error.value = ''; items.value = []
   try {
-    const data = await chatRequest('sessions/history', { params: { keyword: props.keyword || '', mine: props.mine, groups_only: true, offset: (page.value - 1) * pageSize.value, limit: pageSize.value }, signal: current.signal })
+    const params = { keyword: props.keyword || '', mine: props.mine, ...statusParams.value,
+      offset: (page.value - 1) * pageSize.value, limit: pageSize.value }
+    const data = taggedGroups.value || props.hiddenGroups
+      ? await chatRequest(props.hiddenGroups ? 'sessions/history/filtered' : 'sessions/history/tagged', {
+          method: 'post', data: { ...params, ...props.hiddenGroups, sessionKeys: taggedGroups.value }, signal: current.signal,
+        })
+      : await chatRequest('sessions/history', { params: { ...params, groups_only: true }, signal: current.signal })
     if (version !== generation || identity !== localStorage.getItem('user_id')) return
+    if (props.mine) modules.value = data.mineModules || []
     total.value = data.total || 0
     const lastPage = Math.max(1, Math.ceil(total.value / pageSize.value))
     if (page.value > lastPage) { page.value = lastPage; return load() }
@@ -123,12 +155,14 @@ async function load() {
   } catch (e) { if (version === generation && !current.signal.aborted) error.value = e.detail || e.message || '全部群聊暂时无法加载' }
   finally { if (version === generation) loading.value = false }
 }
-watch(() => [props.keyword, props.revision, props.preferencesRevision, props.active, props.mine], () => { page.value = 1; total.value = 0; items.value = []; load() }, { immediate: true })
+watch(() => [props.keyword, props.revision, props.preferencesRevision, props.active, props.mine, JSON.stringify(statusParams.value), JSON.stringify(taggedGroups.value), JSON.stringify(props.hiddenGroups)], () => { page.value = 1; total.value = 0; items.value = []; load() }, { immediate: true })
 onBeforeUnmount(() => { ++generation; controller?.abort() })
 </script>
 <style scoped>
 .chat-session-directory{font-size:12px;color:#64748b}
-.chat-session-directory__status{margin:0;padding:2px 10px 6px;font-size:11.5px;color:#64748b}
+.chat-session-directory__heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 10px 6px}
+.chat-session-directory__filters{padding:0 10px 8px}
+.chat-session-directory__status{margin:0;font-size:11.5px;color:#64748b}
 .chat-session-directory__error{margin:0;padding:4px 10px;color:#b91c1c}
 .chat-session-directory__loading{margin:0;padding:8px 10px;color:#64748b}
 
