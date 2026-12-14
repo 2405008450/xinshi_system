@@ -30,3 +30,11 @@ test('记忆设置与窗口状态按账号隔离，取消记忆丢弃快照但�
  assert.deepEqual(readTypePreferences(storage,'user-a').all.hidden,[tree[0].key])
  values.set('work-report-type-picker:broken','{');assert.equal(readTypePreferences(storage,'broken').remember,false)
 })
+
+test('显示隐藏独立于关闭状态记忆，可覆盖旧快照中的历史值',()=>{
+ const values=new Map(),storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)}
+ writeTypePreferences(storage,'owner',{...defaultTypePreferences(),showHidden:true})
+ assert.equal(readTypePreferences(storage,'owner').showHidden,true)
+ writeTypePreferences(storage,'owner',{...defaultTypePreferences(),showHidden:false,remember:true,snapshot:{showHidden:true}})
+ assert.equal(readTypePreferences(storage,'owner').showHidden,false)
+})

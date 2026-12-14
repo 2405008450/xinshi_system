@@ -16,6 +16,7 @@ export function normalizeReportDraft(value = {}, reportDate = value?.report_date
     work_time_leave: clean.work_time_leave ?? {enabled:false,entries:[]},
     items: Array.isArray(clean.items) ? clean.items : [],
     unfinished_tasks: Array.isArray(clean.unfinished_tasks) ? clean.unfinished_tasks : [],
+    unfinished_carryover_applied: clean.unfinished_carryover_applied===true,
     supplemental_note: clean.supplemental_note || '',
     idle_minutes: clean.idle_minutes ?? null,
     idle_declaration_confirmed: clean.idle_declaration_confirmed === true,
@@ -48,6 +49,7 @@ export function mergeReportDrafts(base, current, incoming) {
   for (const key of Object.keys(current)) {
     if (key.startsWith('_')) continue
     if(key==='work_time_leave'){const entries=mergeRows(base[key]?.entries,current[key]?.entries,incoming[key]?.entries);result[key]={enabled:entries.length>0||Boolean(!equal(current[key]?.enabled,base[key]?.enabled)?current[key]?.enabled:incoming[key]?.enabled),entries}}
+    else if(key==='unfinished_carryover_applied')result[key]=current[key]===true||incoming[key]===true
     else if (key === 'items' || key === 'unfinished_tasks') result[key] = mergeRows(base[key], current[key], incoming[key])
     else if (!equal(current[key], base[key])) result[key] = current[key]
   }
@@ -66,6 +68,7 @@ export function reconcileReportDrafts(base, local, remote, choice = 'local') {
   }
   for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
     if (key.startsWith('_') || key === 'report_date') continue
+    if(key==='unfinished_carryover_applied'){result[key]=local[key]===true||remote[key]===true;continue}
     if (key === 'items' || key === 'unfinished_tasks' || key==='work_time_leave') {
       const rows = value => new Map((value || []).map(row => [rowKey(row), row]))
       const isLeave=key==='work_time_leave'

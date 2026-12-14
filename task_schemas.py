@@ -286,7 +286,7 @@ class UnfinishedDailyReportTask(BaseModel):
         if any(project_category(t) in {'笔译项目','口译项目','招聘项目','标注项目'} for t in types) and (not self.task_name.strip() or not str(metadata.get('order_no') or '').strip()):raise ValueError('未完成项目任务请填写订单号及项目名称')
         if '开发工作' in types and not metadata.get('technical_task_id'):raise ValueError('未完成开发工作请选择或新增开发任务')
         # 工作量、单位、实际耗时、午间标记及父子级信息不进入未完成任务存储。
-        allowed={'report_types','order_no','project_id','selected_project_type','selected_project_name','project_type','client_id','sub_client_id','client_name','client_short_name','client_source','technical_task_id','technical_task_no','arranger_id','arranger_name','custom_project_type','vocabulary_clients','estimated_duration'}
+        allowed={'report_types','order_no','project_id','selected_project_type','selected_project_name','project_type','client_id','sub_client_id','client_name','client_short_name','client_source','technical_task_id','technical_task_no','arranger_id','arranger_name','custom_project_type','vocabulary_clients','estimated_duration','unfinished_identity','unfinished_origin'}
         self.display_metadata={k:v for k,v in metadata.items() if k in allowed}
         validate_ordered_screenshots(self.progress_content)
         import json

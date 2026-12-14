@@ -112,7 +112,8 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
-import {copyToUnfinishedTask,normalizeUnfinishedTask} from '@/utils/unfinishedReportTasks'
+import {copyToUnfinishedTask,normalizeUnfinishedTask,appendUnfinishedTasks} from '@/utils/unfinishedReportTasks'
+import {readReportSettings,REPORT_SETTINGS_CHANGED,reportSettingsKey} from '@/utils/workReportSettings'
 import ReportCopyConflictDialog from './ReportCopyConflictDialog.vue'
 import {appendCopiedReportRows} from '@/utils/copyWorkReport'
 import DailyReportEditor from './DailyReportEditor.vue'
@@ -137,6 +138,7 @@ import { projectTypeNames } from '@/utils/projectIdentity'
 import {technicalChatReportRow} from '@/utils/chatWorkReportPrefill'
 import {
   getDailyReportEditorContext,
+  getUnfinishedReportCarryover,
   amendDailyReport,
   exportDailyReport,
   finalizeDailyReport,
@@ -201,6 +203,7 @@ function applyReport(data) {
   report.finalized_at=data?.finalized_at||null
   report.dinner=data?.dinner?{...data.dinner}:null
   report.work_time_leave=data?.work_time_leave||{enabled:false,entries:[]}
+  report.unfinished_carryover_applied=false
   report.unfinished_tasks=(data?.unfinished_tasks||[]).map(normalizeUnfinishedTask)
   report.supplemental_note = data?.supplemental_note || ''
   report.idle_minutes=data?.idle_minutes??null
@@ -242,6 +245,7 @@ async function loadReport(refresh = false) {
     if(draft&&restoreAllowed){
       if(draft.amending)amending.value=true
       report.items=Array.isArray(draft.items)?mergeAnnotationOperationRows(draft.items,report.items):report.items
+      report.unfinished_carryover_applied=draft.unfinished_carryover_applied===true
       report.unfinished_tasks=(draft.unfinished_tasks||data.unfinished_tasks||[]).map(normalizeUnfinishedTask)
       report.dinner=draft.dinner??data.dinner??null
       report.work_time_leave=draft.work_time_leave??data.work_time_leave??{enabled:false,entries:[]}
@@ -275,9 +279,23 @@ async function loadReport(refresh = false) {
         } catch {/* 本地存储不可用时不影响当前会话编辑。 */}
       }
     }
+    if(sequence===loadSequence)await carryUnfinished(date,sequence)
   }catch(error){if(sequence===loadSequence&&error?.code!=='ERR_CANCELED'){loadedDate.value='';ElMessage.error(error?.detail||'加载工作报告失败')}}
   finally{if(sequence===loadSequence)loading.value=false}
 }
+async function carryUnfinished(date,sequence=loadSequence){
+ if(date!==reportBusinessDate()||loadedDate.value!==date||report.status==='finalized'||saving.value||report.unfinished_carryover_applied||readReportSettings(localStorage,owner).unfinishedMode!=='automatic')return
+ try{
+  const source=await getUnfinishedReportCarryover(date,{signal:loadController?.signal})
+  if(sequence!==loadSequence||date!==props.reportDate||report.status==='finalized'||report.unfinished_carryover_applied||saving.value||readReportSettings(localStorage,owner).unfinishedMode!=='automatic')return
+  if(!source.source_date)return
+  const result=appendUnfinishedTasks(unfinishedRef.value?.getRows()||report.unfinished_tasks,source.tasks||[],date,source.source_date)
+  report.unfinished_tasks=result.rows
+  report.unfinished_carryover_applied=true
+  await nextTick();dirtyCount.value=Math.max(1,dirtyCount.value);cacheDraft(date,true)
+ }catch(error){if(error?.code!=='ERR_CANCELED'&&sequence===loadSequence)ElMessage.warning('未完成任务暂未能自动带入，请稍后重新打开报告重试；今日内容已保留')}
+}
+function reportSettingsChanged(event){if(loading.value||saving.value)return;if(event.type==='storage'&&event.key!==reportSettingsKey(owner))return;carryUnfinished(props.reportDate)}
 function copyToday(){return businessDateTimeInputValue().slice(0,10)}
 const copyConflictRef=ref()
 const copyPickerVisible=ref(false),copySourceDate=ref(shiftReportDate(copyToday(),-1)),copying=ref(false),copySourceMode=ref('date')
@@ -290,7 +308,7 @@ async function copyToToday(sourceDate){
  copying.value=true
  try{
   cacheDraft()
-  const source=sourceDate===props.reportDate?{items:sheetRef.value?.getRows()||report.items}:await previewDailyReport(sourceDate,false)
+  const source=sourceDate===props.reportDate?{...report,items:sheetRef.value?.getRows()||report.items,unfinished_tasks:unfinishedRef.value?.getRows()||report.unfinished_tasks}:await previewDailyReport(sourceDate,false)
   let sourceLocal
   try{sourceLocal=JSON.parse(localStorage.getItem(draftKey(sourceDate))||'null')}catch{}
   const sourceCloud=sourceDate===props.reportDate?null:await readCloudDraft('work-report',sourceDate).catch(()=>null)
@@ -304,16 +322,18 @@ async function copyToToday(sourceDate){
   const cloud=currentToday?null:await readCloudDraft('work-report',today).catch(()=>null)
   const previous=currentToday?autoDraftPayload(today):chooseDraft(local,cloud)||target
   const result=appendCopiedReportRows(previous.items||[],sourceItems,{autoNest:false})
-  if(!result.count){ElMessage.info('所选日期没有可复制的工作任务');return}
-  const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved
-  if(currentToday){report.items=result.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
+  const sourceUnfinished=source.status==='finalized'?source.unfinished_tasks:sourceDraft?.unfinished_tasks??source.unfinished_tasks??[]
+  const pending=readReportSettings(localStorage,owner).unfinishedMode==='copy'?appendUnfinishedTasks(previous.unfinished_tasks||[],sourceUnfinished,today,sourceDate):{rows:previous.unfinished_tasks||[],count:0}
+  if(!result.count&&!pending.count){ElMessage.info('所选日期没有可追加的任务，或未完成任务已带入');return}
+  if(result.count){const resolved=await copyConflictRef.value.review(result.rows,result.copiedKeys);if(!resolved)return;result.rows=resolved}
+  if(currentToday){report.items=result.rows;report.unfinished_tasks=pending.rows;await nextTick();dirtyCount.value++;cacheDraft(today,true)}
   else{
-   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,work_time_leave:previous.work_time_leave??target.work_time_leave??{enabled:false,entries:[]},items:result.rows,unfinished_tasks:previous.unfinished_tasks??target.unfinished_tasks??[],supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
+   const snapshot={...normalizeReportDraft({report_date:today,amending:false,dinner:previous.dinner??target.dinner??null,work_time_leave:previous.work_time_leave??target.work_time_leave??{enabled:false,entries:[]},items:result.rows,unfinished_tasks:pending.rows,unfinished_carryover_applied:previous.unfinished_carryover_applied,supplemental_note:previous.supplemental_note||'',idle_minutes:previous.idle_minutes??null,idle_declaration_confirmed:previous.idle_declaration_confirmed===true},today),_savedAt:Date.now(),_baseRevision:cloudDraftRevision('work-report',today)}
    localStorage.setItem(draftKey(today),JSON.stringify(snapshot));queueCloudDraft('work-report',today,snapshot)
    emit('update:report-date',today)
   }
   copyPickerVisible.value=false
-  ElMessage.success(`已追加 ${result.count} 项工作任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再提交报告`)
+  ElMessage.success(`已追加 ${result.count} 项工作任务、${pending.count} 项未完成任务至今日，今日原有内容已保留。请按今日实际情况逐项修改、核对后再提交报告`)
  }catch(error){ElMessage.error(getLocalizedErrorMessage(error,'复制未完成，请重试'))}finally{copying.value=false}
 }
 const editorContext=reactive({user_name:'',departments:[]})
@@ -325,7 +345,7 @@ const cleanTaskHistory=list=>[...new Set((list||[]).filter(value=>typeof value==
 const taskHistory=ref([])
 try{const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');if(Array.isArray(saved))taskHistory.value=cleanTaskHistory(saved)}catch{/* 本地存储不可用时仍可编辑。 */}
 function rememberTask(value){if(!value?.trim()||value.includes('screenshot://')||autoTaskHistoryPattern.test(value.trim()))return;taskHistory.value=cleanTaskHistory([value,...taskHistory.value]);try{localStorage.setItem(historyKey,JSON.stringify(taskHistory.value))}catch{/* 保留会话内历史。 */}}
-function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,work_time_leave:report.work_time_leave,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
+function autoDraftPayload(date){return normalizeReportDraft({report_date:date,amending:amending.value,dinner:report.dinner,work_time_leave:report.work_time_leave,items:(sheetRef.value?.getRows()||report.items).filter(row=>!isEmptyReportRow(row)),unfinished_tasks:(unfinishedRef.value?.getRows()||report.unfinished_tasks).filter(row=>!isEmptyReportRow(row)),unfinished_carryover_applied:report.unfinished_carryover_applied===true,supplemental_note:report.supplemental_note,idle_minutes:report.idle_minutes,idle_declaration_confirmed:report.idle_declaration_confirmed},date)}
 const prefillDate=props.reportDate
 let prefillApplied=false
 async function applyPrefillRows(date){
@@ -436,7 +456,7 @@ function mergeKeepingEmptyRows(mergedRows,editorRows){
 function applyMergedDraftToReport(merged,current){
  if(!draftContentEqual(merged.items,current.items))report.items=mergeKeepingEmptyRows(merged.items,sheetRef.value?.getRows())
  if(!draftContentEqual(merged.unfinished_tasks,current.unfinished_tasks))report.unfinished_tasks=mergeKeepingEmptyRows(merged.unfinished_tasks,unfinishedRef.value?.getRows())
- for(const key of ['work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed']){
+ for(const key of ['unfinished_carryover_applied','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed']){
   if(!draftContentEqual(merged[key],current[key]))report[key]=merged[key]
  }
 }
@@ -506,7 +526,7 @@ function applyRecoveredSnapshot(date,snapshot){
  if(date!==props.reportDate)return
  conflictSyncPending=reportCloud.value.state!=='synced'
  const normalized=normalizeReportDraft(snapshot,date)
- for(const key of ['items','unfinished_tasks','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=normalized[key]
+ for(const key of ['items','unfinished_tasks','unfinished_carryover_applied','work_time_leave','dinner','supplemental_note','idle_minutes','idle_declaration_confirmed'])report[key]=normalized[key]
  sharedDraftBase=copyDraft(normalized)
  try{localStorage.setItem(draftKey(date),JSON.stringify(snapshot));localDraftError.value=''}catch{localDraftError.value='云端已保存，但浏览器备份未成功，请下载冲突前备份'}
  dirtyCount.value=Math.max(1,dirtyCount.value)
@@ -690,8 +710,8 @@ watch(() => props.reportDate, async (_date,previousDate) => {
   await loadReport(false)
 })
 const stopUpdates=subscribe('daily_report_updated',event=>{if(event.user_id!==owner||event.report_date!==props.reportDate||saving.value)return;cacheDraft();loadReport(false)})
-onMounted(() => { loadReport(false); loadEditorContext();window.addEventListener(REPORT_DRAFT_CHANGED,receiveDraftChange);window.addEventListener('storage',receiveStoredDraft); window.addEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.addEventListener('open-my-work-report',refreshAnnotationOperations);window.addEventListener('beforeunload', beforeUnload);document.addEventListener('visibilitychange',onReportHidden) })
-onBeforeUnmount(() => {stopUpdates();cacheDraft();loadSequence++;loadController?.abort();window.removeEventListener(REPORT_DRAFT_CHANGED,receiveDraftChange);window.removeEventListener('storage',receiveStoredDraft);window.removeEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.removeEventListener('open-my-work-report',refreshAnnotationOperations);window.removeEventListener('beforeunload', beforeUnload);document.removeEventListener('visibilitychange',onReportHidden)})
+onMounted(() => { window.addEventListener('work-report-category-created',loadEditorContext);window.addEventListener(REPORT_SETTINGS_CHANGED,reportSettingsChanged);window.addEventListener('storage',reportSettingsChanged);loadReport(false); loadEditorContext();window.addEventListener(REPORT_DRAFT_CHANGED,receiveDraftChange);window.addEventListener('storage',receiveStoredDraft); window.addEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.addEventListener('open-my-work-report',refreshAnnotationOperations);window.addEventListener('beforeunload', beforeUnload);document.addEventListener('visibilitychange',onReportHidden) })
+onBeforeUnmount(() => { window.removeEventListener('work-report-category-created',loadEditorContext);window.removeEventListener(REPORT_SETTINGS_CHANGED,reportSettingsChanged);window.removeEventListener('storage',reportSettingsChanged);stopUpdates();cacheDraft();loadSequence++;loadController?.abort();window.removeEventListener(REPORT_DRAFT_CHANGED,receiveDraftChange);window.removeEventListener('storage',receiveStoredDraft);window.removeEventListener('annotation-operation-report-added',refreshAnnotationOperations);window.removeEventListener('open-my-work-report',refreshAnnotationOperations);window.removeEventListener('beforeunload', beforeUnload);document.removeEventListener('visibilitychange',onReportHidden)})
 defineExpose({prepareClose(){if(saving.value||validating.value)return false;cacheDraft();return !localDraftError.value}})
 </script>
 

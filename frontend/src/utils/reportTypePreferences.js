@@ -1,5 +1,5 @@
 const emptyGroup=()=>({order:{},hidden:[]})
-export const defaultTypePreferences=()=>({mine:emptyGroup(),all:emptyGroup(),remember:false,snapshot:null})
+export const defaultTypePreferences=()=>({mine:emptyGroup(),all:emptyGroup(),remember:false,showHidden:false,snapshot:null})
 const strings=value=>Array.isArray(value)?[...new Set(value.filter(item=>typeof item==='string'))].slice(0,5000):[]
 export function cleanTypePreferences(value){
  const result=defaultTypePreferences()
@@ -7,6 +7,7 @@ export function cleanTypePreferences(value){
   result[group].hidden=strings(value?.[group]?.hidden)
   result[group].order=Object.fromEntries(Object.entries(value?.[group]?.order||{}).filter(([key])=>key.length<1000).slice(0,1000).map(([key,items])=>[key,strings(items)]))
  }
+ result.showHidden=typeof value?.showHidden==='boolean'?value.showHidden:value?.snapshot?.showHidden===true
  result.remember=value?.remember===true
  result.snapshot=result.remember&&value?.snapshot&&typeof value.snapshot==='object'?value.snapshot:null
  return result

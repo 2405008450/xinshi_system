@@ -41,6 +41,7 @@ export const getDailyReportDeliveries = (reportDate) =>
   api.get(`/daily-reports/${reportDate}/deliveries`)
 
 export const getDailyReportEditorContext = () => api.get('/daily-reports/editor-context')
+export const getUnfinishedReportCarryover = (date,config={}) => api.get('/daily-reports/unfinished-carryover',{...config,params:{report_date:date}})
 export const createDailyReportCategory = data => api.post('/daily-reports/categories', data)
 export const createDailyReportCategoryGroup = data => api.post('/daily-reports/category-groups',data)
 export const savePreferredReportTypes = types => api.put('/daily-reports/preferred-types', { types })

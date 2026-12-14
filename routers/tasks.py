@@ -428,6 +428,12 @@ def report_client_options(keyword: str = '', limit: int = Query(50, ge=1, le=50)
     return [{'id': row.id, 'name': row.name or '未命名客户'} for row in rows]
 
 
+@reports_router.get("/unfinished-carryover", dependencies=[Depends(require_permission("reports:read"))])
+def report_unfinished_carryover(report_date: date, db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
+    from work_report_unfinished import carryover_source
+    return carryover_source(db,current_user.id,report_date)
+
+
 @reports_router.get("/editor-context", dependencies=[Depends(require_permission("reports:read"))])
 def report_editor_context(db: Session = Depends(get_db), current_user: AppUser = Depends(get_current_user)):
     from organization_service import department_condition

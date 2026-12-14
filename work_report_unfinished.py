@@ -20,6 +20,31 @@ def read_tasks(db,report_id):
     row=db.get(DailyReportUnfinished,report_id)
     return row.tasks if row else []
 
+
+def carryover_source(db,user_id,target_date):
+    """只读本人此前最近一份报告/草稿。明确清空的最近记录阻止更早任务复活。"""
+    from datetime import date
+    from editor_drafts import EditorDraft
+    from task_models import DailyReport
+    report=db.query(DailyReport).filter(DailyReport.user_id==user_id,DailyReport.report_date<target_date).order_by(DailyReport.report_date.desc()).first()
+    report_date=report.report_date if report else None
+    drafts=db.query(EditorDraft).filter(EditorDraft.user_id==user_id,EditorDraft.namespace=='work-report',EditorDraft.draft_key<target_date.isoformat(),EditorDraft.payload.isnot(None))
+    if report_date:
+        drafts=drafts.filter(EditorDraft.draft_key>=report_date.isoformat())
+    for draft in drafts.order_by(EditorDraft.draft_key.desc()):
+        try:
+            day=date.fromisoformat(draft.draft_key)
+        except ValueError:
+            continue
+        payload=draft.payload
+        if day>=target_date or not isinstance(payload,dict) or payload.get('report_date')!=day.isoformat() or not isinstance(payload.get('unfinished_tasks'),list):
+            continue
+        # 已确认报告优先于遗留草稿，不把未提交的修订提前带入下一天。
+        if report and day==report_date and report.status=='finalized':
+            break
+        return {'source_date':day,'tasks':payload['unfinished_tasks']}
+    return {'source_date':report_date,'tasks':read_tasks(db,report.id) if report else []}
+
 def save_tasks(db,report_id,tasks):
     if tasks is None:return
     if not ready(db):

@@ -6,10 +6,33 @@ export function copyToUnfinishedTask(source){
  const row=newReportRow(),metadata=source.display_metadata||{}
  updateRowTypes(row,rowTypes(source));row.task_name=source.task_name||'';row.progress_content=source.progress_content||''
  for(const key of identityKeys)if(metadata[key]!=null)row.display_metadata[key]=JSON.parse(JSON.stringify(metadata[key]))
+ row.display_metadata.unfinished_identity=row.key
  return row
 }
 export function normalizeUnfinishedTask(source){
  const row=copyToUnfinishedTask(source)
  row.display_metadata.estimated_duration=source.display_metadata?.estimated_duration||''
+ row.key=source.display_metadata?.unfinished_identity||source.key||row.key
+ row.display_metadata.unfinished_identity=row.key
+ if(source.display_metadata?.unfinished_origin)row.display_metadata.unfinished_origin=source.display_metadata.unfinished_origin
  return row
+}
+
+// 同一来源重复复制或多窗口同时延续，使用相同标识，避免重复任务。
+export function appendUnfinishedTasks(current,source,targetDate,sourceDate){
+ const fingerprint=row=>JSON.stringify([rowTypes(row),row.task_name||'',row.progress_content||'',row.display_metadata?.order_no||'',row.display_metadata?.client_id||'',row.display_metadata?.client_name||''])
+ const legacyKey=text=>{let hash=14695981039346656037n;for(const char of text){hash=BigInt.asUintN(64,(hash^BigInt(char.codePointAt(0)))*1099511628211n)}return hash.toString(16)}
+ const origins=new Set(current.map(row=>row.display_metadata?.unfinished_origin||row.display_metadata?.unfinished_identity||row.key).filter(Boolean))
+ const contents=new Set(current.map(fingerprint)),rows=[...current]
+ for(const [index,item] of source.entries()){
+  const metadata=item.display_metadata||{}
+  const origin=metadata.unfinished_origin||metadata.unfinished_identity||item.key||`legacy:${sourceDate}:${index}:${legacyKey(fingerprint(item))}`
+  if(origins.has(origin)||contents.has(fingerprint(item)))continue
+  const row=normalizeUnfinishedTask(item)
+  row.key=`unfinished:${targetDate}:${origin}`
+  Object.assign(row.display_metadata,{unfinished_identity:row.key,unfinished_origin:origin})
+  rows.push(row);origins.add(origin);contents.add(fingerprint(item))
+ }
+ if(rows.length>500)throw new Error('未完成任务最多保留500项，请先整理后再复制')
+ return {rows,count:rows.length-current.length}
 }

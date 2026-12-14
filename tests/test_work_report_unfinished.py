@@ -52,8 +52,8 @@ def test_only_unfinished_change_uses_one_amendment_and_keeps_history(environment
     report=DailyReport(id=uuid4(),user_id=owner.id,report_date=date(2026,11,28),status='draft')
     db.add(report);db.commit()
     monkeypatch.setattr(service,'derive_daily_report_items',lambda *a:[])
-    service.save_daily_report(db,owner,report.report_date,DailyReportSaveRequest(items=[],unfinished_tasks=[pending()]),finalize=True)
-    service.save_daily_report(db,owner,report.report_date,DailyReportSaveRequest(unfinished_tasks=[pending(estimated_duration='1-1.5小时')]),finalize=True,amend=True)
+    service.save_daily_report(db,owner,report.report_date,DailyReportSaveRequest(items=[],unfinished_tasks=[pending()],dinner={'eaten':False}),finalize=True)
+    service.save_daily_report(db,owner,report.report_date,DailyReportSaveRequest(unfinished_tasks=[pending(estimated_duration='1-1.5小时')],dinner={'eaten':False}),finalize=True,amend=True)
     history=revision_history(db,owner,report.id)
     assert history[0]['before']['unfinished_tasks'][0]['display_metadata']['estimated_duration']=='10-30分钟'
     assert history[0]['after']['unfinished_tasks'][0]['display_metadata']['estimated_duration']=='1-1.5小时'
