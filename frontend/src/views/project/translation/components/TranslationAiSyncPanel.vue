@@ -52,10 +52,44 @@
           <div class="ai-grid">
             <el-form-item label="AI 项目名称" prop="name"><el-input v-model="form.name" maxlength="255" /></el-form-item>
             <el-form-item label="截止时间（UTC+8）" prop="deadline"><el-input v-model="form.deadline" placeholder="YYYY-MM-DD HH:mm:ss" /></el-form-item>
-            <el-form-item label="源语种" prop="source_language"><ReadonlyField v-if="binding || !canWrite" :model-value="languageName(form.source_language)" source="locked" tooltip="已关联项目的语种不可修改" /><el-select v-else v-model="form.source_language" filterable><el-option v-for="l in languages" :key="l.code" :label="l.name" :value="l.code" /></el-select></el-form-item>
-            <el-form-item label="目标语种" prop="target_language"><ReadonlyField v-if="binding || !canWrite" :model-value="languageName(form.target_language)" source="locked" tooltip="已关联项目的语种不可修改" /><el-select v-else v-model="form.target_language" filterable><el-option v-for="l in languages" :key="l.code" :label="l.name" :value="l.code" /></el-select></el-form-item>
-            <el-form-item label="工作流模板"><el-select v-model="form.workflow_template_id" clearable :disabled="!!binding"><el-option v-for="t in templates" :key="t.id" :label="t.name || t.label || t.id" :value="t.id" /></el-select></el-form-item>
+            <el-form-item label="源语种" prop="source_language"><ReadonlyField v-if="binding || !canWrite" :model-value="languageName(form.source_language)" source="locked" tooltip="已关联项目的语种不可修改" /><el-select v-else v-model="form.source_language" filterable :clearable="isProofreadTemplate" :placeholder="isProofreadTemplate ? '校对流程可留空' : '请选择源语种'"><el-option v-for="l in languages" :key="l.code" :label="l.name" :value="l.code" /></el-select></el-form-item>
+            <el-form-item label="目标语种" prop="target_language"><ReadonlyField v-if="binding || !canWrite" :model-value="languageName(form.target_language)" source="locked" tooltip="已关联项目的语种不可修改" /><el-select v-else v-model="form.target_language" filterable :clearable="isProofreadTemplate" :placeholder="isProofreadTemplate ? '校对流程可留空' : '请选择目标语种'"><el-option v-for="l in languages" :key="l.code" :label="l.name" :value="l.code" /></el-select></el-form-item>
+            <el-form-item label="项目流程" prop="workflow_template_id" data-dialog-field-search-aliases="工作流模板,流程模板,流程阶段">
+              <ReadonlyField v-if="binding || !canWrite" :model-value="workflowTemplateLabel" source="locked" tooltip="已关联项目的流程不可修改" />
+              <el-select v-else v-model="form.workflow_template_id" placeholder="请选择项目流程" @change="onWorkflowTemplateChange">
+                <el-option v-for="t in templates" :key="t.id" :label="t.name || t.label || t.id" :value="t.id">
+                  <div class="ai-workflow-option">
+                    <span>{{ t.name || t.label || t.id }}</span>
+                    <span v-if="templateStepSummary(t)" class="ai-workflow-option__steps">{{ templateStepSummary(t) }}</span>
+                  </div>
+                </el-option>
+              </el-select>
+            </el-form-item>
             <el-form-item label="访问级别"><el-select v-model="form.access_level"><el-option label="团队" value="team" /><el-option label="私有" value="private" /><el-option label="公开" value="public" /></el-select></el-form-item>
+            <div v-if="form.workflow_template_id || form.workflow_steps.length" class="ai-full ai-workflow-box" data-dialog-field-search-label="流程阶段" data-dialog-field-search-aliases="项目流程,项目流程阶段,工作流步骤">
+              <div class="ai-workflow-box__head">
+                <span class="ai-workflow-box__title">项目流程阶段</span>
+                <span v-if="workflowTemplateDescription" class="ai-workflow-box__desc">{{ workflowTemplateDescription }}</span>
+              </div>
+              <div v-if="binding || !canWrite" class="ai-workflow-readonly">
+                <template v-for="(step, idx) in form.workflow_steps" :key="`${step.step_key || idx}-${idx}`">
+                  <el-tag size="small" effect="plain">{{ idx + 1 }}. {{ step.name }}</el-tag>
+                  <span v-if="idx < form.workflow_steps.length - 1" class="ai-workflow-arrow">→</span>
+                </template>
+                <span v-if="!form.workflow_steps.length" class="ai-empty-hint">-</span>
+              </div>
+              <div v-else class="ai-workflow-editor">
+                <div v-for="(step, idx) in form.workflow_steps" :key="`${step.step_key || idx}-${idx}`" class="ai-workflow-editor__row">
+                  <span class="ai-workflow-editor__index">{{ idx + 1 }}</span>
+                  <el-input v-model="step.name" size="small" maxlength="80" :disabled="idx === 0 || isProofreadTemplate" placeholder="请输入阶段名称" />
+                  <el-button v-if="idx > 0 && !isProofreadTemplate" type="danger" link size="small" @click="removeWorkflowStep(idx)">删除</el-button>
+                </div>
+                <div class="ai-workflow-editor__footer">
+                  <el-button v-if="!isProofreadTemplate" size="small" plain @click="addWorkflowStep">+ 添加阶段</el-button>
+                  <span v-else class="ai-workflow-editor__hint">该校对流程的阶段固定，不可增删修改；源/目标语种可留空或按需填写。</span>
+                </div>
+              </div>
+            </div>
             <el-form-item label="翻译规范" class="ai-full"><el-input v-model="form.translation_guidelines" type="textarea" :rows="4" /></el-form-item>
           </div>
         </AppForm>
@@ -232,7 +266,48 @@ const formRef = ref(null), selectedUnc = ref([]), localFiles = ref([]), task = r
 const selectedRemoteFiles = ref([]), pretranslateConfigOpen = ref(false), pretranslateStarting = ref(false), cancelingTaskId = ref('')
 const pretranslateRun = ref(null), pretranslateTasks = ref([]), pretranslatePollError = ref('')
 const candidateSearch = ref(''), searchedCandidates = ref(null), searchingCandidates = ref(false)
-const form = reactive({ name: '', source_language: '', target_language: '', deadline: '', workflow_template_id: '', access_level: 'team', translation_guidelines: '' })
+const form = reactive({ name: '', source_language: '', target_language: '', deadline: '', workflow_template_id: '', workflow_steps: [], access_level: 'team', translation_guidelines: '' })
+const PROOFREAD_WORKFLOW_TEMPLATES = new Set(['proofread', 'proofread_only'])
+const WORKFLOW_TEMPLATE_DESCRIPTIONS = {
+  translate: '翻译原文并导出译文。',
+  translate_review: '先翻译，再审校。',
+  translate_review_proofread: '翻译、审校后，对已有句段进行 LLM 校对，无需重新对齐。',
+  proofread_only: '导入已有对应关系的 Excel 原文列和译文列，直接校对，无需对齐。',
+  proofread: '分别上传原文与译文文档，先确认对齐关系，再进行校对。',
+}
+const isProofreadTemplate = computed(() => PROOFREAD_WORKFLOW_TEMPLATES.has(form.workflow_template_id))
+const cloneWorkflowSteps = steps => Array.isArray(steps) ? steps.map((s, idx) => ({
+  step_key: s?.step_key || `step_${idx + 1}`,
+  name: String(s?.name || '').trim() || `阶段 ${idx + 1}`,
+  step_type: s?.step_type || (idx === 0 ? 'translation' : 'custom'),
+})) : []
+const templateStepSummary = tpl => Array.isArray(tpl?.steps) && tpl.steps.length ? tpl.steps.map(s => s.name).filter(Boolean).join(' → ') : ''
+const currentWorkflowTemplate = computed(() => templates.value.find(t => t.id === form.workflow_template_id) || null)
+const workflowTemplateLabel = computed(() => currentWorkflowTemplate.value?.name || currentWorkflowTemplate.value?.label || form.workflow_template_id || '-')
+const workflowTemplateDescription = computed(() => WORKFLOW_TEMPLATE_DESCRIPTIONS[form.workflow_template_id] || '')
+const workflowSummaryText = computed(() => {
+  const steps = form.workflow_steps.map(s => String(s?.name || '').trim()).filter(Boolean).join(' → ')
+  const name = workflowTemplateLabel.value
+  if (name && name !== '-' && steps) return `${name}（${steps}）`
+  return steps || (name !== '-' ? name : '')
+})
+function applyWorkflowTemplateSteps(templateId) {
+  const tpl = templates.value.find(t => t.id === templateId)
+  form.workflow_steps = tpl ? cloneWorkflowSteps(tpl.steps) : []
+}
+function onWorkflowTemplateChange(templateId) {
+  applyWorkflowTemplateSteps(templateId)
+  formRef.value?.clearValidate?.(['source_language', 'target_language', 'workflow_template_id'])
+}
+function addWorkflowStep() {
+  if (isProofreadTemplate.value) return
+  const next = form.workflow_steps.length + 1
+  form.workflow_steps.push({ step_key: `step_${next}`, name: `阶段 ${next}`, step_type: 'custom' })
+}
+function removeWorkflowStep(index) {
+  if (index <= 0 || isProofreadTemplate.value) return
+  form.workflow_steps.splice(index, 1)
+}
 const uploadForm = reactive({ document_parse_mode: 'full', target_languages: [], collection_ids: [], term_base_id: '', threshold: 0.75 })
 const pretranslateForm = reactive({
   use_tm: true,
@@ -254,7 +329,33 @@ const pretranslateForm = reactive({
   glossary_base_ids: [],
   temporary_prompt: '',
 })
-const rules = { name: [{ required: true, message: '请输入项目名称', trigger: 'blur' }], source_language: [{ required: true, message: '请选择源语种', trigger: 'change' }], target_language: [{ required: true, message: '请选择目标语种', trigger: 'change' }], deadline: [{ validator: (_, value, callback) => callback(!value || /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(value) ? undefined : new Error('请输入 YYYY-MM-DD HH:mm:ss 格式')), trigger: 'blur' }] }
+const rules = computed(() => ({
+  name: [{ required: true, message: '请输入项目名称', trigger: 'blur' }],
+  source_language: [
+    ...(isProofreadTemplate.value ? [] : [{ required: true, message: '请选择源语种', trigger: 'change' }]),
+    {
+      validator: (_, value, callback) => {
+        if (isProofreadTemplate.value && !value && form.target_language) return callback(new Error('已选目标语种时请同时选择源语种'))
+        if (value && form.target_language && value === form.target_language) return callback(new Error('源语种与目标语种不能相同'))
+        callback()
+      },
+      trigger: 'change',
+    },
+  ],
+  target_language: [
+    ...(isProofreadTemplate.value ? [] : [{ required: true, message: '请选择目标语种', trigger: 'change' }]),
+    {
+      validator: (_, value, callback) => {
+        if (isProofreadTemplate.value && !value && form.source_language) return callback(new Error('已选源语种时请同时选择目标语种'))
+        if (value && form.source_language && value === form.source_language) return callback(new Error('源语种与目标语种不能相同'))
+        callback()
+      },
+      trigger: 'change',
+    },
+  ],
+  workflow_template_id: !binding.value && templates.value.length ? [{ required: true, message: '请选择项目流程', trigger: 'change' }] : [],
+  deadline: [{ validator: (_, value, callback) => callback(!value || /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(value) ? undefined : new Error('请输入 YYYY-MM-DD HH:mm:ss 格式')), trigger: 'blur' }],
+}))
 const asList = value => Array.isArray(value) ? value : value?.items || value?.collections || value?.templates || value?.term_bases || []
 const binding = computed(() => state.value.binding), remote = computed(() => state.value.remote_project?.project || state.value.remote_project || {})
 const remoteCandidates = computed(() => searchedCandidates.value ?? state.value.remote_candidates ?? [])
@@ -449,12 +550,25 @@ async function refresh(prefill = false, autoBind = true) {
     options.value = settings; state.value = data; searchedCandidates.value = null
     if (prefill) {
       const defaults = data.defaults || {}, source = data.binding ? { ...defaults, ...remote.value, ...data.binding, name: remote.value.name || data.binding.ai_project_name } : defaults
-      Object.keys(form).forEach(key => { if (source[key] !== undefined && source[key] !== null) form[key] = source[key] })
+      Object.keys(form).forEach(key => {
+        if (key === 'workflow_steps') return
+        if (source[key] !== undefined && source[key] !== null) form[key] = source[key]
+      })
       form.name ||= defaults.default_name || ''
       form.deadline = source.deadline ? businessDateTimeInputValue(source.deadline) : ''
-      if (!form.workflow_template_id && templates.value.length) {
-        const preferred = templates.value.find(t => t.id === 'translate_review') || templates.value.find(t => t.id === 'translate') || templates.value[0]
-        form.workflow_template_id = preferred?.id || ''
+      if (data.binding) {
+        form.workflow_template_id = remote.value.workflow_template_id || ''
+        if (Array.isArray(remote.value.workflow_steps) && remote.value.workflow_steps.length) {
+          form.workflow_steps = cloneWorkflowSteps(remote.value.workflow_steps)
+        } else {
+          applyWorkflowTemplateSteps(form.workflow_template_id)
+        }
+      } else {
+        if (!form.workflow_template_id && templates.value.length) {
+          const preferred = templates.value.find(t => t.id === 'translate_review') || templates.value.find(t => t.id === 'translate') || templates.value[0]
+          form.workflow_template_id = preferred?.id || ''
+        }
+        applyWorkflowTemplateSteps(form.workflow_template_id)
       }
       uploadForm.target_languages = defaults.target_languages || []
       expanded.value = data.binding ? [] : ['project']
@@ -465,12 +579,40 @@ async function refresh(prefill = false, autoBind = true) {
 }
 async function projectOptions() {
   if (!(await formRef.value?.validate().catch(() => false))) return null
-  return { ...form, deadline: form.deadline ? form.deadline.replace(' ', 'T') + '+08:00' : null, workflow_template_id: form.workflow_template_id || null }
+  let workflowSteps = null
+  if (!binding.value && form.workflow_steps.length) {
+    for (let i = 0; i < form.workflow_steps.length; i += 1) {
+      if (!String(form.workflow_steps[i]?.name || '').trim()) {
+        ElMessage.warning(`第 ${i + 1} 个项目流程阶段名称不能为空`)
+        return null
+      }
+    }
+    workflowSteps = isProofreadTemplate.value
+      ? form.workflow_steps.map((s, idx) => ({ step_key: s.step_key || `step_${idx + 1}`, name: String(s.name).trim(), step_type: s.step_type || 'custom' }))
+      : form.workflow_steps.map((s, idx) => ({
+          step_key: idx === 0 ? 'translate' : (s.step_key || `step_${idx + 1}`),
+          name: idx === 0 ? '翻译' : String(s.name).trim(),
+          step_type: idx === 0 ? 'translation' : (s.step_type || 'custom'),
+        }))
+  }
+  return {
+    name: form.name,
+    source_language: form.source_language || null,
+    target_language: form.target_language || null,
+    deadline: form.deadline ? form.deadline.replace(' ', 'T') + '+08:00' : null,
+    workflow_template_id: form.workflow_template_id || null,
+    ...(workflowSteps ? { workflow_steps: workflowSteps } : {}),
+    access_level: form.access_level,
+    translation_guidelines: form.translation_guidelines,
+  }
 }
 async function confirmCreateIfMissing() {
   if (binding.value || remoteCandidates.value.length) return true
   const orderNo = state.value.defaults?.order_no
-  const tip = orderNo ? `AI 翻译平台中暂未找到单号「${orderNo}」对应的项目，确定要在 AI 平台新增该任务吗？` : 'AI 翻译平台中暂未找到对应项目，确定要在 AI 平台新增该任务吗？'
+  const flowTip = workflowSummaryText.value ? `，项目流程将设为「${workflowSummaryText.value}」` : ''
+  const tip = orderNo
+    ? `AI 翻译平台中暂未找到单号「${orderNo}」对应的项目${flowTip}。确定要在 AI 平台新增该任务吗？`
+    : `AI 翻译平台中暂未找到对应项目${flowTip}。确定要在 AI 平台新增该任务吗？`
   try {
     await ElMessageBox.confirm(tip, '新增 AI 平台任务', {
       confirmButtonText: '确认新增',
@@ -552,7 +694,7 @@ async function saveProject() {
 async function unbind() {
   try { await ElMessageBox.confirm('仅解除本系统关联，AI 平台项目和文件将保留。', '解除关联', { type: 'warning' }) } catch { return }
   busy.value = true
-  try { await unbindAiProject(props.projectId); stopPolling(); task.value = null; activeTaskId = ''; emit('changed'); await refresh(true, false) } catch (e) { error.value = message(e) } finally { busy.value = false }
+  try { await unbindAiProject(props.projectId); stopPolling(); task.value = null; activeTaskId = ''; form.workflow_template_id = ''; form.workflow_steps = []; emit('changed'); await refresh(true, false) } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
 async function upload(source, forceCreate = false) {
   const data = await projectOptions(); if (!data) return
@@ -588,7 +730,7 @@ async function poll() {
   } catch (e) { if (!disposed) pollError.value = message(e) }
 }
 function resumePolling() { stopPolling(); pollError.value = ''; if (activeTaskId) void poll() }
-watch(() => props.projectId, () => { stopPolling(); stopPretranslatePolling(); activeTaskId = ''; activePretranslateRunId = ''; task.value = null; pretranslateRun.value = null; pretranslateTasks.value = []; selectedRemoteFiles.value = []; localFiles.value = []; selectedUnc.value = []; candidateSearch.value = ''; searchedCandidates.value = null; void refresh(true) }, { immediate: true })
+watch(() => props.projectId, () => { stopPolling(); stopPretranslatePolling(); activeTaskId = ''; activePretranslateRunId = ''; task.value = null; pretranslateRun.value = null; pretranslateTasks.value = []; selectedRemoteFiles.value = []; localFiles.value = []; selectedUnc.value = []; candidateSearch.value = ''; searchedCandidates.value = null; form.workflow_template_id = ''; form.workflow_steps = []; void refresh(true) }, { immediate: true })
 watch(() => [form.source_language, form.target_language, ...uploadForm.target_languages], () => { uploadForm.collection_ids = uploadForm.collection_ids.filter(id => filteredCollections.value.some(c => c.id === id)); if (uploadForm.term_base_id && !filteredTermBases.value.some(t => t.id === uploadForm.term_base_id)) uploadForm.term_base_id = ''; if (multiTarget.value) { uploadForm.collection_ids = []; uploadForm.term_base_id = '' } })
 onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stopPolling(); stopPretranslatePolling() })
 </script>
@@ -622,5 +764,18 @@ onBeforeUnmount(() => { disposed = true; generation++; controller?.abort(); stop
 .ai-pretranslate-task-item__meta { display:flex; align-items:center; gap:8px; color:var(--el-text-color-secondary); font-size:12px; }
 .ai-pretranslate-task-item__msg { font-size:12px; color:var(--el-text-color-secondary); }
 .ai-pretranslate-task-item__msg--err { color:var(--el-color-danger); }
+.ai-workflow-option { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; }
+.ai-workflow-option__steps { color:var(--el-text-color-secondary); font-size:12px; }
+.ai-workflow-box { margin-bottom:18px; padding:12px 14px; border:1px solid var(--el-border-color-lighter); border-radius:8px; background:var(--el-fill-color-lighter); display:grid; gap:10px; }
+.ai-workflow-box__head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 12px; }
+.ai-workflow-box__title { font-size:13px; font-weight:600; color:var(--el-text-color-primary); }
+.ai-workflow-box__desc { font-size:12px; color:var(--el-text-color-secondary); }
+.ai-workflow-readonly { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.ai-workflow-arrow { color:var(--el-text-color-placeholder); font-size:12px; }
+.ai-workflow-editor { display:grid; gap:8px; }
+.ai-workflow-editor__row { display:flex; align-items:center; gap:8px; }
+.ai-workflow-editor__index { flex:none; width:22px; height:22px; border-radius:50%; background:var(--el-color-primary-light-9); color:var(--el-color-primary); font-size:12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; }
+.ai-workflow-editor__footer { display:flex; align-items:center; gap:10px; padding-top:2px; }
+.ai-workflow-editor__hint { font-size:12px; color:var(--el-text-color-secondary); }
 @media(max-width:640px) { .ai-grid { grid-template-columns:minmax(0,1fr); } .ai-actions .el-button { margin-left:0; } }
 </style>
