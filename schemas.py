@@ -1158,7 +1158,7 @@ class ProjectAssignedTranslatorResponse(BaseModel):
 
 
 # TranslationSubOrderResponse 鍓嶇疆澹版槑锛圱ranslationProjectResponse 渚濊禆瀹冿級
-from translation_certificates import Certificate
+from translation_certificates import BankVariant, Certificate
 
 
 class TranslationSubOrderResponse(BaseModel):
@@ -1486,6 +1486,7 @@ class UserRoleDetailResponse(UserRoleResponse):
 
 # ProjectFile Schemas
 class ProjectFileBase(BaseModel):
+    bank_variant: Optional[BankVariant] = None
     translation_project_id: UUID
     file_name: str
     storage_path: str
@@ -1522,6 +1523,7 @@ class ProjectFileCreate(ProjectFileBase):
 
 
 class ProjectFileUpdate(BaseModel):
+    bank_variant: Optional[BankVariant] = None
     file_name: Optional[str] = None
     storage_path: Optional[str] = None
     dispatch_path: Optional[str] = None

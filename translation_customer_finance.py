@@ -160,6 +160,10 @@ def version(project):
             preference=sub_client_finance.load(db,{project.sub_client_id}).get(project.sub_client_id)
             if preference:
                 fields.append(('sub_client_finance',str(project.sub_client_id),preference.revision))
+        import translation_certificate_rates as certificates
+        if (getattr(project, 'client_short_name', '') or '').strip() == certificates.CLIENT:
+            prepare_certificate_prices(db, [project])
+            fields.append(getattr(project, '_certificate_price_context', None))
         fields.append(billing_tax.modes(db,project.id))
         fields.append([rates.order_rates(db,owner,owner.language_pair or project.language_pair) for owner in owners])
         fields.append([(key,row.internal_note,row.customer_note,row.revision) for key,row in sorted(finance_notes.rows(db,project.id).items())])
@@ -583,6 +587,11 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
     total_adjustments=getattr(project,'order_total_adjustments',{})
     meta=rates.metadata(db,[charge.id for owner in owners for charge in owner.customer_charge_items]) if db else {}
     references=getattr(project,'customer_price_defaults',[])
+    catalog, categories = None, {}
+    if certificate_client and db is not None:
+        if not hasattr(project, '_certificate_price_context'):
+            prepare_certificate_prices(db, [project])
+        catalog, categories = getattr(project, '_certificate_price_context', (None, {}))
     nodes = {}
     for owner in owners:
         key = str(owner.id); row = primary(owner)
@@ -607,6 +616,10 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             nodes[key]['page_split'] = owner.page_split
         if not summary_only:nodes[key].update(finance_notes.values(db,project,owner,row))
         nodes[key]['word_count_sub_order_count']=getattr(owner,'word_count_sub_order_count',0)
+        if key in categories:
+            for name in ('certificate', 'certificate_category', 'project_file_id'):
+                if name in categories[key]:
+                    nodes[key][name] = categories[key][name]
         nodes[key]['prices']=rates.order_rates(db,owner,owner.language_pair or project.language_pair,meta) if db else []
         effective_client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
         nodes[key]['client_id']=str(effective_client_id) if effective_client_id else None
@@ -702,6 +715,12 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             node['incomplete']=not (node['totals_excl_tax'] or node['totals_incl_tax'])
             return
         allow_inheritance=node['id'] not in getattr(project,'cleared_price_orders',())
+        if catalog and allow_inheritance:
+            if not node['prices']:
+                node['prices'] = certificates.automatic_prices(catalog, node)
+            else:
+                for price in node['prices']:
+                    fill_certificate_price(catalog, node, price)
         if allow_inheritance and not node['direct_pricing'] and not node['prices'] and inherited:
             choices=set(str(node['language_pair'] or '').split('；'))
             node['prices']=[
@@ -719,7 +738,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
             ]
         elif use_defaults:
             for price in node['prices']:
-                if price['amount'] is not None or price.get('reference_id'):
+                if price['amount'] is not None or price.get('reference_id') or price.get('certificate_auto'):
                     continue
                 reference=rate_matching.automatic_reference(references,price,node['word_count_matrix'])
                 if reference:
@@ -930,9 +949,43 @@ def load_finance_details(db, projects, *, tax_only=False, include_billing_tax=Tr
         finance_notes.load_rows(db, project_ids)
 
 
+def prepare_certificate_prices(db, projects):
+    # 同一批母子单先取分类和客户价目，再计算各行及汇总；仅读取，不生成收费记录。
+    import translation_certificate_rates as certificates
+    targets = []
+    catalogs = {}
+    for project in projects:
+        if (getattr(project, 'client_short_name', None) or '').strip() != certificates.CLIENT:
+            continue
+        client_id = statement_client_id(project)
+        if not client_id:
+            continue
+        if client_id not in catalogs:
+            client = db.get(Client, client_id)
+            catalogs[client_id] = certificates.catalog(db, client) if client else None
+        if not catalogs[client_id]:
+            continue
+        root_id = str(project.id)
+        children = [dict(id=str(child.id), root_id=root_id) for child in project.sub_orders]
+        root = dict(id=root_id, root_id=root_id, client_short_name=certificates.CLIENT, children=children)
+        targets.append(root)
+        project._certificate_price_context = (catalogs[client_id], {node['id']:node for node in [root,*children]})
+    certificates.attach_categories(db, targets)
+
+
+def fill_certificate_price(catalog, node, price):
+    from translation_certificate_rates import automatic_reference
+    match = automatic_reference(catalog, node, price)
+    if not match:
+        return False
+    price.update({**match, 'id':price.get('id')})
+    return True
+
+
 def attach_customer_price_defaults(db, projects):
     from chat_metadata_cache import get_or_load
 
+    prepare_certificate_prices(db, projects)
     owners = {project.id: project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
               for project in projects}
     client_ids = sorted({key for key in owners.values() if key}, key=str)
@@ -1017,9 +1070,6 @@ def read(db, project_id, *, invoice_only=False):
     from translation_payment_service import read as read_payments
     result['payment']=read_payments(db,project)
     result['reference_prices']=rates.library(db,client_id) if client_id else {'ready':rates.ready(db),'items':[],'version':''}
-    if result['reference_prices'].get('certificate_rates'):
-        from translation_certificate_rates import attach_categories
-        attach_categories(db, project, result['item'])
     if client_id and project.sub_client_id:
         result['sub_client_reference_prices'] = rates.library(db, client_id, project.sub_client_id)
     return result
@@ -1211,11 +1261,13 @@ def client_subtotals(db, filters):
     sub_client_finance.load(db, {project.sub_client_id for project in projects if project.sub_client_id})
     crud._attach_word_count_matrices(db,projects=projects)
     load_charge_metadata(db,projects)
-    attach_customer_price_defaults(db,projects)
-    groups={}
+    # 小计还包括当前页以外的项目，先补齐客户简称，才能批量加载证件分类和单价。
     for project in projects:
         project.client_short_name=(project.client.client_short_name or project.client.client_name) if project.client else '-'
         project.client_name=project.client.client_name if project.client else '-'
+    attach_customer_price_defaults(db,projects)
+    groups={}
+    for project in projects:
         key=str(project.client_id) if project.client_id else 'unassigned'
         group=groups.setdefault(key,{'client_id':key,'client_name':project.client_short_name,'project_count':0,'totals':{},'adjusted_totals':{},'totals_excl_tax':{},'totals_incl_tax':{},'incomplete':False})
         month=(filters.get('field_filters') or {}).get('finance_billing_month',{}).get('value')
@@ -1256,18 +1308,35 @@ def record_order_rates(db,user,project,owner,order_no,previous,current,*,initial
 def save_prices(db,user,project,owners,parents,key,payload):
     if not rates.ready(db):raise HTTPException(503,'客户语种单价存储尚未初始化')
     values=[rates.normalize(db,item) for item in payload.prices]
-    keys=[rates.rate_key(item) for item in values]
-    if len(set(keys))!=len(keys):raise HTTPException(422,'同语种、货币、计价口径的单价不能重复')
     if payload.adjusted_total is not None and len({item['currency'] for item in values})>1:raise HTTPException(422,'存在多个币种时请分别在下级订单调整金额')
     target=owners[key]
     from translation_service_content import project_subtypes
     allowed=project_subtypes(getattr(target,"service_content",None) or project.service_content)
+    import translation_certificate_rates as certificates
+    client_id = statement_client_id(project)
+    client = db.get(Client, client_id) if client_id else None
+    certificate_client = client is not None and (client.client_short_name or '').strip() == certificates.CLIENT
+    if certificate_client and any(data['amount'] is None for data in values):
+        prepare_certificate_prices(db, [project])
+        catalog, categories = getattr(project, '_certificate_price_context', (None, {}))
+        source = dict(client_short_name=project.client_short_name, project_subtypes=allowed,
+                      certificate_category=categories.get(key, {}).get('certificate_category'),
+                      certificate=categories.get(key, {}).get('certificate'),
+                      language_pair=target.language_pair or project.language_pair,
+                      word_count_matrix=target.word_count_matrix)
+        for data in values:
+            if fill_certificate_price(catalog, source, data):
+                data['unit_size'] = Decimal(data['unit_size'])
+                if data['amount'] is not None:
+                    data['amount'] = Decimal(data['amount'])
+                    data['tax_prices'] = {'unit_price_incl_tax': data['amount']}
+    keys=[rates.rate_key(item) for item in values]
+    if len(set(keys))!=len(keys):raise HTTPException(422,'同语种、货币、计价口径的单价不能重复')
     if allowed and any(item.get("project_subtype") and item["project_subtype"] not in allowed for item in values):raise HTTPException(422,"单价的项目子类型不属于当前订单登记范围")
     own_ids={row.id for row in target.customer_charge_items if row.pricing_mode=='metric'}
     submitted_ids=[item.id for item in payload.prices if item.id]
     if len(set(submitted_ids))!=len(submitted_ids):raise HTTPException(422,'同一收费项不能重复提交，请删除重复单价')
     if any(item.id and item.id not in own_ids for item in payload.prices):raise HTTPException(422,'单价不属于当前订单，请重新打开后编辑')
-    client_id = statement_client_id(project)
     active_rate = rates.CustomerTranslationRate.active.is_(True)
     parent_refs = rates.scoped_rates(db, client_id).filter(active_rate).all() if client_id else []
     child_refs = rates.scoped_rates(db, client_id, project.sub_client_id).filter(active_rate).all() if client_id and project.sub_client_id else []
@@ -1275,7 +1344,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
     if references and any(data['amount'] is None for data in values):
         quotes = rates.project_rate_defaults(list(map(rates.serialize, parent_refs)), list(map(rates.serialize, child_refs)))
         for data in values:
-            if data['amount'] is not None or data.get('reference_id'):
+            if data['amount'] is not None or data.get('reference_id') or data.get('certificate_auto'):
                 continue
             reference=rate_matching.automatic_reference(quotes,data,target.word_count_matrix)
             if reference:
@@ -1291,8 +1360,6 @@ def save_prices(db,user,project,owners,parents,key,payload):
             if old_meta and old_meta.reference_id==ref_id and old_meta.reference_revision==data.get('reference_revision') and old_price and rates.rate_key(old_price)==rates.rate_key(data):continue
             ref=references.get(ref_id)
             if not ref or ref.revision!=data.get('reference_revision') or not rate_matching.matches(rates.serialize(ref),data,right_matrix=target.word_count_matrix,left_reference=True):raise HTTPException(409,'所采用的客户参考价已变化或不匹配，请重新选择')
-    import translation_certificate_rates as certificates
-    certificate_client = client_id and (db.get(Client, client_id).client_short_name or '').strip() == certificates.CLIENT
     if payload.update_library:
         if certificate_client and any(map(certificates.scoped, values)):
             raise HTTPException(422, '证件单价请在客户管理的证件翻译单价中维护')
@@ -1944,6 +2011,12 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
     invoice_scope_ids=None
     ledger_summary=None
     def finish(result):
+        # 每个客户仅发送一份价目，供主表修改条件和人工选择流水版本。
+        catalogs = {str(statement_client_id(p)): p._certificate_price_context[0] for p in projects
+                    if hasattr(p, '_certificate_price_context')}
+        if catalogs:
+            result['certificate_rates_by_client'] = {item['client_id']:catalogs[item['client_id']]
+                for item in result.get('items', []) if item.get('client_id') in catalogs}
         from client_primary_managers import attach_finance_manager_roles
         attach_finance_manager_roles(db,result.get('items',[]))
         if ledger_summary is not None:result['ledger_summary']=ledger_summary

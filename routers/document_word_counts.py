@@ -20,6 +20,7 @@ class SinglePathSelection(BaseModel):
     include_hidden: bool = False
     include_extra: bool = False
     certificate: bool = False
+    refresh: bool = False
     image_mode: ImageMode = 'detect'
     extraction_mode: Literal['full', 'pages_only'] = 'full'
 
@@ -44,7 +45,7 @@ def submit_single_path(payload: SinglePathSelection, user=Depends(get_current_us
             return {'name': name, 'message': '单文件超过 50 MB'}
         job_id = jobs.submit(
             user.id, [(file.name, file)], include_hidden=payload.include_hidden,
-            include_extra=payload.include_extra, extraction_mode=payload.extraction_mode, image_mode=payload.image_mode, certificate=payload.certificate,
+            include_extra=payload.include_extra, extraction_mode=payload.extraction_mode, image_mode=payload.image_mode, certificate=payload.certificate, refresh=payload.refresh,
         )
         return {'name': name, 'job_id': job_id}
     except (ValueError, OSError) as exc:
@@ -60,7 +61,7 @@ def discover(payload:PathSelection):
 def submit_paths(payload:PathSelection,user=Depends(get_current_user)):
     try:
         files=jobs.selected_paths(payload.path,payload.relative_paths)
-        return dict(job_id=jobs.submit(user.id,files,payload.include_hidden,payload.include_extra,extraction_mode=payload.extraction_mode, image_mode=payload.image_mode, certificate=payload.certificate))
+        return dict(job_id=jobs.submit(user.id,files,payload.include_hidden,payload.include_extra,extraction_mode=payload.extraction_mode, image_mode=payload.image_mode, certificate=payload.certificate, refresh=payload.refresh))
     except (ValueError,OSError) as exc:raise HTTPException(400,str(exc)) from exc
 
 @router.post('/upload')

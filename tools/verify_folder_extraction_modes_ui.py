@@ -76,6 +76,7 @@ with sync_playwright() as playwright:
       let c=document.querySelector('.project-editor-dialog').__vueParentComponent
       while(c&&!c.setupState?.form)c=c.parent
       window.projectForm=c.setupState.form
+      Object.assign(window.projectForm,{clientId:'demo',clientShortName:'演示客户'})
       window.dirCalls=0; window.fileCalls=0; window.fileReads=0; window.multiple=false
       window.filePermission='granted'
       const source={name:'sample.et',kind:'file',queryPermission:async()=>window.filePermission,

@@ -25,9 +25,9 @@ test('今天新增操作帮助接入对应模块和专用帮助入口', () => {
   assert.ok(chatNavigationHelpSections.includes(weeklyShiftOrderHelp))
 })
 
-test('十七张操作截图真实存在且带有可理解的入口说明', () => {
+test('十八张操作截图真实存在且带有可理解的入口说明', () => {
   const images = [bidQualificationHelp, reportMissingHelp, reportReminderHelp, annotationDec15Help, weeklyShiftOrderHelp, catWorkflowHelp, consultationVolumeHelp].flatMap(row => row.images)
-  assert.equal(images.length, 17)
+  assert.equal(images.length, 18)
   for (const image of images) {
     assert.ok(image.alt && image.caption)
     const bytes = readFileSync(new URL('../public' + image.src, import.meta.url))

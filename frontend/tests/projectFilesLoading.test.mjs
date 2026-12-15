@@ -15,6 +15,7 @@ function setup() {
     defineEmits: () => () => {}, defineProps: () => props, defineExpose: () => {},
     computed: fn => ({ get value() { return fn() } }), reactive: value => value,
     nextTick: async () => {}, ref: value => ({ value }), watch: (...args) => watchers.push(args), onBeforeUnmount: () => {},
+    onOrderCertificateSaved: () => () => {},
     hasPermission: () => true, ElMessage: { warning() {}, error() {} },
     getLocalizedErrorMessage: (_error, fallback) => fallback,
     getProjectFilesByProject: id => new Promise((resolve, reject) => requests.push({ id, resolve, reject })),

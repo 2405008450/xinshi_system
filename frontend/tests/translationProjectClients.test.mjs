@@ -9,7 +9,10 @@ const pagePath = fileURLToPath(new URL('../src/views/project/translation/Project
 const page = readFileSync(pagePath, 'utf8')
 
 test('笔译项目表单分别绑定母客户和可选子客户', () => {
-  assert.match(page, /label="客户简称"[\s\S]*v-model="form\.clientShortName"/)
+  const parentFields=readFileSync(new URL('../src/views/project/translation/components/TranslationClientRow.vue',import.meta.url),'utf8')
+  assert.match(parentFields, /label="客户简称"[\s\S]*v-model="shortName"/)
+  assert.match(page, /<TranslationClientRow v-if="!form\.id" v-model:short-name="form\.clientShortName"[\s\S]*<el-tabs v-model="projectDialogTab"/)
+  assert.match(page, /<TranslationClientRow v-if="form\.id" v-model:short-name="form\.clientShortName"/)
   assert.match(page, /<ProjectSubClientFields :project="form" @change="values=>Object\.assign\(form,values\)"/)
   const childFields=readFileSync(new URL('../src/components/common/ProjectSubClientFields.vue',import.meta.url),'utf8')
   assert.match(childFields, /label="子客户简称" prop="subClientShortName"/)

@@ -63,6 +63,11 @@ export function formToDraft(form){
     customer_type:form.customerType||null,statement_required:form.statementRequired!==false,statement_explicit:!!form.statementExplicit,
     quotation_draft:form.quotationDraft||null,remarks:form.remarks||'',conversion:form.conversion||null}
 }
+export function temporaryFolderChildCount(intake){
+  const draft=intake?.translation_draft
+  if(draft?.mode!=='folder'||draft.conversion||consultationTranslationReady(intake))return 0
+  return pendingChildRows(draftToForm(draft,{languagePair:intake.language_pair})).length
+}
 export function consultationTranslationReady(intake={}){
   const data=intake.translation_draft
   if(data?.conversion)return ''

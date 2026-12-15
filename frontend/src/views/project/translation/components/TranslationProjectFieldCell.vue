@@ -41,7 +41,8 @@
             :editable="context.canWriteProjects && !context.deleteMode"
             :save="(completions) => context.saveProjectTranslatorCompletions(row, completions)"
           />
-          <LanguagePairText v-else-if="column.key === 'languagePair'" :value="row.languagePair" />
+          <LanguagePairText v-else-if="column.key === 'languagePair'" :value="certificateDirection(row.languagePair,isCertificateClient(row))"
+            :full-primary="isCertificateClient(row) && isChineseEnglish(row.languagePair?.split(/[；;,，、\n]/)[0])" />
           <div
             v-else-if="column.key === 'assignedTranslators'"
             class="compact-cell-value"
@@ -55,6 +56,7 @@
           <div v-else-if="column.key === 'wordCountMatrix'" class="word-count-list-cell">
             <WordCountMatrixPopover
               v-model="row.wordCountMatrix"
+              :bank-order="context.canRecount && !context.deleteMode && isCertificateClient(row) ? row : null"
               entity-type="project"
               :entity-id="row.id"
               title="项目工作量统计"
@@ -71,7 +73,7 @@
                 </el-button>
               </template>
             </WordCountMatrixPopover>
-            <el-button v-if="context.canRecount && !context.deleteMode && !row.pageSplit && row.wordCountMatrixSource !== 'suborder_aggregate'"
+            <el-button v-if="context.canRecount && !context.deleteMode && !row.pageSplit"
               link type="primary" @click.stop="context.recount(row)">重新提取工作量</el-button>
             <small v-if="row.pageSplit" class="word-count-list-source" :title="row.pageSplit.label">
               {{ row.pageSplit.role === 'source' ? '已拆页 · 剩余 ' + row.pageSplit.remainingPages + ' 页' : '含拆页 · 分别计价' }}
@@ -86,6 +88,7 @@ import { getProject } from '@/api/projects'
 import { ElMessage } from 'element-plus'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import BusinessDetailPopover from '@/components/common/BusinessDetailPopover.vue'
+import { certificateDirection, isCertificateClient, isChineseEnglish } from '@/utils/translationCertificate'
 import LanguagePairText from '@/components/common/LanguagePairText.vue'
 import TranslationClientManagerCell from './TranslationClientManagerCell.vue'
 import {CaretBottom,Check} from '@element-plus/icons-vue'

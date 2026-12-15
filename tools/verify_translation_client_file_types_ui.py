@@ -17,7 +17,7 @@ TYPES = [
 ]
 
 
-def verify(browser):
+def verify(browser, check_folder=False):
     html = project_page().replace('h(Projects)', 'h(Projects,{ref:vm=>window.vm=vm})')
     html = html.replace('<link rel="stylesheet" href="/src/styles/common.css">',
                         '<link rel="stylesheet" href="/src/styles/theme.css"><link rel="stylesheet" href="/src/styles/common.css">')
@@ -47,12 +47,24 @@ def verify(browser):
             requests.append((request.method, payload['file_type'], payload['file_type_secondary']))
             stored.update({**payload, 'id': 'f1'})
             data = stored
+        elif path == '/api/clients/':
+            data = [dict(id='c1',client_short_name=CLIENT,client_name='演示客户',client_code='C1',customer_type='企业客户')]
+        elif path.endswith('/sub-orders/shared-folder/tree'):
+            data = dict(storage_path=r'\\demo.invalid\share\资料',folder_entries=[dict(relative_path='资料',files=['甲.pdf','乙.pdf'])])
+        elif path.endswith('/document-word-count/discover'):
+            data = dict(files=[dict(relative_path=name,size=10) for name in ('甲.pdf','乙.pdf')])
+        elif path.endswith('/document-word-count/paths'):
+            assert request.post_data_json['certificate']
+            data={'job_id':'folder'}
+        elif path.endswith('/jobs/folder'):
+            data=dict(status='completed',files=[dict(name='甲.pdf',status='counted',words=11,pages=1,
+                certificate=dict(category='其余各类证明文件',documents=1,review=True)),dict(name='乙.pdf',status='failed')])
         elif path == '/api/document-word-count/upload':
             assert b'name="certificate"' in request.post_data_buffer
             data={'job_id':'test'}
         elif path == '/api/document-word-count/jobs/test':
             data={'status':'completed','files':[{'name':'申请材料.docx','status':'counted','words':120,'pages':2,
-                  'certificate':{'category':'发票','documents':2,'review':True}}]}
+                  'certificate':{'category':'银行流水','documents':2,'review':True}}]}
         elif path == '/api/projects/languages':
             data = [
                 {'id': 'zh', 'code': 'zh-CN', 'label': '中文（简体）', 'aliases': ['中文']},
@@ -82,6 +94,7 @@ def verify(browser):
     editor = page.locator('.project-editor-dialog:visible')
     first = editor.locator('[data-field-key="projectFileTypeLevel1"]:visible')
     second = editor.locator('[data-field-key="projectFileTypeLevel2"]:visible')
+    variant = editor.locator('[data-field-key="bankVariant"]:visible')
     contact = editor.locator('.project-contact-fields:visible .el-autocomplete').first
     options = page.locator('.el-select-dropdown:visible [role=option]')
     client = editor.locator('[data-field-key="clientShortName"]:visible')
@@ -114,6 +127,70 @@ def verify(browser):
     page.goto(BASE + ROUTE, timeout=45000)
     page.get_by_role('button', name='新增项目', exact=True).click()
     expect(editor).to_be_visible()
+    if check_folder:
+        alert=page.locator('.el-message-box:visible')
+        editor.locator('[data-field-key="originalStoragePath"] input:visible').click()
+        expect(alert).to_contain_text('请先填写客户简称')
+        alert.get_by_text('去填写',exact=True).click()
+        expect(client.locator('input')).to_be_focused()
+        editor.get_by_role('tab', name='新增母子订单',exact=True).click()
+        editor.get_by_role('button',name='读取路径',exact=True).click()
+        expect(alert).to_contain_text('请先填写客户简称')
+        alert.get_by_text('去填写',exact=True).click()
+        expect(client.locator('input')).to_be_focused()
+        client.locator('input').fill('凯琛')
+        page.locator('.client-suggestion:visible').filter(has_text=CLIENT).first.click()
+        editor.get_by_role('button',name='读取路径',exact=True).click()
+        batch=page.locator('.suborder-batch-create-dialog:visible')
+        expect(batch).to_be_visible()
+        page.wait_for_timeout(400)
+        origin=batch.bounding_box()
+        header=batch.locator('.el-dialog__header').first.bounding_box()
+        page.mouse.move(header['x']+12,header['y']+12)
+        page.mouse.down()
+        page.mouse.move(1900,1300,steps=12)
+        page.mouse.up()
+        moved=batch.bounding_box()
+        assert moved['x']>origin['x'] and moved['x']+moved['width']<=1841 and moved['y']+moved['height']<=1241
+        batch.get_by_role('button',name='关闭窗口',exact=True).click()
+        expect(batch).not_to_be_visible()
+        editor.get_by_role('button',name='读取路径',exact=True).click()
+        expect(batch).to_be_visible()
+        page.wait_for_timeout(400)
+        assert abs(batch.bounding_box()['x']-origin['x'])<2
+        batch.get_by_placeholder('请输入企业 UNC 共享文件夹路径').fill(r'\\demo.invalid\share\资料')
+        batch.get_by_role('button',name='读取共享文件夹',exact=True).click()
+        table=batch.locator('.pending-file-counts:visible')
+        expect(table).to_contain_text('需人工核实')
+        page.set_viewport_size({'width':480,'height':760})
+        table.scroll_into_view_if_needed()
+        expect(batch.locator('.el-dialog__footer')).to_be_in_viewport()
+        page.set_viewport_size({'width':1840,'height':1240})
+        table.locator('.certificate-field .el-select').first.click()
+        page.get_by_role('option',name='成绩单',exact=True).click()
+        expect(table).not_to_contain_text('需人工核实')
+        expect(options).to_have_count(0)
+        table.locator('.certificate-field .el-select').nth(1).click()
+        page.get_by_role('option',name='银行流水',exact=True).click()
+        table.locator('.el-select:has([aria-label="银行流水版本"])').click()
+        page.get_by_role('option',name='柜台打印版',exact=True).click()
+        for name,metric,value in [('甲.pdf','字数',123),('甲.pdf','份数',2),('乙.pdf','页数／工作表数',5)]:
+            table.get_by_title(name+' · 修改'+metric,exact=True).click()
+            field=table.locator('input.count-cell')
+            field.fill(str(value))
+            field.press('Enter')
+        batch.get_by_role('button',name='应用到新增表单',exact=True).click()
+        expect(batch).not_to_be_visible()
+        rows=page.evaluate('window.vm.$.setupState.form.pendingSubOrderDetails')
+        assert rows['001']['certificate']=={'category':'成绩单','review':False},rows
+        assert rows['001']['wordCountMatrix']['company']['documents']==2
+        assert rows['001']['wordCountMatrix']['company']['words']==123
+        assert rows['002']['wordCountMatrix']['company']['pages']==5
+        assert rows['002']['certificate']=={'category':'银行流水','review':False,'variant':'柜台打印版'},rows
+        print('PASS 客户简称优先、弹窗定位、证件下拉、工作量修改和补填',flush=True)
+        assert not errors,errors
+        context.close()
+        return
     page.evaluate(r"""(name)=>Object.assign(window.vm.$.setupState.form,{
         clientId:'c1',clientName:'演示客户',clientShortName:name,
         customerType:'企业客户',sourceFileName:'申请材料.docx', originalStoragePath:'D:\\演示资料\\申请材料.docx',
@@ -135,21 +212,43 @@ def verify(browser):
     expect(first.locator('.el-select')).to_contain_text('证件类')
     page.evaluate("window.xinshiDesktop={inspectSingleTranslationSource:async()=>({name:'申请材料.docx',bytes:new Uint8Array([1])})}")
     editor.get_by_role('button',name='提取文件名与工作量',exact=True).click()
-    expect(second).to_contain_text('发票')
+    expect(second).to_contain_text('银行流水')
     expect(second).to_contain_text('需人工核实')
+    source_variant = editor.locator('.single-source-extraction .el-select:has([aria-label="银行流水版本"])')
+    source_variant.click()
+    expect(options).to_have_text(['柜台打印版','下载版'])
+    options.get_by_text('下载版',exact=True).click()
+    expect(variant).to_contain_text('下载版')
+    editor.get_by_role('button',name='提取文件名与工作量',exact=True).click()
+    expect(source_variant).to_contain_text('下载版')
     assert page.evaluate('window.vm.$.setupState.form.wordCountMatrix.company.documents') == 2
     first.evaluate('el => el.scrollIntoView({block:"center"})')
     assert contact.bounding_box()['x'] < first.bounding_box()['x'] < second.bounding_box()['x']
     second.locator('.el-select').click()
     expect(options).to_have_text(TYPES)
     screenshot('translation-client-file-types.png')
-    options.get_by_text('成绩单', exact=True).click()
+    page.keyboard.press('Escape')
     editor.get_by_role('tab', name='新增母子订单', exact=True).click()
-    expect(second).to_contain_text('成绩单')
+    expect(second).to_contain_text('银行流水')
+    expect(variant).to_contain_text('下载版')
     editor.get_by_role('tab', name='项目文件', exact=True).click()
     expect(editor.get_by_placeholder('请输入一级类型', exact=True)).to_have_count(0)
     editor.get_by_role('tab', name='新增母订单', exact=True).click()
-    save(('POST', '证件类', '成绩单'))
+    save(('POST', '证件类', '银行流水'))
+    assert stored['bank_variant']=='下载版'
+    reopen()
+    expect(variant).to_contain_text('下载版')
+    variant.locator('.el-select').click()
+    options.get_by_text('柜台打印版',exact=True).click()
+    save(('PUT','证件类','银行流水'))
+    assert stored['bank_variant']=='柜台打印版'
+    reopen()
+    expect(variant).to_contain_text('柜台打印版')
+    second.locator('.el-select').click()
+    options.get_by_text('成绩单', exact=True).click()
+    expect(variant).to_have_count(0)
+    save(('PUT', '证件类', '成绩单'))
+    assert stored['bank_variant'] is None
     reopen()
     expect(second).to_contain_text('成绩单')
     first.locator('input').fill('其他留学材料')
@@ -175,4 +274,5 @@ if __name__ == '__main__':
     FOLDER.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         with playwright.chromium.launch(channel='msedge') as browser:
+            verify(browser,check_folder=True)
             verify(browser)

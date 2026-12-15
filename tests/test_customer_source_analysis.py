@@ -63,6 +63,32 @@ def test_consultation_volume_zero_days_weekends_and_boundaries(data):
         service.consultation_volume(db, date(2000, 1, 1), date(2026, 11, 1))
 
 
+def test_manager_conversion_rates_types_and_drilldown(data):
+    db, _, rows, users = data
+    rows[0].customer_service_id = users[0].id
+    rows[1].customer_service_id = users[0].id
+    rows[2].customer_service_id = users[1].id
+    rows[4].customer_service_id = users[1].id
+    rows[1].project_name = '可查看的具体项目'
+    db.commit()
+    result = service.manager_summary(db)
+    assert sum(row['count'] for row in result['managers']) == 5
+    assert sum(row['confirmed'] for row in result['managers']) == 2
+    manager = next(row for row in result['managers'] if row['id'] == str(users[0].id))
+    assert manager['rate'] == 50 and manager['types'] == [dict(type='笔译项目', count=2, confirmed=1, rate=50)]
+    for manager in result['managers']:
+        assert service.records(db, manager_id=manager['id'])['total'] == manager['count']
+        for kind in manager['types']:
+            assert service.records(db, manager_id=manager['id'], project_type=kind['type'])['total'] == kind['count']
+            assert service.records(db, manager_id=manager['id'], project_type=kind['type'], confirmed_only=True)['total'] == kind['confirmed']
+    detail = service.records(db, manager_id=str(users[0].id), confirmed_only=True)
+    assert detail['items'][0]['project_name'] == '可查看的具体项目'
+    filtered = service.manager_summary(db, start=date(2026, 11, 1), end=date(2026, 11, 1))
+    assert filtered['managers'][0]['rate'] == 100
+    assert service.records(db, manager_id=str(users[0].id), page=999, page_size=1)['page'] == 2
+    with pytest.raises(HTTPException): service.records(db, manager_id='invalid')
+
+
 @pytest.mark.parametrize('dimension', list(service.DIMENSION_FIELDS))
 def test_every_dimension_drills_down_to_identical_count(data, dimension):
     db, _, _, _ = data
@@ -109,9 +135,14 @@ def test_api_permissions_and_validation(data, monkeypatch):
     with TestClient(app) as client:
         assert client.get('/data-analysis/customer-sources').status_code == 403
         assert client.get('/data-analysis/consultation-volume').status_code == 403
+        assert client.get('/data-analysis/manager-deals').status_code == 403
+        assert client.get('/data-analysis/manager-deals/records?manager_id=unassigned').status_code == 403
         assert client.get(f'/clients/{clients[0].id}/sources').json()['total'] == 2
         assert client.get(f'/clients/{clients[0].id}/sources/records').json()['total'] == 2
         permissions.clear(); permissions.add('consultations:read')
+        assert client.get('/data-analysis/manager-deals').status_code == 200
+        assert client.get('/data-analysis/manager-deals/records?manager_id=unassigned').json()['total'] == 5
+        assert client.get('/data-analysis/manager-deals/records?manager_id=invalid').status_code == 422
         volume = client.get('/data-analysis/consultation-volume?start=2026-10-31&end=2026-11-04')
         assert volume.status_code == 200
         assert sum(row['count'] for row in volume.json()['days']) == 4

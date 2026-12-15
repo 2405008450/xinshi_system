@@ -15,7 +15,11 @@
         <el-option v-for="name in documentTypes" :key="name" :value="name" :label="name" />
       </el-select>
       <el-input v-else v-model="second" :disabled="disabled" maxlength="255" clearable placeholder="请输入二级类型" />
-    <strong v-if="review" style="color:#c62828">需人工核实</strong>
+      <strong v-if="review" style="color:#c62828">需人工核实</strong>
+    </el-form-item>
+    <el-form-item v-if="model.first === defaultType && second === '银行流水'" label="银行流水版本" data-field-key="bankVariant">
+      <BankVariantSelect :model-value="model.variant" :disabled="disabled"
+        @update:model-value="variant => model = { ...model, variant }" />
     </el-form-item>
   </el-col>
 </template>
@@ -23,6 +27,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
 import {certificateTypes as documentTypes, certificateType} from '@/utils/translationCertificate'
 
 const props = defineProps({ review:Boolean, defaultType: { type: String, required: true }, disabled: Boolean })
@@ -31,7 +36,7 @@ const customTypes = ref([])
 const firstTypes = computed(() => [...new Set([props.defaultType, model.value.first, ...customTypes.value].filter(Boolean))])
 const second = computed({
   get: () => model.value.first === props.defaultType ? certificateType(model.value.second) : model.value.second,
-  set: value => { model.value = { ...model.value, second: value || '' } },
+  set: value => { model.value = { first: model.value.first, second: value || '' } },
 })
 
 function setFirst(value) {

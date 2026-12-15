@@ -1,4 +1,5 @@
 import {reportMissingHelp, reportReminderHelp} from './dec15OperationsHelp.js'
+import {developmentReportCountHelp} from './dec15LaterHelp.js'
 import {reportStatisticsHelp} from './dec14OperationsHelp.js'
 import {workReportLoadingHelp} from './dec08PricingScopeHelp.js'
 import {reportSubmissionHelp,commonTypesHelp,screenshotInputHelp} from './dec02AfternoonHelp.js'
@@ -10,7 +11,7 @@ const currentScreenshot=(name,caption)=>({src:'/help/20261130/work-report-'+name
 const reportShot=(name,caption)=>({src:'/help/20261212/report-'+name+'.png',alt:caption,caption:caption+'（演示数据，点击可放大）'})
 export const workReportHelpUpdatedAt='2026-12-15'
 export const workReportHelpSections=[
- reportMissingHelp, reportReminderHelp,
+ reportMissingHelp, reportReminderHelp, developmentReportCountHelp,
   reportStatisticsHelp,
  {id:'report-layout-task-presets',group:'填写报告',title:'排版部具体任务：固定选项新增、修改及删除',images:[{src:'/help/20261214/layout-presets-entry.png',alt:'具体任务列中的添加固定选项与管理固定选项',caption:'排版部账号→工作台→我的工作报告→可编辑任务行的具体任务列：添加固定选项、管理固定选项（隔离演示数据）'},{src:'/help/20261214/layout-presets-manage.png',alt:'管理固定选项中的修改和删除按钮',caption:'点击管理固定选项后，可修改或删除本人新增的任务选项（隔离演示数据）'}],steps:['该入口仅排版部账号显示。在工作台→我的工作报告的可编辑任务行，具体任务列上方可勾选专检、排版、稽查及个人固定任务，下方可填写补充内容。项目工作报告弹窗和使用同一填写组件的任务窗口沿用该入口。','在输入自定义固定任务中填写名称，点击添加固定选项或按Enter保存。名称最多80字，不能与现有固定选项重复。','点击添加按钮旁的管理固定选项，找到本人新增的选项，点击修改，填写新名称后点击保存或按Enter。空名称及重复名称不能保存。','不再使用时点击删除，再点击确认删除；取消不删除。系统预设、公共选项和其他人的个人选项不能在这里修改或删除。','修改和删除只更新个人固定选项库，当前报告的其他任务行同步更新可选列表，刷新后仍生效。已填写和已提交的报告不自动替换名称或删除任务内容。','某行已经勾选旧选项时，该行仍保留旧内容；若本次报告不再需要，可取消勾选。删除选项不等于删除工作报告中的任务。']},
  {id:'report-settings-carryover',group:'保存与复制',title:'设置：未完成任务延续及常用分类',images:[{src:'/help/20261214/report-settings.png',alt:'工作报告帮助中的设置入口、两种延续方式和四项分类设置',caption:'我的工作报告→帮助→设置：选择延续方式；下方配置分类顺序、隐藏、状态记忆和我的常用（隔离演示数据）'}],steps:['在我的工作报告点击帮助，再切换顶部的设置。选择后立即保存，按账号隔离，仅在当前浏览器生效。关闭帮助保留设置。','方式一（默认）：复制工作报告至今日时，同时追加来源日期的未完成任务和预计耗时。支持只含未完成任务的报告；今日已有任务不会覆盖，相同未完成任务不会重复带入。','方式二：打开今日未提交报告时，自动延续此前最近一日已保存报告或云端草稿的未完成任务。第二天延续第一天，第三天延续第二天；没有中间日期记录时沿用最近记录。最近记录已清空未完成任务时，不再从更早日期恢复。','自动带入后可编辑、删除。再次打开或刷新不会重复导入，也不会恢复已删除任务。自动延续只保存草稿，不代为提交；已提交的今日报告不自动修改。','分类设置保留我的常用／全部常用两个选项卡及跨级搜索。整理选项支持同级上移、下移、隐藏和恢复；显示隐藏选项可找回隐藏分类。','勾选下次打开保持本次关闭状态，记忆选项卡、搜索词及展开层级；取消后使用默认打开状态，排序和隐藏仍保留。在全部常用勾选类型后点击将所选加入我的常用。','平时选择类型的窗口仍保留我的常用／全部常用、搜索、新增自定义分类、取消及确认选择。自定义分类一级从预设选择，二级必填，三级、四级选填，新增分类仍仅本人可用。'],warning:'复制或延续的内容仅供参考，必须按今日实际情况修改并核对。晚餐、工作时间请假、休息时间等仍按当日实际情况填写。'},

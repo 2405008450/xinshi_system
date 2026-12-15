@@ -3505,16 +3505,20 @@ def _sync_project_status_from_file_paths(
 
 
 def get_project_file(db: Session, file_id: UUID) -> Optional[ProjectFile]:
-    return db.query(ProjectFile).filter(ProjectFile.id == file_id).first()
+    from project_bank_variant import attach_variants
+    file = db.query(ProjectFile).filter(ProjectFile.id == file_id).first()
+    return attach_variants(db, [file])[0] if file else None
 
 
 def get_project_files_by_project(db: Session, translation_project_id: UUID, skip: int = 0, limit: int = 100) -> List[ProjectFile]:
-    return (
+    from project_bank_variant import attach_variants
+    files = (
         db.query(ProjectFile)
         .options(joinedload(ProjectFile.translation_project))
         .filter(ProjectFile.translation_project_id == translation_project_id)
         .offset(skip).limit(limit).all()
     )
+    return attach_variants(db, files)
 
 
 def count_project_files_by_project(db: Session, translation_project_id: UUID) -> int:
@@ -3522,12 +3526,13 @@ def count_project_files_by_project(db: Session, translation_project_id: UUID) ->
 
 
 def get_project_files(db: Session, skip: int = 0, limit: int = 100, order_no: Optional[str] = None) -> List[ProjectFile]:
+    from project_bank_variant import attach_variants
     q = db.query(ProjectFile).options(joinedload(ProjectFile.translation_project))
     if order_no:
         q = q.join(ProjectFile.translation_project).filter(
             keyword_ilike(TranslationProject.order_no, f'%{order_no}%')
         )
-    return q.offset(skip).limit(limit).all()
+    return attach_variants(db, q.offset(skip).limit(limit).all())
 
 
 def count_project_files(db: Session, order_no: Optional[str] = None) -> int:
@@ -3540,6 +3545,7 @@ def count_project_files(db: Session, order_no: Optional[str] = None) -> int:
 
 
 def create_project_file(db: Session, project_file: ProjectFileCreate) -> ProjectFile:
+    from project_bank_variant import attach_variants, save_file_variant
     db_file = ProjectFile(
         translation_project_id=project_file.translation_project_id,
         file_name=project_file.file_name,
@@ -3566,18 +3572,20 @@ def create_project_file(db: Session, project_file: ProjectFileCreate) -> Project
     )
     db.add(db_file)
     _validate_project_file_details(db_file)
+    save_file_variant(db, db_file, project_file.bank_variant)
     _sync_project_status_from_file_paths(db, db_file)
     db.commit()
     db.refresh(db_file)
-    return db_file
+    return attach_variants(db, [db_file])[0]
 
 
 def update_project_file(db: Session, file_id: UUID, file_update: ProjectFileUpdate) -> Optional[ProjectFile]:
+    from project_bank_variant import attach_variants, is_bank_file, save_file_variant
     db_file = get_project_file(db, file_id)
     if not db_file:
         return None
     
-    update_data = file_update.model_dump(exclude_unset=True)
+    update_data = file_update.model_dump(exclude_unset=True, exclude={'bank_variant'})
     path_fields = {
         'translator_return_path',
         'client_delivery_path',
@@ -3594,16 +3602,20 @@ def update_project_file(db: Session, file_id: UUID, file_update: ProjectFileUpda
         setattr(db_file, field, value)
 
     _validate_project_file_details(db_file)
+    if 'bank_variant' in file_update.model_fields_set or not is_bank_file(db_file):
+        save_file_variant(db, db_file, file_update.bank_variant)
     _sync_project_status_from_file_paths(db, db_file, changed_paths)
     db.commit()
     db.refresh(db_file)
-    return db_file
+    return attach_variants(db, [db_file])[0]
 
 
 def delete_project_file(db: Session, file_id: UUID) -> bool:
+    from project_bank_variant import save_file_variant
     db_file = get_project_file(db, file_id)
     if not db_file:
         return False
+    save_file_variant(db, db_file, None)
     db.delete(db_file)
     db.commit()
     return True

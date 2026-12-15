@@ -8,6 +8,8 @@
     </el-tabs>
     <FolderExtractionOptions v-model="form.fileExtractionMode" v-model:count-options="fileCountOptions" :single="form.mode==='single'" :disabled="converted" />
     <div v-if="form.mode==='folder'" class="folder-intro"><CollapsibleHint title="临时母子订单填写提示"><span>先选择 A 完整提取或 B 提取份数和页数，再读取根路径；保存咨询时登记临时订单，确认建项后转为正式笔译订单。</span></CollapsibleHint><el-button :disabled="converted" @click="folderVisible=true">读取路径</el-button></div>
+    <DraftFolderRecount v-if="form.mode==='folder' && form.pendingFolderImport && form.extracted && !converted"
+      :form="form" :options="fileCountOptions" @updated="persist" />
     <el-row :gutter="16">
       <el-col :xs="24" :md="12">
         <el-form-item label="原文路径">
@@ -51,6 +53,7 @@ import {CUSTOMER_TYPES} from '@/utils/customerTypes'
 import {getStatementPreference} from '@/api/customerStatements'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
+import DraftFolderRecount from '@/views/project/translation/components/DraftFolderRecount.vue'
 import SingleSourceExtraction from '@/views/project/translation/components/SingleSourceExtraction.vue'
 import SubOrderBatchCreateDialog from '@/views/project/translation/components/SubOrderBatchCreateDialog.vue'
 import FolderExtractionOptions from '@/views/project/translation/components/FolderExtractionOptions.vue'

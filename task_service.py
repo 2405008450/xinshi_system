@@ -783,7 +783,11 @@ def preview_daily_report(
         .first()
     )
     if report and (report.status == "finalized" or not refresh):
-        return _serialize_report(report)
+        preview = _serialize_report(report)
+        if report.status == "draft":
+            from resource_development_service import update_legacy_report_preview
+            update_legacy_report_preview(db, report, preview["items"])
+        return preview
     if report:
         from work_report_idle import declaration_data
         derived_items = derive_daily_report_items(db, user.id, report_date)

@@ -1519,7 +1519,7 @@ import InlineTextField from '@/components/common/InlineTextField.vue'
 import ConsultationTranslationOrders from '@/components/consultation/ConsultationTranslationOrders.vue'
 import ConsultationLinkProjectDialog from '@/components/consultation/ConsultationLinkProjectDialog.vue'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
-import {emptyTranslationDraft,consultationTranslationReady,temporaryTranslationNumber} from '@/utils/consultationTranslationDraft'
+import {emptyTranslationDraft,consultationTranslationReady,temporaryTranslationNumber,temporaryFolderChildCount} from '@/utils/consultationTranslationDraft'
 import { hasPermission } from '@/utils/permission'
 import { COMMON_SUBJECT_PREFIX_OPTIONS } from '@/utils/emailSubject'
 import { createEmptyWordCountMatrix, formatWordCountMatrix, normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
@@ -3525,7 +3525,8 @@ const applyConfirmationPreview = (preview, { preserveRecipients = false } = {}) 
     manager_contact: preview?.manager_contact || '',
     language_pair: preview?.language_pair || '',
     customer_deadline_time: preview?.customer_deadline_time || null,
-    sub_order_count: preview?.sub_order_count || 0,
+    sub_order_count: preview?.sub_order_count || (preview?.project_type==='translation' && !preview.existing_project_id
+      ? temporaryFolderChildCount(confirmationSource.value.project_intake) : 0),
     project_name: preview?.project_name || '',
     customer_order_no: preview?.customer_order_no || '',
     email_subject_preview: preview?.email_subject_preview || '',
@@ -3697,7 +3698,9 @@ const openConfirmationDialog = async ({ mode, consultationId, consultationPayloa
   Object.assign(confirmationContext, { mode, consultationId, consultationPayload, row, continueCreate })
   Object.assign(confirmationForm, {
     projectName: isTranslationConsultationType(previewSource?.consultation_type)
-      ? (translationFileNameError(previewSource?.project_name) ? '' : previewSource.project_name.trim())
+      ? (translationFileNameError(previewSource?.project_name, {
+          allowMissingExtension: !!temporaryFolderChildCount(previewSource?.project_intake),
+        }) ? '' : previewSource.project_name.trim())
       : previewSource?.project_name || buildAutoProjectName(
       previewSource?.client_short_name,
       0,

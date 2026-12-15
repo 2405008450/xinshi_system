@@ -17,7 +17,9 @@
 <script setup>
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
-import {computed,ref,watch} from 'vue'
+import {computed,ref,watch,onBeforeUnmount} from 'vue'
+import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
+import { syncStatementCertificates } from '@/utils/statementCertificates'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
@@ -29,6 +31,12 @@ const emit=defineEmits(['update:modelValue','save','open-order','state-change'])
 const body=ref(),nameForm=ref(),dateForm=ref(),draft=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(body)
 let baseline=null,signature=''
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  if (!props.modelValue || !baseline?.statement?.student_statement || baseline.status === 'void') return
+  syncStatementCertificates(baseline.statement, change)
+  signature = JSON.stringify(baseline)
+  syncStatementCertificates(draft.value.statement, change)
+}))
 const dirty=computed(()=>draft.value&&JSON.stringify(draft.value)!==signature)
 watch(dirty,value=>emit('state-change',{dirty:!!value,busy:props.saving}))
 defineExpose({confirmClose:canClose})

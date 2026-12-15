@@ -8,7 +8,7 @@
       <slot name="before-prices" :row="row" :index="index" />
       <div class="price-fields-grid price-fields-grid--config">
         <el-form-item label="项目子类型" :prop="`${fieldPrefix}.${index}.projectSubtype`"><ReadonlyField v-if="readonly" :model-value="row.projectSubtype||'未关联（历史单价）'" source="auto"/><el-select v-else v-model="row.projectSubtype" :disabled="disabled" clearable placeholder="选择项目子类型" @change="changeBasis(row)"><el-option v-for="kind in (projectSubtypes.length?projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></el-select></el-form-item>
-        <el-form-item label="语种方向" :prop="`${fieldPrefix}.${index}.languagePair`" :rules="readonly?[]:[{required:true,message:'请选择语种方向',trigger:'change'}]"><ReadonlyField v-if="readonly" :model-value="row.languagePair||'-'" source="auto" /><LanguagePairSelect v-else :model-value="row.languagePair" single :allow-create="false" :show-hint="false" placeholder="每条单价选择一个语种方向" @update:model-value="setDirection(row,$event)" /></el-form-item>
+        <el-form-item label="语种方向" :prop="`${fieldPrefix}.${index}.languagePair`" :rules="readonly?[]:[{required:true,message:'请选择语种方向',trigger:'change'}]"><ReadonlyField v-if="readonly" :model-value="certificateDirection(row.languagePair,certificateClient)||'-'" source="auto" /><LanguagePairSelect v-else :certificate-client="certificateClient" :model-value="row.languagePair" single :allow-create="false" :show-hint="false" placeholder="每条单价选择一个语种方向" @update:model-value="setDirection(row,$event)" /></el-form-item>
         <el-form-item label="货币" :prop="`${fieldPrefix}.${index}.currency`" :rules="readonly?[]:[{required:true,message:'请选择货币',trigger:'change'}]">
           <ReadonlyField v-if="readonly" :model-value="row.currency" source="auto" />
           <el-select v-else v-model="row.currency" :disabled="disabled" filterable aria-label="货币" @change="changeBasis(row)"><el-option v-for="option in currencies" :key="option.value" :value="option.value" :label="option.label" /></el-select>
@@ -42,6 +42,7 @@
 import {ref} from 'vue'
 import {ElMessageBox} from 'element-plus'
 import {taxPriceForm,taxUnitAmount} from '@/utils/taxPrices'
+import { certificateDirection } from '@/utils/translationCertificate'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
@@ -50,8 +51,9 @@ import {newCustomerRate,nextCustomerRateDirection,hasCustomerRateContent} from '
 import {calculateCustomerPrice} from '@/utils/translationCustomerFinance'
 import {resolveRateQuantity,metricName,projectQuantityChoices,validQuantityBasis,basisLabel} from '@/utils/translationQuantityBasis'
 import {TRANSLATION_SERVICE_CONTENT_OPTIONS} from '@/utils/translationServiceContent'
+import {fillCertificatePrice} from '@/utils/certificatePricing'
 import {fillCustomerReferencePrice} from '@/utils/customerRateMatching'
-const props=defineProps({sectionPrefix:{type:String,default:''},modelValue:{type:Array,default:()=>[]},languagePair:String,projectSubtypes:{type:Array,default:()=>[]},fieldPrefix:{type:String,default:'prices'},matrix:Object,disabled:Boolean,readonly:Boolean,referenceMode:Boolean,hideCalculationSummary:Boolean,compactActions:Boolean,referencePrices:Array})
+const props=defineProps({certificateOrder:Object,certificateClient:Boolean,sectionPrefix:{type:String,default:''},modelValue:{type:Array,default:()=>[]},languagePair:String,projectSubtypes:{type:Array,default:()=>[]},fieldPrefix:{type:String,default:'prices'},matrix:Object,disabled:Boolean,readonly:Boolean,referenceMode:Boolean,hideCalculationSummary:Boolean,compactActions:Boolean,referencePrices:Array})
 const emit=defineEmits(['update:modelValue','price-edit-finished'])
 const editedPrices=new WeakSet()
 const confirmingRemoval=ref(false)
@@ -73,7 +75,7 @@ function addPrice(){
   const direction=nextCustomerRateDirection(props.languagePair,props.modelValue)
   const price=newCustomerRate(direction)
   if(props.projectSubtypes.length===1)price.projectSubtype=props.projectSubtypes[0]
-  if(props.referencePrices)fillCustomerReferencePrice(price,props.referencePrices,props.matrix)
+  if(!fillCertificatePrice(props.certificateOrder,price) && props.referencePrices)fillCustomerReferencePrice(price,props.referencePrices,props.matrix)
   emit('update:modelValue',[...props.modelValue,price])
 }
 function setDirection(row,value){row.languagePair=value;changeBasis(row)}
@@ -83,11 +85,12 @@ function changeBasis(row){
     row.taxPrices=taxPriceForm()
   }
   clearReference(row)
-  if(props.referencePrices)fillCustomerReferencePrice(row,props.referencePrices,props.matrix)
+  if(!fillCertificatePrice(props.certificateOrder,row) && props.referencePrices)fillCustomerReferencePrice(row,props.referencePrices,props.matrix)
 }
 function amountRules(row){return props.readonly?[]:[{validator:(_rule,_value,callback)=>callback(row.taxPrices?.unitPriceExclTax!=null||row.taxPrices?.unitPriceInclTax!=null||(!row.taxPrices&&row.amount!=null)?undefined:new Error('请至少填写不含税或含税单价')),trigger:'change'}]}
 function setTax(row,key,value){
   if((row.taxPrices?.[key]??null)===(value??null))return
+  row.certificateAuto=false
   row.taxPrices={...taxPriceForm(row.taxPrices),[key]:value}
   row.amount=taxUnitAmount(row.taxPrices,undefined)
   clearReference(row)

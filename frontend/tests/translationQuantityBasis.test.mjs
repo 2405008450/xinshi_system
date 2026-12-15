@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {resolveRateQuantity,quantityBasisOptions,calculateOrderPriceTree} from '../src/utils/translationQuantityBasis.js'
+import {resolveRateQuantity,quantityBasisOptions,calculateOrderPriceTree,calculateTaxOrderPriceTree} from '../src/utils/translationQuantityBasis.js'
 test('自动计价按统计来源及指标顺序选取已填项，包含零值',()=>{
   assert.equal(resolveRateQuantity({customer:{pages:0}},'customer_auto').quantity,0)
   assert.equal(resolveRateQuantity({customer:{foreignWords:123}},'customer_auto').quantity,123)
@@ -36,4 +36,34 @@ test('自动口径按字数类、份数、页数、分钟、小时顺序匹配�
     delete customer[key]
   }
   assert.equal(resolveRateQuantity({customer:{words:0,documents:9,pages:8}},'customer_auto').quantity,0)
+})
+
+test('相同方向和口径按项目子类型分别匹配下级原价',()=>{
+  const price=(projectSubtype,amount)=>({projectSubtype,amount,languagePair:'中-英',currency:'CNY',metric:'company_pages'})
+  const original=[price('翻译',65),price('NAATI盖章',25)]
+  const child={prices:original,wordCountMatrix:{company:{pages:2}}}
+  const order={prices:[price('翻译',70),price('NAATI盖章',30)],children:[child]}
+  assert.deepEqual(calculateOrderPriceTree(order,original),{totals:{CNY:'200.00'},incomplete:false})
+  child.prices=[price('校对',25)]
+  assert.deepEqual(calculateOrderPriceTree(order,original),{totals:{CNY:'50.00'},incomplete:false})
+})
+
+test('凯琛按各子单含税价合计证件翻译和 NAATI 盖章，不从母单带入专价',()=>{
+  const price=(projectSubtype,amount)=>({projectSubtype,languagePair:'中-英',currency:'CNY',metric:'company_pages',
+    unitSize:1,taxPrices:{unitPriceInclTax:amount}})
+  const original=[price('翻译',65),price('NAATI盖章',25)]
+  const child={prices:original,wordCountMatrix:{company:{pages:2},customer:{pages:999}}}
+  const order={clientShortName:'凯琛留学教育',certificateRates:{directions:['中文（简体）→英语（美国）'],items:[...original]},
+    prices:[price('翻译',70),price('NAATI盖章',30)],children:[child]}
+  const preview=()=>calculateTaxOrderPriceTree(order,original).incl
+  assert.deepEqual(preview(),{totals:{CNY:'180.00'},incomplete:false})
+  child.prices=[price('NAATI盖章',25)]
+  assert.deepEqual(preview(),{totals:{CNY:'50.00'},incomplete:false})
+  child.prices=[]
+  assert.deepEqual(preview(),{totals:{},incomplete:true})
+  order.prices.push(price('校对',10))
+  assert.deepEqual(preview(),{totals:{CNY:'20.00'},incomplete:false})
+  child.prices=[price('校对',8)]
+  original.push(price('校对',8))
+  assert.deepEqual(preview(),{totals:{CNY:'16.00'},incomplete:false})
 })

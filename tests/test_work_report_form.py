@@ -88,7 +88,9 @@ def test_own_report_metadata_roundtrip_and_history_isolation(environment,monkeyp
     context=report_editor_context(db,owner)
     assert set(context['departments'])=={'业务部','项目部'}
     assert context['task_history']==['整理资料']
-    saved=service.save_daily_report(db,owner,day,DailyReportSaveRequest(items=[row(quantity_unit='其他',quantity_unit_other='段')]),finalize=True)
+    saved=service.save_daily_report(db,owner,day,DailyReportSaveRequest(
+        items=[row(quantity_unit='其他',quantity_unit_other='段')], dinner={'eaten': False}
+    ),finalize=True)
     book=load_workbook(BytesIO(service.report_to_xlsx(saved)))
     sheet=book.active
     assert sheet['F5'].value=='1.5' and sheet['G5'].value=='段' and sheet['H5'].value=='1.1小时'

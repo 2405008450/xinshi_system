@@ -1,3 +1,4 @@
+import { certificateDirection, isCertificateClient } from './translationCertificate.js'
 import { formatWordCountMatrix } from './wordCountMatrix.js'
 import { formatBusinessDateTime as formatDateTime } from './dateTime.js'
 export const formatAssignedTranslators = (items, legacyName = '') => {
@@ -77,7 +78,7 @@ export const translationProjectDetailItems = [
   { label: '客户专业要求', key: 'customerRequirementProfessional', span: 2, editable: true, multiline: true },
   { label: '客户特殊要求', key: 'customerRequirementSpecial', span: 2, editable: true, multiline: true },
   { label: '补充说明', key: 'remarks', span: 2, editable: true, multiline: true },
-  { label: '翻译方向', key: 'languagePair' },
+  { label: '翻译方向', key: 'languagePair', formatter:(value, row) => certificateDirection(value, isCertificateClient(row)) },
   { label: '优先级', key: 'priority' },
   { label: '工作量统计', key: 'wordCountMatrix', span: 2, formatter: (value) => formatWordCountMatrix(value) },
   { label: '客户接单时间', key: 'customerReceptionTime' },
@@ -101,12 +102,19 @@ export const translationProjectDetailItems = [
   { label: '更新时间', key: 'updatedAt' }
 ]
 
+export function withCertificateDetails(items) {
+  return items.flatMap(item => item.key === 'languagePair' ? [
+    { label:'文件类型二级', key:'certificate', valueGetter:row => row.certificate?.category },
+    {...item, formatter:value => certificateDirection(value, true)},
+  ] : [item])
+}
+
 export const translationSubOrderDetailItems = [
   { label: '子订单号', key: 'subOrderNo' },
   { label: '文件名称', key: 'subProjectName' },
   { label: '状态', key: 'status', type: 'status' },
   { label: '文本类型', key: 'fileTypeSecondary' },
-  { label: '翻译方向', key: 'languagePair' },
+  { label: '翻译方向', key: 'languagePair', formatter:(value, row) => certificateDirection(value, isCertificateClient(row)) },
   { label: '优先级', key: 'priority' },
   { label: '工作量统计', key: 'wordCountMatrix', span: 2, formatter: (value) => formatWordCountMatrix(value) },
   { label: '客户交稿时间', key: 'customerDeadlineTime' },

@@ -1,5 +1,9 @@
 <template>
   <div class="finance-sheet-cell" :class="{'is-saving':state.saving,'has-error':cellError}" :title="state.error||''">
+    <div v-if="field==='unitPrice' && isCertificateClient(row)" class="price-certificate">
+      <span>文件类型二级</span>
+      <OrderCertificateField :row="row" :disabled="!billingEditable || state.saving" @retry="emit('retry-certificate', $event)" />
+    </div>
     <el-popover v-if="row.priceAggregate&&field==='unitPrice'&&row.prices?.length" v-model:visible="aggregateVisible"
       title="子订单汇总单价" trigger="click" placement="bottom-end" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
       <template #reference><el-button link type="primary" aria-label="查看子订单汇总单价">子订单汇总 · {{row.prices.length}} 项</el-button></template>
@@ -14,7 +18,8 @@
       <AdditionalFeesPopover v-if="pricingMode==='fixed'" :row="row" module="translation" :disabled="!billingEditable" :prepare="prepare" @saved="emit('saved',$event)"/><select v-if="pricingMode==='fixed'" v-model="draft.currency" :disabled="readonly" aria-label="固定收费货币" @change="commit('currency')"><option v-for="currency in currencies" :key="currency">{{currency}}</option></select>
       <template v-else>
         <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
-          <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{price.languagePair||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
+          <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
+          <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+price.amount+' 元/'+certificateUnit(price)}}</small>
           <small v-if="price.referenceId">来自{{price.referenceScope === 'sub_client' ? '子客户参考价' : '客户参考价'}} <button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <label class="sheet-settings-field"><span>项目子类型</span><el-select v-model="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></el-select></label>
           <div class="sheet-price-tax-fields">
@@ -24,7 +29,7 @@
           <el-popover v-model:visible="price._config" :title="`单价 ${index+1} 设置`" trigger="click" placement="left-start" :width="420" :persistent="false" popper-class="finance-price-settings-popper">
             <template #reference><button type="button" class="sheet-config-toggle" :aria-label="`单价设置 ${index+1}`">{{`${price.currency}/${Number(price.unitSize||1)} · 设置`}}</button></template>
             <div v-if="price._config" class="sheet-price-config">
-              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price)" /></label>
+              <label class="sheet-settings-field"><span>语种方向</span><LanguagePairSelect :certificate-client="isCertificateClient(row)" v-model="price.languagePair" single :show-hint="false" :dropdown-width="360" placeholder="搜索并选择语种方向" @update:model-value="priceChanged(price)" /></label>
               <label class="sheet-settings-field"><span>货币</span><el-select v-model="price.currency" aria-label="单价货币" @change="priceChanged(price)"><el-option v-for="currency in currencies" :key="currency" :value="currency" /></el-select></label>
               <label class="sheet-settings-field"><span>统计口径</span><CustomerQuantityBasisSelect v-model="price.metric" :matrix="row.wordCountMatrix" @update:model-value="priceChanged(price)" /></label>
               <CollapsibleHint><small class="sheet-settings-help">选择后自动保存，与编辑收费窗口同步。</small></CollapsibleHint>
@@ -86,6 +91,9 @@ const notesBusy=ref(false)
 import {ElMessageBox} from 'element-plus'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
 import {aggregatesOrderPrices,isSplitSummary,pricingAmounts} from '@/utils/financePageSplit'
+import {fillCertificatePrice, certificateUnit} from '@/utils/certificatePricing'
+import OrderCertificateField from './OrderCertificateField.vue'
+import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import CustomerQuantityBasisSelect from './CustomerQuantityBasisSelect.vue'
 import { screenshotIds } from '@/utils/screenshotReferences'
@@ -100,7 +108,7 @@ import {taxUnitAmount} from '@/utils/taxPrices'
 import {calculateTaxOrderPriceTree,projectQuantityChoices} from '@/utils/translationQuantityBasis'
 const props=defineProps({field:String,row:{type:Object,required:true},state:{type:Object,required:true},prepare:Function,readonly:Boolean,billingEditable:Boolean,billingLoading:Boolean})
 const noteKind=useFinanceNoteSelection('translation',()=>props.row.id||props.row.orderNo)
-const emit=defineEmits(['commit','saved','edit-order','billing-period'])
+const emit=defineEmits(['commit','saved','edit-order','billing-period','retry-certificate'])
 const aggregateVisible=ref(false)
 function openAggregateSource(id){aggregateVisible.value=false;emit('edit-order',id)}
 const draft=computed(()=>props.state.draft)
@@ -157,7 +165,7 @@ function commitNotes(field) {
 }
 
 function commitNumber(event,field){if(event.target.validity.valid){props.state.error='';commit(field)}else props.state.error='请输入有效的非负金额'}
-function setPrice(price,key,value){price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)};price.amount=taxUnitAmount(price.taxPrices,null);price.referenceId=null;price.referenceRevision=null}
+function setPrice(price,key,value){price.certificateAuto=false;price.manualReference=true;price.taxPrices={...price.taxPrices,[key]:value===''?null:Number(value)};price.amount=taxUnitAmount(price.taxPrices,null);price.referenceId=null;price.referenceRevision=null}
 function useManualPrice(price,event){
   const amountInput=event?.currentTarget.closest('.sheet-price')?.querySelector('input[type="number"]')
   price.referenceId=null
@@ -170,9 +178,18 @@ function priceChanged(price){
     price.amount=null
     price.taxPrices={}
   }
-  useManualPrice(price)
+  price.referenceId=null
+  price.referenceRevision=null
+  fillCertificatePrice(props.row, price)
+  commit('prices')
 }
-function addPrice(){const direction=nextCustomerRateDirection(props.row.languagePair,draft.value.prices);draft.value.prices.push({...newCustomerRate(direction),_config:!direction});if(direction)commit('prices')}
+function addPrice(){
+  const direction=nextCustomerRateDirection(props.row.languagePair,draft.value.prices)
+  const price={...newCustomerRate(direction),_config:!direction}
+  fillCertificatePrice(props.row, price)
+  draft.value.prices.push(price)
+  if(direction)commit('prices')
+}
 function removePrice(index){draft.value.prices.splice(index,1);commit('prices')}
 </script>
 
@@ -184,6 +201,8 @@ function removePrice(index){draft.value.prices.splice(index,1);commit('prices')}
 }
 .aggregate-price-details{max-height:min(440px,calc(100vh - 160px));overflow-y:auto;overscroll-behavior:contain}
 .sheet-disclosure>summary{font-size:12px;cursor:pointer}.sheet-disclosure[open]>summary{margin-bottom:4px}
+.price-certificate{margin-bottom:8px;font-size:12px}
+.price-certificate :deep(.certificate-field){min-width:0}
 .sheet-notes{display:grid;gap:8px}.sheet-notes summary{cursor:pointer}.sheet-notes details[open]>summary{margin-bottom:4px}.finance-sheet-cell{min-width:0}.finance-sheet-cell input,.finance-sheet-cell select,.finance-sheet-cell textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid transparent;border-radius:3px;background:#fff;color:var(--el-text-color-regular);font:inherit;padding:3px;outline:none;line-height:1.45}.finance-sheet-cell select{font-size:12px;padding:3px 0}.finance-sheet-cell input:hover,.finance-sheet-cell select:hover,.finance-sheet-cell textarea:hover{border-color:var(--el-border-color)}.finance-sheet-cell input:focus,.finance-sheet-cell select:focus,.finance-sheet-cell textarea:focus{border-color:var(--el-color-primary)}.finance-sheet-cell input::-webkit-inner-spin-button{appearance:none}.finance-sheet-cell textarea{resize:vertical;min-height:28px}.finance-sheet-cell small{display:block;font-size:11px;color:var(--el-text-color-secondary);overflow-wrap:anywhere}.sheet-price-heading{display:flex;align-items:center;gap:2px}.sheet-price-heading small{flex:1;min-width:0}.sheet-price-heading button{color:var(--el-color-danger);font-weight:700}.finance-sheet-cell :deep(.readonly-field){font-size:12px;min-width:0;padding:3px}.finance-sheet-cell :deep(.el-input__wrapper){padding:0 4px}.finance-sheet-cell :deep(.el-input__inner){font-size:12px}.finance-sheet-cell :deep(.readonly-field__icon){font-size:10px}.sheet-price+ .sheet-price{border-top:1px solid var(--el-border-color-lighter);margin-top:5px;padding-top:5px}.sheet-price label{display:flex;align-items:center;gap:2px;font-size:11px;white-space:nowrap}.sheet-price label input{flex:1;text-align:right}.finance-sheet-cell button{border:0;background:transparent;color:var(--el-color-primary);padding:2px 0;font:inherit;font-size:11px;cursor:pointer}.sheet-price-config{display:grid;gap:14px}.sheet-settings-heading{display:flex;align-items:center;justify-content:space-between}.sheet-settings-field{display:grid;gap:6px;font-size:13px}.sheet-settings-field .el-select{width:100%}.sheet-settings-help{color:var(--el-text-color-secondary);font-size:12px}.sheet-calculated{background:#f1f5f9;white-space:pre-wrap}.finance-sheet-cell .sheet-save-error{color:var(--el-color-danger)}.has-error{outline:1px solid var(--el-color-danger)}
 </style>
 

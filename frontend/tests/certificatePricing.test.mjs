@@ -1,9 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {applyCertificateRate,certificateQuote} from '../src/utils/certificatePricing.js'
+import {applyCertificateRate,certificateQuote,fillCertificatePrice,newCertificatePrices} from '../src/utils/certificatePricing.js'
 import {calculateCustomerPrice} from '../src/utils/translationCustomerFinance.js'
 import {ratePayload} from '../src/utils/customerTranslationRates.js'
 
+import {certificateDirection} from '../src/utils/translationCertificate.js'
+
+test('凯琛中译英方向统一显示并共用证件价，其他方向和客户保留原值',()=>{
+  for (const languagePair of ['中→英','中译英','中-英','中文（简体）——美国英语','中文（繁体）→英语（英国）','简中->美英','zh-CN→en-US']) {
+    assert.equal(certificateDirection(languagePair,true),'中文（简体）→英语（美国）')
+    assert.equal(certificateDirection(languagePair,false),languagePair)
+    assert.equal(certificateQuote(order(bank),{languagePair}).choices.length,2)
+  }
+  assert.equal(certificateDirection('中文→英语；中文→日语；中→英',true),'中文（简体）→英语（美国）；中文→日语')
+  assert.equal(certificateDirection('英语→中文',true),'英语→中文')
+})
 const directions=['英语（美国）','日语','韩语'].map(to=>'中文（简体）→'+to)
 const other='其余各类证明文件'
 const bank='银行流水'
@@ -38,4 +49,36 @@ for (const languagePair of directions) test(languagePair,()=>{
   assert.equal(certificateQuote(order(bank),{languagePair,projectSubtype:'校对'}),null)
   assert.equal(certificateQuote(order(bank),{languagePair:'英语→中文'}),null)
   assert.equal(certificateQuote({...order(bank),certificateRates:null},row),null)
+})
+
+const bankOrder=(variant)=>({...order(bank), languagePair:directions[0], certificate:{category:bank,variant}})
+
+test('银行流水空版本不得定价，选版后按含税页价重算，清空版本后恢复待选状态',()=>{
+  const [price] = newCertificatePrices(bankOrder())
+  assert.equal(price.amount,undefined)
+  for (const [variant,amount] of [['下载版',25],['柜台打印版',35],[null,undefined]]) {
+    assert.ok(fillCertificatePrice(bankOrder(variant),price))
+    assert.equal(price.taxPrices.unitPriceInclTax,amount)
+    assert.equal(price.taxPrices.unitPriceExclTax,undefined)
+    assert.equal(price.metric,'company_pages')
+    assert.equal(price.amount,amount)
+  }
+})
+
+test('NAATI盖章和银行流水同向分别计价，非匹配口径和人工单价不覆盖',()=>{
+  const source=bankOrder('柜台打印版')
+  source.certificateRates={directions,items:[...items,{category:'',projectSubtype:'NAATI盖章',metric:'company_pages',unitSize:1,currency:'CNY',amount:'25'}]}
+  source.projectSubtypes=['翻译','NAATI盖章']
+  assert.deepEqual(newCertificatePrices(source).map(p=>[p.projectSubtype,p.amount]),[['翻译',35],['NAATI盖章',25]])
+  for(const extra of [{currency:'USD'},{metric:'company_documents'},{projectSubtype:'NAATI翻译'},
+    {metric:'company_pages',unitSize:2},{languagePair:'英语→中文'},{amount:0},{taxPrices:{unitPriceInclTax:19}},{manualReference:true}]){
+    const price = {projectSubtype:'翻译',languagePair:'中-英',...extra}
+    const before={...price}
+    assert.equal(fillCertificatePrice(source,price),false)
+    assert.deepEqual(price,before)
+  }
+  const [price]=newCertificatePrices(source)
+  price.currency='USD'
+  assert.equal(fillCertificatePrice(source,price),false)
+  assert.equal(price.amount,undefined)
 })

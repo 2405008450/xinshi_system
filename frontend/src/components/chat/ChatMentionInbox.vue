@@ -1,21 +1,53 @@
 <template>
   <div class="chat-mention-inbox">
-    <div class="chat-mention-inbox__heading" title="右键可调整排序；未读始终优先"><span>{{ keyword ? '搜索结果' : sortLabel }} · 未读优先</span><small>{{ total }} 条</small></div>
-    <button class="mention-senders-toggle" type="button" :aria-expanded="!sendersCollapsed" @click="sendersCollapsed=!sendersCollapsed">发送人<span v-if="senderNames.length">（已选 {{ senderNames.length }} 人）</span> · {{ sendersCollapsed ? '展开' : '收起' }}</button><div v-show="!sendersCollapsed" class="mention-sender-search"><el-input v-model="senderKeyword" clearable placeholder="搜索 @我的人" aria-label="搜索提及我的发送人" @keyup.enter="applySenderSearch" /><el-button @click="applySenderSearch">查询</el-button><el-button @click="resetRememberedFilters(); applySenderSearch()">重置</el-button></div><div v-show="!sendersCollapsed" class="mention-senders" aria-label="按提及发送人筛选（可多选）"><button type="button" :class="{'is-active':!senderNames.length}" :aria-pressed="!senderNames.length" @click="chooseSender('')">全部</button><button v-for="sender in visibleSenders" :key="sender.name" type="button" :class="{'is-active':senderNames.includes(sender.name)}" :aria-pressed="senderNames.includes(sender.name)" @click="chooseSender(sender.name)">{{ sender.name }} <b v-if="sender.unread">{{ sender.unread }}</b><small v-else>{{ sender.count }}</small></button></div>
+    <div class="chat-mention-inbox__heading" title="右键可调整排序">
+      <span v-if="bySession">{{ keyword ? '搜索结果 · ' : '' }}按会话 · 最新提及在前</span>
+      <span v-else>{{ keyword ? '搜索结果' : sortLabel }} · 未读优先</span>
+      <small>{{ total }} 条</small>
+    </div>
+    <div class="mention-toolbar">
+      <button class="mention-senders-toggle" type="button" :aria-expanded="!sendersCollapsed" @click="sendersCollapsed=!sendersCollapsed">
+        <span>发送人 · {{ sendersCollapsed ? '展开' : '收起' }}</span><span v-if="senderNames.length">（已选 {{ senderNames.length }} 人）</span>
+      </button>
+      <div v-if="personal" class="mention-sort" role="group" aria-label="@我排序">
+        <button type="button" :aria-pressed="bySession" @click="emit('sort', 'session_desc')">按会话</button>
+        <button type="button" :aria-pressed="timeSort" @click="emit('sort', 'time_desc')">按时间</button>
+      </div>
+    </div>
+    <div v-show="!sendersCollapsed" class="mention-sender-search">
+      <el-input v-model="senderKeyword" clearable placeholder="搜索 @我的人" aria-label="搜索提及我的发送人" @keyup.enter="applySenderSearch" />
+      <el-button @click="applySenderSearch">查询</el-button>
+      <el-button @click="resetRememberedFilters(); applySenderSearch()">重置</el-button>
+    </div>
+    <div v-show="!sendersCollapsed" class="mention-senders" aria-label="按提及发送人筛选（可多选）">
+      <button type="button" :class="{'is-active':!senderNames.length}" :aria-pressed="!senderNames.length" @click="chooseSender('')">全部</button>
+      <button v-for="sender in visibleSenders" :key="sender.name" type="button" :class="{'is-active':senderNames.includes(sender.name)}"
+        :aria-pressed="senderNames.includes(sender.name)" @click="chooseSender(sender.name)">
+        {{ sender.name }} <b v-if="sender.unread">{{ sender.unread }}</b><small v-else>{{ sender.count }}</small>
+      </button>
+    </div>
     <p v-if="error" class="chat-mention-inbox__error" role="alert">{{ error }} <el-button link @click="reload">重试</el-button></p>
     <div v-if="loading && !items.length" class="chat-mention-inbox__status" role="status">正在加载提及消息…</div>
     <el-empty v-else-if="!items.length && !error" :description="keyword ? '没有匹配的提及消息' : senderNames.length ? '该用户暂无符合条件的提及消息' : filters.mentionKind === 'all' ? '暂无 @所有人 的消息' : '暂无提及我的消息'" :image-size="48" />
-    <button v-for="item in items" :key="item.messageId" type="button" class="chat-mention-inbox__message"
-      :class="{ 'is-active': selectedMessageId === item.messageId, 'is-unread': item.unread === true }" :title="`${item.title} · ${item.senderName}：${screenshotPreview(item.preview)}`"
-      @click="select(item)">
-      <span class="chat-mention-inbox__avatar" aria-hidden="true">{{ chatAvatarText(item.senderName) }}</span>
-      <span class="chat-mention-inbox__content">
-        <span class="chat-mention-inbox__title"><strong>{{ item.title }}</strong><time :title="formatBusinessDateTime(item.createdAt)">{{ chatDateLabel(item.createdAt) }}</time></span>
-        <span class="chat-mention-inbox__sender">{{ item.senderName }}<b v-if="item.unread">未读</b></span>
-        <span class="chat-mention-inbox__preview"><mark :class="{ 'is-broadcast': item.mentionAll }">{{ item.mentionAll ? '@所有人' : '[@我]' }}</mark> {{ screenshotPreview(item.preview) }}</span>
-        <small class="chat-mention-inbox__source">{{ ({annotation:'标注项目群',translation:'笔译项目群',discussion:'讨论会话',direct:'私聊'})[item.projectType] || '会话' }}<template v-if="item.subtitle"> · {{ item.subtitle }}</template></small>
-      </span>
-    </button>
+    <div v-for="group in messageGroups" :key="group[0].messageId" class="mention-group" role="group" :aria-label="group[0].title">
+      <button v-for="(item, index) in group" :key="item.messageId" type="button" class="chat-mention-inbox__message"
+        :class="{ 'is-active': selectedMessageId === item.messageId, 'is-unread': item.unread === true }"
+        :title="`${item.title} · ${item.senderName}：${screenshotPreview(item.preview)}`" @click="select(item)">
+        <span class="chat-mention-inbox__avatar" aria-hidden="true">{{ chatAvatarText(item.senderName) }}</span>
+        <span class="chat-mention-inbox__content">
+          <span v-if="index === 0" class="chat-mention-inbox__title">
+            <strong>{{ item.title }}</strong>
+            <time :title="formatBusinessDateTime(item.createdAt)">{{ chatDateLabel(item.createdAt) }}</time>
+          </span>
+          <span class="chat-mention-inbox__sender">
+            <span>{{ item.senderName }}</span><b v-if="item.unread">未读</b>
+            <time v-if="index > 0" :title="formatBusinessDateTime(item.createdAt)">{{ chatDateLabel(item.createdAt) }}</time>
+          </span>
+          <span class="chat-mention-inbox__preview"><mark :class="{ 'is-broadcast': item.mentionAll }">{{ item.mentionAll ? '@所有人' : '[@我]' }}</mark> {{ screenshotPreview(item.preview) }}</span>
+          <small v-if="index === group.length - 1" class="chat-mention-inbox__source">{{ ({annotation:'标注项目群',translation:'笔译项目群',discussion:'讨论会话',direct:'私聊'})[item.projectType] || '会话' }}<template v-if="item.subtitle"> · {{ item.subtitle }}</template></small>
+        </span>
+      </button>
+    </div>
     <div v-if="hasMore" class="chat-mention-inbox__status"><el-button link type="primary" :loading="loading" @click="loadMore">加载更多</el-button></div>
   </div>
 </template>
@@ -29,13 +61,16 @@ import {chatRequest} from '@/api/projectChat'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
-import { mentionSortOptions } from '@/utils/chatMentionSort'
+import { groupConsecutiveMentions, mentionSortOptions } from '@/utils/chatMentionSort'
 import { useChatMentions } from '@/composables/useChatMentions'
 import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 
 const props = defineProps({ keyword: { type: String, default: '' }, active: { type: Boolean, default: true }, filters: { type: Object, default: () => ({}) } })
-const emit = defineEmits(['locate', 'total'])
+const emit = defineEmits(['locate', 'total', 'sort'])
+const personal = computed(() => props.filters.mentionKind === 'personal')
+const bySession = computed(() => props.filters.sort === 'session_desc')
+const timeSort = computed(() => (props.filters.sort || 'time_desc').startsWith('time_'))
 const selectedMessageId = ref(''),senderNames=ref([]),sendersCollapsed=ref(true),pendingSenderJump=ref('')
 const senderKeyword=ref(''),appliedSenderKeyword=ref('');
 useFilterSession("components/chat/ChatMentionInbox.vue", { senderKeyword })
@@ -49,10 +84,25 @@ const senderFilters=computed(()=>({...props.filters,senderNames:senderNames.valu
 useFilterSession("components/chat/ChatMentionInbox.vue", { senderFilters })
 
 const { items, total, senders, loading, error, hasMore, reload, loadMore } = useChatMentions(toRef(props, 'keyword'), toRef(props, 'active'), senderFilters)
+const messageGroups = computed(() => groupConsecutiveMentions(items.value, personal.value))
 function chooseSender(name){senderJumpVersion++;selectedMessageId.value='';const next=!name?[]:senderNames.value.includes(name)?senderNames.value.filter(value=>value!==name):[...senderNames.value,name];pendingSenderJump.value=next.includes(name)?name:'';senderNames.value=next}
 watch([items,loading],()=>{if(!pendingSenderJump.value||loading.value)return;const name=pendingSenderJump.value;pendingSenderJump.value='';const unread=items.value.find(item=>item.unread&&item.senderName===name);if(unread)select(unread);else locateUnreadSender(name)},{flush:'post'})
 let senderJumpVersion=0
-async function locateUnreadSender(name){const version=++senderJumpVersion,user=localStorage.getItem('user_id');try{const f=props.filters,result=await chatRequest('mentions',{params:{keyword:props.keyword,project_type:f.projectType||undefined,project_status:f.projectStatus||undefined,project_id:f.projectId||undefined,mention_kind:f.mentionKind||undefined,sender_names:JSON.stringify([name]),sort:f.sort||undefined,limit:1}});if(version===senderJumpVersion&&user===localStorage.getItem('user_id')&&senderNames.value.includes(name)&&result.items?.[0]?.unread)select(result.items[0])}catch{/* 保留筛选结果；常规查询继续显示读取错误。 */}}
+async function locateUnreadSender(name) {
+  const version = ++senderJumpVersion
+  const user = localStorage.getItem('user_id')
+  const f = props.filters
+  try {
+    const result = await chatRequest('mentions', { params: {
+      keyword: props.keyword, project_type: f.projectType, project_status: f.projectStatus, project_id: f.projectId,
+      mention_kind: f.mentionKind, sender_names: JSON.stringify([name]), sender_id: f.senderId,
+      // 按会话时首条可能已读，补查跳转目标仍需未读优先。
+      sort: bySession.value ? 'time_desc' : f.sort, limit: 1,
+    } })
+    if (version === senderJumpVersion && user === localStorage.getItem('user_id') &&
+        senderNames.value.includes(name) && result.items?.[0]?.unread) select(result.items[0])
+  } catch { /* 保留筛选结果，常规查询继续显示读取错误。 */ }
+}
 onBeforeUnmount(()=>senderJumpVersion++)
 watch(total, value => emit('total', value), { immediate: true })
 watch([() => props.keyword, () => props.filters, () => props.active], () => {
@@ -65,10 +115,17 @@ function select(item) { selectedMessageId.value = item.messageId; emit('locate',
 
 <style scoped>
 .chat-mention-inbox{padding:0 6px 8px;min-width:0}
+.mention-toolbar{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 6px 5px 0}
+.mention-sort{display:flex;flex:none;gap:2px;padding:2px;border-radius:7px;background:#edf2f8;margin-left:auto}
+.mention-sort button{padding:4px 8px;border:0;border-radius:5px;background:transparent;color:#526781;font:inherit;font-size:12px;cursor:pointer}
+.mention-sort button:hover{background:#e0e9f5}
+.mention-sort button[aria-pressed="true"]{color:white;background:#334155}
+.mention-group{margin-bottom:4px}
+.mention-group .chat-mention-inbox__message + .chat-mention-inbox__message{border-top-color:#edf2f8}
 .mention-sender-search{display:flex;gap:6px;padding:0 6px 8px}
-.mention-senders-toggle{border:0;background:transparent;color:#334155;cursor:pointer;padding:6px;font:inherit;font-size:12px}.mention-senders{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 8px;position:relative;z-index:1}.mention-senders button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:4px 10px;border:1px solid #dce5f1;border-radius:18px;background:white;color:#526781;font:inherit;cursor:pointer;touch-action:manipulation}.mention-senders button.is-active{background:#334155;color:white;border-color:#334155}.mention-senders button:focus-visible{outline:2px solid #5479be;outline-offset:2px}.mention-senders b{background:#dc2626;color:white;border-radius:10px;padding:0 5px;font-size:12px}.mention-senders small{font-size:12px;opacity:.7}
+.mention-senders-toggle{display:flex;flex-wrap:wrap;align-items:center;border:0;background:transparent;color:#334155;cursor:pointer;padding:6px;font:inherit;font-size:12px}.mention-senders{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 8px;position:relative;z-index:1}.mention-senders button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:4px 10px;border:1px solid #dce5f1;border-radius:18px;background:white;color:#526781;font:inherit;cursor:pointer;touch-action:manipulation}.mention-senders button.is-active{background:#334155;color:white;border-color:#334155}.mention-senders button:focus-visible{outline:2px solid #5479be;outline-offset:2px}.mention-senders b{background:#dc2626;color:white;border-radius:10px;padding:0 5px;font-size:12px}.mention-senders small{font-size:12px;opacity:.7}
 .chat-mention-inbox__heading{display:flex;justify-content:space-between;padding:8px 6px 6px;color:#94a3b8;font-size:12px}
-.chat-mention-inbox__message{display:flex;gap:10px;width:100%;box-sizing:border-box;padding:10px 8px;margin-bottom:4px;border:1px solid transparent;border-radius:8px;background:transparent;color:#334155;text-align:left;cursor:pointer;font:inherit;transition:background-color .12s ease,border-color .12s ease}
+.chat-mention-inbox__message{display:flex;gap:10px;width:100%;box-sizing:border-box;padding:10px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:#334155;text-align:left;cursor:pointer;font:inherit;transition:background-color .12s ease,border-color .12s ease}
 .chat-mention-inbox__message:hover{background:#eff3f8;border-color:#dde5ef}
 .chat-mention-inbox__message.is-active{background:#e7eef6;border-color:#c6d4e5}
 .chat-mention-inbox__message:focus-visible{outline:2px solid #334155;outline-offset:-2px}
@@ -77,9 +134,10 @@ function select(item) { selectedMessageId.value = item.messageId; emit('locate',
 .chat-mention-inbox__title{display:flex;align-items:center;gap:6px}
 .chat-mention-inbox__title strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:#334155}
 .chat-mention-inbox__message.is-unread .chat-mention-inbox__title strong{color:#b91c1c}
-.chat-mention-inbox__title time{flex:none;font-size:10.5px;color:#94a3b8;font-variant-numeric:tabular-nums}
+.chat-mention-inbox__content time{margin-left:auto;flex:none;font-size:10.5px;color:#94a3b8;font-variant-numeric:tabular-nums}
 .chat-mention-inbox__sender{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b}
-.chat-mention-inbox__sender b{color:#dc2626;font-size:10px;font-weight:500}
+.chat-mention-inbox__sender > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-mention-inbox__sender b{flex:none;color:#dc2626;font-size:10px;font-weight:500}
 .chat-mention-inbox__preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.6}
 .chat-mention-inbox__preview mark{border-radius:3px;background:#fef3c7;color:#92400e;padding:0 3px;font-weight:400}
 .chat-mention-inbox__message.is-unread .chat-mention-inbox__preview mark{background:transparent;color:#dc2626;padding:0;font-weight:700}

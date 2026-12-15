@@ -9,6 +9,7 @@ function setup() {
   const row={id:'parent',listProjection:true}, calls=[],pending=[]
   const state={requestSequence:1,requestController:new AbortController(),localStorage:{getItem:()=> 'qa'},
     visibleSubOrderColumnKeys:{value:['status']},tableData:{value:[row]},
+    readCertificateRows:load=>load(),canReadProjectFiles:false,isCertificateClient:()=>false,
     getLocalizedErrorMessage:()=> '失败',
     getProjectListChildren:(id,fields,config)=>{
       calls.push({id,fields,config});return new Promise((resolve,reject)=>pending.push({resolve,reject}))

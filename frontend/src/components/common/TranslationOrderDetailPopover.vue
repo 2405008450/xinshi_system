@@ -21,7 +21,9 @@ import { ElMessage } from 'element-plus'
 import BusinessDetailPopover from './BusinessDetailPopover.vue'
 import { getProject } from '@/api/projects'
 import { getSubOrder } from '@/api/subOrders'
-import { translationProjectDetailItems, translationSubOrderDetailItems } from '@/utils/translationProjectDetail'
+import { isCertificateClient } from '@/utils/translationCertificate'
+import { onOrderCertificateSaved, applyOrderCertificate } from '@/utils/orderCertificateSync'
+import { translationProjectDetailItems, translationSubOrderDetailItems, withCertificateDetails } from '@/utils/translationProjectDetail'
 import { getTranslationClientDetailItems } from '@/utils/translationClientLabels'
 import { getProjectStatusLabel } from '@/utils/projectStatus'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
@@ -32,7 +34,12 @@ const loading = ref(false)
 const isProject = computed(() => props.order.id === props.order.rootId)
 const detailItems = computed(() => isProject.value
   ? getTranslationClientDetailItems(translationProjectDetailItems, details.value)
-  : translationSubOrderDetailItems)
+  : isCertificateClient(props.order) ? withCertificateDetails(translationSubOrderDetailItems) : translationSubOrderDetailItems)
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  if (!isCertificateClient(props.order) || details.value?.id !== change.id) return
+  if (isProject.value) details.value.projectFileTypeLevel2 = change.certificateCategory
+  else applyOrderCertificate(details.value, change)
+}))
 const statusLabel = value => getProjectStatusLabel('translation', value)
 let sequence = 0
 function cancelLoad() { sequence++; loading.value = false }

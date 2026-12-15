@@ -107,6 +107,25 @@ def test_new_confirm_requires_extraction_and_manual_counts_and_contact():
     validate_consultation_required_fields(missing.model_copy(update={'contact_people':[{'name':'联系人','contact_method':''}]}))
 
 
+@pytest.mark.parametrize('folder,expected', [(True, 2), (False, 0)])
+def test_confirmation_preview_counts_temporary_children(case, monkeypatch, folder, expected):
+    from routers import consultations
+    db, user, _ = case
+    data = intake(folder)
+    if folder:
+        draft = data[KEY]
+        draft['source_file_name'] = '1. 原文'
+        draft['source_path'] = draft['folder_import']['root_path'] = r'D:\1. 原文'
+        draft['folder_import']['entries'] = [{'relative_path':'1. 原文','files':['001.docx','002.docx']}]
+        draft['sub_order_details'] = {}
+    monkeypatch.setattr(consultations, 'generate_order_no', lambda db: 'TP-261215-021')
+    request = consultations.ConsultationConfirmationPreviewRequest(
+        consultation_type='笔译项目', client_short_name='客户', project_intake=data)
+    preview = consultations._confirmation_preview_values(db, request, user)
+    assert preview['project_name'] == ('1. 原文' if folder else '原文.pdf')
+    assert preview['sub_order_count'] == expected
+
+
 def test_preview_contains_subclient_path_quote_hierarchy(case):
     from models import Client,SubClient
     db,user,crud=case

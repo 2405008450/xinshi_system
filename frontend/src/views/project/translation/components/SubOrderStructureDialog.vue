@@ -34,6 +34,7 @@ import { computed, ref, watch } from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import { getProject } from '@/api/projects'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
+import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import { splitLanguagePairs } from '@/utils/languagePair'
 
 const props = defineProps({ modelValue: Boolean, projectId: String, selectedOrderNo: String })
@@ -110,7 +111,7 @@ const tree = computed(() => {
   const importedRoots = new Set(rows.map(row => normalizedPath(row.folderInfo?.rootPath)).filter(Boolean))
   if (root.folderRoot && root.networkFilePath) importedRoots.add(normalizedPath(root.networkFilePath))
   const rootNode = {
-    number: root.orderNo, name: root.projectName, direction: root.languagePair,
+    number: root.orderNo, name: root.projectName, direction: certificateDirection(root.languagePair,isCertificateClient(root)),
     source: { label: '母订单', type: 'info' }, children: [],
   }
   const byNumber = new Map(rows.map(row => [row.subOrderNo, row]))
@@ -120,7 +121,7 @@ const tree = computed(() => {
     const parentNo = parentNumber(number)
     const parent = parentNo === root.orderNo ? root : byNumber.get(parentNo)
     const node = {
-      number, name: row.subProjectName, direction: row.languagePair,
+      number, name: row.subProjectName, direction: certificateDirection(row.languagePair,isCertificateClient(root)),
       source: sourceOf(row, parent, root, importedRoots), missingParent: !parent, children: [],
     }
     nodes.set(number, node)

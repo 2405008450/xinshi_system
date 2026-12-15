@@ -364,3 +364,28 @@ def test_student_statement_columns_and_workload(context):
     assert preview(http,root).json()['rows'][0]['student_name']==''
     other=preview(http,project(db,clients[1],'002')).json()
     assert not other.get('student_statement') and 'student_name' not in other['rows'][0]
+
+
+def test_student_statement_independent_spans_and_amounts(context):
+    from statement_pdf import pdf_bytes
+    from statement_row_presentation import student_spans
+    http,db,clients,_,_=context
+    clients[0].client_short_name='凯琛留学教育'
+    data=preview(http,project(db,clients[0])).json()
+    source=data['rows'][0]
+    data['rows']=[dict(source,received_date='2026-11-0'+day,student_name=name,
+                       language_pair='中文（简体）→英语（美国）',currency=currency)
+                  for day,name,currency in [('1','甲','CNY'),('1','乙','CNY'),('2','乙','USD'),('2','乙','CNY')]]
+    sheet=load_workbook(BytesIO(statements.excel_bytes(data))).active
+    assert {'B6:B7','B8:B9','C7:C9'} <= {str(r) for r in sheet.merged_cells.ranges}
+    assert 'CNY' not in sheet['H6'].value and 'CNY' not in sheet['I6'].value
+    assert sheet['H8'].value.startswith('USD ') and sheet['I10'].value.startswith('CNY ')
+    assert sheet.column_dimensions['H'].width==20 and sheet.column_dimensions['J'].width<23
+    assert sheet.column_dimensions['F'].width>20
+    data['rows'][1]['received_date_reason']='调整说明'
+    assert list(student_spans(data['rows'],'received_date'))==[(2,3)]
+    data['hidden_columns']=['sequence','project_name']
+    sheet=load_workbook(BytesIO(statements.excel_bytes(data))).active
+    assert 'B7:B9' in {str(r) for r in sheet.merged_cells.ranges}
+    data['rows']=[dict(source,student_name='甲',language_pair='中文（简体）→英语（英国）、日语、韩语、德语、法语') for _ in range(30)]
+    assert pdf_bytes([data]).startswith(b'%PDF')

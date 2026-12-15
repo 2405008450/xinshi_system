@@ -1,4 +1,5 @@
 import api from './index'
+import { notifyOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import { clearIdempotencyKey, resolveIdempotencyKey } from '@/utils/idempotency'
 
 const subOrderCreateState = { key: '', signature: '' }
@@ -58,7 +59,11 @@ export const readSubOrderSourceFiles = (storagePath, signal) =>
     api.post('/sub-orders/source-files', { storage_path: storagePath }, { signal })
 
 export const updateSubOrder = (id, data) => {
-    return api.put(`/sub-orders/${id}`, convertKeys(data, toSnakeCase)).then(res => convertKeys(res, toCamelCase))
+    return api.put(`/sub-orders/${id}`, convertKeys(data, toSnakeCase)).then(res => {
+        const saved = convertKeys(res, toCamelCase)
+        if (data.certificate !== undefined) notifyOrderCertificateSaved({...saved, id, certificate:saved.certificate ?? data.certificate})
+        return saved
+    })
 }
 
 export const replaceSubOrderPaths = (projectId, data) =>

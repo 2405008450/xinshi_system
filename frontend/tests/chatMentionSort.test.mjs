@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compareMentionSessions, latestMentionAt } from '../src/utils/chatMentionSort.js'
+import { compareMentionSessions, groupConsecutiveMentions, latestMentionAt } from '../src/utils/chatMentionSort.js'
+
+test('按时间只合并相邻的同会话提及，同名不同会话和被隔开的会话各自显示标题', () => {
+  const items = ['discussion:a', 'discussion:a', 'annotation:a', 'discussion:a']
+    .map((key, messageId) => ({ key, messageId, title: '同名会话', unread: messageId === 0 }))
+  const groups = groupConsecutiveMentions(items)
+  assert.deepEqual(groups.map(group => group.map(item => item.messageId)), [[0, 1], [2], [3]])
+  assert.equal(groups[0][1], items[1])
+  assert.equal(groupConsecutiveMentions(items, false).length, 4)
+  assert.deepEqual(groupConsecutiveMentions([]), [])
+})
 
 const rows = [
   { key: 'read-new', customerName: 'A', mentionUnread: 0, latestMentionAt: '2026-10-27T18:00:00+08:00' },

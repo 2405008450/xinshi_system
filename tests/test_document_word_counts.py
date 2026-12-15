@@ -483,6 +483,21 @@ def test_image_upload_reaches_ocr_and_returns_all_metrics():
             assert result[key]==row[key]
 
 
+def test_refresh_ignores_cached_workload(tmp_path, monkeypatch):
+    path = tmp_path / '原文.txt'
+    path.write_text('hello world', encoding='utf8')
+    monkeypatch.setattr(jobs, '_cache_get', lambda key: {'status':'counted','words':999} if key else None)
+    identity = jobs.submit('refresh-user', [(path.name, path)], refresh=True)
+    for _ in range(300):
+        result = jobs.status('refresh-user', identity)
+        if result['status'] in ('completed', 'failed'):
+            break
+        time.sleep(.1)
+    assert result['status'] == 'completed'
+    assert result['files'][0]['words'] == 2
+    assert path.read_text(encoding='utf8') == 'hello world'
+
+
 def test_parallel_batch_preserves_order_and_sums_all_files(tmp_path):
     files = []
     for index in range(10):

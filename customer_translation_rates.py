@@ -263,7 +263,9 @@ def write_library(db,user,client_id,items,expected,origin='client',merge=False,*
         changes = certificates.update(db, client_id, before.get('certificate_rates'), certificate_amounts)
         if changes:
             def snapshot(row, amount):
-                return dict(language_pair='翻译 · ' + row['key'], currency='CNY', amount=str(amount),
+                label = row['project_subtype'] + ' · ' + row['key'] if row['category'] else row['project_subtype']
+                return dict(language_pair=label, project_subtype=row['project_subtype'],
+                            currency=row['currency'], amount=str(amount),
                             metric=row['metric'], unit_size=row['unit_size'], tax_prices={'unit_price_incl_tax':str(amount)})
             record_library_history(db, user, client_id, None,
                                    [snapshot(row, row['amount']) for row in changes],

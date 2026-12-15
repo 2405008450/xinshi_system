@@ -6,10 +6,10 @@
     <el-alert v-if="failure" :title="failure" type="error" :closable="false" />
     <el-table :data="rows" v-loading="loading" border highlight-current-row max-height="330" empty-text="该时间范围暂无同客户项目" @current-change="select">
       <el-table-column label="选择" width="65"><template #default="{row}"><el-radio :model-value="selected?.id" :value="row.id" :aria-label="'选择'+row.order_no" @change="select(row)"><span /></el-radio></template></el-table-column>
-      <el-table-column prop="order_no" label="订单号" min-width="170" /><el-table-column prop="project_name" label="项目名称" min-width="240" show-overflow-tooltip /><el-table-column prop="language_pair" label="当时的翻译方向" min-width="220" show-overflow-tooltip /><el-table-column label="创建时间" min-width="180"><template #default="{row}">{{ formatBusinessDateTimeMinute(row.created_at) }}</template></el-table-column>
+      <el-table-column prop="order_no" label="订单号" min-width="170" /><el-table-column prop="project_name" label="项目名称" min-width="240" show-overflow-tooltip /><el-table-column prop="language_pair" :formatter="row=>certificateDirection(row.language_pair,isCertificateClient({clientShortName:clientName}))" label="当时的翻译方向" min-width="220" show-overflow-tooltip /><el-table-column label="创建时间" min-width="180"><template #default="{row}">{{ formatBusinessDateTimeMinute(row.created_at) }}</template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" @size-change="page=1;load(false)" :total="total" layout="sizes, total, prev, pager, next" @current-change="load(false)" />
-    <section v-if="selected" class="customer-history-selection"><p>已选项目：{{ selected.order_no }} · {{ selected.project_name }}</p><AppForm label-position="top"><el-form-item label="将带入的翻译方向（可增减）"><LanguagePairSelect allow-quick-input :hint-reset-key="modelValue" v-model="directions" :show-hint="false" /></el-form-item></AppForm><p v-if="!selected.language_pair" class="customer-history-note">该历史项目未填写翻译方向，可先选择所需方向。</p><small>这里只调整当前表单的翻译方向，不修改历史项目；同步后仍可调整，保存当前项目后才正式生效。</small></section>
+    <section v-if="selected" class="customer-history-selection"><p>已选项目：{{ selected.order_no }} · {{ selected.project_name }}</p><AppForm label-position="top"><el-form-item label="将带入的翻译方向（可增减）"><LanguagePairSelect :certificate-client="isCertificateClient({clientShortName:clientName})" allow-quick-input :hint-reset-key="modelValue" v-model="directions" :show-hint="false" /></el-form-item></AppForm><p v-if="!selected.language_pair" class="customer-history-note">该历史项目未填写翻译方向，可先选择所需方向。</p><small>这里只调整当前表单的翻译方向，不修改历史项目；同步后仍可调整，保存当前项目后才正式生效。</small></section>
     <template #footer><el-button @click="$emit('update:modelValue',false)">取消</el-button><el-button type="primary" :disabled="loading || !selected || !directions.trim()" @click="apply">同步翻译方向</el-button></template>
   </DraggableFormDialog>
 </template>
@@ -24,6 +24,7 @@ useFilterSession("views/project/translation/components/CustomerDirectionHistoryD
 
 import {ref,watch,onBeforeUnmount} from 'vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
+import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
 import {getCustomerTranslationHistory} from '@/api/translationCustomerHistory'
 import {formatBusinessDateTimeMinute} from '@/utils/dateTime'

@@ -13,7 +13,7 @@ export const quickDirectionsHelp={id:'translation-quick-directions',group:'登�
 export const directionFilterHelp={id:'translation-shortcut-filter-and-click',group:'列表查询与查看',title:'翻译方向：点击查看全部、简称筛选与项目子类型',paragraphs:[
   '列表翻译方向及+N现在点击展开全部方向，不再移入显示。完整方向在小窗中逐项展示，点击窗口外部关闭。',
   '点击翻译方向表头漏斗，输入中英、中译英等简称，会列出中文到英语的实际目录方向。选择具体地区方向后再点确定，列表、总数和分页同步筛选；选择候选不提前提交。保留空白筛选和取消筛选，不再提供校对快捷项。',
-  '项目子类型支持多选，新增NAATI翻译、修订；校对、盖章、润色、审核仍在项目子类型选择，不作为语种方向。项目子类型随会话概览、邮件带出。',
+  '项目子类型支持多选，新增NAATI翻译、NAATI盖章、修订；校对、盖章、润色、审核仍在项目子类型选择，不作为语种方向。项目子类型随会话概览、邮件带出。',
   '新增笔译项目恢复普通窗口大小，不默认最大化；仍可手动最大化，关闭再打开恢复预设大小。',
 ],images:[shot('translation-direction-shortcut-filter.png','翻译方向漏斗中的简称候选'),shot('translation-create-normal-window.png','新增笔译项目默认普通窗口')]}
 
@@ -164,11 +164,13 @@ export const chatAiPlatformHelp = {
 export const recountHelp = {
   id:'translation-recount-documents', group:'登记与文件提取', title:'重新提取工作量、内嵌图片与证件分类',
   steps:[
-    '在已保存的订单旁点击“重新提取工作量”。批量操作先勾选订单，核对原文件，再点击“开始提取”。先比较新旧值，确认无误后点击“确认更新”。',
+    '在已保存的订单旁点击“重新提取工作量”。目录会递归统计子文件夹，已有子订单按原路径更新。批量操作默认全选，核对后点击“开始提取”。递归重新读取原路径下全部文件，跳过旧缓存；只覆盖成功取得的我司统计，失败项保留原值。文件名称、路径、文件类型和订单结构保持不变，再比较新旧值并点击“确认更新”。',
     '统计 Word、PDF 中的图片时选择 A 模式。只想知道图片数量，勾选“检测文档内嵌图片”。还想读取图片中的字，再勾选“OCR 识别内嵌图片文字”。需要加入总数时才勾选“图片文字计入工作量”，避免与正文重复计算。改变选项后要重新提取。',
-    '凯琛留学教育的订单在 A 模式下会判断文件二级类型和份数。逐项核对红色“需人工核实”的项目。B 模式跳过正文识别，不能用于重新判断证件。',
-    '在客户管理的财务信息中打开笔译客户单价，查看“证件翻译单价”。三个指定方向共用人民币含税价。核对每页、每份或每字的计价口径，银行流水还要选版本。调整参考价不会改写已保存金额。',
-  ],images:[['recount-select','选择订单和提取方式'],['recount-result','核对分类和待更新数量后再确认']].map(([name,alt])=>({src:'/help/20261213/'+name+'.png',alt,caption:alt+'（演示数据）'})),
+    '凯琛留学教育在 A 模式按证件规则统计份数。重新提取只更新工作量，保留文件类型二级、文件名、路径和订单号。B 模式不提取字数。',
+    '在客户管理的财务信息中打开笔译客户单价，查看证件翻译及 NAATI盖章的人民币含税价。三个指定方向同价，财务主表按项目子类型、文件类型二级及我司原文统计自动匹配。NAATI盖章按页计价，不限文件类型。',
+    '提取结果中的文件类型二级为“银行流水”时，在下方逐份选择“柜台打印版”或“下载版”。未选版本时自动单价留空。重新提取时保留原版本，只有手动改选才更新，已保存的金额保持不变。',
+    '其余各类证明文件按字符数（不计空格）分档，200 字及以内按页计价，超过 200 字按每千字符计价。',
+  ],images:[['recount-select','选择订单和提取方式'],['recount-result','核对工作量和待更新数量后再确认']].map(([name,alt])=>({src:'/help/20261213/'+name+'.png',alt,caption:alt+'（演示数据）'})),
 }
 export const dec12TranslationHelp=[recountHelp,projectSubClientHelp,translationClientFileTypesHelp,quickDirectionsHelp,directionFilterHelp,translationResearchHelp,countOptionsHelp,singleSourceHelp,batchChildOrderHelp,subOrderMetricHelp,pageSplitHelp,pathPreviewHelp,aiTranslationHelp]
 export function dec12ModuleHelp(path='',title=''){

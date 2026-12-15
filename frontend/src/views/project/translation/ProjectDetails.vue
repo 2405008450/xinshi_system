@@ -129,7 +129,7 @@
                 <template #header><ClickableColumnHeader label="子订单号" hint="点击子订单号查看详情" /></template>
                 <template #default="{ row: subRow }">
                   <div class="sub-order-identity">
-                  <BusinessDetailPopover :row="subRow" title="子订单详情" :items="subOrderDetailItems" :status-label="getStatusLabel" :status-type="getStatusType">
+                  <BusinessDetailPopover :row="subRow" title="子订单详情" :items="subOrderDetailItems(row)" :status-label="getStatusLabel" :status-type="getStatusType">
                     <template #reference>
                       <el-button type="primary" link class="sub-order-no-link business-clickable-cell" :title="`${subRow.subOrderNo}（点击查看详情）`" @click.stop>
                         {{ subRow.subOrderNo || '-' }}
@@ -167,17 +167,21 @@
                   />
                 </template>
               </el-table-column>
+              <el-table-column v-if="canReadProjectFiles && isCertificateClient(row)" label="文件类型二级" min-width="208">
+                <template #default="{row:child}"><OrderCertificateField :row="child" :disabled="!canWriteProjects || deleteMode" /></template>
+              </el-table-column>
               <el-table-column column-key="status" v-if="isSubOrderColumnVisible('status')" prop="status" label="状态" min-width="120">
                 <template #default="{ row: subRow }">
                   <el-tag :type="getStatusType(subRow.status)" size="small">{{ getStatusLabel(subRow.status) }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column column-key="languagePair" v-if="isSubOrderColumnVisible('languagePair')" prop="languagePair" label="翻译方向" min-width="120" />
+              <el-table-column column-key="languagePair" :formatter="child=>certificateDirection(child.languagePair,isCertificateClient(row))" v-if="isSubOrderColumnVisible('languagePair')" prop="languagePair" label="翻译方向" min-width="120" />
               <el-table-column column-key="wordCountMatrix" v-if="isSubOrderColumnVisible('wordCountMatrix')" label="工作量统计" width="200" min-width="180">
                 <template #header><ClickableColumnHeader label="工作量统计" hint="点击查看子订单工作量统计" /></template>
                 <template #default="{ row: subRow }">
                   <div class="word-count-list-cell">
-                    <WordCountMatrixPopover v-model="subRow.wordCountMatrix" entity-type="suborder" :entity-id="subRow.id" title="子订单工作量统计" @saved="fetchData">
+                    <WordCountMatrixPopover v-model="subRow.wordCountMatrix" entity-type="suborder" :entity-id="subRow.id"
+                      :bank-order="canRecount && isCertificateClient(row) && !deleteMode ? subRow : null" title="子订单工作量统计" @saved="fetchData">
                       <template #reference>
                         <el-button
                           type="primary"
@@ -195,7 +199,7 @@
                         </el-button>
                       </template>
                     </WordCountMatrixPopover>
-                    <el-button v-if="canRecount && !deleteMode && !subRow.pageSplit && !subRow.folderInfo" link type="primary" @click.stop="recount(row,subRow)">重新提取工作量</el-button>
+                    <el-button v-if="canRecount && !deleteMode && !subRow.pageSplit" link type="primary" @click.stop="recount(row,subRow)">重新提取工作量</el-button>
                     <OrderWordCountSource :order="subRow" compact />
                   </div>
                 </template>
@@ -326,7 +330,8 @@
           </div>
         </div>
       </template>
-      <div ref="editorBodyRef" class="editor-body">
+      <div ref="editorBodyRef" class="editor-body" @pointerdown.capture="guardFirstClient"
+        @click.capture="guardFirstClient" @beforeinput.capture="guardFirstClient" @keydown.capture="guardFirstClient">
         <AppForm :key="createClearGeneration" number-scope="translation" number-field="orderNo" :number-date="form.projectDate || undefined" :number-active="dialogVisible && !form.id"  ref="formRef" :model="form" :rules="rules" :disabled="!canWriteProjects" :saved-sync-enabled="!!form.id" data-auto-draft="off" label-width="120px">
           <template #number-actions><el-button v-if="!form.id && canWriteProjects" :disabled="submitLoading" link type="warning" title="清空当前新增内容及草稿，不影响已保存项目" @click="clearNewProject">清空</el-button><el-button v-if="!form.id && canWriteProjects" link type="primary" title="目前只支持复用母订单（无论是否包含子订单）的信息。" @click="reuseProjectVisible=true">复用项目信息</el-button></template>
           <MotherSplitReviewNotice :review="form.motherSplitReview" @edit="editMotherAfterSplit" />
@@ -334,6 +339,9 @@
             原文件“{{ form.pendingOriginalFileSplit }}”及其资料已加入待建子订单，将随母订单保存。请在“新增母订单”核对并重新命名上级订单，使用不带扩展名或后缀的汇总名称。
           </el-alert>
           <el-checkbox v-if="form.motherSplitReview?.required && projectDialogTab==='basic'" v-model="form.motherSplitReviewed">已核对并调整母订单名称及上述项目内容，随本次保存确认</el-checkbox>
+          <TranslationClientRow v-if="!form.id" v-model:short-name="form.clientShortName" v-model:full-name="form.clientName"
+            :client-id="form.clientId" :fetch-parent-client-suggestions="fetchParentClientSuggestions"
+            @select="handleClientSelect" @input="handleClientShortNameInput" @clear="clearSelectedClient" />
           <el-tabs v-model="projectDialogTab" class="editor-tabs project-editor-tabs">
             <el-tab-pane v-for="motherTab in motherOrderTabs" :key="motherTab.name" :label="motherTab.label" :name="motherTab.name" :disabled="motherTab.disabled">
               <template #label><span :title="motherTab.name === 'parentchildren' && form.id ? batchChildOrderHint : undefined">{{ motherTab.label }}</span></template>
@@ -353,6 +361,9 @@
                   <el-button v-if="canWriteProjects" type="primary" :disabled="!!form.id && !canBatchAddChildOrders" @click="openBatchDialog(form,'unc')">读取路径</el-button>
                 </div>
                 <el-alert v-if="form.id" :title="batchChildOrderHint" type="info" :closable="false" show-icon />
+                <DraftFolderRecount v-if="!form.id && form.pendingFolderImport" :form="form" :options="fileCountOptions"
+                  :certificate="!!contactFileTypeDefault" :disabled="submitLoading || !canWriteProjectFiles"
+                  @updated="pendingReviewedKey=''" />
                 <FolderRootComparison v-if="pendingFolderPathComparison" :comparison="pendingFolderPathComparison" />
               </template>
               <CollapsibleHint v-if="!form.id && motherTab.name === 'basic'"><el-alert  title="本选项卡仅用于新增母订单和母订单有多个翻译方向、自动生成子订单的情况。如在新增母订单的过程中需要补充子订单，请填写完本选项卡内容后，再到“补充子订单”选项卡补充。" type="info" :closable="false" show-icon class="sub-order-alert" /></CollapsibleHint>
@@ -373,6 +384,7 @@
                         <el-input v-model="form.originalStoragePath" clearable :disabled="!canWriteProjectFiles || form.pageSplit?.role === 'source'"
                           placeholder="填写本地或 UNC 的文件或文件夹完整路径" />
                         <SingleSourceExtraction v-if="dialogVisible" :certificate="!!contactFileTypeDefault" @certificate="applyMotherCertificate" :path="form.originalStoragePath"
+                          :current-certificate="motherCounterCertificate" @bank-variant="setMotherBankVariant"
                           :extraction-mode="form.fileExtractionMode" :count-options="fileCountOptions"
                           :company-counts="form.wordCountMatrix?.company"
                           :folder-imported="!!form.pendingFolderImport"
@@ -403,39 +415,9 @@
                       </el-form-item>
                     </el-col>
                   </el-row>
-                  <el-row :gutter="16">
-                    <el-col :xs="24" :md="12">
-                      <el-form-item label="客户简称" show-sub-client prop="clientShortName" data-field-key="clientShortName">
-                        <div class="client-autocomplete-field">
-                          <ExistingClientAutocomplete
-                            v-model="form.clientShortName"
-                            :fetch-suggestions="fetchParentClientSuggestions"
-                            value-key="client_short_name"
-                            placeholder="搜索并选择已有客户简称"
-                            clearable
-                            :debounce="300"
-                            :trigger-on-focus="true"
-                            style="width: 100%"
-                            @select="handleClientSelect"
-                            @input="handleClientShortNameInput"
-                            @clear="clearSelectedClient"
-                          >
-                            <template #default="{ item }">
-                              <div class="client-suggestion">
-                                <span>{{ item.client_short_name }}</span>
-                                <span class="client-suggestion__meta">{{ item.client_code }} · {{ item.client_name }}</span>
-                              </div>
-                            </template>
-                          </ExistingClientAutocomplete>
-                        </div>
-                      <ClientNameGuidance />
-</el-form-item>
-                    </el-col><el-col :xs="24" :md="12"><el-form-item label="客户全称" prop="clientName" data-field-key="clientName">
-                        <ClientFullNameInput existing-only v-model="form.clientName" :client-id="form.clientId" @select="handleClientSelect" />
-                      </el-form-item></el-col>
-
-
-                  </el-row>
+                  <TranslationClientRow v-if="form.id" v-model:short-name="form.clientShortName" v-model:full-name="form.clientName"
+                    :client-id="form.clientId" :fetch-parent-client-suggestions="fetchParentClientSuggestions"
+                    @select="handleClientSelect" @input="handleClientShortNameInput" @clear="clearSelectedClient" />
 <ProjectSubClientFields :project="form" @change="values=>Object.assign(form,values)" :active="dialogVisible" />
 <ProjectClientContactFields :active="dialogVisible" v-model:contact-job-title="form.clientContactJobTitle" v-model:contact-department="form.clientContactDepartment" v-model:contact-company="form.clientContactCompany" :client-id="form.clientId" :sub-client-id="form.secondSubClientId || form.subClientId" v-model:contact-name="form.contactName" v-model:contact-method="form.clientContactMethod" v-model:contact-description="form.clientContactDescription" v-model:contact-version="form.clientContactVersion" v-model:contacts-visible="form.clientContactsVisible">
   <template v-if="contactFileTypeDefault && projectFilesTabRef" #afterName>
@@ -451,7 +433,7 @@
                       <OrderFieldHint :order="form" field="serviceContent" />
                     </el-form-item>
                     <el-form-item label="翻译方向" prop="languagePair" data-field-key="languagePair">
-                        <div class="language-pair-history-row"><LanguagePairSelect allow-quick-input v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。项目子类型中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
+                        <div class="language-pair-history-row"><LanguagePairSelect :certificate-client="isCertificateClient(form)" allow-quick-input v-model="form.languagePair" :hint-reset-key="dialogVisible"><template #hint><CollapsibleHint><p>选择多个方向，保存时按方向自动拆分为一级子订单；已有文件子订单的，拆分为其下的二级子订单。项目子类型中的校对、盖章、润色、审核不作为拆单方向。</p></CollapsibleHint></template></LanguagePairSelect><el-button v-if="canWriteProjects" :disabled="!form.clientId" :title="form.clientId?'从同客户历史项目同步翻译方向':'请先选择已登记客户'" @click="directionHistoryVisible=true">同客户历史项目</el-button></div>
                       <OrderFieldHint :order="form" field="languagePair" />
                     </el-form-item>
                   </div>
@@ -472,6 +454,7 @@
                           <OrderWordCountSource :order="form" />
                           <WordCountMatrixPopover
                             :ref="setProjectWordCountRef" :certificate-client="!form.id && !!contactFileTypeDefault" @certificate="applyMotherCertificate"
+                            :current-certificate="motherCounterCertificate" @bank-variant="setMotherBankVariant"
                             :model-value="form.wordCountMatrix"
                             @update:model-value="setProjectWordCountMatrix"
                             v-model:pending-draft="form.wordCountPendingDraft"
@@ -757,12 +740,21 @@
                       />
                     </template>
                   </el-table-column>
-                  <el-table-column prop="languagePair" label="翻译方向" min-width="120" />
+                  <el-table-column v-if="contactFileTypeDefault" label="文件类型二级" min-width="208">
+                    <template #default="{row}">
+                      <OrderCertificateField v-if="form.id" :row="row" :disabled="!canWriteProjects"/>
+                      <CertificateField v-else-if="!row.folderInfo && !row.wordCountCopyBaseline"
+                        :model-value="row.certificate" @update:model-value="setPendingCertificate(row,$event)" />
+                      <span v-else>{{ row.certificate?.category || '—' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="languagePair" :formatter="row=>certificateDirection(row.languagePair,isCertificateClient(form))" label="翻译方向" min-width="120" />
                   <el-table-column label="工作量统计" width="132" min-width="120">
                     <template #header><ClickableColumnHeader label="工作量统计" hint="点击查看子订单工作量统计" /></template>
                     <template #default="{ row }">
                       <div class="word-count-list-cell">
-                        <WordCountMatrixPopover v-if="form.id" v-model="row.wordCountMatrix" entity-type="suborder" :entity-id="row.id" title="子订单工作量统计" @saved="handleChildWordCountSaved">
+                        <WordCountMatrixPopover v-if="form.id" v-model="row.wordCountMatrix" entity-type="suborder" :entity-id="row.id"
+                          :bank-order="canRecount && contactFileTypeDefault ? row : null" title="子订单工作量统计" @saved="handleChildWordCountSaved">
                           <template #reference>
                             <el-button type="primary" link class="word-count-compact-link business-clickable-cell" :title="getWordCountListSummary(row).title">
                               <span class="compact-cell-value">
@@ -785,7 +777,7 @@
                   </el-table-column>
                   <el-table-column label="详情" width="100" fixed="right">
                     <template #default="{ row }">
-                      <BusinessDetailPopover :row="row" title="子订单详情" :items="subOrderDetailItems" :status-label="getStatusLabel" :status-type="getStatusType" />
+                      <BusinessDetailPopover :row="row" title="子订单详情" :items="subOrderDetailItems(form)" :status-label="getStatusLabel" :status-type="getStatusType" />
                     </template>
                   </el-table-column>
                   <el-table-column label="操作" width="88" fixed="right" align="center">
@@ -909,7 +901,7 @@
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="文本类型"><el-input v-model="subOrderForm.fileTypeSecondary" /><OrderFieldHint :order="subOrderForm" field="fileTypeSecondary" /></el-form-item></el-col>
-                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-quick-input :hint-reset-key="subOrderDialogVisible" allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
+                  <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect :certificate-client="isCertificateClient(form)" allow-quick-input :hint-reset-key="subOrderDialogVisible" allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><CollapsibleHint><div class="form-tip">文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div></CollapsibleHint><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
                 </el-row>
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="12"><el-form-item label="优先级"><el-select v-model="subOrderForm.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
@@ -1030,7 +1022,6 @@ import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { TRANSLATION_SERVICE_CONTENT_OPTIONS } from '@/utils/translationServiceContent'
 import TranslationServiceContentSelect from './components/TranslationServiceContentSelect.vue'
 import TranslationProjectTypeHint from './components/TranslationProjectTypeHint.vue'
-import ExistingClientAutocomplete from '@/components/common/ExistingClientAutocomplete.vue'
 import TranslationProjectProgressDialog from '@/components/common/TranslationProjectProgressDialog.vue'
 import { listResultTicket } from '@/utils/listResultCache'
 const listRefreshing = ref(false)
@@ -1039,13 +1030,14 @@ import FolderRootComparison from './components/FolderRootComparison.vue'
 import ConversationAudiencePicker from '@/components/common/ConversationAudiencePicker.vue'
 import BusinessNumberDeletionHistory from '@/components/common/BusinessNumberDeletionHistory.vue'
 const orderDeletionHistoryVisible=ref(false)
-import ClientFullNameInput from '@/components/common/ClientFullNameInput.vue'
 import deliveryApi from '@/api'
 import CustomerDirectionHistoryDialog from './components/CustomerDirectionHistoryDialog.vue'
 import TranslationStatisticsDialog from './components/TranslationStatisticsDialog.vue'
 import TranslationSubClientQueryDialog from './components/TranslationSubClientQueryDialog.vue'
 import PendingSubOrderManager from './components/PendingSubOrderManager.vue'
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
+import TranslationClientRow from './components/TranslationClientRow.vue'
+import DraftFolderRecount from './components/DraftFolderRecount.vue'
 import SingleSourceExtraction from './components/SingleSourceExtraction.vue'
 import {pendingFolderRows,pendingChildRows,missingChildStatistics,normalizeInitialChildDetails,isDirectionOnlySplit,aggregatePendingStatistics} from '@/utils/translationChildSubmission'
 import {pendingFileOrderTab,prepareMotherOrderCreation} from '@/utils/translationMotherOrderCreation'
@@ -1053,7 +1045,6 @@ import OrderFieldHint from './components/OrderFieldHint.vue'
 import ProjectCustomerRequirements from '@/components/common/ProjectCustomerRequirements.vue'
 import OrderInheritedExtras from './components/OrderInheritedExtras.vue'
 import SubOrderManagement from './SubOrderManagement.vue'
-import ClientNameGuidance from '@/components/common/ClientNameGuidance.vue'
 import ProjectClientContactFields from '@/components/common/ProjectClientContactFields.vue'
 import TranslationContactFileTypes from './components/TranslationContactFileTypes.vue'
 import {emptyProjectContactDetails,projectContactPayload} from '@/utils/projectClientContacts'
@@ -1082,7 +1073,7 @@ const props=defineProps({embedded:Boolean,myProjects:Boolean,arrangement:Boolean
 const emit=defineEmits(['editor-closed'])
 import { managedProjectFilters } from "@/utils/managedProjectFilters"
 
-import { translationProjectDetailItems, translationSubOrderDetailItems, formatAssignedTranslators, formatTranslatorReturnTimes, formatTranslatorCompletionRemarks } from '@/utils/translationProjectDetail'
+import { withCertificateDetails, translationProjectDetailItems, translationSubOrderDetailItems, formatAssignedTranslators, formatTranslatorReturnTimes, formatTranslatorCompletionRemarks } from '@/utils/translationProjectDetail'
 import ProjectExportMenu from '@/components/common/ProjectExportMenu.vue'
 import TranslationResearchDialog from './components/TranslationResearchDialog.vue'
 const researchProject=ref(null)
@@ -1147,6 +1138,10 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { useFormDraft } from '@/composables/useFormDraft'
 import { useResourceRequestStatuses } from '@/composables/useResourceRequestStatuses'
 import { createEmptyWordCountMatrix, formatWordCountMatrix, getWordCountMatrixListSummary, isWordCountRegionLocked, normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
+import CertificateField from '@/components/common/CertificateField.vue'
+import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows, certificateDraft } from '@/utils/orderCertificateSync'
+import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
+import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import { getLanguagePairSummary } from '@/utils/languagePair'
 import { COMMON_SUBJECT_PREFIX_OPTIONS } from '@/utils/emailSubject'
 import { buildTranslationEmailSubject, extractTranslationSubjectPrefix, stripTranslationManagerContact } from '@/utils/translationEmailSubject'
@@ -1305,7 +1300,8 @@ const saveAndOpenAiSync = async () => {
   try { await handleSubmit(false) } finally { syncAfterSave.value = false }
 }
 const projectDetailItems = translationProjectDetailItems
-const subOrderDetailItems = translationSubOrderDetailItems
+const certificateDetails = withCertificateDetails(translationSubOrderDetailItems)
+const subOrderDetailItems = project => canReadProjectFiles && isCertificateClient(project) ? certificateDetails : translationSubOrderDetailItems
 const quotationVisible=ref(false),statementVisible=ref(false),quotationDraftDirty=ref(false),documentNotesDirty=ref(false)
 const statementContext=ref(null)
 function openProjectStatement(){
@@ -1373,8 +1369,35 @@ const {
   fieldSearchKeyword,
   fetchFieldSuggestions,
   locateDialogField,
+  locateDialogFieldByLabel,
   clearFieldSearch,
 } = useDialogFieldSearch(editorBodyRef)
+
+let clientPromptOpen = false
+function needsClientFirst() {
+  return dialogVisible.value && !form.id && canWriteProjects && !form.clientShortName?.trim()
+}
+async function remindClientFirst(){
+  if(clientPromptOpen)return
+  clientPromptOpen=true
+  try{
+    await ElMessageBox.alert('请先填写客户简称，从下拉列表中选择客户后再填写其他信息。','请先填写客户简称',{
+      type:'warning', confirmButtonText:'去填写',closeOnClickModal:false,
+    }).catch(()=>{})
+    if(needsClientFirst())await locateDialogFieldByLabel('客户简称')
+  }finally{clientPromptOpen=false}
+}
+function guardFirstClient(event){
+  if(!needsClientFirst())return
+  const target=event.target
+  if(!target.closest('.project-editor-tabs, [data-field-key="clientName"]'))return
+  if(target.closest('[role="tab"],summary,.collapsible-hint, a[href]'))return
+  if(!target.closest('input,textarea,select,button,[contenteditable="true"],.el-input,.el-select,.el-radio,.el-checkbox,.el-switch,[role="button"]'))return
+  if(event.type==='keydown' && (['Tab','Escape','Shift','Control','Alt','Meta'].includes(event.key) || event.ctrlKey || event.metaKey))return
+  event.preventDefault()
+  event.stopPropagation()
+  void remindClientFirst()
+}
 const subOrderFormRef = ref(null)
 const subOrderEditorBodyRef=ref(null)
 const {fieldSearchRef:subFieldSearchRef,fieldSearchKeyword:subFieldSearchKeyword,fetchFieldSuggestions:subFetchFieldSuggestions,locateDialogField:subLocateDialogField,clearFieldSearch:subClearFieldSearch}=useDialogFieldSearch(subOrderEditorBodyRef)
@@ -1625,7 +1648,7 @@ const arrangementColumns=tableColumns.map(column=>({...column,label:column.key==
 const arrangementDefaultColumnKeys=['orderNo','sourceFileName','clientShortName','projectStatus','languagePair','translatorReturnTime','customerDeadlineTime','assignedTranslators']
 const {selectedKeys:arrangementColumnKeys,reset:resetArrangementColumns}=useTableColumns('translation-arrangements-v1',arrangementColumns,arrangementDefaultColumnKeys,{legacyDefaultKeys:[arrangementDefaultColumnKeys.filter(key=>key!=='assignedTranslators'),arrangementDefaultColumnKeys.filter(key=>!['assignedTranslators','customerDeadlineTime'].includes(key))]})
 const visibleArrangementColumns=computed(()=>arrangementColumns.filter(column=>arrangementColumnKeys.value.includes(column.key)))
-const listFields = computed(() => [...new Set(arrangementMode.value ? arrangementColumnKeys.value : visibleColumnKeys.value)].sort().join(','))
+const listFields = computed(() => [...new Set(['clientShortName', ...(arrangementMode.value ? arrangementColumnKeys.value : visibleColumnKeys.value)])].sort().join(','))
 watch(listFields, () => { if (!props.editorOnly) void fetchData() })
 watch(()=>arrangementMode.value?arrangementColumnKeys.value:visibleColumnKeys.value, (keys) => {
   const activeColumnKey = Object.keys(TIME_SORT_MODES)
@@ -1640,17 +1663,31 @@ const contactFileTypeDefault = computed(() =>
   canReadProjectFiles && form.clientShortName?.trim() === '凯琛留学教育' ? '证件类' : ''
 )
 const motherCertificate = ref(null)
-function applyMotherCertificate(value) {
+let motherCertificateSource
+const motherCounterCertificate = computed(() => {
+  const tab = projectFilesTabRef.value
+  if (!contactFileTypeDefault.value || !canWriteProjectFiles || !tab || tab.fileLoading || tab.fileLoadError || submitLoading.value) return null
+  if (tab.fileTypes.first !== '证件类' || tab.fileTypes.second !== '银行流水') return null
+  return {category:'银行流水',variant:tab.fileTypes.variant,review:motherCertificate.value?.category==='银行流水' && motherCertificate.value.review}
+})
+function setMotherBankVariant(variant) {
+  const tab = projectFilesTabRef.value
+  if (motherCounterCertificate.value) tab.fileTypes = {...tab.fileTypes, variant}
+}
+function applyMotherCertificate(value, sourceKey) {
   const tab = projectFilesTabRef.value
   if (!value || !contactFileTypeDefault.value || !tab || !canWriteProjectFiles || tab.fileTypes.first !== '证件类') return
+  const variant = motherCertificateSource === sourceKey ? tab.fileTypes.variant : null
+  motherCertificateSource = sourceKey
   motherCertificate.value = value
-  tab.fileTypes = {first:'证件类', second:value.category}
+  tab.fileTypes = {first:'证件类', second:value.category, variant}
 }
 watch(() => [dialogVisible.value, form.clientId, form.originalStoragePath], () => {
   const tab = projectFilesTabRef.value
   if (motherCertificate.value && !form.id && tab?.fileTypes.second === motherCertificate.value.category)
     tab.fileTypes = {first:contactFileTypeDefault.value, second:''}
   motherCertificate.value = null
+  motherCertificateSource = undefined
 })
 function onStatementRequiredSaved(data){
   if(String(data.id)===String(form.id))applyStatementRequirementResult(form,data)
@@ -1912,7 +1949,17 @@ async function ensureListSubOrders(row) {
   row.subOrdersLoading = true; row.subOrdersError = ''
   const task = (async () => {
     try {
-      const children = await getProjectListChildren(row.id, fields, {signal:requestController?.signal})
+      const signal = requestController?.signal
+      const children = await readCertificateRows(async () => {
+        const items = await getProjectListChildren(row.id, fields, {signal})
+        // 兼容尚未返回证件字段的精简列表，整单只补查一次，按 UUID 匹配。
+        if (canReadProjectFiles && isCertificateClient(row) && items.some(item => !('certificate' in item))) {
+          const details = await getSubOrdersByProject(row.id, signal)
+          const byId = new Map(details.map(item => [item.id, item.certificate ?? null]))
+          for (const item of items) if (!('certificate' in item)) item.certificate = byId.get(item.id) ?? null
+        }
+        return items
+      })
       if (sequence !== requestSequence || fields !== [...visibleSubOrderColumnKeys.value].sort().join(',') || owner !== localStorage.getItem('user_id') || !tableData.value.includes(row)) return
       row.subOrders = children; row.subOrdersLoaded = true
     } catch (error) {
@@ -1951,6 +1998,7 @@ const handleProjectExpandChange = (row, expandedRows) => {
     .filter((item) => getSubOrderCount(item))
     .map((item) => item.id)
   if (!isExpanded) {
+    if (isCertificateClient(row)) row.subOrdersLoaded = false
     expandedInlineChanges.value = new Map(
       [...expandedInlineChanges.value].filter(([, change]) => (
         String(change.row?.parentProjectId) !== String(row.id)
@@ -2156,7 +2204,7 @@ const focusRouteProject = async () => {
 }
 const refreshProjectSubOrders = async (projectId) => {
   if (!projectId) return
-  const response = await getSubOrdersByProject(projectId)
+  const response = await readCertificateRows(() => getSubOrdersByProject(projectId))
   const normalized = Array.isArray(response) ? response.sort((a, b) => (a.subOrderNo || '').localeCompare(b.subOrderNo || '')) : []
   if (String(form.id) === String(projectId)) {
     currentProjectSubOrders.value = normalized
@@ -2572,6 +2620,7 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
   if(!submitLocked&&!form.id&&!sendAfterSave&&!emergency&&!sendChat&&clearedCreateFingerprint.value&&clearedCreateFingerprint.value===createContentFingerprint()){
     clearDraft();dialogVisible.value=false;ElMessage.success('清空状态已保存');return
   }
+  if(needsClientFirst()){await remindClientFirst();return}
   const childEntry=projectDialogTab.value==='parentchildren'
   if (!formRef.value) {ElMessage.warning('表单尚未准备好，请稍后再试');return}
   if (submitLocked) {ElMessage.info('正在校验或保存，请稍候');return}
@@ -2771,7 +2820,8 @@ const handleSubmit = async (sendAfterSave = false, emergency = false, sendChat =
 const onProjectDialogClosed = () => { if(dialogVisible.value)return;directionHistoryVisible.value=false; projectCreateOpenGeneration++;quotationVisible.value=false;statementVisible.value=false;quotationDraftDirty.value=false;documentNotesDirty.value=false;pauseDraft(); resetProjectForm(); resetSubOrderForm(); editorInlineChanges.value = new Map(); currentProjectSubOrders.value = []; if(props.editorOnly && !mailComposerVisible.value && !pendingProjectReportId.value)emit('editor-closed') }
 const createSubOrderDefaultsFromProject = () => ({ serviceContent:form.serviceContent, customerRequirementProfessional:form.customerRequirementProfessional, customerRequirementSpecial:form.customerRequirementSpecial, remarks:form.remarks, fileTypeSecondary: form.fileTypeSecondary, languagePair: form.languagePair, priority: form.priority, wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], customerDeadlineTime: form.customerDeadlineTime, sentToClientTime: form.sentToClientTime, translatorId: form.translatorId, translatorAssignmentTime: form.translatorAssignmentTime, status: form.projectStatus || 'pending_confirmation', translatorDeliveryProgress: form.translatorDeliveryProgress, preReviewQcProgress: form.preReviewQcProgress, review1Progress: form.review1Progress, review2Progress: form.review2Progress, postReviewQcProgress: form.postReviewQcProgress, layoutProgress: form.layoutProgress, consolidationProgress: form.consolidationProgress, clientFeedback: form.clientFeedback })
 const openCreateSubOrderDialog = () => { resetSubOrderForm(); subOrderDialogTitle.value = '小量新增'; assignReactive(subOrderForm, createEmptySubOrderForm, { ...createSubOrderDefaultsFromProject(), parentProjectId: form.id }); subOrderDialogVisible.value = true }
-const handleEditSubOrder = (row) => { resetSubOrderForm(); subOrderDialogTitle.value = '编辑子订单'; assignReactive(subOrderForm, createEmptySubOrderForm, { ...row, parentProjectId: row.parentProjectId || form.id }); subOrderDialogVisible.value = true }
+const editedCertificate = certificateDraft()
+const handleEditSubOrder = (row) => { editedCertificate.reset(row); resetSubOrderForm(); subOrderDialogTitle.value = '编辑子订单'; assignReactive(subOrderForm, createEmptySubOrderForm, { ...row, parentProjectId: row.parentProjectId || form.id }); subOrderDialogVisible.value = true }
 const openSubOrderEditorFromList = async (projectRow, subOrderRow) => {
   try {
     const owner = localStorage.getItem('user_id')
@@ -2807,6 +2857,26 @@ const buildSubOrderPayload = (source) => {
 const pendingFolderOffset=()=>pendingFolderRows(form).filter(row=>!row.id.includes('.')).length
 const pendingNames=()=>String(form.initialSubOrderNamesText||'').split(/\r?\n/).map(name=>name.trim()).filter(Boolean)
 const pendingDetail=(source)=>{const payload=buildSubOrderPayload(source);delete payload.parentProjectId;delete payload.subProjectName;delete payload.assignedTranslators;return payload}
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  if (!canReadProjectFiles) return
+  const child = currentProjectSubOrders.value.find(row => row.id === change.id)
+  if (subOrderDialogVisible.value && form.id) editedCertificate.receive(subOrderForm, change)
+  applyOrderCertificate(child, change)
+  for (const project of tableData.value) {
+    if (!isCertificateClient(project) || (change.rootId && project.id !== change.rootId)) continue
+    if (project.id === change.id) {
+      project.projectFileTypeLevel2 = change.certificateCategory
+      if (change.certificateCategory) project.projectFileTypeLevel1 = '证件类'
+    } else {
+      applyOrderCertificate(project.subOrders?.find(row => row.id === change.id), change)
+    }
+  }
+}))
+function setPendingCertificate(row, certificate) {
+  const details = form.pendingSubOrderDetails || {}
+  form.pendingSubOrderDetails = {...details, [row.id]:{...details[row.id], certificate}}
+  pendingReviewedKey.value = ''
+}
 const savePendingChild=()=>{
   const originalName = String(form.sourceFileName || form.projectName || '').trim()
   if (!subOrderForm.id && !pendingNames().length && !form.pendingFolderImport && !translationFileNameError(originalName) && originalName.toLowerCase() === subOrderForm.subProjectName.trim().toLowerCase()) {
@@ -2837,7 +2907,7 @@ const deletePendingChild=async(row)=>{
   }
   form.initialSubOrderNamesText=names.join('\n');form.createWithSubOrders=!!form.pendingFolderImport||!!names.length;form.pendingSubOrderDetails=details;pendingReviewedKey.value=''
 }
-const handleSubmitSubOrder = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { if(!form.id){savePendingChild();return} const payload = projectFinanceFields(buildSubOrderPayload(subOrderForm),!!subOrderForm.id); let savedSubOrder; if (subOrderDialogTitle.value === '小量新增') { savedSubOrder=await createSubOrder({...payload,preserveOriginalFile:true});subOrderForm.id=savedSubOrder.id;subOrderDialogTitle.value='编辑子订单'; ElMessage.success('子订单创建成功') } else { savedSubOrder=await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (savedSubOrder?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedSubOrder.autoCreatedChildCount} 个子订单`); await customerFinanceEditorRef.value?.persistForForm(subOrderForm,savedSubOrder,form); subOrderDialogVisible.value = false; await refreshProjectSubOrders(form.id); if(savedSubOrder?.motherSplitReview?.required){await editMotherAfterSplit()} await fetchData() } catch (error) {
+const handleSubmitSubOrder = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { if(!form.id){savePendingChild();return} const payload = projectFinanceFields(buildSubOrderPayload(subOrderForm),!!subOrderForm.id); let savedSubOrder; if (subOrderDialogTitle.value === '小量新增') { savedSubOrder=await createSubOrder({...payload,preserveOriginalFile:true});subOrderForm.id=savedSubOrder.id;subOrderDialogTitle.value='编辑子订单'; ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); savedSubOrder=await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (savedSubOrder?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${savedSubOrder.autoCreatedChildCount} 个子订单`); await customerFinanceEditorRef.value?.persistForForm(subOrderForm,savedSubOrder,form); subOrderDialogVisible.value = false; await refreshProjectSubOrders(form.id); if(savedSubOrder?.motherSplitReview?.required){await editMotherAfterSplit()} await fetchData() } catch (error) {
         await subOrderFormRef.value?.applyServerErrors(error)
  ElMessage.error(getLocalizedErrorMessage(error, '子订单保存失败')) } }
 const handleDeleteSubOrder = async (row) => { if(!form.id){await deletePendingChild(row);return} try { await ElMessageBox.confirm(`确认删除子订单 ${row.subOrderNo} 吗？`, '提示', { type: 'warning' }); await deleteSubOrder(row.id); ElMessage.success('子订单删除成功'); if (form.id && row.parentProjectId === form.id) await refreshProjectSubOrders(form.id); await fetchData() } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(getLocalizedErrorMessage(error, '子订单删除失败')) } }
@@ -3063,7 +3133,8 @@ async function openCustomerFinance(target){
       ElMessage.warning(getLocalizedErrorMessage(error,'客户设置暂未加载'))
     }
   }
-  await customerFinanceEditorRef.value?.openForForm(target,form,projectFilesTabRef.value?.fileTypes?.second)
+  const fileTypes = projectFilesTabRef.value?.fileTypes
+  await customerFinanceEditorRef.value?.openForForm(target,form,fileTypes?.second,fileTypes?.variant)
 }
 useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onChanged:()=>{if(!loading.value&&!dialogVisible.value&&!subOrderDialogVisible.value&&!expandedInlineSaving.value&&!editorInlineSaving.value)void fetchData()}})
 </script>
@@ -3111,9 +3182,6 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
 .compact-cell-value { display: flex; align-items: center; min-width: 0; gap: 5px; white-space: nowrap; }
 .compact-cell-value__primary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .compact-cell-value__count { flex-shrink: 0; padding: 0 5px; border-radius: 8px; background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; line-height: 18px; }
-.client-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.client-suggestion__meta { color: var(--el-text-color-secondary); font-size: 12px; }
-.client-autocomplete-field { width: 100%; }
 .client-autocomplete-hint,
 .project-name-hint { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.4; }
 .subject-preview-field { width: 100%; min-width: 0; }

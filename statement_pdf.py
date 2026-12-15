@@ -36,12 +36,15 @@ def chinese_font():
     return 'STSong-Light'
 
 
-def paginated_tables(cells, widths, shared_spans, date_column, first_height, page_height,trailing_columns=2,shared_columns=None,single_footer=False):
+def paginated_tables(cells, widths, shared_spans, date_column, first_height, page_height,trailing_columns=2,shared_columns=None,single_footer=False,column_spans=None):
     """先按完整数据行分组，再为各页单独建立表头及页内合并单元格。"""
     from reportlab.lib import colors
     from reportlab.platypus import LongTable, TableStyle
 
     rows = cells[1:-1]
+    columns = shared_columns if shared_columns is not None else (date_column, date_column + 1, date_column + 3)
+    ranges = {column:shared_spans for column in columns}
+    ranges.update(column_spans or {})
 
     def build(start, end):
         include_total = end == len(rows)
@@ -54,11 +57,11 @@ def paginated_tables(cells, widths, shared_spans, date_column, first_height, pag
             ('LEFTPADDING', (date_column, 0), (date_column, -1), 2),
             ('RIGHTPADDING', (date_column, 0), (date_column, -1), 2),
         ]
-        for first, last in shared_spans:
-            left, right = max(first, start), min(last, end - 1)
-            if left > right:
-                continue
-            for column in (shared_columns if shared_columns is not None else (date_column, date_column + 1, date_column + 3)):
+        for column, spans in ranges.items():
+            for first, last in spans:
+                left, right = max(first, start), min(last, end - 1)
+                if left > right:
+                    continue
                 page_cells[left - start + 1][column] = rows[first][column]
                 if right > left:
                     commands.append(('SPAN', (column, left - start + 1), (column, right - start + 1)))
@@ -197,7 +200,7 @@ def pdf_bytes(statements):
         cells=[[paragraph(label,'heading') for label in headings]]
         for row_number,row in enumerate(data['rows'],1):
             basis=re.sub(r'[（(]每1(?:\.0+)?计价[）)]','',row.get('basis') or '')
-            unit=statement_unit_amount(row,mixed_tax,unit_decimals)
+            unit=statement_unit_amount(row,mixed_tax,unit_decimals,student=student)
             fixed = is_fixed_statement_row(row)
             remark=('汇总参考，不重复计入合计。' if row.get('counted_in_total') is False and not row.get('direction_parent_summary') else '')+(row.get('remarks') or '')
             values=([row.get('origin_client_name') or data['client_name']] if origin else [])+([row.get('customer_order_no') or ''] if customer_order else [])+[row_number,received_date_text(row),project_name_text(row),row['language_pair'],workload_text(row,data)]
@@ -205,16 +208,36 @@ def pdf_bytes(statements):
                 values[project_column:project_column+1]=[row.get('student_name',''),project_name_text(row),row.get('file_type_secondary','')]
             if show_unit:
                 values.append('' if fixed or row.get('direction_parent_summary') else unit)
-            values.extend([statement_amount(row,mixed_tax,subtotal_decimals)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
+            values.extend([statement_amount(row,mixed_tax,subtotal_decimals,student=student)]+([row.get('sub_client_name') or ''] if show_sub else [])+[remark])
             cells.append([paragraph(value,'date' if column==int(origin)+int(customer_order)+1 else 'cell') for column,value in enumerate(values)])
         from statement_columns import hidden_columns,table_keys
         hidden=set(hidden_columns(data.get('hidden_columns')))&set(table_keys(data,show_unit,origin,customer_order))
         keys=table_keys(data,show_unit,origin,customer_order)
+        if student:
+            from statement_row_presentation import student_spans, student_widths
+            weights=student_widths(data['rows'],keys,weights)
         if hidden:
             indexes=[index for index,key in enumerate(keys) if key not in hidden]
             keys=[keys[index] for index in indexes];weights=[weights[index] for index in indexes]
             headings=[headings[index] for index in indexes]
             cells=[[row[index] for index in indexes] for row in cells]
+        column_spans = {}
+        if student:
+            column_spans = {keys.index(key):list(student_spans(data['rows'],key))
+                            for key in ('received_date','student_name') if key in keys}
+            if 'language_pair' in keys:
+                column=keys.index('language_pair')
+                available=document.width*weights[column]/sum(weights)-12
+                for row, cells_row in zip(data['rows'],cells[1:]):
+                    direction=' '.join((row.get('language_pair') or '').splitlines())
+                    size=9
+                    while True:
+                        style=ParagraphStyle('direction',parent=styles['cell'],fontSize=size,leading=size*1.45)
+                        line=StatementParagraph(escape(direction),style)
+                        if line.wrap(available,1000)[1] <= style.leading*2 or size <= 1:
+                            break
+                        size *= .9
+                    cells_row[column]=line
         label_width=document.width*sum(weights[:-trailing_columns])/sum(weights)-12 if not hidden else document.width*.7
         issue_label=('账单日期：'+(data.get('issue_date') or '—')) if field_visible(data,'issue_date') else ''
         summary=LongTable([[paragraph(issue_label,'footer'),paragraph('合计（已登记金额）' if data['pending'] else '合计','total_label')]],colWidths=[label_width*.6,label_width*.4])
@@ -233,7 +256,7 @@ def pdf_bytes(statements):
             cells, [document.width*weight/sum(weights) for weight in weights],
             list(statement_shared_cell_spans(data['rows'])), date_column,
             page_height - intro_height, page_height,trailing_columns,
-            shared_columns=[keys.index(key) for key in ('received_date','student_name','project_name','file_type_secondary','workload') if key in keys] if hidden or student else None,single_footer=bool(hidden),
+            shared_columns=[keys.index(key) for key in ('received_date','student_name','project_name','file_type_secondary','workload') if key in keys] if hidden or student else None,single_footer=bool(hidden),column_spans=column_spans,
         ) if headings else [summary]
         table_page_started = False
         for table in pages:

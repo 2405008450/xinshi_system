@@ -129,7 +129,7 @@
     </el-table>
     <template v-if="modelValue">
       <PendingOrderFileCounts v-for="job in countJobs" v-show="mode === job.mode" :key="job.id"
-        :certificate="isCertificateClient(project)" :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
+        :certificate="isCertificateClient(project)" :disabled="submitting" :plan="job.plan" :rows="job.rows" :local-folder-files="job.files" :unc-listing="job.listing"
         :extraction-mode="selectedExtractionMode" :count-options="countOptions"
         :append-to-project="!!project.id && !folderOnly && initialMode === 'unc'"
         @state="fileCountStates[job.mode] = { id: job.id, ...$event }" />
@@ -143,7 +143,7 @@
       </el-row>
       <el-row :gutter="16">
         <el-col :xs="24" :md="12"><el-form-item label="文本类型"><el-input v-model="form.fileTypeSecondary" /></el-form-item></el-col>
-        <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-quick-input :hint-reset-key="modelValue" v-model="form.languagePair" allow-proofreading :show-hint="false" /></el-form-item></el-col>
+        <el-col :xs="24" :md="12"><el-form-item label="翻译方向"><LanguagePairSelect :certificate-client="isCertificateClient(project)" allow-quick-input :hint-reset-key="modelValue" v-model="form.languagePair" allow-proofreading :show-hint="false" /></el-form-item></el-col>
       </el-row>
       <el-row :gutter="16">
         <el-col :xs="24" :md="12"><el-form-item label="客户交稿时间"><el-date-picker v-model="form.customerDeadlineTime" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" format="YYYY-MM-DD HH:mm" time-format="HH:mm" :show-now="true" :show-confirm="true" :show-footer="true" /></el-form-item></el-col>
@@ -514,7 +514,7 @@ const activeCountState = computed(() => {
 })
 const activeCountBusy = computed(() => activeCountState.value?.busy
   ?? Boolean(activeJob.value && (mode.value === 'unc' || activeJob.value.files?.size)))
-const missingFileCounts = computed(() => treeFileCount.value - (activeCountState.value?.items.length ?? 0))
+const missingFileCounts = computed(() => treeFileCount.value - (activeCountState.value?.counted ?? 0))
 const currentFileDetails = computed(() => Object.fromEntries((activeCountState.value?.items || []).map(item =>
   [item.id, { ...(item.certificate ? {certificate:item.certificate} : {}), wordCountMatrix: { ...createEmptyWordCountMatrix(), company: { ...item.values } } }])))
 const localRows = ref([])
@@ -676,7 +676,7 @@ const submit = async () => {
         sourceKind: unc ? 'unc' : 'local', rootPath, entries: treeEntries.value,
         originalEntries: unc && originalUncEntries !== treeEntries.value ? originalUncEntries : undefined,
         emptyDetectionComplete: unc || folderDetectionComplete.value,
-        fileCounts: activeCountState.value?.items.map(({ path, values, certificate }) => ({ relativePath: path, values, certificate })),
+        fileCounts: activeCountState.value?.items.map(({ path, values, certificate }) => ({ relativePath: path, values:values || {}, certificate:certificate || undefined })),
       }, { headers: numbering.headers() })
       ElMessage.success(`按目录导入完成：新增${result.createdCount}单，跳过${result.skippedCount}项；空文件夹已记录`)
       emit('created',{...result,rootPath,emptyProjectImport:props.folderOnly});emit('update:modelValue',false);return

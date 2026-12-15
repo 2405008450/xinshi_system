@@ -5,7 +5,7 @@
       <span v-if="busy">已处理 {{ processed }} / {{ targets.length }} 个文件</span>
       <span v-else-if="results.length">已完成，成功 {{ successful.length - partialCount }} 个<span v-if="partialCount">，部分成功 {{ partialCount }} 个</span>，无法统计 {{ results.length - successful.length }} 个</span>
       <span v-else>等待取得文件</span>
-      <el-button v-if="!busy && error && canStart" link type="primary" @click="start">重新统计</el-button>
+      <el-button v-if="!recount && !busy && canStart && (error || results.length)" link type="primary" @click="start(true)">重新提取工作量</el-button>
       <small v-if="appendToProject">按相对路径匹配，子订单编号以导入结果为准。</small>
     </div>
     <div v-if="plan.sourceKind === 'local' && !sources.size" class="count-actions">
@@ -16,27 +16,49 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-progress v-if="busy || results.length" :percentage="Math.min(100, Math.round(processed / Math.max(1, targets.length) * 100))" />
     <template v-if="results.length">
-      <el-table :data="results" row-key="id" border max-height="260" size="small">
+      <small v-if="!recount">{{certificate ? '文件类型二级可下拉选择或输入关键词查找。银行流水请手动选择柜台打印版或下载版。' : ''}}点击工作量数值或“—”可修改，按回车确认。应用后带入对应子订单。</small>
+      <el-table :data="results" row-key="id" border max-height="320" size="small">
         <el-table-column v-if="!appendToProject" prop="orderNo" label="子订单号" min-width="165" />
         <el-table-column prop="path" label="相对路径" min-width="220" show-overflow-tooltip />
-        <el-table-column v-if="certificate && extractionMode==='full'" label="文件类型二级" min-width="170">
-          <template #default="{row}">{{ row.certificate?.category || '—' }} <strong v-if="row.certificate?.review" style="color:#c62828">需人工核实</strong></template>
+        <el-table-column v-if="certificate && !recount" label="文件类型二级" min-width="210">
+          <template #default="{row}">
+            <CertificateField :model-value="row.certificate" :disabled="disabled" @update:model-value="value=>setCategory(row,value)" />
+          </template>
+        </el-table-column>
+        <el-table-column v-if="recount && certificate && hasBankRows" label="银行流水版本" min-width="190">
+          <template #default="{row}">
+            <BankVariantSelect v-if="bankRows.has(row.id)" :model-value="bankRows.get(row.id).variant"
+              :disabled="disabled" @update:model-value="variant => emit('variant', row, variant)" />
+            <span v-else>—</span>
+          </template>
         </el-table-column>
         <el-table-column v-if="results.some(row => row.images)" label="内嵌图片" min-width="250">
           <template #default="{row}"><EmbeddedImageReport :report="row.images" /></template>
         </el-table-column>
-        <el-table-column v-for="metric in metrics" :key="metric.key" :label="metric.label" :min-width="metric.width">
-          <template #default="{ row }">{{ row.values?.[metric.key]?.toLocaleString('zh-CN') ?? '—' }}</template>
+        <el-table-column v-for="metric in metrics" :key="metric.key" :label="metric.label" :min-width="Math.max(108,metric.width)">
+          <template #default="{ row }">
+            <span v-if="recount">{{ row.values?.[metric.key]?.toLocaleString('zh-CN') ?? '—' }}</span>
+            <input v-else-if="editing?.id===row.id && editing.key===metric.key" v-focus-count
+              class="count-cell editing" inputmode="numeric" maxlength="10" :aria-label="row.path+' '+metric.label"
+              :value="row.values?.[metric.key] ?? ''" :disabled="disabled"
+              @input="setCount(row,metric.key,$event.target)" @blur="editing=null"
+              @keydown.enter.stop.prevent="$event.target.blur()" @keydown.esc.stop.prevent="cancelEdit(row,metric.key)" />
+            <button v-else type="button" class="count-cell" :disabled="disabled" :title="row.path+' · 修改'+metric.label"
+              @click="editing={id:row.id,key:metric.key,before:row.values?.[metric.key]}">{{ row.values?.[metric.key]?.toLocaleString('zh-CN') ?? '—' }}</button>
+          </template>
         </el-table-column>
         <el-table-column prop="message" label="状态／说明" min-width="175" />
       </el-table>
-      <small>应用后，已取得的统计结果带入对应子订单的我司统计。无法自动统计的项目可手动补填。</small>
+      <small v-if="recount">已按原路径回填统计，未取得的指标保留原值。</small>
     </template>
   </section>
 </template>
 
 <script setup>
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
+import CertificateField from '@/components/common/CertificateField.vue'
+import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
+import { certificateSelection } from '@/utils/translationCertificate'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import api from '@/api'
 import { uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
@@ -54,8 +76,13 @@ const props = defineProps({
   certificate: Boolean,
   countOptions: Object,
   appendToProject: Boolean,
+  recount: Boolean,
+  disabled: Boolean,
 })
-const emit = defineEmits(['state'])
+const emit = defineEmits(['state', 'variant'])
+const bankRows = computed(() => new Map(props.rows.filter(row => row.certificate?.category === '银行流水')
+  .map(row => [row.id, row.certificate])))
+const hasBankRows = computed(() => results.value.some(row => bankRows.value.has(row.id)))
 const folderInput = ref(null)
 const sources = shallowRef(localSources(props.localFolderFiles || []))
 const results = ref([])
@@ -68,6 +95,37 @@ const canStart = computed(() => targets.value.length > 0 && (props.plan.sourceKi
 const successful = computed(() => results.value.filter(row => row.values))
 const partialCount = computed(() => successful.value.filter(row => row.status === 'partial').length)
 const metrics = computed(() => folderExtractionMetrics(props.extractionMode))
+const editing=ref(null)
+const vFocusCount={mounted(input){input.focus();input.select()}}
+function publish(){
+  emit('state',{busy:false,items:results.value.filter(row=>row.values || row.certificate),counted:successful.value.length})
+}
+function setCategory(row,value){
+  row.certificate=value
+  row.manualCategory=true
+  publish()
+}
+function updateCount(row,key,value){
+  const values={...row.values}
+  if(value==null)delete values[key]
+  else values[key]=value
+  const filled=Object.keys(values).length
+  row.values=filled ? values : undefined
+  row.status=!filled?'failed':filled===metrics.value.length?'counted':'partial'
+  row.message=!filled?'待补填':row.status==='counted'?'已人工调整':'部分已填写'
+  publish()
+}
+function setCount(row,key,input){
+  if(!/^\d*$/.test(input.value)){
+    input.value=row.values?.[key] ?? ''
+    return
+  }
+  updateCount(row,key,input.value===''?undefined:Number(input.value))
+}
+function cancelEdit(row,key){
+  updateCount(row,key,editing.value.before)
+  editing.value=null
+}
 
 function localSources(files) {
   return new Map(Array.from(files, ([path, file]) => [countPathKey(path.slice(path.indexOf('/') + 1)), file]))
@@ -90,13 +148,13 @@ function selectFolder(event) {
 watch(canStart, ready => { if (ready) start() }, { immediate: true })
 onBeforeUnmount(() => controller?.abort())
 
-async function countBatch(batch, unc, signal, done) {
+async function countBatch(batch, unc, signal, done, refresh) {
   const options = documentCountOptions(props.extractionMode, props.countOptions, props.certificate)
   const config = { signal, timeout: 120000 }
   let request
   if (unc) {
     request = api.post('/document-word-count/paths', {
-      path: props.plan.rootPath, relative_paths: batch.map(item => item.sourcePath), ...options,
+      path: props.plan.rootPath, relative_paths: batch.map(item => item.sourcePath), ...options, refresh,
     }, config)
   } else {
     request = uploadDocumentCount(batch.map(item => item.file), signal, options)
@@ -107,12 +165,15 @@ async function countBatch(batch, unc, signal, done) {
   })
 }
 
-async function start() {
+async function start(refresh = props.recount) {
   if (busy.value || !canStart.value) return
   controller = new AbortController()
   const { signal } = controller
   const unc = props.plan.sourceKind === 'unc'
   const currentTargets = targets.value
+  const previousTypes=new Map(results.value.filter(row=>row.manualCategory || (refresh && row.certificate))
+    .map(row=>[row.fullPath,row.certificate]))
+  editing.value=null
   const output = new Map()
   const ready = []
   const fail = ({ id, orderNo, path, fullPath }, message, images) => {
@@ -126,10 +187,15 @@ async function start() {
   try {
     let listing = []
     if (unc) {
-      const response = await props.uncListing || await api.post('/document-word-count/discover', {
+      const response = (!refresh && await props.uncListing) || await api.post('/document-word-count/discover', {
         path: props.plan.rootPath, recursive: true,
       }, { signal, timeout: 60000 })
       listing = response.files
+    }
+    if(refresh && unc){
+      const known=new Set(currentTargets.map(item=>countPathKey(item.path)))
+      const extra=listing.filter(file=>!known.has(countPathKey(file.relative_path)))
+      if(extra.length)error.value=extra.length+' 个文件没有对应订单，未新增订单'
     }
     const shared = new Map(listing.map(file => [countPathKey(file.relative_path), file]))
     for (const item of currentTargets) {
@@ -170,16 +236,18 @@ async function start() {
       }
       if (!inputs.length) { processed.value = output.size; continue }
       try {
-        const files = await countBatch(inputs, unc, signal, output.size)
+        const files = await countBatch(inputs, unc, signal, output.size, refresh)
         const counts = new Map(files.map(file => [unc ? countPathKey(file.name) : file.file_index, file]))
         inputs.forEach((item, index) => {
           const statistics = counts.get(unc ? countPathKey(item.sourcePath) : index)
           const values = folderExtractionValues(statistics, props.extractionMode)
           const available = Object.keys(values).length
-          if (available) {
+          if (available && (!refresh || statistics?.status === 'counted')) {
             const { id, orderNo, path, fullPath } = item
             const complete = available === metrics.value.length
-            output.set(id, { id, orderNo, path, fullPath, values, certificate: statistics?.certificate, images: statistics?.embedded_images,
+            output.set(id, { id, orderNo, path, fullPath, values,
+              certificate: !props.recount && statistics?.certificate ? certificateSelection(statistics.certificate) : undefined,
+              images: statistics?.embedded_images,
               status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计', statistics?.page_note].filter(Boolean).join('；') })
           } else {
             fail(item, statistics?.message || '没有收到有效统计结果', statistics?.embedded_images)
@@ -201,9 +269,15 @@ async function start() {
   } finally {
     if (!signal.aborted) {
       results.value = currentTargets.map(item => output.get(item.id)).filter(Boolean)
+      for(const row of results.value){
+        if(previousTypes.has(row.fullPath)){
+          row.certificate=previousTypes.get(row.fullPath)
+          row.manualCategory=true
+        }
+      }
       processed.value = results.value.length
       busy.value = false
-      emit('state', { busy: false, items: successful.value })
+      publish()
     }
   }
 }
@@ -211,6 +285,9 @@ async function start() {
 
 <style scoped>
 .pending-file-counts { display: grid; gap: 8px; margin: 12px 0; }
+.count-cell{box-sizing:border-box;width:100%;min-height:28px;padding:3px 6px;border:1px solid var(--el-border-color);border-radius:4px;background:#fff;color:inherit;font:inherit;text-align:left;cursor:text}
+.count-cell:hover,.count-cell:focus{border-color:var(--el-color-primary);outline:none}
+.count-cell.editing{box-shadow:0 0 0 1px var(--el-color-primary)}
 .count-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .count-actions span { color: var(--el-text-color-secondary); font-size: 13px; }
 </style>

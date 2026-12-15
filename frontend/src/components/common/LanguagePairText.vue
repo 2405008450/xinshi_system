@@ -2,7 +2,7 @@
   <el-popover v-if="directions.length" title="全部翻译方向" trigger="click" placement="bottom-start" :width="320" popper-style="max-width: calc(100vw - 32px)">
     <template #reference>
       <button type="button" class="language-pair-text" :aria-label="`点击查看全部${directions.length}个翻译方向`" @click.stop>
-        <span class="language-pair-text__primary">{{ summary.primary }}</span>
+        <span class="language-pair-text__primary" :class="{'is-full':fullPrimary}">{{ fullPrimary ? directions[0] : summary.primary }}</span>
         <small v-if="summary.extraCount" class="language-pair-text__count">+{{ summary.extraCount }}</small>
       </button>
     </template>
@@ -16,6 +16,7 @@ import { computed } from 'vue'
 import { getLanguagePairSummary, splitLanguagePairs } from '@/utils/languagePair'
 
 const props = defineProps({
+  fullPrimary: Boolean,
   value: { type: String, default: '' }
 })
 
@@ -48,6 +49,8 @@ const directions = computed(() => splitLanguagePairs(props.value))
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.language-pair-text__primary.is-full { white-space: normal; overflow-wrap: anywhere; }
 
 .language-pair-text__count {
   flex-shrink: 0;

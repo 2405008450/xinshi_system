@@ -31,6 +31,53 @@ def imported(setup,months=None):
     return response.json()
 
 
+def test_certificate_sync_uses_order_id_and_keeps_saved_snapshot(setup):
+    from models import TranslationSubOrder, TranslationSubOrderChargeItem
+    from translation_order_inheritance import TranslationOrderInheritance
+    from word_count_schemas import WordCountMatrixPatch
+    from word_count_service import patch_word_count_matrix
+
+    http,db,clients,_,user,root,_ = setup
+    clients[0].client_short_name = '凯琛留学教育'
+    root.file_type_secondary = '成绩单'
+    ids = [uuid4(),uuid4()]
+    for i,uid in enumerate(ids, 1):
+        child = TranslationSubOrder(id=uid,parent_project_id=root.id,sub_order_no=root.order_no+f'.{i:03}',
+            sub_project_name='同名文件.pdf', language_pair='中文（简体）→英语（英国）',file_type_secondary='文本类型')
+        child.customer_charge_items = [TranslationSubOrderChargeItem(id=uuid4(),sequence_no=1,item_name='翻译费',
+            pricing_mode='fixed',currency='CNY',total_excl_tax=20,total_incl_tax=20,billing_month='2026-10')]
+        db.add(child)
+    db.flush()
+    db.add(TranslationOrderInheritance(sub_order_id=ids[0],overrides={'certificate':{'category':'身份证'}}))
+    db.commit()
+    original = imported(setup,['2026-10'])
+    document = original['documents'][0]
+    def categories(state):
+        return {row['task_id']:row['file_type_secondary'] for row in state['documents'][0]['statement']['rows']}
+    assert categories(original) == {str(ids[0]):'身份证',str(ids[1]):''}
+    assert all(row['language_pair']=='中文（简体）→英语（美国）' for row in document['statement']['rows'])
+    for key,category in zip(ids,('毕业证/学位证','发票')):
+        patch_word_count_matrix(db,'suborder',key,WordCountMatrixPatch(
+            certificate={'category':category}),updated_by=user.id)
+    path = f"/translation-statement-workspaces/{clients[0].id}"
+    current = http.get(path).json()
+    assert categories(current) == {str(ids[0]):'毕业证/学位证',str(ids[1]):'发票'}
+    assert current['documents'][0]['statement']['totals'] == document['statement']['totals']
+    summary = http.get(path,params={'mode':'parents'}).json()['documents'][0]['statement']['rows'][0]
+    assert set(summary['file_type_secondary'].split('、')) == {'毕业证/学位证','发票'}
+    params={'revision':original['revision'],'board_ids':document['id']}
+    export = http.get(path+'/excel',params=params)
+    assert export.status_code == 200, export.text
+    sheet = load_workbook(BytesIO(export.content)).active
+    cells = {cell.value for line in sheet for cell in line}
+    assert {'毕业证/学位证','发票','中文（简体）→英语（美国）'} <= cells and '身份证' not in cells
+    assert http.get(path+'/pdf',params=params).content.startswith(b'%PDF')
+    original_tasks = service.workspace(db,clients[0].id).payload['tasks']
+    assert original_tasks[str(ids[0])]['rows'][0]['file_type_secondary'] == '身份证'
+    patch_word_count_matrix(db,'suborder',ids[0],WordCountMatrixPatch(certificate=None),updated_by=user.id)
+    assert categories(http.get(path).json())[str(ids[0])] == ''
+
+
 def test_new_statement_advances_period_and_rejects_active_duplicate(setup):
     state=imported(setup)
     original=state['documents'][0]

@@ -47,13 +47,14 @@
             </template>
           </td>
           <td v-if="certificateClient">
-            <CertificateField v-if="!row.folderInfo && !directionCopy(row)"
+            <OrderCertificateField v-if="!local" :row="row" :disabled="!editable || saving" />
+            <CertificateField v-else-if="!row.folderInfo && !directionCopy(row)"
               :model-value="certificateFor(row)" :disabled="!editable || saving || splitLocked(row)"
               @update:model-value="value => certificateChanges[row.id]=value" />
             <span v-else>—</span>
           </td>
           <td class="statistics-relative-path">{{ relativePath(row) }}</td>
-          <td class="statistics-language-pair">{{ row.languagePair || '-' }}</td>
+          <td class="statistics-language-pair">{{ certificateDirection(row.languagePair, certificateClient) || '-' }}</td>
           <td v-for="(dim, c) in dimensions" :key="dim.key" class="statistics-dimension">
             <div class="statistics-cell">
               <ReadonlyField v-if="directionCopy(row)" :model-value="value(row, dim.key)" source="auto"
@@ -93,6 +94,8 @@
   </section>
 </template>
 <script setup>
+import { certificateDirection } from '@/utils/translationCertificate'
+import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
 import CertificateField from '@/components/common/CertificateField.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
@@ -147,8 +150,8 @@ const emptyMetrics = ref({})
 const changes=reactive({}),saving=ref(false),failure=ref(''),grid=ref(null)
 const directionDrafts = reactive({})
 const certificateChanges = reactive({})
-const certificateFor = row => Object.hasOwn(certificateChanges,row.id) ? certificateChanges[row.id] : row.certificate
-const pendingCount=computed(()=>props.rows.filter(row=>changes[row.id] || Object.hasOwn(certificateChanges,row.id)).length)
+const certificateFor = row => (row.id in certificateChanges) ? certificateChanges[row.id] : row.certificate
+const pendingCount=computed(()=>props.rows.filter(row=>changes[row.id] || (row.id in certificateChanges)).length)
 // 只计算本单界面预览：把未保存单元格覆盖到副本，各订单保持独立。
 // 不修改已登记数据，不把中间汇总行和末级文件重复相加。
 const previewMatrices=computed(()=>{
@@ -293,7 +296,7 @@ async function save({silent=false}={}){
       for(const cell of cells)matrix[matrixKey(cell.dimension)][cell.metric_type]=cell.value
       row.wordCountMatrix=matrix
       Object.assign(row, classification)
-    }else await patchWordCountMatrix('suborder',id,{changes:cells,...classification})
+    }else await patchWordCountMatrix('suborder',id,{changes:cells})
     delete certificateChanges[id]
     delete changes[id];count++
    }catch(error){errors.push(getLocalizedErrorMessage(error,'保存失败'))}

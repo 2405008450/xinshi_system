@@ -126,7 +126,7 @@ def verify_small_order(page, parent, *, editor_tabs=False, uploads=None, shots=N
             has=page.locator('.el-form-item__label', has_text='文件名称')
         ).locator('input').first
         expect(filename).to_have_value('')
-        picker = counter.locator('input[type="file"]')
+        picker = counter.get_by_label('选择待统计文件',exact=True)
         start = counter.get_by_role('button', name='开始统计', exact=True)
         picker.set_input_files({'name': 'sample.et', 'mimeType': 'application/octet-stream', 'buffer': b'demo'})
         start.click()

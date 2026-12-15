@@ -497,6 +497,7 @@ def _confirmation_preview_values(
     )
     intake_values = validated_intake(project_type, payload.project_intake)
     translation_mail_values = {}
+    draft_mail = {}
     if project_type == "translation":
         sub_client_id = payload.sub_client_id or getattr(consultation, "sub_client_id", None) or getattr(existing_project, "sub_client_id", None)
         sub_client = (
@@ -534,6 +535,10 @@ def _confirmation_preview_values(
         )
         draft = intake_values.get('translation_draft') or {}
         if draft:
+            from consultation_translation_draft import mail_values
+            draft_mail = mail_values(db, intake_values, sub_client_id=payload.sub_client_id or getattr(consultation, 'sub_client_id', None))
+            if not existing_project and draft.get('folder_import'):
+                translation_mail_values['sub_order_count'] = draft_mail['sub_order_count']
             project_name = getattr(existing_project, 'source_file_name', None) or draft.get('source_file_name') or project_name
     customer_order_no = (
         _clean_text(payload.customer_order_no)
@@ -569,9 +574,8 @@ def _confirmation_preview_values(
     source['remarks'] = with_new_customer(source.get('remarks') or intake_values.get('remarks'))
     if project_type == "translation":
         # 咨询可以先建项目，未提交真实文件名时正文不使用业务摘要冒充文件名。
-        from consultation_translation_draft import mail_values,KEY
-        if intake_values.get(KEY):
-            source.update(mail_values(db,intake_values,sub_client_id=payload.sub_client_id or getattr(consultation,'sub_client_id',None)))
+        if draft_mail:
+            source.update(draft_mail)
             if not source.get('sub_client_name'):source['sub_client_name']=payload.sub_client_name
             if not source.get('sub_client_short_name'):source['sub_client_short_name']=payload.sub_client_short_name
         source["source_file_name"] = project_name or None

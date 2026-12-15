@@ -1,3 +1,4 @@
+import {mentionGroupingHelp, chatLocalPreviewHelp} from './dec15LaterHelp.js'
 import {reportReminderHelp, weeklyShiftOrderHelp} from './dec15OperationsHelp.js'
 import {chatDec14HelpSections} from './dec14CollaborationHelp.js'
 import {dec10ChatSummaryHelp} from './dec10ChatSummaryHelp.js'
@@ -14,6 +15,7 @@ import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
 export const chatNavigationHelpUpdatedAt='2026-12-14'
 export const chatNavigationHelpSections=[
+ mentionGroupingHelp, chatLocalPreviewHelp,
  reportReminderHelp, weeklyShiftOrderHelp,
  ...chatDec14HelpSections,
  ...dec10ChatSummaryHelp,

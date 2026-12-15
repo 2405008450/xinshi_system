@@ -32,6 +32,7 @@ from translation_payment_service import PaymentWrite
 import translation_statement_number as statement_number
 import statement_document_status as document_status
 import statement_customer_notes as statement_notes
+import statement_certificates
 
 router=APIRouter(prefix='/translation-statement-workspaces',tags=['对账单编排'])
 read_access=require_permission('projects:read')
@@ -468,6 +469,8 @@ def serialize(row,mode='children',user=None,db=None,settlement_scope=None):
     payload={key:value for key,value in payload.items() if key!='special_payments'}
     payload=scoped_payload(db,payload,settlement_scope)
     statement_notes.refresh(db or (object_session(row) if row else None),payload)
+    if row:
+        statement_certificates.refresh(db or object_session(row), row.client_id, payload)
     private_settings=source.private_statement_settings_available()
     periods=pending_periods(db or object_session(row),payload) if row else {}
     generated_times=board_generated_times(db or (object_session(row) if row else None),row)
@@ -522,6 +525,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
         if removed:
             if archive_before is None:
                 archive_before=copy.deepcopy(before);statement_notes.refresh(db,archive_before)
+                statement_certificates.refresh(db, client_id, archive_before)
             snapshot=archive_before
         elif uid in set(changes.get('superseded_boards',[])):
             snapshot=before
@@ -531,6 +535,7 @@ def save(db,user,client_id,row,before,payload,action,changes,commit=True,*,gener
                 for item in archive_payload['boards']:
                     if item.get('status')=='void' and not item.get('archived_revision'):item['status']='active'
                 statement_notes.refresh(db,archive_payload)
+                statement_certificates.refresh(db, client_id, archive_payload)
             snapshot=archive_payload
         snapshot_board=next(item for item in snapshot['boards'] if item['id']==uid)
         archived.append({'id':uid,'name':board['name'],'status':'void','reason':'删除对账单' if removed else action,
@@ -1155,6 +1160,7 @@ def pending_period_preview(client_id:UUID,data:PendingPeriodPreview,db=Depends(g
         raise HTTPException(404,'请先导入对账单项目')
     payload=scoped_payload(db,copy.deepcopy(row.payload),settlement_scope)
     statement_notes.refresh(db,payload)
+    statement_certificates.refresh(db, client_id, payload)
     ids=list(dict.fromkeys(data.task_ids))
     tasks=payload['tasks']
     if any(key not in tasks for key in ids):
@@ -1973,6 +1979,7 @@ def export(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:Liter
     numbers=statement_number.numbers(db,client_id)
     payload=scoped_payload(db,copy.deepcopy(row.payload),settlement_scope)
     statement_notes.refresh(db,payload)
+    statement_certificates.refresh(db, client_id, payload)
     for index,uid in enumerate(board_ids):
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,''),db=db),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich
@@ -2001,6 +2008,7 @@ def export_pdf(client_id:UUID,revision:int,board_ids:list[str]=Query(...),mode:L
     numbers=statement_number.numbers(db,client_id)
     payload=scoped_payload(db,copy.deepcopy(row.payload),settlement_scope)
     statement_notes.refresh(db,payload)
+    statement_certificates.refresh(db, client_id, payload)
     for uid in board_ids:
         board=board_by_id(payload,uid);statement={**display_data(payload,board,mode,dates.get(uid,''),db=db),'statement_number':numbers.get(uid)}
         from statement_presentation import enrich

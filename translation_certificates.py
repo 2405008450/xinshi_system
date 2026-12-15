@@ -1,13 +1,28 @@
 """凯琛证件分类。只在统计进程内检查文字，不保存证件号码或原文。"""
 from pathlib import PureWindowsPath
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_serializer
+
+BankVariant = Literal['柜台打印版', '下载版']
 
 
 class Certificate(BaseModel):
     category: Literal['身份证', '成绩单', '毕业证/学位证', '获奖证书', '户口簿', '营业执照',
                       '结婚证/离婚证', '出生证', '银行流水', '发票', '其余各类证明文件']
     review: bool = False
+    variant: BankVariant | None = None
+
+    @field_validator('variant')
+    @classmethod
+    def bank_only(cls, value, info):
+        return value if info.data.get('category') == '银行流水' else None
+
+    @model_serializer(mode='wrap')
+    def serialize(self, handler):
+        data = handler(self)
+        if self.variant is None:
+            data.pop('variant', None)
+        return data
 
 
 def compact(text):

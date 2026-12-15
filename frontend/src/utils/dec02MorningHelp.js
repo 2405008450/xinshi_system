@@ -17,6 +17,7 @@ export const morningProjectContextHelp={id:'dec02-project-conversation-fields',t
 export const morningDevelopmentHelp={id:'dec02-development-report-draft',title:'资源开拓日报保存到工作报告草稿',images:[image('development-report-draft','填写工作时间、完成情况后保存到所选日期的工作报告草稿')],steps:[
  '打开资源开拓的工作报告，核对日期、开拓人员和工作时间段，填写完成情况及说明，点击保存到工作报告草稿。',
  '保存后在相同日期的工作报告中查看。重复保存更新同一条开拓汇总，保留其他手填任务，不重复追加。保存草稿不等于确认或发送报告。',
+ '“登记成功”统计所选人员当天已保存的开拓记录。“已添加微信或企微”只统计其中跟进状态为“已添加”的记录。同一条记录两个渠道都已添加也只计一次。',
  '若该日期工作报告已确认或发送，会提示每日工作已保存，但不覆盖原报告。',
 ]}
 export const morningDepartmentHelp={id:'dec02-workbench-department-order',title:'工作台列表按部门与人员排列',images:[image('workbench-departments','先按部门分组，再显示部门内人员；分页保留相同顺序')],paragraphs:[

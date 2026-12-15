@@ -204,10 +204,12 @@ def child_items(db, project_id, value):
     allowed = {'sub_project_name', 'status', 'language_pair', 'word_count_matrix', 'assigned_translators', 'translator_return_time'}
     if fields - allowed:
         raise HTTPException(422, '子订单列表字段无效')
-    root = db.query(Project).options(load_only(Project.id, Project.order_no, Project.language_pair,
-        Project.source_file_name, Project.project_name, Project.project_status), raiseload('*')).filter(Project.id == project_id).first()
-    if root is None:
+    result = db.query(Project, Client.client_short_name).outerjoin(Client, Project.client_id == Client.id).options(
+        load_only(Project.id, Project.order_no, Project.language_pair, Project.source_file_name,
+                  Project.project_name, Project.project_status), raiseload('*')).filter(Project.id == project_id).first()
+    if result is None:
         raise HTTPException(404, '项目不存在')
+    root, short_name = result
     core = {'id', 'parent_project_id', 'sub_order_no', 'sub_project_name', 'status', 'language_pair', 'updated_at'}
     # 编号、名称和方向同时用于父子层级识别，不属于可省略的独立列。
     options = [load_only(*(getattr(Child, key) for key in core), raiseload=True), raiseload('*')]
@@ -219,9 +221,13 @@ def child_items(db, project_id, value):
         TranslationOrderFolder.sub_order_id.in_([row.id for row in rows]))} if rows and ready(db) else set()
     workloads = attach_workload(db, [root], include_children=True) if 'word_count_matrix' in fields else {}
     assignments = attach_assignees(db, [root], fields=fields, child_ids=[row.id for row in rows]) if fields & ASSIGNEES and rows else {}
+    from translation_certificate_rates import CLIENT as certificate_client, child_certificates
+    certificates = child_certificates(db, [row.id for row in rows]) if (short_name or '').strip() == certificate_client else None
     result = []
     for row in rows:
         data = {key: getattr(row, key) for key in core}
+        if certificates is not None:
+            data['certificate'] = certificates.get(row.id)
         if data['status'] is None:
             data['status'] = root.project_status
         data.update(list_projection=True, folder_info={'is_folder': True} if row.id in folder_ids else None)

@@ -1,3 +1,5 @@
+import {folderExtractionValues} from './folderExtraction.js'
+
 export const countPathKey = path => String(path || '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
 
 export function orderFileTargets(rows, rootPath) {
@@ -30,4 +32,36 @@ export function* countFileBatches(files) {
     bytes += file.size
   }
   if (batch.length) yield batch
+}
+
+// 一个订单对应整个目录时，只有所有文件都成功取得的指标才能覆盖旧合计。
+export function workloadTotals(files, mode) {
+  if (!files.length) throw Error('未找到可统计的文件')
+  const failed = files.filter(file => file?.status !== 'counted')
+  if (failed.length) throw Error(failed.length+' 个文件统计失败，保留原工作量。'+(failed[0]?.message || ''))
+  const values = files.map(file => folderExtractionValues(file, mode))
+  const totals = {}
+  for (const key of Object.keys(values[0])) {
+    if (values.every(row => Number.isSafeInteger(row[key]))) {
+      totals[key] = values.reduce((sum,row) => sum + row[key],0)
+    }
+  }
+  return totals
+}
+
+export function recallOrders(all, selected) {
+  const roots = new Set(selected.map(row=>row.subOrderNo))
+  const matches = all.filter(row=>{
+    let number=row.subOrderNo
+    while(number){
+      if(roots.has(number))return true
+      const dot=number.lastIndexOf('.')
+      if(dot<0)break
+      number=number.slice(0,dot)
+    }
+    return false
+  })
+  const parents = new Set(matches.filter(row=>row.networkFilePath!=='同上一级订单')
+    .map(row=>row.subOrderNo?.split('.').slice(0,-1).join('.')))
+  return matches.filter(row=>!row.folderInfo && !parents.has(row.subOrderNo))
 }

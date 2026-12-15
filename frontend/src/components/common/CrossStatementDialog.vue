@@ -29,6 +29,8 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
+import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
+import { syncStatementCertificates } from '@/utils/statementCertificates'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import CustomerStatementInlineEditor from './CustomerStatementInlineEditor.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
@@ -39,6 +41,13 @@ import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 const props=defineProps({modelValue:Boolean}),emit=defineEmits(['update:modelValue','saved'])
 const body=ref(),clients=ref([]),clientIds=ref([]),workspaces=ref([]),boards=ref([]),tasks=ref([]),loading=ref(false),saving=ref(false),error=ref(''),editing=ref(false),editingBoard=ref(),editingWorkspace=ref()
 const form=reactive({target:'',name:''}),canWrite=hasPermission('projects:write')
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  for (const workspace of workspaces.value) {
+    for (const board of workspace.documents) {
+      if (board.status !== 'void') syncStatementCertificates(board.statement, change)
+    }
+  }
+}))
 const dropKey=ref('');let pointerIds=[]
 function stopPointer(){window.removeEventListener('pointermove',pointerMove);window.removeEventListener('pointerup',pointerUp);pointerIds=[];dropKey.value=''}
 function pointerMove(event){const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-cross-board]');dropKey.value=target?`${target.dataset.crossClient}:${target.dataset.crossBoard}`:''}

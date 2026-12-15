@@ -407,7 +407,7 @@ def selected_paths(value, relative_paths):
     return result
 
 
-def submit(owner, files, include_hidden=False, include_extra=False, temporary=None, extraction_mode="full", image_mode="detect", certificate=False):
+def submit(owner, files, include_hidden=False, include_extra=False, temporary=None, extraction_mode="full", image_mode="detect", certificate=False, refresh=False):
     if extraction_mode not in {"full", "pages_only"}:
         raise ValueError("无效的提取模式")
     if extraction_mode == "pages_only":
@@ -439,7 +439,7 @@ def submit(owner, files, include_hidden=False, include_extra=False, temporary=No
             cancel_event=threading.Event(),
             active_workers=set(),
         )
-    _pool.submit(_execute, identity, files, include_hidden, include_extra, temporary, extraction_mode, image_mode, certificate)
+    _pool.submit(_execute, identity, files, include_hidden, include_extra, temporary, extraction_mode, image_mode, certificate, refresh)
     return identity
 
 
@@ -578,7 +578,7 @@ def _count_single_file(file_index, name, original_path, target_path, hidden, ext
     return row
 
 
-def _execute(identity, files, hidden, extra, temporary, extraction_mode="full", image_mode="detect", certificate=False):
+def _execute(identity, files, hidden, extra, temporary, extraction_mode="full", image_mode="detect", certificate=False, refresh=False):
     with _lock:
         job = _jobs.get(identity)
         if not job:
@@ -601,7 +601,7 @@ def _execute(identity, files, hidden, extra, temporary, extraction_mode="full", 
                 current['active_workers'].discard(worker)
 
     batch_dir = None
-    use_cache = temporary is None
+    use_cache = temporary is None and not refresh
     try:
         has_multi_legacy = sum(1 for _, path in files if Path(path).suffix.lower() in LEGACY_OFFICE_EXTENSIONS) >= 2
         converted_map = {}

@@ -90,8 +90,13 @@
           />
         </template>
       </el-table-column>
+      <el-table-column v-if="certificateClient" label="文件类型二级" min-width="208">
+        <template #default="{row}">
+          <OrderCertificateField :row="row" :disabled="!canWriteProjects || deleteMode || statisticsGrid?.saving" />
+        </template>
+      </el-table-column>
       <el-table-column label="完整路径" min-width="340"><template #default="{row}"><span class="copyable-order-path">{{ row.networkFilePath || '-' }}</span><el-button v-if="row.networkFilePath" link @click="copyPath(row.networkFilePath)">复制</el-button></template></el-table-column>
-      <el-table-column prop="languagePair" label="翻译方向" min-width="120" />
+      <el-table-column prop="languagePair" :formatter="row=>certificateDirection(row.languagePair,isCertificateClient(project))" label="翻译方向" min-width="120" />
       <el-table-column label="工作量统计" min-width="220">
         <template #default="{ row }">
           <div class="word-count-summary">
@@ -101,12 +106,13 @@
             </div>
             <WordCountMatrixPopover
               v-model="row.wordCountMatrix"
+              :bank-order="canRecount && certificateClient && !deleteMode ? row : null"
               entity-type="suborder"
               :entity-id="row.id"
               title="子订单工作量统计"
               @saved="fetchSubOrders"
             />
-            <el-button v-if="canRecount && !deleteMode && !row.folderInfo && !row.pageSplit" link type="primary" @click="recount([row])">重新提取工作量</el-button>
+            <el-button v-if="canRecount && !deleteMode && !row.pageSplit" link type="primary" @click="recount([row])">重新提取工作量</el-button>
           </div>
         </template>
       </el-table-column>
@@ -172,7 +178,7 @@
         </el-row>
         <el-row :gutter="16">
           <el-col :span="12"><el-form-item label="文本类型"><el-input v-model="subOrderForm.fileTypeSecondary" /><OrderFieldHint :order="subOrderForm" field="fileTypeSecondary" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="翻译方向"><LanguagePairSelect allow-quick-input :hint-reset-key="dialogVisible" allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><div>文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="翻译方向"><LanguagePairSelect :certificate-client="isCertificateClient(project)" allow-quick-input :hint-reset-key="dialogVisible" allow-proofreading v-model="subOrderForm.languagePair" :single="(subOrderForm.subOrderNo || '').split('.').length > 5" :show-hint="false" /><div>文件订单多选方向后生成下级子订单，共用原文路径。文件夹保留原层级。</div><OrderFieldHint :order="subOrderForm" field="languagePair" /></el-form-item></el-col>
         </el-row>
         <el-row :gutter="16">
           <el-col :span="12"><el-form-item label="优先级"><el-select v-model="subOrderForm.priority" clearable style="width: 100%"><el-option v-for="item in priorityOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item></el-col>
@@ -260,6 +266,10 @@ import OrderFieldHint from './components/OrderFieldHint.vue'
 import OrderInheritedExtras from './components/OrderInheritedExtras.vue'
 import VerticalSplitPanels from '@/components/common/VerticalSplitPanels.vue'
 import FolderImportRecords from './components/FolderImportRecords.vue'
+import { withCertificateDetails } from '@/utils/translationProjectDetail'
+import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
+import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows, certificateDraft } from '@/utils/orderCertificateSync'
+import { certificateDirection } from '@/utils/translationCertificate'
 import SubOrderStatisticsGrid from './components/SubOrderStatisticsGrid.vue'
 import SubOrderStructureDialog from './components/SubOrderStructureDialog.vue'
 import { getProjectStatusOptions } from '@/utils/projectStatus'
@@ -404,7 +414,7 @@ const formatTranslatorReturnTimes = (items) => {
   }).filter(Boolean)
   return values.length ? values.join('；') : '-'
 }
-const subOrderDetailItems = [
+const standardDetails = [
   { label: '子订单号', key: 'subOrderNo' }, { label: '项目名称', key: 'subProjectName' },
   { label: '状态', key: 'status', type: 'status' }, { label: '文件二级类型', key: 'fileTypeSecondary' }, { label: '翻译方向', key: 'languagePair' }, { label: '优先级', key: 'priority' },
   { label: '工作量统计', key: 'wordCountMatrix', formatter: formatWordCountMatrix }, { label: '客户交稿时间', key: 'customerDeadlineTime' }, { label: '发客户时间', key: 'sentToClientTime' }, { label: '客户反馈', key: 'clientFeedback', span: 2 },
@@ -413,6 +423,9 @@ const subOrderDetailItems = [
   { label: '审校后QC', key: 'postReviewQcProgress' }, { label: '排版进度', key: 'layoutProgress' }, { label: '整合进度', key: 'consolidationProgress' }, { label: '文件路径', key: 'networkFilePath', span: 2 },
   { label: '备注', key: 'remarks', span: 2 }, { label: '创建时间', key: 'createdAt' }, { label: '更新时间', key: 'updatedAt' }
 ]
+const subOrderDetailItems = computed(() => certificateClient.value ? withCertificateDetails(
+  standardDetails.map(item => item.key === 'fileTypeSecondary' ? {...item, label:'文本类型'} : item)
+) : standardDetails)
 const legacyStatusMap = { pending: 'pending_confirmation', in_progress: 'confirmed', completed: 'sent_to_client', terminated: 'cancelled' }
 const normalizeStatus = (status) => legacyStatusMap[status] || status
 const getStatusLabel = (status) => projectStatusOptions.find(item => item.value === normalizeStatus(status))?.label || status || '-'
@@ -422,10 +435,17 @@ const assignReactive = (target, values) => { Object.keys(target).forEach((key) =
 const cleanPayload = (payload) => { const result = { ...payload }; NULLABLE_FIELDS.forEach((key) => { if (result[key] === '') result[key] = null }); return result }
 const buildDefaultsFromProject = () => ({ serviceContent:project.serviceContent, customerRequirementProfessional:project.customerRequirementProfessional, customerRequirementSpecial:project.customerRequirementSpecial, remarks:project.remarks, fileTypeSecondary: project.fileTypeSecondary, languagePair: project.languagePair, priority: project.priority, wordCountMatrix: createEmptyWordCountMatrix(), customerChargeItems: [], customerDeadlineTime: project.customerDeadlineTime, sentToClientTime: project.sentToClientTime, clientFeedback: project.clientFeedback, translatorId: project.translatorId, translatorAssignmentTime: project.translatorAssignmentTime, status: normalizeStatus(project.projectStatus) || 'pending_confirmation', translatorDeliveryProgress: project.translatorDeliveryProgress, preReviewQcProgress: project.preReviewQcProgress, review1Progress: project.review1Progress, review2Progress: project.review2Progress, postReviewQcProgress: project.postReviewQcProgress, layoutProgress: project.layoutProgress, consolidationProgress: project.consolidationProgress, networkFilePath: project.networkFilePath })
 const fetchProject = async () => { const response = await getProject(projectId); assignReactive(project, { ...project, ...response }) }
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  if (!certificateClient.value) return
+  const row = subOrders.value.find(item => item.id === change.id)
+  if (!row) return
+  if (dialogVisible.value) editedCertificate.receive(subOrderForm, change)
+  applyOrderCertificate(row, change)
+}))
 let subOrderRequest = 0
 const fetchSubOrders = async () => {
   const request = ++subOrderRequest
-  const response = await getSubOrdersByProject(projectId)
+  const response = await readCertificateRows(() => getSubOrdersByProject(projectId))
   if (request !== subOrderRequest) return
   subOrders.value = Array.isArray(response) ? response.sort((a, b) => (a.subOrderNo || '').localeCompare(b.subOrderNo || '')) : []
   inlineChanges.value = new Map()
@@ -441,7 +461,9 @@ watch(()=>subOrderForm.parentSubOrderId,()=>{
  for(const key of ['serviceContent','languagePair','customerDeadlineTime','customerRequirementProfessional','customerRequirementSpecial','remarks','fileTypeSecondary'])subOrderForm[key]=parent[key]||''
  subOrderForm.status=parent.status||parent.projectStatus||'pending_confirmation'
 })
+const editedCertificate = certificateDraft()
 const openEditDialog = (row) => {
+  editedCertificate.reset(row)
   resetSubOrderForm()
   dialogTitle.value = '编辑子订单'
   assignReactive(subOrderForm, {
@@ -451,7 +473,7 @@ const openEditDialog = (row) => {
   dialogVisible.value = true
 }
 const buildPayload = (source) => cleanPayload({ certificate:certificateClient.value ? source.certificate : undefined, serviceContent:source.serviceContent||null, customerRequirementProfessional:source.customerRequirementProfessional||null, customerRequirementSpecial:source.customerRequirementSpecial||null, parentSubOrderId: source.parentSubOrderId || null, parentProjectId: projectId, subProjectName: source.subProjectName || '', fileTypeSecondary: source.fileTypeSecondary || '', languagePair: source.languagePair || '', priority: source.priority || '', wordCountMatrix: source.wordCountMatrix, customerChargeItems: source.customerChargeItems || [], customerDeadlineTime: source.customerDeadlineTime || '', sentToClientTime: source.sentToClientTime || '', clientFeedback: source.clientFeedback || '', translatorId: source.translatorId || '', translatorAssignmentTime: source.translatorAssignmentTime || '', status: normalizeStatus(source.status) || 'pending_confirmation', translatorDeliveryProgress: source.translatorDeliveryProgress || '', preReviewQcProgress: source.preReviewQcProgress || '', review1Progress: source.review1Progress || '', review2Progress: source.review2Progress || '', postReviewQcProgress: source.postReviewQcProgress || '', layoutProgress: source.layoutProgress || '', consolidationProgress: source.consolidationProgress || '', networkFilePath: source.networkFilePath || '', remarks: source.remarks || '' })
-const handleSubmit = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { const payload = projectFinanceFields(buildPayload(subOrderForm),!!subOrderForm.id); let saved; if (dialogTitle.value === '小量新增') { saved = await createSubOrder({...payload,preserveOriginalFile:true}); ElMessage.success('子订单创建成功') } else { saved = await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (saved?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${saved.autoCreatedChildCount} 个子订单`); dialogVisible.value = false; if(saved?.id===parentSplitNotice.value?.parentSubOrderId)parentSplitNotice.value=null; await loadData();if(saved?.parentSplitNotice){
+const handleSubmit = async () => { if (!subOrderFormRef.value) return; const valid = await subOrderFormRef.value.validate().catch(() => false); if (!valid) return; try { const payload = projectFinanceFields(buildPayload(subOrderForm),!!subOrderForm.id); let saved; if (dialogTitle.value === '小量新增') { saved = await createSubOrder({...payload,preserveOriginalFile:true}); ElMessage.success('子订单创建成功') } else { editedCertificate.omitUnchanged(payload); saved = await updateSubOrder(subOrderForm.id, payload); ElMessage.success('子订单更新成功') } if (saved?.autoCreatedChildCount) ElMessage.success(`已按翻译方向自动生成 ${saved.autoCreatedChildCount} 个子订单`); dialogVisible.value = false; if(saved?.id===parentSplitNotice.value?.parentSubOrderId)parentSplitNotice.value=null; await loadData();if(saved?.parentSplitNotice){
   parentSplitNotice.value=saved.parentSplitNotice
   ElMessage.warning({message:parentSplitMessage(saved.parentSplitNotice),duration:10000,showClose:true})
   const parent=subOrders.value.find(row=>row.id===saved.parentSplitNotice.parentSubOrderId)

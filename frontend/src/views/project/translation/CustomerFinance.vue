@@ -169,20 +169,20 @@
             </template>
           </div>
           <FinanceAmountCell v-else-if="column.key==='totalPrice'" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
-          <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
+          <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" @retry-certificate="retryCertificate" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" /><TranslationOrderDetailPopover v-else-if="column.key==='orderNo'&&!row.fixedPricingFrom" :order="row" /><WordCountMatrixPopover v-else-if="column.key==='wordCount'" :bank-order="canSelectBankVariant && isCertificateClient(row) ? row : null" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
           <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
         </WordCountMatrixPopover>
           <div v-else-if="column.key==='languagePair'" class="finance-language-directions">
-            <span class="finance-direction-text" :title="row.languagePair">{{languageDirections(row.languagePair)[0]||'—'}}</span>
-            <template v-if="languageDirections(row.languagePair).length>1">
-              <small v-if="row.fixedPricingFrom" :title="row.languagePair">+{{languageDirections(row.languagePair).length-1}}</small>
+            <span class="finance-direction-text" :title="certificateDirection(row.languagePair,isCertificateClient(row))">{{languageDirections(certificateDirection(row.languagePair,isCertificateClient(row)))[0]||'—'}}</span>
+            <template v-if="languageDirections(certificateDirection(row.languagePair,isCertificateClient(row))).length>1">
+              <small v-if="row.fixedPricingFrom" :title="certificateDirection(row.languagePair,isCertificateClient(row))">+{{languageDirections(certificateDirection(row.languagePair,isCertificateClient(row))).length-1}}</small>
               <el-popover v-else title="翻译方向" trigger="click" placement="bottom-start" :width="320" :persistent="false" popper-class="finance-price-settings-popper">
-                <template #reference><el-button link type="primary" aria-label="查看全部翻译方向">+{{languageDirections(row.languagePair).length-1}}</el-button></template>
-                <ul class="finance-direction-details"><li v-for="(direction,index) in languageDirections(row.languagePair)" :key="index">{{direction}}</li></ul>
+                <template #reference><el-button link type="primary" aria-label="查看全部翻译方向">+{{languageDirections(certificateDirection(row.languagePair,isCertificateClient(row))).length-1}}</el-button></template>
+                <ul class="finance-direction-details"><li v-for="(direction,index) in languageDirections(certificateDirection(row.languagePair,isCertificateClient(row)))" :key="index">{{direction}}</li></ul>
               </el-popover>
             </template>
           </div>
-          <div v-else-if="column.key==='unitPrice'"><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{price.languagePair||row.languagePair||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value))||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
+          <div v-else-if="column.key==='unitPrice'"><div v-if="isCertificateClient(row)">文件类型二级：<OrderCertificateField v-if="row.certificateReadState" :row="row" disabled @retry="retryCertificate"/><template v-else>{{row.certificateCategory||'—'}}</template></div><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{certificateDirection(price.languagePair||row.languagePair,isCertificateClient(row))||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value))||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
           <FinancePageSplitHint v-if="column.key==='orderNo'" :row="row" />
           <div v-if="row.missingChildOrders?.[column.key]?.length" class="finance-missing-orders">
             <el-popover :title="`未填${column.label}的子订单`" trigger="click" placement="bottom-start" :width="260" :persistent="false">
@@ -394,12 +394,21 @@
             :matrix="localPaymentParent?.wordCountMatrix || editor.wordCountMatrix"
             :received-at="localPaymentParent?.customerReceptionTime" :manager-id="localPaymentParent?.clientManagerId" :revision="editor.prices" />
           <template v-if="!editor.priceAggregate && !editor.fixedPricingFrom">
-          <CustomerTranslationPriceEditor :section-prefix="regionPrefix" compact-actions hide-calculation-summary v-if="editor.pricingMode!=='fixed'" v-model="editor.prices"  :project-subtypes="editor.projectSubtypes||[]" :language-pair="editor.languagePair" :matrix="editor.wordCountMatrix" :disabled="saving" :reference-prices="referencePrices"><template #before-prices="{row}">
+          <el-form-item v-if="isCertificateClient(editor)" label="文件类型二级">
+            <span v-if="localTarget || projectFormTarget">{{ [editor.certificateCategory,editor.certificate?.variant].filter(Boolean).join(' · ') || '请在项目工作量区域选择' }}</span>
+            <template v-else>
+              <OrderCertificateField :row="editor" :disabled="!canWrite || saving" />
+              <small v-if="canWrite" class="finance-help">选择后立即保存到订单，自动匹配空白单价，保留已保存的金额。</small>
+            </template>
+          </el-form-item>
+          <CustomerTranslationPriceEditor :certificate-order="editor" :certificate-client="isCertificateClient(editor)" :section-prefix="regionPrefix" compact-actions hide-calculation-summary v-if="editor.pricingMode!=='fixed'" v-model="editor.prices"  :project-subtypes="editor.projectSubtypes||[]" :language-pair="editor.languagePair" :matrix="editor.wordCountMatrix" :disabled="saving" :reference-prices="referencePrices"><template #before-prices="{row}">
             <template v-for="quote in [certificateQuote(editor,row)]" :key="row.languagePair">
-              <el-form-item v-if="quote" label="证件翻译含税单价" class="finance-reference-item">
+              <el-form-item v-if="quote" label="客户含税单价" class="finance-reference-item">
                 <div class="finance-reference-content">
                   <strong>{{ quote.hint }}</strong>
-                  <el-button v-for="rule in quote.choices" :key="rule.key" :disabled="saving" plain type="primary"
+                  <span v-if="row.certificateAuto && row.amount != null">已自动匹配 {{ row.amount }} 元/{{ certificateUnit(row) }}</span>
+                  <span v-else-if="quote.choices.length > 1">请先在文件类型二级下方选择流水版本</span>
+                  <el-button v-for="rule in (quote.choices.length === 1 && !row.certificateAuto ? quote.choices : [])" :key="rule.key" :disabled="saving" plain type="primary"
                     @click="applyCertificateRate(row,rule)">采用{{ rule.variant }} {{ rule.amount }} 元/{{ certificateUnit(rule) }}</el-button>
                 </div>
               </el-form-item>
@@ -709,7 +718,11 @@ import OrderBillingPeriodDialog from '@/components/common/OrderBillingPeriodDial
 import {expectedOrderPrices,replaceMatchedReference,fillCustomerReferencePrice,customerPricesForDirections,hasCustomerRateConflict,preferredCustomerRates} from '@/utils/customerRateMatching'
 import SyncSameMonthPrices from '@/components/common/SyncSameMonthPrices.vue'
 import {basisLabel,calculateOrderPriceTree,resolveRateQuantity} from '@/utils/translationQuantityBasis'
-import {certificateQuote, certificateUnit, applyCertificateRate} from '@/utils/certificatePricing'
+import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
+import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows } from '@/utils/orderCertificateSync'
+import { syncStatementCertificates } from '@/utils/statementCertificates'
+import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
+import {certificateQuote, certificateUnit, applyCertificateRate, fillCertificatePrice, newCertificatePrices} from '@/utils/certificatePricing'
 import {newCustomerRate,ratePayload,referenceDraft,defaultRateMetric} from '@/utils/customerTranslationRates'
 
 const columns = [
@@ -747,6 +760,7 @@ const fixedColumns=ref((()=>{try{return JSON.parse(localStorage.getItem(fixedSto
 function toggleFixedColumn(key){fixedColumns.value=fixedColumns.value.includes(key)?fixedColumns.value.filter(value=>value!==key):[...fixedColumns.value,key];localStorage.setItem(fixedStorageKey,JSON.stringify(fixedColumns.value))}
 
 const statuses=getProjectStatusOptions('translation'),canWrite=hasPermission('projects:write'),canWriteClients=hasPermission('clients:write')
+const canSelectBankVariant = canWrite && hasPermission('project_files:read') && hasPermission('project_files:write')
 const emit=defineEmits(['saved','editor-closed','document-requirements-saved','special-payment-saved','statement-selection-change','statement-preview-change'])
 const props=defineProps({hideSpecialPayment:Boolean,clientId:{type:[String,Number],default:''},subClientId:String,clientIds:{type:Array,default:()=>[]},statementPreview:Function,readOnlyPreview:Boolean,editorOnly:Boolean,clientScope:Boolean,collapsible:Boolean,statementClientView:Boolean,hideStatementPreview:Boolean,periodNumber:Number,settlementScope:String,requireStatementForSelection:Boolean,previewMode:String,previewMonths:Array,initialMonth:String,managerQuery:{type:Object,default:()=>({})}})
 const statementTableRef=ref(),statementSelected=ref([]),projectPreview=ref(null),previewLoading=ref(false)
@@ -1128,6 +1142,50 @@ watch(advancedVisible,async visible=>{
 })
 onBeforeUnmount(()=>{customerChoicesSequence++;customerChoicesRequest?.abort()})
 let financeLoadTask,loadedSelectionQuery=null
+function certificateOrders(root) {
+  const orders = [root]
+  for (const order of orders) orders.push(...(order.children || []))
+  return orders
+}
+
+// 旧版主表需要按母订单补读分类。仅合并本次未读的行，保留表内草稿及其他窗口刚保存的分类。
+async function loadLegacyCertificates(root, signal) {
+  const requestSequence = sequence
+  const missing = certificateOrders(root).filter(row => !('certificateCategory' in row))
+  if (!missing.length || signal.aborted) return
+  for (const row of missing) row.certificateReadState = 'loading'
+  let detail
+  try {
+    detail = await getCustomerFinanceProject(root.id, {signal})
+  } catch {
+    // 补读失败不阻断主表，下方把未读行标记为可重试。
+  }
+  if (signal.aborted || requestSequence !== sequence || disposed) return
+  const sources = new Map(detail?.item?.id === root.id ? certificateOrders(detail.item).map(row => [row.id, row]) : [])
+  for (const row of missing) {
+    const source = sources.get(row.id)
+    if (source && ('certificateCategory' in source || 'certificate' in source)) {
+      if (!('certificateCategory' in row)) applyOrderCertificate(row, source)
+      if (detail.referencePrices?.certificateRates) row.certificateRates ??= detail.referencePrices.certificateRates
+    }
+    if ('certificateCategory' in row) delete row.certificateReadState
+    else row.certificateReadState = 'failed'
+  }
+}
+function retryCertificate(rootId) {
+  const root = rows.value.find(item => item.id === rootId)
+  if (!root || loading.value || disposed || editorLoading.value) return
+  const failed = certificateOrders(root).filter(row => row.certificateReadState === 'failed')
+  if (!failed.length) return
+  // 打开价格编辑器也会取消旧查询，关闭后仍可单独重试本组分类。
+  if (!controller || controller.signal.aborted) controller = new AbortController()
+  const { signal } = controller
+  const reset = () => {
+    for (const row of failed) if (row.certificateReadState === 'loading') row.certificateReadState = 'failed'
+  }
+  signal.addEventListener('abort', reset, { once:true })
+  return loadLegacyCertificates(root, signal).finally(() => signal.removeEventListener('abort', reset))
+}
 async function load(options={}){
   const task=loadRows(options)
   financeLoadTask=task
@@ -1141,11 +1199,26 @@ async function loadRows(options={}){
   try{
     const params=financeParams()
     const paginateChildren=(childOrdersExpanded.value||orderExpansionOverrides.value.size>0)&&!props.statementClientView&&filters.clientOrderCount!=='multiple'
-    const data=await getCustomerFinancePage({...params,paginate_children:paginateChildren,count_parent_orders:paginateChildren,
-      expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
-      order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
-      skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},{signal:controller.signal})
-    if(current===sequence){
+    const signal = controller.signal
+    const data = await readCertificateRows(async () => {
+      const result = await getCustomerFinancePage({...params,paginate_children:paginateChildren,count_parent_orders:paginateChildren,
+        expand_all_orders:paginateChildren?childOrdersExpanded.value:undefined,
+        order_expansion_ids:paginateChildren?[...orderExpansionOverrides.value]:undefined,
+        skip:(page.value-1)*listPageSize.value,limit:listPageSize.value},{signal})
+      for (const root of result.items || []) {
+        if (signal.aborted || current !== sequence) break
+        if (!isCertificateClient(root)) continue
+        const rates = result.certificateRatesByClient?.[root.clientId]
+        if (rates) for (const row of certificateOrders(root)) row.certificateRates = rates
+        if (!('certificateCategory' in root)) await loadLegacyCertificates(root, signal)
+      }
+      return result
+    })
+    if(current===sequence && !signal.aborted){
+      // 读取整页期间可能收到其他窗口刚保存的分类，优先使用已同步的值。
+      for (const root of data.items || []) if (isCertificateClient(root)) {
+        for (const row of certificateOrders(root)) if ('certificateCategory' in row) delete row.certificateReadState
+      }
       loadedSelectionQuery=JSON.parse(JSON.stringify(params))
       appliedBillingMonth.value=params.billing_month||''
       childPagination.value=data.paginationUnit==='child_orders'
@@ -1595,7 +1668,7 @@ const mergedAmountIssues = computed(() => {
         const direct = label && values[tax==='incl_tax'?'totalInclTax':'totalExclTax']!=null
         if (direct) continue
         const unitPrice = label ? values[tax==='incl_tax'?'unitPriceInclTax':'unitPriceExclTax'] : price.amount
-        const direction = price.languagePair ? `${price.languagePair}：` : ''
+        const direction = price.languagePair ? `${certificateDirection(price.languagePair,isCertificateClient(order))}：` : ''
         if (unitPrice==null) reasons.add(`${direction}缺少${label}单价`)
         if (price.quantity==null) reasons.add(`${direction}${price.quantityError || '缺少计费数量'}`)
       }
@@ -1740,7 +1813,7 @@ function reviewUnitPrice(row) {
     const unit = `${price.unitSize || 1} ${basisLabel(price.metric)}`
     const amount = taxPriceSummary(price.taxPrices,price.currency,unit,false,value=>formatFinanceUnitPrice(value)) ||
       (price.amount==null ? '待填写' : `${price.currency} ${formatFinanceUnitPrice(price.amount)} / ${unit}`)
-    return [price.languagePair,amount].filter(Boolean).join(' · ')
+    return [certificateDirection(price.languagePair,isCertificateClient(row)),amount].filter(Boolean).join(' · ')
   }).join('\n') || '—'
 }
 const reviewSnapshot = computed(() => documentConsistencySnapshot(reviewRows.value))
@@ -1935,6 +2008,26 @@ async function adoptReference(target, clientOnly = false){
   }catch(e){ElMessage.warning(e.message)}
 }
 let editorSequence=0,editorReadSequence=0
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  let projectId
+  for (const root of rows.value) {
+    if (!isCertificateClient(root) || (change.rootId && root.id !== change.rootId)) continue
+    const order = findFinanceOrder(root, change.id)?.order
+    applyOrderCertificate(order, change)
+    if (order) delete order.certificateReadState
+    if (order && root.certificateRates) projectId = root.id
+  }
+  if (editorVisible.value && isCertificateClient(editor.value) && editor.value.id === change.id) {
+    applyOrderCertificate(editor.value, change)
+    projectId = editor.value.rootId
+  }
+  if (projectId) refreshStatementStatus({detail:{projectId, preserveStatementPreview:true}})
+  const statement = projectPreview.value
+  if (statement) {
+    for (const preview of statement.settlement_previews || [statement]) syncStatementCertificates(preview, change)
+  }
+}))
+
 function findFinanceOrder(order, id, parent = null, index = -1){
   if(order.id === id) return {order, parent, index}
   const children = order.children || []
@@ -2328,11 +2421,18 @@ async function persistForForm(target,saved,parent=saved){
   notifyCustomerFinanceHistory(draft.clientId)
   pendingFormFinance.delete(target)
 }
-async function openForForm(target,parent=target,motherType){
+async function openForForm(target,parent=target,motherType,motherVariant){
+  const certificate = target===parent ? (motherType ? {category:motherType,variant:motherVariant} : null) : target.certificate
   if(target.id){
     if(await openEditor({id:target.id,rootId:parent.id||target.id})){
-      if(target===parent && motherType!==undefined)editor.value.certificateCategory=motherType
-      else if(target.certificate)editor.value.certificateCategory=target.certificate.category
+      if(isCertificateClient(parent) && (target===parent ? motherType!==undefined : target.certificate!==undefined)) {
+        const draft = editor.value
+        draft.certificate = certificate
+        draft.certificateCategory = certificate?.category
+        if (target.wordCountMatrix) draft.wordCountMatrix = target.wordCountMatrix
+        if (draft.prices.length) draft.prices.forEach(row => fillCertificatePrice(draft, row))
+        else draft.prices = newCertificatePrices(draft)
+      }
       documentParent.value=parent;projectFormTarget.value=target
     }
     return
@@ -2343,7 +2443,7 @@ async function openForForm(target,parent=target,motherType){
   const rootPayment=parent.id?await getCustomerFinanceProject(parent.id):null
   const charges=target.customerChargeItems||[],first=charges[0]
   const prices=charges.filter(row=>row.pricingMode==='metric').map(row=>({id:row.id,projectSubtype:row.projectSubtype||null,languagePair:row.languagePair||target.languagePair||parent.languagePair||'',amount:row.unitPriceExclTax??row.unitPriceInclTax,taxPrices:taxPriceForm(row),currency:row.currency||'CNY',metric:row.quantityBasis||row.metricType,unitSize:Number(row.unitSize||1)}))
-  editor.value={...documentDraft(parent),certificateCategory:target===parent?motherType:target.certificate?.category,clientShortName:parent.clientShortName,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',projectSubtypes:parseTranslationServiceContent(target.serviceContent||parent.serviceContent).selected,languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
+  editor.value={...documentDraft(parent),certificate,certificateCategory:certificate?.category,clientShortName:parent.clientShortName,paymentConfirmation:paymentConfirmationForm(rootPayment?.item.paymentConfirmation||parent.paymentConfirmation),paymentDraft:paymentDetailsForm(rootPayment?.payment?.payments||parent.paymentDraft||[]),paymentVersion:rootPayment?.payment?.version||parent.paymentVersion||'',id:target.id||'',rootId:parent.id||'',orderNo:target.orderNo||target.subOrderNo||'新增项目',projectName:target.sourceFileName||target.projectName||target.subProjectName||'',projectSubtypes:parseTranslationServiceContent(target.serviceContent||parent.serviceContent).selected,languagePair:target.languagePair||parent.languagePair||'',clientId:parent.clientId,wordCountMatrix:JSON.parse(JSON.stringify(target.wordCountMatrix||{})),children:[],pricingMode:first?.pricingMode||'metric',currency:first?.currency||'CNY',prices:prices.length?prices:[newCustomerRate(String(target.languagePair||parent.languagePair||'').split('；')[0]||'')],adjustedTotal:first?.totalExclTax==null?undefined:Number(first.totalExclTax),adjustedTotalInclTax:first?.totalInclTax==null?undefined:Number(first.totalInclTax),billingMonth:orderStatementMonth(target.orderNo||target.subOrderNo||parent.orderNo)||first?.billingMonth||null,explanation:first?.remarks||'',customerExplanation:pendingFormFinance.get(target)?.customerExplanation||'',billingTaxMode:pendingFormFinance.get(target)?.billingTaxMode||null}
   if(pendingFormFinance.has(target)){editor.value.prices=copySavedValue(pendingFormFinance.get(target).prices);editor.value.additionalFees=copySavedValue(pendingFormFinance.get(target).additionalFees||{})}
   const pendingDocuments=pendingFormFinance.get(target)?.documents||{}
   editor.value.clientName=parent.clientName
@@ -2410,10 +2510,14 @@ async function loadNewOrderCustomerSettings(target,parent){
     draft.certificateRates=rates.value?.certificateRates
     referencePrices.value=preferredCustomerRates(rates.value?.items,subRates.value?.items)
     if(!dirty&&draft.pricingMode!=='fixed'){
-      const inherited = !target.customerChargeItems?.length && !pendingFormFinance.has(target)
-        ? customerPricesForDirections(draft.languagePair,referencePrices.value,draft.wordCountMatrix) : []
-      if(inherited.length)draft.prices=inherited
-      else for(const price of draft.prices)fillCustomerReferencePrice(price,referencePrices.value,draft.wordCountMatrix)
+      const empty = !target.customerChargeItems?.length && !pendingFormFinance.has(target)
+      const matched = empty ? newCertificatePrices(draft) : []
+      const inherited = empty && !matched.length ? customerPricesForDirections(draft.languagePair,referencePrices.value,draft.wordCountMatrix) : []
+      if(matched.length)draft.prices=matched
+      else if(inherited.length)draft.prices=inherited
+      else for(const price of draft.prices) {
+        if (!fillCertificatePrice(draft,price)) fillCustomerReferencePrice(price,referencePrices.value,draft.wordCountMatrix)
+      }
     }
   }
   if(!dirty)original.value=editorSignature()

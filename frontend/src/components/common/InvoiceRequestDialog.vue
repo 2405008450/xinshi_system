@@ -129,6 +129,8 @@
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
 import InvoiceIssuerFields from './InvoiceIssuerFields.vue'
 import {issuerDraft,issuerPayload,issuersReady} from '@/utils/invoiceIssuerGroups'
+import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
+import { syncStatementCertificates } from '@/utils/statementCertificates'
 import {computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import api from '@/api'
@@ -152,6 +154,9 @@ const SpecialStatementInvoices=defineAsyncComponent(()=>import('./SpecialStateme
 const statementInvoice=ref(null)
 const partyChoices=reactive({})
 function selectParty(group,index){partyChoices[group.client_id]=index;for(const row of preview.value.projects)if(row.client_id===group.client_id)row.client_party=row.client_party_options[index]}
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  for (const doc of preview.value?.statements || []) syncStatementCertificates(doc.statement, change)
+}))
 const invoiceStatements=computed(()=>preview.value?.statements||request.value?.snapshot?.statements||[])
 const invoiceProject = ref()
 const invoiceGroup = ref()

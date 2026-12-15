@@ -231,6 +231,8 @@ import BatchDeleteToolbar from './BatchDeleteToolbar.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
+import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
+import { syncStatementCertificates } from '@/utils/statementCertificates'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import HistoricalStatementDisplay from './HistoricalStatementDisplay.vue'
 import StatementPendingNotice from './StatementPendingNotice.vue'
@@ -313,6 +315,12 @@ watch(()=>[props.clientId,props.projectId,props.subClientId,props.settlementScop
 function showHistoricalInMain(version){historicalBoards.value=appendHistoricalStatements(historicalBoards.value,version);generationVersionsVisible.value=false;void nextTick(()=>workspaceElement.value?.querySelector('.historical-statement-display')?.scrollIntoView({behavior:'smooth',block:'start'}))}
 const returnedBoardIds=ref([...props.visibleBoardIds])
 const documents=computed(()=>{if(returnedBoardIds.value.length)return (state.value?.documents||[]).filter(board=>returnedBoardIds.value.includes(board.id)&&board.status==='active').map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}}));const all=(state.value?.documents||[]).map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=outputMonths.value;return all.filter(board=>statementBoardMatchesMonths(board,months))})
+function syncCategories(data, change) {
+  for (const board of data?.documents || []) {
+    if (board.status !== 'void') syncStatementCertificates(board.statement, change)
+  }
+}
+onBeforeUnmount(onOrderCertificateSaved(change => syncCategories(state.value, change)))
 const hasSplitOrders=computed(()=>documents.value.some(board=>board.statement.rows.some(financePageSplit)))
 const coverage=reactive({items:[],pending:[]}),coverageLoading=ref(false),coverageError=ref(''),coverageRefresh=ref(0)
 watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.months),effectivePeriodNumber.value,props.subClientId,props.settlementScope,JSON.stringify(props.managerQuery),coverageRefresh.value],async(_,__,onCleanup)=>{
@@ -349,7 +357,28 @@ async function returnToCurrentBoard(ids){
   workspaceElement.value?.querySelector(`[data-statement-board="${boards[0].id}"]`)?.scrollIntoView({behavior:'smooth',block:'start'})
 }
 function onHistoricalVersionChanged(data){apply(data);window.dispatchEvent(new CustomEvent('translation-statements-changed'))}
-async function load(){const seq=++sequence;controller?.abort();controller=new AbortController();loading.value=true;error.value='';try{const data=await (props.clientId?getClientStatementWorkspace(props.clientId,mode.value,{signal:controller.signal,params:{settlement_scope:props.settlementScope}}):getStatementWorkspace(props.projectId,mode.value,{signal:controller.signal}));if(seq===sequence)apply(data)}catch(e){if(seq===sequence&&e.code!=='ERR_CANCELED')error.value=getLocalizedErrorMessage(e,'对账单加载失败')}finally{if(seq===sequence)loading.value=false}}
+async function load() {
+  const seq=++sequence
+  controller?.abort()
+  controller=new AbortController()
+  loading.value=true
+  error.value=''
+  const changes = new Map()
+  const stop = onOrderCertificateSaved(change => changes.set(change.id,change))
+  try {
+    const data = props.clientId
+      ? await getClientStatementWorkspace(props.clientId,mode.value,{signal:controller.signal,params:{settlement_scope:props.settlementScope}})
+      : await getStatementWorkspace(props.projectId,mode.value,{signal:controller.signal})
+    if (seq !== sequence) return
+    for (const change of changes.values()) syncCategories(data,change)
+    apply(data)
+  } catch(e) {
+    if(seq===sequence && e.code!=='ERR_CANCELED') error.value=getLocalizedErrorMessage(e,'对账单加载失败')
+  } finally {
+    stop()
+    if(seq===sequence) loading.value=false
+  }
+}
 async function reloadProjects(){if(props.projectReload&&await props.projectReload()===false)return;await load()}
 async function confirm(text,title='确认对账单修改'){try{await ElMessageBox.confirm(text,title,{type:'warning',confirmButtonText:'确认并记录',cancelButtonText:'取消'});return true}catch{return false}}
 async function mutate(action,data,text,confirmAction=()=>confirm(text)){if(saving.value||loading.value||!state.value)return false;const revision=state.value.revision;if(!await confirmAction()||disposed)return false;saving.value=true;error.value='';try{const result=await changeStatementWorkspace(state.value.client_id,{revision,action,data,confirmed:true},mode.value,props.settlementScope);if(!disposed){apply(result);window.dispatchEvent(new CustomEvent('translation-statements-changed'))}ElMessage.success('已保存并记录修改历史');return true}catch(e){if(e.code==='ERR_CANCELED'){if(action==='edit_customer_note'&&!disposed)await load();return false}error.value=getLocalizedErrorMessage(e,'对账单修改失败');return false}finally{saving.value=false}}

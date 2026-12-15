@@ -7,6 +7,17 @@ export const mentionSortOptions = [
   { value: 'customer_desc', label: '客户：倒序' },
 ]
 
+// 服务端已按筛选后的完整结果排序。仅合并相邻记录，跨页追加也从同一列表计算。
+export function groupConsecutiveMentions(items, combine = true) {
+  const groups = []
+  for (const item of items) {
+    const previous = groups.at(-1)
+    if (combine && item.key && previous?.[0].key === item.key) previous.push(item)
+    else groups.push([item])
+  }
+  return groups
+}
+
 export function latestMentionAt(session) {
   return (session.variants || [session]).reduce((latest, row) =>
     mentionStamp(row.latestMentionAt) > mentionStamp(latest) ? row.latestMentionAt : latest, null)

@@ -6,7 +6,9 @@
     <el-form-item v-if="certificateClient && !aggregated" label="文件类型二级">
       <CertificateField v-model="certificate" :disabled="disabled" />
     </el-form-item>
-    <DocumentWordCounter :certificate="certificateClient" @certificate="applyCertificate" v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
+    <DocumentWordCounter :certificate="certificateClient" :current-certificate="certificateClient ? certificate : null"
+      @bank-variant="variant => certificate = certificateSelection({...certificate,variant})"
+      @certificate="applyCertificate" v-if="!disabled && !aggregated" :current-matrix="matrix" @apply="applyFileCount" @file-name="applyFileName" />
     <div class="word-count-inline-scroll"><table><thead><tr><th>统计维度</th><th v-for="metric in WORD_COUNT_METRICS" :key="metric.key">{{ metric.label }}</th></tr></thead><tbody>
       <tr v-for="dimension in dimensions" :key="dimension.key">
         <th>
@@ -31,15 +33,20 @@ function applyFileName(name) {
   lastAutoName = name
   fileName.value = name
 }
-function applyFileCount({dimension, metric, value, documents}) {
+function applyFileCount({dimension, metric, value, documents, values}) {
   const next = normalizeWordCountMatrix(props.modelValue)
-  next[dimension] = applyFileWordCountValue(next[dimension], dimension, metric, value, documents)
+  if(values)Object.assign(next[dimension],values)
+  else next[dimension] = applyFileWordCountValue(next[dimension], dimension, metric, value, documents)
   emit('update:modelValue', next)
 }
 import CertificateField from './CertificateField.vue'
+import { certificateSelection } from '@/utils/translationCertificate'
 const certificate = defineModel('certificate', {type:Object})
-function applyCertificate(value) {
-  certificate.value = value
+let certificateSource
+function applyCertificate(value, sourceKey) {
+  const variant = sourceKey === certificateSource ? certificate.value?.variant : null
+  certificateSource = sourceKey
+  certificate.value = certificateSelection({ ...value, variant })
   const next = normalizeWordCountMatrix(props.modelValue)
   next.company.documents = value.documents
   emit('update:modelValue', next)

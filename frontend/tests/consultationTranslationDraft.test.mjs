@@ -2,6 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyTranslationDraft,temporaryTranslationNumber,draftToForm,formToDraft,consultationTranslationReady,translationDraftSignature,syncTranslationDraftForm} from '../src/utils/consultationTranslationDraft.js'
 import {pendingChildRows} from '../src/utils/translationChildSubmission.js'
+import {temporaryFolderChildCount} from '../src/utils/consultationTranslationDraft.js'
+import {translationFileNameError} from '../src/utils/translationFileName.js'
+
+test('确认建项时仅已提取的临时母子订单允许用根目录名',()=>{
+  const name='1. 原文', path='D:/1. 原文'
+  const files=['001.docx','002.docx']
+  const draft={mode:'folder',source_path:path,source_file_name:name,extracted:true,
+    folder_import:{root_path:path,entries:[{relative_path:name,files}]}}
+  const count=()=>temporaryFolderChildCount({translation_draft:draft,language_pair:'中文→英语'})
+  assert.equal(count(),2)
+  assert.equal(translationFileNameError(name,{allowMissingExtension:!!count()}),'')
+  files.pop()
+  assert.equal(count(),0)
+  draft.mode='single'
+  assert.ok(translationFileNameError(name,{allowMissingExtension:!!count()}))
+})
 
 test('临时母子订单提取模式往返保留，旧草稿默认完整提取',()=>{
   assert.equal(draftToForm({mode:'folder'}).fileExtractionMode,'full')

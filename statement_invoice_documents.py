@@ -12,7 +12,10 @@ class StatementInvoiceRef(BaseModel):
 
 def read_documents(db,refs,*,check_revision=True,workspace_rows=None):
     from customer_statement_workspace import workspace,display_data,statement_number,document_status
+    from copy import deepcopy
+    import statement_certificates
     result=[];seen=set();number_cache={}
+    live_payloads = {}
     for ref in refs:
         key=str(ref.board_id)
         if key in seen:raise HTTPException(422,'对账单不能重复选择')
@@ -21,7 +24,13 @@ def read_documents(db,refs,*,check_revision=True,workspace_rows=None):
         if row is None or check_revision and row.revision!=ref.revision:raise HTTPException(409,'对账单内容已更新，请重新加载开票需求')
         board=next((item for item in row.payload['boards'] if item['id']==key),None)
         if not board or board.get('settlement_scope')!='special' or board.get('status')=='void':raise HTTPException(422,'请选择有效的特殊结算对账单')
-        statement=display_data(row.payload,board)
+        payload = row.payload
+        if (board['fields'].get('client_short_name') or '').strip() == statement_certificates.CLIENT:
+            if ref.client_id not in live_payloads:
+                live_payloads[ref.client_id] = deepcopy(payload)
+                statement_certificates.refresh(db, ref.client_id, live_payloads[ref.client_id])
+            payload = live_payloads[ref.client_id]
+        statement=display_data(payload,board)
         if ref.client_id not in number_cache:number_cache[ref.client_id]=statement_number.numbers(db,ref.client_id) if statement_number.ready(db) else {}
         numbers=number_cache[ref.client_id]
         statement['statement_number']=numbers.get(key,'')

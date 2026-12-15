@@ -238,7 +238,7 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
     from datetime import datetime
     from uuid import UUID
     from fastapi import HTTPException
-    if sort not in ('time_desc', 'time_asc', 'customer_asc', 'customer_desc'):
+    if sort not in ('time_desc', 'time_asc', 'customer_asc', 'customer_desc', 'session_desc'):
         raise HTTPException(422, '无效的提及排序')
     table=history_query(db,user,keyword,project_type=project_type,project_status=project_status,project_id=project_id)
     ascending = sort == 'time_asc'
@@ -276,18 +276,26 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
         sender_uuid = sender_id if isinstance(sender_id, UUID) else UUID(str(sender_id))
         query = query.filter(table.c.sender_id.in_([str(sender_uuid), sender_uuid.hex]))
     total=query.count()
-    # 未读始终优先；仅在未读/已读分区内部改变客户与时间排序。
+    # 时间与客户排序保留未读优先。按会话时已读状态不能拆散同一会话。
     unread_order = case((table.c.unread, 1), else_=0)
     columns = [unread_order, table.c.stamp, table.c.kind, table.c.sequence_no]
     directions = [False, ascending, ascending, ascending]
     values_from = lambda row: [int(bool(row.unread)), row.stamp.isoformat(), row.kind, row.sequence_no]
-    if customer_sort:
+    if sort == 'session_desc':
+        # 先对所有符合筛选条件的提及取各会话的最新时间，再在外层分页。
+        latest = func.max(table.c.stamp).over(partition_by=(table.c.kind, table.c.project_id))
+        table = query.add_columns(latest.label('session_latest')).subquery()
+        query = db.query(table)
+        columns = [table.c.session_latest, table.c.kind, table.c.project_id, table.c.stamp, table.c.sequence_no]
+        directions = [False] * len(columns)
+        values_from = lambda row: [row.session_latest.isoformat(), row.kind, row.project_id, row.stamp.isoformat(), row.sequence_no]
+    elif customer_sort:
         columns = [unread_order, case((table.c.customer_name == '', 1), else_=0), table.c.customer_name, table.c.stamp, table.c.kind, table.c.sequence_no]
         directions = [False, True, sort == 'customer_asc', False, False, False]
         values_from = lambda row: [int(bool(row.unread)), int(not row.customer_name), row.customer_name, row.stamp.isoformat(), row.kind, row.sequence_no]
     if before is not None:
         token=str(before)
-        if token.isdecimal():query=query.filter(table.c.sequence_no<int(token))
+        if token.isdecimal() and sort != 'session_desc':query=query.filter(table.c.sequence_no<int(token))
         else:
             try:
                 decoded=json.loads(base64.urlsafe_b64decode(token[3:].encode()).decode())
@@ -295,7 +303,12 @@ def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=N
                 elif token.startswith('v3.') and decoded[0] == sort: values=decoded[1:]
                 else: raise ValueError()
                 if len(values) != len(columns): raise ValueError()
-                values[-3]=datetime.fromisoformat(values[-3]);values[-1]=int(values[-1])
+                if sort == 'session_desc':
+                    values[0] = datetime.fromisoformat(values[0])
+                    values[3] = datetime.fromisoformat(values[3])
+                else:
+                    values[-3] = datetime.fromisoformat(values[-3])
+                values[-1] = int(values[-1])
             except Exception as exc:raise HTTPException(422,'无效的提及分页游标') from exc
             query=query.filter(or_(*(and_(*[columns[j] == values[j] for j in range(i)], column > values[i] if directions[i] else column < values[i]) for i, column in enumerate(columns))))
     rows=query.order_by(*[column.asc() if asc else column.desc() for column, asc in zip(columns, directions)]).limit(limit+1).all()

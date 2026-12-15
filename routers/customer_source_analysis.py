@@ -14,6 +14,21 @@ router = APIRouter(tags=['customer-source-analysis'])
 Dimension = Literal['source', 'method', 'type', 'keyword', 'status', 'type_status', 'type_confirmed', 'source_confirmed']
 
 
+@router.get('/data-analysis/manager-deals', dependencies=[Depends(require_permission('consultations:read'))])
+def manager_deals(start: Optional[date] = None, end: Optional[date] = None, db: Session = Depends(get_db)):
+    return service.manager_summary(db, start, end)
+
+
+@router.get('/data-analysis/manager-deals/records', dependencies=[Depends(require_permission('consultations:read'))])
+def manager_deal_records(
+    manager_id: str = Query(..., max_length=36), project_type: Optional[str] = Query(None, max_length=100),
+    confirmed_only: bool = False, start: Optional[date] = None, end: Optional[date] = None,
+    page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db),
+):
+    return service.records(db, start=start, end=end, manager_id=manager_id, project_type=project_type,
+                           confirmed_only=confirmed_only, page=page, page_size=page_size)
+
+
 @router.get('/data-analysis/consultation-volume', dependencies=[Depends(require_permission('consultations:read'))])
 def consultation_volume(
     start: Optional[date] = None, end: Optional[date] = None,

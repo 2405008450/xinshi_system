@@ -100,7 +100,9 @@ import { createProjectLanguage, deleteProjectLanguage, getProjectLanguages } fro
 import { normalizeDirectionLanguage } from '@/utils/quickLanguageDirections'
 import { TRANSLATION_SERVICE_TASKS } from '@/utils/translationServiceContent'
 
+import { certificateEnglishDirection, isChineseEnglish } from '@/utils/translationCertificate'
 const props = defineProps({
+  certificateClient: Boolean,
   modelValue: { type: String, default: '' },
   placeholder: { type: String, default: '请选择一个或多个翻译方向' },
   showHint: { type: Boolean, default: true },
@@ -181,7 +183,13 @@ const filteredLanguagePairOptions = computed(() => {
   // 已选方向始终保留，包括历史目录项和当前搜索未命中的选项。
   const selected = parseLanguagePairs(props.modelValue).filter(value => !known.has(value))
     .map(value => ({label: value, value, shortLabel: ''}))
-  return [...selected, ...options]
+  const all = [...selected, ...options]
+  if (!props.certificateClient) return all
+  const active = parseLanguagePairs(props.modelValue).filter(isChineseEnglish)
+  const preferred = active.length ? active : [known.has(certificateEnglishDirection)
+    ? certificateEnglishDirection : all.find(item => isChineseEnglish(item.value))?.value]
+  return all.filter(item => !isChineseEnglish(item.value) || preferred.includes(item.value))
+    .map(item => isChineseEnglish(item.value) ? {...item, label:certificateEnglishDirection, shortLabel:''} : item)
 })
 
 const languageLabels = computed(() => new Set(languages.value.map(item => item.label)))

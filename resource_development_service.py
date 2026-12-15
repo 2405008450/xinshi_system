@@ -1,4 +1,6 @@
 """开拓记录保存、权限、查重、统计及日报来源。事务由 API 统一提交。"""
+import re
+
 from search_matching import keyword_ilike, keyword_or
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -654,10 +656,25 @@ def work_result(db, user, work_date, owner_id, *, delegate=None, name_lookup=Non
     return result
 
 
+def _report_source_id(owner_id, work_date):
+    return uuid5(NAMESPACE_URL, f"resource-development:{owner_id}:{work_date}")
+
+
+def _registration_summary(db, owner_id, work_date):
+    # 按已保存记录计登记数。两种微信渠道均已添加也只计一条，沿用原始跟进状态。
+    added = or_(Record.wechat_status == "已添加", Record.enterprise_status == "已添加")
+    registered, wechat_added = db.query(
+        func.count(Record.id), func.count(Record.id).filter(added)
+    ).filter_by(owner_id=owner_id, work_date=work_date).one()
+    if not registered:
+        return None
+    return f"开拓记录登记成功 {registered} 条，其中已添加微信或企微 {wechat_added} 条"
+
+
 def report_item(db, owner_id, work_date):
-    count, added = db.query(func.count(Record.id), func.count(Record.id).filter(or_(Record.wechat_status == "已添加", Record.enterprise_status == "已添加"))).filter_by(owner_id=owner_id, work_date=work_date).one()
+    summary = _registration_summary(db, owner_id, work_date)
     work = db.query(Work).filter_by(owner_id=owner_id, work_date=work_date).first()
-    if not count and not work:
+    if not summary and not work:
         return None
     completion = "未填写" if not work or work.completed is None else ("是" if work.completed else "否")
     from workflow_extension_models import DevelopmentWorkProjects
@@ -670,8 +687,29 @@ def report_item(db, owner_id, work_date):
     metadata = {"source":"resource_development", "work_date":work_date.isoformat(), "linked_projects":projects}
     if projects:
         metadata.update(order_no='\n'.join(p.get('order_no','') for p in projects),selected_project_name=names,client_name='\n'.join(p.get('client_short_name') or p.get('client_name','') for p in projects),report_types=[p['project_type'] for p in projects])
-    return dict(source_type="system_event",source_id=uuid5(NAMESPACE_URL,f"resource-development:{owner_id}:{work_date}"),task_type="资源开拓",task_name=(names or "资源开拓每日汇总")[:255],
-                progress_content=f"是否完成：{completion}\n完成情况说明：{work.explanation if work else ''}\n开拓记录 {count} 条，添加成功 {added} 条",result_content="",duration_minutes=work.duration_minutes if work else 0,display_metadata=metadata)
+    return dict(source_type="system_event",source_id=_report_source_id(owner_id, work_date),task_type="资源开拓",task_name=(names or "资源开拓每日汇总")[:255],
+                progress_content=f"是否完成：{completion}\n完成情况说明：{work.explanation if work else ''}\n{summary or '当日暂无开拓记录'}",result_content="",duration_minutes=work.duration_minutes if work else 0,display_metadata=metadata)
+
+
+def _editable_report(db, report):
+    from daily_report_mail_models import DailyReportMailDelivery
+    return report.status == 'draft' and not db.query(DailyReportMailDelivery.id).filter_by(
+        report_id=report.id, status='sent'
+    ).first()
+
+
+def update_legacy_report_preview(db, report, items):
+    """旧草稿只在预览中重算系统统计尾行，不改原说明或草稿版本。"""
+    for item in items:
+        if item['source_type'] != 'system_event' or (item['display_metadata'] or {}).get('source') != 'resource_development':
+            continue
+        if item['source_id'] != _report_source_id(report.user_id, report.report_date):
+            continue
+        prefix, separator, line = (item['progress_content'] or '').rpartition('\n')
+        if re.fullmatch(r'开拓记录 \d+ 条，添加成功 \d+ 条', line) and _editable_report(db, report):
+            summary = _registration_summary(db, report.user_id, report.report_date)
+            item['progress_content'] = prefix + separator + (summary or '当日暂无开拓记录')
+        return
 
 
 
@@ -684,10 +722,7 @@ def refresh_draft(db, owner_id, work_date, *, create_report=False):
     # 与云端草稿写入使用同一人员锁，避免覆盖并发保存的其他任务。
     db.query(AppUser.id).filter_by(id=owner_id).with_for_update().first()
     report = db.query(DailyReport).filter_by(user_id=owner_id, report_date=work_date).with_for_update().first()
-    if report and report.status != 'draft':
-        return False
-    from daily_report_mail_models import DailyReportMailDelivery
-    if report and db.query(DailyReportMailDelivery.id).filter_by(report_id=report.id, status='sent').first():
+    if report and not _editable_report(db, report):
         return False
     derived = report_item(db, owner_id, work_date)
     if not report:
@@ -698,7 +733,7 @@ def refresh_draft(db, owner_id, work_date, *, create_report=False):
                            generated_at=stamp,created_at=stamp,updated_at=stamp)
         db.add(report)
         db.flush()
-    source_id = uuid5(NAMESPACE_URL, f'resource-development:{owner_id}:{work_date}')
+    source_id = _report_source_id(owner_id, work_date)
     def matches(item):
         return item.source_type=='system_event' and item.source_id==source_id
     current = next((item for item in report.items if matches(item)), None)

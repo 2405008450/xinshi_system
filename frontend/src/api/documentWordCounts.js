@@ -1,3 +1,5 @@
+import {countFileBatches, countPathKey} from '../utils/translationFileCounts.js'
+import {folderCountableFile} from '../utils/folderExtraction.js'
 import api from './index'
 
 export function uploadDocumentCount(files, signal, options = {}) {
@@ -33,3 +35,30 @@ export async function waitForDocumentCount(id, signal, onProgress) {
 
 export const inspectSingleSharedSource = (path, signal, options) =>
   api.post('/document-word-count/single-path', { path, ...options }, { signal, timeout: 60000 })
+
+export const discoverWorkload = (path,signal) =>
+  api.post('/document-word-count/discover',{path,recursive:true},{signal,timeout:60000}).then(data=>data.files)
+
+// 重新统计只使用工作量接口，不调用文件导入或订单创建接口。
+export async function recountFiles(path, local, signal, options) {
+  const shared = !local
+  const inputs = shared ? await discoverWorkload(path,signal)
+    : local.filter(file=>folderCountableFile.test(file.name) && !file.name.startsWith('~$'))
+  if (!inputs.length) throw Error('没有可统计的文件，请核对原文路径')
+  const output = []
+  for (const batch of countFileBatches(inputs)) {
+    signal.throwIfAborted()
+    const task = shared ? await api.post('/document-word-count/paths',{
+      path,relative_paths:batch.map(item=>item.relative_path),...options,refresh:true,
+    },{signal,timeout:120000}) : await uploadDocumentCount(batch,signal,options)
+    const files = await waitForDocumentCount(task.job_id,signal)
+    signal.throwIfAborted()
+    const bySource = new Map(files.map(file=>[shared ? countPathKey(file.name) : file.file_index,file]))
+    batch.forEach((item,index)=>{
+      const file = bySource.get(shared ? countPathKey(item.relative_path) : index)
+      if (!file) throw Error('统计结果不完整，保留原工作量')
+      output.push({...file,name:shared?item.relative_path:item.webkitRelativePath||item.name})
+    })
+  }
+  return output
+}

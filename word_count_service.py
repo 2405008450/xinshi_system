@@ -350,6 +350,12 @@ def patch_word_count_matrix(
             db.query(TranslationSubOrder).filter_by(id=entity_id).with_for_update().first()
         if entity_type == 'suborder' and 'expected_path' in payload.model_fields_set and (entity.network_file_path or '').strip() != payload.expected_path:
             raise HTTPException(409, '子订单原文路径已变更，请重新提取')
+        if entity_type == 'project' and 'expected_path' in payload.model_fields_set and not change_certificate:
+            from models import ProjectFile
+            source = db.query(ProjectFile).filter_by(translation_project_id=entity.id).with_for_update().first()
+            path = (source.storage_path if source else None) or entity.network_file_path or ''
+            if path.strip() != payload.expected_path:
+                raise HTTPException(409, '母订单原文路径已变更，请重新提取')
         before = _metric_values(_entity_metric_rows(db,entity_type,entity_id))
         for cell in entity_changes:
             if 'expected_value' in cell.model_fields_set and before.get((cell.dimension, cell.metric_type)) != cell.expected_value:
@@ -375,9 +381,12 @@ def patch_word_count_matrix(
             if not client or client.client_short_name.strip() != '凯琛留学教育':
                 raise HTTPException(409, '该客户不适用证件分类')
             if entity_type == 'project':
+                from project_bank_variant import load_variants, save_variant
                 file = db.query(ProjectFile).filter_by(translation_project_id=project_id).with_for_update().first()
                 if not payload.certificate or (file and file.id != payload.project_file_id) or (not file and payload.project_file_id):
                     raise HTTPException(409, '项目文件已变更，请重新提取')
+                from translation_certificate_rates import legacy_project_category
+                previous = (file.file_type_secondary or None) if file else legacy_project_category(entity.file_type_secondary)
                 if not file:
                     from schemas import ProjectFileCreate
                     if not entity.network_file_path:
@@ -387,16 +396,22 @@ def patch_word_count_matrix(
                             file_name=entity.source_file_name or entity.project_name, uploaded_by=updated_by)
                     except ValueError as exc:
                         raise HTTPException(409, '请先核对母订单原文路径') from exc
-                    file = ProjectFile(**values.model_dump())
+                    file = ProjectFile(**values.model_dump(exclude={'bank_variant'}))
                     db.add(file)
                 if file.file_type not in (None, '', '证件类'):
                     raise HTTPException(409, '原文件一级类型不是证件类，请先核对')
-                if 'expected_category' in payload.model_fields_set and (file.file_type_secondary or None) != payload.expected_category:
+                if 'expected_category' in payload.model_fields_set and previous != payload.expected_category:
                     raise HTTPException(409, '文件类型二级已变更，请重新提取')
+                if 'expected_variant' in payload.model_fields_set:
+                    variant = load_variants(db, [project_id]).get(project_id) if previous == '银行流水' else None
+                    if variant != payload.expected_variant:
+                        raise HTTPException(409, '银行流水版本已变更，请刷新后重试')
                 if 'expected_path' in payload.model_fields_set and (file.storage_path or entity.network_file_path or '').strip() != payload.expected_path:
                     raise HTTPException(409, '原文路径已变更，请重新提取')
                 file.file_type = '证件类'
                 file.file_type_secondary = payload.certificate.category
+                if previous == '银行流水' or payload.certificate.variant:
+                    save_variant(db, project_id, payload.certificate.variant)
             else:
                 from translation_order_inheritance import TranslationOrderInheritance, prepare
                 record = db.get(TranslationOrderInheritance, entity_id)
@@ -406,6 +421,9 @@ def patch_word_count_matrix(
                 previous = (overrides.get('certificate') or {}).get('category')
                 if 'expected_category' in payload.model_fields_set and previous != payload.expected_category:
                     raise HTTPException(409, '文件类型二级已变更，请重新提取')
+                if ('expected_variant' in payload.model_fields_set
+                        and (overrides.get('certificate') or {}).get('variant') != payload.expected_variant):
+                    raise HTTPException(409, '银行流水版本已变更，请刷新后重试')
                 if payload.certificate:
                     overrides['certificate'] = payload.certificate.model_dump()
                 else:
@@ -437,7 +455,10 @@ def patch_word_count_matrix(
     except Exception:
         db.rollback()
         raise
-    return get_word_count_matrix(db, entity_type, entity_id, dispatch_id)
+    result = get_word_count_matrix(db, entity_type, entity_id, dispatch_id)
+    if change_certificate and entity_type == 'project':
+        result['project_file_id'] = file.id
+    return result
 
 
 def validate_matrix_regions(matrix):

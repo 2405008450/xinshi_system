@@ -1,12 +1,13 @@
 """客户来源只读统计；复用新咨询与客户的既有关联，不维护来源副本。"""
 from datetime import date, datetime, time, timedelta, timezone
 import json
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import case, distinct, func
 
 from chat_time import api_time
-from models import Client, Consultation
+from models import AppUser, Client, Consultation
 
 
 DIMENSION_FIELDS = {
@@ -142,12 +143,47 @@ def summary(db, granularity='day', client_id=None, start=None, end=None, dimensi
                 periods=[periods[key] for key in sorted(periods)], undated_count=undated)
 
 
-def records(db, client_id=None, start=None, end=None, source=None, page=1, page_size=20, dimension='source'):
+def manager_summary(db, start=None, end=None):
+    query = source_query(db, start=start, end=end)
+    kind = normalized_field('consultation_type')
+    name = func.coalesce(func.nullif(func.trim(AppUser.full_name), ''), AppUser.username, '未分配客户经理')
+    confirmed = func.sum(case((normalized_field('status') == 'success', 1), else_=0))
+    grouped = query.outerjoin(AppUser, Consultation.customer_service_id == AppUser.id).with_entities(
+        Consultation.customer_service_id, name, kind, func.count(Consultation.id), confirmed
+    ).group_by(Consultation.customer_service_id, name, kind).all()
+    managers = {}
+    for manager_id, label, project_type, count, won in grouped:
+        key = str(manager_id) if manager_id else 'unassigned'
+        item = managers.setdefault(key, dict(id=key, name=label, count=0, confirmed=0, types=[]))
+        item['count'] += count
+        item['confirmed'] += won
+        item['types'].append(dict(type=project_type, count=count, confirmed=won, rate=round(won * 100 / count, 2)))
+    for item in managers.values():
+        item['rate'] = round(item['confirmed'] * 100 / item['count'], 2)
+        item['types'].sort(key=lambda row: (-row['count'], row['type']))
+    return dict(managers=sorted(managers.values(), key=lambda row: (-row['confirmed'], -row['count'], row['id'])))
+
+
+def records(db, client_id=None, start=None, end=None, source=None, page=1, page_size=20, dimension='source',
+            manager_id=None, project_type=None, confirmed_only=False):
     query = source_query(db, client_id, start, end, source, dimension)
+    if manager_id is not None:
+        if manager_id == 'unassigned':
+            query = query.filter(Consultation.customer_service_id.is_(None))
+        else:
+            try:
+                manager_uuid = UUID(str(manager_id))
+            except ValueError:
+                raise HTTPException(422, '客户经理编号无效')
+            query = query.filter(Consultation.customer_service_id == manager_uuid)
+    if project_type is not None:
+        query = query.filter(normalized_field('consultation_type') == project_type)
+    if confirmed_only:
+        query = query.filter(normalized_field('status') == 'success')
     total = query.count()
     page = min(page, max(1, (total + page_size - 1) // page_size))
     rows = query.outerjoin(Client, Consultation.client_id == Client.id).with_entities(
-        Consultation.id, Consultation.consultation_code, Consultation.consultation_time,
+        Consultation.id, Consultation.consultation_code, Consultation.consultation_time, Consultation.project_name,
         source_expression().label('client_source'), Consultation.source_keyword,
         normalized_field('consultation_type').label('consultation_type'),
         normalized_field('status').label('status'), Consultation.consultation_description,

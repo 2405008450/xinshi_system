@@ -1,6 +1,8 @@
 <template>
   <div class="single-source-extraction">
     <el-button :loading="busy" :disabled="disabled || !path.trim()" @click="extract">提取文件名与工作量</el-button>
+    <el-button v-if="!folderImported && (result || Object.values(companyCounts || {}).some(value=>value!=null))"
+      :disabled="disabled || busy || !path.trim()" @click="recount">重新提取工作量</el-button>
     <span v-if="busy" role="status">{{ stage }}</span>
     <input ref="fileInput" type="file" hidden />
     <input ref="folderInput" type="file" webkitdirectory multiple hidden />
@@ -10,6 +12,11 @@
       </template>
     </el-alert>
     <EmbeddedImageReport :report="imageReport" />
+    <div v-if="result && certificate && currentCertificate?.category === '银行流水'">
+      银行流水版本
+      <BankVariantSelect :model-value="currentCertificate.variant" :disabled="disabled || busy"
+        style="width:200px;max-width:100%" @update:model-value="variant => emit('bank-variant', variant)" />
+    </div>
     <div v-if="result" class="single-source-counts">
       <span v-for="metric in metrics" :key="metric.key">
         {{ metric.label }} {{ result[metric.key]?.toLocaleString('zh-CN') ?? '—' }}
@@ -20,8 +27,10 @@
 
 <script setup>
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
+import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { inspectSingleSharedSource, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
+import {workloadTotals} from '@/utils/translationFileCounts'
+import { recountFiles, inspectSingleSharedSource, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
 import { getLocalizedErrorMessage, getRawErrorDetail } from '@/utils/errorMessages'
 import { normalizeFolderRootInput } from '@/utils/translationFolderPaths'
 import { translationFileExtension, translationFileNameError } from '@/utils/translationFileName'
@@ -31,6 +40,7 @@ const props = defineProps({
   path: { type: String, default: '' },
   extractionMode: { type: String, default: 'full' },
   certificate: Boolean,
+  currentCertificate: Object,
   countOptions: Object,
   folderTab: { type: String, default: '新增母子订单' },
   companyCounts: Object,
@@ -38,7 +48,7 @@ const props = defineProps({
   folderImported: Boolean,
   canApplyCounts: { type: Function, required: true },
 })
-const emit = defineEmits(['file-name', 'counts', 'image-report', 'certificate'])
+const emit = defineEmits(['file-name', 'counts', 'image-report', 'certificate', 'bank-variant'])
 const wrongFolder = '目录有多个文件或包含子文件夹，请到「新增母子订单」选项卡处理。'
 const pagesOnly = computed(() => props.extractionMode === 'pages_only')
 const requestOptions = computed(() => documentCountOptions(props.extractionMode, props.countOptions, props.certificate))
@@ -92,7 +102,7 @@ function verifyLocalSelection(handle, path) {
 }
 
 // 无文件系统句柄的浏览器只能读取本次选择，不能将旧的 File 当作再次授权。
-async function readInput(path, directory, signal) {
+async function readInput(path, directory, signal, all=false) {
   const input = directory ? folderInput.value : fileInput.value
   if (directory && !('webkitdirectory' in input)) throw new Error('当前浏览器不支持读取文件夹，请输入文件的完整路径。')
   const files = await new Promise(resolve => {
@@ -110,6 +120,7 @@ async function readInput(path, directory, signal) {
   if (!directory) verifyLocalSelection(files[0], path)
   else {
     verifyLocalSelection({ name: files[0].webkitRelativePath.split('/')[0] }, path)
+    if(all)return files
     if (files.some(file => file.webkitRelativePath.split('/').length !== 2)) throw new Error(wrongFolder)
   }
   const usable = files.filter(file => !ignoredFile.test(file.name))
@@ -151,6 +162,43 @@ async function readBrowserSource(path, signal) {
     if (!source) throw new Error('原文路径中没有可读取的文件')
   }
   return { name: source.name, file: await source.getFile() }
+}
+
+async function recount(){
+  if(busy.value || props.disabled)return
+  controller=new AbortController()
+  const {signal}=controller
+  const path=normalizedPath(props.path)
+  busy.value=true
+  stage.value='正在重新统计原文件…'
+  notice.value=''
+  try{
+    let local
+    if(!path.startsWith('\\\\')){
+      if(!folderCountableFile.test(path))local=await readInput(path,true,signal,true)
+      else if(window.xinshiDesktop?.inspectSingleTranslationSource){
+        const source=await window.xinshiDesktop.inspectSingleTranslationSource(path)
+        if(!source?.bytes)throw Error(source?.message || '未授权读取原文')
+        local=[new File([source.bytes],source.name)]
+      }else{
+        const source=await readBrowserSource(path,signal)
+        if(source)local=[source.file]
+      }
+      if(!local)return
+    }
+    const files=await recountFiles(path,local,signal,requestOptions.value)
+    if(signal.aborted)return
+    const values=workloadTotals(files,props.extractionMode)
+    if(pagesOnly.value && props.certificate && props.companyCounts?.documents!=null)delete values.documents
+    if(!props.canApplyCounts(values))throw Error('现有统计使用其他计量单位，请先调整')
+    lastAutoCounts={}
+    result.value=values
+    imageReport.value=files.length===1 ? files[0].embedded_images : null
+    emit('counts',values)
+    publish('已重新统计 '+files.length+' 个文件，仅更新我司工作量。','success')
+  }catch(error){
+    if(!signal.aborted && error.name!=='AbortError')publish(getLocalizedErrorMessage(error,error.message || '重新统计失败'),'error')
+  }finally{if(!signal.aborted)busy.value=false}
 }
 
 function extract() {
@@ -214,7 +262,7 @@ async function run(readSource) {
       const [file] = await waitForDocumentCount(jobId, signal)
       if (signal.aborted) return
       imageReport.value = file?.embedded_images
-      if (file?.status === 'counted' && file.certificate) emit('certificate', file.certificate)
+      if (file?.status === 'counted' && file.certificate) emit('certificate', file.certificate, JSON.stringify(['path', props.path, name]))
       values = folderExtractionValues(file, props.extractionMode)
       message = file?.message || file?.page_note
     }

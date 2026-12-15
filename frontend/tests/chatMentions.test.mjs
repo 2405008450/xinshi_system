@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { groupConsecutiveMentions } from '../src/utils/chatMentionSort.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
@@ -33,6 +34,32 @@ function harness() {
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
 const data = (items, more = false, total = items.length) => ({ items, total, hasMore: more, nextBefore: more ? items.at(-1).sequenceNo : null })
 const message = seq => ({ messageId: `m${seq}`, sequenceNo: seq })
+
+test('按会话跨页追加时同一会话只出现一次，切回按时间清空游标且保留发送人', async t => {
+  const h = harness()
+  t.after(h.stop)
+  const filters = { sort: 'session_desc', mentionKind: 'personal', senderNames: ['甲'] }
+  const row = (seq, key) => ({ ...message(seq), key })
+  h.filters.value = filters
+  h.mount()
+  h.requests[0].resolve({ ...data([row(9, 'a'), row(5, 'a')], true, 4), nextBefore: 'v3.page2' })
+  await settle()
+  const more = h.state.loadMore()
+  assert.equal(h.requests[1].params.sort, 'session_desc')
+  assert.equal(h.requests[1].params.before, 'v3.page2')
+  h.requests[1].resolve(data([row(1, 'a'), row(8, 'b')], false, 4))
+  await more
+  const groups = groupConsecutiveMentions(h.state.items.value)
+  assert.deepEqual(groups.map(group => group.map(item => item.sequenceNo)), [[9, 5, 1], [8]])
+  assert.equal(h.state.total.value, 4)
+  await h.change(h.filters, { ...filters, sort: 'time_desc' })
+  assert.equal(h.requests[2].params.before, null)
+  assert.equal(h.requests[2].params.sort, 'time_desc')
+  assert.equal(h.requests[2].params.sender_names, JSON.stringify(['甲']))
+  h.requests[2].resolve(data([row(9, 'a'), row(8, 'b'), row(5, 'a'), row(1, 'a')]))
+  await settle()
+  assert.deepEqual(groupConsecutiveMentions(h.state.items.value).map(group => group.length), [1, 1, 2])
+})
 
 for (const event of ['foreground', 'chat_mentions_refresh']) test(`${event} 取消挂起提及查询并补查，迟到旧结果不能覆盖新提及`,async()=>{
  const h=harness();h.mount()

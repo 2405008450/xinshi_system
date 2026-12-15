@@ -8,7 +8,7 @@ const source=readFileSync(new URL('../src/views/project/translation/CustomerFina
 test('已保存的母订单和子订单均调用同一个价格与付款编辑入口',async()=>{
   for(const child of [false,true]){
     const calls=[],parent={id:'root'},target=child?{id:'child'}:parent
-    const ctx={openEditor:async row=>calls.push(row),documentParent:ref(null),projectFormTarget:ref(null)}
+    const ctx={isCertificateClient:()=>false,openEditor:async row=>{calls.push(row);return true},documentParent:ref(null),projectFormTarget:ref(null)}
     vm.createContext(ctx)
     vm.runInContext(source.slice(source.indexOf('async function openForForm('),source.indexOf('async function saveLocalFinance()')),ctx)
     await ctx.openForForm(target,parent)

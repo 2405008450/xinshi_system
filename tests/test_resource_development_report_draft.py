@@ -2,9 +2,11 @@
 from datetime import date
 from uuid import uuid4
 from tests.test_chat_participant_access import environment
-from resource_development_service import save_work,refresh_draft
+from resource_development_models import DevelopmentRecord
+from resource_development_service import save_work, report_item
 from resource_development_schemas import WorkWrite
 from task_models import DailyReport,DailyReportItem
+from task_service import preview_daily_report
 from editor_drafts import EditorDraft
 
 DAY=date(2026,12,2)
@@ -12,6 +14,65 @@ DAY=date(2026,12,2)
 def work(user,revision=0,end='10:30'):
     return WorkWrite(work_date=DAY,owner_id=user.id,revision=revision,
                      periods=[dict(start='09:00',end=end)],deduction=10,completion_status='partial',explanation='继续联系人才')
+
+
+def registration(owner, day=DAY, **statuses):
+    return DevelopmentRecord(
+        greeting_no=uuid4().hex, platform_id=uuid4(), full_name='测试资源',
+        work_date=day, owner_id=owner.id, created_by=owner.id, updated_by=owner.id, **statuses,
+    )
+
+
+def test_registered_records_are_distinct_from_wechat_additions(environment):
+    db, (user, other, _) = environment
+    records = [registration(user) for _ in range(24)]
+    db.add_all([*records, registration(other, wechat_status='已添加'),
+                registration(user, date(2026, 12, 1), enterprise_status='已添加')])
+    db.commit()
+    assert report_item(db, user.id, DAY)['progress_content'].endswith(
+        '开拓记录登记成功 24 条，其中已添加微信或企微 0 条')
+
+    records[0].wechat_status = '已添加'
+    records[1].enterprise_status = '已添加'
+    records[2].wechat_status = records[2].enterprise_status = '已添加'
+    records[3].wechat_status = '一次请求'
+    records[3].contact_state = {'wechat': {'status': '已添加'}}
+    db.commit()
+    save_work(db, user, work(user))
+    db.commit()
+    expected = '开拓记录登记成功 24 条，其中已添加微信或企微 3 条'
+    assert db.query(DailyReport).one().items[0].progress_content.endswith(expected)
+    cloud = db.get(EditorDraft, (user.id, 'work-report', str(DAY)))
+    assert cloud.payload['items'][0]['progress_content'].endswith(expected)
+
+
+def test_old_summary_is_updated_only_in_editable_preview(environment):
+    from daily_report_mail_models import DailyReportMailDelivery
+    db, (user, _, _) = environment
+    db.add(registration(user, wechat_status='已添加'))
+    db.flush()
+    save_work(db, user, work(user))
+    report = db.query(DailyReport).one()
+    original = '是否完成：部分完成\n完成情况说明：保留原说明\n开拓记录 1 条，添加成功 0 条'
+    system = report.items[0]
+    system.progress_content = original
+    report.items.append(DailyReportItem(id=uuid4(), source_type='manual', task_type='非项目工作',
+                                        task_name='手填任务', progress_content=original, sort_order=1))
+    db.commit()
+
+    items = preview_daily_report(db, user, DAY)['items']
+    assert items[0]['progress_content'] == (
+        '是否完成：部分完成\n完成情况说明：保留原说明\n开拓记录登记成功 1 条，其中已添加微信或企微 1 条')
+    assert items[1]['progress_content'] == system.progress_content == original
+    assert not db.dirty
+
+    report.status = 'finalized'
+    db.commit()
+    assert preview_daily_report(db, user, DAY)['items'][0]['progress_content'] == original
+    report.status = 'draft'
+    db.add(DailyReportMailDelivery(id=uuid4(), report_id=report.id, status='sent'))
+    db.commit()
+    assert preview_daily_report(db, user, DAY)['items'][0]['progress_content'] == original
 
 
 def test_first_save_creates_draft_and_cloud_without_confirming(environment):
@@ -26,6 +87,7 @@ def test_first_save_creates_draft_and_cloud_without_confirming(environment):
     assert saved.report_draft_synced and report.status=='draft' and report.finalized_at is None
     assert len(report.items)==1 and report.items[0].duration_minutes==80
     assert '是否完成：部分完成\n完成情况说明：继续联系人才' in report.items[0].progress_content
+    assert report.items[0].progress_content.endswith('当日暂无开拓记录')
     assert cloud.payload['report_date']==str(DAY)
     assert cloud.payload['items'][0]['duration_minutes']==80
     assert cloud.payload['_resourceDevelopmentBaseRevision']==0

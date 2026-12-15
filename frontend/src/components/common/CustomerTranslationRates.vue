@@ -10,19 +10,40 @@
         <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" />
         <AppForm v-if="ready" ref="form" :model="draft" :disabled="!canWrite||saving||loading" label-position="top">
           <section v-if="draft.catalog" class="certificate-prices" data-dialog-field-search-label="证件翻译单价">
-            <strong>证件翻译单价 · 人民币含税</strong>
-            <p>{{ draft.catalog.directions.join('、') }}</p>
-            <p>三个方向同价，按我司原文统计。字指字符数（不计空格）。银行流水需在订单中选择版本。修改后供订单选用，已保存金额保持不变。</p>
-            <div v-for="(rule,index) in draft.catalog.items" :key="rule.key" class="certificate-rule">
-              <el-form-item :label="rule.category + (rule.variant ? ' · ' + rule.variant : '')"
-                :prop="'catalog.items.'+index+'.amount'" :rules="canWrite?[{required:true,message:'请填写含税单价',trigger:'change'}]:[]">
-                <el-input-number v-if="canWrite" v-model="rule.amount" :aria-label="rule.key+'含税单价'" :min="0" :precision="4" :controls="false" />
-                <ReadonlyField v-else source="auto" :model-value="rule.amount" />
-                <span>元/{{ certificateUnit(rule) }}</span>
-              </el-form-item>
-            </div>
+            <strong>证件翻译单价及 NAATI盖章单价 · 人民币（CNY）含税</strong>
+            <p class="certificate-directions">
+              <b>翻译方向</b>
+              <span v-for="value in draft.catalog.directions" :key="value">{{ certificateDirection(value,true) }}</span>
+            </p>
+            <p>三个方向同价。财务主表按下列条件自动匹配单价。银行流水需手动选择版本，字数分档按我司原文字符数（不计空格）判断。</p>
+            <table class="certificate-table" aria-label="证件翻译及 NAATI盖章含税单价">
+              <thead><tr>
+                <th scope="col">项目子类型</th>
+                <th scope="col">文件类型二级</th>
+                <th scope="col">统计口径（我司原文）</th>
+                <th scope="col">含税单价（CNY）</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="(rule,index) in draft.catalog.items" :key="rule.key" class="certificate-rule">
+                  <td data-label="项目子类型">{{ rule.projectSubtype || '翻译' }}</td>
+                  <td data-label="文件类型二级">
+                    <span>{{ rule.category || '不限' }}<span v-if="rule.variant" class="certificate-variant"> · {{ rule.variant }}</span></span>
+                  </td>
+                  <td data-label="统计口径（我司原文）">{{ metricName(rule.metric.replace(/^company_/,'')) }}</td>
+                  <td data-label="含税单价（CNY）">
+                    <el-form-item :data-dialog-field-search-label="rule.key+'含税单价'"
+                      :data-dialog-field-search-aliases="[rule.projectSubtype,rule.category,rule.variant,rule.currency].filter(Boolean).join('、')"
+                      :prop="'catalog.items.'+index+'.amount'" :rules="canWrite?[{required:true,message:'请填写含税单价',trigger:'change'}]:[]">
+                      <el-input-number v-if="canWrite" v-model="rule.amount" :aria-label="rule.key+'含税单价'" :min="0" :precision="4" :controls="false" />
+                      <ReadonlyField v-else source="auto" :aria-label="rule.key+'含税单价'" :model-value="rule.amount" />
+                      <span>元/{{ certificateUnit(rule) }}</span>
+                    </el-form-item>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </section>
-          <CustomerTranslationPriceEditor v-model="draft.prices" reference-mode :readonly="!canWrite" :disabled="saving" />
+          <CustomerTranslationPriceEditor :certificate-client="!!draft.catalog" v-model="draft.prices" reference-mode :readonly="!canWrite" :disabled="saving" />
         </AppForm>
         <el-collapse v-model="expandedSections">
           <el-collapse-item :title="historyTotal === null ? '参考价修改记录' : `参考价修改记录（${historyTotal}）`" name="history">
@@ -36,7 +57,7 @@
                   <div v-for="[label,items] in [['变更前',event.before],['变更后',event.after]]" :key="label">
                     <strong>{{ label }}</strong>
                     <p v-if="!items?.length">暂无单价</p>
-                    <p v-for="(item,index) in items" :key="item.id||index">{{item.languagePair}} · {{historyPrice(item)}} · {{basisLabel(item.metric)}}</p>
+                    <p v-for="(item,index) in items" :key="item.id||index">{{certificateDirection(item.languagePair,!!draft.catalog)}} · {{historyPrice(item)}} · {{basisLabel(item.metric)}}</p>
                   </div>
                 </el-collapse-item>
               </el-collapse>
@@ -59,12 +80,13 @@ const listPageSize = ref(10)
 import {taxPriceForm,taxPriceSummary} from '@/utils/taxPrices'
 import {ref,watch,onBeforeUnmount,onMounted} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
+import { certificateDirection } from '@/utils/translationCertificate'
 import CustomerTranslationPriceEditor from './CustomerTranslationPriceEditor.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import {getCustomerTranslationRates,saveCustomerTranslationRates,getCustomerTranslationRateHistory} from '@/api/translationCustomerFinance'
 import {ratePayload,newCustomerRate} from '@/utils/customerTranslationRates'
-import {basisLabel} from '@/utils/translationQuantityBasis'
+import {basisLabel,metricName} from '@/utils/translationQuantityBasis'
 import {formatBusinessDateTime as formatTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {connectInvoiceParties,notifyInvoiceParties,invoicePartiesEvent} from '@/api/invoiceParties'
@@ -83,7 +105,7 @@ function apply(data){
   version=data.version;ready.value=data.ready;draft.value.prices=data.items.map(row=>({...newCustomerRate(row.languagePair),...row,taxPrices:taxPriceForm(row.taxPrices),amount:Number(row.amount),unitSize:Number(row.unitSize)}));original=signature()}
 function applyHistory(data){history.value=data.items||[];historyTotal.value=data.total??history.value.length}
 const historyActions = {
-  certificate_entry: '证件翻译含税单价调整',
+  certificate_entry: '证件翻译及 NAATI盖章含税单价调整',
   manual_entry: '人工登记',
   manual_project_sync: '从项目人工同步参考价',
   automatic_project_sync: '项目单价自动同步客户资料',
@@ -195,13 +217,26 @@ onMounted(()=>{
 })
 </script>
 <style scoped>
-.certificate-prices{margin-bottom:18px;border-bottom:1px solid var(--el-border-color);padding-bottom:12px}
-.certificate-prices p{font-size:13px;line-height:1.6;color:var(--el-text-color-regular)}
-.certificate-rule :deep(.el-form-item){display:grid;grid-template-columns: minmax(150px,1fr) 1fr;align-items:center;margin-bottom:14px}
-.certificate-rule :deep(.el-form-item__label){margin:0}
-.certificate-rule :deep(.el-form-item__content){gap:8px}
-.certificate-rule :deep(.el-input-number),.certificate-rule :deep(.readonly-field){max-width:130px}
-@media(max-width:600px){.certificate-rule :deep(.el-form-item){display:block}}
+:global(.el-dialog.draggable-form-dialog.customer-reference-dialog:not(.has-window-geometry)){max-width:calc(100vw - 32px)}
+:global(.customer-reference-dialog .el-collapse-item__header){box-sizing:border-box}
+.certificate-prices{margin-bottom:20px;container-type:inline-size}
+.certificate-prices p{margin:6px 0;font-size:13px;line-height:1.6;color:var(--el-text-color-regular)}
+.certificate-directions{display:flex;flex-wrap:wrap;gap:2px 16px}
+.certificate-table{width:100%;border-collapse:collapse;margin-top:12px;text-align:left;font-size:14px}
+.certificate-table th,.certificate-table td{padding:8px 10px;border-bottom:1px solid var(--el-border-color-light)}
+.certificate-table th{background:var(--el-fill-color-light);font-weight:600}
+.certificate-variant{color:var(--el-text-color-regular)}
+.certificate-rule :deep(.el-form-item){margin:0}
+.certificate-rule :deep(.el-form-item__content){gap:4px 8px}
+.certificate-rule :deep(.el-form-item__error){position:static;flex-basis:100%}
+.certificate-rule :deep(.el-input-number),.certificate-rule :deep(.field-readonly){max-width:130px}
+@container (max-width: 720px){
+  .certificate-table,.certificate-table tbody{display:block}
+  .certificate-table thead{display:none}
+  .certificate-rule{display:grid;gap:6px;padding:12px 0;border-bottom:1px solid var(--el-border-color-light)}
+  .certificate-rule td{display:grid;grid-template-columns:minmax(82px,30%) minmax(0,1fr);gap:8px;align-items:center;padding:0;border:0}
+  .certificate-rule td::before{content:attr(data-label);font-size:12px;color:var(--el-text-color-regular)}
+}
 </style>
 <style scoped>
 .reference-rate-history { min-height: 36px; }

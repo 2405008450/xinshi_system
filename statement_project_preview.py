@@ -31,13 +31,17 @@ def build(db,client_id,month,order_ids,mode='children',*,special=False,group_dir
     from statement_pending_tasks import pending as is_pending
     saved=workspace(db,client_id)
     if saved:
+        from copy import deepcopy
+        import statement_certificates
         pending_rows={}
-        for task in saved.payload.get('tasks',{}).values():
-            if is_pending(task) and task['month']==month:
-                for line in task['rows']:
-                    entry={**line,'billing_month':month,'_row_id':line['line_id']}
-                    lines[line['line_id']]=entry
-                    pending_rows.setdefault(line['root_id'],[]).append(entry)
+        waiting = {key:deepcopy(task) for key,task in saved.payload.get('tasks',{}).items()
+                   if is_pending(task) and task['month']==month}
+        statement_certificates.refresh(db,client_id,dict(boards=[],tasks=waiting))
+        for task in waiting.values():
+            for line in task['rows']:
+                entry={**line,'billing_month':month,'_row_id':line['line_id']}
+                lines[line['line_id']]=entry
+                pending_rows.setdefault(line['root_id'],[]).append(entry)
         for root_id, entries in pending_rows.items():
             if root := saved.payload.get('roots',{}).get(root_id):
                 restore_direction_metadata(root, entries)

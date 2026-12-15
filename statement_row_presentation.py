@@ -45,3 +45,29 @@ def project_name_text(row):
     if split.get('role') in ('source', 'child'):
         return f"{row['project_name']}\n{row['order_no']} · {split['label']}"
     return row['project_name']
+
+
+def student_spans(rows, key):
+    # 不跨过空值或不同的日期调整事由，避免覆盖说明。
+    start = 0
+    previous = None
+    for index, row in enumerate(rows):
+        value = (row.get(key) or '').strip()
+        current = (value, row.get('received_date_reason') or '' if key == 'received_date' else '')
+        if value and current == previous:
+            continue
+        if index - start > 1:
+            yield start, index - 1
+        start, previous = index, current
+    if len(rows) - start > 1:
+        yield start, len(rows) - 1
+
+
+def student_widths(rows, keys, widths):
+    from unicodedata import east_asian_width
+    def length(row):
+        return sum(2 if east_asian_width(c) in 'WFA' else 1 for c in (row.get('language_pair') or ''))
+    longest = max(map(length, rows), default=0)
+    sizes = {'unit_price':20, 'subtotal':22*2/3, 'remarks':34*2/3,
+             'language_pair':max(20, min(46, longest + 3))}
+    return [sizes.get(key, width) for key, width in zip(keys, widths, strict=True)]

@@ -40,6 +40,8 @@ import {useDialogFieldSearch} from '@/composables/useDialogFieldSearch'
 import AppForm from './AppForm.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
+import { onOrderCertificateSaved } from '@/utils/orderCertificateSync'
+import { syncStatementCertificates } from '@/utils/statementCertificates'
 import CustomerStatementPaper from './CustomerStatementPaper.vue'
 import InvoiceRequestDialog from './InvoiceRequestDialog.vue'
 import BusinessInvoiceRequestDialog from './BusinessInvoiceRequestDialog.vue'
@@ -52,6 +54,10 @@ const emit=defineEmits(['close','saved'])
 const canWrite=computed(()=>!props.readOnly&&(hasPermission('projects:write')||hasPermission('finance:write')||hasPermission('clients:write'))),filters=reactive({months:props.initialMonth?[props.initialMonth]:[],required:'all'})
 useFilterSession("components/common/SpecialStatementInvoices.vue", { filters })
 
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  if (props.module !== 'translation') return
+  for (const row of items.value) syncStatementCertificates(row.statement, change)
+}))
 const items=ref([]),selected=ref([]),loading=ref(false),saving=ref(false),error=ref(''),requestVisible=ref(false),editVisible=ref(false),editing=ref(null)
 const originals=ref([]),originalLoading=ref(false);let originalLoaded=false
 async function loadOriginal(names){if(!names.length||originalLoaded||originalLoading.value)return;originalLoading.value=true;try{const data=await api.get(props.module==='translation'?`/translation-statement-workspaces/${editing.value.client_id}/special-invoice-originals/${editing.value.board_id}`:`/interpretation-customer-finance/statement-workspace/project/${editing.value.project_id}/special-invoice-originals/${editing.value.board_id}` ,{params:{module:props.module}});originals.value=data.items||[];originalLoaded=true}catch(e){error.value=getLocalizedErrorMessage(e,'原发票加载失败')}finally{originalLoading.value=false}}

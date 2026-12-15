@@ -6,11 +6,13 @@ def test_service_filter_matches_multiselect_and_legacy_values_without_prefix_fal
     import crud
     from models import TranslationProject
     db, _ = environment
-    values=['翻译','翻译+CAD排版','校对；盖章','其他排版：翻译+CAD排版','机器翻译','CAD排版','翻译；其他排版：A+B','A_%','ABCD']
+    values=['翻译','翻译+CAD排版','校对；盖章','其他排版：翻译+CAD排版','机器翻译','CAD排版','翻译；其他排版：A+B','A_%','ABCD','NAATI翻译；NAATI盖章']
     rows=[TranslationProject(id=uuid4(),order_no=f'TP-SERVICE-{index}',project_name='服务筛选',service_content=value) for index,value in enumerate(values)]
     db.add_all(rows);db.commit()
     def query(selected):
         return crud._apply_translation_project_filters(db.query(TranslationProject),field_filters={'service_content':{'op':'in','value':selected}})
+    assert {row.service_content for row in query(['NAATI盖章'])} == {'NAATI翻译；NAATI盖章'}
+    assert {row.service_content for row in query(['盖章'])} == {'校对；盖章'}
     assert {row.service_content for row in query(['翻译'])}=={'翻译','翻译+CAD排版','翻译；其他排版：A+B'}
     assert {row.service_content for row in query(['CAD排版'])}=={'翻译+CAD排版','CAD排版'}
     assert {row.service_content for row in query(['校对','盖章'])}=={'校对；盖章'}

@@ -222,6 +222,8 @@
 </template>
 
 <script setup>
+import { notifyOrderCertificateSaved, onOrderCertificateSaved } from '@/utils/orderCertificateSync'
+import { certificateSelection } from '@/utils/translationCertificate'
 import SourceFilePicker from './SourceFilePicker.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -298,6 +300,7 @@ const createEmptyPathGroup = () => ({
   translation_domain_level2: '',
   file_type: '',
   file_type_secondary: '',
+  bank_variant: null,
   file_format: '',
   file_attribute_level1: '',
   file_attribute_level2: '',
@@ -321,16 +324,44 @@ let sourceNameRequestId = 0
 const pathGroupFormRef = ref(null)
 const expandedSections = ref(['classification', 'paths'])
 const pathGroupForm = reactive(createEmptyPathGroup())
+let savedCategory = ''
+let savedVariant = null
+onBeforeUnmount(onOrderCertificateSaved(change => {
+  if (!props.contactFileTypeDefault || props.projectId !== change.id || fileSaving.value) return
+  const variant = change.certificate?.variant || null
+  if ((pathGroupForm.file_type_secondary || '') === savedCategory && (pathGroupForm.bank_variant || null) === savedVariant) {
+    if (change.certificateCategory) pathGroupForm.file_type = props.contactFileTypeDefault
+    pathGroupForm.file_type_secondary = change.certificateCategory || ''
+    pathGroupForm.bank_variant = variant
+  }
+  if (change.projectFileId) pathGroupForm.id = change.projectFileId
+  savedCategory = change.certificateCategory || ''
+  savedVariant = variant
+}))
+function publishCategory(projectId, file) {
+  if (!props.contactFileTypeDefault || !projectId) return
+  savedCategory = file?.file_type === props.contactFileTypeDefault ? file.file_type_secondary || '' : ''
+  const certificate = certificateSelection({ category: savedCategory, variant: file?.bank_variant })
+  savedVariant = certificate?.variant || null
+  notifyOrderCertificateSaved({id:projectId, rootId:projectId, projectFileId:file?.id || null, certificateCategory:savedCategory, certificate})
+}
 // 使用同一份路径组。仅展示默认值时不写入草稿，切换客户不会带走未经确认的默认分类。
 const fileTypes = computed({
-  get: () => ({ first: pathGroupForm.file_type || props.contactFileTypeDefault, second: pathGroupForm.file_type_secondary || '' }),
-  set: ({ first, second }) => {
+  get: () => ({
+    first: pathGroupForm.file_type || props.contactFileTypeDefault,
+    second: pathGroupForm.file_type_secondary || '',
+    variant: pathGroupForm.bank_variant || null,
+  }),
+  set: ({ first, second, variant }) => {
     pathGroupForm.file_type = first
     pathGroupForm.file_type_secondary = second
+    pathGroupForm.bank_variant = first === '证件类' && second === '银行流水' ? variant || null : null
   }
 })
 function getPathGroupSnapshot() {
-  return { ...pathGroupForm, file_type: fileTypes.value.first }
+  const { first, second, variant } = fileTypes.value
+  return { ...pathGroupForm, file_type: first,
+    bank_variant: props.contactFileTypeDefault && first === '证件类' && second === '银行流水' ? variant : null }
 }
 const pathGroupRules = {
   storage_path: [{ validator: validateStoragePath, trigger: 'blur' }]
@@ -420,6 +451,8 @@ function resetPathGroup() {
   fileRequestId += 1
   fileLoadRequest = null
   loadedProjectId = null
+  savedCategory = ''
+  savedVariant = null
   fileLoading.value = false
   fileLoadError.value = ''
   assignPathGroup()
@@ -442,6 +475,8 @@ async function loadFiles() {
       if (requestId !== fileRequestId || projectId !== props.projectId) return
       const source=Array.isArray(response) && response.length ? response[0] : {}
       assignPathGroup({...source,storage_path:source.storage_path||props.sourcePath||''})
+      savedCategory = source.file_type_secondary || ''
+      savedVariant = source.bank_variant || null
       loadedProjectId = projectId
     } catch (error) {
       if (requestId !== fileRequestId || projectId !== props.projectId) return
@@ -524,6 +559,7 @@ async function savePathGroup(options = {}) {
           uploaded_by: localStorage.getItem('user_id') || null
         })
     assignPathGroup(savedFile)
+    publishCategory(targetProjectId, savedFile)
     if (savedFile?.project_status) emit('status-change', savedFile.project_status)
     if (!options.silent) {
       ElMessage.success(`路径组保存成功${getStatusMessage(savedFile, payload)}`)
@@ -543,6 +579,7 @@ async function handlePathGroupDelete() {
     await ElMessageBox.confirm('确认清空该项目的整组文件路径吗？', '提示', { type: 'warning' })
     await deleteProjectFile(pathGroupForm.id)
     resetPathGroup()
+    publishCategory(props.projectId, null)
     ElMessage.success('路径组已清空')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {

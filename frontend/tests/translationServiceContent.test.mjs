@@ -2,6 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TRANSLATION_SERVICE_CONTENT_OPTIONS, parseTranslationServiceContent as parse, serializeTranslationServiceContent as serialize } from '../src/utils/translationServiceContent.js'
 
+test('NAATI盖章紧跟NAATI翻译，可与普通盖章分别选择并回显', () => {
+  const index = TRANSLATION_SERVICE_CONTENT_OPTIONS.indexOf('NAATI翻译')
+  assert.ok(index >= 0)
+  assert.equal(TRANSLATION_SERVICE_CONTENT_OPTIONS[index + 1], 'NAATI盖章')
+  const values = ['NAATI翻译', 'NAATI盖章', '盖章']
+  assert.deepEqual(parse(serialize(values)).selected, values)
+})
+
 test('五个历史组合拆成独立服务，不再提供组合选项', () => {
   for (const layout of ['InDesign排版', 'CorelDRAW排版', 'Illustrator排版', 'CAD排版', '其他排版']) {
     assert.ok(!TRANSLATION_SERVICE_CONTENT_OPTIONS.includes('翻译+' + layout))

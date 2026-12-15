@@ -1,4 +1,4 @@
-import {isCertificateClient} from './translationCertificate.js'
+import {certificateDirection,isCertificateClient} from './translationCertificate.js'
 import {additionalFeeLines} from './additionalServiceFees.js'
 import {financePageSplit,isSplitSource} from './financePageSplit.js'
 import {quotationLineCents,quotationMoney} from './quotation.js'
@@ -52,23 +52,27 @@ export function resolveRateQuantity(matrix,mode){
   const quantity=normalized[company?'company':'customer'][metric]
   return {quantity,error:quantity==null?'未登记对应数量':null,metric}
 }
-const signature=price=>`${price.languagePair}|${price.currency}|${price.metric}|${Number(price.unitSize||1)}`
+const signature=price=>`${price.projectSubtype||''}|${price.languagePair}|${price.currency}|${price.metric}|${Number(price.unitSize||1)}`
 export function calculateOrderPriceTree(order,originalPrices=order.prices||[]){
   const totals=new Map();let incomplete=false
+  // 凯琛的证件翻译和 NAATI 盖章由各订单独立匹配，不能沿用上级同方向的单价。
+  const certificateClient=isCertificateClient(order),catalog=order.certificateRates
+  const independent=price=>certificateClient && (price.certificateAuto || price.currency==='CNY'
+    && catalog?.directions.includes(certificateDirection(price.languagePair,true))
+    && catalog.items.some(rule=>(rule.projectSubtype||'翻译')===price.projectSubtype && rule.metric===price.metric))
   function visit(node,newPrices,oldPrices){
     const children=node.children||[]
     // 查看原单时仅计算剩余量。更上一级汇总时，原单和拆页子单各用自身单价。
     if(children.length && !(node===order && isSplitSource(node))){
       const oldMap=new Map(oldPrices.map(row=>[signature(row),Number(row.amount)]))
+      const shared=newPrices.filter(row=>!independent(row))
       for(const child of children){
         const before=child.prices||[]
-        const certificatePrice=isCertificateClient(order) && [...before,...newPrices].some(price=>
-          price.projectSubtype==='翻译' && price.currency==='CNY' && order.certificateRates?.directions.includes(price.languagePair)
-          && order.certificateRates.items.some(rule=>rule.metric===price.metric))
-        const inherits=!certificatePrice && !financePageSplit(child) && !isSplitSource(node) &&
-          (!before.length||before.every(row=>oldMap.has(signature(row))&&oldMap.get(signature(row))===Number(row.amount)))
+        const inherits=!financePageSplit(child) && !isSplitSource(node) &&
+          (!before.length || shared.length===newPrices.length && before.every(row=>
+            !independent(row) && oldMap.get(signature(row))===Number(row.amount)))
         const choices=String(child.languagePair||node.languagePair||'').split('；')
-        const current=inherits?newPrices.filter(row=>!child.languagePair||choices.includes(row.languagePair)):before
+        const current=inherits?shared.filter(row=>!child.languagePair||choices.includes(row.languagePair)):before
         visit(child,current,before)
       }
       if(!isSplitSource(node))return

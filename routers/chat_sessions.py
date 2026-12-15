@@ -609,7 +609,7 @@ def _history(db, user, keyword, offset, limit, mine, groups_only, translation_st
 def mentions(keyword: str = Query('', max_length=200), before: str | None = Query(None,max_length=400),
              limit: int = Query(50, ge=1, le=100), project_type: Literal['annotation', 'translation', 'discussion', 'direct'] | None = None,
              project_status: str | None = None, project_id: UUID | None = None,
-             sort: Literal['time_desc', 'time_asc', 'customer_asc', 'customer_desc'] = 'time_desc',
+             sort: Literal['time_desc', 'time_asc', 'customer_asc', 'customer_desc', 'session_desc'] = 'time_desc',
              mention_kind: Literal['personal', 'all'] | None = None,
              sender_id: UUID | None = None,
              sender_name: str | None = Query(None,max_length=255), sender_names: str | None = Query(None,max_length=20000), include_senders: bool = False,

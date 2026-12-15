@@ -28,7 +28,7 @@
             <td v-if="hasCustomerOrder"><StatementEditableCell v-model="row.customer_order_no" :label="`${row.order_no} 客户单号`" /></td>
             <td v-show="columnVisible('sequence')" class="statement-row-number">{{index+1}}</td>
             <td v-show="columnVisible('received_date')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><StatementEditableCell v-model="row.received_date" :label="`${row.order_no} ${dateHeading}`" type="date" /><el-form-item :prop="`rows.${index}.received_date_reason`" :label="dateHeading+'调整事由'" label-position="top" class="statement-date-adjustment" :rules="dateReasonRules(row)"><PlainInput v-model="row.received_date_reason" type="textarea" :aria-label="`${row.order_no} ${dateHeading}调整事由`" :rows="2" maxlength="500" placeholder="调整日期时必填，并显示在对账单中" /></el-form-item></td>
-            <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.student_name}}</td>
+            <td v-if="statement.student_statement && studentSpans[index]" :rowspan="studentSpans[index]">{{row.student_name}}</td>
             <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">
               <StatementEditableCell v-if="!row.direction_detail" v-model="row.project_name" :label="`${row.order_no} ${statement.module==='recruitment'?'职位名称':'项目名称'}`" multiline />
               <FinancePageSplitHint :row="row" with-order-no />
@@ -47,24 +47,27 @@
           <template v-else>
             <td v-if="hasCustomerOrder">{{row.customer_order_no||''}}</td>
             <td v-show="columnVisible('sequence')" class="statement-row-number">{{index+1}}</td>
-            <td v-show="columnVisible('received_date')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]" class="statement-date">{{row.received_date||'-'}}<small v-if="row.received_date_reason" class="statement-date-reason">调整事由：{{row.received_date_reason}}</small></td>
-            <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.student_name}}</td>
+            <td v-show="columnVisible('received_date')" v-if="dateSpans[index]" :rowspan="dateSpans[index]" class="statement-date">{{row.received_date||'-'}}<small v-if="row.received_date_reason" class="statement-date-reason">调整事由：{{row.received_date_reason}}</small></td>
+            <td v-if="statement.student_statement && studentSpans[index]" :rowspan="studentSpans[index]">{{row.student_name}}</td>
             <td v-show="columnVisible('project_name')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">
               <button v-if="interactive&&canOpenOrder&&row.project_name" type="button" class="statement-order-link" :title="`编辑订单 ${row.order_no}`" @click.stop="emit('open-order',row)">{{row.project_name}}</button><template v-else>{{row.project_name}}</template>
               <FinancePageSplitHint :row="row" with-order-no />
             </td>
             <td v-if="statement.student_statement && sharedCellSpans[index]" :rowspan="sharedCellSpans[index]">{{row.file_type_secondary}}</td>
-            <td v-show="columnVisible('language_pair')">{{row.language_pair}}</td>
+            <td v-show="columnVisible('language_pair')" :class="{'student-direction':statement.student_statement}">
+              <div v-if="statement.student_statement"><span :style="directionStyle(row.language_pair)">{{directionText(row.language_pair)}}</span></div>
+              <template v-else>{{row.language_pair}}</template>
+            </td>
             <td v-show="columnVisible('workload')" v-if="sharedCellSpans[index]" :rowspan="sharedCellSpans[index]"><template v-if="showQuantity&&row.quantity!=null">{{statement.student_statement && row.workload_unit==='字数' ? '字数：'+row.quantity : row.quantity+(statement.student_statement ? row.workload_unit || '' : '')}}<br v-if="showBasis" /></template><template v-if="showBasis">{{statementBasis(row.basis)}}</template></td>
             <td v-if="showUnitPrice" v-show="columnVisible('unit_price')">
               <template v-if="!isFixedStatementRow(row)&&!row.direction_parent_summary&&!row.ordinary_parent_reference">
-                {{row.unit_price==null?'-':`${row.currency} ${formatFinanceUnitPrice(row.unit_price,statement.module||'translation')}`}}
+                {{row.unit_price==null?'-':`${currencyPrefix(row)}${formatFinanceUnitPrice(row.unit_price,statement.module||'translation')}`}}
                 <small v-if="row.direction_detail&&row.unit_price!=null&&Number(row.unit_size)!==1">（每{{Number(row.unit_size)}}计价）</small>
                 <small v-if="mixedTax">（{{row.unit_label}}）</small>
               </template>
             </td>
             <td v-show="columnVisible('subtotal')">
-              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${row.currency} ${formatFinanceSubtotal(row.subtotal,statement.module||'translation')}`}}
+              {{row.ordinary_parent_reference?'—':row.subtotal==null?'待补':`${currencyPrefix(row)}${formatFinanceSubtotal(row.subtotal,statement.module||'translation')}`}}
               <small v-if="mixedTax && isFixedStatementRow(row) && row.unit_label && row.subtotal!=null">（{{row.unit_label}}）</small>
               <div v-if="row.direction_count">{{row.direction_count}} 个方向合计</div>
               <div v-if="row.direction_parent_summary">不计入合计</div>
@@ -103,11 +106,23 @@ const hasOrigin=computed(()=>props.statement.rows.some(row=>row.origin_client_id
 const showUnitPrice=computed(()=>!props.statement.rows.length||props.statement.rows.some(row=>!isFixedStatementRow(row)))
 const columnVisible=key=>!(props.statement.hidden_columns||[]).includes(key)
 const mixedTax=computed(()=>columnVisible('tax_label')&&statementTaxLabel(props.statement).includes('按项目'))
+const currencyPrefix=row=>props.statement.student_statement && row.currency==='CNY' ? '' : row.currency+' '
+const directionText=value=>String(value||'').replace(/[\r\n]+/g,' ')
+const directionStyle=value=>({
+  fontSize:'min(12px, '+(90/Math.max(1,Math.ceil([...directionText(value)].length/2)))+'cqi)'
+})
+const directionWeight=computed(()=>props.statement.rows.reduce((width,row)=>{
+  const length=[...directionText(row.language_pair)].reduce((sum,c)=>sum+(c.charCodeAt(0)>127?2:1),0)
+  return Math.max(width,Math.min(46,length+3))
+},20))
 const visibleColumnWeights=computed(()=>Object.fromEntries(Object.entries({sequence:8,...statementColumnWeights}).flatMap(([key,value])=>
   key==='project_name' && props.statement.student_statement
     ? [['student_name',16],[key,value],['file_type_secondary',22]]
     : key==='remarks'&&showSubClient.value?[['sub_client',24],[key,value]]:[[key,value]])
-  .filter(([key])=>(key!=='unit_price'||showUnitPrice.value)&&columnVisible(key))))
+  .filter(([key])=>(key!=='unit_price'||showUnitPrice.value)&&columnVisible(key))
+  .map(([key,width])=>[key,!props.statement.student_statement ? width :
+    key==='language_pair' ? directionWeight.value :
+    ['unit_price','subtotal','remarks'].includes(key) ? width*2/3 : width])))
 const columnWidth=weight=>`${weight/(Object.values(visibleColumnWeights.value).reduce((a,b)=>a+b,0)+(hasOrigin.value?24:0)+(hasCustomerOrder.value?24:0))*100}%`
 const props=defineProps({statement:{type:Object,required:true},interactive:Boolean,canChoosePaymentAccount:Boolean,materialsEditable:{type:Boolean,default:true},canOpenOrder:{type:Boolean,default:true},editable:Boolean,canWrite:Boolean,canEdit:Boolean,canEditNotes:Boolean,selected:{type:Array,default:()=>[]}})
 const noteDrafts=reactive({})
@@ -126,6 +141,25 @@ const sharedCellSpans=computed(()=>{
   })
   return spans
 })
+function repeatedSpans(key){
+  const spans=[]
+  let start=0
+  props.statement.rows.forEach((row,index)=>{
+    const value=row[key]?.trim()
+    const previous=props.statement.rows[start]
+    if(index && value && value===previous[key]?.trim() &&
+       (key!=='received_date'||(row.received_date_reason||'')===(previous.received_date_reason||''))){
+      spans[start]++
+      spans.push(0)
+    }else{
+      start=index
+      spans.push(1)
+    }
+  })
+  return spans
+}
+const dateSpans=computed(()=>props.statement.student_statement ? repeatedSpans('received_date') : sharedCellSpans.value)
+const studentSpans=computed(()=>repeatedSpans('student_name'))
 const displayTotals=computed(()=>{
   if(!props.editable)return props.statement.totals
   const totals={}
@@ -141,19 +175,31 @@ const displayTotals=computed(()=>{
 const emit=defineEmits(['collection-account','edit','select','task-drag','task-pointer','open-order','customer-note'])
 function startTaskDrag(event,row){if(!props.interactive||!props.canWrite){event.preventDefault();return}event.stopPropagation();event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-statement-tasks',JSON.stringify(row.task_ids));emit('task-drag',row.task_ids)}
 </script>
-<style scoped>.statement-material-notice{margin-bottom:14px;text-align:left}@media print{.statement-material-notice{display:none!important}}</style>
+<style scoped>.statement-material-notice{margin-bottom:14px;text-align:left}@media print{.statement-material-notice{display:none!important}}.student-direction>div{container-type:inline-size}
+.student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}
+</style>
 <style scoped>
 .statement-paper{position:relative;padding:20px;background:white;color:#222;font-family:'Microsoft YaHei',sans-serif;min-width:760px}.statement-paper h2,.statement-paper h3{text-align:center;margin:0 0 12px}.statement-meta{display:flex;justify-content:space-between;gap:12px;margin:16px 0;white-space:pre-wrap}.statement-table-wrap{position:relative}.statement-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}.statement-table th,.statement-table td{border:1px solid #888;padding:8px 6px;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;max-width:260px}.statement-table tfoot{font-weight:bold}.statement-table .statement-total-label{text-align:right;padding-right:20px;border-left:0;border-bottom:0}.statement-total-summary{display:flex;justify-content:space-between;align-items:center;gap:12px}.statement-issue-date{font-size:11px;font-weight:400;color:#64748b;text-align:left}.statement-issue-date :deep(.statement-editable-cell){width:auto}.statement-table .statement-date{white-space:nowrap;overflow-wrap:normal}.statement-paper h2{font-size:20px}.statement-paper h3{font-size:22px}.statement-stamp{position:absolute;pointer-events:none;width:120px;height:120px;object-fit:contain;left:45%;bottom:-16px;opacity:.85;mix-blend-mode:multiply}.statement-account{margin-top:30px}.statement-account p{margin:6px 0}.statement-incomplete{font-size:12px;color:#a54a21}.statement-reference{background:#f5f7fa}.statement-ui{min-width:48px}tr[draggable=true]{cursor:grab}.statement-ui{cursor:default}.statement-task-handle{border:0;background:transparent;cursor:grab;touch-action:none;padding:4px;font-size:18px}.statement-task-handle:active{cursor:grabbing}
 .statement-meta-customer{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}.statement-meta--editable .statement-meta-customer{flex:1}.statement-meta--editable .statement-meta-customer>span{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.statement-meta--editable :deep(.statement-editable-cell){flex:1;min-width:100px}.statement-unit-size{display:flex;align-items:center;gap:3px;white-space:nowrap}.statement-unit-size :deep(.statement-editable-cell){flex:1;min-width:0}.statement-account :deep(.statement-editable-cell){max-width:600px}.statement-meta--editable select{background:white;border:1px solid #cbd5e1;padding:4px}
 .statement-order-link{border:0;padding:0;background:transparent;font:inherit;color:var(--el-color-primary);cursor:pointer;text-align:inherit}.statement-order-link:hover{text-decoration:underline}
 .statement-meta{align-items:flex-end}.statement-meta-billing{display:grid;justify-items:end;gap:5px;text-align:right}.statement-meta--editable .statement-meta-billing>span{display:flex;align-items:center;gap:6px}.statement-table td[rowspan]{vertical-align:middle}
 .statement-logo{position:absolute;top:20px;right:20px;max-width:128px;width:auto;max-height:54px;object-fit:contain}.statement-paper:has(.statement-logo) h2{padding-inline:140px;overflow-wrap:anywhere}
+.student-direction>div{container-type:inline-size}
+.student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}
 </style>
 
-<style scoped>.statement-date-reason{display:block;white-space:normal;overflow-wrap:anywhere;font-size:11px;line-height:1.5;margin-top:4px}.statement-date :deep(.el-form-item){margin-bottom:0}</style>
+<style scoped>.statement-date-reason{display:block;white-space:normal;overflow-wrap:anywhere;font-size:11px;line-height:1.5;margin-top:4px}.statement-date :deep(.el-form-item){margin-bottom:0}.student-direction>div{container-type:inline-size}
+.student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}
+</style>
 
-<style scoped>.statement-date-adjustment{display:block;margin:6px 0 0}.statement-date-adjustment :deep(.el-form-item__label){height:auto;line-height:1.4;white-space:normal;text-align:left;padding:0;margin:0 0 4px}.statement-date-adjustment :deep(.el-form-item__content){display:block;margin-left:0!important}.statement-date-adjustment :deep(textarea){font-size:12px;line-height:1.5}</style>
+<style scoped>.statement-date-adjustment{display:block;margin:6px 0 0}.statement-date-adjustment :deep(.el-form-item__label){height:auto;line-height:1.4;white-space:normal;text-align:left;padding:0;margin:0 0 4px}.statement-date-adjustment :deep(.el-form-item__content){display:block;margin-left:0!important}.statement-date-adjustment :deep(textarea){font-size:12px;line-height:1.5}.student-direction>div{container-type:inline-size}
+.student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}
+</style>
 
-<style scoped>.statement-table .statement-total-footer{padding:0;border:0}.statement-footer-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,3fr)}.statement-total-label{padding:8px}.statement-grand-total{padding:8px;border:1px solid #888;border-top:0;display:grid;align-content:center;overflow-wrap:anywhere}</style>
+<style scoped>.statement-table .statement-total-footer{padding:0;border:0}.statement-footer-grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,3fr)}.statement-total-label{padding:8px}.statement-grand-total{padding:8px;border:1px solid #888;border-top:0;display:grid;align-content:center;overflow-wrap:anywhere}.student-direction>div{container-type:inline-size}
+.student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}
+</style>
 
-<style scoped>.statement-settlement-mode-notice{color:#dc2626;border:1px solid #dc2626;padding:10px 12px;margin:0 0 14px;white-space:normal;font-size:13px;line-height:1.6}.statement-settlement-mode-notice p{margin:4px 0;color:inherit}</style>
+<style scoped>.statement-settlement-mode-notice{color:#dc2626;border:1px solid #dc2626;padding:10px 12px;margin:0 0 14px;white-space:normal;font-size:13px;line-height:1.6}.statement-settlement-mode-notice p{margin:4px 0;color:inherit}.student-direction>div{container-type:inline-size}
+.student-direction span{display:block;word-break:break-all;line-break:anywhere;white-space:normal}
+</style>

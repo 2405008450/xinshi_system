@@ -125,7 +125,8 @@
           <div v-if="annotationMode==='direct'" class="chat-direct-list-heading tag-count-row">私聊 · {{visibleSessions.length}} 个<ChatSessionTagFilter v-model="selectedTags" /></div>
           <p v-if="error" class="chat-workspace__error" role="alert">{{ error }} <el-button link @click="emit('retry')">重试</el-button></p>
           <div ref="sessionList" class="chat-workspace__list" @contextmenu="annotationMentionView && mentionSortMenu?.open($event)" @keydown.shift.f10="annotationMentionView && mentionSortMenu?.open($event)">
-            <ChatSessionHistory v-if="annotationMode!=='direct' && !privateFolder && ['all','mine'].includes(sessionScope) && searchMode === 'sessions' && !annotationMentionView && !showMentions" :mine="sessionScope === 'mine'" :hidden-groups="sessionScope === 'all' ? hiddenGroups.params : null" :preferences-revision="directoryPreferencesRevision" :keyword="appliedKeyword" :revision="searchRevision" :active="active && pane === 'messages'" :sessions="sessions" :active-key="activeKey" @open="emit('open', $event)" @select="emit('select', $event)" @locate="locateSessionInFolders" @menu="({ event, session }) => openSessionMenu(event, session)" /><ChatMessageSearchResults v-else-if="searchMode === 'messages'" :keyword="appliedKeyword" :revision="searchRevision" @locate="emit('locate-mention', $event)" /><ChatMentionInbox v-else-if="showMentions" :keyword="appliedKeyword" :filters="mentionFilters" :active="pane === 'messages'" @total="filteredMentionTotal = $event" @locate="emit('locate-mention', $event)" />
+            <ChatSessionHistory v-if="annotationMode!=='direct' && !privateFolder && ['all','mine'].includes(sessionScope) && searchMode === 'sessions' && !annotationMentionView && !showMentions" :mine="sessionScope === 'mine'" :hidden-groups="sessionScope === 'all' ? hiddenGroups.params : null" :preferences-revision="directoryPreferencesRevision" :keyword="appliedKeyword" :revision="searchRevision" :active="active && pane === 'messages'" :sessions="sessions" :active-key="activeKey" @open="emit('open', $event)" @select="emit('select', $event)" @locate="locateSessionInFolders" @menu="({ event, session }) => openSessionMenu(event, session)" /><ChatMessageSearchResults v-else-if="searchMode === 'messages'" :keyword="appliedKeyword" :revision="searchRevision" @locate="emit('locate-mention', $event)" />
+            <ChatMentionInbox v-else-if="showMentions" :keyword="appliedKeyword" :filters="mentionFilters" @sort="activeMentionSort = $event" :active="pane === 'messages'" @total="filteredMentionTotal = $event" @locate="emit('locate-mention', $event)" />
             <section v-else-if="sessionScope === 'favorites'" class="chat-inline-scope" aria-label="收藏夹">
               <div class="chat-inline-scope__status tag-count-row"><span role="status">收藏夹 · {{ favoriteSessions.length }} 个会话</span><ChatSessionTagFilter v-model="selectedTags" /></div>
               <el-empty v-if="!favoriteSessions.length" :description="appliedKeyword || selectedTags.length ? '没有符合条件的收藏会话' : '在会话列表右键或点击 ⋯ 选择“收藏”，即可把常用群聊保存到这里'" :image-size="48" />
@@ -239,7 +240,7 @@
           </template>
         </div>
       </el-popover>
-      <ChatMentionSortMenu ref="mentionSortMenu" v-model="mentionSort" />
+      <ChatMentionSortMenu ref="mentionSortMenu" v-model="activeMentionSort" />
       <ChatSessionCategoryAssignment ref="categoryAssignment" @changed="emit('categories-changed', $event)" />
       <ChatAnnotationProjectPicker v-model="annotationPickerVisible" @joined="joinedAnnotation" />
       <ChatTechnologyManagementDialog v-if="technologyAllowed && technologyVisible" @close="technologyVisible=false" />
@@ -839,13 +840,22 @@ const scopedMentionSenders = useChatMentionSenders(
   computed(() => ({ mentionKind: 'personal', ...mentionFolderParams.value })),
 )
 const visibleScopedMentionSenders = computed(() => scopedSendersExpanded.value ? scopedMentionSenders.items.value : scopedMentionSenders.items.value.slice(0, 5))
+const showMentions = computed(() => annotationMode.value === 'mention-all' || (annotationMode.value === 'mention' && (!selectedFolder.value || !!selectedMentionSender.value)))
+const groupPersonalMentions = ref(false)
+const activeMentionSort = computed({
+  get: () => groupPersonalMentions.value && showMentions.value && annotationMode.value === 'mention'
+    ? 'session_desc' : mentionSort.value,
+  set(value) {
+    groupPersonalMentions.value = value === 'session_desc'
+    if (!groupPersonalMentions.value) mentionSort.value = value
+  },
+})
 const mentionFilters = computed(() => ({
-  sort: mentionSort.value,
+  sort: activeMentionSort.value,
   mentionKind: annotationMode.value === 'mention-all' ? 'all' : 'personal',
   senderId: selectedMentionSender.value || undefined,
   ...(annotationMode.value === 'mention' ? mentionFolderParams.value : {}),
 }))
-const showMentions = computed(() => annotationMode.value === 'mention-all' || (annotationMode.value === 'mention' && (!selectedFolder.value || !!selectedMentionSender.value)))
 const annotationMentionView = computed(() => annotationMode.value === 'mention')
 const filteredMentionTotal = ref(0)
 watch(annotationMode, value => {

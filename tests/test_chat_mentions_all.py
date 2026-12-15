@@ -217,6 +217,62 @@ def test_mention_sort_unread_first_customer_and_cursor(chat_env):
     assert list_mentions(db, receiver)['total'] == 2
 
 
+def test_personal_mentions_by_session_use_latest_matching_time_across_pages(chat_env, monkeypatch):
+    from annotation_chat_service import send_message
+    from annotation_models import AnnotationProject
+    from chat_mention_history import list_mentions
+    from chat_message_interactions import mark_views
+    from chat_time import BUSINESS_TIMEZONE
+    from models import AnnotationChatMember
+    from schemas import AnnotationProjectChatMessageCreate
+
+    db, (sender, receiver, other) = chat_env
+    monkeypatch.setattr('notification_ws.broadcast_to_users', lambda *args: None)
+    a, b = uuid4(), uuid4()
+    for index, project_id in enumerate((a, b)):
+        db.add(AnnotationProject(id=project_id, order_no=f'AP-GROUP-{index}', project_name='同名会话'))
+        db.add_all(AnnotationChatMember(project_id=project_id, user_id=user.id, following=True,
+                                        last_read_sequence=0) for user in (sender, receiver, other))
+    db.commit()
+
+    start = datetime(2026, 12, 14, 23, 57, 0, 123456, tzinfo=BUSINESS_TIMEZONE)
+
+    def send(project_id, minute, content='排期', *, author=sender, personal=True, broadcast=False):
+        message = send_message(db, project_id, author, AnnotationProjectChatMessageCreate(
+            content=content, client_message_id=uuid4(), mention_all=broadcast,
+            mentioned_user_ids=[receiver.id] if personal else []))
+        # 旧项目消息表存储香港本地时间。
+        message.created_at = (start + timedelta(minutes=minute)).replace(tzinfo=None)
+        return message.id
+
+    a_middle = send(a, 2)
+    b_first = send(b, 1)
+    # 模拟延迟入库，消息序号与提及时间顺序不同。
+    a_first = send(a, 0)
+    a_last = send(a, 4)
+    b_last = send(b, 3)
+    # 这些消息更新，但都不应把 B 提前。
+    send(b, 5, author=other)
+    send(b, 6, content='报价')
+    send(b, 7, personal=False, broadcast=True)
+    send(b, 8, personal=False)
+    db.commit()
+    mark_views(db, 'annotation', a, receiver, [str(a_last)])
+
+    expected = [(a, a_last, False), (a, a_middle, True), (a, a_first, True),
+                (b, b_last, True), (b, b_first, True)]
+    cursor = None
+    for index, (project_id, message_id, unread) in enumerate(expected):
+        page = list_mentions(db, receiver, sort='session_desc', mention_kind='personal',
+                             keyword='排期', sender_names=[sender.full_name], limit=1, before=cursor)
+        assert page['total'] == len(expected)
+        item, = page['items']
+        assert (item['project_id'], item['message_id'], item['unread']) == (project_id, message_id, unread)
+        assert item['created_at'].utcoffset() == timedelta(hours=8)
+        cursor = page['next_before']
+        assert page['has_more'] == bool(cursor) == (index + 1 < len(expected))
+
+
 def test_migration_is_create_only_repeatable(chat_env):
     db,_=chat_env
     from tools.apply_discussion_mentions_migration import apply_migration
