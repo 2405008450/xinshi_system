@@ -94,12 +94,25 @@ def interpretation_editor_extras(db,project,existing_body=''):
     return '\n'.join(lines)
 
 
+def annotation_recipient_ids(db, project, audience, eligible, *, include_project_recipients=True):
+    """登记卡片和单独发送概览共用收件范围。全体只由会话按现有成员展开。"""
+    from translation_chat_delivery import resolve_audience
+    targets = resolve_audience(db, [value for value in audience if value != 'all'], set(eligible))
+    if include_project_recipients:
+        if project.client_manager_id:
+            targets.add(str(project.client_manager_id))
+        for assignment in project.role_assignments or []:
+            if assignment.get('assignee_id'):
+                targets.add(str(assignment['assignee_id']))
+            targets.update(str(value) for value in assignment.get('assignee_ids', []))
+    return {eligible[value] for value in targets if value in eligible}
+
+
 def send_annotation(db, actor, project, request_key, subject, body, audience, mention_override):
     """标注通知复用原生订单会话，不能再创建一套 discussion 群。"""
     import annotation_chat_service as chat
     from models import ChatProjectMessage, AnnotationChatMember
     from schemas import AnnotationProjectChatMessageCreate
-    from translation_chat_delivery import resolve_audience
     from automatic_project_notice import mark_automatic
     existing = db.query(ChatProjectMessage).filter_by(client_message_id=request_key).first()
     if existing:
@@ -109,18 +122,12 @@ def send_annotation(db, actor, project, request_key, subject, body, audience, me
     chat.require_project_record(db, project.id, actor)
     members = chat.eligible_users(db)
     eligible = {str(person.id): person.id for person in members}
-    targets = {str(project.client_manager_id)} if project.client_manager_id else set()
-    for assignment in project.role_assignments or []:
-        if assignment.get('assignee_id'):
-            targets.add(str(assignment['assignee_id']))
-        targets.update(str(value) for value in assignment.get('assignee_ids', []))
-    # “全体”指当前会话成员，不能因此把全部有项目权限的账号拉入群。
-    targets.update(resolve_audience(db, [value for value in audience if value != 'all'], set(eligible)))
+    targets = annotation_recipient_ids(db, project, audience, eligible)
     if mention_override is not None:
-        targets = {str(value) for value in mention_override}
+        targets = {eligible[str(value)] for value in mention_override if str(value) in eligible}
     # 只有首次建群应用共享默认名单；发送概览不扩大全员范围，也不重置已有阅读基线。
     baseline = chat.latest_sequence(db, project.id)
-    joining = {actor.id} | {eligible[value] for value in targets if value in eligible}
+    joining = {actor.id} | targets
     if not db.query(AnnotationChatMember.user_id).filter_by(project_id=project.id).first():
         from chat_default_participant_service import default_user_ids
         joining.update(default_user_ids(db))
@@ -142,7 +149,7 @@ def send_annotation(db, actor, project, request_key, subject, body, audience, me
     payload = DeliveryMessage(
         client_message_id=request_key, content=mark_automatic(subject+'\n\n'+body),
         mention_all='all' in audience and mention_override is None,
-        mentioned_user_ids=[eligible[value] for value in sorted(targets) if value in eligible and eligible[value] != actor.id],
+        mentioned_user_ids=sorted(targets - {actor.id}, key=str),
     )
     from consultation_project_supplement import new_customer_document
     payload.content_json = new_customer_document(payload.content)

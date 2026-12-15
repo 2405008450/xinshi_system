@@ -11,7 +11,7 @@ export function installModuleNavigationMemory(router) {
     if (failure || to.path === '/login') return
     const root = to.path.split('/').filter(Boolean)[0]
     // 仅保留模块内导航，业务对象编辑链接仍按原入口打开。
-    if (['resource-management', 'client-management', 'hr-management', 'administration', 'technology-management', 'finance-management', 'project-management'].includes(root)) {
+    if (['resource-management', 'client-management', 'hr-management', 'administration', 'technology-management', 'sales-management', 'finance-management', 'project-management'].includes(root)) {
       destinations.set(`${owner()}:${root}`, to.fullPath)
     }
   })

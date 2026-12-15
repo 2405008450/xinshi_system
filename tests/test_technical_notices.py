@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from annotation_notice_schemas import AnnotationNoticeSectionCreate,AnnotationNoticeSectionUpdate,AnnotationNoticeSectionEdit,AnnotationNoticeReorder
+from sales_notice_models import SalesNoticeSection, SalesNoticeAttachment, BidMaterialSection, BidMaterialAttachment
 from technical_notice_models import TechnicalNoticeSection,TechnicalNoticeAttachment
 from project_notice_models import ProjectNoticeSection,ProjectNoticeAttachment
 from models import AppUser
@@ -29,7 +30,7 @@ def store(monkeypatch,tmp_path):
     users=AppUser.__table__.to_metadata(meta)
     users.c.fixed_tasks.type=JSON();users.c.fixed_tasks.server_default=None
     users.indexes.clear()  # 用户目录索引含 PostgreSQL btrim，本测试只验证须知表。
-    for model in [ProjectNoticeSection,ProjectNoticeAttachment,TechnicalNoticeSection,TechnicalNoticeAttachment]:
+    for model in [ProjectNoticeSection,ProjectNoticeAttachment,TechnicalNoticeSection,TechnicalNoticeAttachment, SalesNoticeSection, SalesNoticeAttachment, BidMaterialSection, BidMaterialAttachment]:
         table=model.__table__.to_metadata(meta)
         if 'content_json' in table.c:table.c.content_json.type=JSON()
     meta.create_all(engine)
@@ -46,7 +47,7 @@ def create(db,module='technical',title='开发流程',parent=None):
 
 def document(text):return {'type':'doc','content':[{'type':'paragraph','content':[{'type':'text','text':text}]}]}
 
-@pytest.mark.parametrize('module',['technical','translation','interpretation','recruitment'])
+@pytest.mark.parametrize('module',['sales','technical','translation','interpretation','recruitment'])
 def test_tree_content_search_order_and_versions(store,module):
     db,user,_=store
     root=create(db,module);child=create(db,module,'联系注意事项',root['id']);leaf=create(db,module,'第三层',child['id'])
@@ -100,3 +101,39 @@ def test_technical_notice_department_permissions(store,monkeypatch):
         assert client.get('/project-notices/technical/tree').json()[0]['title']=='开发流程'
         allowed.clear()
         assert client.get(f"/project-notices/technical/sections/{result.json()['id']}/attachments").status_code==403
+
+
+def test_sales_notice_migration_and_isolation(store):
+    from tools.apply_sales_notices_migration import apply_migration
+    db, user, engine = store
+    with engine.begin() as connection:
+        BidMaterialAttachment.__table__.drop(connection)
+        BidMaterialSection.__table__.drop(connection)
+        SalesNoticeAttachment.__table__.drop(connection)
+        SalesNoticeSection.__table__.drop(connection)
+        apply_migration(connection)
+        apply_migration(connection)
+    row = create(db, 'sales', '投标流程')
+    assert sections.get_section(db, 'technical', row['id']) is None
+    attachment = asyncio.run(files.save_attachment(
+        db, 'sales', row['id'], UploadFile(filename='须知.pdf', file=BytesIO(b'pdf')), user.id))
+    assert files.list_attachments(db, 'sales', row['id'])[0]['id'] == attachment['id']
+    with pytest.raises(HTTPException):
+        files.get_attachment(db, 'technical', row['id'], attachment['id'])
+
+
+def test_bid_materials_two_levels_and_files(store):
+    db, user, _ = store
+    category = create(db, 'bids', '服务采购')
+    project = create(db, 'bids', '资料翻译', category['id'])
+    with pytest.raises(ValueError, match='两级'):
+        create(db, 'bids', '非法三级', project['id'])
+    for row in (category, project):
+        sections.update_content(db, 'bids', row['id'], AnnotationNoticeSectionUpdate(
+            content_json=document(row['title'])), user.id)
+        for name in ['标书.docx', '设计.AI', '扫描件.tiff', '附件.ofd']:
+            asyncio.run(files.save_attachment(db, 'bids', row['id'],
+                UploadFile(filename=name, file=BytesIO(b'content')), user.id))
+        assert len(files.list_attachments(db, 'bids', row['id'])) == 4
+        assert sections.get_section(db, 'sales', row['id']) is None
+    assert sections.list_tree(db, 'bids')[0]['children'][0]['id'] == project['id']

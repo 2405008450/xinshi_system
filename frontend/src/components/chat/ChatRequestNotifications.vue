@@ -1,6 +1,6 @@
 <template>
   <section class="chat-request-notifications" aria-label="会话业务通知">
-    <header><div><h3>通知</h3><CollapsibleHint><p>会议安排、会议回执、总结同步、资源需求、取消通知及回执。点击查看完整内容。</p></CollapsibleHint></div><el-button :loading="feed.loading.value" @click="feed.pageChanged()">刷新</el-button></header>
+    <header><div><h3>通知</h3><CollapsibleHint><p>工作报告补填提醒、会议安排、会议回执、总结同步、资源需求、取消通知及回执。点击补填提醒可打开对应日期的工作报告。</p></CollapsibleHint></div><el-button :loading="feed.loading.value" @click="feed.pageChanged()">刷新</el-button></header>
     <NotificationQueryFilters :feed="feed" />
     <el-alert v-if="feed.error.value" :title="feed.error.value" type="error" :closable="false" />
     <div class="chat-request-notifications__list" v-loading="feed.loading.value">
@@ -26,6 +26,7 @@ import { ElMessage } from 'element-plus'
 import { formatBusinessDateTime as formatTime } from '@/utils/dateTime'
 import {useRouter} from 'vue-router'
 const router=useRouter()
+const emit = defineEmits(['navigate'])
 const ResourceRequestDispatchDialog = defineAsyncComponent(() => import('@/views/resource/components/ResourceRequestDispatchDialog.vue'))
 const props = defineProps({ feed: { type: Object, required: true } })
 const ResourceRequestEditor = defineAsyncComponent(() => import('@/views/resource/ResourceRequests.vue'))
@@ -37,6 +38,15 @@ async function editRequest(item) {
   catch (e) { ElMessage.error(e.detail || e.message || '打开资源需求失败') }
 }
 async function open(item) {
+  if (item.notification_type === 'work_report_reminder') {
+    try {
+      const reportDate = item.title.match(/\d{4}-\d{2}-\d{2}$/)?.[0]
+      await props.feed.read(item)
+      await router.push({ path: '/workbench', query: { section: 'daily-report', reportDate } })
+      emit('navigate')
+    } catch (e) { ElMessage.error(e.detail || '打开工作报告失败') }
+    return
+  }
   if (!item.related_entity_id) return
   try { await props.feed.read(item);if(item.notification_type?.startsWith('meeting_')){if(item.notification_type==='meeting_task')await router.push({path:'/workbench',query:{section:'my-tasks'}});else window.dispatchEvent(new CustomEvent('meeting-open',{detail:{meetingId:String(item.related_entity_id)}}));window.dispatchEvent(new Event('meetings-changed'));return}if(item.notification_type==='chat_summary'){window.dispatchEvent(new CustomEvent('chat-open-summary',{detail:{issueId:item.related_entity_id}}));return} batchId.value = String(item.related_entity_id) }
   catch (e) { ElMessage.error(e.detail || e.message || '打开通知失败') }

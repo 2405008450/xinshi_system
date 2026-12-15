@@ -3,7 +3,7 @@
   <h4>工作时间请假</h4>
   <el-radio-group v-if="editable" :model-value="value.enabled" aria-label="是否有工作时间请假" @update:model-value="setEnabled"><el-radio :value="true">有</el-radio><el-radio :value="false">无</el-radio></el-radio-group>
   <el-tag v-else>{{value.enabled?'有工作时间请假':'无工作时间请假'}}</el-tag>
-  <p class="work-time-leave-note">工作时间内因个人事务需要较长时间离岗，超出合理休息时长（一般约1.2—1.5小时）时，请登记工作时间请假，填写实际起止时间及原因。按报告所选日期登记，正式确认后计入月度请假；已登记的请假无需重复填写。</p>
+  <p class="work-time-leave-note">工作时间内因个人事务需要较长时间离岗，超出合理休息时长（一般至多约1.2—1.5小时）时，请登记工作时间请假，填写实际起止时间及原因。按报告所选日期登记，正式确认后计入月度请假；已登记的请假无需重复填写。</p>
   <div v-for="(entry,index) in value.entries" :key="entry.key" class="work-time-leave-row">
    <template v-if="editable">
     <div class="work-time-leave-times"><el-form-item label="开始时间" :prop="`entries.${index}.start`" :rules="[{required:true,message:'请选择请假开始时间',trigger:'change'}]"><el-time-picker :model-value="entry.start" format="HH:mm" value-format="HH:mm" :aria-label="`第${index+1}段请假开始时间`" @update:model-value="updateEntry(index,'start',$event)" /></el-form-item>

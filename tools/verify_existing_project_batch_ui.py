@@ -371,7 +371,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
     editor.get_by_role('tab', name='补充子订单', exact=True).click()
     supplement = editor.get_by_role('tabpanel', name='补充子订单', exact=True)
     expect(supplement.get_by_role('button', name='小量新增', exact=True)).to_be_visible()
-    expect(supplement.get_by_text('本次按目录导入的子订单已保存，请点击“查看全部子订单”核对文件和工作量。')).to_be_visible()
+    expect(supplement.get_by_text('本次按目录导入的子订单已保存，请点击“子订单管理”核对文件和工作量。')).to_be_visible()
     expect(supplement).not_to_contain_text('合同.docx')
     expect(supplement).not_to_contain_text(ORDER + '.001')
     if shots:
@@ -382,7 +382,7 @@ def verify(browser, html, kind, mode, shots=None, *, supplement_only=False):
         page.screenshot(path=shots / 'translation-supplement-after-import.png', animations='disabled',
                         clip={'x': box['x'], 'y': top, 'width': box['width'], 'height': bottom - top})
     verify_small_order(page, supplement, editor_tabs=True, shots=shots)
-    supplement.get_by_role('button', name='查看全部子订单', exact=True).click()
+    supplement.get_by_role('button', name='子订单管理', exact=True).click()
     expect(manager.locator('.suborder-management-table')).to_contain_text('合同.docx')
     verify_small_order(page, manager)
     assert len(imports) == 1 and not errors, (imports, errors)

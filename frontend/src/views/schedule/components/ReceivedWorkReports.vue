@@ -1,7 +1,9 @@
 <template>
   <section class="received-reports">
     <div class="filters"><el-button @click="helpVisible=true">帮助</el-button><el-input v-model="keyword" clearable placeholder="搜索姓名或账号，可输入多个关键词" aria-label="搜索报告姓名" @keyup.enter="query" /><el-select v-model="departmentId" filterable clearable placeholder="部门" aria-label="筛选报告部门" @change="query"><el-option v-for="department in directory.departments" :key="department.id" :value="department.id" :label="department.name" /></el-select><el-select v-model="senderId" filterable clearable placeholder="指定人员" aria-label="筛选发送报告人" @change="query"><el-option v-for="person in directory.people" :key="person.id" :value="person.id" :label="`${person.name}（${person.username}）`" /></el-select><el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button></div>
-    <el-tabs v-model="active" class="report-subtabs"><el-tab-pane label="工作报告列表" name="reports">
+    <el-tabs v-model="active" class="report-subtabs">
+      <template v-if="!statisticsOnly">
+      <el-tab-pane label="工作报告列表" name="reports">
       <div class="report-content-search">
         <el-input v-model="contentKeyword" clearable maxlength="1000" placeholder="搜索全部报告内容：客户、项目、具体任务等；空格分隔多个关键词" aria-label="搜索全部工作报告内容" @keyup.enter="query" />
         <el-button @click="query">查询内容</el-button>
@@ -25,7 +27,20 @@
       </section>
       </div>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="total" layout="total,sizes,prev,pager,next" @current-change="load" @size-change="query" />
-    </el-tab-pane><el-tab-pane v-if="directory.can_audit_categories" label="自定义分类新增记录" name="category-audit" lazy><ReportCategoryAudit /></el-tab-pane><el-tab-pane v-if="directory.can_manage_dinner" label="晚餐时间统计" name="dinner-statistics" lazy><ReportDinnerStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane label="休息时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane><el-tab-pane v-if="directory.can_statistics" label="工作日缺报统计" name="statistics" lazy><ReportStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane></el-tabs>
+    </el-tab-pane><el-tab-pane v-if="directory.can_audit_categories" label="自定义分类新增记录" name="category-audit" lazy><ReportCategoryAudit /></el-tab-pane><el-tab-pane v-if="directory.can_manage_dinner" label="晚餐时间统计" name="dinner-statistics" lazy><ReportDinnerStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane><el-tab-pane label="休息时间统计" name="idle-statistics" lazy><ReportIdleStatistics :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane>
+    <el-tab-pane label="加班时间统计" name="overtime-statistics" lazy><ReportIdleStatistics overtime :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" /></el-tab-pane>
+    <el-tab-pane :label="directory.can_supervise?'全部报告沟通':'报告沟通'" name="communications" lazy><ReportCommunicationInbox /></el-tab-pane>
+      </template>
+    <el-tab-pane v-if="directory.can_statistics" name="statistics">
+      <template #label>
+        工作日缺报统计
+        <strong v-if="missingCount" class="missing-count" :title="missingCount+' 人符合缺报条件'"
+          @click="alertPanel?.showPeople()">{{ missingCount }}</strong>
+      </template>
+      <ReportMissingAlerts ref="alertPanel" :enabled="pageActive" :selected="active==='statistics'"
+        :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" @count="missingCount=$event" />
+      <ReportStatistics v-if="statisticsLoaded" :department-id="departmentId" :keyword="appliedKeyword" :sender-id="senderId" />
+    </el-tab-pane></el-tabs>
     <WorkReportHelp v-if="helpVisible" v-model="helpVisible" />
     <ReportReviewWindow v-for="(identity,index) in windows" :key="identity.id" :identity="identity" :index="index" :parallel="parallel" @close="windows=windows.filter(row=>row.id!==identity.id)" />
   </section>
@@ -47,12 +62,14 @@ import {subscribe} from '@/utils/realtimeSocket'
 import ReportReviewWindow from './ReportReviewWindow.vue'
 import ReportCommunicationInbox from './ReportCommunicationInbox.vue'
 import ReportStatistics from './ReportStatistics.vue'
+import ReportMissingAlerts from './ReportMissingAlerts.vue'
 import ReportIdleStatistics from './ReportIdleStatistics.vue'
 import ReportDinnerStatistics from './ReportDinnerStatistics.vue'
 import ReportCategoryAudit from './ReportCategoryAudit.vue'
 const WorkReportHelp=defineAsyncComponent(()=>import('./WorkReportHelp.vue'))
-const props=defineProps({pageActive:{type:Boolean,default:true}})
+const props=defineProps({pageActive:{type:Boolean,default:true},statisticsOnly:Boolean})
 const helpVisible=ref(false)
+const missingCount=ref(0),alertPanel=ref(null),statisticsLoaded=ref(false)
 const contentKeyword=ref(''),appliedContentKeyword=ref('')
 useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { contentKeyword })
 
@@ -67,7 +84,9 @@ const pageSize=ref(20)
 useFilterSession("views/schedule/components/ReceivedWorkReports.vue", { pageSize })
 
 const idleOverLimitCount=ref(0)
-watch(()=>route?.query.reportFeedbackId,id=>{if(id)active.value='communications'},{immediate:true})
+if (props.statisticsOnly) active.value = 'statistics'
+watch(active, value => { if (value === 'statistics') statisticsLoaded.value = true }, { immediate: true })
+watch(()=>route?.query.reportFeedbackId,id=>{if(id && !props.statisticsOnly)active.value='communications'},{immediate:true})
 const activeDatePreset=computed(()=>receivedReportDatePresets.find(preset=>JSON.stringify(receivedReportDateRange(preset.key))===JSON.stringify(dates.value||[]))?.key)
 function chooseDatePreset(key){dates.value=receivedReportDateRange(key);query()}
 const departmentSelections=new Map()
@@ -88,7 +107,7 @@ function selectDepartmentRows(name,selection){
 function changeReportDates(){query()}
 function params(){return {content_keyword:appliedContentKeyword.value||undefined,sender_id:senderId.value||undefined,department_id:departmentId.value||undefined,keyword:appliedKeyword.value||undefined,date_from:dates.value?.[0],date_to:dates.value?.[1],page:page.value,page_size:pageSize.value}}
 let lastLoadedAt=0,needsRefresh=true,refreshTimer
-const pageVisible=()=>props.pageActive&&active.value==='reports'&&!document.hidden
+const pageVisible=()=>!props.statisticsOnly&&props.pageActive&&active.value==='reports'&&!document.hidden
 async function load(){needsRefresh=true;if(!pageVisible())return;controller?.abort();controller=new AbortController();const current=++sequence;loading.value=true;error.value='';selectedRows.value=[];departmentSelections.clear();try{const result=await getReceivedReports(params(),{signal:controller.signal});if(current===sequence){rows.value=result.items;total.value=result.total;idleOverLimitCount.value=result.idle_over_limit_count||0;lastLoadedAt=Date.now();needsRefresh=false}}catch(e){if(current===sequence&&e.code!=='ERR_CANCELED'){rows.value=[];total.value=0;idleOverLimitCount.value=0;error.value=e.detail||'读取报告失败'}}finally{if(current===sequence)loading.value=false}}
 function queueRefresh(){needsRefresh=true;clearTimeout(refreshTimer);if(pageVisible())refreshTimer=setTimeout(load,400)}
 function resumeRefresh(){if(pageVisible()&&(needsRefresh||Date.now()-lastLoadedAt>30000)&&!loading.value)void load()}
@@ -104,6 +123,7 @@ onBeforeUnmount(()=>{window.removeEventListener('work-report-lunch-changed',queu
 <style scoped>.received-reports{display:flex;flex-direction:column;gap:14px}.filters,.report-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.filters>.el-input{width:280px}.filters>.el-select{width:180px}.report-actions{margin-bottom:14px}.report-actions :deep(.el-date-editor){max-width:100%}.report-detail{max-height:560px;min-height:80px;overflow-y:auto}.received-reports :deep(.el-pagination){margin-top:14px}</style>
 
 <style scoped>
+.missing-count{margin-left:6px;color:#dc2626;font-size:16px;font-weight:700}
 .report-content-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.report-content-search>.el-input{width:min(620px,100%)}.report-content-search>span{font-size:13px;color:#64748b}
 .report-date-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}.report-date-shortcuts .el-button+.el-button{margin-left:0}.report-date-shortcuts span{color:#64748b;font-size:13px}
 .report-department-group{margin-bottom:20px}.department-group-heading{display:flex;align-items:center;gap:14px;padding:12px 14px;background:#f1f5f9;border:1px solid #dbe3ed;border-bottom:0;border-radius:6px 6px 0 0}.department-group-heading strong{font-size:16px;color:#1e293b}.department-group-heading span,.department-group-note{font-size:13px;color:#64748b}.department-group-note{margin:0 0 12px}

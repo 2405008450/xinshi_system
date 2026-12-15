@@ -82,9 +82,14 @@ def user_has_permission(db: Session, user_id: UUID, permission_code: str) -> boo
 
 def project_read_role_condition():
     """给集合查询复用 projects:read 的角色口径，行政部门附加权限不包含此权限。"""
+    return role_permission_condition('projects:read')
+
+
+def role_permission_condition(code):
+    """按角色授权或超级管理员筛选，不含行政部门的附加权限。"""
     return select(UserRole.user_id).join(Role, UserRole.role_id == Role.id).outerjoin(
         RolePermission, RolePermission.role_id == Role.id,
     ).where(
         UserRole.user_id == AppUser.id,
-        or_(Role.role_name.in_(SUPER_ROLE_NAMES), RolePermission.permission_code == 'projects:read'),
+        or_(Role.role_name.in_(SUPER_ROLE_NAMES), RolePermission.permission_code == code),
     ).exists()

@@ -26,6 +26,12 @@ class ProgressChatDelivery(MentionSelection):
     send_to_chat: bool = False
 
 
+class CreationChatDelivery(ProgressChatDelivery):
+    include_project_recipients: bool = False
+    audience: list[str] = Field(default_factory=list, max_length=1000)
+    emergency_notice: bool = False
+
+
 def options(db, user, scope='progress'):
     import annotation_chat_service as chat
     from department_service import catalog
@@ -49,7 +55,7 @@ def options(db, user, scope='progress'):
                 departments=departments)
 
 
-def resolve_users(db, selection, sender=None):
+def resolve_users(db, selection, sender=None, *, project=None):
     import annotation_chat_service as chat
     from department_models import Department
     from department_service import alias_map
@@ -66,6 +72,12 @@ def resolve_users(db, selection, sender=None):
     from organization_service import department_condition
     if names:
         selected.update(uid for uid, in db.query(AppUser.id).filter(AppUser.id.in_(eligible), department_condition(db, names)))
+    if project is not None and isinstance(selection, CreationChatDelivery):
+        from project_delivery import annotation_recipient_ids
+        selected.update(annotation_recipient_ids(
+            db, project, selection.audience, {str(uid): uid for uid in eligible},
+            include_project_recipients=selection.include_project_recipients,
+        ))
     if sender:
         selected.discard(sender.id)
     return sorted(selected, key=str)
@@ -100,8 +112,9 @@ def enqueue(db, project_id, user_id, delivery, *, track, note, effective_on, att
     from schemas import AnnotationProjectChatMessageCreate
     from chat_default_participant_service import default_user_ids
     user = db.get(AppUser, user_id)
-    chat.require_project_record(db, project_id, user, lock=True)
-    ids = resolve_users(db, delivery, user)
+    project = chat.require_project_record(db, project_id, user, lock=True)
+    ids = resolve_users(db, delivery, user, project=project if track == 'creation' else None)
+    mention_all = track == 'creation' and isinstance(delivery, CreationChatDelivery) and 'all' in delivery.audience
     exists = db.query(AnnotationChatMember.user_id).filter_by(project_id=project_id).first()
     if exists or db.query(ChatProjectMessage.id).filter_by(annotation_project_id=project_id).first():
         chat.require_project(db, project_id, user)
@@ -118,7 +131,8 @@ def enqueue(db, project_id, user_id, delivery, *, track, note, effective_on, att
         content: str = Field(default='', max_length=100032 if track=='creation' else 10032)
         mentioned_user_ids: list[UUID] = Field(default_factory=list, max_length=2000)
     from automatic_project_notice import mark_automatic
-    payload = ProgressMessage(content=mark_automatic(note.strip()), mentioned_user_ids=ids, attachment_ids=attachment_ids or [])
+    payload = ProgressMessage(content=mark_automatic(note.strip()), mentioned_user_ids=ids,
+                              mention_all=mention_all, attachment_ids=attachment_ids or [])
     message=chat.send_message(db, project_id, user, payload, commit=False, max_mentions=2000)
     if content_json:message.content_json=content_json;db.flush()
 

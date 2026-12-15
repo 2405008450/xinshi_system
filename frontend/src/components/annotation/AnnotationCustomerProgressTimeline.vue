@@ -5,7 +5,7 @@
     </el-alert>
     <el-timeline class="customer-progress-timeline">
       <el-timeline-item v-for="row in rows" :key="`customer:${row.id}`" :data-progress-record-id="row.id" data-progress-track="customer" :class="{ 'is-progress-search-target': String(row.id) === String(targetRecordId) }">
-        <CollapsibleHint><div class="progress-child-note"><ChatSavedContent :text="row.changeNote" :sources="row.chatSources"/></div></CollapsibleHint>
+        <div class="progress-child-note"><ChatSavedContent :text="row.changeNote" :sources="row.chatSources"/></div>
         <div class="progress-child-meta">
           <span>{{ formatBusinessDateTimeMinute(row.effectiveOn) }}</span>
           <span>填写人：{{ row.changedByName || '系统' }}</span>
@@ -24,7 +24,6 @@
 
 <script setup>
 import ChatSavedContent from '@/components/chat/ChatSavedContent.vue'
-import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
 
 import { formatBusinessDateTimeMinute } from '@/utils/dateTime'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'

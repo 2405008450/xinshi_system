@@ -84,3 +84,34 @@ def test_unfilled_and_zero_remain_different_and_totals_ignore_page_size(environm
     assert zero['idle_minutes'] == 0 and zero['declared_count'] == 1
     empty = statistics(db, viewer, date(2026,11,4), 'day')['items'][0]
     assert empty['idle_minutes'] is None and empty['report_count'] == 0
+
+
+def test_personal_average_and_sort_before_pagination(environment):
+    db, (owner, viewer, other) = environment
+    owner.username = 'williamzhao'
+    owner.department = viewer.department = 'A'
+    other.department = 'B'
+    db.commit()
+    access.save_rule(db, owner, access.AccessRuleWrite(
+        name='日均休息排序', viewer_ids=[viewer.id], sender_ids=[owner.id, viewer.id, other.id],
+    ))
+    anchor = date(2026, 11, 1)
+    add_report(db, owner, anchor, 0)
+    add_report(db, owner, date(2026, 11, 2), 61)
+    add_report(db, owner, date(2026, 11, 3), None)
+    add_report(db, owner, date(2026, 11, 4), 120, status='draft')
+    add_report(db, viewer, anchor, 40)
+    add_report(db, other, anchor, 50)
+    db.commit()
+
+    def rows(scope, order, **kwargs):
+        return statistics(db, viewer, anchor, 'month', sort_scope=scope, average_order=order, **kwargs)['items']
+
+    grouped = rows('department', 'desc')
+    assert [r['average_idle_minutes'] for r in grouped] == [40, 30.5, 50]
+    assert grouped[1]['declared_count'] == 2
+    assert rows('all', 'desc', page_size=1)[0]['id'] == str(other.id)
+    assert rows('all', 'asc', page_size=1, page=2)[0]['id'] == str(viewer.id)
+    for order in ('asc', 'desc'):
+        day = statistics(db, viewer, date(2026, 11, 2), 'day', sort_scope='all', average_order=order)
+        assert [r['average_idle_minutes'] for r in day['items']] == [61, None, None]

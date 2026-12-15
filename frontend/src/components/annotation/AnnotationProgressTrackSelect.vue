@@ -14,22 +14,22 @@ defineEmits(['change'])
 <style>
 .el-popper.annotation-progress-track-popper,.el-popper.annotation-progress-entry-date-popper{z-index:100030!important}
 .annotation-progress-track-select{width:110px;flex:none}
+.annotation-progress-dialog .annotation-progress-track-select{width:110px;flex:0 0 110px;max-width:100%}
 .annotation-progress-track-draft{margin-left:10px;color:var(--el-text-color-secondary);font-size:11px}
 .annotation-progress-note-item>.el-form-item__label{height:auto;align-items:flex-start;padding-right:12px}
 .el-dialog.annotation-progress-dialog{height:90vh}
 .annotation-progress-dialog .progress-entry-panel{padding:12px 14px 4px;border:1px solid var(--el-color-primary-light-7);border-radius:8px;background:var(--el-color-primary-light-9);box-sizing:border-box}
-.annotation-progress-dialog .progress-entry-panel__header{height:24px;min-height:24px;margin-bottom:10px;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.annotation-progress-dialog .progress-entry-metadata{position:relative;height:88px;overflow:visible;align-content:start}
-.annotation-progress-dialog .progress-entry-metadata>.el-col{flex:0 0 50%;max-width:50%}
-.annotation-progress-dialog .progress-entry-metadata .el-form-item{position:static}
-.annotation-progress-dialog .progress-status-hint{position:absolute;top:36px;left:7px;right:7px;width:auto}
+.annotation-progress-dialog .progress-entry-panel__header{min-height:24px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.annotation-progress-dialog .progress-entry-metadata{align-items:flex-start}
+.annotation-progress-dialog .progress-entry-metadata .el-form-item{height:auto;min-width:0}
+.annotation-progress-dialog .progress-status-hint{position:static;flex-basis:100%;width:100%;margin-top:6px;line-height:1.5;overflow-wrap:anywhere}
 .annotation-progress-dialog .progress-entry-actions{min-height:38px;box-sizing:border-box;display:flex;align-items:center;padding:2px 0 10px}
 .annotation-progress-dialog .progress-entry-form .el-form-item{margin-bottom:10px}
-.annotation-progress-dialog .annotation-progress-note-item>.el-form-item__label{position:relative;justify-content:flex-start;padding-right:12px!important}
-.annotation-progress-dialog .annotation-progress-note-item.is-required>.el-form-item__label:before{position:absolute;left:-10px}
+.annotation-progress-dialog .annotation-progress-note-item{flex-direction:column;height:auto}
+.annotation-progress-dialog .annotation-progress-note-item>.el-form-item__label{width:100%!important;height:auto;min-height:24px;line-height:24px;justify-content:flex-start;align-items:flex-start;margin-bottom:8px;padding-right:0!important;white-space:normal}
+.annotation-progress-dialog .annotation-progress-note-item>.el-form-item__content{width:100%;min-width:0;margin-left:0!important}
 .annotation-progress-dialog .progress-entry-panel__title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:767px){.annotation-progress-dialog .progress-entry-panel__header{flex-direction:row;align-items:center}}
-@media(max-width:480px){.annotation-progress-dialog .progress-entry-metadata{height:144px}.annotation-progress-dialog .progress-entry-metadata>.el-col{flex-basis:100%;max-width:100%}.annotation-progress-dialog .progress-status-hint{top:82px}}
 @media(max-width:600px){
   .annotation-progress-note-item{flex-direction:column}
   .annotation-progress-note-item>.el-form-item__label{width:auto!important;margin-bottom:8px;justify-content:flex-start;padding-right:0}

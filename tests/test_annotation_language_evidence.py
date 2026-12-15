@@ -21,10 +21,13 @@ def test_hebrew_matches_original_chart_and_missing_is_not_zero():
 
 
 def test_variants_are_not_combined_and_aliases_match():
-    assert lookup_evidence(language('法语（加拿大）',code='fr-CA',aliases=['法语']))['matched'] is False
+    assert lookup_evidence(language('法语（加拿大）',code='fr-CA'))['matched'] is False
     assert lookup_evidence(language('葡语',code='pt-BR'))['language_code']=='pt_br'
     assert lookup_evidence(language('葡语',code='pt-PT'))['language_code']=='pt_pt'
-    assert lookup_evidence(language('阿拉伯语'))['matched'] is False
+    arabic=lookup_evidence(language('阿拉伯语'))
+    assert arabic['matched'] is True
+    assert len(arabic['matches'])>1
+    assert all('阿拉伯语' in row['language'] for row in arabic['matches'])
     assert lookup_evidence(language('自定义希伯来语',aliases=['希伯来语']))['language_code']=='he_il'
 
 
@@ -54,3 +57,26 @@ def test_creation_card_includes_language_reference_once(monkeypatch):
     fields=creation_card(row,object())['fields']
     matched=[item for item in fields if item['label']=='语种人才储备与转写评估']
     assert len(matched)==1 and '76' in matched[0]['value']
+
+
+def test_spanish_contains_matches_every_region_and_keeps_original_scores():
+    source=[row for row in get_report_dataset().summary['languages'] if '西班牙语' in row['language']]
+    evidence=lookup_evidence(language('西班牙语',code='es'))
+    assert len(source)>1
+    assert [row['language_code'] for row in evidence['matches']]==[row['language_code'] for row in source]
+    for actual,expected in zip(evidence['matches'],source):
+        assert actual['public']['cer']==expected['public_best_cer']
+        assert actual['human']['cer']==expected['human_independent']['cer']
+    assert any('拉丁美洲' in row['language'] for row in evidence['matches'])
+    assert [row['language_code'] for row in lookup_evidence(language('西班牙语',code='es-ES'))['matches']]==[row['language_code'] for row in source]
+    assert all('拉丁美洲' in row['language'] for row in lookup_evidence(language('西班牙语 拉丁美洲'))['matches'])
+
+
+def test_conversation_carries_all_matching_regions(monkeypatch):
+    import talent_overview_service
+    evidence=lookup_evidence(language('西班牙语',code='es'))
+    monkeypatch.setattr(talent_overview_service,'lookup_language_reserves',lambda db,ids:[dict(language_id='es',requested_label='西班牙语',matched=True,total=76,transcription_evaluation=evidence)])
+    text=dict(project_evidence_fields(None,SimpleNamespace(language_items=[SimpleNamespace(source_language_id='es',target_language_id=None)])))['语种人才储备与转写评估']
+    assert text.count('人才储备合计 76')==1
+    for row in evidence['matches']:
+        assert f"报告语种：{row['language']}；公开基准" in text

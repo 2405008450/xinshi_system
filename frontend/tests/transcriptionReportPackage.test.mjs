@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { readReportPackage, reportBase, transcriptionReportPlugin } from '../tools/transcription-report-package.mjs'
 
 test('Astra 双版评分匹配历史语种代码、样本覆盖和复核口径', () => {
@@ -77,4 +78,29 @@ test('报告右上角语种搜索与图表筛选双向同步，支持多关键�
  assert.match(html,/chart.value=top.value/)
  assert.match(html,/top.value=chart.value/)
  assert.match(html,/every\(word=>/)
+})
+
+test('包含查询保留所有地区结果，顶部、图表与汇总表搜索联动且可清空',()=>{
+ const files=readReportPackage(),html=files['综合分析报告.html']
+ const rows=JSON.parse(files['summary.json']).languages
+ const predicate=html.match(/DATA\.languages\.filter\(r=>(q\.split.+?)&&\(r\.comparison\.public/)[1]
+ const filter=q=>vm.runInNewContext(`rows.filter(r=>${predicate}).map(r=>r.language)`,{rows,q})
+ const expected=rows.filter(r=>r.language.includes('西班牙语')).map(r=>r.language)
+ assert.deepEqual(Array.from(filter('西班牙语')),expected)
+ assert.ok(filter('西班牙语').some(label=>label.includes('拉丁美洲')))
+ assert.ok(filter('拉丁美洲 西班牙语').length>0)
+ assert.equal(filter('西班牙语 %').length,0)
+ assert.equal(filter('').length,rows.length)
+ const controls=Object.fromEntries(['reportHeaderSearch','chartSearch','search'].map(id=>[id,{
+   value:'',listeners:[],addEventListener(_type,fn){this.listeners.push(fn)},
+   dispatchEvent(){this.listeners.forEach(fn=>fn())},
+ }]))
+ const script=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1]
+ vm.runInNewContext(script,{document:{getElementById:id=>controls[id]},Event:class {}})
+ for(const id of Object.keys(controls)){
+   controls[id].value='西班牙语';controls[id].dispatchEvent()
+   assert.ok(Object.values(controls).every(input=>input.value==='西班牙语'))
+   controls[id].value='';controls[id].dispatchEvent()
+   assert.ok(Object.values(controls).every(input=>input.value===''))
+ }
 })

@@ -161,7 +161,10 @@
           <DailyReportPanel v-if="!fieldWorkReport" :report-date="dailyReportDate" :annotation-project="reportAnnotationProject"
             @annotation-project-applied="clearReportProject" @update:report-date="dailyReportDate = $event" @status-change="onDailyReportStatus" />
         </el-tab-pane>
-        <el-tab-pane v-if="canViewReports && canReceiveReports" name="received-reports" label="查看工作报告" lazy><ReceivedWorkReports :page-active="activeSection === 'received-reports'" /></el-tab-pane>
+        <el-tab-pane v-if="canReceiveReports" name="received-reports" label="查看工作报告" lazy>
+          <ReceivedWorkReports :key="String(canViewReports)" :statistics-only="!canViewReports"
+            :page-active="activeSection === 'received-reports'" />
+        </el-tab-pane>
       </el-tabs>
     </div>
 
@@ -212,10 +215,25 @@ const MyThoughts = defineAsyncComponent(() => import('./components/MyThoughts.vu
 const personalSections=ref(['non-project','thoughts'])
 const DailyReportPanel = defineAsyncComponent(() => import('./components/DailyReportPanel.vue'))
 const ReceivedWorkReports = defineAsyncComponent(() => import('./components/ReceivedWorkReports.vue'))
-const canReceiveReports=ref(false)
 const canViewTasks = computed(() => hasPermission('tasks:read'))
 const canViewReports = computed(() => hasPermission('reports:read'))
-async function refreshReportAccess(){if(!canViewReports.value){canReceiveReports.value=false;return}try{canReceiveReports.value=(await getReportAccessContext()).can_receive}catch{canReceiveReports.value=false}if(!canReceiveReports.value&&['received-reports','review-tasks'].includes(activeSection.value))activeSection.value=canViewTasks.value?'my-tasks':'monthly-shift'}
+const reportAccess = ref(null)
+const canReceiveReports = computed(() => canViewReports.value ? reportAccess.value?.can_receive : reportAccess.value?.can_statistics)
+let accessSequence = 0
+async function refreshReportAccess() {
+  const current = ++accessSequence
+  try {
+    const context = await getReportAccessContext()
+    if (current !== accessSequence) return
+    reportAccess.value = context
+  } catch {
+    if (current !== accessSequence) return
+    reportAccess.value = null
+  }
+  if (!canReceiveReports.value && ['received-reports','review-tasks'].includes(activeSection.value)) {
+    activeSection.value = canViewTasks.value ? 'my-tasks' : 'monthly-shift'
+  }
+}
 onMounted(()=>{refreshReportAccess();window.addEventListener('focus',refreshReportAccess)})
 onBeforeUnmount(()=>window.removeEventListener('focus',refreshReportAccess))
 const ShiftMatrixDialog = defineAsyncComponent(() => import('./components/ShiftMatrixDialog.vue'))
@@ -255,6 +273,14 @@ const activeSection = ref(readInitialMainTab())
 useFilterSession("views/schedule/WorkDashboard.vue", { activeSection })
 
 watch(()=>[attendanceRoute.query.section,attendanceRoute.query.reportFeedbackId],async ([value])=>{if(value==='attendance')activeSection.value='monthly-shift';else if(value==='my-tasks')activeSection.value='my-tasks';if(value==='daily-report')activeSection.value='daily-report';if(value==='received-reports'){await refreshReportAccess();if(canReceiveReports.value)activeSection.value='received-reports'}},{immediate:true})
+watch(() => attendanceRoute.query.reportDate, date => {
+  if (attendanceRoute.query.section !== 'daily-report' || !canViewReports.value ||
+      typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return
+  dailyReportDate.value = date
+  const query = { ...attendanceRoute.query }
+  delete query.reportDate
+  void router.replace({ query })
+}, { immediate: true })
 function openMyWorkReport(){activeSection.value='daily-report';dailyReportDate.value=reportBusinessDate()}
 const reportAnnotationProject = ref(null)
 const reportChatProject = computed(() => typeof attendanceRoute.query.reportChatProject === 'string' ? attendanceRoute.query.reportChatProject : '')

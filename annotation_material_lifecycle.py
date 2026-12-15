@@ -56,6 +56,17 @@ def run_offboarding_tick_once():
         run_scheduled_offboarding_deactivation_once(db)
 
 
+def run_report_reminders_once():
+    from chat_time import now
+    moment = now()
+    if moment.hour < 16:
+        return
+    from work_report_reminders import send_due
+    with Session(engine) as db:
+        if _try_job_lock(db, 4):
+            send_due(db, moment)
+
+
 @asynccontextmanager
 async def _noop_lifespan():
     yield
@@ -78,6 +89,10 @@ async def material_lifespan(app):
     if run_business_jobs:
         async def worker():
             while not stop.is_set():
+                try:
+                    await asyncio.to_thread(run_report_reminders_once)
+                except Exception:
+                    logging.getLogger(__name__).exception('工作报告补填提醒检查失败，下一轮重试')
                 try:
                     await asyncio.to_thread(cleanup_once)
                 except Exception:

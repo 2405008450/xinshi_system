@@ -14,6 +14,14 @@ router = APIRouter(tags=['customer-source-analysis'])
 Dimension = Literal['source', 'method', 'type', 'keyword', 'status', 'type_status', 'type_confirmed', 'source_confirmed']
 
 
+@router.get('/data-analysis/consultation-volume', dependencies=[Depends(require_permission('consultations:read'))])
+def consultation_volume(
+    start: Optional[date] = None, end: Optional[date] = None,
+    db: Session = Depends(get_db),
+):
+    return service.consultation_volume(db, start, end)
+
+
 @router.get('/data-analysis/customer-sources', dependencies=[Depends(require_permission('consultations:read'))])
 def source_summary(
     dimension: Dimension = 'source',

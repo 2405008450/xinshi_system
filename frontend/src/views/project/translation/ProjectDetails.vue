@@ -119,7 +119,7 @@
                 <el-button v-if="canWriteProjects" type="primary" plain @click="openBatchDialog(row, 'directory')">
                   从文件夹选择<span class="sub-order-action-note">（暂不用）</span>
                 </el-button>
-                <el-button v-if="getTotalSubOrderCount(row) > 0" type="primary" plain @click="goToSubOrderManagement(row)">查看全部子订单</el-button>
+                <el-button v-if="getTotalSubOrderCount(row) > 0" type="primary" plain @click="goToSubOrderManagement(row)">子订单管理</el-button>
               </div>
             </div>
             <el-table class="sub-order-table" data-main-table-tools="off" :data="getVisibleSubOrders(row)" row-key="id" :tree-props="{children:'previewChildren'}" default-expand-all :indent="18" max-height="400" border size="small">
@@ -344,7 +344,7 @@
                   <CollapsibleHint v-if="form.id" title="从项目文件夹创建订单：填写提示">
                     <div class="folder-creation-intro__text">
                       <span>选择提取内容 → 读取本地或 UNC 文件夹 → 核对预览和统计 → 按目录导入</span>
-                      <small>确认导入会立即创建子订单，母订单名称和原文路径取自根文件夹。系统自动打开“查看全部子订单”，请核对各文件的我司统计，补填无法提取的数值。</small>
+                      <small>确认导入会立即创建子订单，母订单名称和原文路径取自根文件夹。系统自动打开“子订单管理”，请核对各文件的我司统计，补填无法提取的数值。</small>
                     </div>
                   </CollapsibleHint>
                   <CollapsibleHint v-else title="从项目文件夹创建订单：填写提示">
@@ -711,12 +711,12 @@
                     <el-button v-if="canWriteProjects" type="primary" @click="openCreateSubOrderDialog">小量新增</el-button>
                     <el-button v-if="canWriteProjects" @click="openBatchDialog(form, 'quantity')">按数量批量新增</el-button>
                     <el-button v-if="canWriteProjects" @click="openBatchDialog(form, 'filenames')">按文件名导入</el-button>
-                    <el-button v-if="editorChildRows.length > 0" @click="goToSubOrderManagement(form)">查看全部子订单</el-button>
+                    <el-button v-if="editorChildRows.length > 0" @click="goToSubOrderManagement(form)">子订单管理</el-button>
                   </div>
                 </div>
 
                 <el-alert v-if="form.id && supplementRows.length < currentProjectSubOrders.length"
-                  title="本次按目录导入的子订单已保存，请点击“查看全部子订单”核对文件和工作量。"
+                  title="本次按目录导入的子订单已保存，请点击“子订单管理”核对文件和工作量。"
                   type="info" :closable="false" show-icon class="sub-order-alert" />
                 <el-alert
                   v-if="form.id && hasMoreSubOrders({ subOrders: supplementRows })"

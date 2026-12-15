@@ -1813,7 +1813,7 @@ class NotificationResponse(BaseModel):
 
     @field_serializer('read_at', when_used='json')
     def simple_requirement_read_time(self, value):
-        if self.notification_type in ('translation_simple_requirement','translation_simple_requirement_receipt','translation_simple_dispatch','translation_simple_dispatch_receipt') and value:
+        if self.notification_type in ('work_report_reminder','translation_simple_requirement','translation_simple_requirement_receipt','translation_simple_dispatch','translation_simple_dispatch_receipt') and value:
             from datetime import timezone
             from annotation_progress_time import business_datetime
             return business_datetime(value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).isoformat()
@@ -1821,7 +1821,7 @@ class NotificationResponse(BaseModel):
 
     @field_serializer('created_at',when_used='json')
     def summary_notification_time(self,value):
-        if self.notification_type in ('chat_summary','attendance_leave','attendance_delay_start','home_office_application','translation_simple_requirement','translation_simple_requirement_receipt','translation_simple_dispatch','translation_simple_dispatch_receipt') and value:
+        if self.notification_type in ('work_report_reminder','chat_summary','attendance_leave','attendance_delay_start','home_office_application','translation_simple_requirement','translation_simple_requirement_receipt','translation_simple_dispatch','translation_simple_dispatch_receipt') and value:
             from business_time import business_iso
             return business_iso(value)
         return value

@@ -10,8 +10,9 @@ export function addReportHeaderSearch(html) {
   html=html.replace('<h1','<div class="report-heading-search"><label>语种筛选 <input id="reportHeaderSearch" type="search" placeholder="输入语种名称或代码" aria-label="报告语种筛选"></label><h1')
     .replace('</h1>','</h1></div>')
   html=html.replace('(r.language+r.language_code).toLowerCase().includes(q)',"q.split(/\\s+/).filter(Boolean).every(word=>(r.language+r.language_code).toLowerCase().includes(word))")
+    .replace('text.toLowerCase().includes(q)',"q.split(/\\s+/).filter(Boolean).every(word=>text.toLowerCase().includes(word))")
   return html+`<style>.report-heading-search{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.report-heading-search>h1{order:-1}.report-heading-search>label{margin-left:auto;white-space:nowrap;color:#40556c}.report-heading-search input{box-sizing:border-box;width:min(260px,60vw);padding:9px;border:1px solid #cbd5e1;border-radius:6px;font:inherit}</style>
-<script>(()=>{const top=document.getElementById('reportHeaderSearch'),chart=document.getElementById('chartSearch');if(!top||!chart)return;top.value=chart.value;top.addEventListener('input',()=>{chart.value=top.value;chart.dispatchEvent(new Event('input',{bubbles:true}))});chart.addEventListener('input',()=>{top.value=chart.value});})();</script>`
+<script>(()=>{const top=document.getElementById('reportHeaderSearch'),chart=document.getElementById('chartSearch'),table=document.getElementById('search');if(!top||!chart)return;top.value=chart.value;top.addEventListener('input',()=>{chart.value=top.value;chart.dispatchEvent(new Event('input',{bubbles:true}))});chart.addEventListener('input',()=>{top.value=chart.value;if(table){table.value=chart.value;table.dispatchEvent(new Event('input',{bubbles:true}))}});if(table)table.addEventListener('input',()=>{if(chart.value!==table.value){chart.value=table.value;chart.dispatchEvent(new Event('input',{bubbles:true}))}});})();</script>`
 }
 
 export function readReportPackage(packagePath = reportPackagePath) {

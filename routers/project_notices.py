@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Literal
 
-NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical"]
+NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical", "sales", "bids"]
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse

@@ -20,14 +20,14 @@
         :collapse="isCollapse"
         :collapse-transition="false"
       >
-        <template v-for="group in sidebarGroups" :key="group.title">
+        <template v-for="group in displayedGroups" :key="group.title">
           <li v-if="group.title && group.items.some(item=>!sidebarHidden.isHidden(item.key)) && !isCollapse" class="menu-group-label" role="presentation"><span>{{group.title}}</span></li>
           <template v-for="item in group.items.filter(item=>!sidebarHidden.isHidden(item.key))" :key="item.key">
         <el-tooltip v-if="item.key==='chat'" :disabled="!isCollapse" :trigger="['hover','focus']" placement="right" :show-after="150" effect="dark">
           <template #content><span class="sidebar-session-title sidebar-session-collapsed-title"><span>会话</span><a :href="sessionNewTabHref" target="_blank" rel="noopener noreferrer" class="sidebar-session-open" title="在新标签页打开" aria-label="会话：在新标签页打开" @click.stop @keydown.stop><TopRight aria-hidden="true" /></a></span></template>
-        <li class="el-menu-item sidebar-session-item" role="menuitem" tabindex="0" aria-label="会话" title="会话" @click="openHeaderChat" @keydown.enter.prevent="openHeaderChat" @keydown.space.prevent="openHeaderChat"><el-badge :value="chatMentionTotal" :max="99" :hidden="!chatMentionTotal"><el-icon><ChatDotRound /></el-icon></el-badge><button v-if="meetingBadge" type="button" class="sidebar-meeting-character" title="会议通知：点击查看会议安排与回执" aria-label="会：会议通知" @click.stop="openMeetingCenter" @keydown.stop>会</button><span v-show="!isCollapse" class="sidebar-session-title"><span>会话</span><a :href="sessionNewTabHref" target="_blank" rel="noopener noreferrer" class="sidebar-session-open" title="在新标签页打开" aria-label="会话：在新标签页打开" @click.stop @keydown.stop><TopRight aria-hidden="true" /></a></span></li>
+        <li v-bind="sidebarHidden.dragProps(item.key)" class="el-menu-item sidebar-session-item" role="menuitem" tabindex="0" aria-label="会话" title="会话" @click="openHeaderChat" @keydown.enter.prevent="openHeaderChat" @keydown.space.prevent="openHeaderChat"><el-badge :value="chatMentionTotal" :max="99" :hidden="!chatMentionTotal"><el-icon><ChatDotRound /></el-icon></el-badge><button v-if="meetingBadge" type="button" class="sidebar-meeting-character" title="会议通知：点击查看会议安排与回执" aria-label="会：会议通知" @click.stop="openMeetingCenter" @keydown.stop>会</button><span v-show="!isCollapse" class="sidebar-session-title"><span>会话</span><a :href="sessionNewTabHref" target="_blank" rel="noopener noreferrer" class="sidebar-session-open" title="在新标签页打开" aria-label="会话：在新标签页打开" @click.stop @keydown.stop><TopRight aria-hidden="true" /></a></span></li>
         </el-tooltip>
-            <SidebarNavigationItem v-else :index="item.path" :icon="item.icon" :label="item.label" />
+            <SidebarNavigationItem v-else v-bind="sidebarHidden.dragProps(item.key)" :index="item.path" :icon="item.icon" :label="item.label" />
           </template>
         </template>
         <li class="sidebar-hidden-entry" role="none"><NavigationHiddenMenu :items="sidebarItems" :preferences="sidebarHidden" :compact="isCollapse" :active-key="sidebarActiveKey" label="系统隐藏导航" @select="openSidebarItem" /></li>
@@ -128,7 +128,7 @@ import { ElMessageBox } from 'element-plus'
 import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { installFilterSessions } from '@/composables/useFilterSession'
 import { installModuleNavigationMemory } from '@/utils/moduleNavigationMemory'
-import { User, Suitcase, Connection, Avatar, Management, Postcard, Setting, Document, EditPen, Headset, OfficeBuilding, ArrowDown, DataBoard, Phone, ChatDotRound, QuestionFilled, Fold, Expand, TopRight, Cpu, Wallet } from '@element-plus/icons-vue'
+import { User, TrendCharts, Suitcase, Connection, Avatar, Management, Postcard, Setting, Document, EditPen, Headset, OfficeBuilding, ArrowDown, DataBoard, Phone, ChatDotRound, QuestionFilled, Fold, Expand, TopRight, Cpu, Wallet } from '@element-plus/icons-vue'
 import {
   canViewTalentResourceLibrary,
   hasPermission
@@ -293,7 +293,7 @@ const showResourceManagement = computed(() => canViewTalentResourceLibrary() || 
 const resourceManagementPath = computed(() => canViewTalentResourceLibrary() ? '/resource-management/talent-overview' : '/resource-management/resource-development?section=issues')
 // 数据看板已移入待完善模块，因此所有登录用户都保留该入口。
 const showPendingModules = computed(() => true)
-const sidebarHidden=useHiddenNavigation('system')
+const sidebarHidden=useHiddenNavigation('system', () => sidebarItems.value)
 const sidebarGroups=computed(()=>[
   {title:'',items:[
     {key:'workbench',label:'工作台',path:'/workbench',icon:DataBoard,allowed:showWorkbench},
@@ -306,6 +306,7 @@ const sidebarGroups=computed(()=>[
     {key:'interpretation',label:'口译项目',path:'/interpretation-details',icon:SpeakingProfileIcon,allowed:canViewProjects.value},
     {key:'annotation',label:'标注项目',path:'/annotation-details',icon:Headset,allowed:canViewAnnotation.value},
     {key:'recruitment',label:'招聘项目',path:'/recruitment-details',icon:Suitcase,allowed:canViewProjects.value},
+    {key:'sales',label:'销售/营销管理',path:'/sales-management',icon:TrendCharts,allowed:canViewProjects.value},
     {key:'finance',label:'财务管理',path:'/finance-management/translation',icon:Wallet,allowed:canViewProjects.value},
     {key:'technology',label:'技术管理',path:'/technology-management',icon:Cpu,allowed:showTechnicalManagement.value},
   ]},
@@ -321,6 +322,9 @@ const sidebarGroups=computed(()=>[
   ]},
 ].map(group=>({...group,items:group.items.filter(item=>item.allowed!==false)})))
 const sidebarItems=computed(()=>sidebarGroups.value.flatMap(group=>group.items))
+const displayedGroups = computed(() => sidebarHidden.order.value.length
+  ? [{ title: '', items: sidebarHidden.sorted(sidebarItems.value) }]
+  : sidebarGroups.value)
 const sidebarActiveKey=computed(()=>sidebarItems.value.find(item=>item.path&&(activeMenu.value===item.path||route.path.startsWith(item.path.split('?')[0].split('/').slice(0,2).join('/')+'/')))?.key||'')
 function openSidebarItem(item){if(item.key==='chat')openHeaderChat();else router.push(rememberedModulePath(item.path));if(isMobileViewport.value)mobileNavOpen.value=false}
 

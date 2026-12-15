@@ -132,6 +132,8 @@ def create_section(
         parent = require_section(db, module, payload.parent_id, lock=True)
         if not parent or not parent.is_active:
             raise ValueError("父级栏目不存在")
+        if module == 'bids' and parent.parent_id is not None:
+            raise ValueError('招投标资料仅支持类别和项目两级')
         ancestors = {row.id: row for row in db.query(Section).filter(Section.is_active.is_(True)).filter(Section.module == module).all()}
         if section_depth(parent.id, ancestors) >= 3:
             raise ValueError('最多支持三级栏目')
@@ -208,6 +210,8 @@ def reorder_sections(db: Session, module: str, payload: AnnotationNoticeReorder)
     if set(placements) != set(by_id):
         raise ValueError("栏目结构已变化，请刷新后重新排序")
 
+    if module == 'bids' and any(item.parent_id != by_id[item.id].parent_id for item in payload.placements):
+        raise ValueError('排序不能改变招投标资料的归属')
     validate_section_depths(placements)
     sibling_orders: dict[UUID | None, set[int]] = defaultdict(set)
     for item in payload.placements:

@@ -1,7 +1,7 @@
 """统一工作项、非项目任务、工作记录和个人日报接口。"""
 from datetime import date
 from io import BytesIO
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -351,13 +351,38 @@ def work_report_statistics(anchor: date, period: str='day', department_id: Optio
     return report_access.report_statistics(db,user,anchor,period,department_id,keyword,sender_id)
 
 
+@reports_router.get('/missing-alerts')
+def work_report_missing_alerts(department_id: Optional[UUID] = None, keyword: Optional[str] = None,
+                               sender_id: Optional[UUID] = None, db: Session = Depends(get_db),
+                               user: AppUser = Depends(get_current_user)):
+    return report_access.missing_alerts(db, user, department_id, keyword, sender_id)
+
+
 @reports_router.get('/idle-statistics')
 def work_report_idle_statistics(anchor: date, period: str = 'day', department_id: Optional[UUID] = None,
                                 keyword: Optional[str] = None, sender_id: Optional[UUID] = None,
                                 page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                                sort_scope: Literal['department', 'all'] = 'department',
+                                average_order: Literal['asc', 'desc', 'default'] = 'default',
                                 db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     from work_report_idle_statistics import statistics
-    return statistics(db, user, anchor, period, department_id, keyword, sender_id, page, page_size)
+    return statistics(db, user, anchor, period, department_id, keyword, sender_id, page, page_size,
+                      sort_scope=sort_scope, average_order=average_order)
+
+
+@reports_router.get('/overtime-statistics')
+def work_report_overtime_statistics(
+    anchor: date, period: str = 'day', department_id: Optional[UUID] = None,
+    keyword: Optional[str] = None, sender_id: Optional[UUID] = None,
+    page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+    sort_scope: Literal['department', 'all'] = 'department',
+    average_order: Literal['asc', 'desc', 'default'] = 'default',
+    metric: Literal['idle', 'task', 'clock'] = 'task',
+    db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
+):
+    from work_report_overtime_statistics import statistics
+    return statistics(db, user, anchor, period, department_id, keyword, sender_id, page, page_size,
+                      sort_scope=sort_scope, average_order=average_order, metric=metric)
 
 
 @reports_router.get('/feedback-inbox')
