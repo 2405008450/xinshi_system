@@ -109,6 +109,15 @@ def _defaults(project):
                 ("客户专业要求", project.customer_requirement_professional), ("客户特殊要求", project.customer_requirement_special)] if value and value.strip())}
 
 
+PROOFREAD_WORKFLOW_TEMPLATES = {"proofread", "proofread_only"}
+
+
+class WorkflowStepOption(BaseModel):
+    step_key: str | None = Field(None, max_length=64)
+    name: str = Field(..., min_length=1, max_length=80)
+    step_type: str | None = Field(None, max_length=32)
+
+
 class ProjectOptions(BaseModel):
     name: str | None = Field(None, max_length=255)
     source_language: str | None = None
@@ -116,6 +125,7 @@ class ProjectOptions(BaseModel):
     deadline: datetime | None = None
     access_level: Literal["team", "private", "public"] = "team"
     workflow_template_id: str | None = None
+    workflow_steps: list[WorkflowStepOption] | None = None
     translation_guidelines: str | None = None
     force_create: bool = False
 
@@ -269,18 +279,11 @@ def _sync(db, project, options, user, client, *, update_existing=True):
                     409,
                     f"AI 翻译平台已存在包含单号 {project.order_no} 的项目（共 {len(matches)} 个），请直接关联已有项目或确认新建",
                 )
-        if not payload.get("source_language") or not payload.get("target_language"):
-            raise HTTPException(422, "无法自动识别项目语言对，请先选择源语种和目标语种")
-        for key in ("source_language", "target_language"):
-            payload[key] = resolve_language(payload[key])
-            if not payload[key]:
-                raise HTTPException(422, "请选择 AI 平台支持的源语种和目标语种")
-        if payload["source_language"] == payload["target_language"]:
-            raise HTTPException(422, "源语种与目标语种不能相同")
+        templates_cache = None
         if not payload.get("workflow_template_id"):
             templates_payload = _call(client.list_workflow_templates)
-            templates = templates_payload.get("items", []) if isinstance(templates_payload, dict) else (templates_payload if isinstance(templates_payload, list) else [])
-            template_ids = [item.get("id") for item in templates if isinstance(item, dict) and item.get("id")]
+            templates_cache = templates_payload.get("items", []) if isinstance(templates_payload, dict) else (templates_payload if isinstance(templates_payload, list) else [])
+            template_ids = [item.get("id") for item in templates_cache if isinstance(item, dict) and item.get("id")]
             for preferred in ("translate_review", "translate"):
                 if preferred in template_ids:
                     payload["workflow_template_id"] = preferred
@@ -288,9 +291,66 @@ def _sync(db, project, options, user, client, *, update_existing=True):
             else:
                 if template_ids:
                     payload["workflow_template_id"] = template_ids[0]
+        is_proofread_template = payload.get("workflow_template_id") in PROOFREAD_WORKFLOW_TEMPLATES
+        if is_proofread_template:
+            raw_source = (payload.get("source_language") or "").strip() if isinstance(payload.get("source_language"), str) else ""
+            raw_target = (payload.get("target_language") or "").strip() if isinstance(payload.get("target_language"), str) else ""
+            if raw_source or raw_target:
+                if not raw_source or not raw_target:
+                    raise HTTPException(422, "请同时选择源语种和目标语种，或全部留空")
+                payload["source_language"] = resolve_language(raw_source)
+                payload["target_language"] = resolve_language(raw_target)
+                if not payload["source_language"] or not payload["target_language"]:
+                    raise HTTPException(422, "请选择 AI 平台支持的源语种和目标语种")
+                if payload["source_language"] == payload["target_language"]:
+                    raise HTTPException(422, "源语种与目标语种不能相同")
+            else:
+                payload["source_language"] = None
+                payload["target_language"] = None
+        else:
+            if not payload.get("source_language") or not payload.get("target_language"):
+                raise HTTPException(422, "无法自动识别项目语言对，请先选择源语种和目标语种")
+            for key in ("source_language", "target_language"):
+                payload[key] = resolve_language(payload[key])
+                if not payload[key]:
+                    raise HTTPException(422, "请选择 AI 平台支持的源语种和目标语种")
+            if payload["source_language"] == payload["target_language"]:
+                raise HTTPException(422, "源语种与目标语种不能相同")
+        raw_steps = payload.get("workflow_steps")
+        if raw_steps is not None:
+            if not isinstance(raw_steps, list) or not raw_steps:
+                raise HTTPException(422, "项目流程至少需要包含一个阶段")
+            normalized_steps = []
+            for idx, step in enumerate(raw_steps):
+                step_name = str(step.get("name") or "").strip()
+                if not step_name:
+                    raise HTTPException(422, f"第 {idx + 1} 个流程阶段名称不能为空")
+                if is_proofread_template:
+                    normalized_steps.append({
+                        "step_key": step.get("step_key") or f"step_{idx + 1}",
+                        "name": step_name,
+                        "step_type": step.get("step_type") or "custom",
+                    })
+                elif idx == 0:
+                    normalized_steps.append({
+                        "step_key": "translate",
+                        "name": "翻译",
+                        "step_type": "translation",
+                    })
+                else:
+                    normalized_steps.append({
+                        "step_key": (step.get("step_key") or f"step_{idx + 1}").strip() or f"step_{idx + 1}",
+                        "name": step_name,
+                        "step_type": (step.get("step_type") or "custom").strip() or "custom",
+                    })
+            payload["workflow_steps"] = normalized_steps
+        else:
+            payload.pop("workflow_steps", None)
         remote = _call(client.create_project, {key: value for key, value in payload.items() if key not in {"translation_guidelines", "force_create"}})
+        binding_source = payload.get("source_language") or resolve_language(defaults.get("source_language") or "") or "zh-CN"
+        binding_target = payload.get("target_language") or resolve_language(defaults.get("target_language") or "") or "en-US"
         binding = TranslationProjectAiSync(translation_project_id=project.id, ai_project_id=UUID(str(remote["id"])),
-            ai_project_name=payload["name"], source_language=payload["source_language"], target_language=payload["target_language"],
+            ai_project_name=payload["name"], source_language=binding_source, target_language=binding_target,
             last_synced_by=user.id, last_synced_at=datetime.now(BUSINESS_TIMEZONE), sync_status="synced")
         db.add(binding)
         # 远端创建成功立即保存映射，规范同步失败也不会重复建项。

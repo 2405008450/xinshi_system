@@ -106,7 +106,8 @@ class AITranslationPlatformClient:
                 raise ValueError()
         except (ValueError, TypeError):
             self.timeout = 30
-        self._http = httpx.Client(timeout=self.timeout, transport=transport, follow_redirects=False)
+        trust_env = os.getenv('AI_TRANSLATION_PLATFORM_TRUST_ENV', '').strip().lower() in {'1', 'true', 'yes', 'on'}
+        self._http = httpx.Client(timeout=self.timeout, transport=transport, follow_redirects=False, trust_env=trust_env)
         self._token = None
         self._token_deadline = 0
         self._user_tokens: OrderedDict[str, tuple[str, float]] = OrderedDict()

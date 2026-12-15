@@ -406,3 +406,78 @@ def test_search_remote_candidates_returns_items(case, monkeypatch):
     response = case.client.get(case.url + '/remote-candidates', params={'search': '吉利'})
     assert response.status_code == 200, response.text
     assert response.json()['items'][0]['name'] == '检索-吉利'
+
+
+def test_create_project_forwards_custom_workflow_steps(case):
+    payload = {
+        'workflow_template_id': 'translate_review_proofread',
+        'workflow_steps': [
+            {'step_key': 'custom_first', 'name': '任意首步', 'step_type': 'custom'},
+            {'step_key': 'review', 'name': '专业审校', 'step_type': 'review'},
+            {'step_key': 'step_3', 'name': '终审质检', 'step_type': 'custom'},
+        ],
+    }
+    response = case.client.post(case.url + '/project', json=payload)
+    assert response.status_code == 200, response.text
+    create_calls = case.remote.matching('POST', '/api/projects')
+    assert len(create_calls) == 1
+    sent = json.loads(create_calls[0].content)
+    assert sent['workflow_template_id'] == 'translate_review_proofread'
+    assert sent['workflow_steps'] == [
+        {'step_key': 'translate', 'name': '翻译', 'step_type': 'translation'},
+        {'step_key': 'review', 'name': '专业审校', 'step_type': 'review'},
+        {'step_key': 'step_3', 'name': '终审质检', 'step_type': 'custom'},
+    ]
+    patch_calls = case.remote.matching('PATCH', f'/api/projects/{case.remote.identifier}')
+    assert len(patch_calls) == 1
+    assert 'workflow_steps' not in json.loads(patch_calls[0].content)
+
+
+def test_create_project_rejects_empty_workflow_steps(case):
+    empty_list = case.client.post(case.url + '/project', json={'workflow_template_id': 'translate', 'workflow_steps': []})
+    assert empty_list.status_code == 422
+    blank_name = case.client.post(
+        case.url + '/project',
+        json={'workflow_template_id': 'translate_review', 'workflow_steps': [{'name': '翻译'}, {'name': '   '}]},
+    )
+    assert blank_name.status_code == 422
+    assert not case.remote.matching('POST', '/api/projects')
+
+
+def test_create_project_proofread_template_allows_empty_languages(case):
+    payload = {
+        'workflow_template_id': 'proofread',
+        'workflow_steps': [
+            {'step_key': 'alignment', 'name': '对齐', 'step_type': 'alignment'},
+            {'step_key': 'proofread', 'name': '校对', 'step_type': 'proofread'},
+        ],
+        'source_language': None,
+        'target_language': None,
+    }
+    response = case.client.post(case.url + '/project', json=payload)
+    assert response.status_code == 200, response.text
+    create_calls = case.remote.matching('POST', '/api/projects')
+    assert len(create_calls) == 1
+    sent = json.loads(create_calls[0].content)
+    assert sent['workflow_template_id'] == 'proofread'
+    assert sent['source_language'] is None and sent['target_language'] is None
+    assert sent['workflow_steps'] == [
+        {'step_key': 'alignment', 'name': '对齐', 'step_type': 'alignment'},
+        {'step_key': 'proofread', 'name': '校对', 'step_type': 'proofread'},
+    ]
+
+
+def test_client_ignores_env_proxy_by_default(monkeypatch):
+    monkeypatch.setenv('HTTP_PROXY', 'http://127.0.0.1:7897')
+    monkeypatch.delenv('AI_TRANSLATION_PLATFORM_TRUST_ENV', raising=False)
+    direct = AITranslationPlatformClient(base_url='http://43.132.156.72', username='u', password='p')
+    try:
+        assert direct._http._trust_env is False
+    finally:
+        direct.close()
+    monkeypatch.setenv('AI_TRANSLATION_PLATFORM_TRUST_ENV', 'true')
+    proxied = AITranslationPlatformClient(base_url='http://43.132.156.72', username='u', password='p')
+    try:
+        assert proxied._http._trust_env is True
+    finally:
+        proxied.close()
