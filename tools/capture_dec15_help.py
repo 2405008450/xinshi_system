@@ -136,6 +136,7 @@ def run():
             return
 
         open_demo('qualifications', """import Page from '/src/views/SalesManagement.vue';createApp({render:()=>h(Page)}).use(routes).mount('#app');""")
+        page.get_by_role('button', name=re.compile('所需资质')).click()
         expect(page.get_by_text('语言服务质量资质', exact=True)).to_be_visible()
         shot('qualification-list')
         page.locator('.qualifications .el-pagination .el-select').click()

@@ -11,6 +11,7 @@ from database import get_db
 from models import AppUser
 from routers import auth, bid_qualifications
 from tools.apply_bid_qualification_migration import apply_migration
+from tools.apply_bid_qualification_details_migration import apply_migration as apply_details
 
 
 def test_qualifications(monkeypatch):
@@ -25,6 +26,8 @@ def test_qualifications(monkeypatch):
     with engine.begin() as conn:
         apply_migration(conn)
         apply_migration(conn)
+        apply_details(conn)
+        apply_details(conn)
     app = FastAPI()
     app.include_router(bid_qualifications.router)
     permissions = {"projects:read"}
@@ -58,4 +61,24 @@ def test_qualifications(monkeypatch):
         assert client.put(url, json=payload).status_code == 409
         saved, = client.get(path, params={"keyword": "ai"}).json()["items"]
         assert saved["creator"] == "甲" and saved["completed_on"] == "2027-01-01"
+        # 多选实施人、详情单独保存、版本冲突与关键词跨人员检索。
+        current=client.get(path,params={'keyword':'ai'}).json()['items'][0]
+        update={**data,'implementer_ids':[str(actor.id),str(person.id),str(actor.id)],'version':current['version'],'details':'资质申请材料与流程'}
+        assert client.put(url,json=update).status_code==200
+        both=client.get(path,params={'keyword':'甲 乙 ai'}).json()['items']
+        assert len(both)==1 and both[0]['implementer_ids']==[str(actor.id),str(person.id)]
+        assert both[0]['implementer']=='甲、乙' and both[0]['details']=='资质申请材料与流程'
+        v=both[0]['version']
+        detail_url=url+'/details'
+        assert client.put(detail_url,json={'details':'更新后的详情','version':v}).status_code==200
+        assert client.put(detail_url,json={'details':'过期覆盖','version':v}).status_code==409
+        latest=client.get(path,params={'keyword':'ai'}).json()['items'][0]
+        assert latest['implementer_ids']==[str(actor.id),str(person.id)] and latest['details']=='更新后的详情'
+        assert client.put(url,json={**update,'version':latest['version'],'implementer_ids':[str(uuid4())]}).status_code==422
+        legacy={**data,'implementer_id':str(actor.id),'version':latest['version']}
+        assert client.put(url,json=legacy).status_code==200
+        preserved=client.get(path,params={'keyword':'ai'}).json()['items'][0]
+        assert preserved['implementer_ids']==[str(actor.id),str(person.id)] and preserved['details']=='更新后的详情'
+        permissions.clear();permissions.add('projects:read')
+        assert client.put(detail_url,json={'details':'无权','version':latest['version']}).status_code==403
     engine.dispose()

@@ -3754,3 +3754,12 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - `arranger_id`（安排人）、`implementer_id`（实施人）、`creator_id`（填写人）关联 app_user.id。前两项可空。首次保存时自动记录填写人和香港日期 `filled_on`，编辑不改变。
 - `planned_on` 和 `completed_on` 为可空的预定、实际完成日期，三个日期均按 DATE 传输 YYYY-MM-DD。`version` 为编辑并发版本，从 1 递增。
 - 接口 `/bid-qualifications` 沿用项目读写权限。建表脚本 `tools/apply_bid_qualification_migration.py`。
+
+
+### 所需资质详情与多选实施人（2026-12-15）
+
+- `bid_qualification_detail`：`qualification_id` 为主键并关联原资质，`details` 为详情正文（最多100000字）；详情保存与主记录共用 `bid_qualification.version` 乐观锁。
+- `bid_qualification_implementer`：`qualification_id`、`user_id` 联合主键，分别关联资质与公司账号；`sort_order` 保存选择顺序。原 `implementer_id` 继续保存首位人员，历史单人记录无需回填即可展示。
+- 列表返回 `details`、`implementer_ids`、`implementers`，实施人显示全体所选姓名；关键词搜索覆盖所有已选实施人。新增或编辑使用 `implementer_ids` 数组，去重并校验新增人员在职状态；旧客户端回传未改变的首位实施人时保留其他成员。
+- `PUT /bid-qualifications/{id}/details` 接收 `details`、`version`，独立保存详情并递增原记录版本；沿用资质模块读写权限。
+- 初始化脚本 `tools/apply_bid_qualification_details_migration.py` 仅创建上述新表及必要约束，不修改原资质表结构或历史记录。业务填写日期继续使用 UTC+8。
