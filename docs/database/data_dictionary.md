@@ -3747,3 +3747,10 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 - `bid_material_section` 字段与 `sales_notice_section` 相同，`module` 固定为 bids。顶层为类别，子层为招投标项目，分别用 `content_json` 保存说明。
 - `bid_material_attachment` 字段与 `sales_notice_attachment` 相同，`section_id` 关联类别或项目，每项最多 50 个文件，单个 20 MB。接口 `/project-notices/bids` 沿用项目权限，建表脚本为 `tools/apply_sales_notices_migration.py`。
+
+### 招投标所需资质
+
+- `bid_qualification` 的 `id` 为 UUID 主键，`name` 是资质名称，`scenario` 为翻译、翻译技术、通用技术、AI技术或其他，选择其他时须填写 `custom_scenario`。
+- `arranger_id`（安排人）、`implementer_id`（实施人）、`creator_id`（填写人）关联 app_user.id。前两项可空。首次保存时自动记录填写人和香港日期 `filled_on`，编辑不改变。
+- `planned_on` 和 `completed_on` 为可空的预定、实际完成日期，三个日期均按 DATE 传输 YYYY-MM-DD。`version` 为编辑并发版本，从 1 递增。
+- 接口 `/bid-qualifications` 沿用项目读写权限。建表脚本 `tools/apply_bid_qualification_migration.py`。

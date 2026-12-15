@@ -1,5 +1,5 @@
 """客户来源只读统计；复用新咨询与客户的既有关联，不维护来源副本。"""
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import json
 
 from fastapi import HTTPException
@@ -89,6 +89,25 @@ def period_start(day, granularity):
     if granularity == 'month':
         return day.replace(day=1)
     return day
+
+
+def consultation_volume(db, start=None, end=None):
+    """按既有 UTC+8 咨询时间统计；空白日期补零，不读取客户个人信息。"""
+    end = end or datetime.now(timezone(timedelta(hours=8))).date()
+    start = start or end - timedelta(days=29)
+    query = source_query(db, start=start, end=end)
+    if (end - start).days > 3660:
+        raise HTTPException(422, '日期范围不能超过十年，请缩小查询范围')
+    day_expr = (func.substr(Consultation.consultation_time, 1, 10)
+                if db.get_bind().dialect.name == 'sqlite' else func.date(Consultation.consultation_time))
+    counts = {str(day): count for day, count in query.with_entities(
+        day_expr, func.count(Consultation.id)).group_by(day_expr).all()}
+    days = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        days.append(dict(date=day.isoformat(), count=counts.get(day.isoformat(), 0),
+                         day_type='weekend' if day.weekday() >= 5 else 'workday'))
+    return dict(start=start.isoformat(), end=end.isoformat(), days=days)
 
 
 def summary(db, granularity='day', client_id=None, start=None, end=None, dimension='source'):

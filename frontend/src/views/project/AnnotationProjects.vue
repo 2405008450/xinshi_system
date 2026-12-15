@@ -575,8 +575,8 @@
         </el-tabs>
       </div>
       <AnnotationProgressDeliveryDialog ref="creationDeliveryRef" />
-      <template #footer><el-button v-if="!form.id && canWrite" :disabled="submitLoading" type="warning" plain @click="clearNewProject">清空</el-button><el-button :disabled="submitLoading" @click="dialogVisible=false">取消</el-button><el-button type="primary" :loading="submitLoading" @click="handleSubmit(false)">保存</el-button><ConversationAudiencePicker v-model="chatAudience" :disabled="submitLoading" /><el-tooltip content="紧急预告仍需完成本页必填信息；会话将标记为紧急项目预告知。" placement="top"><el-button type="warning" plain :loading="submitLoading" @click="handleSubmit(false,true,true)">（紧急）项目预告知</el-button></el-tooltip>
-        <el-button :loading="submitLoading" @click="handleSubmit(false,false,true)">保存并发送会话</el-button>
+      <template #footer><el-button v-if="!form.id && canWrite" :disabled="submitLoading" type="warning" plain @click="clearNewProject">清空</el-button><el-button :disabled="submitLoading" @click="dialogVisible=false">取消</el-button><el-button type="primary" :loading="submitLoading" @click="handleSubmit()">保存</el-button><ConversationAudiencePicker v-model="chatAudience" :disabled="submitLoading" /><el-tooltip content="紧急预告仍需完成本页必填信息；会话将标记为紧急项目预告知。" placement="top"><el-button type="warning" plain :loading="submitLoading" @click="handleSubmit(true,true)">（紧急）项目预告知</el-button></el-tooltip>
+        <el-button :loading="submitLoading" @click="handleSubmit(true)">保存并发送会话</el-button>
         </template>
     </DraggableFormDialog>
     <AnnotationChildCreateDialog :language-regions-enabled="supportsLanguageRegions" :inheritance-enabled="supportsGrandchildOrders" :grandchild="effectiveOrderScope === 'grandchild'" v-model="childCreateVisible" :parent="childCreateParent" :single="childCreateSingle" :split="childCreateSplit" :languages="languages" :project-types="projectTypeOptions" :managers="projectManagerOptions" :custom-fields="visibleProjectCustomFields" @created="onChildrenCreated" @areas-changed="loadAreas" />
@@ -1322,9 +1322,68 @@ const confirmOrderNoChange=async()=>{normalizeOrderNoInput();const valid=await o
         await orderNoFormRef.value?.applyServerErrors(error)
 ElMessage.error(getLocalizedErrorMessage(error,'订单号修改失败'))}finally{orderNoSubmitting.value=false}}
 const scrollEditorToTop=async()=>{await nextTick();if(await formRef.value?.locateFirstError?.())return;dialogBodyRef.value?.parentElement?.scrollTo({top:0,behavior:'smooth'})}
-const handleSubmit=async(sendAfterSave=false,emergency=false,sendChat=false)=>{if(submitLocked)return;editorTab.value='form';await nextTick();submitLocked=true;const valid=await formRef.value?.validate().catch(()=>false);if(!valid){submitLocked=false;return}submitLoading.value=true;let projectSaved=false;try{if(!materialEditorRef.value?.validate()){await locateDialogFieldByLabel('项目资料');return}if(!taskImagesRef.value?.validate()){await locateDialogFieldByLabel('具体任务');ElMessage.warning('请等待截图上传完成或处理失败的截图');return}if(form.priceItems.some(item=>!form.projectTypes.includes(item.projectType)||!currentLanguageOptions.value.some(language=>language.key===item.languageKey))){await locateDialogFieldByLabel('客户单价（初步）');ElMessage.error('请先确认客户单价（初步）的项目子类型与语种关联');return}const payload={...buildPayload(),materialChanges:materialEditorRef.value.changes()};if(!form.id){const delivery=await creationDeliveryRef.value.request(form.projectName,'','creation');if(!delivery)return;payload.chatDelivery=delivery}if((form.id&&managerEditBaseline.value)||!form.id){const baseline=form.id?managerEditBaseline.value:{clientManagerId:localStorage.getItem('user_id')||'',roleAssignments:payload.roleAssignments};const changes=managerChanges(baseline,payload);if(changes.some(item=>item.requiresReason)){const reason=await managerReasonDialog.value.request({orderNo:form.orderNo,changes});if(reason===null)return;payload.managerChangeReason=reason}}const wasNew=!form.id;let saved=form.id?await annotationApi.updateAnnotationProject(form.id,payload):await annotationApi.createAnnotationProject({...payload,project_date_window_order_no:form.orderNo});projectSaved=true;if(wasNew)requireReport(saved);for(const id of Object.keys(detailCache))delete detailCache[id];materialEditorRef.value?.saved();form.id=saved.id;form.updatedAt=saved.updatedAt;delete detailCache[saved.id];if(saved?.id)detailCache[saved.id]=saved;ElMessage.success(`${wasNew?'标注项目已创建':'标注项目已更新'}${saved.autoCreatedChildCount?`，自动生成 ${saved.autoCreatedChildCount} 个子订单`:''}`);clearDraft();dialogVisible.value=false;if(sendChat||sendAfterSave)await sendConversation(saved?.id||form.id,emergency);await fetchData()}catch(error){
-        await formRef.value?.applyServerErrors(error)
-ElMessage.error(projectSaved?'项目已保存，但后续操作失败，请刷新列表确认。'+getLocalizedErrorMessage(error,''):getLocalizedErrorMessage(error,'保存失败'))}finally{submitLoading.value=false;submitLocked=false}}
+const handleSubmit=async(sendChat=false,emergency=false)=>{
+  if(submitLocked)return
+  submitLocked=true
+  let projectSaved=false
+  try{
+    editorTab.value='form'
+    await nextTick()
+    const valid=await formRef.value?.validate().catch(()=>false)
+    if(!valid)return
+    submitLoading.value=true
+    if(!materialEditorRef.value?.validate()){await locateDialogFieldByLabel('项目资料');return}
+    if(!taskImagesRef.value?.validate()){await locateDialogFieldByLabel('具体任务');ElMessage.warning('请等待截图上传完成或处理失败的截图');return}
+    if(form.priceItems.some(item=>!form.projectTypes.includes(item.projectType)||!currentLanguageOptions.value.some(language=>language.key===item.languageKey))){
+      await locateDialogFieldByLabel('客户单价（初步）')
+      ElMessage.error('请先确认客户单价（初步）的项目子类型与语种关联')
+      return
+    }
+    const wasNew=!form.id
+    const payload={...buildPayload(),materialChanges:materialEditorRef.value.changes()}
+    if(wasNew){
+      const delivery=await creationDeliveryRef.value.request(form.projectName,'','creation')
+      if(!delivery)return
+      // 新增时由创建接口在同一事务内发送一张卡片，以确认框的最终选择为准。
+      payload.chatDelivery=delivery.sendToChat ? {
+        ...delivery,
+        includeProjectRecipients:sendChat,
+        emergencyNotice:emergency,
+        audience:[...chatAudience.value],
+      } : {sendToChat:false}
+    }
+    if(wasNew||managerEditBaseline.value){
+      const baseline=wasNew?{clientManagerId:localStorage.getItem('user_id')||'',roleAssignments:payload.roleAssignments}:managerEditBaseline.value
+      const changes=managerChanges(baseline,payload)
+      if(changes.some(item=>item.requiresReason)){
+        const reason=await managerReasonDialog.value.request({orderNo:form.orderNo,changes})
+        if(reason===null)return
+        payload.managerChangeReason=reason
+      }
+    }
+    const saved=wasNew
+      ? await annotationApi.createAnnotationProject({...payload,project_date_window_order_no:form.orderNo})
+      : await annotationApi.updateAnnotationProject(form.id,payload)
+    projectSaved=true
+    if(wasNew)requireReport(saved)
+    for(const id of Object.keys(detailCache))delete detailCache[id]
+    materialEditorRef.value?.saved()
+    form.id=saved.id
+    form.updatedAt=saved.updatedAt
+    if(saved.id)detailCache[saved.id]=saved
+    ElMessage.success(`${wasNew?'标注项目已创建':'标注项目已更新'}${saved.autoCreatedChildCount?`，自动生成 ${saved.autoCreatedChildCount} 个子订单`:''}${payload.chatDelivery?.sendToChat?'，会话已发送':''}`)
+    clearDraft()
+    dialogVisible.value=false
+    if(!wasNew&&sendChat)await sendConversation(saved.id,emergency)
+    await fetchData()
+  }catch(error){
+    await formRef.value?.applyServerErrors(error)
+    ElMessage.error(projectSaved?'项目已保存，但后续操作失败，请刷新列表确认。'+getLocalizedErrorMessage(error,''):getLocalizedErrorMessage(error,'保存失败'))
+  }finally{
+    submitLoading.value=false
+    submitLocked=false
+  }
+}
 const setProjectStatusSaving=(id,saving)=>{const next=new Set(projectStatusSavingIds.value);if(saving)next.add(id);else next.delete(id);projectStatusSavingIds.value=next}
 const confirmStatusChange=async()=>{
   if(progressBusy.value)return

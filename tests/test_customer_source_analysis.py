@@ -49,6 +49,20 @@ def test_source_totals_unknown_and_period_boundaries(data):
     assert service.records(db, start=date(2026, 11, 1), end=date(2026, 11, 1))['total'] == 1
 
 
+def test_consultation_volume_zero_days_weekends_and_boundaries(data):
+    db, _, _, _ = data
+    result = service.consultation_volume(db, date(2026, 10, 31), date(2026, 11, 4))
+    assert [row['count'] for row in result['days']] == [1, 1, 1, 1, 0]
+    assert [row['day_type'] for row in result['days']] == ['weekend', 'weekend', 'workday', 'workday', 'workday']
+    assert result['start'] == '2026-10-31' and result['end'] == '2026-11-04'
+    assert len(service.consultation_volume(db, end=date(2026, 11, 4))['days']) == 30
+    assert service.consultation_volume(db, date(2026, 10, 31), date(2026, 10, 31))['days'][0]['count'] == 1
+    with pytest.raises(HTTPException):
+        service.consultation_volume(db, date(2026, 11, 4), date(2026, 11, 1))
+    with pytest.raises(HTTPException):
+        service.consultation_volume(db, date(2000, 1, 1), date(2026, 11, 1))
+
+
 @pytest.mark.parametrize('dimension', list(service.DIMENSION_FIELDS))
 def test_every_dimension_drills_down_to_identical_count(data, dimension):
     db, _, _, _ = data
@@ -94,9 +108,14 @@ def test_api_permissions_and_validation(data, monkeypatch):
     monkeypatch.setattr(auth, 'user_has_permission', lambda db, user_id, code: code in permissions)
     with TestClient(app) as client:
         assert client.get('/data-analysis/customer-sources').status_code == 403
+        assert client.get('/data-analysis/consultation-volume').status_code == 403
         assert client.get(f'/clients/{clients[0].id}/sources').json()['total'] == 2
         assert client.get(f'/clients/{clients[0].id}/sources/records').json()['total'] == 2
         permissions.clear(); permissions.add('consultations:read')
+        volume = client.get('/data-analysis/consultation-volume?start=2026-10-31&end=2026-11-04')
+        assert volume.status_code == 200
+        assert sum(row['count'] for row in volume.json()['days']) == 4
+        assert client.get('/data-analysis/consultation-volume?start=2026-11-04&end=2026-11-01').status_code == 422
         assert client.get(f'/clients/{clients[0].id}/sources').status_code == 403
         assert client.get('/data-analysis/customer-sources?dimension=type_status').status_code == 200
         for dimension in ['type_confirmed', 'source_confirmed']:
@@ -111,7 +130,7 @@ def test_api_permissions_and_validation(data, monkeypatch):
 def test_added_types_pass_create_and_edit_validation(kind):
     from routers.consultations import consultation_task_type_label, validate_consultation_required_fields
     from schemas import ConsultationCreate, ConsultationUpdate
-    fields = dict(consultation_type=kind, consultation_method='phone', client_source='官网',
+    fields = dict(contact_name='测试联系人', consultation_type=kind, consultation_method='phone', client_source='官网',
                   consultation_description='设备或软件咨询', status='following')
     validate_consultation_required_fields(ConsultationCreate(**fields))
     validate_consultation_required_fields(ConsultationUpdate(**fields))

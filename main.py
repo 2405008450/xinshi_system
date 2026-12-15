@@ -390,6 +390,8 @@ from routers.annotation_transcription_report import router as annotation_transcr
 app.include_router(annotation_transcription_report_router)
 app.include_router(annotation_notices.router)
 app.include_router(project_notices.router)
+from routers import bid_qualifications
+app.include_router(bid_qualifications.router)
 app.include_router(company_management.router)
 app.include_router(annotation_ops.router)
 from routers import annotation_paired

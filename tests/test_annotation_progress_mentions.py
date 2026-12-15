@@ -69,18 +69,24 @@ def test_send_failure_rolls_back_progress_and_save_only_does_not_send(environmen
 def test_project_progress_delivery_runs_before_commit_without_changing_status(environment, monkeypatch):
     db,(owner,*_)=environment
     import annotation_service as service
+    from sqlalchemy import event
     from annotation_ops_models import AnnotationProjectStatusHistory
     from annotation_progress_chat import ProgressChatDelivery
     row=project(db,owner);row.project_status='initial_consultation';row.priority='medium'
     row.status_effective_on=row.created_at=row.updated_at=datetime(2026,10,22,14,0);db.commit()
     monkeypatch.setattr(service,'_lock_annotation_order_numbers',lambda db:None)
     monkeypatch.setattr(service,'get_annotation_project',lambda db,uid:db.get(type(row),uid))
+    # SQLite 隔离库没有 gen_random_uuid()，进度在 enqueue 之前已写入。
+    @event.listens_for(db, 'before_flush')
+    def assign_history_id(session, *_):
+        for record in session.new:
+            if isinstance(record, AnnotationProjectStatusHistory) and record.id is None:
+                record.id = uuid4()
+
     calls=[]
     def enqueue(db,uid,actor,delivery,**details):
         assert db.in_transaction() and delivery.send_to_chat
         assert uid==row.id and actor==owner.id and details['track']=='project'
-        for record in db.new:
-            if isinstance(record,AnnotationProjectStatusHistory):record.id=uuid4()
         calls.append(details)
     monkeypatch.setattr('annotation_progress_chat.enqueue',enqueue)
     now=datetime(2026,10,22,15,0)

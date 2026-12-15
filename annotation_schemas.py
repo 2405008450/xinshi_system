@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, field_serial
 from path_security import validate_managed_path
 from schemas import ProjectRoleAssignmentInput, ProjectRoleAssignmentResponse
 from annotation_material_schemas import MaterialChanges
-from annotation_progress_chat import ProgressChatDelivery
+from annotation_progress_chat import CreationChatDelivery, ProgressChatDelivery
 
 
 ANNOTATION_PROJECT_TYPE_LABELS = {
@@ -386,7 +386,7 @@ class AnnotationProjectWrite(BaseModel):
 
 class AnnotationProjectCreate(AnnotationProjectWrite):
     manager_change_reason: Optional[str] = Field(default=None, max_length=500)
-    chat_delivery: Optional['ProgressChatDelivery'] = None
+    chat_delivery: Optional[CreationChatDelivery] = None
     parent_project_id: Optional[UUID] = None
     copy_source_language_item_id: Optional[UUID] = None
     expected_parent_updated_at: Optional[datetime] = None

@@ -295,10 +295,8 @@ def report_clock_times_for(db,pairs):
 
 
 def can_statistics(db,user):
-    if not user.is_active or user.is_deleted:return False
-    if same_viewing_access(user):return True
-    from organization_service import department_condition
-    return bool(active_people(db).filter(AppUser.id==user.id,department_condition(db,['行政部'])).first())
+    from hr_access import can_manage_hr
+    return same_viewing_access(user) or can_manage_hr(db, user)
 
 
 def filter_people_ids(db,ids,department_id=None,keyword=None):
@@ -323,6 +321,63 @@ def review_directory(db,user):
     from hr_access import can_manage_hr
     from work_report_custom_categories import audit_allowed
     return {'people':people,'departments':[dept for dept in data['items'] if dept['id'] in dept_ids],'can_manage_dinner':can_manage_hr(db,user),'can_audit_categories':audit_allowed(user),**access_context(db,user)}
+
+
+def missing_alerts(db, user, department_id=None, keyword=None, sender_id=None):
+    """以个人打卡归属日为准，先合并分段和历史打卡，再逐人取最近 22 天。"""
+    from datetime import timedelta
+    from collections import defaultdict
+    from sqlalchemy import and_, select, union
+    from attendance_models import AttendanceClockSession, AttendanceDay
+    from task_models import DailyReport
+    from work_report_ordering import department_order, person_order
+
+    if not can_statistics(db, user):
+        raise HTTPException(403, '无权查看工作日缺报统计')
+    today = now().date()
+    cutoff = today - timedelta(days=1)
+    result = {'viewer_id': str(user.id), 'today': today, 'cutoff': cutoff, 'people': []}
+    ids = filter_people_ids(db, {uid for uid, in active_people(db).with_entities(AppUser.id)}, department_id, keyword)
+    if sender_id:
+        ids.intersection_update({sender_id})
+    if not ids:
+        return result
+    inspector = inspect(db.connection())
+    sources = [
+        select(model.user_id, model.day).where(model.user_id.in_(ids), model.day <= cutoff,
+                                               model.check_in.isnot(None))
+        for model in (AttendanceClockSession, AttendanceDay) if inspector.has_table(model.__tablename__)
+    ]
+    if not sources:
+        raise HTTPException(503, '暂无可用打卡数据，无法统计个人工作日')
+    dates = (union(*sources) if len(sources) > 1 else sources[0].distinct()).subquery()
+    ranked = select(dates.c.user_id, dates.c.day, func.row_number().over(
+        partition_by=dates.c.user_id, order_by=dates.c.day.desc()
+    ).label('position')).subquery()
+    records = db.query(ranked.c.user_id, ranked.c.day, DailyReport.id).select_from(ranked).outerjoin(
+        DailyReport, and_(DailyReport.user_id == ranked.c.user_id, DailyReport.report_date == ranked.c.day,
+                          DailyReport.status == 'finalized')
+    ).filter(ranked.c.position <= 22).order_by(ranked.c.position)
+    days = defaultdict(list)
+    for uid, day, report_id in records:
+        days[uid].append({'date': day, 'written': report_id is not None})
+    people = db.query(AppUser.id, AppUser.full_name, AppUser.username, AppUser.created_at,
+                      department_order(db).label('department_name')).filter(AppUser.id.in_(ids)).order_by(*person_order(db))
+    for person in people:
+        created = api_time(person.created_at).date() if person.created_at else None
+        recent = [d for d in days[person.id] if not created or d['date'] >= created]
+        alerts = []
+        for size, maximum in ((5, 3), (22, 20)):
+            if len(recent) < size:
+                continue
+            written = sum(d['written'] for d in recent[:size])
+            if written <= maximum:
+                alerts.append({'size': size, 'written': written})
+        if alerts:
+            result['people'].append({'id': str(person.id), 'name': person.full_name or person.username,
+                                     'department_name': person.department_name, 'alerts': alerts,
+                                     'days': recent[:alerts[-1]['size']]})
+    return result
 
 
 def report_statistics(db,user,anchor,period,department_id=None,keyword=None,sender_id=None):

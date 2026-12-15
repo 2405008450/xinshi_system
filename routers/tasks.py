@@ -351,6 +351,13 @@ def work_report_statistics(anchor: date, period: str='day', department_id: Optio
     return report_access.report_statistics(db,user,anchor,period,department_id,keyword,sender_id)
 
 
+@reports_router.get('/missing-alerts')
+def work_report_missing_alerts(department_id: Optional[UUID] = None, keyword: Optional[str] = None,
+                               sender_id: Optional[UUID] = None, db: Session = Depends(get_db),
+                               user: AppUser = Depends(get_current_user)):
+    return report_access.missing_alerts(db, user, department_id, keyword, sender_id)
+
+
 @reports_router.get('/idle-statistics')
 def work_report_idle_statistics(anchor: date, period: str = 'day', department_id: Optional[UUID] = None,
                                 keyword: Optional[str] = None, sender_id: Optional[UUID] = None,

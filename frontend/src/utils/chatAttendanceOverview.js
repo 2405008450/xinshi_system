@@ -1,5 +1,13 @@
 import {matchesSearch} from './searchMatching.js'
 const compareDepartment=(a,b)=>a<b?-1:a>b?1:0
+const weeklyShiftOrder = ['早早班', '早班', '晚班', '晚晚班']
+
+function weeklyShiftRank(shift) {
+ // 只取班次名称，固定、居家等附加说明不改变顺序。
+ const label = String(shift || '').trim()
+ const rank = weeklyShiftOrder.findIndex(name => label.startsWith(name))
+ return rank < 0 ? weeklyShiftOrder.length : rank
+}
 
 function shiftDateLabel(dates){
  const ranges=[]
@@ -26,7 +34,12 @@ export function filterWeeklyShifts(rows,{name='',shift='',department=''}={}){
  return [...combined.values()].map(row=>{
   const dates=[...row.dates].sort()
   return {...row,dates,day:dates[0]||'',dateLabel:shiftDateLabel(dates)}
- }).sort((a,b)=>compareDepartment(a.department,b.department)||String(a.name||'').localeCompare(String(b.name||''),'zh-CN')||String(a.user_id||'').localeCompare(String(b.user_id||''))||a.day.localeCompare(b.day)||String(a.shift||'').localeCompare(String(b.shift||''),'zh-CN'))
+ }).sort((a,b)=>compareDepartment(a.department,b.department)
+   || weeklyShiftRank(a.shift) - weeklyShiftRank(b.shift)
+   || String(a.name||'').localeCompare(String(b.name||''),'zh-CN')
+   || String(a.user_id||'').localeCompare(String(b.user_id||''))
+   || a.day.localeCompare(b.day)
+   || String(a.shift||'').localeCompare(String(b.shift||''),'zh-CN'))
 }
 
 export function groupWeeklyPage(rows,page=1,size=10){

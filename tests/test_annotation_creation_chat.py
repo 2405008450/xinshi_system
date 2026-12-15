@@ -144,6 +144,64 @@ def test_save_without_delivery_does_not_create_members_or_messages(chat_env):
     assert db.query(ChatProjectMessage).count() == 0
 
 
+@pytest.mark.parametrize('emergency', [False, True])
+def test_registration_merges_overview_and_mentions_and_reopening_does_not_resend(chat_env, monkeypatch, emergency):
+    from annotation_creation_chat import send_creation
+    from annotation_progress_chat import after_commit
+    from annotation_schemas import AnnotationProjectCreate
+    from models import ChatProjectMessage, ChatProjectMention, Client, Consultation
+    from project_delivery import WARNING
+    from routers.annotation_chat import start
+    db, (owner, manager, extra) = chat_env
+    row = project(db, owner)
+    row.client = Client(id=uuid4(), client_code='CLIENT-TEST', client_name='客户', manager_contact='13800001234')
+    row.client_manager_id = manager.id
+    row.potential_demand = '500 小时'
+    row.task_description = '测试任务'
+    row.consultation_id = uuid4()
+    db.add(Consultation(id=row.consultation_id, consultation_code='EQ-TEST', consultation_type='标注项目',
+                        project_intake={'_project_supplement': '登记说明 13800001234'}))
+    db.commit()
+    monkeypatch.setattr('annotation_language_evidence.project_evidence_fields',
+                        lambda *_: [('语种人才储备与转写评估', '西班牙语（拉丁美洲） 99.54%')])
+    delivery = AnnotationProjectCreate(chat_delivery={
+        'send_to_chat': True, 'include_project_recipients': True, 'emergency_notice': emergency,
+        'user_ids': [owner.id, manager.id if emergency else extra.id], 'audience': [f'user:{extra.id}'],
+    }).chat_delivery
+    send_creation(db, row, owner.id, delivery)
+    assert len(db.info['progress_chat_events']) == 1
+    db.commit()
+    after_commit(db)
+    start(row.id, db, owner)
+    start(row.id, db, manager)
+    message = db.query(ChatProjectMessage).one()
+    assert message.content_json['type'] == 'annotation_creation'
+    assert (WARNING in message.content_json['title']) is emergency
+    assert message.content.count('【登记时自动发送】') == 1
+    assert message.content.count('西班牙语（拉丁美洲） 99.54%') == 1
+    assert message.content.count('潜在需求量：500 小时') == 1
+    assert message.content.count('登记说明 [联系方式受限]') == 1
+    assert '13800001234' not in str(message.content_json)
+    mentions = db.query(ChatProjectMention).filter_by(message_id=message.id).all()
+    assert len(mentions) == 2
+    assert {entry.mentioned_user_id for entry in mentions} == {manager.id, extra.id}
+
+
+def test_registration_all_mentions_only_group_members(chat_env):
+    from annotation_creation_chat import send_creation
+    from annotation_progress_chat import CreationChatDelivery
+    from chat_default_participant_models import AnnotationChatDefaultParticipant
+    from models import AnnotationChatMember, ChatProjectMention, ChatProjectMessage
+    db, (owner, default_member, outsider) = chat_env
+    row = project(db, owner)
+    db.add(AnnotationChatDefaultParticipant(user_id=default_member.id, updated_by=owner.id))
+    db.commit()
+    send_creation(db, row, owner.id, CreationChatDelivery(send_to_chat=True, audience=['all']))
+    assert db.get(AnnotationChatMember, (row.id, outsider.id)) is None
+    assert db.query(ChatProjectMessage).one().event_data['mention_all'] is True
+    assert db.query(ChatProjectMention).one().mentioned_user_id == default_member.id
+
+
 def test_delivery_cannot_bypass_existing_conversation_membership(chat_env):
     db, (owner, member, outsider) = chat_env
     from fastapi import HTTPException
