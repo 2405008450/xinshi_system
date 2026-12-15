@@ -480,7 +480,7 @@ def edit(db, user, room_id, message_id, payload):
         row.edited_at = category_now()
         db.commit()
         db.refresh(row)
-        publish(db, room)
+        publish(db, room, kind='edit', message_id=row.id)
     return serialize(db, row, user)
 
 

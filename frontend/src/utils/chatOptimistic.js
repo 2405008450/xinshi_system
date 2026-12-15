@@ -62,6 +62,8 @@ function versionTime(row) {
 
 export function isStaleSnapshot(existing, incoming) {
   if (!existing || !incoming || isOptimisticMessage(existing)) return false
+  if (existing.recalledAt && !incoming.recalledAt) return true
+  if (incoming.recalledAt && !existing.recalledAt) return false
   const current = versionTime(existing)
   const next = versionTime(incoming)
   return Boolean(current && next && next < current)

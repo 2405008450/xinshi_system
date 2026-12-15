@@ -158,6 +158,7 @@
             :ref="(el) => setPanelRef(chatWindow.key, el)"
             :project-id="chatWindow.projectId"
             :access-pending="chatWindow.accessConfirmed === false"
+            :catalog-visible="catalogKeys.has(chatWindow.conversationKey || chatWindow.key)"
             :room-title="chatWindow.title"
             :target-message-id="chatWindow.targetMessageId"
             :target-message-seq="chatWindow.targetMessageSeq"
@@ -193,6 +194,8 @@
 </template>
 
 <script setup>
+import { subscribe } from '@/utils/realtimeSocket'
+import { invalidatePreview } from '@/utils/chatLocal'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -366,6 +369,7 @@ const previewQuery = useChatMentions(ref(''), computed(() => !!previewProject.va
   projectType: previewProject.value?.projectType, projectId: previewProject.value?.projectId,
 })))
 const mentionPreview = reactive({ project: previewProject, ...previewQuery })
+const catalogKeys = computed(() => new Set(followed.value.map(row => row.key)))
 const mentionSession = chatWindow => sessions.value.find(row => row.key === (chatWindow.conversationKey || chatWindow.key)) || chatWindow
 async function selectPreviewMention(item) {
   const key = openChat({ projectId: item.projectId, projectType: item.projectType, title: item.title, subtitle: item.subtitle })
@@ -430,6 +434,18 @@ const sessions = computed(() => {
 function closeSessionGroup(session) {
   closeSessionEntry(session)
 }
+// A closed window cannot merge edits. Drop its snapshot before it can be reopened.
+let stopInvalidation = []
+onMounted(() => {
+  stopInvalidation = ['chat_message_edited', 'chat_remote_message_changed', 'chat_sessions_changed',
+    'annotation_chat_changed', 'direct_chat_changed'].map(type => subscribe(type, event => {
+    if (!event.projectId || (type !== 'chat_message_edited' && !['edit', 'recall', 'delete'].includes(event.kind))) return
+    const kind = event.projectType || type.split('_')[0]
+    invalidatePreview(kind + ':' + event.projectId)
+  }))
+})
+onBeforeUnmount(() => stopInvalidation.forEach(stop => stop()))
+
 function onChatAccessGranted(event) {
   const key = `${event.detail.projectType}:${event.detail.projectId}`
   state.windows.filter(row => (row.conversationKey || row.key) === key).forEach(item => { item.accessConfirmed = true })

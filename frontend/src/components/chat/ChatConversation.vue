@@ -1,6 +1,7 @@
 <template>
   <section @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop" class="annotation-group" :class="{ 'annotation-group--embedded': !conversationMode, 'annotation-group--search-side': searchOpen && historyPlacement === 'side' }">
-    <ChatInitialLoad v-if="accessPending || (conversationMode && !timelineReady)" :error="error" :loading="loading || initializing" @retry="initializeConversation" />
+    <ChatLocalPreview v-if="localPreview.length && !timelineReady && (!accessPending || catalogVisible) && !targetMessageId" :rows="localPreview" :error="error" @retry="initializeConversation" />
+    <ChatInitialLoad v-else-if="accessPending || (conversationMode && !timelineReady)" :error="error" :loading="loading || initializing" @retry="initializeConversation" />
     <template v-else>
     <div class="annotation-group__main">
     <Teleport :to="headerReady && toolbarTarget ? toolbarTarget : 'body'" :disabled="!toolbarTarget || !headerReady"><div v-show="!toolbarTarget || active" class="group-toolbar" :class="{ 'group-toolbar--header': toolbarTarget, 'group-toolbar--menu':toolbarMenu }">
@@ -38,6 +39,9 @@
 </template>
 
 <script setup>
+import { cachedChatImage } from '@/utils/chatLocal'
+import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
+import { useChatLocal, useNetworkReplay } from '@/composables/useChatLocal'
 import { chatFileCategory, chatFileMaxBytes, chatFileHint, chatFileSupported, chatClipboardFiles } from '@/utils/chatFileTypes'
 import { mentionAudience } from '@/utils/mentionAudience'
 import {openFilePreview} from '@/utils/filePreview'
@@ -62,11 +66,11 @@ import {createChatFileDrop} from '@/utils/chatFileDrop'
 import ChatComposer from './ChatComposer.vue'
 import ChatInitialLoad from './ChatInitialLoad.vue'
 import ChatHistorySearchPanel from '@/components/chat/ChatHistorySearchPanel.vue'
-import { subscribe, watchAnnotationChat } from '@/utils/realtimeSocket'
+import { chatSocketHealthy, subscribe, watchAnnotationChat } from '@/utils/realtimeSocket'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import { CHAT_MEMBERS_REFRESH_MS, CHAT_WINDOW_REFRESH_MS, createChatWindowFreshness } from '@/utils/chatWindowFreshness'
 import { createOptimisticMessage, isOptimisticMessage, mergeWithOptimistic } from '@/utils/chatOptimistic'
-import { loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
+import { networkRetryUntil, loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
 import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { copyChatContent } from '@/utils/chatContentClipboard'
 import { formatBusinessDateTime as formatDateTime } from '@/utils/dateTime'
@@ -89,7 +93,7 @@ const props = defineProps({
   targetMessageSeq: { type: Number, default: 0 },
   projectId: [String, Number],
   active: Boolean,
-  accessPending: Boolean,
+  accessPending: Boolean, catalogVisible: Boolean,
   conversationMode: Boolean,
   toolbarTarget: { type: String, default: '' },
   toolbarMenu: Boolean,
@@ -332,6 +336,9 @@ async function sync() {
     for (let i = 0; i < ids.length; i += 200) {
       const data = await request(props.projectId, 'refresh', { method: 'post', data: { messageIds: ids.slice(i, i + 200) } })
       if (version !== generation || disposed) return
+      const requested = new Set(ids.slice(i, i + 200))
+      const returned = new Set(data.items.map(row => row.id))
+      messages.value = messages.value.filter(row => !requested.has(row.id) || returned.has(row.id))
       merge(data.items)
     }
     if (!viewingHistory.value) {
@@ -352,6 +359,7 @@ async function sync() {
     if (wasBottom && !viewingHistory.value && props.active && !messageScroller.isLocating()) await bottom()
     error.value = ''
     markFresh()
+    void resumeQueue()
   } catch (e) {
     refreshLoadedMessages ||= refreshLoaded
     if (!disposed && version === generation) error.value = detail(e)
@@ -509,7 +517,7 @@ async function fileBlob(file, signal) {
 async function loadImage(file) {
   if (imageUrls[file.id] || imageRequests.has(file.id)) return
   imageRequests.add(file.id); delete imageErrors[file.id]
-  try { const blob = await fileBlob(file); if (!disposed && messages.value.some(m => !m.recalledAt && m.attachments?.some(f => f.id === file.id))) imageUrls[file.id] = URL.createObjectURL(blob) }
+  try { const blob = await cachedChatImage([props.projectType, props.projectId, file.id].join(":"), () => fileBlob(file)); if (!disposed && messages.value.some(m => !m.recalledAt && m.attachments?.some(f => f.id === file.id))) imageUrls[file.id] = URL.createObjectURL(blob) }
   catch { imageErrors[file.id] = true } finally { imageRequests.delete(file.id) }
 }
 async function download(file,downloadOnly=false) {
@@ -653,8 +661,9 @@ async function deliverOptimisticMessage(tempMessage) {
       void groupRefresh.schedule()
     }
   } catch (e) {
-    const errText = detail(e) || '请稍后重试'
-    upsertOutboxMessage(scope, { ...tempMessage, optimisticStatus: 'failed', optimisticError: errText })
+    const until = Math.min(tempMessage.networkRetryUntil || Infinity, networkRetryUntil(e))
+    const errText = until ? '网络异常，30 分钟内恢复连接后将自动重试' : detail(e) || '请稍后重试'
+    upsertOutboxMessage(scope, { ...tempMessage, networkRetryUntil: until, optimisticStatus: 'failed', optimisticError: errText })
     if (!disposed) {
       updateOptimisticMessage(tempMessage.id, { optimisticStatus: 'failed', optimisticError: errText })
     }
@@ -779,8 +788,12 @@ async function startConversation() {
     let pollCount = 0
     if (!disposed) syncTimer = setInterval(() => {
       if (!props.active || document.visibilityState !== 'visible') return
-      void scheduleFullSync(); scheduleRead()
-      if (++pollCount % 2 === 0) void groupRefresh.schedule()
+      if (navigator.onLine === false) return
+      scheduleRead()
+      if (++pollCount % 2 === 0 || !chatSocketHealthy()) {
+        void scheduleFullSync()
+        void groupRefresh.schedule()
+      }
     }, 30000 + Math.floor(Math.random() * 5000))
   } catch (e) {
     if (!disposed) error.value = detail(e)
@@ -822,11 +835,14 @@ onMounted(async () => {
   }))
   const recoverRealtime = () => {
     messageFreshness.invalidate(); memberFreshness.invalidate()
-    if (initialized) foreground(true)
+    if (!timelineReady.value && props.active) void retryLoad()
+    else if (initialized) foreground(true)
   }
   cleanup.push(subscribe('connected', recoverRealtime), subscribe('chat_realtime_recovered', recoverRealtime))
   cleanup.push(subscribe('chat_remote_message_changed', event => {
-    if (event.projectType === props.projectType && event.projectId === String(props.projectId)) void messageRefresh.schedule()
+    if (event.projectType !== props.projectType || event.projectId !== String(props.projectId)) return
+    if (event.kind === 'message') void messageRefresh.schedule()
+    else void scheduleFullSync()
   }))
   cleanup.push(subscribe('chat_message_acknowledgement', event => {
     if (event.projectType === props.projectType && event.projectId === String(props.projectId)) {
@@ -871,6 +887,9 @@ function openSearch() { searchOpen.value = !searchOpen.value }
 function onSearchLocate(messageId) { return locate(messageId) }
 provide('chatController', { selectedMentionPeople, recallDrafts, reeditMessage, editingMessageId, editingSaving, editingError, startEdit, cancelEdit, saveEdit, contentTooLong, pendingImages, imageQueue, draft, props, interactions, messages, unreadBoundary, list, hasEarlier, loadingEarlier, loadEarlier, loading, currentUserId, selected, selectionMessage, highlighted, observeMessage, onScroll, formatDateTime, locate, imageUrls, imageErrors, sizeLabel, loadImage, fileBlob, download, copy, replyTo, quoteMessage, cancelQuote, favorite, acknowledge, recall, toProgress, mentionsMe, mentionParts, composer, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, retryOptimisticMessage, removeOptimisticMessage, canSend, send, sendError, isDirect })
 defineExpose({ openSearch, locate, cancelLocate, toggleFilters: openSearch, addFiles:files=>{if(props.active)addFiles(files)} })
+const resumeQueue = useNetworkReplay(props, outboxScope, deliverOptimisticMessage,
+  () => !disposed && !loading.value && timelineReady.value)
+const localPreview = useChatLocal(props, () => props.projectType, messages, timelineReady, () => !loading.value && !viewingHistory.value)
 </script>
 
 <style scoped src="./chatConversation.css" />

@@ -189,7 +189,8 @@ def recall(room_id: UUID, message_id: int, db=Depends(get_db), user=Depends(acto
     from chat_message_notifications import settle_notifications
     settle_notifications(db, 'discussion', room_id, message=row)
     row.recalled_at = service.category_now()
-    db.commit(); service.publish(db, room)
+    db.commit()
+    service.publish(db, room, kind='recall', message_id=row.id)
     return service.serialize(db, row, user)
 
 

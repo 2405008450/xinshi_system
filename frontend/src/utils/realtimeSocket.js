@@ -30,6 +30,9 @@ let reconnectTimer = null
 let heartbeatTimer = null
 let allowReconnect = true
 let lastActivityAt = 0
+export const chatSocketHealthy = () => {
+  return socket?.readyState === WebSocket.OPEN && Date.now() - lastActivityAt < 45000
+}
 let lastResumeAt = 0
 let lifecycleBound = false
 let wasHidden = false

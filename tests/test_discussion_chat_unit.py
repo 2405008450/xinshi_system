@@ -73,6 +73,17 @@ def test_idempotent_send_snapshot_timezone_and_stable_pagination(rooms):
     assert len(service.messages(db, user, room, after=int(first['id']))['items']) == 5
 
 
+def test_edit_and_recall_notify_the_exact_message(rooms, monkeypatch):
+    from routers.discussion_chat import MessageEdit
+    db, room, user = rooms
+    mid = int(send(db, room, user)['id'])
+    events = []
+    monkeypatch.setattr(service, 'publish', lambda db, room, **kw: events.append(kw))
+    service.edit(db, user, room, mid, MessageEdit(content='修改后'))
+    recall(room, mid, db, user)
+    assert events == [dict(kind='edit', message_id=mid), dict(kind='recall', message_id=mid)]
+
+
 def test_reply_read_and_recall_stay_in_the_current_room(rooms):
     db, room, user = rooms
     peer = actor('peer')

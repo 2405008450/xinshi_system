@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { isOptimisticMessage } from '../src/utils/chatOptimistic.js'
 import { runInNewContext } from 'node:vm'
 import { CHAT_WINDOW_REFRESH_MS, createChatWindowFreshness } from '../src/utils/chatWindowFreshness.js'
 
@@ -12,9 +13,10 @@ test('讨论断线跨过多页后按游标补齐消息', async () => {
   const rows = Array.from({ length: 180 }, (_, index) => ({ id: String(start + BigInt(index)) }))
   const messages = { value: rows.slice(0, 5) }
   const cursors = []
+  let replays = 0
   const refresh = runInNewContext(`let requestVersion = 0, controller, pendingFilterReset, searchTimer; ${refreshSource}; refresh`, {
     props: { active: true }, disposed: false, base: 'discussions/room', AbortController, messages,
-    window: { setTimeout, clearTimeout }, emit: () => {},
+    window: { setTimeout, clearTimeout }, emit: () => {}, isOptimisticMessage, resumeQueue: () => { replays++ },
     messageFreshness: createChatWindowFreshness(CHAT_WINDOW_REFRESH_MS),
     loading: { value: false }, loadingEarlier: { value: false }, pendingNew: { value: false },
     searchParams:()=>({}), searchFiltering:{value:false}, canRefresh:()=>true,
@@ -35,6 +37,7 @@ test('讨论断线跨过多页后按游标补齐消息', async () => {
   await refresh()
   assert.deepEqual(cursors, [rows[4].id, rows[104].id])
   assert.deepEqual(messages.value, rows)
+  assert.equal(replays, 1)
 })
 
 test('切回已打开的讨论群时复用消息，过期后补查而不重置', () => {

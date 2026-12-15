@@ -74,7 +74,8 @@ function serializeOutboxItem(item) {
     optimisticError: item.optimisticError || '',
     optimisticOrder: item.optimisticOrder || 0,
     optimisticPayload: item.optimisticPayload || null,
-    updatedAt: Date.now(),
+    networkRetryUntil: item.networkRetryUntil || 0,
+    updatedAt: item.updatedAt || Date.now(),
   }
 }
 
@@ -157,6 +158,23 @@ export function removeOutboxMessage(scope, idOrClientId, { storage } = {}) {
     }
   } catch {
     /* 忽略损坏数据 */
+  }
+}
+
+// Only transport failures are eligible. Keep validation errors and older drafts manual.
+export function networkRetryUntil(error) {
+  if (error?.response || error?.status || !['ERR_NETWORK', 'ETIMEDOUT', 'ECONNABORTED'].includes(error?.code)) return 0
+  return Date.now() + 30 * 60 * 1000
+}
+export async function replayNetworkQueue(scope, allowed, deliver) {
+  if (!scope.userId || !allowed()) return
+  for (const item of loadOutboxMessages(scope)) {
+    if (!allowed()) break
+    if (item.optimisticStatus !== 'failed' || !(item.networkRetryUntil > Date.now())) continue
+    const pending = loadOutboxMessages(scope).find(row => row.id === item.id)
+    if (pending?.optimisticStatus !== 'failed' || !(pending.networkRetryUntil > Date.now())) continue
+    await deliver(pending)
+    if (loadOutboxMessages(scope).some(row => row.id === item.id)) break
   }
 }
 
