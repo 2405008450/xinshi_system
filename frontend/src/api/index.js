@@ -2,6 +2,7 @@ import { invalidateOptionCache } from '@/utils/optionCache'
 import { clearListResults } from '@/utils/listResultCache'
 import axios from 'axios'
 import { decodeBlobApiError, normalizeApiError } from '@/utils/errorMessages'
+import { trackChatRequest, trackChatResponse } from '@/utils/chatLocal'
 import { clearAuthSession } from '@/utils/authSession'
 import { chatConversationScope } from '@/utils/chatAccess'
 import { screenshotIds, screenshotGrantHeaders, rememberScreenshotGrant } from '@/utils/screenshotReferences'
@@ -31,6 +32,7 @@ api.defaults.adapter = config => localRequestQueue(config, sendRequest)
 // 请求拦截器
 api.interceptors.request.use(
   async config => {
+    trackChatRequest(config)
     config.windowUnsavedSubmission=captureUnsavedSave(config)
     numberLeaseHeaders(config)
     if(String(config.method).toLowerCase()==='post'&&/^\/projects\/(translation|interpretation|annotation|recruitment)\/?$/.test(String(config.url))){
@@ -55,6 +57,7 @@ api.interceptors.request.use(
 // 响应拦截器
 api.interceptors.response.use(
   response => {
+    trackChatResponse(response.config)
     if (['post', 'put', 'patch', 'delete'].includes(response.config?.method) && !response.config?.url?.endsWith('/language-reserves/lookup')) { clearListResults(); invalidateOptionCache() }
     completeUnsavedSave(response.config?.windowUnsavedSubmission,response.data)
     completeDraftSubmit(response.config?.autoDraftSubmission)

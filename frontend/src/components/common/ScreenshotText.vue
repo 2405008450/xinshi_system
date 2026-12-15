@@ -26,6 +26,7 @@
   </span>
 </template>
 <script setup>
+import { cachedChatImage } from '@/utils/chatLocal'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useZIndex, ElMessage } from 'element-plus'
 import {openFilePreview} from '@/utils/filePreview'
@@ -63,14 +64,15 @@ function buildRequestParams(variant) {
 
 async function fetchImageEntry(id, variant, { retainBlob = false } = {}) {
   const key = buildScreenshotCacheKey({ userId: currentUserId(), id, variant, retainBlob })
-  return screenshotCache.fetch(
-    key,
-    () => api.get(`/editor-screenshots/${id}`, {
+  const fetchBlob = () => api.get(`/editor-screenshots/${id}`, {
       responseType: 'blob',
       timeout: 60000,
       screenshotIds: [id],
       params: buildRequestParams(variant),
-    }),
+    })
+  return screenshotCache.fetch(
+    key,
+    props.chatMessageId ? () => cachedChatImage([props.chatKind, props.chatMessageId, id, variant].join(":"), fetchBlob) : fetchBlob,
     { retainBlob },
   )
 }

@@ -1,6 +1,7 @@
 <template>
   <section class="discussion-chat" aria-label="资源讨论会话" @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop">
-    <ChatInitialLoad v-if="accessPending && !storageReady" :error="error" :loading="loading" @retry="refresh(true)" />
+    <ChatLocalPreview v-if="localPreview.length && !storageReady && (!accessPending || catalogVisible) && !targetMessageId" :rows="localPreview" :error="error" @retry="refresh(true)" />
+    <ChatInitialLoad v-else-if="accessPending && !storageReady" :error="error" :loading="loading" @retry="refresh(true)" />
     <template v-else>
     <ChatFileDropOverlay :active="draggingFiles" />
     <TechnicalRequirementsPanel v-if="storageReady" ref="technicalPanel" :room-id="projectId" :active="active" @loaded="technicalRoom=$event" />
@@ -50,6 +51,8 @@
   </section>
 </template>
 <script setup>
+import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
+import { useChatLocal, useNetworkReplay } from '@/composables/useChatLocal'
 import ChatUnreadDivider from './ChatUnreadDivider.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -94,14 +97,14 @@ const splitUrgentText = text => {
 import { useChatTimeDisplay } from '@/composables/useChatTimeDisplay'
 const { formatMessageTime: chatMessageTime, formatMessageDay, showMessageTime, showMessageDates } = useChatTimeDisplay()
 import { formatBusinessDateTime } from '@/utils/dateTime'
-import { subscribe } from '@/utils/realtimeSocket'
+import { chatSocketHealthy, subscribe } from '@/utils/realtimeSocket'
 import { createCoalescedRefresh } from '@/utils/coalescedRefresh'
 import { CHAT_MEMBERS_REFRESH_MS, CHAT_WINDOW_REFRESH_MS, createChatWindowFreshness } from '@/utils/chatWindowFreshness'
 import { createOptimisticMessage, isOptimisticMessage, mergeWithOptimistic } from '@/utils/chatOptimistic'
-import { loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
+import { networkRetryUntil, loadOutboxMessages, markOutboxInFlight, removeOutboxMessage, sendWithAutoRetry, unmarkOutboxInFlight, upsertOutboxMessage } from '@/utils/chatOutbox'
 import { trimMessageWindow } from '@/utils/chatMessageWindow'
 import { createChatMessageScroller } from '@/utils/chatMessageScroll'
-const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, active: Boolean, accessPending: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
+const props = defineProps({ projectId: { type: String, required: true }, roomTitle: { type: String, default: '' }, active: Boolean, accessPending: Boolean, catalogVisible: Boolean, targetMessageId: { type: String, default: '' }, targetMessageSeq: { type: Number, default: 0 } })
 const emit = defineEmits(['timeline-ready', 'access-confirmed'])
 const TechnicalTaskDialog = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const taskDraft = ref(null)
@@ -306,8 +309,16 @@ async function refresh(reset = false, liveId, openUnread = false) {
     if (openUnread) unreadBoundary.value = data.firstUnreadId || null
     if (data.firstUnreadId) autoScroll.pause()
     storageReady.value = true; emit('access-confirmed'); error.value = ''; if (reset || !messages.value.length) hasEarlier.value = data.hasMore
+    if (!reset && !after && !searchFiltering.value) {
+      // Only reconcile the interval covered by this response. Keep concurrent pushes.
+      const returned = new Set(data.items.map(row => String(row.id)))
+      messages.value = messages.value.filter(row => isOptimisticMessage(row) || !previousLast ||
+        BigInt(row.id) > BigInt(previousLast) || (data.hasMore && firstRecent && BigInt(row.id) < BigInt(firstRecent)) ||
+        returned.has(String(row.id)))
+    }
     merge([...missed, ...data.items])
     markFresh()
+    void resumeQueue()
     if (data.firstUnreadId) {
       await nextTick()
       if (disposed || version !== requestVersion) return
@@ -375,8 +386,9 @@ async function deliverOptimisticMessage(tempMessage) {
       if (follow) await goBottom()
     }
   } catch (e) {
-    const errText = e?.message || '请稍后重试'
-    upsertOutboxMessage(scope, { ...tempMessage, optimisticStatus: 'failed', optimisticError: errText })
+    const until = Math.min(tempMessage.networkRetryUntil || Infinity, networkRetryUntil(e))
+    const errText = until ? '网络异常，30 分钟内恢复连接后将自动重试' : e?.message || '请稍后重试'
+    upsertOutboxMessage(scope, { ...tempMessage, networkRetryUntil: until, optimisticStatus: 'failed', optimisticError: errText })
     if (!disposed) {
       updateOptimisticMessage(tempMessage.id, { optimisticStatus: 'failed', optimisticError: errText })
     }
@@ -484,7 +496,7 @@ watch([keyword, discussionFilterKey], ([value, filters], [, previousFilters]) =>
 function normalizeLiveDiscussionMessage(raw) {
   if (!raw || typeof raw !== 'object' || !raw.id) return null
   const senderUserId = String(raw.senderUserId ?? raw.sender_user_id ?? '')
-  const isOwn = Boolean(currentUserId.value && senderUserId && senderUserId === String(currentUserId.value))
+  const isOwn = Boolean(currentUserId && senderUserId === currentUserId)
   const mentions = Array.isArray(raw.mentions)
     ? raw.mentions.map(item => ({
         mentionedUserId: String(item.mentionedUserId ?? item.mentioned_user_id ?? ''),
@@ -540,15 +552,33 @@ watch(() => props.active, active => {
     }
     else if (messageFreshness.isStale()) void scheduleMessageRefresh({ immediate: true })
     else if (atBottom()) void markRead()
-    pollTimer = setInterval(() => scheduleMessageRefresh(), 15000 + Math.floor(Math.random() * 5000))
+    let pollCount = 0
+    pollTimer = setInterval(() => {
+      if (navigator.onLine && (++pollCount % 3 === 0 || !chatSocketHealthy())) void scheduleMessageRefresh()
+    }, 15000 + Math.floor(Math.random() * 5000))
   } else { messageScroller.stop(); controller?.abort(); ++requestVersion; loading.value = false; pruneMessageWindow() }
 }, { immediate: true })
+async function refreshChangedMessage(id) {
+  const version = requestVersion
+  try {
+    const page = await chatRequest(`${base}/messages`, { params: { around: id, limit: 1 } })
+    if (disposed || version !== requestVersion || searchFiltering.value) return
+    const current = page.items.find(row => String(row.id) === id)
+    if (current) merge([current])
+    else messages.value = messages.value.filter(row => String(row.id) !== id)
+  } catch { if (!disposed) void scheduleMessageRefresh() }
+}
 const cleanup = [
   subscribe('chat_sessions_changed', event => {
     if (event.projectType && (event.projectType !== 'discussion' || String(event.projectId) !== String(props.projectId))) return
     if (!event.membersChanged && ['state', 'read'].includes(event.kind)) return
     if (!event.projectType || event.membersChanged) memberFreshness.invalidate()
     // 同进程 WS 直推携带轻量消息体时，若本地时间线已就绪且未处于搜索过滤态，直接合并上屏避免惊群回源。
+    if (['edit', 'recall'].includes(event.kind) && event.messageId && !loading.value && !searchFiltering.value &&
+        messages.value.some(row => String(row.id) === String(event.messageId))) {
+      void refreshChangedMessage(String(event.messageId))
+      return
+    }
     const pushed = event.kind === 'message' && event.message ? normalizeLiveDiscussionMessage(event.message) : null
     if (pushed && props.active && storageReady.value && !loading.value && !searchFiltering.value) {
       const follow = !messageScroller.isLocating() && atBottom()
@@ -565,6 +595,7 @@ const cleanup = [
   }),
   ...['connected', 'chat_realtime_recovered'].map(event => subscribe(event, () => {
     messageFreshness.invalidate(); memberFreshness.invalidate()
+    if (!storageReady.value) return refresh(true, undefined, true)
     return scheduleMessageRefresh()
   })),
   subscribe('foreground', () => {
@@ -614,6 +645,9 @@ async function locate(id) {
   finally{if(!hadMessages)loading.value=false}
 }
 defineExpose({ openSearch: () => { searchOpen.value = true }, locate, addFiles:files=>{if(props.active&&storageReady.value&&!sending.value&&!retryPayload.value)return input.value?.addFiles(files)} })
+const resumeQueue = useNetworkReplay(props, outboxScope, deliverOptimisticMessage,
+  () => !disposed && !loading.value && storageReady.value && !searchFiltering.value)
+const localPreview = useChatLocal(props, () => "discussion", messages, storageReady, () => !loading.value && !searchFiltering.value)
 </script>
 <style scoped>.discussion-chat{position:relative}</style>
 <style scoped>

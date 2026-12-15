@@ -88,3 +88,7 @@ def test_annotation_send_preserves_format(environment):
  payload=AnnotationProjectChatMessageCreate(content='新格式',content_json=document('新格式'),client_message_id=uuid4())
  sent=service.send_message(db,row.id,actor,payload)
  assert sent.content=='新格式' and sent.content_json==validate_format('新格式',document('新格式'))
+ # 跨入口补发沿用客户端消息 ID，重复请求必须返回原消息。
+ db.expire_all()
+ assert service.send_message(db,row.id,actor,payload).id==sent.id
+ assert db.query(ChatProjectMessage).filter_by(client_message_id=payload.client_message_id).count()==1

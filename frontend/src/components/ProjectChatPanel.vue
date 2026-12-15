@@ -1,6 +1,7 @@
 <template>
   <div ref="interactionRoot" @dragenter="fileDrop.dragEnter" @dragover="fileDrop.dragOver" @dragleave="fileDrop.dragLeave" @drop.capture="fileDrop.drop" :class="['project-chat-panel', { 'project-chat-panel--drawer': drawerMode, 'project-chat-panel--compact': compact, 'project-chat-panel--conversation': conversationMode, 'project-chat-panel--search-side': searchOpen && historyPlacement === 'side' }]">
-    <ChatInitialLoad v-if="accessPending || (conversationMode && projectId && !timelineReady)" :error="conversationLoadError" :loading="messagesLoading" @retry="loadMessages" />
+    <ChatLocalPreview v-if="localPreview.length && !timelineReady && (!accessPending || catalogVisible) && !targetMessageId" :rows="localPreview" :error="conversationLoadError" @retry="loadMessages" />
+    <ChatInitialLoad v-else-if="accessPending || (conversationMode && projectId && !timelineReady)" :error="conversationLoadError" :loading="messagesLoading" @retry="loadMessages" />
     <template v-else>
     <ChatFileDropOverlay :active="draggingFiles" />
     <el-empty v-if="!projectId" description="请先选择项目" :image-size="compact ? 56 : 72" />
@@ -580,6 +581,9 @@
 </template>
 
 <script setup>
+import { cachedChatImage } from '@/utils/chatLocal'
+import ChatLocalPreview from '@/components/chat/ChatLocalPreview.vue'
+import { useChatLocal } from '@/composables/useChatLocal'
 import ChatUnreadDivider from './chat/ChatUnreadDivider.vue'
 import { useFilterSession } from '@/composables/useFilterSession'
 
@@ -613,7 +617,7 @@ const { formatMessageTime: chatMessageTime, formatMessageDay, showMessageTime, s
 import { topicApi } from '@/api/chatTopics'
 import { useChatTopics } from '@/composables/useChatTopics'
 import { messageTopicPatch, newChatRequestId } from '@/utils/chatTopics'
-import { sendWithAutoRetry } from '@/utils/chatOutbox'
+import { networkRetryUntil, sendWithAutoRetry } from '@/utils/chatOutbox'
 import { useChatAutoScroll } from '@/composables/useChatAutoScroll'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -659,7 +663,7 @@ const props = defineProps({
   projectId: { type: [String, Number], default: '' },
   projectType: { type: String, default: 'translation' },
   active: { type: Boolean, default: false },
-  accessPending: Boolean,
+  accessPending: Boolean, catalogVisible: Boolean,
   drawerMode: { type: Boolean, default: false },
   textOnly: { type: Boolean, default: false },
   alwaysEnabled: { type: Boolean, default: false },
@@ -1060,7 +1064,7 @@ const ensureAttachmentUrls = async (items) => {
     if (attachmentUrls[attachment.id] || attachmentLoading.has(attachment.id) || attachmentErrors[attachment.id]) return
     attachmentLoading.add(attachment.id)
     try {
-      const blob = await getProjectChatAttachmentBlob(attachment.id)
+      const blob = await cachedChatImage([props.projectType, props.projectId, attachment.id].join(":"), () => getProjectChatAttachmentBlob(attachment.id))
       if (generation !== attachmentUrlGeneration || attachmentUrls[attachment.id]) return
       const url = URL.createObjectURL(blob)
       attachmentUrls[attachment.id] = url
@@ -1235,12 +1239,20 @@ const mergeLatestConversationMessages = async () => {
   const markFresh = messageFreshness.begin()
   refreshingLatest = true
   try {
+    const prior = new Set(messages.value.map(item => String(item.id)))
     const res = await getProjectChatMessages(projectId, buildMessageParams(0, conversationPageSize), projectType)
     if (version !== conversationLoadVersion || viewingHistory.value || activeFilterCount.value) return
     const wasEnabled = settings.enabled
     settings.enabled = !!res?.enabled
     if (typeof res?.canManage === 'boolean') settings.canManage = res.canManage
     const latestItems = Array.isArray(res?.items) ? res.items : []
+    // The latest page is authoritative only down to an overlapping anchor.
+    const returned = new Set(latestItems.map(item => String(item.id)))
+    const anchor = messages.value.findIndex(row => returned.has(String(row.id)))
+    if (anchor >= 0) {
+      messages.value = messages.value.filter((row, index) =>
+        (index < anchor && res.total > latestItems.length) || !prior.has(String(row.id)) || returned.has(String(row.id)))
+    }
     const existingById = new Map(messages.value.map(item => [String(item.id), item]))
     const wasDetached = existingById.size > 0 && latestItems.length > 0
       && latestItems.every(item => !existingById.has(String(item.id)))
@@ -1271,6 +1283,7 @@ const mergeLatestConversationMessages = async () => {
       || (messages.value.length > 0 && !latestItems.length)
     pagination.total = Number(res?.total ?? pagination.total)
     markFresh()
+    retryProjectSend()
     if (!fresh.length && !replacePage) return
     const wasAtBottom = isConversationAtBottom()
     const incoming = replacePage ? latestItems.slice().reverse() : fresh
@@ -1688,7 +1701,15 @@ const handlePageChange = () => {
   loadMessages()
 }
 
-const handleSend = async () => {
+const loginToken = localStorage.getItem('token')
+let retryDeadline = 0
+function retryProjectSend() {
+  if (retryDeadline > Date.now() && sendRequestId && settings.enabled && props.active && !props.accessPending &&
+      navigator.onLine && loginToken && localStorage.getItem('token') === loginToken && localStorage.getItem('user_id') === currentUserId) {
+    void handleSend(true)
+  }
+}
+const handleSend = async (automatic = false) => {
   if (sending.value || imagesBlocked.value || !props.projectId || (!composer.content.trim() && !pendingImages.length)) return
   const generation = composerGeneration
   sending.value = true
@@ -1714,11 +1735,23 @@ const handleSend = async () => {
     if(payload.mentionAll&&!payload.content.includes('@所有人')){payload.content='@所有人 '+payload.content;if(payload.contentJson)payload.contentJson={...payload.contentJson,content:[{type:'paragraph',content:[{type:'text',text:'@所有人'}]},...(payload.contentJson.content||[])]}}
     payload.replyToMessageId = replyToMessage.value?.id || null
     const fingerprint = JSON.stringify(payload)
+    if (automatic === true && fingerprint !== sendFingerprint) { retryDeadline = 0; return }
+    const previousDeadline = automatic === true ? retryDeadline : 0
+    retryDeadline = 0
     if (fingerprint !== sendFingerprint) { sendRequestId = newChatRequestId(); sendFingerprint = fingerprint }
     draft.persistNow()
     const { projectId, projectType } = props
     const request = { ...payload, clientMessageId: sendRequestId }
-    await sendWithAutoRetry(() => createProjectChatMessage(projectId, request, projectType))
+    try {
+      await sendWithAutoRetry(() => createProjectChatMessage(projectId, request, projectType))
+    } catch (error) {
+      if (generation === composerGeneration) {
+        retryDeadline = Math.min(previousDeadline || Infinity, networkRetryUntil(error))
+        draft.persistNow()
+        if (retryDeadline) return ElMessage.warning('网络异常，30 分钟内恢复连接将重试，修改草稿可取消自动重试')
+      }
+      throw error
+    }
     if (generation !== composerGeneration) return
     if (payload.replyToMessageId) {
       seenMentions.value = [...new Set([...seenMentions.value, payload.replyToMessageId])]
@@ -1905,7 +1938,9 @@ const handleSocketConnected = () => {
   messageFreshness.invalidate()
   memberFreshness.invalidate()
   if (!props.active || !props.projectId || document.visibilityState === 'hidden') return
-  void receiveRemoteMessages.schedule()
+  if (props.conversationMode && !timelineReady.value) void refreshChat()
+  else void receiveRemoteMessages.schedule()
+  retryProjectSend()
 }
 
 const receiveRemoteMessages = createCoalescedRefresh(
@@ -1943,20 +1978,20 @@ const setupPolling = () => {
   clearPolling()
   if (!props.active || !props.projectId) return
   pollTimer = window.setInterval(() => {
-    if (document.visibilityState === 'hidden') return
+    if (document.visibilityState === 'hidden' || !navigator.onLine) return
     if (props.conversationMode) mergeLatestConversationMessages()
     else loadMessages()
   }, 60000)
 }
 
-const draft=useChatDraft(computed(()=>[props.projectType,props.projectId]),()=>({content:composer.content,contentJson:composer.contentJson,mentionIds:composer.mentionedUserIds,replyTo:replyToMessage.value,images:draftImages(pendingImages),sendRequestId,sendFingerprint}),data=>{
- composer.content=data.content;composer.contentJson=data.contentJson||{type:'doc',content:[{type:'paragraph'}]};composer.mentionedUserIds=data.mentionIds||[];replyToMessage.value=data.replyTo||null;sendRequestId=data.sendRequestId||'';sendFingerprint=data.sendFingerprint||''
+const draft=useChatDraft(computed(()=>[props.projectType,props.projectId]),()=>({content:composer.content,contentJson:composer.contentJson,mentionIds:composer.mentionedUserIds,replyTo:replyToMessage.value,images:draftImages(pendingImages),sendRequestId,sendFingerprint,retryDeadline}),data=>{
+ composer.content=data.content;composer.contentJson=data.contentJson||{type:'doc',content:[{type:'paragraph'}]};composer.mentionedUserIds=data.mentionIds||[];replyToMessage.value=data.replyTo||null;sendRequestId=data.sendRequestId||'';sendFingerprint=data.sendFingerprint||'';retryDeadline=data.retryDeadline||0
  if (composer.mentionedUserIds.length) void ensureUsersLoaded()
  pendingImages.splice(0,pendingImages.length,...(data.images||[]))
  for(const item of pendingImages){getProjectChatAttachmentBlob(item.attachment.id).then(blob=>{if(pendingImages.includes(item))item.url=URL.createObjectURL(blob)}).catch(()=>{})}
 })
 watch(() => [props.projectId, props.projectType], async () => {
-  sendFingerprint = ''; sendRequestId = ''
+  retryDeadline = 0; sendFingerprint = ''; sendRequestId = ''
   resetChatState()
   if (props.projectId) {
     await refreshChat()
@@ -2038,6 +2073,10 @@ onBeforeUnmount(() => {
   clearPolling()
   clearAttachmentUrls()
 })
+watch(() => props.active && !props.accessPending && timelineReady.value && !messagesLoading.value, ready => {
+  if (ready) retryProjectSend()
+})
+const localPreview = useChatLocal(props, () => props.projectType, messages, timelineReady, () => props.conversationMode && !messagesLoading.value && !viewingHistory.value && !activeFilterCount.value && settings.enabled)
 </script>
 
 <style scoped>

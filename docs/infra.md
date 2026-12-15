@@ -331,15 +331,21 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 | 请求 | 去向 |
 | --- | --- |
 | 开拓须知的 `/api/project-notices/development/sections/{id}/attachments` 及其附件详情路径 | 云端 HTTPS，独立于只读分流开关 |
-| 其余 POST/PUT/PATCH/DELETE 等写操作、HEAD/OPTIONS | 本机 8000 |
-| `/api/notifications/ws`（通知推送随写操作所在进程） | 本机 8000 |
+| GET 工作台 `work-items/project-tasks`、`work-items/my-projects`，聊天目录 `chat/sessions` 及 `history`、`updates` | 云端，独立于只读分流开关 |
+| GET `chat/mentions`、`chat/mentions/senders`、讨论群 `deadline-context`、`project-context`、`progress-context` | 云端，独立于只读分流开关，沿用 GET 网关故障回退 |
+| GET 标注群和讨论群 `group`、`chat/messages/search`、`chat/topics` | 云端 `backend-chat`，沿用 GET 网关故障回退 |
+| GET `notifications/`、`notifications/page`、`notifications/filter-options`、`notifications/unread-count` | 云端业务 `backend`，沿用 GET 网关故障回退。通知标记已读仍走本机 |
+| POST 标注群和讨论群 `messages`、`chat/presence/heartbeat`，PUT/DELETE 项目消息和讨论群消息的 `acknowledgement` | 云端 `backend-chat`，禁用网关重试和本机回退。POST `chat/presence` 查询仍走本机 |
+| POST 标注群 `refresh`，标注群、讨论群 `message-stats` 和 `message-views`，PUT 讨论群 `preferences` | 云端 `backend-chat`，独立于只读分流开关，禁用重试及本机回退 |
+| 未单独指定的 POST/PUT/PATCH/DELETE 等写操作、HEAD/OPTIONS | 本机 8000 |
+| `/api/notifications/ws` | 本机 8000，聊天事件通过 Redis 跨端转发 |
 | GET `/api/auth`、`/push`、`/health`、`/mail-settings`、`/project-mails`、`/mail-inline-images`、`/editor-screenshots` | 本机 8000 |
 | GET `/api/projects/annotation/office/*` | 本机 8000 |
 | GET 稿件安排的 `projects/{id}/dispatch-files`（读共享目录）、`mail-status`、`mail-preview` | 本机 8000 |
 | GET `/api/talents/duplicate-review/*`（读本机 `outputs` 文件） | 本机 8000 |
 | GET 路径中含 `attachments`、`files`、`images`、`materials`、`task-images`、`custom-field-images`、`content`、`download`、`original-data` 段 | 本机 8000 |
 | GET 路径段含 `export`、`template`、`excel`、`xlsx`、`pdf`（耗时长、依赖本机字体） | 本机 8000 |
-| 其余 GET 查询（列表、详情、统计、选项等） | 云端 `https://www.oa.xinshify.com.cn/api/` |
+| 未单独指定的 GET 查询（列表、详情、统计、选项等） | 分流开启时走云端 `https://www.oa.xinshify.com.cn/api/`，关闭时走本机 |
 
 共享目录读取（`/project-files/source-path/inspect`、`/sub-orders/source-files`）以及稿件安排的新建、修改、确认、改派、选择文件、发送均为写请求，天然留在本机；稿件安排的列表与上下文查询走云端。响应头 `X-Xinshi-Api-Route` 显示 `lan`、`cloud` 或 `lan-fallback`，访问日志的 `upstream=` 记录实际上游。
 
@@ -348,10 +354,7 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 **双端发布顺序与局域网现场配置保留**（供负责更新、构建与部署的 Agent 严格遵循）：
 
 1. **发布顺序**：涉及新增/优化纯数据库只读接口及分流规则时，**先更新云端后端**并验证 `/api/health/db` 与目标接口正常，**再更新局域网后端并同步 `deploy/nginx-lan.conf`**，防止局域网先把流量切到尚未上线的云端接口。
-2. **保留局域网现场独有规则**：局域网 `192.168.31.144` 现场的 `deploy/nginx-lan.conf` 在 `$xinshi_cloud_read_split` 为 `off` 时额外保留了以下规则，拉取代码或同步配置时必须核对保留，不得直接覆盖丢失：
-   ```nginx
-   "~^off GET /api/(work-items/(project-tasks|my-projects)|chat/sessions(/history|/updates)?)/?$" cloud;
-   ```
+2. **核对局域网现场配置**：工作台项目任务和聊天目录的现场分流已纳入仓库。同步前比较差异，保留其他现场定制及开关值。工作台 `work-items/my` 会处理委派与周期任务，通用分流关闭时仍走本机。
    同步配置后必须先执行 `nginx -t` 校验，再通过 `XinshiLanProductionFrontend` 计划任务重启 Nginx，并抽检关键接口响应头 `X-Xinshi-Api-Route` 确认为 `cloud`。
 3. **2026-12-09 生产止血与同步备忘**：
    - 云端生产库已完成 `data/migrations/20261126_narrow_talent_review_lock_triggers.sql` 触发器收敛（`trg_talent_review_lock` 从 87 张表收敛为 32 个直接外键表触发器，已解除聊天/通知/草稿/标注主表等 63 张表的全局锁 `724092401` 阻塞；迁移前全量备份与触发器回滚 SQL 保存在云端 `backups/migrations/narrow-talent-lock-20261209-152548/`）。
@@ -370,12 +373,17 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 
 ### 会话功能双端发布与验收
 
+标注群刷新和消息统计使用 POST 批量查询。阅读回执会写入阅读记录，讨论群偏好会更新已读位置、置顶或收藏，二者均会推送事件。启用前核实两个入口的鉴权、云端 `backend-chat` 和跨主机 Redis 转发。用隔离测试会话核实回执、偏好和未读计数在两端一致。网关故障时 `cloud_chat` 直接返回错误，不向本机重放。通用开关关闭不会撤销这些规则，回滚需恢复发布前的网关配置并重新校验加载。
+
 2026-11-25（香港时间）从 PC 固定两个入口的目标地址进行无登录凭证探测。局域网入口的会话目录和历史目录返回 `X-Xinshi-Api-Route: cloud`。私聊的时间线、群组信息、消息历史及发送路径，以及讨论群消息与群组信息、标注群时间线、笔译群消息、主题和提及列表，实测均返回 `lan`。私聊发送路径的探测未携带登录凭证和消息正文，返回 401。现场网关存在与仓库通用分流模板不同的路由规则，发布时应保留现场配置并以实际响应头复核。
 
 | 使用入口 | 会话请求执行位置 | 发布验收 |
 | --- | --- | --- |
 | 云端 HTTPS | 云端后端 | 发布云端后端和前端，验证目录限流、消息发送、WebSocket 推送。 |
-| 局域网 HTTPS | 目录查询走云端，已核实的消息读取和私聊发送走局域网后端，两个后端连接同一云端数据库 | 同步发布局域网后端和前端，分别核对目录与聊天请求的路由头，并验证共享目录和附件。 |
+| 局域网 HTTPS | 标注群和讨论群收发、确认、目录、心跳及通知查询等按上表走云端。私聊和笔译群发送、文件传输入口及 WebSocket 仍走局域网 | 核对各接口的路由头和访问日志上游，验证跨端推送、共享目录和附件。 |
+
+- 上述新增分流在通用开关关闭时仍生效。按请求方法和路径分别统计，避免将同一路径的消息读取与发送合并。确认与取消确认分别检查 PUT、DELETE。发送超时后核对原 `client_message_id` 对应的消息，避免生成新 ID 重复发送。
+- 心跳使用共享数据库租约，在线查询还读取本机 WebSocket 连接。验收时核对桌面端上线、离线和跨端状态，验证通知列表、未读数和本机标记已读保持一致。分别观察云端业务后端的通知耗时和聊天后端的排队耗时。
 
 - 会话发送预留名额和目录并发限制按后端进程生效，两个后端都需要加载新代码。云端网关现有的目录并发限制适用于两个入口汇入云端的目录请求。超额目录请求应返回 429 和 `Retry-After`。局域网本地执行的发送请求依赖局域网后端的发送名额。
 - 发布后使用授权测试会话分别验证同入口实时收发和跨入口可见性，检查发送、编辑、撤回、已读以及断线恢复。跨入口补拉通过共享数据库进行，应单独记录接收延迟。测试附件应使用已授权的测试文件。

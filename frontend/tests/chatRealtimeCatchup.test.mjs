@@ -9,6 +9,7 @@ test('跨端提示按 HTTP 确认的游标补拉，即使已先收到一条更�
   const row = sequenceNo => ({ id: String(sequenceNo), sequenceNo })
   const messages = { value: [row(10), row(14)] }
   const requests = []
+  let resumed = 0
   const run = runInNewContext(`
     let syncedSequence = 10, refreshLoadedMessages = false;
     ${syncSource};
@@ -16,7 +17,7 @@ test('跨端提示按 HTTP 确认的游标补拉，即使已先收到一条更�
   `, {
     props: { projectId: 'room', active: true }, initialized: true, disposed: false, generation: 0,
     messageScroller: {isLocating: () => false}, loading: { value: false }, viewingHistory: { value: false }, atBottom: () => true,
-    messageFreshness: { begin: () => () => {} }, canRefresh: () => true,
+    messageFreshness: { begin: () => () => {} }, canRefresh: () => true, resumeQueue: () => { resumed++ },
     error: { value: '' }, messages, pendingNew: { value: 0 }, bottom: async () => {},
     merge: incoming => {
       const byId = new Map([...messages.value, ...incoming].map(item => [item.id, item]))
@@ -34,4 +35,5 @@ test('跨端提示按 HTTP 确认的游标补拉，即使已先收到一条更�
   assert.deepEqual(requests, [['timeline', 10], ['timeline', 12]])
   assert.deepEqual(messages.value.map(item => item.sequenceNo), [10, 11, 12, 13, 14])
   assert.equal(run.cursor(), 14)
+  assert.equal(resumed, 1)
 })

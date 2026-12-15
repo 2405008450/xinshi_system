@@ -4,7 +4,7 @@ import {readCloudDraft,queueCloudDraft,clearCloudDraft,cloudDraftStatus} from '@
 import {chooseDraft} from '@/utils/draftRecovery'
 import {draftBusinessNow} from '@/utils/autoDraftStore'
 // 发送失败重试标识属于本机待发流程；跨设备只恢复可继续编辑的消息内容。
-function cloudPayload(data){const {retryPayload,sendRequestId,sendFingerprint,...editable}=data;return editable}
+function cloudPayload(data){const {retryPayload,sendRequestId,sendFingerprint,retryDeadline,...editable}=data;return editable}
 export function useChatDraft(scope,snapshot,restore){
   const owner=localStorage.getItem('user_id')||'anonymous',error=ref(''),saved=ref(false),syncStatus=ref({error:''})
   let key='',restoring=false,timer,disposed=false,version=0,modified=false
