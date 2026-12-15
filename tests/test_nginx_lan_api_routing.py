@@ -121,12 +121,61 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
     "/api/project-chat/11111111-1111-1111-1111-111111111111/messages",
     "/api/project-chat/annotation/11111111-1111-1111-1111-111111111111/timeline",
     "/api/chat/mentions/11111111-1111-1111-1111-111111111111/target",
+    "/api/chat/mentions",
+    "/api/chat/mentions/senders",
+    "/api/chat/conversations/discussion/11111111-1111-1111-1111-111111111111/deadline-context",
+    "/api/chat/conversations/discussion/11111111-1111-1111-1111-111111111111/project-context",
+    "/api/chat/conversations/discussion/11111111-1111-1111-1111-111111111111/progress-context",
+    "/api/work-items/project-tasks",
+    "/api/work-items/my-projects",
+    "/api/chat/sessions",
+    "/api/chat/sessions/history",
     "/api/chat/sessions/updates",
 ])
 def test_chat_database_reads_route_to_cloud_even_when_split_off(path):
-    assert route("GET", path, split="off") == "cloud"
-    assert route("GET", path, split="on") == "cloud"
-    assert route("POST", path, split="off") == "lan"
+    for split in ("off", "on"):
+        assert route("GET", path, split) == route("GET", path + "/", split) == "cloud"
+        assert route("POST", path, split) == "lan"
+
+
+@pytest.mark.parametrize("split", ["off", "on"])
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/project-chat/annotation/{id}/refresh"),
+    ("POST", "/api/chat/conversations/annotation/{id}/message-stats"),
+    ("POST", "/api/chat/conversations/discussion/{id}/message-stats"),
+    ("POST", "/api/chat/conversations/annotation/{id}/message-views"),
+    ("POST", "/api/chat/conversations/discussion/{id}/message-views"),
+    ("PUT", "/api/chat/discussions/{id}/preferences"),
+])
+def test_chat_batches_and_receipts_use_cloud_without_replay(method, path, split):
+    path = path.format(id="550e8400-e29b-41d4-a716-446655440000")
+    assert route(method, path, split) == route(method, path + "/", split) == "cloud_chat"
+    for other in {"POST", "PUT", "PATCH", "DELETE", "OPTIONS"} - {method}:
+        assert route(other, path, split) == "lan"
+    for suffix in ("-extra", "/extra"):
+        assert route(method, path + suffix, split) == "lan"
+
+
+def test_chat_and_workbench_exceptions_remain_narrow():
+    for path in ("work-items/my", "chat/mentions-extra", "chat/mentions/senders/extra",
+                 "chat/conversations/direct/abcd/deadline-context"):
+        assert route("GET", "/api/" + path, "off") == "lan"
+    for split in ("off", "on"):
+        for path in ("chat/direct/abcd/refresh", "chat/conversations/direct/abcd/message-views",
+                     "chat/conversations/translation/abcd/message-stats", "chat/discussions/abcd/messages",
+                     "project-chat/annotation/abcd/files", "project-chat/annotation/abcd/read"):
+            assert route("POST", "/api/" + path, split) == "lan"
+        assert route("PUT", "/api/chat/sessions/annotation/abcd/preferences", split) == "lan"
+
+
+def test_chat_cloud_proxy_preserves_body_and_never_replays_on_failure():
+    block = re.search(r"location \^~ /__xinshi_cloud_chat/ \{(.*?)\n        \}", TEXT, re.S).group(1)
+    for directive in ("internal;", "rewrite ^/__xinshi_cloud_chat/(.*)$ /api/$1 break;",
+                      "proxy_pass https://xinshi_cloud_api;", "proxy_ssl_verify on;",
+                      "proxy_ssl_name www.oa.xinshify.com.cn;", "proxy_next_upstream off;",
+                      "add_header X-Xinshi-Api-Route cloud always;"):
+        assert directive in block
+    assert not re.search(r"error_page|proxy_method|proxy_pass_request_body\s+off|lan_read_fallback", block)
 
 
 @pytest.mark.parametrize("path", [
