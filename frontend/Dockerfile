@@ -13,6 +13,7 @@ RUN npm install
 COPY frontend/ .
 # 前端会引用仓库根目录中的会话分组默认配置。
 COPY data/chat_session_folders.json /data/chat_session_folders.json
+COPY data/company_chat_rooms.json /data/company_chat_rooms.json
 
 # 构建
 ARG VITE_OPENPATH_ALLOWED_ROOTS=""
