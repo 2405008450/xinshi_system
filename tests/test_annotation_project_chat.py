@@ -3,8 +3,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 import annotation_ops_models  # noqa: F401  # 注册标注关联模型，供 SQLAlchemy 完成 mapper 配置
+from chat_text_format import validate_format
 import project_chat_crud
 from models import ChatProjectMessage, ChatProjectMessageAcknowledgement, ChatProjectMessageFavorite
 from schemas import AnnotationProjectChatMessageCreate, ProjectChatMessageCreate
@@ -112,17 +115,20 @@ def test_existing_chat_acknowledgement_is_idempotent(monkeypatch):
     assert receipts == [user.id]
 
 
-def test_annotation_chat_request_accepts_images_but_not_rich_text():
+def test_annotation_chat_request_checks_attachments_and_validates_format_before_storage():
     payload = AnnotationProjectChatMessageCreate(content="纯文本留言")
 
     assert payload.content == "纯文本留言"
     assert set(payload.model_fields_set) == {"content"}
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         AnnotationProjectChatMessageCreate(content="")
-    with pytest.raises(Exception):
-        AnnotationProjectChatMessageCreate(content="纯文本", content_json={})
+    # 请求模型接收格式字典，发送服务在入库前用 validate_format 校验白名单。
+    invalid = AnnotationProjectChatMessageCreate(content="纯文本", content_json={})
+    with pytest.raises(HTTPException) as exc:
+        validate_format(invalid.content, invalid.content_json)
+    assert exc.value.status_code == 422
     assert AnnotationProjectChatMessageCreate(attachment_ids=[uuid4()]).content == ""
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         AnnotationProjectChatMessageCreate(attachment_ids=[uuid4() for _ in range(10)])
 
 

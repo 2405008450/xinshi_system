@@ -333,9 +333,12 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 | 开拓须知的 `/api/project-notices/development/sections/{id}/attachments` 及其附件详情路径 | 云端 HTTPS，独立于只读分流开关 |
 | GET 工作台 `work-items/project-tasks`、`work-items/my-projects`，聊天目录 `chat/sessions` 及 `history`、`updates` | 云端，独立于只读分流开关 |
 | GET `chat/mentions`、`chat/mentions/senders`、讨论群 `deadline-context`、`project-context`、`progress-context` | 云端，独立于只读分流开关，沿用 GET 网关故障回退 |
+| GET 标注群和讨论群 `group`、`chat/messages/search`、`chat/topics` | 云端 `backend-chat`，沿用 GET 网关故障回退 |
+| GET `notifications/`、`notifications/page`、`notifications/filter-options`、`notifications/unread-count` | 云端业务 `backend`，沿用 GET 网关故障回退。通知标记已读仍走本机 |
+| POST 标注群和讨论群 `messages`、`chat/presence/heartbeat`，PUT/DELETE 项目消息和讨论群消息的 `acknowledgement` | 云端 `backend-chat`，禁用网关重试和本机回退。POST `chat/presence` 查询仍走本机 |
 | POST 标注群 `refresh`，标注群、讨论群 `message-stats` 和 `message-views`，PUT 讨论群 `preferences` | 云端 `backend-chat`，独立于只读分流开关，禁用重试及本机回退 |
 | 未单独指定的 POST/PUT/PATCH/DELETE 等写操作、HEAD/OPTIONS | 本机 8000 |
-| `/api/notifications/ws`（通知推送随写操作所在进程） | 本机 8000 |
+| `/api/notifications/ws` | 本机 8000，聊天事件通过 Redis 跨端转发 |
 | GET `/api/auth`、`/push`、`/health`、`/mail-settings`、`/project-mails`、`/mail-inline-images`、`/editor-screenshots` | 本机 8000 |
 | GET `/api/projects/annotation/office/*` | 本机 8000 |
 | GET 稿件安排的 `projects/{id}/dispatch-files`（读共享目录）、`mail-status`、`mail-preview` | 本机 8000 |
@@ -377,7 +380,10 @@ Nginx 由 `SYSTEM` 计划任务启动。SSH 管理员会话直接执行 `nginx -
 | 使用入口 | 会话请求执行位置 | 发布验收 |
 | --- | --- | --- |
 | 云端 HTTPS | 云端后端 | 发布云端后端和前端，验证目录限流、消息发送、WebSocket 推送。 |
-| 局域网 HTTPS | 目录、白名单消息读取、批量查询、回执和讨论群偏好走云端，消息发送与 WebSocket 仍走局域网 | 核对各接口的路由头和访问日志上游，验证跨端推送、共享目录和附件。 |
+| 局域网 HTTPS | 标注群和讨论群收发、确认、目录、心跳及通知查询等按上表走云端。私聊和笔译群发送、文件传输入口及 WebSocket 仍走局域网 | 核对各接口的路由头和访问日志上游，验证跨端推送、共享目录和附件。 |
+
+- 上述新增分流在通用开关关闭时仍生效。按请求方法和路径分别统计，避免将同一路径的消息读取与发送合并。确认与取消确认分别检查 PUT、DELETE。发送超时后核对原 `client_message_id` 对应的消息，避免生成新 ID 重复发送。
+- 心跳使用共享数据库租约，在线查询还读取本机 WebSocket 连接。验收时核对桌面端上线、离线和跨端状态，验证通知列表、未读数和本机标记已读保持一致。分别观察云端业务后端的通知耗时和聊天后端的排队耗时。
 
 - 会话发送预留名额和目录并发限制按后端进程生效，两个后端都需要加载新代码。云端网关现有的目录并发限制适用于两个入口汇入云端的目录请求。超额目录请求应返回 429 和 `Retry-After`。局域网本地执行的发送请求依赖局域网后端的发送名额。
 - 发布后使用授权测试会话分别验证同入口实时收发和跨入口可见性，检查发送、编辑、撤回、已读以及断线恢复。跨入口补拉通过共享数据库进行，应单独记录接收延迟。测试附件应使用已授权的测试文件。

@@ -116,7 +116,14 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
 
 
 @pytest.mark.parametrize("path", [
-    "/api/chat/discussions/11111111-1111-1111-1111-111111111111/messages",
+    "/api/chat/discussions/11111111-1111-1111-1111-111111111111/group",
+    "/api/project-chat/annotation/11111111-1111-1111-1111-111111111111/group",
+    "/api/chat/messages/search",
+    "/api/chat/topics",
+    "/api/notifications",
+    "/api/notifications/page",
+    "/api/notifications/filter-options",
+    "/api/notifications/unread-count",
     "/api/chat/direct/11111111-1111-1111-1111-111111111111/messages",
     "/api/project-chat/11111111-1111-1111-1111-111111111111/messages",
     "/api/project-chat/annotation/11111111-1111-1111-1111-111111111111/timeline",
@@ -135,7 +142,35 @@ def test_switch_off_keeps_ordinary_queries_on_lan():
 def test_chat_database_reads_route_to_cloud_even_when_split_off(path):
     for split in ("off", "on"):
         assert route("GET", path, split) == route("GET", path + "/", split) == "cloud"
-        assert route("POST", path, split) == "lan"
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            assert route(method, path, split) == "lan"
+
+
+@pytest.mark.parametrize("split", ["off", "on"])
+@pytest.mark.parametrize("group", ["project-chat/annotation", "chat/discussions"])
+def test_group_reads_can_fall_back_but_sends_cannot(group, split):
+    path = f"/api/{group}/550e8400-e29b-41d4-a716-446655440000/messages"
+    for suffix in ("", "/"):
+        assert route("GET", path + suffix, split) == "cloud"
+        assert route("POST", path + suffix, split) == "cloud_chat"
+    for method in ("PUT", "PATCH", "DELETE", "OPTIONS"):
+        assert route(method, path, split) == "lan"
+    for suffix in ("/42/recall", "-extra", "/attachments"):
+        assert route("POST", path + suffix, split) == "lan"
+
+
+@pytest.mark.parametrize("split", ["off", "on"])
+@pytest.mark.parametrize("path", [
+    "/api/project-chat/messages/550e8400-e29b-41d4-a716-446655440000/acknowledgement",
+    "/api/chat/discussions/550e8400-e29b-41d4-a716-446655440000/message-actions/123456789/acknowledgement",
+])
+def test_message_acknowledgement_and_undo_never_fall_back(path, split):
+    for method in ("PUT", "DELETE"):
+        assert route(method, path, split) == route(method, path + "/", split) == "cloud_chat"
+        assert route(method, path.replace("acknowledgement", "favorite"), split) == "lan"
+        assert route(method, path + "/extra", split) == "lan"
+    for method in ("POST", "PATCH", "OPTIONS"):
+        assert route(method, path, split) == "lan"
 
 
 @pytest.mark.parametrize("split", ["off", "on"])
@@ -146,6 +181,7 @@ def test_chat_database_reads_route_to_cloud_even_when_split_off(path):
     ("POST", "/api/chat/conversations/annotation/{id}/message-views"),
     ("POST", "/api/chat/conversations/discussion/{id}/message-views"),
     ("PUT", "/api/chat/discussions/{id}/preferences"),
+    ("POST", "/api/chat/presence/heartbeat"),
 ])
 def test_chat_batches_and_receipts_use_cloud_without_replay(method, path, split):
     path = path.format(id="550e8400-e29b-41d4-a716-446655440000")
@@ -158,11 +194,15 @@ def test_chat_batches_and_receipts_use_cloud_without_replay(method, path, split)
 
 def test_chat_and_workbench_exceptions_remain_narrow():
     for path in ("work-items/my", "chat/mentions-extra", "chat/mentions/senders/extra",
-                 "chat/conversations/direct/abcd/deadline-context"):
+                 "chat/conversations/direct/abcd/deadline-context", "notifications-extra",
+                 "notifications/unread-count/extra", "chat/topics/extra", "chat/messages/search/extra",
+                 "chat/direct/abcd/group", "chat/discussions/abcd/group/extra"):
         assert route("GET", "/api/" + path, "off") == "lan"
     for split in ("off", "on"):
         for path in ("chat/direct/abcd/refresh", "chat/conversations/direct/abcd/message-views",
-                     "chat/conversations/translation/abcd/message-stats", "chat/discussions/abcd/messages",
+                     "chat/conversations/translation/abcd/message-stats", "chat/direct/abcd/messages",
+                     "project-chat/abcd/messages", "chat/presence", "chat/discussions/abcd/files",
+                     "notifications/read-all", "notifications/abcd/read", "project-chat/attachments",
                      "project-chat/annotation/abcd/files", "project-chat/annotation/abcd/read"):
             assert route("POST", "/api/" + path, split) == "lan"
         assert route("PUT", "/api/chat/sessions/annotation/abcd/preferences", split) == "lan"
