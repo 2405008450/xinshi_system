@@ -4,7 +4,7 @@ import {durationOptions,durationLabel,normalizeReportRow,rowTypes,updateRowTypes
 import {layoutTaskContent,layoutTaskExtra} from '../src/utils/layoutReportTasks.js'
 import {mergeAnnotationOperationRows} from '../src/utils/workReportForm.js'
 import {isEmptyReportRow,newReportRow} from '../src/utils/workReportForm.js'
-import {applyReportProject,reportClientName,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite,isCurrentUserDevelopmentExecutor} from '../src/utils/workReportForm.js'
+import {applyReportProject,reportClientName,hasReportRowFollowingContent,clearReportRowTypeSelection,shouldConfirmDevelopmentContentOverwrite,isCurrentUserDevelopmentExecutor,parseClockMinutes,isValidLunchStart,isValidLunchWindow,lunchDurationMinutes,lunchDisabledHours,lunchDisabledMinutes,lunchDefaultPickerDate} from '../src/utils/workReportForm.js'
 import {appendChildRows,syncReportChildren} from '../src/utils/workReportHierarchy.js'
 
 test('选择项目同步客户名，子行继承，换项目清除旧客户，旧记录兼容简称',()=>{
@@ -188,4 +188,56 @@ test('开发任务默认过滤按执行人为本人匹配，支持单执行人�
  assert.equal(isCurrentUserDevelopmentExecutor({arranger_id:'u-other',executor_id:'u-other',allocations:[{executor_id:'u-other',executor_name:'李四'},{executor_id:'u-me',executor_name:'张三'}]},me),true)
  assert.equal(isCurrentUserDevelopmentExecutor({executor_name:'李四、张三'},{userId:'',userName:'张三'}),true)
  assert.equal(isCurrentUserDevelopmentExecutor({executor_name:'李四、王五'},{userId:'',userName:'张三'}),false)
+})
+
+test('中午加班时段解析、禁用范围、默认定位与空值规范化',()=>{
+ assert.equal(parseClockMinutes('12:00'),720)
+ assert.equal(parseClockMinutes('13:30'),810)
+ assert.equal(parseClockMinutes(''),null)
+ assert.equal(parseClockMinutes(null),null)
+ assert.equal(parseClockMinutes('24:00'),null)
+
+ assert.equal(isValidLunchStart('12:00'),true)
+ assert.equal(isValidLunchStart('13:29'),true)
+ assert.equal(isValidLunchStart('13:30'),false)
+ assert.equal(isValidLunchStart('11:59'),false)
+
+ assert.equal(isValidLunchWindow('12:00','13:30'),true)
+ assert.equal(isValidLunchWindow('12:30','12:30'),false)
+ assert.equal(isValidLunchWindow('12:30','12:15'),false)
+ assert.equal(isValidLunchWindow('12:00','13:31'),false)
+ assert.equal(lunchDurationMinutes('12:05','12:50'),45)
+ assert.equal(lunchDurationMinutes('12:50','12:20'),0)
+
+ assert.equal(lunchDisabledHours('start').includes(12),false)
+ assert.equal(lunchDisabledHours('start').includes(13),false)
+ assert.equal(lunchDisabledHours('start').includes(11),true)
+ assert.equal(lunchDisabledHours('start').includes(14),true)
+ assert.equal(lunchDisabledHours('end','12:59').includes(12),true)
+ assert.equal(lunchDisabledHours('end','12:59').includes(13),false)
+
+ assert.deepEqual(lunchDisabledMinutes('start',12),[])
+ assert.equal(lunchDisabledMinutes('start',13).includes(29),false)
+ assert.equal(lunchDisabledMinutes('start',13).includes(30),true)
+ assert.equal(lunchDisabledMinutes('end',12,'12:20').includes(20),true)
+ assert.equal(lunchDisabledMinutes('end',12,'12:20').includes(21),false)
+ assert.equal(lunchDisabledMinutes('end',13,'13:10').includes(10),true)
+ assert.equal(lunchDisabledMinutes('end',13,'13:10').includes(11),false)
+ assert.equal(lunchDisabledMinutes('end',13,'13:10').includes(30),false)
+ assert.equal(lunchDisabledMinutes('end',13,'13:10').includes(31),true)
+
+ const startDefault=lunchDefaultPickerDate('start')
+ assert.equal(startDefault.getHours(),12)
+ assert.equal(startDefault.getMinutes(),0)
+ assert.equal(lunchDefaultPickerDate('start'),startDefault)
+ const endDefault=lunchDefaultPickerDate('end','12:15')
+ assert.equal(endDefault.getHours(),12)
+ assert.equal(endDefault.getMinutes(),45)
+ const cappedEnd=lunchDefaultPickerDate('end','13:15')
+ assert.equal(cappedEnd.getHours(),13)
+ assert.equal(cappedEnd.getMinutes(),30)
+
+ const normalized=normalizeReportRow({source_type:'manual',display_metadata:{lunch_overtime:true,lunch_start:'',lunch_end:''}})
+ assert.equal(normalized.display_metadata.lunch_start,null)
+ assert.equal(normalized.display_metadata.lunch_end,null)
 })

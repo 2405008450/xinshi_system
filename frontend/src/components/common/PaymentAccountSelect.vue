@@ -1,6 +1,6 @@
 <template>
   <div class="payment-account-select">
-    <el-select :model-value="modelValue" filterable clearable :loading="loading" placeholder="请选择收款账户" style="width:100%" @visible-change="value=>value&&load(true)" @update:model-value="select">
+    <el-select :model-value="modelValue" filterable clearable :loading="loading && !items.length" placeholder="请选择收款账户" style="width:100%" @visible-change="refreshOnOpen" @update:model-value="select">
       <el-option v-for="row in items" :key="row.id" :label="row.name" :value="row.name"/>
       <el-option v-if="modelValue&&!items.some(row=>row.name===modelValue)" :label="modelValue+'（历史值）'" :value="modelValue" disabled/>
       <el-option v-if="canAdd" label="自定义添加" value="__add_payment_account__"/>
@@ -14,6 +14,10 @@ import {useBusinessOptions} from '@/composables/useBusinessOptions'
 const props=defineProps({modelValue:{type:String,default:''}})
 const emit=defineEmits(['update:modelValue'])
 const {items,loading,error,canAdd,load,add}=useBusinessOptions('payment_account')
+function refreshOnOpen(visible){
+ // 首次加载由挂载触发。展开时保留已加载账户，避免重复取消正在进行的请求。
+ if(visible && !loading.value) void load(true)
+}
 async function select(value){
  if(value!=='__add_payment_account__'){if(!value||items.value.some(row=>row.name===value))emit('update:modelValue',value||'');return}
  let result;try{result=await ElMessageBox.prompt('新增后保存到数据库，四类项目与其他设备共用。名称最多50字。','自定义添加收款账户',{confirmButtonText:'保存并选用',cancelButtonText:'取消',inputValidator:value=>!!value?.trim()&&value.trim().length<=50&&!/[\x00-\x1f]/.test(value)&&value.trim()!=='__add_payment_account__'||'请输入1～50字的有效账户名称'})}catch{return}

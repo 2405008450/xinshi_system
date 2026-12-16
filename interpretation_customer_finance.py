@@ -52,7 +52,6 @@ def overtime_lines(payload):
     if overtime['pricing_mode']=='rates':return overtime.get('rates',[])
     index=overtime.get('base_rate_index',0)
     if index>=len(payload.get('rates',[])):raise HTTPException(422,'请选择有效的加班费基准单价')
-    from copy import deepcopy
     row=deepcopy(payload['rates'][index]);row['group_adjustments']=[];row['combined_adjustments']=[];factor=Decimal(str(overtime.get('multiplier',1)))
     row['amount']=str(Decimal(str(row['amount']))*factor);row['quantity']=overtime.get('quantity',1)
     prices=row.get('tax_prices') or {}
@@ -163,7 +162,6 @@ def record(db, scope, target):
 
 
 def finance_context(scope, entity, available, row, reference=None, *, include_quotation=False):
-    from copy import deepcopy
     payload = FinanceWrite(revision=0).model_dump(mode='json', exclude={'revision','update_library','library_revision','sync_confirmed'})
     if row:
         payload.update(deepcopy(row.payload))
