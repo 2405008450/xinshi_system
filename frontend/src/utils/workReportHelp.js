@@ -1,3 +1,4 @@
+import {reportDec16Help} from './dec16OperationsHelp.js'
 import {reportMissingHelp, reportReminderHelp} from './dec15OperationsHelp.js'
 import {developmentReportCountHelp} from './dec15LaterHelp.js'
 import {reportStatisticsHelp} from './dec14OperationsHelp.js'
@@ -11,6 +12,7 @@ const currentScreenshot=(name,caption)=>({src:'/help/20261130/work-report-'+name
 const reportShot=(name,caption)=>({src:'/help/20261212/report-'+name+'.png',alt:caption,caption:caption+'（演示数据，点击可放大）'})
 export const workReportHelpUpdatedAt='2026-12-15'
 export const workReportHelpSections=[
+ reportDec16Help,
  reportMissingHelp, reportReminderHelp, developmentReportCountHelp,
   reportStatisticsHelp,
  {id:'report-layout-task-presets',group:'填写报告',title:'排版部具体任务：固定选项新增、修改及删除',images:[{src:'/help/20261214/layout-presets-entry.png',alt:'具体任务列中的添加固定选项与管理固定选项',caption:'排版部账号→工作台→我的工作报告→可编辑任务行的具体任务列：添加固定选项、管理固定选项（隔离演示数据）'},{src:'/help/20261214/layout-presets-manage.png',alt:'管理固定选项中的修改和删除按钮',caption:'点击管理固定选项后，可修改或删除本人新增的任务选项（隔离演示数据）'}],steps:['该入口仅排版部账号显示。在工作台→我的工作报告的可编辑任务行，具体任务列上方可勾选专检、排版、稽查及个人固定任务，下方可填写补充内容。项目工作报告弹窗和使用同一填写组件的任务窗口沿用该入口。','在输入自定义固定任务中填写名称，点击添加固定选项或按Enter保存。名称最多80字，不能与现有固定选项重复。','点击添加按钮旁的管理固定选项，找到本人新增的选项，点击修改，填写新名称后点击保存或按Enter。空名称及重复名称不能保存。','不再使用时点击删除，再点击确认删除；取消不删除。系统预设、公共选项和其他人的个人选项不能在这里修改或删除。','修改和删除只更新个人固定选项库，当前报告的其他任务行同步更新可选列表，刷新后仍生效。已填写和已提交的报告不自动替换名称或删除任务内容。','某行已经勾选旧选项时，该行仍保留旧内容；若本次报告不再需要，可取消勾选。删除选项不等于删除工作报告中的任务。']},

@@ -45,6 +45,29 @@ test('历史默认配置先映射再匹配，并恢复当前默认字段', (t) =
   assert.deepEqual(JSON.parse(values.get(storageKey())), defaults)
 })
 
+test('按账号一次性迁移旧默认，主动取消新增列后刷新不再恢复它', async (t) => {
+  const old = ['orderNo', 'sourceFileName']
+  const { values, open } = setup(t, JSON.stringify(old))
+  const versioned = { legacyDefaultKeys: [old], defaultsVersion: 'new-column' }
+  const first = open(versioned)
+  assert.deepEqual(first.selectedKeys.value, defaults)
+  first.selectedKeys.value = old
+  await nextTick()
+  assert.deepEqual(open(versioned).selectedKeys.value, old)
+  values.set('user_id', 'user-2')
+  values.set(storageKey('user-2'), JSON.stringify(old))
+  assert.deepEqual(open(versioned).selectedKeys.value, defaults)
+  values.set('user_id', 'user-3')
+  values.set(storageKey('user-3'), JSON.stringify(['sourceFileName']))
+  assert.deepEqual(open(versioned).selectedKeys.value, ['sourceFileName'])
+  values.set('user_id', 'user-4')
+  const fresh = open(versioned)
+  assert.deepEqual(fresh.selectedKeys.value, defaults)
+  fresh.selectedKeys.value = old
+  await nextTick()
+  assert.deepEqual(open(versioned).selectedKeys.value, old)
+})
+
 test('全部取消不会因字段迁移而恢复默认，恢复默认可持久化', async (t) => {
   const { values, open } = setup(t, '[]')
   const settings = open()

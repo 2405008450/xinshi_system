@@ -36,9 +36,13 @@ def work_presence(db, users, moment=None):
         if uid in leave_ids:
             result[uid]=dict(work_state='on_leave',working_now=False)
             continue
-        # 前一日跨午夜的班次仍属于工作时间，不能在零点误判为加班。
-        windows = intervals(today, shift) + intervals(today - timedelta(days=1), previous.get(uid))
+        # 顺延跨午夜时，工作状态、班次名称和时段必须取自同一份排班。
+        windows = intervals(today, shift)
         working = any(left <= moment < right for left, right in windows)
+        if not working and uid in previous:
+            previous_windows = intervals(today - timedelta(days=1), previous[uid])
+            if any(left <= moment < right for left, right in previous_windows):
+                shift, windows, working = previous[uid], previous_windows, True
         if shift and shift.get('flexible'):
             result[uid]=dict(work_state='flexible',working_now=None,shift_label=shift['label'],shift_periods=[])
             continue
@@ -56,8 +60,7 @@ def work_presence(db, users, moment=None):
             state = 'off_hours'
         else:
             state = 'unscheduled'
-        effective = shift or (previous.get(uid) if working or lunch else None)
         result[uid] = dict(work_state=state, working_now=working if state != 'unscheduled' else None,
-                           shift_label=effective['label'] if effective else None,
-                           shift_periods=effective['periods'] if effective else [])
+                           shift_label=shift['label'] if shift else None,
+                           shift_periods=shift['periods'] if shift else [])
     return result

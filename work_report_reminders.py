@@ -11,6 +11,7 @@ from notification_ws import dispatch_personal_message
 from permission_service import role_permission_condition
 from schemas import NotificationResponse
 from task_models import DailyReport
+from work_report_dates import makeup_deadline
 
 
 def send_due(db, moment):
@@ -52,7 +53,9 @@ def send_due(db, moment):
         notice = AppNotification(
             id=keys[uid], recipient_user_id=uid, notification_type='work_report_reminder',
             title=f'工作报告补填提醒 · {day}',
-            content=f'你上一个工作日（{day}）的工作报告尚未提交，请及时补填并确认提交。也别忘了填写今天的工作报告。',
+            content=(f'你上一个工作日（{day}）的工作报告尚未提交。今天是最后一个补填工作日，'
+                     f'请在香港时间 {makeup_deadline(today):%Y-%m-%d %H:%M} 前补填并确认提交，'
+                     '逾期无法补填。也别忘了填写今天的工作报告。'),
             is_read=False, created_at=moment.replace(tzinfo=None),
         )
         db.add(notice)

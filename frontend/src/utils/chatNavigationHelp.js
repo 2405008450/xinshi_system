@@ -1,3 +1,4 @@
+import {chatDec16Help,projectContextDec16Help} from './dec16OperationsHelp.js'
 import {mentionGroupingHelp, chatLocalPreviewHelp} from './dec15LaterHelp.js'
 import {reportReminderHelp, weeklyShiftOrderHelp} from './dec15OperationsHelp.js'
 import {chatDec14HelpSections} from './dec14CollaborationHelp.js'
@@ -13,8 +14,9 @@ import {mentionSenderWorkflowHelp,taskProgressWorkflowHelp,filePreviewWorkflowHe
 import {translationDeadlineHelpSection} from './nov30HelpContent.js'
 import {linkedClockCorrectionHelp} from './dec01HelpContent.js'
 import {chatShiftHelpSection,chatAcknowledgementHelpSection,selectedMentionHelpSection} from './nov30HelpContent.js'
-export const chatNavigationHelpUpdatedAt='2026-12-14'
+export const chatNavigationHelpUpdatedAt='2026-12-16'
 export const chatNavigationHelpSections=[
+ chatDec16Help,projectContextDec16Help,
  mentionGroupingHelp, chatLocalPreviewHelp,
  reportReminderHelp, weeklyShiftOrderHelp,
  ...chatDec14HelpSections,
@@ -80,6 +82,9 @@ export const chatNavigationHelpSections=[
   '多个条件按“同时满足全部条件”组合。例如选择图片与视频、某发送人和日期范围，只显示该人员在该时间段内发送的图片或视频；关键词、收藏及文字格式也继续同时限制结果。没有交集时显示没有匹配的消息，不退回其他条件的结果。',
   '修改条件会清除旧结果；文本停止输入400毫秒后查询，回车和查询按钮可立即执行。加载更早记录沿用全部条件，旧请求与普通消息轮询不会混入筛选结果；点击重置恢复全部记录。',
   '文字格式可多选，同时满足才命中。例如红字与加粗同时勾选，只找同时带这两种格式的内容。']},
+ {id:'chat-emoji',group:'消息与检索',title:'发送表情和翻译行业贴图',steps:[
+  '在聊天输入框的工具栏点击笑脸，选择常用表情、翻译梗或工作交流。选中的内容会插入光标所在位置，已选中的文字会被替换。',
+  '单独发送一条翻译梗或工作交流短句，会显示小猫贴图。和其他文字一起发送时，保留表情和短句。确认内容后点击发送。']},
  {id:'chat-text-format',group:'消息与检索',title:'红字、高亮、加粗与下划线',steps:[
   '先选中输入框中的文字，再点击文字格式。支持红字、蓝字、浅蓝高亮、黄色高亮、加粗，以及黑/红/蓝色下划线。',
   '清除格式只清除选中范围；继续编辑时按文字变化调整已有标记。未选中文字时会提示先选择。',

@@ -116,6 +116,7 @@ def _raise_user_integrity_error(exc: IntegrityError) -> None:
     dependencies=[Depends(require_any_permission("system:users:read", "system:mail_settings:read", "projects:read", "workflow:operate", "consultations:read", "finance:read", "tasks:assign"))],
 )
 def read_user_options(
+    skip: int = Query(0, ge=0),
     keyword: Optional[str] = Query(None),
     include_inactive: bool = Query(False),
     limit: int = Query(50, ge=1, le=50),
@@ -131,7 +132,7 @@ def read_user_options(
             keyword_ilike(AppUser.full_name, _search_part),
             keyword_ilike(AppUser.department, _search_part),
         ), pattern))
-    rows = query.order_by(AppUser.full_name.asc(), AppUser.username.asc()).limit(limit).all()
+    rows = query.order_by(AppUser.full_name.asc(), AppUser.username.asc(), AppUser.id.asc()).offset(skip).limit(limit).all()
     return [
         {
             "id": row.id,

@@ -85,8 +85,9 @@
       </div>
       <template #footer><el-button :disabled="saving" @click="close()">关闭</el-button><el-button v-if="canWrite&&!historyOnly&&(scope==='client'||financeModule==='interpretation')" type="primary" :disabled="loading||!draft||!context.ready||mergedPaymentState.dirty||mergedPaymentState.busy" :loading="saving" @click="save()">{{deferSave?'应用到项目':'保存'}}</el-button></template>
     </DraggableFormDialog>
-    <DraggableFormDialog class="oral-customer-settings-dialog" v-model="customerSettingsVisible" title="客户管理 · 口译结算设置" width="min(960px,calc(100vw - 32px))" append-to-body>
-      <InterpretationCustomerPreferences v-if="context.client_id" :client-id="context.client_id" :can-write="settingsWritable" />
+    <DraggableFormDialog class="oral-customer-settings-dialog" v-model="customerSettingsVisible" title="客户管理 · 客户财务设置" width="min(960px,calc(100vw - 32px))" append-to-body>
+      <InterpretationCustomerPreferences v-if="context.client_id" module="all" :client-id="context.client_id" :can-write="settingsWritable && canWriteClients" />
+      <InterpretationCustomerPreferences v-if="context.client_id" terms-only :client-id="context.client_id" :can-write="settingsWritable" />
       <SubClientFinancePreferences v-if="context.sub_client_id" module="interpretation" :sub-client-id="context.sub_client_id" :month="draft?.settlement.billing_month||context.billing_month" :period="draft?.settlement.period_number" :can-write="settingsWritable" />
       <template #footer><el-button @click="customerSettingsVisible=false">关闭</el-button></template>
     </DraggableFormDialog>

@@ -40,6 +40,11 @@
           </details>
           <ReadonlyField v-else model-value="仅客户部、销售部、行政部可查看" source="locked" />
         </el-form-item>
+        <el-form-item label="所在微信（即公司手机）" :prop="['contact_people',index,'company_wechat']" class="contact-company-wechat-field">
+          <el-input v-if="canViewClientContacts" :model-value="row.company_wechat ?? ''" maxlength="200" placeholder="填写公司手机或微信账号（选填）"
+            :aria-label="`联系人${index+1}所在微信（即公司手机）`" @update:model-value="value=>update(index,'company_wechat',value)" />
+          <ReadonlyField v-else model-value="仅客户部、销售部、行政部可查看" source="locked" />
+        </el-form-item>
         <el-form-item label="说明" :prop="['contact_people',index,'description']" class="contact-description-field">
           <el-input :model-value="row.description" type="textarea" :autosize="{minRows:1,maxRows:3}" maxlength="5000"
             :aria-label="`联系人${index+1}说明`" placeholder="填写联系偏好或其他说明"
@@ -59,7 +64,7 @@ const props=defineProps({modelValue:{type:Array,default:()=>[]},required:{type:B
 const emit=defineEmits(['update:modelValue'])
 const contactMethodRules = [{ type: 'string', max: 5000, message: '联系方式合计不能超过 5000 个字符' }]
 const nameRules=row=>[
-  {required:props.required || names.value.length>1 || Boolean(row.department?.trim() || row.company?.trim() || row.job_title?.trim() || row.contact_method?.trim() || row.description?.trim()),whitespace:true,message:'请填写联系人姓名',trigger:['blur','change']},
+  {required:props.required || names.value.length>1 || Boolean(row.department?.trim() || row.company?.trim() || row.company_wechat?.trim() || row.job_title?.trim() || row.contact_method?.trim() || row.description?.trim()),whitespace:true,message:'请填写联系人姓名',trigger:['blur','change']},
   {validator:(_rule,value,done)=>{const key=String(value||'').trim().toLowerCase();done(key&&names.value.filter(item=>String(item.name||'').trim().toLowerCase()===key).length>1?new Error('联系人姓名不能重复'):undefined)},trigger:['blur','change']},
 ]
 const blank=()=>({name:'',contact_method:'',description:''})
@@ -107,6 +112,8 @@ function remove(index){emit('update:modelValue',names.value.filter((_,item)=>ite
 }
 .contact-person-fields :deep(.el-form-item__content) { min-width: 0; }
 .contact-description-field { grid-column: span 2; }
+.contact-company-wechat-field { grid-column: span 2; }
+.contact-company-wechat-field :deep(.el-form-item__label){width:190px !important}
 .contact-company-field { grid-column: 1 / -1; }
 .contact-methods-disclosure { width: 100%; min-width: 0; }
 .contact-methods-disclosure summary { cursor: pointer; }
@@ -117,6 +124,7 @@ function remove(index){emit('update:modelValue',names.value.filter((_,item)=>ite
 @media (max-width: 560px) {
   .contact-person-fields { grid-template-columns: minmax(0, 1fr); }
   .contact-description-field { grid-column: auto; }
+  .contact-company-wechat-field { grid-column: auto; }
   .contact-names-editor { padding: 10px; }
 }
 </style>

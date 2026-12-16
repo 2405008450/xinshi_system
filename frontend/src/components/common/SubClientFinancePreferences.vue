@@ -14,17 +14,21 @@
     <p v-if="party === 'client'">本账期采用客户的报价单、对账单和含税设置，新生成的对账单及发票使用客户资料。</p>
     <template v-if="settings">
       <div class="sub-client-finance-fields">
-        <el-form-item v-if="module!=='translation'" label="默认结算模式"><el-select :model-value="settings.payment_method||'default'" :disabled="!canWrite||saving" @change="save('payment_method',$event)"><el-option label="按项目及客户设置" value="default"/><el-option label="逐笔独立结算" value="individual"/><el-option label="多单合并结算" value="monthly"/><el-option label="子客户合并结算" value="sub_client"/><el-option label="特殊结算" value="special"/></el-select></el-form-item>
+        <CustomerSettlementChoices v-if="module!=='translation'" prefix="子客户" :settings="settings"
+          :disabled="!canWrite||saving" @save="save">
+          <template #document-action="{kind}"><slot name="document-action" :kind="kind" /></template>
+        </CustomerSettlementChoices>
+        <template v-else>
         <el-form-item label="对账单主体">
           <el-select :model-value="settings.statement_subject_key || 'default'" aria-label="子客户对账单主体" :disabled="!canWrite || saving" @change="save('statement_subject_key',$event)">
-            <el-option label="系统默认" value="default" /><el-option label="广州总公司" value="guangzhou" /><el-option label="深圳分公司" value="shenzhen" /><el-option label="上海分公司" value="shanghai" />
+            <el-option label="未填写" value="default" /><el-option label="广州总公司" value="guangzhou" /><el-option label="深圳分公司" value="shenzhen" /><el-option label="上海分公司" value="shanghai" />
           </el-select>
         </el-form-item>
         <el-form-item v-for="field in documentFields" :key="field.key" :label="field.label">
           <div class="sub-client-document-choice">
             <el-select :model-value="settings[field.key] ?? 'default'"
               :aria-label="`子客户${field.label}`" :disabled="!canWrite || saving" @change="save(field.key,$event)">
-              <el-option :label="field.fallback" value="default" />
+              <el-option label="未填写" value="default" />
               <el-option label="需" :value="true" />
               <el-option label="无需" :value="false" />
             </el-select>
@@ -34,9 +38,10 @@
             :aria-label="`子客户${field.noteLabel}说明`" :disabled="!canWrite || saving" :maxlength="2000" clearable
             @change="saveNote(field.kind,$event)" />
         </el-form-item>
+        </template>
         <slot name="settings-link" />
       </div>
-      <el-form-item v-if="!hideTax" data-dialog-field-search-label="单价含税">
+      <el-form-item v-if="module==='translation' && !hideTax" data-dialog-field-search-label="单价含税">
         <el-checkbox :model-value="settings.tax_mode === 'incl_tax'" :disabled="!canWrite || saving"
           @change="save('tax_mode',$event ? 'incl_tax' : 'excl_tax')">单价含税</el-checkbox>
         <el-button v-if="settings.tax_mode" link :disabled="!canWrite || saving" @click="save('tax_mode','default')">按订单价格判断</el-button>
@@ -52,6 +57,7 @@
 
 <script setup>
 import FinanceSettingsDisclosure from './FinanceSettingsDisclosure.vue'
+import CustomerSettlementChoices from './CustomerSettlementChoices.vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { getSubClientFinancePreferences, saveSubClientFinancePreferences, getSubClientSettlementParty, saveSubClientSettlementParty } from '@/api/translationCustomerFinance'
@@ -61,9 +67,9 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
 const props = defineProps({ defaultCollapsed:Boolean,resetKey:{type:[String,Number],default:''},subClientId: String, canWrite: Boolean, month: String, period: Number, hideTax: Boolean,module:{type:String,default:'translation'} })
 const documentFields = [
-  {key:'quotation_required',kind:'quotation',noteLabel:'报价单',label:'是否需报价单',fallback:'按订单设置'},
-  {key:'statement_required',kind:'statement',noteLabel:'对账单',label:'是否需对账单',fallback:'按项目及客户设置'},
-  {key:'invoice_required',kind:'invoice',noteLabel:'发票',label:'是否需发票',fallback:'按计费口径'},
+  {key:'quotation_required',kind:'quotation',noteLabel:'报价单',label:'是否需报价单'},
+  {key:'statement_required',kind:'statement',noteLabel:'对账单',label:'是否需对账单'},
+  {key:'invoice_required',kind:'invoice',noteLabel:'发票',label:'是否需发票'},
 ]
 const settings = ref(null), loading = ref(false), saving = ref(false), error = ref('')
 let controller
@@ -152,7 +158,7 @@ function onSettingsChanged(event) {
   if (!saving.value) void load()
   if (!switching.value) void loadParty()
 }
-watch(() => props.subClientId, () => { settings.value = null; void load() }, {immediate:true})
+watch(() => [props.subClientId, props.module], () => { settings.value = null; void load() }, {immediate:true})
 watch(() => [props.subClientId,props.month,props.period], loadParty, {immediate:true})
 connectInvoiceParties()
 window.addEventListener(invoicePartiesEvent,onSettingsChanged)

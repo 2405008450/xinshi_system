@@ -34,6 +34,23 @@ def test_discussion_format_roundtrip_idempotency_access_and_recall(history):
  assert service.serialize(db,row,actor)['content_json'] is None
 
 
+def test_chat_sticker_and_formatted_emoji_are_searchable(history):
+    import discussion_chat_service as service
+    from routers.discussion_chat import MessageCreate
+    db, actor, colleague, _, room, _ = history
+    for text, keyword, formatted in [
+        ('🗂️ 定稿_v8_真最终版', '定稿 最终版', False),
+        ('校对😄完成❤️', '校对 完成', True),
+    ]:
+        doc = document(text) if formatted else None
+        sent = service.send(db, actor, room, MessageCreate(
+            content=text, content_json=doc, client_message_id=uuid4()))
+        results = service.messages(db, colleague, room, keyword=keyword)['items']
+        assert [(row['id'], row['content']) for row in results] == [(sent['id'], text)]
+        if formatted:
+            assert results[0]['content_json'] == validate_format(text, doc)
+
+
 def test_new_format_table_migration_is_repeatable(environment):
  from discussion_chat_models import DiscussionMessageFormat
  from tools.apply_chat_message_format_migration import apply_migration

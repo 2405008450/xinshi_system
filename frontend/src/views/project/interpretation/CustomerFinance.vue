@@ -2,7 +2,7 @@
   <el-card shadow="never">
     <template #header>
       <div class="heading">
-        <strong>{{clientScope?'口译项目收费':'口译'}}</strong>
+        <strong v-if="!embeddedProjects">{{clientScope?'口译项目收费':'口译'}}</strong>
         <div class="heading-actions">
           <template v-if="canReadProjects">
             <el-button @click="openDocument('quotation')">报价单</el-button>
@@ -79,11 +79,11 @@
       </el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
-    <details><summary style="cursor:pointer;font-weight:600">当前筛选金额小计</summary><el-descriptions :column="3" border>
+    <details v-if="!embeddedProjects"><summary style="cursor:pointer;font-weight:600">当前筛选金额小计</summary><el-descriptions :column="3" border>
       <el-descriptions-item label="总价／项目金额"><FinanceAmountCell :excl="totalsExclTax" :incl="totalsInclTax" :project="billingTotals"/></el-descriptions-item>
       <el-descriptions-item label="计费合计"><span class="finance-text">{{formatFinanceAmounts(billingTotals)}}</span></el-descriptions-item>
     </el-descriptions></details>
-    <p v-if="incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
+    <p v-if="!embeddedProjects && incomplete">{{incomplete}} 个项目尚未填写计费金额。</p>
   </el-card>
 <FinanceChangeHistoryDialog v-model="historyVisible" module="interpretation" :project-id="historyOrder?.id" :order-no="historyOrder?.order_no"/>
 </template>
@@ -133,7 +133,7 @@ const billingTarget=ref(null)
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 const emit=defineEmits(['saved'])
 function saved(){emit('saved');void load();void ledgerRef.value?.reload()}
-const props=defineProps({clientId:{type:[String,Number],default:''},clientScope:Boolean})
+const props=defineProps({clientId:{type:[String,Number],default:''},clientScope:Boolean,embeddedProjects:Boolean})
 const columns=[
   {key:'order_no',label:'订单号',width:155},
   {key:'client_short_name',label:'客户简称',width:170},
@@ -304,6 +304,11 @@ watch(()=>props.clientId,search)
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer);controller?.abort()})
 useProjectStatusSync('interpretation',rows,{field:'project_status',onChanged:()=>{if(!loading.value)void load()}})
 usePrimaryManagerRefresh(search)
+const clientSummary = computed(() => ({
+  loading: loading.value, error: error.value, projectCount: total.value, incomplete: incomplete.value,
+  totalsExclTax: totalsExclTax.value, totalsInclTax: totalsInclTax.value, billingTotals: billingTotals.value,
+}))
+defineExpose({clientSummary,reloadProjects:load})
 </script>
 <style scoped>
 .heading,.heading-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}.heading-actions>.el-button{margin:0}.finance-rate{display:grid;gap:3px;line-height:1.45}.finance-rate+.finance-rate{margin-top:6px;padding-top:6px;border-top:1px solid var(--el-border-color-lighter)}.finance-rate strong{font-size:12px}.finance-advanced{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}.finance-detail{max-height:560px;overflow-y:auto}.el-pagination{margin:16px 0}.el-select{width:100%}.finance-advanced :deep(.el-form-item){margin-right:0}p{font-size:12px;color:#64748b}

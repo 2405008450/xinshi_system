@@ -6,6 +6,7 @@ from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, field_serializer, model_validator
+from business_time import business_iso
 from path_security import validate_managed_path
 from word_count_schemas import WordCountCreateMatrix, WordCountValues
 
@@ -380,6 +381,21 @@ class ManuscriptCompletionUpdate(BaseModel):
     completion_remarks: Optional[str] = Field(default=None, max_length=255)
 
 
+class ManuscriptDispatchNumberResponse(BaseModel):
+    arrangement_id: UUID
+    dispatch_order_no: str
+    previous_order_no: Optional[str] = None
+    assigned_at: datetime
+    recorded_at: datetime
+    reason: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("assigned_at", "recorded_at", when_used="json")
+    def serialize_number_time(self, value):
+        return business_iso(value)
+
+
 class ManuscriptArrangementResponse(BaseModel):
     id: UUID
     dispatch_id: Optional[UUID] = None
@@ -388,6 +404,8 @@ class ManuscriptArrangementResponse(BaseModel):
     sub_order_id: Optional[UUID] = None
     translator_id: UUID
     order_no_snapshot: str
+    dispatch_order_no: Optional[str] = None
+    number_record: Optional[ManuscriptDispatchNumberResponse] = None
     project_name_snapshot: str
     translator_name_snapshot: str
     cooperation_type_snapshot: Optional[str] = None
@@ -471,7 +489,6 @@ class ManuscriptDispatchPage(BaseModel):
     @field_serializer('items', 'workbench_items', when_used='json')
     def serialize_business_times(self, values):
         # 沿用稿件旧 DateTime 字段的香港本地存储语义，保留微秒版本精度。
-        from business_time import business_iso
         def convert(value):
             if isinstance(value, datetime):
                 return business_iso(value)
@@ -499,6 +516,7 @@ class ManuscriptMailPreview(BaseModel):
     """确认安排后展示，并与实际发送共用的邮件内容。"""
 
     arrangement_id: UUID
+    dispatch_order_no: Optional[str] = None
     recipient_email: Optional[str] = None
     subject: str
     body: str

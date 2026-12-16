@@ -87,7 +87,7 @@ def statement_root_ids(db,fields,months):
 def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     from customer_statement_workspace import StatementWorkspace,display_data
     from statement_document_status import normalize,months as board_months
-    from translation_statement_number import numbers,ready as number_ready
+    from translation_statement_number import TranslationStatementNumber as Number,ready as number_ready
     from models import Client
     by_id={node['id']:node for node in all_nodes};wanted={node['id'] for node in matched}
     clients={UUID(node['client_id']) for node in all_nodes if node.get('client_id')}
@@ -96,10 +96,13 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
     terms={str(uid):(row.payload.get('collection_terms') or {}) for uid,row in workspace_rows.items()}
     names={str(row.id):row.client_short_name or row.client_name for row in db.query(Client).filter(Client.id.in_(clients))} if clients else {}
     units=[];represented=set()
+    board_numbers={}
+    if workspace_rows and number_ready(db):
+        board_numbers={(client_id,board_id):number for client_id,board_id,number in
+                       db.query(Number.client_id,Number.board_id,Number.number).filter(Number.client_id.in_(list(workspace_rows)))}
     for uid,workspace in workspace_rows.items():
         from copy import deepcopy
         payload=deepcopy(workspace.payload);normalize(payload)
-        board_numbers=numbers(db,uid) if number_ready(db) else {}
         for board in payload['boards']:
             if board.get('status')=='void':continue
             roots={line['root_id'] for task in payload['tasks'].values() if task.get('board_id')==board['id'] and not task.get('pending') for line in task['rows']}
@@ -109,7 +112,7 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
             members=[by_id[key] for key in sorted(roots) if key in by_id]
             if not members:continue
             data=display_data(payload,board,group_directions=False)
-            label=('特殊结算对账单 · ' if board.get('settlement_scope')=='special' else '对账单 · ')+(board_numbers.get(board['id']) or board['name'])
+            label=('特殊结算对账单 · ' if board.get('settlement_scope')=='special' else '对账单 · ')+(board_numbers.get((uid,board['id'])) or board['name'])
             unit={**members[0], 'id':'statement:'+board['id'],'ledger_anchor_id':members[0]['id'],
                   'ledger_kind':'statement','ledger_root_ids':list(roots),'ledger_label':label,'ledger_orders':statement_details(data['rows']),
                   'ledger_board_id':board['id'],'ledger_board_client_id':str(uid),'ledger_months':data['months'],

@@ -428,6 +428,7 @@ class TalentAttachmentResponse(BaseModel):
 
 class TalentProjectHistoryResponse(BaseModel):
     project_type: str
+    dispatch_order_nos: list[str] = Field(default_factory=list)
     project_id: Optional[UUID] = None
     project_name: Optional[str] = None
     order_no: Optional[str] = None

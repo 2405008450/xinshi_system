@@ -1,26 +1,27 @@
 <template>
-  <section class="statement-tax-preference" data-dialog-field-search-label="对账单设置">
+  <section class="statement-tax-preference" :data-dialog-field-search-label="historyOnly?'笔译单据需求与结算模式修改记录':'对账单设置'">
+    <template v-if="!historyOnly">
     <el-checkbox :model-value="preference.tax_included" :disabled="disabled" @change="persist({tax_included:$event})">单价含税</el-checkbox>
     <span>对账单采用客户选择的税口径；未勾选时标注“不含税”。</span>
     <div class="statement-document-settings">
       <label>对账单主体
         <el-select :model-value="preference.statement_subject_key || 'default'" aria-label="对账单主体" :disabled="disabled" @change="persist({statement_subject_key:$event==='default'?null:$event})">
-          <el-option label="系统默认" value="default" /><el-option label="广州总公司" value="guangzhou" /><el-option label="深圳分公司" value="shenzhen" /><el-option label="上海分公司" value="shanghai" />
+          <el-option label="未填写" value="default" /><el-option label="广州总公司" value="guangzhou" /><el-option label="深圳分公司" value="shenzhen" /><el-option label="上海分公司" value="shanghai" />
         </el-select>
       </label>
       <label>是否需对账单
         <el-select :model-value="preference.statement_default" aria-label="是否需对账单" :disabled="disabled" @change="persist({statement_default:$event})">
-          <el-option label="需" value="required" /><el-option label="无需" value="not_required" /><el-option label="未知" value="unknown" />
+          <el-option label="未填写" value="unknown" /><el-option label="需" value="required" /><el-option label="无需" value="not_required" />
         </el-select>
       </label>
       <label>是否需报价单
         <el-select :model-value="preference.quotation_required ?? 'default'" aria-label="是否需报价单" :disabled="disabled" @change="saveRequirement('quotation_required',$event)">
-          <el-option label="需" :value="true" /><el-option label="无需" :value="false" /><el-option label="未设置" value="default" />
+          <el-option label="未填写" value="default" /><el-option label="需" :value="true" /><el-option label="无需" :value="false" />
         </el-select>
       </label>
       <label>是否需发票
         <el-select :model-value="preference.invoice_required ?? 'default'" aria-label="是否需发票" :disabled="disabled" @change="saveRequirement('invoice_required',$event)">
-          <el-option label="需" :value="true" /><el-option label="无需" :value="false" /><el-option label="按项目计费口径" value="default" />
+          <el-option label="未填写" value="default" /><el-option label="需" :value="true" /><el-option label="无需" :value="false" />
         </el-select>
       </label>
     </div>
@@ -33,8 +34,9 @@
       <el-button v-if="preference.payment_method" link :disabled="disabled" @click="persist({payment_method:null})">恢复自动判断</el-button>
       <div><small>保存后同步至客户关联订单。订单差异按单号和版本记录在下方。</small></div>
     </div>
+    </template>
     <details v-if="clientId" @toggle="historyOpen=$event.target.open;historyOpen && loadHistory()">
-      <summary>单据需求与结算模式修改记录</summary>
+      <summary>{{ historyOnly?'笔译':'' }}单据需求与结算模式修改记录</summary>
       <el-alert v-if="historyError" :title="historyError" type="error" :closable="false" />
       <el-table v-loading="historyLoading" :data="history.items" empty-text="暂无修改记录">
         <el-table-column label="时间" min-width="150"><template #default="{row}">{{formatBusinessDateTime(row.created_at)}}</template></el-table-column>
@@ -57,7 +59,7 @@ import {getStatementPreference,saveStatementPreference,getStatementPreferenceHis
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {formatBusinessDateTime} from '@/utils/dateTime'
 import {connectInvoiceParties,notifyInvoiceParties,invoicePartiesEvent} from '@/api/invoiceParties'
-const props=defineProps({clientId:{type:[String,Number],default:''},canWrite:Boolean})
+const props=defineProps({clientId:{type:[String,Number],default:''},canWrite:Boolean,historyOnly:Boolean})
 const emptyPreference=()=>({tax_included:false,statement_default:'unknown',revision:0})
 const preference=ref(emptyPreference()),loading=ref(false),saving=ref(false),error=ref('')
 const disabled=computed(()=>!props.clientId||!props.canWrite||loading.value||saving.value||!!error.value)
@@ -79,6 +81,7 @@ async function loadHistory(){
 }
 let sequence=0,controller
 async function load(){
+  if(props.historyOnly)return
   controller?.abort()
   const seq=++sequence
   preference.value=emptyPreference()

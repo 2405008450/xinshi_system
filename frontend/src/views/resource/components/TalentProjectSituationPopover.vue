@@ -21,7 +21,7 @@
         <el-input
           v-model="filters.keyword"
           clearable
-          placeholder="搜索订单号、项目名称或参与角色"
+          placeholder="搜索项目订单号、派稿单号、项目名称或角色"
           @input="handleKeywordInput"
           @keyup.enter="search"
         />
@@ -36,7 +36,12 @@
 
       <el-table :data="rows" v-loading="loading" border size="small" class="project-situation-table">
         <el-table-column label="类型" width="78"><template #default="{row}">{{ projectTypeLabel(row.projectType) }}</template></el-table-column>
-        <el-table-column prop="orderNo" label="订单号" min-width="125" show-overflow-tooltip />
+        <el-table-column label="项目订单号 / 派稿单号" min-width="190">
+          <template #default="{row}">
+            {{ row.orderNo || '—' }}
+            <div v-for="number in row.dispatchOrderNos" :key="number">{{ number }}</div>
+          </template>
+        </el-table-column>
         <el-table-column label="项目名称" min-width="180">
           <template #default="{row}">
             <TalentProjectPerformancePopover :person-id="personId" :person-name="personName" :project="row" />

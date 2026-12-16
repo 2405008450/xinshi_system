@@ -121,6 +121,13 @@ def _state(status="sent"):
 def _prepare_service(monkeypatch, project):
     replacement_holder = {}
 
+    def number_replacement(_db, rows, *, actor_id, assigned_at):
+        assert rows == [replacement_holder["value"]]
+        assert rows[0].id is not None
+        assert actor_id == rows[0].reassigned_by
+        assert assigned_at == rows[0].reassigned_at
+        rows[0].dispatch_order_no = "RC000208-TP260918-01"
+
     def create_line(_db, _dispatch, assignment, _user, _values):
         replacement = SimpleNamespace(
             id=None,
@@ -155,6 +162,8 @@ def _prepare_service(monkeypatch, project):
         },
     )
     monkeypatch.setattr(manuscript_service, "_create_arrangement_line", create_line)
+    monkeypatch.setattr(manuscript_service, "check_dispatch_targets", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(manuscript_service, "ensure_dispatch_numbers", number_replacement)
     monkeypatch.setattr(manuscript_service, "replace_arrangement_values", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         manuscript_service,
@@ -192,6 +201,7 @@ def test_reassign_keeps_history_and_creates_ready_replacement(monkeypatch, statu
     assert source.status == "cancelled"
     assert source.smtp_message_id == ("<old-message@example.com>" if status == "sent" else None)
     assert replacement.status == "ready"
+    assert replacement.dispatch_order_no == "RC000208-TP260918-01"
     assert replacement.translator_id == new_translator_id
     assert replacement.reassigned_from_arrangement_id == source.id
     assert replacement.reassignment_reason == "原译员临时无法继续"
@@ -240,7 +250,7 @@ def test_cancel_dispatch_uses_historical_sent_time(monkeypatch):
     source.status = "cancelled"
     dispatch.status = "ready"
     dispatch.arrangements.append(SimpleNamespace(status="ready", sent_at=None))
-    monkeypatch.setattr(manuscript_service, "_load_dispatch", lambda *_args: dispatch)
+    monkeypatch.setattr(manuscript_service, "_load_dispatch", lambda *_args, **_kwargs: dispatch)
 
     with pytest.raises(ValueError, match="包含已发送明细"):
         manuscript_service.cancel_dispatch(

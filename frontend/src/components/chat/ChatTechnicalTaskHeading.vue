@@ -1,5 +1,6 @@
 <template>
-  <TranslationChatHeading v-if="translationProject" :project-id="translationProject.id" :order-no="translationProject.orderNo" :discussion-id="projectId" :active="active" title-only />
+  <TranslationChatHeading v-if="translationProject" :project-id="translationProject.id" :order-no="translationProject.orderNo" :discussion-id="projectId" :discussion-conversion="conversion" :active="active" title-only />
+  <strong v-else-if="conversion" :title="conversion.title">{{ titleParts.prefix }}<ChatConvertedClient :conversion="conversion"/>{{ titleParts.suffix }}</strong>
   <template v-else-if="task && allowed">
     <span class="chat-technical-task-heading">
       <el-button link class="chat-technical-task-number" :loading="opening === 'edit'" :disabled="!!opening" aria-label="编辑技术任务" @mousedown.stop @dblclick.stop @click.stop="open('edit', $event)">{{ task.taskNo }}</el-button>
@@ -13,31 +14,37 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { chatRequest } from '@/api/projectChat'
 import { getDevelopmentTask } from '@/api/technicalDevelopment'
-import { loadChatProjectContext } from '@/utils/chatProjectContext'
+import { useChatHeadingContext } from '@/composables/useChatHeadingContext'
 import { canViewTechnicalDevelopment } from '@/utils/technicalDevelopmentAccess'
 import { chatOverlayZIndex } from '@/utils/chatOverlay'
 import TranslationChatHeading from './TranslationChatHeading.vue'
+import ChatConvertedClient from './ChatConvertedClient.vue'
 
 const props = defineProps({ projectId: String, projectType: String, active: Boolean })
 const TechnicalDevelopment = defineAsyncComponent(() => import('@/views/technology/TechnicalDevelopment.vue'))
 const allowed = computed(() => canViewTechnicalDevelopment())
 const task = ref(null), dialog = ref(null), opening = ref('')
-const translationProject=ref(null)
+const context = useChatHeadingContext(props, () => props.active)
+const translationProject = computed(() => context.value?.project?.type === 'translation' ? context.value.project : null)
+const conversion = computed(() => context.value?.clientConversion)
+const titleParts = computed(() => {
+  const { title, clientShortName } = conversion.value
+  const { orderNo, name } = context.value.project || {}
+  // 只替换标准项目群标题中的客户段。标注项目名、技术需求标题和子客户名保留原文。
+  const prefix = orderNo + ' · '
+  const start = prefix + clientShortName
+  if (props.projectType === 'discussion' && orderNo && (title === start || title?.startsWith(start + ' · '))) {
+    return { prefix, suffix: title.slice(start.length) }
+  }
+  return { prefix: '', suffix: title || name ? ' · ' + (title || name) : '' }
+})
 let sequence = 0
-watch(() => [props.projectId, props.projectType, props.active, allowed.value], async (_, __, onCleanup) => {
-  const current = ++sequence
-  task.value = null; dialog.value = null; opening.value = '';translationProject.value=null
-  if (!props.active || props.projectType !== 'discussion') return
-  let cancelled = false
-  onCleanup(() => { cancelled = true })
-  try {
-    const path = `conversations/discussion/${props.projectId}/project-context`
-    const context = await loadChatProjectContext(path, () => chatRequest(path))
-    if (!cancelled && current === sequence){task.value = allowed.value ? context.technicalTask || null : null;translationProject.value=context.project?.type==='translation'?context.project:null}
-  } catch { /* 普通会话或无权限时保留原会话标题。 */ }
+watch(() => [props.projectId, props.projectType, props.active, allowed.value], () => {
+  sequence++
+  dialog.value = null; opening.value = ''
 }, { immediate: true })
+watch(context, value => { task.value = value?.technicalTask || null })
 async function open(mode, event) {
   if (opening.value || !task.value || !allowed.value) return
   const current = sequence

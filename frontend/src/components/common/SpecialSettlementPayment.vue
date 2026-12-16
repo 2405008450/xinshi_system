@@ -29,7 +29,7 @@ const params=computed(()=>({period_number:props.periodNumber}))
 const totals=computed(()=>Object.entries(props.originalTotals?.billingTotals||{}).map(([currency,amount])=>
   ({key:`billing:${currency}`,label:'客户原始计费总价',currency,amount})))
 const signature=()=>JSON.stringify([form.value.paymentConfirmation.isPaid,form.value.paymentConfirmation.paymentOption,
-  form.value.paymentConfirmation.paymentAccount,form.value.paymentConfirmation.proofs,form.value.paymentConfirmation.fullPaymentAmount,
+  form.value.paymentConfirmation.paymentTiming,form.value.paymentConfirmation.paymentAccount,form.value.paymentConfirmation.proofs,form.value.paymentConfirmation.receiptProofs,form.value.paymentConfirmation.fullPaymentAmount,
   form.value.paymentConfirmation.fullPaymentCurrency,form.value.paymentConfirmation.mismatchReason,paymentDetailsPayload(form.value.paymentDraft)])
 const dirty=computed(()=>signature()!==original.value)
 let controller,context=0

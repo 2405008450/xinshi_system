@@ -252,17 +252,19 @@
         <div class="progress-entry-panel__header">
           <div class="progress-entry-panel__title">
             项目进度
-            <span v-if="statusForm.projectStatus" class="progress-entry-panel__selection">· {{ statusLabel(statusForm.projectStatus) }}</span>
+            <span v-if="activeProgressProject?.projectStatus" class="progress-entry-panel__selection">· {{ statusLabel(activeProgressProject.projectStatus) }}</span>
           </div>
         </div>
-        <AppForm ref="statusFormRef" :model="statusForm" :rules="statusRules" :disabled="progressWriting || progressTrackSwitching" label-width="76px" size="small" class="progress-entry-form">
+        <!-- 进度草稿由 projectEntryDrafts 管理，通用表单草稿没有项目 ID，会串用状态、时间和说明。 -->
+        <AppForm ref="statusFormRef" data-auto-draft="off" :model="statusForm" :rules="statusRules" :disabled="progressWriting || progressTrackSwitching" label-width="76px" size="small" class="progress-entry-form">
           <el-row :gutter="14" class="progress-entry-metadata">
             <el-col :xs="24" :sm="12">
               <el-form-item label="项目状态" prop="projectStatus">
                 <el-select v-model="statusForm.projectStatus" :validate-event="!progressBusy && entryTrack === 'project'" :loading="statusEntryMode === 'progress' && progressLoading" style="width:100%" @change="handleProgressStatusSelect">
                   <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
                 </el-select>
-                <div v-if="selectedProgressStageKey" class="progress-status-hint">正在补充所选流程节点，不改变当前状态；重新选择下拉状态可切换状态。</div>
+                <div v-if="selectedProgressStageKey" class="progress-status-hint">正在补充所选流程节点，不改变当前状态。重新选择下拉状态可切换状态。</div>
+                <div v-else-if="statusForm.projectStatus && statusForm.projectStatus !== activeProgressProject?.projectStatus" class="progress-status-hint">保存后，项目状态将变更为“{{ statusLabel(statusForm.projectStatus) }}”。</div>
                 <div v-else class="progress-status-hint">状态不变时追加进度，选择新状态时一并更新项目状态。</div>
               </el-form-item>
             </el-col>
@@ -1203,7 +1205,7 @@ const handleProgressTrackChange=async(nextTrack)=>{
       if(activeProgressProject.value?.id!==projectId||!progressVisible.value)return false
       if(nextTrack==='customer'){
         customerProgress.setDraft(combined)
-        projectEntryDrafts.clear(sourceMode,source.projectStatus)
+        projectEntryDrafts.clear(sourceMode,activeProgressProject.value.projectStatus)
       }else{
         statusEntryMode.value='progress'
         Object.assign(statusForm.value,{changeNote:combined.changeNote,effectiveOn:combined.effectiveOn})
@@ -1241,7 +1243,10 @@ const refreshCustomerProgressSummary=async()=>{
   if(!id)return
   delete detailCache[id];childRevision.value++
   const detail=await loadDetail(id,true)
-  if(detail&&activeProgressProject.value?.id===id)activeProgressProject.value=detail
+  if(detail&&activeProgressProject.value?.id===id){
+    activeProgressProject.value=detail
+    projectEntryDrafts.setInitialProjectStatus(detail.projectStatus)
+  }
   await fetchData()
 }
 
@@ -1400,7 +1405,7 @@ const confirmStatusChange=async()=>{
     })
     const row=tableData.value.find((item)=>item.id===project.id);if(row)Object.assign(row,updated)
     activeProgressProject.value=updated;detailCache[project.id]=updated;targetProgressRecordId.value='';entryTrack.value='project'
-    projectEntryDrafts.clear('progress',progressOnly?selectedStatus:updated.projectStatus)
+    projectEntryDrafts.clear('progress',targetStage?selectedStatus:updated.projectStatus)
     if(progressOnly&&targetStage)selectedProgressStageKey.value=targetStage
     if(!progressOnly&&!projectEntryDrafts.hasDraft('progress'))projectEntryDrafts.setInitialProjectStatus(updated.projectStatus)
     await nextTick();statusFormRef.value?.clearValidate();ElMessage.success(progressOnly?'具体进度已添加':'项目状态已更新')

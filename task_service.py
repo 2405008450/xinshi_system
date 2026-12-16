@@ -777,6 +777,14 @@ def _serialize_report(report: DailyReport) -> dict:
 def preview_daily_report(
     db: Session, user: AppUser, report_date: datetime.date, *, refresh: bool = False
 ) -> dict:
+    from work_report_dates import makeup_status
+    preview = _daily_report_preview(db, user, report_date, refresh=refresh)
+    if preview['status'] != 'finalized':
+        preview.update(makeup_status(db, user.id, report_date))
+    return preview
+
+
+def _daily_report_preview(db, user, report_date, *, refresh):
     report = (
         db.query(DailyReport)
         .filter(DailyReport.user_id == user.id, DailyReport.report_date == report_date)
@@ -860,6 +868,9 @@ def save_daily_report(
         before_data=jsonable_encoder(api_time(_serialize_report(report)))
     if report and report.status == "finalized" and not amend:
         raise ValueError("日报已确认，不能继续修改或重复确认")
+    if not amend:
+        from work_report_dates import require_makeup_allowed
+        require_makeup_allowed(db, user.id, report_date)
     now = business_now()
     if not report:
         report = DailyReport(
@@ -991,6 +1002,8 @@ def withdraw_daily_report(
     ).first()
     if sent:
         raise ValueError("日报邮件已经发送，不能撤回或修改")
+    from work_report_dates import require_makeup_allowed
+    require_makeup_allowed(db, user.id, report_date)
     report.status = "draft"
     report.finalized_at = None
     report.updated_at = business_now()

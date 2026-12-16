@@ -26,9 +26,46 @@ def test_cross_module_count_age_and_temporary_range_ignore_manual(environment,mo
  db.add(ClientCohortOverride(client_id=customer.id,cohort='new',reason='手工调整',history=[],updated_by=users[0].id));db.commit()
  assert snapshots(db,[customer.id])[str(customer.id)]['cohort']=='new'
  state=snapshots(db,[customer.id],start=date(2026,10,1),end=date(2026,10,31))[str(customer.id)];assert state['cohort']=='new' and state['order_count']==1
+ assert state['project_modules']==['translation','interpretation']
  state=snapshots(db,[customer.id],start=date(2026,11,1),end=date(2026,11,30))[str(customer.id)];assert state['cohort']=='old'
  aged=Client(id=uuid4(),client_code='AGED',client_name='满三个月');db.add(aged);db.add(RecruitmentProject(id=uuid4(),order_no='HP-260828-001',client_id=aged.id,project_name='招聘'));db.commit()
  assert snapshots(db,[aged.id])[str(aged.id)]['cohort']=='old'
+
+
+def test_client_finance_modules_serialized_for_full_customer_history(environment):
+    from models import SubClient
+    from routers.clients import read_client
+    from schemas import ClientResponse
+
+    db, users = environment
+    customer = Client(id=uuid4(), client_code='C1', client_name='测试企业', client_short_name='测试')
+    other = Client(id=uuid4(), client_code='C2', client_name='另一企业', client_short_name='另一')
+    child = SubClient(id=uuid4(), parent_client_id=customer.id, sub_client_code='C1.001',
+                      client_name='测试分公司', client_short_name='分公司')
+    annotation = AnnotationProject(id=uuid4(), order_no='AP-261202-001', client_id=customer.id, project_name='标注')
+    recruitment = RecruitmentProject(id=uuid4(), order_no='HP-261202-001', sub_client_id=child.id, project_name='子客户招聘')
+    db.add_all([
+        customer, other, child, annotation, recruitment,
+        TranslationProject(id=uuid4(), order_no='TP-261201-001', client_id=customer.id,
+                           project_name='转为标注的旧记录', annotation_migrated_at=datetime.fromisoformat('2026-12-02T10:00:00+08:00')),
+        AnnotationProject(id=uuid4(), order_no='AP-261202-001.001', client_id=customer.id,
+                          project_name='标注子订单', parent_project_id=annotation.id),
+        InterpretationProject(id=uuid4(), order_no='IP-261202-001', client_id=customer.id, project_name='口译一'),
+        InterpretationProject(id=uuid4(), order_no='IP-261202-002', client_id=customer.id, project_name='口译二'),
+    ])
+    db.commit()
+
+    def detail(row):
+        client = read_client(row.id, db=db, current_user=users[0])
+        return ClientResponse.model_validate(client).model_dump(mode='json')['cohort_info']
+
+    state = detail(customer)
+    assert state['project_modules'] == ['interpretation', 'annotation', 'recruitment']
+    assert state['order_count'] == 4
+    assert detail(other)['project_modules'] == []
+    db.delete(recruitment)
+    db.commit()
+    assert detail(customer)['project_modules'] == ['interpretation', 'annotation']
 
 
 def test_nested_cancel_links_interpreter_and_preserves_original(environment,monkeypatch):

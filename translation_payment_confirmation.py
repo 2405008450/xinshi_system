@@ -10,7 +10,48 @@ from models import Base,TranslationProject
 from annotation_progress_time import business_now,business_datetime
 
 
+class PaymentPeriod(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    date: str | None = None
+    time: str | None = None
+    start: str | None = None
+    end: str | None = None
+
+    @model_validator(mode='after')
+    def validate_dates(self):
+        from datetime import date, time
+        try:
+            if self.date and not self.start and not self.end:
+                self.date = date.fromisoformat(self.date).isoformat()
+                if self.time:
+                    clock = time.fromisoformat(self.time)
+                    if clock.tzinfo is not None:
+                        raise ValueError()
+                    self.time = clock.isoformat()
+            elif self.start and self.end and not self.date and not self.time:
+                self.start = date.fromisoformat(self.start).isoformat()
+                self.end = date.fromisoformat(self.end).isoformat()
+                if self.start > self.end:
+                    raise ValueError()
+            else:
+                raise ValueError()
+        except ValueError:
+            raise ValueError('请选择付款日期或完整的付款区间，结束日期不能早于开始日期') from None
+        return self
+
+
+class TransferPayment(PaymentPeriod):
+    method: str = Field(min_length=1, max_length=50)
+    recipient: UUID
+    name: str = Field(min_length=1, max_length=200)
+
+
+class PaymentTiming(PaymentPeriod):
+    transfer: TransferPayment | None = None
+
+
 class PaymentConfirmationWrite(BaseModel):
+    payment_timing: PaymentTiming | None = None
     model_config=ConfigDict(extra='ignore')
     revision:int=Field(default=0,ge=0)
     clear_details:bool=False
@@ -28,6 +69,8 @@ class PaymentConfirmationWrite(BaseModel):
 
     @model_validator(mode='after')
     def paid_option(self):
+        if self.payment_timing and self.is_paid and self.payment_option=='full' and not self.payment_account.strip():
+            raise ValueError('请选择付款方式')
         if self.is_paid and not self.payment_option:raise ValueError('请选择付款情况')
         from editor_screenshot_service import references
         if len(references(self.proofs))>9 or len(references(self.receipt_proofs))>9:raise ValueError('支付截图最多9张')
@@ -73,6 +116,7 @@ def read(db,project_id):
 def record_value(row):
     option=row.payment_option if row else None
     account=''
+    data={}
     full={};detail_proofs={};detail_order=[];detail_matches={};receipt_proofs='';detail_receipts={}
     if option and option.startswith('{'):
         try:
@@ -82,6 +126,7 @@ def record_value(row):
     detail_proofs={str(key):value for key,value in detail_proofs.items() if isinstance(value,str)} if isinstance(detail_proofs,dict) else {}
     detail_order=[key for key in detail_order if isinstance(key,str)] if isinstance(detail_order,list) else []
     return {'revision':row.revision if row else 0,'is_paid':bool(row.is_paid) if row else False,
+            'payment_timing':data.get('payment_timing'),'payment_details_timing':data.get('detail_timing',{}),
             'receipt_proofs':receipt_proofs,'payment_details_receipts':detail_receipts,'payment_option':option,'payment_account':account,'proofs':row.proofs or '' if row else '',
             'full_payment_source':full.get('source'),'full_payment_amount':full.get('amount'),'full_payment_currency':full.get('currency','CNY'),
             'full_payment_total_key':full.get('total_key'),'mismatch_reason':full.get('mismatch_reason',''),
@@ -196,6 +241,8 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
     if project is None:raise HTTPException(404,'笔译项目不存在')
     row=db.query(TranslationPaymentConfirmation).filter_by(project_id=project_id).with_for_update().populate_existing().first()
     before=read(db,project_id)
+    if 'payment_timing' not in payload.model_fields_set and before.get('payment_timing') and payload.payment_option=='full':
+        payload=payload.model_copy(update={'payment_timing':PaymentTiming.model_validate(before['payment_timing'])})
     if 'receipt_proofs' not in payload.model_fields_set:payload=payload.model_copy(update={'receipt_proofs':before.get('receipt_proofs','')})
     if payload.revision!=before['revision']:
         if already_cleared(payload,before):
@@ -218,6 +265,10 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
         matches=[]
     previous_matches=before.get('payment_detail_matches',{})
     next_matches={} if clearing else detail_matches if detail_matches is not None else {} if replacing else previous_matches
+    detail_timing=before.get('payment_details_timing',{})
+    if clearing or replacing:detail_timing={}
+    if payment_details_after is not None:
+        detail_timing={str(item['id']):item['payment_timing'] for item in payment_details_after if item.get('payment_timing')}
     next_receipts={} if clearing else detail_receipts if detail_receipts is not None else {} if replacing else before.get('payment_details_receipts',{})
     next_proofs={} if clearing else detail_proofs if detail_proofs is not None else {} if replacing else before.get('payment_details_proofs',{})
     previous_order=before.get('payment_detail_order',[])
@@ -243,11 +294,12 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
             source='details'
             payload=payload.model_copy(update={'full_payment_amount':sum((Decimal(item.actual_amount) for item in details),Decimal('0')).quantize(Decimal('.01'))})
     values=payload.model_dump(exclude={'revision','clear_details','replace_details','matched_order_ids'})
+    values['payment_timing']=payload.payment_timing.model_dump(mode='json') if payload.payment_timing and payload.payment_option=='full' and payload.is_paid else None
     values['matched_order_ids']=matches
     if values['full_payment_amount'] is not None:values['full_payment_amount']=format(values['full_payment_amount'],'.2f')
     full={}
     unchanged=values=={key:before[key] for key in values}
-    same_full_payment=all(values[key]==before[key] for key in ('is_paid','payment_option','payment_account','proofs','receipt_proofs','full_payment_amount','full_payment_currency','matched_order_ids'))
+    same_full_payment=all(values[key]==before[key] for key in ('payment_timing','is_paid','payment_option','payment_account','proofs','receipt_proofs','full_payment_amount','full_payment_currency','matched_order_ids'))
     if payload.is_paid and (payload.payment_option=='full' or source=='details'):
         if payload.full_payment_amount is None:
             if unchanged:return before  # 兼容未登记金额的历史全款确认，不把它冒认为已匹配。
@@ -302,7 +354,7 @@ def save(db,project_id,payload,actor_id,cleared_payments=None,detail_proofs=None
                         confirmed_by_name=before['full_payment_confirmed_by_name'],
                         confirmed_at=before['full_payment_confirmed_at'])
     # 复用既有 Text 存储付款类型及账户，兼容历史纯类型值，无需改表结构。
-    if payload.payment_account or full or next_proofs or next_order or next_matches or payload.receipt_proofs or next_receipts:row.payment_option=json.dumps({'type':payload.payment_option,'account':payload.payment_account,'full_payment':full,'detail_proofs':next_proofs,'detail_order':next_order,'detail_matches':next_matches,'receipt_proofs':payload.receipt_proofs,'detail_receipts':next_receipts},ensure_ascii=False)
+    if payload.payment_account or full or next_proofs or next_order or next_matches or payload.receipt_proofs or next_receipts:row.payment_option=json.dumps({'type':payload.payment_option,'account':payload.payment_account,'full_payment':full,'detail_proofs':next_proofs,'detail_order':next_order,'detail_matches':next_matches,'receipt_proofs':payload.receipt_proofs,'detail_receipts':next_receipts,'detail_timing':detail_timing,'payment_timing':values['payment_timing']},ensure_ascii=False)
     row.revision+=1;row.updated_by=actor_id;row.updated_at=business_now();db.flush()
     after=read(db,project_id)
     history_before={**before,'payment_details':cleared_payments or []} if clearing or replacing else before

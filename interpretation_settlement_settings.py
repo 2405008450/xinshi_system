@@ -12,6 +12,8 @@ from database import get_db
 from routers.auth import get_current_user
 from annotation_progress_time import business_now
 from sub_client_finance import PreferenceWrite,PeriodPartyWrite
+from customer_finance_settings import (CHOICES, FIELDS, read_shared, write_shared, update_preferences, with_sources)
+from customer_settlement_choices import project_choices, selected_fields, selection_defaults
 
 KEY='_oral_settlement_settings'
 router=APIRouter(prefix='/settlement-settings',tags=['口译结算设置'])
@@ -24,9 +26,20 @@ def clear_settings_cache(session):
     session.info.pop('financial_group_defaults',None)
 
 
+class PreferenceNotes(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    payment_method:str=Field(default='',max_length=2000)
+    statement_subject_key:str=Field(default='',max_length=2000)
+    invoice_subject_key:str=Field(default='',max_length=2000)
+    tax_mode:str=Field(default='',max_length=2000)
+
+
 class SettingsWrite(PreferenceWrite):
+    invoice_subject_key:Literal['guangzhou','shenzhen','shanghai']|None=None
     payment_method:Literal['individual','monthly','sub_client','special']|None=None
     collection_terms:str=Field(default='',max_length=300)
+    preference_notes:PreferenceNotes|None=None
+    versions:dict[str,int]|None=None
 
 
 def _finance():
@@ -116,7 +129,16 @@ def effective(db,project,payload,module='interpretation'):
     parent=preferences(values,'client',client_id)
     child=preferences(values,'sub-client',project.sub_client_id) if project.sub_client_id else {}
     party=party_value(values,project.sub_client_id,project_month(project,result,module),setting.get('period_number')) if project.sub_client_id else 'client'
-    selected={**parent,**{key:value for key,value in child.items() if value is not None}} if party=='sub_client' else parent
+    selected=selection_defaults(values,project.sub_client_id if party=='sub_client' else None)
+    # 客户统一设置仅补充空项，项目主动选择和子客户独立结算仍按原范围生效。
+    explicit=selected_fields(setting,payload.get('_settlement_mode_explicit'),
+                             payload.get('_project_settlement_choices'),{})
+    for key in parent.get('_shared_fields', ()):
+        if party!='sub_client' and key in explicit:
+            selected.pop(key,None)
+    for key in explicit:
+        if key in (child if party=='sub_client' else parent).get('_project_defaults', ()):
+            selected.pop(key,None)
     if not payload.get('_settlement_mode_explicit') and selected.get('payment_method'):
         setting['payment_method']=selected['payment_method']
     elif not payload.get('_settlement_mode_explicit') and project.sub_client_id:
@@ -125,8 +147,10 @@ def effective(db,project,payload,module='interpretation'):
         setting['payment_method']=grouped_default(db,project,payload,module)
     if setting.get('payment_method')=='sub_client' and not project.sub_client_id:setting['payment_method']='individual'
     if setting.get('payment_method')!='special':
-        for key in ('quotation_required','statement_required','statement_subject_key','document_notes'):
+        for key in ('quotation_required','statement_required','statement_subject_key'):
             if selected.get(key) is not None:setting[key]=deepcopy(selected[key])
+        if selected.get('document_notes') is not None:
+            setting['document_notes']={**(setting.get('document_notes') or {}),**selected['document_notes']}
         if selected.get('invoice_required') is not None:setting['invoice_requirement_override']=selected['invoice_required']
         if selected.get('tax_mode'):setting['tax_basis']=selected['tax_mode']
     override=setting.get('invoice_requirement_override')
@@ -138,18 +162,26 @@ def effective(db,project,payload,module='interpretation'):
 
 
 def store(db,user,client_id,values,action,module='interpretation'):
+    store_modules(db,user,client_id,{module:values})
+
+
+def store_modules(db,user,client_id,modules):
+    """同一次客户设置变更只生成一个财务历史版本。"""
     finance=_finance();row=finance.record(db,'client',client_id)
     before=deepcopy(row.payload if row else {})
-    after={**before,(KEY if module=='interpretation' else '_'+module+'_settlement_settings'):deepcopy(values)}
+    after={**before}
+    for module,values in modules.items():
+        after[KEY if module=='interpretation' else '_'+module+'_settlement_settings']=deepcopy(values)
     if row:row.payload=after;row.revision+=1
     else:row=finance.InterpretationCustomerFinance(client_id=client_id,revision=1,payload=after);db.add(row);db.flush()
     db.add(finance.InterpretationCustomerFinanceHistory(finance_id=row.id,revision=row.revision,
         actor_id=user.id,actor_name=user.full_name or user.username,before=before,after=after))
     db.flush()
-    db.info.setdefault('oral_settlement_settings_cache',{})[(module,client_id)]=deepcopy(values)
+    for module,values in modules.items():
+        db.info.setdefault('oral_settlement_settings_cache',{})[(module,client_id)]=deepcopy(values)
 
 
-def propagate(db,user,client_id,skip=None,module='interpretation',reset_mode=False,sub_client_id=None):
+def propagate(db,user,client_id,skip=None,module='interpretation',reset_mode=False,sub_client_id=None,previous_values=None):
     finance=_finance()
     from interpretation_models import InterpretationProject
     from models import SubClient
@@ -172,6 +204,15 @@ def propagate(db,user,client_id,skip=None,module='interpretation',reset_mode=Fal
         if reset_mode and (project.sub_client_id==sub_client_id if sub_client_id else not project.sub_client_id):candidate.pop('_settlement_mode_explicit',None)
         after=effective(db,project,candidate,module)
         if before==after:continue
+        if previous_values is not None:
+            sub_id=project.sub_client_id
+            if sub_id and party_value(previous_values,sub_id,project_month(project,before,module),
+                                      (before.get('settlement') or {}).get('period_number'))=='client':
+                sub_id=None
+            defaults=selection_defaults(previous_values,sub_id)
+            original=selected_fields(before.get('settlement'),before.get('_settlement_mode_explicit'),
+                                     before.get('_project_settlement_choices'),defaults)
+            after['_project_settlement_choices']={key:original.get(key) for key in FIELDS}
         if module!='interpretation':
             business.append(db,module,project,after,user)
             continue
@@ -198,45 +239,87 @@ def sync_project(db,user,project,before,after,module='interpretation'):
         after['_settlement_mode_explicit']=True
     elif before.get('_settlement_mode_explicit'):
         after['_settlement_mode_explicit']=True
-    if setting.get('payment_method')=='special':return
-    mapping={'quotation_required':'quotation_required','statement_required':'statement_required',
-             'invoice_requirement_override':'invoice_required','document_notes':'document_notes','statement_subject_key':'statement_subject_key'}
-    changes={target:setting.get(source) for source,target in mapping.items() if source in setting and setting.get(source)!=previous.get(source)}
+    selected={target:setting[source] for source,target in CHOICES.items()
+              if source in setting and setting[source]!=previous.get(source)}
+    if selected.get('tax_mode')=='legacy':selected['tax_mode']=None
+    if selected or before.get('_project_settlement_choices'):
+        after['_project_settlement_choices']={**before.get('_project_settlement_choices',{}),**selected}
+    if setting.get('payment_method')=='special' or getattr(project,'parent_project_id',None):return
+    # 单据同步沿用原有范围。单个项目的税口径和结算模式不批量改变其他项目的金额、账期。
+    changes={key:value for key,value in selected.items() if key not in ('payment_method','tax_mode')}
+    if 'document_notes' in setting and setting['document_notes']!=previous.get('document_notes'):
+        changes['document_notes']=setting['document_notes']
     if not changes:return
     values=state(db,client_id,module)
-    from interpretation_statements import billing_month
+    previous_values=deepcopy(values)
     party=party_value(values,project.sub_client_id,project_month(project,after,module),setting.get('period_number')) if project.sub_client_id else 'client'
     current=values.setdefault('sub_clients',{}).setdefault(str(project.sub_client_id),{}) if party=='sub_client' else values.setdefault('customer',{})
+    # 人工指定的统一设置继续用于未单独指定的项目。不同的项目选择仅记录在该项目。
+    for key in current.get('_shared_fields',()):
+        changes.pop(key,None)
+    if not changes:return
+    if FIELDS.intersection(changes):
+        votes=project_choices(db,client_id,module,project.sub_client_id if party=='sub_client' else None,pending=(project,after))
+        for key in FIELDS.intersection(changes):
+            changes[key]=votes.get(key,{}).get('value')
+            current.get('_manual',{}).pop(key,None)
+        current['_project_defaults']=sorted(set(current.get('_project_defaults',())) | (FIELDS & changes.keys()))
     current.update(changes);current['revision']=current.get('revision',0)+1
     store(db,user,client_id,values,'项目单据设置同步客户',module)
-    propagate(db,user,client_id,skip=project.id,module=module)
+    propagate(db,user,client_id,skip=project.id,module=module,previous_values=previous_values)
 
 
 @router.get('/{kind}/{target}')
-def read(kind:Literal['client','sub-client'],target:UUID,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment']='interpretation'):
+def read(kind:Literal['client','sub-client'],target:UUID,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','all']='interpretation',terms_only:bool=False):
     authorize(db,user);entity,client_id=location(db,kind,target)
+    if module=='all':
+        if kind!='client':raise HTTPException(422,'客户财务设置仅适用于母客户')
+        return read_shared(db,client_id)
     value=preferences(state(db,client_id,module),kind,target)
+    if terms_only:
+        return dict(client_id=str(client_id),revision=value.get('revision',0),collection_terms=value.get('collection_terms',''))
+    votes=project_choices(db,client_id,module,target if kind=='sub-client' else None)
     return dict(client_id=str(client_id),sub_client_name=entity.client_short_name or entity.client_name,sub_client_code=entity.sub_client_code if kind=='sub-client' else entity.client_code,
-        revision=value.get('revision',0),quotation_required=value.get('quotation_required'),statement_required=value.get('statement_required'),
-        invoice_required=value.get('invoice_required'),tax_mode=value.get('tax_mode'),statement_subject_key=value.get('statement_subject_key'),
-        payment_method=value.get('payment_method'),document_notes=value.get('document_notes') or {},collection_terms=value.get('collection_terms',''))
+        revision=value.get('revision',0),collection_terms=value.get('collection_terms',''),**with_sources(value,votes))
 
 
 @router.put('/{kind}/{target}')
-def write(kind:Literal['client','sub-client'],target:UUID,data:SettingsWrite,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment']='interpretation'):
+def write(kind:Literal['client','sub-client'],target:UUID,data:SettingsWrite,db=Depends(get_db),user=Depends(get_current_user),module:Literal['interpretation','annotation','recruitment','all']='interpretation'):
     authorize(db,user,True);_,client_id=location(db,kind,target)
     db.query(Client).filter_by(id=client_id).with_for_update().populate_existing().one()
+    if module=='all':
+        if kind!='client':raise HTTPException(422,'客户财务设置仅适用于母客户')
+        return write_shared(db,user,client_id,data)
+    if 'invoice_subject_key' in data.model_fields_set:
+        raise HTTPException(422,'请在客户财务设置中修改发票主体')
     values=state(db,client_id,module);old=preferences(values,kind,target)
     if old.get('revision',0)!=data.revision:raise HTTPException(409,'结算设置已修改，请刷新后重试')
-    changes=data.model_dump(mode='json',exclude_unset=True,exclude={'revision'})
-    current={**old,**changes,'revision':data.revision+1}
+    changes=data.model_dump(mode='json',exclude_unset=True,exclude={'revision','versions'})
+    previous_values=deepcopy(values)
+    current=update_preferences(old,changes,user)
+    for key in ('_project_defaults','_shared_fields'):
+        if key in current:current[key]=sorted(set(current[key])-changes.keys())
     if kind=='client':values['customer']=current
     else:values.setdefault('sub_clients',{})[str(target)]=current
-    store(db,user,client_id,values,'修改客户结算设置',module);propagate(db,user,client_id,module=module,reset_mode='payment_method' in changes,sub_client_id=target if kind=='sub-client' else None)
+    store(db,user,client_id,values,'修改客户结算设置',module)
+    if changes.keys() - {'collection_terms','preference_notes'}:
+        propagate(db,user,client_id,module=module,reset_mode='payment_method' in changes,
+                  sub_client_id=target if kind=='sub-client' else None,previous_values=previous_values)
     if changes.get('statement_subject_key'):
         from finance_subject_sync import synchronize
         synchronize(db,user,client_id,changes['statement_subject_key'],target if kind=='sub-client' else None)
     db.commit();return read(kind,target,db,user,module)
+
+
+@router.get('/client/{client_id}/sub-client/{sub_client_id}/rates')
+def sub_client_project_rates(client_id:UUID,sub_client_id:UUID,module:Literal['interpretation','annotation','recruitment'],
+                             db=Depends(get_db),user=Depends(get_current_user)):
+    from sub_client_project_rates import read_project_rates
+    authorize(db,user)
+    _,parent_id=location(db,'sub-client',sub_client_id)
+    if parent_id!=client_id:
+        raise HTTPException(404,'该客户下未找到此子客户')
+    return read_project_rates(db,client_id,sub_client_id,module)
 
 
 @router.get('/sub-client/{target}/party')

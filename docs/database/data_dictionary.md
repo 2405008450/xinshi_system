@@ -965,6 +965,33 @@
 
 表级规则：组合唯一：`dispatch_id`, `translator_id`；CHECK：`entity_type::text = ANY (ARRAY['project'::character varying, 'suborder'::character varying]::text[])`；CHECK：`status::text = ANY (ARRAY['draft'::character varying, 'ready'::character varying, 'sent'::character varying, 'failed'::character varying, 'cancelled'::character varying]::text[])`；索引 `ix_manuscript_arrangement_project_status`：`translation_project_id`, `status`；索引 `ix_manuscript_arrangement_translator_status`：`translator_id`, `status`。
 
+### `manuscript_dispatch_number`
+
+笔译译员派稿编号及改号记录。派稿、邮件、回稿和译员结算通过同一派稿明细读取编号。客户母子订单号及已发送的邮件原文保留。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `original_arrangement_id` | uuid PK | 派稿明细 ID 快照，用于幂等补录 |
+| `arrangement_id` | uuid FK UNIQUE | 对应 manuscript_arrangement.id，原明细删除后置空，保留编号凭据 |
+| `dispatch_id` | uuid 可空 | 原派稿批次 ID |
+| `translation_project_id` | uuid | 原母项目 ID |
+| `sub_order_id` | uuid 可空 | 原子订单 ID |
+| `translator_id` | uuid | 译员 ID 快照 |
+| `resource_code` | varchar(50) | 发号时的 RC 资源编号 |
+| `project_day` | date | 从原项目号提取的日期，同日期所有母子单共用该资源当天的流水 |
+| `sequence_no` | integer | 正整数，同资源同项目日期从 1 起，跨日派稿继续累加 |
+| `previous_order_no` | varchar(80) | 原派稿引用的项目订单号，取自派稿明细的 `order_no_snapshot`，保留母订单或子订单的历史编号 |
+| `dispatch_order_no` | varchar(80) UNIQUE | 如 RC000123-TP261216-01，流水最少两位 |
+| `assigned_at` | timestamptz | 确认或改派时间，历史确认时间早于明细创建时间时以明细创建时间为下限 |
+| `recorded_at` | timestamptz | 写入编号的实际时间 |
+| `reason` | varchar(20) | confirm 确认、reassign 改派、backfill 历史改号 |
+| `actor_id` | uuid 可空 | 确认、改派或补录操作人，迁移时为空 |
+| `migration_id` | uuid 可空 | 批量补录的运行标识，可核对旧资源号删除记录 |
+
+资源号、项目日期和流水号联合唯一。已确认后取消或改派，原编号永久保留。未确认草稿不占号。外键仅关联当前明细，原项目及译员 ID 快照随记录保留。
+
+显式迁移工具为 `tools/apply_manuscript_dispatch_number_migration.py`。默认只读，只有预检摘要匹配才能写入。按批次写入本地受忽略的旧编号备份，旧 T_ 号替换为 RC 时在 `business_number_deletion_history` 和 `talent_edit_log` 同事务留痕。失败时回滚整个事务。提交后如需回退，先停用新发号流程并核查该批次此后是否已有派稿、发信或结算，按备份与删除历史比对人才及译员主键和现号，只有未被后续业务引用且未被重新占用时才可在另行授权下恢复旧编号，保留审计记录。
+
 ### `manuscript_delivery_milestone`
 
 稿件安排的阶段性/最终交付节点。
@@ -3012,7 +3039,9 @@ id UUID 主键；client_id / sub_client_id UUID 分别关联 client / sub_client
 ### 客户名称修改与删除记录（client_name_history）
 
 - id UUID 主键。client_id、parent_client_id、client_code 保存客户/子客户身份快照，无外键以保留删除历史。
-- operation 为 rename/delete，before_names/after_names JSON 保存中文及英文全称和简称。
+- operation 为 rename/delete 时，before_names/after_names JSON 保存中文及英文全称和简称。
+- convert 记录客户转换前后的类型、名称、领域、地址与联系人快照，以及转换方向、选用联系人和原因。联系方式遵循客户档案的部门权限，名称记录列表仅展示名称和类型。
+- convert_sync 通过 after_names.conversion_id 关联本次转换，result 留存各业务更新数量、关联会话数和通知的会话 ID。同一客户锁定后检查是否已调整，避免重复通知。
 - actor_id、actor_name 保存操作人快照，occurred_at 为 UTC+8 业务时间。
 - 与名称修改或删除在同一事务内保存，无变化不记录。仅记录启用后的操作。
 - 初始化脚本 tools/apply_client_name_history_migration.py，仅创建新表及索引。
@@ -3763,3 +3792,11 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 - 列表返回 `details`、`implementer_ids`、`implementers`，实施人显示全体所选姓名；关键词搜索覆盖所有已选实施人。新增或编辑使用 `implementer_ids` 数组，去重并校验新增人员在职状态；旧客户端回传未改变的首位实施人时保留其他成员。
 - `PUT /bid-qualifications/{id}/details` 接收 `details`、`version`，独立保存详情并递增原记录版本；沿用资质模块读写权限。
 - 初始化脚本 `tools/apply_bid_qualification_details_migration.py` 仅创建上述新表及必要约束，不修改原资质表结构或历史记录。业务填写日期继续使用 UTC+8。
+
+
+### 2026-12-16 联系人所在微信与客户须知
+
+- `client_contact_person_company_wechat`：每位联系人一条所在微信记录；`person_id UUID` 主键，外键关联 `client_contact_person.id`，级联删除；`company_wechat VARCHAR(200) NOT NULL`，记录「所在微信（即公司手机）」。母客户、子客户共用，联系人停用保留记录。接口 `contact_people[].company_wechat` 可选；未传保留，空字符串清空；联系方式受限账号不可读取、不可覆盖。创建入口：`tools/apply_client_contact_company_wechat_migration.py`。
+- `customer_notice_section`：客户须知独立栏目。字段沿用须知公共结构：`id UUID` 主键、`module VARCHAR(20)` 固定 `customer`，`section_key VARCHAR(80)` 唯一，`title VARCHAR(100)`，`parent_id UUID` 同模块自关联，`sort_order INTEGER`，`has_content/is_active BOOLEAN`，`content_json JSONB`，`search_text TEXT`，`updated_by UUID` 用户关联，`updated_at/structure_updated_at TIMESTAMPTZ`。同模块父子外键、模块及ID组合唯一约束、父级排序索引。所有业务时间由现有须知服务按UTC+8生成和展示。
+- `customer_notice_attachment`：附件 `id UUID` 主键、`section_id UUID` 栏目外键及索引、`original_name VARCHAR(255)`、`storage_name VARCHAR(80)` 唯一、`content_type VARCHAR(255)`、`file_size INTEGER`（1～20MiB）、`uploaded_by UUID`、`uploaded_at TIMESTAMPTZ`。沿用须知附件目录隔离、权限及清理。创建入口：`tools/apply_customer_notices_migration.py`，重复执行仅检查并创建新表，不修改既有表。
+- `/project-notices/customer/*`：复用须知的栏目树、正文、全文检索、结构整理及附件接口；读取使用客户管理查看/编辑权限，写入使用 `clients:write`；与项目须知的数据表及权限相互独立。启动自动结构迁移保持关闭。

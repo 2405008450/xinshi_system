@@ -56,6 +56,40 @@ def test_client_workspace_does_not_load_unrelated_customer_records(environment):
     assert not any('FROM client_address' in sql or 'FROM client_cooperation' in sql for sql in queries)
 
 
+def test_customer_statement_sections_cover_special_projects_and_saved_boards(environment):
+    from customer_statement_workspace import read_client_workspace, empty_payload
+    from models import TranslationProject, SubClient
+    from translation_document_requirements import TranslationProjectDocuments
+    db, (actor, *_) = environment
+    customer = Client(id=uuid4(), client_name='有特殊结算')
+    other = Client(id=uuid4(), client_name='无特殊结算')
+    child = SubClient(id=uuid4(), parent_client_id=customer.id, sub_client_code='T.001', client_name='子客户')
+    project = TranslationProject(id=uuid4(), sub_client_id=child.id, order_no='TP-261201-001', project_name='子客户订单')
+    db.add_all([customer, other, child, project])
+    db.commit()
+
+    def summary(client):
+        return read_client_workspace(client.id, db=db, user=actor, settlement_scope='standard', summary_only=True)
+
+    assert not summary(customer)['has_special_settlement']
+    db.add(TranslationProjectDocuments(project_id=project.id, quotation_data={'_payment_method':'special'}))
+    db.commit()
+    assert summary(customer)['has_special_settlement']
+    assert not summary(other)['has_special_settlement']
+    project.annotation_migrated_at = business_now()
+    db.commit()
+    assert not summary(customer)['has_special_settlement']
+    board = {'id':'special', 'name':'特殊结算对账单', 'status':'active', 'settlement_scope':'special'}
+    workspace = StatementWorkspace(client_id=customer.id, revision=1, payload={**empty_payload(), 'boards':[board]})
+    db.add(workspace)
+    db.commit()
+    assert summary(customer)['has_special_settlement']
+    assert summary(customer)['documents'] == []
+    workspace.payload = {**empty_payload(), 'boards':[{**board,'status':'void'}]}
+    db.commit()
+    assert not summary(customer)['has_special_settlement']
+
+
 def test_pending_customer_reads_project_only_tasks_and_respect_customer_scope(environment):
     from statement_customer_groups import pending_clients
     from models import SubClient

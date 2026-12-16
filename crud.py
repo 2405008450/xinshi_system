@@ -1259,15 +1259,23 @@ def _attach_manuscript_assignees(
     from translation_statement_status import attach as attach_statement_status
     attach_statement_status(db,projects)
     sub_orders = sub_orders or []
-    project_ids = {project.id for project in projects}
+    parent_numbers = {project.id: project.order_no for project in projects}
+    project_ids = set(parent_numbers)
     project_ids.update(sub_order.parent_project_id for sub_order in sub_orders)
     if not project_ids:
         return
 
-    from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
+    from manuscript_models import ManuscriptArrangement, ManuscriptDispatch, ManuscriptDispatchNumber
+    from manuscript_dispatch_numbers import former_suborder_file_name, former_suborder_languages, numbers_ready
 
+    numbered = numbers_ready(db)
+    query = db.query(ManuscriptArrangement)
+    if numbered:
+        query = query.outerjoin(
+            ManuscriptDispatchNumber, ManuscriptDispatchNumber.arrangement_id == ManuscriptArrangement.id
+        ).add_columns(ManuscriptDispatchNumber.dispatch_order_no, ManuscriptDispatchNumber.previous_order_no)
     rows = (
-        db.query(ManuscriptArrangement)
+        query
         .join(
             ManuscriptDispatch,
             ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
@@ -1278,15 +1286,22 @@ def _attach_manuscript_assignees(
             ManuscriptDispatch.status != "cancelled",
             ManuscriptDispatch.confirmed_at.is_not(None),
         )
-        .order_by(ManuscriptArrangement.created_at.asc())
+        .order_by(ManuscriptArrangement.created_at.asc(), ManuscriptArrangement.id)
         .all()
     )
+    dispatch_languages = former_suborder_languages(db, (
+        (row, parent_numbers.get(row.translation_project_id), previous_order_no, number)
+        for row, number, previous_order_no in rows
+    )) if numbered else {}
     grouped = {}
-    for row in rows:
+    for result in rows:
+        row, number, previous_order_no = result if numbered else (result, None, None)
         key = (row.translation_project_id, row.sub_order_id)
-        grouped.setdefault(key, {})[row.translator_id] = {
+        # 同一译员可分多批承接同一订单，每条派稿独立登记回稿、工作量和结算。
+        assignment = {
             "arrangement_id": row.id,
             "dispatch_id": row.dispatch_id,
+            "dispatch_order_no": number,
             "translator_id": row.translator_id,
             "translator_name": row.translator_name_snapshot,
             "cooperation_type": row.cooperation_type_snapshot,
@@ -1302,19 +1317,19 @@ def _attach_manuscript_assignees(
             "translator_total_price": row.translator_total_price,
             "remarks": getattr(row, "remarks", None),
         }
+        dispatch_name = former_suborder_file_name(row, parent_numbers.get(row.translation_project_id), previous_order_no)
+        if dispatch_name:
+            assignment["dispatch_file_name"] = dispatch_name
+        if number in dispatch_languages:
+            assignment["dispatch_language_pair"] = dispatch_languages[number]
+        grouped.setdefault(key, []).append(assignment)
 
     for project in projects:
-        project.assigned_translators = list(
-            grouped.get((project.id, None), {}).values()
-        )
+        project.assigned_translators = grouped.get((project.id, None), [])
         for sub_order in project.sub_orders:
-            sub_order.assigned_translators = list(
-                grouped.get((project.id, sub_order.id), {}).values()
-            )
+            sub_order.assigned_translators = grouped.get((project.id, sub_order.id), [])
     for sub_order in sub_orders:
-        sub_order.assigned_translators = list(
-            grouped.get((sub_order.parent_project_id, sub_order.id), {}).values()
-        )
+        sub_order.assigned_translators = grouped.get((sub_order.parent_project_id, sub_order.id), [])
     from translation_folder_orders import attach as attach_folder_orders,attach_folder_roots
     attach_folder_roots(db, projects)
     attach_folder_orders(db, sub_orders)
@@ -2024,6 +2039,16 @@ def _apply_translation_project_filters(
     if keyword and keyword.strip():
         from project_client_manager import manager_name_expression
         from translation_customer_type import ClientCustomerType
+        from manuscript_dispatch_numbers import numbers_ready
+        from translation_dispatch_view import matching_project_ids
+        numbered = numbers_ready(query.session)
+
+        def dispatch_matches(part):
+            if not numbered:
+                return false()
+            # 用明细关联回母项目，避免按派稿编号猜测母单日期或子单层级。
+            return TranslationProject.id.in_(matching_project_ids(part))
+
         customer_type = select(ClientCustomerType.customer_type).where(or_(
             and_(TranslationProject.sub_client_id.is_not(None), ClientCustomerType.sub_client_id == TranslationProject.sub_client_id),
             and_(TranslationProject.sub_client_id.is_(None), ClientCustomerType.client_id == TranslationProject.client_id),
@@ -2031,6 +2056,7 @@ def _apply_translation_project_filters(
         pattern = f"%{keyword.strip()}%"
         query = query.filter(keyword_or(lambda _search_part: or_(
             keyword_ilike(TranslationProject.order_no, _search_part),
+            dispatch_matches(_search_part),
             keyword_ilike(TranslationProject.language_pair, _search_part),
             keyword_ilike(customer_type, _search_part),
             keyword_ilike(manager_name_expression('translation', TranslationProject.id, Client.client_manager), _search_part),

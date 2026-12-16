@@ -494,12 +494,14 @@ def test_translator_reconciliation_flattens_parent_children_and_all_translators(
     project.sub_client_short_name = "子客户"
     parent_assignment = {
         **project.assigned_translators[0],
+        "dispatch_order_no": "RC000001-TP260901-01",
         "translator_name": "王译员",
         "actual": {"words": 0, "characters_no_spaces": 1200, "pages": 3},
         "remarks": '=HYPERLINK("https://example.com")',
     }
     child_assignment = {
         **project.assigned_translators[0],
+        "dispatch_order_no": "RC000002-TP260901-01",
         "translator_id": uuid4(),
         "translator_name": "李译员",
         "actual": {
@@ -529,7 +531,8 @@ def test_translator_reconciliation_flattens_parent_children_and_all_translators(
     assert len(records) == 2
 
     parent_row, child_row = records
-    assert parent_row["订单号"] == "TP-260901-001"
+    assert parent_row["订单号"] == "RC000001-TP260901-01"
+    assert parent_row["项目订单号"] == "TP-260901-001"
     assert parent_row["客户单号"] == "PO-20260901"
     assert parent_row["项目名称"] == "合同原文.docx"
     assert "文件名称" not in headers
@@ -541,7 +544,8 @@ def test_translator_reconciliation_flattens_parent_children_and_all_translators(
     assert parent_row["译员单价"] == pytest.approx(0.1234)
     assert parent_row["译员总价"] == pytest.approx(61.70)
 
-    assert child_row["订单号"] == "TP-260901-001.001"
+    assert child_row["订单号"] == "RC000002-TP260901-01"
+    assert child_row["项目订单号"] == "TP-260901-001.001"
     assert child_row["项目名称"] == "子稿一.docx"
     assert child_row["状态"] == "已排译员"
     assert child_row["翻译方向"] == "英译中"
@@ -560,6 +564,38 @@ def test_translator_reconciliation_flattens_parent_children_and_all_translators(
     )
     assert remarks_cell.data_type == "s"
     assert remarks_cell.value.startswith("'=")
+
+
+@pytest.mark.parametrize("legacy_number", [None, "  ", "TP-260930-018.001"])
+def test_translator_reconciliation_never_substitutes_a_project_or_another_dispatch(legacy_number):
+    project = sample_project()
+    project.order_no = "TP-260930-018"
+    child = project.sub_orders[0]
+    child.sub_order_no = "TP-260930-018.001"
+    child.sub_project_name = "TP-260930-018_外派专检.zip"
+    assignment = project.assigned_translators[0]
+    assignment["status"] = "sent"
+    child.assigned_translators = [
+        {**assignment, "dispatch_order_no": legacy_number, "status": "ready"},
+        {**assignment, "dispatch_order_no": "RC000189-TP260930-02"},
+    ]
+
+    content = export_service.translation_translator_reconciliation_to_xlsx([[project]])
+    headers, *rows = load_workbook(BytesIO(content))["译员对账单"].values
+    parent, *children = [dict(zip(headers, row)) for row in rows]
+    assert parent["订单号"] is None
+    assert parent["项目订单号"] == project.order_no
+    assert parent["派稿状态"] == "已发送（缺少有效派稿单号，待核对）"
+    assert len(children) == 2
+    assert {row["订单号"]: row["派稿状态"] for row in children} == {
+        None: "待发送（缺少有效派稿单号，待核对）",
+        "RC000189-TP260930-02": "已发送",
+    }
+    for row in children:
+        assert row["项目订单号"] == child.sub_order_no
+        assert row["项目名称"] == child.sub_project_name
+        assert row["译员单价"] == pytest.approx(0.1234)
+        assert row["译员总价"] == pytest.approx(61.70)
 
 
 def test_translator_reconciliation_filters_translator_rows_and_rejects_empty_or_limit():

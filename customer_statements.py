@@ -418,6 +418,14 @@ def auto_sync_document_defaults(db, user, client_id, **values):
     """项目单据设置反写客户默认，并使其他入口使用同一来源；不提交事务。"""
     if not client_id:
         return
+    import interpretation_customer_finance as finance
+    if finance.ready(db):
+        from interpretation_settlement_settings import state
+        manual = state(db,client_id,'all').get('customer',{}).get('_manual',{})
+        values = {key:value for key,value in values.items()
+                  if ('statement_required' if key=='statement_default' else key) not in manual}
+        if not values:
+            return
     before=client_preference(db,client_id)
     changes={key:value for key,value in values.items() if value is not None and before.get(key)!=value}
     if not changes:

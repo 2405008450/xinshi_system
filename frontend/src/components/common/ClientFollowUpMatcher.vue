@@ -1,6 +1,6 @@
 <template>
   <section class="follow-up-matcher" v-if="canWrite">
-    <div class="matcher-heading"><strong>复制客户名单匹配</strong><el-button link :aria-expanded="expanded" @click="expanded=!expanded">{{expanded?'折叠名单':'展开名单'}}</el-button></div>
+    <div class="matcher-heading"><SectionToggleTitle :expanded="expanded" @toggle="expanded=!expanded"><strong>复制客户名单匹配</strong></SectionToggleTitle></div>
     <div v-show="expanded" class="matcher-body">
     <p>一个客户一行，按客户简称或全称做连续子串包含匹配；每行都需要确认，多个结果请选择一个。</p>
     <el-input v-model="names" type="textarea" screenshot-tools-prefix="（暂不使用）" :rows="4" placeholder="请粘贴客户名单，一个客户一行" :disabled="disabled || !!confirming" @input="invalidate" />
@@ -26,6 +26,7 @@
   </section>
 </template>
 <script setup>
+import SectionToggleTitle from '@/components/common/SectionToggleTitle.vue'
 import {ref,onBeforeUnmount} from 'vue'
 import api from '@/api'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'

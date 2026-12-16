@@ -343,6 +343,9 @@ class DailyReportItemResponse(DailyReportItemInput):
 
 
 class DailyReportResponse(BaseModel):
+    makeup_deadline: Optional[datetime] = None
+    makeup_expired: bool = False
+    makeup_message: Optional[str] = None
     work_time_leave: Optional[dict] = None
     submission_count: int = Field(default=0, ge=0, le=2)
     submission_times: list[Optional[datetime]] = Field(default_factory=list)

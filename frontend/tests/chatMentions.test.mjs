@@ -1,5 +1,5 @@
 import test from 'node:test'
-import { groupConsecutiveMentions } from '../src/utils/chatMentionSort.js'
+import { groupConsecutiveMentions, mentionHistoryRanges } from '../src/utils/chatMentionSort.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
@@ -10,6 +10,7 @@ function harness() {
   const mounted = [], unmounted = [], watches = [], requests = [], events = new Map(), timers = new Map()
   let serial = 0
   const context = {
+    mentionHistoryRanges,
     chatLoadDeadline:task=>task(),
     ref: value => ({ value }),
     watch: (target, callback) => watches.push({ target, callback }),
@@ -46,6 +47,8 @@ test('按会话跨页追加时同一会话只出现一次，切回按时间清�
   await settle()
   const more = h.state.loadMore()
   assert.equal(h.requests[1].params.sort, 'session_desc')
+  assert.equal(h.requests[0].params.history_range, 'today')
+  assert.equal(h.requests[1].params.history_range, 'today')
   assert.equal(h.requests[1].params.before, 'v3.page2')
   h.requests[1].resolve(data([row(1, 'a'), row(8, 'b')], false, 4))
   await more
@@ -55,10 +58,69 @@ test('按会话跨页追加时同一会话只出现一次，切回按时间清�
   await h.change(h.filters, { ...filters, sort: 'time_desc' })
   assert.equal(h.requests[2].params.before, null)
   assert.equal(h.requests[2].params.sort, 'time_desc')
+  assert.equal(h.requests[2].params.history_range, undefined)
   assert.equal(h.requests[2].params.sender_names, JSON.stringify(['甲']))
   h.requests[2].resolve(data([row(9, 'a'), row(8, 'b'), row(5, 'a'), row(1, 'a')]))
   await settle()
   assert.deepEqual(groupConsecutiveMentions(h.state.items.value).map(group => group.length), [1, 1, 2])
+})
+
+test('扩大按会话范围会重排组内历史，补齐被旧消息挤到下一页的当天提及', async t => {
+  const h = harness()
+  t.after(h.stop)
+  const filters = { sort: 'session_desc', mentionKind: 'personal', includeSenders: true }
+  const today = [{ ...message(100), key: 'a' }, { ...message(99), key: 'b' }]
+  h.filters.value = filters
+  h.mount()
+  h.requests[0].resolve(data(today))
+  await settle()
+  await h.change(h.filters, { ...filters, historyRange: 'yesterday' })
+  assert.equal(h.requests[1].params.before, null)
+  assert.equal(h.requests[1].params.history_range, 'yesterday')
+  assert.equal(h.state.items.value.length, 2)
+  const history = Array.from({ length: 49 }, (_, i) => ({ ...message(98 - i), key: 'a' }))
+  h.requests[1].resolve(data([today[0], ...history], true, 52))
+  await settle()
+  assert.equal(h.requests[2].params.before, 50)
+  assert.equal(h.requests[2].params.history_range, 'yesterday')
+  h.requests[2].resolve(data([today[1], { ...message(1), key: 'b' }], false, 52))
+  await settle()
+  assert.deepEqual(groupConsecutiveMentions(h.state.items.value).map(group => group.length), [50, 2])
+  assert.equal(h.state.total.value, 52)
+  assert.equal(h.state.hasMore.value, false)
+})
+
+test('按会话快速切换范围只采用最终结果，刷新和发送人统计沿用范围，缩小范围清除历史游标', async t => {
+  const h = harness()
+  t.after(h.stop)
+  const filters = { sort: 'session_desc', mentionKind: 'personal', senderNames: ['甲'], includeSenders: true }
+  h.keyword.value = '确认'
+  h.filters.value = filters
+  h.mount()
+  for (const historyRange of ['week', 'month', 'all']) {
+    await h.change(h.filters, { ...filters, historyRange })
+    const { params } = h.requests.at(-1)
+    assert.equal(h.requests.at(-2).signal.aborted, true)
+    assert.equal(params.history_range, historyRange)
+    assert.equal(params.keyword, '确认')
+    assert.equal(params.include_senders, true)
+    assert.equal(params.sender_names, '["甲"]')
+    assert.equal(params.before, null)
+  }
+  h.requests[3].resolve({ ...data([message(5)], true, 6), senders: [{ name: '甲', count: 6 }] })
+  h.requests[2].resolve(data([message(1)]))
+  await settle()
+  assert.equal(h.state.total.value, 6)
+  assert.equal(h.state.senders.value[0].count, 6)
+  h.events.get('foreground')()
+  assert.equal(h.requests[4].params.history_range, 'all')
+  await h.change(h.filters, { ...filters, historyRange: 'today' })
+  assert.equal(h.requests[5].params.before, null)
+  assert.equal(h.state.items.value.length, 0)
+  assert.equal(h.state.hasMore.value, false)
+  h.requests[5].resolve(data([]))
+  await settle()
+  assert.equal(h.state.total.value, 0)
 })
 
 for (const event of ['foreground', 'chat_mentions_refresh']) test(`${event} 取消挂起提及查询并补查，迟到旧结果不能覆盖新提及`,async()=>{

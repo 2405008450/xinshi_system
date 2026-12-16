@@ -1,8 +1,28 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { useAnnotationProgressEntryDrafts } from '../src/composables/useAnnotationProgressEntryDrafts.js'
 
 const create = () => useAnnotationProgressEntryDrafts({ now: () => '2026-10-17 17:05:00' })
+
+test('进度录入使用专用草稿，标题与时间线使用同一个已保存的项目状态', () => {
+  const page = readFileSync(new URL('../src/views/project/AnnotationProjects.vue', import.meta.url), 'utf8')
+  const form = page.match(/<AppForm\b[^>]*:model="statusForm"[^>]*>/)?.[0]
+  assert.match(form, /data-auto-draft="off"/)
+  assert.match(page, /class="progress-entry-panel__selection"[^>]*>[^<]*statusLabel\(activeProgressProject\.projectStatus\)/)
+  assert.match(page, /groupAnnotationProgressRows\(progressRows\.value,activeProgressProject\.value\?\.projectStatus\)/)
+})
+
+test('切换项目时不沿用上一次选择的已取消、节点时间或说明', () => {
+  const entry = create()
+  for (const status of ['partially_cancelled', 'trial_in_progress']) {
+    Object.assign(entry.form.value, { projectStatus: 'cancelled', effectiveOn: '2026-10-16 21:56:00', changeNote: '前一项目' })
+    entry.reset()
+    entry.setInitialProjectStatus(status)
+    assert.deepEqual({ ...entry.form.value }, { projectStatus: status, effectiveOn: '2026-10-17 17:05:00', changeNote: '' })
+    assert.equal(entry.hasDraft('progress'), false)
+  }
+})
 
 test('补充进度与状态变更往返切换保留各自文本、时间、目标和来源', () => {
   const entry = create()

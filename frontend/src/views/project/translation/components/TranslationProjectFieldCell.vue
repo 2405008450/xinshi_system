@@ -48,9 +48,9 @@
             class="compact-cell-value"
             :title="context.formatAssignedTranslators(row.assignedTranslators, row.translatorName)"
           >
-            <span class="compact-cell-value__primary">{{ context.getAssignedTranslatorSummary(row).primary }}</span>
-            <span v-if="context.getAssignedTranslatorSummary(row).extraCount" class="compact-cell-value__count">
-              +{{ context.getAssignedTranslatorSummary(row).extraCount }}
+            <span class="compact-cell-value__primary">{{ translatorSummary.primary }}</span>
+            <span v-if="translatorSummary.extraCount" class="compact-cell-value__count">
+              +{{ translatorSummary.extraCount }}
             </span>
           </div>
           <div v-else-if="column.key === 'wordCountMatrix'" class="word-count-list-cell">
@@ -97,6 +97,7 @@ import DeadlineHintCell from '@/components/common/DeadlineHintCell.vue'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
 import TranslatorCompletionPopover from './TranslatorCompletionPopover.vue'
 const props = defineProps({row:{type:Object,required:true},column:{type:Object,required:true},context:{type:Object,required:true}})
+const translatorSummary = computed(() => props.context.getAssignedTranslatorSummary(props.row))
 const detailRow = ref({}), detailLoading = ref(false), detailFailed = ref(false)
 let detailSequence = 0
 function cancelDetailLoad() { detailSequence++; detailLoading.value = false }

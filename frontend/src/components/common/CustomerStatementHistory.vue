@@ -3,7 +3,8 @@
     <div class="history-toolbar"><el-input v-model="keyword" :aria-label="`搜索历史${documentLabel}`" :placeholder="`搜索${documentLabel}名称、账单月份`" clearable @input="queueSearch" @keyup.enter="search" /><el-button @click="resetRememberedFilters(['keyword','appliedKeyword']); search('')">重置</el-button><el-button v-if="selectedId||displayIds.length" @click="selectedId='';displayIds=[]">返回历史列表</el-button></div>
     <div v-if="!selectedId&&!displayIds.length" class="history-toolbar"><el-button :disabled="!selected.length" @click="displayIds=selected.map(board=>board.id)">并列打开所选（{{selected.length}}）</el-button><el-button v-if="!mergeMonths" :disabled="!canWrite||selected.length<2" @click="merge">合并所选</el-button></div>
     <div v-if="mergeMonths&&!selectedId&&!displayIds.length" class="history-toolbar"><span>账单月份</span><el-date-picker v-model="months" type="months" value-format="YYYY-MM" aria-label="合并账单月份" clearable placeholder="选择要合并的月份（可多选）" style="width:340px;max-width:100%" /><el-button type="primary" :disabled="!canWrite||mergeCandidates.length<2" @click="merge">合并月份（{{mergeCandidates.length}} 份）</el-button></div>
-    <p>{{mergeMonths?`选择月份后，未勾选时合并这些月份的全部${documentLabel}；也可勾选指定单据。合并后保留原账单月份及修改记录。`:`显示该客户所有月份已生成的${documentLabel}。`}}</p>
+    <p v-if="clientHistoryCanvas">显示该客户所有月份的有效{{settlementScope==='special'?'特殊结算':'普通'}}对账单。</p>
+    <p v-else>{{mergeMonths?`选择月份后，未勾选时合并这些月份的全部${documentLabel}；也可勾选指定单据。合并后保留原账单月份及修改记录。`:`显示该客户所有月份已生成的${documentLabel}。`}}</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-if="!selectedId&&!displayIds.length" :data="filtered" border row-key="id" :empty-text="`暂无已生成的历史${documentLabel}`" @selection-change="selected=$event">
       <el-table-column type="selection" width="45" />
@@ -13,8 +14,12 @@
       <el-table-column label="项目数" width="90"><template #default="{row}">{{row.statement?.row_count??row.statement?.rows?.length??0}}</template></el-table-column>
       <el-table-column label="操作" width="100" fixed="right"><template #default="{row}"><el-button link type="primary" @click="selectedId=row.id">打开</el-button></template></el-table-column>
     </el-table>
-    <CustomerStatementWorkspace v-else :key="`${clientId}:${selectedId}:${displayIds.join(',')}`" :client-id="clientId" :sub-client-id="subClientId" :settlement-scope="settlementScope" :focus-board-id="selectedId" :visible-board-ids="displayIds" @show-boards="ids=>{selectedId='';displayIds=ids}" :billing-month="documents.find(board=>board.id===selectedId)?.statement?.months?.[0]" @loaded="onWorkspaceLoaded" />
-    <details v-if="!selectedId" class="all-statements" @toggle="canvasOpened=$event.target.open"><summary>查看全部{{documentLabel}}画布及修改记录</summary><CustomerStatementWorkspace v-if="canvasOpened" :client-id="clientId" :sub-client-id="subClientId" :settlement-scope="settlementScope" @loaded="onWorkspaceLoaded" /></details>
+    <CustomerStatementWorkspace v-else :key="`${clientId}:${selectedId}:${displayIds.join(',')}`" :client-id="clientId" :sub-client-id="subClientId" :settlement-scope="settlementScope" :client-history-canvas="clientHistoryCanvas" :focus-board-id="selectedId" :visible-board-ids="displayIds" @show-boards="ids=>{selectedId='';displayIds=ids}" :billing-month="documents.find(board=>board.id===selectedId)?.statement?.months?.[0]" @loaded="onWorkspaceLoaded" />
+    <details v-if="!selectedId" class="all-statements" @toggle="canvasOpened=$event.target.open">
+      <summary>查看全部{{documentLabel}}画布及修改记录</summary>
+      <CustomerStatementWorkspace v-if="canvasOpened" :client-id="clientId" :sub-client-id="subClientId"
+        :settlement-scope="settlementScope" :client-history-canvas="clientHistoryCanvas" @loaded="onWorkspaceLoaded" />
+    </details>
   </section>
 </template>
 <script setup>
@@ -30,8 +35,9 @@ import {hasPermission} from '@/utils/permission'
 import {ElMessageBox,ElMessage} from 'element-plus'
 import {changeStatementWorkspace} from '@/api/customerStatements'
 import {statementMergePrompt,statementPeriodLabel} from '@/utils/statementPeriods'
-const props=defineProps({clientId:{type:String,required:true},mergeMonths:Boolean,settlementScope:String,subClientId:String})
-const emit=defineEmits(['merged'])
+import {matchesClientStatementSection} from '@/utils/statementBoardMonths'
+const props=defineProps({clientId:{type:String,required:true},clientHistoryCanvas:Boolean,mergeMonths:Boolean,settlementScope:String,subClientId:String})
+const emit=defineEmits(['merged','loaded'])
 const documentLabel=computed(()=>'对账单')
 const canvasOpened=ref(false),months=ref([])
 const monthOptions=computed(()=>[...new Set(documents.value.flatMap(board=>board.statement?.months||[]))].sort().reverse())
@@ -44,7 +50,15 @@ const mergeCandidates=computed(()=>selected.value.length?filtered.value.filter(b
 let controller,sequence=0,timer
 function search(){clearTimeout(timer);appliedKeyword.value=keyword.value}
 function queueSearch(value){clearTimeout(timer);if(!value.trim())search();else timer=setTimeout(search,400)}
-function onWorkspaceLoaded(data){documents.value=(data.documents||[]).filter(board=>!props.subClientId||board.sub_client_id===props.subClientId);revision.value=data.revision;selected.value=[]}
+function onWorkspaceLoaded(data){
+  documents.value=(data.documents||[]).filter(board=>{
+    if(props.subClientId && board.sub_client_id!==props.subClientId)return false
+    return !props.clientHistoryCanvas || matchesClientStatementSection(board,props.settlementScope)
+  })
+  revision.value=data.revision
+  selected.value=[]
+  emit('loaded',data)
+}
 async function merge(){
   const candidates=[...mergeCandidates.value]
   if(candidates.length<2)return

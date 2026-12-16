@@ -1,3 +1,4 @@
+import {financeDec16Help,dispatchFlowHelp,paymentDec16Help} from './dec16OperationsHelp.js'
 import {dec10RefinementHelp} from './dec10FinanceRefinementsHelp.js'
 import {financeAuditPeriodHelp} from './financeAuditPeriodHelp.js'
 import {pricingScopeHelp,annotationPreliminaryScopeHelp,recruitmentSubtypeHelp} from './dec08PricingScopeHelp.js'
@@ -15,7 +16,7 @@ import {invoiceTaxHelpSection} from './nov30HelpContent.js'
 // 帮助与实际入口共用术语；截图使用系统开发测试客户，不展示真实客户资料。
 import { customerManagementAccess } from './customerManagementHelp.js'
 
-export const financeHelpUpdatedAt = '2026-12-12'
+export const financeHelpUpdatedAt = '2026-12-16'
 
 export const financeWorkflowOverview = {
   id: 'workflow-overview',
@@ -119,6 +120,7 @@ export const financeEntryComparison = [
 ]
 
 export const financeWorkflowSections = [
+ financeDec16Help,dispatchFlowHelp,paymentDec16Help,
   financeAuditPeriodHelp,
   currencyRateHelp,
   statisticsDualTaxHelp,
@@ -187,7 +189,7 @@ export const financeWorkflowSections = [
   ]}},
   {id:'required',title:'客户结算设置与子客户单据同步',paragraphs:[
     '在「价格与付款 → 客户结算设置」查看报价单、对账单、发票需求和说明。登记了子客户时，下方的「子客户结算设置」可查看并修改这三种单据的需求及各自说明。财务主表、价格窗口、对账单窗口和客户管理相应设置同步，发票窗口按当前开票对象读取资料。',
-    '有子客户时，本账期默认选「子客户结算」。如需以母客户出账和开票，在子客户结算设置右上方切换「客户结算」，阅读提示并确认。本账期内该子客户的项目随即采用母客户的报价单、对账单和含税设置，新生成的对账单、发票带入母客户资料。也可在「客户管理 → 财务信息 → 笔译 → 子客户结算设置」选月份和期次后切换。',
+    '有子客户时，本账期默认选「子客户结算」。如需以母客户出账和开票，在子客户结算设置右上方切换「客户结算」，阅读提示并确认。本账期内该子客户的项目随即采用母客户的报价单、对账单和含税设置，新生成的对账单、发票带入母客户资料。也可在「客户管理 → 财务信息 → 客户财务设置 → 子客户结算设置」选择笔译、月份和期次后切换。',
     '价格窗口标题旁的「同期子客户项目」默认收起，展开可核对同账期同子客户的项目。两种合并结算的费用汇总会列出缺少的单价、计费数量或金额，以及单据需求和计费口径不同的订单。点击待补项可另开填写窗口，保留当前汇总。',
     '从财务主表某订单的操作菜单打开「对账单」，直接进入普通对账单窗口。特殊结算项目通过「特殊结算」入口办理。「对账单（备份）」只从财务主表顶部的同名按钮进入。',
   ]},

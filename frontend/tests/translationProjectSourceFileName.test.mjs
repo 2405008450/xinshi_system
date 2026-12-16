@@ -55,5 +55,5 @@ test('子订单历史字段在界面统一显示为文件名称', () => {
 test('列表关键词提示覆盖文件名称', () => {
   const source = read('src/views/project/translation/ProjectDetails.vue')
 
-  assert.match(source, /placeholder="母\/子订单号、项目名称、文件名称、客户名称或客户单号"/)
+  assert.match(source, /placeholder="母\/子订单号、派稿单号、项目名称、文件名称、客户名称或客户单号"/)
 })

@@ -107,7 +107,78 @@ def test_sub_client_profile_is_independent_and_filters_project_records(context):
     special = http.get(rows, params={'invoice_buyer': str(child.id), 'settlement_scope': 'special'})
     assert special.status_code == 200, special.text
     assert [row['id'] for row in special.json()['items']] == [str(child_order.id)]
+    combined = http.get(rows, params={'invoice_buyer': str(child.id)}).json()
+    assert combined == special.json()
+    assert combined['items'][0]['special'] and combined['items'][0]['invoice_buyer_name'] == '分支'
     assert http.get(rows, params={'invoice_buyer': 'client', 'settlement_scope': 'special'}).json()['total'] == 0
+
+
+def test_combined_records_preserve_invoice_order_scope_and_paginate_once(context):
+    from uuid import uuid4
+    from models import TranslationSubOrder
+    from translation_document_requirements import TranslationProjectDocuments
+
+    http, db, clients, permissions, actor = setup(context)
+    permissions.add('projects:write')
+    regular = project(db, clients[0], 'REG', fixed=True)
+    root = project(db, clients[0], 'SPL', fixed=True)
+    other = project(db, clients[1], 'ACL', fixed=True)
+    child = TranslationSubOrder(id=uuid4(), parent_project_id=root.id, sub_order_no=root.order_no+'.001',
+                                sub_project_name='票据专用附件', language_pair=root.language_pair)
+    db.add_all([child, TranslationProjectDocuments(project_id=other.id, quotation_data={'_payment_method':'special'}),
+                TranslationProjectDocuments(project_id=regular.id, quotation_data={
+                    '_payment_method':'individual', '_invoice_required':False, '_invoice':{'proofs':'普通备注'},
+                    '_invoice_selection':{'subject_key':'guangzhou','invoice_type':'paper_normal','revision':2},
+                }),
+                TranslationProjectDocuments(project_id=root.id, quotation_data={
+                    '_payment_method':'special', '_invoice':{'proofs':'切换前的普通记录'},
+                    '_special_settlement':{
+                        str(root.id):{'invoice_status':'partial','proofs':'母单备注','invoice_required':True},
+                        str(child.id):{'invoice_status':'issued','proofs':'子单备注','invoice_required':True,'tax_mode':'incl_tax'},
+                    },
+                })])
+    db.commit()
+    url = f'/invoice-parties/clients/{clients[0].id}/records'
+
+    def records(**params):
+        result = http.get(url, params=params)
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    combined = records()
+    assert combined['summary'] == dict(projects=3,required=2,issued=1,partial=1,unissued=1,not_required=1)
+    rows = {item['id']:item for item in combined['items']}
+    assert combined['total'] == len(rows) == 3
+    assert [records(limit=1,skip=index)['items'][0] for index in range(3)] == combined['items']
+    assert records(settlement_scope='standard')['items'] == [rows[str(regular.id)]]
+    assert records(settlement_scope='special')['items'] == [rows[str(root.id)], rows[str(child.id)]]
+    assert rows[str(regular.id)]['invoice_proofs'] == '普通备注'
+    assert not rows[str(regular.id)]['special']
+    assert rows[str(regular.id)]['invoice_selection']['order_invoice_type'] == 'paper_normal'
+    assert rows[str(root.id)]['invoice_proofs'] == '母单备注'
+    selected = rows[str(child.id)]
+    assert selected['special'] and selected['root_id'] == str(root.id)
+    assert selected['invoice_proofs'] == '子单备注' and selected['effective_billing_tax_mode'] == 'incl_tax'
+    assert records(keyword='专用 spl.001')['items'] == [selected]
+    assert records(required=True, invoice_status='issued')['items'] == [selected]
+
+    selection = http.put('/invoice-parties/order-selections', json={'settlement_scope':'special','items':[{
+        'project_id':selected['id'], 'subject_key':'shanghai', 'invoice_type':'electronic_special', 'revision':0,
+    }]})
+    assert selection.status_code == 200, selection.text
+    invoice_url = f"/translation-customer-finance/project/{selected['root_id']}/invoice"
+    args = dict(order_id=selected['id'], special=selected['special'])
+    data = http.get(invoice_url, params=args).json()
+    assert data['proofs'] == '子单备注'
+    result = http.put(invoice_url, params=args, json={
+        'version':data['version'], 'invoice_status':'issued', 'proofs':'新子单备注',
+    })
+    assert result.status_code == 200, result.text
+    refreshed = {item['id']:item for item in records()['items']}
+    assert refreshed[selected['id']]['invoice_proofs'] == '新子单备注'
+    assert refreshed[selected['id']]['invoice_selection']['order_subject_key'] == 'shanghai'
+    assert refreshed[str(root.id)] == rows[str(root.id)]
+    assert refreshed[str(regular.id)] == rows[str(regular.id)]
 
 
 def test_customer_project_records_scope_filters_summary_pagination(context):

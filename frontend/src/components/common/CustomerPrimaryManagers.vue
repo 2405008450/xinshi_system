@@ -2,9 +2,9 @@
   <div class="customer-primary-managers" v-loading="loading">
     <el-alert v-if="!clientId" title="请先保存客户，再查看主负责客户经理。" type="info" :closable="false"/>
     <template v-else>
-      <details :key="'sales:'+clientId+':'+(subClientId||'')" class="responsibility-card" data-dialog-field-search-label="销售经理区域"><summary>销售经理区域</summary><el-tag type="info">待开发</el-tag></details>
-      <details :key="'client:'+clientId+':'+(subClientId||'')" class="responsibility-card" data-dialog-field-search-label="客户经理区域" data-dialog-field-search-aliases="主负责客户经理">
-        <summary>客户经理区域</summary>
+      <details :key="'sales:'+clientId+':'+(subClientId||'')" class="responsibility-card" data-dialog-field-search-label="销售经理"><summary>销售经理</summary><el-tag type="info">待开发</el-tag></details>
+      <details :key="'client:'+clientId+':'+(subClientId||'')" class="responsibility-card" data-dialog-field-search-label="客户经理" data-dialog-field-search-aliases="主负责客户经理、交接及转交项目">
+        <summary>客户经理</summary>
         <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link @click="load">重新加载</el-button></el-alert>
         <template v-if="data">
           <div class="primary-heading"><strong>{{data.name}} · 主负责客户经理</strong><el-tag>{{data.source==='manual'?'已手动指定':'按项目数量自动统计'}}</el-tag></div>
@@ -23,7 +23,7 @@
         </template>
       </details>
     </template>
-    <DraggableFormDialog v-if="child" model-value title="子客户 · 销售经理／客户经理" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="child=null;load()"><CustomerPrimaryManagers :client-id="clientId" :sub-client-id="child.owner_id" :can-write="canWrite" @saved="load"/><template #footer><el-button @click="child=null;load()">关闭</el-button></template></DraggableFormDialog>
+    <DraggableFormDialog v-if="child" model-value title="子客户 · 销售/客户经理与交接" width="min(1120px, calc(100vw - 32px))" top="5vh" append-to-body @update:model-value="child=null;load()"><CustomerPrimaryManagers :client-id="clientId" :sub-client-id="child.owner_id" :can-write="canWrite" @saved="load"/><template #footer><el-button @click="child=null;load()">关闭</el-button></template></DraggableFormDialog>
     <DraggableFormDialog v-model="editing" :title="actions[draft.action]" help-scope="local" width="min(1050px, calc(100vw - 32px))" top="5vh" class="primary-manager-edit-dialog" append-to-body :close-on-click-modal="false" :before-close="beforeClose">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldKeyword" :title="actions[draft.action]" :fetch-suggestions="suggestions" @select="locateField" @clear="clearField"/></template>
       <div ref="editBody"><AppForm ref="editForm" :model="draft" label-position="top" data-auto-draft="off" :disabled="saving">

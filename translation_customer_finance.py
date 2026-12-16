@@ -24,8 +24,10 @@ import translation_quantity_basis as quantity_basis
 import translation_rate_matching as rate_matching
 import translation_payment_confirmation as confirmations
 import translation_finance_notes as finance_notes
+from translation_dispatch_view import attach_dispatch_orders, finance_order_response
 import translation_billing_tax_mode as billing_tax
 import translation_special_settlement as special_settlement
+from translation_settlement_choices import record_project_choices
 from translation_page_split_finance import (
     after_page_split, billable_children, check_page_split_finance, finish_source, role as split_role,
 )
@@ -491,17 +493,39 @@ def unified_tax_mode(db, project, node, stored, fallback):
     )
 
 
-def save_settlement_tax(db, user, project, owner, mode):
+def attach_settlement_tax_overrides(db, project, root):
+    """手选值按写入范围回显，金额和单据需求继续使用订单的实际计费口径。"""
+    method = payment_method(project)
+    locked = bool(project.sub_client_id and project.settlement_party == 'client')
+    override = root.get('billing_tax_mode')
+    if locked:
+        override = None
+    elif method == 'sub_client':
+        preference = sub_client_finance.load(db, {project.sub_client_id}).get(project.sub_client_id)
+        override = preference.tax_mode if preference else None
+    elif method == 'monthly':
+        peers = monthly_tax_projects(db, project)
+        if len(peers) > 1:
+            override = latest_monthly_tax_mode(db, peers)
+    for order in special_settlement.order_nodes(root):
+        order['billing_tax_locked'] = locked
+        order['billing_tax_mode_override'] = (
+            order.get('billing_tax_mode') if method == 'special' and not locked else override
+        )
+
+
+def save_settlement_tax(db, user, project, owner, mode, *, clear_override=False):
+    if mode is None and not clear_override:
+        return []
+    if project.sub_client_id and project.settlement_party == 'client':
+        raise HTTPException(422, '当前账期采用客户结算设置，请在客户管理修改')
     if payment_method(project) == 'special':
         billing_tax.save(db, user, project, owner, mode)
+        if owner.id == project.id:
+            record_project_choices(db, {project.id: {'tax_mode': mode}}, user.id)
         return []
     if payment_method(project) == 'sub_client':
-        if getattr(project, 'settlement_party', None) == 'client':
-            return []
-        if mode is not None:
-            sub_client_finance.write(db, project.sub_client_id, {'tax_mode':mode}, user.id)
-        return []
-    if mode is None:
+        sub_client_finance.write(db, project.sub_client_id, {'tax_mode':mode}, user.id)
         return []
     peers = monthly_tax_projects(db, project)
     if len(peers) > 1:
@@ -517,6 +541,9 @@ def save_settlement_tax(db, user, project, owner, mode):
     affected = [(peer, audit.capture(peer)) for peer in others]
     for peer in peers:
         billing_tax.save(db, user, peer, peer, mode)
+    record_project_choices(db, {
+        peer.id: {'tax_mode': mode if peer.id == project.id else None} for peer in peers
+    }, user.id)
     db.flush()
     return affected
 
@@ -540,6 +567,7 @@ def sync_statement_month(db, project, scope, value, actor_id, method=None):
     saved = {row.project_id: row for row in db.query(TranslationProjectDocuments).filter(
         TranslationProjectDocuments.project_id.in_([target.id for target in targets]))}
     changed = 0
+    inherited = {}
     for target in targets:
         required = value if (method or payment_method(target))=='special' else None
         if required is None and method is None:
@@ -549,8 +577,12 @@ def sync_statement_month(db, project, scope, value, actor_id, method=None):
             method is None or (existing.quotation_data or {}).get('_payment_method') == method):
             continue
         save_documents(db, target, statement_required=required, payment_method=method, actor_id=actor_id)
+        inherited[target.id] = {key: None for key, setting in (
+            ('statement_required', required), ('payment_method', method)
+        ) if setting is not None}
         target.updated_at = business_now().replace(tzinfo=None)
         changed += 1
+    record_project_choices(db, inherited, actor_id)
     return changed
 
 
@@ -1059,6 +1091,7 @@ def read(db, project_id, *, invoice_only=False):
         # 发票展示不使用价格编辑版本、经理名册、客户参考价库或付款明细。
         # 发票自身的并发版本仍由 translation_project_invoices 根据实时状态生成。
         return {**result,'payment':{'version':None}}
+    attach_settlement_tax_overrides(db, project, result['item'])
     from client_primary_managers import attach_finance_manager_roles
     attach_finance_manager_roles(db,[result['item']])
     from customer_statements import CustomerStatementPreference
@@ -1132,6 +1165,8 @@ def settlement_order_details(order, node, inherited=None):
     order['price_aggregate'] = aggregate
     order['pricing_mode'] = node['pricing_mode']
     order['billing_tax_pending'] = bool(node.get('billing_tax_pending'))
+    order['billing_tax_mode_override'] = node['billing_tax_mode_override']
+    order['billing_tax_locked'] = node['billing_tax_locked']
     order['document_requirements'] = dict(
         quotation=node['quotation_required'], statement=node['statement_required'],
         invoice=inherited['invoice'] if fixed and inherited else node['invoice_required'],
@@ -1230,6 +1265,7 @@ def payment_summary(db, project, method=None, *, include_orders=False):
         if method in GROUPED_SETTLEMENT_MODES:
             result['order_count'] += 1
             if include_orders:
+                attach_settlement_tax_overrides(db, peer, node)
                 order = payment_match_order(node)
                 settlement_order_details(order, node)
                 result['orders'].append(order)
@@ -1532,6 +1568,9 @@ def _write_finance(db, user, project_id, payload, *, allow_incomplete=False):
 
 def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
     audit.require_ready(db)
+    # 切换计价方式也可能带入空口径，且后续汇总分支会把 documents_only 改成 True。
+    clear_tax_override = (payload.documents_only and 'billing_tax_mode' in payload.model_fields_set
+                          and payload.billing_tax_mode is None and payload.order_pricing_mode is None)
     db.info.pop('translation_monthly_tax_projects',None)
     db.info.pop('translation_monthly_tax_modes',None)
     if payload.metric not in METRICS: raise HTTPException(422,'请选择有效的计价单位')
@@ -1610,8 +1649,9 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
     target_method = payload.payment_method or payment_method(project)
     use_sub_client = bool(project.sub_client_id and project.settlement_party == 'sub_client')
     child_document = key != str(project.id) and target_method=='special'
+    # 特殊结算子订单的发票和对账单需求只写入该子订单，不能反写客户或子客户的共用设置。
     policies = {field:getattr(payload,field) for field in ('statement_required','quotation_required','invoice_required')
-                if getattr(payload,field) is not None}
+                if getattr(payload,field) is not None and (not child_document or field=='quotation_required')}
     if policies:
         if use_sub_client:
             sub_client_finance.write_preferences(db,project.sub_client_id,policies.copy(),user,revision=None)
@@ -1623,9 +1663,16 @@ def _apply_finance(db, user, project_id, payload, *, allow_incomplete=False):
                    invoice_required=payload.invoice_required,quotation_draft=payload.quotation_draft,
                    document_notes=payload.document_notes,payment_method=payload.payment_method,
                    document_order_id=payload.order_id if child_document else None,actor_id=user.id)
+    if not use_sub_client:
+        selected = policies.copy()
+        if payload.payment_method:
+            selected['payment_method'] = payload.payment_method
+        if selected:
+            record_project_choices(db, {project.id: selected}, user.id)
     affected_tax_peers = []
     if 'billing_tax_mode' in payload.model_fields_set:
-        affected_tax_peers = save_settlement_tax(db, user, project, by_id[key], payload.billing_tax_mode)
+        affected_tax_peers = save_settlement_tax(db, user, project, by_id[key], payload.billing_tax_mode,
+                                                 clear_override=clear_tax_override)
 
     def finish_payment():
         save_payment_changes(db,project,payload,user.id)
@@ -1844,7 +1891,7 @@ def save_special_settlement(project_id:UUID,data:special_settlement.SettingsWrit
     if payment_method(project)!='special':
         raise HTTPException(422,'此订单当前未采用特殊结算')
     if project.sub_client_id and project.settlement_party == 'client' and (
-        data.tax_mode is not None or data.statement_required is not None
+        'tax_mode' in data.model_fields_set or data.statement_required is not None
     ):
         raise HTTPException(422,'当前账期采用客户结算设置，请在客户管理修改')
     owners,_,_=hierarchy(project)
@@ -1856,7 +1903,7 @@ def save_special_settlement(project_id:UUID,data:special_settlement.SettingsWrit
     if sync_sub_client_statement:
         sub_client_finance.write(db,project.sub_client_id,{'statement_required':data.statement_required},user.id)
         data = data.model_copy(update={'statement_required': None})
-    if not sync_sub_client_statement or data.model_dump(exclude={'order_id', 'apply_to_order'}, exclude_none=True):
+    if not sync_sub_client_statement or data.changes():
         special_settlement.save(db,project,order_ids,data,user.id)
     db.commit()
     return {'saved':True}
@@ -2035,6 +2082,8 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
             if invoice_scope_ids is not None:
                 result['merged_invoice_scope']=len(invoice_scope_ids)>1
         if filter_amount_mismatch:result['payment_amount_mismatch_filter_applied']=True
+        if not special_invoice_tracking and not include_invoice_status:
+            attach_dispatch_orders(db, result.get('items', []), keyword=keyword)
         if include_payment_status:
             return attach_payment_status(db,result,settlement_states=payment_states)
         return result
@@ -2305,6 +2354,10 @@ def page(excluded_customers:str='',manager_basis:str=Query('customer',pattern='^
                     ledger_summary=summary([node for node in matched if node['id'] in selected_roots])
                     ledger_summary['collection_counts']=payment_counts(units)
                 page_units,total_units=customer_page(units,skip,limit)
+                # 查账按客户整组返回，明细已经在各单元的 ledger_orders 中。
+                # 避免同一客户的全部订单随每个结算单元重复序列化。
+                for unit in page_units:
+                    unit.pop('ledger_client_orders',None)
             return {'items':page_units,'total':total_units,'audit_customer_groups_applied':audit_customer_groups,'settlement_units':True,
                     'ledger_summary':ledger_summary,'settlement_summary':settlement_summary,
                     'invoice_filter_applied':include_invoice_status,'payment_amount_mismatch_filter_applied':filter_amount_mismatch}
@@ -2483,6 +2536,7 @@ def update_statement_required(project_id:UUID,payload:StatementRequiredWrite,db:
             from customer_statements import record_order_documents
             record_order_documents(db,user,project,locked_client,statement_default=payload.statement_required)
             documents.save(db, project, statement_required=payload.statement_required, actor_id=user.id)
+            record_project_choices(db, {project.id: {'statement_required': payload.statement_required}}, user.id)
             project.updated_at = business_now().replace(tzinfo=None)
             changed += 1
         from customer_statements import auto_sync_document_defaults
@@ -2561,7 +2615,7 @@ def detail(project_id:UUID,db:Session=Depends(get_db),special_invoice:bool=False
         from translation_project_invoices import special_order
         settings=special_settlement.settings_by_project(db,[project_id]).get(project_id,{})
         special_order(result['item'],settings,project_id)
-    return result
+    return result if special_invoice else finance_order_response(db, result)
 
 
 @router.get('/project/{project_id}/payment-summary', dependencies=[Depends(require_module_access('projects:read','projects:write'))])
@@ -2608,6 +2662,8 @@ _FINANCE_SESSION_CACHE_KEYS = (
     'translation_billing_tax_modes',
     'translation_finance_notes_cache',
     'customer_statement_tax_preferences',
+    # 账期候选命中缓存时不再加载结算对象，两者须一起失效，避免重试时绕过客户结算只读限制。
+    '_settlement_candidates_cache',
     'settlement_workspace_payloads',
     'sub_client_finance_preferences',
 )
@@ -2668,7 +2724,7 @@ def update(project_id:UUID,payload:PriceWrite,db:Session=Depends(get_db),user=De
     quantity_basis.invalidate(db)
     result=read(db,project_id)
     if mode_notice:result['settlement_mode_notice']=mode_notice
-    return result
+    return finance_order_response(db, result)
 
 
 class TableRateDraft(rates.RateInput):
@@ -2838,7 +2894,8 @@ def save_table_cell(db,user,project_id,payload):
 
 @router.patch('/project/{project_id}/table',dependencies=[Depends(require_permission('projects:write'))])
 def update_table(project_id:UUID,payload:TablePatch,db:Session=Depends(get_db),user=Depends(get_current_user)):
-    return _run_with_lock_retry(db, lambda: save_table_cell(db, user, project_id, payload))
+    result = _run_with_lock_retry(db, lambda: save_table_cell(db, user, project_id, payload))
+    return finance_order_response(db, result)
 
 @router.get('/statement-customer-groups/{client_id}/progress',dependencies=[Depends(require_module_access('projects:read','projects:write'))])
 def get_statement_progress(client_id:UUID,billing_month:str=Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),

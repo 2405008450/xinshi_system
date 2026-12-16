@@ -1,9 +1,10 @@
-"""咨询新客户提示及四类会话；仅使用隔离 SQLite，禁用实际投递。"""
+"""咨询新老客户提示及四类会话，仅使用隔离 SQLite，禁用实际投递。"""
+from datetime import datetime
 from types import SimpleNamespace
 from uuid import uuid4
 import pytest
 from consultation_project_supplement import with_new_customer, project_supplement, new_customer_document
-from tests.test_project_delivery import delivery
+from tests.test_project_delivery import OLD_CUSTOMER_NOTE, delivery
 from tests.test_translation_chat_delivery import chat_case
 from tests.test_chat_participant_access import environment
 
@@ -16,11 +17,18 @@ def test_supplement_keeps_existing_notes_and_does_not_duplicate_label():
 
 
 @pytest.mark.parametrize('module', ['interpretation', 'annotation', 'recruitment'])
-def test_consultation_project_send_contains_notes_and_red_label(delivery, module):
+@pytest.mark.parametrize('cohort', ['new', 'old'])
+def test_consultation_project_send_preserves_notes_and_only_colors_new_customer(delivery, module, cohort, monkeypatch):
     db, users, projects, service = delivery
-    from models import Consultation, ChatProjectMessage
+    from models import Client, Consultation, ChatProjectMessage
     from discussion_chat_models import DiscussionMessage, DiscussionMessageFormat
     project = projects[module]
+    # delivery 中的三个项目属于同一个老客户。首单场景单独关联新客户。
+    if cohort == 'new':
+        monkeypatch.setattr('client_cohort.business_now', lambda: datetime.fromisoformat('2026-11-10T12:00:00+08:00'))
+        client = Client(id=uuid4(), client_name='首单客户', client_code='C-FIRST')
+        db.add(client)
+        project.client_id = client.id
     consultation = Consultation(id=uuid4(), consultation_code='EQ-note-'+module, consultation_type=module,
         project_intake={'_project_supplement': '新客户\n保留的咨询补充说明'})
     db.add(consultation)
@@ -36,9 +44,16 @@ def test_consultation_project_send_contains_notes_and_red_label(delivery, module
         document = message.content_json
     else:
         message = db.query(DiscussionMessage).one()
-        document = db.get(DiscussionMessageFormat, message.id).content_json
+        formatting = db.get(DiscussionMessageFormat, message.id)
+        document = formatting.content_json if formatting else None
+    assert message.content.count('保留的咨询补充说明') == 1
+    if cohort == 'old':
+        assert OLD_CUSTOMER_NOTE + '\n保留的咨询补充说明' in message.content
+        assert message.content.count('老客户') == 1 and '新客户' not in message.content
+        assert document is None
+        return
     assert message.content.count('新客户') == 1
-    assert '保留的咨询补充说明' in message.content
+    assert '老客户' not in message.content
     nodes = document['content'][0]['content']
     assert any(node.get('text') == '新客户' and node.get('marks') == [{'type':'textColor','attrs':{'color':'#dc2626'}}] for node in nodes)
 
@@ -72,7 +87,9 @@ def test_recruitment_actual_preview_carries_notes_once(delivery, monkeypatch):
     preview = original.build_preview(db, 'recruitment', project_id=project.id, current_user=users[0])
     from project_conversation_context import complete_chat_body
     body = complete_chat_body(db,'recruitment',project,preview['body'])
-    assert body.count('新客户') == 1 and body.count('招聘补充说明') == 1
+    assert '补充说明：新客户\n招聘补充说明' in preview['body']
+    assert OLD_CUSTOMER_NOTE + '\n招聘补充说明' in body
+    assert '新客户' not in body and body.count('招聘补充说明') == 1
 
 
 def test_annotation_first_start_sends_notes_only_once(delivery):
@@ -88,7 +105,9 @@ def test_annotation_first_start_sends_notes_only_once(delivery):
     start(project.id, db, users[0])
     start(project.id, db, users[0])
     message = db.query(ChatProjectMessage).filter_by(annotation_project_id=project.id).one()
-    assert '首次创建说明' in message.content and message.content_json
+    assert OLD_CUSTOMER_NOTE + '\n首次创建说明' in message.content
+    assert message.content.count('老客户') == 1 and '新客户' not in message.content
+    assert message.content_json is None
 
 
 @pytest.mark.parametrize('module', ['translation','interpretation','annotation','recruitment'])

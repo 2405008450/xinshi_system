@@ -2,6 +2,7 @@
   <BusinessDetailPopover
     :row="details"
     :title="isProject ? '项目详情' : '子订单详情'"
+    :popper-class="referenceLabel ? 'business-detail-popover dispatch-order-popover' : 'business-detail-popover'"
     :items="detailItems"
     :loading="loading"
     :status-label="statusLabel"
@@ -9,7 +10,7 @@
     @hide="cancelLoad"
   >
     <template #reference>
-      <el-button link type="primary" class="order-detail-link" :title="`${order.orderNo}（点击查看详情）`" @click.stop>{{ order.orderNo }}</el-button>
+      <el-button link type="primary" class="order-detail-link" :title="referenceLabel ? `查看关联订单 ${order.orderNo || ''}` : `${order.orderNo}（点击查看详情）`" @click.stop>{{ referenceLabel || order.orderNo }}</el-button>
     </template>
   </BusinessDetailPopover>
 </template>
@@ -28,13 +29,20 @@ import { getTranslationClientDetailItems } from '@/utils/translationClientLabels
 import { getProjectStatusLabel } from '@/utils/projectStatus'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 
-const props = defineProps({ order: { type: Object, required: true } })
+const props = defineProps({
+  order: { type: Object, required: true },
+  referenceLabel: { type: String, default: '' },
+  extraItems: { type: Array, default: () => [] },
+})
 const details = ref({})
 const loading = ref(false)
 const isProject = computed(() => props.order.id === props.order.rootId)
-const detailItems = computed(() => isProject.value
-  ? getTranslationClientDetailItems(translationProjectDetailItems, details.value)
-  : isCertificateClient(props.order) ? withCertificateDetails(translationSubOrderDetailItems) : translationSubOrderDetailItems)
+const detailItems = computed(() => {
+  const items = isProject.value
+    ? getTranslationClientDetailItems(translationProjectDetailItems, details.value)
+    : isCertificateClient(props.order) ? withCertificateDetails(translationSubOrderDetailItems) : translationSubOrderDetailItems
+  return [...props.extraItems, ...items]
+})
 onBeforeUnmount(onOrderCertificateSaved(change => {
   if (!isCertificateClient(props.order) || details.value?.id !== change.id) return
   if (isProject.value) details.value.projectFileTypeLevel2 = change.certificateCategory
@@ -43,7 +51,7 @@ onBeforeUnmount(onOrderCertificateSaved(change => {
 const statusLabel = value => getProjectStatusLabel('translation', value)
 let sequence = 0
 function cancelLoad() { sequence++; loading.value = false }
-watch(() => props.order, cancelLoad)
+watch([() => props.order.id, () => props.order.rootId], cancelLoad)
 onBeforeUnmount(cancelLoad)
 
 async function loadDetails() {
@@ -67,4 +75,7 @@ useProjectStatusSync('translation_suborder',details,{field:'status',enabled:()=>
 <style scoped>
 .order-detail-link { max-width: 100%; height: auto; white-space: normal; text-align: left; }
 .order-detail-link :deep(span) { overflow-wrap: anywhere; }
+:global(.dispatch-order-popover:not(.app-window-popover--maximized) > .app-window-popover__body) {
+  max-height: min(560px, calc(100vh - 120px));
+}
 </style>

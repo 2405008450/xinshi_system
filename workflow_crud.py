@@ -259,6 +259,7 @@ def _workflow_task_assignment_type(instance: WorkflowInstance, user_id: UUID) ->
 def _translator_execution_assignee(row) -> dict:
     return {
         'arrangement_id': row.id,
+        'dispatch_order_no': getattr(row, 'dispatch_order_no', None),
         'dispatch_id': row.dispatch_id,
         'translator_id': row.translator_id,
         'translator_name': row.translator_name_snapshot,
@@ -295,8 +296,8 @@ def _apply_translator_execution(
             continue
         entity_type = 'suborder' if row.sub_order_id else 'project'
         entity_id = row.sub_order_id or row.translation_project_id
-        # 与项目详情接口保持一致：同一订单同一译员存在多次已确认派稿时，以最新记录为准。
-        assignees_by_entity.setdefault((entity_type, entity_id), {})[row.translator_id] = (
+        # 同一个译员的多批派稿分别跟踪交稿时间与完成情况。
+        assignees_by_entity.setdefault((entity_type, entity_id), {})[row.id] = (
             _translator_execution_assignee(row)
         )
 
@@ -387,6 +388,7 @@ def _attach_translator_execution(db: Session, tasks: list[dict]) -> None:
         return
 
     from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
+    from manuscript_dispatch_numbers import numbers_ready
 
     projects = db.query(TranslationProject).filter(TranslationProject.id.in_(project_ids)).all()
     sub_orders = (
@@ -394,8 +396,14 @@ def _attach_translator_execution(db: Session, tasks: list[dict]) -> None:
         .filter(TranslationSubOrder.parent_project_id.in_(project_ids))
         .all()
     )
+    lines = db.query(ManuscriptArrangement)
+    if numbers_ready(db):
+        lines = lines.options(selectinload(ManuscriptArrangement.number_record))
+    else:
+        from sqlalchemy.orm import noload
+        lines = lines.options(noload(ManuscriptArrangement.number_record))
     arrangements = (
-        db.query(ManuscriptArrangement)
+        lines
         .join(ManuscriptDispatch, ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id)
         .filter(
             ManuscriptArrangement.translation_project_id.in_(project_ids),

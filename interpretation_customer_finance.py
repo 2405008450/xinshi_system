@@ -1,4 +1,5 @@
 """口译客户财务：组合单价、客户参考价、金额计算及不可覆盖的调整记录。"""
+from copy import deepcopy
 from typing import Annotated
 from decimal import Decimal, ROUND_HALF_UP
 from interpretation_rate_groups import rate_totals,has_adjustments
@@ -330,6 +331,8 @@ def save(db, user, scope, target, data, *, commit=True):
     if scope == 'project':
         from project_billing_periods import update_payload
         update_payload(entity.order_no,before,payload,explicit=bool(db.info.pop('explicit_billing_period',False)),second_only=bool(db.info.pop('second_only_billing_period',False)))
+    from finance_subject_sync import prepare_change, project_changed
+    change = prepare_change(db, 'interpretation', entity, before, payload) if scope == 'project' else None
     if row:
         count = db.query(InterpretationCustomerFinance).filter_by(id=row.id, revision=data.revision).update(
             {'revision': data.revision + 1, 'payload': payload}, synchronize_session=False)
@@ -345,12 +348,6 @@ def save(db, user, scope, target, data, *, commit=True):
         except IntegrityError:
             db.rollback()
             raise HTTPException(409, '财务记录已创建，请重新打开后编辑')
-    from finance_subject_sync import changed, align, project_changed
-    from copy import deepcopy
-    subject = changed(before, payload) if scope == 'project' else None
-    if subject:
-        align(payload,subject)
-        row.payload = deepcopy(payload)
     db.add(InterpretationCustomerFinanceHistory(finance_id=row.id, revision=data.revision + 1,
         actor_id=user.id, actor_name=user.full_name or user.username, before=before, after=payload))
     db.flush()
@@ -371,7 +368,6 @@ def save(db, user, scope, target, data, *, commit=True):
         if data.library_revision != (reference.revision if reference else 0):raise HTTPException(409,'客户参考价已更新，请重新打开后确认')
         keys=[oral_key(item) for item in payload['rates']]
         if len(set(keys))!=len(keys):raise HTTPException(422,'同方向及单位存在多条单价，请先整理项目价格')
-        from copy import deepcopy
         old=deepcopy(reference.payload) if reference else FinanceWrite(revision=0).model_dump(mode='json',exclude={'revision','update_library','library_revision','sync_confirmed'})
         merged={oral_key(item):item for item in old.get('rates',[])}
         for item in payload['rates']:
@@ -395,7 +391,8 @@ def save(db, user, scope, target, data, *, commit=True):
         from interpretation_settlement_settings import sync_project
         sync_project(db,user,entity,before,payload)
         row.payload=deepcopy(payload)
-        project_changed(db,user,'interpretation',entity,before,payload)
+        db.flush()
+        project_changed(db, user, change, payload)
     if scope=='project':
         db.info.pop('financial_group_defaults',None)
         from finance_document_sync import synchronize
@@ -525,7 +522,9 @@ def change_settlement_mode(target: UUID, data: InterpretationSettlementModeWrite
     if settlement_mode(payload) != data.mode or not payload.get('_settlement_mode_explicit'):
         from customer_finance_sync import store_oral
         setting = settlement(payload).model_copy(update={'payment_method': data.mode})
-        store_oral(db, user, 'project', target, {**payload, '_settlement_mode_explicit':True, 'settlement': setting.model_dump(mode='json')}, current)
+        choices={**payload.get('_project_settlement_choices',{}),'payment_method':data.mode}
+        store_oral(db, user, 'project', target, {**payload, '_settlement_mode_explicit':True,
+            '_project_settlement_choices':choices,'settlement': setting.model_dump(mode='json')}, current)
         db.commit()
     return context(db, 'project', target)
 
@@ -643,14 +642,17 @@ def invoice_context(project, row):
     payload=effective(object_session(project),project,payload)
     setting = settlement(payload)
     document = InterpretationInvoice.model_validate(payload.get('invoice') or {})
-    if not document.subject_key and setting.statement_subject_key:
-        document=document.model_copy(update={'subject_key':setting.statement_subject_key})
     sub_client_id=project.sub_client_id
     if sub_client_id:
         from sqlalchemy.orm import object_session
         from interpretation_settlement_settings import state,party_value
         from interpretation_statements import billing_month
         if party_value(state(object_session(project),project.client_id),sub_client_id,billing_month(project,payload),setting.period_number)=='client':sub_client_id=None
+    if not document.subject_key and setting.payment_method != 'special':
+        from finance_subject_sync import invoice_default
+        client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client else None)
+        key=invoice_default(object_session(project),client_id,sub_client_id,setting.statement_subject_key)
+        document=document.model_copy(update={'subject_key':key})
     from sqlalchemy.orm import object_session
     from annotation_progress_time import business_datetime
     events=object_session(project).query(InterpretationCustomerFinanceHistory).filter_by(finance_id=row.id).order_by(InterpretationCustomerFinanceHistory.revision.desc()).limit(50).all() if row else []

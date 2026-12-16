@@ -6,7 +6,7 @@
         <el-icon aria-hidden="true"><CaretBottom v-if="expanded" /><CaretRight v-else /></el-icon>
         {{ profileTitle }}
       </button>
-      <strong v-else>{{ profileTitle }}</strong>
+      <strong v-else-if="!hideTitle">{{ profileTitle }}</strong>
       <el-button v-if="clientId&&canWrite" link type="primary" :disabled="loading||!!error" @click="edit">{{ subClientId ? '编辑子客户开票信息' : '编辑客户开票信息' }}</el-button>
       <el-button v-if="clientId" link @click="load">刷新</el-button>
     </div>
@@ -44,7 +44,7 @@ import AppForm from './AppForm.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import InvoicePartyFields from './InvoicePartyFields.vue'
 import InvoicePartyDetails from './InvoicePartyDetails.vue'
-const props=defineProps({clientId:{type:[String,Number],default:''},subClientId:String,canWrite:Boolean,collapsible:Boolean,defaultCollapsed:Boolean})
+const props=defineProps({clientId:{type:[String,Number],default:''},subClientId:String,canWrite:Boolean,collapsible:Boolean,defaultCollapsed:Boolean,hideTitle:Boolean})
 const profileTitle = computed(() => props.subClientId ? '子客户开票资料' : '客户开（专）票信息')
 const expanded=ref(!props.defaultCollapsed),detailsId=useId()
 const data=ref(null),subjects=ref([]),loading=ref(false),error=ref(''),visible=ref(false),saving=ref(false),saveError=ref(''),formRef=ref(),body=ref()
@@ -55,7 +55,13 @@ let seq=0,alive=true,revision=0,original=''
 const signature=()=>JSON.stringify(form)
 async function load(){const current=++seq;if(!props.clientId){data.value=null;return}loading.value=true;error.value='';try{const value=await getClientInvoiceProfile(props.clientId,props.subClientId);if(alive&&current===seq)data.value=value}catch(e){if(alive&&current===seq)error.value=getLocalizedErrorMessage(e,'客户开票信息加载失败')}finally{if(current===seq)loading.value=false}}
 async function edit(){saveError.value='';try{subjects.value=(await getInvoiceSubjects()).items||[];const fresh=await getClientInvoiceProfile(props.clientId,props.subClientId);data.value=fresh;revision=fresh.revision;Object.assign(form,{party:{...emptyInvoiceParty(),...fresh.party},subject_key:fresh.subject_key,subject_keys:fresh.subject_keys||[fresh.subject_key].filter(Boolean),parties:(fresh.parties||[]).slice(1),invoice_type:fresh.invoice_type||'electronic_normal'});original=signature();clearFieldSearch();visible.value=true}catch(e){ElMessage.error(getLocalizedErrorMessage(e,'开票信息加载失败'))}}
-async function save(){if(saving.value||!await formRef.value?.validate().catch(()=>false))return;saving.value=true;try{data.value=await saveClientInvoiceProfile(props.clientId,{revision,party:form.party,subject_key:form.subject_keys[0]||null,subject_keys:form.subject_keys,parties:[form.party,...form.parties],invoice_type:form.invoice_type},props.subClientId);visible.value=false;original=signature();notifyInvoiceParties({kind:'client',clientId:String(props.clientId),source});ElMessage.success('客户开票信息已保存，与发票窗口同步')}catch(e){saveError.value=getLocalizedErrorMessage(e,'开票信息保存失败')}finally{saving.value=false}}
+function subjectForSave() {
+  // 共享设置允许保留开票备选项并清空默认主体。单独修改开票资料时保留该选择。
+  const saved = JSON.parse(original).subject_keys
+  const unchanged = saved.length === form.subject_keys.length && saved.every((key, index) => key === form.subject_keys[index])
+  return unchanged ? form.subject_key : form.subject_keys[0] || null
+}
+async function save(){if(saving.value||!await formRef.value?.validate().catch(()=>false))return;saving.value=true;try{data.value=await saveClientInvoiceProfile(props.clientId,{revision,party:form.party,subject_key:subjectForSave(),subject_keys:form.subject_keys,parties:[form.party,...form.parties],invoice_type:form.invoice_type},props.subClientId);visible.value=false;original=signature();notifyInvoiceParties({kind:'client',clientId:String(props.clientId),source});ElMessage.success('客户开票信息已保存，与发票窗口同步')}catch(e){saveError.value=getLocalizedErrorMessage(e,'开票信息保存失败')}finally{saving.value=false}}
 async function beforeClose(done){if(saving.value)return;if(signature()!==original){try{await ElMessageBox.confirm('开票资料有未保存修改，是否放弃？','关闭客户开票信息',{type:'warning'})}catch{return}}done()}
 function close(){void beforeClose(()=>visible.value=false)}
 function changed(event){if(event.detail?.source===source)return;if(event.detail?.kind==='subject'||String(event.detail?.clientId)===String(props.clientId))void load()}

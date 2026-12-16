@@ -44,6 +44,7 @@ class DirectionWordCount(BaseModel):
 class TranslatorWordCountRow(BaseModel):
     arrangement_id: UUID
     dispatch_id: Optional[UUID] = None
+    dispatch_order_no: Optional[str] = None
     translator_id: UUID
     translator_name: str
     status: Optional[str] = None

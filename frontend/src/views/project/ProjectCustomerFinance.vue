@@ -1,6 +1,6 @@
 <template>
   <el-card class="project-customer-finance" shadow="never">
-    <template #header><div class="finance-heading"><strong>{{moduleLabel}}</strong><TableColumnSettings v-model="selectedKeys" :settings-key="`${module}-customer-finance`" :columns="columns" @reset="resetColumns" /></div></template>
+    <template #header><div class="finance-heading"><strong v-if="!embeddedProjects">{{moduleLabel}}</strong><TableColumnSettings v-model="selectedKeys" :settings-key="`${module}-customer-finance`" :columns="columns" @reset="resetColumns" /></div></template>
     <AppForm data-auto-draft="off" :model="filters" inline @submit.prevent="search"><el-form-item label="关键词"><el-input v-model="filters.keyword" clearable placeholder="订单号、项目名称、客户名称" @input="queueSearch" @keyup.enter="search" /></el-form-item><el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item></AppForm>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-loading="loading" :data="rows" border row-key="id">
@@ -10,8 +10,8 @@
       <el-table-column label="操作" fixed="right" width="150"><template #default="{row}"><el-button link type="primary" @click="editor.open(row.id)">{{canWrite?'编辑财务':'查看财务'}}</el-button></template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="limit" :page-sizes="[10, 20, 50]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="search" @current-change="load" />
-    <FinanceAmountCell :excl="totalsExcl" :incl="totalsIncl"/>
-    <p v-if="missingTotals.excl_tax||missingTotals.incl_tax" class="finance-hint">未填写的对应税口径金额不参与小计，不视为零税率。</p>
+    <FinanceAmountCell v-if="!embeddedProjects" :excl="totalsExcl" :incl="totalsIncl"/>
+    <p v-if="!embeddedProjects && (missingTotals.excl_tax||missingTotals.incl_tax)" class="finance-hint">未填写的对应税口径金额不参与小计，不视为零税率。</p>
     <ProjectCustomerFinanceEditor ref="editor" :module="module" @saved="load" />
   </el-card>
 </template>
@@ -35,7 +35,7 @@ import {annotationProjectTypeOptions} from '@/utils/annotationCatalog'
 import {settlementLabel} from '@/utils/talentSettlement'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {hasPermission} from '@/utils/permission'
-const props=defineProps({module:{type:String,required:true},clientId:{type:[String,Number],default:''},clientScope:Boolean})
+const props=defineProps({module:{type:String,required:true},clientId:{type:[String,Number],default:''},clientScope:Boolean,embeddedProjects:Boolean})
 const taxPriceSummary=(value,currency,unit='',totals=true)=>rawTaxPriceSummary(value,currency,unit,totals,(amount,key)=>formatFinanceTaxPrice(amount,props.module,key))
 const moduleLabel=computed(()=>props.module==='annotation'?'标注':'招聘')
 const columns=[{key:'order_no',label:'订单号',width:180},{key:'project_name',label:'项目名称',width:220},{key:'client_name',label:'客户',width:150},{key:'project_status',label:'项目状态',width:150},{key:'unit_prices',label:'客户单价（按税口径）',width:300},{key:'totals_excl_tax',label:'总价／项目金额',width:230}]
@@ -57,6 +57,11 @@ onBeforeRouteLeave(()=>editor.value?.guardClose()??true)
 onBeforeRouteUpdate(()=>editor.value?.guardClose()??true)
 onBeforeUnmount(()=>{sequence++;controller?.abort();clearTimeout(timer)})
 useProjectStatusSync(()=>props.module,rows,{field:'project_status',onChanged:()=>{if(!loading.value)void load()}})
+const clientSummary = computed(() => ({
+  loading: loading.value, error: error.value, projectCount: total.value,
+  totalsExclTax: totalsExcl.value, totalsInclTax: totalsIncl.value, missingTotals: missingTotals.value,
+}))
+defineExpose({clientSummary,reloadProjects:load})
 </script>
 <style scoped>
 .finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-text{white-space:pre-wrap;overflow-wrap:anywhere}.finance-detail{max-height:560px;overflow-y:auto}.finance-hint{font-size:12px;color:var(--el-text-color-secondary)}.el-pagination{margin:16px 0;flex-wrap:wrap;gap:8px}.project-customer-finance{min-width:0}

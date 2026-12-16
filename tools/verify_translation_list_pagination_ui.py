@@ -80,7 +80,7 @@ with sync_playwright() as playwright:
     expect(pager).to_contain_text('共 1000 个母订单')
     jump = pager.get_by_role('spinbutton')
     jump.fill('50')
-    keyword = page.get_by_placeholder('母/子订单号、项目名称、文件名称、客户名称或客户单号', exact=True)
+    keyword = page.get_by_placeholder('母/子订单号、派稿单号、项目名称、文件名称、客户名称或客户单号', exact=True)
     keyword.fill('1119-011')
     expect(pager).to_contain_text('共 1 个母订单')
     expect(pager.get_by_role('spinbutton')).to_have_count(0)

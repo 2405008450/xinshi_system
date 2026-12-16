@@ -1,6 +1,9 @@
 <template>
   <span v-if="orderNo && ['annotation', 'translation'].includes(projectType)" class="chat-order-identity" :class="{ 'is-child': childOrder, 'has-title': title }">
-    <button v-if="title && showManagers && projectId && projectType === 'annotation'" type="button" class="chat-order-identity__title chat-order-identity__link" :title="`${title} · 点击查看项目进度`" aria-label="查看项目进度" @mousedown.stop @dblclick.stop @click.stop="progressVisible=true">{{ title }}</button>
+    <span v-if="title && showManagers && projectId && projectType === 'annotation'" class="chat-order-identity__title chat-order-identity__annotation">
+      <template v-if="context?.clientConversion"><ChatConvertedClient :conversion="context.clientConversion"/><span aria-hidden="true">·</span></template>
+      <button type="button" class="chat-order-identity__link" :title="`${title} · 点击查看项目进度`" aria-label="查看项目进度" @mousedown.stop @dblclick.stop @click.stop="progressVisible=true">{{ title }}</button>
+    </span>
     <strong v-else-if="title" class="chat-order-identity__title" :title="title">{{ title }}</strong>
     <span class="chat-order-identity__details">
       <b v-if="childOrder" class="chat-order-identity__badge">{{ orderDepth > 1 ? '孙订单' : '子订单' }}</b>
@@ -19,11 +22,14 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import ChatProjectManagersSummary from './ChatProjectManagersSummary.vue'
 import {getProjectStatusLabel} from '@/utils/projectStatus'
 import ChatProjectActions from './ChatProjectActions.vue'
+import ChatConvertedClient from './ChatConvertedClient.vue'
+import { useChatHeadingContext } from '@/composables/useChatHeadingContext'
 const AnnotationProgressHost = defineAsyncComponent(() => import('@/views/project/AnnotationProjects.vue'))
 const progressVisible = ref(false)
 const projectState=ref({loading:true})
 const projectStatusLabel=computed(()=>projectState.value.status ? getProjectStatusLabel(props.projectType,projectState.value.status) : '未设置')
 const props = defineProps({ orderNo: { type: String, default: '' }, projectType: { type: String, default: '' }, title: { type: String, default: '' }, projectId: { type: String, default: '' }, showManagers: Boolean })
+const context = useChatHeadingContext(props, () => props.showManagers && props.projectType === 'annotation')
 watch(()=>[props.projectId,props.projectType],()=>{progressVisible.value=false;projectState.value={loading:true}})
 const orderDepth = computed(() => /^AP-\d{6}-\d+(?:\.\d{3}){1,2}$/.test(props.orderNo) ? props.orderNo.split('.').length - 1 : 0)
 const childOrder = computed(() => props.projectType === 'annotation' && orderDepth.value > 0)
@@ -38,7 +44,8 @@ const childOrder = computed(() => props.projectType === 'annotation' && orderDep
 .is-child .chat-order-identity__number{color:#334155;font-weight:600}
 .has-title{gap:2px;min-width:0}
 .chat-order-identity__link{border:0;background:transparent;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer;user-select:text}
-.chat-order-identity__title.chat-order-identity__link{font-size:13px;font-weight:700;line-height:1.5}
+.chat-order-identity__annotation{display:flex;align-items:baseline;gap:5px;font-weight:700}
+.chat-order-identity__annotation button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-order-identity__link:hover{text-decoration:underline;text-underline-offset:2px}
 .chat-order-identity__link:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}
 </style>

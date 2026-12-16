@@ -244,9 +244,8 @@ def store_oral(db, user, scope, target, payload, row=None):
     row = row or oral.record(db, scope, target)
     before = deepcopy(row.payload) if row else {}
     payload = deepcopy(payload)
-    from finance_subject_sync import changed, align, project_changed
-    subject = changed(before, payload) if scope == 'project' else None
-    if subject:align(payload, subject)
+    from finance_subject_sync import prepare_change, project_changed
+    change = prepare_change(db, 'interpretation', oral.owner(db,'project',target), before, payload) if scope == 'project' else None
     if row is None:
         row = oral.InterpretationCustomerFinance(**{scope+'_id': target}, revision=0, payload={})
         db.add(row); db.flush()
@@ -256,7 +255,7 @@ def store_oral(db, user, scope, target, payload, row=None):
     db.flush()
     if scope == 'project':
         db.info.pop('financial_group_defaults',None)
-        project_changed(db,user,'interpretation',oral.owner(db,'project',target),before,payload)
+        project_changed(db, user, change, payload)
         from finance_document_sync import synchronize
         synchronize(db,user,'interpretation',target)
     return row

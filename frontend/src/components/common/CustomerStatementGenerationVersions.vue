@@ -1,19 +1,23 @@
 <template>
-  <DraggableFormDialog :model-value="modelValue" title="对账单历史版本" append-to-body
-    width="min(1140px, calc(100vw - 32px))" top="5vh" class="statement-generation-versions"
+  <component :is="inline?'section':DraggableFormDialog" v-bind="inline?{}:dialogProps"
     @update:model-value="emit('update:modelValue',$event)">
     <div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <template v-if="selected">
+        <el-button v-if="inline" @click="selected=null">返回版本列表</el-button>
         <p>第 {{selected.revision}} 版 · {{formatBusinessDateTime(selected.created_at)}}</p>
         <section v-for="board in selected.documents" :key="board.id" class="generation-version-paper">
-          <h4>{{board.name}} <el-select :model-value="board.status||'void'" :aria-label="`历史账单状态：${board.name}`" :disabled="!canWrite||loading" style="width:100px" @change="status=>changeStatus(board,status)"><el-option value="active" label="有效" /><el-option value="void" label="废除" /></el-select></h4>
-          <el-button v-if="board.status==='active'" type="primary" @click="returnCurrent(board.id)">返回当前对账单</el-button><CustomerStatementPaper :statement="board.statement" />
+          <h4>{{board.name}}
+            <el-tag v-if="inline" :type="board.status==='active'?'success':'danger'">{{board.status==='active'?'有效':'废除'}}</el-tag>
+            <el-select v-else :model-value="board.status||'void'" :aria-label="`历史账单状态：${board.name}`" :disabled="!canWrite||loading" style="width:100px" @change="status=>changeStatus(board,status)"><el-option value="active" label="有效" /><el-option value="void" label="废除" /></el-select>
+          </h4>
+          <el-button v-if="!inline && board.status==='active'" type="primary" @click="returnCurrent(board.id)">返回当前对账单</el-button>
+          <CustomerStatementPaper :statement="present(board.statement)" />
         </section>
       </template>
       <template v-else>
         <el-table ref="returnTable" :data="items" row-key="id" border empty-text="暂无历史版本" @selection-change="rows=>returnRows=rows">
-          <el-table-column type="selection" width="48" reserve-selection :selectable="row=>statementReturnIds([row],true).length>0" />
+          <el-table-column v-if="!inline" type="selection" width="48" reserve-selection :selectable="row=>statementReturnIds([row],true).length>0" />
           <el-table-column prop="revision" label="版本" width="75" />
           <el-table-column label="记录时间" width="175">
             <template #default="{row}">{{formatBusinessDateTime(row.created_at)}}</template>
@@ -27,19 +31,22 @@
           <el-table-column label="订单组合" min-width="260" show-overflow-tooltip>
             <template #default="{row}">{{row.orders.join('、')}}</template>
           </el-table-column>
-          <el-table-column label="操作" width="420" fixed="right">
+          <el-table-column v-if="inline" label="操作" width="95" fixed="right">
+            <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看</el-button></template>
+          </el-table-column>
+          <el-table-column v-else label="操作" width="420" fixed="right">
             <template #default="{row}"><el-button link type="primary" @click="openVersion(row.id)">查看 / 调整</el-button><el-button v-if="row.status==='active'&&row.active_board_ids?.length" link type="primary" @click="returnCurrent(row.active_board_ids)">返回当前对账单</el-button><span v-if="isDisplayed(row)" class="history-displayed">正在主展示区展示</span><el-button v-else link type="primary" :disabled="loading" @click="showInMain(row.id)">在主展示区展示</el-button></template>
           </el-table-column>
         </el-table>
         <el-pagination v-model:current-page="page" v-model:page-size="listPageSize" :page-sizes="[10, 20, 50]" :total="total" layout="sizes, total, prev, pager, next" @current-change="load"  @size-change="page=1;load()"/>
       </template>
     </div>
-    <template #footer>
+    <template v-if="!inline" #footer>
       <el-button v-if="selected" @click="selected=null;load()">返回版本列表</el-button>
       <el-button v-if="!selected" type="primary" :disabled="loading||!returnIds.length" @click="returnCurrent(returnIds)">返回所选对账单（{{returnIds.length}}）</el-button>
       <el-button @click="emit('update:modelValue',false)">关闭</el-button>
     </template>
-  </DraggableFormDialog>
+  </component>
 </template>
 
 <script setup>
@@ -51,9 +58,19 @@ import {getStatementHistoricalVersions,getStatementHistoricalVersion,previewStat
 import {ElMessageBox,ElMessage} from 'element-plus'
 import {statementReturnIds} from '@/utils/statementReturnSelection'
 import {formatBusinessDateTime} from '@/utils/dateTime'
+import {statementPresentation} from '@/utils/statementPresentation'
+import {statementPrecisionParams} from '@/utils/financeAmountDisplay'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 
-const props=defineProps({modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean,displayedVersionIds:{type:Array,default:()=>[]},displayedBoardIds:{type:Array,default:()=>[]}})
+const props=defineProps({inline:Boolean,displayOptions:Object,modelValue:Boolean,clientId:String,settlementScope:String,revision:Number,mode:String,canWrite:Boolean,displayedVersionIds:{type:Array,default:()=>[]},displayedBoardIds:{type:Array,default:()=>[]}})
+const dialogProps=computed(()=>({modelValue:props.modelValue,title:'对账单历史版本',appendToBody:true,
+  width:'min(1140px, calc(100vw - 32px))',top:'5vh',class:'statement-generation-versions'}))
+function present(statement){
+  const options=props.displayOptions
+  if(!options)return statement
+  return {...statementPresentation(statement,options.clientNameMode,options.subClientDisplay),
+    hidden_columns:options.hiddenColumns,...statementPrecisionParams('translation',options)}
+}
 const emit=defineEmits(['update:modelValue','changed','return-current','show-history'])
 const items=ref([]),page=ref(1),total=ref(0),selected=ref(null),loading=ref(false),error=ref('')
 const returnTable=ref(),returnRows=ref([])

@@ -238,12 +238,12 @@ def _education_summary_condition(keyword: str):
     )
 
 
-def _project_situation_condition(keyword: str, *, include_archived: bool = False):
+def _project_situation_condition(keyword: str, *, include_archived: bool = False, with_numbers: bool = False):
     """在分页前按真实项目关联匹配项目名称或订单号。"""
     from annotation_models import AnnotationProject, AnnotationProjectAssignee
     from annotation_ops_models import AnnotationTrialRecord
     from interpretation_models import InterpretationProject, InterpretationProjectInterpreter
-    from manuscript_models import ManuscriptArrangement
+    from manuscript_models import ManuscriptArrangement, ManuscriptDispatch, ManuscriptDispatchNumber
     from models import TranslationProject, TranslationSubOrder, Translator
     from recruitment_models import RecruitmentCandidate, RecruitmentProject
 
@@ -264,9 +264,15 @@ def _project_situation_condition(keyword: str, *, include_archived: bool = False
         ), pattern)),
         select(linked_person_id).select_from(ManuscriptArrangement).join(
             Translator, Translator.id == ManuscriptArrangement.translator_id,
+        ).join(ManuscriptDispatch, ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id).where(
+            ManuscriptArrangement.status.in_(("ready", "failed", "sent")),
+            ManuscriptDispatch.confirmed_at.is_not(None), ManuscriptDispatch.status != "cancelled",
         ).where(keyword_or(lambda _search_part: or_(
             keyword_ilike(ManuscriptArrangement.project_name_snapshot, _search_part),
             keyword_ilike(ManuscriptArrangement.order_no_snapshot, _search_part),
+            ManuscriptArrangement.number_record.has(
+                keyword_ilike(ManuscriptDispatchNumber.dispatch_order_no, _search_part)
+            ) if with_numbers else False,
         ), pattern)),
         select(linked_person_id).select_from(InterpretationProjectInterpreter).join(
             Translator, Translator.id == InterpretationProjectInterpreter.translator_id,
@@ -561,7 +567,8 @@ def _talent_query(
             ), pattern))
         elif field == "project_situation":
             value = str(descriptor.get("value") or "").strip()
-            match = _project_situation_condition(value, include_archived=review_ready(db))
+            from manuscript_dispatch_numbers import numbers_ready
+            match = _project_situation_condition(value, include_archived=review_ready(db), with_numbers=numbers_ready(db))
             query = query.filter(match.is_not(True) if empty else match)
     # 关联筛选使用 EXISTS，人员主表不会产生重复行；避免对 JSON 字段做 DISTINCT。
     return query
@@ -684,7 +691,7 @@ def get_talent_project_histories(
     from annotation_models import AnnotationProject, AnnotationProjectAssignee
     from annotation_ops_models import AnnotationTrialRecord
     from interpretation_models import InterpretationProject, InterpretationProjectInterpreter
-    from manuscript_models import ManuscriptArrangement
+    from manuscript_models import ManuscriptArrangement, ManuscriptDispatch
     from models import TranslationProject, TranslationSubOrder, Translator
     from recruitment_models import RecruitmentCandidate, RecruitmentProject
 
@@ -717,7 +724,7 @@ def get_talent_project_histories(
                     else:
                         current = merged[target][key]
                         current["trial_count"] = current.get("trial_count", 0) + event.get("trial_count", 0)
-                        for field in ("roles", "participation_sources"):
+                        for field in ("roles", "participation_sources", "dispatch_order_nos"):
                             current[field] = list(dict.fromkeys(current.get(field, []) + event.get(field, [])))
                         current["role"] = "、".join(current["roles"]) or current.get("role")
                         if _project_history_sort_value(event) > _project_history_sort_value(current):
@@ -773,19 +780,32 @@ def get_talent_project_histories(
                     role="译员", source="suborder_assignment",
                     status=getattr(sub_order, "status", None), participated_at=sub_order.created_at,
                 )
-        for assignment in db.query(ManuscriptArrangement).filter(
+        from manuscript_dispatch_numbers import numbers_ready
+        # 与工作量、结算和主表相同，取消记录仅在稿件安排历史中追溯。
+        lines = db.query(ManuscriptArrangement).join(
+            ManuscriptDispatch, ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id,
+        ).filter(
+            ManuscriptArrangement.status.in_(("ready", "failed", "sent")),
+            ManuscriptDispatch.confirmed_at.is_not(None), ManuscriptDispatch.status != "cancelled",
+        )
+        with_numbers = numbers_ready(db)
+        if with_numbers:
+            lines = lines.options(selectinload(ManuscriptArrangement.number_record))
+        for assignment in lines.filter(
             ManuscriptArrangement.translator_id.in_(translator_ids)
-        ).all():
+        ).order_by(ManuscriptArrangement.created_at, ManuscriptArrangement.id).all():
             for person_id in translator_to_people.get(assignment.translator_id, ()):
+                key = ("translation", assignment.translation_project_id, assignment.order_no_snapshot)
                 add(
-                    person_id,
-                    ("translation", assignment.translation_project_id, assignment.order_no_snapshot),
+                    person_id, key,
                     project_type="translation", project_id=assignment.translation_project_id,
                     project_name=assignment.project_name_snapshot,
                     order_no=assignment.order_no_snapshot, role="稿件译员",
                     source="manuscript_assignment", status=assignment.status,
                     participated_at=assignment.created_at,
                 )
+                if with_numbers and assignment.dispatch_order_no:
+                    histories[person_id][key].setdefault("dispatch_order_nos", []).append(assignment.dispatch_order_no)
         for assignment, project in db.query(
             InterpretationProjectInterpreter, InterpretationProject,
         ).join(
@@ -881,7 +901,8 @@ def get_talent_project_history_page(
     normalized_keyword = (keyword or "").strip().casefold()
     if normalized_keyword:
         rows = [item for item in rows if matches_keywords(' '.join(
-            str(value or '') for value in (item.get("project_name"), item.get("order_no"), item.get("role"))
+            str(value or '') for value in (item.get("project_name"), item.get("order_no"), item.get("role"),
+                                           *item.get("dispatch_order_nos", []))
         ), normalized_keyword)]
     if project_type:
         rows = [item for item in rows if item.get("project_type") == project_type]

@@ -1,11 +1,17 @@
-<template><span class="chat-formatted-text"><span v-for="(run,index) in runs" :key="index" :style="run.style"><mark v-if="run.highlight"><ScreenshotText :text="displayText(run.text)" :chat-message-id="screenshotMessageId" :chat-kind="kind" /></mark><ScreenshotText v-else :text="displayText(run.text)" :chat-message-id="screenshotMessageId" :chat-kind="kind" /></span></span></template>
+<template>
+  <ChatSticker v-if="sticker" :sticker="sticker" />
+  <span v-else class="chat-formatted-text"><span v-for="(run,index) in runs" :key="index" :style="run.style"><mark v-if="run.highlight"><ScreenshotText :text="displayText(run.text)" :chat-message-id="screenshotMessageId" :chat-kind="kind" /></mark><ScreenshotText v-else :text="displayText(run.text)" :chat-message-id="screenshotMessageId" :chat-kind="kind" /></span></span>
+</template>
 <script setup>
 import {computed} from 'vue'
 import {formatRuns,formatText,runStyle} from '@/utils/chatTextFormat'
 import {mentionParts} from '@/utils/chatMentions'
 import {isOptimisticMessage} from '@/utils/chatOptimistic'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
+import ChatSticker from './ChatSticker.vue'
+import { chatStickerFor } from '@/utils/chatEmoji'
 const props=defineProps({message:{type:Object,required:true},userId:{type:String,default:()=>localStorage.getItem('user_id')||''},kind:String})
+const sticker = computed(() => chatStickerFor(props.message.content))
 const screenshotMessageId=computed(()=>isOptimisticMessage(props.message)?undefined:props.message.id)
 const displayText=text=>text.replace(/\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,'')
 const runs=computed(()=>{

@@ -339,6 +339,11 @@
             <el-tabs v-model="workbenchStage" class="assignment-tabs">
               <el-tab-pane label="安排" name="arrange">
                 <div class="assignment-stage-content">
+                  <div v-if="duplicateDispatches.length" class="existing-dispatch" role="status">
+                    <span>该订单已安排以下译员。请取消重复选择，或打开原派稿继续办理。</span>
+                    <el-button v-for="hit in duplicateDispatches" :key="hit.line.id" link type="primary"
+                      @click="openExistingDispatch(hit)">{{ existingDispatchLabel(hit) }}</el-button>
+                  </div>
                   <div class="legacy-field-grid order-file-name-field">
                     <label>文件名称</label>
                     <div>
@@ -362,6 +367,12 @@
                   </el-tabs>
 
                   <div v-if="activeWorkbenchAssignment" class="legacy-field-grid">
+                    <label>派稿单号</label>
+                    <div class="legacy-readonly-value">
+                      <span v-if="activeDuplicates.length">{{ activeDuplicates.map(({line}) => line.dispatch_order_no || '待核对编号').join('、') }}</span>
+                      <DispatchOrderLink v-else-if="activeExistingArrangement" :assignment="activeExistingArrangement" />
+                      <span v-else>确认后自动生成</span>
+                    </div>
                     <label class="is-required">工作量与结算</label>
                     <div class="legacy-word-count-summary">
                       <span>{{ assignmentWordSummary(activeWorkbenchAssignment) }}</span>
@@ -488,8 +499,8 @@
                   </div>
 
                   <div v-if="canManageSelectedProject && !workbenchReadonly" class="legacy-actions">
-                    <el-button :loading="saving" @click="saveDraft(false)">保存草稿</el-button>
-                    <el-button type="primary" :loading="saving" @click="saveDraft(true)">确认安排</el-button>
+                    <el-button :loading="saving" :disabled="!!duplicateDispatches.length" @click="saveDraft(false)">保存草稿</el-button>
+                    <el-button type="primary" :loading="saving" :disabled="!!duplicateDispatches.length" @click="saveDraft(true)">确认安排</el-button>
                   </div>
                 </div>
               </el-tab-pane>
@@ -533,6 +544,8 @@
                       />
 
                       <div class="legacy-mail-fields">
+                        <label>派稿单号</label>
+                        <div class="legacy-readonly-value"><DispatchOrderLink :assignment="activeExistingArrangement" /></div>
                         <label>派稿文路径</label>
                         <div class="mail-path-input-row">
                           <el-input
@@ -971,14 +984,14 @@
                 稿件安排记录
               </button>
             </h2>
-            <span>{{ recordsPanelCollapsed ? '点击标题展开记录' : '点击记录可在上方查看译员派稿信息，展开后查看每位译员的分工与发送结果' }}</span>
+            <span>{{ recordsPanelCollapsed ? '展开后可查询派稿单号' : '点击派稿单号查看关联订单和编号记录。展开批次可查看每位译员的分工与发送结果。' }}</span>
           </div>
           <div v-show="!recordsPanelCollapsed" class="panel-tools">
             <el-input
               v-model="dispatchKeyword"
               size="small"
               clearable
-              placeholder="搜索订单、项目、译员或邮箱"
+              placeholder="派稿单号、项目订单号、项目、译员或邮箱"
               @input="onDispatchKeywordInput"
               @keyup.enter="runDispatchSearch"
               @clear="runDispatchSearch"
@@ -1022,6 +1035,12 @@
                   <template #default="{ row: item }">
                     <div>{{ item.translator_name_snapshot }}</div>
                     <small>{{ cooperationLabel(item) }}</small>
+                  </template>
+                </el-table-column>
+                <el-table-column label="派稿单号" min-width="194">
+                  <template #default="{ row: item }">
+                    <DispatchOrderLink :assignment="item" />
+                    <div v-if="item.number_record?.reason === 'backfill' && item.number_record.previous_order_no" class="muted-text">原派稿引用的项目订单号 {{ item.number_record.previous_order_no }}</div>
                   </template>
                 </el-table-column>
                 <el-table-column prop="translation_scope" label="需翻译部分" min-width="145" show-overflow-tooltip />
@@ -1122,7 +1141,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="订单号" width="145" show-overflow-tooltip>
+        <el-table-column label="项目订单号" width="172" show-overflow-tooltip>
           <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('orderNo')" :model-value="dispatchFilterModel.orderNo" @update:model-value="updateDispatchFilter('orderNo', $event)" @text-input="onDispatchKeywordInput" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
           <template #default="{ row }">
             <div class="dispatch-order-cell">
@@ -1134,6 +1153,15 @@
                 @click="toggleDispatchExpansion(row)"
               />
               <span>{{ row.order_no_snapshot || '-' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="派稿单号" min-width="198">
+          <template #header><ConfiguredColumnHeaderFilter :definition="dispatchHeaderFilter('dispatchOrderNo')" :model-value="dispatchFilterModel.dispatchOrderNo" @update:model-value="updateDispatchFilter('dispatchOrderNo', $event)" @text-input="onDispatchKeywordInput" @change="runDispatchSearch" @enter="runDispatchSearch" @clear="runDispatchSearch" /></template>
+          <template #default="{ row }">
+            <div v-for="item in row.arrangements || []" :key="item.id" class="dispatch-number">
+              <DispatchOrderLink :assignment="item" />
+              <small v-if="item.status === 'cancelled'">{{ assignmentStatusMeta(item.status, item).label }}</small>
             </div>
           </template>
         </el-table-column>
@@ -1344,6 +1372,11 @@
           </el-select>
         </el-form-item>
 
+        <div v-if="duplicateDispatches.length" class="existing-dispatch" role="status">
+          <span>请移除重复译员，或打开原派稿继续办理。</span>
+          <el-button v-for="hit in duplicateDispatches" :key="hit.line.id" link type="primary"
+            @click="openExistingDispatch(hit)">{{ existingDispatchLabel(hit) }}</el-button>
+        </div>
         <el-alert
           v-if="dispatchForm.arrangements.length"
           :title="wordDifferenceMessage"
@@ -1526,8 +1559,8 @@
 
       <template #footer>
         <el-button @click="dispatchDialogVisible = false">取消</el-button>
-        <el-button :loading="saving" @click="saveDraft(false)">保存草稿</el-button>
-        <el-button type="primary" :loading="saving" @click="saveDraft(true)">确认安排</el-button>
+        <el-button :loading="saving" :disabled="!!duplicateDispatches.length" @click="saveDraft(false)">保存草稿</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!!duplicateDispatches.length" @click="saveDraft(true)">确认安排</el-button>
       </template>
     </DraggableFormDialog>
 
@@ -1546,7 +1579,7 @@
       <div v-loading="mailSendPreviewLoading" class="mail-send-preview-body">
         <el-alert
           v-if="mailSendPreviewMode === 'batch'"
-          :title="`本次将向 ${mailSendPreviewBatchCount} 位待发送译员分别生成并发送邮件；下方展示当前抽样译员的实际邮件内容。`"
+          :title="`本次向 ${mailSendPreviewBatchCount} 位译员分别发信，以下为首位预览。修改正文后，除派稿单号外的内容将共用。分工或交稿时间不同时请逐封编辑。`"
           type="warning"
           :closable="false"
           show-icon
@@ -1580,6 +1613,9 @@
         </div>
 
         <el-descriptions v-if="mailSendPreview.preview.arrangement_id" :column="1" border size="small">
+          <el-descriptions-item label="派稿单号">
+            <DispatchOrderLink :assignment="mailSendPreview.assignment" />
+          </el-descriptions-item>
           <el-descriptions-item label="译员">
             {{ mailSendPreview.assignment?.translator_name_snapshot || '-' }}
           </el-descriptions-item>
@@ -1645,7 +1681,7 @@
             />
             <template v-else>
               <CollapsibleHint><el-alert
-                title="修改正文后，将把当前内容统一用于本批次所有待发送译员；不修改则仍按每位译员分别生成正文。"
+                title="请保留正文中的派稿单号，发送时系统会替换为每位译员自己的编号。"
                 type="info"
                 :closable="false"
                 show-icon
@@ -1698,7 +1734,7 @@
       :show-close="!reassignSaving"
     >
       <el-alert
-        title="改派会保留原译员的派稿和发送记录，不会自动向原译员发送取消通知；请按实际情况另行联系。"
+        title="确认改派后，新译员将获得独立的派稿单号。系统保留原单号和发送记录，不会自动向原译员发送取消通知，请另行联系。"
         type="warning"
         :closable="false"
         show-icon
@@ -1711,8 +1747,9 @@
         label-width="140px"
       >
         <el-descriptions :column="2" border size="small" class="dialog-summary">
-          <el-descriptions-item label="订单号">{{ reassignDispatch?.order_no_snapshot || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="项目订单号">{{ reassignDispatch?.order_no_snapshot || '-' }}</el-descriptions-item>
           <el-descriptions-item label="原译员">{{ reassignForm.source_translator_name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="原派稿单号"><DispatchOrderLink :assignment="reassignForm.original" /></el-descriptions-item>
         </el-descriptions>
         <el-form-item label="新译员" prop="replacement.translator_id">
           <el-select
@@ -1730,6 +1767,11 @@
             />
           </el-select>
         </el-form-item>
+        <div v-if="reassignDuplicates.length" class="existing-dispatch" role="status">
+          <span>该译员已接到本订单的派稿。请选择其他译员，或打开原派稿继续办理。</span>
+          <el-button v-for="hit in reassignDuplicates" :key="hit.line.id" link type="primary"
+            @click="openExistingDispatch(hit)">{{ existingDispatchLabel(hit) }}</el-button>
+        </div>
         <el-form-item label="改派原因" prop="reason">
           <el-input
             v-model="reassignForm.reason"
@@ -1829,12 +1871,15 @@
       </AppForm>
       <template #footer>
         <el-button :disabled="reassignSaving" @click="reassignDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="reassignSaving" @click="saveReassignment">确认改派并预览邮件</el-button>
+        <el-button type="primary" :loading="reassignSaving" :disabled="!!reassignDuplicates.length" @click="saveReassignment">确认改派并预览邮件</el-button>
       </template>
     </DraggableFormDialog>
 
     <DraggableFormDialog v-model="settlementDialogVisible" title="补录实际译员工作量与结账信息" width="560px">
       <AppForm :model="settlementForm" label-width="155px">
+        <el-form-item label="派稿单号">
+          <DispatchOrderLink :assignment="settlementForm.assignment" />
+        </el-form-item>
         <el-form-item label="译员">
           <el-input :model-value="settlementForm.translator_name" disabled />
         </el-form-item>
@@ -2000,6 +2045,9 @@ import {
 } from '@/api/manuscriptArrangements'
 import { hasPermission } from '@/utils/permission'
 import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.vue'
+import DispatchOrderLink from '@/components/common/DispatchOrderLink.vue'
+import { refreshDispatchMailNumber } from '@/utils/dispatchOrder'
+import { conflictNumber, existingDispatches } from '@/utils/manuscriptDuplicates'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
 import DraggableFormDialog from '@/components/common/DraggableFormDialog.vue'
 import TableExpandButton from '@/components/common/TableExpandButton.vue'
@@ -2116,7 +2164,8 @@ useFilterSession("views/manuscript/ManuscriptArrangements.vue", { translatorFilt
 
 const translatorHeaderFilter = (key) => translatorFilterFields.find((item) => item.key === key)
 const dispatchFilterFields = [
-  { key: 'orderNo', apiKey: 'order_no', label: '订单号', type: 'text' },
+  { key: 'orderNo', apiKey: 'order_no', label: '项目订单号', type: 'text' },
+  { key: 'dispatchOrderNo', apiKey: 'dispatch_order_no', label: '派稿单号', type: 'text' },
   { key: 'status', label: '批次状态', type: 'select', options: [{ value: 'draft', label: '草稿' }, { value: 'ready', label: '已确认' }, { value: 'partially_sent', label: '部分发送' }, { value: 'sent', label: '已发送' }, { value: 'cancelled', label: '已取消' }] },
   { key: 'projectName', apiKey: 'project_name', label: '项目', type: 'text' },
   { key: 'translatorName', apiKey: 'translator_name', label: '译员', type: 'text' },
@@ -2279,7 +2328,7 @@ const activeExistingArrangement = computed(() => {
   if (!translatorId || !selectedProjectDispatch.value) return null
   return (
     selectedProjectDispatch.value.arrangements?.find(
-      (item) => item.translator_id === translatorId
+      (item) => item.translator_id === translatorId && item.status !== 'cancelled'
     ) || null
   )
 })
@@ -2407,6 +2456,12 @@ const manuscriptMailFields = () => mailSendPreviewMode.value === 'batch'
 const applyManuscriptMailFields = fields => {
   const allowed = Object.fromEntries(Object.entries(fields).filter(([key]) => key in manuscriptMailFields()))
   const { batch_image_html, batch_inline_images, ...previewFields } = allowed
+  for (const field of ['body', 'body_html']) {
+    const assignment = mailSendPreview.assignment
+    if (previewFields[field]) previewFields[field] = refreshDispatchMailNumber(
+      previewFields[field], assignment?.dispatch_order_no, assignment?.order_no_snapshot, field === 'body_html',
+    )
+  }
   Object.assign(mailSendPreview.preview, previewFields)
   if (mailSendPreviewMode.value === 'batch') {
     mailSendPreview.batch_image_html = batch_image_html || ''
@@ -2512,6 +2567,7 @@ async function openMailPreviewDialog(dispatch, assignment, mode = 'single') {
   try {
     const preview = await getManuscriptMailPreview(dispatch.id, assignment.id)
     if (requestId !== mailSendPreviewRequestId) return
+    if (preview?.dispatch_order_no) mailSendPreview.assignment.dispatch_order_no = preview.dispatch_order_no
     Object.assign(mailSendPreview.preview, preview || {})
     mailBatchOriginalSubject.value = mode === 'batch' ? (preview?.subject || '') : ''
     mailBatchOriginalBody.value = mode === 'batch' ? (preview?.body || '') : ''
@@ -2700,6 +2756,7 @@ watch(
 
 const reassignFormRef = ref(null)
 const createEmptyReassignForm = () => ({
+  original: null,
   dispatch_id: '',
   arrangement_id: '',
   expected_updated_at: '',
@@ -2753,7 +2810,53 @@ const reassignAvailableTranslators = computed(() => {
   )
 })
 
+const duplicateDispatches = computed(() => workbenchReadonly.value && !dispatchDialogVisible.value
+  ? [] : existingDispatches(selectedProject.value, selectedTranslatorIds.value, knownDispatches.value))
+const activeDuplicates = computed(() => duplicateDispatches.value.filter(
+  ({ line }) => line.translator_id === activeWorkbenchAssignment.value?.translator_id
+))
+const reassignDuplicates = computed(() => reassignDialogVisible.value
+  ? existingDispatches(reassignDispatch.value, [reassignForm.replacement.translator_id], knownDispatches.value) : [])
+
+function existingDispatchLabel({ line }) {
+  return `打开 ${line.dispatch_order_no || '原派稿'} · ${line.translator_name_snapshot}（${assignmentStatusMeta(line.status).label}）`
+}
+
+async function openExistingDispatch(hit) {
+  try {
+    await ElMessageBox.confirm(
+      `${existingDispatchLabel(hit)}？切换后会放弃当前未保存的输入，不会发送邮件。`,
+      '本订单已安排该译员',
+      { type: 'warning', confirmButtonText: '打开原派稿', cancelButtonText: '保留当前输入' }
+    )
+  } catch { return }
+  dispatchDialogVisible.value = false
+  reassignDialogVisible.value = false
+  if (!knownDispatches.value.some(row => row.id === hit.batch.id)) {
+    workbenchDispatches.value.push(hit.batch)
+  }
+  selectDispatchRecord(hit.batch)
+  activeArrangementTranslatorId.value = hit.line.translator_id
+}
+
+// 记录有分页，另一个窗口也可能刚完成派稿。仅在服务端拒绝重复操作后按派稿号补查。
+async function handleDispatchConflict(error, order) {
+  const number = conflictNumber(error.detail)
+  if (!number) return false
+  try {
+    const { items } = await getManuscriptDispatchPage({
+      skip: 0, limit: 10,
+      field_filters: JSON.stringify({ dispatch_order_no: { op: 'contains', value: number } })
+    })
+    const [hit] = existingDispatches(order, [], items || [], number)
+    if (!hit) return false
+    await openExistingDispatch(hit)
+    return true
+  } catch { return false }
+}
+
 const settlementForm = reactive({
+  assignment: null,
   dispatch_id: '',
   arrangement_id: '',
   entity_type: 'project',
@@ -3270,7 +3373,7 @@ function defaultBody(translator) {
   return `${translator.translator_name}您好：
 
 现安排您处理以下稿件：
-订单号：${selectedProject.value.order_no}
+派稿单号：确认后自动生成
 项目名称：${projectName}
 语种：${selectedProject.value.language_pair || '待确认'}
 需翻译部分：待填写
@@ -3591,6 +3694,7 @@ function hydrateDispatchForm(row, { asNew = false } = {}) {
     : (row.arrangements || []).filter((item) => item.status !== 'cancelled')
   dispatchForm.arrangements = sourceArrangements.map((item) => ({
     id: item.id,
+    dispatch_order_no: asNew ? null : item.dispatch_order_no,
     translator_id: item.translator_id,
     translator_name: item.translator_name_snapshot,
     translator_name_snapshot: item.translator_name_snapshot,
@@ -3605,7 +3709,9 @@ function hydrateDispatchForm(row, { asNew = false } = {}) {
     translator_total_price:
       item.translator_total_price === null ? null : Number(item.translator_total_price),
     email_subject: item.email_subject || '',
-    email_body: item.email_body || '',
+    email_body: refreshDispatchMailNumber(
+      item.email_body || '', asNew || item.status === 'draft' ? '确认后自动生成' : item.dispatch_order_no, item.order_no_snapshot,
+    ),
     remarks: item.remarks || '',
     file_selection_mode:
       item.file_selection_mode === 'selected' || asNew ? 'selected' : 'legacy_all',
@@ -3843,6 +3949,8 @@ function buildDispatchPayload() {
 
 async function saveDraft(shouldConfirm) {
   if (!ensureCanManage()) return
+  if (duplicateDispatches.value.length) return
+  const order = selectedProject.value
   const validationError = validateDispatchForm()
   if (validationError) {
     ElMessage.warning(validationError.message)
@@ -3873,6 +3981,7 @@ async function saveDraft(shouldConfirm) {
     prepareWorkbenchForProject()
     if (shouldConfirm) workbenchStage.value = 'send'
   } catch (error) {
+    if (await handleDispatchConflict(error, order)) return
     ElMessage.error(error.detail || '保存稿件安排失败')
   } finally {
     saving.value = false
@@ -3890,6 +3999,8 @@ async function sendActiveWorkbenchAssignment() {
 
 async function confirmExisting(row) {
   if (!ensureCanManage(row)) return
+  const [existing] = existingDispatches(row, activeAssignments(row).map(line => line.translator_id), knownDispatches.value)
+  if (existing) return openExistingDispatch(existing)
   try {
     await ElMessageBox.confirm(
       `确认 ${row.order_no_snapshot} 的派稿批次吗？确认后订单状态将更新为“已排译员”。`,
@@ -3901,6 +4012,7 @@ async function confirmExisting(row) {
     await Promise.all([loadContext(), loadDispatches()])
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
+    if (await handleDispatchConflict(error, row)) return
     ElMessage.error(error.detail || '确认派稿失败')
   }
 }
@@ -4051,6 +4163,7 @@ function openReassignDialog(dispatch, assignment) {
   }
   resetReassignForm()
   Object.assign(reassignForm, {
+    original: assignment,
     dispatch_id: dispatch.id,
     arrangement_id: assignment.id,
     expected_updated_at: assignment.updated_at,
@@ -4123,6 +4236,8 @@ function validateReassignment() {
 }
 
 async function saveReassignment() {
+  if (reassignDuplicates.value.length) return
+  const order = reassignDispatch.value
   try {
     await reassignFormRef.value?.validate()
   } catch {
@@ -4197,6 +4312,7 @@ async function saveReassignment() {
     await nextTick()
     await openMailPreviewDialog(dispatch, replacement)
   } catch (error) {
+    if (await handleDispatchConflict(error, order)) return
     await reassignFormRef.value?.applyServerErrors(error)
     ElMessage.error(error.detail || '改派失败')
   } finally {
@@ -4207,6 +4323,7 @@ async function saveReassignment() {
 function openSettlementDialog(dispatch, assignment) {
   if (!ensureCanManage(dispatch)) return
   Object.assign(settlementForm, {
+    assignment,
     dispatch_id: dispatch.id,
     arrangement_id: assignment.id,
     entity_type: matrixEntityType(dispatch),
@@ -4793,6 +4910,18 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.existing-dispatch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+
+.existing-dispatch > span { width: 100%; }
+.existing-dispatch .el-button { margin: 0; height: auto; white-space: normal; }
+
 .order-file-name-field {
   margin-bottom: 10px;
 }
@@ -5290,6 +5419,17 @@ small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dispatch-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.dispatch-number small {
+  color: var(--el-text-color-secondary);
 }
 
 .milestone-line {

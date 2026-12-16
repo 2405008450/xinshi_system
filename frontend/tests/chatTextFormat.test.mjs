@@ -37,6 +37,29 @@ test('文字编辑与插入提及时格式范围正确移动，删除后无残�
  assert.deepEqual(runStyle([{type:'textColor',attrs:{color:'url(bad)'}}]),{})
 })
 
+test('替换及插入表情时，即使只共享 UTF-16 代理对的一半也要保持每个格式节点完整',()=>{
+ for(const [before,after] of [
+  ['甲😀','甲😡'],
+  ['甲😀乙','甲😃😀乙'],
+  ['甲😀😃乙','甲😃乙'],
+  ['甲🗺乙','甲🧺乙'], // 两个字符具有相同的低代理码元
+  ['😀重点','😡重点'],
+ ]){
+  const doc=applyTextFormat(before,null,0,before.length,'bold')
+  const changed=rebaseTextFormat(doc,before,after)
+  const payload=discussionMessagePayload({content:after,contentJson:changed})
+  assert.equal(formatText(payload.contentJson),after)
+  assert.ok(formatRuns(payload.contentJson).every(run=>run.text.isWellFormed()),after)
+ }
+})
+
+test('格式选区边界落入代理对时覆盖整个表情，不影响相邻文字',()=>{
+ for(const [start,end] of [[1,2],[2,3],[1,3]]){
+  const doc=applyTextFormat('甲😀乙',null,start,end,'bold')
+  assert.deepEqual(formatRuns(doc).map(run=>[run.text,run.marks.length]),[['甲',0],['😀',1],['乙',0]])
+ }
+})
+
 test('截图引用整理后发送格式与最终正文一致，保留正文、附件及前后文字格式',()=>{
  const reference='![截图](screenshot://11111111-1111-4111-8111-111111111111)'
  const original=`重点${reference}后续`

@@ -1008,11 +1008,34 @@ def special_invoice_documents(months:list[str]|None=Query(None),client_id:UUID|N
     return dict(items=items,total=len(items))
 
 
+def has_special_settlement(db, client_id, row):
+    """特殊单据单独展示。尚未生成单据时也可从当前客户的特殊结算项目进入。"""
+    from sqlalchemy import func
+    from models import SubClient
+    from translation_document_requirements import TranslationProjectDocuments, ready
+
+    if row and any(board.get('settlement_scope') == 'special' and board.get('status') != 'void'
+                   for board in row.payload.get('boards', [])):
+        return True
+    if not ready(db):
+        return False
+    project, documents = TranslationProject, TranslationProjectDocuments
+    orders = db.query(project.id).join(documents, documents.project_id == project.id).outerjoin(
+        SubClient, SubClient.id == project.sub_client_id).filter(
+        func.coalesce(project.client_id, SubClient.parent_client_id) == client_id,
+        project.annotation_migrated_at.is_(None),
+        documents.quotation_data['_payment_method'].as_string() == 'special',
+    )
+    return db.query(orders.exists()).scalar()
+
+
 @router.get('/{client_id}')
 def read_client_workspace(client_id:UUID,mode:Literal['parents','all','children']='children',db=Depends(get_db),user=Depends(read_access),settlement_scope:StatementScope|None=None,summary_only:bool=False):
     row=workspace(db,client_id)
     client_name=db.query(Client.client_name).filter(Client.id==client_id).scalar()
     data=serialize_index(row,mode,db=db,settlement_scope=settlement_scope) if summary_only else serialize(row,mode,user=user,db=db,settlement_scope=settlement_scope)
+    if summary_only:
+        data['has_special_settlement'] = has_special_settlement(db, client_id, row)
     return {**data,'client_id':str(client_id),'client_name':client_name}
 
 

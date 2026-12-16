@@ -49,6 +49,19 @@ class ClientContactPersonAffiliation(Base):
     company = Column(String(200), nullable=False, default='')
 
 
+class ClientContactPersonCompanyWechat(Base):
+    __tablename__ = 'client_contact_person_company_wechat'
+    person_id = Column(Uuid, ForeignKey('client_contact_person.id', ondelete='CASCADE'), primary_key=True)
+    company_wechat = Column(String(200), nullable=False, default='')
+
+
+def load_company_wechats(db, people):
+    if not people or not inspect(db.connection()).has_table(ClientContactPersonCompanyWechat.__tablename__):
+        return {}
+    table = ClientContactPersonCompanyWechat
+    return dict(db.query(table.person_id, table.company_wechat).filter(table.person_id.in_([p.id for p in people])).all())
+
+
 def load_affiliations(db, people):
     if not people or not inspect(db.connection()).has_table(ClientContactPersonAffiliation.__tablename__):
         return {}
@@ -63,7 +76,7 @@ def load_job_titles(db, people):
     return dict(db.query(table.person_id, table.job_title).filter(table.person_id.in_([p.id for p in people])).all())
 
 
-def attach_details(db, owner, people=None, details=None, job_titles=None, affiliations=None):
+def attach_details(db, owner, people=None, details=None, job_titles=None, affiliations=None, company_wechats=None):
     people = people if people is not None else [row for row in owner_rows(db,owner) if row.is_active]
     if details is None:
         details = {}
@@ -81,11 +94,18 @@ def attach_details(db, owner, people=None, details=None, job_titles=None, affili
         if person.id in affiliations:
             row = affiliations[person.id]
             entry.update(department=row.department, company=row.company)
+    if company_wechats is None:
+        company_wechats = load_company_wechats(db, people)
+    for person, entry in zip(people, owner.contact_people):
+        if person.id in company_wechats:
+            entry['company_wechat'] = company_wechats[person.id]
     if not people:
         owner.contact_people = [dict(name=name,contact_method=(owner.manager_contact or '') if index==0 else '',description='') for index,name in enumerate(owner.contact_names)]
 
 
-def replace_details(db, owner, people):
+def replace_details(db, owner, people, *, system_transfer=False):
+    # 转换时联系方式从服务端原档案迁入。普通表单仍不可覆盖被隐藏的字段。
+    write_methods = system_transfer or db.info.get('client_contacts_visible',True)
     if not inspect(db.connection()).has_table(ClientContactPersonDetail.__tablename__):raise ValueError('客户联系人详情表尚未初始化')
     names=[p.name.strip() for p in people]
     if len({name.casefold() for name in names})!=len(names):raise ValueError('同一客户的联系人姓名不能重复')
@@ -97,6 +117,9 @@ def replace_details(db, owner, people):
     has_affiliations = inspect(db.connection()).has_table(ClientContactPersonAffiliation.__tablename__)
     if not has_affiliations and any((value.department or '').strip() or (value.company or '').strip() for value in people):
         raise ValueError('客户联系人部门与公司表尚未初始化')
+    has_company_wechat = inspect(db.connection()).has_table(ClientContactPersonCompanyWechat.__tablename__)
+    if not has_company_wechat and any((value.company_wechat or '').strip() for value in people):
+        raise ValueError('客户联系人所在微信表尚未初始化')
     replace(db,owner,names);db.flush()
     existing={p.normalized_name:p for p in owner_rows(db,owner)}
     details={}
@@ -105,8 +128,14 @@ def replace_details(db, owner, people):
         detail=db.get(ClientContactPersonDetail,person.id)
         if detail is None:detail=ClientContactPersonDetail(person_id=person.id,contact_method='',description='');db.add(detail)
         details[person.id]=detail
-        if db.info.get('client_contacts_visible',True):detail.contact_method=value.contact_method or ''
+        if write_methods:detail.contact_method=value.contact_method or ''
         detail.description=value.description or ''
+        if has_company_wechat and value.company_wechat is not None and write_methods:
+            stored_wechat = db.get(ClientContactPersonCompanyWechat, person.id)
+            if stored_wechat is None:
+                stored_wechat = ClientContactPersonCompanyWechat(person_id=person.id)
+                db.add(stored_wechat)
+            stored_wechat.company_wechat = value.company_wechat.strip()
         if has_affiliations and (value.department is not None or value.company is not None):
             affiliation = db.get(ClientContactPersonAffiliation, person.id)
             if affiliation is None:
@@ -126,7 +155,7 @@ def replace_details(db, owner, people):
                 db.delete(stored)
     first=existing[names[0].casefold()]
     # 新详情尚未落库时直接使用本次创建的对象，兼容生产会话关闭 autoflush。
-    if db.info.get('client_contacts_visible',True):
+    if write_methods:
         owner.manager_contact=primary_contact_summary(details[first.id].contact_method)
 
 
@@ -164,7 +193,7 @@ def attach(db, clients=(), sub_clients=()):
     owners=[*clients,*sub_clients]
     for client in clients:owners.extend(client.sub_clients or [])
     unique={('sub' if isinstance(owner,SubClient) else 'client',owner.id):owner for owner in owners}
-    records={};people_by_owner={};details={};job_titles={};affiliations={}
+    records={};people_by_owner={};details={};job_titles={};affiliations={};company_wechats={}
     if unique and ready(db):
         client_ids=[key[1] for key in unique if key[0]=='client'];sub_ids=[key[1] for key in unique if key[0]=='sub']
         rows=db.query(ClientContactPerson).filter(ClientContactPerson.is_active.is_(True),or_(ClientContactPerson.client_id.in_(client_ids),ClientContactPerson.sub_client_id.in_(sub_ids))).order_by(ClientContactPerson.position,ClientContactPerson.id).all()
@@ -176,9 +205,10 @@ def attach(db, clients=(), sub_clients=()):
             details={row.person_id:row for row in db.query(ClientContactPersonDetail).filter(ClientContactPersonDetail.person_id.in_([p.id for p in rows])).all()}
         job_titles = load_job_titles(db, rows)
         affiliations = load_affiliations(db, rows)
+        company_wechats = load_company_wechats(db, rows)
     for key,owner in unique.items():
         owner.contact_names=records.get(key) or ([owner.client_manager] if owner.client_manager else [])
-        attach_details(db,owner,people_by_owner.get(key,[]),details,job_titles,affiliations)
+        attach_details(db,owner,people_by_owner.get(key,[]),details,job_titles,affiliations,company_wechats)
 
 
 def replace(db, owner, names):

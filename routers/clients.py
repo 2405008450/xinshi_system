@@ -26,6 +26,8 @@ router = APIRouter(prefix="/clients", tags=["clients"], dependencies=[Depends(re
 logger = logging.getLogger(__name__)
 from client_name_history import router as name_history_router
 router.include_router(name_history_router)
+from client_conversions import router as conversions_router
+router.include_router(conversions_router)
 from client_primary_managers import router as primary_manager_router
 router.include_router(primary_manager_router)
 from client_followups import router as followups_router

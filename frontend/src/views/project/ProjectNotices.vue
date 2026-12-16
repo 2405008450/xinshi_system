@@ -1,7 +1,7 @@
 <template>
   <DocumentSectionsPage
     :page-title="`${moduleLabel}须知`"
-    :description="`集中查看和维护${moduleLabel}业务中的报价、注意事项及各类操作流程。`"
+    :description="module==='customer'?'集中查看和维护客户管理规范、沟通注意事项及操作流程。':`集中查看和维护${moduleLabel}业务中的报价、注意事项及各类操作流程。`"
     :write-permission="writePermission"
     navigation-mode="drilldown"
     section-query-key="noticeSectionId"

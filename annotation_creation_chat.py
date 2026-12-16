@@ -3,7 +3,7 @@ from annotation_progress_chat import enqueue
 from annotation_task_images import chat_attachments
 from annotation_schemas import ANNOTATION_PROJECT_STATUS_LABELS, ANNOTATION_PROJECT_TYPE_LABELS
 from business_time import business_iso
-from consultation_project_supplement import project_supplement
+from consultation_project_supplement import chat_supplement
 
 
 def creation_card(project,db=None,*,emergency=False):
@@ -13,7 +13,7 @@ def creation_card(project,db=None,*,emergency=False):
         ('客户简称',project.client_short_name),('语言方向',project.language_items_display),
         ('任务提交时间',business_iso(project.task_submitted_at) if project.task_submitted_at else '待定'),
         ('客户单价',project.customer_price_summary),('具体任务',project.task_description)]
-    supplement = project_supplement(db, project)
+    supplement = chat_supplement(db, project)
     if supplement:
         pairs.insert(2, ('补充说明', supplement))
     if getattr(project, 'potential_demand', None):

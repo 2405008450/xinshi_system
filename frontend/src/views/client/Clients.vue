@@ -26,9 +26,11 @@
       <el-tab-pane name="clients" label="客户列表" />
       <el-tab-pane name="field-work" label="外勤管理" />
       <el-tab-pane name="follow-ups" label="客户跟进" />
+      <el-tab-pane name="notices" label="客户须知" />
     </el-tabs>
     <FieldWorkPanel v-if="listTab === 'field-work'" customer-view />
     <ClientFollowUpActions v-if="listTab === 'follow-ups'" :can-write="canWrite" @open-client="id=>handleEdit({id})" />
+    <ProjectNotices v-if="listTab === 'notices'" module="customer" module-label="客户" write-permission="clients:write" />
     <div v-show="listTab === 'clients'" class="clients-list-layout">
     <div class="search-bar">
       <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form-inline">
@@ -158,6 +160,7 @@
           <el-popover
             v-if="column.key === 'client_short_name'"
             placement="left"
+            :persistent="false"
             :width="760"
             trigger="click"
             :title="`${row.client_short_name || row.client_name || '客户'} 客户详情`"
@@ -230,7 +233,10 @@
                 <el-descriptions-item label="创建时间">
                   <span class="detail-value">{{ formatDatetime(getDetailRow(row).created_at) }}</span>
                 </el-descriptions-item>
-                <el-descriptions-item label="财务" :span="2"><CustomerFinancePanel :client-id="row.id" :can-write="canWrite" /></el-descriptions-item>
+                <el-descriptions-item label="财务" :span="2">
+                  <CustomerFinancePanel :client-id="row.id" :can-write="canWrite"
+                    :project-modules="getDetailRow(row).cohort_info?.project_modules" />
+                </el-descriptions-item>
                 <el-descriptions-item label="更新时间">
                   <span class="detail-value">{{ formatDatetime(getDetailRow(row).updated_at) }}</span>
                 </el-descriptions-item>
@@ -430,7 +436,10 @@
         </div>
         </el-tab-pane>
         <el-tab-pane label="财务信息" name="finance">
-          <CustomerFinancePanel v-if="clientActiveTab === 'finance'" :key="form.id || 'new'" :client-id="form.id" :can-write="canWrite" :initial-section="editorFinanceSection" :initial-module="editorFinanceModule" />
+          <CustomerFinancePanel v-if="clientActiveTab === 'finance'" :key="form.id || 'new'"
+            :client-id="form.id" :can-write="canWrite" :project-modules="editorProjectModules"
+            v-model:temporary-modules="temporaryFinanceModules"
+            :initial-section="editorFinanceSection" :initial-module="editorFinanceModule" :initial-sub-client-id="editorFinanceSubClientId" />
         </el-tab-pane>
         <el-tab-pane label="客户要求" name="requirements">
           <CustomerRequirementsPanel v-if="clientActiveTab === 'requirements'" :client-id="form.id" :can-write="canWrite" />
@@ -444,9 +453,14 @@
         <el-tab-pane label="合作项目" name="projects">
           <CustomerCooperationProjects v-if="clientActiveTab === 'projects'" :client-id="form.id" />
         </el-tab-pane>
-        <el-tab-pane label="销售经理／客户经理" name="primary-managers"><CustomerPrimaryManagers v-if="clientActiveTab==='primary-managers'" :client-id="form.id" :can-write="canWrite"/></el-tab-pane>
+        <el-tab-pane label="销售/客户经理与交接" name="primary-managers"><CustomerPrimaryManagers v-if="clientActiveTab==='primary-managers'" :client-id="form.id" :can-write="canWrite"/></el-tab-pane>
         <el-tab-pane label="客户跟进" name="follow-ups">
           <ClientFollowUps v-if="clientActiveTab==='follow-ups'" :key="form.id || 'new'" :client-id="form.id" :can-write="canWrite" />
+        </el-tab-pane>
+        <el-tab-pane label="客户转化/推荐" name="conversions">
+          <ClientConversions v-if="clientActiveTab==='conversions'" :key="form.id || 'new'"
+            :client-id="form.id" :can-write="canWrite" :has-edits="clientProfileStamp() !== savedClientProfile"
+            :updated-at="form.updated_at" @converted="updateConvertedClient" />
         </el-tab-pane>
         </el-tabs>
       </div>
@@ -523,7 +537,7 @@
         <CustomerRateDifferences module="translation" :client-id="subForm.parent_client_id"
           :sub-client-id="subForm.id" :revision="subRateRevision" @saved="subRateRevision++" />
       </template>
-      </el-tab-pane><el-tab-pane label="销售经理／客户经理" name="primary-managers"><CustomerPrimaryManagers v-if="subClientManagerTab==='primary-managers'&&subForm.id" :client-id="subForm.parent_client_id" :sub-client-id="subForm.id" :can-write="canWrite"/><el-alert v-else title="请先保存子客户，再设置主负责客户经理。" type="info" :closable="false"/></el-tab-pane></el-tabs>
+      </el-tab-pane><el-tab-pane label="销售/客户经理与交接" name="primary-managers"><CustomerPrimaryManagers v-if="subClientManagerTab==='primary-managers'&&subForm.id" :client-id="subForm.parent_client_id" :sub-client-id="subForm.id" :can-write="canWrite"/><el-alert v-else title="请先保存子客户，再设置主负责客户经理。" type="info" :closable="false"/></el-tab-pane></el-tabs>
       </div>
       <template #footer>
         <el-button @click="subDialogVisible = false">取消</el-button>
@@ -545,6 +559,7 @@ import ClientCohortSettings from '@/components/common/ClientCohortSettings.vue'
 import ClientContactNamesEditor from '@/components/common/ClientContactNamesEditor.vue'
 import ClientNameHistory from '@/components/common/ClientNameHistory.vue'
 import ClientFollowUps from '@/components/common/ClientFollowUps.vue'
+import ClientConversions from '@/components/common/ClientConversions.vue'
 import ClientFollowUpActions from '@/components/common/ClientFollowUpActions.vue'
 import { CUSTOMER_TYPES as customerTypes } from '@/utils/customerTypes'
 import CustomerPrimaryManagers from '@/components/common/CustomerPrimaryManagers.vue'
@@ -581,10 +596,10 @@ import ClickableColumnHeader from '@/components/common/ClickableColumnHeader.vue
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { useFormDraft } from '@/composables/useFormDraft'
+import ProjectNotices from '@/views/project/ProjectNotices.vue'
 import { countActiveFilters, createFilterModel, isBlankFilter, resetFilterModel, serializeFieldFilters } from '@/utils/listFieldFilters'
 
-const props = defineProps({ editorClientId: String, editorSubClientId: String, editorFinanceSection: String, editorFinanceModule: String })
-const listTab = ref('clients')
+const props = defineProps({ editorClientId: String, editorSubClientId: String, editorFinanceSection: String, editorFinanceModule: String, editorFinanceSubClientId: String })
 const subClientQueryVisible = ref(false)
 const subClientQueryKeyword = ref('')
 const helpVisible = ref(false)
@@ -594,6 +609,15 @@ const canWrite = hasPermission('clients:write')
 const canReadProjects = hasPermission('projects:read')
 const route = useRoute()
 const router = useRouter()
+const listTab = computed({
+  get: () => ['field-work','follow-ups','notices'].includes(route.query.section) ? route.query.section : 'clients',
+  set: section => {
+    const query = {...route.query}
+    if (section === 'clients') delete query.section
+    else query.section = section
+    router.push({path:route.path,query})
+  },
+})
 watch(() => [route?.query.section, route?.query.sub_client_keyword], ([section, keyword]) => {
   if (section !== 'sub-clients') return
   subClientQueryKeyword.value = typeof keyword === 'string' ? keyword.slice(0, 200) : ''
@@ -611,6 +635,9 @@ function closeSubClientQuery() {
 const submitLoading = ref(false)
 const dialogVisible = ref(false)
 const clientActiveTab = ref('basic')
+// 临时页签只属于本次编辑，切换主选项卡时保留，不参与客户保存和草稿。
+const editorProjectModules = ref()
+const temporaryFinanceModules = ref([])
 const subClientManagerTab=ref('basic')
 const dialogTitle = ref('新增客户')
 const formRef = ref(null)
@@ -780,6 +807,21 @@ const defaultClientForm = () => ({
 })
 
 const form = reactive(defaultClientForm())
+const savedClientProfile = ref('')
+function clientProfileStamp() {
+  const { sub_clients, ...profile } = form
+  return JSON.stringify(profile)
+}
+
+async function updateConvertedClient(id, profile) {
+  delete detailCache[id]
+  if (!props.editorClientId) fetchData()
+  if (form.id !== id) return
+  Object.assign(form, profile)
+  await nextTick()
+  savedClientProfile.value = clientProfileStamp()
+  startFreshDraft('edit:' + id)
+}
 const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
   namespace: 'client', form, createDefault: defaultClientForm, formRef,
   applyDraft: draft => {
@@ -834,6 +876,7 @@ function peopleFor(model) {
       job_title: row.job_title,
       department: row.department,
       company: row.company,
+      company_wechat: row.company_wechat,
       contact_method: row.contact_method ?? (index === 0 ? model.manager_contact || '' : ''),
       description: row.description || '',
     }
@@ -1072,6 +1115,7 @@ const handleEdit = async (row, subClientId) => {
   }
   dialogTitle.value = '客户管理 · 编辑窗口'
   resetForm()
+  editorProjectModules.value = row.cohort_info?.project_modules
   if(props.editorFinanceSection)clientActiveTab.value='finance'
   Object.assign(form, {
     id: row.id,
@@ -1106,6 +1150,7 @@ const handleEdit = async (row, subClientId) => {
   dialogVisible.value = true
   await nextTick()
   // 编辑始终以刚读取的已保存资料为基线，旧的本机/云端草稿不能覆盖档案。
+  savedClientProfile.value = clientProfileStamp()
   startFreshDraft(`edit:${row.id}`)
 }
 
@@ -1155,6 +1200,8 @@ const handleSubmit = async () => {
 
 const resetForm = () => {
   clientActiveTab.value = 'basic'
+  editorProjectModules.value = undefined
+  temporaryFinanceModules.value = []
   clearClientFieldSearch()
   formRef.value?.resetFields()
   Object.assign(form, defaultClientForm())

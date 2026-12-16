@@ -216,6 +216,7 @@ class ClientContactPersonInput(BaseModel):
     job_title: Optional[str] = Field(default=None, max_length=100)
     department: Optional[str] = Field(default=None, max_length=100)
     company: Optional[str] = Field(default=None, max_length=200)
+    company_wechat: Optional[str] = Field(default=None, max_length=200)
     contact_method: str = Field(default='', max_length=5000)
     description: str = Field(default='', max_length=5000)
 
@@ -1141,6 +1142,7 @@ class TranslationProjectUpdate(BaseModel):
 class ProjectAssignedTranslatorResponse(BaseModel):
     arrangement_id: UUID
     dispatch_id: Optional[UUID] = None
+    dispatch_order_no: Optional[str] = None
     translator_id: UUID
     translator_name: str
     cooperation_type: Optional[str] = None

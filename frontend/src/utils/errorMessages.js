@@ -144,9 +144,16 @@ export function formatValidationErrors(errors, url = '') {
     return '当前后台版本尚未支持单价、小计、总价分开设置位数，请更新并重启后台服务后重试；已填写内容请保留。'
   }
   const path = url.split('?')[0]
+  const statementExport = /(?:^|\/)translation-statement-workspaces\/[^/]+\/(?:excel|pdf)\/?$/.test(path)
   const invoiceRequest = /(?:^|\/)invoice-workflow\/requests\/(?:preview|batch)\/?$/.test(path)
   return errors.map((item) => {
     const location = item?.loc || []
+    if (statementExport && location[0] === 'query') {
+      const labels = { mode: '母子订单显示方式', settlement_scope: '结算范围', client_name_mode: '客户名称显示方式', sub_client_display: '子客户显示方式' }
+      if (Object.hasOwn(labels, location[1]) && /literal|enum/.test(item.type)) {
+        return `对账单的${labels[location[1]]}无效，请核对设置后重新导出`
+      }
+    }
     // 考勤的 client_id 是去重标识，与客户档案无关，也不是用户填写项。
     if (/(?:^|\/)attendance(?:\/|$)/.test(path) && location[0] === 'body' && location[1] === 'client_id') {
       return '申请提交校验失败，请保留填写内容并刷新页面后重试'

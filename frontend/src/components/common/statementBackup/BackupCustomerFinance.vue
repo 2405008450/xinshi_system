@@ -2,9 +2,9 @@
   <el-card class="customer-finance" :class="{'finance-editor-only':editorOnly,'statement-client-finance':statementClientView,'finance-collapsed':isCollapsed}" shadow="never">
     <template #header>
       <div v-if="!statementClientView" class="finance-heading">
-        <strong>笔译</strong>
+        <SectionToggleTitle v-if="collapsible" :expanded="!isCollapsed" @toggle="toggleFinancePanel"><strong>笔译</strong></SectionToggleTitle>
+        <strong v-else>笔译</strong>
         <div class="finance-heading-actions">
-          <el-button v-if="collapsible" :aria-expanded="!isCollapsed" @click="toggleFinancePanel">{{isCollapsed?'展开笔译':'折叠笔译'}}</el-button>
           <template v-if="!isCollapsed">
             <el-button v-if="!editorOnly" :disabled="loading||editorLoading" @click="toggleChildOrders">{{childOrdersExpanded?'折叠子订单':'展开子订单'}}</el-button>
             <el-button @click="quotationVisible=true">报价单</el-button>
@@ -47,9 +47,8 @@
       <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="resetSearch">重置</el-button><AdvancedFilterPopover v-model:visible="advancedVisible" :count="advancedCount" @clear="clearAdvanced"><el-form-item label="项目状态"><el-select v-model="filters.projectStatus" multiple collapse-tags collapse-tags-tooltip clearable placeholder="全部状态" @change="search"><el-option v-for="status in statuses" :key="status.value" :value="status.value" :label="status.label" /></el-select></el-form-item><el-form-item label="客户"><el-input v-model="filters.client" clearable placeholder="客户全称或简称" @input="queueFilterSearch" @keyup.enter="search" /></el-form-item><el-form-item label="字数统计"><el-checkbox v-model="filters.missingWordCount" @change="search">我司、客户统计均未填写</el-checkbox></el-form-item><el-form-item label="客户单价"><el-checkbox v-model="filters.missingUnitPrice" @change="search">未填写单价（固定收费除外）</el-checkbox></el-form-item><el-form-item label="总价"><el-select v-model="filters.missingTotal" clearable placeholder="全部" @change="search"><el-option label="不含税总价为空" value="excl" /><el-option label="含税总价为空" value="incl" /><el-option label="两种总价均为空" value="both" /><el-option label="任一种总价为空" value="either" /><el-option label="固定收费金额为空" value="fixed" /></el-select></el-form-item><CollapsibleHint><p class="finance-help">按母订单汇总结果筛选；零值视为已填写，预统计不视为我司或客户统计。</p></CollapsibleHint></AdvancedFilterPopover></el-form-item>
     </AppForm>
     <DraggableFormDialog v-model="managerPickerVisible" title="客户经理筛选" append-to-body :class="['finance-manager-dialog',{'has-manager-select':managerDraftScope==='name'}]" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
-      <el-radio-group v-model="managerDraftScope" class="manager-filter-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-      <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
-      <CustomerDepartmentManagerSelect scope-key="translation.backup" v-if="managerDraftScope==='name'" v-model="managerDraftIds" @options="cacheManagers" />
+      <FinanceManagerFilterFields v-model:scope="managerDraftScope" v-model:basis="managerDraftBasis"
+        v-model:ids="managerDraftIds" :self-name="selfName" scope-key="translation.backup" @options="cacheManagers" />
       <CollapsibleHint><p class="finance-help">可多选客户部／销售部人员，点击“确定”后更新订单列表及客户金额小计。</p></CollapsibleHint>
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
@@ -113,12 +112,11 @@
               <CustomerStatementRequiredToggle v-else :row="row" :allow-month-sync="!requireStatementForSelection" :prepare="tableEditing.flush" @saved="onTableStatementSaved(row,$event)" />
             </div>
             <div v-if="specialSettlementView" class="finance-document-flag">
-              <el-select :model-value="row.specialTaxMode||'unknown'" size="small" :aria-label="`${row.orderNo} 计费口径`"
-                :disabled="!canWrite||savingTableDocuments.has(row.rootId)" @change="changeSpecialSettlement(row,{tax_mode:$event})">
-                <el-option label="含税" value="incl_tax" /><el-option label="不含税" value="excl_tax" />
-                <el-option v-if="row.specialTaxMode==='mixed'" label="混合口径" value="mixed" disabled />
-                <el-option v-if="!row.specialTaxMode" label="待选择" value="unknown" disabled />
-              </el-select>
+              <BillingTaxModeSelect size="small" :aria-label="`${row.orderNo} 计费口径`"
+                :model-value="row.subClientId && row.settlementParty==='client' ? row.specialTaxMode : row.specialTaxModeOverride"
+                :effective-mode="row.specialTaxMode"
+                :disabled="!canWrite || savingTableDocuments.has(row.rootId) || !!(row.subClientId && row.settlementParty==='client')"
+                @change="changeSpecialSettlement(row,{tax_mode:$event})" />
               <span>发票 {{row.invoiceRequired==null?'待判断':row.invoiceRequired?'需':'无需'}}</span>
             </div>
             <template v-if="!statementClientView">
@@ -231,7 +229,7 @@
                 </div>
               </el-radio-group>
               <div v-if="editor.clientId">
-                <el-button link type="primary" @click="openCustomerFinanceSettings('settings')">{{editor.customerDocumentSources?.paymentMethod && !changedPaymentMethod()?'来自客户管理 → 财务信息 → 笔译 → 对账单设置':'查看客户结算模式设置'}}</el-button>
+                <el-button link type="primary" @click="openCustomerFinanceSettings('settings')">{{editor.customerDocumentSources?.paymentMethod && !changedPaymentMethod()?'来自客户管理 → 财务信息 → 客户财务设置':'查看客户结算模式设置'}}</el-button>
                 <el-tag v-if="editor.customerDocumentSources?.paymentMethod && !changedPaymentMethod()" size="small" type="info">已从客户管理带入</el-tag>
               </div>
             </section>
@@ -400,13 +398,18 @@
               <el-table-column v-for="column in mergedReviewColumns" :key="column.key" :label="column.label"
                 :min-width="column.key==='tax' ? 155 : 105">
                 <template #default="{ row }">
-                  <el-select v-if="canEditMergedField(row,column)" size="small" :model-value="row[column.key]"
+                  <BillingTaxModeSelect v-if="column.key==='tax' && canEditMergedField(row,column)"
+                    size="small" :model-value="row.billingTaxModeOverride" :effective-mode="row.tax"
+                    :aria-label="`${row.orderNo} 计费口径`"
+                    :class="{'finance-merged-difference':isMergedDifference(row,column)}"
+                    :disabled="saving || paymentSummaryLoading" @change="saveMergedField(row,column,$event)" />
+                  <el-select v-else-if="canEditMergedField(row,column)" size="small" :model-value="row[column.key]"
                     :placeholder="column.format(row[column.key])"
                     :aria-label="`${row.orderNo} ${column.label}`"
                     :class="{'finance-merged-difference':isMergedDifference(row,column)}"
                     :disabled="saving || paymentSummaryLoading"
                     @change="saveMergedField(row,column,$event)">
-                    <el-option v-for="value in mergedFieldChoices(row,column)" :key="String(value)"
+                    <el-option v-for="value in [true,false]" :key="String(value)"
                       :value="value" :label="column.format(value)" />
                   </el-select>
                   <template v-else>
@@ -479,9 +482,10 @@
 </template>
 
 <script setup>
+import SectionToggleTitle from '@/components/common/SectionToggleTitle.vue'
 import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
 
-import FinanceManagerBasisSelect from '../FinanceManagerBasisSelect.vue'
+import FinanceManagerFilterFields from '../FinanceManagerFilterFields.vue'
 import {useManagerFilterDraft} from '@/composables/useManagerFilterDraft'
 import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
 import FinanceAmountCell from '@/components/common/FinanceAmountCell.vue'
@@ -504,6 +508,7 @@ import TranslationOrderDetailPopover from '@/components/common/TranslationOrderD
 import CustomerFinanceTableCell from '@/components/common/CustomerFinanceTableCell.vue'
 import {getProject} from '@/api/projects'
 import BillingTaxModeField from '@/components/common/BillingTaxModeField.vue'
+import BillingTaxModeSelect from '@/components/common/BillingTaxModeSelect.vue'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
 import {billingTaxLabel,effectiveBillingTaxMode,hasFixedFeeAmount} from '@/utils/billingTaxMode'
 import {saveCustomerFinanceTable} from '@/api/translationCustomerFinance'
@@ -545,7 +550,6 @@ import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import { scrollFormTarget } from '@/utils/formNavigation'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import DialogFieldSearchHeader from '@/components/common/DialogFieldSearchHeader.vue'
-import CustomerDepartmentManagerSelect from '@/components/common/CustomerDepartmentManagerSelect.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'
 import CustomerPriceFields from '@/views/project/translation/components/CustomerPriceFields.vue'
@@ -1169,22 +1173,19 @@ function isMergedDifference(row,column){
   return row[column.key]==null || row[column.key]==='mixed' ||
     (row.id===row.rootId && mergedReviewDifferences.value.includes(column))
 }
-function mergedFieldChoices(row,column){
-  if(column.key!=='tax')return [true,false]
-  if(row.priceAggregate || row.fixedPricingFrom)return []
-  return ['excl_tax','incl_tax']
-}
 function canEditMergedField(row,column){
   if(!canWrite || localTarget.value || row.fixedPricingFrom)return false
   if(column.key==='invoice'||column.key==='statement')return false
-  return column.key==='tax' ? mergedFieldChoices(row,column).length>1 : row.id===row.rootId
+  return column.key==='tax' ? !row.priceAggregate && !row.billingTaxLocked : row.id===row.rootId
 }
 async function confirmBillingTaxChange(mode, merged){
   const label=billingTaxLabel(mode)
   const scope=merged?'参与本次合并结算的全部订单及各级子订单':'本订单及各级子订单'
   try{
     await ElMessageBox.confirm(
-      `将${scope}的计费口径统一为「${label}」，发票需求会随之更新。缺少该口径金额的订单需补录。`,
+      mode == null
+        ? '清除本次合并结算的手动计费口径，恢复按订单设置判断。按子客户结算时，该子客户共用的计费口径也会清除。请重新核对金额和发票需求。'
+        : `将${scope}的计费口径统一为「${label}」，发票需求会随之更新。缺少该口径金额的订单需补录。`,
       '确认统一计费口径',{type:'warning',confirmButtonText:'确认调整',cancelButtonText:'取消'},
     )
     return true
@@ -1201,7 +1202,8 @@ async function changeEditorBillingTax(mode){
   order.billingTaxMode=mode
 }
 async function saveMergedField(row,column,value){
-  if(saving.value || !canEditMergedField(row,column) || row[column.key]===value)return
+  const selected=column.key==='tax' ? row.billingTaxModeOverride : row[column.key]
+  if(saving.value || !canEditMergedField(row,column) || selected===value)return
   if(editorDirty.value && editor.value.rootId===row.rootId){
     mergedEditError.value='请先保存或取消当前订单的未保存修改，再在此处调整。'
     return
@@ -1217,7 +1219,8 @@ async function saveMergedField(row,column,value){
       mergedEditError.value='订单设置已更新，请核对后重试。'
       return
     }
-    if(column.key==='tax' && (order.priceAggregate || order.fixedPricingFrom)){
+    if(column.key==='tax' && (order.priceAggregate || order.fixedPricingFrom || order.billingTaxLocked ||
+      order.billingTaxModeOverride!==row.billingTaxModeOverride)){
       await loadPaymentSummary()
       mergedEditError.value='该订单的计费口径已变化，请核对可选口径。'
       return
@@ -2180,7 +2183,7 @@ useProjectStatusSync('translation',rows,{enabled:()=>!props.editorOnly,onChanged
 :global(.el-dialog.draggable-form-dialog.finance-manager-dialog.has-manager-select > .el-dialog__body){min-height:min(440px,55vh)}
 :global(.finance-manager-dialog .el-dialog__header),:global(.finance-manager-dialog .el-dialog__footer){flex-shrink:0}
 :global(.finance-manager-dialog .el-dialog__footer){border-top:1px solid #dbe3ec;background:#f8fafc}
-.manager-filter-choices{display:flex;flex-direction:column;align-items:flex-start}.manager-filter-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.manager-filter-active{background:#f1f5f9;border-color:#94a3b8}
+.manager-filter-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.manager-filter-active{background:#f1f5f9;border-color:#94a3b8}
 .customer-finance{min-width:0}.finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.finance-search{display:flex;flex-wrap:wrap;gap:8px}.finance-search :deep(.el-form-item){margin:0 8px 12px 0}.finance-search .el-input{width:220px;max-width:100%}.finance-search .finance-keyword{width:220px}.finance-search :deep(.finance-month){width:160px;max-width:100%}.finance-search .el-select{width:180px}.finance-help{color:#64748b;font-size:12px;margin:0 0 12px}.finance-cell{white-space:pre-wrap;overflow-wrap:anywhere}.el-pagination{margin-top:16px;justify-content:flex-end;flex-wrap:wrap}
 :global(.customer-finance-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.customer-finance-dialog .el-dialog__header),:global(.customer-finance-dialog .el-dialog__footer){flex-shrink:0}:global(.customer-finance-dialog .el-dialog__body){flex:1;min-height:0;overflow:auto}:global(.customer-finance-dialog .el-dialog__footer){border-top:1px solid #e2e8f0;background:#f8fafc}
 .finance-pricing-config{padding:14px 16px;border:1px solid var(--el-border-color);border-radius:8px;margin-bottom:16px}.finance-config-grid,.finance-settlement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.finance-config-grid :deep(.el-form-item){margin-bottom:0}.finance-pricing-form :deep(.el-date-editor),.finance-pricing-form :deep(.el-input-number),.finance-pricing-form :deep(.el-select){width:100%;max-width:100%}.finance-reference-item{margin:0 0 12px}.finance-reference-content{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.finance-reference-content>span{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6}.finance-calculation-hint{margin-top:10px}.finance-settlement-section{margin-top:16px;padding-top:14px;border-top:1px solid var(--el-border-color-lighter)}.finance-settlement-section h4{font-size:14px;margin:0 0 12px}.finance-settlement-grid{gap:0 16px}.finance-total-line{display:flex;align-items:center;gap:8px;width:100%;min-width:0}.finance-total-line>*{flex:1;min-width:0}.finance-total-line :deep(.readonly-field){min-width:0}.finance-settlement-grid--fixed{grid-template-columns:repeat(3,minmax(0,1fr))}.finance-sync-actions{margin-top:12px;padding-top:12px;border-top:1px solid var(--el-border-color-lighter);display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}.finance-sync-actions :deep(.el-form-item){margin-bottom:8px}@media(max-width:720px){.finance-config-grid,.finance-settlement-grid,.finance-settlement-grid--fixed{grid-template-columns:minmax(0,1fr)}.finance-pricing-config{padding:12px}.finance-sync-actions{gap:8px}}

@@ -7,7 +7,8 @@ export const formatAssignedTranslators = (items, legacyName = '') => {
       .map((item) => {
         const name = item.translatorName || item.translator_name || ''
         const scope = item.translationScope || item.translation_scope || ''
-        return scope ? `${name}（${scope}）` : name
+        const dispatchOrderNo = item.dispatchOrderNo || item.dispatch_order_no
+        return [scope ? `${name}（${scope}）` : name, dispatchOrderNo].filter(Boolean).join(' · ')
       })
       .filter(Boolean)
       .join('、')

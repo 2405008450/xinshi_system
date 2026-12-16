@@ -5,12 +5,13 @@ from business_time import business_now
 
 import datetime
 import re
+from html import escape, unescape
 from pathlib import Path
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import Integer, and_, case, cast, func, or_
-from sqlalchemy.orm import Session, aliased, joinedload
+from sqlalchemy import Integer, and_, case, cast, false, func, or_
+from sqlalchemy.orm import Session, aliased, joinedload, noload, selectinload
 from field_filtering import blank_condition
 
 from crud import create_translator as create_translator_record, get_user_roles_with_role_names
@@ -37,6 +38,10 @@ from manuscript_models import (
     ManuscriptArrangementFile,
     ManuscriptDeliveryMilestone,
     ManuscriptDispatch,
+    ManuscriptDispatchNumber,
+)
+from manuscript_dispatch_numbers import (
+    check_dispatch_targets, ensure_dispatch_numbers, former_suborder_file_name, former_suborder_languages, numbers_ready,
 )
 from manuscript_schemas import (
     ManuscriptArrangementCreate,
@@ -389,7 +394,7 @@ def _default_body(
     return (
         f"{translator_name}您好：\n\n"
         f"现安排您处理以下稿件：\n"
-        f"订单号：{order_no}\n"
+        f"派稿单号：{order_no}\n"
         f"项目名称：{project_name}\n"
         f"需翻译部分：{scope_text}\n"
         f"预定字数：{word_text}\n"
@@ -398,21 +403,44 @@ def _default_body(
     )
 
 
+def _arrangement_options(with_numbers: bool):
+    """按页加载外派号，兼容尚未初始化编号表的只读环境。"""
+    load_number = selectinload if with_numbers else noload
+    return (
+        joinedload(ManuscriptArrangement.milestones),
+        joinedload(ManuscriptArrangement.selected_files),
+        load_number(ManuscriptArrangement.number_record),
+    )
+
+
+def _number_match(with_numbers: bool, pattern: str):
+    if not with_numbers:
+        return false()
+    return ManuscriptArrangement.number_record.has(
+        keyword_ilike(ManuscriptDispatchNumber.dispatch_order_no, pattern)
+    )
+
+
 def _load_dispatch(
     db: Session,
     dispatch_id: UUID,
+    *,
+    lock: bool = False,
 ) -> Optional[ManuscriptDispatch]:
+    if lock:
+        # 编辑草稿会删除并重建明细。先锁批次，再读取当前明细，避免与确认发号并发。
+        db.query(ManuscriptDispatch.id).filter(
+            ManuscriptDispatch.id == dispatch_id
+        ).with_for_update().first()
     dispatch = (
         db.query(ManuscriptDispatch)
         .options(
-            joinedload(ManuscriptDispatch.arrangements).joinedload(
-                ManuscriptArrangement.milestones
-            ),
-            joinedload(ManuscriptDispatch.arrangements).joinedload(
-                ManuscriptArrangement.selected_files
+            joinedload(ManuscriptDispatch.arrangements).options(
+                *_arrangement_options(numbers_ready(db))
             ),
         )
         .filter(ManuscriptDispatch.id == dispatch_id)
+        .populate_existing()
         .first()
     )
     if dispatch is not None:
@@ -680,9 +708,73 @@ def _strip_internal_mail_html(body_html: Optional[str]) -> Optional[str]:
     return _EMPTY_OPTIONAL_MILESTONE_HTML_BLOCK.sub("", cleaned)
 
 
+_MAIL_LABEL = r"(?P<label>(?:派稿|外派)(?:订单号|单号)|订单号)"
+_MAIL_VALUE = r"(?P<value>RC[0-9]{6,}-TP[0-9]{6}-[0-9]{2,}|TP-(?:20)?[0-9]{6}-[0-9]+(?:\.[0-9]+)*|确认后自动生成|发送时自动补录)"
+_MAIL_ORDER_LINE = re.compile(r"(?m)^[ \t]*" + _MAIL_LABEL + r"[ \t]*[：:][ \t]*" + _MAIL_VALUE + r"[ \t]*\r?$")
+_MAIL_INLINE = r"(?:[ \t]|&nbsp;|\xa0|</?(?:b|i|u|strong|em|span|font)\b[^>\n]*>)*"
+_MAIL_ORDER_HTML = re.compile(
+    r"(?m)(?:^|<(?:p|div|br)\b[^>\n]*>)" + _MAIL_INLINE + _MAIL_LABEL + _MAIL_INLINE
+    + r"[：:]" + _MAIL_INLINE + _MAIL_VALUE + _MAIL_INLINE + r"(?=\r?$|</?(?:p|div|br)\b)",
+    re.IGNORECASE,
+)
+
+
+def _mail_field_html(label: str) -> re.Pattern:
+    return re.compile(
+        r"(?m)(?:^|<(?:p|div|br)\b[^>\n]*>)" + _MAIL_INLINE + label + _MAIL_INLINE
+        + "[：:]" + _MAIL_INLINE + r"(?P<value>[^<\n]+)(?=" + _MAIL_INLINE + r"(?:\r?$|</?(?:p|div|br)\b))",
+        re.IGNORECASE,
+    )
+
+
+_MAIL_PROJECT_HTML = _mail_field_html("项目名称")
+_MAIL_LANGUAGE_HTML = _mail_field_html("(?:语种|翻译方向|语种方向)")
+_LEGACY_MAIL_HEADER = re.compile(r"(?:[^\r\n]{0,120}您好[：:！!，,]?\s*)?(?:现安排您处理以下稿件[：:])?")
+
+
+def _numbered_mail_body(
+    body: str, number: str, *, order_no: Optional[str] = None, html: bool = False,
+    former_order_no: Optional[str] = None,
+) -> str:
+    """仅修改一处派稿字段。旧模板借用的 TP 号须匹配本条派稿快照及模板位置。"""
+    value = escape(number) if html else number
+    candidate = None
+    for match in (_MAIL_ORDER_HTML if html else _MAIL_ORDER_LINE).finditer(body):
+        old = match["value"]
+        if old.upper().startswith("TP-") and old not in (order_no, former_order_no):
+            continue
+        if match["label"] != "订单号":
+            candidate = match
+            break
+        if candidate is None:
+            prefix = body[:match.start()]
+            if html:
+                prefix = re.sub(r"<[^>]*>", " ", prefix).replace("&nbsp;", " ")
+            if _LEGACY_MAIL_HEADER.fullmatch(prefix.strip()):
+                candidate = match
+    if candidate:
+        return body[:candidate.start("value")] + value + body[candidate.end("value"):]
+    # 自定义正文缺少可确认的编号字段时单独补一行，不动客户订单、历史引用、文件名等。
+    return (f"<p>派稿单号：{value}</p>" if html else f"派稿单号：{value}\n") + body
+
+
+def _assign_numbers(
+    db: Session,
+    lines: list[ManuscriptArrangement],
+    actor_id: UUID,
+    assigned_at: Optional[datetime.datetime],
+) -> None:
+    ensure_dispatch_numbers(db, lines, actor_id=actor_id, assigned_at=assigned_at)
+    for line in lines:
+        if line.email_body:
+            line.email_body = _numbered_mail_body(line.email_body, line.dispatch_order_no, order_no=line.order_no_snapshot)
+
+
 def _mail_preview_values(
     db: Session,
     arrangement: ManuscriptArrangement,
+    *,
+    dispatch_languages: Optional[dict[str, str]] = None,
 ) -> dict:
     """生成邮件预览；实际发送前也调用这里，保证预览与投递内容一致。"""
     project, sub_order = _load_entity(
@@ -727,10 +819,34 @@ def _mail_preview_values(
     customer_requirement_special = (
         entity_values["customer_requirement_special"] or ""
     ).strip()
+    dispatch_order_no = getattr(arrangement, "dispatch_order_no", None)
+    previous_no = getattr(getattr(arrangement, "number_record", None), "previous_order_no", None)
+    dispatch_name = former_suborder_file_name(arrangement, project.order_no, previous_no)
+    if dispatch_languages is None:
+        dispatch_languages = former_suborder_languages(db, [
+            (arrangement, project.order_no, previous_no, dispatch_order_no),
+        ])
+    dispatch_language = dispatch_languages.get(dispatch_order_no)
+    saved_html = _strip_internal_mail_html(getattr(arrangement, "email_body_html", None))
+    if saved_html and (dispatch_name or dispatch_language):
+        # 历史富文本优先于纯文本模板。只替换独立字段中的母单值，保留自定义正文和已投递的原件。
+        for pattern, original, replacement in (
+            (_MAIL_PROJECT_HTML, (project.project_name, project.source_file_name), dispatch_name),
+            (_MAIL_LANGUAGE_HTML, (entity_values["language_pair"], "待确认"), dispatch_language),
+        ):
+            field = pattern.search(saved_html)
+            if replacement and field and unescape(field["value"]).strip() in original:
+                saved_html = saved_html[:field.start("value")] + escape(replacement) + saved_html[field.end("value"):]
+    if saved_html and dispatch_order_no:
+        # 仅在预览副本识别原派稿的子单号，已投递的邮件正文保持原样。
+        saved_html = _numbered_mail_body(
+            saved_html, dispatch_order_no, order_no=arrangement.order_no_snapshot, html=True,
+            former_order_no=previous_no if dispatch_name else None,
+        )
     detail_lines = [
-        f"订单号：{entity_values['order_no']}",
-        f"项目名称：{entity_values['project_name']}",
-        f"语种：{entity_values['language_pair'] or '待确认'}",
+        f"派稿单号：{dispatch_order_no or '发送时自动补录'}",
+        f"项目名称：{dispatch_name or entity_values['project_name']}",
+        f"语种：{dispatch_language or entity_values['language_pair'] or '待确认'}",
         f"需翻译部分：{scope_text}",
         f"预定译员结算字数：{word_text}",
         *(
@@ -749,9 +865,11 @@ def _mail_preview_values(
     )
     return {
         "arrangement_id": arrangement.id,
+        "dispatch_order_no": dispatch_order_no,
         "recipient_email": _preferred_email(translator),
         "subject": _default_subject(translator.translator_name),
         "body": body,
+        "body_html": saved_html,
         "dispatch_path": dispatch_path or None,
         "reference_file_path_one": reference_path or None,
     }
@@ -818,8 +936,7 @@ def get_arrangement_mail_preview(
         raise ValueError("已取消的译员明细不能生成邮件预览")
     preview = _mail_preview_values(db, arrangement)
     images = bound_images(db, "manuscript_arrangement", arrangement.id)
-    saved_html = _strip_internal_mail_html(arrangement.email_body_html)
-    preview["body_html"] = previewable_body_html(saved_html) or plain_text_to_html(preview["body"])
+    preview["body_html"] = previewable_body_html(preview["body_html"]) or plain_text_to_html(preview["body"])
     preview["inline_images"] = [serialize_inline_image(item) for item in images]
     return preview
 
@@ -911,7 +1028,7 @@ def _create_arrangement_line(
     )
     email_body = (assignment.email_body or "").strip() or _default_body(
         translator.translator_name,
-        entity_values["order_no"],
+        "确认后自动生成",
         entity_values["project_name"],
         final_delivery_at,
         translation_scope=assignment.translation_scope,
@@ -1058,9 +1175,15 @@ def _get_active_manuscript_projects(
 
     if keyword:
         pattern = f"%{keyword.strip()}%"
+        with_numbers = numbers_ready(db)
         query = query.filter(
             keyword_or(lambda _search_part: or_(
                 keyword_ilike(TranslationProject.order_no, _search_part),
+                db.query(ManuscriptArrangement.id).filter(
+                    ManuscriptArrangement.translation_project_id == TranslationProject.id,
+                    ManuscriptArrangement.sub_order_id.is_not_distinct_from(WorkflowInstance.sub_order_id),
+                    _number_match(with_numbers, _search_part),
+                ).exists(),
                 keyword_ilike(TranslationProject.project_name, _search_part),
                 keyword_ilike(TranslationProject.source_file_name, _search_part),
                 keyword_ilike(TranslationSubOrder.sub_order_no, _search_part),
@@ -1456,14 +1579,12 @@ def _dispatch_list_query(
     status: Optional[str] = None,
     field_filters: Optional[dict] = None,
 ) -> list[ManuscriptDispatch]:
+    with_numbers = numbers_ready(db)
     query = (
         db.query(ManuscriptDispatch)
         .options(
-            joinedload(ManuscriptDispatch.arrangements).joinedload(
-                ManuscriptArrangement.milestones
-            ),
-            joinedload(ManuscriptDispatch.arrangements).joinedload(
-                ManuscriptArrangement.selected_files
+            joinedload(ManuscriptDispatch.arrangements).options(
+                *_arrangement_options(with_numbers)
             ),
         )
         .join(
@@ -1492,6 +1613,7 @@ def _dispatch_list_query(
                 keyword_or(lambda _search_part: or_(
                     keyword_ilike(ManuscriptArrangement.translator_name_snapshot, _search_part),
                     keyword_ilike(ManuscriptArrangement.recipient_email, _search_part),
+                    _number_match(with_numbers, _search_part),
                 ), pattern)
             )
         )
@@ -1504,6 +1626,19 @@ def _dispatch_list_query(
         )
     field_filters = field_filters or {}
     for field, descriptor in field_filters.items():
+        if field == "dispatch_order_no":
+            if descriptor.get("op") == "is_empty":
+                if with_numbers:
+                    query = query.filter(~ManuscriptDispatch.arrangements.any(
+                        ManuscriptArrangement.number_record.has()
+                    ))
+            else:
+                value = str(descriptor.get("value") or "").strip()
+                if value:
+                    query = query.filter(ManuscriptDispatch.arrangements.any(
+                        _number_match(with_numbers, f"%{value}%")
+                    ))
+            continue
         if descriptor.get("op") == "is_empty":
             if field in {"translator_name", "delivery_status", "completion_status", "completion_remarks"}:
                 columns = {"translator_name": ManuscriptArrangement.translator_name_snapshot,
@@ -1646,12 +1781,10 @@ def list_arrangements(
     keyword: Optional[str] = None,
     status: Optional[str] = None,
 ) -> list[ManuscriptArrangement]:
+    with_numbers = numbers_ready(db)
     query = (
         db.query(ManuscriptArrangement)
-        .options(
-            joinedload(ManuscriptArrangement.milestones),
-            joinedload(ManuscriptArrangement.selected_files),
-        )
+        .options(*_arrangement_options(with_numbers))
         .join(
             TranslationProject,
             ManuscriptArrangement.translation_project_id == TranslationProject.id,
@@ -1674,6 +1807,7 @@ def list_arrangements(
         query = query.filter(
             keyword_or(lambda _search_part: or_(
                 keyword_ilike(ManuscriptArrangement.order_no_snapshot, _search_part),
+                _number_match(with_numbers, _search_part),
                 keyword_ilike(ManuscriptArrangement.project_name_snapshot, _search_part),
                 keyword_ilike(ManuscriptArrangement.translator_name_snapshot, _search_part),
                 keyword_ilike(ManuscriptArrangement.recipient_email, _search_part),
@@ -1693,14 +1827,23 @@ def list_arrangements(
 def get_arrangement(
     db: Session,
     arrangement_id: UUID,
+    *,
+    lock: bool = False,
 ) -> Optional[ManuscriptArrangement]:
+    if lock:
+        # 两个发送窗口可能同时打开。锁批次后刷新明细，后到请求直接读取已发送结果。
+        db.query(ManuscriptDispatch.id).filter(
+            ManuscriptDispatch.id == db.query(ManuscriptArrangement.dispatch_id)
+            .filter(ManuscriptArrangement.id == arrangement_id).scalar_subquery()
+        ).with_for_update().first()
+        db.query(ManuscriptArrangement.id).filter(
+            ManuscriptArrangement.id == arrangement_id
+        ).with_for_update().first()
     arrangement = (
         db.query(ManuscriptArrangement)
-        .options(
-            joinedload(ManuscriptArrangement.milestones),
-            joinedload(ManuscriptArrangement.selected_files),
-        )
+        .options(*_arrangement_options(numbers_ready(db)))
         .filter(ManuscriptArrangement.id == arrangement_id)
+        .populate_existing()
         .first()
     )
     if arrangement is not None:
@@ -1722,6 +1865,8 @@ def create_dispatch(
     )
     _ensure_can_manage_manuscript(db, project, sub_order, current_user)
     _ensure_dispatch_granularity(db, project, sub_order)
+    check_dispatch_targets(db, project.id, payload.sub_order_id,
+                           [item.translator_id for item in payload.arrangements])
     _sync_entity_file_name(payload, project, sub_order)
     values = _entity_values(
         project,
@@ -1768,7 +1913,7 @@ def update_dispatch(
     payload: ManuscriptDispatchUpdate,
     current_user: AppUser,
 ) -> Optional[ManuscriptDispatch]:
-    dispatch = _load_dispatch(db, dispatch_id)
+    dispatch = _load_dispatch(db, dispatch_id, lock=True)
     if not dispatch:
         return None
     if dispatch.status != "draft":
@@ -1793,6 +1938,8 @@ def update_dispatch(
     )
     _ensure_can_manage_manuscript(db, project, sub_order, current_user)
     _ensure_dispatch_granularity(db, project, sub_order)
+    check_dispatch_targets(db, project.id, payload.sub_order_id,
+                           [item.translator_id for item in payload.arrangements])
     _sync_entity_file_name(payload, project, sub_order)
     values = _entity_values(
         project,
@@ -1805,7 +1952,7 @@ def update_dispatch(
     dispatch.order_no_snapshot = values["order_no"]
     dispatch.project_name_snapshot = values["project_name"]
     dispatch.remarks = payload.remarks
-    dispatch.updated_at = datetime.datetime.now()
+    dispatch.updated_at = business_now()
     dispatch.arrangements.clear()
     db.flush()
     for assignment in payload.arrangements:
@@ -1840,7 +1987,7 @@ def _sync_dispatch_status(dispatch: ManuscriptDispatch) -> None:
         dispatch.status = "ready"
     else:
         dispatch.status = "draft"
-    dispatch.updated_at = datetime.datetime.now()
+    dispatch.updated_at = business_now()
 
 
 def _set_order_status(
@@ -1849,7 +1996,7 @@ def _set_order_status(
     target_status: str,
 ) -> None:
     """在当前事务内直接更新母项目或对应子订单的业务状态。"""
-    now = datetime.datetime.now()
+    now = business_now()
     if sub_order:
         sub_order.status = target_status
         sub_order.updated_at = now
@@ -1936,7 +2083,7 @@ def confirm_dispatch(
     dispatch_id: UUID,
     current_user: AppUser,
 ) -> Optional[ManuscriptDispatch]:
-    dispatch = _load_dispatch(db, dispatch_id)
+    dispatch = _load_dispatch(db, dispatch_id, lock=True)
     if not dispatch:
         return None
     if dispatch.status != "draft":
@@ -1952,6 +2099,8 @@ def confirm_dispatch(
     )
     _ensure_can_manage_manuscript(db, project, sub_order, current_user)
     _ensure_dispatch_granularity(db, project, sub_order)
+    check_dispatch_targets(db, project.id, dispatch.sub_order_id,
+                           [item.translator_id for item in dispatch.arrangements], lock=True)
     if sub_order is not None:
         matrix = entity_matrix_values(db, "suborder", sub_order.id)
         if not any(
@@ -1960,7 +2109,7 @@ def confirm_dispatch(
             for value in values.values()
         ):
             raise ValueError("请先填写子订单独立工作量统计，再确认稿件安排")
-    now = datetime.datetime.now()
+    now = business_now()
     for arrangement in dispatch.arrangements:
         _validate_stored_arrangement_required_fields(arrangement)
         _validate_selected_file_snapshots(
@@ -1993,6 +2142,7 @@ def confirm_dispatch(
     dispatch.status = "ready"
     dispatch.confirmed_at = now
     dispatch.updated_at = now
+    _assign_numbers(db, dispatch.arrangements, current_user.id, now)
     project.major_project_manager_confirmation = current_user.username
     dispatch.previous_order_status = _get_previous_order_status(
         db,
@@ -2016,7 +2166,7 @@ def cancel_dispatch(
     dispatch_id: UUID,
     current_user: AppUser,
 ) -> Optional[ManuscriptDispatch]:
-    dispatch = _load_dispatch(db, dispatch_id)
+    dispatch = _load_dispatch(db, dispatch_id, lock=True)
     if not dispatch:
         return None
     if any(item.sent_at is not None for item in dispatch.arrangements):
@@ -2029,7 +2179,7 @@ def cancel_dispatch(
     )
     _ensure_can_manage_manuscript(db, project, sub_order, current_user)
     was_confirmed = dispatch.confirmed_at is not None
-    now = datetime.datetime.now()
+    now = business_now()
     for arrangement in dispatch.arrangements:
         arrangement.status = "cancelled"
         arrangement.updated_at = now
@@ -2120,6 +2270,7 @@ def reassign_arrangement(
     )
     if active_duplicate:
         raise ValueError("该译员已在当前批次的有效安排中")
+    check_dispatch_targets(db, project.id, source.sub_order_id, [new_translator_id], lock=True)
 
     replacement_input = payload.replacement.model_copy(
         update={
@@ -2144,7 +2295,7 @@ def reassign_arrangement(
         current_user,
         values,
     )
-    now = datetime.datetime.now()
+    now = business_now()
     replacement.status = "ready"
     replacement.reassigned_from_arrangement_id = source.id
     replacement.reassignment_reason = payload.reason
@@ -2158,6 +2309,7 @@ def reassign_arrangement(
     dispatch.arrangements.append(replacement)
     dispatch.updated_at = now
     db.flush()
+    _assign_numbers(db, [replacement], current_user.id, now)
     replace_arrangement_values(
         db,
         replacement.id,
@@ -2242,8 +2394,10 @@ def send_arrangement(
     body_html: Optional[str] = None,
     inline_images: Optional[list] = None,
     append_inline_html: Optional[str] = None,
+    *,
+    dispatch_languages: Optional[dict[str, str]] = None,
 ) -> Optional[ManuscriptArrangement]:
-    arrangement = get_arrangement(db, arrangement_id)
+    arrangement = get_arrangement(db, arrangement_id, lock=True)
     if not arrangement:
         return None
     project, sub_order = _load_entity(
@@ -2257,6 +2411,8 @@ def send_arrangement(
         return arrangement
     if arrangement.status not in {"ready", "failed"}:
         raise ValueError("只有已确认安排或发送失败的稿件才能执行发送")
+    check_dispatch_targets(db, project.id, arrangement.sub_order_id, [arrangement.translator_id],
+                           current_line=arrangement.id)
 
     translator = (
         db.query(Translator)
@@ -2271,7 +2427,13 @@ def send_arrangement(
     if not translator_has_capability(db, arrangement.translator_id, "written_translation"):
         raise ValueError("该人员已不具备有效的笔译能力")
 
-    preview = _mail_preview_values(db, arrangement)
+    if not arrangement.dispatch_order_no:
+        # 未补录的旧单按原项目日期发号，另外保留实际安排时间。
+        _assign_numbers(db, [arrangement], current_user.id, None)
+    number = arrangement.dispatch_order_no
+    if not number:
+        raise ValueError("缺少派稿订单号，无法发送")
+    preview = _mail_preview_values(db, arrangement, dispatch_languages=dispatch_languages)
     if not preview["dispatch_path"]:
         raise ValueError("请先在项目详情中填写派稿文路径，再发送稿件")
     if not preview["recipient_email"]:
@@ -2282,8 +2444,9 @@ def send_arrangement(
     arrangement.recipient_email = preview["recipient_email"]
     arrangement.manuscript_source_path = preview["dispatch_path"]
     arrangement.email_subject = (subject_override or "").strip() or preview["subject"]
-    arrangement.email_body = _strip_internal_mail_text(
-        (body_override or "").strip() or preview["body"]
+    arrangement.email_body = _numbered_mail_body(
+        _strip_internal_mail_text((body_override or "").strip() or preview["body"]), number,
+        order_no=arrangement.order_no_snapshot,
     )
     selected_images = list(inline_images or [])
     if not selected_images and arrangement.status == "failed":
@@ -2296,14 +2459,17 @@ def send_arrangement(
     elif body_override is not None:
         arrangement.email_body_html = plain_text_to_html(arrangement.email_body)
     else:
-        arrangement.email_body_html = arrangement.email_body_html or plain_text_to_html(arrangement.email_body)
-    arrangement.email_body_html = _strip_internal_mail_html(arrangement.email_body_html)
+        arrangement.email_body_html = preview["body_html"] or plain_text_to_html(arrangement.email_body)
+    arrangement.email_body_html = _numbered_mail_body(
+        _strip_internal_mail_html(arrangement.email_body_html) or "", number,
+        order_no=arrangement.order_no_snapshot, html=True,
+    )
     bind_images(db, selected_images, "manuscript_arrangement", arrangement.id)
 
     path_archive = build_manuscript_path_archive(
         preview["dispatch_path"],
         preview["reference_file_path_one"],
-        filename_stem=project.order_no or project.project_name,
+        filename_stem=number,
         selected_dispatch_files=(
             [item.relative_path for item in arrangement.selected_files]
             if arrangement.file_selection_mode == "selected"
@@ -2315,7 +2481,7 @@ def send_arrangement(
         mail_attachments.insert(0, attachment)
     validate_manuscript_mail_size(mail_attachments, selected_images)
 
-    now = datetime.datetime.now()
+    now = business_now()
     arrangement.send_attempted_at = now
     arrangement.send_error = None
     arrangement.updated_at = now
@@ -2383,6 +2549,25 @@ def send_dispatch(
     if dispatch.status not in {"ready", "partially_sent"}:
         raise ValueError("只有已确认或部分发送的批次可以批量发送")
 
+    # 批量编辑以其中一封预览为样例。不要将样例中的派稿号发给其他资源。
+    batch_numbers = {
+        line.id: line.dispatch_order_no for line in dispatch.arrangements if line.dispatch_order_no
+    }
+    sample_numbers = sorted(set(batch_numbers.values()), key=len, reverse=True)
+    dispatch_languages = former_suborder_languages(db, (
+        (line, project.order_no, line.number_record.previous_order_no, batch_numbers[line.id])
+        for line in dispatch.arrangements if line.id in batch_numbers
+    ))
+
+    def personalized_subject(value: Optional[str], line_id: UUID) -> Optional[str]:
+        if not value or not sample_numbers:
+            return value
+        number = batch_numbers.get(line_id, "发送时自动补录")
+        return re.sub(
+            r"(?<![\w.-])(?:" + "|".join(map(re.escape, sample_numbers)) + r")(?![\w.-])",
+            lambda _: number, value, count=1,
+        )
+
     sent_count = 0
     failed_count = 0
     skipped_count = 0
@@ -2396,13 +2581,15 @@ def send_dispatch(
                 arrangement.id,
                 current_user,
                 attachment=attachment,
-                subject_override=subject_override,
-                body_override=body_override,
+                subject_override=personalized_subject(subject_override, arrangement.id),
+                body_override=body_override,  # 由 send_arrangement 仅替换本封的派稿字段。
                 inline_images=inline_images,
                 append_inline_html=append_inline_html,
+                dispatch_languages=dispatch_languages,
             )
             sent_count += 1
         except Exception:
+            db.rollback()
             failed_count += 1
     refreshed = _load_dispatch_for_actor(db, dispatch_id, current_user)
     return refreshed, sent_count, failed_count, skipped_count

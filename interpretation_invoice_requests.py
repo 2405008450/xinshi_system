@@ -252,7 +252,7 @@ def send(target:UUID,data:Send,db=Depends(get_db),user=Depends(get_current_user)
             finance_row=sources.record(db,project.id)
             client_id,sub_id=subject_scope(db,MODULE.get(),project,finance_row.payload if finance_row else {})
             if (client_id,sub_id) not in synced:
-                synchronize(db,user,client_id,item.get('issuer',{}).get('subject_key',data.subject_key),sub_id);synced.add((client_id,sub_id))
+                synchronize(db,user,client_id,item.get('issuer',{}).get('subject_key',data.subject_key),sub_id,source='invoice');synced.add((client_id,sub_id))
     from invoice_settlement_units import record_issue_request
     record_issue_request(db,user,snapshot['projects'],snapshot,request['id'],MODULE.get())
     notices=[notice(uid,request,f"{label(request)}开票需求 · {snapshot['projects'][0]['order_no']}",'invoice_request') for uid in request['recipients']]

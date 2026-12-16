@@ -2,7 +2,7 @@
   <el-popover ref="participantsPopover" :append-to="participantsPopoverTarget" title="会话成员" :z-index="zIndex" @show="show" trigger="click" placement="bottom-end" :width="420" :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { altAxis: true, tether: false, padding: 16 } }] }" popper-class="annotation-members-popover annotation-participants-popover">
     <template #reference><slot name="reference" /></template>
     <div v-loading="loading" class="participants-content">
-      <div class="participants-section__heading"><span>已加入 · {{ members.length }} 人</span><el-button v-if="members.length > 6" link size="small" @click="membersExpanded = !membersExpanded">{{ membersExpanded ? '收起' : '展开全部' }}</el-button></div>
+      <div class="participants-section__heading"><SectionToggleTitle v-if="members.length > 6" :expanded="membersExpanded" @toggle="membersExpanded=!membersExpanded">已加入 · {{ members.length }} 人</SectionToggleTitle><span v-else>已加入 · {{ members.length }} 人</span></div>
       <div class="participants-members">
         <el-button v-for="member in visibleMembers" :key="member.id" text size="small" :disabled="String(member.id) === String(currentUserId)" :title="member.name" @click="$emit('member-click', member)">{{ member.name }}<small v-if="String(member.id) === String(currentUserId)">我</small></el-button>
       </div>
@@ -14,8 +14,8 @@
         <div v-loading="directoryLoading" class="participants-groups" aria-label="按部门选择成员">
           <section v-for="group in groups" :key="group.name" class="participants-department">
             <div class="participants-department__heading">
-              <el-checkbox :model-value="groupSelected(group) === group.people.length" :indeterminate="groupSelected(group) > 0 && groupSelected(group) < group.people.length" :disabled="loading || inviting" :aria-label="`选择${group.name}全部人员`" @update:model-value="select(group.people, $event)">{{ group.name }}<span class="participants-hint">{{ group.people.length }} 人</span></el-checkbox>
-              <el-button link size="small" :aria-label="`${isExpanded(group.name) ? '收起' : '展开'}${group.name}人员`" @click="toggleExpanded(group.name)">{{ isExpanded(group.name) ? '收起' : '展开' }}</el-button>
+              <el-checkbox :model-value="groupSelected(group) === group.people.length" :indeterminate="groupSelected(group) > 0 && groupSelected(group) < group.people.length" :disabled="loading || inviting" :aria-label="`选择${group.name}全部人员`" @update:model-value="select(group.people, $event)" />
+              <SectionToggleTitle :expanded="isExpanded(group.name)" @toggle="toggleExpanded(group.name)">{{ group.name }}<span class="participants-hint">{{ group.people.length }} 人</span></SectionToggleTitle>
             </div>
             <div v-if="isExpanded(group.name)" class="participants-department__people">
               <el-checkbox v-for="person in group.people" :key="person.id" :model-value="selectedIds.has(String(person.id))" :disabled="loading || inviting" :title="person.name" @update:model-value="select([person], $event)">{{ person.name }}</el-checkbox>
@@ -32,6 +32,7 @@
   </el-popover>
 </template>
 <script setup>
+import SectionToggleTitle from '@/components/common/SectionToggleTitle.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import api from '@/api/index'
 import { participantGroups, toggleParticipantSelection } from '@/utils/chatParticipantGroups'

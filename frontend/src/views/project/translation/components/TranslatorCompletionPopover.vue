@@ -1,5 +1,5 @@
 <template>
-  <div class="translator-return-cell">
+  <div class="translator-return-cell" :class="{ 'translator-return-cell--paired': paired }">
     <el-popover title="译员回稿及结算信息"
       v-model:visible="visible"
       trigger="click"
@@ -24,8 +24,9 @@
             :class="{ 'is-expanded': deadlinesExpanded }"
           >
             <div v-for="item in visibleDeadlineItems" :key="item.arrangementId" class="translator-return-deadline">
-              <span class="translator-return-deadline__name">{{ item.translatorName }}</span>
-              <DeadlineHintCell :deadline="item.returnTime" :status="status" mode="translator" />
+              <span v-if="showNames" class="translator-return-deadline__name">{{ item.translatorName }}</span>
+              <DeadlineHintCell v-if="item.returnTime" :deadline="item.returnTime" :status="status" mode="translator" />
+              <span v-else>-</span>
             </div>
           </div>
           <span v-else>-</span>
@@ -42,6 +43,7 @@
           <div v-for="item in draft" :key="item.arrangementId" class="translator-completion-row">
             <div class="translator-completion-row__meta">
               <strong>{{ item.translatorName }}</strong>
+              <span v-if="item.dispatchOrderNo">派稿单号 {{ item.dispatchOrderNo }}</span>
               <span>当前回稿时间：{{ formatDateTime(item.returnTime) }}</span>
             </div>
             <div class="translator-completion-row__fields">
@@ -122,13 +124,13 @@
       </AppForm>
     </el-popover>
     <button
-      v-if="deadlineItems.length > DEADLINE_PREVIEW_COUNT"
+      v-if="deadlineItems.length > TRANSLATOR_PREVIEW_COUNT"
       type="button"
       class="translator-return-toggle"
       :aria-expanded="deadlinesExpanded"
       @click.stop="deadlinesExpanded = !deadlinesExpanded"
     >
-      {{ deadlinesExpanded ? `收起（共 ${deadlineItems.length} 位）` : `展开其余 ${deadlineItems.length - DEADLINE_PREVIEW_COUNT} 位` }}
+      {{ deadlinesExpanded ? `收起（共 ${deadlineItems.length} 笔）` : `展开其余 ${deadlineItems.length - TRANSLATOR_PREVIEW_COUNT} 笔` }}
       <el-icon><ArrowUp v-if="deadlinesExpanded" /><ArrowDown v-else /></el-icon>
     </button>
   </div>
@@ -147,10 +149,13 @@ import {
   buildTranslatorAssignmentDetailUpdates,
   formatTranslatorPrice,
   normalizeTranslatorAssignmentDetails,
+  TRANSLATOR_PREVIEW_COUNT,
 } from '@/utils/translatorAssignmentDetails'
 
 const props = defineProps({
   translators: { type: Array, default: () => [] },
+  showNames: Boolean,
+  paired: Boolean,
   status: { type: String, default: '' },
   editable: { type: Boolean, default: false },
   save: { type: Function, default: null },
@@ -164,14 +169,16 @@ const saving = ref(false)
 const draft = ref([])
 const loadedTranslators = ref(null), detailLoading = ref(false), detailFailed = ref(false)
 let loadSequence = 0
-const DEADLINE_PREVIEW_COUNT = 2
-const deadlinesExpanded = ref(false)
+const deadlinesExpanded = defineModel('expanded', { type: Boolean, default: false })
 
 const normalizedTranslators = computed(() => normalizeTranslatorAssignmentDetails(loadedTranslators.value || props.translators))
 
-const deadlineItems = computed(() => normalizedTranslators.value.filter((item) => item.returnTime))
+// 与姓名列逐行对应，尚未登记时间的派稿也占一行。
+const deadlineItems = computed(() => props.paired
+  ? normalizedTranslators.value
+  : normalizedTranslators.value.filter((item) => item.returnTime))
 const visibleDeadlineItems = computed(() => (
-  deadlinesExpanded.value ? deadlineItems.value : deadlineItems.value.slice(0, DEADLINE_PREVIEW_COUNT)
+  deadlinesExpanded.value ? deadlineItems.value : deadlineItems.value.slice(0, TRANSLATOR_PREVIEW_COUNT)
 ))
 // 切换项目数据后恢复收起状态，避免分页时沿用上一条记录的展开状态。
 watch(
@@ -248,7 +255,10 @@ const handleSave = async () => {
 .translator-return-toggle { display: inline-flex; align-items: center; align-self: flex-start; gap: 4px; padding: 2px 0; border: 0; background: transparent; color: var(--el-color-primary); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; }
 .translator-return-toggle:hover { text-decoration: underline; }
 .translator-return-toggle:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; border-radius: 2px; }
-.translator-return-deadline { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 5px; }
+.translator-return-deadline { display: flex; align-items: start; gap: 5px; }
+.translator-return-cell--paired .translator-return-deadlines.is-expanded { max-height: none; }
+.translator-return-cell--paired .translator-return-deadline { height: 22px; align-items: center; }
+.translator-return-cell--paired .deadline-cell { flex-direction: row; align-items: center; padding: 0; }
 .translator-return-deadline__name { max-width: 72px; overflow: hidden; padding-top: 2px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .translator-completion-panel__header { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .translator-completion-panel__header span { color: var(--el-text-color-secondary); font-size: 12px; }
@@ -256,7 +266,7 @@ const handleSave = async () => {
 .translator-completion-row { display: grid; grid-template-columns: minmax(140px, 190px) minmax(0, 1fr); align-items: start; gap: 12px; }
 .translator-completion-row__meta { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .translator-completion-row__meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.translator-completion-row__meta span { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
+.translator-completion-row__meta span { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .translator-completion-row__fields { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
 .translator-completion-row__prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .translator-completion-field { display: flex; min-width: 0; flex-direction: column; gap: 5px; }

@@ -110,6 +110,8 @@ def filter_units(units, raw_filters='{}', sort=''):
         filters=json.loads(raw_filters or '{}')
         if not isinstance(filters,dict) or len(filters)>20:raise ValueError()
     except (ValueError,TypeError):raise HTTPException(422,'查账字段筛选格式无效')
+    if not filters and not sort:
+        return units
     def money(value):return ' / '.join(f'{code} {amount}' for code,amount in sorted((value or {}).items()))
     def fields(unit):
         projects=unit.get('audit_projects',[])
@@ -120,8 +122,8 @@ def filter_units(units, raw_filters='{}', sort=''):
             amount=' '.join(money(unit.get(key)) for key in ('ledger_amounts','totals_excl_tax','totals_incl_tax')),
             paymentStatus=unit.get('ledger_payment_label') or unit.get('payment_status',''),
             received=money(unit.get('ledger_received_totals')),difference=money(unit.get('ledger_payment_difference')),
-            manager=' '.join(name for row in projects for name in row.get('client_primary_manager_names',[])),
-            period=' '.join((row.get('second_billing_period') or row.get('first_billing_period') or {}).get('month','') for row in projects),
+            manager=' '.join(name for row in projects for name in (row.get('client_primary_manager_names') or []) if name),
+            period=' '.join((row.get('second_billing_period') or row.get('first_billing_period') or {}).get('month') or '' for row in projects),
             filled='工作量：'+('已填' if all(row['word_count_filled'] for row in projects) else '未填')+' 单价：'+('已填' if all(row['unit_price_filled'] for row in projects) else '未填'),
             rebate=str(unit.get('ledger_rebate') or ''),notes=' '.join(str(row.get('explanation') or '')+' '+str(row.get('customer_explanation') or '') for row in unit.get('ledger_notes',[])),
             invoice=unit.get('invoice_status',''),profit='待开发')

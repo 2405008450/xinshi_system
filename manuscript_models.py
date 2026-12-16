@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -264,6 +265,15 @@ class ManuscriptArrangement(Base):
         "ManuscriptDispatch",
         back_populates="arrangements",
     )
+    # 编号记录独立于可删除的稿件明细。读取派稿信息时按需批量加载，禁止逐行查询。
+    number_record: Mapped[Optional["ManuscriptDispatchNumber"]] = relationship(
+        "ManuscriptDispatchNumber", uselist=False, viewonly=True
+    )
+
+    @property
+    def dispatch_order_no(self) -> Optional[str]:
+        return self.number_record.dispatch_order_no if self.number_record else None
+
     milestones: Mapped[list["ManuscriptDeliveryMilestone"]] = relationship(
         "ManuscriptDeliveryMilestone",
         back_populates="arrangement",
@@ -276,6 +286,47 @@ class ManuscriptArrangement(Base):
         cascade="all, delete-orphan",
         order_by="ManuscriptArrangementFile.relative_path",
     )
+
+
+class ManuscriptDispatchNumber(Base):
+    """每条已确认派稿一条永久编号凭据，兼作历史改号记录。"""
+
+    __tablename__ = "manuscript_dispatch_number"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["arrangement_id"], ["manuscript_arrangement.id"],
+            ondelete="SET NULL", name="fk_manuscript_number_arrangement",
+        ),
+        UniqueConstraint("arrangement_id", name="uq_manuscript_number_active_line"),
+        UniqueConstraint("dispatch_order_no", name="uq_manuscript_number_value"),
+        UniqueConstraint("resource_code", "project_day", "sequence_no",
+                         name="uq_manuscript_number_resource_day_seq"),
+        CheckConstraint("arrangement_id IS NULL OR arrangement_id = original_arrangement_id",
+                        name="ck_manuscript_number_line"),
+        CheckConstraint("sequence_no > 0", name="ck_manuscript_number_seq"),
+        CheckConstraint("reason IN ('confirm', 'reassign', 'backfill')",
+                        name="ck_manuscript_number_reason"),
+        Index("ix_manuscript_number_project", "translation_project_id", "sub_order_id"),
+        Index("ix_manuscript_number_previous", "previous_order_no"),
+    )
+
+    # 外键可随原业务删除置空，快照永久保留，防止已使用的编号被重新分配。
+    original_arrangement_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    arrangement_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    dispatch_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    translation_project_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    sub_order_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    translator_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    resource_code: Mapped[str] = mapped_column(String(50))
+    project_day: Mapped[datetime.date] = mapped_column(Date)
+    sequence_no: Mapped[int] = mapped_column(Integer)
+    previous_order_no: Mapped[str] = mapped_column(String(80))
+    dispatch_order_no: Mapped[str] = mapped_column(String(80))
+    reason: Mapped[str] = mapped_column(String(20))
+    assigned_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    recorded_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    actor_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    migration_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
 
 class ManuscriptArrangementFile(Base):

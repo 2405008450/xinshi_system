@@ -10,6 +10,9 @@ from tests.test_chat_participant_access import environment
 from business_mail_service import build_preview as real_mail_preview
 
 
+OLD_CUSTOMER_NOTE = '补充说明：老客户（口译项目第1次，标注项目第1次，招聘项目第1次）'
+
+
 @pytest.fixture
 def delivery(environment,monkeypatch):
     import project_delivery as service
@@ -148,7 +151,7 @@ def test_interpretation_chat_uses_saved_remarks_near_top_without_contact(deliver
     service.send(db, users[0], 'interpretation', project.id, uuid4())
     content = db.query(DiscussionMessage).one().content
     body = content.split('\n\n', 1)[1]
-    assert body.splitlines()[0] == '补充说明：会话中的重点补充说明'
+    assert body.splitlines()[:2] == [OLD_CUSTOMER_NOTE, '会话中的重点补充说明']
     for label in ['项目类型','订单号','项目名称','客户简称','口译类型']:
         assert not any(line.startswith(label+'：') for line in body.splitlines())
     assert content.count('会话中的重点补充说明') == 1
@@ -247,7 +250,8 @@ def test_mail_link_only_after_smtp_success_full_body_and_idempotent_retry(delive
     from models import ChatProjectMessage
     message_type = ChatProjectMessage if module == 'annotation' else DiscussionMessage
     assert db.query(message_type).count()==1
-    assert db.query(message_type).one().content=='项目邮件\n\n'+body+'\n\n【登记时自动发送】'
+    assert db.query(message_type).one().content == '项目邮件\n\n' + OLD_CUSTOMER_NOTE + '\n\n' + body + '\n\n【登记时自动发送】'
+    assert db.get(BusinessMail, mail.id).body == body
     assert db.get(service.ProjectMailChatIntent,mail.id).error is None
 
 

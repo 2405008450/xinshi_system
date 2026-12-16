@@ -197,7 +197,7 @@
                         @cancel="cancelEditMessage"
                       />
                       <template v-else>
-                      <div><div v-if="textOnly" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
+                      <div><div v-if="textOnly || (chatStickerFor(item.message.content) && !richTextHasImages(item.message.contentJson))" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
                         <ScreenshotText v-else-if="screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" :text="item.message.content" :chat-message-id="item.message.id" /><RichTextContent v-else :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" /></div>
                         <span v-if="item.message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(item.message.editedAt)}`">已编辑</span>
                       </template>
@@ -331,7 +331,7 @@
               />
               <template v-else>
                 <div
-                  v-if="textOnly"
+                  v-if="textOnly || (chatStickerFor(message.content) && !richTextHasImages(message.contentJson))"
                   class="chat-message-card__content"
                 ><ChatFormattedText :message="message" /></div>
                 <ScreenshotText v-else-if="screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" :text="message.content" :chat-message-id="message.id" /><RichTextContent v-else :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
@@ -406,6 +406,7 @@
           <div class="chat-composer__header">
             <span>发送消息</span>
             <div class="chat-composer__mention-wrap">
+              <ChatEmojiPicker :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
               <el-select
                 v-model="composer.mentionedUserIds"
                 @visible-change="handleMentionVisible"
@@ -422,7 +423,7 @@
                 class="chat-composer__mention"
               >
                 <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="user.id!=='__all__'" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
               </el-select>
               <span class="chat-composer__mention-count">{{ composer.mentionedUserIds.length }}/20</span>
             </div>
@@ -485,6 +486,7 @@
           </div>
           <div class="chat-composer__tools">
             <el-button text size="small" aria-label="提及用户" title="提及用户" :disabled="sending" @click="ensureUsersLoaded(); mentionPopoverVisible = true">@</el-button>
+            <ChatEmojiPicker :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
             <ChatImageAttachments :items="[]" :disabled="sending" tools-only @add="addComposerImages" />
             <el-button v-if="!textOnly" text size="small" :class="{ 'is-active': richFormatToolbarVisible }" aria-label="富文本格式工具栏" title="展开或收起富文本格式工具栏" :disabled="sending" @click="richFormatToolbarVisible = !richFormatToolbarVisible">Aa</el-button>
             <ChatFormattingToolbar v-if="textOnly" v-model="composer.contentJson" :text="composer.content" :input="composerInputRef" :disabled="sending" />
@@ -518,7 +520,7 @@
                   @change="handleMentionSelectionChange"
                 >
                   <template #header><el-button link size="small" @mousedown.prevent @click="showExternalMentions = !showExternalMentions">{{ showExternalMentions ? '仅显示本群成员' : '显示群外人员' }}</el-button></template>
-                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="user.id!=='__all__'" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
+                <el-option-group v-for="section in mentionUserGroups" :key="section.label" :label="section.label"><el-option v-for="user in section.users" :key="user.id" :label="user.full_name || user.username" :value="user.id"><span>{{ user.full_name || user.username }}</span><small v-if="user.outside" class="mention-outside-hint">发送后邀请入群</small><ChatDesktopPresence v-if="!user.all && !user.managerGroup" class="mention-desktop-state" :online="desktopPresence[user.id]" :work-status="workStatuses[user.id]" :loading="desktopPresenceLoading" /></el-option></el-option-group>
                 </el-select>
               </div>
             </el-popover>
@@ -602,6 +604,8 @@ import { mentionAudience } from '@/utils/mentionAudience'
 import { projectMentionOrder } from '@/utils/projectMentionOrder'
 import { useAnnotationMentionManagers } from '@/composables/useAnnotationMentionManagers'
 import ChatFormattingToolbar from '@/components/chat/ChatFormattingToolbar.vue'
+import ChatEmojiPicker from '@/components/chat/ChatEmojiPicker.vue'
+import { chatStickerFor } from '@/utils/chatEmoji'
 import ChatFormattedText from '@/components/chat/ChatFormattedText.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import { editScreenshotText, screenshotIds } from '@/utils/screenshotReferences'

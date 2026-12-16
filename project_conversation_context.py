@@ -87,12 +87,21 @@ def project_fields(module, project, db=None):
 
 
 def complete_chat_body(db, module, project, body):
-    from consultation_project_supplement import project_supplement
-    note = project_supplement(db, project)
-    if note and '补充说明：' not in body:
-        body = '补充说明：' + note + '\n\n' + body
-    elif note.startswith('新客户') and not re.search(r'(^|\n)(?:补充说明：\s*)?新客户(?:\n|$)', body):
-        body = body.replace('补充说明：', '补充说明：新客户\n', 1)
+    from consultation_project_supplement import chat_supplement
+    # 笔译邮件的说明另起一行，其他模块与标题同行。仅处理首个补充说明。
+    marker = re.search(r'(?m)^补充说明[：:][ \t]*(?:\r?\n)?', body)
+    if marker:
+        # 邮件正文在补充说明之后还有项目资料和签名，不能当作客户标记处理。
+        separator = re.search(r'\r?\n[ \t]*\r?\n', body[marker.end():])
+        end = marker.end() + separator.start() if separator else len(body)
+        original = body[marker.end():end]
+        updated = chat_supplement(db, project, original)
+        if updated != original:
+            body = body[:marker.start()] + '补充说明：' + updated + body[end:]
+    else:
+        note = chat_supplement(db, project)
+        if note:
+            body = '补充说明：' + note + '\n\n' + body
     # 已在邮件正文中的字段保留一次；带入会话只补充未带出的字段。
     labels = {line.partition('：')[0].strip() for line in body.splitlines() if '：' in line}
     if module == 'translation' and {'服务内容','项目类型'} & labels:labels.add('项目子类型')

@@ -2,6 +2,10 @@ const CONTEXT_FRESH_MS = 45000
 const entries = new Map()
 let owner
 
+export function invalidateChatProjectContexts() {
+  entries.clear()
+}
+
 export function loadChatProjectContext(key, load) {
   const userId = localStorage.getItem('user_id')
   if (!userId) return load()

@@ -93,10 +93,8 @@ def write(db, user, client_id, subject_key, sub_client_id=None):
             'after': subject_key,
         }, commit=False)
     from finance_subject_sync import synchronize
-    import customer_statements as source
-    effective_key=subject_key or resolve_subject(source.statement_company_settings(db)[1])
-    if effective_key:
-        synchronize(db,user,client_id,effective_key,sub_client_id,translation_payload=payload,keep_translation_default=subject_key is None)
+    synchronize(db,user,client_id,subject_key,sub_client_id,source='statement',
+                translation_payload=payload,keep_translation_default=subject_key is None)
 
 
 def apply_defaults(db, payload):

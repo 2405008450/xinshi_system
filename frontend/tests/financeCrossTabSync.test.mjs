@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFileSync} from 'node:fs'
-const source=readFileSync(new URL('../src/utils/paymentConfirmation.js',import.meta.url),'utf8').replace(/^export /gm,'')
+import {paymentTimingLabel} from '../src/utils/paymentTiming.js'
+const source=readFileSync(new URL('../src/utils/paymentConfirmation.js',import.meta.url),'utf8').replace(/^import[^\n]*\r?\n/gm,'').replace(/^export /gm,'')
 
 test('同项目财务保存通知跨标签页发送一次，不回传形成循环',()=>{
   const channels=[],received=[[],[]]
@@ -12,7 +13,7 @@ test('同项目财务保存通知跨标签页发送一次，不回传形成循�
   }
   const contexts=received.map(items=>{
     const window={BroadcastChannel:Channel,dispatchEvent:event=>items.push(event.detail)}
-    const ctx={window,CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail}}}
+    const ctx={paymentTimingLabel,window,CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail}}}
     vm.createContext(ctx);vm.runInContext(source,ctx);ctx.connectPaymentSync();return ctx
   })
   contexts[0].notifyPaymentChanged('same-project',{revision:6,isPaid:false},'finance-A')

@@ -14,6 +14,12 @@
         <button type="button" :aria-pressed="timeSort" @click="emit('sort', 'time_desc')">按时间</button>
       </div>
     </div>
+    <div v-if="bySession" class="mention-history-range" role="group" aria-label="按会话加载范围">
+      <button v-for="range in mentionHistoryRanges" :key="range.value" type="button"
+        :aria-pressed="historyRange === range.value" :title="range.title" @click="historyRange = range.value">
+        {{ range.label }}
+      </button>
+    </div>
     <div v-show="!sendersCollapsed" class="mention-sender-search">
       <el-input v-model="senderKeyword" clearable placeholder="搜索 @我的人" aria-label="搜索提及我的发送人" @keyup.enter="applySenderSearch" />
       <el-button @click="applySenderSearch">查询</el-button>
@@ -28,7 +34,7 @@
     </div>
     <p v-if="error" class="chat-mention-inbox__error" role="alert">{{ error }} <el-button link @click="reload">重试</el-button></p>
     <div v-if="loading && !items.length" class="chat-mention-inbox__status" role="status">正在加载提及消息…</div>
-    <el-empty v-else-if="!items.length && !error" :description="keyword ? '没有匹配的提及消息' : senderNames.length ? '该用户暂无符合条件的提及消息' : filters.mentionKind === 'all' ? '暂无 @所有人 的消息' : '暂无提及我的消息'" :image-size="48" />
+    <el-empty v-else-if="!items.length && !error" :description="emptyText" :image-size="48" />
     <div v-for="group in messageGroups" :key="group[0].messageId" class="mention-group" role="group" :aria-label="group[0].title">
       <button v-for="(item, index) in group" :key="item.messageId" type="button" class="chat-mention-inbox__message"
         :class="{ 'is-active': selectedMessageId === item.messageId, 'is-unread': item.unread === true }"
@@ -49,6 +55,9 @@
       </button>
     </div>
     <div v-if="hasMore" class="chat-mention-inbox__status"><el-button link type="primary" :loading="loading" @click="loadMore">加载更多</el-button></div>
+    <div v-else-if="bySession && nextRange && !error && (!loading || items.length)" class="chat-mention-inbox__status">
+      <el-button link type="primary" :loading="loading" @click="historyRange = nextRange.value">继续加载{{ nextRange.more }}</el-button>
+    </div>
   </div>
 </template>
 
@@ -61,7 +70,7 @@ import {chatRequest} from '@/api/projectChat'
 import {matchesSearchFields} from '@/utils/searchMatching'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
-import { groupConsecutiveMentions, mentionSortOptions } from '@/utils/chatMentionSort'
+import { groupConsecutiveMentions, mentionHistoryRanges, mentionSortOptions } from '@/utils/chatMentionSort'
 import { useChatMentions } from '@/composables/useChatMentions'
 import { chatAvatarText, chatDateLabel } from '@/utils/chatLayout'
 import { formatBusinessDateTime } from '@/utils/dateTime'
@@ -69,7 +78,10 @@ import { formatBusinessDateTime } from '@/utils/dateTime'
 const props = defineProps({ keyword: { type: String, default: '' }, active: { type: Boolean, default: true }, filters: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['locate', 'total', 'sort'])
 const personal = computed(() => props.filters.mentionKind === 'personal')
-const bySession = computed(() => props.filters.sort === 'session_desc')
+const bySession = computed(() => personal.value && props.filters.sort === 'session_desc')
+const historyRange = ref('today')
+const nextRange = computed(() => mentionHistoryRanges[mentionHistoryRanges.findIndex(range => range.value === historyRange.value) + 1])
+watch(bySession, enabled => { if (!enabled) historyRange.value = 'today' })
 const timeSort = computed(() => (props.filters.sort || 'time_desc').startsWith('time_'))
 const selectedMessageId = ref(''),senderNames=ref([]),sendersCollapsed=ref(true),pendingSenderJump=ref('')
 const senderKeyword=ref(''),appliedSenderKeyword=ref('');
@@ -80,7 +92,18 @@ function applySenderSearch(){clearTimeout(senderSearchTimer);appliedSenderKeywor
 watch(senderKeyword,value=>{clearTimeout(senderSearchTimer);if(!value.trim())applySenderSearch();else senderSearchTimer=setTimeout(applySenderSearch,400)})
 onBeforeUnmount(()=>clearTimeout(senderSearchTimer))
 const sortLabel = computed(() => mentionSortOptions.find(option => option.value === (props.filters.sort || 'time_desc'))?.label)
-const senderFilters=computed(()=>({...props.filters,senderNames:senderNames.value,includeSenders:!sendersCollapsed.value}))
+const emptyText = computed(() => {
+  if (bySession.value && historyRange.value !== 'all') {
+    return historyRange.value === 'today' ? '今天暂无符合条件的提及' : '该时间范围内暂无符合条件的提及'
+  }
+  if (props.keyword) return '没有匹配的提及消息'
+  if (senderNames.value.length) return '该用户暂无符合条件的提及消息'
+  return props.filters.mentionKind === 'all' ? '暂无 @所有人 的消息' : '暂无提及我的消息'
+})
+const senderFilters = computed(() => ({
+  ...props.filters, senderNames: senderNames.value, includeSenders: !sendersCollapsed.value,
+  historyRange: bySession.value ? historyRange.value : undefined,
+}))
 useFilterSession("components/chat/ChatMentionInbox.vue", { senderFilters })
 
 const { items, total, senders, loading, error, hasMore, reload, loadMore } = useChatMentions(toRef(props, 'keyword'), toRef(props, 'active'), senderFilters)
@@ -91,13 +114,13 @@ let senderJumpVersion=0
 async function locateUnreadSender(name) {
   const version = ++senderJumpVersion
   const user = localStorage.getItem('user_id')
-  const f = props.filters
+  const f = senderFilters.value
   try {
     const result = await chatRequest('mentions', { params: {
       keyword: props.keyword, project_type: f.projectType, project_status: f.projectStatus, project_id: f.projectId,
       mention_kind: f.mentionKind, sender_names: JSON.stringify([name]), sender_id: f.senderId,
       // 按会话时首条可能已读，补查跳转目标仍需未读优先。
-      sort: bySession.value ? 'time_desc' : f.sort, limit: 1,
+      history_range: f.historyRange, sort: bySession.value ? 'time_desc' : f.sort, limit: 1,
     } })
     if (version === senderJumpVersion && user === localStorage.getItem('user_id') &&
         senderNames.value.includes(name) && result.items?.[0]?.unread) select(result.items[0])
@@ -105,7 +128,7 @@ async function locateUnreadSender(name) {
 }
 onBeforeUnmount(()=>senderJumpVersion++)
 watch(total, value => emit('total', value), { immediate: true })
-watch([() => props.keyword, () => props.filters, () => props.active], () => {
+watch([() => props.keyword, () => props.filters, () => props.active, historyRange], () => {
   selectedMessageId.value = ''
   pendingSenderJump.value = ''
   senderJumpVersion++
@@ -114,12 +137,21 @@ function select(item) { selectedMessageId.value = item.messageId; emit('locate',
 </script>
 
 <style scoped>
-.chat-mention-inbox{padding:0 6px 8px;min-width:0}
+.chat-mention-inbox{padding:0 6px 8px;min-width:0;container-type:inline-size}
 .mention-toolbar{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 6px 5px 0}
 .mention-sort{display:flex;flex:none;gap:2px;padding:2px;border-radius:7px;background:#edf2f8;margin-left:auto}
 .mention-sort button{padding:4px 8px;border:0;border-radius:5px;background:transparent;color:#526781;font:inherit;font-size:12px;cursor:pointer}
 .mention-sort button:hover{background:#e0e9f5}
 .mention-sort button[aria-pressed="true"]{color:white;background:#334155}
+.mention-history-range{display:flex;flex-wrap:wrap;gap:3px;margin:0 0 6px}
+.mention-history-range button{flex:1 0 auto;min-height:26px;padding:3px 4px;border:1px solid transparent;border-radius:5px;background:transparent;color:#526781;font:inherit;font-size:12px;cursor:pointer}
+.mention-history-range button:hover{background:#edf2f8}
+.mention-history-range button[aria-pressed="true"]{background:#e4effc;border-color:#bdd3ee;color:#244b76;font-weight:600}
+.mention-history-range button:focus-visible{outline:2px solid #5479be;outline-offset:1px}
+@container (max-width:215px){
+  .mention-toolbar{padding-right:0;flex-wrap:wrap}
+  .mention-sort button{padding-inline:5px}
+}
 .mention-group{margin-bottom:4px}
 .mention-group .chat-mention-inbox__message + .chat-mention-inbox__message{border-top-color:#edf2f8}
 .mention-sender-search{display:flex;gap:6px;padding:0 6px 8px}

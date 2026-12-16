@@ -30,6 +30,41 @@ test('点击会话分组标题回到全分组近期群聊，清除关键词和�
  assert.equal(context.events[0].data.statuses.length,0)
 })
 
+test('从聊天记录或私聊切到近期群聊与收藏夹，恢复会话分页并保留关键词', () => {
+  const switchScope = source.slice(source.indexOf('function scrollSessionListToTop()'), source.indexOf('const sessionPage='))
+  for (const mode of ['messages', 'direct']) {
+    for (const scope of ['recent', 'favorites']) {
+      const context = {
+        scope, searchMode: { value: mode }, sessionScope: { value: 'all' }, tab: { value: 'all' },
+        annotationMode: { value: mode === 'direct' ? 'direct' : 'group' }, selectedFolder: { value: 'old' },
+        privateFolder: { value: null }, sessionList: { value: { scrollTop: 250 } },
+        keyword: { value: '测试群' }, appliedKeyword: { value: '测试群' },
+      }
+      runInNewContext(switchScope + ';setSessionScope(scope)', context)
+      assert.equal(context.searchMode.value, 'sessions')
+      assert.equal(context.annotationMode.value, 'group')
+      assert.equal(context.sessionScope.value, scope)
+      assert.equal(context.sessionList.value.scrollTop, 0)
+      assert.equal(context.keyword.value, '测试群')
+      assert.equal(context.appliedKeyword.value, '测试群')
+    }
+  }
+})
+
+test('近期群聊和收藏夹独立按每页 10、20、50 条切片，末页只显示剩余会话', () => {
+  const pages = source.match(/^const paged(?:Favorite)?Sessions\s*=.*$/gm)
+  const rows = Array.from({ length: 121 }, (_, index) => index)
+  for (const [size, otherSize] of [[10, 20], [20, 50], [50, 10]]) {
+    const [recent, favorites] = runInNewContext(pages.join('\n') + ';[pagedSessions, pagedFavoriteSessions]', {
+      computed: fn => fn(), visibleSessions: { value: rows }, favoriteSessions: { value: rows.slice(0, 61) },
+      sessionPage: { value: 2 }, sessionPageSize: { value: otherSize },
+      favoritePage: { value: 2 }, favoritePageSize: { value: size },
+    })
+    assert.deepEqual(recent, rows.slice(otherSize, otherSize * 2))
+    assert.deepEqual(favorites, rows.slice(size, Math.min(61, size * 2)))
+  }
+})
+
 test('列表保留置顶顺序，消息入口清除筛选并打开最新未读提及', () => {
   const sessions = [
     { key: 'read', projectType: 'annotation', pinned: true, unread: 5, mentionUnread: 0, lastMessage: { createdAt: 100 } },

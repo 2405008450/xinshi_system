@@ -203,21 +203,25 @@ def _arrangements_for_entity(
             or dispatch.sub_order_id != sub_order_id
         ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="稿件安排批次不属于当前项目")
-        return query.filter(ManuscriptArrangement.dispatch_id == dispatch_id).order_by(ManuscriptArrangement.created_at.asc()).all()
+        # 改派前的旧明细留在派稿历史中，不能经批次工作量窗口继续修改其结算数量。
+        if dispatch.status == "cancelled":
+            return []
+        return query.filter(
+            ManuscriptArrangement.dispatch_id == dispatch_id,
+            ManuscriptArrangement.status != "cancelled",
+        ).order_by(ManuscriptArrangement.created_at.asc(), ManuscriptArrangement.id).all()
 
-    rows = (
+    # 每条有效派稿单独核算，即使同一译员分多个批次承接同一订单。
+    return (
         query.join(ManuscriptDispatch, ManuscriptDispatch.id == ManuscriptArrangement.dispatch_id)
         .filter(
             ManuscriptArrangement.status != "cancelled",
             ManuscriptDispatch.status != "cancelled",
             ManuscriptDispatch.confirmed_at.is_not(None),
         )
-        .order_by(ManuscriptArrangement.created_at.asc())
+        .order_by(ManuscriptArrangement.created_at.asc(), ManuscriptArrangement.id)
         .all()
     )
-    # 与项目详情现有语义一致：同一译员只展示最后一条有效安排。
-    latest_by_translator = {row.translator_id: row for row in rows}
-    return list(latest_by_translator.values())
 
 
 def get_word_count_matrix(
@@ -234,11 +238,19 @@ def get_word_count_matrix(
 
     arrangements = _arrangements_for_entity(db, entity_type, entity, dispatch_id)
     arrangement_ids = [row.id for row in arrangements]
+    dispatch_numbers = {}
     arrangement_values = {
         arrangement_id: {"planned": _empty_values(), "actual": _empty_values()}
         for arrangement_id in arrangement_ids
     }
     if arrangement_ids:
+        from manuscript_dispatch_numbers import numbers_ready
+        from manuscript_models import ManuscriptDispatchNumber as Number
+        if numbers_ready(db):
+            for key, number in db.query(Number.arrangement_id, Number.dispatch_order_no).filter(
+                Number.arrangement_id.in_(arrangement_ids)
+            ):
+                dispatch_numbers[key] = number
         metrics = db.query(WordCountMetric).filter(WordCountMetric.arrangement_id.in_(arrangement_ids)).all()+duration.rows(db,arrangement_ids=arrangement_ids)
         for metric in metrics:
             values = arrangement_values.get(metric.arrangement_id)
@@ -267,6 +279,7 @@ def get_word_count_matrix(
             {
                 "arrangement_id": row.id,
                 "dispatch_id": row.dispatch_id,
+                "dispatch_order_no": dispatch_numbers.get(row.id),
                 "translator_id": row.translator_id,
                 "translator_name": row.translator_name_snapshot,
                 "status": row.status,

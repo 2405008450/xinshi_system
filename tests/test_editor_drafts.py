@@ -50,7 +50,8 @@ def test_formal_report_save_clears_draft_in_same_transaction(environment,monkeyp
     db.add(report);db.commit()
     drafts.save_batch(db,owner,[write(payload={'items':[]})])
     monkeypatch.setattr(task_service,'derive_daily_report_items',lambda *_:[])
-    task_service.save_daily_report(db,owner,report.report_date,ManualDailyReportSaveRequest(items=[],idle_minutes=0,idle_declaration_confirmed=True))
+    task_service.save_daily_report(db,owner,report.report_date,ManualDailyReportSaveRequest(
+        items=[], idle_minutes=0, idle_declaration_confirmed=True, dinner={'eaten': False}))
     current=drafts.read(db,owner,'work-report','2026-10-30')
     assert current['payload'] is None and current['revision']==2
     assert task_service.serialize_report(report)['edit_draft_revision']==2

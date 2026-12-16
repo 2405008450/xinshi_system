@@ -64,6 +64,8 @@ def snapshots(db,client_ids=None,*,start=None,end=None,date_basis='order',record
   automatic=('old' if count>=2 or first and three_months(first)<=business_now().date() else 'new') if start is None else ('old' if count>=2 or first and not start<=first<=end else 'new')
   override=overrides.get(key)
   result[key]=dict(cohort=override.cohort if override and override.cohort else automatic,automatic_cohort=automatic,override=override.cohort if override else None,reason=override.reason if override else '',order_count=count,total_order_count=len(orders),first_order_date=first.isoformat() if first else None,updated_at=business_datetime(override.updated_at).isoformat() if override else None,history=override.history or [] if override else [])
+  # 财务页签按全部历史订单决定，不随客户列表的日期筛选变化。
+  result[key]['project_modules']=list(dict.fromkeys(row['module'] for row in orders))
  return result
 
 def attach(db,clients,*,start=None,end=None):

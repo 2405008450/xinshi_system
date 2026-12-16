@@ -8,7 +8,10 @@ from annotation_work_status_models import AnnotationWorkDay
 from chat_time import api_time
 from models import AppUser, Client, SubClient, TranslationProject, TranslationSubOrder
 from my_project_tasks import LABELS, MODELS, project_query
-from search_matching import keyword_any
+from search_matching import keyword_any, search_terms
+from manuscript_dispatch_numbers import numbers_ready
+from permission_service import user_has_permission
+from translation_dispatch_view import attach_task_dispatches, task_number_match
 from workflow_models import ProjectWorkbenchResponsibility
 from work_report_dates import report_business_date
 import personal_daily_task as personal
@@ -31,7 +34,7 @@ def dated(query, model, day, date_from, date_to):
     return query.filter(or_(model.work_date == day, and_(model.work_date < day, model.status != 'completed')))
 
 
-def projected(query, model, group, *, source='project', task=None, order=None, name=None, content=None):
+def projected(query, model, group, *, source='project', task=None, order=None, name=None, content=None, child_id=None):
     if group == 'other':
         project_id, status = null().cast(Uuid), literal('')
     else:
@@ -42,6 +45,7 @@ def projected(query, model, group, *, source='project', task=None, order=None, n
         (task.id if task is not None else model.id).label('id'),
         literal(source).label('source'), literal(group).label('project_type'),
         project_id.label('project_id'),
+        (child_id if child_id is not None else null().cast(Uuid)).label('task_child_id'),
         (order if order is not None else model.order_no).label('order_no'),
         func.coalesce(name, '').label('project_name'),
         func.coalesce(SubClient.client_short_name, SubClient.client_name, Client.client_short_name, Client.client_name, '').label('client_name'),
@@ -64,14 +68,16 @@ def catalog(db, user, day, date_from, date_to):
             Client, Client.id == model.client_id).outerjoin(SubClient, SubClient.id == model.sub_client_id)
         query = dated(query.filter(task.assignee_id == user.id), task, day, date_from, date_to)
         order, name = model.order_no, func.coalesce(model.source_file_name, model.project_name)
+        child_id = None
         if arrangements.targets.ready(db):
             target = arrangements.targets.ArrangementOrderTarget
+            child_id = target.sub_order_id
             query = query.outerjoin(target, target.arrangement_id == task.id).outerjoin(
                 TranslationSubOrder, TranslationSubOrder.id == target.sub_order_id)
             order = func.coalesce(TranslationSubOrder.sub_order_no, target.order_no, model.order_no)
             name = func.coalesce(TranslationSubOrder.sub_project_name, target.project_name, name)
         sources.append(projected(query, model, 'translation', source='assigned', task=task,
-                                 order=order, name=name, content=task.content))
+                                 order=order, name=name, content=task.content, child_id=child_id))
     if personal.ready(db):
         task = personal.PersonalDailyTask
         metadata = task.report_row['display_metadata']
@@ -123,8 +129,17 @@ def search(db, user, day, *, keyword='', filters=None, statuses=None, page=1, pa
         options.setdefault(group, set())
         if status:
             options[group].add(status)
-    if keyword:
-        query = query.filter(keyword_any([base.c.order_no, base.c.project_name, base.c.client_name, base.c.client_full_name, base.c.content], keyword))
+    can_read_dispatches = ('translation' in options and user_has_permission(db, user.id, 'projects:read')
+                           and numbers_ready(db))
+
+    def order_match(columns, value):
+        if not can_read_dispatches:
+            return keyword_any(columns, value)
+        return and_(*(or_(keyword_any(columns, term), task_number_match(base, term))
+                      for term in search_terms(value)))
+
+    if keyword and keyword.strip():
+        query = query.filter(order_match([base.c.order_no, base.c.project_name, base.c.client_name, base.c.client_full_name, base.c.content], keyword))
     for key, value in (filters or {}).items():
         if key not in FILTER_FIELDS:
             raise HTTPException(422, '不支持该筛选字段')
@@ -165,6 +180,8 @@ def search(db, user, day, *, keyword='', filters=None, statuses=None, page=1, pa
             query = query.filter(column == minutes)
         elif key == 'client_name':
             query = query.filter(keyword_any([base.c.client_name, base.c.client_full_name], str(value)))
+        elif key == 'order_no' and str(value).strip():
+            query = query.filter(order_match([base.c.order_no], str(value)))
         else:
             query = query.filter(keyword_any([cast(column, String)], str(value)))
     active_statuses = {key: values for key, values in (statuses or {}).items() if values}
@@ -182,6 +199,7 @@ def search(db, user, day, *, keyword='', filters=None, statuses=None, page=1, pa
     items = []
     for row in selected:
         item = dict(row._mapping)
+        item.pop('task_child_id', None)
         if row.source == 'assigned':
             item.update(assigned[str(row.id)])
             item['status'] = row.task_status
@@ -204,6 +222,8 @@ def search(db, user, day, *, keyword='', filters=None, statuses=None, page=1, pa
                 'projectStatus': project.project_status, 'taskDescription': project.task_description,
             } if project else None
         items.append(item)
+    if can_read_dispatches:
+        attach_task_dispatches(db, items)
     return api_time({'items': items, 'total': total, 'project_types': [
         {'value': group, 'label': LABELS.get(group, '非项目任务'), 'statuses': sorted(values)}
         for group, values in options.items()

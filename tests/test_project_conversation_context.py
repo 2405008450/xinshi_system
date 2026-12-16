@@ -98,3 +98,89 @@ def test_no_sub_client_keeps_empty_fields_out_and_does_not_duplicate_existing_va
     project.sub_client=child
     fields=dict(project_fields('translation',project))
     assert fields['子客户开始合作时间']=='2026年12月02日 02:30:00 +08:00'
+
+
+def test_translation_chat_old_customer_counts_parent_orders_and_keeps_original_notes(chat_case):
+    from annotation_models import AnnotationProject
+    from discussion_chat_models import DiscussionMessage, DiscussionMessageFormat
+    from models import TranslationProject
+
+    db, actor, _, project, service = chat_case
+    child = add_child(db, project)
+    project.consultation_id = uuid4()
+    project.remarks = '新客户\n保留原文 <测试>\n新客户负责人跟进'
+    previous = TranslationProject(id=uuid4(), order_no='TP-261001-001', client_id=child.parent_client_id)
+    migrated = TranslationProject(id=uuid4(), order_no='TP-261001-002', client_id=child.parent_client_id,
+                                  annotation_migrated_at=datetime(2026, 10, 2))
+    annotation = AnnotationProject(id=uuid4(), order_no='AP-261001-001', sub_client_id=child.id)
+    sub_order = AnnotationProject(id=uuid4(), order_no='AP-261001-001-01', client_id=child.parent_client_id,
+                                  parent_project_id=annotation.id)
+    db.add_all([previous, migrated, annotation, sub_order,
+                TranslationProject(id=uuid4(), order_no='TP-261003-008', client_id=uuid4())])
+    db.commit()
+    key = uuid4()
+    service.send(db, actor, project.id, key)
+    message = db.query(DiscussionMessage).one()
+    label = '老客户（笔译项目第2次，标注项目第1次）'
+    assert '补充说明：' + label + '\n保留原文 <测试>\n新客户负责人跟进' in message.content
+    assert message.content.count('补充说明：') == message.content.count('老客户') == 1
+    assert '口译项目第' not in message.content and '招聘项目第' not in message.content
+    assert not db.get(DiscussionMessageFormat, message.id)
+    snapshot = db.query(service.TranslationChatDispatch).filter_by(request_key=key).one().snapshot
+    assert label in snapshot['body'] and label in snapshot['body_html']
+    assert '保留原文 &lt;测试&gt;' in snapshot['body_html']
+    assert '<p>新客户</p>' not in snapshot['body_html']
+    assert project.remarks.startswith('新客户\n')
+
+
+def test_chat_customer_override_uses_sub_client_parent_and_only_nonzero_categories(chat_case, monkeypatch):
+    from client_cohort import ClientCohortOverride
+    from consultation_project_supplement import chat_customer_label
+
+    db, actor, _, project, _ = chat_case
+    child = add_child(db, project)
+    project.client_id = None
+    monkeypatch.setattr('client_cohort.business_now', lambda: datetime.fromisoformat('2026-11-09T10:00:00+08:00'))
+    db.commit()
+    assert chat_customer_label(db, project) == '新客户'
+    override = ClientCohortOverride(client_id=child.parent_client_id, cohort='old', reason='人工确认', updated_by=actor.id)
+    db.add(override)
+    db.commit()
+    assert chat_customer_label(db, project) == '老客户（笔译项目第1次）'
+    body = complete_chat_body(db, 'translation', project, '补充说明：原文\n第二行')
+    assert '补充说明：老客户（笔译项目第1次）\n原文\n第二行' in body
+    assert complete_chat_body(db, 'translation', project, body) == body
+    legacy = '补充说明：\n保留说明\n新客户\n新客户\n\n项目资料\n新客户培训'
+    corrected = complete_chat_body(db, 'translation', project, legacy)
+    assert '补充说明：老客户（笔译项目第1次）\n保留说明' in corrected
+    assert corrected.count('新客户') == 1 and corrected.endswith('新客户培训')
+    override.cohort = 'new'
+    db.commit()
+    assert chat_customer_label(db, project) == '新客户'
+
+
+def test_translation_forwarded_mail_adjusts_only_chat_copy_and_preserves_signature(chat_case):
+    from business_mail_models import BusinessMail
+    from discussion_chat_models import DiscussionMessage
+    from models import Client, TranslationProject
+
+    db, actor, _, project, service = chat_case
+    client = Client(id=uuid4(), client_code='NOTICE', client_name='客户')
+    project.client = client
+    db.add_all([client, TranslationProject(id=uuid4(), order_no='TP-261001-008', client_id=client.id)])
+    body = '补充说明：新客户\n\n项目类型：笔译\n签名'
+    signature = '<p>项目类型：笔译</p><p><strong>签名</strong></p>'
+    html = '<p>补充说明：新客户</p><p><br></p>' + signature
+    mail = BusinessMail(id=uuid4(), source_kind='project_manual', project_type='translation',
+                        translation_project_id=project.id, subject='测试会话', body=body, body_html=html,
+                        status='sent', idempotency_key=str(uuid4()), created_by=actor.id)
+    db.add(mail)
+    db.commit()
+    key = uuid4()
+    for _ in range(2):
+        service.send(db, actor, project.id, key, mail_id=mail.id)
+    expected = '补充说明：老客户（笔译项目第2次）'
+    assert expected in db.query(DiscussionMessage).one().content
+    snapshot = db.query(service.TranslationChatDispatch).one().snapshot
+    assert snapshot['body_html'] == f'<p>{expected}</p><p><br></p>' + signature
+    assert mail.body == body and mail.body_html == html

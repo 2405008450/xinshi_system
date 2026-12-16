@@ -247,7 +247,14 @@ watch(
   }
 )
 
+function insertText(text) {
+  const current = editor.value
+  if (!current || current.isDestroyed || !current.isEditable || props.disabled || imageUploading.value || !text) return false
+  return current.chain().focus().insertContent({ type: 'text', text }).run()
+}
+
 defineExpose({
+  insertText,
   addScreenshots,
   cleanupDraftImages,
   markImagesSaved,

@@ -119,6 +119,12 @@ def run(shots=False, quotation_only=False):
                 expect(picker.get_by_role('radio',name='仅项目登记经理',exact=True)).to_be_visible()
                 expect(picker.get_by_role('radio',name='客户主负责人或项目登记经理',exact=True)).to_be_visible()
                 expect(picker.get_by_role('radio',name='仅客户主负责人',exact=True)).to_be_checked()
+                scope_options=picker.locator('.statement-manager-choices .el-radio')
+                expect(scope_options).to_have_count(3)
+                positions=scope_options.evaluate_all('items=>items.map(el=>[el.offsetLeft,el.offsetTop,el.offsetHeight])')
+                assert len({item[0] for item in positions})==1 and all(
+                    previous[1]+previous[2]<=current[1] for previous,current in zip(positions,positions[1:])
+                ), (module,kind,positions)
                 confirm=picker.get_by_role('button',name='确定',exact=True)
                 for choice in ('指定客户经理','不指定人（全部订单）',f'本人（{manager}）'):
                     picker.get_by_text(choice,exact=True).click()

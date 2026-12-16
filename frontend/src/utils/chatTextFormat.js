@@ -16,7 +16,13 @@ export function messageTextFormat(content,doc){
  return hasTextFormatting(aligned)?aligned:null
 }
 export function documentFromRuns(runs){return {type:'doc',content:[{type:'paragraph',content:runs.filter(r=>r.text).map(r=>({type:'text',text:r.text,...(r.marks?.length?{marks:r.marks}:{} )}))}]}}
+// 输入框位置按 UTF-16 计数，格式节点必须在完整码点之间切分。
+const splitsSurrogatePair=(text,index)=>index>0&&text.codePointAt(index-1)>0xffff
 export function applyTextFormat(text,doc,start,end,type,color){
+ if(start<end){
+  if(splitsSurrogatePair(text,start))start--
+  if(splitsSurrogatePair(text,end))end++
+ }
  const runs=formatText(doc)===text?formatRuns(doc):[{text,marks:[]}]
  const result=[];let offset=0
  const allSelected=runs.filter(r=>{const hit=offset<end&&offset+r.text.length>start;offset+=r.text.length;return hit}).every(r=>r.marks.some(m=>m.type===type&&(!color||m.attrs?.color===color)))
@@ -36,7 +42,9 @@ export function rebaseTextFormat(doc,oldText,newText){
  if(!hasTextFormatting(doc))return null
  if(formatText(doc)!==oldText)return null
  let start=0;while(start<oldText.length&&start<newText.length&&oldText[start]===newText[start])start++
+ if(splitsSurrogatePair(oldText,start))start--
  let suffix=0;while(suffix<oldText.length-start&&suffix<newText.length-start&&oldText.at(-1-suffix)===newText.at(-1-suffix))suffix++
+ if(splitsSurrogatePair(oldText,oldText.length-suffix))suffix--
  const runs=formatRuns(doc),before=[],after=[];let offset=0,marks=[]
  for(const run of runs){const end=offset+run.text.length
   if(offset<start)before.push({...run,text:run.text.slice(0,Math.min(run.text.length,start-offset))})

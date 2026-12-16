@@ -21,7 +21,7 @@ def redact_client_contacts(value):
     if isinstance(value,list):return [redact_client_contacts(item) for item in value]
     if not isinstance(value,dict):return value
     result={key:redact_client_contacts(item) for key,item in value.items()}
-    sensitive={'manager_contact','managerContact','client_contact_method','clientContactMethod','contact_method','contactMethod'}
+    sensitive={'manager_contact','managerContact','client_contact_method','clientContactMethod','contact_method','contactMethod','company_wechat','companyWechat'}
     for key in sensitive.intersection(result):result[key]=''
     if sensitive.intersection(result) or 'contact_people' in result or 'contactPeople' in result:
         result['contact_restricted']=True
@@ -49,7 +49,7 @@ class ClientContactPrivacyMiddleware:
                 parts.append(message.get('body',b''))
                 if message.get('more_body',False):return
                 body=b''.join(parts)
-                markers=(b'manager_contact',b'managerContact',b'contact_method',b'contactMethod',b'contact_people',b'contactPeople',b'email_subject_preview',b'emailSubjectPreview')
+                markers=(b'manager_contact',b'managerContact',b'contact_method',b'contactMethod',b'company_wechat',b'companyWechat',b'contact_people',b'contactPeople',b'email_subject_preview',b'emailSubjectPreview')
                 if any(marker in body for marker in markers):
                     if not state.get('client_contacts_visible',False):
                         body=json.dumps(redact_client_contacts(json.loads(body)),ensure_ascii=False,separators=(',',':')).encode()

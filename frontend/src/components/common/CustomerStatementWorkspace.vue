@@ -1,7 +1,7 @@
 <template>
   <section ref="workspaceElement" class="statement-workspace" v-loading="loading||saving">
     <el-config-provider size="small">
-    <ClientSettlementSettings v-if="clientId||state?.client_id" :client-id="clientId||state.client_id" />
+    <ClientSettlementSettings v-if="!clientHistoryCanvas && (clientId||state?.client_id)" :client-id="clientId||state.client_id" />
     <SubClientFinancePreferences v-if="subClientId && settlementScope!=='special'" :sub-client-id="subClientId" :can-write="canWrite" hide-tax />
     <component :is="$slots['customer-projects']?'details':'div'" :open="settlementScope==='special'" :class="{'customer-projects-panel':!!$slots['customer-projects']}">
       <summary v-if="$slots['customer-projects']">{{subClientId?'子客户项目':'客户项目'}}<span class="customer-projects-toggle">展开 / 收起</span></summary>
@@ -14,21 +14,23 @@
       <el-form-item label="账单月份"><el-date-picker v-model="billingMonthsModel" type="months" value-format="YYYY-MM" placeholder="选择出账月份" style="width:210px;max-width:100%" /></el-form-item>
       <el-form-item v-if="settlementScope!=='special'" label="选择账期"><StatementPeriodSelect v-model="selectedPeriodNumber" :months="outputMonths" allow-unassigned all-label="保留项目账期" :client-id="state?.client_id||clientId" :settlement-scope="settlementScope" /></el-form-item>
       <el-form-item v-if="!clientId" label="生成范围"><el-radio-group v-model="filters.scope"><el-radio value="project">当前项目</el-radio><el-radio value="customer">该客户全部项目</el-radio></el-radio-group></el-form-item>
-      <el-form-item v-if="!projectSelection"><el-checkbox v-model="filters.requiredOnly">仅导入需对账单项目</el-checkbox></el-form-item>
+      <el-form-item v-if="!clientHistoryCanvas && !projectSelection"><el-checkbox v-model="filters.requiredOnly">仅导入需对账单项目</el-checkbox></el-form-item>
       <el-form-item>
         <el-button v-if="projectPreview" :loading="previewingProjects" :disabled="loading||saving" @click="previewSelectedProjects">{{settlementScope==='special'?'特殊结算预览':'对账单预览'}}</el-button>
-        <el-button type="primary" :disabled="!canWrite||loading||saving||!filters.months?.length" @click="importMonths">{{generationLabel}}</el-button>
+        <el-button v-if="!clientHistoryCanvas" type="primary" :disabled="!canWrite||loading||saving||!filters.months?.length" @click="importMonths">{{generationLabel}}</el-button>
         <el-button v-if="state?.client_id" @click="generationVersionsVisible=true">查看历史版本</el-button>
       </el-form-item>
-      <el-form-item><StatementDisplaySettings v-if="state?.client_id" :key="state.client_id" v-model="displayOptionsModel" module="translation" /></el-form-item>
+      <el-form-item v-if="!clientHistoryCanvas && state?.client_id"><StatementDisplaySettings :key="state.client_id" v-model="displayOptionsModel" module="translation" /></el-form-item>
     </AppForm>
     <div v-if="state" class="workspace-toolbar">
       <BatchDeleteToolbar v-if="canWrite&&(documents.length||deleteMode)" :active="deleteMode" :selected-count="selectedBoardIds.length" :loading="saving" @enter="enterDeleteMode" @exit="exitDeleteMode" @confirm="deleteBoards" />
       <template v-if="!deleteMode">
-      <el-select v-model="mode" aria-label="对账单订单显示方式" style="width:210px" @change="load"><el-option v-for="option in statementOrderDisplayOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select>
-      <small v-if="hasSplitOrders">含拆页项目。原单剩余部分和拆页子单始终分别列示、分别计价，不受订单显示方式影响。</small>
+      <template v-if="!clientHistoryCanvas">
+        <el-select v-model="mode" aria-label="对账单订单显示方式" style="width:210px" @change="load"><el-option v-for="option in statementOrderDisplayOptions" :key="option.value" :value="option.value" :label="option.label" /></el-select>
+        <small v-if="hasSplitOrders">含拆页项目。原单剩余部分和拆页子单始终分别列示、分别计价，不受订单显示方式影响。</small>
+      </template>
       <el-button v-if="!settlementScope" :disabled="!state.revision" @click="openHistory">记录 / 恢复</el-button>
-      <el-dropdown v-if="!projectSelection" trigger="click" @command="reloadProjects"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item :disabled="loading||saving" command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
+      <el-dropdown v-if="!clientHistoryCanvas && !projectSelection" trigger="click" @command="reloadProjects"><el-button>更多操作 ▾</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item :disabled="loading||saving" command="reload">重新加载</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
       <el-select v-model="scale" aria-label="对账单画布缩放" style="width:85px"><el-option v-for="value in [0.4,0.5,0.75,1]" :key="value" :value="value" :label="`${value*100}%`" /></el-select>
       <el-dropdown :disabled="downloading||!exportableBoardIds.length" trigger="click" @command="command=>exportStatements(command,exportableBoardIds)">
         <el-button :loading="downloading" :disabled="downloading||!exportableBoardIds.length">导出 / 打印 ▾</el-button>
@@ -36,7 +38,7 @@
       </el-dropdown>
       </template>
     </div>
-    <p v-if="!enforceStatementRequirement" class="statement-help workspace-hint">未勾选时使用全部筛选项目；修改仅影响对账单。</p>
+    <p v-if="!clientHistoryCanvas && !enforceStatementRequirement" class="statement-help workspace-hint">未勾选时使用全部筛选项目；修改仅影响对账单。</p>
       <div v-if="$slots['customer-projects']" class="customer-projects-scroll" tabindex="0" aria-label="客户项目滚动区域"><slot name="customer-projects" :months="filters.months" :period-number="periodNumber" :mode="mode" :reload="load" :selection-changed="queueGenerationStatus" :preview-changed="setGenerationPreview" /></div>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -49,14 +51,14 @@
     </details>
     <section v-if="visiblePendingTasks.length" class="statement-pending">
       <h4>待入账项目（{{visiblePendingTasks.length}} 个）</h4>
-      <p>可按住 ⠿ 拖入下方对应月份 / 账期的对账单，也可在生成目标月份时自动纳入。</p>
+      <p>可按住 ⠿ 拖入下方对应月份 / 账期的对账单<template v-if="!clientHistoryCanvas">，也可在生成目标月份时自动纳入</template>。</p>
       <el-table :data="visiblePendingTasks" border max-height="240" row-key="id"><el-table-column label="拖入" width="55"><template #default="{row}"><button type="button" class="statement-queue-handle" :disabled="!canWrite||saving" :aria-label="`拖入待入账项目 ${row.order_no}`" @pointerdown.prevent.stop="startTaskPointer($event,[row.id],'pending')">⠿</button></template></el-table-column><el-table-column prop="order_no" label="订单号" min-width="160" /><el-table-column prop="project_name" label="项目名称" min-width="180" show-overflow-tooltip /><el-table-column prop="month" label="目标月份" width="100" /><el-table-column label="目标账期" width="100"><template #default="{row}">{{row.period_number?`第 ${row.period_number} 期`:'未分账期'}}</template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="{row}"><el-button link :disabled="!canWrite||saving" @click="openSchedule([row.id])">调整月份</el-button><el-button link :disabled="!canWrite||saving" @click="cancelPending(row)">撤销</el-button></template></el-table-column></el-table>
     </section>
     </div>
     <div v-if="!deleteMode&&selected.length" class="selection-toolbar">
       <span>已选 {{selected.length}} 项项目</span><el-button @click="selected=[]">清空选择</el-button><el-button :disabled="!canWrite" @click="splitSelected">分拆至新对账单</el-button><el-button :disabled="!canWrite" @click="openSchedule(selected)">设为待入账</el-button><el-button :disabled="!canEditContent" @click="restoreTasks">恢复项目原始内容</el-button>
     </div>
-    <el-empty v-if="state&&!documents.length" :description="focusBoardId?'该对账单已删除或不存在，可返回对账单管理查看记录':focusMonth?'该客户在此月份尚未生成对账单':'暂无对账单，请筛选或勾选下方项目后点击生成对账单'" />
+    <el-empty v-if="state&&!documents.length" :description="clientHistoryCanvas?'所选月份和账期暂无对账单':focusBoardId?'该对账单已删除或不存在，可返回对账单管理查看记录':focusMonth?'该客户在此月份尚未生成对账单':'暂无对账单，请筛选或勾选下方项目后点击生成对账单'" />
     <div v-if="documents.length" ref="canvasScroll" class="statement-canvas-scroll">
       <div class="statement-canvas-space" :style="{width:`${canvasWidth*scale}px`,height:`${canvasHeight*scale}px`}">
         <div class="statement-canvas" :style="{width:`${canvasWidth}px`,height:`${canvasHeight}px`,transform:`scale(${scale})`}">
@@ -133,6 +135,7 @@
     <TranslationProjectEditor v-if="orderEditor" :key="`${orderEditor.rootId}:${orderEditor.orderNo}`" editor-only embedded :editor-project-id="orderEditor.rootId" :editor-order-no="orderEditor.orderNo" @editor-closed="orderEditor=null" />
     <CustomerStatementInlineEditor v-model="inlineVisible" :board="inlineBoard" :can-write="canEditContent" :materials-editable="!!state?.private_settings_available" :saving="saving" :error="error" @save="saveInline" @open-order="openOrder" />
     <CustomerStatementGenerationVersions v-if="state?.client_id" v-model="generationVersionsVisible"
+      :display-options="displayOptions"
       :client-id="state.client_id" :revision="state.revision" :mode="mode" :can-write="canEditContent" :settlement-scope="settlementScope" @changed="onHistoricalVersionChanged" @return-current="returnToCurrentBoard" :displayed-version-ids="historicalBoards.map(board=>board.versionId)" :displayed-board-ids="documents.map(board=>board.id)" @show-history="showHistoricalInMain" />
     <DraggableFormDialog v-model="editVisible" class="statement-edit-dialog" data-auto-draft="off" width="min(880px, calc(100vw - 32px))" top="5vh" append-to-body :close-on-click-modal="false" :before-close="closeEdit">
       <template #header><DialogFieldSearchHeader ref="fieldSearchRef" v-model="fieldSearchKeyword" :title="editType==='row'?'修改对账单项目':'修改对账单内容'" :fetch-suggestions="fetchFieldSuggestions" @select="locateDialogField" @clear="clearFieldSearch" /></template>
@@ -249,7 +252,7 @@ import {hasPermission} from '@/utils/permission'
 import {statementOrderDisplayOptions} from '@/utils/statementOrderDisplay'
 import {financePageSplit} from '@/utils/financePageSplit'
 import FinancePageSplitHint from './FinancePageSplitHint.vue'
-import {statementBoardMonths,statementBoardMatchesMonths,pendingStatementTasksInScope} from '@/utils/statementBoardMonths'
+import {statementBoardMonths,statementBoardMatchesMonths,pendingStatementTasksInScope,matchesClientStatementSection} from '@/utils/statementBoardMonths'
 import {crossMonthStatementProjects} from '@/utils/statementCrossMonthProjects'
 import StatementPeriodSelect from './StatementPeriodSelect.vue'
 import {changeStatementWorkloadUnit,statementFileName,isFixedStatementRow} from '@/utils/statementFormatting'
@@ -261,7 +264,7 @@ function openOrder(row){if(!row.root_id)return ElMessage.warning('该订单缺�
 import {connectInvoiceParties,notifyInvoiceParties,invoicePartiesEvent,invoiceSubjectLabels} from '@/api/invoiceParties'
 import StatementGenerationProgressDialog from './StatementGenerationProgressDialog.vue'
 const emit=defineEmits(['loaded','show-boards'])
-const props=defineProps({periodNumber:Number,settlementScope:String,subClientId:String,lockMonth:Boolean,enforceStatementRequirement:Boolean,projectSelection:Function,projectReload:Function,projectPreview:Function,managerQuery:{type:Object,default:()=>({})},visibleBoardIds:{type:Array,default:()=>[]},focusMonth:{type:String,default:''},focusBoardId:{type:String,default:''},projectId:{type:[String,Number],default:''},clientId:{type:[String,Number],default:''},billingMonth:String})
+const props=defineProps({clientHistoryCanvas:Boolean,periodNumber:Number,settlementScope:String,subClientId:String,lockMonth:Boolean,enforceStatementRequirement:Boolean,projectSelection:Function,projectReload:Function,projectPreview:Function,managerQuery:{type:Object,default:()=>({})},visibleBoardIds:{type:Array,default:()=>[]},focusMonth:{type:String,default:''},focusBoardId:{type:String,default:''},projectId:{type:[String,Number],default:''},clientId:{type:[String,Number],default:''},billingMonth:String})
 const canWrite=hasPermission('projects:write')
 const progressPromptMonths=ref([])
 function closeGenerationProgress(){
@@ -305,7 +308,7 @@ const deleteMode=ref(false),selectedBoardIds=ref([])
 function enterDeleteMode(){selected.value=[];selectedBoardIds.value=[];deleteMode.value=true}
 function exitDeleteMode(){deleteMode.value=false;selectedBoardIds.value=[]}
 function selectBoard(id,checked){selectedBoardIds.value=checked?[...new Set([...selectedBoardIds.value,id])]:selectedBoardIds.value.filter(value=>value!==id)}
-const visiblePendingTasks=computed(()=>pendingStatementTasksInScope(state.value?.pending_tasks,{
+const visiblePendingTasks=computed(()=>props.clientHistoryCanvas?[]:pendingStatementTasksInScope(state.value?.pending_tasks,{
   months:props.lockMonth&&props.billingMonth?[props.billingMonth]:props.focusMonth?[props.focusMonth]:filters.months,
   periodNumber:effectivePeriodNumber.value,subClientId:props.subClientId,settlementScope:props.settlementScope,
 }))
@@ -314,7 +317,22 @@ const historicalBoards=ref([])
 watch(()=>[props.clientId,props.projectId,props.subClientId,props.settlementScope],()=>{historicalBoards.value=[]})
 function showHistoricalInMain(version){historicalBoards.value=appendHistoricalStatements(historicalBoards.value,version);generationVersionsVisible.value=false;void nextTick(()=>workspaceElement.value?.querySelector('.historical-statement-display')?.scrollIntoView({behavior:'smooth',block:'start'}))}
 const returnedBoardIds=ref([...props.visibleBoardIds])
-const documents=computed(()=>{if(returnedBoardIds.value.length)return (state.value?.documents||[]).filter(board=>returnedBoardIds.value.includes(board.id)&&board.status==='active').map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}}));const all=(state.value?.documents||[]).map(board=>({...board,statement:{...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)}})).filter(board=>board.status!=='void'&&(!props.subClientId||props.settlementScope==='special'||board.sub_client_id===props.subClientId||board.id===props.focusBoardId) && (!props.visibleBoardIds.length||props.visibleBoardIds.includes(board.id)) && (!effectivePeriodNumber.value||statementPeriods(board).some(item=>item.periodNumber===effectivePeriodNumber.value&&(!props.periodNumber||item.month===props.billingMonth))));if(props.focusBoardId)return all.filter(board=>board.id===props.focusBoardId);const months=outputMonths.value;return all.filter(board=>statementBoardMatchesMonths(board,months))})
+const documents=computed(()=>{
+  const available=(state.value?.documents||[]).filter(board=>
+    props.clientHistoryCanvas?matchesClientStatementSection(board,props.settlementScope):board.status!=='void')
+  const months=outputMonths.value
+  return available.filter(board=>{
+    if(returnedBoardIds.value.length)return returnedBoardIds.value.includes(board.id)&&board.status==='active'
+    if(props.subClientId && props.settlementScope!=='special' && board.sub_client_id!==props.subClientId && board.id!==props.focusBoardId)return false
+    if(props.visibleBoardIds.length && !props.visibleBoardIds.includes(board.id))return false
+    if(effectivePeriodNumber.value && !statementPeriods(board).some(item=>
+      item.periodNumber===effectivePeriodNumber.value && (!props.periodNumber || item.month===props.billingMonth)))return false
+    return props.focusBoardId ? board.id===props.focusBoardId : statementBoardMatchesMonths(board,months)
+  }).map(board=>({...board,statement:{
+    ...statementPresentation(board.statement,displayOptions.clientNameMode,displayOptions.subClientDisplay),
+    hidden_columns:displayOptions.hiddenColumns,...statementPrecisionParams('translation',displayOptions)
+  }}))
+})
 function syncCategories(data, change) {
   for (const board of data?.documents || []) {
     if (board.status !== 'void') syncStatementCertificates(board.statement, change)
@@ -327,7 +345,7 @@ watch(()=>[state.value?.client_id,state.value?.revision,JSON.stringify(filters.m
   const request=new AbortController();let timer
   onCleanup(()=>{request.abort();clearTimeout(timer)})
   coverage.items=[];coverage.pending=[];coverageError.value='';coverageLoading.value=false
-  if(!state.value?.client_id||!filters.months?.length)return
+  if(props.clientHistoryCanvas||!state.value?.client_id||!filters.months?.length)return
   coverageLoading.value=true
   timer=setTimeout(async()=>{try{const query=props.managerQuery||{};const data=await getStatementProjectCoverage(state.value.client_id,{months:[...filters.months],period_number:props.periodNumber,sub_client_id:props.subClientId,manager_ids:query.manager_ids||[],only_mine:!!query.only_mine,client_manager:query.client_manager,manager_basis:query.manager_basis,excluded_customers:query.excluded_customers},props.settlementScope,request.signal);if(!request.signal.aborted)Object.assign(coverage,data)}catch(e){if(!request.signal.aborted)coverageError.value=getLocalizedErrorMessage(e,'未体现项目检查失败')}finally{if(!request.signal.aborted)coverageLoading.value=false}},400)
 },{immediate:true})
@@ -411,7 +429,7 @@ function queueGenerationStatus(){
   clearTimeout(generationTimer)
   generationRequest?.abort()
   generationExists.value=false
-  if(!state.value?.client_id||!filters.months?.length)return
+  if(props.clientHistoryCanvas||!state.value?.client_id||!filters.months?.length)return
   generationTimer=setTimeout(async()=>{
     const request=generationRequest=new AbortController()
     try{
@@ -425,7 +443,7 @@ function queueGenerationStatus(){
 watch(()=>[state.value?.revision,filters.months,filters.scope,filters.requiredOnly,effectivePeriodNumber.value,props.settlementScope,outputMonths.value],
   queueGenerationStatus,{deep:true,flush:'post'})
 async function importMonths(){
-  if(!canWrite||saving.value||!filters.months?.length||!state.value)return
+  if(props.clientHistoryCanvas||!canWrite||saving.value||!filters.months?.length||!state.value)return
   let orderIds
   try{
     orderIds=generationPreview.value?[...generationPreview.value.orderIds]:await props.projectSelection?.()

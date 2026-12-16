@@ -211,9 +211,9 @@
             </div>
             </template>
           </div>
-          <ChatListPagination v-if="searchMode === 'sessions' && !showMentions && sessionScope === 'favorites'" v-model:page="favoritePage" v-model:page-size="favoritePageSize" :total="favoriteSessions.length" />
+          <ChatListPagination v-if="searchMode === 'sessions' && !showMentions && sessionScope === 'favorites'" v-model:page="favoritePage" v-model:page-size="favoritePageSize" :total="favoriteSessions.length" @change="scrollSessionListToTop" />
           <ChatListPagination v-else-if="searchMode === 'sessions' && !showMentions && sessionScope === 'closed'" v-model:page="closedPage" v-model:page-size="closedPageSize" :total="recentInFolder.length" />
-          <ChatListPagination v-else-if="searchMode !== 'messages' && !showMentions && (annotationMode === 'direct' || privateFolder || annotationMentionView || sessionScope === 'recent')" v-model:page="sessionPage" v-model:page-size="sessionPageSize" :total="visibleSessions.length" />
+          <ChatListPagination v-else-if="searchMode !== 'messages' && !showMentions && (annotationMode === 'direct' || privateFolder || annotationMentionView || sessionScope === 'recent')" v-model:page="sessionPage" v-model:page-size="sessionPageSize" :total="visibleSessions.length" @change="scrollSessionListToTop" />
           </section>
           </Teleport>
         </template>
@@ -577,13 +577,18 @@ function dropSessionPanel(event, placement) {
   if (!panelDragging.value || event.dataTransfer.getData('application/x-xinshi-session-panel') !== 'move') return
   event.stopPropagation(); setPanelPlacement(placement)
 }
+function scrollSessionListToTop() {
+  if (sessionList.value) sessionList.value.scrollTop = 0
+}
 function setSessionScope(scope) {
   privateFolder.value=null
   sessionScope.value = scope
   if (['all', 'recent', 'mine', 'favorites', 'closed'].includes(scope)) {
+    searchMode.value = 'sessions'
     annotationMode.value = 'group'
     tab.value = 'all'
     if (scope !== 'closed') selectedFolder.value = ''
+    scrollSessionListToTop()
   }
 }
 const sessionPage=ref(1),sessionPageSize=ref(20),closedPage=ref(1),closedPageSize=ref(20),favoritePage=ref(1),favoritePageSize=ref(20)

@@ -134,7 +134,11 @@ def conversation_progress_context(kind: Literal['annotation','translation','disc
 def conversation_project_context(kind: Literal['annotation','translation','discussion','direct'], conversation_id: UUID,
                                  db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     from chat_project_views import work_report_context
-    return work_report_context(db, user, kind, conversation_id)
+    from client_conversion_chat import conversation_conversion
+    context = work_report_context(db, user, kind, conversation_id)
+    if context.get('project'):
+        context['client_conversion'] = conversation_conversion(db, kind, conversation_id, context['project'])
+    return context
 
 
 @router.get('/conversations/{kind}/{conversation_id}/deadline-context')
@@ -610,6 +614,7 @@ def mentions(keyword: str = Query('', max_length=200), before: str | None = Quer
              limit: int = Query(50, ge=1, le=100), project_type: Literal['annotation', 'translation', 'discussion', 'direct'] | None = None,
              project_status: str | None = None, project_id: UUID | None = None,
              sort: Literal['time_desc', 'time_asc', 'customer_asc', 'customer_desc', 'session_desc'] = 'time_desc',
+             history_range: Literal['today', 'yesterday', 'week', 'month', 'all'] | None = None,
              mention_kind: Literal['personal', 'all'] | None = None,
              sender_id: UUID | None = None,
              sender_name: str | None = Query(None,max_length=255), sender_names: str | None = Query(None,max_length=20000), include_senders: bool = False,
@@ -631,7 +636,7 @@ def mentions(keyword: str = Query('', max_length=200), before: str | None = Quer
         raise HTTPException(422, '标注项目状态不能用于笔译项目')
     return list_mentions(db, user, keyword=keyword, before=before, limit=limit,
                          project_type=project_type, project_status=project_status, project_id=project_id,
-                         sort=sort, mention_kind=mention_kind, sender_id=sender_id,
+                         sort=sort, history_range=history_range, mention_kind=mention_kind, sender_id=sender_id,
                          sender_name=sender_name, sender_names=selected_senders, include_senders=include_senders)
 
 

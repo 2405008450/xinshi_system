@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from project_export_excel import ExportColumn, _safe_text, _cell_value, _make_sheet, _append_row
 from crud import get_translation_projects
 from manuscript_models import ManuscriptArrangement, ManuscriptArrangementFile, ManuscriptDispatch
+from search_matching import matches_keywords, search_terms
 
 
 EXPORT_BATCH_SIZE = 500
@@ -120,6 +121,13 @@ def _assigned_translators(item: Any) -> str | None:
     return _read(item, "translator_name") or None
 
 
+def _dispatch_numbers(item: Any) -> str | None:
+    return "\n".join(
+        f"{_read(row, 'translator_name') or '译员'}：{_read(row, 'dispatch_order_no')}"
+        for row in (_read(item, "assigned_translators") or []) if _read(row, "dispatch_order_no")
+    ) or None
+
+
 def _translator_return_times(item: Any) -> str | None:
     values = []
     for assignment in _read(item, "assigned_translators", []) or []:
@@ -212,6 +220,7 @@ PROJECT_COLUMNS = [
     ExportColumn("客户反馈", _attr("client_feedback"), width=36),
     ExportColumn("大项目经理确认", _attr("major_project_manager_confirmation"), width=24),
     ExportColumn("已分配译员", _assigned_translators, width=28),
+    ExportColumn("译员派稿单号", _dispatch_numbers, width=44),
     ExportColumn("译员回稿时间", _translator_return_times, width=28),
     ExportColumn("译员任务完成情况", _translator_completion_remarks, width=36),
     ExportColumn("译员分配时间", _attr("translator_assignment_time"), "datetime", 20),
@@ -248,6 +257,7 @@ SUB_ORDER_COLUMNS = [
     ExportColumn("发客户时间", lambda pair: _read(pair[1], "sent_to_client_time"), "datetime", 20),
     ExportColumn("客户反馈", lambda pair: _read(pair[1], "client_feedback"), width=36),
     ExportColumn("已分配译员", lambda pair: _assigned_translators(pair[1]), width=28),
+    ExportColumn("译员派稿单号", lambda pair: _dispatch_numbers(pair[1]), width=44),
     ExportColumn("译员回稿时间", lambda pair: _translator_return_times(pair[1]), width=28),
     ExportColumn("译员任务完成情况", lambda pair: _translator_completion_remarks(pair[1]), width=36),
     ExportColumn("译员分配时间", lambda pair: _read(pair[1], "translator_assignment_time"), "datetime", 20),
@@ -342,20 +352,30 @@ def _effective_customer_short_name(project: Any) -> Any:
     return _read(project, "sub_client_short_name") or _read(project, "client_short_name")
 
 
-def _translator_business_order_no(item: tuple[Any, Any, Any]) -> Any:
-    project, detail, _assignment = item
-    return _read(detail, "sub_order_no") or _read(project, "order_no")
+def _translator_business_order_no(item: tuple[Any, Any, Any]) -> str | None:
+    # 只取该译员明细关联的正式派稿号。项目号在独立列保留，缺号时不借用或重新分配。
+    number = str(_read(item[2], "dispatch_order_no") or "").strip()
+    return number if re.fullmatch(r"RC[0-9]{6,}-TP[0-9]{6}-[0-9]{2,}", number) else None
 
 
 def _translator_project_name(item: tuple[Any, Any, Any]) -> Any:
-    project, detail, _assignment = item
-    return _effective_file_name(project, detail)
+    project, detail, assignment = item
+    return _read(assignment, "dispatch_file_name") or _effective_file_name(project, detail)
 
 
 def _order_business_status(item: tuple) -> Any:
     project, detail = item[:2]
     status = _read(detail, "status") if _read(detail, "sub_order_no") else None
     return _status_label(status or _read(project, "project_status"))
+
+
+def _translator_dispatch_status(item: tuple[Any, Any, Any]) -> str:
+    # 同一项目下可以同时有已发和未发的派稿，项目状态不能作为译员接稿、结算的依据。
+    status = _read(item[2], "status")
+    label = {"sent": "已发送", "ready": "待发送", "failed": "发送失败"}.get(status, "状态未知")
+    if not _translator_business_order_no(item):
+        return f"{label}（缺少有效派稿单号，待核对）"
+    return label if status == "sent" else f"{label}（结算前请核对）"
 
 
 def _translator_actual_quantity(item: tuple[Any, Any, Any]) -> str | None:
@@ -421,13 +441,16 @@ PENDING_RECONCILIATION_COLUMNS = [
 
 
 TRANSLATOR_RECONCILIATION_COLUMNS = [
-    ExportColumn("订单号", _translator_business_order_no, "identifier", 20),
+    ExportColumn("订单号", _translator_business_order_no, "identifier", 30),
+    ExportColumn("项目订单号", _reconciliation_business_order_no, "identifier", 24),
     ExportColumn("客户单号", lambda item: _read(item[0], "customer_order_no"), "identifier", 20),
     ExportColumn("项目名称", _translator_project_name, "filename", 36),
     ExportColumn("客户简称", lambda item: _effective_customer_short_name(item[0]), width=24),
     ExportColumn("状态", _order_business_status, width=16),
-    ExportColumn("翻译方向", lambda item: _detail_value(item, "language_pair"), width=24),
+    ExportColumn("派稿状态", _translator_dispatch_status, width=30),
+    ExportColumn("翻译方向", lambda item: _read(item[2], "dispatch_language_pair") or _detail_value(item, "language_pair"), width=24),
     ExportColumn("译员", lambda item: _read(item[2], "translator_name"), width=18),
+    ExportColumn("需翻译部分", lambda item: _read(item[2], "translation_scope"), width=28),
     ExportColumn("实际数量", _translator_actual_quantity, width=38),
     ExportColumn("译员计价方式", lambda item: _read(item[2], "translator_pricing_method"), width=18),
     ExportColumn("译员单价", lambda item: _read(item[2], "translator_unit_price"), "decimal", 16),
@@ -629,21 +652,23 @@ def _translator_reconciliation_items(
     *,
     translator_name: str | None = None,
     translator_ids: set[str] | None = None,
+    dispatch_order_nos: set[str] | None = None,
 ) -> Iterator[tuple[Any, Any, Any]]:
-    normalized_name = (translator_name or "").strip().casefold()
     normalized_ids = translator_ids or set()
+    normalized_numbers = {value.lower() for value in (dispatch_order_nos or ())}
+
+    def assignment_order(assignment):
+        number = str(_read(assignment, "dispatch_order_no") or "")
+        prefix, _, sequence = number.rpartition("-")
+        return (str(_read(assignment, "translator_name") or ""), prefix,
+                int(sequence) if sequence.isdecimal() else 0, str(_read(assignment, "arrangement_id") or ""))
+
     for project_item, detail in _translator_reconciliation_entities(project):
-        assignments = sorted(
-            _read(detail, "assigned_translators", []) or [],
-            key=lambda item: (
-                str(_read(item, "translator_name") or ""),
-                str(_read(item, "arrangement_id") or ""),
-            ),
-        )
+        assignments = sorted(_read(detail, "assigned_translators", []) or [], key=assignment_order)
         for assignment in assignments:
-            if normalized_name and normalized_name not in str(
-                _read(assignment, "translator_name") or ""
-            ).casefold():
+            if normalized_numbers and str(_read(assignment, "dispatch_order_no") or "").lower() not in normalized_numbers:
+                continue
+            if translator_name and not matches_keywords(_read(assignment, "translator_name"), translator_name):
                 continue
             if normalized_ids and str(_read(assignment, "translator_id")) not in normalized_ids:
                 continue
@@ -655,9 +680,10 @@ def translation_translator_reconciliation_to_xlsx(
     *,
     translator_name: str | None = None,
     translator_ids: set[str] | None = None,
+    dispatch_order_nos: set[str] | None = None,
     max_rows_per_sheet: int = EXPORT_MAX_ROWS_PER_SHEET,
 ) -> bytes:
-    """把当前有效派稿按“订单/译员”展开为译员对账单。"""
+    """每条有效派稿单独导出，保留同一订单下同一译员的不同批次。"""
     workbook = Workbook(write_only=True)
     sheet = _make_sheet(workbook, "译员对账单", TRANSLATOR_RECONCILIATION_COLUMNS)
     row_count = 0
@@ -669,6 +695,7 @@ def translation_translator_reconciliation_to_xlsx(
                     project,
                     translator_name=translator_name,
                     translator_ids=translator_ids,
+                    dispatch_order_nos=dispatch_order_nos,
                 ):
                     row_count += 1
                     if row_count > max_rows_per_sheet:
@@ -828,6 +855,10 @@ def create_translation_translator_reconciliation_export(
         for value in raw_translator_ids
         if value not in (None, "")
     }
+    # 列表按母项目检索。指定完整派稿号时，避免把同项目的其他译员或批次一并导出。
+    dispatch_order_nos = {
+        term for term in search_terms(keyword) if re.fullmatch(r".+-tp[0-9]{6}-[0-9]{2,}", term)
+    }
     return translation_translator_reconciliation_to_xlsx(
         _project_batches(
             db,
@@ -837,4 +868,5 @@ def create_translation_translator_reconciliation_export(
         ),
         translator_name=translator_name,
         translator_ids=translator_ids,
+        dispatch_order_nos=dispatch_order_nos,
     )

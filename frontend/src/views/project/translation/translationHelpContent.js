@@ -1,3 +1,4 @@
+import {dispatchFlowHelp,financeDec16Help,projectContextDec16Help,paymentDec16Help} from '@/utils/dec16OperationsHelp'
 import {pricingScopeHelp,projectSubtypeSelectionHelp,chatHeadingIdentityHelp} from '@/utils/dec08PricingScopeHelp'
 import {dec08TranslationHelp} from '@/utils/dec08TranslationHelp'
 import {statisticsDualTaxHelp} from '../../../utils/statisticsDualTaxHelp.js'
@@ -14,9 +15,10 @@ import {hiddenNavigationHelp} from '@/utils/hiddenNavigationHelp'
 import {projectConsultationHelp} from '@/utils/projectConsultationHelp'
 import {dec12TranslationHelp} from '@/utils/dec12ProjectHelp'
 
-export const translationHelpUpdatedAt = '2026-12-13'
+export const translationHelpUpdatedAt = '2026-12-16'
 
 export const translationHelpSections = [
+ dispatchFlowHelp,financeDec16Help,projectContextDec16Help,paymentDec16Help,
   ...dec12TranslationHelp,
   currencyRateHelp,
   statisticsDualTaxHelp,
@@ -156,6 +158,14 @@ export const translationHelpSections = [
     rows:[['项目安排','安排公司人员执行项目任务：选择或拖入人员，填写共同说明和每个人的具体任务，调整执行顺序并保存。'],['稿件安排','维护具体译员的派稿、预定、回稿及结算等信息；新的译员分配在这里维护。']],
     paragraphs:['项目安排可针对母订单，也可针对下级订单。安排人和被安排人都可以查看项目的客户专业要求、特殊要求等，安排前应先核对。','安排后，相关人员在工作台“今日任务”中查看任务和执行顺序，填写预计及实际用时、更新任务状态；完成时按提示填写完整工作报告。','项目安排左侧可筛选部门、搜索人员和调整顺序；左右分区比例可拖动。已安排人员可移除，安排变更有记录。项目状态“已安排”可右键查看安排及修改历史。'],
     tip:'项目安排默认启用排除状态；笔译项目管理默认不启用。筛选后找不到订单时，先检查排除状态、排除已安排、日期和关键词。'
+  },
+  {
+    id:'dispatch-number',group:'项目协作与发送',title:'如何查看译员派稿单号和关联的项目？',
+    paragraphs:[
+      '首次确认安排时生成派稿单号。例如 RC000123-TP261216-01 中，RC000123 是资源编号，261216 是原项目日期，01 是该资源在这个项目日期下的笔译派稿流水号。相同资源、相同项目日期的流水从 01 开始，跨天安排其他订单继续累加。草稿不占号。同一订单再次选择已有有效派稿的译员时会拦截并提示打开原派稿；重发邮件沿用原派稿单号。改派给其他译员时使用该译员的派稿单号。',
+      '展开“稿件安排记录”，可用派稿单号或项目订单号查询。点击派稿单号可查看对应的母订单或子订单和编号记录。历史补录记录还会显示原派稿引用的项目订单号。核对回稿、工作量和译员结算时使用同一个派稿单号。',
+      '在“财务管理 → 笔译”和内部对账选单中，项目订单号下方按批次列出译员派稿单号及发送状态。原文件名和发给客户的对账单保留项目订单信息。导出译员对账单时，“订单号”列为派稿单号，“项目订单号”列用于查找原项目。待发送或发送失败的派稿请在结算前核对。'
+    ]
   },
   {
     id:'send',group:'项目协作与发送',title:'10. 保存、发送邮件和发送会话',

@@ -67,6 +67,23 @@ def read(db,user,namespace,key):
     return serialize(row,namespace,key)
 
 
+def expired_report_message(db, user, entry):
+    if entry.namespace != 'work-report' or entry.payload is None:
+        return None
+    from datetime import date
+    from task_models import DailyReport
+    from work_report_dates import makeup_status
+    try:
+        day = date.fromisoformat(entry.key)
+    except ValueError:
+        return None
+    status = makeup_status(db, user.id, day)
+    if status.get('makeup_expired') and not db.query(DailyReport.id).filter_by(
+        user_id=user.id, report_date=day, status='finalized'
+    ).first():
+        return status['makeup_message']
+
+
 def save_batch(db,user,entries):
     for entry in entries:
         require_statement_draft_access(entry.namespace,entry.key)
@@ -78,6 +95,10 @@ def save_batch(db,user,entries):
         # 响应丢失后重试同一内容可直接确认，不能因此制造假版本冲突。
         if row and row.payload==entry.payload:
             results.append(dict(namespace=entry.namespace,key=entry.key,revision=row.revision,updated_at=api_time(row.updated_at)));continue
+        expired = expired_report_message(db, user, entry)
+        if expired:
+            results.append(dict(namespace=entry.namespace, key=entry.key, revision=revision, expired=expired))
+            continue
         if revision!=entry.revision:
             results.append(dict(namespace=entry.namespace,key=entry.key,conflict=True,revision=revision));continue
         if not row:

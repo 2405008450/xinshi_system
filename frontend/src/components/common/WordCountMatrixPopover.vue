@@ -302,11 +302,16 @@ function normalizeResponse(data = {}) {
   }
 }
 
+function localArrangementId(item) {
+  return item.arrangement_id || item.arrangementId || item.id || item.translator_id || item.translatorId
+}
+
 function normalizeLocalTranslators(items = []) {
   return items.map((item) => ({
-    arrangement_id: item.arrangement_id || item.id || item.translator_id,
-    translator_id: item.translator_id,
-    translator_name: item.translator_name || item.translator_name_snapshot,
+    arrangement_id: localArrangementId(item),
+    translator_id: item.translator_id || item.translatorId,
+    translator_name: item.translator_name || item.translatorName || item.translator_name_snapshot,
+    dispatch_order_no: item.dispatch_order_no || item.dispatchOrderNo,
     planned: normalizeWordCountValues(item.planned),
     actual: normalizeWordCountValues(item.actual)
   }))
@@ -322,9 +327,10 @@ const rows = computed(() => {
   ]
   draft.value.translators.forEach((translator) => {
     const name = translator.translator_name || '当前译员'
+    const hint = translator.dispatch_order_no || translator.dispatchOrderNo
     result.push(
-      { key: `${translator.arrangement_id}-planned`, scope: 'translator', arrangementId: translator.arrangement_id, dimension: 'planned', label: `${name} · 预定`, values: translator.planned },
-      { key: `${translator.arrangement_id}-actual`, scope: 'translator', arrangementId: translator.arrangement_id, dimension: 'actual', label: `${name} · 实际`, values: translator.actual }
+      { key: `${translator.arrangement_id}-planned`, scope: 'translator', arrangementId: translator.arrangement_id, dimension: 'planned', label: `${name} · 预定`, hint, values: translator.planned },
+      { key: `${translator.arrangement_id}-actual`, scope: 'translator', arrangementId: translator.arrangement_id, dimension: 'actual', label: `${name} · 实际`, hint, values: translator.actual }
     )
   })
   return result
@@ -519,7 +525,7 @@ async function saveMatrix() {
         translatorEstimate: clone(saved.translator_estimate)
       })
       emit('update:translators', props.translators.map((item) => {
-        const key = item.arrangement_id || item.id || item.translator_id
+        const key = localArrangementId(item)
         const edited = draft.value.translators.find((row) => row.arrangement_id === key)
         return edited ? { ...item, planned: clone(edited.planned), actual: clone(edited.actual) } : item
       }))
@@ -607,7 +613,7 @@ tr:last-child th, tr:last-child td { border-bottom: 0; }
 th:last-child, td:last-child { border-right: 0; }
 .word-count-matrix__row-title { width: 166px; padding: 12px; text-align: left; background: var(--el-fill-color-lighter); line-height: 1.5; }
 .word-count-matrix__row-title span { display: block; color: var(--el-text-color-primary); font-size: 13px; }
-.word-count-matrix__row-title small { display: block; margin-top: 4px; color: var(--el-text-color-secondary); font-size: 11px; font-weight: 400; }
+.word-count-matrix__row-title small { display: block; margin-top: 4px; color: var(--el-text-color-secondary); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
 .word-count-time-cell select { width: 100%; height: 28px; margin-bottom: 6px; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; color: var(--el-text-color-regular); }
 .word-count-time-unit { display: block; margin-bottom: 6px; text-align: center; color: var(--el-text-color-secondary); }
 td :deep(.el-input-number) { width: 100%; }

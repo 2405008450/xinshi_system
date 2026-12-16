@@ -231,6 +231,9 @@ def batch_projects(db, project_ids, *, special=False):
             statement_subjects[client_id] = invoice_subjects_by_order(db, UUID(client_id), special=special)
         subjects = statement_subjects[client_id].get(str(node.get('root_id') or project.id), set())
         fallback_subject=invoice_subject_default(client['subject_key'],subjects)
+        if not special:
+            from finance_subject_sync import invoice_default
+            fallback_subject=invoice_default(db,UUID(client_id),sub_id,fallback_subject)
         selection=effective_invoice_selection(selections.get(str(project_id),{}),fallback_subject,client['invoice_type'])
         sub_group = {
             'sub_client_id': sub_id, 'sub_client_name': client.get('buyer_name') or node['sub_client_short_name'],
@@ -384,9 +387,10 @@ def send_batch(db, actor, payload):
             project=db.get(TranslationProject,UUID(item.get('anchor_id') or item['project_id']))
             attach(db,[project])
             client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
-            identity=(client_id,project.sub_client_id)
+            sub_id=UUID(item['sub_client_id']) if item.get('sub_client_id') else None
+            identity=(client_id,sub_id)
             if client_id and payment_method(project)!='special' and identity not in synced:
-                synchronize(db,actor,client_id,item.get('issuer',{}).get('subject_key',payload.subject_key),project.sub_client_id);synced.add(identity)
+                synchronize(db,actor,client_id,item.get('issuer',{}).get('subject_key',payload.subject_key),sub_id,source='invoice');synced.add(identity)
     title = f"开票需求 · {first['order_no']}" + (f' 等 {len(projects)} 个项目' if len(projects) > 1 else '')
     notices = [create_notice(db, row, UUID(uid), 'invoice_request', title,
                              f"{snapshot['sender']}发来{snapshot['invoice_type']}开票需求，请确认收到。")

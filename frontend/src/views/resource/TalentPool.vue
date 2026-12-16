@@ -188,16 +188,10 @@
         <el-collapse-item  name="editor-section-1" data-section-key="editor-section-1" title="姓名与身份"><div class="form-section">
           <div class="form-section-header name-section-header">
             <div><h3><span class="required-mark">*</span> 姓名与身份</h3><div class="section-hint">中文姓名、外文姓名、昵称、其他名字至少填写一项</div></div>
-            <el-button text type="primary" :aria-expanded="nameFieldsExpanded" @click="nameFieldsExpanded=!nameFieldsExpanded">{{ nameFieldsExpanded ? '收起姓名' : '展开姓名' }}</el-button>
           </div>
-          <el-collapse-transition>
-            <div v-show="nameFieldsExpanded">
               <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="中文姓名" prop="nameGroup"><el-input v-model="form.chineseName" @input="validateNameGroupField" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="外文姓名"><el-input v-model="form.englishName" @input="validateNameGroupField" /></el-form-item></el-col><el-col :xs="24" :md="8"><el-form-item label="昵称"><el-input v-model="form.nickname" @input="validateNameGroupField" /></el-form-item></el-col></el-row>
               <el-row :gutter="16"><el-col :xs="24" :md="8"><el-form-item label="其他名字"><el-input v-model="otherNamesText" type="textarea" :autosize="{minRows:1,maxRows:4}" placeholder="直接输入，多个名字可换行填写" @input="validateNameGroupField" /></el-form-item></el-col></el-row>
-            </div>
-          </el-collapse-transition>
           <el-row v-if="canViewContacts" :gutter="16"><el-col :xs="24" :md="12"><el-form-item label="身份证号码" prop="identityNumber"><el-input v-model="form.identityNumber" maxlength="50" placeholder="请输入身份证号码" /></el-form-item></el-col></el-row>
-          <div v-if="!nameFieldsExpanded" class="name-collapsed-summary">当前显示名：{{ preferredFormName || '尚未填写' }}<span v-if="filledNameCount">（已填写 {{ filledNameCount }} 项）</span></div>
           <el-row :gutter="16"><el-col :xs="24" :md="isRecruitmentPool ? 12 : 6"><el-form-item label="人才编号"><ReadonlyField :model-value="form.resourceCode" source="auto" placeholder="保存后自动生成" tooltip="人才编号由系统自动生成，可选中复制" /></el-form-item></el-col><el-col :xs="24" :md="isRecruitmentPool ? 12 : 6"><el-form-item label="档案状态"><el-select v-model="form.status" style="width:100%"><el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col><el-col v-if="!isRecruitmentPool" :xs="24" :md="6"><el-form-item label="工作意愿" prop="resumeProfile.workWillingness"><el-select v-model="form.resumeProfile.workWillingness" clearable placeholder="请选择高、中或低" style="width:100%"><el-option label="高" value="high" /><el-option label="中" value="medium" /><el-option label="低" value="low" /></el-select></el-form-item></el-col><el-col v-if="!isRecruitmentPool" :xs="24" :md="6"><el-form-item label="标注意愿"><el-select v-model="form.annotationWillingness" clearable placeholder="请选择低、中或高" style="width:100%"><el-option v-for="item in willingnessOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col></el-row>
           <el-form-item v-if="!isRecruitmentPool" label="专业能力" prop="capabilityTypes"><el-checkbox-group v-model="form.capabilityTypes"><el-checkbox value="written_translation">笔译</el-checkbox><el-checkbox value="interpretation">口译</el-checkbox><el-checkbox value="annotation">标注</el-checkbox></el-checkbox-group></el-form-item>
         </div></el-collapse-item>
@@ -688,7 +682,7 @@ const editConflictRef = ref(null)
 let editBaseline = null
 const otherNamesText=computed({get:()=>form.otherNames.join('\n'),set:value=>{form.otherNames=String(value||'').split(/\r?\n/)}})
 const resumeTab=ref('zh'),foreignResumeLocale=ref('ar')
-watch([resumeTab,foreignResumeLocale],()=>{if(resumeTab.value!=='zh')ensureResumeVersion(form.resumeProfile,resumeTab.value==='en'?'en':foreignResumeLocale.value)},{flush:'sync'});const formRef=ref(null);const editorVisible=ref(false);const saving=ref(false);const editorTitle=ref('新增人才');const nameFieldsExpanded=ref(true)
+watch([resumeTab,foreignResumeLocale],()=>{if(resumeTab.value!=='zh')ensureResumeVersion(form.resumeProfile,resumeTab.value==='en'?'en':foreignResumeLocale.value)},{flush:'sync'});const formRef=ref(null);const editorVisible=ref(false);const saving=ref(false);const editorTitle=ref('新增人才')
 const keepBatchInfo = ref(false)
 const continuingSave = ref(false)
 // 新增中途附件失败时 form.id 已存在，仍保留本次新增流程的操作入口。
@@ -742,7 +736,7 @@ const { beginDraft, pauseDraft, clearDraft, startFreshDraft } = useFormDraft({
 })
 const editorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField:locateDialogFieldBase,clearFieldSearch}=useDialogFieldSearch(editorBodyRef)
-const locateDialogField=async item=>{if(['中文姓名','外文姓名','昵称','其他名字'].includes(item?.searchLabel))nameFieldsExpanded.value=true;await nextTick();return locateDialogFieldBase(item)}
+const locateDialogField=locateDialogFieldBase
 const blankToNull=value=>typeof value==='string'&&!value.trim()?null:value
 const cleanWrittenProfile=p=>p?{...p,languages:blankToNull(p.languages),direction:blankToNull(p.direction),qualityScore:blankToNull(p.qualityScore),availableTimeSlot:blankToNull(p.availableTimeSlot),scheduleRemarks:blankToNull(p.scheduleRemarks)}:null
 const cleanInterpretationProfile=p=>p?{...p,languages:blankToNull(p.languages),direction:blankToNull(p.direction),interpretationLevel:blankToNull(p.interpretationLevel),qualityScore:blankToNull(p.qualityScore),evaluationSummary:blankToNull(p.evaluationSummary)}:null
@@ -790,7 +784,6 @@ function resetForm() {
   Object.assign(form, emptyForm(), { updatedAt: null })
   editBaseline = null
   editConflicts.value = []
-  nameFieldsExpanded.value = true
   queuedAttachments.photo = []
   queuedAttachments.id_photo = []
   queuedAttachments.life_photo = []
@@ -834,7 +827,7 @@ async function openCreate() {
   await beginDraft('create')
 }
 function fromDetail(d){if(d.contactRestricted)d={...d,...Object.fromEntries(contactPayloadKeys.map(key=>[key,'']))};const base=emptyForm();return {...base,...d,settlement:settlementForm(d.settlement),resumeProfile:resumeProfileForm(d.resumeProfile,d),evaluationOriginal:evaluationSnapshot(d),id:d.id,wechatAccounts:normalizeWechatAccounts(d.wechatAccounts,d.wechatAccount),wechatAccountsOriginal:normalizeWechatAccounts(d.wechatAccounts,d.wechatAccount),wechatAccountsRevision:d.wechatAccountsRevision||1,...resumeNamesWithAliases(d),birthYearMonth:d.birthYearMonth||String(d.birthDate||'').slice(0,7)||null,capabilityTypes:d.capabilityTypes||[],educationExperiences:educationFormRows(d.educationExperiences||[],d.resumeProfile?.educationPeriods),languageSkills:normalizeForeignLanguagePriorities(d.languageSkills||[]).map(item=>({...item,expectedAccent:item.accent||'',_key:recordKey()})),certificates:(d.certificates||[]).map(item=>({...item,_key:recordKey()})),attachments:d.attachments||[],writtenProfile:{...base.writtenProfile,...(d.writtenProfile||{})},interpretationProfile:{...base.interpretationProfile,...(d.interpretationProfile||{})},annotationProfile:{...base.annotationProfile,...(d.annotationProfile||{})},annotationLanguageSkills:(d.annotationLanguageSkills||[]).map(item=>({sourceLanguageId:item.sourceLanguageId,targetLanguageId:item.targetLanguageId||null})),careerProfile:{...base.careerProfile,...(d.careerProfile||{})}}}
-async function openEdit(row){const detail=await loadDetail(row.id,true);if(!detail)return;if(detail.archivedIntoId){ElMessage.info('此档案已归档，请打开保留档案');return}pauseDraft();resetForm();creatingTalent.value=false;keepBatchInfo.value=false;setEditBaseline(detail);nameFieldsExpanded.value=true;editorTitle.value=`编辑人才：${displayTalentName(detail,'人才')}`;editorVisible.value=true;await beginDraft(`edit:${detail.id}`)}
+async function openEdit(row){const detail=await loadDetail(row.id,true);if(!detail)return;if(detail.archivedIntoId){ElMessage.info('此档案已归档，请打开保留档案');return}pauseDraft();resetForm();creatingTalent.value=false;keepBatchInfo.value=false;setEditBaseline(detail);editorTitle.value=`编辑人才：${displayTalentName(detail,'人才')}`;editorVisible.value=true;await beginDraft(`edit:${detail.id}`)}
 const cleanChild=item=>Object.fromEntries(Object.entries(item).filter(([key])=>key!=='_key'&&key!=='languageLabel'))
 const payload=(allowDuplicate=false)=>{
   const result={
@@ -908,7 +901,6 @@ async function submit(continueCreating = false) {
   let attachmentStage = false
   let invalidAnnotation = false
   try {
-    if (!filledNameCount.value) { nameFieldsExpanded.value = true; await nextTick() }
     const valid = await formRef.value.validate().catch(() => false)
     if (!valid) { invalidForm = true; return }
     if (hasCapability('annotation')) {
@@ -1075,7 +1067,6 @@ watch(()=>route.path,()=>{pagination.page=1;fetchData()});watch(()=>route.query.
 .form-section-header h3{margin-bottom:4px}
 .section-hint{color:var(--el-text-color-secondary);font-size:13px;line-height:1.5}
 .required-mark{color:var(--el-color-danger)}
-.name-collapsed-summary{margin-bottom:18px;padding:11px 13px;border:1px solid var(--el-border-color-lighter);border-radius:6px;background:var(--el-fill-color-light);color:var(--el-text-color-regular);font-size:14px;line-height:1.5}
 .sub-record{margin:12px 0;padding:14px 14px 0;border:1px solid var(--el-border-color-lighter);border-radius:8px;background:var(--el-fill-color-extra-light)}
 .performance-domain{margin-top:18px;padding-top:16px;border-top:1px solid var(--el-border-color-lighter)}
 .performance-domain>h4{margin:0 0 14px;font-size:16px}

@@ -263,41 +263,46 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
     client = db.get(Client, client_id)
     if client is None:raise HTTPException(404,'客户不存在')
     import crud
-    from translation_customer_finance import tree,order_billing_month,attach_monthly_payment_peers
+    from translation_customer_finance import tree,order_billing_month,attach_monthly_payment_peers,load_finance_details
     from translation_project_invoices import attach
-    from translation_document_requirements import TranslationProjectDocuments,ready,attach as attach_documents
+    from translation_document_requirements import matches_statement_scope
     import translation_special_settlement as special_settlement
     from search_matching import matches_keywords
-    special=settlement_scope=='special'
-    projects=crud.get_translation_projects(db,skip=0,limit=None,keyword=None if special else keyword,field_filters={'finance_client_ids':{'value':[str(client_id)]}})
     if isinstance(invoice_buyer, UUID):
         get_sub_client(db, client_id, invoice_buyer)
-    if settlement_scope:
-        from translation_document_requirements import matches_statement_scope
-        attach_documents(db,projects)
-        projects=[project for project in projects if matches_statement_scope(project,settlement_scope)]
+    # 按财务主表的实际结算方式分流。特殊结算的子订单也可命中关键字，不能先按母项目过滤。
+    projects=crud.get_translation_projects(db,skip=0,limit=None,finance_only=True,
+        field_filters={'finance_client_ids':{'value':[str(client_id)]}})
     attach_monthly_payment_peers(db, projects)
-    items=[tree(project,summary_only=True)['item'] for project in projects]
+    if settlement_scope:
+        projects=[project for project in projects if matches_statement_scope(project,settlement_scope)]
+    load_finance_details(db, projects, tax_only=True)
+    roots=[tree(project,summary_only=True,include_version=False)['item'] for project in projects]
     if invoice_buyer == 'client':
-        items = [item for item in items if not item['document_sub_client_id']]
+        roots = [item for item in roots if not item['document_sub_client_id']]
     elif invoice_buyer == 'sub_clients':
-        items = [item for item in items if item['document_sub_client_id']]
+        roots = [item for item in roots if item['document_sub_client_id']]
     elif isinstance(invoice_buyer, UUID):
-        items = [item for item in items if item['document_sub_client_id'] == str(invoice_buyer)]
-    items = [{**item, 'sub_client_id': item['document_sub_client_id']} for item in items]
-    if special:
-        settings=special_settlement.settings_by_project(db,[project.id for project in projects])
-        special_items=[]
-        for root in items:
-            data=settings.get(UUID(root['id']),{})
+        roots = [item for item in roots if item['document_sub_client_id'] == str(invoice_buyer)]
+    attach(db, {'items':[root for root in roots if root['payment_method']!='special']})
+    settings=special_settlement.settings_by_project(db, [UUID(root['id']) for root in roots if root['payment_method']=='special'])
+    items=[]
+    for root in roots:
+        special=root['payment_method']=='special'
+        if special:
+            data=settings.get(UUID(root['id']), {})
             special_settlement.apply_settings(root,data)
-            for node in special_settlement.order_nodes(root):
-                if matches_keywords(f"{node['order_no']} {node['project_name'] or ''}",keyword):
-                    special_items.append({**node,**special_settlement.invoice_state(data.get(node['id'],{})),
-                                          'billing_totals':special_settlement.billing_totals(node)})
-        items=special_items
-    else:
-        attach(db,{'items':items})
+        for node in (special_settlement.order_nodes(root) if special else [root]):
+            if not matches_keywords(f"{node['order_no']} {node['project_name'] or ''}",keyword):
+                continue
+            item={**node,'special':special,'sub_client_id':root['document_sub_client_id']}
+            if special:
+                order_data=data.get(node['id'],{})
+                item.update(special_settlement.invoice_state(order_data),
+                            invoice_selection=order_data.get('invoice_selection',{}),
+                            effective_billing_tax_mode=node['special_tax_mode'],
+                            billing_totals=special_settlement.billing_totals(node))
+            items.append(item)
     summary={'projects':len(items),'required':sum(item['invoice_required'] is True for item in items),
              'issued':sum(item['invoice_status']=='issued' for item in items),'partial':sum(item['invoice_status']=='partial' for item in items),
              'unissued':sum(item['invoice_status']=='unissued' for item in items),'not_required':sum(item['invoice_required'] is False for item in items)}
@@ -307,9 +312,8 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
         if count:summary[state]=count
     items=[item for item in items if (required is None or item['invoice_required']==required) and (invoice_status is None or status_base(item['invoice_status'])==status_base(invoice_status))]
     total=len(items);items=items[skip:skip+limit]
-    ids=[UUID(item['id']) for item in items]
-    roots={UUID(item['id']):UUID(item['root_id']) for item in items} if special else {}
-    selections=order_invoice_selections(db,ids,special_roots=roots)
+    ids=[UUID(item['id']) for item in items if not item['special']]
+    selections=order_invoice_selections(db,ids)
     client_profile=db.get(ClientInvoiceProfile,client_id) if inspect(db.connection()).has_table(ClientInvoiceProfile.__tablename__) else None
     sub_ids = {UUID(item['sub_client_id']) for item in items if item.get('sub_client_id')}
     sub_profiles = {}
@@ -317,19 +321,25 @@ def records(client_id:UUID,keyword:str|None=None,required:bool|None=None,invoice
         sub_profiles = {str(row.sub_client_id): row for row in db.query(SubClientInvoiceProfile).filter(
             SubClientInvoiceProfile.sub_client_id.in_(sub_ids))}
     from customer_statement_workspace import invoice_subjects_by_order
-    statement_subjects=invoice_subjects_by_order(db,client_id,special=special)
-    proofs={str(row.project_id):(row.quotation_data or {}).get('_invoice',{}).get('proofs','') for row in db.query(TranslationProjectDocuments).filter(TranslationProjectDocuments.project_id.in_(ids))} if not special and ids and ready(db) else {}
+    statement_subjects={special:invoice_subjects_by_order(db,client_id,special=special)
+                        for special in {item['special'] for item in items}}
     def default_profile(item):
         return sub_profiles.get(item['sub_client_id']) if item.get('sub_client_id') else client_profile
+
+    def default_subject(item):
+        from finance_subject_sync import invoice_default
+        fallback=invoice_subject_default(getattr(default_profile(item), 'subject_key', None),
+                                         statement_subjects[item['special']].get(item['root_id'],set()))
+        return fallback if item['special'] else invoice_default(db,client_id,item.get('sub_client_id'),fallback)
 
     rows=[{**{key:item.get(key) for key in ('id','root_id','order_no','project_name','invoice_status','invoice_required','billing_totals','effective_billing_tax_mode','sub_client_id','first_billing_period','second_billing_period')},
            'invoice_buyer_name': (item.get('sub_client_short_name') or item.get('sub_client_code') or '子客户')
                if item.get('sub_client_id') else (client.client_short_name or client.client_name),
            'billing_month':item.get('billing_month') or order_billing_month(item['order_no']),
-           'invoice_proofs':item.get('proofs','') if special else proofs.get(item['id'],''),
-           'special':special,
-           'invoice_selection':effective_invoice_selection(selections.get(item['id'],{}),
-               invoice_subject_default(getattr(default_profile(item), 'subject_key', None),statement_subjects.get(item['root_id'],set())),
+           'invoice_proofs':item.get('proofs','') if item['special'] else item['invoice_data'].get('proofs',''),
+           'special':item['special'],
+           'invoice_selection':effective_invoice_selection(item['invoice_selection'] if item['special'] else selections.get(item['id'],{}),
+               default_subject(item),
                client_invoice_type(default_profile(item)))} for item in items]
     return {'items':rows,'total':total,'summary':summary}
 
@@ -380,15 +390,17 @@ def save_profile(db, model, id_field, buyer_id, payload, actor):
     elif 'invoice_type' not in payload.model_fields_set and 'invoice_kind' not in payload.model_fields_set and (row.data or {}).get('_invoice_type'):
         data['_invoice_type']=row.data['_invoice_type']
     old_subject=row.subject_key
-    row.data=data;row.subject_key=payload.subject_key
+    row.data=data
+    if 'subject_key' in payload.model_fields_set:
+        row.subject_key=payload.subject_key
     row.invoice_kind=payload.invoice_type.rsplit('_',1)[-1] if payload.invoice_type else payload.invoice_kind
     row.revision+=1;row.updated_by=actor.id;row.updated_at=business_now()
     db.flush()
-    if payload.subject_key and payload.subject_key!=old_subject:
+    if 'subject_key' in payload.model_fields_set and payload.subject_key!=old_subject:
         from finance_subject_sync import synchronize
         sub_id=buyer_id if id_field=='sub_client_id' else None
         client_id=get_sub_client_parent(db,sub_id) if sub_id else buyer_id
-        synchronize(db,actor,client_id,payload.subject_key,sub_id)
+        synchronize(db,actor,client_id,payload.subject_key,sub_id,source='invoice')
     db.commit()
 
 
@@ -422,13 +434,17 @@ def update_order_selections(payload:OrderInvoiceSelectionsWrite,db=Depends(get_d
     sync_scopes={}
     if not roots:
         from translation_document_requirements import attach, payment_method
+        from finance_subject_sync import translation_parties
+        projects={project.id:project for project in db.query(TranslationProject).filter(TranslationProject.id.in_(ids))}
+        attach(db,list(projects.values()))
+        parties=translation_parties(db,projects.values())
         for item in payload.items:
             if not item.subject_key:continue
-            project=db.get(TranslationProject,item.project_id);attach(db,[project])
+            project=projects[item.project_id]
             if payment_method(project)=='special':continue
             client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
             if not client_id:continue
-            scope=(client_id,project.sub_client_id)
+            scope=(client_id,parties.get(project.id))
             if scope in sync_scopes and sync_scopes[scope]!=item.subject_key:
                 raise HTTPException(422,'同一客户或子客户的普通结算请选择一致的开票主体')
             sync_scopes[scope]=item.subject_key
@@ -438,7 +454,7 @@ def update_order_selections(payload:OrderInvoiceSelectionsWrite,db=Depends(get_d
     if not roots:
         from finance_subject_sync import synchronize
         for (client_id,sub_id),key in sync_scopes.items():
-            synchronize(db,actor,client_id,key,sub_id)
+            synchronize(db,actor,client_id,key,sub_id,source='invoice')
     db.commit()
     return {'updated':len(ids)}
 
@@ -453,14 +469,22 @@ def read_order_subject(project_id:UUID,db=Depends(get_db),actor=Depends(require_
     if not project or project.annotation_migrated_at is not None:raise HTTPException(404,'订单不存在')
     client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
     selected=order_invoice_selections(db,[project_id]).get(str(project_id),{})
-    default=read(db,client_id,project.sub_client_id) if client_id else None
+    sub_id=project.sub_client_id
+    if sub_id:
+        from translation_document_requirements import attach
+        from finance_subject_sync import translation_parties
+        attach(db,[project])
+        sub_id=translation_parties(db,[project]).get(project.id)
+    default=read(db,client_id,sub_id) if client_id else None
     if not default and client_id:
-        model=SubClientInvoiceProfile if project.sub_client_id else ClientInvoiceProfile
+        model=SubClientInvoiceProfile if sub_id else ClientInvoiceProfile
         if inspect(db.connection()).has_table(model.__tablename__):
-            stored=db.get(model,project.sub_client_id or client_id)
+            stored=db.get(model,sub_id or client_id)
             if stored:default=stored.subject_key
-    return {**effective_invoice_selection(selected,default or resolve_subject(statement_company_settings(db)[1]),None),
-            'client_id':str(client_id) if client_id else None,'sub_client_id':str(project.sub_client_id) if project.sub_client_id else None}
+    from finance_subject_sync import invoice_default
+    default=invoice_default(db,client_id,sub_id,default or resolve_subject(statement_company_settings(db)[1]))
+    return {**effective_invoice_selection(selected,default,None),
+            'client_id':str(client_id) if client_id else None,'sub_client_id':str(sub_id) if sub_id else None}
 
 
 from invoice_settlement_units import install as install_settlement_invoice_units

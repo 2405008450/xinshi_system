@@ -7,6 +7,15 @@ export const mentionSortOptions = [
   { value: 'customer_desc', label: '客户：倒序' },
 ]
 
+// 从小到大排列，既用于顶部选择，也决定列表底部的下一档加载范围。
+export const mentionHistoryRanges = [
+  { value: 'today', label: '今天', title: '今天零点起' },
+  { value: 'yesterday', label: '昨天至今', title: '昨天和今天', more: '昨天的提及' },
+  { value: 'week', label: '过去一周', title: '含今天的最近 7 天', more: '过去一周的提及' },
+  { value: 'month', label: '过去一个月', title: '含今天的最近 30 天', more: '过去一个月的提及' },
+  { value: 'all', label: '全部', title: '全部历史提及', more: '全部历史提及' },
+]
+
 // 服务端已按筛选后的完整结果排序。仅合并相邻记录，跨页追加也从同一列表计算。
 export function groupConsecutiveMentions(items, combine = true) {
   const groups = []

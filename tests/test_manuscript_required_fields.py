@@ -194,14 +194,17 @@ def test_project_dispatch_syncs_two_names_without_changing_mail_subject():
         'email_subject_preview': '手工邮件主题', 'updated_at': None,
     })()
     payload = ManuscriptDispatchCreate(
-        entity_type='project', translation_project_id=uuid4(), file_name='  新稿.pdf；附件.docx ',
+        entity_type='project', translation_project_id=uuid4(), file_name='  TP-260930-018_外派专检.zip ',
         arrangements=[ManuscriptAssignmentInput(**_valid_values())],
     )
     _sync_entity_file_name(payload, project, None)
-    assert project.project_name == project.source_file_name == '新稿.pdf；附件.docx'
+    assert project.project_name == project.source_file_name == 'TP-260930-018_外派专检.zip'
     assert project.email_subject_preview == '手工邮件主题'
     assert project.updated_at is not None
     blank = payload.model_copy(update={'file_name': None})
     with pytest.raises(ValueError):
         _sync_entity_file_name(blank, project, None)
-    assert project.source_file_name == '新稿.pdf；附件.docx'
+    multiple = payload.model_copy(update={'file_name': '新稿.pdf；附件.docx'})
+    with pytest.raises(ValueError, match="一个订单号只能对应一个文件名"):
+        _sync_entity_file_name(multiple, project, None)
+    assert project.project_name == project.source_file_name == 'TP-260930-018_外派专检.zip'

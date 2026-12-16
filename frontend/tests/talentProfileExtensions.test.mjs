@@ -178,7 +178,7 @@ test('人才列表姓名按中文名、英文名、昵称、其他名字顺序�
 test('姓名区域支持展开收起并要求四类姓名至少填写一项', () => {
   assert.equal(countTalentNames({ chineseName: '', englishName: '', nickname: '', otherNames: [] }), 0)
   assert.equal(countTalentNames({ englishName: 'San Zhang', otherNames: ['Zhang San'] }), 2)
-  assert.match(source, /nameFieldsExpanded/)
+  assert.match(source, /<el-collapse-item[^>]*title="姓名与身份"/)
   assert.match(source, /prop="nameGroup"/)
   assert.match(source, /至少填写一项/)
 })

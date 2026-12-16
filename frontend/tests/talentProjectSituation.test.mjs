@@ -19,7 +19,7 @@ test('人才总库默认展示项目情况并迁移旧默认列组合', () => {
 test('项目情况按项目名称加数量摘要并提供筛选分页', () => {
   assert.match(situation, /summary\.primary\.projectName/)
   assert.match(situation, /\+\{\{ remainingCount \}\}/)
-  assert.match(situation, /placeholder="搜索订单号、项目名称或参与角色"/)
+  assert.match(situation, /placeholder="搜索项目订单号、派稿单号、项目名称或角色"/)
   assert.match(situation, /v-model="filters\.projectType"/)
   assert.match(situation, /v-model="filters\.projectStatus"/)
   assert.match(situation, /<el-pagination/)

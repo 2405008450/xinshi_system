@@ -53,7 +53,11 @@ router = APIRouter(prefix='/name-history', tags=['客户名称记录'],
 def read_history(client_id: UUID | None = None, keyword: str = Query('', max_length=200),
                  page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
                  db=Depends(get_db), user=Depends(get_current_user)):
-    query = db.query(ClientNameHistory)
+    # 转换记录另存有完整的联系人与地址，仅在客户转换详情中按权限提供。
+    def public_names(snapshot):
+        return {key: snapshot[key] for key in (*NAME_FIELDS, 'customer_type') if key in snapshot}
+
+    query = db.query(ClientNameHistory).filter(ClientNameHistory.operation != 'convert_sync')
     if client_id:
         query = query.filter(or_(ClientNameHistory.client_id == client_id,
                                  ClientNameHistory.parent_client_id == client_id))
@@ -69,6 +73,6 @@ def read_history(client_id: UUID | None = None, keyword: str = Query('', max_len
         (page - 1) * page_size).limit(page_size).all()
     return {'total': total, 'items': [
         dict(id=str(row.id), client_code=row.client_code, sub_client=bool(row.parent_client_id),
-             operation=row.operation, before=row.before_names, after=row.after_names,
+             operation=row.operation, before=public_names(row.before_names), after=public_names(row.after_names),
              actor_name=row.actor_name, occurred_at=business_datetime(row.occurred_at).isoformat())
         for row in rows]}

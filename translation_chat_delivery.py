@@ -226,6 +226,29 @@ def counts(db,project_id):
             'chat_count':db.query(func.count(TranslationChatDispatch.id)).filter_by(project_id=project_id).scalar() or 0 if ready(db) else 0}
 
 
+def _chat_snapshot_html(original, body, body_html):
+    """会话既可能前置项目信息，也可能在已有补充说明中更新客户标记。"""
+    from mail_inline_image_service import plain_text_to_html
+    if body == original:
+        return body_html
+    if not body_html:
+        return plain_text_to_html(body)
+    if body.endswith(original):
+        return plain_text_to_html(body.removesuffix(original)) + body_html
+    # 替换发生变化的段落，保留原邮件其余部分的富文本、图片和签名。
+    before, after = original.splitlines(), body.splitlines()
+    while before and after and before[-1] == after[-1]:
+        before.pop()
+        after.pop()
+    start = 0
+    while start < min(len(before), len(after)) and before[start] == after[start]:
+        start += 1
+    source = plain_text_to_html('\n'.join(before[start:]))
+    if start < len(before) and source in body_html:
+        return body_html.replace(source, plain_text_to_html('\n'.join(after[start:])), 1)
+    return plain_text_to_html(body)
+
+
 def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     require_ready(db)
     project=db.query(TranslationProject).filter_by(id=project_id).with_for_update().first()
@@ -254,10 +277,7 @@ def send(db,actor,project_id,request_key,extra=(),mail_id=None):
     from project_conversation_context import complete_chat_body
     original_body=body
     body=complete_chat_body(db,'translation',project,body)
-    if body!=original_body:
-        from mail_inline_image_service import plain_text_to_html
-        prefix=body[:len(body)-len(original_body)]
-        body_html=plain_text_to_html(prefix)+(body_html or plain_text_to_html(original_body))
+    body_html = _chat_snapshot_html(original_body, body, body_html)
     subject = re.sub(r'[，,]\s*[0-9]+批\s*\Z', '', subject)
     config,_=settings(db);at=business_now();day=at.date()
     targets,warnings=recipients(db,config,at,extra)

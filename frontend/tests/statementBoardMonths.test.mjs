@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {statementBoardMonths,statementBoardMatchesMonths,pendingStatementTasksInScope} from '../src/utils/statementBoardMonths.js'
+import {statementBoardMonths,statementBoardMatchesMonths,pendingStatementTasksInScope,matchesClientStatementSection} from '../src/utils/statementBoardMonths.js'
+
+test('customer history keeps active ordinary and special boards in separate sections',()=>{
+  const ordinary={status:'active',settlement_scope:'standard'}
+  const special={status:'active',settlement_scope:'special'}
+  const boards=[ordinary,special,{...ordinary,status:'void'},{...special,status:'void'}]
+  assert.deepEqual(boards.filter(board=>matchesClientStatementSection(board)),[ordinary])
+  assert.deepEqual(boards.filter(board=>matchesClientStatementSection(board,'special')),[special])
+  assert.equal(matchesClientStatementSection({status:'active'}),true)
+})
 
 test('merged statements match any selected month and retain all month labels',()=>{
   const board={statement:{months:['2026-10','2026-11','2026-10']}}

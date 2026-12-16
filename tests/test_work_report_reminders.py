@@ -41,6 +41,7 @@ def test_next_attendance_day_only_once_and_private(environment, monkeypatch):
     assert payload['notification_type'] == 'work_report_reminder'
     assert payload['title'].endswith('2026-12-11')
     assert '补填' in payload['content'] and '今天' in payload['content']
+    assert '2026-12-15 07:00' in payload['content'] and '逾期无法补填' in payload['content']
     query = db.query(AppNotification)
     assert filter_notification_channel(query, AppNotification, 'system').count() == 0
     row = filter_notification_channel(query, AppNotification, 'business').one()
@@ -69,3 +70,42 @@ def test_weekend_shift_permission_and_first_day(environment, monkeypatch):
     db.commit()
     assert reminders.send_due(db, saturday) == 1
     assert sent == [person.id]
+
+
+def test_makeup_deadline_is_end_of_next_attendance_day(environment, monkeypatch):
+    import pytest
+    import editor_drafts
+    import task_service
+    import work_report_dates as dates
+    from task_schemas import DailyReportSaveRequest
+    from work_report_dinner import DinnerWrite
+
+    db, (person, other, _) = environment
+    monkeypatch.setattr(task_service, 'derive_daily_report_items', lambda *args: [])
+    friday = datetime.fromisoformat('2026-12-11T09:00:00+08:00')
+    monday = friday + timedelta(days=3)
+    day = friday.date()
+    check_in(db, person, friday)
+    check_in(db, person, monday, 1)
+    check_in(db, person, monday, 2)
+    check_in(db, other, friday + timedelta(days=1))
+    db.commit()
+    cutoff = datetime.fromisoformat('2026-12-15T07:00:00+08:00')
+    monkeypatch.setattr(dates, 'now', lambda: cutoff - timedelta(microseconds=1))
+    preview = task_service.preview_daily_report(db, person, day)
+    assert preview['makeup_deadline'] == cutoff and not preview['makeup_expired']
+    assert dates.makeup_status(db, other.id, day)['makeup_expired']
+    # 隔离库没有 PostgreSQL 的 gen_random_uuid()，预置带主键的草稿。
+    report(db, person, day, 'draft')
+    payload = DailyReportSaveRequest(items=[], dinner=DinnerWrite(eaten=False))
+    task_service.save_daily_report(db, person, day, payload)
+    monkeypatch.setattr(dates, 'now', lambda: cutoff)
+    assert task_service.preview_daily_report(db, person, day)['makeup_expired']
+    for finalize in (False, True):
+        with pytest.raises(ValueError, match='已超过补填期限'):
+            task_service.save_daily_report(db, person, day, payload, finalize=finalize)
+    entries = [editor_drafts.DraftWrite(namespace='work-report', key=str(d), revision=0, payload={'items': []})
+               for d in (day, monday.date())]
+    expired, allowed = editor_drafts.save_batch(db, person, entries)
+    assert expired['expired'] and allowed['revision'] == 1
+    assert editor_drafts.read(db, person, 'work-report', str(day))['payload'] is None

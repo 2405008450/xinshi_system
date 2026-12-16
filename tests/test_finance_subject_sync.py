@@ -16,6 +16,15 @@ from models import Client, SubClient
 from tests.test_chat_participant_access import environment
 
 
+@pytest.fixture(autouse=True)
+def statement_materials(environment):
+    db, _ = environment
+    db.add(statements.CustomerStatementSettings(
+        key='company', bank_name='测试银行', account_name='测试账户', account_number='TEST',
+        stamp_image='data:image/png;base64,iVBORw0KGgo='))
+    db.commit()
+
+
 def seed(db, actor, module, client, suffix='001', sub=None, special=False):
     model={'interpretation':InterpretationProject,'annotation':AnnotationProject,'recruitment':RecruitmentProject}[module]
     project=model(id=uuid4(),order_no=f'{module[:2].upper()}-261101-{suffix}',project_name='主体联动验收',client_id=client.id,sub_client_id=sub.id if sub else None)

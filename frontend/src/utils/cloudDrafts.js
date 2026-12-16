@@ -77,6 +77,12 @@ export async function flushCloudDrafts(){
   for(const {item,pending,generation} of writes){
    if(item.generation!==generation)continue
    const saved=result.find(value=>value.namespace===item.namespace&&value.key===item.key)
+   if(saved?.expired){
+    item.pending=undefined
+    item.status.state='local'
+    item.status.error=saved.expired
+    continue
+   }
    if(!saved||saved.conflict){blockConflict(item,'另一窗口已更新此草稿，本机内容保留，未覆盖云端版本');cloudDraftState.error=item.status.error;continue}
    item.revision=saved.revision;item.hash=pending.hash;item.serverPayload=pending.payload;item.status.updatedAt=saved.updated_at;item.status.error=''
    if(pending.payload===null)try{localStorage.removeItem(clearedKey(item))}catch{/* 之后读取时仍可核对清除版本。 */}

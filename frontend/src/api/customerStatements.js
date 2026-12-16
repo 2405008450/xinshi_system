@@ -1,4 +1,5 @@
 import api from './index'
+import { statementExportParams } from '../utils/statementExportParams.js'
 export const previewStatementProjects=data=>api.post('/translation-customer-finance/statement-preview',data)
 export const getStatementPreference=(id,config={})=>api.get(`/clients/${id}/statement-preference`,config)
 export const saveStatementPreference=(id,data)=>api.put(`/clients/${id}/statement-preference`,data)
@@ -22,7 +23,7 @@ export const getPendingStatementPeriods=(clientId,data,settlementScope,signal)=>
 )
 export const getStatementProjectCoverage=(clientId,data,settlementScope,signal)=>api.post(`/translation-statement-workspaces/${clientId}/project-coverage`,data,{params:{settlement_scope:settlementScope},signal,timeout:30000,skipDraftSubmit:true})
 export const getStatementWorkspaceHistory=(clientId,params,config={})=>api.get(`/translation-statement-workspaces/${clientId}/history`,{...config,params})
-export const exportStatementWorkspace=(clientId,params)=>api.get(`/translation-statement-workspaces/${clientId}/excel`,{params,paramsSerializer:{indexes:null},responseType:'blob'})
+export const exportStatementWorkspace=(clientId,params)=>api.get(`/translation-statement-workspaces/${clientId}/excel`,{params:statementExportParams(params),paramsSerializer:{indexes:null},responseType:'blob'})
 
 export const getStatementWorkspaceHistoryEntry=(clientId,id)=>api.get(`/translation-statement-workspaces/${clientId}/history/${id}`)
 export const getStatementGenerationStatus=(clientId,data,config={})=>api.post(`/translation-statement-workspaces/${clientId}/generation-status`,data,config)
@@ -32,4 +33,4 @@ export const getStatementHistoricalVersions=(clientId,params,config={})=>api.get
 export const getStatementHistoricalVersion=(clientId,id,settlementScope,config={})=>api.get(`/translation-statement-workspaces/${clientId}/historical-versions/${id}`,{...config,params:{settlement_scope:settlementScope}})
 export const previewStatementVersionStatus=(clientId,data,settlementScope)=>api.post(`/translation-statement-workspaces/${clientId}/historical-status-preview`,data,{params:{settlement_scope:settlementScope},skipDraftSubmit:true})
 
-export const exportStatementWorkspacePdf=(clientId,params)=>api.get(`/translation-statement-workspaces/${clientId}/pdf`,{params,paramsSerializer:{indexes:null},responseType:'blob'})
+export const exportStatementWorkspacePdf=(clientId,params)=>api.get(`/translation-statement-workspaces/${clientId}/pdf`,{params:statementExportParams(params),paramsSerializer:{indexes:null},responseType:'blob'})

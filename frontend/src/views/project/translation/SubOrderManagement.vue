@@ -116,12 +116,19 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="译员回稿时间" min-width="210">
+      <el-table-column label="已分配译员" min-width="120">
+        <template #default="{ row }">
+          <AssignedTranslatorCell v-model:expanded="expandedTranslators[row.id]" :row="row" />
+        </template>
+      </el-table-column>
+      <el-table-column label="译员回稿时间" min-width="222">
         <template #header>
           <ClickableColumnHeader label="译员回稿时间" hint="点击回稿时间编辑译员任务完成情况及价格" />
         </template>
         <template #default="{ row }">
           <TranslatorCompletionPopover
+            v-model:expanded="expandedTranslators[row.id]"
+            paired
             :translators="row.assignedTranslators"
             :status="row.status"
             :editable="canWriteProjects"
@@ -196,6 +203,7 @@
           <el-col :span="24">
             <el-form-item label="译员回稿时间">
               <TranslatorCompletionPopover
+                show-names
                 :translators="subOrderForm.assignedTranslators"
                 :status="subOrderForm.status"
                 :editable="canWriteProjects"
@@ -266,7 +274,7 @@ import OrderFieldHint from './components/OrderFieldHint.vue'
 import OrderInheritedExtras from './components/OrderInheritedExtras.vue'
 import VerticalSplitPanels from '@/components/common/VerticalSplitPanels.vue'
 import FolderImportRecords from './components/FolderImportRecords.vue'
-import { withCertificateDetails } from '@/utils/translationProjectDetail'
+import { formatAssignedTranslators, withCertificateDetails } from '@/utils/translationProjectDetail'
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
 import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows, certificateDraft } from '@/utils/orderCertificateSync'
 import { certificateDirection } from '@/utils/translationCertificate'
@@ -308,6 +316,7 @@ const researchProject=ref(null)
 const emit=defineEmits(['edit-mother', 'import-loaded'])
 function editMother(){if(props.embedded)emit('edit-mother');else motherEditorVisible.value=true}
 import TranslatorCompletionPopover from './components/TranslatorCompletionPopover.vue'
+import AssignedTranslatorCell from './components/AssignedTranslatorCell.vue'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import { createEmptyWordCountMatrix, formatWordCountMatrix, normalizeWordCountMatrix } from '@/utils/wordCountMatrix'
 import { formatBusinessDateTime } from '@/utils/deadlineDisplay'
@@ -329,6 +338,7 @@ function recount(rows) {
   recountDialog.value?.open(rows,project)
 }
 const projectId = props.projectId || route.params.projectId
+const expandedTranslators = reactive({})
 const loading = ref(false)
 const dialogVisible = ref(false)
 const subOrderExpandedSections = ref([])
@@ -418,6 +428,7 @@ const standardDetails = [
   { label: '子订单号', key: 'subOrderNo' }, { label: '项目名称', key: 'subProjectName' },
   { label: '状态', key: 'status', type: 'status' }, { label: '文件二级类型', key: 'fileTypeSecondary' }, { label: '翻译方向', key: 'languagePair' }, { label: '优先级', key: 'priority' },
   { label: '工作量统计', key: 'wordCountMatrix', formatter: formatWordCountMatrix }, { label: '客户交稿时间', key: 'customerDeadlineTime' }, { label: '发客户时间', key: 'sentToClientTime' }, { label: '客户反馈', key: 'clientFeedback', span: 2 },
+  { label: '译员及派稿单号', key: 'assignedTranslators', span: 2, formatter: (value, row) => formatAssignedTranslators(value, row.translatorName) },
   { label: '译员分配时间', key: 'translatorAssignmentTime' }, { label: '译员回稿时间', key: 'translatorReturnTime', span: 2, formatter: (_value, row) => formatTranslatorReturnTimes(row.assignedTranslators) },
   { label: '译员交付进度', key: 'translatorDeliveryProgress' }, { label: '审校前QC', key: 'preReviewQcProgress' }, { label: '审校1', key: 'review1Progress' }, { label: '审校2', key: 'review2Progress' },
   { label: '审校后QC', key: 'postReviewQcProgress' }, { label: '排版进度', key: 'layoutProgress' }, { label: '整合进度', key: 'consolidationProgress' }, { label: '文件路径', key: 'networkFilePath', span: 2 },
@@ -575,7 +586,9 @@ const customerFinanceEditorRef=ref(null)
 .sub-order-name-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .sub-order-name-header :deep(.el-button) { flex: none; padding: 0 2px; font-weight: 400; }
 .sub-order-no-link { max-width: 100%; padding: 0; }
-.word-count-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.word-count-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; width: 100%; }
+.word-count-summary > div:first-child { flex-basis: 100%; }
+.word-count-summary :deep(.el-button + .el-button) { margin-left: 0; }
 
 :global(.suborder-editor-dialog) {
   display: flex;

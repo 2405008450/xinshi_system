@@ -17,10 +17,10 @@
             </ul>
           </el-popover>
           <FinanceWindowManagers hide-owner :rows="options"/><span v-if="headerClientName" class="payment-manager-label">{{headerClientName}}</span>
-          <FinanceManagerControl v-if="showFilters"><span class="payment-manager-label">客户经理：
-            <span v-if="scopeOrder">{{scopeOrder.clientManager || '未分配'}}</span>
-            <el-button v-else :title="managerLabel" @click="openManagerPicker">{{managerLabel}}</el-button>
-          </span></FinanceManagerControl>
+          <FinanceManagerControl v-if="showFilters">
+            <span v-if="scopeOrder" class="payment-manager-label">客户经理：{{scopeOrder.clientManager || '未分配'}}</span>
+            <el-button v-else :title="managerLabel" @mousedown.stop @click="openManagerPicker">客户经理：{{managerLabel}}</el-button>
+          </FinanceManagerControl>
           <FinanceCustomerExclusion v-if="showFilters" v-model="excludedCustomers" @change="applyPaymentFilters()"/>
         </template>
       </DialogFieldSearchHeader>
@@ -183,10 +183,9 @@
           @saved="emit('invoice-saved',$event)" />
       </div>
     </div>
-    <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" width="min(560px, calc(100vw - 32px))" top="10vh" append-to-body>
-      <el-radio-group data-auto-draft="off" v-model="managerDraftScope" class="payment-manager-choices"><el-radio value="self">本人（{{selfName}}）</el-radio><el-radio value="all">不指定人（全部订单）</el-radio><el-radio value="name">指定客户经理</el-radio></el-radio-group>
-        <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
-    <CustomerDepartmentManagerSelect :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" v-if="managerDraftScope==='name'" data-auto-draft="off" v-model="managerDraftIds" @options="cacheManagers" />
+    <DraggableFormDialog ref="managerPicker" v-model="managerPickerVisible" title="客户经理筛选" :close-on-click-modal="false" width="min(560px, calc(100vw - 32px))" top="10vh" append-to-body>
+      <FinanceManagerFilterFields v-model:scope="managerDraftScope" v-model:basis="managerDraftBasis"
+        v-model:ids="managerDraftIds" :self-name="selfName" :scope-key="ledgerOnly?(activeTab==='collection'?'translation.collection':'translation.audit'):'translation.invoice'" @options="cacheManagers" />
       <template #footer><el-button @click="cancelManagerPicker">取消</el-button><el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button></template>
     </DraggableFormDialog>
     <template v-if="!embedded" #footer><el-button @click="beforeClose(()=>emit('update:modelValue',false))">关闭</el-button></template>
@@ -201,7 +200,7 @@
 <script setup>
 import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
 
-import FinanceManagerBasisSelect from './FinanceManagerBasisSelect.vue'
+import FinanceManagerFilterFields from './FinanceManagerFilterFields.vue'
 import FinanceManagerControl from './FinanceManagerControl.vue'
 import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
@@ -249,7 +248,6 @@ import AdvancedFilterPopover from './AdvancedFilterPopover.vue'
 import DraggableFormDialog from './DraggableFormDialog.vue'
 import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import AppForm from './AppForm.vue'
-import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import TranslationOrderDetailPopover from './TranslationOrderDetailPopover.vue'
 import ProjectInvoiceDialog from './ProjectInvoiceDialog.vue'
 import ReadonlyField from './ReadonlyField.vue'
@@ -613,6 +611,8 @@ function changeMonths(){paymentFilters.period=undefined;void applyPaymentFilters
 async function resetPaymentFilters(){initPaymentFilters();await applyPaymentFilters()}
 async function searchProjects(keyword=''){clearTimeout(projectTimer);const seq=++searchSequence;controller?.abort();if(['process','delegated_invoice'].includes(activeTab.value)){searching.value=false;return}controller=new AbortController();searching.value=true;error.value='';
   const query = paymentQuery(keyword)
+  auditSummary.value=null
+  settlementSummary.value=null
   const scope = JSON.stringify({...query, skip:undefined, sort:undefined})
   if (scope !== previousSelectionScope) {
     projectTable.value?.clearSelection()
@@ -703,5 +703,5 @@ usePrimaryManagerRefresh(()=>searchProjects(),()=>props.modelValue)
 .invoice-request-toolbar { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
 .invoice-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.invoice-row-actions .el-button{margin-left:0;padding-inline:0}
 :global(.project-payment-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.project-payment-dialog>.el-dialog__header),:global(.project-payment-dialog>.el-dialog__footer){flex:none}:global(.project-payment-dialog>.el-dialog__body){flex:1;min-height:0;overflow:auto}.project-payment-row{padding:14px;border:1px solid var(--el-border-color);border-radius:6px;margin:12px 0}.payment-row-heading{display:flex;justify-content:space-between;margin-bottom:10px}.project-payment-row .el-input-number{width:100%}.payment-summary{margin-bottom:14px}.payment-help{font-size:12px;color:var(--el-text-color-secondary)}
-.payment-overview-search.ledger-search-toolbar{justify-content:flex-start}.payment-overview-search.ledger-search-toolbar :deep(.el-input){width:min(420px,100%)!important}.ledger-toolbar-settings{margin-left:auto}.payment-overview-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.payment-overview .el-pagination{margin-top:10px}.payment-filter-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.payment-filter-bar :deep(.el-form-item){margin-right:0;margin-bottom:8px}.payment-filter-summary{font-size:12px;color:var(--el-text-color-secondary);margin:0 0 8px}.payment-manager-label{font-size:14px;font-weight:400;color:var(--el-text-color-secondary)}.payment-manager-label .el-button{max-width:300px;white-space:normal;height:auto;min-height:30px}.payment-manager-choices{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.payment-overview-search.ledger-search-toolbar{justify-content:flex-start}.payment-overview-search.ledger-search-toolbar :deep(.el-input){width:min(420px,100%)!important}.ledger-toolbar-settings{margin-left:auto}.payment-overview-search{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}.payment-overview .el-pagination{margin-top:10px}.payment-filter-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.payment-filter-bar :deep(.el-form-item){margin-right:0;margin-bottom:8px}.payment-filter-summary{font-size:12px;color:var(--el-text-color-secondary);margin:0 0 8px}.payment-manager-label{font-size:14px;font-weight:400;color:var(--el-text-color-secondary)}.payment-manager-label .el-button{max-width:300px;white-space:normal;height:auto;min-height:30px}
 </style>

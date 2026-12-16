@@ -1,7 +1,7 @@
 <template>
   <section class="unified-project-tasks">
     <div class="unified-task-toolbar">
-      <el-input v-model="keyword" clearable placeholder="搜索订单号、项目名称、客户或具体任务"
+      <el-input v-model="keyword" clearable placeholder="搜索订单号、派稿单号、项目名称、客户或具体任务"
         aria-label="搜索项目任务" @keyup.enter="query" />
       <el-button @click="query">查询</el-button>
       <el-button @click="reset">重置</el-button>
@@ -24,7 +24,7 @@
         <template #header><ConfiguredColumnHeaderFilter v-model="filters.project_type" :definition="definitions.project_type" @change="query" @clear="query" /></template>
         <template #default="{ row }">{{ row.project_type_label }}</template>
       </el-table-column>
-      <el-table-column label="订单号" width="165">
+      <el-table-column label="订单号" :width="rows.some(row => row.dispatch_orders?.length) ? 215 : 165">
         <template #header><ConfiguredColumnHeaderFilter v-model="filters.order_no" :definition="definitions.order_no" @change="query" @clear="query" /></template>
         <template #default="{ row }">
           <AnnotationProjectDetailPopover v-if="row.annotation_summary" :project-id="row.project_id"
@@ -33,6 +33,10 @@
           </AnnotationProjectDetailPopover>
           <el-button v-else-if="row.project_id" type="primary" link @click="openProject(row)">{{ row.order_no }}</el-button>
           <span v-else>{{ row.order_no || '-' }}</span>
+          <div v-for="line in row.dispatch_orders" :key="line.id" class="task-dispatch-number">
+            <small>派稿单号 · {{ line.status === 'sent' ? '已发送' : line.status === 'failed' ? '发送失败' : '待发送' }}</small>
+            <DispatchOrderLink :assignment="line" />
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="项目名称" min-width="220" show-overflow-tooltip>
@@ -140,6 +144,7 @@ import { hasPermission } from '@/utils/permission'
 import { durationLabel, durationOptions, reportBusinessDate } from '@/utils/workReportForm'
 import ArrangementDateFilter from '@/components/common/ArrangementDateFilter.vue'
 import ConfiguredColumnHeaderFilter from '@/components/common/ConfiguredColumnHeaderFilter.vue'
+import DispatchOrderLink from '@/components/common/DispatchOrderLink.vue'
 import CustomerProjectRequirements from '@/components/common/CustomerProjectRequirements.vue'
 import ExecutionSequence from '@/components/common/ExecutionSequence.vue'
 import AnnotationProjectDetailPopover from '@/components/annotation/AnnotationProjectDetailPopover.vue'
@@ -264,6 +269,8 @@ defineExpose({ refresh })
 .unified-task-toolbar .el-button { margin-left: 0; }
 .project-status-filters .el-select { width: 180px; }
 .project-status-filters label { font-size: 13px; }
+.task-dispatch-number { margin-top: 4px; line-height: 1.4; }
+.task-dispatch-number small { display: block; color: var(--el-text-color-secondary); }
 .common-instruction-preview, .task-project-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .el-pagination { margin-top: 12px; justify-content: flex-end; }
 </style>

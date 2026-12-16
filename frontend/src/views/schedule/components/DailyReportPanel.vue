@@ -14,7 +14,7 @@
           <el-icon class="sheet-tip__icon"><InfoFilled /></el-icon>
           直接填写单元格，Tab 切换；重复订单归入二级，系统记录为灰底只读。报告归属所选日期，保存与提交时间另行记录。
         </span>
-        <span class="report-autosave-state" role="status">{{autosaveLabel}}</span>
+        <span v-if="editable" class="report-autosave-state" role="status">{{autosaveLabel}}</span>
       </div>
       <div class="toolbar-actions">
         <el-button size="small" @click="helpVisible=true">帮助</el-button>
@@ -28,6 +28,8 @@
       </div>
     </div>
 
+    <el-alert v-if="loadedDate === reportDate && report.makeupMessage" :title="report.makeupMessage"
+      :type="report.makeupExpired ? 'error' : 'warning'" show-icon :closable="false" />
     <el-alert v-if="isNonTodayReport" type="warning" show-icon :closable="false" class="non-today-alert">
       <template #title>
         <div class="non-today-alert__content">
@@ -40,8 +42,8 @@
       </template>
     </el-alert>
     <CollapsibleHint v-if="amending"><el-alert  title="工作报告首次提交后，仅可再修改并提交一次。请核对本次修改内容后再提交。" type="info" :closable="false" /></CollapsibleHint>
-    <div class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
-    <el-button v-if="reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
+    <div v-if="editable" class="report-autosave-state" role="status">{{autosaveLabel}}</div><el-alert v-if="localDraftError||reportCloud.error" :title="localDraftError||reportCloud.error" type="warning" :closable="false" />
+    <el-button v-if="editable && reportCloud.state==='conflict'" type="warning" :loading="saving" :disabled="loading" @click="handleConflictRecovery">处理草稿冲突</el-button>
     <el-button v-if="conflictBackup" link @click="downloadConflictBackup">下载冲突前备份</el-button>
     <el-alert v-if="submitNotice" :title="submitNotice" :type="submitNoticeType" show-icon :closable="false" class="report-submit-notice" />
     <ReportDailyNotices :idle-minutes="report.idle_minutes" :has-lunch-work="hasLunchWork" />
@@ -186,10 +188,30 @@ watch(() => report.items, items => { hasLunchWork.value = items.some(item => ite
 const amending=ref(false)
 const loadedDate=ref('')
 const isNonTodayReport = computed(() => Boolean(props.reportDate && props.reportDate !== reportBusinessDate()))
-const editable = computed(() => (report.status !== 'finalized'||amending.value) && loadedDate.value===props.reportDate)
+const editable = computed(() => !report.makeupExpired && (report.status !== 'finalized'||amending.value) && loadedDate.value===props.reportDate)
+let makeupTimer
+function setMakeupStatus(data) {
+  clearTimeout(makeupTimer)
+  report.makeupExpired = !!data.makeup_expired
+  report.makeupMessage = data.makeup_message || ''
+  if (data.makeup_deadline && !report.makeupExpired) {
+    const remaining = Date.parse(data.makeup_deadline) - Date.now()
+    makeupTimer = setTimeout(() => {
+      report.makeupExpired = true
+      report.makeupMessage = '已超过补填期限，该日工作报告仅可查看。'
+    }, Math.max(0, remaining))
+  }
+}
+onBeforeUnmount(() => clearTimeout(makeupTimer))
+watch(() => reportCloud.value.error, message => {
+  if (message?.includes('已超过补填期限') && loadedDate.value === props.reportDate) {
+    setMakeupStatus({ makeup_expired: true, makeup_message: message })
+  }
+})
 const hasUnsavedChanges = computed(() => dirtyCount.value > 0 || supplementDirty.value)
 
 function applyReport(data) {
+  setMakeupStatus(data)
   sharedDraftBase=null
   amending.value=false
   report.can_amend=!!data?.can_amend
@@ -256,8 +278,10 @@ async function loadReport(refresh = false) {
       if(draft===local&&cloud)cacheDraft(date,true)
     }
     if (sequence === loadSequence){
-      await applyFieldWork(date)
-      await applyPrefillRows(date)
+      if (!report.makeupExpired) {
+        await applyFieldWork(date)
+        await applyPrefillRows(date)
+      }
       await nextTick()
       const baseline = copyDraft(autoDraftPayload(date))
       sharedDraftBase = baseline
@@ -349,6 +373,7 @@ function autoDraftPayload(date){return normalizeReportDraft({report_date:date,am
 const prefillDate=props.reportDate
 let prefillApplied=false
 async function applyPrefillRows(date){
+ if(report.makeupExpired)return
  if(prefillApplied||!props.prefillRows.length||date!==prefillDate)return
  if(report.status==='finalized'&&!amending.value){ElMessage.warning('该日工作报告已确认，请先点击修改一次，再添加执行任务');return}
  const current=sheetRef.value?.getRows()||report.items
@@ -463,6 +488,7 @@ function applyMergedDraftToReport(merged,current){
 function scheduleLocalDraft(){if(reconciling)return;clearTimeout(localDraftTimer);const date=props.reportDate;localDraftTimer=setTimeout(()=>{if(!reconciling&&date===props.reportDate)cacheDraft(date)},400)}
 function cacheDraft(date=props.reportDate,force=false){
  clearTimeout(localDraftTimer)
+ if(report.makeupExpired)return
  if((reconciling&&!force)||(report.status==='finalized'&&!amending.value)||loadedDate.value!==date||(!force&&!hasUnsavedChanges.value))return
  const current=autoDraftPayload(date)
  let value=current
@@ -545,6 +571,7 @@ function downloadConflictBackup(){
 }
 function onUnfinishedChange(){submitNotice.value='';supplementDirty.value=true;scheduleLocalDraft()}
 async function copyUnfinished(row){
+ if(!editable.value)return
  const current=unfinishedRef.value?.getRows()||report.unfinished_tasks
  report.unfinished_tasks=[...current,copyToUnfinishedTask(row)];unfinishedExpanded.value=true
  await nextTick();onUnfinishedChange();ElMessage.success('已复制至未完成任务，请修改具体内容并选择预计耗时')
@@ -677,6 +704,9 @@ async function save(finalize) {
       : finalize ? `工作报告已保存并发送，报告日期：${date}，可在系统「查看工作报告」中查看` : '草稿已保存', 'success')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
+      if (date === props.reportDate && error?.detail?.includes?.('已超过补填期限')) {
+        setMakeupStatus({ makeup_expired: true, makeup_message: error.detail })
+      }
       submissionNotice('保存或提交未完成：' + getLocalizedErrorMessage(error, '请求失败，请稍后重试'), 'error')
       saving.value=false;await nextTick();await workTimeLeaveRef.value?.applyServerError?.(error)
     }

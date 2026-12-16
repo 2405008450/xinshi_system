@@ -10,17 +10,13 @@
       <small v-if="value.paymentOption==='once'">历史：已登记分次付款</small>
     </el-form-item>
     <FullPaymentMatchFields :hide-result="!detailsInPayments" @match-state="matchState=$event" v-if="value.isPaid&&(value.paymentOption==='full'||value.fullPaymentSource==='details')" :draft-totals="draftTotals" :summary-label="summaryLabel" :pricing-mode="pricingMode" :billing-tax-mode="billingTaxMode" :from-details="value.paymentOption!=='full'" @reference-change="emit('reference-change',$event)" :model-value="value" :project-id="projectId" :prefix="prefix" @update:model-value="emit('update:modelValue',$event)">
-      <template v-if="value.paymentOption==='full'&&!detailsInPayments" #account>
-        <el-form-item label="付款账户" :prop="`${prefix}.paymentAccount`">
-          <PaymentAccountSelect :model-value="value.paymentAccount" @update:model-value="update('paymentAccount',$event)" />
-        </el-form-item>
-      </template>
       <template v-if="value.paymentOption==='full'&&$slots['match-full']" #match>
         <slot name="match-full" />
       </template>
     </FullPaymentMatchFields>
-    <el-form-item v-if="value.isPaid&&!detailsInPayments&&value.paymentOption!=='full'" label="付款账户" :prop="`${prefix}.paymentAccount`"><PaymentAccountSelect :model-value="value.paymentAccount" @update:model-value="update('paymentAccount',$event)" /></el-form-item>
-    <PaymentProofFields v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" :receipt-proofs="value.receiptProofs" @update:proofs="update('proofs',$event)" @update:receipt-proofs="update('receiptProofs',$event)"><template v-if="value.paymentOption==='full'" #status><el-tag size="small" :type="matchState.status==='matched'?'success':matchState.status==='mismatch'?'danger':'info'">{{matchState.status==='matched'?'已匹配':matchState.status==='mismatch'?'不匹配':'待核对'}}</el-tag><small>{{matchState.reference?matchState.reference.currency+' '+matchState.reference.amount:'项目暂无可匹配总价'}}</small></template></PaymentProofFields>
+    <PaymentProofFields :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
+      :timing="value.paymentTiming" :method="value.paymentAccount" @update:timing="update('paymentTiming',$event)" @update:method="update('paymentAccount',$event)"
+      v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" :receipt-proofs="value.receiptProofs" @update:proofs="update('proofs',$event)" @update:receipt-proofs="update('receiptProofs',$event)"><template v-if="value.paymentOption==='full'" #status><el-tag size="small" :type="matchState.status==='matched'?'success':matchState.status==='mismatch'?'danger':'info'">{{matchState.status==='matched'?'已匹配':matchState.status==='mismatch'?'不匹配':'待核对'}}</el-tag><small>{{matchState.reference?matchState.reference.currency+' '+matchState.reference.amount:'项目暂无可匹配总价'}}</small></template></PaymentProofFields>
     <el-row v-if="value.isPaid && value.paymentOption==='full'" :gutter="12">
       <el-col :xs="24" :md="12"><el-form-item label="确认人"><ReadonlyField :model-value="value.fullPaymentConfirmedByName || ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
       <el-col :xs="24" :md="12"><el-form-item label="确认时间"><ReadonlyField :model-value="value.fullPaymentConfirmedAt ? formatDateTime(value.fullPaymentConfirmedAt) : ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
@@ -42,7 +38,6 @@ import {formatBusinessDateTime as formatDateTime} from '@/utils/dateTime'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {paymentOptions,paymentConfirmationForm,paymentConfirmationLabel,clearPaymentSelection,switchPaymentSelection} from '@/utils/paymentConfirmation'
 import ScreenshotInput from './ScreenshotInput.vue'
-import PaymentAccountSelect from './PaymentAccountSelect.vue'
 import ReadonlyField from './ReadonlyField.vue'
 import FullPaymentMatchFields from './FullPaymentMatchFields.vue'
 import ScreenshotText from './ScreenshotText.vue'

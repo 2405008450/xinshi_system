@@ -146,7 +146,12 @@
       <el-alert v-if="projectsError" :title="projectsError" type="error" :closable="false"><el-button link @click="$emit('reload-projects')">重试</el-button></el-alert>
       <el-table v-else :data="projects" v-loading="projectsLoading" border size="small" empty-text="暂无关联项目">
         <el-table-column prop="projectType" label="类型" width="90" />
-        <el-table-column prop="orderNo" label="订单号" min-width="130" />
+        <el-table-column label="项目订单号 / 派稿单号" min-width="190">
+          <template #default="{row}">
+            {{ row.orderNo || '—' }}
+            <div v-for="number in row.dispatchOrderNos" :key="number">{{ number }}</div>
+          </template>
+        </el-table-column>
         <el-table-column prop="projectName" label="项目名称" min-width="180" show-overflow-tooltip />
         <el-table-column prop="role" label="角色" width="110" />
         <el-table-column prop="status" label="状态" width="120" />

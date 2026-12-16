@@ -5,7 +5,7 @@
   </nav>
   <p class="chat-recent-session-count" role="status">近期群聊 · {{rows.length}} 个会话</p>
   <p v-if="error" class="chat-recent-groups__error" role="alert">{{error}} <el-button link @click="emit('retry')">重试</el-button></p>
-  <div class="chat-recent-groups__list">
+  <div ref="list" class="chat-recent-groups__list">
    <el-empty v-if="!rows.length&&!error" description="暂无近期群聊" :image-size="48"/>
    <div v-for="session in paged" :key="session.key" :data-session-key="session.key" class="chat-recent-groups__row" draggable="true" @dragstart="dragChatSession($event,session)" :class="{'is-active':isActiveChatSession(session,activeKey),'has-unread-mention':Number(session.mentionUnread)>0}" role="button" tabindex="0" :title="[session.title,session.subtitle].filter(Boolean).join(' · ')" @click="open(session)" @keydown.enter.self.prevent="open(session)" @keydown.space.self.prevent="open(session)" @contextmenu.prevent="emit('menu',{event:$event,session})" @keydown.shift.f10.prevent="emit('menu',{event:$event,session})">
     <span class="chat-recent-groups__avatar" :class="{'is-urgent-notice':isUrgentProjectNotice(session)}" :title="isUrgentProjectNotice(session)?'紧急项目预告知':undefined" aria-hidden="true">{{isUrgentProjectNotice(session)?'急':chatAvatarText(session.title)}}</span>
@@ -17,7 +17,7 @@
     <el-button link class="chat-recent-groups__more" aria-label="会话操作" @click.stop="emit('menu',{event:$event,session})" @keydown.stop @mousedown.stop>⋯</el-button>
    </div>
   </div>
-  <ChatListPagination v-model:page="page" v-model:page-size="pageSize" :total="rows.length"/>
+  <ChatListPagination v-model:page="page" v-model:page-size="pageSize" :total="rows.length" @change="list?.scrollTo(0, 0)"/>
  </section>
 </template>
 <script setup>
@@ -32,6 +32,7 @@ import ChatListPagination from './ChatListPagination.vue'
 const props=defineProps({sessions:{type:Array,default:()=>[]},activeKey:String,error:String})
 const emit=defineEmits(['open','select','scope','menu','retry'])
 const rows=computed(()=>recentGroupSessions(props.sessions,props.activeKey))
+const list=ref(null)
 const page=ref(1),pageSize=ref(20),paged=computed(()=>rows.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
 watch([()=>rows.value.length,pageSize],()=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(rows.value.length/pageSize.value)))})
 const scopes=[{key:'all',label:'全部群聊'},{key:'recent',label:'近期群聊'},{key:'favorites',label:'收藏夹'},{key:'mine',label:'我的项目'},{key:'closed',label:'最近关闭'}]

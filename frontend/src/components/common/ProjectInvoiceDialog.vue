@@ -87,7 +87,7 @@
       <InvoiceChildOrderSummary v-if="modelValue && context.order && !requestId && !mergedInvoice && !compactOrder && invoiceScopeAvailable" :key="context.order.id" :order="context.order" :special="special" />
       <details v-if="info.clientId && !requestId && !compactOrder" :key="context.orderId" class="invoice-records-disclosure">
         <summary>客户项目开票记录</summary>
-        <CustomerInvoiceRecords :client-id="info.clientId" :sub-client-id="info.subClientId" :settlement-scope="special?'special':'standard'" :allow-open="false" hide-heading />
+        <CustomerInvoiceRecords :client-id="info.clientId" :sub-client-id="info.subClientId" :allow-open="false" hide-heading />
       </details>
     </div>
     <template #footer>

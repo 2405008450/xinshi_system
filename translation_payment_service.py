@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 from models import FinanceRecord, FinancePayment
 from annotation_progress_time import business_now, business_datetime
-from translation_payment_confirmation import PaymentConfirmationWrite
+from translation_payment_confirmation import PaymentConfirmationWrite, PaymentTiming
 import translation_payment_confirmation as confirmations
 
 
@@ -21,10 +21,21 @@ class ProjectPayment(BaseModel):
     planned_amount: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     actual_amount: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     payment_time: datetime | None = None
+    payment_timing: PaymentTiming | None = None
     payment_method: str | None = Field(default=None, max_length=50)
     proofs: str = Field(default='',max_length=20000)
     receipt_proofs: str = Field(default='',max_length=20000)
     matched_order_ids: list[UUID] | None = Field(default=None,max_length=500)
+
+
+    @model_validator(mode='after')
+    def check_timing(self):
+        if self.payment_timing:
+            if not (self.payment_method or '').strip():
+                raise ValueError('请选择付款方式')
+            timing=self.payment_timing
+            self.payment_time=datetime.fromisoformat(timing.date+'T'+(timing.time or '00:00:00')+'+08:00') if timing.date else None
+        return self
 
 
 class ProjectPaymentRead(ProjectPayment):
@@ -113,6 +124,7 @@ def read(db, project):
         planned_amount=Decimal(row.planned_amount).quantize(Decimal('.01')) if row.planned_amount is not None else None,
         actual_amount=Decimal(row.actual_amount).quantize(Decimal('.01')) if row.actual_amount is not None else None,
         payment_time=business_datetime(row.payment_time) if row.payment_time else None,payment_method=row.payment_method,
+        payment_timing=confirmation.get('payment_details_timing',{}).get(str(row.id)),
         receipt_proofs=confirmation.get('payment_details_receipts',{}).get(str(row.id),''),
         proofs=proof_map.get(str(row.id),confirmation.get('proofs','') if index==0 else ''),
         matched_order_ids=match_map.get(str(row.id),[]),
@@ -202,12 +214,15 @@ def save(db, project, payments, version, actor_id, confirmation=None):
             confirmations.matched_order_total(match_roots,matches)
         normalized.append(item)
         previous = existing.get(item.id)
-        data = item.model_dump(exclude={'id','proofs','receipt_proofs','matched_order_ids'})
+        timing=item.payment_timing.model_dump(mode='json') if item.payment_timing else None
+        if 'payment_timing' not in item.model_fields_set and previous and _date(item.payment_time)==previous.payment_time:
+            timing=previous_details.get(str(item.id),{}).get('payment_timing')
+        data = item.model_dump(exclude={'payment_timing','id','proofs','receipt_proofs','matched_order_ids'})
         # 数据库按阶段编号，窗口期次按全部付款的顺序显示。
         stage_numbers[item.stage_type] += 1
         data['stage_no'] = stage_numbers[item.stage_type]
         data['payment_time'] = _date(item.payment_time)
-        changed = previous is None or any(
+        changed = previous is None or timing!=previous_details.get(str(item.id),{}).get('payment_timing') or any(
             getattr(previous,key,None)!=value for key,value in data.items() if key != 'stage_no'
         ) or item.receipt_proofs!=previous_details.get(str(item.id),{}).get('receipt_proofs','') or item.proofs!=previous_details.get(str(item.id),{}).get('proofs','') or matches!=old_matches
         confirmed_by = previous.confirmed_by if previous else None
@@ -221,7 +236,7 @@ def save(db, project, payments, version, actor_id, confirmation=None):
         db.add(row)
         proof_map[str(row.id)]=item.proofs
         if matches:match_map[str(row.id)]=matches
-        snapshot={**data,'receipt_proofs':item.receipt_proofs,'matched_order_ids':matches,'stage_no':index+1,'payment_time':business_datetime(row.payment_time) if row.payment_time else None}
+        snapshot={**data,'payment_timing':timing,'receipt_proofs':item.receipt_proofs,'matched_order_ids':matches,'stage_no':index+1,'payment_time':business_datetime(row.payment_time) if row.payment_time else None}
         for key in ('planned_amount','actual_amount'):
             if snapshot[key] is not None:snapshot[key]=Decimal(snapshot[key]).quantize(Decimal('.01'))
         saved_details.append((row, snapshot, item.proofs))

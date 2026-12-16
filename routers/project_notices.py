@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Literal
 
-NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical", "sales", "bids"]
+NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical", "sales", "bids", "customer"]
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -34,10 +34,14 @@ from routers.auth import get_current_user, require_any_permission, require_modul
 _project_access = require_module_access('projects:read','projects:write')
 _project_write = require_any_permission('projects:write')
 _development_write = require_any_permission('talents:write','translators:write')
+_customer_access = require_module_access('clients:read','clients:write')
+_customer_write = require_any_permission('clients:write')
 
 
 def require_notice_access(module: NoticeModule, request: Request,
                           current_user=Depends(get_current_user), db: Session=Depends(get_db)):
+    if module == 'customer':
+        return _customer_access(request,current_user,db)
     if module == 'technical':
         from technical_development import require_user
         require_user(current_user, db)
@@ -48,6 +52,8 @@ def require_notice_access(module: NoticeModule, request: Request,
 
 
 def require_notice_write(module: NoticeModule, current_user=Depends(get_current_user), db: Session=Depends(get_db)):
+    if module == 'customer':
+        return _customer_write(current_user,db)
     if module == 'technical':
         from technical_development import require_user
         require_user(current_user, db)

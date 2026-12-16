@@ -28,7 +28,7 @@ const modules = {
     clientReconciliationHint: '包含我司及客户的字数、字符数、外文字数、份数、页数，以及计费数量、计价模式和客户单号等核对信息。字数取客户字数统计，计费数量按收费项口径展示；同一订单的统计会在各收费项行重复，不应直接求和。缺少结算依据的记录进入“待补数据”。',
     fourthType: 'translator_reconciliation',
     fourthLabel: '导出译员对账单',
-    fourthHint: '将继承当前关键词和高级筛选；仅导出已确认且未取消的当前有效译员安排，一位译员一行。',
+    fourthHint: '继承当前关键词和高级筛选，每条已确认且未取消的派稿单独列一行。订单号使用译员派稿单号，项目订单号保留对应的母单号或子单号。',
   },
   interpretation: {
     name: '口译项目',

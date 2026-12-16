@@ -46,7 +46,7 @@
     <AppForm data-auto-draft="off" :inline="true" :model="searchForm" class="search-form project-list-search-form">
       <div class="project-list-primary-filters">
         <el-form-item label="关键词" class="project-list-keyword-filter">
-          <el-input v-model="searchForm.keyword" placeholder="母/子订单号、项目名称、文件名称、客户名称或客户单号" clearable @input="handleTextSearch" @keyup.enter="handleSearch" />
+          <el-input v-model="searchForm.keyword" placeholder="母/子订单号、派稿单号、项目名称、文件名称、客户名称或客户单号" clearable @input="handleTextSearch" @keyup.enter="handleSearch" />
         </el-form-item>
         <el-form-item label="项目状态" class="project-list-status-filter">
           <ListFilterSelect v-model="searchForm.projectStatus" collapse-tags :max-collapse-tags="1" placeholder="全部" clearable @change="handleSearch">
@@ -204,13 +204,17 @@
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column column-key="assignedTranslators" v-if="isSubOrderColumnVisible('assignedTranslators')" label="译员安排" min-width="180" show-overflow-tooltip>
-                <template #default="{ row: subRow }">{{ formatAssignedTranslators(subRow.assignedTranslators, subRow.translatorName) }}</template>
+              <el-table-column column-key="assignedTranslators" v-if="isSubOrderColumnVisible('assignedTranslators')" label="已分配译员" min-width="120">
+                <template #default="{ row: subRow }">
+                  <AssignedTranslatorCell v-model:expanded="expandedTranslators[subRow.id]" :row="subRow" />
+                </template>
               </el-table-column>
-              <el-table-column column-key="translatorReturnTime" v-if="isSubOrderColumnVisible('translatorReturnTime')" label="译员回稿时间" min-width="190">
+              <el-table-column column-key="translatorReturnTime" v-if="isSubOrderColumnVisible('translatorReturnTime')" label="译员回稿时间" min-width="222">
                 <template #header><ClickableColumnHeader label="译员回稿时间" hint="点击回稿时间编辑译员任务完成情况及价格" /></template>
                 <template #default="{ row: subRow }">
                   <TranslatorCompletionPopover
+                    v-model:expanded="expandedTranslators[subRow.id]"
+                    paired
                     :translators="subRow.assignedTranslators"
                     :load="subRow.listProjection ? async () => (await getSubOrder(subRow.id)).assignedTranslators || [] : null"
                     :status="subRow.status"
@@ -661,6 +665,7 @@
                   <el-col :xs="24">
                     <el-form-item label="译员回稿时间">
                       <TranslatorCompletionPopover
+                        show-names
                         :translators="form.assignedTranslators"
                         :status="form.projectStatus"
                         :editable="canWriteProjects"
@@ -928,6 +933,7 @@
                   <el-col :xs="24">
                     <el-form-item label="译员回稿时间">
                       <TranslatorCompletionPopover
+                        show-names
                         :translators="subOrderForm.assignedTranslators"
                         :status="subOrderForm.status"
                         :editable="canWriteProjects"
@@ -1132,6 +1138,8 @@ import WordCountDeadlineHint from './components/WordCountDeadlineHint.vue'
 import TableExpandButton from '@/components/common/TableExpandButton.vue'
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 import TranslatorCompletionPopover from './components/TranslatorCompletionPopover.vue'
+import AssignedTranslatorCell from './components/AssignedTranslatorCell.vue'
+import { getAssignedTranslatorSummary } from '@/utils/translatorAssignmentDetails'
 import { useTableColumns } from '@/composables/useTableColumns'
 import { useBatchDelete } from '@/composables/useBatchDelete'
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
@@ -1604,16 +1612,17 @@ const tableColumns = [...projectDetailItems, { key: 'aiSync', label: 'AI 平台'
     ...override,
   }
 })
+const expandedTranslators = reactive({})
 const subOrderTableColumns = [
   { key: 'subProjectName', label: '文件名称' },
   { key: 'languagePair', label: '翻译方向' },
   { key: 'wordCountMatrix', label: '工作量统计' },
-  { key: 'assignedTranslators', label: '译员安排' },
+  { key: 'assignedTranslators', label: '已分配译员' },
   { key: 'translatorReturnTime', label: '译员回稿时间' },
   { key: 'status', label: '状态' },
 ]
-const legacySubOrderDefaultColumnKeys = subOrderTableColumns.map((column) => column.key)
-const subOrderDefaultColumnKeys = legacySubOrderDefaultColumnKeys.filter((key) => key !== 'assignedTranslators')
+const subOrderDefaultColumnKeys = subOrderTableColumns.map((column) => column.key)
+const legacySubOrderDefaultColumnKeys = subOrderDefaultColumnKeys.filter((key) => key !== 'assignedTranslators')
 const legacyTranslationDefaultColumnKeys = ['orderNo', 'projectName', 'clientShortName', 'projectManagerName', 'assignedTranslators', 'projectStatus', 'languagePair', 'wordCountMatrix', 'customerDeadlineTime']
 const legacyTranslationDefaultColumnKeysWithReturnTime = [...legacyTranslationDefaultColumnKeys]
 legacyTranslationDefaultColumnKeysWithReturnTime.splice(5, 0, 'translatorReturnTime')
@@ -1641,7 +1650,7 @@ const {
   'translation-details-sub-orders-v1',
   subOrderTableColumns,
   subOrderDefaultColumnKeys,
-  { legacyDefaultKeys: [legacySubOrderDefaultColumnKeys] },
+  { legacyDefaultKeys: [legacySubOrderDefaultColumnKeys], defaultsVersion: 'assigned-translators' },
 )
 const visibleTableColumns = computed(() => tableColumns.filter((column) => isColumnVisible(column.key)))
 const arrangementColumns=tableColumns.map(column=>({...column,label:column.key==='customerReceptionTime'?'客户来稿时间':column.key==='customerDeadlineTime'?'客户回稿时间':column.label}))
@@ -1863,21 +1872,6 @@ const handleProjectWordCountSaved = async (saved, options) => {
   form.wordCountMatrix = toLocalWordCountMatrix(saved)
   formRef.value?.clearValidate('wordCountMatrix')
   await handleChildWordCountSaved(saved, options)
-}
-const getAssignedTranslatorNames = (items, legacyName = '') => {
-  if (Array.isArray(items) && items.length) {
-    return items
-      .map((item) => item.translatorName || item.translator_name || '')
-      .filter(Boolean)
-  }
-  return legacyName ? [legacyName] : []
-}
-const getAssignedTranslatorSummary = (row) => {
-  const names = getAssignedTranslatorNames(row.assignedTranslators, row.translatorName)
-  return {
-    primary: names[0] || '-',
-    extraCount: Math.max(0, names.length - 1),
-  }
 }
 const pad = (value) => String(value).padStart(2, '0')
 const translationMailSource = () => ({ ...form, subOrderCount: currentProjectSubOrders.value.length })
@@ -3248,10 +3242,6 @@ useProjectStatusSync('translation',tableData,{enabled:()=>!props.editorOnly,onCh
 .progress-card__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 14px; }
 .section-title { margin: 12px 0; font-size: 15px; font-weight: 600; }
 .section-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.sub-order-panel .sub-order-table :deep(.translator-return-deadlines) { gap: 2px; }
-.sub-order-panel .sub-order-table :deep(.translator-return-deadline) { align-items: center; gap: 4px; }
-.sub-order-panel .sub-order-table :deep(.translator-return-deadline__name) { padding-top: 0; line-height: 20px; }
-.sub-order-panel .sub-order-table :deep(.deadline-cell) { flex-direction: row; align-items: center; gap: 4px; padding: 0; }
 .sub-order-alert { margin-bottom: 12px; }
 .el-alert { margin-top: 16px; }
 .project-table :deep(.project-expand-column) { padding: 0 !important; border-right: 0 !important; }

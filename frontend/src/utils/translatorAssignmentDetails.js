@@ -1,3 +1,21 @@
+import { businessDateTimeInputValue } from './dateTime.js'
+
+export const TRANSLATOR_PREVIEW_COUNT = 2
+
+// 母单按译员计数，同一人多笔派稿仍逐笔保留在回稿和结算明细中。
+export const getAssignedTranslatorSummary = (row) => {
+  const people = new Map()
+  for (const item of row.assignedTranslators || []) {
+    const name = item.translatorName || item.translator_name
+    const id = item.translatorId || item.translator_id || item.arrangementId || item.arrangement_id || item
+    if (name && !people.has(id)) people.set(id, name)
+  }
+  return {
+    primary: people.values().next().value || row.translatorName || '-',
+    extraCount: Math.max(0, people.size - 1),
+  }
+}
+
 const readCompatibleField = (item, camelKey, snakeKey) => (
   Object.prototype.hasOwnProperty.call(item, camelKey) ? item[camelKey] : item[snakeKey]
 )
@@ -10,13 +28,13 @@ export const toNullablePrice = (value) => {
 
 export const toDateTimeInputValue = (value) => {
   if (!value) return ''
-  const matched = String(value).match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?/)
-  return matched ? `${matched[1]} ${matched[2]}:${matched[3] || '00'}` : String(value)
+  return businessDateTimeInputValue(value) || String(value)
 }
 
 export const normalizeTranslatorAssignmentDetails = (translators = []) => translators
   .map((item, index) => ({
     arrangementId: item.arrangementId || item.arrangement_id || '',
+    dispatchOrderNo: item.dispatchOrderNo || item.dispatch_order_no || '',
     translatorName: item.translatorName || item.translator_name || '译员',
     returnTime: toDateTimeInputValue(item.translatorReturnTime || item.translator_return_time),
     completionRemarks: item.completionRemarks || item.completion_remarks || '',

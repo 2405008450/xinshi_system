@@ -21,6 +21,13 @@ class SettingsWrite(BaseModel):
     invoice_status: InvoiceStatus | None = None
     invoice_sent: bool | None = None
 
+    def changes(self):
+        values = self.model_dump(exclude={'order_id', 'apply_to_order'}, exclude_none=True)
+        # 只有计费口径支持显式清空，其余单据字段传空仍表示不修改。
+        if 'tax_mode' in self.model_fields_set:
+            values['tax_mode'] = self.tax_mode
+        return values
+
 
 def settings_by_project(db, project_ids):
     if not project_ids or not ready(db):
@@ -89,6 +96,7 @@ def update_order_data(document, order_id, values, actor_id, moment):
 def apply_settings(node, settings, parent=None):
     override = settings.get(node['id'], {})
     defaults = parent or {}
+    node['special_tax_mode_override'] = override.get('tax_mode')
     tax = override.get('tax_mode', defaults.get('tax_mode'))
     required = override.get('statement_required', defaults.get('statement_required'))
     if node.get('sub_client_id') and node.get('settlement_party') == 'client':
@@ -124,7 +132,7 @@ def apply_settings(node, settings, parent=None):
 def save(db, project, order_ids, data, actor_id):
     if not ready(db):
         raise HTTPException(503, '项目单据存储尚未初始化')
-    values = data.model_dump(exclude={'order_id', 'apply_to_order'}, exclude_none=True)
+    values = data.changes()
     if not values:
         raise HTTPException(422, '请选择要调整的特殊结算字段')
     row = db.query(TranslationProjectDocuments).filter_by(project_id=project.id).with_for_update().populate_existing().first()
@@ -147,7 +155,14 @@ def save(db, project, order_ids, data, actor_id):
             from translation_project_invoices import action_value
             values['customer_sent'] = action_value(db.get(AppUser, actor_id), business_now()) if data.invoice_sent else None
     for order_id in (order_ids if data.apply_to_order else [str(data.order_id)]):
-        settings[order_id] = {**settings.get(order_id, {}), **values}
+        updated = {**settings.get(order_id, {}), **values}
+        if 'tax_mode' in values and values['tax_mode'] is None:
+            # 删除键后才能重新继承上级，保存 JSON null 会阻断继承。
+            updated.pop('tax_mode', None)
+        if updated:
+            settings[order_id] = updated
+        else:
+            settings.pop(order_id, None)
     row.quotation_data = {**stored, '_special_settlement': settings}
     row.updated_by = actor_id
     row.updated_at = business_now()

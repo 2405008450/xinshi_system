@@ -15,6 +15,14 @@ def query(setup,**params):
     return response.json()
 
 
+def test_audit_missing_manager_and_month_are_empty():
+    from finance_audit_presentation import filter_units, project
+    units=[{'audit_projects':[project({'billing_month':None,'client_primary_manager_names':None})]}]
+    for field in ('manager','period'):
+        assert filter_units(units,'{"'+field+'":{"op":"is_empty"}}')==units
+        assert filter_units(units,sort=field+':ascending')==units
+
+
 def test_statement_is_one_unit_and_total_is_all_pages(setup):
     imported(setup)
     data=query(setup,billing_months=['2026-10','2026-11'],limit=1)
@@ -43,6 +51,7 @@ def test_audit_customer_groups_include_metadata_and_filter_before_paging(setup):
     assert data['total']==2
     assert len({item['client_id'] for item in data['items']})==1
     assert all(item['audit_projects'] for item in data['items'])
+    assert all('ledger_client_orders' not in item and item['ledger_orders'] for item in data['items'])
     selected=clients[1].client_short_name
     filtered=query(setup,ledger_audit=True,audit_customer_groups=True,limit=1,audit_filters=json.dumps({'customer':selected}))
     assert filtered['total']==1

@@ -74,7 +74,8 @@ def run():
         if errors:
             raise AssertionError(errors)
         table = page.locator('.records-panel')
-        search = table.get_by_placeholder('搜索订单、项目、译员或邮箱')
+        table.get_by_role('button', name='展开稿件安排记录').click()
+        search = table.get_by_placeholder('派稿单号、项目订单号、项目、译员或邮箱')
         expect(table.get_by_text('分页记录22', exact=True)).to_be_visible()
         expect(table.locator('.el-pagination__total')).to_have_text('共 23 条')
         # 上一条请求尚未完成时发起新查询，迟到的旧响应不能覆盖新数据。

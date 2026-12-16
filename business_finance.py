@@ -41,6 +41,9 @@ class Price(StrictInput):
 
 
 class Write(StrictInput):
+    # 老窗口可能回传快照中的来源标记，保存时仅读取服务端原值。
+    choice_snapshot: dict | None = Field(default=None,alias='_project_settlement_choices',exclude=True)
+    explicit_snapshot: bool | None = Field(default=None,alias='_settlement_mode_explicit',exclude=True)
     quotation: dict | None = Field(default=None,exclude=True)
     additional_fees: ServiceFees | None = None
     workload_counts: ServiceWorkload | None = None
@@ -100,16 +103,24 @@ def record(db,module,uid):
             rate.update(direction=project.position_title or '招聘服务费', project_subtype=getattr(project,'project_subtype',None))
     from interpretation_settlement_settings import effective
     payload=effective(db,project,payload,module=module)
-    return SimpleNamespace(payload=subject_defaults(db,project,payload),revision=row.after['_ledger']['revision'] if row else 0)
+    return SimpleNamespace(payload=subject_defaults(db,project,payload,module),revision=row.after['_ledger']['revision'] if row else 0)
 
 
-def subject_defaults(db,project,payload):
-    if payload.get('settlement',{}).get('payment_method')!='special' and not payload.get('settlement',{}).get('statement_subject_key'):
-        from statement_subject_sync import read
-        from finance_subject_sync import align
-        client_id=project.client_id or (project.sub_client.parent_client_id if project.sub_client_id else None)
-        key=read(db,client_id,project.sub_client_id) if client_id else None
-        if key:align(payload,key)
+def subject_defaults(db,project,payload,module):
+    from statement_subject_sync import read
+    from finance_subject_sync import scope, invoice_default
+    setting=payload.get('settlement') or {}
+    if setting.get('payment_method')=='special':
+        return payload
+    client_id,sub_id=scope(db,module,project,payload)
+    if client_id and not setting.get('statement_subject_key'):
+        key=read(db,client_id,sub_id)
+        if key:
+            setting['statement_subject_key']=key
+            payload['settlement']=setting
+    if client_id and not (payload.get('invoice') or {}).get('subject_key'):
+        key=invoice_default(db,client_id,sub_id,setting.get('statement_subject_key'))
+        if key:payload['invoice']={**(payload.get('invoice') or {}),'subject_key':key}
     return payload
 
 
@@ -204,7 +215,7 @@ def records(db,module,projects):
             if uid not in references:references[uid]=library(db,module,uid)['items']
             payload=apply(module,payload,references[uid])
         payload=effective(db,project,payload,module=module)
-        result[project.id]=SimpleNamespace(payload=subject_defaults(db,project,payload),revision=(values.get(project.id) or {}).get('revision',0))
+        result[project.id]=SimpleNamespace(payload=subject_defaults(db,project,payload,module),revision=(values.get(project.id) or {}).get('revision',0))
     from project_billing_periods import prime_legacy_periods
     prime_legacy_periods(db,module,projects,result)
     return result
@@ -269,19 +280,18 @@ def context(db,module,project,payload=None,stored=None,*,_ancestors=None,amounts
     return value
 
 
-def append(db,module,project,payload,user):
+def append(db,module,project,payload,user,*,prior_payload=None):
     previous=record(db,module,project.id)
     payload=deepcopy(payload);payload['revision']=previous.revision+1
     from project_billing_periods import update_payload
     update_payload(project.order_no,previous.payload,payload,explicit=bool(db.info.pop('explicit_billing_period',False)),second_only=bool(db.info.pop('second_only_billing_period',False)))
-    from finance_subject_sync import changed, align, project_changed
-    subject = changed(previous.payload, payload)
-    if subject:align(payload, subject)
+    from finance_subject_sync import prepare_change, project_changed
+    change=prepare_change(db,module,project,previous.payload if prior_payload is None else prior_payload,payload)
     db.add(source.ProjectCustomerFinanceHistory(module=module,project_id=project.id,order_no=project.order_no,
            actor_id=user.id,actor_name=user.full_name or user.username,before={'_ledger':previous.payload},after={'_ledger':payload},created_at=business_now()))
     db.flush()
     db.info.pop('financial_group_defaults',None)
-    project_changed(db,user,module,project,previous.payload,payload)
+    project_changed(db,user,change,payload)
     from finance_document_sync import synchronize
     synchronize(db,user,module,project.id)
     return payload
@@ -401,7 +411,7 @@ def put(module:Module,uid:UUID,data:Write,db=Depends(get_db),user=Depends(source
         promote_payment_proofs(db,payload['payment_registration'])
     from interpretation_settlement_settings import sync_project
     sync_project(db,user,project,previous.payload,payload,module=module)
-    append(db,module,project,payload,user)
+    append(db,module,project,payload,user,prior_payload=previous.payload)
     project_saved(db,user,module,project,previous.payload,payload)
     db.commit()
     return context(db,module,project)
@@ -479,6 +489,7 @@ def save_settlement(module:Module,uid:UUID,data:SettlementWrite,db=Depends(get_d
     if data.payment_method=='sub_client' and not project.sub_client_id:raise HTTPException(422,'请先关联子客户')
     payload=deepcopy(previous.payload);payload['settlement']['payment_method']=data.payment_method
     payload['_settlement_mode_explicit']=True
+    payload.setdefault('_project_settlement_choices',{})['payment_method']=data.payment_method
     append(db,module,project,payload,user);db.commit()
     return context(db,module,project)
 
@@ -527,8 +538,6 @@ def payment_history(module:Module,uid:UUID,page:int=Query(1,ge=1),db=Depends(get
 
 def invoice_values(payload,mode):
     values={key:payload.get('invoice',{}).get(key) for key in ('subject_key','invoice_type','buyer_index')}
-    if mode!='special' and not values['subject_key']:
-        values['subject_key']=payload.get('settlement',{}).get('statement_subject_key')
     return values
 
 

@@ -2,6 +2,7 @@
   <div class="discussion-mention-input">
     <div class="discussion-compose-tools">
       <el-button text size="small" aria-label="提及讨论人员" title="提及用户" :disabled="disabled" @click="insert">@</el-button>
+      <ChatEmojiPicker :input="field" :disabled="disabled || imageUploading || uploading" />
       <el-upload :auto-upload="false" :show-file-list="false" multiple accept="image/jpeg,image/png,image/gif,image/webp" :disabled="disabled || uploading" :on-change="chooseFile"><el-button text size="small" :icon="Picture" aria-label="发送图片" title="发送图片" :disabled="disabled || uploading" /></el-upload>
       <el-upload :auto-upload="false" :show-file-list="false" multiple :disabled="disabled || uploading" :on-change="chooseFile"><el-button text size="small" :icon="Paperclip" aria-label="发送文件" title="发送文件" :disabled="disabled || uploading" /></el-upload>
       <ChatFormattingToolbar :model-value="contentJson" :text="modelValue" :input="field" :disabled="disabled" @update:model-value="emit('update:contentJson',$event)" />
@@ -11,7 +12,18 @@
     <el-input ref="field" :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
     <SelectedMentionStatus :people="chosen" :active="!disabled" />
     <div v-if="open" class="discussion-mention-menu" role="listbox" aria-label="选择讨论提及人员" @mousedown.prevent>
-      <p>@所有人仅提醒当前会话成员</p><template v-for="(person,index) in candidates" :key="person.id"><div v-if="!index || !!person.outside !== !!candidates[index-1].outside" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.outside ? '群外人员 · 发送后邀请入群' : '本群成员' }}</div><button type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)"><span>{{person.name}}</span><small v-if="person.all">当前会话所有人</small><small v-if="person.outside">发送后邀请入群</small><ChatDesktopPresence v-if="!person.all && !person.managerGroup" :online="presence[person.id]" :loading="presenceLoading" /></button></template><button v-if="users.some(person=>person.outside) && !query.trim()" type="button" class="discussion-mention-expand" @click="showExternal=!showExternal;selected=0">{{ showExternal ? '仅显示本群成员' : '显示群外人员' }}</button><small v-if="!candidates.length">没有匹配的人员</small>
+      <p>@所有人仅提醒当前会话成员</p>
+      <template v-for="(person,index) in candidates" :key="person.id">
+        <div v-if="!index || !!person.outside !== !!candidates[index-1].outside" class="discussion-mention-section" :class="{'is-outside':person.outside}">{{ person.outside ? '群外人员 · 发送后邀请入群' : '本群成员' }}</div>
+        <button type="button" role="option" :aria-selected="index===selected" :class="{'is-active':index===selected}" @mouseenter="selected=index" @click="choose(person)">
+          <span class="discussion-mention-name">{{ person.name }}<small v-if="person.outside">发送后邀请入群</small></span>
+          <small v-if="person.all">当前会话所有人</small>
+          <ChatDesktopPresence v-if="!person.all && !person.managerGroup" :online="presence[person.id]"
+            :work-status="workStatuses[person.id]" :loading="presenceLoading" />
+        </button>
+      </template>
+      <button v-if="users.some(person=>person.outside) && !query.trim()" type="button" class="discussion-mention-expand" @click="showExternal=!showExternal;selected=0">{{ showExternal ? '仅显示本群成员' : '显示群外人员' }}</button>
+      <small v-if="!candidates.length">没有匹配的人员</small>
     </div>
   </div>
 </template>
@@ -20,6 +32,7 @@ import {computed,nextTick,ref,watch} from 'vue'
 import { Picture, Paperclip } from '@element-plus/icons-vue'
 import api from '@/api'
 import ChatFormattingToolbar from './ChatFormattingToolbar.vue'
+import ChatEmojiPicker from './ChatEmojiPicker.vue'
 import DiscussionFileReferences from './DiscussionFileReferences.vue'
 import {ElMessage} from 'element-plus'
 import SelectedMentionStatus from './SelectedMentionStatus.vue'
@@ -83,7 +96,10 @@ defineExpose({focus:()=>field.value?.focus(),addFiles})
 .discussion-mention-menu button{display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:6px;background:#fff;color:#334155;padding:8px;text-align:left;cursor:pointer}
 .discussion-mention-menu button.is-active{background:#eef3f9;color:#1e293b}
 .discussion-mention-menu small{font-size:10px;color:#64748b}
-.discussion-mention-menu button>span{flex:1}
+.discussion-mention-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.discussion-mention-name small{display:block}
+.discussion-mention-menu .chat-presence{flex:0 1 72%;min-width:0}
+.discussion-mention-menu :deep(.chat-work-presence){white-space:normal;overflow-wrap:anywhere}
 .discussion-mention-section{padding:5px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#f1f5f9;color:#475569}
 .discussion-mention-section.is-outside{background:#fff7ed;color:#9a3412}
 .discussion-mention-menu .discussion-mention-expand{justify-content:center;color:var(--el-color-primary);font-size:12px;border-top:1px solid #e2e8f0;margin-top:4px;padding-top:8px}

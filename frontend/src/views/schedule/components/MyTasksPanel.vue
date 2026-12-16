@@ -192,6 +192,18 @@
                   </div>
                 </template>
               </el-table-column>
+              <el-table-column label="派稿单号" min-width="202">
+                <template #default="{ row: item }">
+                  <div v-for="translator in item.assigned_translators" :key="translator.arrangement_id">
+                    <div class="muted-text">{{ translator.translator_name }}</div>
+                    <DispatchOrderLink
+                      :assignment="translator"
+                      :order="{ id: item.entity_id, rootId: item.entity_type === 'project' ? item.entity_id : row.translation_project_id || row.project_id, orderNo: item.order_no }"
+                    />
+                  </div>
+                  <span v-if="!item.assigned_translators.length">-</span>
+                </template>
+              </el-table-column>
               <el-table-column label="译员回稿时间" min-width="250">
                 <template #default="{ row: item }">
                   <div v-if="item.assigned_translators.length" class="execution-translator-list">
@@ -545,6 +557,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import TransferNoteEditor from '@/components/TransferNoteEditor.vue'
 import DeadlineHintCell from '@/components/common/DeadlineHintCell.vue'
+import DispatchOrderLink from '@/components/common/DispatchOrderLink.vue'
 import ProjectStatusSwitch from '@/components/common/ProjectStatusSwitch.vue'
 import LanguagePairText from '@/components/common/LanguagePairText.vue'
 import AdvancedFilterPopover from '@/components/common/AdvancedFilterPopover.vue'

@@ -272,6 +272,64 @@ def test_personal_mentions_by_session_use_latest_matching_time_across_pages(chat
         cursor = page['next_before']
         assert page['has_more'] == bool(cursor) == (index + 1 < len(expected))
 
+    monkeypatch.setattr('chat_mention_history.now', lambda: start + timedelta(minutes=4))
+    filters = dict(sort='session_desc', mention_kind='personal', keyword='排期',
+                   sender_names=[sender.full_name], history_range='today', limit=1)
+    first = list_mentions(db, receiver, **filters)
+    second = list_mentions(db, receiver, **filters, before=first['next_before'])
+    assert first['total'] == second['total'] == 2
+    assert first['items'][0]['message_id'] == a_last
+    assert second['items'][0]['message_id'] == b_last
+    assert not second['has_more']
+    extended = list_mentions(db, receiver, **{**filters, 'history_range': 'yesterday', 'limit': 10})
+    assert [row['message_id'] for row in extended['items']] == [mid for _, mid, _ in expected]
+
+
+def test_mention_history_range_api_uses_cumulative_hong_kong_days(chat_env, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from chat_time import BUSINESS_TIMEZONE
+    from discussion_chat_models import DiscussionMessage, DiscussionMention
+    from routers import chat_sessions
+
+    db, users = chat_env
+    sender, receiver, _ = users
+    room = setup_discussion(db, users)
+    today = datetime(2026, 1, 1, tzinfo=BUSINESS_TIMEZONE)
+    monkeypatch.setattr('chat_mention_history.now', lambda: today + timedelta(minutes=5))
+    # 覆盖当天两端、昨天最后一微秒、含今天的 7 天和 30 天边界，以及次日零点。
+    stamps = [today + timedelta(days=1) - timedelta(microseconds=1), today,
+              today - timedelta(microseconds=1), today - timedelta(days=1),
+              today - timedelta(days=6), today - timedelta(days=7),
+              today - timedelta(days=29), today - timedelta(days=30), today + timedelta(days=1)]
+    for number, stamp in enumerate(stamps, 1):
+        db.add(DiscussionMessage(id=number, room_id=room, sender_id=sender.id, sender_name=sender.full_name,
+                                 client_message_id=uuid4(), content=f'排期 {number}', created_at=stamp))
+        db.add(DiscussionMention(message_id=number, user_id=receiver.id, user_name=receiver.full_name))
+    db.commit()
+    app = FastAPI()
+    app.include_router(chat_sessions.router)
+    app.dependency_overrides[chat_sessions.get_db] = lambda: db
+    app.dependency_overrides[chat_sessions.get_current_user] = lambda: receiver
+    client = TestClient(app)
+    params = dict(sort='session_desc', mention_kind='personal', include_senders=True)
+    for period, count in [('today', 2), ('yesterday', 4), ('week', 5), ('month', 7)]:
+        response = client.get('/chat/mentions', params={**params, 'history_range': period})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data['total'] == count
+        assert [row['message_id'] for row in data['items']] == [str(i) for i in range(1, count + 1)]
+        assert all(row['created_at'].endswith('+08:00') for row in data['items'])
+        assert data['senders'] == [dict(name=sender.full_name, count=count, unread=count)]
+    # 按发送人补查首条未读时也必须使用当前范围。
+    unread = client.get('/chat/mentions', params=dict(history_range='today', sort='time_desc',
+                                                      sender_name=sender.full_name, limit=1)).json()
+    assert unread['total'] == 2 and unread['items'][0]['message_id'] == '1'
+    original = client.get('/chat/mentions', params=params).json()
+    assert original['total'] == len(stamps)
+    assert client.get('/chat/mentions', params={**params, 'history_range': 'all'}).json() == original
+    assert client.get('/chat/mentions', params={'history_range': 'invalid'}).status_code == 422
+
 
 def test_migration_is_create_only_repeatable(chat_env):
     db,_=chat_env

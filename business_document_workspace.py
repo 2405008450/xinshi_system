@@ -69,6 +69,7 @@ def requirements(module:Module,data:RequirementWrite,db=Depends(get_db),user=Dep
         before=deepcopy(payload);payload.setdefault('settlement',{})['statement_required']=data.required
         plans.append((project,row,before,payload))
     for project,row,before,payload in plans:
+        payload.setdefault('_project_settlement_choices',{})['statement_required']=data.required
         if module=='interpretation':
             from customer_finance_sync import store_oral
             from interpretation_settlement_settings import sync_project

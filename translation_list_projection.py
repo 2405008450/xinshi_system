@@ -79,6 +79,15 @@ def attach_counts(db, projects):
     return {row.id: counts.get(row.id, []) for row in projects}
 
 
+def _with_dispatch_number(query):
+    """列表仅加载派稿编号，不加载结算价格、历史记录等整条明细。"""
+    from manuscript_dispatch_numbers import numbers_ready
+    from manuscript_models import ManuscriptArrangement as A, ManuscriptDispatchNumber as N
+    if not numbers_ready(query.session):
+        return query
+    return query.outerjoin(N, N.arrangement_id == A.id).add_columns(N.dispatch_order_no)
+
+
 def attach_workload(db, projects, *, include_children=False):
     # 只取统计树所需键和方向，不加载子订单实体、客户收费或译员详情。
     from crud import _attach_word_count_matrices
@@ -103,11 +112,12 @@ def attach_workload(db, projects, *, include_children=False):
     if not include_children:
         query = query.filter(A.sub_order_id.is_(None))
     grouped = {}
-    for record in query.order_by(A.created_at.asc()):
-        grouped.setdefault(record.sub_order_id or record.translation_project_id, {})[record.translator_id] = dict(
-            arrangement_id=record.id, translator_name=record.translator_name_snapshot)
+    for record in _with_dispatch_number(query).order_by(A.created_at.asc(), A.id):
+        grouped.setdefault(record.sub_order_id or record.translation_project_id, []).append(dict(
+            arrangement_id=record.id, translator_name=record.translator_name_snapshot,
+            dispatch_order_no=getattr(record, 'dispatch_order_no', None)))
     for node in [*nodes, *(child for group in by_parent.values() for child in group)]:
-        node.assigned_translators = list(grouped.get(node.id, {}).values())
+        node.assigned_translators = grouped.get(node.id, [])
     _attach_word_count_matrices(db, projects=nodes)
     return {node.id: node for node in [*nodes, *(child for group in by_parent.values() for child in group)]} if include_children else {node.id: node for node in nodes}
 
@@ -119,21 +129,22 @@ def attach_assignees(db, projects, *, fields, child_ids=None):
         columns.append(A.planned_delivery_at)
     if 'translator_completion_remarks' in fields:
         columns.append(A.completion_remarks)
-    rows = db.query(*columns).join(
+    query = db.query(*columns).join(
         D, D.id == A.dispatch_id).filter(A.translation_project_id.in_([row.id for row in projects]),
         A.sub_order_id.in_(child_ids) if child_ids is not None else A.sub_order_id.is_(None),
         A.status != 'cancelled', D.status != 'cancelled', D.confirmed_at.is_not(None)
-    ).order_by(A.created_at.asc()).all()
+    ).order_by(A.created_at.asc(), A.id)
     groups = {}
-    for row in rows:
-        groups.setdefault(row.sub_order_id if child_ids is not None else row.translation_project_id, {})[row.translator_id] = dict(
+    for row in _with_dispatch_number(query):
+        item = dict(
             arrangement_id=row.id, translator_id=row.translator_id, translator_name=row.translator_name_snapshot,
-            translation_scope=row.translation_scope)
+            translation_scope=row.translation_scope, dispatch_order_no=getattr(row, 'dispatch_order_no', None))
         if 'translator_return_time' in fields:
-            groups[row.sub_order_id if child_ids is not None else row.translation_project_id][row.translator_id]['translator_return_time'] = row.planned_delivery_at
+            item['translator_return_time'] = row.planned_delivery_at
         if 'translator_completion_remarks' in fields:
-            groups[row.sub_order_id if child_ids is not None else row.translation_project_id][row.translator_id]['completion_remarks'] = row.completion_remarks
-    return {key: list(value.values()) for key, value in groups.items()}
+            item['completion_remarks'] = row.completion_remarks
+        groups.setdefault(row.sub_order_id if child_ids is not None else row.translation_project_id, []).append(item)
+    return groups
 
 
 def project_items(db, projects, fields):

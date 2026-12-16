@@ -1,4 +1,6 @@
 """当前用户的历史提及收件箱；阅读位置只影响未读标记，不影响列表。"""
+from datetime import datetime, timedelta
+from fastapi import HTTPException
 from search_matching import keyword_ilike, keyword_or, keyword_any
 from chat_receipt_read import received
 from sqlalchemy import and_, case, false, func, literal, or_
@@ -6,7 +8,7 @@ from sqlalchemy import and_, case, false, func, literal, or_
 import annotation_chat_service as annotation
 from annotation_models import AnnotationProject
 from chat_schema import phase_one_ready
-from chat_time import api_time
+from chat_time import api_time, now
 from models import (AnnotationChatMember, ChatProjectEnabled, ChatProjectMemberPref,
                     ChatProjectMessage, ChatProjectMention, TranslationProject)
 
@@ -70,13 +72,35 @@ def annotation_mention_counts(db, user):
     return [dict(project_id=pid, count=count) for pid, count in rows]
 
 
-def history_query(db,user,keyword='',*,project_type=None,project_status=None,project_id=None,scope=None):
-    from datetime import datetime
+def _history_window(history_range):
+    """按香港自然日累计，选昨天时保留今天。未指定范围的旧请求仍查全部。"""
+    if history_range in (None, 'all'):
+        return None
+    days = {'today': 1, 'yesterday': 2, 'week': 7, 'month': 30}.get(history_range)
+    if days is None:
+        raise HTTPException(422, '无效的提及时间范围')
+    end = now().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return end - timedelta(days=days), end
+
+
+def _filter_history_window(query, created_at, window):
+    if window is None:
+        return query
+    start, end = window
+    # 项目及私聊消息保存香港本地时间，讨论消息保存带偏移的实际时刻。直接比较原列。
+    if not created_at.type.timezone:
+        start, end = start.replace(tzinfo=None), end.replace(tzinfo=None)
+    return query.filter(created_at >= start, created_at < end)
+
+
+def history_query(db,user,keyword='',*,project_type=None,project_status=None,project_id=None,scope=None,history_range=None):
     from sqlalchemy import String, cast, select, union_all
     from models import AppUser, ChatDirectConversation, ChatDirectMember
+    window = _history_window(history_range)
     sources=[]
     if project_type in (None,'annotation','translation') and (scope is None or {'annotation','translation'} & scope.keys()):
         query=mention_query(db,user,keyword,project_type=project_type,project_status=project_status,project_id=project_id)
+        query = _filter_history_window(query, ChatProjectMessage.created_at, window)
         if scope is not None:
             query = query.filter(or_(
                 ChatProjectMessage.annotation_project_id.in_(scope.get('annotation', ())),
@@ -97,6 +121,7 @@ def history_query(db,user,keyword='',*,project_type=None,project_status=None,pro
     if project_type == 'direct' and not project_status and (scope is None or 'direct' in scope) and phase_one_ready(db):
         message=ChatProjectMessage
         query=db.query(message).join(ChatProjectMention,ChatProjectMention.message_id==message.id).join(ChatDirectConversation,ChatDirectConversation.id==message.direct_conversation_id).join(ChatDirectMember,and_(ChatDirectMember.conversation_id==ChatDirectConversation.id,ChatDirectMember.user_id==user.id)).filter(ChatProjectMention.mentioned_user_id==user.id,message.recalled_at.is_(None),or_(ChatDirectConversation.user_low_id==user.id,ChatDirectConversation.user_high_id==user.id))
+        query = _filter_history_window(query, message.created_at, window)
         if project_id:query=query.filter(message.direct_conversation_id==project_id)
         if scope is not None:
             query = query.filter(message.direct_conversation_id.in_(scope['direct']))
@@ -113,6 +138,7 @@ def history_query(db,user,keyword='',*,project_type=None,project_status=None,pro
         room_specs = discussion.room_specs(db, room_ids)
         visible=[__import__('uuid').UUID(room['id']) for room in discussion.visible_room_specs(db,user,room_specs)]
         query=db.query(Message).join(Mention,Mention.message_id==Message.id).join(Member,and_(Member.room_id==Message.room_id,Member.user_id==user.id)).outerjoin(ChatSessionCategory,ChatSessionCategory.id==Message.room_id).filter(Mention.user_id==user.id,Message.room_id.in_(visible),Message.recalled_at.is_(None))
+        query = _filter_history_window(query, Message.created_at, window)
         if project_id:query=query.filter(Message.room_id==project_id)
         titles={__import__('uuid').UUID(room['id']):room['name'] for room in room_specs}
         fallback_title = literal('讨论会话')
@@ -216,7 +242,7 @@ def _aggregate_senders(db, table, mention_kind=None):
             -int(row['unread_count'] > 0),
             -row['unread_count'],
             -row['count'],
-            -(row['latest_at'].timestamp() if row['latest_at'] else 0),
+            -(api_time(row['latest_at']).timestamp() if row['latest_at'] else 0),
             row['name'].casefold(),
         ),
     )
@@ -233,14 +259,13 @@ def list_mention_senders(db, user, *, keyword='', project_type=None, project_sta
     )
 
 
-def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=None, project_status=None, project_id=None, sort='time_desc', mention_kind=None, sender_id=None, sender_name=None, sender_names=None, include_senders=False):
+def list_mentions(db, user, *, keyword='', before=None, limit=50, project_type=None, project_status=None, project_id=None, sort='time_desc', mention_kind=None, sender_id=None, sender_name=None, sender_names=None, include_senders=False, history_range=None):
     import base64,json
-    from datetime import datetime
     from uuid import UUID
-    from fastapi import HTTPException
     if sort not in ('time_desc', 'time_asc', 'customer_asc', 'customer_desc', 'session_desc'):
         raise HTTPException(422, '无效的提及排序')
-    table=history_query(db,user,keyword,project_type=project_type,project_status=project_status,project_id=project_id)
+    table = history_query(db, user, keyword, project_type=project_type, project_status=project_status,
+                          project_id=project_id, history_range=history_range)
     ascending = sort == 'time_asc'
     customer_sort = sort.startswith('customer_')
     if customer_sort:

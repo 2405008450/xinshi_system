@@ -47,8 +47,9 @@
               </el-form-item>
             </el-col>
           </el-row>
-          <el-row :gutter="12"><el-col :xs="24" :md="12"><el-form-item label="付款时间"><el-date-picker v-model="item.payment_time" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm" style="width:100%" clearable /></el-form-item></el-col><el-col :xs="24" :md="12"><el-form-item label="付款方式"><PaymentAccountSelect v-model="item.payment_method" @update:model-value="syncFromDetails" /></el-form-item></el-col></el-row>
-          <PaymentProofFields v-model:proofs="item.proofs" v-model:receipt-proofs="item.receipt_proofs"/>
+          <PaymentProofFields v-model:proofs="item.proofs" v-model:receipt-proofs="item.receipt_proofs"
+            :path="`paymentDraft.${index}.payment_timing`" :method-path="`paymentDraft.${index}.payment_method`"
+            v-model:timing="item.payment_timing" :method="item.payment_method" @update:method="item.payment_method=$event;syncFromDetails()"/>
           <el-row :gutter="12">
             <el-col :xs="24" :md="12"><el-form-item label="确认人"><ReadonlyField :model-value="item.confirmed_by_name || ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
             <el-col :xs="24" :md="12"><el-form-item label="确认时间"><ReadonlyField :model-value="item.confirmed_at ? formatBusinessDateTime(item.confirmed_at) : ''" source="auto" placeholder="待行政部确认" /></el-form-item></el-col>
@@ -71,8 +72,6 @@ import {formatBusinessDateTime} from '@/utils/dateTime'
 import {effectiveBillingTaxMode} from '@/utils/billingTaxMode'
 import PaymentConfirmationFields from './PaymentConfirmationFields.vue'
 import ReadonlyField from './ReadonlyField.vue'
-import PaymentAccountSelect from './PaymentAccountSelect.vue'
-import ScreenshotInput from './ScreenshotInput.vue'
 import PaymentOrderMatchDialog from './PaymentOrderMatchDialog.vue'
 import TranslationSettlementNumbers from './TranslationSettlementNumbers.vue'
 import {collectMatchTotals,formatMatchTotals} from '@/utils/paymentOrderMatching'
@@ -110,7 +109,7 @@ const totalCents=key=>payments.value.reduce((sum,item)=>sum+cents(item[key]),0n)
 const total=key=>{if(props.currencyOptions){const sums=new Map();for(const row of payments.value){const currency=row.currency||confirmation.value.fullPaymentCurrency;sums.set(currency,(sums.get(currency)||0n)+cents(row[key]))}return [...sums].map(([currency,value])=>`${currency} ${value/100n}.${String(value%100n).padStart(2,'0')}`).join(' / ')||'0.00'}const value=totalCents(key);return `${value/100n}.${String(value%100n).padStart(2,'0')}`}
 const paymentStatus=computed(()=>hasFinal.value?'尾款核对（累计实付）':totalCents('actual_amount')>0n?'已付定金／部分付款':'已确认定金（待补充明细）')
 function addPayment(){if(!depositSelected.value||payments.value.length>=100)return;const stage=payments.value.length?'mid':'deposit';payments.value=[...payments.value,{...(props.currencyOptions?{currency:confirmation.value.fullPaymentCurrency||'CNY'}:{}),stage_type:stage,stage_no:payments.value.length+1,planned_amount:undefined,actual_amount:undefined,payment_time:null,payment_method:confirmation.value.paymentAccount||'',proofs:payments.value.length?'':confirmation.value.proofs||''}]}
-function ensureFirstDeposit(){if(!depositSelected.value)return;if(!payments.value.length)addPayment();fixFirstDepositStage(confirmation.value,payments.value);if(!payments.value[0].payment_method)payments.value[0].payment_method=confirmation.value.paymentAccount||''}
+function ensureFirstDeposit(){if(!depositSelected.value)return;if(!payments.value.length)addPayment();fixFirstDepositStage(confirmation.value,payments.value)}
 function updateReference(key){
   // 核对口径异步载入只更新参考值，不能触发付款明细重算或标记人工修改。
   confirmation.value.fullPaymentTotalKey=key
@@ -121,7 +120,6 @@ function updateConfirmation(value){
   if(!confirmation.value.isPaid){payments.value=[];confirmation.value=clearPaymentSelection(confirmation.value);return}
   ensureFirstDeposit()
   if(hasFinal.value)syncFromDetails()
-  for(const item of payments.value)if(!item.payment_method)item.payment_method=confirmation.value.paymentAccount||''
 }
 function syncFromDetails(){
   if(isFull.value)return

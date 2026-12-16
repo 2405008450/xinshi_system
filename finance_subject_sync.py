@@ -5,32 +5,72 @@ from sqlalchemy import func, inspect
 from fastapi import HTTPException
 
 
+_UNSET = object()
+
+
 def scope(db, module, project, payload):
     sub_id = project.sub_client_id
     client_id = project.client_id or (project.sub_client.parent_client_id if sub_id else None)
-    if module == 'interpretation' and sub_id and client_id:
-        from interpretation_settlement_settings import state, party_value
-        from interpretation_statements import billing_month
+    if sub_id and client_id:
+        from interpretation_settlement_settings import state, party_value, project_month
         setting = payload.get('settlement') or {}
-        if party_value(state(db, client_id), sub_id, billing_month(project, payload), setting.get('period_number')) == 'client':
+        if party_value(state(db, client_id, module), sub_id, project_month(project, payload, module),
+                       setting.get('period_number')) == 'client':
             sub_id = None
     return client_id, sub_id
 
 
-def changed(before, after):
-    """只以本次实际调整的字段为准，旧窗口不应反向覆盖新主体。"""
-    if (after.get('settlement') or {}).get('payment_method') == 'special':
+def translation_parties(db, projects):
+    """和笔译开票记录使用同一账期归属，子客户项目本期也可由母客户结算。"""
+    from translation_customer_finance import attach_monthly_payment_peers
+    children = [project for project in projects if project.sub_client_id]
+    if children:
+        attach_monthly_payment_peers(db, children)
+    return {project.id: project.sub_client_id for project in children if project.settlement_party == 'sub_client'}
+
+
+def _shared(db, client_id, sub_client_id):
+    if sub_client_id or not client_id:
+        return {}
+    if 'shared_subject_storage_ready' not in db.info:
+        from interpretation_customer_finance import InterpretationCustomerFinance
+        db.info['shared_subject_storage_ready'] = inspect(db.connection()).has_table(
+            InterpretationCustomerFinance.__tablename__)
+    if not db.info['shared_subject_storage_ready']:
+        return {}
+    from interpretation_settlement_settings import state
+    return state(db, client_id, 'all').get('customer', {})
+
+
+def invoice_default(db, client_id, sub_client_id, fallback):
+    """新项目尚无发票资料时，已分开的主体仍各自生效，允许发票主体为空。"""
+    values = _shared(db, client_id, sub_client_id)
+    if values.get('_subjects_independent') or 'invoice_subject_key' in values.get('_manual', {}):
+        return values.get('invoice_subject_key')
+    return fallback
+
+
+def align(payload, statement_key, invoice_key):
+    for section, field, key in (('settlement', 'statement_subject_key', statement_key),
+                                ('invoice', 'subject_key', invoice_key)):
+        if key is _UNSET or (payload.get(section) or {}).get(field) == key:
+            continue
+        payload[section] = {**(payload.get(section) or {}), field: key}
+
+
+def prepare_change(db, module, project, before, after):
+    """联动前记录实际修改来源。发票反向带入的主体不能当作人工修改对账单。"""
+    if db.info.get('finance_subject_sync') or (after.get('settlement') or {}).get('payment_method') == 'special':
         return None
-    for section, field in (('settlement', 'statement_subject_key'), ('invoice', 'subject_key')):
+    for section, field, source in (('settlement', 'statement_subject_key', 'statement'),
+                                   ('invoice', 'subject_key', 'invoice')):
         value = (after.get(section) or {}).get(field)
         if value and value != (before.get(section) or {}).get(field):
-            return value
+            client_id, sub_id = scope(db, module, project, after)
+            if not _shared(db, client_id, sub_id).get('_subjects_independent'):
+                align(after, value, value)
+            return client_id, sub_id, source, value
     return None
-
-
-def align(payload, key):
-    payload.setdefault('settlement', {})['statement_subject_key'] = key
-    payload.setdefault('invoice', {})['subject_key'] = key
 
 
 def materials(db, key):
@@ -45,19 +85,27 @@ def materials(db, key):
                 logo_image=values.get('logo_image') if values else None,stamp_image=(values.get('stamp_image') or values.get('default_stamp')) if values else None)
 
 
-def project_changed(db, user, module, project, before, after):
-    if db.info.get('finance_subject_sync'):
+def project_changed(db, user, change, payload):
+    if not change:
         return
-    key = changed(before, after)
-    if not key:
+    client_id, sub_id, source, key = change
+    if not client_id:
         return
-    client_id, sub_id = scope(db, module, project, after)
-    if client_id:
-        synchronize(db, user, client_id, key, sub_id)
+    vote = None
+    if (not sub_id and source == 'statement'
+            and (payload.get('_project_settlement_choices') or {}).get('statement_subject_key') == key):
+        # 发起项目已经写入当前事务，直接按四类项目逐单计票，避免最后一次保存覆盖多数选择。
+        from customer_settlement_choices import project_choices
+        vote = project_choices(db, client_id, 'all').get('statement_subject_key')
+        if not vote:
+            return
+        key = vote['value']
+    synchronize(db, user, client_id, key, sub_id, source=source, project_vote=vote)
 
 
-def synchronize(db, user, client_id, key, sub_client_id=None, *, translation_payload=None, oral_workspace=None, oral_group=None, keep_translation_default=False):
-    """同一客户/子客户普通结算统一主体。所有写入加入调用方事务，不自行提交。"""
+def synchronize(db, user, client_id, key, sub_client_id=None, *, source='statement', invoice_key=_UNSET, project_vote=None,
+                translation_payload=None, oral_workspace=None, oral_group=None, keep_translation_default=False):
+    """显式双值按各自用途下发。单入口编辑仅在主体仍联动时同步另一侧。"""
     if db.info.get('finance_subject_sync'):
         return
     from models import Client, SubClient, TranslationProject
@@ -67,32 +115,48 @@ def synchronize(db, user, client_id, key, sub_client_id=None, *, translation_pay
     from project_customer_finance import MODELS
     from customer_finance_sync import store_oral
     from invoice_parties import SUBJECTS
-    if key not in SUBJECTS:
+    if (source not in ('statement', 'invoice') or (key is not None and key not in SUBJECTS)
+            or (invoice_key not in (_UNSET, None) and invoice_key not in SUBJECTS)):
         raise HTTPException(422, '请选择有效的公司主体')
     db.query(Client).filter_by(id=client_id).with_for_update().one()
     db.info['finance_subject_sync'] = True
     try:
+        if invoice_key is _UNSET:
+            pair = None
+            if not sub_client_id and oral.ready(db):
+                from customer_finance_settings import record_subject_sync
+                pair = record_subject_sync(db, user, client_id, source, key, project_vote=project_vote)
+                if pair is None and _shared(db, client_id, sub_client_id).get('_subjects_independent'):
+                    pair = (key, _UNSET) if source == 'statement' else (_UNSET, key)
+            key, invoice_key = pair or (key, key)
+            if key != invoice_key:
+                if source == 'statement':
+                    invoice_key = _UNSET
+                else:
+                    key = _UNSET
         # 对账单默认值及笔译单据使用原有审计入口。
         from statement_subject_sync import apply, write
-        if translation_payload is not None:
+        if key is not _UNSET and translation_payload is not None:
             if not keep_translation_default:apply(db, translation_payload, key, sub_client_id)
-        else:
+        elif key is not _UNSET:
             from customer_statement_workspace import StatementWorkspace
             if inspect(db.connection()).has_table(StatementWorkspace.__tablename__):
                 write(db, user, client_id, key, sub_client_id)
 
         from invoice_parties import ClientInvoiceProfile, SubClientInvoiceProfile, OrganizationInvoiceSubject
         model = SubClientInvoiceProfile if sub_client_id else ClientInvoiceProfile
-        if inspect(db.connection()).has_table(model.__tablename__) and db.get(OrganizationInvoiceSubject, key):
+        if (invoice_key is not _UNSET and inspect(db.connection()).has_table(model.__tablename__)
+                and (invoice_key is None or db.get(OrganizationInvoiceSubject, invoice_key))):
             row = db.get(model, sub_client_id or client_id)
-            if row is None:
+            if row is None and invoice_key:
                 row = model(**{('sub_client_id' if sub_client_id else 'client_id'): sub_client_id or client_id}, revision=0, data={})
                 db.add(row)
-            if row.subject_key != key:
+            if row is not None and row.subject_key != invoice_key:
                 from annotation_progress_time import business_now
-                row.subject_key = key
+                row.subject_key = invoice_key
                 data = deepcopy(row.data or {})
-                data['_subject_keys'] = [key, *[item for item in data.get('_subject_keys', []) if item != key]]
+                if invoice_key:
+                    data['_subject_keys'] = [invoice_key, *[item for item in data.get('_subject_keys', []) if item != invoice_key]]
                 row.data = data; row.revision += 1; row.updated_by = user.id; row.updated_at = business_now()
 
         matched = set()
@@ -110,24 +174,48 @@ def synchronize(db, user, client_id, key, sub_client_id=None, *, translation_pay
                 if str(actual_sub or '') != str(sub_client_id or ''):
                     continue
                 matched.add(str(project.id))
-                after = deepcopy(payload); align(after, key)
+                project_key, project_invoice = key, invoice_key
+                chosen = (payload.get('_project_settlement_choices') or {}).get('statement_subject_key')
+                if chosen and source == 'statement' and key is not _UNSET:
+                    # 默认值变更不覆盖项目手选。仍联动时，该项目发票随本项目的对账单主体。
+                    project_key = chosen
+                    if key == invoice_key:
+                        project_invoice = chosen
+                after = deepcopy(payload)
+                align(after, project_key, project_invoice)
                 if after != payload:
+                    if (after.get('settlement') or {}).get('statement_subject_key') != (payload.get('settlement') or {}).get('statement_subject_key'):
+                        after.setdefault('_project_settlement_choices', {}).setdefault('statement_subject_key', None)
                     if module == 'interpretation':
                         store_oral(db, user, 'project', project.id, after, row)
                     else:
                         business.append(db, module, project, after, user)
 
         # 客户口译默认设置与三类共用对账单工作区在同一 JSON 中。
-        if oral.ready(db):
+        if key is not _UNSET and oral.ready(db):
             row = oral.record(db, 'client', client_id)
             payload = deepcopy(row.payload if row else {})
-            settings = payload.setdefault('_oral_settlement_settings', {})
-            selected = settings.setdefault('sub_clients', {}).setdefault(str(sub_client_id), {}) if sub_client_id else settings.setdefault('customer', {})
-            if selected.get('statement_subject_key') != key:
-                selected['statement_subject_key'] = key; selected['revision'] = selected.get('revision', 0) + 1
+            for name in ('_oral_settlement_settings', '_annotation_settlement_settings', '_recruitment_settlement_settings'):
+                if name not in payload and name != '_oral_settlement_settings':
+                    continue
+                settings = payload.setdefault(name, {})
+                if sub_client_id:
+                    selected = settings.setdefault('sub_clients', {}).setdefault(str(sub_client_id), {})
+                else:
+                    selected = settings.setdefault('customer', {})
+                if project_vote:
+                    selected['_project_defaults'] = sorted(set(selected.get('_project_defaults', ())) | {'statement_subject_key'})
+                if selected.get('statement_subject_key') != key:
+                    selected['statement_subject_key'] = key
+                    selected['revision'] = selected.get('revision', 0) + 1
             ws = oral_workspace if oral_workspace is not None else payload.get('_oral_workspace')
             touched_groups = set()
             if ws:
+                board_key = key
+                if not board_key:
+                    from customer_statements import statement_company_settings
+                    from statement_subjects import subject_key
+                    board_key = subject_key(statement_company_settings(db)[1])
                 for board in ws.get('boards', []):
                     if board.get('status') != 'active' or board.get('mode') == 'special':
                         continue
@@ -138,8 +226,8 @@ def synchronize(db, user, client_id, key, sub_client_id=None, *, translation_pay
                         in_scope=(group[1]=='individual' and group[2] in matched or
                                   group[1]=='sub_client' and group[2]==str(sub_client_id) or
                                   group[1]=='monthly' and not sub_client_id)
-                    if in_scope:
-                        values = materials(db, key)
+                    if in_scope and board_key:
+                        values = materials(db, board_key)
                         if any(board['statement'].get(field) != value for field, value in values.items()):
                             board['statement'].update(values); touched_groups.add(board['group'])
                 if touched_groups:
@@ -161,17 +249,18 @@ def synchronize(db, user, client_id, key, sub_client_id=None, *, translation_pay
         # 笔译订单的独立开票选择同步，特殊结算单据不进入此链路。
         from translation_document_requirements import attach, payment_method, ready
         from invoice_parties import order_invoice_selections, store_order_invoice_selection
-        if ready(db):
+        if invoice_key is not _UNSET and ready(db):
             query = db.query(TranslationProject).outerjoin(SubClient, TranslationProject.sub_client_id == SubClient.id).filter(
                 func.coalesce(TranslationProject.client_id, SubClient.parent_client_id) == client_id,
                 TranslationProject.annotation_migrated_at.is_(None))
             projects = query.all(); attach(db, projects)
+            parties = translation_parties(db, projects)
             selections = order_invoice_selections(db, [p.id for p in projects])
             for project in projects:
-                if payment_method(project) == 'special' or str(project.sub_client_id or '') != str(sub_client_id or ''):continue
+                if payment_method(project) == 'special' or str(parties.get(project.id) or '') != str(sub_client_id or ''):continue
                 previous = selections.get(str(project.id), {})
-                if previous and previous.get('subject_key') != key:
-                    store_order_invoice_selection(db, project.id, key, previous.get('invoice_type'), user.id)
+                if previous and previous.get('subject_key') != invoice_key:
+                    store_order_invoice_selection(db, project.id, invoice_key, previous.get('invoice_type'), user.id)
         db.flush()
     finally:
         db.info.pop('finance_subject_sync', None)

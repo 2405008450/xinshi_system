@@ -6,21 +6,30 @@
    <ChatTranslationDirections :value="data.language_pair || ''" />
    <el-button v-if="error" link type="danger" @click="load">加载失败，重试</el-button>
   </div>
-  <div class="translation-chat-heading__title"><ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/><span aria-hidden="true">·</span><strong :title="headingTitle">{{headingTitle|| (loading?'加载中…':'—')}}</strong></div>
+  <div class="translation-chat-heading__title">
+   <ChatProjectFields :project-id="projectId" project-type="translation" :order-no="data.order_no||orderNo" :active="active"/>
+   <span aria-hidden="true">·</span>
+   <strong :title="headingTitle"><template v-if="conversion"><ChatConvertedClient :conversion="conversion"/>{{ projectTitle ? ' · ' + projectTitle : '' }}</template><template v-else>{{ headingTitle || (loading?'加载中…':'—') }}</template></strong>
+  </div>
  </div>
 </template>
 <script setup>
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import api from '@/api'
 import ChatProjectFields from './ChatProjectFields.vue'
+import ChatConvertedClient from './ChatConvertedClient.vue'
+import {useChatHeadingContext} from '@/composables/useChatHeadingContext'
 import {loadChatProjectContext} from '@/utils/chatProjectContext'
 import {formatBusinessDateTimeMinute} from '@/utils/dateTime'
 import ChatTranslationDirections from './ChatTranslationDirections.vue'
 import {translationChatTitle} from '@/utils/translationChatIdentity'
 import {parseTranslationServiceContent} from '@/utils/translationServiceContent'
-const props=defineProps({projectId:String,orderNo:String,discussionId:String,titleOnly:Boolean,active:{type:Boolean,default:true}})
+const props=defineProps({projectId:String,orderNo:String,discussionId:String,discussionConversion:Object,titleOnly:Boolean,active:{type:Boolean,default:true}})
 const data=ref({}),loading=ref(false),error=ref(false)
-const headingTitle=computed(()=>translationChatTitle({clientShortName:data.value.client_short_name,clientName:data.value.client_name,subClientName:data.value.sub_client_name,subClientShortName:data.value.sub_client_short_name,projectName:data.value.project_name}))
+const context=useChatHeadingContext(props,()=>props.active&&!props.discussionId,'translation')
+const conversion=computed(()=>props.discussionId?props.discussionConversion:context.value?.clientConversion)
+const projectTitle=computed(()=>translationChatTitle({subClientName:data.value.sub_client_name,subClientShortName:data.value.sub_client_short_name,projectName:data.value.project_name}))
+const headingTitle=computed(()=>translationChatTitle({clientShortName:conversion.value?.clientShortName||data.value.client_short_name,clientName:data.value.client_name,projectName:projectTitle.value}))
 const deadline=computed(()=>data.value.deadline?formatBusinessDateTimeMinute(data.value.deadline):'—')
 const serviceContent=computed(()=>{
  const {selected,customText}=parseTranslationServiceContent(data.value.service_content)

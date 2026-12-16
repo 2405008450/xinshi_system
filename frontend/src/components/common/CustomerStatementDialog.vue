@@ -35,14 +35,8 @@
   <InvoiceWorkspace v-if="invoiceVisible" ref="invoiceWorkspace" v-model="invoiceVisible" module="translation" :query="selectedManagerQuery" initial-settlement-scope="special" @saved="emit('invoice-saved',$event)"/>
   <DraggableFormDialog v-model="managerPickerVisible" title="客户经理筛选" append-to-body
     class="statement-manager-dialog" width="min(560px, calc(100vw - 32px))" top="10vh" :close-on-click-modal="false">
-    <el-radio-group v-model="managerDraftScope" data-auto-draft="off" class="statement-manager-choices">
-      <el-radio value="self">本人（{{selfName}}）</el-radio>
-      <el-radio value="all">不指定人（全部订单）</el-radio>
-      <el-radio value="name">指定客户经理</el-radio>
-    </el-radio-group>
-      <FinanceManagerBasisSelect v-model="managerDraftBasis"/>
-    <CustomerDepartmentManagerSelect :scope-key="settlementScope==='special'?'translation.special':'translation.statement'" v-if="managerDraftScope==='name'" v-model="managerDraftIds"
-      data-auto-draft="off" @options="cacheManagers" />
+    <FinanceManagerFilterFields v-model:scope="managerDraftScope" v-model:basis="managerDraftBasis"
+      v-model:ids="managerDraftIds" :self-name="selfName" :scope-key="settlementScope==='special'?'translation.special':'translation.statement'" @options="cacheManagers" />
     <template #footer>
       <el-button @click="cancelManagerPicker">取消</el-button>
       <el-button type="primary" :disabled="!managerDraftValid" @click="applyManager">确定</el-button>
@@ -52,7 +46,7 @@
 <script setup>
 import FinanceCustomerExclusion from '@/components/common/FinanceCustomerExclusion.vue'
 
-import FinanceManagerBasisSelect from './FinanceManagerBasisSelect.vue'
+import FinanceManagerFilterFields from './FinanceManagerFilterFields.vue'
 import FinanceManagerControl from './FinanceManagerControl.vue'
 import {financeManagerBasisLabel} from '@/utils/financeManagerSelection'
 import FinanceWindowManagers from './FinanceWindowManagers.vue'
@@ -68,7 +62,6 @@ import DialogFieldSearchHeader from './DialogFieldSearchHeader.vue'
 import CustomerStatementClients from './CustomerStatementClients.vue'
 import CustomerStatementWorkspace from './CustomerStatementWorkspace.vue'
 import CustomerStatementActions from './CustomerStatementActions.vue'
-import CustomerDepartmentManagerSelect from './CustomerDepartmentManagerSelect.vue'
 import {currentStatementMonth} from '@/utils/statementRequirementMonth'
 const StatementClientFinance=defineAsyncComponent(()=>import('@/views/project/translation/CustomerFinance.vue'))
 const InvoiceWorkspace=defineAsyncComponent(()=>import('./FinanceInvoiceWorkspace.vue'))
@@ -143,7 +136,7 @@ watch(()=>props.modelValue,visible=>{clearFieldSearch();if(!visible)invoiceVisib
 <style scoped>
 .special-invoice-button{margin-left:auto;margin-right:12px}
 .statement-manager-button{max-width:min(460px,42vw);height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left}
-.statement-manager-choices{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:12px}
+
 .statement-client-context{margin:6px 0;font-size:14px}.statement-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;border-bottom:1px solid var(--el-border-color-lighter)}.statement-section-heading>strong{font-size:16px;font-weight:500;padding:6px 0;border-bottom:2px solid var(--el-color-primary)}.statement-section-heading .el-dropdown{margin-bottom:4px}.statement-manager-label{display:inline-block;max-width:min(460px,42vw);font-size:14px;font-weight:400;line-height:1.5;color:var(--el-text-color-secondary);white-space:normal;overflow-wrap:anywhere;user-select:text;cursor:text}
 :global(.customer-statement-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 :global(.customer-statement-dialog .el-dialog__header),:global(.customer-statement-dialog .el-dialog__footer){flex:none}

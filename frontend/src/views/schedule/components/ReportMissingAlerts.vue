@@ -1,9 +1,8 @@
 <template>
   <section class="missing-alerts">
     <header>
-      <strong>近期缺报提醒</strong>
+      <SectionToggleTitle :expanded="open" @toggle="open=!open"><strong>近期缺报提醒</strong></SectionToggleTitle>
       <span v-if="data">截至 {{ data.cutoff }} · {{ visible.length }} 人</span>
-      <el-button link type="primary" @click="open = !open">{{ open ? '收起' : '查看名单' }}</el-button>
       <el-button v-if="ignored.length" link @click="open = true; showIgnored = !showIgnored">
         {{ showIgnored ? '返回提醒名单' : '今日已忽略（' + ignored.length + '）' }}
       </el-button>
@@ -42,6 +41,7 @@
 </template>
 
 <script setup>
+import SectionToggleTitle from '@/components/common/SectionToggleTitle.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getReportMissingAlerts } from '@/api/tasks'
 import { subscribe } from '@/utils/realtimeSocket'
