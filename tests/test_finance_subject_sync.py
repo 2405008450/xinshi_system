@@ -120,6 +120,27 @@ def test_special_header_change_does_not_update_finance_defaults(environment,monk
     finally:sources.MODULE.reset(token)
 
 
+def test_interpretation_invoice_status_and_proofs_saved_together(environment, monkeypatch):
+    db, users = environment
+    actor = users[0]
+    monkeypatch.setattr(oral, 'user_has_permission', lambda *_: True)
+    monkeypatch.setattr('permission_service.user_has_permission', lambda *_: True)
+    client = Client(id=uuid4(), client_code='CL-ISSUE', client_name='开票测试客户')
+    db.add(client)
+    db.flush()
+    project = seed(db, actor, 'interpretation', client)
+    result = oral.put_invoice(project.id, oral.InterpretationInvoiceWrite(
+        revision=1, invoice_status='issued', proofs='开票凭证'
+    ), db, actor)
+    assert result['revision'] > 1
+    assert result['invoice_status'] == 'issued'
+    db.expire_all()
+    saved = oral.record(db, 'project', project.id)
+    assert saved.revision == result['revision']
+    invoice = saved.payload['invoice']
+    assert (invoice['invoice_status'], invoice['proofs']) == ('issued', '开票凭证')
+
+
 @pytest.mark.parametrize('module',['interpretation','annotation','recruitment'])
 def test_invoice_and_finance_save_refresh_statement_and_reject_stale_revision(environment,monkeypatch,module):
     from fastapi import HTTPException

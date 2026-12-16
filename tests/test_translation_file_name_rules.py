@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from tests.test_chat_participant_access import environment
+from tests.test_translation_direction_children import case, create
 
 from translation_file_name_rules import EXTENSIONS, normalize_single_file_name
 from translation_project_identity import normalize_translation_name_payload, sync_translation_file_name
@@ -88,13 +89,14 @@ def test_dispatch_updates_parent_and_child_follow_same_rule():
     assert child.sub_project_name == '旧子文件.pdf'
 
 
-def test_child_create_and_update_validate_before_writing(monkeypatch):
-    import crud
+def test_child_create_and_update_validate_before_writing(case):
     from schemas import TranslationSubOrderCreate, TranslationSubOrderUpdate
+    db, _, crud = case
+    root = create(case)
+    child = root.sub_orders[0]
+    original_name = child.sub_project_name
     with pytest.raises(ValueError, match='一个订单号'):
-        crud.create_sub_order(None, TranslationSubOrderCreate(parent_project_id=uuid4(), sub_project_name='A.pdf；B.docx'))
-    child = SimpleNamespace(sub_project_name='原文.pdf')
-    monkeypatch.setattr(crud, 'get_sub_order', lambda *args: child)
+        crud.create_sub_order(db, TranslationSubOrderCreate(parent_project_id=root.id, sub_project_name='A.pdf；B.docx'))
     with pytest.raises(ValueError, match='一个订单号'):
-        crud.update_sub_order(None, uuid4(), TranslationSubOrderUpdate(sub_project_name='A.pdf；B.docx'))
-    assert child.sub_project_name == '原文.pdf'
+        crud.update_sub_order(db, child.id, TranslationSubOrderUpdate(sub_project_name='A.pdf；B.docx'))
+    assert child.sub_project_name == original_name

@@ -1,4 +1,5 @@
 """口译客户财务：组合单价、客户参考价、金额计算及不可覆盖的调整记录。"""
+from copy import deepcopy
 from typing import Annotated
 from decimal import Decimal, ROUND_HALF_UP
 from interpretation_rate_groups import rate_totals,has_adjustments
@@ -51,7 +52,6 @@ def overtime_lines(payload):
     if overtime['pricing_mode']=='rates':return overtime.get('rates',[])
     index=overtime.get('base_rate_index',0)
     if index>=len(payload.get('rates',[])):raise HTTPException(422,'请选择有效的加班费基准单价')
-    from copy import deepcopy
     row=deepcopy(payload['rates'][index]);row['group_adjustments']=[];row['combined_adjustments']=[];factor=Decimal(str(overtime.get('multiplier',1)))
     row['amount']=str(Decimal(str(row['amount']))*factor);row['quantity']=overtime.get('quantity',1)
     prices=row.get('tax_prices') or {}
@@ -162,7 +162,6 @@ def record(db, scope, target):
 
 
 def finance_context(scope, entity, available, row, reference=None, *, include_quotation=False):
-    from copy import deepcopy
     payload = FinanceWrite(revision=0).model_dump(mode='json', exclude={'revision','update_library','library_revision','sync_confirmed'})
     if row:
         payload.update(deepcopy(row.payload))
@@ -346,7 +345,6 @@ def save(db, user, scope, target, data, *, commit=True):
             db.rollback()
             raise HTTPException(409, '财务记录已创建，请重新打开后编辑')
     from finance_subject_sync import changed, align, project_changed
-    from copy import deepcopy
     subject = changed(before, payload) if scope == 'project' else None
     if subject:
         align(payload,subject)
@@ -371,7 +369,6 @@ def save(db, user, scope, target, data, *, commit=True):
         if data.library_revision != (reference.revision if reference else 0):raise HTTPException(409,'客户参考价已更新，请重新打开后确认')
         keys=[oral_key(item) for item in payload['rates']]
         if len(set(keys))!=len(keys):raise HTTPException(422,'同方向及单位存在多条单价，请先整理项目价格')
-        from copy import deepcopy
         old=deepcopy(reference.payload) if reference else FinanceWrite(revision=0).model_dump(mode='json',exclude={'revision','update_library','library_revision','sync_confirmed'})
         merged={oral_key(item):item for item in old.get('rates',[])}
         for item in payload['rates']:

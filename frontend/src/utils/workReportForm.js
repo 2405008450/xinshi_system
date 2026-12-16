@@ -20,6 +20,68 @@ export function buildWorkTypeOptions(categories=defaultWorkCategories,rows=[]) {
 }
 export const workTypeOptions = buildWorkTypeOptions()
 export const durationOptions = Array.from({length:288},(_,i)=>(i+1)*5)
+export const LUNCH_OVERTIME_START_MINUTES = 12 * 60
+export const LUNCH_OVERTIME_END_MINUTES = 13 * 60 + 30
+const lunchPickerDateCache = new Map()
+const clockRange = (start, end) => Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i)
+export function parseClockMinutes(value) {
+  if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value)) return null
+  const [hour, minute] = value.split(':').map(Number)
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null
+  return hour * 60 + minute
+}
+export function isValidLunchStart(start) {
+  const s = parseClockMinutes(start)
+  return s !== null && s >= LUNCH_OVERTIME_START_MINUTES && s < LUNCH_OVERTIME_END_MINUTES
+}
+export function isValidLunchWindow(start, end) {
+  const s = parseClockMinutes(start)
+  const e = parseClockMinutes(end)
+  return s !== null && e !== null && s >= LUNCH_OVERTIME_START_MINUTES && e <= LUNCH_OVERTIME_END_MINUTES && e > s
+}
+export function lunchDurationMinutes(start, end) {
+  return isValidLunchWindow(start, end) ? parseClockMinutes(end) - parseClockMinutes(start) : 0
+}
+export function lunchDisabledHours(role, startValue = null) {
+  const disabled = [...clockRange(0, 11), ...clockRange(14, 23)]
+  if (role === 'end') {
+    const startMin = parseClockMinutes(startValue)
+    if (startMin !== null && startMin >= 12 * 60 + 59 && startMin < LUNCH_OVERTIME_END_MINUTES) {
+      disabled.push(12)
+    }
+  }
+  return disabled
+}
+export function lunchDisabledMinutes(role, hour, startValue = null) {
+  if (hour !== 12 && hour !== 13) return clockRange(0, 59)
+  if (role === 'start') return hour === 13 ? clockRange(30, 59) : []
+  const startMin = parseClockMinutes(startValue)
+  const minEnd = startMin !== null && startMin >= LUNCH_OVERTIME_START_MINUTES && startMin < LUNCH_OVERTIME_END_MINUTES
+    ? startMin + 1
+    : LUNCH_OVERTIME_START_MINUTES + 1
+  if (hour === 12) {
+    const cutoff = Math.min(59, minEnd - 12 * 60 - 1)
+    return cutoff >= 0 ? clockRange(0, cutoff) : []
+  }
+  const disabled = []
+  for (let minute = 0; minute <= 59; minute++) {
+    if (13 * 60 + minute < minEnd || minute > 30) disabled.push(minute)
+  }
+  return disabled
+}
+export function lunchDefaultPickerDate(role, startValue = null) {
+  let targetMinutes = role === 'end' ? LUNCH_OVERTIME_END_MINUTES : LUNCH_OVERTIME_START_MINUTES
+  if (role === 'end') {
+    const startMin = parseClockMinutes(startValue)
+    if (startMin !== null && startMin >= LUNCH_OVERTIME_START_MINUTES && startMin < LUNCH_OVERTIME_END_MINUTES) {
+      targetMinutes = Math.min(LUNCH_OVERTIME_END_MINUTES, startMin + 30)
+    }
+  }
+  if (!lunchPickerDateCache.has(targetMinutes)) {
+    lunchPickerDateCache.set(targetMinutes, new Date(2000, 0, 1, Math.floor(targetMinutes / 60), targetMinutes % 60, 0))
+  }
+  return lunchPickerDateCache.get(targetMinutes)
+}
 export function durationLabel(minutes) { const n=Number(minutes)||0;return n<=60?`${n}分钟`:`${Math.floor(n/60)}小时${n%60?`${n%60}分钟`:''}` }
 export function shiftReportDate(value,days) { const date=new Date(`${value}T12:00:00+08:00`);date.setUTCDate(date.getUTCDate()+days);return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Hong_Kong',year:'numeric',month:'2-digit',day:'2-digit'}).format(date) }
 export function reportWeekday(value) {return value?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Hong_Kong',weekday:'long'}).format(new Date(`${value}T12:00:00+08:00`)):''}
@@ -31,7 +93,12 @@ export function rowTypes(row) {
 }
 export function normalizeReportRow(row,{editable=false}={}) {
   const initializationLog=editable&&row.source_type==='project'&&row.display_metadata?.workflow_log_id&&String(row.progress_content||'').trim()==='Workflow initialized at reception stage.'
-  return {...row,progress_content:initializationLog?'':row.progress_content,display_metadata:{...(row.display_metadata||{}),_feedback_key:row.display_metadata?._feedback_key||row.id,report_types:rowTypes(row)},duration_minutes:Number(row.duration_minutes)||0}
+  const metadata={...(row.display_metadata||{}),_feedback_key:row.display_metadata?._feedback_key||row.id,report_types:rowTypes(row)}
+  if (metadata.lunch_overtime) {
+    if (metadata.lunch_start === '') metadata.lunch_start = null
+    if (metadata.lunch_end === '') metadata.lunch_end = null
+  }
+  return {...row,progress_content:initializationLog?'':row.progress_content,display_metadata:metadata,duration_minutes:Number(row.duration_minutes)||0}
 }
 export function newReportRow() {return {source_type:'manual',source_id:null,task_type:'非项目工作',task_name:'',progress_content:'',result_content:'',duration_minutes:0,display_metadata:{report_types:[]}}}
 export function reportClientName(row){return row?.display_metadata?.client_name||row?.display_metadata?.client_short_name||''}

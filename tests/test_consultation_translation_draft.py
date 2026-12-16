@@ -143,6 +143,40 @@ def test_preview_contains_subclient_path_quote_hierarchy(case):
         assert content in preview['body']
 
 
+@pytest.mark.parametrize('folder,expected_count', [(True, 3), (False, 0)])
+def test_confirmation_preview_matches_converted_orders(case, monkeypatch, folder, expected_count):
+    from models import Client, Consultation
+    from routers.consultations import (
+        ConsultationConfirmationFields, ConsultationConfirmationPreviewRequest,
+        _confirmation_preview_values, _confirm_consultation_project,
+    )
+    db, user, _ = case
+    data = intake(folder)
+    if folder:
+        draft = data[KEY]
+        draft['source_file_name'] = '1. 原文'
+        draft['source_path'] = draft['folder_import']['root_path'] = r'D:\1. 原文'
+        for entry in draft['folder_import']['entries']:
+            entry['relative_path'] = entry['relative_path'].replace('资料', '1. 原文')
+    client = Client(id=uuid4(), client_name='客户', client_short_name='客户')
+    consultation = Consultation(id=uuid4(), consultation_code='EQ-261201-003', client_id=client.id,
+                                consultation_type='笔译项目', contact_name='联系人', project_intake=data)
+    db.add_all([client, consultation])
+    db.flush()
+    monkeypatch.setattr('routers.consultations.generate_order_no', lambda _: 'TP-261201-103')
+    request = ConsultationConfirmationPreviewRequest(
+        consultation_id=consultation.id, consultation_type='笔译项目', project_intake=data,
+    )
+    preview = _confirmation_preview_values(db, request, user)
+    assert preview['project_name'] == data[KEY]['source_file_name']
+    assert preview['sub_order_count'] == expected_count
+    fields = ConsultationConfirmationFields(expected_order_no=preview['order_no'], project_intake=data)
+    project, _ = _confirm_consultation_project(db, consultation, fields, user.id)
+    assert project.source_file_name == preview['project_name']
+    assert len(project.sub_orders) == expected_count
+    assert all(child.sub_project_name != project.source_file_name for child in project.sub_orders)
+
+
 def test_confirmation_converts_once_and_retry_does_not_overwrite_project(case,monkeypatch):
     from models import Client,Consultation,TranslationProject
     from routers.consultations import _confirm_consultation_project,ConsultationConfirmationFields
