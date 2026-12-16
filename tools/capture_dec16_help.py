@@ -1,6 +1,7 @@
 """Capture actual Vue components for December 16 help; business APIs are synthetic."""
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 from urllib.parse import urlsplit
@@ -77,6 +78,14 @@ def run():
             if locator is None:page.screenshot(path=str(OUT/(name+'.png')),full_page=True,animations='disabled')
             else:locator.screenshot(path=str(OUT/(name+'.png')),animations='disabled')
             print(name,flush=True)
+
+        if '--lunch-only' in sys.argv:
+            open_demo('lunch',"""import Page from '/src/views/schedule/components/DailyReportEditor.vue';const rows=[{source_type:'manual',task_type:'非项目工作',task_name:'演示资料核对',progress_content:'核对术语与交付清单',duration_minutes:30,display_metadata:{report_types:['非项目工作'],lunch_overtime:true,lunch_overtime_confirmed:true,lunch_start:'12:15',lunch_end:'12:45'}}];createApp({render:()=>h('main',[h('h2','我的工作报告 → 中午加班'),h(Page,{rows,editable:true})])}).use(router).mount('#app');""")
+            expect(page.get_by_text('请如实填写12:00–13:30内的实际项目和工作时段，各项目时段不得重叠。',exact=False)).to_be_visible()
+            page.locator('.el-date-editor--time').first.click()
+            expect(page.locator('.el-time-panel:visible')).to_be_visible();shot('report-lunch-time-window')
+            assert not errors,errors
+            browser.close();print('PASS: lunch time window');return
 
         open_demo('emoji',"""import Picker from '/src/components/chat/ChatEmojiPicker.vue';import Sticker from '/src/components/chat/ChatSticker.vue';import {chatEmojiGroups} from '/src/utils/chatEmoji.js';const field=ref(null),selected=ref('');createApp({render:()=>h('main',{style:'width:760px'},[h('h2','聊天 → 输入框工具栏 → 表情'),h('textarea',{ref:field,rows:4,style:'width:100%',placeholder:'点击笑脸选择表情',onInput:e=>selected.value=e.target.value}),h(Picker,{input:{textarea:field.value}}),h('p',selected.value),h(Sticker,{sticker:chatEmojiGroups[1].items[0]})])}).use(router).mount('#app');""")
         page.get_by_role('button',name='表情',exact=True).click()
