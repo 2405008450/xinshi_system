@@ -36,14 +36,14 @@ import TechnicalTaskReference from '@/components/common/TechnicalTaskReference.v
 import { useDialogFieldSearch } from '@/composables/useDialogFieldSearch'
 import {  projectTypes, defaultWorkCategories, durationOptions, durationLabel, validQuantity } from '@/utils/workReportForm'
 import { getDevelopmentReportContext, addDevelopmentReport } from '@/api/technicalDevelopment'
-const props = defineProps({ taskId: { type: String, required: true } }), emit = defineEmits(['close', 'saved'])
+const props = defineProps({ taskId: { type: String, required: true }, initialProgress: {type:String,default:undefined} }), emit = defineEmits(['close', 'saved'])
 const visible = ref(true), body = ref(null), formRef = ref(null), loading = ref(false), saving = ref(false), error = ref(''), context = ref(null)
 const { fieldSearchRef, fieldSearchKeyword, fetchFieldSuggestions, locateDialogField, clearFieldSearch } = useDialogFieldSearch(body)
 const form = reactive({ report_types: ['开发任务'], order_no: '', task_name: '', progress_content: '', quantity: '', quantity_unit: '', quantity_unit_other: '', duration_minutes: null })
-const types = [...new Set([...projectTypes.filter(type => type !== '其他项目'), ...Object.keys(defaultWorkCategories)])]
+const types = [...new Set(['开发任务', ...projectTypes.filter(type => type !== '其他项目'), ...Object.keys(defaultWorkCategories)])]
 const required = [{ required: true, whitespace: true, message: '请填写此字段', trigger: ['blur', 'change'] }]
 const rules = {
-  order_no: required, task_name: required, progress_content: required, quantity_unit: required,
+  order_no: required, task_name: required, progress_content: [...required,{max:10000,message:'具体任务最多10000字，请核对后精简',trigger:['blur','change']}], quantity_unit: required,
   report_types: [{ type: 'array', required: true, min: 1, message: '请选择任务/项目类型', trigger: 'change' }],
   quantity: [{ required: true, validator: (_r, value, done) => done(value !== '' && value != null && validQuantity(value) ? undefined : new Error('请填写非负数字工作量')), trigger: ['blur', 'change'] }],
   duration_minutes: [{ required: true, type: 'number', min: 1, max: 1440, message: '请选择耗时', trigger: 'change' }],
@@ -53,7 +53,7 @@ const requestId = createUuid()
 let active = true
 async function load() {
   loading.value = true; error.value = ''
-  try { const value = await getDevelopmentReportContext(props.taskId); if (active) { context.value = value; for (const key of Object.keys(form)) if (value[key] !== undefined) form[key] = value[key] } }
+  try { const value = await getDevelopmentReportContext(props.taskId); if (active) { context.value = value; for (const key of Object.keys(form)) if (value[key] !== undefined) form[key] = value[key]; if(props.initialProgress !== undefined)form.progress_content = `${value.progress_content || ''}\n${props.initialProgress}` } }
   catch (e) { if (active) error.value = typeof e.detail === 'string' ? e.detail : '工作报告表单加载失败' }
   finally { if (active) loading.value = false }
 }

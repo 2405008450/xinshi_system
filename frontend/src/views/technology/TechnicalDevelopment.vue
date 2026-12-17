@@ -131,7 +131,7 @@
           </template>
         </template>
       </div>
-      <template #footer><el-button :disabled="saving || testUploading" @click="activityVisible = false">关闭</el-button><el-button type="primary" :loading="saving" :disabled="activityLoading || !activity || testUploading" @click="saveActivity">{{ activityMode === 'progress' ? '保存进度' : '提交反馈' }}</el-button></template>
+      <template #footer><el-button v-if="activityMode === 'progress'" :disabled="saving || activityLoading || !activity || testUploading" @click="openProgressReport">工作报告</el-button><el-button :disabled="saving || testUploading" @click="activityVisible = false">关闭</el-button><el-button type="primary" :loading="saving" :disabled="activityLoading || !activity || testUploading" @click="saveActivity">{{ activityMode === 'progress' ? '保存进度' : '提交反馈' }}</el-button></template>
     </DraggableFormDialog>
     <DraggableFormDialog v-if="activityVisible && activity" v-model="testDetailsVisible" title="具体情况" class="technical-task-dialog" width="min(1500px, calc(100vw - 32px))" top="5vh" append-to-body :before-close="closeTests" :close-on-click-modal="false">
       <template #header><DialogFieldSearchHeader ref="testFieldSearchRef" v-model="testFieldKeyword" title="具体情况" :fetch-suggestions="fetchTestFields" @select="locateTestField" @clear="clearTestFields" /></template>
@@ -150,7 +150,7 @@
       <el-select v-model="swapTarget" filterable placeholder="选择要互换的任务" style="width:100%"><el-option v-for="item in rows.filter(item => item.id !== swapRow?.id)" :key="item.id" :value="item.id" :label="item.task_no + ' ' + item.name" /></el-select>
       <template #footer><el-button :disabled="moving" @click="swapVisible = false">取消</el-button><el-button type="primary" :loading="moving" :disabled="!swapTarget" @click="swapTasks">确认互换</el-button></template>
     </DraggableFormDialog>
-    <DevelopmentReportDialog v-if="reportTaskId" :task-id="reportTaskId" @close="reportTaskId = null" />
+    <DevelopmentReportDialog v-if="reportTaskId" :task-id="reportTaskId" :initial-progress="reportProgressContent" @close="reportTaskId = null; reportProgressContent=undefined" />
     <DraggableFormDialog v-model="subtaskProjectVisible" title="选择项目／上级任务" width="min(640px, calc(100vw - 32px))" class="technical-task-dialog" append-to-body :close-on-click-modal="false" @closed="!editorVisible && emit('close')">
       <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link :loading="loading" @click="load">重试</el-button></el-alert>
       <el-form-item label="项目／上级任务">
@@ -274,11 +274,18 @@ const rows = ref([]), loading = ref(false), enabled = ref(true), error = ref('')
 useFilterSession("views/technology/" + moduleKey, { keyword, appliedKeyword })
 
 const people = reactive({ arrangers: [], executors: [] })
-const reportTaskId = ref(null)
+const reportTaskId = ref(null), reportProgressContent=ref(undefined)
+const savedProgressContents=new Map()
+function openProgressReport(){
+  if(!activity.value || reportTaskId.value)return
+  openTaskReport(activity.value)
+  if(reportTaskId.value)reportProgressContent.value=progress.content || savedProgressContents.get(activity.value.id) || ''
+}
 const completionEditor = ref(null)
 const allocationViewerId = ref(null)
 const allocationViewerTask = computed(() => rows.value.find(row => row.id === allocationViewerId.value))
 function openTaskReport(row) {
+  reportProgressContent.value=undefined
   if (!row.has_allocations) { reportTaskId.value = row.id; return }
   const mine = row.allocations.find(item => item.executor_id === localStorage.getItem('user_id'))
   if (mine) reportTaskId.value = mine.task_id
@@ -615,6 +622,7 @@ async function saveActivity() {
       catch(action){if(action==='cancel'||action==='close')return;throw action}
     }
     const result = activityMode.value === 'progress' ? await api.saveDevelopmentProgress(activity.value.id, { ...progress, chat_sources:props.initialChatSources.map(source=>({project_type:source.projectType,project_id:source.projectId,message_id:source.messageId})),revision: activity.value.revision }) : await api.addDevelopmentFeedback(activity.value.id, { content: feedback.content })
+    if(activityMode.value==='progress'){savedProgressContents.set(result.id,progress.content);if(result.progress_notification?.sent===false)ElMessage.warning('进度已保存，群消息未发送：'+result.progress_notification.reason)}
     if (activityMode.value === 'progress' && result.progress === 100 && (previousProgress !== 100 || !result.completed_on) && !result.has_allocations) {
       activityVisible.value = false
       completionEditor.value = { taskId: result.id, mode: 'date', date: result.completed_on || businessDateTimeInputValue().slice(0,10), requireDate: true }

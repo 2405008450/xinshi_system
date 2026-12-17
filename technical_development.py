@@ -391,6 +391,8 @@ def create_task(db, user, data):
 
 
 def update_task(db, user, task_id, data):
+    notification_pending = None
+    notification_status = None
     require_user(user, db)
     require_ready(db)
     lock_tree(db)
@@ -423,6 +425,8 @@ def update_task(db, user, task_id, data):
         save_test_details(db,progress_record.id,data.test_details)
         from chat_saved_sources import attach
         attach(db,"technical-progress",progress_record.id,data.chat_sources,user.id)
+        from technical_progress_notification import enqueue
+        notification_pending, notification_status = enqueue(db,user,row,progress_record)
     else:
         validate_people(db, data, row)
         from technical_research import save as save_research, is_research, NAMES, category
@@ -443,8 +447,15 @@ def update_task(db, user, task_id, data):
     row.revision += 1
     row.updated_by = user.id
     row.updated_at = now()
-    db.commit()
-    return detail(db, user, task_id)
+    if notification_pending:
+        from technical_progress_notification import commit as commit_notification
+        commit_notification(db, notification_pending)
+    else:
+        db.commit()
+    result = detail(db, user, task_id)
+    if notification_status is not None:
+        result['progress_notification'] = notification_status
+    return result
 
 
 def add_feedback(db, user, task_id, data):
