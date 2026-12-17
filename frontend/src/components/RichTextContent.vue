@@ -20,6 +20,7 @@ const props = defineProps({
   document: { type: Object, default: null },
   enableLinks: Boolean,
   chatStickers: Boolean,
+  messageContext: Object,
   chatMessageId: [String, Number],
   imageApi: { type: Object, default: null },
   fallback: { type: String, default: '' }
@@ -32,7 +33,7 @@ const editor = props.document
       extensions: [StarterKit.configure({ underline:false, link: props.enableLinks ? noticeLinkOptions : false }), TextColor, YellowHighlight, ColoredUnderline,
         ...(props.chatStickers ? [Extension.create({
           name: 'chatStickers',
-          addProseMirrorPlugins: () => [createChatStickerPlugin(ChatSticker)],
+          addProseMirrorPlugins: () => [createChatStickerPlugin(ChatSticker, () => props.messageContext)],
         })] : []),
         createAuthenticatedImage((src, signal) => props.imageApi && !src.startsWith('screenshot://')
           ? props.imageApi.read(src, signal)

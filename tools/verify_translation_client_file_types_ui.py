@@ -23,6 +23,8 @@ def verify(browser, check_folder=False):
                         '<link rel="stylesheet" href="/src/styles/theme.css"><link rel="stylesheet" href="/src/styles/common.css">')
     project, stored = {}, {}
     requests, errors = [], []
+    counted = dict(name='申请材料.docx', file_index=0, status='counted', words=120, pages=2,
+                   certificate=dict(category='银行流水',documents=2,review=True))
 
     def respond(route):
         request = route.request
@@ -42,6 +44,8 @@ def verify(browser, check_folder=False):
             data = project
         elif path == '/api/project-files/project/p1':
             data = [stored] if stored else []
+        elif path == '/api/sub-orders/project/p1':
+            data = project.get('sub_orders', [])
         elif path in ('/api/project-files/', '/api/project-files/f1') and request.method in ('POST', 'PUT'):
             payload = request.post_data_json
             requests.append((request.method, payload['file_type'], payload['file_type_secondary']))
@@ -63,8 +67,7 @@ def verify(browser, check_folder=False):
             assert b'name="certificate"' in request.post_data_buffer
             data={'job_id':'test'}
         elif path == '/api/document-word-count/jobs/test':
-            data={'status':'completed','files':[{'name':'申请材料.docx','status':'counted','words':120,'pages':2,
-                  'certificate':{'category':'银行流水','documents':2,'review':True}}]}
+            data={'status':'completed','files':[counted]}
         elif path == '/api/projects/languages':
             data = [
                 {'id': 'zh', 'code': 'zh-CN', 'label': '中文（简体）', 'aliases': ['中文']},
@@ -121,6 +124,10 @@ def verify(browser, check_folder=False):
 
     def reopen():
         page.goto(BASE + ROUTE, timeout=45000)
+        try:
+            expect(page.locator('.project-list-row-actions')).to_be_visible(timeout=20000)
+        except AssertionError:
+            raise AssertionError((errors, page.locator('body').inner_text()[-500:]))
         page.get_by_role('button', name='编辑', exact=True).first.click()
         expect(first.locator('input')).to_be_enabled()
 
@@ -182,11 +189,40 @@ def verify(browser, check_folder=False):
         batch.get_by_role('button',name='应用到新增表单',exact=True).click()
         expect(batch).not_to_be_visible()
         rows=page.evaluate('window.vm.$.setupState.form.pendingSubOrderDetails')
+        expect(second).to_have_count(0)
         assert rows['001']['certificate']=={'category':'成绩单','review':False},rows
         assert rows['001']['wordCountMatrix']['company']['documents']==2
         assert rows['001']['wordCountMatrix']['company']['words']==123
         assert rows['002']['wordCountMatrix']['company']['pages']==5
         assert rows['002']['certificate']=={'category':'银行流水','review':False,'variant':'柜台打印版'},rows
+        page.evaluate("""Object.assign(window.vm.$.setupState.form, {
+            contactName:'演示联系人',serviceContent:'翻译',languagePair:'中文（简体）→英语（美国）',
+            customerRequirementProfessional:'无',customerRequirementSpecial:'无',projectStatus:'confirmed',
+            customerReceptionTime:'2026-12-13T10:00:00+08:00',customerDeadlineTime:'2026-12-14T10:00:00+08:00'
+        })""")
+        editor.get_by_role('button', name='保存', exact=True).click()
+        expect(editor).not_to_be_visible()
+        for suffix in ('001','002'):
+            assert project['initial_sub_order_details'][suffix]['certificate'] == rows[suffix]['certificate']
+        counts = project['initial_sub_order_details']
+        assert counts['001']['word_count_matrix']['company']['documents'] == 2
+        assert counts['001']['word_count_matrix']['company']['pages'] == 1
+        assert counts['001']['word_count_matrix']['company']['words'] == 123
+        assert counts['002']['word_count_matrix']['company']['pages'] == 5
+        project.update(sub_order_count=2, sub_orders=[
+            dict(id='s1',parent_project_id='p1',sub_order_no=ORDER+'.001',sub_project_name='汇总',
+                 certificate=dict(category='银行流水'),word_count_matrix={}),
+            dict(id='s2',parent_project_id='p1',sub_order_no=ORDER+'.001.001',sub_project_name='甲.pdf',
+                 **counts['001']),
+        ])
+        reopen()
+        expect(second).to_have_count(0)
+        page.evaluate('window.vm.$.setupState.goToSubOrderManagement(window.vm.$.setupState.form)')
+        manager = page.locator('.project-suborder-manager-dialog:visible')
+        for region in ('.suborder-statistics-grid', '.suborder-management-table'):
+            fields = manager.locator(region+' .certificate-field')
+            expect(fields).to_have_count(1)
+            expect(fields).to_contain_text('成绩单')
         print('PASS 客户简称优先、弹窗定位、证件下拉、工作量修改和补填',flush=True)
         assert not errors,errors
         context.close()
@@ -210,10 +246,17 @@ def verify(browser, check_folder=False):
     contact.locator('input').press('Tab')
     expect(editor.locator('.project-contact-fields:visible .el-form-item__error')).to_have_count(0)
     expect(first.locator('.el-select')).to_contain_text('证件类')
+    page.evaluate("window.vm.$.setupState.form.clientId=''")
     page.evaluate("window.xinshiDesktop={inspectSingleTranslationSource:async()=>({name:'申请材料.docx',bytes:new Uint8Array([1])})}")
     editor.get_by_role('button',name='提取文件名与工作量',exact=True).click()
     expect(second).to_contain_text('银行流水')
     expect(second).to_contain_text('需人工核实')
+    # 用户输入简称后统计完成，随后选择同名客户补齐 ID，不能清掉刚识别的分类。
+    page.evaluate("window.vm.$.setupState.form.clientId='c1'")
+    expect(second).to_contain_text('银行流水')
+    page.wait_for_function("()=>window.vm.$.setupState.form.clientContactVersion==='new'")
+    contact.locator('input').fill('演示联系人')
+    contact.locator('input').press('Tab')
     source_variant = editor.locator('.single-source-extraction .el-select:has([aria-label="银行流水版本"])')
     source_variant.click()
     expect(options).to_have_text(['柜台打印版','下载版'])
@@ -222,6 +265,21 @@ def verify(browser, check_folder=False):
     editor.get_by_role('button',name='提取文件名与工作量',exact=True).click()
     expect(source_variant).to_contain_text('下载版')
     assert page.evaluate('window.vm.$.setupState.form.wordCountMatrix.company.documents') == 2
+    recount = editor.get_by_role('button', name='重新提取工作量', exact=True)
+    recount.click()
+    expect(editor.locator('.single-source-extraction')).to_contain_text('已重新统计')
+    expect(source_variant).to_contain_text('下载版')
+    counted.update(status='needs_ocr', certificate=dict(category='获奖证书', review=False))
+    editor.get_by_role('button',name='提取文件名与工作量',exact=True).click()
+    expect(second).to_contain_text('获奖证书')
+    expect(second).to_contain_text('需人工核实')
+    assert page.evaluate('window.vm.$.setupState.form.wordCountMatrix.company.documents') == 2
+    counted.update(status='counted', certificate=dict(category='银行流水', documents=2, review=True))
+    recount.click()
+    expect(second).to_contain_text('银行流水')
+    source_variant.click()
+    options.get_by_text('下载版',exact=True).click()
+    expect(variant).to_contain_text('下载版')
     first.evaluate('el => el.scrollIntoView({block:"center"})')
     assert contact.bounding_box()['x'] < first.bounding_box()['x'] < second.bounding_box()['x']
     second.locator('.el-select').click()

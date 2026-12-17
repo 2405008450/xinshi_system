@@ -15,13 +15,16 @@ def verify(browser):
     children = [dict(id=str(i),parent_project_id='p1', sub_order_no=f'TP-TEST.{i:03}',
         sub_project_name=f'{i}.pdf',network_file_path=fr'\\demo.invalid\share\{i}.pdf',
         certificate={'category':'身份证','review':False},word_count_matrix={'company':{'documents':1}}) for i in [1,2]]
-    root = dict(id='p1',order_no='TP-TEST',client_short_name='凯琛留学教育',project_name='模拟',sub_orders=children)
+    root = dict(id='p1',order_no='TP-TEST',client_short_name='凯琛留学教育',project_name='模拟.pdf',sub_orders=children)
     children[0]['network_file_path']=r'\\demo.invalid\share\folder'
     children[0]['certificate']={'category':'银行流水','review':True,'variant':'下载版'}
     root['network_file_path']=r'\\demo.invalid\share'
     root['word_count_matrix']={'company':{'words':800}}
     writes,errors=[],[]
     scans=[]
+    reject=set()
+    single_type='成绩单'
+    single_status='counted'
     def names(path):
         if path.endswith(('share','root')):return ['folder/a.pdf','folder/nested/a.pdf','2.pdf']
         return ['a.pdf','nested/a.pdf'] if path.endswith('folder') else ['2.pdf']
@@ -51,8 +54,9 @@ def verify(browser):
             scans.append(body['path'])
             data={'job_id':'root' if len(body['relative_paths'])==3 else 'folder' if len(body['relative_paths'])==2 else 'single'}
         elif path.startswith('/api/document-word-count/jobs/'):
-            data={'status':'completed','files':[{'name':name,'status':'counted','pages':2,'words':20,
-                'certificate':{'category':'成绩单','documents':2,'review':True}} for name in names(path)]}
+            data={'status':'completed','files':[{'name':name,'status':single_status,'pages':2,'words':20,
+                'certificate':{'category':single_type if name=='2.pdf' else '身份证' if 'nested' in name else '银行流水',
+                               'documents':2,'review':single_status=='counted'}} for name in names(path)]}
         elif path=='/api/word-count-matrices/project/p1':
             data=root['word_count_matrix']
             if req.method=='PATCH':writes.append(req.post_data_json)
@@ -60,6 +64,8 @@ def verify(browser):
             child=children[int(path[-1])-1]
             data=child['word_count_matrix']
             if req.method=='PATCH':
+                if child['id'] in reject:
+                    return route.fulfill(status=409,json={'detail':'工作量已被修改，请重新提取后核对'})
                 writes.append(req.post_data_json)
                 if 'certificate' in req.post_data_json:
                     child['certificate']=req.post_data_json['certificate']
@@ -109,9 +115,10 @@ def verify(browser):
     assert not writes
     dialog.get_by_role('button',name='确认更新（2）').click()
     expect(dialog).to_contain_text('已更新 2 单')
-    assert len(writes)==2 and all(set(row)=={'changes','expected_path'} for row in writes)
+    assert len(writes)==2 and set(writes[0])=={'changes','expected_path'}
+    assert writes[1]['expected_category']=='身份证' and writes[1]['expected_variant'] is None
     assert children[0]['certificate']=={'category':'银行流水','review':True,'variant':'下载版'}
-    assert children[1]['certificate']['category']=='身份证'
+    assert children[1]['certificate']=={'category':'成绩单','review':True}
     assert children[0]['word_count_matrix']['company']=={'words':40,'pages':4,'documents':4}
     dialog.get_by_role('button',name='关闭',exact=True).click()
     expect(dialog).to_have_count(0)
@@ -137,9 +144,74 @@ def verify(browser):
     assert scans==[root['network_file_path']],scans
     dialog.get_by_role('button',name='确认更新（2）').click()
     expect(dialog).to_contain_text('已更新 2 单')
-    assert len(writes)==5 and set(writes[-1])=={'changes','expected_path'}
+    assert len(writes)==5 and set(writes[-1])=={'changes','expected_path'},writes
     assert writes[-2]['project_file_id']=='file1' and writes[-2]['expected_variant'] is None
     assert writes[-2]['certificate']=={'category':'银行流水','review':False,'variant':'下载版'}
+    dialog.get_by_role('button',name='关闭',exact=True).click()
+    expect(dialog).to_have_count(0)
+
+    # 无扩展名的母单仍可见，但全选、读取和更新均只作用于七张文件子单。
+    root['project_name']='1. 原文'
+    children[:]=[dict(id=str(i),parent_project_id='p1',sub_order_no=f'TP-TEST.{i:03}',
+                      sub_project_name=f'{i}.pdf',network_file_path=fr'\\demo.invalid\share\{i}.pdf',
+                      word_count_matrix={'company':{'words':1}}) for i in range(1,8)]
+    scans.clear()
+    writes.clear()
+    page.get_by_text('母订单重算',exact=True).click()
+    mother=dialog.get_by_role('checkbox',name='选择 TP-TEST',exact=True)
+    expect(mother).to_be_disabled()
+    expect(mother).not_to_be_checked()
+    expect(dialog.locator('.el-table__body tr').first).not_to_contain_text('银行流水')
+    expect(dialog).to_contain_text('已选 7 单')
+    toggle=dialog.get_by_role('checkbox',name='全选可提取订单')
+    toggle.press('Space')
+    expect(dialog).to_contain_text('已选 0 单')
+    toggle.press('Space')
+    expect(dialog).to_contain_text('已选 7 单')
+    expect(mother).not_to_be_checked()
+    dialog.get_by_text('开始提取',exact=True).click()
+    dialog.get_by_role('button',name='确认更新（7）').click()
+    expect(dialog.locator('.recount-result.el-alert--success')).to_contain_text('工作量更新成功，已更新 7 单')
+    assert scans==[row['network_file_path'] for row in children]
+    assert [item['expected_path'] for item in writes]==scans
+    assert all(item['expected_category'] is None and item['certificate']['category']=='成绩单' for item in writes)
+    dialog.get_by_role('button',name='关闭',exact=True).click()
+    expect(dialog).to_have_count(0)
+
+    for child in children[:2]:
+        child['word_count_matrix']['company']['words']=1
+    reject.add('2')
+    page.get_by_text('母订单重算',exact=True).click()
+    expect(dialog).to_contain_text('已选 7 单')
+    expect(dialog.locator('.recount-result')).to_have_count(0)
+    dialog.get_by_text('开始提取',exact=True).click()
+    dialog.get_by_role('button',name='确认更新（2）').click()
+    expect(dialog.locator('.recount-result.el-alert--warning')).to_contain_text('已更新 1 单，失败 1 单')
+    dialog.get_by_text('开始提取',exact=True).click()
+    dialog.get_by_role('button',name='确认更新（1）').click()
+    expect(dialog.locator('.recount-result.el-alert--error')).to_contain_text('已更新 0 单，失败 1 单')
+    dialog.get_by_role('button',name='关闭',exact=True).click()
+    expect(dialog).to_have_count(0)
+    # 统计完全相同也能单独保存新分类，OCR 无文字时只改分类并标红核实。
+    children.clear()
+    root['project_name']='证明.pdf'
+    root['network_file_path']=r'\\demo.invalid\share\2.pdf'
+    root['word_count_matrix']={'company':{'words':20,'pages':2,'documents':2}}
+    single_type='获奖证书'
+    for single_status in ('counted','needs_ocr'):
+        page.get_by_text('母订单重算',exact=True).click()
+        dialog.get_by_text('开始提取',exact=True).click()
+        expect(dialog.locator('.certificate-field')).to_contain_text('获奖证书')
+        expect(dialog.locator('.certificate-field')).to_contain_text('需人工核实')
+        if single_status=='needs_ocr':
+            expect(dialog).to_contain_text('保留原工作量')
+        dialog.get_by_role('button',name='确认更新（1）').click()
+        expect(dialog.locator('.recount-result')).to_contain_text('文件类型二级更新成功')
+        assert writes[-1]['changes']==[] and writes[-1]['project_file_id']=='file1'
+        assert writes[-1]['expected_category']=='银行流水'
+        assert writes[-1]['certificate']=={'category':'获奖证书','review':True}
+        dialog.get_by_role('button',name='关闭',exact=True).click()
+        expect(dialog).to_have_count(0)
     assert not errors,errors
     context.close()
 
@@ -165,6 +237,8 @@ def verify_drafts(browser):
            certificateClient:true,certificate:this.certificate,'onUpdate:certificate':v=>this.certificate=v})),
         h('section',{id:'saved-project'},h(Counter,{entityId:'p1',entityType:'project',
           bankOrder:{id:'p1',projectFileTypeLevel2:'银行流水'}})),
+        h('section',{id:'missing-type'},h(Counter,{entityId:'s2',entityType:'suborder',
+          bankOrder:{id:'s2',parentProjectId:'p1',certificate:null}})),
         h('section',{id:'saved-suborder'},h(Counter,{entityId:'s1',entityType:'suborder',
           bankOrder:{id:'s1',parentProjectId:'p1',certificate:{category:'银行流水',review:true,variant:'下载版'}}})),
         h('output',[this.filename,this.total,this.form.wordCountMatrix?.company.words,this.matrix.company.words,
@@ -187,7 +261,7 @@ def verify_drafts(browser):
         if path.endswith('/upload'):
             return route.fulfill(json={'job_id':'bank'})
         if path.endswith('/jobs/bank'):
-            return route.fulfill(json={'status':'completed','files':[{'name':'流水.pdf','status':'counted','words':35,'pages':2,
+            return route.fulfill(json={'status':'completed','files':[{'file_index':0,'name':'流水.pdf','status':'counted','words':35,'pages':2,
                 'certificate':{'category':'银行流水','review':True,'documents':2}}]})
         if path.endswith('/discover'):return route.fulfill(json={'files':[{'relative_path':name,'size':50} for name in names]})
         if path.endswith('/paths'):
@@ -195,7 +269,7 @@ def verify_drafts(browser):
             return route.fulfill(json={'job_id':'test'})
         if path.endswith('/jobs/test'):
             return route.fulfill(json={'status':'completed','files':[{'name':name,'status':'counted','words':20,'pages':1,
-                'certificate':{'category':'银行流水','documents':1,'review':False}} for name in names]})
+                'certificate':{'category':'银行流水' if name=='a.pdf' else '获奖证书','documents':1,'review':name=='b.pdf'}} for name in names]})
         if req.method!='GET':errors.append(path)
         route.fulfill(json=[])
     context=browser.new_context(service_workers='block')
@@ -208,6 +282,8 @@ def verify_drafts(browser):
         page.locator('#'+area).get_by_text('重新提取工作量',exact=True).click()
     expect(page.locator('output:not(#draft-variant)')).to_have_text('原名称/40/40/700/保留/888')
     expect(page.locator('#draft-variant')).to_have_text('下载版')
+    expect(page.locator('#folder .certificate-field').last).to_contain_text('获奖证书')
+    expect(page.locator('#folder .certificate-field').last).to_contain_text('需人工核实')
     page.locator('#folder .el-select:has([aria-label="银行流水版本"])').click()
     page.get_by_role('option',name='柜台打印版',exact=True).click()
     expect(page.locator('#draft-variant')).to_have_text('柜台打印版')
@@ -248,9 +324,19 @@ def verify_drafts(browser):
         expect(selector).to_contain_text('柜台打印版')
         popover.get_by_role('button',name='保存',exact=True).click()
         expect(popover).not_to_be_visible()
-        assert writes[-1]['certificate']=={'category':'银行流水','review':order_type=='suborder','variant':'柜台打印版'}
+        assert writes[-1]['certificate']=={'category':'银行流水','review':True,'variant':'柜台打印版'}
         assert writes[-1]['changes']==[] and writes[-1]['expected_variant']=='下载版'
         assert writes[-1].get('project_file_id')==('file1' if order_type=='project' else None)
+    page.locator('#missing-type').get_by_text('工作量统计',exact=True).click()
+    popover=page.locator('.word-count-matrix-popper:visible')
+    popover.get_by_text('选择文件／UNC 共享路径自动统计',exact=True).click()
+    popover.get_by_label('选择待统计文件').set_input_files({'name':'流水.pdf','mimeType':'application/pdf','buffer':b'test'})
+    popover.get_by_text('重新提取工作量',exact=True).click()
+    expect(popover).to_contain_text('需人工核实')
+    popover.get_by_role('button',name='保存',exact=True).click()
+    expect(popover).not_to_be_visible()
+    assert writes[-1]['certificate']=={'category':'银行流水','review':True,'variant':None}
+    assert writes[-1]['expected_category'] is None and writes[-1]['changes']==[]
     assert not errors,errors
     context.close()
 

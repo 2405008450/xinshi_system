@@ -8,7 +8,7 @@
       <small v-if="!disabled">输入新类型后按回车添加</small>
     </el-form-item>
   </el-col>
-  <el-col :xs="24" :md="8">
+  <el-col v-if="!summary" :xs="24" :md="8">
     <el-form-item label="文件类型二级" data-field-key="projectFileTypeLevel2">
       <el-select v-if="model.first === defaultType" v-model="second" clearable filterable
         :disabled="disabled" aria-label="文件类型二级" placeholder="请选择证件类型">
@@ -30,7 +30,7 @@ import { ElMessage } from 'element-plus'
 import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
 import {certificateTypes as documentTypes, certificateType} from '@/utils/translationCertificate'
 
-const props = defineProps({ review:Boolean, defaultType: { type: String, required: true }, disabled: Boolean })
+const props = defineProps({ summary:Boolean, review:Boolean, defaultType: { type: String, required: true }, disabled: Boolean })
 const model = defineModel({ type: Object, required: true })
 const customTypes = ref([])
 const firstTypes = computed(() => [...new Set([props.defaultType, model.value.first, ...customTypes.value].filter(Boolean))])

@@ -42,12 +42,38 @@ def test_emergency_can_save_without_child_statistics_and_normal_clears_notice(ca
     monkeypatch.setattr(mail.SmtpSettings,'from_env',lambda:_settings())
     preview=mail.build_preview(db,'translation',project_id=root.id)
     assert preview['subject'].startswith('（紧急）项目预告知：')
-    assert '子订单字数及相关资料可能尚未完善' in preview['body']
+    assert '子订单工作量统计及相关资料可能尚未完善' in preview['body']
     for child in root.sub_orders:
         crud.update_sub_order(db,child.id,TranslationSubOrderUpdate(word_count_matrix={'company':{'words':10}}))
     crud.update_translation_project(db,root.id,TranslationProjectUpdate(submission_mode='normal',sub_orders_reviewed=True),actor_user_id=user.id)
     assert mail_policy(db,root)==(False,'')
     assert not db.get(TranslationProjectSubmission,root.id).emergency_notice
+
+
+def test_emergency_folder_keeps_available_certificate_and_company_counts(case):
+    from uuid import uuid4
+    from models import Client
+    from schemas import TranslationProjectCreate
+    from translation_certificate_rates import CLIENT
+
+    db,user,crud=case
+    client=Client(id=uuid4(),client_code='TEST',client_name=CLIENT,client_short_name=CLIENT)
+    db.add(client)
+    db.commit()
+    project=crud.create_translation_project(db, TranslationProjectCreate(
+        project_name='材料',client_id=client.id,created_by=user.id,language_pair='中文→英语',
+        submission_mode='emergency_notice',initial_folder_import={
+            'source_kind':'local','root_path':r'D:\材料',
+            'entries':[{'relative_path':'材料','files':['成绩单.pdf','待核实.pdf']}]},
+        initial_sub_order_details={'001':{'certificate':{'category':'成绩单','review':True},
+            'word_count_matrix':{'company':{'pages':2,'documents':2,'words':100}}}}
+    ),order_no='TP-261108-998')
+    project_id=project.id
+    db.expire_all()
+    children=sorted(crud.get_translation_project(db,project_id).sub_orders,key=lambda row:row.sub_order_no)
+    assert children[0].certificate=={'category':'成绩单','review':True}
+    assert children[0].word_count_matrix['company']['pages']==2
+    assert children[1].certificate is None and children[1].word_count_matrix['company']['pages'] is None
 
 
 def test_multidirection_creation_uses_each_leaf_statistics(case):

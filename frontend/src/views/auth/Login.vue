@@ -13,7 +13,7 @@
           <div class="logo-icon">
             <el-icon :size="48"><OfficeBuilding /></el-icon>
           </div>
-          <h1 class="system-title"><span>内部管理系统</span> <span>信实翻译公司</span></h1>
+          <h1 class="system-title"><span>企业一体化运营管理平台</span> <span>信实翻译公司</span></h1>
           <p class="system-subtitle">项目 · AI翻译 / CAT · 客户 · 财务 · 资源 · 会话 · 人事 · 技术</p>
         </div>
         <el-card class="login-card" shadow="always">
@@ -103,7 +103,7 @@
           </ul>
         </details>
         <div class="login-footer">
-          <el-text type="info" size="small">© 2026 信实翻译公司 内部管理系统 版权所有</el-text>
+          <el-text type="info" size="small">© 2026 信实翻译公司 企业一体化运营管理平台 版权所有</el-text>
         </div>
       </div>
     </div>
@@ -516,9 +516,9 @@ const handleLogin = async () => {
   }
   
   .system-title {
-    font-size: 28px;
+    font-size: clamp(18px, 5.4vw, 28px);
   }
-  .system-title span:last-child { font-size: 20px; }
+  .system-title span:last-child { font-size: clamp(14px, 4vw, 20px); }
 
   .login-content {
     padding: 24px 16px;

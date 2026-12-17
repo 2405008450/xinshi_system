@@ -186,7 +186,7 @@
                   </div>
                   <div class="chat-conversation-item__bubble-row">
                     <div class="chat-bubble" :class="{ 'chat-bubble--own': item.isOwn }" tabindex="0" data-message-menu-anchor @contextmenu="messageMenuRef.open($event,item.message)" @keydown="messageMenuRef.openKeyboard($event,item.message)">
-                      <blockquote v-if="item.message.reply" class="group-reply"><span class="chat-quote-clamp">{{ item.message.reply.senderName }}：{{ item.message.reply.content }}</span></blockquote>
+                      <blockquote v-if="item.message.reply" class="group-reply"><span class="chat-quote-clamp">{{ item.message.reply.senderName }}：{{ screenshotPreview(item.message.reply.content) }}</span></blockquote>
                       <ChatMessageInlineEditor
                         v-if="editingMessageId === String(item.message.id)"
                         :message="item.message"
@@ -198,9 +198,11 @@
                       />
                       <template v-else>
                       <div>
-                        <ScreenshotText v-if="!textOnly && screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" chat-stickers :text="item.message.content" :chat-message-id="item.message.id" />
-                        <div v-else-if="textOnly || usePlainMessage(item.message)" class="chat-bubble__text"><ChatFormattedText :message="item.message" /></div>
-                        <RichTextContent v-else chat-stickers :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" />
+                        <ScreenshotText v-if="!textOnly && screenshotIds(item.message.content).length && !richTextHasImages(item.message.contentJson)" chat-stickers
+                          :message-context="chatStickerContext(item.message, projectType)" :text="item.message.content" :chat-message-id="item.message.id" />
+                        <div v-else-if="textOnly || usePlainMessage(item.message)" class="chat-bubble__text"><ChatFormattedText :message="item.message" :kind="projectType" /></div>
+                        <RichTextContent v-else chat-stickers :message-context="chatStickerContext(item.message, projectType)"
+                          :document="highlightedMentionDocument(item.message)" :fallback="item.message.content" :chat-message-id="item.message.id" />
                       </div>
                         <span v-if="item.message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(item.message.editedAt)}`">已编辑</span>
                       </template>
@@ -333,9 +335,11 @@
                 @cancel="cancelEditMessage"
               />
               <template v-else>
-                <ScreenshotText v-if="!textOnly && screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" chat-stickers :text="message.content" :chat-message-id="message.id" />
-                <div v-else-if="textOnly || usePlainMessage(message)" class="chat-message-card__content"><ChatFormattedText :message="message" /></div>
-                <RichTextContent v-else chat-stickers :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
+                <ScreenshotText v-if="!textOnly && screenshotIds(message.content).length && !richTextHasImages(message.contentJson)" chat-stickers
+                  :message-context="chatStickerContext(message, projectType)" :text="message.content" :chat-message-id="message.id" />
+                <div v-else-if="textOnly || usePlainMessage(message)" class="chat-message-card__content"><ChatFormattedText :message="message" :kind="projectType" /></div>
+                <RichTextContent v-else chat-stickers :message-context="chatStickerContext(message, projectType)"
+                  :document="message.contentJson" :fallback="message.content" :chat-message-id="message.id" />
                 <span v-if="message.editedAt" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(message.editedAt)}`">已编辑</span>
               </template>
               <div v-if="message.metadata?.tasks?.length" class="handover-task-list">
@@ -403,11 +407,11 @@
         </div>
 
         <div v-if="settings.enabled && !conversationMode" class="chat-composer">
-          <div v-if="replyToMessage" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyToMessage.senderName }}：{{ replyToMessage.content }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" @click="replyToMessage=null"><el-icon><Close /></el-icon></button></div>
+          <div v-if="replyToMessage" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyToMessage.senderName }}：{{ screenshotPreview(replyToMessage.content) }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" @click="replyToMessage=null"><el-icon><Close /></el-icon></button></div>
           <div class="chat-composer__header">
             <span>发送消息</span>
             <div class="chat-composer__mention-wrap">
-              <ChatEmojiPicker :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
+              <ChatEmojiPicker :draft="textOnly ? composer.content : undefined" :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
               <el-select
                 ref="mentionSelectRef"
                 v-model="composer.mentionedUserIds"
@@ -436,7 +440,7 @@
           <div class="chat-composer__body">
             <el-input
               v-if="textOnly"
-              ref="composerInputRef"
+              ref="composerInputRef" chat-emojis
               v-model="composer.content"
               :disabled="sending"
               type="textarea"
@@ -478,7 +482,7 @@
         </div>
 
         <div v-if="settings.enabled && conversationMode" class="chat-composer chat-composer--conversation">
-          <div v-if="replyToMessage" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyToMessage.senderName }}：{{ replyToMessage.content }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" @click="replyToMessage=null"><el-icon><Close /></el-icon></button></div>
+          <div v-if="replyToMessage" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyToMessage.senderName }}：{{ screenshotPreview(replyToMessage.content) }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" @click="replyToMessage=null"><el-icon><Close /></el-icon></button></div>
           <button type="button" class="chat-composer-resize" aria-label="调整输入区高度" title="拖动调整输入区高度" @pointerdown="startComposerResize" @keydown="resizeComposerByKeyboard" />
           <div v-if="composer.mentionedUserIds.length" class="chat-composer__mention-tags">
             <el-tag
@@ -495,7 +499,7 @@
           </div>
           <div class="chat-composer__tools">
             <el-button text size="small" aria-label="提及用户" title="提及用户" :disabled="sending" @click="ensureUsersLoaded(); mentionPopoverVisible = true">@</el-button>
-            <ChatEmojiPicker :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
+            <ChatEmojiPicker :draft="textOnly ? composer.content : undefined" :input="textOnly ? composerInputRef : richComposerRef" :disabled="sending || composerScreenshotUploading" />
             <ChatImageAttachments :items="[]" :disabled="sending" tools-only @add="addComposerImages" />
             <el-button v-if="!textOnly" text size="small" :class="{ 'is-active': richFormatToolbarVisible }" aria-label="富文本格式工具栏" title="展开或收起富文本格式工具栏" :disabled="sending" @click="richFormatToolbarVisible = !richFormatToolbarVisible">Aa</el-button>
             <ChatFormattingToolbar v-if="textOnly" v-model="composer.contentJson" :text="composer.content" :input="composerInputRef" :disabled="sending" />
@@ -535,7 +539,7 @@
             </el-popover>
             <el-input
               v-if="textOnly"
-              ref="composerInputRef"
+              ref="composerInputRef" chat-emojis
               v-model="composer.content"
               :disabled="sending"
               type="textarea"
@@ -619,7 +623,8 @@ import ChatEmojiPicker from '@/components/chat/ChatEmojiPicker.vue'
 import { chatStickerFor } from '@/utils/chatEmoji'
 import ChatFormattedText from '@/components/chat/ChatFormattedText.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
-import { editScreenshotText, screenshotIds } from '@/utils/screenshotReferences'
+import { editScreenshotText, screenshotIds, screenshotPreview } from '@/utils/screenshotReferences'
+import { chatStickerContext } from '@/utils/chatStickerContext'
 import { useChatMessageInteractions } from '@/composables/useChatMessageInteractions'
 import ChatMessageActions from './chat/ChatMessageActions.vue'
 import ChatMessageReferences from './chat/ChatMessageReferences.vue'
@@ -1507,7 +1512,7 @@ const handleMentionSelectionChange = (selectedUserIds) => {
   if (!props.textOnly) {
     richComposerRef.value?.removeMentionTrigger(triggerIndex)
   } else if (triggerIndex >= 0 && ['@', '＠'].includes(composerInputRef.value?.textarea?.value[triggerIndex])) {
-    composer.content = editScreenshotText(composer.content, triggerIndex, triggerIndex + 1, '')
+    composer.content = editScreenshotText(composer.content, triggerIndex, triggerIndex + 1, '', true)
   }
   closeMentionPopover()
   nextTick(() => {

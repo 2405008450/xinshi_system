@@ -4,7 +4,7 @@
       <div v-if="replyTo" class="group-compose-reply"><span class="chat-compose-reply__text">回复 {{ replyTo.senderName }}：{{ screenshotPreview(replyTo.content) || '[附件]' }}</span><button type="button" class="chat-compose-reply__close" aria-label="取消引用" title="取消引用" :disabled="sending || !!retryPayload" @click="cancelQuote"><el-icon><Close /></el-icon></button></div>
       <div class="group-compose-tools">
         <el-button text size="small" aria-label="提及用户" title="提及用户" :disabled="sending || !!retryPayload" @click="insertMention">@</el-button>
-        <ChatEmojiPicker :input="input" :disabled="sending || !!retryPayload" />
+        <ChatEmojiPicker :input="input" :draft="content" :disabled="sending || !!retryPayload" />
         <el-upload :show-file-list="false" :auto-upload="false" multiple :disabled="sending || !!retryPayload" accept=".jpg,.jpeg,.png,.gif,.webp" :on-change="chooseFile"><el-button text size="small" :icon="Picture" :disabled="sending || !!retryPayload" aria-label="发送图片" title="发送图片：单张20MB，10MB以内保留原图，聊天截图保留30天" /></el-upload>
         <el-upload :show-file-list="false" :auto-upload="false" multiple :disabled="sending || !!retryPayload" :accept="chatFileAccept" :on-change="chooseFile"><el-button text size="small" :icon="Paperclip" :disabled="sending || !!retryPayload" aria-label="发送文件" :title="`发送文件：${chatFileHint}`" /></el-upload>
       <ChatFormattingToolbar v-model="contentJson" :text="content" :input="input" :disabled="sending || !!retryPayload" />
@@ -25,7 +25,7 @@
           <button type="button" class="group-image-remove" aria-label="移除图片" :disabled="sending || !!retryPayload" @click="removeLegacyImage(id)">×</button>
         </div>
       </div>
-      <BaseInput ref="input" class="group-compose-input" v-model="plainContent" type="textarea" :rows="3" :input-style="inputStyle" resize="none" maxlength="10000" :disabled="sending || !!retryPayload" placeholder="输入消息…" :aria-expanded="mentionOpen" aria-autocomplete="list" :aria-controls="mentionOpen ? mentionListId : undefined" :aria-activedescendant="mentionOpen && mentionCandidates.length ? `${mentionListId}-${mentionIndex}` : undefined" @input="onInput" @click="onInput" @keyup.left="onInput" @keyup.right="onInput" @scroll.capture="closeMention" @blur="onMentionBlur" @keydown="onKeydown" @compositionstart="composing=true; closeMention()" @compositionend="finishComposition" />
+      <BaseInput ref="input" class="group-compose-input" v-model="plainContent" @beforeinput.capture="rememberSelection" type="textarea" :rows="3" :input-style="inputStyle" resize="none" :maxlength="maxLength" :disabled="sending || !!retryPayload" placeholder="输入消息…" :aria-expanded="mentionOpen" aria-autocomplete="list" :aria-controls="mentionOpen ? mentionListId : undefined" :aria-activedescendant="mentionOpen && mentionCandidates.length ? `${mentionListId}-${mentionIndex}` : undefined" @input="onInput" @click="onInput" @keyup.left="onInput" @keyup.right="onInput" @scroll.capture="closeMention" @blur="onMentionBlur" @keydown="onKeydown" @compositionstart="composing=true; closeMention()" @compositionend="finishComposition" />
       <SelectedMentionStatus :people="selectedPeople" :active="props.active" />
       <div v-if="mentionOpen" :id="mentionListId" ref="mentionMenu" class="group-mention-menu" :style="mentionStyle" role="listbox" aria-label="选择提及用户" @mousedown="keepMentionFocus">
         <div class="group-mention-heading">提及用户<span>↑↓ 选择 · Enter 确认</span></div>
@@ -48,7 +48,7 @@
 <script setup>
 import { chatFileAccept, chatFileHint } from '@/utils/chatFileTypes'
 import { hasSelectedMention } from '@/utils/chatMentionInput'
-import { screenshotIds, screenshotText, screenshotValue, screenshotPreview } from '@/utils/screenshotReferences'
+import { screenshotIds, screenshotText, screenshotValue, screenshotPreview, screenshotEditorText, updateScreenshotText, editorSelection } from '@/utils/screenshotReferences'
 import { computed, inject, nextTick } from 'vue'
 import { ElInput as BaseInput } from 'element-plus'
 import 'element-plus/es/components/input/style/css'
@@ -64,8 +64,19 @@ const { composerStyle, inputStyle, start, resizeByKeyboard } = useChatComposerHe
 const { selectedMentionPeople, contentTooLong, pendingImages, imageQueue, draft, props, composer, replyTo, cancelQuote, sending, retryPayload, files, chooseFile, uploadFile, removeFile, input, content, contentJson, mentionOpen, mentionListId, mentionQuery, mentionCandidates, showExternalMentions, mentionExternalAvailable, mentionIndex, onInput, closeMention, onKeydown, composing, finishComposition, paste, mentionMenu, mentionStyle, selectMention, cancelRetry, canSend, send, sendError } = inject('chatController')
 // 仅在发送时组合截图引用，文本框始终只编辑可见文字，兼容历史草稿。
 const legacyImageIds = computed(() => screenshotIds(content.value))
-const plainContent = computed({ get: () => screenshotText(content.value), set: value => { content.value = screenshotValue(value, legacyImageIds.value) } })
-function removeLegacyImage(id) { content.value = screenshotValue(plainContent.value, legacyImageIds.value.filter(value => value !== id)) }
+const rawContent = computed(() => screenshotText(content.value))
+let selection
+function rememberSelection(event) {
+  const captured = selection = editorSelection(event)
+  // 浏览器可能在 beforeinput 和 input 之间执行微任务，保留选区到本轮输入完成。
+  setTimeout(() => { if (selection === captured) selection = undefined }, 0)
+}
+const plainContent = computed({
+  get: () => screenshotEditorText(rawContent.value, true),
+  set: value => { content.value = screenshotValue(updateScreenshotText(rawContent.value, value, selection, true), legacyImageIds.value) },
+})
+const maxLength = computed(() => Math.max(1, 10000 - rawContent.value.length + plainContent.value.length))
+function removeLegacyImage(id) { content.value = screenshotValue(rawContent.value, legacyImageIds.value.filter(value => value !== id)) }
 const { statuses: desktopPresence, workStatuses, loading: desktopPresenceLoading } = useDesktopPresence(computed(() => mentionCandidates.value.filter(user=>!user.all && !user.managerGroup).map(user => user.id)), computed(() => props.active && mentionOpen.value))
 const selectedPeople = computed(() => (selectedMentionPeople?.() || []).filter(person => hasSelectedMention(content.value, person.name)))
 function keepMentionFocus(event) {
@@ -80,7 +91,9 @@ async function insertMention() {
   const visible = textarea?.value ?? plainContent.value
   const cursor = textarea?.selectionStart ?? visible.length, end = textarea?.selectionEnd ?? cursor
   const text = `${cursor && !/\s$/.test(visible.slice(0, cursor)) ? ' ' : ''}@`
+  selection = { value: visible, start: cursor, end }
   plainContent.value = visible.slice(0, cursor) + text + visible.slice(end)
+  selection = undefined
   await nextTick(); input.value?.focus(); textarea?.setSelectionRange(cursor + text.length, cursor + text.length); onInput()
 }
 </script>

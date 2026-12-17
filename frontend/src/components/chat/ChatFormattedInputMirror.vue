@@ -6,10 +6,10 @@
 <script setup>
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {formatRuns,runStyle} from '@/utils/chatTextFormat'
-import {screenshotPattern,screenshotMarker} from '@/utils/screenshotReferences'
+import {screenshotEditorText} from '@/utils/screenshotReferences'
 const props=defineProps({field:Object,document:Object,enabled:Boolean})
 const mirrorStyle=ref({}),scrollTop=ref(0),scrollLeft=ref(0)
-const runs=computed(()=>formatRuns(props.document).map(run=>({...run,text:run.text.replace(/(?:\n)?\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,'').replace(new RegExp(screenshotPattern),screenshotMarker)})))
+const runs=computed(()=>formatRuns(props.document).map(run=>({...run,text:screenshotEditorText(run.text.replace(/(?:\n)?\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,''),true)})))
 let cleanup=()=>{}
 watch(()=>[props.field,props.enabled],([field,enabled])=>{
  cleanup();cleanup=()=>{}

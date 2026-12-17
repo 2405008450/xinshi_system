@@ -1,0 +1,30 @@
+/* 单个二级标签栏使用 app-secondary-tabs，整个编辑窗口可在一级标签栏上使用 app-nested-tabs。 */
+:is(.app-secondary-tabs, .app-nested-tabs > .el-tabs__content .el-tabs) > .el-tabs__header {
+  --el-tabs-header-height: 36px;
+  padding-block: 6px;
+}
+
+:is(.app-secondary-tabs, .app-nested-tabs > .el-tabs__content .el-tabs) > .el-tabs__header .el-tabs__nav-wrap::after,
+:is(.app-secondary-tabs, .app-nested-tabs > .el-tabs__content .el-tabs) > .el-tabs__header .el-tabs__active-bar {
+  display: none;
+}
+
+:is(.app-secondary-tabs, .app-nested-tabs > .el-tabs__content .el-tabs) > .el-tabs__header .el-tabs__nav {
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+
+:is(.app-secondary-tabs, .app-nested-tabs > .el-tabs__content .el-tabs) > .el-tabs__header .el-tabs__item.is-top {
+  margin: 3px;
+  padding-inline: 14px;
+  height: 30px;
+  font-size: var(--el-font-size-small);
+  border-radius: 6px;
+}
+
+:is(.app-secondary-tabs, .app-nested-tabs > .el-tabs__content .el-tabs) > .el-tabs__header .el-tabs__item.is-active {
+  background: var(--el-bg-color);
+  box-shadow: var(--el-box-shadow-lighter);
+  color: var(--el-color-primary);
+  font-weight: 600;
+}

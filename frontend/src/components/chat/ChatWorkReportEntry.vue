@@ -24,9 +24,9 @@ async function open(event){
     const result=await chatRequest(`conversations/${kind}/${id}/work-report-context`)
     if(id!==props.projectId||kind!==props.projectType)return
     let fill=true
-    try{await ElMessageBox.confirm(chatWorkReportPrompt(result),'工作报告填写方式',{confirmButtonText:'自动带入',cancelButtonText:'空白填写',distinguishCancelAndClose:true,zIndex:dialogZIndex.value+2})}
+    try{await ElMessageBox.confirm(chatWorkReportPrompt(result,kind),'工作报告填写方式',{confirmButtonText:'自动带入',cancelButtonText:'空白填写',distinguishCancelAndClose:true,zIndex:dialogZIndex.value+2})}
     catch(action){if(action==='cancel')fill=false;else return}
-    context.value=chatWorkReportContext(result,props.title,fill)
+    context.value=chatWorkReportContext(result,props.title,fill,kind)
     if(fill&&Array.from(result.technicalTask?.content||'').length>10000)ElMessage.warning('开发任务内容超过工作报告单项上限，已带入前10000字，请核对本次具体工作内容')
     if(id!==props.projectId||kind!==props.projectType)return
     visible.value=true;emit('opened')

@@ -40,7 +40,7 @@ export const dec04FinanceOperationsHelp=[
  ]},
  {id:'invoice-settings-groups',group:'发票与开票',title:'发票设置：开票主体与开票接收人',images:[shot('invoice-settings-collapsed','展开财务设置中的发票设置，两个分组默认折叠'),shot('invoice-settings-recipients','在发票设置内部展开开票接收人')],steps:[
   '打开财务设置，展开“发票设置”。其下并列显示“开票主体”和“开票接收人”，每次重新打开财务设置时，两项都默认折叠；点击相应标题后再加载内容。',
-  '开票主体用于查看或维护各公司的主体开票资料。开票接收人用于设置通用默认名单，或选择适用开票主体后维护独立名单，修改后点击“保存接收人”。原有权限和保存方式保持一致。',
+  '开票主体用于查看或维护各公司的主体开票资料。在“开票接收人”中选择广州总公司、深圳分公司或上海分公司，分别设置接收人并点击“保存接收人”。三个主体均默认包含在用的发票接收测试账号。',
   '折叠分组不会丢弃未保存的接收人修改；关闭整个财务设置时仍会提示是否放弃。',
  ]},
  {id:'finance-order-three-regions',group:'价格与付款',title:'口译、标注、招聘的计价、结算与客户设置分区',images:[shot('finance-regions-interpretation','口译：结算模式在左，计价与客户结算设置在右'),shot('finance-regions-annotation','标注采用相同的三分区结构'),shot('finance-regions-recruitment','招聘保留薪资计费字段，采用相同分区')],steps:[

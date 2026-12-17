@@ -1,6 +1,7 @@
 <template>
   <span class="chat-sticker" :class="{ 'is-small': small, 'is-compact': compact }" :style="{ '--fur': colors[sticker.fur] }">
-    <ChatReactionCat v-if="prop === 'reaction'" :face="face" />
+    <ChatCustomEmojiImage v-if="sticker.customId" :id="sticker.customId" :context="messageContext" :small="small" />
+    <ChatReactionCat v-else-if="prop === 'reaction'" :face="face" />
     <svg v-else-if="face === 'bow' || face === 'kneel'" viewBox="0 0 100 80" fill="none" stroke="#393445" stroke-width="2.5"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <ellipse cx="52" cy="73" rx="40" ry="4" fill="#354969" opacity=".1" stroke="none" />
@@ -156,14 +157,37 @@
         <path v-if="!['clock','lens'].includes(prop)" d="M62 70q0-11 10-11 10 0 8 11-10 6-18 0Z"/>
       </g>
     </svg>
-    <span>{{ compact ? sticker.name : sticker.label }}</span>
+    <span v-if="!sticker.customId">{{ compact ? sticker.name : sticker.label }}</span>
+    <button v-if="canCollect" class="chat-sticker__collect" type="button" :disabled="saving"
+      aria-label="添加到自定义表情" title="添加到自定义表情" @click.stop.prevent="collect" @mousedown.stop @keydown.stop>＋</button>
   </span>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { collectChatEmoji } from '@/composables/useChatCustomEmojis'
 import ChatReactionCat from './ChatReactionCat.vue'
-const props = defineProps({ sticker: { type: Object, required: true }, small: Boolean, compact: Boolean })
+import ChatCustomEmojiImage from './ChatCustomEmojiImage.vue'
+const props = defineProps({ sticker: { type: Object, required: true }, small: Boolean, compact: Boolean, messageContext: Object })
+const saving = ref(false)
+const canCollect = computed(() => {
+  const context = props.messageContext
+  if (!context?.messageId || !context.senderId) return false
+  const userId = localStorage.getItem('user_id')
+  return userId && context.senderId !== userId
+})
+async function collect() {
+  if (!canCollect.value || saving.value) return
+  saving.value = true
+  try {
+    if (await collectChatEmoji(props.messageContext, props.sticker.text)) ElMessage.success('已添加到「自定义」的收藏区')
+  } catch (error) {
+    ElMessage.warning(error.detail || error.message || '添加表情失败，请重试')
+  } finally {
+    saving.value = false
+  }
+}
 const colors = { orange: '#ffc06c', slate: '#bdcbe1', cream: '#fff0d1', rose: '#ffbdc3', lilac: '#d5c4ff', mint: '#a8e5d9', coral: '#ff866c' }
 const face = computed(() => props.sticker.face)
 const prop = computed(() => props.sticker.prop)
@@ -175,7 +199,11 @@ const pose = computed(() => {
 </script>
 
 <style scoped>
-.chat-sticker{display:inline-flex;flex-direction:column;align-items:center;gap:3px;color:#343146;text-align:center;font-size:14px;font-weight:700;line-height:1.35;max-width:100%;vertical-align:middle}
+.chat-sticker{position:relative;display:inline-flex;flex-direction:column;align-items:center;gap:3px;color:#343146;text-align:center;font-size:14px;font-weight:700;line-height:1.35;max-width:100%;vertical-align:middle}
+.chat-sticker__collect{display:grid;place-items:center;position:absolute;top:-4px;right:-4px;width:22px;height:22px;padding:0;border:1px solid #cbd5e1;border-radius:50%;background:#fff;color:#345379;box-shadow:0 1px 4px #22365520;cursor:pointer;line-height:1;font-size:16px}
+.chat-sticker__collect:is(:hover,:focus-visible){background:#e0eeff;color:#174b91}
+.chat-sticker__collect:disabled{cursor:wait}
+@media (hover:hover){.chat-sticker:not(:hover,:focus-within) .chat-sticker__collect{opacity:0;pointer-events:none}}
 .chat-sticker svg{display:block;width:108px;max-width:100%;height:auto}
 .chat-sticker.is-small{font-size:11px;font-weight:500;line-height:1.3;overflow-wrap:anywhere;text-wrap:balance}
 .chat-sticker.is-small svg{width:65px}

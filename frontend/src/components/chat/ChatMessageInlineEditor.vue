@@ -14,6 +14,7 @@
       v-else
       ref="inputRef"
       v-model="draftText"
+      chat-emojis
       type="textarea"
       :autosize="{ minRows: 2, maxRows: 8 }"
       maxlength="10000"

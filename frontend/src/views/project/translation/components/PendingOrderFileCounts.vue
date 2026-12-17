@@ -20,16 +20,10 @@
       <el-table :data="results" row-key="id" border max-height="320" size="small">
         <el-table-column v-if="!appendToProject" prop="orderNo" label="子订单号" min-width="165" />
         <el-table-column prop="path" label="相对路径" min-width="220" show-overflow-tooltip />
-        <el-table-column v-if="certificate && !recount" label="文件类型二级" min-width="210">
+        <el-table-column v-if="certificate" label="文件类型二级" min-width="210">
           <template #default="{row}">
-            <CertificateField :model-value="row.certificate" :disabled="disabled" @update:model-value="value=>setCategory(row,value)" />
-          </template>
-        </el-table-column>
-        <el-table-column v-if="recount && certificate && hasBankRows" label="银行流水版本" min-width="190">
-          <template #default="{row}">
-            <BankVariantSelect v-if="bankRows.has(row.id)" :model-value="bankRows.get(row.id).variant"
-              :disabled="disabled" @update:model-value="variant => emit('variant', row, variant)" />
-            <span v-else>—</span>
+            <CertificateField :model-value="row.certificate" :disabled="disabled || (recount && !row.values && !row.classified)"
+              @update:model-value="value=>setCategory(row,value)" />
           </template>
         </el-table-column>
         <el-table-column v-if="results.some(row => row.images)" label="内嵌图片" min-width="250">
@@ -57,8 +51,7 @@
 <script setup>
 import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import CertificateField from '@/components/common/CertificateField.vue'
-import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
-import { certificateSelection } from '@/utils/translationCertificate'
+import { extractedCertificate } from '@/utils/translationCertificate'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import api from '@/api'
 import { uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
@@ -79,10 +72,7 @@ const props = defineProps({
   recount: Boolean,
   disabled: Boolean,
 })
-const emit = defineEmits(['state', 'variant'])
-const bankRows = computed(() => new Map(props.rows.filter(row => row.certificate?.category === '银行流水')
-  .map(row => [row.id, row.certificate])))
-const hasBankRows = computed(() => results.value.some(row => bankRows.value.has(row.id)))
+const emit = defineEmits(['state', 'category'])
 const folderInput = ref(null)
 const sources = shallowRef(localSources(props.localFolderFiles || []))
 const results = ref([])
@@ -102,7 +92,7 @@ function publish(){
 }
 function setCategory(row,value){
   row.certificate=value
-  row.manualCategory=true
+  if(props.recount)return emit('category',row,value)
   publish()
 }
 function updateCount(row,key,value){
@@ -171,8 +161,8 @@ async function start(refresh = props.recount) {
   const { signal } = controller
   const unc = props.plan.sourceKind === 'unc'
   const currentTargets = targets.value
-  const previousTypes=new Map(results.value.filter(row=>row.manualCategory || (refresh && row.certificate))
-    .map(row=>[row.fullPath,row.certificate]))
+  const previousTypes = new Map(props.rows.map(row=>[row.networkFilePath,row.certificate]))
+  for(const row of results.value)previousTypes.set(row.fullPath,row.certificate)
   editing.value=null
   const output = new Map()
   const ready = []
@@ -240,17 +230,20 @@ async function start(refresh = props.recount) {
         const counts = new Map(files.map(file => [unc ? countPathKey(file.name) : file.file_index, file]))
         inputs.forEach((item, index) => {
           const statistics = counts.get(unc ? countPathKey(item.sourcePath) : index)
+          const classification = props.certificate && statistics && props.extractionMode==='full'
+            ? extractedCertificate([statistics],previousTypes.get(item.fullPath)) : null
           const values = folderExtractionValues(statistics, props.extractionMode)
           const available = Object.keys(values).length
           if (available && (!refresh || statistics?.status === 'counted')) {
             const { id, orderNo, path, fullPath } = item
             const complete = available === metrics.value.length
             output.set(id, { id, orderNo, path, fullPath, values,
-              certificate: !props.recount && statistics?.certificate ? certificateSelection(statistics.certificate) : undefined,
+              certificate: props.certificate ? classification || previousTypes.get(fullPath) : undefined,
               images: statistics?.embedded_images,
               status: complete ? 'counted' : 'partial', message: [complete ? '完成' : '部分口径无法统计', statistics?.page_note].filter(Boolean).join('；') })
           } else {
             fail(item, statistics?.message || '没有收到有效统计结果', statistics?.embedded_images)
+            if(classification)Object.assign(output.get(item.id),{certificate:classification,classified:true})
           }
         })
       } catch (exception) {
@@ -270,10 +263,7 @@ async function start(refresh = props.recount) {
     if (!signal.aborted) {
       results.value = currentTargets.map(item => output.get(item.id)).filter(Boolean)
       for(const row of results.value){
-        if(previousTypes.has(row.fullPath)){
-          row.certificate=previousTypes.get(row.fullPath)
-          row.manualCategory=true
-        }
+        if(!row.values && !row.classified && props.certificate)row.certificate=previousTypes.get(row.fullPath)
       }
       processed.value = results.value.length
       busy.value = false

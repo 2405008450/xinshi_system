@@ -47,6 +47,7 @@ function applyCertificate(value, sourceKey) {
   const variant = sourceKey === certificateSource ? certificate.value?.variant : null
   certificateSource = sourceKey
   certificate.value = certificateSelection({ ...value, variant })
+  if(value.documents==null)return
   const next = normalizeWordCountMatrix(props.modelValue)
   next.company.documents = value.documents
   emit('update:modelValue', next)

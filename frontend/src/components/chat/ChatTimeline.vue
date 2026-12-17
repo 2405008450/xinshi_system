@@ -19,8 +19,9 @@
             <ChatMessageInlineEditor v-if="editingMessageId === message.id" :message="message" :saving="editingSaving" :error="editingError" @save="payload => saveEdit(message, payload)" @cancel="cancelEdit" />
             <template v-else>
               <AnnotationCreationCard v-if="message.contentJson?.type==='annotation_creation'" :card="message.contentJson" :chat-message-id="message.id" />
-              <ScreenshotText v-else-if="screenshotIds(message.content).length" chat-stickers :text="message.content" :chat-message-id="message.optimisticStatus ? undefined : message.id" :chat-kind="props.projectType" />
-            <p v-else-if="message.content" class="group-content"><ChatFormattedText :message="message" :user-id="currentUserId" /></p>
+              <ScreenshotText v-else-if="screenshotIds(message.content).length" chat-stickers :text="message.content"
+                :message-context="chatStickerContext(message, props.projectType)" :chat-message-id="message.optimisticStatus ? undefined : message.id" :chat-kind="props.projectType" />
+              <p v-else-if="message.content" class="group-content"><ChatFormattedText :message="message" :user-id="currentUserId" :kind="props.projectType" /></p>
             </template>
             <span v-if="message.editedAt && editingMessageId !== message.id" class="chat-edited-tag" :title="`已编辑于 ${chatMessageTime(message.editedAt)}`">已编辑</span>
             <el-tag v-if="message.topicPath" size="small" effect="plain" class="group-topic-label">{{ message.topicPath }}</el-tag>
@@ -55,6 +56,7 @@ import ChatMediaAttachment from './ChatMediaAttachment.vue'
 import { screenshotPreview } from '@/utils/screenshotReferences'
 import { computed, inject, nextTick, ref } from 'vue'
 import ChatFormattedText from './ChatFormattedText.vue'
+import { chatStickerContext } from '@/utils/chatStickerContext'
 import ChatMessageContextMenu from './ChatMessageContextMenu.vue'
 import AnnotationCreationCard from './AnnotationCreationCard.vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'

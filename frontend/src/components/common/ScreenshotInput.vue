@@ -27,20 +27,20 @@ import { computed,defineAsyncComponent,inject,nextTick,onBeforeUnmount,onMounted
 import { ElAutocomplete, ElInput as BaseInput,formContextKey } from 'element-plus'
 import 'element-plus/es/components/autocomplete/style/css'
 import 'element-plus/es/components/input/style/css'
-import { insertScreenshot, invoiceDragType, screenshotEditorText, screenshotIds, screenshotMarker, screenshotParts, updateScreenshotText } from '@/utils/screenshotReferences'
+import { insertScreenshot, invoiceDragType, screenshotEditorText, screenshotIds, editorSelection, screenshotParts, updateScreenshotText } from '@/utils/screenshotReferences'
 import { registerScreenshotUpload } from '@/utils/screenshotUploads'
 import { clipboardScreenshotFiles } from '@/utils/screenshotFiles'
 import {isEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 defineOptions({inheritAttrs:false})
 const ScreenshotText=defineAsyncComponent(()=>import('./ScreenshotText.vue'))
-const props=defineProps({screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
+const props=defineProps({chatEmojis:Boolean,screenshotToolsPrefix:{type:String,default:''},modelValue:[String,Number],type:{type:String,default:'text'},showScreenshotTools:{type:Boolean,default:true},autocomplete:Boolean,allowScreenshots:Boolean,imagesOnly:Boolean,hideScreenshotTools:Boolean,collapseScreenshotHint:Boolean,allowInvoiceFiles:Boolean,invoiceRequestId:String,invoiceOrderNo:String,uploadHelp:String,screenshotLimit:{type:Number,default:9}})
 const desktopInvoiceDrag=Boolean(window.xinshiDesktop?.prepareInvoiceFile && window.xinshiDesktop?.dragStatementFile)
 const emit=defineEmits(['update:modelValue','input','change','uploading-change','attachment-added'])
 const attrs=useAttrs(),control=ref(),root=ref(),enabled=ref(true),chat=ref(false),uploading=ref(false),error=ref('')
 const ownEditor=computed(()=>attrs['data-screenshot-editor']==='own' && !props.allowScreenshots)
 const parentForm=inject(formContextKey,undefined)
-const ids=computed(()=>screenshotIds(props.modelValue)),editorText=computed(()=>screenshotEditorText(props.modelValue)),readonly=computed(()=>parentForm?.disabled||attrs.disabled!==undefined&&attrs.disabled!==false||attrs.readonly!==undefined&&attrs.readonly!==false)
-const effectiveMax=computed(()=>enabled.value&&ids.value.length&&attrs.maxlength?Math.max(1,Number(attrs.maxlength)-(String(props.modelValue).length-editorText.value.length)):attrs.maxlength)
+const ids=computed(()=>screenshotIds(props.modelValue)),editorText=computed(()=>screenshotEditorText(props.modelValue, props.chatEmojis)),readonly=computed(()=>parentForm?.disabled||attrs.disabled!==undefined&&attrs.disabled!==false||attrs.readonly!==undefined&&attrs.readonly!==false)
+const effectiveMax=computed(()=>enabled.value&&(ids.value.length||props.chatEmojis)&&attrs.maxlength?Math.max(1,Number(attrs.maxlength)-(String(props.modelValue).length-editorText.value.length)):attrs.maxlength)
 let disposed=false
 let pendingFiles = []
 let selection
@@ -48,16 +48,11 @@ onBeforeUnmount(()=>{disposed=true})
 defineExpose(new Proxy({}, {get:(_,key)=>{if(key==='addScreenshots')return add;const value=control.value?.[key];return typeof value==='function'?value.bind(control.value):value},has:(_,key)=>key==='addScreenshots'||key in(control.value||{})}))
 onMounted(()=>{if(root.value){enabled.value=props.allowScreenshots||!root.value.closest('[data-screenshot-editor="own"]');chat.value=!!root.value.closest('.group-composer,.discussion-chat__composer,.chat-composer,.project-chat-panel')}})
 function rememberSelection(event) {
-  const field = event.target
-  let start = field.selectionStart, end = field.selectionEnd
-  if (!Number.isInteger(start) || event.inputType === 'deleteByDrag') { selection = undefined; return }
-  if (start === end && event.inputType === 'deleteContentBackward' && field.value[start - 1] === screenshotMarker) start--
-  if (start === end && event.inputType === 'deleteContentForward' && field.value[end] === screenshotMarker) end++
-  selection = { value: field.value, start, end }
-  const captured = selection
-  queueMicrotask(() => { if (selection === captured) selection = undefined })
+  const captured = selection = editorSelection(event)
+  // 浏览器可能在 beforeinput 和 input 之间执行微任务，保留选区到本轮输入完成。
+  setTimeout(() => { if (selection === captured) selection = undefined }, 0)
 }
-function outputValue(value){return enabled.value ? updateScreenshotText(props.modelValue, value, selection) : value}
+function outputValue(value){return enabled.value ? updateScreenshotText(props.modelValue, value, selection, props.chatEmojis) : value}
 function update(value){emit('update:modelValue',outputValue(value))}
 function inputChanged(value){emit('input',outputValue(value))}
 function remove(id){
@@ -89,7 +84,7 @@ async function add(files) {
     for (const file of pendingFiles) {
       if (disposed) return
       if (ids.value.length >= props.screenshotLimit) throw new Error(limitMessage)
-      if (attrs.maxlength && insertScreenshot(props.modelValue, reservedReference, start, end).length > Number(attrs.maxlength)) {
+      if (attrs.maxlength && insertScreenshot(props.modelValue, reservedReference, start, end, props.chatEmojis).length > Number(attrs.maxlength)) {
         throw new Error('当前字段剩余空间不足，请减少文字或附件')
       }
       const extension = invoiceFileExtension(file)
@@ -99,7 +94,7 @@ async function add(files) {
         : await uploadEditorScreenshot(file, chat.value ? 'chat' : 'business')
       if (disposed || props.modelValue !== currentValue) return
       if (ids.value.length >= props.screenshotLimit) throw new Error(limitMessage)
-      savedValue = insertScreenshot(props.modelValue, attachment.reference, start, end)
+      savedValue = insertScreenshot(props.modelValue, attachment.reference, start, end, props.chatEmojis)
       start++
       end = start
       emit('update:modelValue', savedValue)

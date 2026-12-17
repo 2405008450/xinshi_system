@@ -11,7 +11,7 @@
 import {computed,nextTick,ref,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {applyTextFormat,rebaseTextFormat,formatText,formatRuns,formatColors as c} from '@/utils/chatTextFormat'
-import {screenshotParts,screenshotMarker} from '@/utils/screenshotReferences'
+import {editorParts,screenshotMarker} from '@/utils/screenshotReferences'
 import ChatFormattedInputMirror from './ChatFormattedInputMirror.vue'
 import {chatOverlayZIndex} from '@/utils/chatOverlay'
 const props=defineProps({text:{type:String,default:''},modelValue:Object,input:Object,disabled:Boolean})
@@ -21,7 +21,7 @@ const field=computed(()=>props.input?.textarea||props.input?.$el?.querySelector(
 const tools=[{label:'红字',type:'textColor',color:c.red,style:{color:c.red}},{label:'蓝字',type:'textColor',color:c.blue,style:{color:c.blue}},{label:'浅蓝高亮',type:'highlight',color:c.lightBlue,style:{background:c.lightBlue}},{label:'黄色高亮',type:'highlight',color:c.yellow,style:{background:c.yellow}},{label:'加粗',type:'bold',style:{fontWeight:700}},...[[c.black,'黑'],[c.red,'红'],[c.blue,'蓝']].map(([color,name])=>({label:name+'色下划线',type:'underline',color,style:{textDecoration:'underline',textDecorationColor:color}})),{label:'清除格式',type:'clear'}]
 const formatted=computed(()=>formatText(props.modelValue)===props.text&&formatRuns(props.modelValue).some(r=>r.marks.length))
 watch(()=>props.text,(value,old)=>{if(formatText(props.modelValue)!==value)emit('update:modelValue',rebaseTextFormat(props.modelValue,old,value))},{flush:'sync'})
-function rawOffset(index){let visible=0,raw=0;for(const part of screenshotParts(props.text)){const length=part.token?screenshotMarker.length:part.text.length;if(index<=visible+length)return raw+(part.token?(index===visible?0:part.token.length):index-visible);visible+=length;raw+=(part.token||part.text).length}return raw}
+function rawOffset(index){let visible=0,raw=0;for(const part of editorParts(props.text,true)){const length=part.token?screenshotMarker.length:part.text.length;if(index<=visible+length)return raw+(part.token?(index===visible?0:part.token.length):index-visible);visible+=length;raw+=(part.token||part.text).length}return raw}
 async function apply(tool){const field=props.input?.textarea||props.input?.$el?.querySelector('textarea');if(!field)return
  const start=field.selectionStart,end=field.selectionEnd
  if(start===end){ElMessage.info('请先选中需要设置格式的文字');field.focus();return}

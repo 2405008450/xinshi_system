@@ -32,7 +32,7 @@
       <el-alert v-if="hasDuration" title="本项目可能属于标注项目，请与标注项目部沟通。" type="warning" :closable="false" show-icon />
       <el-collapse v-if="!readOnly && draft && !splitLocked" class="file-counter-collapse">
         <el-collapse-item title="选择文件／UNC 共享路径自动统计" name="files">
-          <DocumentWordCounter :certificate="certificateClient || !!bankDraft || !!currentCertificate" :current-certificate="bankDraft || currentCertificate"
+          <DocumentWordCounter :certificate="certificateClient || !!savedOrder || !!currentCertificate" :current-certificate="certificateDraft || currentCertificate"
             @bank-variant="setBankVariant" @certificate="applyCertificate"
             :key="matrixOwner" :current-matrix="draft" @apply="applyFileCount" />
         </el-collapse-item>
@@ -130,7 +130,7 @@ import ReadonlyField from './ReadonlyField.vue'
 import DocumentWordCounter from './DocumentWordCounter.vue'
 import { getWordCountMatrix, patchWordCountMatrix } from '@/api/wordCountMatrices'
 import { getProjectFilesByProject } from '@/api/projectFiles'
-import { bankVariantChange, certificateSelection } from '@/utils/translationCertificate'
+import { certificateChange, certificateSelection, projectCertificate } from '@/utils/translationCertificate'
 import { notifyOrderCertificateSaved } from '@/utils/orderCertificateSync'
 import { focusFormTarget, scrollFormTarget } from '@/utils/formNavigation'
 import { useFormDraft } from '@/composables/useFormDraft'
@@ -172,8 +172,13 @@ function applyFileCount({dimension,metric,value,documents,values}) {
 }
 
 function applyCertificate(value, sourceKey) {
-  if (!props.certificateClient || !draft.value || props.readOnly) return
-  draft.value.company.documents=value.documents
+  if (!draft.value || props.readOnly) return
+  if (savedOrder.value) {
+    certificateDraft.value = certificateSelection({ ...value, variant: certificateDraft.value?.variant })
+    return
+  }
+  if (!props.certificateClient) return
+  if(value.documents!=null)draft.value.company.documents=value.documents
   emit('certificate',value,sourceKey)
 }
 const emit = defineEmits(['update:modelValue', 'update:translators', 'saved', 'update:pendingDraft','certificate','bank-variant'])
@@ -224,40 +229,36 @@ const {beginDraft,pauseDraft,clearDraft}=useFormDraft({
   },
 })
 const localMode = computed(() => props.local || !props.entityId)
-const bankDraft = ref(null)
-const savedBank = ref(null)
-const variantChange = computed(() => bankDraft.value && bankVariantChange(
-  savedBank.value?.certificate, bankDraft.value.variant, savedBank.value?.projectFileId
+const certificateDraft = ref(null)
+const savedOrder = ref(null)
+const classificationChange = computed(() => savedOrder.value && certificateChange(
+  savedOrder.value.certificate, certificateDraft.value, savedOrder.value.projectFileId, props.entityType === 'project'
 ))
 function setBankVariant(variant) {
-  if (bankDraft.value) bankDraft.value.variant = variant
+  if (certificateDraft.value) certificateDraft.value.variant = variant
   else emit('bank-variant', variant)
 }
-async function loadSavedBank() {
+async function loadSavedOrder() {
   const order = props.bankOrder
   if (!order || props.readOnly) return null
-  if (order.rootId && order.certificate?.category === '银行流水') {
-    return { id: order.id, rootId: order.rootId, certificate: certificateSelection(order.certificate),
+  if (order.rootId) {
+    return { id: order.id, rootId: order.rootId, certificate: certificateSelection(order.certificate || {category:order.certificateCategory}),
       projectFileId: order.id === order.rootId ? order.projectFileId : undefined }
   }
   if (props.entityType === 'suborder') {
-    return order.certificate?.category === '银行流水'
-      ? { id: order.id, rootId: order.parentProjectId, certificate: certificateSelection(order.certificate) } : null
+    return { id: order.id, rootId: order.parentProjectId, certificate: certificateSelection(order.certificate) }
   }
-  if (order.projectFileTypeLevel2 !== '银行流水') return null
   try {
     const [file] = await getProjectFilesByProject(order.id, {skip: 0, limit: 1})
-    if (file?.file_type !== '证件类' || file.file_type_secondary !== '银行流水') return null
-    return { id: order.id, rootId: order.id, projectFileId: file.id,
-      certificate: certificateSelection({ category: file.file_type_secondary, variant: file.bank_variant }) }
+    return { id: order.id, rootId: order.id, projectFileId: file?.id, certificate: projectCertificate(order,file) }
   } catch {
-    ElMessage.warning('未能读取银行流水版本，本次仅可修改工作量')
+    ElMessage.warning('未能读取文件类型二级，本次仅可修改工作量')
     return null
   }
 }
 const hybridMode = computed(() => localMode.value && Boolean(props.entityId))
 const summary = computed(() => formatWordCountMatrix(props.modelValue))
-const hasChanges = computed(() => Boolean(draft.value && original.value && (buildChanges().length || variantChange.value)))
+const hasChanges = computed(() => Boolean(draft.value && original.value && (buildChanges().length || classificationChange.value)))
 const regularMetrics=WORD_COUNT_METRICS.filter(item=>!['minutes','hours'].includes(item.key))
 const timeUnits=ref({})
 const hasDuration=computed(()=>rows.value.some(row=>row.values.minutes!=null||row.values.hours!=null))
@@ -353,10 +354,10 @@ async function loadMatrix() {
       })
     } else {
       const params = props.dispatchId ? { dispatch_id: props.dispatchId } : {}
-      const [response, bank] = await Promise.all([getWordCountMatrix(props.entityType, props.entityId, params), loadSavedBank()])
+      const [response, order] = await Promise.all([getWordCountMatrix(props.entityType, props.entityId, params), loadSavedOrder()])
       if (sequence !== loadSequence || !visible.value || matrixOwner !== (localStorage.getItem('user_id') || '')) return
-      savedBank.value = bank
-      bankDraft.value = bank ? {...bank.certificate} : null
+      savedOrder.value = order
+      certificateDraft.value = certificateSelection(order?.certificate)
       draft.value = normalizeResponse(response)
       publishMatrix(draft.value)
     }
@@ -401,8 +402,8 @@ function suspendDraft() {
   loadSequence += 1
   draft.value = null
   original.value = null
-  bankDraft.value = null
-  savedBank.value = null
+  certificateDraft.value = null
+  savedOrder.value = null
   loading.value = false
 }
 
@@ -541,9 +542,9 @@ async function saveMatrix() {
     return
   }
   const changes = buildChanges()
-  const bank = savedBank.value
-  const bankChange = variantChange.value
-  if (!changes.length && !bankChange) {
+  const order = savedOrder.value
+  const classification = classificationChange.value
+  if (!changes.length && !classification) {
     clearPending()
     visible.value = false
     return
@@ -552,8 +553,10 @@ async function saveMatrix() {
   saving.value = true
   try {
     const params = props.dispatchId ? { dispatch_id: props.dispatchId } : {}
-    const saved = normalizeResponse(await patchWordCountMatrix(props.entityType, props.entityId, { changes, ...bankChange }, params))
-    if (bankChange) notifyOrderCertificateSaved({...bank, certificate:bankChange.certificate})
+    const response = await patchWordCountMatrix(props.entityType, props.entityId, { changes, ...classification }, params)
+    const saved = normalizeResponse(response)
+    if (classification) notifyOrderCertificateSaved({...order, certificate:classification.certificate,
+      projectFileId:response.project_file_id || order.projectFileId})
     emit('update:modelValue', {
       company: saved.company,
       customer: saved.customer,

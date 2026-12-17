@@ -1,9 +1,10 @@
 import { translationFileNameError } from './translationFileName.js'
 import { normalizeWordCountMatrix } from './wordCountMatrix.js'
+import { certificateSelection, certificateTypes, isCertificateClient } from './translationCertificate.js'
 
 export const smallOrderCreateHint = '请按文件逐个填写新增，每次保存一个文件。选择单个文件开始统计后，系统会自动填入空白文件名称。A 提取份数、页数和字数，B 提取份数和页数。每个成功提取的文件计 1 份。支持 Office 和 WPS（.wps、.et、.dps）。首次在带文件扩展名的上级订单下新增时，原文件及其资料保留为 .001，本次新增为 .002。请将上级订单改为不带扩展名的汇总名称。已有下级订单时沿用现有编号。'
 
-export function preservePendingMotherFile(form) {
+export function preservePendingMotherFile(form, recognition) {
   if (form.id || form.pendingFolderImport || String(form.initialSubOrderNamesText || '').trim()) return false
   const name = String(form.sourceFileName || form.projectName || '').trim()
   if (translationFileNameError(name)) return false
@@ -12,6 +13,13 @@ export function preservePendingMotherFile(form) {
   detail.status = form.projectStatus
   detail.networkFilePath = form.originalStoragePath || form.networkFilePath || ''
   detail.wordCountMatrix = normalizeWordCountMatrix(form.wordCountMatrix)
+  const file = form.filePathDraft
+  if (isCertificateClient(form) && file?.file_type === '证件类' && certificateTypes.includes(file.file_type_secondary)) {
+    detail.certificate = certificateSelection({
+      category: file.file_type_secondary, variant: file.bank_variant,
+      review: recognition?.category === file.file_type_secondary && recognition.review,
+    })
+  }
   form.pendingSubOrderDetails = { ...form.pendingSubOrderDetails, '001': detail }
   form.initialSubOrderNamesText = name
   form.pendingOriginalFileSplit = name

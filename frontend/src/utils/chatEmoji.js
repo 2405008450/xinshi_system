@@ -1,3 +1,5 @@
+import { customEmojiPattern } from './chatEmojiTokens.js'
+
 // 正文保留可读、可检索的表情和短句，展示时才替换成插画。
 function sticker(symbol, label, fur, face, prop = face) {
   return { text: symbol + ' ' + label, label, fur, face, prop }
@@ -72,8 +74,20 @@ export const chatEmojiGroups = [
 ]
 
 const stickers = new Map(chatEmojiGroups.flatMap(group => group.items.map(item => [item.text, item])))
-export const chatStickerFor = content => typeof content === 'string' ? stickers.get(content.trim()) : undefined
-const stickerPattern = new RegExp([...stickers.keys()].map(text => text.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')).join('|'), 'gu')
+const customSticker = new RegExp(customEmojiPattern.source)
+const stickerPattern = new RegExp([
+  customSticker.source,
+  ...[...stickers.keys()].map(text => text.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')),
+].join('|'), 'gu')
+
+export function chatStickerFor(content) {
+  if (typeof content !== 'string') return
+  const text = content.trim()
+  const builtin = stickers.get(text)
+  if (builtin) return builtin
+  const match = customSticker.exec(text)
+  if (match && match[0] === text) return { text, customId: match[1], label: '自定义表情' }
+}
 
 // 使用原文的 UTF-16 偏移，与输入框、样式及提及的文字位置一致。
 export function chatStickerMatches(text) {
@@ -81,7 +95,7 @@ export function chatStickerMatches(text) {
   return Array.from(text.matchAll(stickerPattern), match => ({
     start: match.index,
     end: match.index + match[0].length,
-    sticker: stickers.get(match[0]),
+    sticker: chatStickerFor(match[0]),
   }))
 }
 

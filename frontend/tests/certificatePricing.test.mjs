@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {applyCertificateRate,certificateQuote,fillCertificatePrice,newCertificatePrices} from '../src/utils/certificatePricing.js'
+import {applyCertificateRate,certificateQuote,fillCertificatePrice,newCertificatePrices,missingCertificateQuantity,showCertificateField} from '../src/utils/certificatePricing.js'
 import {calculateCustomerPrice} from '../src/utils/translationCustomerFinance.js'
 import {ratePayload} from '../src/utils/customerTranslationRates.js'
 
@@ -52,6 +52,23 @@ for (const languagePair of directions) test(languagePair,()=>{
 })
 
 const bankOrder=(variant)=>({...order(bank), languagePair:directions[0], certificate:{category:bank,variant}})
+
+test('成绩单只有一份、没有我司页数时先带入含税页价，汇总母单不显示文件类型',()=>{
+  const source={...order('成绩单'),clientShortName:'凯琛留学教育',projectName:'成绩单.pdf',languagePair:directions[0],
+    wordCountMatrix:{company:{documents:1},customer:{pages:5}},
+    certificateRates:{directions,items:[{category:'成绩单',metric:'company_pages',unitSize:1,amount:'65'}]}}
+  const [price]=newCertificatePrices(source)
+  assert.equal(price.taxPrices.unitPriceInclTax,65)
+  assert.equal(price.metric,'company_pages')
+  assert.equal(missingCertificateQuantity(source,price),'请补录我司页数')
+  assert.equal(showCertificateField(source),true)
+  const parent={...source,projectName:'申请材料',children:[source]}
+  assert.equal(showCertificateField(parent),false)
+  assert.equal(showCertificateField({...source,certificateApplicable:false}),false)
+  assert.deepEqual(newCertificatePrices(parent),[])
+  source.wordCountMatrix.company.pages=3
+  assert.equal(missingCertificateQuantity(source,price),'')
+})
 
 test('银行流水空版本不得定价，选版后按含税页价重算，清空版本后恢复待选状态',()=>{
   const [price] = newCertificatePrices(bankOrder())

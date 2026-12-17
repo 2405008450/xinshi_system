@@ -3,7 +3,7 @@
 from uuid import UUID
 from typing import Literal
 
-NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical", "sales", "bids", "customer"]
+NoticeModule = Literal["translation", "interpretation", "recruitment", "development", "technical", "sales", "bids", "customer", "finance"]
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -28,11 +28,12 @@ from project_notice_attachment_service import (
     attachment_path, delete_attachment, get_attachment, list_attachments, save_attachment,
 )
 from models import AppUser
-from routers.auth import get_current_user, require_any_permission, require_module_access
+from routers.auth import get_current_user, require_any_permission, require_module_access, require_permission
 
 
 _project_access = require_module_access('projects:read','projects:write')
 _project_write = require_any_permission('projects:write')
+_finance_access = require_permission('projects:read')
 _development_write = require_any_permission('talents:write','translators:write')
 _customer_access = require_module_access('clients:read','clients:write')
 _customer_write = require_any_permission('clients:write')
@@ -40,6 +41,9 @@ _customer_write = require_any_permission('clients:write')
 
 def require_notice_access(module: NoticeModule, request: Request,
                           current_user=Depends(get_current_user), db: Session=Depends(get_db)):
+    if module == 'finance':
+        # 与财务管理入口一致。结构、正文与附件的写操作另经 require_notice_write。
+        return _finance_access(current_user,db)
     if module == 'customer':
         return _customer_access(request,current_user,db)
     if module == 'technical':

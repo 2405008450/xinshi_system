@@ -325,7 +325,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="来源">{{ form.id ? operatorSourceText(form) : '保存后记录当前登录用户' }}</el-descriptions-item>
         </el-descriptions>
-        <el-tabs v-model="clientActiveTab" class="client-editor-tabs">
+        <el-tabs v-model="clientActiveTab" class="client-editor-tabs app-nested-tabs">
         <el-tab-pane label="基本信息" name="basic">
         <AppForm number-scope="client" number-field="client_code" :number-active="dialogVisible && !form.id"
           ref="formRef"
@@ -363,13 +363,18 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="12">
+          <el-col :xs="24" :md="12">
             <el-form-item label="客户状态" prop="client_status">
               <el-select v-model="form.client_status" placeholder="请选择状态" style="width: 100%">
                 <el-option label="合作中" value="active" />
                 <el-option label="已停止" value="inactive" />
                 <el-option label="待合作" value="pending" />
               </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :xs="24" :md="12">
+            <el-form-item label="英文全称" prop="english_name">
+              <el-input v-model="form.english_name" maxlength="255" placeholder="输入客户英文全称（选填）" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -547,6 +552,7 @@
 </template>
 
 <script setup>
+import '@/styles/secondaryTabs.css'
 import { useFilterSession } from '@/composables/useFilterSession'
 
 
@@ -786,6 +792,7 @@ const defaultClientForm = () => ({
   client_code: '',
   client_name: '',
   client_short_name: '',
+  english_name: '',
   client_manager: '',
   contact_names: [],
   contact_people: [],
@@ -1126,6 +1133,7 @@ const handleEdit = async (row, subClientId) => {
     client_code: row.client_code || '',
     client_name: row.client_name || '',
     client_short_name: row.client_short_name || '',
+    english_name: row.english_name || '',
     client_manager: row.client_manager || '',
     contact_people: row.contact_people || [],
     contact_names: row.contact_names?.length ? [...row.contact_names] : row.client_manager ? [row.client_manager] : [],

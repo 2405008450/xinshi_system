@@ -1454,7 +1454,8 @@
 ### 通用编辑截图（2026-10-22 经用户确认建表）
 
 - `editor_screenshot_blob`：`sha256 varchar(64)` 主键，`content bytea` 压缩图片（延迟加载），`content_type varchar(40)`、`byte_size integer`。相同图片内容去重，单图压缩后不超过2MB。
-- `editor_screenshot`：`id uuid` 主键，`blob_sha256 varchar(64)` 可空外键，`uploaded_by uuid` 人员外键，`created_at timestamptz`，`retention_kind varchar(16)`（business/chat），`expires_at timestamptz` 可空。业务图片永久；聊天截图30天后清除内容引用、保留过期占位。业务表中的原文字字段保存 `![截图](screenshot://UUID#签名)` 引用（签名阻止旧接口伪造图片引用；认证签名密钥轮换时须一并规划图片引用兼容），原历史文字不转换。
+- `editor_screenshot`：`id uuid` 主键，`blob_sha256 varchar(64)` 可空外键，`uploaded_by uuid` 人员外键，`created_at timestamptz`，`retention_kind varchar(16)`（business/chat/emoji_upload/emoji_saved/emoji_archived），`expires_at timestamptz` 可空。业务图片永久；聊天截图30天后清除内容引用、保留过期占位。业务表中的原文字字段保存 `![截图](screenshot://UUID#签名)` 引用（签名阻止旧接口伪造图片引用；认证签名密钥轮换时须一并规划图片引用兼容），原历史文字不转换。
+- 自定义表情按 `uploaded_by` 隔离，每个账号最多上传 3 张（`emoji_upload`），另可收藏他人发来的 3 张（`emoji_saved`）。两类每张均限 10 KB（10240 字节），支持 PNG、JPEG、GIF 和 WebP 原图。内置表情收藏使用 `text/plain` 保存原文。图片按内容去重，每份收藏使用独立 UUID。消息中的 `[表情#编号]` 以 UUID 字节的无填充 Base64URL 编码作为编号。读取或收藏消息图片时校验会话权限、未撤回的消息正文和发送人。移除已发送图片后保留 `emoji_archived` 引用供历史消息显示，不占名额。移除未发送图片时删除引用，无引用的字节由公共清理任务回收。表情不接受截图签名或授权。
 - `editor_screenshot_grant`：`id uuid` 主键，`user_id uuid` 人员外键，`image_ids json`，`expires_at timestamptz`。只有已通过业务接口授权且实际返回的图片才能获得10分钟读取授权；授权与账号绑定，过期清理。聊天图片下载额外按原消息参与权限和消息时间验证。
 - 将聊天截图保存到业务记录后，该引用提升为长期保存；聊天内仍按消息创建时间限制30天。清理图片字节不删除文字、业务资料及非图片文件。现有云端文件附件不在此建表迁移中删除。
 - 可重复迁移：`tools/apply_editor_screenshots_migration.py`；服务启动不创建或迁移表。
@@ -3803,3 +3804,10 @@ client_name_mode 支持 full/short/hidden，默认full；hidden_columns 兼容�
 
 ### finance_payment_screenshot（四类项目共用的付款截图）
 id UUID 主键，account 收款账户代码，draft_key 在编时等于账户代码且唯一，确认后为空。content 长期业务截图引用与备注，results 按截图 UUID 保存 PaddleOCR 文本，revision 防止覆盖其他人的编辑。created_by、created_at 为创建人 UUID 和创建时间，confirmed_by、confirmed_name、confirmed_at 为确认人 UUID、姓名快照和确认时间。时间为带时区时间，接口按 UTC+8。按 account、confirmed_at 索引查询历史。
+
+### 2026-12-17 财务须知
+
+- 笔译、口译、标注、招聘在财务管理中共用一套栏目。接口 `/project-notices/finance/*` 要求 `projects:read`，维护栏目、正文和附件还需 `projects:write`。
+- `finance_notice_section` 的 `id UUID` 为主键，`module VARCHAR(20)` 固定为 `finance`，`section_key VARCHAR(80)` 唯一。`title VARCHAR(100)` 为栏目名称，`parent_id UUID` 通过同模块自关联外键限制父级，`sort_order INTEGER` 为同级顺序。按模块、父级和顺序建立索引。`has_content BOOLEAN`、`is_active BOOLEAN` 表示是否有正文、是否启用。`content_json JSONB` 保存正文，`search_text TEXT` 用于检索。`updated_by UUID` 关联用户，`updated_at TIMESTAMPTZ` 和 `structure_updated_at TIMESTAMPTZ` 分别记录正文与结构变更时间。
+- `finance_notice_attachment` 的 `id UUID` 为主键，`section_id UUID` 为带索引的栏目外键。`original_name VARCHAR(255)`、`storage_name VARCHAR(80)`、`content_type VARCHAR(255)`、`file_size INTEGER` 分别记录原文件名、唯一存储名、文件类型及字节数。单件须大于零且不超过 20 MiB。`uploaded_by UUID` 关联用户，`uploaded_at TIMESTAMPTZ` 记录上传时间。附件存入须知目录下的独立 `finance` 子目录。
+- `tools/apply_finance_notices_migration.py` 只检查和创建以上两张表，支持重复执行。接口按 UTC+8 返回时间，启动时不执行迁移。

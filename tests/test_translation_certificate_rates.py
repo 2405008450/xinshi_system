@@ -163,6 +163,31 @@ def save_empty_prices(db, user, root, leaf, *subtypes):
     ))['item']
 
 
+def test_transcript_price_precedes_page_quantity(environment):
+    db, (user, _, _) = environment
+    _, root, leaf = priced_context(db, user, '翻译')
+    db.get(TranslationOrderInheritance, leaf.id).overrides = {'certificate': {'category': '成绩单'}}
+    db.query(WordCountMetric).filter_by(sub_order_id=leaf.id, dimension='company').filter(
+        WordCountMetric.metric_type != 'documents').delete()
+    db.add(WordCountMetric(id=uuid4(), project_id=root.id, dimension='company', metric_type='pages', count_value=2))
+    db.add(WordCountMetric(id=uuid4(), sub_order_id=leaf.id, dimension='customer', metric_type='pages', count_value=5))
+    db.commit()
+    db.expire_all()
+    def read_child():
+        return finance.read(db, root.id)['item']['children'][0]['children'][0]
+    child = read_child()
+    price, = child['prices']
+    assert price['certificate_auto'] and price['metric'] == 'company_pages'
+    assert price['tax_prices'] == {'unit_price_incl_tax': '65'}
+    assert price['quantity'] is None and price['total'] is None
+    assert child['incomplete'] and not child['totals_incl_tax']
+    assert not rates.order_rates(db, leaf)
+    db.add(WordCountMetric(id=uuid4(), sub_order_id=leaf.id, dimension='company', metric_type='pages', count_value=3))
+    db.commit()
+    db.expire_all()
+    assert read_child()['totals_incl_tax'] == {'CNY':'195.00'}
+
+
 def test_finance_auto_prices_and_empty_table_patch_include_stamp_and_tax(environment):
     from customer_statements import build_statement
     db, (user, _, _) = environment

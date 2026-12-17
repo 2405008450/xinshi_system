@@ -3,10 +3,12 @@ import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { chatStickerMatches } from './chatEmoji.js'
 
-function stickerWidget(position, sticker, ChatSticker) {
+function stickerWidget(position, sticker, ChatSticker, getMessageContext) {
   return Decoration.widget(position, () => {
     const wrapper = document.createElement('span')
-    render(h(ChatSticker, { sticker, small: true }), wrapper)
+    // 同一贴图在消息确认或更新时可复用 DOM，渲染时始终读取最新消息身份。
+    const Sticker = () => h(ChatSticker, { sticker, small: true, messageContext: getMessageContext() })
+    render(h(Sticker), wrapper)
     return wrapper
   }, {
     key: sticker.text,
@@ -16,7 +18,7 @@ function stickerWidget(position, sticker, ChatSticker) {
 }
 
 // 只装饰只读视图，保留原始正文、格式和复制时使用的文档内容。
-export function createChatStickerPlugin(ChatSticker) {
+export function createChatStickerPlugin(ChatSticker, getMessageContext = () => undefined) {
   function decorations({ doc }) {
     const result = []
     doc.descendants((node, pos) => {
@@ -25,7 +27,7 @@ export function createChatStickerPlugin(ChatSticker) {
       const text = node.textBetween(0, node.content.size, '', '\uFFFC')
       for (const { start, end, sticker } of chatStickerMatches(text)) {
         const from = pos + 1 + start
-        result.push(stickerWidget(from, sticker, ChatSticker))
+        result.push(stickerWidget(from, sticker, ChatSticker, getMessageContext))
         result.push(Decoration.inline(from, pos + 1 + end, { style: 'display: none' }))
       }
       return false

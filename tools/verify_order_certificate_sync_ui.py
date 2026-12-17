@@ -59,7 +59,7 @@ def verify(browser, *, failure_only=False):
         for variant, amount in [('柜台打印版', '35'), ('下载版', '25')]])
 
     def finance_order(child, index):
-        cert = child['certificate']
+        cert = {'category':'成绩单','review':False} if failure_case and child['id']==FIRST else child['certificate']
         prices = []
         if not legacy and cert and cert['category'] == '银行流水':
             amount = next((r['amount'] for r in rates['items'] if r['variant'] == cert.get('variant')), None)
@@ -110,9 +110,14 @@ def verify(browser, *, failure_only=False):
                         certificate_rates_by_client={} if legacy else {'demo': rates})
             if failure_case:
                 finance_reads.append('page')
-                parent.update(page_index=0, pricing_mode='metric', prices=[])
+                parent.update(page_index=0, pricing_mode='metric', prices=[], price_aggregate=True)
                 healthy = dict(parent, id='other', root_id='other', page_index=3, order_no='TP-DEMO-02',
-                               children=[], certificate_category='发票', project_file_id='demo-file')
+                               children=[], sub_order_count=0, price_aggregate=False, project_name='发票.pdf',
+                               certificate_category='发票', project_file_id='demo-file')
+                nodes[0].update(word_count_matrix={'company':{'documents':1}}, prices=[dict(
+                    certificate_auto=True, language_pair='中-英', project_subtype='翻译',
+                    metric='company_pages', unit_size=1, amount='65', currency='CNY',
+                    tax_prices={'unit_price_incl_tax':'65'})])
                 data.update(items=[parent, healthy], total=2)
         elif path == '/api/translation-customer-finance/project/' + ROOT:
             assert legacy
@@ -150,7 +155,7 @@ def verify(browser, *, failure_only=False):
             errors.append((req.method, path))
         return route.fulfill(json=data)
 
-    context = browser.new_context(viewport={'width': 1900, 'height': 1200}, service_workers='block')
+    context = browser.new_context(viewport={'width': 2480, 'height': 1200}, service_workers='block')
     context.route(MOCK_REQUESTS, respond)
     context.add_init_script("""
         localStorage.setItem('user_id','cert-sync-demo')
@@ -185,6 +190,8 @@ def verify(browser, *, failure_only=False):
         previous = children[0]['certificate']
         before = len(writes)
         select_box = fields.first.locator('.el-select').first
+        if fields is finance:
+            select_box.evaluate("(node) => node.scrollIntoView({block:'center',inline:'center'})")
         if value:
             select_box.click()
             fields.page.get_by_role('option', name=value, exact=True).click()
@@ -208,15 +215,17 @@ def verify(browser, *, failure_only=False):
     try:
         page.goto(BASE + ROUTE + '?finance', timeout=60000)
         failed = page.locator('#finance .price-certificate .certificate-read-state')
-        expect(failed).to_have_count(3)
+        expect(failed).to_have_count(2)
         expect(failed.first).to_contain_text('分类读取失败')
         expect(finance).to_have_count(1)
         expect(finance.first).to_contain_text('发票')
         expect(page.locator('#finance')).not_to_contain_text('服务暂时异常')
         failed.last.get_by_role('button',name='重试').click()
         expect(failed).to_have_count(0)
-        expect(finance).to_have_count(4)
-        for index, expected in enumerate(['成绩单','身份证','毕业证/学位证','发票']):
+        expect(finance).to_have_count(3)
+        expect(page.locator('#finance')).to_contain_text('自动匹配 · 含税 65 元/页')
+        expect(page.locator('#finance')).to_contain_text('请补录我司页数，暂不计算总价')
+        for index, expected in enumerate(['成绩单','毕业证/学位证','发票']):
             expect(finance.nth(index)).to_contain_text(expected)
         assert finance_reads==['page','detail','detail'] and not writes, (finance_reads,writes)
         if failure_only:

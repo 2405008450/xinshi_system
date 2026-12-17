@@ -1,6 +1,6 @@
 <template>
   <div class="finance-sheet-cell" :class="{'is-saving':state.saving,'has-error':cellError}" :title="state.error||''">
-    <div v-if="field==='unitPrice' && isCertificateClient(row)" class="price-certificate">
+    <div v-if="field==='unitPrice' && showCertificateField(row)" class="price-certificate">
       <span>文件类型二级</span>
       <OrderCertificateField :row="row" :disabled="!billingEditable || state.saving" @retry="emit('retry-certificate', $event)" />
     </div>
@@ -20,6 +20,7 @@
         <div v-for="(price,index) in draft.prices" :key="index" class="sheet-price">
           <div class="sheet-price-heading"><small v-if="new Set(draft.prices.map(item=>item.languagePair).filter(Boolean)).size>1">{{certificateDirection(price.languagePair,isCertificateClient(row))||'请选择方向'}}</small><button type="button" :aria-label="`减少单价 ${index+1}`" title="移除此单价" @click="removePrice(index)">－</button></div>
           <small v-if="price.certificateAuto">{{price.amount == null ? '请选择流水版本' : '自动匹配 · 含税 '+price.amount+' 元/'+certificateUnit(price)}}</small>
+          <small v-if="showCertificateField(row) && price.amount != null && missingCertificateQuantity(row,price)" class="missing-certificate-quantity">{{ missingCertificateQuantity(row,price) }}，暂不计算总价</small>
           <small v-if="price.referenceId">来自{{price.referenceScope === 'sub_client' ? '子客户参考价' : '客户参考价'}} <button type="button" @click="useManualPrice(price,$event)">改用人工单价</button></small>
           <label class="sheet-settings-field"><span>项目子类型</span><el-select v-model="price.projectSubtype" clearable :disabled="readonly" aria-label="单价项目子类型" @change="priceChanged(price)"><el-option v-for="kind in (row.projectSubtypes?.length?row.projectSubtypes:TRANSLATION_SERVICE_CONTENT_OPTIONS)" :key="kind" :label="kind" :value="kind"/></el-select></label>
           <div class="sheet-price-tax-fields">
@@ -92,7 +93,7 @@ const notesBusy=ref(false)
 import {ElMessageBox} from 'element-plus'
 import {requestPricingModeSwitch} from '@/utils/pricingModeSwitch'
 import {aggregatesOrderPrices,isSplitSummary,pricingAmounts} from '@/utils/financePageSplit'
-import {fillCertificatePrice, certificateUnit} from '@/utils/certificatePricing'
+import {fillCertificatePrice, certificateUnit, missingCertificateQuantity, showCertificateField} from '@/utils/certificatePricing'
 import OrderCertificateField from './OrderCertificateField.vue'
 import { certificateDirection, isCertificateClient } from '@/utils/translationCertificate'
 import LanguagePairSelect from '@/components/LanguagePairSelect.vue'
@@ -208,6 +209,7 @@ function removePrice(index){draft.value.prices.splice(index,1);commit('prices')}
 .aggregate-price-details{max-height:min(440px,calc(100vh - 160px));overflow-y:auto;overscroll-behavior:contain}
 .sheet-disclosure>summary{font-size:12px;cursor:pointer}.sheet-disclosure[open]>summary{margin-bottom:4px}
 .price-certificate{margin-bottom:8px;font-size:12px}
+.sheet-price .missing-certificate-quantity{color:var(--el-color-danger)}
 .price-certificate :deep(.certificate-field){min-width:0}
 .sheet-notes{display:grid;gap:8px}.sheet-notes summary{cursor:pointer}.sheet-notes details[open]>summary{margin-bottom:4px}.finance-sheet-cell{min-width:0}.finance-sheet-cell input,.finance-sheet-cell select,.finance-sheet-cell textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid transparent;border-radius:3px;background:#fff;color:var(--el-text-color-regular);font:inherit;padding:3px;outline:none;line-height:1.45}.finance-sheet-cell select{font-size:12px;padding:3px 0}.finance-sheet-cell input:hover,.finance-sheet-cell select:hover,.finance-sheet-cell textarea:hover{border-color:var(--el-border-color)}.finance-sheet-cell input:focus,.finance-sheet-cell select:focus,.finance-sheet-cell textarea:focus{border-color:var(--el-color-primary)}.finance-sheet-cell input::-webkit-inner-spin-button{appearance:none}.finance-sheet-cell textarea{resize:vertical;min-height:28px}.finance-sheet-cell small{display:block;font-size:11px;color:var(--el-text-color-secondary);overflow-wrap:anywhere}.sheet-price-heading{display:flex;align-items:center;gap:2px}.sheet-price-heading small{flex:1;min-width:0}.sheet-price-heading button{color:var(--el-color-danger);font-weight:700}.finance-sheet-cell :deep(.readonly-field){font-size:12px;min-width:0;padding:3px}.finance-sheet-cell :deep(.el-input__wrapper){padding:0 4px}.finance-sheet-cell :deep(.el-input__inner){font-size:12px}.finance-sheet-cell :deep(.readonly-field__icon){font-size:10px}.sheet-price+ .sheet-price{border-top:1px solid var(--el-border-color-lighter);margin-top:5px;padding-top:5px}.sheet-price label{display:flex;align-items:center;gap:2px;font-size:11px;white-space:nowrap}.sheet-price label input{flex:1;text-align:right}.finance-sheet-cell button{border:0;background:transparent;color:var(--el-color-primary);padding:2px 0;font:inherit;font-size:11px;cursor:pointer}.sheet-price-config{display:grid;gap:14px}.sheet-settings-heading{display:flex;align-items:center;justify-content:space-between}.sheet-settings-field{display:grid;gap:6px;font-size:13px}.sheet-settings-field .el-select{width:100%}.sheet-settings-help{color:var(--el-text-color-secondary);font-size:12px}.sheet-calculated{background:#f1f5f9;white-space:pre-wrap}.finance-sheet-cell .sheet-save-error{color:var(--el-color-danger)}.has-error{outline:1px solid var(--el-color-danger)}
 </style>

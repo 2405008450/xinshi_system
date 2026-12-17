@@ -1,7 +1,9 @@
 <template>
   <span ref="root" @copy="copySelectedImage" @click.capture="preparePreview" class="screenshot-text" :class="{ 'screenshot-text--with-images': ids.length }">
     <template v-for="(part, position) in parts" :key="position">
-      <span v-if="!part.id && showText && (!ids.length || part.text.trim())" class="screenshot-plain"><ChatTalentText :chat-stickers="chatStickers" :text="ids.length ? part.text.replace(/^\n|\n$/g, '') : part.text" /></span>
+      <span v-if="!part.id && showText && (!ids.length || part.text.trim())" class="screenshot-plain">
+        <ChatTalentText :chat-stickers="chatStickers" :message-context="messageContext" :text="ids.length ? part.text.replace(/^\n|\n$/g, '') : part.text" />
+      </span>
       <span v-else-if="part.id" class="screenshot-preview">
         <template v-for="id in [part.id]" :key="id">
         <a v-if="files[id]?.extension" class="screenshot-document" :class="{'invoice-drag-handle':invoiceDrag}" :href="files[id].url"
@@ -36,7 +38,7 @@ import api from '@/api'
 import { invoiceDragType, screenshotIds, screenshotParts } from '@/utils/screenshotReferences'
 import { buildScreenshotCacheKey, screenshotCache } from '@/utils/screenshotCache'
 import { screenshotLoadError } from '@/utils/screenshotLoadError'
-const props = defineProps({ text: { type: String, default: '' }, showText: { type: Boolean, default: true }, removable: Boolean, chatStickers: Boolean, chatMessageId: [String, Number], chatKind: String, invoiceDrag: Boolean, invoiceOrderNo: String })
+const props = defineProps({ text: { type: String, default: '' }, showText: { type: Boolean, default: true }, removable: Boolean, chatStickers: Boolean, messageContext: Object, chatMessageId: [String, Number], chatKind: String, invoiceDrag: Boolean, invoiceOrderNo: String })
 defineEmits(['remove'])
 const parts = computed(() => screenshotParts(props.text))
 const ids = computed(() => screenshotIds(props.text)), files = ref({}), previewUrls = ref({}), errors = ref({})

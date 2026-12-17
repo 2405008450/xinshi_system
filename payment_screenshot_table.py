@@ -2,6 +2,9 @@
 from bisect import bisect_right
 from collections import defaultdict
 from statistics import median
+import re
+
+from receipt_amount import amount as receipt_amount
 
 
 def lines(words):
@@ -150,8 +153,12 @@ def bag_icons(image):
     return sorted(icons,key=lambda icon:icon[1])
 
 
+# 此处只划分词框，正负号、外币和不规范的数字都应随金额一起交给校验，不能丢给户名。
+_MOBILE_AMOUNT_PART = re.compile(
+    r'(?:[\d\W]|人民币元?|CNY|RMB|元|USD|HKD|EUR|美元|港币|欧元|支出|转出|借方|付款)+', re.I)
+
+
 def pingan_mobile(image, words):
-    import re
     from unicodedata import normalize
     icons=bag_icons(image)
     if not icons:
@@ -186,30 +193,196 @@ def pingan_mobile(image, words):
     uncertain=[]
     for i,(x,y,w,h) in enumerate(icons):
         end=min(y+5*h,icons[i+1][1]-.3*h if i+1<len(icons) else image.shape[0])
-        groups=lines([word for word in words if word[0]>=x+w and y-.72*h<(word[1]+word[3])/2<end])
+        # 四列是核对用的规整结果。另保留本笔文字框，避免截去尾号后的附言及时间下方的备注。
+        # 前后两笔之间的空隙只分给一笔，不把下一笔户名带入上一笔原文。
+        limit=icons[i+1][1]-.72*icons[i+1][3] if i+1<len(icons) else image.shape[0]
+        block=[word for word in words if word[0]>=x+w and y-.72*h<(word[1]+word[3])/2<limit]
+        original=[[word[4] for word in group] for group in lines(block)]
+        groups=lines([word for word in block if (word[1]+word[3])/2<end])
         if not groups or (groups[0][0][1]+groups[0][0][3])/2>y+1.15*h:
             rows.append(cells(['位置待确认','','','']))
+            rows[-1][0]['ocr_lines']=original
             continue
         first=groups[0]
         name,amount=join(first),''
-        # 分隔金额与公司名称，允许加号、千分符被 OCR 分成不同文字框。
-        cuts=[j for j in range(1,len(first)) if first[j][0]-first[j-1][2]>.22*h
-              and re.fullmatch(r'[+−-]?¥?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?',join(first[j:]))]
-        cuts=[j for j in cuts if join([first[j-1]]) not in ('+','−','-','¥')]
-        if len(cuts)==1:
-            name,amount=join(first[:cuts[0]]),join(first[cuts[0]:])
+        # 从最右端取完整的金额片段。不能把「¥−」「12,34,」丢掉后再尝试解析剩余的正数。
+        cut=len(first)
+        while cut>1:
+            part=join(first[cut-1:cut])
+            if part=='...' or not _MOBILE_AMOUNT_PART.fullmatch(part):
+                break
+            cut-=1
+        valid_amount=False
+        if cut<len(first) and first[cut][0]-first[cut-1][2]>.22*h:
+            name,amount=join(first[:cut]),join(first[cut:])
+            raw=' '.join(word[4] for word in first[cut:])
+            valid_amount=receipt_amount(raw) is not None and not re.search(r'[+−–—¥$€£-]$',name)
         account=join(groups[1]) if len(groups)>1 else ''
         stamp=join(groups[2]) if len(groups)>2 else ''
+        stamp=re.split('备注|附言',stamp,maxsplit=1)[0]
         tail=re.match(r'^尾号([0-9]{4})(?![0-9])',account)
         if tail:account='尾号'+tail[1]
         stamp=transaction_time(stamp)
         if (not re.fullmatch(r'(?:尾号[0-9]{4}|(?:(?:对方)?账号[:：]?)?[0-9*·•-]{4,40})',account)
-                or not amount or amount.startswith(('−','-')) or not amount.lstrip('+¥').strip('0,.')
-                or not amount.startswith('+') and '收入' not in header
+                or not valid_amount or '支出' in header
+                or '+' not in amount and '收入' not in header
                 or any(code in ''.join(header) for code in ('美元','港币','欧元','USD','HKD','EUR'))):
             uncertain.append(len(rows)+1)
         rows.append(cells([name,account,stamp,amount]))
+        rows[-1][0]['ocr_lines']=original
     return dict(rows=rows,columns=4,layout='pingan_mobile',uncertain=uncertain)
+
+
+_BANK_FIELDS = re.compile(r'交易时间|交易日期|币种|收入|支出|对方账号|对方户名')
+_BANK_EXTRA = (r'交易流水号|银行流水号|流水号|交易序号|账户余额|(?:交易|业务)?摘要|(?:交易)?(?:类型|渠道)|'
+               r'(?:付款方|收款方|转账|汇款|交易|付款|收款|客户|对方)?(?:备注|附言|用途)|'
+               r'(?:付款方|收款方|付款人|收款人|对方|交易|本人|本方)?(?:账户名称|账户名|账户|账号|户名)')
+_WITH_REMARKS = re.compile(_BANK_FIELDS.pattern + '|' + _BANK_EXTRA)
+
+
+def bank_fields(text):
+    """忽略排序图标、标点和单位，保留同一框内所有字段的次序。"""
+    return _BANK_FIELDS.findall(re.sub(r'[^一-鿿]', '', text or ''))
+
+
+def unclear_income_label(text):
+    # 允许宽松定位表头，但合计、余额和外币列不能当作单笔人民币进账。
+    return '收入' in bank_fields(text) and bool(re.search(
+        r'合计|累计|总计|汇总|余额|外币|美元|港币|港元|欧元|日元|英镑|澳元|[€£$]|USD|EUR|HKD|GBP|JPY|AUD',
+        text.replace(' ', ''), re.I))
+
+
+def _bank_header(group):
+    header = []
+    for x, _, right, _, text in group:
+        fields = bank_fields(text)
+        # 同一词框里还可能包含「对方户名 备注」等表头。把附加列还原，
+        # 不影响流水解析层对收支方向和金额表头的严格判断。
+        compact = re.sub(r'[^一-鿿]', '', text)
+        if any(token in compact for token in ('备注','附言','用途','摘要','渠道','类型','账户','账号','户名')):
+            labels = _WITH_REMARKS.findall(compact)
+            if len(labels)>1 or labels==[compact]:
+                fields = labels
+        if not fields:
+            # 保留交易流水号、摘要等额外列，单独识别出的排序图标不占列。
+            if re.search(r'[一-鿿]',text):
+                header.append((x,right,text.strip()))
+            continue
+        # Paddle 可能把「收入 ↑ 支出」读成一个词框。按字段字宽定位分界，
+        # 只拆表头，不强行拆数据行里跨越收支边界的金额。
+        width = (right-x)/sum(map(len, fields))
+        for field in fields:
+            end = x+len(field)*width
+            header.append((x,end,field))
+            x = end
+    return header
+
+
+_PA_LABELS = re.compile(r'交易时间|收入|支出|冲正标志|对方[账帐][号户]户名|操作|' + _BANK_EXTRA)
+
+
+def _pingan_web(group, body):
+    """平安网页版一个交易占两行。按左侧日期和时间划分交易，金额及用途在两行中间。"""
+    header = []
+    for x, _, right, _, text in group:
+        labels = _PA_LABELS.findall(re.sub(r'[^一-鿿]', '', text))
+        if not labels:
+            continue
+        width = (right-x)/sum(map(len, labels))
+        for label in labels:
+            end = x + len(label)*width
+            header.append((x, end, '对方账号/户名' if re.fullmatch(r'对方[账帐][号户]户名',label) else label))
+            x = end
+    labels = [label for _, _, label in header]
+    if labels[:3] != ['交易时间', '收入', '支出'] or '对方账号/户名' not in labels:
+        return None
+    safe = (labels[:6] == ['交易时间','收入','支出','冲正标志','账户余额','对方账号/户名']
+            and len(labels)==len(set(labels)) and not any(unclear_income_label(w[4]) for w in group))
+    cuts = [(a[1]+b[0])/2 for a,b in zip(header, header[1:])]
+    # 时间和对方资料左对齐，收支列右对齐。长户名和用途可能紧挨下一列。
+    party = labels.index('对方账号/户名')
+    columns = [[] for _ in labels]
+    for word in body:
+        x, _, right, _, _ = word
+        index = bisect_right(cuts, (x+right)/2)
+        if x >= header[party][0] - (header[party][1]-header[party][0])*.12:
+            index = max(party, bisect_right(cuts, x))
+        columns[index].append(word)
+    stamps = lines(columns[0])
+    if not stamps:
+        return None
+    groups = []
+    for words in stamps:
+        # 仅将紧邻日期的时分秒并到上一行，缺失日期的残行不能挂到另一笔。
+        value = ''.join(w[4] for w in words).replace('：',':')
+        if (groups and re.fullmatch(r'\d\d:\d\d(?::\d\d)?',value)
+                and not re.search('[:：]',groups[-1][-1][4])
+                and words[0][1]-groups[-1][-1][3] < 1.5*(words[0][3]-words[0][1])):
+            groups[-1].extend(words)
+        else:
+            groups.append(words)
+    bounds = [(max(w[3] for w in a)+min(w[1] for w in b))/2 for a,b in zip(groups,groups[1:])]
+    data = [[stamp]+[[] for _ in labels[1:]] for stamp in groups]
+    uncertain = set()
+    for j, column in enumerate(columns[1:],1):
+        for word in column:
+            x, top, right, bottom, _ = word
+            i = bisect_right(bounds, (top+bottom)/2)
+            data[i][j].append(word)
+            if j in (1,2):
+                # 收支跨界、相邻交易间的数字及错入收入列的支出均不得自动入账。
+                if (x < cuts[1] < right or j==1 and right>cuts[1]
+                        or abs((top+bottom)/2 - (groups[i][0][1]+groups[i][-1][3])/2)>bottom-top):
+                    uncertain.add(i+2)
+    rows = [[dict(text=label,colspan=1,rowspan=1) for label in labels]]
+    for i, cols in enumerate(data,2):
+        row = [cell(col) for col in cols]
+        if not safe or len(lines(cols[1]))>1 or len(lines(cols[2]))>1:
+            uncertain.add(i)
+        rows.append(row)
+    return dict(rows=rows,columns=len(labels),layout='pingan_web',uncertain=sorted(uncertain))
+
+
+def bank_transaction_columns(words):
+    """广发的支出列可能整列为空。按表头位置切列，不能按行间空隙把收支合并。"""
+    groups = lines(words)
+    for i, group in enumerate(groups):
+        header = _bank_header(group)
+        labels = [name for _,_,name in header]
+        if '交易时间' not in labels or '收入' not in labels:
+            continue
+        if len(groups)<=i+1:
+            return None
+        web = _pingan_web(group,[word for row in groups[i+1:] for word in row])
+        if web:
+            return web
+        cuts = [(left[1]+right[0])/2 for left,right in zip(header,header[1:])]
+        income = labels.index('收入')
+        start,end,_ = header[income]
+        ambiguous = (labels.count('收入')!=1 or labels.count('支出')>1
+                     or labels.count('币种')>1 or any(unclear_income_label(word[4]) for word in group))
+        limits = []
+        for j,cut in enumerate(cuts):
+            if {labels[j],labels[j+1]}=={'收入','支出'}:
+                tolerance = .10*min(b-a for a,b,_ in header[j:j+2])
+                limits.append((cut,tolerance))
+        rows = [[dict(text=name,colspan=1,rowspan=1) for name in labels]]
+        uncertain = []
+        for group in groups[i+1:]:
+            cols = [[] for _ in labels]
+            for word in group:
+                x,right=word[0],word[2]
+                middle = (x+right)/2
+                index = bisect_right(cuts,middle)
+                cols[index].append(word)
+                # 收支边界上的金额不能判定方向。若支出表头漏识，只有
+                # 金额中心明确对齐收入表头时才允许进入自动核对。
+                if ambiguous or any(x+tol<cut<right-tol or abs(middle-cut)<=tol for cut,tol in limits) or (
+                        index==income and '支出' not in labels and not start<=middle<=end):
+                    uncertain.append(len(rows)+1)
+            rows.append([cell(col) for col in cols])
+        return dict(rows=rows,columns=len(labels),layout='bank_columns',uncertain=sorted(set(uncertain)))
+    return None
 
 
 def restore(image, progress=lambda phase: None, *, mobile=False):
@@ -240,7 +413,7 @@ def restore(image, progress=lambda phase: None, *, mobile=False):
     if mobile:
         result=pingan_mobile(pixels,words)
         if result:return result
-    return grid(pixels,words) or borderless(words)
+    return bank_transaction_columns(words) or grid(pixels,words) or borderless(words)
 
 
 if __name__=='__main__':

@@ -67,9 +67,12 @@ def confirm(db, project, payload, actor):
     if not can_manage_hr(db,actor):
         raise HTTPException(403,'仅行政部人员可确认付款')
     current=read(db,project)
+    if (current['confirmation'].get('incoming_matched') if payload.payment_id is None else
+        any(p.get('incoming_matched') and str(p.get('id'))==str(payload.payment_id) for p in current['payments'])):
+        raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
     if payload.version!=current['version']:
         raise HTTPException(409,'付款情况已变化，请重新打开后确认')
-    state=current['confirmation']
+    state={key:value for key,value in current['confirmation'].items() if key!='incoming_reviews'}
     if payload.payment_id is None:
         if not state['is_paid'] or state['payment_option']!='full' or state['full_payment_amount'] is None:
             raise HTTPException(422,'请先保存已付全款金额，再确认')
@@ -135,7 +138,9 @@ def read(db, project):
         values = registration(linked,{'payments':values})['payments']
     version = hashlib.sha256(json.dumps([str(finance.id) if finance else None,values,confirmation,
         [(str(row.confirmed_by),str(row.confirmed_at),str(row.updated_at)) for row in rows]],sort_keys=True).encode()).hexdigest()
-    return dict(project_id=project.id,order_no=project.order_no,project_name=project.source_file_name or project.project_name,version=version,payments=values,confirmation=confirmation)
+    from icbc_payment_reviews import with_project_reviews
+    return with_project_reviews(db, project.id, dict(project_id=project.id,order_no=project.order_no,
+        project_name=project.source_file_name or project.project_name,version=version,payments=values,confirmation=confirmation))
 
 
 def _sync_confirmation(db,project,payments,actor_id,confirmation=None,cleared_payments=None,detail_proofs=None,payment_details_before=None,payment_details_after=None,detail_matches=None):

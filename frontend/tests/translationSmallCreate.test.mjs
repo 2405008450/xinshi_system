@@ -2,6 +2,28 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { preservePendingMotherFile } from '../src/utils/translationSmallCreate.js'
 import { pendingChildRows } from '../src/utils/translationChildSubmission.js'
+import { isFolderSummaryOrder } from '../src/utils/translationFileCounts.js'
+
+test('凯琛新增子单时 .001 保留原文件分类、复核标记和银行流水选版，汇总母单不再显示分类', () => {
+  const form = {clientShortName:'凯琛留学教育', sourceFileName:'文件.pdf', fileTypeSecondary:'普通文本',
+    filePathDraft:{file_type:'证件类', file_type_secondary:'银行流水', bank_variant:'下载版'}}
+  assert.equal(preservePendingMotherFile(form, {category:'银行流水',review:true}), true)
+  const [file] = pendingChildRows(form)
+  assert.deepEqual(file.certificate,{category:'银行流水',review:true,variant:'下载版'})
+  assert.equal(file.fileTypeSecondary,'普通文本')
+  assert.equal(isFolderSummaryOrder(form, true), true)
+  assert.equal(isFolderSummaryOrder(file, true), false)
+})
+
+test('仅无扩展名的有下级汇总行和真实目录隐藏二级类型，独立文件及多语向源文件保留', () => {
+  for(const children of [{children:[{}]}, {subOrders:[{}]}, {wordCountMatrixSource:'suborder_aggregate'},
+    {childCount:2}, {subOrderCount:1}, {wordCountSubOrderCount:2}]) {
+    assert.equal(isFolderSummaryOrder({projectName:'1. 原文',...children}), true)
+    assert.equal(isFolderSummaryOrder({projectName:'1. 原文',sourceFileName:'成绩单.PDF',...children}), false)
+  }
+  assert.equal(isFolderSummaryOrder({projectName:'1. 原文'}), false)
+  assert.equal(isFolderSummaryOrder({folderInfo:{},subProjectName:'文件夹'}), true)
+})
 
 test('草稿原文件为001，新增文件为002，原资料和统计独立保留', () => {
   const form = {sourceFileName:'原文件.wps',projectName:'原文件.wps',orderNo:'TP-TEST',languagePair:'中文→英语',projectStatus:'confirmed',serviceContent:'原服务',wordCountMatrix:{company:{words:100}},originalStoragePath:'D:\\原文件.wps'}

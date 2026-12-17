@@ -1,4 +1,6 @@
-import {certificateType, isChineseEnglish} from './translationCertificate.js'
+import {certificateType, isCertificateClient, isChineseEnglish} from './translationCertificate.js'
+import {isFolderSummaryOrder} from './translationFileCounts.js'
+import {normalizeWordCountMatrix} from './wordCountMatrix.js'
 import {resolveRateQuantity} from './translationQuantityBasis.js'
 import {taxPriceForm} from './taxPrices.js'
 
@@ -9,10 +11,18 @@ export const certificateUnit = rule => ({
 const directionKey = value => isChineseEnglish(value) ? '中译英' : value
 const directions = order => [...new Set((order.languagePair || '').split(/[；;,，、\n]+/).map(v => v.trim()).filter(Boolean))]
 const subtypeOf = rule => rule.projectSubtype || '翻译'
+const summaryOrder = order => order?.certificateApplicable === false || isFolderSummaryOrder(order, order?.hasChildren || order?.priceAggregate)
+export const showCertificateField = order => isCertificateClient(order) && !summaryOrder(order)
+
+export function missingCertificateQuantity(order, price) {
+  if (!price?.metric || resolveRateQuantity(order?.wordCountMatrix, price.metric).quantity != null) return ''
+  const metric = {company_pages:'页数',company_documents:'份数',company_characters_no_spaces:'字符数（不计空格）'}[price.metric]
+  return metric ? '请补录我司' + metric : ''
+}
 
 export function certificateQuote(order, row) {
   const catalog = order?.certificateRates
-  if (!row || !catalog || (row.currency && row.currency !== 'CNY')
+  if (!row || !catalog || summaryOrder(order) || (row.currency && row.currency !== 'CNY')
     || !catalog.directions.some(pair => directionKey(pair) === directionKey(row.languagePair))) return null
   const category = certificateType(order.certificateCategory || order.certificate?.category)
   const subtypes = order.projectSubtypes || []
@@ -33,8 +43,11 @@ export function certificateQuote(order, row) {
     if (variant) choices = choices.filter(rule => rule.variant === variant)
   }
   if (!choices.length) return null
-  const quantity = resolveRateQuantity(matrix, choices[0].metric).quantity
-  if (quantity == null) return {hint:hint+' · 请先补录我司'+certificateUnit(choices[0])+'数', choices:[]}
+  const missing = missingCertificateQuantity(order, choices[0])
+  if (missing) {
+    hint += ' · ' + missing
+    if (!Object.values(normalizeWordCountMatrix(matrix).company).some(value => value != null)) return {hint, choices:[]}
+  }
   return {hint, choices}
 }
 

@@ -28,6 +28,66 @@ def test_repeatable_migration_and_defaults(catalog):
     assert inspect(db.connection()).get_unique_constraints('business_option')[0]['name']=='uq_business_option_kind_name'
 
 
+def test_luu_bank_choices_work_in_existing_catalog_without_writes(catalog):
+    from finance_account_profiles import PRESET_TYPES
+    db,(actor,*_)=catalog
+    names=('LUU中行','LUU招行')
+    assert all(PRESET_TYPES[name]=='bank' for name in names)
+    query=db.query(options.BusinessOption).filter_by(kind='payment_account')
+    def choices():
+        return [row for row in options.listing('payment_account',False,db,actor)['items'] if row['name'] in names]
+    initial=choices()
+    assert sorted(row['name'] for row in initial)==sorted(names)
+    query.filter(options.BusinessOption.name.in_(names)).delete(synchronize_session=False)
+    db.commit()
+    assert {row['id'] for row in choices()}=={row['id'] for row in initial}
+    assert query.filter(options.BusinessOption.name.in_(names)).count()==0
+    assert not db.new and not db.dirty
+    # 已经添加过的同名选项只展示一次；管理人员停用后不再回填。
+    created=options.create('payment_account',options.Add(name='luu中行'),db,actor)
+    active=choices()
+    assert len(active)==2
+    assert next(row for row in active if row['name']=='LUU中行')['id']==created['id']
+    options.change('payment_account',UUID(created['id']),options.Change(revision=1,active=False),db,actor)
+    assert [row['name'] for row in choices()]==['LUU招行']
+    apply_migration(db.connection())
+    assert [row['name'] for row in choices()]==['LUU招行']
+
+
+@pytest.mark.parametrize('module',['translation','interpretation','annotation','recruitment'])
+def test_luu_accounts_roundtrip_in_price_and_payment(environment,monkeypatch,module):
+    db,(actor,*_)=environment
+    names=['LUU中行','LUU招行']
+    payments=[dict(stage_type=stage,actual_amount='20',payment_method=method,
+                   payment_timing=dict(date='2026-12-17'))
+              for stage,method in zip(['deposit','mid'],names)]
+    registration=dict(confirmation=dict(is_paid=True,payment_option='deposit'),payments=payments)
+    if module=='translation':
+        from tests.test_translation_payments import project
+        from translation_payment_service import PaymentWrite,read
+        from routers.translation_payments import write
+        order=project(db,actor)
+        write(order.id,PaymentWrite(version=read(db,order)['version'],**registration),db,actor)
+        saved=read(db,order)
+    elif module=='interpretation':
+        from tests.test_interpretation_payment_registration import seed
+        import interpretation_customer_finance as finance
+        _,_,_,order,data=seed(environment,monkeypatch)
+        finance.save(db,actor,'project',order.id,finance.FinanceWrite(**data,payment_registration=registration))
+        saved=finance.context(db,'project',order.id)['payload']['payment_registration']
+    else:
+        from tests.test_business_finance_workspace import seed
+        import business_finance as finance
+        monkeypatch.setattr('permission_service.user_has_permission',lambda *_:True)
+        _,annotation,recruitment=seed(db)
+        order=annotation if module=='annotation' else recruitment
+        data=finance.read(module,order.id,db,actor)['payload']
+        data['payment_registration']=registration
+        finance.put(module,order.id,finance.Write.model_validate(data),db,actor)
+        saved=finance.read(module,order.id,db,actor)['payload']['payment_registration']
+    assert [row['payment_method'] for row in saved['payments']]==names
+
+
 def test_shared_persistence_normalization_and_actor(catalog):
     db,(actor,other,*_)=catalog
     first=options.create('payment_account',options.Add(name=' 演示ＡＢＣ '),db,actor)

@@ -85,7 +85,7 @@ test('标注和笔译聊天输入 @ 自动展开用户选择并保留原提醒�
   assert.match(chatPanel, /@compositionstart="handleComposerCompositionStart"/)
   assert.match(chatPanel, /@compositionend="handleComposerCompositionEnd"/)
   assert.match(chatPanel, /handleMentionSelectionChange/)
-  assert.match(chatPanel, /editScreenshotText\(composer\.content, triggerIndex, triggerIndex \+ 1, ''\)/)
+  assert.match(chatPanel, /editScreenshotText\(composer\.content, triggerIndex, triggerIndex \+ 1, '', true\)/)
   assert.match(chatPanel, /@keydown\.esc\.capture\.stop\.prevent="handleMentionEscape"/)
   assert.match(chatPanel, /if \(mentionPopoverVisible\.value\)[\s\S]*event\.preventDefault\(\)/)
   assert.match(chatPanel, /<span class="chat-composer__mention-anchor" aria-hidden="true" \/>/)

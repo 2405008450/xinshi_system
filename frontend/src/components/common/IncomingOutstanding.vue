@@ -10,7 +10,7 @@
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="来单开始日期" end-placeholder="来单结束日期"/>
       <el-button @click="query">查询</el-button><el-button @click="reset">重置</el-button>
     </div>
-    <p>{{clients.length}} 个客户 · {{rows.length}} 个未结清单元 · 待收 {{total(rows)}}。缺少应收金额的单元标为待补，排除 2026 年 9、10 月来单。</p>
+    <p>{{clients.length}} 个客户 · {{rows.length}} 个未结清单元 · 待收 {{total(rows)}}。缺少应收金额的单元标为待补。</p>
     <el-switch v-model="byClient" active-text="按客户汇总"/>
     <el-table :data="list.slice((page-1)*pageSize,page*pageSize)" max-height="480">
       <el-table-column label="客户" prop="clientName" min-width="155"/>

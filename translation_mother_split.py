@@ -78,6 +78,22 @@ def preserve_original(db,root,actor,*,existing_child=None,original_matrix=None):
     snapshot['project_files']=[jsonable_encoder({col.key:getattr(row,col.key,None) for col in row.__table__.columns if col.key not in {'id','translation_project_id','uploaded_by','created_at'}}) for row in db.query(ProjectFile).filter_by(translation_project_id=root.id)]
     snapshot['customer_charge_items']=[jsonable_encoder(TranslationSubOrderChargeItemInput.model_validate(row,from_attributes=True).model_dump(exclude={'id'})) for row in root.customer_charge_items]
     data={key:getattr(root,key,None) for key in TranslationSubOrderCreate.model_fields if hasattr(root,key) and key not in {'sub_order_no','parent_project_id','parent_sub_order_id','folder_info','created_by','customer_charge_items'}}
+    from translation_certificate_rates import CLIENT, legacy_project_category
+    if (root.client_short_name or '').strip() == CLIENT:
+        # 原单分类存在项目文件上，不能把“文本类型”或这次补充文件的分类当作原文件分类。
+        files = snapshot['project_files']
+        file = next((row for row in files if (row.get('file_name') or '').strip().casefold() == name.casefold()), None)
+        if not file and len(files) == 1 and files[0].get('file_name') in (root.order_no, '项目文件', '', None):
+            file = files[0]
+        category = root.file_type_secondary if not files else None
+        if file and file.get('file_type') == '证件类':
+            category = file.get('file_type_secondary')
+        category = legacy_project_category({'出生证明': '出生证', '户口本': '户口簿'}.get(category, category))
+        if category:
+            data['certificate'] = {'category': category}
+            if category == '银行流水':
+                from project_bank_variant import load_variants
+                data['certificate']['variant'] = load_variants(db, [root.id]).get(root.id)
     from translation_simple_requirement_counts import without_additions
     data.update(parent_project_id=root.id,sub_order_no=root.order_no+'.001',sub_project_name=name,status=root.project_status,created_by=actor,word_count_matrix=without_additions(db,root,root.word_count_matrix),customer_charge_items=snapshot['customer_charge_items'])
     child=_create_sub_order_in_transaction(db,TranslationSubOrderCreate(**data))

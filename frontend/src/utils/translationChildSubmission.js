@@ -43,6 +43,19 @@ export function pendingFolderRows(form){
   return rows
 }
 
+// 紧急预告可以跳过汇总。仅带入已识别文件的分类和我司统计，避免提交尚未确认的其它子单资料。
+export function pendingCertificateCounts(form) {
+  const details = {}
+  for (const row of pendingFolderRows(form)) {
+    if (row.folderInfo || !row.certificate?.category) continue
+    const company = row.wordCountMatrix?.company || {}
+    const entry = {certificate: row.certificate}
+    if (Object.values(company).some(value => value != null)) entry.wordCountMatrix = {company}
+    details[row.id] = entry
+  }
+  return details
+}
+
 export function isDirectionOnlySplit(form){
   return !form.pendingFolderImport&&!String(form.initialSubOrderNamesText||'').trim()&&splitLanguagePairs(form.languagePair).length>1
 }

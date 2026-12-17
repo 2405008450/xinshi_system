@@ -122,8 +122,13 @@ def run():
         expect(progress_dialog.get_by_role('table',name='收款截图还原表格')).to_be_visible()
 
         open_demo('review',"""import Page from '/src/components/common/IncomingReview.vue';const rows=ref(ENTRIES);window.refreshDemo=()=>rows.value=JSON.parse(JSON.stringify(ENTRIES));createApp({render:()=>h('main',[h('h2','查账追账 → 进账核对'),h(Page,{entries:rows.value,accounts:ACCOUNTS,keys:['gz_gf'],admin:true,revision:0,onSaved:()=>window.refreshDemo()})])}).use(router).mount('#app');""".replace('ENTRIES',json.dumps(entries,ensure_ascii=False)).replace('ACCOUNTS',json.dumps(accounts,ensure_ascii=False)))
-        page.get_by_role('button',name='人工匹配',exact=True).click();expect(page.get_by_role('button',name='选择',exact=True)).to_be_visible();shot('incoming-match-options',page.locator('main'))
-        page.get_by_role('button',name='选择',exact=True).click();expect(page.get_by_role('button',name='确认登记',exact=True)).to_be_visible();shot('incoming-stage-confirm',page.locator('main'))
+        page.get_by_role('button',name='人工匹配',exact=True).click()
+        # 匹配面板和流水表都有“查询”。在面板内留空回车，按本笔进账查询可用候选。
+        page.get_by_placeholder(re.compile('订单号、结算单号、金额')).press('Enter')
+        expect(page.get_by_role('button',name='选择',exact=True)).to_be_visible();shot('incoming-match-options',page.locator('main'))
+        page.get_by_role('button',name='选择',exact=True).click()
+        page.get_by_placeholder('请说明这笔进账与所选结算单元的对应依据',exact=True).fill('演示核对，已确认付款方、账期和金额一致。')
+        expect(page.get_by_role('button',name='确认登记',exact=True)).to_be_visible();shot('incoming-stage-confirm',page.locator('main'))
         page.get_by_role('button',name='确认登记',exact=True).click();expect(page.get_by_text('确认核对结果',exact=True)).to_be_visible();shot('incoming-confirm-prompt',page.locator('.el-message-box:visible'))
         page.locator('.el-message-box:visible .el-message-box__btns button').first.click()
 

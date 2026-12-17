@@ -1547,6 +1547,7 @@ def _attach_project_client_fields(project: TranslationProject) -> None:
 
 def _attach_project_file_detail_fields(project: TranslationProject) -> None:
     """将唯一项目文件的分类字段挂载到项目响应，供“查看详情”统一展示。"""
+    from translation_certificate_rates import CLIENT as certificate_client, certificate_summary
     project_file = project.project_file[0] if project.project_file else None
     field_mapping = {
         'project_file_name': 'file_name',
@@ -1566,6 +1567,9 @@ def _attach_project_file_detail_fields(project: TranslationProject) -> None:
             response_field,
             getattr(project_file, file_field, None) if project_file else None,
         )
+    if ((project.client_short_name or '').strip() == certificate_client
+            and certificate_summary(project.source_file_name or project.project_name, project.sub_orders)):
+        project.project_file_type_level2 = None
 
 
 def _normalize_project_business_details(

@@ -77,7 +77,7 @@ def test_mail_hierarchy_summary_includes_file_counts(monkeypatch):
     monkeypatch.setattr(service,'policy_recipients',lambda *_:([],[]))
     monkeypatch.setattr(service.SmtpSettings,'from_env',lambda:_settings())
     preview=service.build_preview(object(),'translation',source={'order_no':'TP-261108-991','project_name':'a.pdf','service_content':'翻译','language_pair':'中英','sub_order_hierarchy':summary})
-    assert preview['body'].endswith('四级子订单：1 个，其中文件：1 个')
+    assert preview['body'].endswith('四级子订单：1 个，其中文件：1 个\n\n【登记时自动发送】')
     assert '一级子订单：2 个，其中文件：1 个' in preview['body']
 
 

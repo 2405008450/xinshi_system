@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {pendingChildRows,missingChildStatistics,aggregatePendingStatistics,initialChildDetails,inheritPendingField} from '../src/utils/translationChildSubmission.js'
+import {pendingChildRows,missingChildStatistics,aggregatePendingStatistics,initialChildDetails,inheritPendingField,pendingCertificateCounts} from '../src/utils/translationChildSubmission.js'
+
+test('紧急预告保留目录中已提取的文件类型和我司页数，不带入未确认的其它资料',()=>{
+  const certificate={category:'成绩单',review:true}
+  const company={pages:2,documents:2,words:100}
+  const form={pendingFolderImport:{rootPath:'D:\\材料',entries:[{relativePath:'材料',files:['01.pdf','02.pdf','03.pdf']}]},
+    pendingSubOrderDetails:{'001':{certificate,wordCountMatrix:{company,customer:{pages:5}},remarks:'未确认'},
+      '002':{certificate:{category:'获奖证书',review:true}}}}
+  assert.deepEqual(pendingCertificateCounts(form),{'001':{certificate,wordCountMatrix:{company}},'002':{certificate:{category:'获奖证书',review:true}}})
+})
 
 test('同一文件按方向拆单：各方向独立复制母单所有统计，零值有效',()=>{
   const form={sourceFileName:'原文.docx',languagePair:'中文→英语；中文→法语',wordCountMatrix:{company:{words:100},customer:{pages:0},preliminary:{words:120},translatorEstimate:{hours:1.5}}}

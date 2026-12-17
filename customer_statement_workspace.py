@@ -1060,6 +1060,7 @@ def special_payment_key(month,period_number):
 @router.get('/{client_id}/special-payment/{month}')
 def read_special_payment(client_id:UUID,month:str,period_number:int|None=Query(None,ge=1),
                          db=Depends(get_db),user=Depends(read_access)):
+    from icbc_payment_reviews import with_special_reviews
     key=special_payment_key(month,period_number)
     row=workspace(db,client_id)
     payment=(row.payload.get('special_payments',{}).get(key) if row else None) or {
@@ -1068,6 +1069,7 @@ def read_special_payment(client_id:UUID,month:str,period_number:int|None=Query(N
     from incoming_payments import special_entry,registration
     linked=special_entry(db,client_id,month,period_number)
     if linked:payment={**payment,**registration(linked,payment)}
+    payment=with_special_reviews(db,client_id,key,payment)
     totals={}
     for board in row.payload['boards'] if row else []:
         if board.get('settlement_scope')!='special' or board.get('status')=='void':continue
@@ -1128,7 +1130,8 @@ def save_special_payment(client_id:UUID,month:str,data:SpecialPaymentWrite,perio
     current={'revision':data.revision+1,'confirmation':confirmation,'payments':entries}
     payments[key]=current
     save(db,user,client_id,row,before,payload,'登记特殊结算付款',{'billing_month':month,'period_number':period_number})
-    return current
+    from icbc_payment_reviews import with_special_reviews
+    return with_special_reviews(db,client_id,key,current)
 
 
 @router.get('/period-options/{month}')

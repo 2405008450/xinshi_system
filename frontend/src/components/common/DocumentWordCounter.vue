@@ -85,6 +85,7 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import api from '@/api'
 import {recountFiles,cancelDocumentCount, uploadDocumentCount} from '@/api/documentWordCounts'
 import {workloadTotals} from '@/utils/translationFileCounts'
+import {extractedCertificate} from '@/utils/translationCertificate'
 import {documentCountOptions, extractedDocuments} from '@/utils/folderExtraction'
 import EmbeddedImageReport from './EmbeddedImageReport.vue'
 import DocumentExtractionOptions from './DocumentExtractionOptions.vue'
@@ -103,7 +104,8 @@ const busy=ref(false), cancelling=ref(false), discovering=ref(false), error=ref(
 const currentJobId=ref('')
 // 统计工具仅能把单个文件的分类带到当前订单。多文件合计不替各文件指定同一版本。
 const canSelectBankVariant=computed(()=>props.currentCertificate?.category==='银行流水'
-  && result.value?.status==='completed' && result.value.files?.length===1 && result.value.files[0].status==='counted')
+  && result.value?.status==='completed' && result.value.files?.length===1
+  && ['counted','needs_ocr'].includes(result.value.files[0].status))
 const ocrConfirmed=ref(false)
 const ocrEngineNames=computed(()=>[...new Set((result.value?.files || []).filter(file=>file.ocr_used).map(file=>file.ocr_engine || '本地 OCR'))].join('、'))
 const hasOcr=computed(()=>!pagesOnly.value && result.value?.files?.some(file=>file.ocr_used))
@@ -134,6 +136,20 @@ function replaceWorkload(){
   notice.value='已回填我司工作量，请保存。'
 }
 watch([source,path,files],()=>{hasRun.value=false})
+function fileSourceKey(name){
+  const file=files.value[0]
+  return source.value==='upload'
+    ? JSON.stringify(['upload',file.webkitRelativePath || file.name,file.size,file.lastModified])
+    : JSON.stringify(['unc',path.value,name])
+}
+function fillCertificate(data, sourceKey){
+  if (!props.certificate || pagesOnly.value || data.status!=='completed' || data.files?.length!==1)return
+  const [file]=data.files
+  const classification=extractedCertificate(data.files)
+  if(!classification)return
+  if(file.status==='counted')classification.documents=extractedDocuments(file)
+  emit('certificate',classification,sourceKey)
+}
 async function start(refresh=false){
   if(refresh || folderPicked.value){
     const token=++runToken
@@ -148,6 +164,7 @@ async function start(refresh=false){
       result.value=normalizeCountResult({recount:true,files:filesRead,total:filesRead.length,completed:filesRead.length,
         counted_files:success.length,failed_files:filesRead.length-success.length,status:'completed',
         documents:success.reduce((sum,file)=>sum+extractedDocuments(file),0)})
+      if(filesRead.length===1)fillCertificate(result.value,fileSourceKey(filesRead[0].name))
       notice.value='已重新统计全部 '+filesRead.length+' 个文件，核对后回填工作量。'
     }catch(exc){if(active && token===runToken && !isAbortError(exc))error.value=detail(exc)}
     finally{if(active && token===runToken)busy.value=false}
@@ -169,11 +186,7 @@ async function start(refresh=false){
     if(!active || token!==runToken)return
     if (!hasRun.value && names.length === 1) emit('file-name', names[0].split(/[\\/]/).pop())
     currentJobId.value=response.job_id
-    const file = files.value[0]
-    const sourceKey = source.value === 'upload'
-      ? JSON.stringify(['upload', file.name, file.size, file.lastModified])
-      : JSON.stringify(['unc', path.value, names[0]])
-    await poll(response.job_id, token, sourceKey)
+    await poll(response.job_id, token, fileSourceKey(names[0]))
   }catch(exc){
     if(!active || token!==runToken || isAbortError(exc))return
     error.value=detail(exc);busy.value=false;currentJobId.value=''
@@ -228,8 +241,7 @@ async function poll(id, token, sourceKey){
     if(['completed','failed','cancelled'].includes(data.status)){
       busy.value=false;currentJobId.value=''
       if(data.status==='completed')hasRun.value=true
-      if(props.certificate && data.status==='completed' && data.files?.length===1 && data.files[0].status==='counted' && data.files[0].certificate)
-        emit('certificate',data.files[0].certificate,sourceKey)
+      fillCertificate(data,sourceKey)
       if(data.status==='failed')error.value='任务中断，请重新统计'
       if(data.status==='cancelled')notice.value='已取消本次工作量统计，可重新选择文件或再次开始。'
       return

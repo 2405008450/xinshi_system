@@ -22,7 +22,24 @@
         <p>{{request.snapshot.client_name}} · {{request.snapshot.month}} · {{request.snapshot.sender}} · {{formatBusinessDateTime(request.created_at)}}</p>
         <p v-if="request.snapshot.issuer_mode!=='multiple'">开票主体：{{request.snapshot.subject.title||request.snapshot.subject.name}}；{{request.snapshot.invoice_type}}；{{request.completed_by?'已完成开票':'办理中'}}</p>
         <p v-if="request.snapshot.note">需求说明：{{request.snapshot.note}}</p>
-        <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150"/><el-table-column label="开票主体／票种" min-width="220"><template #default="{row}">{{row.issuer?.subject?.title||row.issuer?.subject?.name||request.snapshot.subject.title||request.snapshot.subject.name}} · {{row.issuer?.invoice_type_label||request.snapshot.invoice_type}}<p v-if="row.issuer?.note">{{row.issuer.note}}</p></template></el-table-column><el-table-column prop="project_name" label="项目名称" min-width="200"/><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180"><template #default="{row}">{{row.buyer?.title||'-'}}</template></el-table-column><el-table-column label="已开发票及附件" min-width="220"><template #default="{row}"><ScreenshotText v-if="request.invoices?.[row.id]?.proofs" :text="request.invoices[row.id].proofs" /><span v-else>尚未登记</span></template></el-table-column></el-table>
+        <el-table :data="request.snapshot.projects" border><el-table-column prop="order_no" label="订单号" min-width="150"/><el-table-column label="开票主体／票种" min-width="220"><template #default="{row}">{{row.issuer?.subject?.title||row.issuer?.subject?.name||request.snapshot.subject.title||request.snapshot.subject.name}} · {{row.issuer?.invoice_type_label||request.snapshot.invoice_type}}<p v-if="row.issuer?.note">{{row.issuer.note}}</p></template></el-table-column><el-table-column prop="project_name" label="项目名称" min-width="200"/><el-table-column label="开票金额" min-width="140"><template #default="{row}">{{money(row.totals)}}</template></el-table-column><el-table-column label="客户抬头" min-width="180">
+          <template #default="{row}">
+            <el-popover v-if="row.buyer?.title" popper-class="invoice-request-buyer" trigger="click" placement="left" :width="760"
+              :title="(row.order_no || row.project_name) + ' · 客户开票信息'"
+              :popper-style="{maxWidth:'calc(100vw - 32px)'}">
+              <template #reference>
+                <el-button link type="primary" class="buyer-title" @click.stop>{{row.buyer.title}}</el-button>
+              </template>
+              <div class="buyer-details">
+                <el-descriptions :column="2" border size="small">
+                  <el-descriptions-item v-for="field in invoicePartyFields" :key="field.key" :label="field.label"
+                    :span="field.key==='remarks'?2:1">{{row.buyer[field.key]||'-'}}</el-descriptions-item>
+                </el-descriptions>
+              </div>
+            </el-popover>
+            <span v-else>未登记抬头</span>
+          </template>
+        </el-table-column><el-table-column label="已开发票及附件" min-width="220"><template #default="{row}"><ScreenshotText v-if="request.invoices?.[row.id]?.proofs" :text="request.invoices[row.id].proofs" /><span v-else>尚未登记</span></template></el-table-column></el-table>
         <AppForm v-if="canProcess&&!request.completed_by" :model="upload" :disabled="busy" label-position="top" data-auto-draft="off">
           <el-form-item label="登记项目发票"><el-select v-model="upload.project_id"><el-option v-for="row in request.snapshot.projects" :key="row.id" :value="row.id" :label="row.order_no+' · '+row.project_name" /></el-select></el-form-item>
           <el-form-item label="发票附件"><ScreenshotInput v-model="upload.proofs" type="textarea" allow-invoice-files :invoice-request-id="request.id" :invoice-order-no="request.snapshot.projects.find(row=>row.id===upload.project_id)?.order_no" @uploading-change="uploading=$event" /></el-form-item>
@@ -45,7 +62,7 @@ import {issuerDraft,issuerPayload,issuersReady} from '@/utils/invoiceIssuerGroup
 import {formatFinanceMoney} from '@/utils/financeAmountDisplay'
 import {computed,reactive,ref,watch,onBeforeUnmount} from 'vue'
 import api from '@/api'
-import {notifyInvoiceParties} from '@/api/invoiceParties'
+import {invoicePartyFields,notifyInvoiceParties} from '@/api/invoiceParties'
 import {getLocalizedErrorMessage} from '@/utils/errorMessages'
 import {createRequestUuid} from '@/utils/idempotency'
 import {formatBusinessDateTime} from '@/utils/dateTime'
@@ -144,4 +161,11 @@ onBeforeUnmount(()=>{sequence++;loadController?.abort()})
 </script>
 <style>.business-invoice-request{display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.business-invoice-request>.el-dialog__header,.business-invoice-request>.el-dialog__footer{flex:none}.business-invoice-request>.el-dialog__body{flex:1;min-height:0;overflow-y:auto}.business-invoice-request>.el-dialog__footer{border-top:1px solid var(--el-border-color);background:var(--el-fill-color-light)}</style>
 
-<style scoped>.invoice-request-number{text-align:right;font-weight:600;margin-bottom:12px;user-select:text}</style>
+<style scoped>
+.buyer-title{white-space:normal;height:auto;text-align:left;line-height:1.5;overflow-wrap:anywhere}
+.buyer-title :deep(span){white-space:normal;min-width:0}
+:global(.invoice-request-buyer:not(.app-window-popover--maximized) > .app-window-popover__body){max-height:min(560px,60vh)}
+.buyer-details{user-select:text;overflow-wrap:anywhere}
+.buyer-details :deep(.el-descriptions__content){white-space:pre-wrap}
+.buyer-details :deep(.el-descriptions__table){table-layout:fixed}
+.invoice-request-number{text-align:right;font-weight:600;margin-bottom:12px;user-select:text}</style>

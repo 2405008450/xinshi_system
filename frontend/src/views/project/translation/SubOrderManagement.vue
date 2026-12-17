@@ -53,7 +53,7 @@
           <ClickableColumnHeader label="子订单号" hint="点击子订单号查看详情" />
         </template>
         <template #default="{ row }">
-          <BusinessDetailPopover :row="row" title="子订单详情" :items="subOrderDetailItems" :status-label="getStatusLabel" :status-type="getStatusType">
+          <BusinessDetailPopover :row="row" title="子订单详情" :items="isSummaryChild(row) ? summaryDetails : subOrderDetailItems" :status-label="getStatusLabel" :status-type="getStatusType">
             <template #reference>
               <el-button type="primary" link class="sub-order-no-link" :title="`${row.subOrderNo}（点击查看详情）`" @click.stop>
                 {{ row.subOrderNo || '-' }}
@@ -92,7 +92,8 @@
       </el-table-column>
       <el-table-column v-if="certificateClient" label="文件类型二级" min-width="208">
         <template #default="{row}">
-          <OrderCertificateField :row="row" :disabled="!canWriteProjects || deleteMode || statisticsGrid?.saving" />
+          <span v-if="isSummaryChild(row)">—</span>
+          <OrderCertificateField v-else :row="row" :disabled="!canWriteProjects || deleteMode || statisticsGrid?.saving" />
         </template>
       </el-table-column>
       <el-table-column label="完整路径" min-width="340"><template #default="{row}"><span class="copyable-order-path">{{ row.networkFilePath || '-' }}</span><el-button v-if="row.networkFilePath" link @click="copyPath(row.networkFilePath)">复制</el-button></template></el-table-column>
@@ -106,7 +107,7 @@
             </div>
             <WordCountMatrixPopover
               v-model="row.wordCountMatrix"
-              :bank-order="canRecount && certificateClient && !deleteMode ? row : null"
+              :bank-order="canRecount && certificateClient && !deleteMode && !isSummaryChild(row) ? row : null"
               entity-type="suborder"
               :entity-id="row.id"
               title="子订单工作量统计"
@@ -169,7 +170,7 @@
       <AppForm number-scope="translation_suborder" number-field="subOrderNo" :number-active="dialogVisible && !subOrderForm.id" :number-parent="subOrderForm.parentSubOrderId || projectId" ref="subOrderFormRef" :model="subOrderForm" :rules="subOrderRules" label-width="130px">
         <el-alert v-if="parentSplitNotice && parentSplitNotice.parentSubOrderId === subOrderForm.id" type="warning" :closable="false" show-icon :title="parentSplitMessage(parentSplitNotice)" />
         <OrderWordCountSource :order="subOrders.find(row => row.id === subOrderForm.id)" />
-        <WordCountMatrixForm v-if="dialogVisible" :certificate-client="certificateClient" v-model:certificate="subOrderForm.certificate" v-model="subOrderForm.wordCountMatrix"
+        <WordCountMatrixForm v-if="dialogVisible" :certificate-client="certificateClient && !isSummaryChild(subOrderForm)" v-model:certificate="subOrderForm.certificate" v-model="subOrderForm.wordCountMatrix"
           :disabled="pageSplitLocked"
           :file-name="subOrderForm.id ? undefined : subOrderForm.subProjectName" @update:file-name="subOrderForm.subProjectName = $event"
           :aggregated="subOrderForm.wordCountMatrixSource === 'suborder_aggregate'" />
@@ -278,6 +279,7 @@ import { formatAssignedTranslators, withCertificateDetails } from '@/utils/trans
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
 import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows, certificateDraft } from '@/utils/orderCertificateSync'
 import { certificateDirection } from '@/utils/translationCertificate'
+import { isFolderSummaryOrder, recountParentNumbers } from '@/utils/translationFileCounts'
 import SubOrderStatisticsGrid from './components/SubOrderStatisticsGrid.vue'
 import SubOrderStructureDialog from './components/SubOrderStructureDialog.vue'
 import { getProjectStatusOptions } from '@/utils/projectStatus'
@@ -361,6 +363,8 @@ const subOrderEditorBodyRef=ref(null)
 const {fieldSearchRef,fieldSearchKeyword,fetchFieldSuggestions,locateDialogField,clearFieldSearch}=useDialogFieldSearch(subOrderEditorBodyRef)
 const subOrderTableRef = ref(null)
 const subOrders = ref([])
+const parentNumbers = computed(() => recountParentNumbers(subOrders.value))
+const isSummaryChild = row => isFolderSummaryOrder(row, parentNumbers.value.has(row.subOrderNo))
 const displayedMatrices = computed(() => {
   const rows = subOrders.value.map(row => ({
     ...row, wordCountMatrix: normalizeWordCountMatrix(row.wordCountMatrix)
@@ -434,9 +438,8 @@ const standardDetails = [
   { label: '审校后QC', key: 'postReviewQcProgress' }, { label: '排版进度', key: 'layoutProgress' }, { label: '整合进度', key: 'consolidationProgress' }, { label: '文件路径', key: 'networkFilePath', span: 2 },
   { label: '备注', key: 'remarks', span: 2 }, { label: '创建时间', key: 'createdAt' }, { label: '更新时间', key: 'updatedAt' }
 ]
-const subOrderDetailItems = computed(() => certificateClient.value ? withCertificateDetails(
-  standardDetails.map(item => item.key === 'fileTypeSecondary' ? {...item, label:'文本类型'} : item)
-) : standardDetails)
+const summaryDetails = standardDetails.map(item => item.key === 'fileTypeSecondary' ? {...item, label:'文本类型'} : item)
+const subOrderDetailItems = computed(() => certificateClient.value ? withCertificateDetails(summaryDetails) : standardDetails)
 const legacyStatusMap = { pending: 'pending_confirmation', in_progress: 'confirmed', completed: 'sent_to_client', terminated: 'cancelled' }
 const normalizeStatus = (status) => legacyStatusMap[status] || status
 const getStatusLabel = (status) => projectStatusOptions.find(item => item.value === normalizeStatus(status))?.label || status || '-'

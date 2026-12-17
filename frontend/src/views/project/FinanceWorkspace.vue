@@ -10,7 +10,9 @@
     <FinanceWorkflowHelp v-model="helpVisible" />
     <BusinessFinanceLedgerDialog v-if="ledgerVisible" v-model="ledgerVisible" @saved="mainTable?.reloadProjects?.()" />
     <RevenueStatisticsDialog v-model="revenueVisible" />
-    <component ref="mainTable" :is="activeComponent" v-if="activeComponent" :key="activeModule">
+    <ProjectNotices v-if="activeModule === 'notices'" module="finance" module-label="财务" route-section=""
+      description="笔译、口译、标注和招聘共用。可按栏目查看和维护计价、结算、开票与收款流程。" />
+    <component ref="mainTable" :is="activeComponent" v-else-if="activeComponent" :key="activeModule">
       <template v-if="activeModule === 'translation'" #project-type-filter>
         <el-form-item label="项目类型">
           <el-select model-value="translation" aria-label="项目类型" style="width: 160px">
@@ -34,6 +36,7 @@ import FinanceWorkflowHelp from '@/components/common/FinanceWorkflowHelp.vue'
 import RevenueStatisticsDialog from '@/components/common/RevenueStatisticsDialog.vue'
 
 const BusinessFinanceLedgerDialog=defineAsyncComponent(()=>import('@/components/common/BusinessFinanceLedgerDialog.vue'))
+const ProjectNotices = defineAsyncComponent(() => import('./ProjectNotices.vue'))
 const ledgerVisible=ref(false),mainTable=ref()
 const route = useRoute()
 const helpVisible=ref(false)
@@ -44,10 +47,10 @@ const projectTypes = [
   { value: 'annotation', label: '标注', available: true },
   { value: 'recruitment', label: '招聘', available: true },
 ]
-const sections = projectTypes.map(type => ({
-  path: `/finance-management/${type.value}`,
-  label: type.label,
-}))
+const sections = [
+  ...projectTypes.map(type => ({ path: `/finance-management/${type.value}`, label: type.label })),
+  { path: '/finance-management/notices', label: '财务须知' },
+]
 const views = {
   annotation:defineAsyncComponent(()=>import('./BusinessFinance.vue')),
   recruitment:defineAsyncComponent(()=>import('./BusinessFinance.vue')),

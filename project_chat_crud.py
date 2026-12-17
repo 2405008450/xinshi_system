@@ -1114,7 +1114,8 @@ def create_annotation_project_chat_message(
         raise ValueError('消息已创建，但读取消息失败')
 
     if mention_users:
-        preview = created.content.replace('\r', ' ').replace('\n', ' ').strip() or '[图片]'
+        from chat_emojis import MARKER as EMOJI_MARKER
+        preview = EMOJI_MARKER.sub('[表情]', created.content).replace('\r', ' ').replace('\n', ' ').strip() or '[图片]'
         if len(preview) > 60:
             preview = preview[:57] + '...'
         notifications = create_notifications_for_users(

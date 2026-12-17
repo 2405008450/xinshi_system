@@ -26,7 +26,7 @@ def test_confirm_persists_and_becomes_visible_only_after_success(environment, mo
     monkeypatch.setattr(task_service, 'business_now', lambda: actual_save_time)
     import attendance_service
     shift_days=[]
-    def report_shifts(_db,people,shift_day):
+    def report_shifts(_db,people,shift_day,*,schedule=None):
         shift_days.append(shift_day)
         return {str(person.id):{'code':'early','label':'早班','periods':['09:00–12:00','13:30–18:30']} for person in people}
     monkeypatch.setattr(attendance_service,'shifts_for',report_shifts)
@@ -46,7 +46,7 @@ def test_confirm_persists_and_becomes_visible_only_after_success(environment, mo
         'progress_content': '核对记录', 'duration_minutes': 30,
         'display_metadata': {'report_types': ['行政与后勤::文档整理与处理'], 'quantity': 1, 'quantity_unit': '次'},
     }
-    payload = {'idle_minutes': 30, 'idle_declaration_confirmed': True, 'items': [item]}
+    payload = {'idle_minutes': 30, 'idle_declaration_confirmed': True, 'dinner': {'eaten': False}, 'items': [item]}
     endpoint = f'/daily-reports/{day}/finalize'
     with TestClient(app) as client:
         assert access.received_reports(db, viewer, day, day, None, 1, 20)['total'] == 0

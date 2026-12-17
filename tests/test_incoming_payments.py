@@ -23,6 +23,57 @@ def test_parser(monkeypatch):
     assert next(m.parse(sample(header='交易金额')))['reason']
 
 
+def test_name_threshold():
+    directory={'甲乙丙丁戊':[1]}
+    for name in ['甲乙丙丁','甲乙错丁戊','甲乙丙丁戊己']:
+        assert m.similar_names(name,directory)[0]['percent']>=80
+    for name in ['甲乙丙','甲乙丙错错','戊丁丙乙甲','甲甲甲甲甲','甲乙丙丁戊']:
+        assert not m.similar_names(name,directory)
+    assert m.unmatched_name('甲乙',{'甲乙':[1,2]})['reason']==m.DUPLICATE_NAME
+
+
+def test_payer_hints_never_book_automatically(context,monkeypatch):
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    order=project(db,clients[0],'1','2026-10',True)
+    independent(db,actor,order)
+    amount=m.candidates(db,actor)[0]['amount']
+    row=next(m.parse(sample(amount)))
+    row['payer']='对账客户9'
+    hints=m.resolve(db,actor,row,[],{})
+    assert hints['reason']==m.SIMILAR_NAME and not hints.get('target')
+    assert len(hints['similar'])==2 and hints['similar'][0]['percent']==80
+    assert m.options_for(db,actor,row,[])==hints
+    assert m.options_for(db,actor,dict(row,match_name=clients[0].client_name),[])[0]['roots']==[str(order.id)]
+    row['payer']='不存在的测试机构'
+    assert m.resolve(db,actor,row,[],{})['reason']==m.UNKNOWN_NAME
+    with pytest.raises(m.HTTPException,match=m.UNKNOWN_NAME):
+        m.options_for(db,actor,row,[])
+    assert not m.candidates(db,actor)[0]['paid']
+
+
+def test_no_projects_is_not_a_missing_amount(context,monkeypatch):
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    image=uuid4()
+    receipt=f.Receipt(account='gz_gf',draft_key='gz_gf',content='test',created_by=actor.id,results={})
+    db.add(receipt)
+    db.flush()
+    m.process(db,actor,receipt,image,sample('999.00'))
+    db.commit()
+    row,=receipt.results[m.KEY]
+    assert row['reason']==m.NO_PROJECTS and not row.get('target')
+    assert f.incoming(db,actor)[0]['no_projects']
+    with pytest.raises(m.HTTPException,match=m.NO_PROJECTS):
+        m.options_for(db,actor,row,[])
+    order=project(db,clients[0],'1','2026-10',True)
+    independent(db,actor,order)
+    current,=f.incoming(db,actor)
+    assert not current['no_projects'] and current['reason']==m.NO_AMOUNT_MATCH
+    assert receipt.results[m.KEY][0]['reason']==m.NO_PROJECTS
+    assert m.resolve(db,actor,row,[],{})['reason']==m.NO_AMOUNT_MATCH
+
+
 def test_auto_and_review(context,monkeypatch):
     _,db,clients,_,actor=context
     monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
@@ -41,13 +92,22 @@ def test_auto_and_review(context,monkeypatch):
     assert row['target']['roots']==[str(fresh.id)] and row['reason']
     import translation_payment_confirmation as tp
     assert tp.read(db,fresh.id)['is_paid']
+    notices=f.paid_notices(db,actor)
+    assert [n['key'] for n in notices[row['payer']]]==[row['target']['key']]
+    lookup=m.options_for(db,actor,row,[],include_paid=True)
+    assert lookup['paid']==notices[row['payer']]
+    assert [o['roots'] for o in lookup['options']]==[[str(older.id)]]
     m.process(db,actor,receipt,uuid4(),sample(opts[0]['amount']))
     db.commit()
     assert '重复' in receipt.results[m.KEY][-1]['reason']
-    m.review(db,actor,receipt,image,2,row['options'][1]['key'],'')
+    with pytest.raises(m.HTTPException,match='匹配说明'):
+        m.review(db,actor,receipt,image,2,row['options'][1]['key'],'',match_note='  ')
+    m.review(db,actor,receipt,image,2,row['options'][1]['key'],'',match_note='  客户确认归属上期账单  ')
     db.commit()
     assert not tp.read(db,fresh.id)['is_paid']
+    assert [n['key'] for n in f.paid_notices(db,actor)[row['payer']]]==[row['options'][1]['key']]
     assert '人工核对' in tp.read(db,older.id)['receipt_proofs']
+    assert '匹配说明 客户确认归属上期账单' in tp.read(db,older.id)['receipt_proofs']
 
 
 def test_match():
@@ -158,23 +218,229 @@ def test_ocr_credits_before_archiving(context,monkeypatch):
     assert len(f.incoming(db,actor))==1
     assert tp.read(db,order.id)['is_paid']
     assert '系统自动核对' in tp.read(db,order.id)['receipt_proofs']
+    monkeypatch.setattr(f,'recognize',lambda *_:sample('777.00'))
+    version=f.ocr('gz_gf',receipt,image,1,db,actor,force=True)
+    assert version['_events'][-1]['counts']==dict(retained=1,conflicts=1,checked=1,booked=0)
+    assert version['_events'][-1]['table']['rows']==version[str(image)]['rows']
+    previous,=[r for r in version[m.KEY] if r.get('target')]
+    assert previous['line']<0 and previous['source_line']==2
+    assert f.source_table(receipt,image,db,actor,line=previous['line'])['rows']==version['_events'][0]['table']['rows']
+    assert next(r for r in version[m.KEY] if r['line']==2)['recheck_conflict']
+    deleted=f.delete_image('gz_gf',receipt,image,2,db,actor)
+    assert deleted['results']['_events'][-1]['linked']==1
+    assert not deleted['content'] and len(f.incoming(db,actor))==1
+    assert tp.read(db,order.id)['is_paid']
     assert f.source_table(receipt,image,db,actor)['rows']
     monkeypatch.setattr(f,'can_manage_hr',lambda *_:False)
     with pytest.raises(HTTPException) as denied:
-        f.review_payment(receipt,image,2,f.Review(),db,actor)
+        f.review_payment(receipt,image,previous['line'],f.Review(),db,actor)
     assert denied.value.status_code==403
     monkeypatch.setattr(f,'can_manage_hr',lambda *_:True)
-    f.review_payment(receipt,image,2,f.Review(),db,actor)
+    f.review_payment(receipt,image,previous['line'],f.Review(),db,actor)
     assert not tp.read(db,order.id)['is_paid']
 
-def test_installments_cancel_and_scope(context,monkeypatch):
+def test_reextract_rebuilds_old_columns_and_archives_exclusions(context,monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from fastapi import HTTPException
+    _,db,clients,_,actor=context
+    order=project(db,clients[0],'3','2026-11',True)
+    independent(db,actor,order)
+    amount=m.candidates(db,actor,clients[0].id)[0]['amount']
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    monkeypatch.setattr(f,'get_user_permission_codes',lambda *_:['finance:write'])
+    def table(old):
+        columns=['交易时间 →','币种',*(['收入 φ 支出'] if old else ['收入','支出']),'对方账号','对方户名']
+        row=['2026-12-01 09:30:01','人民币',amount,*([] if old else ['']),'123456',clients[0].client_name]
+        return dict(rows=[[dict(text=x) for x in values] for values in (columns,row)])
+    def create(digest,entry):
+        uid=uuid4()
+        buffer=BytesIO()
+        Image.new('RGB',(40,20),digest=='a' and 'white' or 'grey').save(buffer,'PNG')
+        db.add(f.Blob(sha256=digest*64,content=buffer.getvalue(),byte_size=len(buffer.getvalue()),content_type='image/png'))
+        db.add(f.Image(id=uid,blob_sha256=digest*64,uploaded_by=actor.id,retention_kind='business'))
+        row=f.Receipt(account='gz_gf',content=f'![截图]({f.screenshots.signed_reference(uid)})',created_by=actor.id,
+                      results={str(uid):table(True),m.KEY:[dict(entry,image=str(uid),line=2)]})
+        db.add(row)
+        db.commit()
+        return row.id,uid
+    rid,image=create('a',dict(excluded=True,resolution='人工剔除',reason='人工剔除',history=[{'reason':'请核对表头'}]))
+    copy,other=create('b',dict(excluded=True,reason='与同账户前三次读取整行重复'))
+    group,=f.file_history('gz_gf',0,10,db,actor)['items']
+    assert group['id']==str(rid) and group['manual_excluded']==1 and len(group['events'])==2
+    monkeypatch.setattr(f,'can_manage_hr',lambda *_:False)
+    with pytest.raises(HTTPException) as denied:
+        f.match_image('gz_gf',rid,image,1,db,actor)
+    assert denied.value.status_code==403
+    monkeypatch.setattr(f,'can_manage_hr',lambda *_:True)
+    assert f.file_history('gz_gf',0,10,db,actor)['latest']['image']==str(other)
+    calls=[]
+    def recognize(*_):
+        calls.append(True)
+        return table(False)
+    monkeypatch.setattr(f,'recognize',recognize)
+    duplicate=f.ocr('gz_gf',copy,other,1,db,actor,force=True)
+    assert duplicate['_events'][-1]['matching']['overwritten']==1
+    event=duplicate['_events'][-1]
+    assert event['matching']['manual_excluded']==0
+    assert event['counts']==dict(checked=1,booked=1,retained=0,conflicts=0)
+    assert any(e['before'].get('resolution')=='人工剔除' for e in event['overwrites'])
+    assert duplicate[m.KEY][0]['history'][-1]['resolution']=='人工剔除'
+    assert duplicate[m.KEY][0]['target']['roots']==[str(order.id)]
+    assert len(f.incoming(db,actor))==1
+    with pytest.raises(HTTPException,match='覆盖'):
+        m.review(db,actor,db.get(f.Receipt,rid),image,2,None,'',action='restore')
+    result=f.match_image('gz_gf',rid,image,1,db,actor)
+    item,=result[m.KEY]
+    assert not item.get('excluded') and item['fingerprint'] and item['target']
+    assert result['_events'][-1]['matching']['manual_excluded']==0
+    assert result['_events'][-1]['counts']['booked']==0
+    assert result['_events'][-1]['duplicate_payments'][0]['payer']==clients[0].client_name
+    stamp=result[str(image)]['read_at']
+    again=f.match_image('gz_gf',rid,image,2,db,actor)
+    assert again['_events'][-1]['counts']['booked']==0
+    assert again[str(image)]['read_at']==stamp
+    assert again[m.KEY][0]['target']['roots']==[str(order.id)]
+    with pytest.raises(HTTPException) as stale:
+        f.match_image('gz_gf',rid,image,2,db,actor)
+    assert stale.value.status_code==409
+    latest=f.match_image('gz_gf',rid,image,3,db,actor)
+    assert latest['_events'][-1]['counts']['booked']==0 and len(calls)==2
+    assert len([r for r in m.records(db) if r.get('target')])==1
+    group,=f.file_history('gz_gf',0,10,db,actor)['items']
+    assert group['manual_excluded']==0 and len(group['events'])==6
+
+
+def test_repeated_partial_upload_and_reextract_cover_without_double_payment(context,monkeypatch):
+    import translation_payment_confirmation as tp
+    from fastapi import HTTPException
+    _,db,clients,_,actor=context
+    db.autoflush=False
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    order=project(db,clients[0],'3','2026-11',True)
+    independent(db,actor,order)
+    amount=m.candidates(db,actor,clients[0].id)[0]['amount']
+    def upload(name):
+        uid=uuid4()
+        table=sample(amount)
+        table['rows'].append(sample('4000.00')['rows'][1])
+        table['rows'][2][0]['text']=name
+        row=f.Receipt(account='gz_gf',created_by=actor.id,results={str(uid):table},
+                      content=f'![截图]({f.screenshots.signed_reference(uid)})')
+        db.add(row)
+        db.flush()
+        audit={}
+        counts=m.process(db,actor,row,uid,table,audit=audit)
+        db.commit()
+        return row,uid,counts,audit
+    first,img,counts,audit=upload('甲未命中')
+    assert counts['booked']==1 and not audit['overwrites']
+    original=first.results[m.KEY][0]
+    second,new,counts,audit=upload('乙未命中')
+    assert len(audit['overwrites'])==1 and counts['retained']==1 and not counts['booked']
+    assert audit['overwrites'][0]['before']['target']==original['target']
+    notice,=audit['duplicate_payments']
+    assert notice['payer']==clients[0].client_name and notice['period']==original['target']['period']
+    assert order.order_no in notice['label'] and notice['amount']==original['amount']
+    assert len(f.incoming(db,actor))==3 and len(m.parts(m.index(db)[str(order.id)]))==1
+    assert tp.read(db,order.id)['is_paid']
+    with pytest.raises(HTTPException,match='覆盖'):
+        m.review(db,actor,first,img,2,None,'',action='manual')
+    table=first.results[str(img)]
+    audit={}
+    counts=m.process(db,actor,first,img,table,reextract=True,audit=audit,old_table=table)
+    db.commit()
+    assert not counts['booked'] and len(audit['duplicate_payments'])==1
+    assert {e['previous_image'] for e in audit['overwrites']}=={str(new),str(img)}
+    assert len(f.incoming(db,actor))==3 and len(m.parts(m.index(db)[str(order.id)]))==1
+    assert m.index(db)[str(order.id)]['image']==str(img)
+    m.review(db,actor,first,img,2,None,'',action='cancel')
+    db.commit()
+    assert not tp.read(db,order.id)['is_paid']
+    later,_,counts,audit=upload('丙未命中')
+    assert counts['checked']==2 and counts['booked']==1 and tp.read(db,order.id)['incoming_matched']
+    rematched=later.results[m.KEY][0]
+    assert rematched['resolution']=='重新核对' and not rematched.get('reviewer')
+    assert order.order_no in rematched['target']['label']
+    removed=rematched['history'][-1]
+    assert removed['resolution']=='已取消核对' and removed['reviewer_id']==str(actor.id)
+    assert removed['removed_target']['key']==original['target']['key']
+    assert len(m.parts(m.index(db)[str(order.id)]))==1
+
+
+def test_overwrite_retries_unmatched_and_warns_about_same_amount(context,monkeypatch):
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    order=project(db,clients[0],'3','2026-11',True)
+    independent(db,actor,order)
+    target,=m.candidates(db,actor,clients[0].id)
+    monkeypatch.setattr(m,'candidates',lambda *_:[dict(target,paid=True)])
+    first,second=uuid4(),uuid4()
+    table=sample(target['amount'])
+    row=f.Receipt(account='gz_gf',created_by=actor.id,content='test',results={str(first):table})
+    db.add(row)
+    db.flush()
+    audit={}
+    m.process(db,actor,row,first,table,audit=audit)
+    assert audit['possible_duplicates'][0]['period']==target['period'] and not audit['duplicate_payments']
+    db.commit()
+    monkeypatch.setattr(m,'candidates',lambda *_:[target])
+    later=sample(target['amount'])
+    row.results={**row.results,str(second):later}
+    counts=m.process(db,actor,row,second,later,audit=audit)
+    assert counts['checked']==counts['booked']==1 and not audit['possible_duplicates']
+    assert audit['overwrites'][0]['before']['reason']=='已有付款登记，保留原记录'
+    item,=row.results[m.KEY]
+    assert item['target']['key']==target['key'] and item['image']==str(second)
+
+
+def test_reextract_mixed_sheet(context,monkeypatch):
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    orders=[project(db,c,str(i+1),'2026-11',True) for i,c in enumerate(clients)]
+    independent(db,actor,*orders)
+    amount=m.candidates(db,actor,clients[0].id)[0]['amount']
+    image=uuid4()
+    receipt=f.Receipt(account='gz_gf',content='test',created_by=actor.id,results={})
+    db.add(receipt)
+    db.flush()
+    table=sample(amount)
+    table['rows'].append(sample(amount)['rows'][1])
+    table['rows'][2][0]['text']='未识别客户'
+    m.process(db,actor,receipt,image,table)
+    db.commit()
+    old=receipt.results[m.KEY][0]['target']
+    table['rows'][2][0]['text']=clients[1].client_name
+    table['rows'][1:]=reversed(table['rows'][1:])
+    result=m.process(db,actor,receipt,image,table,reextract=True)
+    db.commit()
+    assert result==dict(retained=1,booked=1,checked=1,conflicts=0)
+    assert len(receipt.results[m.KEY])==2
+    assert receipt.results[m.KEY][1]['target']==old
+    assert receipt.results[m.KEY][0]['target']['roots']==[str(orders[1].id)]
+    assert m.process(db,actor,receipt,image,table,reextract=True)['booked']==0
+    assert len(receipt.results[m.KEY])==2
+
+
+def test_all_order_months_in_matching_and_outstanding(context,monkeypatch):
     _,db,clients,_,actor=context
     monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
     orders=[project(db,clients[0],str(i),month,True) for i,month in enumerate(['2026-09','2026-10','2026-11'],1)]
     independent(db,actor,*orders)
+    expected={str(order.id) for order in orders}
+    for units in (m.candidates(db,actor), f.outstanding(db,actor)):
+        assert {root for unit in units for root in unit['roots']} == expected
+
+
+@pytest.mark.parametrize('month',['2026-09','2026-10','2026-11'])
+def test_installments_cancel_and_scope(context,monkeypatch,month):
+    _,db,clients,_,actor=context
+    monkeypatch.setattr(m,'now',lambda:datetime(2026,12,2,tzinfo=m.ZONE))
+    order=project(db,clients[0],'1',month,True)
+    independent(db,actor,order)
     o,=m.candidates(db,actor)
     assert f.outstanding(db,actor)[0]['balances'][0]['remaining']==o['amount']
-    assert o['roots']==[str(orders[-1].id)]
+    assert o['roots']==[str(order.id)]
     image=uuid4()
     receipt=f.Receipt(account='sz_pa_web',created_by=actor.id,content='test',results={str(image):sample()})
     db.add(receipt)
@@ -185,13 +451,15 @@ def test_installments_cancel_and_scope(context,monkeypatch):
         opts=m.review(db,actor,receipt,image,i,None,'',action='options',**args)
         assert len(opts)==1 and opts[0]['references']
         args['signature']=opts[0]['signature']
+        args['match_note']=f'核对第{i}笔转账凭证'
         if i==3:
             with pytest.raises(m.HTTPException,match='差额'):
                 m.review(db,actor,receipt,image,i,o['key'],'',action='manual',**args)
             db.rollback()
         last=m.review(db,actor,receipt,image,i,o['key'],'',action='manual',difference_reason='合同减免' if i==3 else '',**args)
         db.commit()
-        assert len(service.read(db,orders[-1])['payments'])==i
+        details=service.read(db,order)['payments']
+        assert len(details)==i and all(p['incoming_matched'] for p in details)
         current,=m.candidates(db,actor)
         assert current['received']==['0.01','0.03','0.06'][i-1],current
         assert current['full']==(i==3)
@@ -217,12 +485,15 @@ def test_compare_only_three_same_account_and_restore(environment):
     record('101')
     record('102')
     image,r=record('100')
-    assert r['excluded']
+    assert not r.get('excluded') and len(receipt.results[m.KEY])==3
+    assert any('1' in values for values in receipt.results['_replaced'].values())
     _,r=record('101.00')
     assert not r.get('excluded')
     _,r=record('101')
     assert not r.get('excluded')
-    restored=m.review(db,actor,receipt,image,1,None,'',action='restore')
+    removed=m.review(db,actor,receipt,image,1,None,'',action='exclude')
+    db.commit()
+    restored=m.review(db,actor,receipt,image,1,None,removed['reviewed_at'],action='restore')
     db.commit()
     assert not restored['excluded']
     removed=m.review(db,actor,receipt,image,1,None,restored['reviewed_at'],action='exclude')
@@ -270,6 +541,17 @@ def test_account_isolation_and_recheck(context,monkeypatch):
     row=receipt.results[m.KEY][0]
     assert row['target'] and '上海分公司' in m.memo(row)
     assert not m.already_booked(dict(row,account='gz_gf'),[row])
+    monkeypatch.setattr(f,'can_manage_hr',lambda *_:True)
+    import hr_access
+    import translation_payment_service as svc
+    monkeypatch.setattr(hr_access,'can_manage_hr',lambda *_:True)
+    state=svc.read(db,order)
+    assert state['confirmation']['incoming_matched']
+    with pytest.raises(m.HTTPException,match='进账核对'):
+        svc.confirm(db,order,svc.PaymentConfirm(version=state['version']),actor)
+    response=f.review_payment(receipt.id,image,2,f.Review(action='options',include_paid=True),db,actor,key='sh_gf')
+    assert [option['key'] for option in response['options']]==[target['key']]
+    assert response['paid']==[] and str(order.id) in m.index(db)
     with pytest.raises(m.HTTPException):
         m.review(db,actor,receipt,image,2,None,'',action='exclude')
     db.rollback()
@@ -277,6 +559,13 @@ def test_account_isolation_and_recheck(context,monkeypatch):
     db.commit()
     restored=m.review(db,actor,receipt,image,2,None,removed['reviewed_at'],action='retry')
     assert restored['target']['key']==target['key']
+    assert restored['history'][-1]['resolution']=='已取消核对'
+    db.commit()
+    m.review(db,actor,receipt,image,2,None,restored['reviewed_at'],action='cancel')
+    db.commit()
+    result=m.process(db,actor,receipt,image,sample(target['amount']),reextract=True,match_only=True)
+    assert result['booked']==1
+    assert receipt.results[m.KEY][0]['history'][-1]['resolution']=='已取消核对'
 
 
 def test_price_references():

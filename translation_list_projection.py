@@ -43,6 +43,8 @@ def parse_fields(value):
 def query_options(fields):
     mapped = set(inspect(Project).column_attrs.keys())
     needed = fields & mapped
+    if 'project_file_type_level2' in fields:
+        needed |= {'source_file_name', 'project_name', 'client_id'}
     if fields & CLIENT or fields & {'statement_required', 'customer_type', 'contact_name'}:
         needed |= {'client_id', 'sub_client_id'}
     if 'statement_required' in fields:
@@ -57,6 +59,8 @@ def query_options(fields):
         sub_fields = {'id', 'client_short_name'} | ({'client_name'} if 'sub_client_name' in fields else set()) | ({'sub_client_code'} if 'sub_client_code' in fields else set())
         options += [joinedload(Project.client).load_only(*(getattr(Client, key) for key in client_fields), raiseload=True),
                     joinedload(Project.sub_client).load_only(*(getattr(SubClient, key) for key in sub_fields), raiseload=True)]
+    elif 'project_file_type_level2' in fields:
+        options.append(joinedload(Project.client).load_only(Client.client_short_name, raiseload=True))
     if fields & ROLES or 'project_manager_name' in fields:
         options.append(joinedload(Project.project_manager).load_only(AppUser.id, AppUser.full_name, AppUser.username))
     if fields & ROLES:
@@ -169,10 +173,14 @@ def project_items(db, projects, fields):
         from translation_project_contact import attach
         attach(db, projects)
     if fields & FILE_FIELDS.keys():
+        from translation_certificate_rates import CLIENT as certificate_client, certificate_summary
         for row in projects:
             file = row.project_file[0] if row.project_file else None
             for key in fields & FILE_FIELDS.keys():
                 setattr(row, key, getattr(file, FILE_FIELDS[key], None))
+            if ('project_file_type_level2' in fields and (getattr(row.client, 'client_short_name', '') or '').strip() == certificate_client
+                    and certificate_summary(row.source_file_name or row.project_name, counts[row.id])):
+                row.project_file_type_level2 = None
     if 'ai_sync' in fields:
         from routers.translation_ai_sync import attach_ai_sync_summaries
         attach_ai_sync_summaries(db, projects)
@@ -232,8 +240,8 @@ def child_items(db, project_id, value):
         TranslationOrderFolder.sub_order_id.in_([row.id for row in rows]))} if rows and ready(db) else set()
     workloads = attach_workload(db, [root], include_children=True) if 'word_count_matrix' in fields else {}
     assignments = attach_assignees(db, [root], fields=fields, child_ids=[row.id for row in rows]) if fields & ASSIGNEES and rows else {}
-    from translation_certificate_rates import CLIENT as certificate_client, child_certificates
-    certificates = child_certificates(db, [row.id for row in rows]) if (short_name or '').strip() == certificate_client else None
+    from translation_certificate_rates import CLIENT as certificate_client, child_certificate_context
+    certificates = child_certificate_context(db, [project_id])[0] if (short_name or '').strip() == certificate_client else None
     result = []
     for row in rows:
         data = {key: getattr(row, key) for key in core}

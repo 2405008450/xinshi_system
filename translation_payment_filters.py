@@ -86,6 +86,7 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
         source_id,status,merged=settlement_states[item['id']]
         source_key=str(source_id)
         confirmation=confirmations.get(source_key,{})
+        original_currency=(confirmation.get('full_payment_currency') if confirmation.get('full_payment_source')=='details' else None) or 'CNY'
         incoming=linked.get(str(item['id'])) or linked.get(source_key)
         if incoming:
             confirmation=auto_payment(incoming)
@@ -93,9 +94,17 @@ def attach_payment_status(db,result,*,settlement_states,check_amount=True):
         amount=confirmation.get('full_payment_amount') if confirmation.get('is_paid') and confirmation.get('payment_option')=='full' else amounts.get(source_key,0)
         if incoming and confirmation.get('payment_option')!='full':
             from incoming_payments import parts
-            amount=Decimal(str(amount or 0))+sum(Decimal(r['amount']) for r in parts(incoming))
+            from finance_settlement_ledger import money_sum
+            # 原手工实付和各次银行进账保留各自币种，不能将人民币定金算入美元尾款。
+            totals=money_sum([{original_currency:amount} if amount else {},
+                              *[{r.get('currency') or 'CNY':r['amount']} for r in parts(incoming)]])
+            amount=totals[confirmation['full_payment_currency']]
+            item['payment_received_totals']=totals
         item['payment_status']=status;item['payment_actual_total']=format(Decimal(str(amount)),'.2f') if amount is not None else None
         item['payment_currency']=confirmation.get('full_payment_currency','CNY')
+        billed = item.get('billing_totals') or {}
+        if status=='unpaid' and not amount and len(billed)==1:
+            item['payment_currency']=next(iter(billed))
         if check_amount and status=='full' and not incoming:
             reference_key = confirmation.get('full_payment_total_key') or f"billing:{item['payment_currency']}"
             from translation_payment_confirmation import project_totals

@@ -13,8 +13,9 @@ from permission_service import user_has_permission
 from chat_time import now,api_time
 
 Kind=Literal['payment_account','consultation_failure_reason']
+LUU_BANKS=('LUU中行','LUU招行')
 DEFAULTS={
- 'payment_account':['广州公司公账','深圳公司公账','上海公司公账','赵震锋招行','赵震锋工行','赵震锋农行','赵震锋中行','LULU微信','店铺公司微信','公司（赵震锋）支付宝','现金'],
+ 'payment_account':['广州公司公账','深圳公司公账','上海公司公账','赵震锋招行','赵震锋工行','赵震锋农行','赵震锋中行',*LUU_BANKS,'LULU微信','店铺公司微信','公司（赵震锋）支付宝','现金'],
  'consultation_failure_reason':['价格高','反应慢','处理速度不符合客户要求','无法满足客户要求','自动放弃','已找其他公司','对信实不满意','一次跟进客户未回应','多次跟进客户未回应','自定义添加'],
 }
 READ={'payment_account':('projects:read','projects:write','finance:read','finance:write'),'consultation_failure_reason':('consultations:read','consultations:write','clients:read','clients:write')}
@@ -46,6 +47,7 @@ class BusinessOptionEvent(Base):
     operated_at=Column(DateTime(timezone=True),nullable=False,default=now)
 
 def normalize(value):return ' '.join(unicodedata.normalize('NFKC',value).split()).casefold()
+def builtin_id(kind,key):return uuid5(NAMESPACE_URL,'xinshi:business-option:'+kind+':'+key)
 def permitted(db,user,permissions):return any(user_has_permission(db,user.id,code) for code in permissions)
 def require(db,user,kind,permissions):
     if not user.is_active or user.is_deleted or not permitted(db,user,permissions[kind]):raise HTTPException(403,'没有维护该业务选项的权限')
@@ -61,7 +63,7 @@ def seed_defaults(connection):
         for name in names:
             key=normalize(name)
             if connection.execute(select(BusinessOption.id).where(BusinessOption.kind==kind,BusinessOption.normalized_name==key)).first():continue
-            connection.execute(BusinessOption.__table__.insert().values(id=uuid5(NAMESPACE_URL,'xinshi:business-option:'+kind+':'+key),kind=kind,name=name,normalized_name=key,active=True,builtin=True,revision=1,creator_name='系统预置',created_at=now(),updated_at=now()))
+            connection.execute(BusinessOption.__table__.insert().values(id=builtin_id(kind,key),kind=kind,name=name,normalized_name=key,active=True,builtin=True,revision=1,creator_name='系统预置',created_at=now(),updated_at=now()))
 
 class Add(BaseModel):
     name:str=Field(min_length=1,max_length=100)
@@ -98,9 +100,23 @@ def listing(kind:Kind,include_inactive:bool=False,db=Depends(get_db),user=Depend
     require(db,user,kind,READ);ready(db)
     can_manage=permitted(db,user,MANAGE[kind]);query=db.query(BusinessOption).filter_by(kind=kind)
     if include_inactive and not can_manage:raise HTTPException(403,'无权查看停用选项管理')
-    if not include_inactive:query=query.filter_by(active=True)
+    # 既有环境的下拉按名称保存付款。仅补未初始化的银行选项，保留管理员的停用状态，
+    # 不在读取时写库，也不向管理列表提供不存在的记录。
+    banks={normalize(name):name for name in LUU_BANKS} if kind=='payment_account' and not include_inactive else {}
+    if banks:
+        query=query.filter(BusinessOption.active.is_(True) | BusinessOption.normalized_name.in_(tuple(banks)))
+    elif not include_inactive:
+        query=query.filter_by(active=True)
     rows=query.order_by(BusinessOption.created_at,BusinessOption.id).all()
-    return {'items':[serialize(row) for row in rows],'can_add':permitted(db,user,WRITE[kind]),'can_manage':can_manage}
+    items=[]
+    for row in rows:
+        name=banks.pop(row.normalized_name,row.name)
+        if include_inactive or row.active:
+            items.append(dict(serialize(row),name=name))
+    for key,name in banks.items():
+        items.append(serialize(BusinessOption(id=builtin_id(kind,key),name=name,active=True,builtin=True,
+                                             revision=0,creator_name='系统预置')))
+    return {'items':items,'can_add':permitted(db,user,WRITE[kind]),'can_manage':can_manage}
 
 @router.post('/{kind}')
 def create(kind:Kind,data:Add,db=Depends(get_db),user=Depends(get_current_user)):

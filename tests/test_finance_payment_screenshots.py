@@ -30,23 +30,46 @@ def test_receipt(environment,monkeypatch):
     monkeypatch.setattr(f,'recognize',lambda content,on_phase:table)
     assert f.ocr('shop',rid,uid,1,db,actor)[str(uid)]==table
     assert table['elapsed_seconds']>0
-    monkeypatch.setattr(f,'can_manage_hr',lambda db,u:u.id==other.id)
-    with pytest.raises(HTTPException):f.confirm('shop',rid,1,db,actor)
-    assert f.confirm('shop',rid,1,db,other)['confirmed_at'].isoformat().endswith('+08:00')
-    with pytest.raises(HTTPException):f.confirm('shop',rid,1,db,other)
+    old=db.get(f.Receipt,rid)
+    assert old.draft_key is None and old.confirmed_by is None
+    assert old.results['_archived_at'].endswith('+08:00')
+    assert old.results['_events'][0]['actor_id']==str(actor.id)
     assert f.save('shop',data,db,actor)['id']!=saved['id']
     assert f.history('shop',0,db,actor)[0]['results'][str(uid)]==table
     assert not f.history('lulu',0,db,actor)
-    old=db.get(f.Receipt,rid)
+    monkeypatch.setattr(f,'recognize',lambda *_:dict(rows=[[dict(text='新结果')]]))
+    assert f.ocr('shop',rid,uid,1,db,actor,force=True)[str(uid)]['rows'][0][0]['text']=='新结果'
+    assert old.results['_events'][0]['table']['rows'][0][0]['text']=='CNY 123'
+    assert len(old.results['_incoming'])==1
+    with pytest.raises(HTTPException):
+        f.delete_image('shop',rid,uid,1,db,actor)
+    deleted=f.delete_image('shop',rid,uid,2,db,actor)
+    assert not deleted['content'] and not deleted['results']['_incoming']
+    assert [e['action'] for e in deleted['results']['_events']]==['提取','重新提取','删除']
+    with pytest.raises(HTTPException):
+        f.ocr('shop',rid,uid,3,db,actor,force=True)
+    old=f.Receipt(account='shop',created_by=actor.id,confirmed_by=other.id,revision=2,content=data.content)
+    db.add(old)
     old.results={str(uid):'CNY 123'}
     db.commit()
+    rid=old.id
+    monkeypatch.setattr(f,'recognize',lambda *_:table)
     monkeypatch.setattr(f,'get_user_permission_codes',lambda db,uid:['finance:read'])
+    with pytest.raises(HTTPException):
+        f.ocr('shop',rid,uid,2,db,actor,force=True)
     assert f.ocr('shop',rid,uid,2,db,actor)[str(uid)]==table
     assert old.results[str(uid)]=='CNY 123'
     monkeypatch.setattr(f,'get_user_permission_codes',lambda db,uid:['finance:write'])
     assert f.ocr('shop',rid,uid,2,db,actor)[str(uid)]==table
     assert old.confirmed_by==other.id and old.revision==2
     with pytest.raises(HTTPException):f.ocr('lulu',rid,uid,2,db,actor)
+    def failed(*args):
+        raise HTTPException(422,'无法识别')
+    monkeypatch.setattr(f,'recognize',failed)
+    with pytest.raises(HTTPException):
+        f.ocr('shop',rid,uid,2,db,actor,force=True)
+    assert old.results['_events'][-1]['action']=='提取失败'
+    assert old.results[str(uid)]==table
 
 
 

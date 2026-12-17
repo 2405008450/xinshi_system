@@ -16,6 +16,7 @@ REFERENCE_RE=re.compile(r'screenshot://([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F
 SIGNED_REFERENCE_RE=re.compile(REFERENCE_RE.pattern+r'#([0-9a-fA-F]{64})')
 MAX_INVOICE_FILE_BYTES = 10 * 1024 * 1024
 MAX_DESIGN_FILE_BYTES = 20 * 1024 * 1024
+SCREENSHOT_KINDS = ('business', 'chat')
 
 
 def save_file(db, user_id, content, filename, retention='business'):
@@ -90,15 +91,20 @@ def permitted_ids(db,user_id,ids,tokens=()):
     ids=set(ids)
     if not ids:return set()
     require_ready(db)
-    permitted={uid for uid, in db.query(Image.id).filter(Image.id.in_(ids),Image.uploaded_by==user_id)}
+    granted=set()
     valid=[]
     for token in tokens:
         try:valid.append(UUID(str(token)))
         except ValueError:continue
     if valid:
         for grant in db.query(Grant).filter(Grant.id.in_(valid),Grant.user_id==user_id,Grant.expires_at>now()):
-            permitted.update(UUID(uid) for uid in grant.image_ids)
-    return ids&permitted
+            granted.update(UUID(uid) for uid in grant.image_ids)
+    # 表情库复用字节存储，但不能通过截图授权读取或转换为业务截图。
+    authorized = Image.uploaded_by == user_id
+    if granted:
+        authorized = authorized | Image.id.in_(ids & granted)
+    return {uid for uid, in db.query(Image.id).filter(
+        Image.id.in_(ids), Image.retention_kind.in_(SCREENSHOT_KINDS), authorized)}
 
 
 def grant(db,user_id,ids):
@@ -136,7 +142,8 @@ def save_invoice_file(db, user_id, content, extension):
     return _save_attachment(db, user_id, content, f'application/{extension}', 'business')
 
 
-def _save_attachment(db, user_id, data, mime, retention):
+def store_blob(db, data, mime):
+    """按内容去重，引用和事务由调用方管理。"""
     # PDF兼容AI可能与发票PDF字节相同，单独按类型去重，避免错误识别为发票。
     digest=hashlib.sha256((mime.encode()+b'\0' if mime=='application/postscript' else b'')+data).hexdigest()
     dialect=db.get_bind().dialect.name
@@ -145,6 +152,11 @@ def _save_attachment(db, user_id, data, mime, retention):
         else:from sqlalchemy.dialects.sqlite import insert
         db.execute(insert(Blob).values(sha256=digest,content=data,content_type=mime,byte_size=len(data)).on_conflict_do_nothing())
     elif not db.get(Blob,digest):db.add(Blob(sha256=digest,content=data,content_type=mime,byte_size=len(data)))
+    return digest
+
+
+def _save_attachment(db, user_id, data, mime, retention):
+    digest = store_blob(db, data, mime)
     row=Image(id=uuid4(),blob_sha256=digest,uploaded_by=user_id,retention_kind=retention,expires_at=now()+timedelta(days=30) if retention=='chat' else None)
     db.add(row);db.commit();return {'id':str(row.id),'reference':signed_reference(row.id),'size':len(data),'contentType':mime}
 
@@ -171,6 +183,9 @@ def check_chat_reference(db,user,image_id,message_id,kind=None):
         from chat_access_service import require_member
         require_member(db,kind,project_id,user)
     if message.recalled_at or image_id not in (valid_references(message.content)|valid_references(getattr(message,'content_json',None))):raise HTTPException(404,'截图不属于该消息')
+    image = db.get(Image, image_id)
+    if not image or image.retention_kind not in SCREENSHOT_KINDS:
+        raise HTTPException(404, '截图不属于该消息')
     if message.created_at and api_time(message.created_at)<=now()-timedelta(days=30):raise HTTPException(410,'聊天截图已超过30天保留期，文字记录仍保留')
 
 
@@ -180,7 +195,7 @@ def clean_expired_grants(db):
 
 def promote_business_references(db,ids):
     if ids:
-        db.query(Image).filter(Image.id.in_(ids),Image.blob_sha256.isnot(None),(Image.expires_at.is_(None))|(Image.expires_at>now())).update({Image.retention_kind:'business',Image.expires_at:None},synchronize_session=False)
+        db.query(Image).filter(Image.id.in_(ids),Image.retention_kind=='chat',Image.blob_sha256.isnot(None),(Image.expires_at.is_(None))|(Image.expires_at>now())).update({Image.retention_kind:'business',Image.expires_at:None},synchronize_session=False)
 
 
 def cleanup(db):

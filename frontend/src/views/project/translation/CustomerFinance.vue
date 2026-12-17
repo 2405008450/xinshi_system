@@ -168,7 +168,7 @@
           <FinanceAmountCell v-else-if="column.key==='totalPrice'" :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"><template #default="{camelField}"><CustomerFinanceTableCell :key="camelField" :field="camelField" :row="row" :state="tableEditing.stateFor(row)" :readonly="!canWrite" @commit="tableEditing.commit(row,$event)" @saved="onTablePriceSaved" /></template></FinanceAmountCell>
           <FinanceManagerRolesCell v-else-if="column.key==='clientManager'" :row="row"/><CustomerFinanceTableCell v-else-if="!specialSettlementView&&tableFields.includes(column.key)&&(canWrite||['totalPrice','totalInclTax','explanation'].includes(column.key)||column.key==='unitPrice'&&row.priceAggregate)" :field="column.key" :row="row" :billing-editable="canWrite" :billing-loading="tableBillingPeriodLoading===row.id" @billing-period="openTableBillingPeriod(row)" @retry-certificate="retryCertificate" :state="tableEditing.stateFor(row)" :prepare="tableEditing.flush" :readonly="!canWrite || (!!row.fixedPricingFrom && !['totalPrice','totalInclTax','adjustedTotal'].includes(column.key))" @edit-order="openAggregateOrder(row.rootId,$event)" @saved="onTablePriceSaved" @commit="tableEditing.commit(row,$event)" />
           <FinanceOrderNumbers v-else-if="column.key==='orderNo'" :row="row" :visible-order-ids="visibleOrderIds" />
-          <WordCountMatrixPopover v-else-if="column.key==='wordCount'" :bank-order="canSelectBankVariant && isCertificateClient(row) ? row : null" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
+          <WordCountMatrixPopover v-else-if="column.key==='wordCount'" :bank-order="canSelectBankVariant && showCertificateField(row) ? row : null" :model-value="row.wordCountMatrix||{}" :entity-type="row.id===row.rootId?'project':'suborder'" :entity-id="row.id" title="项目工作量统计" :read-only="!canWrite || statementClientView || row.wordCountMatrixSource === 'suborder_aggregate'">
           <template #reference><el-button link type="primary" :aria-label="`${row.orderNo} 工作量统计`" :title="getWordCountSummary(row).title"><span>{{getWordCountSummary(row).primary}}</span><el-tag v-if="getWordCountSummary(row).extraCount" size="small" type="info" class="finance-word-count-extra">+{{getWordCountSummary(row).extraCount}}</el-tag><el-tag v-if="getWordCountSummary(row).sourceLabel" size="small" type="info">子订单累计</el-tag></el-button></template>
         </WordCountMatrixPopover>
           <div v-else-if="column.key==='languagePair'" class="finance-language-directions">
@@ -181,7 +181,7 @@
               </el-popover>
             </template>
           </div>
-          <div v-else-if="column.key==='unitPrice'"><div v-if="isCertificateClient(row)">文件类型二级：<OrderCertificateField v-if="row.certificateReadState" :row="row" disabled @retry="retryCertificate"/><template v-else>{{row.certificateCategory||'—'}}</template></div><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{certificateDirection(price.languagePair||row.languagePair,isCertificateClient(row))||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value))||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
+          <div v-else-if="column.key==='unitPrice'"><div v-if="showCertificateField(row)">文件类型二级：<OrderCertificateField v-if="row.certificateReadState" :row="row" disabled @retry="retryCertificate"/><template v-else>{{row.certificateCategory||'—'}}</template></div><div v-for="(price,index) in row.prices||[]" :key="price.id||index" class="finance-language-price"><strong>{{certificateDirection(price.languagePair||row.languagePair,isCertificateClient(row))||'待选择语种方向'}}</strong><span class="finance-cell">{{taxPriceSummary(price.taxPrices,price.currency,price.unitSize+'计价单位',false,value=>formatFinanceUnitPrice(value))||'税口径未填写'}}</span><CustomerPriceFields v-if="!price.taxPrices" readonly :amount="price.amount" :currency="price.currency" :unit-size="price.unitSize" :metric-type="price.metric" /></div><span v-if="row.pricingMode==='fixed'">固定收费（不涉及单价）</span><span v-else-if="!row.prices?.length">未设置单价</span></div><span v-else class="finance-cell">{{ cell(row,column.key) }}</span>
           <FinancePageSplitHint v-if="column.key==='orderNo'" :row="row" />
           <div v-if="row.missingChildOrders?.[column.key]?.length" class="finance-missing-orders">
             <el-popover :title="`未填${column.label}的子订单`" trigger="click" placement="bottom-start" :width="260" :persistent="false">
@@ -393,7 +393,7 @@
             :matrix="localPaymentParent?.wordCountMatrix || editor.wordCountMatrix"
             :received-at="localPaymentParent?.customerReceptionTime" :manager-id="localPaymentParent?.clientManagerId" :revision="editor.prices" />
           <template v-if="!editor.priceAggregate && !editor.fixedPricingFrom">
-          <el-form-item v-if="isCertificateClient(editor)" label="文件类型二级">
+          <el-form-item v-if="showCertificateField(editor)" label="文件类型二级">
             <span v-if="localTarget || projectFormTarget">{{ [editor.certificateCategory,editor.certificate?.variant].filter(Boolean).join(' · ') || '请在项目工作量区域选择' }}</span>
             <template v-else>
               <OrderCertificateField :row="editor" :disabled="!canWrite || saving" />
@@ -568,7 +568,7 @@
               <el-table-column label="总价／项目计费金额" min-width="230"><template #default="{row}"><FinanceAmountCell :excl="pricingAmounts(row).totalsExclTax" :incl="pricingAmounts(row).totalsInclTax" :project="pricingAmounts(row).billingTotals"/></template></el-table-column>
               <el-table-column label="付款状态" min-width="105"><template #default="{row}">{{row.id===row.rootId ? paymentStatusLabel(row) : '—'}}</template></el-table-column>
               <el-table-column label="实收金额" min-width="130">
-                <template #default="{row}">{{row.id!==row.rootId||row.paymentStatus==='unpaid'||row.paymentActualTotal==null?'—':`${row.paymentCurrency} ${row.paymentActualTotal}`}}</template>
+                <template #default="{row}">{{row.id!==row.rootId||row.paymentStatus==='unpaid'||row.paymentActualTotal==null?'—':row.paymentReceivedTotals?Object.entries(row.paymentReceivedTotals).map(([code,value])=>code+' '+value).join(' / '):`${row.paymentCurrency} ${row.paymentActualTotal}`}}</template>
               </el-table-column>
             </el-table>
             </details>
@@ -683,7 +683,7 @@ import {paymentDraftTotals,settlementDraftTotals} from '@/utils/paymentDraftTota
 import {paymentMatchOrders} from '@/utils/paymentOrderMatching'
 import {aggregatesOrderPrices,isSplitSource,isSplitSummary,keepsSplitChildren,pricingAmounts} from '@/utils/financePageSplit'
 import FinancePageSplitHint from '@/components/common/FinancePageSplitHint.vue'
-import {clearFinanceForm,isClearedFinanceForm} from '@/utils/clearFinanceForm'
+import {clearFinanceForm,hasIncomingPayment,isClearedFinanceForm} from '@/utils/clearFinanceForm'
 import CustomerQuotationDialog from '@/components/common/CustomerQuotationDialog.vue'
 import TranslationDocumentRequirements from '@/components/common/TranslationDocumentRequirements.vue'
 import {notifyStatementCustomerSync} from '@/utils/confirmStatementRequirement'
@@ -734,7 +734,7 @@ import { certificateDirection, isCertificateClient } from '@/utils/translationCe
 import { applyOrderCertificate, onOrderCertificateSaved, readCertificateRows } from '@/utils/orderCertificateSync'
 import { syncStatementCertificates } from '@/utils/statementCertificates'
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
-import {certificateQuote, certificateUnit, applyCertificateRate, fillCertificatePrice, newCertificatePrices} from '@/utils/certificatePricing'
+import {certificateQuote, certificateUnit, applyCertificateRate, fillCertificatePrice, newCertificatePrices, showCertificateField} from '@/utils/certificatePricing'
 import {newCustomerRate,ratePayload,referenceDraft,defaultRateMetric} from '@/utils/customerTranslationRates'
 
 const columns = [
@@ -1172,7 +1172,7 @@ function certificateOrders(root) {
 // 旧版主表需要按母订单补读分类。仅合并本次未读的行，保留表内草稿及其他窗口刚保存的分类。
 async function loadLegacyCertificates(root, signal) {
   const requestSequence = sequence
-  const missing = certificateOrders(root).filter(row => !('certificateCategory' in row))
+  const missing = certificateOrders(root).filter(row => showCertificateField(row) && !('certificateCategory' in row))
   if (!missing.length || signal.aborted) return
   for (const row of missing) row.certificateReadState = 'loading'
   let detail
@@ -2004,7 +2004,7 @@ async function onTablePriceSaved(result){
 function onSameMonthSynced(){emit('saved')}
 function paymentConfirmationInput(value){
   if(!value)return null
-  const {revision,fullPaymentTotalKey,fullReferenceLabel,fullReferenceAmount,fullMatchStatus,fullPaymentConfirmedByName,fullPaymentConfirmedAt,...input}=value
+  const {revision,incomingMatched,fullPaymentTotalKey,fullReferenceLabel,fullReferenceAmount,fullMatchStatus,fullPaymentConfirmedByName,fullPaymentConfirmedAt,...input}=value
   return input
 }
 function editorSignature(){return JSON.stringify([editor.value.pricingMode,editor.value.currency,(editor.value.prices||[]).map(ratePayload),editor.value.adjustedTotal,editor.value.adjustedTotalInclTax,editor.value.explanation,editor.value.billingMonth,null,paymentConfirmationInput(editor.value.paymentConfirmation),editor.value.customerExplanation||'',editor.value.quotationRequired,editor.value.statementRequired,editor.value.quotationDraft,editor.value.statementRequiredDirty,editor.value.quotationDraftDirty,editor.value.billingTaxMode||null,paymentDetailsPayload(editor.value.paymentDraft),editor.value.documentNotes,editor.value.documentNotesDirty,editor.value.statementSync||null,editor.value.statementCustomerSync||null,editor.value.paymentMethod,editor.value.invoiceRequirementOverride??null,editor.value.unifiedBillingTaxMode??null,editor.value.documentReviewReason||'',...Object.keys(totalAdjustmentPatchKeys).map(key=>editor.value[key]??null),editor.value.additionalFees||{}])}
@@ -2033,11 +2033,12 @@ onBeforeUnmount(onOrderCertificateSaved(change => {
   for (const root of rows.value) {
     if (!isCertificateClient(root) || (change.rootId && root.id !== change.rootId)) continue
     const order = findFinanceOrder(root, change.id)?.order
+    if (!showCertificateField(order)) continue
     applyOrderCertificate(order, change)
     if (order) delete order.certificateReadState
     if (order && root.certificateRates) projectId = root.id
   }
-  if (editorVisible.value && isCertificateClient(editor.value) && editor.value.id === change.id) {
+  if (editorVisible.value && showCertificateField(editor.value) && editor.value.id === change.id) {
     applyOrderCertificate(editor.value, change)
     projectId = editor.value.rootId
   }
@@ -2231,7 +2232,8 @@ async function closeEditor(done){
   if(typeof done==='function')done();else editorVisible.value=false
 }
 async function clearAllFinance(){
-  try{await ElMessageBox.confirm('将清空当前窗口可填写的单价、金额、内部说明、客户说明、单据需求及付款信息。订单号、关联项目、工作量统计和下级汇总信息保留。保存后生效，原数据保留在修改记录中。是否继续？','清空价格与付款',{type:'warning',confirmButtonText:'确认清空',cancelButtonText:'取消',closeOnClickModal:false})}catch{return}
+  const payments=hasIncomingPayment(editor.value)?'。本单已关联进账核对，保留付款信息':'及付款信息'
+  try{await ElMessageBox.confirm('将清空当前窗口可填写的单价、金额、内部说明、客户说明、单据需求'+payments+'。订单号、关联项目、工作量统计和下级汇总信息保留。保存后生效，原数据保留在修改记录中。是否继续？','清空价格与付款',{type:'warning',confirmButtonText:'确认清空',cancelButtonText:'取消',closeOnClickModal:false})}catch{return}
   editor.value=clearFinanceForm(editor.value,newCustomerRate)
   saveError.value='';formRef.value?.clearValidate()
 }
@@ -2842,13 +2844,33 @@ usePrimaryManagerRefresh(search,()=>!props.editorOnly)
 :global(.finance-manager-dialog .el-dialog__footer){border-top:1px solid #dbe3ec;background:#f8fafc}
 .manager-filter-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.manager-filter-active{background:#f1f5f9;border-color:#94a3b8}
 .manager-basis-choice{margin-top:12px}.manager-basis-choice :deep(.el-radio-group){display:flex;flex-wrap:wrap;gap:12px 20px}.manager-basis-choice :deep(.el-radio){height:auto;min-height:24px;margin-right:0;white-space:normal;align-items:flex-start}.manager-basis-choice :deep(.el-radio__label){white-space:normal;line-height:1.6}.manager-basis-choice :deep(.el-radio__input){margin-top:4px}.manager-basis-help{margin-top:10px;font-size:12px;line-height:1.7;color:var(--el-text-color-secondary)}.manager-basis-help p{margin:6px 0}
-.customer-finance{min-width:0}.finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.finance-search{display:flex;flex-wrap:nowrap;align-items:center;gap:12px;max-width:100%;overflow-x:auto;padding-bottom:8px}.finance-search :deep(.el-form-item){flex:0 0 auto;margin:0}.finance-search :deep(.finance-billing-filters){display:contents}.finance-search :deep(.el-form-item__label){white-space:nowrap}.finance-search .el-input{width:220px;max-width:100%}.finance-billing-filters{display:flex;flex-wrap:wrap;gap:0 8px;max-width:100%}.finance-search .finance-keyword{width:220px}
+.customer-finance{min-width:0}.finance-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.finance-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.finance-search{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 12px;max-width:100%;padding-bottom:8px}
+.finance-search :deep(.el-form-item){flex:0 0 auto;max-width:100%;margin:0}
+.finance-search :deep(.el-form-item__content:has(> .finance-manager-control)){align-items:flex-start}
+.finance-search :deep(.finance-billing-filters){display:contents}.finance-search :deep(.el-form-item__label){white-space:nowrap}.finance-search .el-input{width:220px;max-width:100%}.finance-billing-filters{display:flex;flex-wrap:wrap;gap:0 8px;max-width:100%}.finance-search .finance-keyword{width:220px}
 .finance-customer-filter-inputs{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;min-width:0}
 .finance-customer-filter-inputs>.el-input{flex:1 1 145px;min-width:0}
 .finance-sub-client-filter{display:flex;align-items:center;gap:8px;flex:1 1 205px;min-width:0}
 .finance-sub-client-filter>span{flex:none}
 .finance-sub-client-filter>.el-input{min-width:0;width:100%}
-.finance-search :deep(.advanced-filter-pinned-row>.finance-customer-filter){flex-basis:410px;width:410px}
+/* 常用条件由高级筛选移入，单独横排，避免在“订单客户”和查询按钮之间被压窄。 */
+.finance-search :deep(> .advanced-filter-pinned-row){
+  order:1;
+  flex:0 0 100%;
+  align-items:center;
+  gap:10px 16px;
+  box-sizing:border-box;
+}
+.finance-search :deep(.advanced-filter-pinned-row > .advanced-filter-pinned-field.el-form-item){
+  flex:0 1 300px;
+  flex-direction:row!important;
+  align-items:center;
+  margin:0!important;
+}
+.finance-search :deep(.advanced-filter-pinned-row > .finance-customer-filter.el-form-item){flex-basis:530px}
+.finance-search :deep(.advanced-filter-pinned-field > .el-form-item__label){align-items:center;justify-content:flex-start}
+.finance-search :deep(.advanced-filter-pinned-field > .el-form-item__content){flex:1 1 0;min-width:0}
 .finance-search :deep(.finance-month){width:160px;max-width:100%}.finance-search .el-select{width:180px}.finance-help{color:#64748b;font-size:12px;margin:0 0 12px}.finance-cell{white-space:pre-wrap;overflow-wrap:anywhere}.el-pagination{margin-top:16px;justify-content:flex-end;flex-wrap:wrap}
 :global(.customer-finance-dialog){display:flex;flex-direction:column;max-height:90vh;overflow:hidden}:global(.customer-finance-dialog .el-dialog__header),:global(.customer-finance-dialog .el-dialog__footer){flex-shrink:0}:global(.customer-finance-dialog .el-dialog__body){flex:1;min-height:0;overflow:auto}:global(.customer-finance-dialog .el-dialog__footer){border-top:1px solid #e2e8f0;background:#f8fafc}
 .finance-pricing-config{padding:14px 16px;border:1px solid var(--el-border-color);border-radius:8px;margin-bottom:16px}.finance-config-grid,.finance-settlement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.finance-config-grid :deep(.el-form-item){margin-bottom:0}.finance-pricing-form :deep(.el-date-editor),.finance-pricing-form :deep(.el-input-number),.finance-pricing-form :deep(.el-select){width:100%;max-width:100%}.finance-reference-item{margin:0 0 12px}.finance-reference-content{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.finance-reference-content>span{font-size:12px;color:var(--el-text-color-secondary);line-height:1.6}.finance-calculation-hint{margin-top:10px}.finance-settlement-section{margin-top:16px;padding-top:14px;border-top:1px solid var(--el-border-color-lighter)}.finance-settlement-section h4{font-size:14px;margin:0 0 12px}.finance-settlement-grid{gap:0 16px}.finance-total-line{display:flex;align-items:center;gap:8px;width:100%;min-width:0}.finance-total-line>*{flex:1;min-width:0}.finance-total-line :deep(.readonly-field){min-width:0}.finance-settlement-grid--fixed{grid-template-columns:repeat(3,minmax(0,1fr))}.finance-sync-actions{margin-top:12px;padding-top:12px;border-top:1px solid var(--el-border-color-lighter);display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}.finance-sync-actions :deep(.el-form-item){margin-bottom:8px}@media(max-width:720px){.finance-config-grid,.finance-settlement-grid,.finance-settlement-grid--fixed{grid-template-columns:minmax(0,1fr)}.finance-pricing-config{padding:12px}.finance-sync-actions{gap:8px}}

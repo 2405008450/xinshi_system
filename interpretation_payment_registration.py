@@ -70,6 +70,9 @@ def confirm(db, actor, project_id, data):
     if not can_manage_hr(db,actor):raise HTTPException(403,'仅行政部人员可确认付款')
     import interpretation_customer_finance as finance
     project=finance.owner(db,'project',project_id)
+    from incoming_payments import index
+    if str(project_id) in index(db):
+        raise HTTPException(409,'已通过进账核对登记，请在进账核对中调整')
     row=db.query(finance.InterpretationCustomerFinance).filter_by(project_id=project_id).with_for_update().populate_existing().first()
     if not row or row.revision!=data.revision:raise HTTPException(409,'付款情况已变化，请重新打开后确认')
     before=deepcopy(row.payload);payload=deepcopy(before)

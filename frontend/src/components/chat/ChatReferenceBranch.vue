@@ -27,7 +27,7 @@
           <span :class="{ 'reference-mention-highlight': part.highlight }">
             <template v-for="(seg, segIndex) in splitUrgentText(part.text)" :key="segIndex">
               <span v-if="seg.urgent" class="reference-urgent-badge">急</span>
-              <ScreenshotText v-else chat-stickers :text="seg.text" :chat-message-id="node.id" :chat-kind="projectType" />
+              <ScreenshotText v-else chat-stickers :message-context="messageContext" :text="seg.text" :chat-message-id="node.id" :chat-kind="projectType" />
             </template>
           </span>
         </template>
@@ -46,12 +46,14 @@ import { computed } from 'vue'
 import ScreenshotText from '@/components/common/ScreenshotText.vue'
 import { formatBusinessDateTime } from '@/utils/dateTime'
 import { mentionParts, undisplayedMentions } from '@/utils/chatMentions'
+import { chatStickerContext } from '@/utils/chatStickerContext'
 const props = defineProps({ node: { type: Object, required: true }, projectType: String, currentUserId: { type: String, default: '' }, selectedId: String, highlightedId: String })
 defineEmits(['locate', 'focus'])
 const isOwn = computed(() => !props.node.recalledAt && !!props.currentUserId && String(props.node.senderUserId ?? props.node.sender_user_id ?? '') === String(props.currentUserId))
 const isMentioned = computed(() => !props.node.recalledAt && !!props.currentUserId && (props.node.mentions || []).some(item => String(item.mentionedUserId ?? item.mentioned_user_id ?? '') === String(props.currentUserId)))
 const extraMentions = computed(() => undisplayedMentions(props.node, props.currentUserId))
 const contentParts = computed(() => mentionParts(props.node, props.currentUserId))
+const messageContext = computed(() => chatStickerContext(props.node, props.projectType))
 const splitUrgentText = text => {
   const value = String(text || '')
   if (!value.includes('**急**')) return [{ text: value }]

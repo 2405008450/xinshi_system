@@ -649,7 +649,7 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
         if not summary_only:nodes[key].update(finance_notes.values(db,project,owner,row))
         nodes[key]['word_count_sub_order_count']=getattr(owner,'word_count_sub_order_count',0)
         if key in categories:
-            for name in ('certificate', 'certificate_category', 'project_file_id'):
+            for name in ('certificate', 'certificate_category', 'project_file_id', 'certificate_applicable'):
                 if name in categories[key]:
                     nodes[key][name] = categories[key][name]
         nodes[key]['prices']=rates.order_rates(db,owner,owner.language_pair or project.language_pair,meta) if db else []
@@ -690,8 +690,11 @@ def tree(project, billing_month=None, *, summary_only=False, include_billing_tax
                 nodes[key]['customer_document_sources']['invoice_required']=False
             nodes[key]['customer_statements']=getattr(project,'customer_statements',[])
             if db and not summary_only:
+                from icbc_payment_reviews import with_project_reviews
                 payment = getattr(project, 'payment_confirmation', None)
-                nodes[key]['payment_confirmation'] = payment if payment is not None else confirmations.read(db,project.id)
+                if payment is None:
+                    payment = confirmations.read(db,project.id)
+                nodes[key]['payment_confirmation'] = with_project_reviews(db, project.id, {'confirmation': payment})['confirmation']
             else:
                 nodes[key]['payment_confirmation'] = None
             nodes[key]['statement_required']=bool(getattr(project,'statement_required',True))
@@ -1356,6 +1359,7 @@ def save_prices(db,user,project,owners,parents,key,payload):
         prepare_certificate_prices(db, [project])
         catalog, categories = getattr(project, '_certificate_price_context', (None, {}))
         source = dict(client_short_name=project.client_short_name, project_subtypes=allowed,
+                      certificate_applicable=categories.get(key, {}).get('certificate_applicable', True),
                       certificate_category=categories.get(key, {}).get('certificate_category'),
                       certificate=categories.get(key, {}).get('certificate'),
                       language_pair=target.language_pair or project.language_pair,

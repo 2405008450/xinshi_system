@@ -2,14 +2,14 @@
   <div class="discussion-mention-input">
     <div class="discussion-compose-tools">
       <el-button text size="small" aria-label="提及讨论人员" title="提及用户" :disabled="disabled" @click="insert">@</el-button>
-      <ChatEmojiPicker :input="field" :disabled="disabled || imageUploading || uploading" />
+      <ChatEmojiPicker :input="field" :draft="textValue" :disabled="disabled || imageUploading || uploading" />
       <el-upload :auto-upload="false" :show-file-list="false" multiple accept="image/jpeg,image/png,image/gif,image/webp" :disabled="disabled || uploading" :on-change="chooseFile"><el-button text size="small" :icon="Picture" aria-label="发送图片" title="发送图片" :disabled="disabled || uploading" /></el-upload>
       <el-upload :auto-upload="false" :show-file-list="false" multiple :disabled="disabled || uploading" :on-change="chooseFile"><el-button text size="small" :icon="Paperclip" aria-label="发送文件" title="发送文件" :disabled="disabled || uploading" /></el-upload>
       <ChatFormattingToolbar :model-value="contentJson" :text="modelValue" :input="field" :disabled="disabled" @update:model-value="emit('update:contentJson',$event)" />
       <span v-if="uploading">附件上传中…</span>
     </div>
     <DiscussionFileReferences :text="modelValue" :room-id="roomId" removable @remove="removeFile" />
-    <el-input ref="field" :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
+    <el-input ref="field" chat-emojis :model-value="textValue" type="textarea" :rows="3" resize="none" hide-screenshot-tools :screenshot-limit="9 - fileCount" maxlength="10000" placeholder="输入讨论消息，@ 提及人员或所有人" :disabled="disabled" @update:model-value="updateText" @uploading-change="value => { imageUploading = value; emit('uploading-change', value || uploading) }" @input="changed" @click="changed" @keydown="keydown" @compositionstart="composing=true;open=false" @compositionend="composing=false;changed()" @blur="open=false" />
     <SelectedMentionStatus :people="chosen" :active="!disabled" />
     <div v-if="open" class="discussion-mention-menu" role="listbox" aria-label="选择讨论提及人员" @mousedown.prevent>
       <p>@所有人仅提醒当前会话成员</p>
@@ -90,8 +90,8 @@ async function changed() {
   if (!open.value) emit('mention-open')
   open.value = true
 }
-async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
-async function insert(){const input=field.value?.textarea;const visible=input?.value??screenshotEditorText(textValue.value),start=input?.selectionStart??visible.length,end=input?.selectionEnd??start;const token=(start&&!/\s$/.test(visible.slice(0,start))?' ':'')+'@';updateText(editScreenshotText(textValue.value,start,end,token));await nextTick();field.value?.focus();input?.setSelectionRange(start+token.length,start+token.length);changed()}
+async function choose(person){if(trigger<0)return;if(!person.all&&!person.managerGroup&&!chosen.value.some(value=>value.id===person.id)&&chosen.value.filter(value=>!value.all&&!value.managerGroup).length>=20){ElMessage.warning('每条消息最多提及20人');return}const input=field.value.textarea;const token=`@${person.name} `;const end=trigger+token.length;if(!chosen.value.some(value=>value.id===person.id))chosen.value.push(person);updateText(editScreenshotText(textValue.value,trigger,input.selectionStart,token,true));open.value=false;await nextTick();field.value.focus();input.setSelectionRange(end,end)}
+async function insert(){const input=field.value?.textarea;const visible=input?.value??screenshotEditorText(textValue.value,true),start=input?.selectionStart??visible.length,end=input?.selectionEnd??start;const token=(start&&!/\s$/.test(visible.slice(0,start))?' ':'')+'@';updateText(editScreenshotText(textValue.value,start,end,token,true));await nextTick();field.value?.focus();input?.setSelectionRange(start+token.length,start+token.length);changed()}
 function keydown(event){if((uploading.value || imageUploading.value) && event.key==='Enter' && !event.shiftKey){event.preventDefault();return;}if(event.isComposing||composing.value||event.keyCode===229)return;if(open.value){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();open.value=false;return}if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();selected.value=(selected.value+(event.key==='ArrowDown'?1:-1)+candidates.value.length)%Math.max(1,candidates.value.length);return}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();if(candidates.value[selected.value])choose(candidates.value[selected.value]);return}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();emit('send')}}
 defineExpose({focus:()=>field.value?.focus(),addFiles})
 </script>

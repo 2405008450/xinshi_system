@@ -24,13 +24,34 @@ export function certificateSelection(value) {
   return result
 }
 
-// 再次统计只提交用户手动改选的版本。旧版本为空时也要校验，避免覆盖另一窗口刚选的值。
-export function bankVariantChange(certificate, variant, projectFileId) {
-  if (certificate?.category !== '银行流水' || (certificate.variant || null) === variant) return null
+// 一单含多个文件时，只有全部识别为同一类型才能自动填入。流水版本由用户指定。
+export function extractedCertificate(files, previous) {
+  const category = files?.[0]?.certificate?.category
+  if (!category || !files.every(file => ['counted','needs_ocr'].includes(file.status) && file.certificate?.category === category)) return null
+  return certificateSelection({
+    category, review: files.some(file => file.status === 'needs_ocr' || file.certificate.review),
+    variant: previous?.category === '银行流水' ? previous.variant : null,
+  })
+}
+
+export function projectCertificate(project, file) {
+  const legacy = certificateTypes.includes(project?.fileTypeSecondary) ? project.fileTypeSecondary : null
+  return certificateSelection({
+    category: file ? file.file_type_secondary : legacy,
+    variant: file?.bank_variant,
+  })
+}
+
+// 母单项目文件仅存类型和版本，子单还记录核实标记。空旧值也要校验，避免并发覆盖。
+export function certificateChange(previous, next, projectFileId, isProject = false) {
+  const certificate = certificateSelection(next)
+  if (!certificate || (certificate.category === previous?.category &&
+    (certificate.variant || null) === (previous.variant || null) &&
+    (isProject || certificate.review === !!previous.review))) return null
   return {
-    certificate: certificateSelection({ ...certificate, variant }),
-    expected_category: certificate.category,
-    expected_variant: certificate.variant || null,
+    certificate,
+    expected_category: previous?.category || null,
+    expected_variant: previous?.variant || null,
     ...(projectFileId ? { project_file_id: projectFileId } : {}),
   }
 }

@@ -30,6 +30,7 @@ import EmbeddedImageReport from '@/components/common/EmbeddedImageReport.vue'
 import BankVariantSelect from '@/components/common/BankVariantSelect.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {workloadTotals} from '@/utils/translationFileCounts'
+import {extractedCertificate} from '@/utils/translationCertificate'
 import { recountFiles, inspectSingleSharedSource, uploadDocumentCount, waitForDocumentCount } from '@/api/documentWordCounts'
 import { getLocalizedErrorMessage, getRawErrorDetail } from '@/utils/errorMessages'
 import { normalizeFolderRootInput } from '@/utils/translationFolderPaths'
@@ -57,6 +58,7 @@ const ignoredFile = /^(?:\.ds_store|desktop\.ini|thumbs\.db|~\$.*)$/i
 const fileInput = ref(null)
 const folderInput = ref(null)
 const busy = ref(false)
+defineExpose({ busy })
 const stage = ref('')
 const notice = ref('')
 const showLanLink = ref(false)
@@ -164,6 +166,16 @@ async function readBrowserSource(path, signal) {
   return { name: source.name, file: await source.getFile() }
 }
 
+function applyClassification(files, name) {
+  if (!props.certificate || pagesOnly.value || files.length !== 1) return null
+  const certificate = extractedCertificate(files, props.currentCertificate)
+  if (certificate) {
+    const filename = (name || files[0].name || '').split(/[\\/]/).at(-1)
+    emit('certificate', certificate, JSON.stringify(['path', props.path, filename]))
+  }
+  return certificate
+}
+
 async function recount(){
   if(busy.value || props.disabled)return
   controller=new AbortController()
@@ -188,6 +200,11 @@ async function recount(){
     }
     const files=await recountFiles(path,local,signal,requestOptions.value)
     if(signal.aborted)return
+    const classification=applyClassification(files)
+    if (classification && files[0].status === 'needs_ocr') {
+      publish('已识别文件类型二级为' + classification.category + '，需人工核实。未取得字数，保留原工作量。')
+      return
+    }
     const values=workloadTotals(files,props.extractionMode)
     if(pagesOnly.value && props.certificate && props.companyCounts?.documents!=null)delete values.documents
     if(!props.canApplyCounts(values))throw Error('现有统计使用其他计量单位，请先调整')
@@ -195,7 +212,7 @@ async function recount(){
     result.value=values
     imageReport.value=files.length===1 ? files[0].embedded_images : null
     emit('counts',values)
-    publish('已重新统计 '+files.length+' 个文件，仅更新我司工作量。','success')
+    publish('已重新统计 '+files.length+' 个文件。'+(classification ? '已识别文件类型二级为'+classification.category+'。' : ''),'success')
   }catch(error){
     if(!signal.aborted && error.name!=='AbortError')publish(getLocalizedErrorMessage(error,error.message || '重新统计失败'),'error')
   }finally{if(!signal.aborted)busy.value=false}
@@ -257,12 +274,15 @@ async function run(readSource) {
       }
     }
     let values = {}
+    let needsOcr = false
     if (jobId) {
       stage.value = pagesOnly.value ? '正在提取份数和页数…' : '正在提取份数、页数和字数…'
-      const [file] = await waitForDocumentCount(jobId, signal)
+      const files = await waitForDocumentCount(jobId, signal)
       if (signal.aborted) return
+      const [file] = files
+      needsOcr = file?.status === 'needs_ocr'
       imageReport.value = file?.embedded_images
-      if (file?.status === 'counted' && file.certificate) emit('certificate', file.certificate, JSON.stringify(['path', props.path, name]))
+      applyClassification(files, name)
       values = folderExtractionValues(file, props.extractionMode)
       message = file?.message || file?.page_note
     }
@@ -279,11 +299,13 @@ async function run(readSource) {
     const apply = props.canApplyCounts(patch)
     if (apply) {
       // A 切换到 B 重新提取时，清除上次自动带入的旧字数，保留手工更改。
-      for (const [key, previous] of Object.entries(lastAutoCounts)) {
-        if (!(key in values) && props.companyCounts?.[key] === previous) patch[key] = null
+      if (!needsOcr) {
+        for (const [key, previous] of Object.entries(lastAutoCounts)) {
+          if (!(key in values) && props.companyCounts?.[key] === previous) patch[key] = null
+        }
+        lastAutoCounts = { ...values }
+        if (keepDocuments) delete lastAutoCounts.documents
       }
-      lastAutoCounts = { ...values }
-      if (keepDocuments) delete lastAutoCounts.documents
       if (Object.keys(patch).length) emit('counts', patch)
     }
     if (!apply) publish('已填入文件名。现有我司统计使用其他计量单位，请先调整，再重新提取。')

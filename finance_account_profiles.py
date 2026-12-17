@@ -16,7 +16,7 @@ from invoice_parties import SUBJECTS,SubjectKey
 AccountType=Literal['bank','wallet']
 COMPANY_OPTIONS={'广州公司公账','深圳公司公账','上海公司公账','现金'}
 REMOVED_ACCOUNT_OPTIONS={'公司淘宝店铺','淘宝店铺','淘宝店铺支付下单','赵震锋招商'}
-PRESET_TYPES={'赵震锋招行':'bank','赵震锋工行':'bank','赵震锋农行':'bank','赵震锋中行':'bank','LULU微信':'wallet','店铺公司微信':'wallet','公司（赵震锋）支付宝':'wallet'}
+PRESET_TYPES={'赵震锋招行':'bank','赵震锋工行':'bank','赵震锋农行':'bank','赵震锋中行':'bank',**dict.fromkeys(options.LUU_BANKS,'bank'),'LULU微信':'wallet','店铺公司微信':'wallet','公司（赵震锋）支付宝':'wallet'}
 manage=require_any_permission('clients:write','finance:write')
 router=APIRouter(prefix='/finance/collection-accounts',tags=['收款账户管理'])
 read_choices=require_any_permission('projects:read','projects:write','finance:read','finance:write')

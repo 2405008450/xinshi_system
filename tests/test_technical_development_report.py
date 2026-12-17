@@ -141,7 +141,8 @@ def test_stale_report_save_keeps_added_rows_and_finalization_requires_real_durat
     db.commit()
     monkeypatch.setattr(task_service, 'derive_daily_report_items', lambda *args: [])
     with pytest.raises(ValueError, match='工作量、单位和耗时'):
-        task_service.save_daily_report(db, owner, report.report_date, DailyReportSaveRequest(items=[]), finalize=True)
+        task_service.save_daily_report(db, owner, report.report_date,
+                                       DailyReportSaveRequest(items=[], dinner={'eaten': False}), finalize=True)
     original = DailyReportItem
     monkeypatch.setattr(task_service, 'DailyReportItem', lambda **kw: original(id=uuid4(), **kw))
     task_service.save_daily_report(db, owner, report.report_date, DailyReportSaveRequest(items=[]))
@@ -163,5 +164,6 @@ def test_complete_report_multiple_types_custom_unit_and_context(setup, monkeypat
     assert value['report_types'] == ['开发任务'] and value['duration_minutes'] is None
     result = reports.submit(db, owner, row['id'], request(report_types=['开发任务', '管理工作'], quantity=0, quantity_unit='其他', quantity_unit_other='接口'))
     entry = db.get(DailyReport, result['report_id']).items[0]
-    assert entry.display_metadata['report_types'] == ['开发任务', '管理工作']
+    # 旧开发任务入口的名称在写入报告时归一为现行的一级分类。
+    assert entry.display_metadata['report_types'] == ['开发工作', '管理工作']
     assert entry.display_metadata['quantity'] == 0 and entry.display_metadata['quantity_unit_other'] == '接口'

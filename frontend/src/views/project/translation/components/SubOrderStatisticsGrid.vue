@@ -47,7 +47,8 @@
             </template>
           </td>
           <td v-if="certificateClient">
-            <OrderCertificateField v-if="!local" :row="row" :disabled="!editable || saving" />
+            <span v-if="isFolderSummaryOrder(row, parentNumbers.has(row.subOrderNo))">—</span>
+            <OrderCertificateField v-else-if="!local" :row="row" :disabled="!editable || saving" />
             <CertificateField v-else-if="!row.folderInfo && !directionCopy(row)"
               :model-value="certificateFor(row)" :disabled="!editable || saving || splitLocked(row)"
               @update:model-value="value => certificateChanges[row.id]=value" />
@@ -95,6 +96,7 @@
 </template>
 <script setup>
 import { certificateDirection } from '@/utils/translationCertificate'
+import { isFolderSummaryOrder, recountParentNumbers } from '@/utils/translationFileCounts'
 import OrderCertificateField from '@/components/common/OrderCertificateField.vue'
 import CertificateField from '@/components/common/CertificateField.vue'
 import CollapsibleHint from '@/components/common/CollapsibleHint.vue'
@@ -109,6 +111,7 @@ import WordCountMatrixPopover from '@/components/common/WordCountMatrixPopover.v
 import ReadonlyField from '@/components/common/ReadonlyField.vue'
 const props=defineProps({certificateClient:Boolean,rows:{type:Array,default:()=>[]},visibleRows:Array,rootPath:{type:String,default:''},editable:Boolean,local:Boolean})
 const emit=defineEmits(['saved'])
+const parentNumbers = computed(() => recountParentNumbers(props.rows))
 const PageSplitDialog = defineAsyncComponent(() => import('./PageSplitDialog.vue'))
 const pageRow = shallowRef(null)
 const splitLocked = row => ['source', 'child'].includes(row.pageSplit?.role)

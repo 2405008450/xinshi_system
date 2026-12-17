@@ -1,3 +1,5 @@
+import { customEmojiPattern, emojiMarker, emojiPreview } from './chatEmojiTokens.js'
+
 export const screenshotPattern=/!\[截图\]\(screenshot:\/\/([0-9a-f-]{36})(?:#[0-9a-f]{64})?\)/gi
 export const invoiceDragType='application/x-xinshi-invoice-file'
 export const screenshotMarker = '▧'
@@ -15,10 +17,37 @@ export function screenshotParts(value) {
   return parts
 }
 
-export const screenshotEditorText = value => screenshotParts(value).map(part => part.token ? screenshotMarker : part.text).join('')
-
-export function editScreenshotText(value, start, end, replacement) {
+export function editorParts(value, chatEmojis = false) {
   const parts = screenshotParts(value)
+  if (!chatEmojis || !String(value).includes('[表情#')) return parts
+  return parts.flatMap(part => {
+    if (part.token) return part
+    const tokens = []
+    let offset = 0
+    for (const match of part.text.matchAll(customEmojiPattern)) {
+      if (match.index > offset) tokens.push({ text: part.text.slice(offset, match.index) })
+      tokens.push({ token: match[0], marker: emojiMarker })
+      offset = match.index + match[0].length
+    }
+    if (offset < part.text.length) tokens.push({ text: part.text.slice(offset) })
+    return tokens
+  })
+}
+
+export const screenshotEditorText = (value, chatEmojis = false) => editorParts(value, chatEmojis).map(part => part.token ? part.marker || screenshotMarker : part.text).join('')
+
+export function editorSelection(event) {
+  const field = event.target
+  let start = field.selectionStart, end = field.selectionEnd
+  if (!Number.isInteger(start) || event.inputType === 'deleteByDrag') return
+  const isToken = char => char === screenshotMarker || char === emojiMarker
+  if (start === end && event.inputType === 'deleteContentBackward' && isToken(field.value[start - 1])) start--
+  if (start === end && event.inputType === 'deleteContentForward' && isToken(field.value[end])) end++
+  return { value: field.value, start, end }
+}
+
+export function editScreenshotText(value, start, end, replacement, chatEmojis = false) {
+  const parts = editorParts(value, chatEmojis)
   const slice = (from, to) => {
     let offset = 0
     return parts.map(part => {
@@ -31,29 +60,29 @@ export function editScreenshotText(value, start, end, replacement) {
   return slice(0, start) + replacement + slice(end, Infinity)
 }
 
-export function updateScreenshotText(value, next, selection) {
-  const before = screenshotEditorText(value)
+export function updateScreenshotText(value, next, selection, chatEmojis = false) {
+  const before = screenshotEditorText(value, chatEmojis)
   if (selection?.value === before) {
     const { start, end } = selection
     const suffix = before.slice(end)
     if (next.length >= start + suffix.length && next.startsWith(before.slice(0, start)) && next.endsWith(suffix)) {
-      return editScreenshotText(value, start, end, next.slice(start, next.length - suffix.length))
+      return editScreenshotText(value, start, end, next.slice(start, next.length - suffix.length), chatEmojis)
     }
   }
   let start = 0, end = before.length, nextEnd = next.length
   while (start < end && start < nextEnd && before[start] === next[start]) start++
   while (end > start && nextEnd > start && before[end - 1] === next[nextEnd - 1]) { end--; nextEnd-- }
-  return editScreenshotText(value, start, end, next.slice(start, nextEnd))
+  return editScreenshotText(value, start, end, next.slice(start, nextEnd), chatEmojis)
 }
 
-export function insertScreenshot(value, reference, start = screenshotEditorText(value).length, end = start) {
-  return editScreenshotText(value, start, end, `![截图](${reference})`)
+export function insertScreenshot(value, reference, start = screenshotEditorText(value).length, end = start, chatEmojis = false) {
+  return editScreenshotText(value, start, end, `![截图](${reference})`, chatEmojis)
 }
 export const screenshotIds=value=>{current();return [...new Set(Array.from(String(value||'').matchAll(/screenshot:\/\/([0-9a-f-]{36})(?:#([0-9a-f]{64}))?/gi),match=>{const id=match[1].toLowerCase();if(match[2])signedRefs.set(id,match[0]);return id}))]}
 const trailingRefs=/\n?(?:!\[截图\]\(screenshot:\/\/[0-9a-f-]{36}(?:#[0-9a-f]{64})?\)\n?)+$/i
 export const screenshotText=value=>{const text=String(value??'');return screenshotIds(text).length?text.replace(trailingRefs,'').replace(screenshotPattern,''):text}
 export const screenshotValue=(text,ids)=>{current();return ids.length?[String(text||''),...ids.map(id=>`![截图](${String(id).startsWith('screenshot://')?id:signedRefs.get(id)||`screenshot://${id}`})`)].filter(Boolean).join('\n'):String(text??'')}
-export const screenshotPreview=value=>String(value??'').replace(/\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,'[附件]').replace(/!\[截图\]\(screenshot:\/\/[^\s)]*(?:\)|$)/gi,'[截图]').replace(/screenshot:\/\/[0-9a-f-]*/gi,'[截图]')
+export const screenshotPreview=value=>emojiPreview(String(value??'')).replace(/\[附件\]\(discussion-file:\/\/[0-9a-f-]{36}\)/gi,'[附件]').replace(/!\[截图\]\(screenshot:\/\/[^\s)]*(?:\)|$)/gi,'[截图]').replace(/screenshot:\/\/[0-9a-f-]*/gi,'[截图]')
 let identity='',entries=new Map(),pending=new Map(),signedRefs=new Map()
 function current(){const storage=globalThis.localStorage,key=storage?`${storage.getItem('user_id')}:${storage.getItem('token')}`:'unit';if(key!==identity){identity=key;entries=new Map();signedRefs=new Map()}}
 export function rememberScreenshotGrant(response){

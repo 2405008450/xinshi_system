@@ -26,7 +26,9 @@ import chat_session_category_service as session_categories
 
 router = APIRouter(prefix='/chat', tags=['chat_sessions'])
 from routers.chat_message_interactions import router as interactions_router
+from chat_emojis import router as emojis_router
 router.include_router(interactions_router)
+router.include_router(emojis_router)
 
 
 class PresenceRequest(BaseModel):

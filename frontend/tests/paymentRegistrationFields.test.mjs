@@ -5,18 +5,113 @@ import {readFileSync} from 'node:fs'
 import {computed,ref,watch,effectScope} from 'vue'
 import {paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,switchPaymentSelection} from '../src/utils/paymentConfirmation.js'
 import {paymentDetailsForm,paymentDetailsPayload,paymentDetailsSignature} from '../src/utils/paymentDetails.js'
+import {businessPaymentForm,businessPaymentPayload} from '../src/utils/businessFinancePayment.js'
+import {clearFinanceForm} from '../src/utils/clearFinanceForm.js'
 
 function editor(t){
   const scope=effectScope();t.after(()=>scope.stop())
   const form=ref({paymentConfirmation:paymentConfirmationForm({isPaid:true,paymentOption:'deposit'}),paymentDraft:[]})
-  const ctx={form,computed,ref,watch,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,
-    defineProps:()=>({matchOrders:[]}),defineEmits:()=>()=>{}}
+  const emitted=[]
+  const ctx={form,computed,ref,watch,paymentConfirmationForm,fixFirstDepositStage,clearPaymentSelection,emitted,
+    defineProps:()=>({matchOrders:[],canConfirm:true}),defineEmits:()=>(...args)=>emitted.push(args)}
   vm.createContext(ctx)
   const source=readFileSync(new URL('../src/components/common/PaymentRegistrationFields.vue',import.meta.url),'utf8')
   const script=source.split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm,'').replace(/^const form=defineModel.*$/gm,'')
   scope.run(()=>vm.runInContext(script,ctx))
   return ctx
 }
+
+test('进账核对全款不可重新确认或清除，普通全款仅有金额匹配仍可确认',async t=>{
+  const ctx=editor(t)
+  const full={isPaid:true,paymentOption:'full',fullPaymentAmount:100,fullMatchStatus:'matched',receiptProofs:'银行 · 交易时间 2026-12-17'}
+  for(const data of [{incomingMatched:true},{incoming_matched:true}]){
+    const confirmation=paymentConfirmationForm({...full,...data})
+    ctx.form.value={paymentConfirmation:confirmation,paymentDraft:[]}
+    ctx.confirmPayment()
+    ctx.updateConfirmation(clearPaymentSelection(confirmation))
+    assert.equal(ctx.form.value.paymentConfirmation.isPaid,true)
+    assert.equal(clearFinanceForm(ctx.form.value).paymentConfirmation.fullPaymentAmount,100)
+    assert.equal(await switchPaymentSelection(confirmation,'deposit',{confirm:assert.fail}),null)
+    assert.equal(ctx.emitted.length,0)
+  }
+  ctx.form.value.paymentConfirmation=paymentConfirmationForm(full)
+  ctx.confirmPayment()
+  assert.deepEqual(ctx.emitted,[['confirm-payment',null]])
+})
+
+test('工行只关联原付款，核实提示从笔译和其他项目读取但不回写表单',()=>{
+  const incoming={payment_id:'translation:project:id:full',stage_label:'全款',amount:'87.00',currency:'EUR',transaction_currency:'EUR',
+    transaction_amount:'86.00',difference_reason:'已核实差额',reviewed_at:'2026-12-17T12:00:00+08:00'}
+  const original={confirmation:{is_paid:true,payment_option:'full',full_payment_amount:'87.00',
+    receipt_proofs:'原收款凭证',payment_account:'赵震锋工行'},payments:[]}
+  const expected=businessPaymentPayload(businessPaymentForm(original))
+  const form=businessPaymentForm({confirmation:{...original.confirmation,incoming_reviews:[incoming]}})
+  const [review]=form.paymentConfirmation.incomingReviews
+  assert.equal(review.paymentId,incoming.payment_id)
+  assert.equal(review.differenceReason,'已核实差额')
+  assert.equal(review.transactionAmount,'86.00')
+  assert.equal(review.transactionCurrency,'EUR')
+  assert.equal(form.paymentConfirmation.incomingMatched,false)
+  assert.deepEqual(businessPaymentPayload(form),expected)
+  form.paymentConfirmation=paymentConfirmationForm({...original.confirmation,incomingReviews:[{
+    paymentId:'detail',stageLabel:'第1次进度款',reason:'已系统自动匹配但存疑',transactionAmount:'87.00'}]})
+  assert.equal(form.paymentConfirmation.incomingReviews[0].stageLabel,'第1次进度款')
+  assert.equal(form.paymentConfirmation.incomingReviews[0].transactionCurrency,'CNY')
+  assert.deepEqual(businessPaymentPayload(form),expected)
+})
+
+test('招行人工核对并列显示原币登记、人民币进账和当时汇率差额，不回写折合额',()=>{
+  const original={confirmation:{is_paid:true,payment_option:'full',full_payment_currency:'USD',full_payment_amount:'100.00'}}
+  const conversion={day:'2026-12-15',rate:'7.3000',converted:'730.00',gap:'3.00'}
+  const review={currency:'USD',amount:'100.00',transaction_currency:'CNY',transaction_amount:'733.00',conversion}
+  const form=businessPaymentForm({confirmation:{...original.confirmation,incoming_reviews:[review]}})
+  const [result]=form.paymentConfirmation.incomingReviews
+  assert.deepEqual(result.conversion,conversion)
+  assert.notEqual(result.conversion,conversion)
+  assert.deepEqual([result.currency,result.amount,result.transactionCurrency,result.transactionAmount],['USD','100.00','CNY','733.00'])
+  assert.deepEqual(businessPaymentPayload(form),businessPaymentPayload(businessPaymentForm(original)))
+})
+
+test('美元进账保留明细币种，历史人民币定金与美元进度款分别合计',t=>{
+  const ctx=editor(t)
+  const confirmation=paymentConfirmationForm({is_paid:true,payment_option:'deposit',incoming_matched:true,full_payment_currency:'USD'})
+  const paymentDraft=paymentDetailsForm([
+    {stage_type:'deposit',currency:'CNY',actual_amount:'21.10'},
+    {stage_type:'mid',incoming_matched:true,currency:'USD',actual_amount:'32.80'},
+    {stage_type:'final',incoming_matched:true,currency:'USD',actual_amount:'10.21'}
+  ])
+  ctx.form.value={paymentConfirmation:confirmation,paymentDraft}
+  assert.equal(ctx.total('actual_amount'),'CNY 21.10 / USD 43.01')
+  assert.deepEqual(businessPaymentPayload(ctx.form.value).payments.map(row=>row.currency),['CNY','USD','USD'])
+  assert.equal('currency' in paymentDetailsPayload(paymentDraft)[0],false)
+  ctx.form.value.paymentDraft[2].currency='EUR'
+  assert.equal(ctx.total('actual_amount'),'CNY 21.10 / USD 32.80 / EUR 10.21')
+})
+
+test('仅锁定银行关联的分次付款行，保留首笔进度款和普通付款的操作',async t=>{
+  const ctx=editor(t)
+  const form=businessPaymentForm({confirmation:{is_paid:true,payment_option:'deposit',incoming_matched:true},payments:[
+    {id:'incoming',incoming_matched:true,stage_type:'mid',actual_amount:88},
+    {id:'manual',stage_type:'mid',actual_amount:30}
+  ]})
+  ctx.form.value=form
+  const [linked,manual]=form.paymentDraft
+  ctx.ensureFirstDeposit()
+  assert.equal(linked.stage_type,'mid')
+  ctx.confirmPayment(linked)
+  ctx.confirmPayment(manual)
+  assert.deepEqual(ctx.emitted,[['confirm-payment','manual']])
+  ctx.removePayment(0)
+  assert.equal(ctx.form.value.paymentDraft.length,2)
+  ctx.removePayment(1)
+  assert.equal(ctx.form.value.paymentDraft.length,1)
+  assert.equal(ctx.form.value.paymentDraft[0].id,'incoming')
+  assert.equal(clearFinanceForm(ctx.form.value).paymentDraft[0].id,'incoming')
+  const payload=businessPaymentPayload(ctx.form.value)
+  assert.equal('incoming_matched' in payload.confirmation,false)
+  assert.equal('incoming_matched' in payload.payments[0],false)
+  assert.equal(paymentDetailsForm([{incomingMatched:true}])[0].incoming_matched,true)
+})
 
 test('价格窗口定金明细保留首条定金、分期增删、累计实付与尾款核对',t=>{
   const ctx=editor(t),form=ctx.form.value

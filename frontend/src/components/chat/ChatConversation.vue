@@ -79,7 +79,7 @@ import {useChatDraft} from '@/composables/useChatDraft'
 import {draftFiles, draftImages} from '@/utils/chatDrafts'
 import { createChatImageQueue } from '@/utils/chatImageQueue'
 import { uploadEditorScreenshot } from '@/utils/uploadEditorScreenshot'
-import { screenshotIds, screenshotText, screenshotValue } from '@/utils/screenshotReferences'
+import { editScreenshotText, screenshotIds, screenshotText, screenshotValue } from '@/utils/screenshotReferences'
 import { mentionParts as splitMentionParts } from '@/utils/chatMentions'
 import { quoteSpeakerMention,clearAutomaticQuoteMention } from '@/utils/quoteSpeakerMention'
 import { projectMentionOrder } from '@/utils/projectMentionOrder'
@@ -609,7 +609,7 @@ async function selectMention(user) {
   if (mentionTrigger < 0) return
   if (!['__all__','__managers__'].includes(user.id) && !mentionIds.value.includes(user.id) && mentionIds.value.filter(id=>!['__all__','__managers__'].includes(id)).length >= 20) { ElMessage.warning('每条消息最多提及20人'); return }
   const cursor = input.value.textarea.selectionStart, text = `@${user.name} `, end = mentionTrigger + text.length
-  content.value = screenshotValue(screenshotText(content.value).slice(0, mentionTrigger) + text + screenshotText(content.value).slice(cursor), screenshotIds(content.value))
+  content.value = screenshotValue(editScreenshotText(screenshotText(content.value), mentionTrigger, cursor, text, true), screenshotIds(content.value))
   if (!mentionIds.value.includes(user.id)) mentionIds.value.push(user.id)
   closeMention(); await nextTick(); input.value.focus(); input.value.textarea.setSelectionRange(end, end)
 }

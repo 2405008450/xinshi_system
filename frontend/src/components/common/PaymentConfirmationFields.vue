@@ -1,20 +1,21 @@
 <template>
   <div class="payment-confirmation">
     <div class="payment-confirmation-heading"><h3 data-dialog-field-search-group-title>{{sectionPrefix}}付款情况</h3><div><slot name="actions" /><el-button v-if="projectId||historyUrl" link @click="openHistory">付款修改记录</el-button></div></div>
+    <el-alert v-if="incomingMatched" title="已关联进账核对。关联的付款记录仅可在「查账追账 → 进账核对」中修改。" type="info" :closable="false" show-icon />
     <p v-if="summaryLabel" class="payment-confirmation-help">请按上方{{summaryLabel}}的计费合计付款，登记全款或尾款时按同一金额核对。</p>
     <el-form-item label="付款状态" :prop="`${prefix}.paymentOption`" :rules="value.isPaid?[{required:true,message:'请选择付款状态',trigger:'change'}]:[]">
       <div class="payment-status-controls">
-        <el-radio-group :disabled="switching" :model-value="value.isPaid?value.paymentOption:null" @update:model-value="selectStatus"><el-radio v-for="item in paymentOptions" :key="item.value" :value="item.value">{{item.label}}</el-radio></el-radio-group>
-        <el-button size="small" :disabled="!value.isPaid||switching" aria-label="取消已付定金或已付全款" title="清除付款状态和明细，保存后生效；保留历史记录" @click="clearStatus">清除选择</el-button>
+        <el-radio-group :disabled="incomingMatched||switching" :model-value="value.isPaid?value.paymentOption:null" @update:model-value="selectStatus"><el-radio v-for="item in paymentOptions" :key="item.value" :value="item.value">{{item.label}}</el-radio></el-radio-group>
+        <el-button size="small" :disabled="incomingMatched||!value.isPaid||switching" aria-label="取消已付定金或已付全款" title="清除付款状态和明细，保存后生效；保留历史记录" @click="clearStatus">清除选择</el-button>
       </div>
       <small v-if="value.paymentOption==='once'">历史：已登记分次付款</small>
     </el-form-item>
-    <FullPaymentMatchFields :hide-result="!detailsInPayments" @match-state="matchState=$event" v-if="value.isPaid&&(value.paymentOption==='full'||value.fullPaymentSource==='details')" :draft-totals="draftTotals" :summary-label="summaryLabel" :pricing-mode="pricingMode" :billing-tax-mode="billingTaxMode" :from-details="value.paymentOption!=='full'" @reference-change="emit('reference-change',$event)" :model-value="value" :project-id="projectId" :prefix="prefix" @update:model-value="emit('update:modelValue',$event)">
+    <FullPaymentMatchFields :incoming-matched="incomingMatched" :hide-result="!detailsInPayments" @match-state="matchState=$event" v-if="value.isPaid&&(value.paymentOption==='full'||value.fullPaymentSource==='details')" :draft-totals="draftTotals" :summary-label="summaryLabel" :pricing-mode="pricingMode" :billing-tax-mode="billingTaxMode" :from-details="value.paymentOption!=='full'" @reference-change="emit('reference-change',$event)" :model-value="value" :project-id="projectId" :prefix="prefix" @update:model-value="emit('update:modelValue',$event)">
       <template v-if="value.paymentOption==='full'&&$slots['match-full']" #match>
         <slot name="match-full" />
       </template>
     </FullPaymentMatchFields>
-    <PaymentProofFields :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
+    <PaymentProofFields :incoming-matched="incomingMatched" :path="prefix+'.paymentTiming'" :method-path="prefix+'.paymentAccount'"
       :timing="value.paymentTiming" :method="value.paymentAccount" @update:timing="update('paymentTiming',$event)" @update:method="update('paymentAccount',$event)"
       v-if="value.isPaid&&!detailsInPayments" :proofs="value.proofs" :receipt-proofs="value.receiptProofs" @update:proofs="update('proofs',$event)" @update:receipt-proofs="update('receiptProofs',$event)"><template v-if="value.paymentOption==='full'" #status><el-tag size="small" :type="matchState.status==='matched'?'success':matchState.status==='mismatch'?'danger':'info'">{{matchState.status==='matched'?'已匹配':matchState.status==='mismatch'?'不匹配':'待核对'}}</el-tag><small>{{matchState.reference?matchState.reference.currency+' '+matchState.reference.amount:'项目暂无可匹配总价'}}</small></template></PaymentProofFields>
     <el-row v-if="value.isPaid && value.paymentOption==='full'" :gutter="12">
@@ -46,20 +47,21 @@ import DraggableFormDialog from './DraggableFormDialog.vue'
 const props=defineProps({sectionPrefix:{type:String,default:''},modelValue:Object,projectId:{type:String,default:''},prefix:{type:String,default:'confirmation'},detailsInPayments:Boolean,pricingMode:String,billingTaxMode:String,payments:{type:Array,default:null},draftTotals:{type:Array,default:null},summaryLabel:String,historyUrl:{type:String,default:''}})
 const emit=defineEmits(['update:modelValue','reference-change'])
 const value=computed(()=>paymentConfirmationForm(props.modelValue))
-function update(key,data){emit('update:modelValue',{...value.value,[key]:data})}
+const incomingMatched=computed(()=>value.value.incomingMatched||!!props.payments?.some(item=>item.incoming_matched))
+function update(key,data){if(!incomingMatched.value)emit('update:modelValue',{...value.value,[key]:data})}
 const matchState=ref({status:'pending',reference:null})
 const switching=ref(false)
 async function selectStatus(option){
-  if(switching.value)return
+  if(switching.value||incomingMatched.value)return
   switching.value=true
   try{
     const payments=props.payments??(props.projectId&&!value.value.clearDetails?(await api.get(`/translation-payments/${props.projectId}`)).payments:[])??[]
     const next=await switchPaymentSelection(value.value,option,{payments,confirm:message=>ElMessageBox.confirm(message,'切换付款状态',{type:'warning',confirmButtonText:'继续并清除',cancelButtonText:'取消',closeOnClickModal:false})})
-    if(next)emit('update:modelValue',next)
+    if(next&&!incomingMatched.value)emit('update:modelValue',next)
   }catch(e){ElMessage.error(getLocalizedErrorMessage(e,'读取付款数据失败，未切换付款状态'))}
   finally{switching.value=false}
 }
-function clearStatus(){emit('update:modelValue',clearPaymentSelection(value.value))}
+function clearStatus(){if(!incomingMatched.value)emit('update:modelValue',clearPaymentSelection(value.value))}
 const historyVisible=ref(false),historyLoading=ref(false),historyError=ref(''),historyItems=ref([]),historyPage=ref(1),historyTotal=ref(0)
 async function loadHistory(){historyLoading.value=true;historyError.value='';try{const data=await api.get(props.historyUrl||`/translation-payments/${props.projectId}/confirmation-history`,{params:{page:historyPage.value,page_size:listPageSize.value}});historyItems.value=data.items;historyTotal.value=data.total}catch(e){historyError.value=getLocalizedErrorMessage(e,'付款修改记录加载失败')}finally{historyLoading.value=false}}
 function openHistory(){historyPage.value=1;historyItems.value=[];historyVisible.value=true;void loadHistory()}

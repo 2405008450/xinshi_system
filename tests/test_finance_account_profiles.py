@@ -41,7 +41,7 @@ def test_application_routes_collection_accounts_before_finance_uuid(path,endpoin
     assert route.endpoint is endpoint
 
 
-def test_overview_three_companies_seven_personal_no_private_fields(workspace):
+def test_overview_three_companies_personal_accounts_no_private_fields(workspace):
     http,db,*_=workspace
     result=http.get('/finance/collection-accounts').json()
     assert [row['subject_key'] for row in result['companies']]==['guangzhou','shenzhen','shanghai']

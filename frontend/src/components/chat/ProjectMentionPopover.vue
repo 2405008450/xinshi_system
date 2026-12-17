@@ -17,7 +17,7 @@
           class="project-mention-list__item" :class="{ 'is-active': model.selectedId === item.messageId }"
           @click="select(item)">
           <span><b>{{ item.senderName }}</b><em v-if="item.unread">未读</em><time>{{ formatBusinessDateTime(item.createdAt) }}</time></span>
-          <span class="project-mention-list__preview">{{ item.preview }}</span>
+          <span class="project-mention-list__preview">{{ screenshotPreview(item.preview) }}</span>
         </button>
         <el-button v-if="current && model.hasMore" link type="primary" :loading="model.loading" @click="emit('more')">加载更多</el-button>
       </div>
@@ -28,6 +28,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { formatBusinessDateTime } from '@/utils/dateTime'
+import { screenshotPreview } from '@/utils/screenshotReferences'
 const props = defineProps({ session: { type: Object, required: true }, model: { type: Object, required: true }, compact: Boolean })
 const emit = defineEmits(['browse', 'select', 'more', 'retry'])
 const visible = ref(false)

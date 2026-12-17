@@ -45,7 +45,9 @@ def original_registration(db,board,ws):
 
 
 def result(db,ws,board):
-    return dict(revision=ws['revision'],totals=workspace.rendered(board)['statement']['totals'],registration=initial(db,board,ws),
+    from icbc_payment_reviews import with_board_reviews
+    return dict(revision=ws['revision'],totals=workspace.rendered(board)['statement']['totals'],
+        registration=with_board_reviews(db, board, initial(db,board,ws)),
         notice='项目旧付款只带入核对，保存后按本对账单登记；同一项目分属多份特殊单据时，请分别核对付款，原项目记录仍保留。')
 
 

@@ -52,10 +52,12 @@ def classify(name, texts, pages, *, uncertain=False):
         category = matches[0]
     elif '成绩' in filename:
         category = '成绩单'
-    elif any(k in filename for k in ('奖','赛','优秀')):
+    elif either('奖') or '赛' in filename or '优秀' in filename:
         category = '获奖证书'
     else:
         category = '其余各类证明文件'
+    if category == '获奖证书' and '奖' in body:
+        review = True
     count = 1
     if category == '身份证':
         number_pages = sum('公民身份号码' in part for part in parts)

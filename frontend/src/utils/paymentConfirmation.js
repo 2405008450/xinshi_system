@@ -10,6 +10,7 @@ export function paymentStatusLabel(row){
 }
 export async function switchPaymentSelection(value,option,{payments=[],confirm}){
   const current=paymentConfirmationForm(value)
+  if(current.incomingMatched||payments.some(row=>row.incoming_matched===true||row.incomingMatched===true))return null
   if(current.isPaid&&current.paymentOption===option)return null
   const hasDetails=payments.some(row=>row.planned_amount!=null||row.actual_amount!=null||row.payment_method||row.payment_timing||row.payment_time||row.proofs)
   const hasFull=current.fullPaymentSource!=='details'&&(current.fullPaymentAmount!=null||current.fullPaymentTotalKey||current.mismatchReason)
@@ -24,7 +25,7 @@ export async function switchPaymentSelection(value,option,{payments=[],confirm})
 }
 export function clearPaymentSelection(value){return {...paymentConfirmationForm(value),isPaid:false,paymentOption:null,paymentTiming:null,paymentAccount:'',proofs:'',receiptProofs:'',fullPaymentSource:null,fullPaymentAmount:null,fullPaymentTotalKey:null,matchedOrderIds:[],fullMatchStatus:'none',fullReferenceLabel:'',fullReferenceAmount:null,fullPaymentConfirmedByName:null,fullPaymentConfirmedAt:null,mismatchReason:'',clearDetails:true}}
 export function fixFirstDepositStage(confirmation,payments){
-  if(!confirmation?.isPaid||confirmation.paymentOption!=='deposit'||!payments.length)return
+  if(!confirmation?.isPaid||confirmation.paymentOption!=='deposit'||!payments.length||payments[0].incoming_matched)return
   payments[0].stage_type='deposit'
 }
 // 先保留人工已选项；首次进入或切换币种时，优先采用流程靠后的总价。
@@ -37,7 +38,19 @@ export function preferredPaymentTotalKey(totals,currency,currentKey){
 export function paymentConfirmationForm(value){
   const isPaid=!!(value?.isPaid??value?.is_paid),paymentOption=value?.paymentOption??value?.payment_option??null
   const amount=value?.fullPaymentAmount??value?.full_payment_amount
+  const reviews=value?.incomingReviews??value?.incoming_reviews
   return {revision:value?.revision||0,clearDetails:!!(value?.clearDetails??value?.clear_details),replaceDetails:!!(value?.replaceDetails??value?.replace_details),isPaid,paymentOption,paymentTiming:value?.paymentTiming??value?.payment_timing??null,paymentAccount:value?.paymentAccount??value?.payment_account??'',proofs:value?.proofs||'',receiptProofs:value?.receiptProofs??value?.receipt_proofs??'',
+    incomingMatched:(value?.incomingMatched??value?.incoming_matched)===true,
+    incomingReviews:Array.isArray(reviews)?reviews.map(review=>({
+      ...review,paymentId:review.paymentId??review.payment_id,stageLabel:review.stageLabel??review.stage_label,
+      startDate:review.startDate??review.start_date,endDate:review.endDate??review.end_date,
+      dateOnly:review.dateOnly??review.date_only,matchNote:review.matchNote??review.match_note,
+      transactionAmount:review.transactionAmount??review.transaction_amount,
+      transactionCurrency:review.transactionCurrency??review.transaction_currency??'CNY',
+      conversion:review.conversion ? {...review.conversion} : null,
+      differenceReason:review.differenceReason??review.difference_reason,
+      reviewedAt:review.reviewedAt??review.reviewed_at,
+    })):[],
     fullPaymentSource:value?.fullPaymentSource??value?.full_payment_source??null,fullPaymentAmount:amount==null?null:Number(amount),fullPaymentCurrency:value?.fullPaymentCurrency??value?.full_payment_currency??'CNY',
     matchedOrderIds:[...(value?.matchedOrderIds??value?.matched_order_ids??[])],
     fullPaymentTotalKey:value?.fullPaymentTotalKey??value?.full_payment_total_key??null,mismatchReason:value?.mismatchReason??value?.mismatch_reason??'',

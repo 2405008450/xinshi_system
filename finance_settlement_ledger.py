@@ -154,7 +154,8 @@ def build(db,all_nodes,matched,*,months=None,project_period_months=False):
         unit['ledger_notes']=list({entry['id']:entry for node in members for entry in note_details(node)}.values())
         states={node.get('payment_status','unpaid') for node in members}
         unit['ledger_payment_label']='已付全款' if states and states=={'full'} else '部分已付款' if states-{'unpaid'} else '未付款'
-        paid={node.get('ledger_payment_source_id',node['id']):{node.get('payment_currency') or 'CNY':node.get('payment_actual_total') or '0'} for node in members}
+        paid={node.get('ledger_payment_source_id',node['id']):node.get('payment_received_totals') or
+              {node.get('payment_currency') or 'CNY':node.get('payment_actual_total') or '0'} for node in members}
         unit['ledger_received_totals']=money_sum(paid.values())
         unit['ledger_payment_difference']=payment_difference(unit['ledger_received_totals'],unit['ledger_amounts'])
         for field in ('ledger_word_count_filled','ledger_unit_price_filled'):unit[field]=all(node.get(field,True) for node in members)

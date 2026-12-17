@@ -264,12 +264,9 @@ def test_batch_invoice_delivery_and_receipts(context):
     assert created.status_code == 201, created.text
     test_account = db.query(AppUser).filter_by(username=workflow.TEST_RECIPIENT_USERNAME).one()
     assert test_account.department == '客户部'
-    # Creating a test account must not subscribe it to every invoice request.
-    assert workflow.batch_settings(db)['user_ids'] == [str(receiver.id)]
-    recipient_config = db.get(workflow.InvoiceSettings, 'invoice')
-    recipient_config.user_ids = [str(receiver.id), str(test_account.id)]
-    recipient_config.revision += 1
-    db.commit()
+    for subject_key in ('guangzhou','shenzhen','shanghai'):
+        assert workflow.batch_settings(db,subject_key)['user_ids'] == [str(receiver.id),str(test_account.id)]
+    assert db.get(workflow.InvoiceSettings,'invoice').user_ids is None
 
     project_ids = []
     for number, client, currency, amount in [

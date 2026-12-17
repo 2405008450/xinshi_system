@@ -1,4 +1,5 @@
 import {folderExtractionValues} from './folderExtraction.js'
+import {translationFileExtension} from './translationFileName.js'
 
 export const countPathKey = path => String(path || '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
 
@@ -47,6 +48,36 @@ export function workloadTotals(files, mode) {
     }
   }
   return totals
+}
+
+export function hasRecountExtension(order) {
+  const name = order.subProjectName || order.sourceFileName || order.projectName
+  return !!translationFileExtension(name)
+}
+
+// 目录和无扩展名的上级汇总行不对应单一文件，仍有原文件的多语向上级保留分类。
+export function isFolderSummaryOrder(order, hasChildren = false) {
+  if (!order) return false
+  if (order.folderInfo) return true
+  const parent = hasChildren || order.subOrders?.length || order.children?.length || order.previewChildren?.length ||
+    Number(order.subOrderCount) > 0 || Number(order.childCount) > 0 || Number(order.wordCountSubOrderCount) > 0 ||
+    order.wordCountMatrixSource === 'suborder_aggregate'
+  return !!parent && !hasRecountExtension(order)
+}
+
+// 上级订单以实际层级判断。独立订单的原文路径也可以是目录，不能按路径后缀拦截。
+export function recountParentNumbers(children) {
+  const parents = new Set()
+  for (const row of children) {
+    const no = row.subOrderNo
+    if (!no) continue
+    const dot = no.lastIndexOf('.')
+    if (dot > 0) parents.add(no.slice(0, dot))
+    if (row.folderInfo || row.subOrderCount || row.wordCountSubOrderCount || row.wordCountMatrixSource === 'suborder_aggregate') {
+      parents.add(no)
+    }
+  }
+  return parents
 }
 
 export function recallOrders(all, selected) {

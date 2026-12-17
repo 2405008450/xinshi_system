@@ -1,0 +1,61 @@
+"""店铺公司微信收款详情。以支付金额和交易时间识别一笔收款。"""
+from hashlib import sha256
+import re
+
+from icbc_receipt import _lines, _right, _time
+from receipt_amount import CURRENCY, amount
+
+
+_TITLE = re.compile(rf'支付金额(?:\((?:{CURRENCY}|元)\))?:?', re.I)
+_SUCCESS = {'支付成功', '交易成功', '收款成功', '付款成功', '已支付', '已收款', '已完成'}
+_FAILED = re.compile(r'(?:支付|交易|付款|收款)失败|交易关闭|已撤销|待支付|未支付|已退回|已退还|退款|支出|转出')
+
+
+def _single(items):
+    return items[0][1] if len(items) == 1 else ''
+
+
+def _serial(lines):
+    # 打码后 OCR 可能只读到一小段数字。有间隔或遮挡时不能拼成交易单号，也不用商户单号替代。
+    text = _single(_right(lines, ('微信支付交易单号', '交易单号'))).removesuffix('复制').strip()
+    return text if re.fullmatch(r'[0-9]{20,32}', text) else ''
+
+
+def parse_shop(table):
+    lines = list(_lines(table))
+    titles = [i for i, (_, text) in enumerate(lines) if _TITLE.fullmatch(''.join(text.split()))]
+    payments = [lines[i + 1] for i in titles if i + 1 < len(lines)]
+    actuals = _right(lines, ('用户实付金额',))
+    times = _right(lines, ('交易时间',))
+    statuses = _right(lines, ('交易状态', '支付状态', '收款状态'))
+    payment = amount(_single(payments))
+    actual = amount(_single(actuals))
+    at = _time(_single(times))
+    payer = ''.join(_single(_right(lines, ('付款人姓名', '付款人户名', '对方户名', '对方名称'))).split())
+    evidence = {'payment': payments, 'actual': actuals, 'time': times, 'status': statuses}
+    row = dict(line=(payments or times or [(1, '')])[0][0], payer=payer, counterparty='',
+               serial=_serial(lines), currency='CNY', date_only=False,
+               shop_payment_amount=payment, shop_actual_amount=actual,
+               shop_evidence={key: [dict(line=n, text=t) for n, t in items] for key, items in evidence.items()})
+    if at:
+        row['at'] = at
+    if any(len(items) > 1 for items in (titles, actuals, times, statuses)):
+        issue = '识别到多组明细，请每张截图保留一笔交易'
+    elif (statuses and _single(statuses) not in _SUCCESS) or any(
+            _FAILED.search(text) for _, text in lines if text not in ('发起退款', '申请退款')):
+        issue = '交易状态未确认成功或存在退款、支出记录'
+    elif any(not re.fullmatch(CURRENCY, text, re.I) for _, text in _right(lines, ('币种', '交易币种', '支付币种'))):
+        issue = '币种未确认为人民币'
+    elif not payment:
+        issue = '支付金额下一行未识别到有效人民币收入'
+    elif actuals and not actual:
+        issue = '用户实付金额未识别为有效人民币收入'
+    elif actuals and payment != actual:
+        issue = '支付金额与用户实付金额不一致'
+    elif not at:
+        issue = '交易时间缺失、无效或晚于当前时间'
+    else:
+        row.update(amount=payment, fingerprint=sha256(f'{payer}|{at}|{payment}'.encode()).hexdigest())
+        yield row
+        return
+    yield dict(row, reason='店铺公司微信' + issue + '，需人工核实')

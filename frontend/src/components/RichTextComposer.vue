@@ -60,6 +60,8 @@ import { registerScreenshotUpload } from '@/utils/screenshotUploads'
 import {isEditorAttachment,checkEditorAttachment,editorAttachmentAccept,editorAttachmentHint} from '@/utils/editorAttachmentFiles'
 import {chatClipboardFiles} from '@/utils/chatFileTypes'
 import { richMentionTrigger } from '@/utils/chatMentionInput'
+import { createEmojiNode, fromEmojiNodes, toEmojiNodes } from '@/utils/chatRichEmoji'
+import ChatCustomEmojiImage from './chat/ChatCustomEmojiImage.vue'
 
 const props = defineProps({
   modelValue: { type: Object, default: null },
@@ -209,9 +211,15 @@ function removeMentionTrigger(position) {
   current.commands.deleteRange({ from: position, to: position + 1 })
 }
 
+function editableDocument(value) {
+  const doc = (props.enableLinks ? linkifyDocument(value) : value) || emptyDocument()
+  return props.chatScreenshots ? toEmojiNodes(doc) : doc
+}
+const savedDocument = current => props.chatScreenshots ? fromEmojiNodes(current.getJSON()) : current.getJSON()
 const editor = useEditor({
-  content: (props.enableLinks ? linkifyDocument(props.modelValue) : props.modelValue) || emptyDocument(),
+  content: editableDocument(props.modelValue),
   extensions: [
+    ...(props.chatScreenshots ? [createEmojiNode(ChatCustomEmojiImage)] : []),
     StarterKit.configure({ underline:false,
       heading: { levels: [1, 2, 3] },
       link: props.enableLinks ? noticeLinkOptions : false
@@ -234,7 +242,7 @@ const editor = useEditor({
     }
   },
   onUpdate: ({ editor: currentEditor }) => {
-    emit('update:modelValue', currentEditor.getJSON())
+    emit('update:modelValue', savedDocument(currentEditor))
     emit('update:plainText', currentEditor.getText({
       blockSeparator: '\n',
       ...(props.chatScreenshots ? { textSerializers: { image: ({ node }) => `![截图](${node.attrs.src})` } } : {}),
@@ -259,8 +267,8 @@ watch(
   () => props.modelValue,
   (value) => {
     if (!editor.value || !value) return
-    if (JSON.stringify(editor.value.getJSON()) !== JSON.stringify(value)) {
-      editor.value.commands.setContent(props.enableLinks ? linkifyDocument(value) : value, { emitUpdate: false })
+    if (JSON.stringify(savedDocument(editor.value)) !== JSON.stringify(value)) {
+      editor.value.commands.setContent(editableDocument(value), { emitUpdate: false })
     }
   }
 )
@@ -268,7 +276,8 @@ watch(
 function insertText(text) {
   const current = editor.value
   if (!current || current.isDestroyed || !current.isEditable || props.disabled || imageUploading.value || !text) return false
-  return current.chain().focus().insertContent({ type: 'text', text }).run()
+  const node = { type: 'text', text }
+  return current.chain().focus().insertContent(props.chatScreenshots ? toEmojiNodes(node) : node).run()
 }
 
 defineExpose({

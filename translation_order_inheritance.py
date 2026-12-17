@@ -186,6 +186,7 @@ def differences(owner_no, effective, index=None):
 
 
 def attach(db, projects=(), sub_orders=()):
+    from translation_certificate_rates import summary_child_ids
     if not ready(db):
         return
     targets = {row.id: row for row in projects}
@@ -202,6 +203,7 @@ def attach(db, projects=(), sub_orders=()):
         children = children_by_root.get(root.id, [])
         effective, overrides = effective_tree(root, children, records, reconcile_native=True)
         index = descendants_index(effective)
+        summaries = summary_child_ids(children) if any(own.get('certificate') for own in overrides.values()) else set()
         root.child_field_differences = differences(root.order_no, effective, index)
         for row in children:
             for field, value in effective[row.sub_order_no].items():
@@ -209,7 +211,7 @@ def attach(db, projects=(), sub_orders=()):
                     setattr(row, field, value)
                 else:
                     set_committed_value(row, field, native(field, value))
-            row.certificate = overrides[row.id].get('certificate')
+            row.certificate = None if row.id in summaries else overrides[row.id].get('certificate')
             row.inherited_fields = [field for field in FIELDS if field not in overrides[row.id]]
             row.child_field_differences = differences(row.sub_order_no, effective, index)
 

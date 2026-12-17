@@ -137,7 +137,7 @@ import {isEmptyReportRow,mergeAnnotationOperationRows,newReportRow,reportBusines
 import { formatBusinessDateTimeMinute,businessDateTimeInputValue } from '@/utils/dateTime'
 import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 import { projectTypeNames } from '@/utils/projectIdentity'
-import {technicalChatReportRow} from '@/utils/chatWorkReportPrefill'
+import {conversationReportRow,technicalChatReportRow} from '@/utils/chatWorkReportPrefill'
 import {
   getDailyReportEditorContext,
   getUnfinishedReportCarryover,
@@ -439,15 +439,16 @@ watch([() => props.annotationProject, () => props.reportDate, loadedDate, loadin
   }
   handledAnnotationProject = project
   const rows = sheetRef.value.getRows()
-  if(project.technicalTask){
-    rows.push(technicalChatReportRow(project.technicalTask))
-    report.items=rows;await nextTick();onEditorChange(Math.max(1,dirtyCount.value));emit('annotation-project-applied',project.technicalTask.id)
+  if(project.technicalTask || project.conversationName){
+    // 空报告的编辑器自带一行占位，自动带入时复用它的位置。
+    if(rows.length===1 && isEmptyReportRow(rows[0]))rows.pop()
+    rows.push(project.technicalTask ? technicalChatReportRow(project.technicalTask) : conversationReportRow(project))
+    report.items=rows
+    await nextTick()
+    onEditorChange(Math.max(1,dirtyCount.value))
+    emit('annotation-project-applied',project.technicalTask?.id || 'conversation')
     await sheetRef.value?.focusReportRow(rows.length-1,'textarea[aria-label$="具体任务"]')
     return
-  }
-  if(project.conversationName){
-    const row=newReportRow();updateRowTypes(row,['非项目工作']);row.progress_content=project.conversationName
-    report.items=[...rows,row];await nextTick();onEditorChange(Math.max(1,dirtyCount.value));emit('annotation-project-applied','conversation');return
   }
   const type = project.type || 'annotation'
   const category = projectTypeNames[type]

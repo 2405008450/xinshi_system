@@ -52,7 +52,7 @@ const routes = [
         meta:{title:'对账单',permissions:['projects:read']},
       },
       {
-        path: 'finance-management/:module(translation|interpretation|annotation|recruitment|permissions)',
+        path: 'finance-management/:module(translation|interpretation|annotation|recruitment|permissions|notices)',
         name: 'FinanceManagement',
         component: () => import('../views/project/FinanceWorkspace.vue'),
         meta: { title: '财务管理', permissions: ['projects:read'] },

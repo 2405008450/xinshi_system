@@ -9,7 +9,7 @@
 
       </div>
       <el-tabs v-model="tab"><el-tab-pane label="进账核对" name="incoming"/><el-tab-pane label="查账" name="audit" /><el-tab-pane label="追账" name="collection" /><el-tab-pane label="财务流程查询" name="process"/></el-tabs>
-      <PaymentScreenshotsButton ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement"/>
+      <PaymentScreenshotsButton ref="receipts" v-show="tab==='incoming'" @saved="incomingChanged" @statement="openLedgerStatement" @price="openPrice"/>
       <template v-if="tab==='incoming'"></template>
       <FinanceProcessQuery v-else-if="tab==='process'" :module="module" :query="{...query,...managerSelection}" @price="openPrice($event)" @statement="openLedgerStatement"/><template v-else>
       <AppForm v-if="tab==='audit'" :model="filters" inline data-auto-draft="off" @submit.prevent="search">
@@ -46,6 +46,7 @@
 </template>
 <script setup>
 import {nextTick} from 'vue'
+import {ElMessage} from 'element-plus'
 import AdvancedFilterPopover from './AdvancedFilterPopover.vue'
 import PaymentScreenshotsButton from './PaymentScreenshotsButton.vue'
 import InterpretationFinanceEditor from './InterpretationFinanceEditor.vue'
@@ -137,9 +138,10 @@ const TranslationEditor=defineAsyncComponent(()=>import('@/views/project/transla
 const BusinessEditor=defineAsyncComponent(()=>import('@/views/project/BusinessFinance.vue'))
 const LedgerStatement=defineAsyncComponent(()=>import('./InterpretationStatementDialog.vue'))
 const statementRow=ref(),businessRow=ref(),oralId=ref(''),oral=ref(),translationTarget=ref(),translationEditor=ref()
-function onTranslationMounted(){
+async function onTranslationMounted(){
   const {method,row}=translationTarget.value
-  translationEditor.value[method](row)
+  try{await translationEditor.value[method](row)}
+  catch(e){ElMessage.error(getLocalizedErrorMessage(e,method==='editPaymentProject'?'价格与付款加载失败':'对账单加载失败'))}
 }
 watch(translationEditor,value=>{if(value)onTranslationMounted()})
 function translation(method,row){
@@ -150,17 +152,28 @@ function openLedgerStatement(row){
   if(row.module==='translation')return translation('openInvoiceStatement',row)
   statementRow.value={...row,order_no:row.orderNo||row.order_no,project_name:row.projectName||row.project_name,client_id:row.clientId||row.client_id,billing_month:row.billingMonth||row.billing_month,settlement_mode:row.auditStatementMode||row.paymentMethod||row.settlement_mode}
 }
+let priceRequest
 async function openPrice(row){
+  if(!row?.id||!selectedModules('all').includes(row.module))return ElMessage.warning('请先选择有效的项目')
+  priceRequest?.abort()
+  if(row.module==='translation'&&!canWrite)return ElMessage.warning('当前账号没有编辑笔译价格与付款的权限')
   if(row.module==='translation')return translation('editPaymentProject',row)
   if(row.module==='interpretation'){
     oralId.value=row.id
     await nextTick()
     return oral.value.open()
   }
+  const request=priceRequest=new AbortController()
   try{
-    const project=await api.get('/business-finance/'+row.module+'/project/'+row.id)
+    const project=await api.get('/business-finance/'+row.module+'/project/'+row.id,{signal:request.signal})
+    if(request.signal.aborted)return
     businessRow.value={...project,module:row.module}
-  }catch(e){error.value=getLocalizedErrorMessage(e,'价格与付款加载失败')}
+  }catch(e){
+    if(request.signal.aborted)return
+    const message=getLocalizedErrorMessage(e,'价格与付款加载失败')
+    if(tab.value==='incoming')ElMessage.error(message)
+    else error.value=message
+  }
 }
 async function source(type,params,signal){
   if(type!=='translation'){
@@ -195,11 +208,15 @@ async function load(){
   if(failed.length)error.value=failed.map(t=>ledgerTypes[t]).join('、')+'加载失败，当前统计不完整，请重新加载'
   loading.value=false
 }
-function saved(){emit('saved');void load()}
+function saved(){
+  emit('saved')
+  if(tab.value==='incoming')receipts.value?.refreshPayments()
+  else void load()
+}
 watch(module,load)
 watch(tab,(next,old)=>{if(old==='incoming' && next!=='incoming')void load()})
 usePrimaryManagerRefresh(load,()=>props.modelValue)
-onBeforeUnmount(()=>{controller?.abort();clearTimeout(timer)})
+onBeforeUnmount(()=>{controller?.abort();priceRequest?.abort();clearTimeout(timer)})
 </script>
 <style scoped>
 .ledger-type{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}

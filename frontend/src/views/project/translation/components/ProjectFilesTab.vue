@@ -146,7 +146,7 @@
                   <el-input v-model="pathGroupForm.file_type" clearable placeholder="请输入一级类型" />
                 </el-form-item>
               </el-col>
-              <el-col v-if="!contactFileTypeDefault" :xs="24" :md="12">
+              <el-col v-if="!contactFileTypeDefault && !summary" :xs="24" :md="12">
                 <el-form-item label="文件类型二级">
                   <el-input
                     v-model="pathGroupForm.file_type_secondary"
@@ -242,6 +242,7 @@ import { getLocalizedErrorMessage } from '@/utils/errorMessages'
 const emit = defineEmits(['status-change', 'update:referenceFilePathOne', 'update:sourceFileName', 'update:sourcePath', 'files-selected', 'update:draft'])
 const props = defineProps({
   contactFileTypeDefault: { type: String, default: '' },
+  summary: Boolean,
   allowMultipleFiles: Boolean,
   existingSubOrders: { type: Array, default: () => [] },
   selectedFiles: { type: Array, default: () => [] },
@@ -360,6 +361,9 @@ const fileTypes = computed({
 })
 function getPathGroupSnapshot() {
   const { first, second, variant } = fileTypes.value
+  if (props.summary && !props.projectId) {
+    return { ...pathGroupForm, file_type: first, file_type_secondary: '', bank_variant: null }
+  }
   return { ...pathGroupForm, file_type: first,
     bank_variant: props.contactFileTypeDefault && first === '证件类' && second === '银行流水' ? variant : null }
 }

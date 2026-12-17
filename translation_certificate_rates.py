@@ -89,7 +89,9 @@ def _matching_rule(catalog, node, subtype):
             continue
         if metric and metric != rule['metric']:
             continue
-        if resolve(matrix, rule['metric'])[0] is None:
+        # 我司已登记工作量时，类型可确定单价。缺少该单价所需的页数或份数时，
+        # 后续仍按原口径取数并留空总价，不把份数当页数或改用客户统计。
+        if not any(value is not None for value in ((matrix or {}).get('company') or {}).values()):
             return None
         if rule['category'] == '银行流水':
             variant = certificate.get('variant')
@@ -106,7 +108,7 @@ def automatic_prices(catalog, node):
     """只构造未定价订单的候选行，不写入数据库。按原方向计价，旧中译英别名只用于匹配。"""
     if not catalog or (node.get('client_short_name') or '').strip() != CLIENT:
         return []
-    if node.get('pricing_mode') == 'fixed' or node.get('fixed_pricing_from') or node.get('price_aggregate'):
+    if node.get('certificate_applicable') is False or node.get('pricing_mode') == 'fixed' or node.get('fixed_pricing_from') or node.get('price_aggregate'):
         return []
     directions = [part.strip() for part in re.split(r'[；;,，、\n]+', node.get('language_pair') or '')]
     directions = [pair for pair in dict.fromkeys(directions) if _direction(pair) in catalog['directions']]
@@ -146,6 +148,21 @@ def legacy_project_category(name):
     return name if name in get_args(Certificate.model_fields['category'].annotation) else None
 
 
+def certificate_summary(name, has_children):
+    """无后缀的上级是汇总行。多语向原文件和没有下级的独立订单仍有自己的分类。"""
+    if not has_children:
+        return False
+    from translation_file_name_rules import known_extension
+    _, dot, suffix = (name or '').strip().rpartition('.')
+    return not (dot and known_extension(suffix))
+
+
+def summary_child_ids(rows):
+    parents = {row.sub_order_no.rsplit('.', 1)[0] for row in rows}
+    return {row.id for row in rows if getattr(row, 'folder_info', None)
+            or certificate_summary(row.sub_project_name, row.sub_order_no in parents)}
+
+
 def attach_categories(db, roots):
     from uuid import UUID
     from models import ProjectFile, TranslationProject
@@ -158,16 +175,22 @@ def attach_categories(db, roots):
         target[UUID(str(row['id']))] = row
         # 即使未分类也返回完整键，已打开列表才能合并首次赋值及清空。
         row.update(certificate=None, certificate_category=None)
+        row.pop('certificate_applicable', None)
         if target is parents:
             row['project_file_id'] = None
     if parents:
         files = db.query(TranslationProject.id, TranslationProject.file_type_secondary,
+                         TranslationProject.source_file_name, TranslationProject.project_name,
+                         TranslationProject.sub_orders.any(),
                          ProjectFile.id, ProjectFile.file_type, ProjectFile.file_type_secondary
                          ).select_from(TranslationProject).outerjoin(
             ProjectFile, ProjectFile.translation_project_id == TranslationProject.id
         ).filter(TranslationProject.id.in_(list(parents)))
-        for key, legacy, file_id, kind, category in files:
+        for key, legacy, source_name, project_name, has_children, file_id, kind, category in files:
             row = parents[key]
+            if certificate_summary(source_name or project_name, has_children):
+                row['certificate_applicable'] = False
+                continue
             if file_id is None:
                 row['certificate_category'] = legacy_project_category(legacy)
             elif not row['project_file_id']:
@@ -180,14 +203,29 @@ def attach_categories(db, roots):
             variants = load_variants(db, bank_ids)
             for key in bank_ids:
                 parents[key]['certificate'] = dict(category='银行流水', review=False, variant=variants.get(key))
-    for key, certificate in child_certificates(db, list(children)).items():
-        children[key]['certificate'] = certificate
-        children[key]['certificate_category'] = certificate.get('category')
+    if children:
+        project_ids = {UUID(str(row['root_id'])) for row in children.values()}
+        certificates, summaries = child_certificate_context(db, project_ids)
+        for key, row in children.items():
+            if key in summaries:
+                row['certificate_applicable'] = False
+            elif key in certificates:
+                row['certificate'] = certificates[key]
+                row['certificate_category'] = certificates[key].get('category')
 
 
-def child_certificates(db, ids):
+def child_certificate_context(db, project_ids):
+    """对账单可能只列某个上级，按所属项目批量读取层级，不能只检查当前展示的行。"""
+    from models import TranslationSubOrder as Child
+    from translation_folder_orders import TranslationOrderFolder as Folder, ready as folders_ready
     from translation_order_inheritance import TranslationOrderInheritance as Record, ready
-    if not ids or not ready(db):
-        return {}
-    rows = db.query(Record.sub_order_id, Record.overrides).select_from(Record).filter(Record.sub_order_id.in_(ids))
-    return {key: values['certificate'] for key, values in rows if (values or {}).get('certificate')}
+    if not project_ids or not ready(db):
+        return {}, set()
+    query = db.query(Child.id, Child.sub_order_no, Child.sub_project_name, Record.overrides).outerjoin(
+        Record, Record.sub_order_id == Child.id).filter(Child.parent_project_id.in_(list(project_ids)))
+    if folders_ready(db):
+        query = query.outerjoin(Folder, Folder.sub_order_id == Child.id).add_columns(Folder.sub_order_id.label('folder_info'))
+    rows = query.all()
+    summaries = summary_child_ids(rows)
+    return {row.id: row.overrides['certificate'] for row in rows
+            if row.id not in summaries and (row.overrides or {}).get('certificate')}, summaries

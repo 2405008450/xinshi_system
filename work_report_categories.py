@@ -302,8 +302,15 @@ def validate_categories(db, user, items):
     for item in items or []:
         if item.source_type == 'system_event':
             continue
-        validate_type_selection((item.display_metadata or {}).get('report_types',[]))
-        for value in (item.display_metadata or {}).get('report_types', []):
+        types = (item.display_metadata or {}).get('report_types', [])
+        validate_type_selection(types)
+        # 旧会话自动带入的草稿只保存了这个一级类型，没有来源标记。原样兼容，
+        # 不将其加回新分类目录，也不放宽其他一级、子分类或自定义项目的校验。
+        legacy_chat_row = (item.source_type == 'manual' and types == ['非项目工作']
+                           and getattr(item, 'task_type', None) == '非项目工作')
+        for value in types:
+            if legacy_chat_row:
+                continue
             if '::' not in value and value not in catalog and value not in catalog['项目工作'] and not was_used(value):raise ValueError('工作分类不存在，请重新选择')
             if '::' in value:
                 parts=value.split('::')

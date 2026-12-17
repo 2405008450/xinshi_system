@@ -1,4 +1,9 @@
 <template>
+  <el-row v-if="incomingMatched" :gutter="12">
+    <el-col :xs="24" :md="16"><el-form-item label="付款时间"><ReadonlyField :model-value="paymentTimingLabel(timing)" source="auto" /></el-form-item></el-col>
+    <el-col :xs="24" :md="8"><el-form-item label="付款方式"><ReadonlyField :model-value="method" source="auto" /></el-form-item></el-col>
+  </el-row>
+  <template v-else>
   <details ref="panel" class="transfer-panel" data-dialog-field-search-group data-dialog-field-search-group-title="中转付款">
     <summary>中转付款{{via?'（已启用）':''}}</summary>
     <el-switch :model-value="!!via" active-text="启用中转付款" @update:model-value="enable"/>
@@ -34,9 +39,10 @@
       <PaymentAccountSelect :model-value="method" @update:model-value="emit('update:method',$event)"/>
     </el-form-item></el-col>
   </el-row>
-  <div class="payment-proof-pair" :class="{transferred:complete}"><el-form-item label="信实收款截图及备注"><ScreenshotInput :model-value="receiptProofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传信实收款截图，填写收款备注" @update:model-value="$emit('update:receiptProofs',$event)"/></el-form-item>
+  </template>
+  <div class="payment-proof-pair" :class="{transferred:complete}"><el-form-item label="信实收款截图及备注"><ScreenshotInput :disabled="incomingMatched" :model-value="receiptProofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传信实收款截图，填写收款备注" @update:model-value="$emit('update:receiptProofs',$event)"/></el-form-item>
     <Teleport :to="proofTarget||'body'" :disabled="!complete">
-      <el-form-item label="客户支付截图及备注"><template #label><span class="proof-title">客户支付截图及备注<slot name="status"/></span></template><ScreenshotInput :model-value="proofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传客户支付截图，填写付款备注" upload-help="凭证修改或移除后可在付款修改记录中查看。" @update:model-value="$emit('update:proofs',$event)"/></el-form-item>
+      <el-form-item label="客户支付截图及备注"><template #label><span class="proof-title">客户支付截图及备注<slot name="status"/></span></template><ScreenshotInput :disabled="incomingMatched" :model-value="proofs" type="textarea" :rows="2" :maxlength="20000" placeholder="粘贴、拖入或上传客户支付截图，填写付款备注" upload-help="凭证修改或移除后可在付款修改记录中查看。" @update:model-value="$emit('update:proofs',$event)"/></el-form-item>
     </Teleport>
   </div>
 </template>
@@ -44,15 +50,16 @@
 import ScreenshotInput from './ScreenshotInput.vue'
 import {computed,ref,onBeforeUnmount} from 'vue'
 import {getUserOptions} from '@/api/users'
-import {validPaymentPeriod} from '@/utils/paymentTiming'
+import {validPaymentPeriod,paymentTimingLabel} from '@/utils/paymentTiming'
+import ReadonlyField from './ReadonlyField.vue'
 import PaymentPeriodFields from './PaymentPeriodFields.vue'
 import PaymentAccountSelect from './PaymentAccountSelect.vue'
-const props=defineProps({timing:Object,path:String,methodPath:String,method:String,proofs:{type:String,default:''},receiptProofs:{type:String,default:''}})
+const props=defineProps({incomingMatched:Boolean,timing:Object,path:String,methodPath:String,method:String,proofs:{type:String,default:''},receiptProofs:{type:String,default:''}})
 const emit=defineEmits(['update:proofs','update:receiptProofs','update:method','update:timing'])
 const period=computed(()=>props.timing||{})
 const via=computed(()=>period.value.transfer)
 const panel=ref(),proofTarget=ref()
-const complete=computed(()=>!!(proofTarget.value&&validPaymentPeriod(via.value)&&via.value.method?.trim()&&via.value.recipient))
+const complete=computed(()=>!!(!props.incomingMatched&&proofTarget.value&&validPaymentPeriod(via.value)&&via.value.method?.trim()&&via.value.recipient))
 const users=ref([]),loading=ref(false),failed=ref(false)
 const controller=new AbortController()
 onBeforeUnmount(()=>controller.abort())

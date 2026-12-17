@@ -79,11 +79,12 @@ def settings(db,subject_key=None):
         person['id'] for person in people if person['name'].strip() == '熊旺'
         or person['username'].casefold() in {'熊旺', 'sales3@xinshifanyi.com.cn'}
     ]
-    return {'user_ids':[uid for uid in ids if uid in allowed],'users':people,'revision':row.revision if row else 0,'rule_based':not row or row.user_ids is None,'inherited':inherited,'subject_key':subject_key,'scope_revision':0 if inherited else row.revision if row else 0}
+    # 运行时补入在用测试账号，兼容旧名单，不修改历史需求的接收人快照。
+    ids.extend(person['id'] for person in people if person['username']==TEST_RECIPIENT_USERNAME)
+    return {'user_ids':list(dict.fromkeys(uid for uid in ids if uid in allowed)),'users':people,'revision':row.revision if row else 0,'rule_based':not row or row.user_ids is None,'inherited':inherited,'subject_key':subject_key,'scope_revision':0 if inherited else row.revision if row else 0}
 
 
 def batch_settings(db,subject_key=None):
-    # Test accounts follow the same explicit recipient configuration as everyone else.
     return settings(db,subject_key)
 
 

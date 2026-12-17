@@ -1,5 +1,9 @@
 import {clearPaymentSelection} from './paymentConfirmation.js'
 
+export function hasIncomingPayment(order){
+  return !!(order.paymentConfirmation?.incomingMatched||order.paymentDraft?.some(row=>row.incoming_matched))
+}
+
 export function clearFinanceForm(order,createRate){
   return {...order,
     clearedAll:true,
@@ -7,8 +11,10 @@ export function clearFinanceForm(order,createRate){
     ...(order.priceAggregate?{}:{pricingMode:order.pricingMode||'metric',currency:'CNY',prices:[],adjustedTotal:undefined,adjustedTotalInclTax:undefined,billingTaxMode:null,effectiveBillingTaxMode:null,totalsExclTax:{},totalsInclTax:{},billingTotals:{}}),
     explanation:'',customerExplanation:'',quotationRequired:false,statementRequired:false,statementRequiredDirty:true,statementSync:null,statementCustomerSync:null,syncCustomerDocuments:[],
     documentNotes:{quotation:'',statement:'',invoice:''},documentNotesDirty:true,
-    paymentDraft:[],
-    paymentConfirmation:{...clearPaymentSelection(order.paymentConfirmation),fullPaymentCurrency:'CNY'}
+    ...(hasIncomingPayment(order)?{}:{
+      paymentDraft:[],
+      paymentConfirmation:{...clearPaymentSelection(order.paymentConfirmation),fullPaymentCurrency:'CNY'}
+    })
   }
 }
 export function isClearedFinanceForm(order){
