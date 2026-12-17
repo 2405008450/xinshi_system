@@ -412,6 +412,8 @@ from routers import technical_requirements
 app.include_router(technical_requirements.router)
 from routers import technical_development
 app.include_router(technical_development.router)
+from routers import ai_subscriptions as ai_subscriptions_router
+app.include_router(ai_subscriptions_router.router)
 from routers import development_feedback
 app.include_router(development_feedback.router)
 import development_notes
@@ -2057,6 +2059,8 @@ def run_runtime_migrations():
     LoginSecurityEvent.__table__.create(bind=engine, checkfirst=True)
     RevokedAccessToken.__table__.create(bind=engine, checkfirst=True)
     LoginCaptchaChallenge.__table__.create(bind=engine, checkfirst=True)
+    import ai_subscriptions
+    ai_subscriptions.create_tables(engine)
     with Session(engine) as db:
         cleanup_login_security_data(db)
     with engine.begin() as conn:

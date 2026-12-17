@@ -469,6 +469,7 @@ const routes = [
           },
           { path: 'models-agents', name: 'TechnicalResearch', component: () => import('../views/technology/ModelAgentResearch.vue'), meta: { title: '模型与Agent', technicalDevelopment: true } },
           { path: 'other-research', name: 'OtherTechnicalResearch', component: () => import('../views/technology/OtherResearch.vue'), meta: { title: '其他研究与测试', technicalDevelopment: true } },
+          { path: 'ai-usage', name: 'AiUsage', component: () => import('../views/technology/AiUsage.vue'), meta: { title: 'AI 订阅与用量', technicalDevelopment: true } },
           { path: 'notices', name: 'TechnicalNotices', component: () => import('../views/technology/TechnicalNotices.vue'), meta: { title: '开发须知', technicalDevelopment: true } }
         ]
       },
